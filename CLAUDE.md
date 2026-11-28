@@ -203,8 +203,8 @@ A game's own rules and its players' words keep their terms.
   screen. **The file is deleted once it is used up, and never when the code may still be
   good** (the server was not reached). No Bevy in it. **Never log the code or the key.**
 - `src/link.rs`: a `bingle-3d://` link (Bingle's ADR 0163), **hostile input**: `Link::parse`,
-  the one reader, accepts exactly the contract's form and refuses the whole link for anything
-  else; `decide` says what to do with one given what the client holds for its server (ask about
+  the one reader, accepts exactly the contract's form (with the `/` Windows puts after the
+  action) and refuses the whole link for anything else; `decide` says what to do with one given what the client holds for its server (ask about
   a server never used, ask before a code makes it somebody else, trade, join). No Bevy in it.
   **Never log a link or its code**; `--link` is the last argument, and nothing in a link
   becomes an option. `src/link_handler.rs`: the scheme registered for the current user (the
