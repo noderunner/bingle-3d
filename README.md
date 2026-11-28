@@ -341,14 +341,18 @@ It is slow on the Frame for now: the scene was made for a desktop graphics card.
 
 ### Releases
 
-A release is cut by a tag, never by a merge: set `version` in `Cargo.toml` (in a pull request),
-and once that is merged, tag main's commit `v` and that version (`v0.0.1`) and push the tag.
-[The release workflow](.github/workflows/release.yml) builds the three archives with
-`scripts/release-build.sh` and publishes them as a GitHub release; it refuses a tag that
-disagrees with `Cargo.toml`. A pull request that changes the release's scripts runs the builds
-without publishing. With the archives it publishes `release.json` (`scripts/release-json.sh`):
-the version, and the version of Bingle's API the builds were made for, which a server that
-offers the builds reads to offer only those it can be used by.
+Every merge into main is a release. [The release workflow](.github/workflows/release.yml)
+gives it the next patch of the major and minor `Cargo.toml` says (`scripts/release-version.sh`:
+`0.0.3` after `v0.0.2`), tags the merge `v` and that version, builds the three archives with
+`scripts/release-build.sh` (the version written into them by `scripts/release-stamp.sh`, never
+committed) and publishes them as a GitHub release. `Cargo.toml` keeps `MAJOR.MINOR.0-dev`: a
+build from the source says it is not a release, on the login screen and in the escape menu as a
+release says its version. To raise the major or minor version, change it there in a pull
+request (`0.1.0-dev`); its merge is released as `0.1.0`. A pull request that changes the
+release's scripts runs the builds without tagging or publishing. With the archives it publishes
+`release.json` (`scripts/release-json.sh`): the version, and the version of Bingle's API the
+builds were made for, which a server that offers the builds reads to offer only those it can be
+used by.
 
 The models, textures and light are made by Blender, run from scripts, from CC0 sources; how to
 make them again, or add to them, is in [assets-src/README.md](assets-src/README.md). Building

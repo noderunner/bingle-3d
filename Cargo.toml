@@ -1,6 +1,9 @@
 [package]
 name = "bingle-3d"
-version = "0.0.2"
+# MAJOR.MINOR.0-dev. Every merge into main is released as MAJOR.MINOR and the next patch
+# (scripts/release-version.sh, docs/plan.md decision 11); raise MAJOR or MINOR here by hand, in a
+# pull request, and keep `.0-dev`. A build from the source as it is says it is not a release.
+version = "0.0.0-dev"
 edition = "2024"
 rust-version = "1.97.1"
 description = "A 3D client for the Bingle game server, built with Bevy"

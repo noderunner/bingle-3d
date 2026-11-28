@@ -653,11 +653,17 @@ A game's own rules and its players' words keep their terms.
   the rate asked of the headset itself (`HeadsetRate`, asked by `vr.rs` as the session starts,
   where the runtime has `XR_FB_display_refresh_rate`), never the PC monitor's.
 - `scripts/release-build.sh`: a release for one platform (Linux, Windows, the Steam Frame), as
-  `.github/workflows/release.yml` runs it on a tag (plan, decision 11). The Frame's is
-  cross-built against Valve's sysroot (`scripts/frame-sysroot.sh`); `scripts/openxr-loader.sh`
+  `.github/workflows/release.yml` runs it on every merge into main (plan, decision 11). The
+  Frame's is cross-built against Valve's sysroot (`scripts/frame-sysroot.sh`); `scripts/openxr-loader.sh`
   builds the OpenXR loader a Linux build ships in `lib/`. `scripts/release-json.sh` writes the
   release's `release.json` (the version and `API_VERSION`), which a server that offers the
-  builds reads. **Cutting a release is pushing a tag: only when the maintainer asks for one.**
+  builds reads. **Every merge is a release**: `scripts/release-version.sh` gives it the next
+  patch of `Cargo.toml`'s major and minor (whose version stays `MAJOR.MINOR.0-dev`) and the
+  workflow tags the merge with it; `scripts/release-stamp.sh` writes it into the build, never
+  into a commit. Major and minor are raised by hand in `Cargo.toml`, in a pull request, and
+  only when the maintainer asks; **never push a tag by hand**.
+- `src/version.rs`: the client's version as the player sees it, at the foot of the login
+  screen and of the escape menu (`SHOWN`).
 
 ## Dependencies and Bevy
 

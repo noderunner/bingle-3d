@@ -34,6 +34,7 @@ use crate::net::session::{Account, Probe, Problem};
 use crate::net::tls::Fingerprint;
 use crate::net::{Connection, Net, Request, ServerStatus};
 use crate::sign_in::{self, Signing, Step, text_field};
+use crate::version::version_line;
 
 pub struct LoginPlugin;
 
@@ -492,6 +493,7 @@ fn rebuild_panel(
             }
             panel.spawn(auto_login_box(f, login.auto_login));
             panel.spawn(line(f.regular(12.0), colors::MUTED, AUTO_LOGIN_HINT));
+            panel.spawn(version_line(f));
         });
 }
 
@@ -961,5 +963,19 @@ mod tests {
         assert!(!app.world().resource::<LoginScreen>().auto_login);
         press(&mut app, Action::Login(LoginAction::AutoLogin));
         assert!(app.world().resource::<LoginScreen>().auto_login);
+    }
+
+    #[test]
+    fn the_login_screen_ends_with_the_version() {
+        let (mut app, _requests) = app();
+        app.insert_resource(UiFonts::for_test())
+            .add_systems(Startup, spawn_panel)
+            .add_systems(Update, (open_form, rebuild_panel).chain());
+        app.update();
+        app.update();
+        assert_eq!(
+            crate::version::shown_in(app.world_mut()),
+            [crate::version::SHOWN]
+        );
     }
 }

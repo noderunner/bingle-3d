@@ -5,8 +5,8 @@
 #
 #   bash scripts/release-json.sh > target/dist/release.json
 #
-# The version is Cargo.toml's; the API is API_VERSION in src/net/api.rs, where a test holds it
-# to the form read here.
+# The version is Cargo.toml's, as scripts/release-stamp.sh writes it for a release; the API is
+# API_VERSION in src/net/api.rs, where a test holds it to the form read here.
 set -eu
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 api=$(sed -n '/^pub const API_VERSION/,/^};/p' src/net/api.rs |

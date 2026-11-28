@@ -30,6 +30,7 @@ use crate::link_open::LinkSetting;
 use crate::login::{self, LoginScreen, Screen};
 use crate::net::{Connection, Net, Request, ServerStatus, WatchStatus, reconnect, stop_watching};
 use crate::sign_in::Signing;
+use crate::version::version_line;
 
 pub struct EscapeMenuPlugin;
 
@@ -488,6 +489,7 @@ fn show(
                     }
                 }
             }
+            list.spawn(version_line(f));
         });
 }
 
@@ -1086,5 +1088,21 @@ mod tests {
         assert_eq!(greyed(true), ["Game Options", "Profile"]);
         assert_eq!(greyed(false), ["Main Menu", "Game Options", "Profile"]);
         assert!(items(false).iter().any(|(n, _)| *n == "Logout"));
+    }
+
+    #[test]
+    fn the_menu_ends_with_the_version() {
+        let (mut app, _requests) = app();
+        app.insert_resource(UiFonts::for_test())
+            .add_systems(Startup, spawn_menu)
+            .add_systems(Update, show.after(toggle_on_escape));
+        app.update();
+        assert!(crate::version::shown_in(app.world_mut()).is_empty());
+        press_escape(&mut app);
+        app.update();
+        assert_eq!(
+            crate::version::shown_in(app.world_mut()),
+            [crate::version::SHOWN]
+        );
     }
 }

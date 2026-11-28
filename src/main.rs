@@ -74,6 +74,7 @@ mod textures;
 mod tints;
 mod toggles;
 mod trays;
+mod version;
 mod voice;
 mod voice_chat;
 mod vr;

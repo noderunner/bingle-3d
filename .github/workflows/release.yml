@@ -1,24 +1,30 @@
 name: Release
 
-# A release is cut by pushing a tag `vX.Y.Z` on main whose version is Cargo.toml's: the builds
-# below run, and a GitHub release with their archives is published. Merges cut nothing.
-# A pull request that changes how releases are built runs the builds without publishing.
+# Every merge into main is a release (docs/plan.md, decision 11): the version job gives it the
+# next patch of Cargo.toml's major and minor (scripts/release-version.sh) and tags the merge with
+# it, the builds below take that version (scripts/release-stamp.sh, never committed), and a
+# GitHub release with their archives is published. Major and minor are raised by hand in
+# Cargo.toml. A pull request that changes how releases are built runs it all without tagging or
+# publishing.
 on:
   push:
-    tags: ["v*"]
+    branches: [main]
   pull_request:
     paths:
       - .github/workflows/release.yml
       - scripts/release-build.sh
       - scripts/release-json.sh
+      - scripts/release-version.sh
+      - scripts/release-stamp.sh
       - scripts/openxr-loader.sh
       - scripts/frame-sysroot.sh
 
 permissions:
   contents: read
 
+# A pull request's runs replace each other; a merge's run is never cancelled by the next.
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: true
 
 env:
@@ -26,8 +32,43 @@ env:
   CARGO_INCREMENTAL: 0
 
 jobs:
+  version:
+    runs-on: ubuntu-latest
+    # One merge at a time, so two close together are given two versions. It takes seconds.
+    concurrency:
+      group: release-version
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Version
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tags=$(git ls-remote --tags --refs origin 'v*')
+          # A run again of the same merge keeps the version it was given.
+          v=$(printf '%s\n' "$tags" | awk -v sha="$GITHUB_SHA" '
+            $1 == sha && $2 ~ /^refs\/tags\/v[0-9]+\.[0-9]+\.[0-9]+$/ {
+              sub("refs/tags/v", "", $2); print $2; exit
+            }')
+          if [ -z "$v" ]; then
+            v=$(printf '%s\n' "$tags" | sed 's|.*refs/tags/||' | bash scripts/release-version.sh)
+            if [ "$GITHUB_EVENT_NAME" = push ]; then
+              gh api "repos/$GITHUB_REPOSITORY/git/refs" \
+                -f ref="refs/tags/v$v" -f sha="$GITHUB_SHA" > /dev/null
+            fi
+          fi
+          echo "version $v"
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+
   build:
     name: ${{ matrix.platform }}
+    needs: version
     strategy:
       fail-fast: false
       matrix:
@@ -46,14 +87,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Tag and version agree
-        if: startsWith(github.ref, 'refs/tags/')
-        run: |
-          v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-          if [ "v$v" != "$GITHUB_REF_NAME" ]; then
-            echo "tag $GITHUB_REF_NAME, but Cargo.toml says $v" >&2
-            exit 1
-          fi
+      - name: Version
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: bash scripts/release-stamp.sh "$VERSION"
 
       - name: Linux packages
         if: matrix.platform == 'linux-x86_64'
@@ -118,8 +155,8 @@ jobs:
           if-no-files-found: error
 
   publish:
-    if: startsWith(github.ref, 'refs/tags/')
-    needs: build
+    if: github.event_name == 'push'
+    needs: [version, build]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -132,10 +169,11 @@ jobs:
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
           cat > notes.md <<'EOF'
-          Built from this tag; no compiling needed. Each archive unpacks to a folder: run the
-          program inside it.
+          Built from the merge this tag names; no compiling needed. Each archive unpacks to a
+          folder: run the program inside it.
 
           - **Windows** (`bingle-3d-windows-x86_64.zip`): run `bingle-3d.exe`. Windows may warn
             that the program is unsigned (More info, Run anyway).
@@ -151,6 +189,6 @@ jobs:
           `release.json` is for a Bingle server that offers these builds to its players: it
           goes in the version's folder with the archives.
           EOF
-          gh release create "$GITHUB_REF_NAME" dist/* \
-            --repo "$GITHUB_REPOSITORY" --title "bingle-3d $GITHUB_REF_NAME" \
+          gh release create "v$VERSION" dist/* --verify-tag \
+            --repo "$GITHUB_REPOSITORY" --title "bingle-3d v$VERSION" \
             --notes-file notes.md --generate-notes
