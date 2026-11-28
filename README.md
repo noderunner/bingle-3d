@@ -315,7 +315,7 @@ top do.
 
 The Frame runs Linux on arm64, and a build for it is made on an x86-64 Linux machine against
 Valve's Steam Runtime 4 arm64 SDK (its files, about 750 MB, fetched once into `target/`). It
-needs clang and CMake (in the toolbox: `sudo dnf install cmake`).
+needs clang and CMake (in the build container: `sudo dnf install cmake`).
 
 ```sh
 rustup target add aarch64-unknown-linux-gnu
@@ -439,17 +439,18 @@ under X11, which a desktop already has); on Fedora, `alsa-lib-devel systemd-deve
 libxkbcommon-devel`.
 
 **Immutable Fedora (Bazzite, Silverblue, Kinoite)**: rather than layering packages onto the
-system, build in a [toolbox](https://containertoolbx.org/), a container that shares your home
-directory, display and devices:
+system, build in a container that shares your home directory, display and devices: a
+[distrobox](https://distrobox.it/) (Bazzite's), or a [toolbox](https://containertoolbx.org/)
+(Silverblue's and Kinoite's). The setup script uses whichever is installed, distrobox first:
 
 ```sh
-bash scripts/toolbox-setup.sh               # once: creates the `bingle-3d` toolbox
-toolbox run -c bingle-3d bash -lc 'cargo build'
+bash scripts/toolbox-setup.sh               # once: creates the `bingle-3d` container
+distrobox enter bingle-3d -- bash -lc 'cargo build'   # or: toolbox run -c bingle-3d …
 ./target/debug/bingle-3d                    # run on the host
 ```
 
-Run the binary on the host if you use NVIDIA's driver: the toolbox has no NVIDIA libraries and
-would draw in software. `cargo run` inside the toolbox still works, just slowly.
+Run the binary on the host if you use NVIDIA's driver: the container has no NVIDIA libraries and
+would draw in software. `cargo run` inside it still works, just slowly.
 
 CI builds and tests on Linux and Windows, and on Linux also opens the window under Xvfb, renders
 120 frames in software and keeps a screenshot (the `smoke-screenshot` artifact).

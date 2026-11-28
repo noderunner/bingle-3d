@@ -1538,8 +1538,10 @@ Settled 2026-11-16:
    the schema of the API version they target.
 4. **Platforms: Linux and Windows.** CI builds both; the maintainer runs Windows builds by hand
    from time to time. The Steam Deck and macOS are left out for now but not ruled out.
-5. **Development on Linux happens in a toolbox** (`scripts/toolbox-setup.sh`) on the maintainer's
-   immutable Fedora desktop: build there, run on the host where the GPU driver is.
+5. **Development on Linux happens in a container** (`scripts/toolbox-setup.sh`) on the
+   maintainer's immutable Fedora desktop: build there, run on the host where the GPU driver is.
+   A distrobox since 2026-11-28, when Bazzite's update had removed `toolbox` (the container
+   was made again from the old one's contents); a toolbox where only that is installed.
 6. **The desktop client first, and Hex first.** One game, Hex, played end to end, and the platform
    around a game (a game browser, accounts, friends, voice chat), before more games or VR. VR waits
    until that works; the desktop client only keeps the few habits above that make it possible.
