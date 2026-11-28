@@ -16,7 +16,7 @@ elif command -v blender >/dev/null; then
 elif command -v flatpak >/dev/null && flatpak info org.blender.Blender >/dev/null 2>&1; then
     blender=(flatpak run org.blender.Blender)
 elif command -v flatpak-spawn >/dev/null; then
-    # Inside a toolbox: Blender is the host's.
+    # Inside a toolbox or distrobox: Blender is the host's.
     blender=(flatpak-spawn --host flatpak run org.blender.Blender)
 else
     echo "No Blender: set BLENDER, or install org.blender.Blender from Flathub." >&2

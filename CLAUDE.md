@@ -95,14 +95,15 @@ R=noderunner/bingle-3d
 ## Building on the maintainer's machine
 
 It is an immutable Fedora desktop with an NVIDIA GPU, and the host has no Rust or development
-headers. Build inside the `bingle-3d` toolbox (`scripts/toolbox-setup.sh` makes it; `~/.cargo/bin` may
-not be on `PATH`, so `source ~/.cargo/env` first) and **run the binary on the host**: the toolbox has
+headers. Build inside the `bingle-3d` distrobox (`scripts/toolbox-setup.sh` makes it; Bazzite has
+no `toolbox` since 2026-11-25), as `distrobox enter bingle-3d -- bash -lc '…'` (`~/.cargo/bin` may
+not be on `PATH`, so `source ~/.cargo/env` first) and **run the binary on the host**: the container has
 no NVIDIA libraries and renders in software (llvmpipe), which is fine for a smoke run and nothing
 else. An agent's shell may have no display variables. A window on the maintainer's desktop needs
 `WAYLAND_DISPLAY` and `XDG_RUNTIME_DIR` set; say so before opening one, and prefer `--frames` so it
 closes by itself. With no window at all and still on the GPU, on the host:
 `gamescope --backend headless -W 1280 -H 720 -- ./target/debug/bingle-3d --no-audio-devices --frames 200 --screenshot out.png`
-(add `--view YAW,PITCH,RADIUS` to look from somewhere). Headless, run it as CI does: in the toolbox,
+(add `--view YAW,PITCH,RADIUS` to look from somewhere). Headless, run it as CI does: in the container,
 `WAYLAND_DISPLAY= xvfb-run -a -s '-screen 0 1280x720x24' ./target/debug/bingle-3d --frames 120 --screenshot out.png`.
 
 **Against a real server**: build Bingle from `origin/main` into a scratch directory (`git archive
@@ -613,8 +614,8 @@ A game's own rules and its players' words keep their terms.
   `relay.rs` a TURN relay
   for one connection, on its socket (rtc's TURN client), `fake_turn.rs` a TURN server for the
   tests; `check.rs` `--voice-check`. Tests connect two engines over loopback with no devices: **never
-  open a real microphone or speaker from a test or an agent's run** (the toolbox reaches the
-  host's sound): run clients with `--no-audio-devices`.
+  open a real microphone or speaker from a test or an agent's run** (the build container reaches
+  the host's sound): run clients with `--no-audio-devices`.
 - `src/vr.rs`: the table in a headset (`--vr`, only in a build with the `vr` feature: OpenXR
   through `bevy_mod_openxr`). The plugin makes a camera for each eye under its tracking root;
   `seat_root` (no Bevy systems, tested without the feature) puts the root so the head is at a
