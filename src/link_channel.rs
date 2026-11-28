@@ -1291,10 +1291,24 @@ mod tests {
         dir
     }
 
+    /// Held by a test that starts a process, and by one that needs a socket it closes to be
+    /// closed (#128). A process started is a copy of this one, every open file and socket with
+    /// it, until it runs its program; a socket closed meanwhile in another thread still listens
+    /// in the copy, and a connect to it is taken: the stale socket looks live.
+    #[cfg(target_os = "linux")]
+    static PROCESSES: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[cfg(target_os = "linux")]
+    fn no_process_started() -> std::sync::MutexGuard<'static, ()> {
+        // A test that failed holding it leaves it poisoned; that is its own failure, not ours.
+        PROCESSES.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn one_listener_at_a_time_and_a_stale_socket_replaced() {
         use std::os::unix::fs::PermissionsExt;
+        let _no_process = no_process_started();
         let root = scratch("listen");
         let place = sys::Place(root.join("bingle-3d"));
         let beat = Arc::new(Heartbeat::new());
@@ -1364,6 +1378,7 @@ mod tests {
     fn a_second_process_hands_its_link_to_the_first() {
         use std::io::{BufRead, BufReader};
         use std::process::{Command, Stdio};
+        let _starting = no_process_started();
         let root = scratch("two");
         let exe = std::env::current_exe().unwrap();
         let child = |role: &str| {
