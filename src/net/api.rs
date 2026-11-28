@@ -20,11 +20,13 @@ use serde::{Deserialize, Deserializer, Serialize};
 /// client (`clients`, [`ClientIndex`]: a look this client fetches, `downloads`), 1.18 the
 /// sign-in code of a server's setup file ([`CodeLoginRequest`], `setup.rs`), and 1.20 the pieces
 /// a legal selection turns over and the color each becomes (`converts_to`), 1.26 the games
-/// the viewer has a seat in (`GET /api/me/games`, [`OwnGames`]), and 1.30 the code of a link
-/// that opens the client at a game, traded for who to be ([`ClientSignIn`], `link.rs`).
+/// the viewer has a seat in (`GET /api/me/games`, [`OwnGames`]), 1.30 the code of a link
+/// that opens the client at a game, traded for who to be ([`ClientSignIn`], `link.rs`), and
+/// 1.31 a sample position for every game that starts empty (`GameInfo::preview`, Bingle's ADR
+/// 0164), which the pictures on the games' cards are drawn from (`card_pictures.rs`).
 pub const API_VERSION: Version = Version {
     major: 1,
-    minor: 30,
+    minor: 31,
     patch: 0,
 };
 
@@ -615,6 +617,27 @@ pub struct GameInfo {
     /// follow "won" or "a draw". Read through [`crate::table::ending_words`].
     #[serde(default, deserialize_with = "null_as_default")]
     pub endings: BTreeMap<String, String>,
+    /// What a new game looks like: the pieces on the board, and each color's reserve.
+    #[serde(default)]
+    pub start: Option<Start>,
+    /// A sample game in play, for a game that starts with an empty board (API 1.31): the
+    /// squares as in `start`'s.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub preview: BTreeMap<String, Vec<PieceOnBoard>>,
+    /// A game in progress in the shape of a position's `ext.view`, for a game whose table is
+    /// not a board (a card game). Kept as it came.
+    #[serde(default)]
+    pub sample_view: Option<serde_json::Value>,
+}
+
+/// `GameInfo::start`: the pieces on each position, the bottom one first, and what each color
+/// holds off the board, by pool.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+pub struct Start {
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub cells: BTreeMap<String, Vec<PieceOnBoard>>,
+    #[serde(default)]
+    pub reserves: serde_json::Value,
 }
 
 impl GameInfo {
@@ -835,7 +858,7 @@ pub struct BotMatchResponse {
 }
 
 /// `GET /api/games/{code}`: who sits where.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 pub struct Game {
     pub game_def_id: String,
     /// "waiting" until every seat is filled, then "active", then "finished".
@@ -1666,12 +1689,12 @@ mod tests {
     #[test]
     fn a_server_must_share_the_major_and_have_at_least_the_minor() {
         use Compatibility::*;
-        assert_eq!(compatibility(Some("1.30.0")), Compatible);
-        assert_eq!(compatibility(Some("1.31.2")), Compatible);
+        assert_eq!(compatibility(Some("1.31.0")), Compatible);
+        assert_eq!(compatibility(Some("1.32.2")), Compatible);
         assert_eq!(
-            compatibility(Some("1.29.0")),
-            ServerTooOld(Some("1.29.0".into())),
-            "1.29 cannot trade a link's code"
+            compatibility(Some("1.30.0")),
+            ServerTooOld(Some("1.30.0".into())),
+            "1.30 sends no sample position to draw a card's picture from"
         );
         assert_eq!(
             compatibility(Some("1.19.0")),
@@ -1827,7 +1850,7 @@ mod tests {
         assert!(Event::parse("not json").is_err());
     }
 
-    const SCHEMA: &str = include_str!("../../schema/bingle-api-1.30.0.schema.json");
+    const SCHEMA: &str = include_str!("../../schema/bingle-api-1.31.0.schema.json");
 
     fn schema() -> Value {
         serde_json::from_str(SCHEMA).expect("the schema is JSON")

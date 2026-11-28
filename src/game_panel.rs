@@ -684,6 +684,9 @@ mod tests {
             engine: String::new(),
             clients: Vec::new(),
             endings: Default::default(),
+            start: None,
+            preview: Default::default(),
+            sample_view: None,
         };
         let g = |kind: &str, value: &str| Gesture {
             kind: kind.into(),

@@ -28,6 +28,7 @@ use std::collections::{HashMap, HashSet};
 use bevy::anti_alias::fxaa::Fxaa;
 use bevy::anti_alias::smaa::Smaa;
 use bevy::anti_alias::taa::TemporalAntiAliasing;
+use bevy::camera::visibility::RenderLayers;
 use bevy::camera::{Exposure, Hdr};
 use bevy::core_pipeline::prepass::{DepthPrepass, MotionVectorPrepass, NormalPrepass};
 use bevy::gltf::{Gltf, GltfMaterial, GltfMesh, GltfNode};
@@ -317,6 +318,61 @@ fn light_cameras(
             }
         }
     }
+}
+
+/// Lights a camera that draws the picture on a game's card (`card_pictures.rs`, marked
+/// `Apart`) as the table is lit in this environment: its sky's light and exposure, and the
+/// effects a camera has by default, whatever the *Graphics* page has chosen; no mist and no
+/// backdrop, which a picture of a board at arm's length would not show. And the sun for it, on
+/// its own `layer`, with shadows.
+pub(crate) fn light_picture(
+    commands: &mut Commands,
+    camera: Entity,
+    env: &environment::Environment,
+    server: &AssetServer,
+    focal_distance: f32,
+    layer: RenderLayers,
+) -> Entity {
+    commands.entity(camera).insert((
+        EnvironmentMapLight {
+            diffuse_map: server.load(assets::path(&env.sky.diffuse)),
+            specular_map: server.load(assets::path(&env.sky.specular)),
+            intensity: env.sky.intensity,
+            rotation: env.sky_rotation(),
+            ..default()
+        },
+        Exposure {
+            ev100: env.exposure.unwrap_or(ROOM_EXPOSURE),
+        },
+    ));
+    set_effects(
+        commands,
+        camera,
+        &Graphics::default(),
+        focal_distance,
+        f_stops(env),
+    );
+    commands
+        .spawn((
+            Name::new("Sun of a card's picture"),
+            DirectionalLight {
+                illuminance: env.sun.illuminance,
+                color: env.sun.color.map_or(Color::WHITE, srgb),
+                shadow_maps_enabled: true,
+                shadow_depth_bias: 0.002,
+                ..default()
+            },
+            CascadeShadowConfigBuilder {
+                num_cascades: 1,
+                minimum_distance: 0.05,
+                maximum_distance: 4.0,
+                ..default()
+            }
+            .build(),
+            Transform::from_translation(env.sun_from()).looking_at(Vec3::ZERO, Vec3::Y),
+            layer,
+        ))
+        .id()
 }
 
 /// The lens's aperture for this environment.
@@ -706,6 +762,9 @@ mod tests {
                 engine: String::new(),
                 clients: Vec::new(),
                 endings: Default::default(),
+                start: None,
+                preview: Default::default(),
+                sample_view: None,
             },
             game: Game {
                 game_def_id: "g".into(),

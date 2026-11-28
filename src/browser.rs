@@ -134,30 +134,49 @@ const TABS: [(&str, bool); 5] = [
     ("Global Chat", false),
 ];
 
-/// The pictures on the games' cards, by game id: the client's own, loaded once, and those of
-/// the looks a server offers, as they are fetched (`downloads`).
+/// The pictures on the games' cards, by game id: those the client draws of each game in play
+/// (`card_pictures.rs`), and, for a game it does not draw, the picture its look names
+/// (`[card.pictures]`): the client's own looks', loaded once, and those of the looks a server
+/// offers, as they are fetched (`downloads`).
 #[derive(Resource, Debug, Default)]
-pub(crate) struct CardPictures(HashMap<String, Handle<Image>>);
+pub(crate) struct CardPictures {
+    files: HashMap<String, Handle<Image>>,
+    drawn: HashMap<String, Handle<Image>>,
+}
 
 impl CardPictures {
-    /// A game's picture, unless it has one already.
+    /// A game's picture from its look, unless it has one already.
     pub(crate) fn insert(&mut self, game: String, picture: Handle<Image>) {
-        self.0.entry(game).or_insert(picture);
+        self.files.entry(game).or_insert(picture);
+    }
+
+    /// The picture drawn of a game, which its card shows in place of its look's.
+    pub(crate) fn drawn(&mut self, game: String, picture: Handle<Image>) {
+        self.drawn.insert(game, picture);
+    }
+
+    /// Every picture drawn forgotten: they were of another server's games.
+    pub(crate) fn forget_drawn(&mut self) {
+        self.drawn.clear();
     }
 
     #[cfg(test)]
     pub(crate) fn has(&self, game: &str) -> bool {
-        self.0.contains_key(game)
+        self.files.contains_key(game) || self.drawn.contains_key(game)
+    }
+
+    /// A game's picture: the one drawn of it, or else its look's.
+    fn of(&self, game: &str) -> Option<Handle<Image>> {
+        self.drawn
+            .get(game)
+            .or_else(|| self.files.get(game))
+            .cloned()
     }
 
     /// The picture of the family's chosen member, or else of any of its members.
     fn for_family(&self, family: &Family, chosen: &str) -> Option<Handle<Image>> {
-        self.0.get(chosen).cloned().or_else(|| {
-            family
-                .members
-                .iter()
-                .find_map(|m| self.0.get(&m.def.id).cloned())
-        })
+        self.of(chosen)
+            .or_else(|| family.members.iter().find_map(|m| self.of(&m.def.id)))
     }
 }
 
@@ -172,7 +191,10 @@ fn load_card_pictures(
             out.insert(id.clone(), server.load(crate::assets::path(file)));
         }
     }
-    commands.insert_resource(CardPictures(out));
+    commands.insert_resource(CardPictures {
+        files: out,
+        drawn: HashMap::new(),
+    });
 }
 
 /// The member of each family chosen on the list (a size, a layout), by the family's id. A family
@@ -1602,7 +1624,15 @@ mod tests {
         let mut pictures = CardPictures::default();
         assert_eq!(pictures.for_family(family, "a"), None);
         let b = Handle::<Image>::default();
-        pictures.0.insert("b".into(), b.clone());
+        pictures.insert("b".into(), b.clone());
+        assert_eq!(pictures.for_family(family, "a"), Some(b.clone()));
+        // A picture drawn of a member is shown in place of its look's.
+        let drawn = Assets::<Image>::default().add(Image::default());
+        pictures.drawn("a".into(), drawn.clone());
+        assert_eq!(pictures.for_family(family, "a"), Some(drawn.clone()));
+        pictures.drawn("b".into(), drawn.clone());
+        assert_eq!(pictures.for_family(family, "b"), Some(drawn));
+        pictures.forget_drawn();
         assert_eq!(pictures.for_family(family, "a"), Some(b));
     }
 

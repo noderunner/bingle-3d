@@ -374,6 +374,9 @@ mod tests {
                 engine: String::new(),
                 clients: Vec::new(),
                 endings: Default::default(),
+                start: None,
+                preview: Default::default(),
+                sample_view: None,
             },
             vec![BotInfo {
                 id: "mcts".into(),

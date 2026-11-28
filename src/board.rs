@@ -1352,6 +1352,62 @@ fn sync_board(
     }
 }
 
+/// A board laid for the picture on its game's card (`card_pictures.rs`): built as the table's
+/// is, with the position's pieces at rest, under a root of its own that is no `BoardRoot`, so
+/// nothing that follows the watched game finds it. The root, and the points its picture is
+/// framed by: the slab's outline at the board's surface, and again as high as its tallest
+/// piece stands.
+pub(crate) fn lay_picture(
+    commands: &mut Commands,
+    (server, meshes, materials): (
+        &AssetServer,
+        &mut Assets<Mesh>,
+        &mut Assets<StandardMaterial>,
+    ),
+    look: Option<&Appearance>,
+    wood: &'static str,
+    table: &Table,
+) -> (Entity, Vec<Vec3>) {
+    let layout = Layout::of(&table.info.board);
+    let mut tools = Tools {
+        server,
+        meshes,
+        materials,
+        look,
+        wood,
+        woodwork: Vec::new(),
+    };
+    let (root, kit) = build_board(commands, &mut tools, table, &layout);
+    let wanted = wanted_pieces(table, &kit, &[]);
+    place_pieces(
+        commands,
+        root,
+        &kit,
+        &layout,
+        (table, &wanted),
+        &[],
+        None,
+        &[],
+    );
+    fill_trays(commands, root, &kit, table, &[], &[]);
+    let tallest = wanted
+        .iter()
+        .map(|at| at.under as f32 * 1e-6 + kit.piece(&at.piece.piece).height)
+        .fold(0.0_f32, f32::max)
+        * kit.scale;
+    let frame = [kit.surface, kit.surface + tallest]
+        .iter()
+        .flat_map(|y| kit.outline.iter().map(|p| Vec3::new(p.x, *y, p.y)))
+        .collect();
+    let footing = kit.footing(layout.pitch);
+    commands.entity(root).remove::<BoardRoot>().insert((
+        kit,
+        footing,
+        Name::new(format!("Picture of {}", table.info.name)),
+    ));
+    (root, frame)
+}
+
 /// Where an unseen cell of a game with no board is: on the table, or on the top of what stands
 /// there (`under`, at the full pitch, scaled by `scale`), so its light is seen.
 fn cell_height(under: f32, scale: f32) -> f32 {
@@ -4698,6 +4754,24 @@ fn change_wood(
     }
 }
 
+/// The kit a piece was made with: its board's, found from the piece up (a board laid for a
+/// card's picture has one too), or else the watched board's.
+#[derive(SystemParam)]
+struct KitOf<'w, 's> {
+    kits: Query<'w, 's, &'static Kit>,
+    watched: Query<'w, 's, &'static Kit, With<BoardRoot>>,
+    parents: Query<'w, 's, &'static ChildOf>,
+}
+
+impl KitOf<'_, '_> {
+    fn of(&self, piece: Entity) -> Option<&Kit> {
+        self.parents
+            .iter_ancestors(piece)
+            .find_map(|up| self.kits.get(up).ok())
+            .or_else(|| self.watched.single().ok())
+    }
+}
+
 /// Dresses each piece of two sides, wherever it was made and whatever it was given: a piece is
 /// made, like any other, as its upper half in its color word's material (or the see-through
 /// one), and here that half is given the material of the side its color has up, and a child the
@@ -4706,7 +4780,7 @@ fn change_wood(
 #[allow(clippy::type_complexity)]
 fn dress_sides(
     mut commands: Commands,
-    kits: Query<&Kit, With<BoardRoot>>,
+    kits: KitOf,
     pieces: Query<
         (
             Entity,
@@ -4718,16 +4792,13 @@ fn dress_sides(
         Changed<MeshMaterial3d<StandardMaterial>>,
     >,
 ) {
-    let Ok(kit) = kits.single() else {
-        return;
-    };
-    let sided: Vec<&PieceKit> = kit.pieces.values().filter(|k| k.sides.is_some()).collect();
-    if sided.is_empty() {
-        return;
-    }
     for (entity, mesh, material, pickable, dressed) in &pieces {
+        let Some(kit) = kits.of(entity) else {
+            continue;
+        };
+        let sided = kit.pieces.values().filter(|k| k.sides.is_some());
         let Some(sides) = sided
-            .iter()
+            .into_iter()
             .find(|k| k.mesh == mesh.0)
             .and_then(|k| k.sides.as_ref())
         else {
@@ -4778,7 +4849,7 @@ fn dress_sides(
 #[allow(clippy::type_complexity)]
 fn dress_parts(
     mut commands: Commands,
-    kits: Query<&Kit, With<BoardRoot>>,
+    kits: KitOf,
     pieces: Query<
         (
             Entity,
@@ -4790,19 +4861,15 @@ fn dress_parts(
         Changed<MeshMaterial3d<StandardMaterial>>,
     >,
 ) {
-    let Ok(kit) = kits.single() else {
-        return;
-    };
-    let with_parts: Vec<&PieceKit> = kit
-        .pieces
-        .values()
-        .filter(|k| !k.parts.is_empty())
-        .collect();
-    if with_parts.is_empty() {
-        return;
-    }
     for (entity, mesh, material, pickable, dressed) in &pieces {
-        let Some(kind) = with_parts.iter().find(|k| k.mesh == mesh.0) else {
+        let Some(kit) = kits.of(entity) else {
+            continue;
+        };
+        let Some(kind) = kit
+            .pieces
+            .values()
+            .find(|k| !k.parts.is_empty() && k.mesh == mesh.0)
+        else {
             continue;
         };
         let seat = kit.dress.get(&material.0.id());
@@ -5323,6 +5390,9 @@ mod tests {
                     engine: String::new(),
                     clients: Vec::new(),
                     endings: Default::default(),
+                    start: None,
+                    preview: Default::default(),
+                    sample_view: None,
                 },
                 game: Game {
                     game_def_id: "g".into(),
@@ -8774,6 +8844,9 @@ piece = "ring"
             engine: String::new(),
             clients: Vec::new(),
             endings: Default::default(),
+            start: None,
+            preview: Default::default(),
+            sample_view: None,
         }
     }
 

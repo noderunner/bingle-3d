@@ -225,6 +225,13 @@ A game's own rules and its players' words keep their terms.
   and in *Games* the cards of the games to start (*New*, with a game's setup when one is picked)
   or the games being played (*Active*). Its `Action` is what every panel's buttons do. The
   interface is blended in linear light: prefer opaque colors to faint see-through ones.
+  The cards' pictures are `CardPictures`: those `src/card_pictures.rs` draws, else a look's
+  `[card.pictures]`. `src/card_pictures.rs`: each game in play drawn for its card, one at a
+  time while no game is open, from the server's sample (`sample`: a card game's `sample_view`,
+  else `preview`, else `start`; none made up), laid as the table lays it
+  (`board::lay_picture`, `card_table::lay_picture`: a root that is no `BoardRoot` or
+  `CardRoot`) on a render layer of its own, framed from the player's side (`frame`) into an
+  image; the camera, its sun and the board go once it has settled.
   `src/families.rs`: the games to start grouped by family, the names of a family and its
   members, and a card's marks and players, with no Bevy in it. `src/game_panel.rs`: the panel
   beside a watched game: what the seat on impulse is asked, in the server's words when its
@@ -374,7 +381,7 @@ A game's own rules and its players' words keep their terms.
   seat's its own side up; `src/sides.rs`, no Bevy systems, which half is which and how one
   changing hands is turned over, `board::dress_sides` and `flip_pieces` drawing it); what a
   seat's pieces and goal edges are made of, a seat's paint in the panels (`seats.<color>.paint`), the picture on its
-  card in the main screen, sounds of its own as it is played in place of every game's
+  card in the main screen where the client draws none (`[card.pictures]`), sounds of its own as it is played in place of every game's
   (`[sounds]`), parts of its model in materials of their own (`parts`: an engraving's paint,
   every seat's alike; or a seat's own for a part, `seats.<word>.parts`: a ring's trim, gold on
   one seat's and silver on another's; a part given neither is of the piece's own material;

@@ -267,6 +267,8 @@ pub enum Request {
     Games { query: GameQuery, asked: u64 },
     /// What setting up a game of this needs (its seats, the bots).
     Setup { game_def_id: String },
+    /// A game as the rules see it, for the picture on its card (`card_pictures.rs`).
+    GameInfo { game_def_id: String },
     /// Sign in to an account: the handle and the password.
     SignIn { handle: String, password: String },
     /// The second step of signing in, with what the first answered.
@@ -489,6 +491,10 @@ enum Reply {
     Setup {
         game_def_id: String,
         result: Result<Box<(GameInfo, Vec<BotInfo>)>, Problem>,
+    },
+    GameInfo {
+        game_def_id: String,
+        result: Result<Box<GameInfo>, Problem>,
     },
     SignIn(Result<SignIn, Problem>),
     /// A setup file's sign-in code was tried. `notice` is what the player should know of the
@@ -1103,6 +1109,10 @@ fn handle(
             result: session.game_setup(&game_def_id).map(Box::new),
             game_def_id,
         }),
+        Request::GameInfo { game_def_id } => Some(Reply::GameInfo {
+            result: session.game_def(&game_def_id).map(Box::new),
+            game_def_id,
+        }),
         Request::SignIn { handle, password } => {
             Some(Reply::SignIn(session.sign_in(&handle, &password)))
         }
@@ -1254,6 +1264,14 @@ type Screens<'w> = (
 );
 
 // A system: each resource it fills is a parameter.
+/// What a reply may change of the looks: a look the server offers, and the pictures on the
+/// games' cards.
+type Looks<'w> = (
+    Option<ResMut<'w, Downloads>>,
+    Option<Res<'w, crate::appearance::Appearances>>,
+    Option<ResMut<'w, crate::card_pictures::Samples>>,
+);
+
 #[allow(clippy::too_many_arguments)]
 pub fn poll_network(
     net: Res<Net>,
@@ -1266,10 +1284,7 @@ pub fn poll_network(
     mut call: ResMut<DirectCalling>,
     mut voice: ResMut<VoiceChat>,
     (screen, mut login, mut link): Screens,
-    (mut downloads, appearances): (
-        Option<ResMut<Downloads>>,
-        Option<Res<crate::appearance::Appearances>>,
-    ),
+    (mut downloads, appearances, mut samples): Looks,
 ) {
     let on_login = screen.as_deref() == Some(&Screen::Login);
     let replies = net.replies.lock().unwrap_or_else(|e| e.into_inner());
@@ -1425,6 +1440,14 @@ pub fn poll_network(
                             list.problem = Some(problem);
                         }
                     }
+                }
+            }
+            Ok(Reply::GameInfo {
+                game_def_id,
+                result,
+            }) => {
+                if let Some(samples) = samples.as_mut() {
+                    samples.answered(game_def_id, result.map(|info| *info));
                 }
             }
             Ok(Reply::Setup {
@@ -1926,6 +1949,9 @@ pub(crate) mod tests {
                 engine: String::new(),
                 clients: Vec::new(),
                 endings: Default::default(),
+                start: None,
+                preview: Default::default(),
+                sample_view: None,
             },
             game: Game {
                 game_def_id: "g".into(),

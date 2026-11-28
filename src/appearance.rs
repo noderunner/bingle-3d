@@ -27,7 +27,9 @@
 //! - `bowls`: a bowl of its stones for each seat, beside the board: the bowl's model, the heap of
 //!   stones in it, and the material the bowl is made of;
 //! - `card.pictures.<game id>`: the picture on the game's card in the main screen's list (an
-//!   image under `pictures/`); a game without one has a blank space there;
+//!   image under `pictures/`), for a game the client does not draw one of (`card_pictures.rs`:
+//!   the server sends nothing to draw it from, or the look is a server's and only its picture
+//!   has been fetched yet); a game with neither has a blank space there;
 //! - `tints.<key>`: how a position the view tints with a key of the game's legend is drawn
 //!   (`tints.rs`): a `piece` of this file laid on it (a tile), or a `stamp` of a material
 //!   printed on it. A key without one is not drawn;
@@ -468,7 +470,8 @@ pub struct ScoreLook {
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CardLook {
-    /// The card's picture, by game id: a file of the client's.
+    /// The card's picture, by game id: a file of the client's, shown where the client draws
+    /// none (`card_pictures.rs`).
     #[serde(default)]
     pub pictures: BTreeMap<String, String>,
 }
@@ -1591,15 +1594,12 @@ mod tests {
     }
 
     #[test]
-    fn games_on_a_square_of_points_have_a_picture_and_others_none() {
+    fn the_clients_own_looks_name_no_card_picture_since_it_draws_them() {
         let all = Appearances::built_in();
-        for id in ["go-9x9", "go-13x13", "go-19x19", "gomoku", "pente"] {
-            let picture = all.card_picture(id).unwrap_or_else(|| panic!("{id}"));
-            assert!(assets::exists(picture), "{id}: {picture}");
+        for look in &all.0 {
+            assert!(look.card.pictures.is_empty(), "{:?}", look.games);
         }
-        // A hexagonal board of points would be misdrawn by a square one's picture.
-        assert_eq!(all.card_picture("meridians"), None);
-        assert_eq!(all.card_picture("hex-11"), None);
+        assert_eq!(all.card_picture("go-9x9"), None);
         assert_eq!(all.card_picture("no-such-game"), None);
     }
 
