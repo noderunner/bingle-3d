@@ -28,6 +28,15 @@ pub struct UiFonts {
 }
 
 impl UiFonts {
+    /// Fonts that are never loaded, for a test's app that builds text without drawing it.
+    #[cfg(test)]
+    pub fn for_test() -> Self {
+        UiFonts {
+            regular: Handle::default(),
+            semibold: Handle::default(),
+        }
+    }
+
     pub fn regular(&self, px: f32) -> TextFont {
         TextFont {
             font: self.regular.clone().into(),

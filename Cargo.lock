@@ -2129,7 +2129,7 @@ dependencies = [
 
 [[package]]
 name = "bingle-3d"
-version = "0.0.2"
+version = "0.0.0-dev"
 dependencies = [
  "bevy",
  "bevy_mod_openxr",

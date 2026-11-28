@@ -1578,9 +1578,20 @@ Settled 2026-11-20, with the maintainer:
 
 Settled 2026-11-21, with the maintainer:
 
-11. **Releases are cut by tags, with builds for Windows, Linux and the Steam Frame.** Pushing
-    `vX.Y.Z` (Cargo.toml's version) runs `.github/workflows/release.yml`, which builds the three
-    with the `vr` feature and publishes them as a GitHub release; a merge cuts nothing. Linux
+11. **Every merge into main is a release, with builds for Windows, Linux and the Steam
+    Frame** (changed 2026-11-28, #125: until then a tag pushed by hand cut one, and a merge
+    nothing). `.github/workflows/release.yml` gives the merge the next patch of Cargo.toml's
+    major and minor (`scripts/release-version.sh`: one more than the newest `v*` tag of those,
+    or 0), tags it, builds the three with the `vr` feature and that version
+    (`scripts/release-stamp.sh`, for the build alone: nothing is committed back to main, which
+    would put open branches in conflict over `Cargo.lock`) and publishes them as a GitHub
+    release. Cargo.toml says `MAJOR.MINOR.0-dev`; major and minor are raised there by hand, in
+    a pull request. The client shows its version at the foot of the login screen and the
+    escape menu (`src/version.rs`), so a player can match it to the version Bingle's logo menu
+    offers (from the release's folder and its `release.json`; Bingle offers what its operator
+    puts there, and fetches nothing). The version job runs one merge at a time and tags before
+    building, so a merge whose builds fail leaves a tag with no release, and the next merge
+    goes on from it; a run again of the failed jobs keeps its version. Linux
     is built on the oldest supported Ubuntu (glibc 2.35) and ships the OpenXR loader beside
     the binary, found through its runpath (`$ORIGIN/lib`); Windows links the loader in. The
     Frame's build is cross-compiled against Valve's Steam Runtime 4 arm64 SDK sysroot, pinned
