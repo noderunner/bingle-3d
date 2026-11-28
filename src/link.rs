@@ -7,10 +7,10 @@
 //! ```
 //!
 //! **A link is hostile input**: any page can offer one, to any server, with anything in it.
-//! [`Link::parse`] accepts exactly the contract's form and refuses the whole link for anything
-//! else; nothing in a link ever becomes a command-line option or reaches a shell. What to do
-//! with a link that parses, given what this client holds for its server, is [`decide`]. No Bevy
-//! in it. **Never log a link or its code**: [`Link`]'s `Debug` leaves the code out.
+//! [`Link::parse`] accepts exactly the contract's form (and the `/` Windows puts after the
+//! action, `bingle-3d://join/?…`) and refuses the whole link for anything else; nothing in a
+//! link ever becomes a command-line option or reaches a shell. What to do with a link that
+//! parses, given what this client holds for its server, is [`decide`]. No Bevy in it. **Never log a link or its code**: [`Link`]'s `Debug` leaves the code out.
 
 use std::fmt;
 use std::net::{Ipv4Addr, Ipv6Addr};
@@ -163,6 +163,12 @@ impl Link {
         } else {
             return Err(LinkError::Action);
         };
+        // Windows hands the program a link with a `/` put between its action and its
+        // parameters (`bingle-3d://join/?…`), which no page writes: that one `/` is no path.
+        let rest = rest
+            .strip_prefix('/')
+            .filter(|query| query.starts_with('?'))
+            .unwrap_or(rest);
         if rest.starts_with('/') {
             return Err(LinkError::Path);
         }
@@ -522,6 +528,31 @@ mod tests {
         assert_eq!(link.code, None, "a link without a code works");
     }
 
+    /// Windows 11 hands the program the page's link with a `/` after its action (#126).
+    #[test]
+    fn the_slash_windows_puts_after_the_action_is_no_path() {
+        for (written, handed) in [
+            (
+                format!(
+                    "bingle-3d://join?server=https%3A%2F%2Fgames.example.com&room=K7MQ2X&code={CODE}"
+                ),
+                format!(
+                    "bingle-3d://join/?server=https%3A%2F%2Fgames.example.com&room=K7MQ2X&code={CODE}"
+                ),
+            ),
+            (
+                "bingle-3d://watch?server=http%3A%2F%2F127.0.0.1%3A8080&room=K7MQ2X".to_string(),
+                "bingle-3d://WATCH/?server=http%3A%2F%2F127.0.0.1%3A8080&room=K7MQ2X".to_string(),
+            ),
+        ] {
+            assert_eq!(
+                parse(&handed).unwrap(),
+                parse(&written).unwrap(),
+                "{handed}"
+            );
+        }
+    }
+
     #[test]
     fn order_does_not_matter_and_each_value_is_decoded() {
         let link = parse(&format!(
@@ -557,8 +588,11 @@ mod tests {
             // User info, a port or a path after the action.
             (format!("bingle-3d://ana@join?{ok}"), LinkError::UserInfo),
             (format!("bingle-3d://join:80?{ok}"), LinkError::Port),
-            (format!("bingle-3d://join/?{ok}"), LinkError::Path),
+            // The one `/` a system puts before the parameters is no path; any other is.
+            (format!("bingle-3d://join//?{ok}"), LinkError::Path),
             (format!("bingle-3d://join/x?{ok}"), LinkError::Path),
+            (format!("bingle-3d://join/x/?{ok}"), LinkError::Path),
+            ("bingle-3d://join/".to_string(), LinkError::Path),
             // A fragment, even an empty one.
             (format!("bingle-3d://join?{ok}#"), LinkError::Fragment),
             (format!("bingle-3d://join?{ok}#x"), LinkError::Fragment),

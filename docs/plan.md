@@ -1346,7 +1346,10 @@ the maintainer was away, and every choice here is one the maintainer may reverse
   once), and the whole link refused for anything else: another scheme or action, user info, a
   port or a path after the action, a fragment, a parameter not listed or given twice, a missing
   `server` or `room`, a value failing its pattern, over 1024 characters, a raw character the
-  page would have encoded. Its `server` is read by a grammar narrower than the client's address
+  page would have encoded. The one `/` Windows 11 puts between the action and the parameters
+  as it hands the program a link (`bingle-3d://join/?…`; the page never writes it) is no path
+  (2026-11-28, #126, which found every link from Windows refused; bingle#403 asks for the
+  contract to say so). Its `server` is read by a grammar narrower than the client's address
   rule (`https://host[:port]`, `http://` to `localhost`, `127.0.0.0/8` or `[::1]` only; a name of
   letters, digits and dashes, or an address written as an address), then by that rule, and the
   two must agree. A message about a link never repeats it, and its `Debug` leaves the code out.
