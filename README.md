@@ -87,8 +87,9 @@ escape menu (Esc) comes back to it and turns auto-login off.
 
 Once connected, the main screen is laid out as Bingle's web page: tabs (only *Games* works yet;
 *Puzzles*, *Ratings*, *Tournaments* and *Global Chat* are shown greyed), and in *Games* a choice
-of *New* (a card for each game, with its picture, marks such as *Beta* or *Prototype*, and how
-many play it; click one to set it up) or *Active* (the games being played or waiting for
+of *New* (a card for each game, with a picture of the game in play that the client draws from
+the server's sample position, marks such as *Beta* or *Prototype*, and how many play it; click
+one to set it up) or *Active* (the games being played or waiting for
 players). Esc opens a menu, on the main screen or in a game: *Resume*, *Main Menu* (back to the
 main screen from a game; the game goes on), *Logout*, *Quit* (to the desktop), and *Settings*,
 *Game Options* and *Profile*, not built yet.
@@ -186,7 +187,7 @@ wood with a dark border, and red checkers for arrows. Blooms' stones are polishe
 jasper and tiger's eye for Warm, lapis lazuli and slate for Cool), each color in a small wooden
 bowl beside the board: click a bowl to take a stone, then click where it goes. What each player
 captures is carried to a small wooden tray in front of them, with a square for every capture the win
-needs. The client needs a Bingle whose API is 1.30 or newer. Games a server builds from its private
+needs. The client needs a Bingle whose API is 1.31 or newer. Games a server builds from its private
 overlay (commercial games, marked `private`) are shown only when the client has their look: one the
 server offers, or one in the private folder.
 

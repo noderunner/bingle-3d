@@ -66,7 +66,7 @@ being changed:
 | JSON | `serde` structs written by hand for the parts of the API we use, tolerant of unknown fields | The API adds fields often; we should not break when it does |
 | Picking | Bevy's built-in picking | Clicks become gestures; gestures narrow the legal selections |
 | Config | `config.toml` in the platform's config directory (server, trusted fingerprints) and `keys.toml` beside it (a guest key per server, owner-only on Linux) | Same places on Linux (XDG) and Windows (`%APPDATA%`); the config can be shared without giving a guest away; a file that cannot be read is reported and never overwritten |
-| API types | checked against the JSON Schema Bingle publishes (`schema/bingle-api-1.30.0.schema.json`): a test builds the smallest and the fullest message the schema allows and reads both | Catches a field that is renamed, required or retyped when the schema is updated |
+| API types | checked against the JSON Schema Bingle publishes (`schema/bingle-api-1.31.0.schema.json`): a test builds the smallest and the fullest message the schema allows and reads both | Catches a field that is renamed, required or retyped when the schema is updated |
 | Voice | `rtc` (webrtc-rs's sans-I/O stack, on *ring*) and `rusty-opus`, on a thread of its own; devices through `cpal`; echo cancellation through `sonora` | Speaks what browsers speak with no async runtime and no aws-lc-rs; sound must leave every 20 ms, which the network thread's blocking calls cannot promise (decision 7) |
 | Text | Fira Sans (SIL OFL), compiled into the binary | Bevy's built-in font is ASCII only, and game names are not ("Hex (11×11)") |
 | Assets | Made by Blender 5.3, run headless from Python scripts (`assets-src/`), from CC0 sources listed with their hashes; the results committed in `assets/` and compiled into the binary | Scripts can be read, reviewed and run again by a person or an agent; a `.blend` file cannot. CC0 ships with no conditions (decision 8) |
@@ -858,10 +858,10 @@ The first hand-made look, Hex's, and the pipeline that makes it, so that more ca
   the *My Games* filter narrows the list to those and adds the ones the server's list leaves out,
   and keeps the free-seat and *Find games* filters as they are (those games are left out while
   either is on). Finished games are not listed.
-- A card's picture is the appearance file's (`[card.pictures]`, by game id), so shared code
-  names no game; a game without one has a blank square. Go, Gomoku and Pente show a teak board of
-  lines with slate and shell stones, rendered by the pipeline (`cards` step); Meridians, on a
-  hexagonal board, has none yet, rather than a square board's.
+- A card's picture is the game in play, drawn by the client (*The games' pictures*, below,
+  2026-11-28, #68). Before that it was the appearance file's (`[card.pictures]`), which only Go,
+  Gomoku and Pente had (a board the pipeline rendered); that key is now the picture of a game the
+  client does not draw.
 - In a game, Esc opens the escape menu (`escape_menu.rs`): *Resume*, *Main Menu* (as the game
   panel's *Back*: the game goes on at the server), *Settings*, *Game Options* and *Profile*
   (greyed until built) and *Quit*. It covers the window, so clicks reach neither the board nor
@@ -1431,6 +1431,46 @@ each choice here is the issue's first suggestion, and one the maintainer may rev
   forward (`AllowSetForegroundWindow`) before handing over; else the taskbar button flashes.
   Wayland: a program cannot raise itself; the compositor is asked for attention
   (xdg-activation), which most show as a flash or a notice, and the question waits in the window.
+
+### The games' pictures (2026-11-28, #68)
+
+The pictures on the main screen's cards (the *New* gallery's, and the larger one in a game's
+setup) show each game in play, drawn by the client with its own models and materials
+(`card_pictures.rs`), as the plan on the issue said.
+
+- **The server's sample, never one made up here.** A card game (a patience, or a game whose
+  look has `[cards]`) is its `sample_view` laid out as its table lays it
+  (`card_table::lay_picture`); a game that starts empty its `preview` (API 1.31, Bingle's ADR
+  0164, with its `start`'s reserves); any other its `start`. A game with none of them, or a card
+  game with no table look, is not drawn, nor is a game whose look the server offers before the
+  whole look is here (it would be drawn in the standard look the table does not show it in):
+  such a card shows its look's `[card.pictures]` if it names one, else the blank square, as
+  before. So an appearance file from a server or a pack that names a picture keeps working; the
+  client's own files name none any more, and the pipeline's `cards` step and its picture are gone.
+- **Drawn once, one game at a time, while no game is open.** The definition is asked for one
+  game at a time (`Request::GameInfo`, the next while one is drawn). Its board is built as the
+  table builds it (`board::lay_picture`: the slab, its pieces at rest, bowls and trays; not what
+  the systems that follow the watched game add, such as the supply beside it or a view's
+  tints) under a root of its own that is not the watched board's, on render layer 6
+  (`Propagate<RenderLayers>`), with a sun of its own on that layer. The camera is from the
+  player's side at the table camera's angle, 30° across, framing the slab's outline with a
+  margin (`frame`), with the default effects and the environment's sky, whatever the *Graphics*
+  page says, into a 440 × 440 image. Once everything it draws has loaded and the renderer has no
+  pipeline waiting to compile, twelve frames more let TAA settle; then the camera, the sun and the
+  board go, and the image is the card's. A game opened meanwhile takes the unfinished one down,
+  to be drawn again after. The pictures' meshes and materials are kept until all are drawn, so a
+  texture is read and given its mipmaps once, not again for each picture that has it.
+- **Each member its own**, so the picture changes with the size chip; each family's default
+  member is drawn first, in the gallery's order, then the others. An *Active* game shows no
+  picture of its own position. Another server's pictures are drawn anew.
+- **Measured** (the debug build, on the maintainer's GPU under gamescope's headless backend at
+  1280 × 720, a scratch server with 54 games): with the gallery on screen the frame rate is 60
+  before and after (gamescope paces it), the GPU's work a frame 1.6 ms before and 2.2 ms after on
+  average (0.12 and 0.25 ms of it the interface's, its pictures now images), in the noise of the
+  card's clocks. While they are drawn: about 15 frames each, the gallery's 22 in about 10 s after
+  connecting and all 54 in 19 s. A texture loaded for the first time (the first board, the
+  minerals, the card faces) still holds one frame up by 0.2 to 0.65 s while its mipmaps are made
+  (`textures.rs`), as opening that game would. So the fallback, a pipeline step, is not needed.
 
 ### After that
 

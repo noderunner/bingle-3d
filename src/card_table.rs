@@ -727,7 +727,7 @@ fn sync_cards(
         for (old, _) in &roots {
             commands.entity(old).despawn();
         }
-        let fresh = build(
+        let (root, data, frame, edge) = build(
             &mut commands,
             table,
             look(table).and_then(|l| l.cards.clone()),
@@ -735,8 +735,10 @@ fn sync_cards(
             &server,
             &mut meshes,
             &mut materials,
-            &mut built,
         );
+        commands.insert_resource(BoardEdge(edge));
+        built.write(frame);
+        let fresh = (root, data);
         let now = time.elapsed_secs();
         let deals = (&dealing_look, &mut *dealing, now);
         return place_fresh(&mut commands, table, fresh, &server, &mut materials, deals);
@@ -1007,11 +1009,50 @@ fn place_fresh(
     (look, dealing, now): (&DealingLook, &mut Dealing, f32),
 ) {
     let layout = data.layout.clone();
-    let captions = table.state.state.card_captions();
     let piles = piles(&table.state.state, &layout, data.by_look.as_ref());
     let mut laid: Vec<(Entity, &str, usize, Transform)> = Vec::new();
-    for (zone, pile) in &piles {
-        let rests = layout.lie_towards(
+    for (zone, i, card, whole, rest) in lay(
+        commands,
+        table,
+        (root, &mut data),
+        &piles,
+        server,
+        materials,
+    ) {
+        commands.entity(whole).insert((
+            CardAt {
+                key: key(zone, i, card),
+                zone: zone.to_string(),
+                from_top: piles[zone].len() - i,
+                shown: card.shown(),
+                known: !card.id.is_empty(),
+            },
+            PileOf(zone.to_string()),
+            Rest(rest),
+        ));
+        laid.push((whole, zone, i, rest));
+    }
+    let start = table.state.status == "active" && table.state.move_seq == 0;
+    if start && look.deal && !laid.is_empty() && !dealing.shown_start(&table.room_code) {
+        deal_start(commands, table, &layout, &piles, &laid, look, dealing, now);
+    }
+    commands.entity(root).insert(data);
+}
+
+/// Each card of the piles spawned where it lies, under `root`: its pile, its place in it, the
+/// card, its entity and its rest.
+fn lay<'a>(
+    commands: &mut Commands,
+    table: &Table,
+    (root, data): (Entity, &mut CardRoot),
+    piles: &'a BTreeMap<String, Vec<CardOnTable>>,
+    server: &AssetServer,
+    materials: &mut Assets<StandardMaterial>,
+) -> Vec<(&'a str, usize, &'a CardOnTable, Entity, Transform)> {
+    let captions = table.state.state.card_captions();
+    let mut out = Vec::new();
+    for (zone, pile) in piles {
+        let rests = data.layout.lie_towards(
             zone,
             &ups(pile),
             &towards(table, &captions, data.viewer, zone),
@@ -1028,25 +1069,50 @@ fn place_fresh(
                 card,
                 rests[i],
             );
-            commands.entity(whole).insert((
-                CardAt {
-                    key: key(zone, i, card),
-                    zone: zone.clone(),
-                    from_top: pile.len() - i,
-                    shown: card.shown(),
-                    known: !card.id.is_empty(),
-                },
-                PileOf(zone.clone()),
-                Rest(rests[i]),
-            ));
-            laid.push((whole, zone, i, rests[i]));
+            out.push((zone.as_str(), i, card, whole, rests[i]));
         }
     }
-    let start = table.state.status == "active" && table.state.move_seq == 0;
-    if start && look.deal && !laid.is_empty() && !dealing.shown_start(&table.room_code) {
-        deal_start(commands, table, &layout, &piles, &laid, look, dealing, now);
-    }
-    commands.entity(root).insert(data);
+    out
+}
+
+/// A card game's table laid for the picture on its card (`card_pictures.rs`): the cloth and
+/// the cards as they lie, as a game opened would have them, under a root that is no
+/// `CardRoot`, so nothing that follows the watched game finds it. The root, and the points its
+/// picture is framed by: the corners of what the table's camera frames.
+pub(crate) fn lay_picture(
+    commands: &mut Commands,
+    (server, meshes, materials): (
+        &AssetServer,
+        &mut Assets<Mesh>,
+        &mut Assets<StandardMaterial>,
+    ),
+    look: Option<&Appearance>,
+    table: &Table,
+) -> (Entity, Vec<Vec3>) {
+    let by_look = look.and_then(|l| l.cards.clone());
+    let (root, mut data, frame, _) =
+        build(commands, table, by_look, false, server, meshes, materials);
+    let piles = piles(&table.state.state, &data.layout, data.by_look.as_ref());
+    lay(
+        commands,
+        table,
+        (root, &mut data),
+        &piles,
+        server,
+        materials,
+    );
+    commands
+        .entity(root)
+        .insert(Name::new(format!("Picture of {}", table.info.name)));
+    let half = frame.size / 2.0;
+    let corners = [(-1.0, -1.0), (-1.0, 1.0), (1.0, 1.0), (1.0, -1.0)]
+        .iter()
+        .map(|(x, z)| {
+            let at = frame.middle + Vec2::new(x * half.x, z * half.y);
+            Vec3::new(at.x, BASE, at.y)
+        })
+        .collect();
+    (root, corners)
 }
 
 /// The cards just laid (each its entity, pile, place in it and rest) gathered into the deck,
@@ -1212,8 +1278,7 @@ fn build(
     server: &AssetServer,
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<StandardMaterial>,
-    built: &mut MessageWriter<BoardBuilt>,
-) -> (Entity, CardRoot) {
+) -> (Entity, CardRoot, BoardBuilt, Vec<Vec2>) {
     let seen_from = by_look
         .as_ref()
         .filter(|l| l.seated())
@@ -1339,11 +1404,10 @@ fn build(
             Vec2::new(half.x, -half.y),
         ]
     };
-    commands.insert_resource(BoardEdge(edge));
     // Framed as dealt, with room for the columns to grow by half their reach: a long one
     // reaches beyond the picture rather than every deal being seen from afar.
     let unused = layout.room / 2.0;
-    built.write(if layout.round {
+    let frame = if layout.round {
         // Seen from the player's own seat: nearer their hand than the far side, and clear of
         // the game's panel at the left.
         BoardBuilt {
@@ -1355,7 +1419,7 @@ fn build(
             size: cloth_size - Vec2::Y * unused,
             middle: Vec2::Y * -unused / 2.0,
         }
-    });
+    };
     let looks = Looks::new(server, materials);
     (
         root,
@@ -1369,6 +1433,8 @@ fn build(
             seq: table.state.move_seq,
             waiting: table.state.status == "waiting",
         },
+        frame,
+        edge,
     )
 }
 

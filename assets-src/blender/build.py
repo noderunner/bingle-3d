@@ -23,7 +23,6 @@ STEPS = [
     "woods",
     "stones",
     "engraving",
-    "cards",
     "surfaces",
     "tableware",
     "chessmen",

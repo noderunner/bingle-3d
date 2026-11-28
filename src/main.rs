@@ -12,6 +12,7 @@ mod browser;
 mod call;
 mod camera;
 mod card_layout;
+mod card_pictures;
 mod card_table;
 mod chess_clock;
 mod choice_grid;
@@ -311,6 +312,7 @@ fn main() -> AppExit {
                 board::BoardPlugin,
                 board::WarmBoardsPlugin,
                 card_table::CardTablePlugin,
+                card_pictures::CardPicturesPlugin,
                 hand_strip::HandStripPlugin,
                 (
                     choice_grid::ChoiceGridPlugin,
