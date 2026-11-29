@@ -152,6 +152,11 @@ const GAMES: &[(&[&str], Colors)] = &[
         ],
         &[(1, "white"), (2, "black")],
     ),
+    // Grey is the neutral stack's, which no seat plays (`extra_colors`).
+    (
+        &["tumbleweed", "tumbleweed-6", "tumbleweed-11"],
+        &[(1, "red"), (2, "white"), (3, "grey")],
+    ),
 ];
 
 /// A paint, in sRGB.
