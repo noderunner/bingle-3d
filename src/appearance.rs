@@ -22,7 +22,9 @@
 //!   than in its spaces (the default, `cells`); `table` for one played on the table itself, with
 //!   no board, its positions unseen until lit. The web page's `style: points` and `style: free`
 //!   are its own choice of the same; the API does not say it. `board.marks.<game id>`: positions marked on that
-//!   game's board, as a Go board's star points are. `board.margin`: a wider margin of wood
+//!   game's board, as a Go board's star points are: each a position's id (a dot cut as the lines
+//!   are), or `{ at, material, ring }`, a dot of a material of this file's with, if it says, a
+//!   thin ring round it of another (where a count that wins is reached). `board.margin`: a wider margin of wood
 //!   round the positions, in their spacing (room for a score kept on it);
 //! - `bowls`: a bowl of its stones for each seat, beside the board: the bowl's model, the heap of
 //!   stones in it, and the material the bowl is made of;
@@ -69,6 +71,8 @@
 //!   on sides, and the choices clicks on them make (a team picked by its members);
 //! - `panel.counters`: the view's counters of each seat shown under its name in the game's
 //!   panel (a score, tricks taken).
+//! - `play.lit`: the actions whose selections' positions are always lit, whether the player
+//!   lights the legal moves or not (a ring that may be removed, on a table with no board).
 //!
 //! - `format`: the format of appearance file it is written in ([`FORMAT`]), which a look a
 //!   server offers must say (`downloads.rs`): one written for a later format is left out.
@@ -96,7 +100,9 @@ use crate::net::api::SeatDef;
 ///   that says `colour` is still read; a client that reads only 1 leaves a file of 2 out.
 /// - 3: `bag` (2026-11-29): a client that reads only 2 would refuse the key, and draw the game
 ///   with nothing its seats drew.
-pub const FORMAT: u32 = 3;
+/// - 4: `[play] lit`, and a mark of `board.marks` that is a table with a `material` and a
+///   `ring` of its own (2026-11-29): a client that reads only 3 would refuse both.
+pub const FORMAT: u32 = 4;
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -158,6 +164,9 @@ pub struct Appearance {
     /// What the game's panel shows of each seat.
     #[serde(default)]
     pub panel: PanelLook,
+    /// How playing a seat is shown.
+    #[serde(default)]
+    pub play: PlayLook,
     /// Read from the private folder (`assets::read_private`): its games are shown when the
     /// server marks them private.
     #[serde(skip)]
@@ -258,6 +267,15 @@ fn one_or_several<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>,
 pub struct PanelLook {
     #[serde(default)]
     pub counters: Vec<String>,
+}
+
+/// How playing a seat is shown: the actions whose selections' positions are always lit (by
+/// the selection's `action`), as they are when the player lights the legal moves (`L`).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlayLook {
+    #[serde(default)]
+    pub lit: Vec<String>,
 }
 
 /// A card game's table as this file lays it out: its piles, the choices clicks on them make,
@@ -524,7 +542,7 @@ pub struct BoardLook {
     /// Positions marked on the board with a dot, by game id (a file may be for several games,
     /// each its own size).
     #[serde(default)]
-    pub marks: BTreeMap<String, Vec<String>>,
+    pub marks: BTreeMap<String, Vec<Mark>>,
     /// The cells in two materials by turns, as a chessboard's: the first for the corner nearest
     /// the player on the left and every other cell from there, the second for the rest.
     pub squares: Option<[String; 2]>,
@@ -557,8 +575,52 @@ pub enum Passage {
 
 impl BoardLook {
     /// The positions marked on this game's board.
-    pub fn marks(&self, game: &str) -> &[String] {
+    pub fn marks(&self, game: &str) -> &[Mark] {
         self.marks.get(game).map_or(&[], Vec::as_slice)
+    }
+}
+
+/// A position marked on the board with a dot: in the groove's material, as the lines are cut,
+/// unless it has a material of its own, and with a thin ring round it if it says, of another.
+/// Written as the position's id alone, or as a table, `{ at, material, ring }`.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(from = "MarkForm")]
+pub struct Mark {
+    pub at: String,
+    pub material: Option<String>,
+    pub ring: Option<String>,
+}
+
+/// A mark as a file writes it.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum MarkForm {
+    At(String),
+    Own(OwnMark),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OwnMark {
+    at: String,
+    material: Option<String>,
+    ring: Option<String>,
+}
+
+impl From<MarkForm> for Mark {
+    fn from(form: MarkForm) -> Self {
+        match form {
+            MarkForm::At(at) => Mark {
+                at,
+                material: None,
+                ring: None,
+            },
+            MarkForm::Own(m) => Mark {
+                at: m.at,
+                material: m.material,
+                ring: m.ring,
+            },
+        }
     }
 }
 
@@ -1010,6 +1072,13 @@ impl Appearance {
             && !self.pieces.contains_key(&score.piece)
         {
             out.push(format!("score: no piece {}", score.piece));
+        }
+        for (game, marks) in &self.board.marks {
+            for name in marks.iter().flat_map(|m| m.material.iter().chain(&m.ring)) {
+                if !self.materials.contains_key(name) {
+                    out.push(format!("board: a mark of {game}: no material {name}"));
+                }
+            }
         }
         if self.board.margin.is_some_and(|m| !(0.5..=4.0).contains(&m)) {
             out.push("board: a margin from 0.5 to 4".into());
@@ -1695,7 +1764,16 @@ mod tests {
     #[test]
     fn a_go_board_has_its_star_points_for_its_size() {
         let all = Appearances::built_in();
-        let marks = |id: &str| all.for_game(id).unwrap().board.marks(id).to_vec();
+        let marks = |id: &str| -> Vec<String> {
+            let look = all.for_game(id).unwrap();
+            let marks = look.board.marks(id);
+            assert!(
+                marks
+                    .iter()
+                    .all(|m| m.material.is_none() && m.ring.is_none())
+            );
+            marks.iter().map(|m| m.at.clone()).collect()
+        };
         assert_eq!(marks("go-9x9").len(), 5);
         assert_eq!(marks("go-13x13").len(), 5);
         assert_eq!(marks("go-19x19").len(), 9);
@@ -1708,6 +1786,61 @@ mod tests {
                 .marks("hex-11")
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn a_mark_is_a_position_or_one_with_a_material_and_a_ring_of_the_files() {
+        let look = |marks: &str| {
+            Appearance::parse(&format!(
+                "format = {FORMAT}\ngames = [\"t\"]\n[board.marks]\nt = [{marks}]\n\
+                 [materials.chalk]\ntint = [0.9, 0.9, 0.9]\n\
+                 [materials.gold]\ntint = [1.0, 0.8, 0.4]\nmetallic = 1.0\n"
+            ))
+        };
+        let a = look(
+            "\"a1\", { at = \"b1\", material = \"chalk\" }, \
+             { at = \"c1\", material = \"chalk\", ring = \"gold\" }",
+        )
+        .unwrap();
+        assert!(a.problems().is_empty(), "{:?}", a.problems());
+        let said: Vec<_> = a
+            .board
+            .marks("t")
+            .iter()
+            .map(|m| (m.at.as_str(), m.material.as_deref(), m.ring.as_deref()))
+            .collect();
+        assert_eq!(
+            said,
+            [
+                ("a1", None, None),
+                ("b1", Some("chalk"), None),
+                ("c1", Some("chalk"), Some("gold"))
+            ]
+        );
+        let unmade = look("{ at = \"a1\", ring = \"brass\" }")
+            .unwrap()
+            .problems();
+        assert!(
+            unmade.iter().any(|p| p.contains("no material brass")),
+            "{unmade:?}"
+        );
+        assert!(
+            look("{ at = \"a1\", glow = true }").is_err(),
+            "an unknown key"
+        );
+        assert!(
+            look("{ material = \"chalk\" }").is_err(),
+            "a mark is somewhere"
+        );
+    }
+
+    #[test]
+    fn a_look_may_say_which_actions_are_always_lit() {
+        let plain = Appearance::parse("games = [\"t\"]").unwrap();
+        assert!(plain.play.lit.is_empty());
+        let a = Appearance::parse("games = [\"t\"]\n[play]\nlit = [\"remove\"]\n").unwrap();
+        assert_eq!(a.play.lit, ["remove"]);
+        assert!(Appearance::parse("games = [\"t\"]\n[play]\nglow = [\"remove\"]\n").is_err());
     }
 
     #[test]

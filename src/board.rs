@@ -39,7 +39,7 @@ use bevy::picking::Pickable;
 use bevy::picking::mesh_picking::ray_cast::SimplifiedMesh;
 use bevy::prelude::*;
 
-use crate::appearance::{self, Appearance, Appearances, PieceLook, PlayOn, Stands};
+use crate::appearance::{self, Appearance, Appearances, Mark, PieceLook, PlayOn, Stands};
 use crate::assets;
 use crate::drag::{Drag, Dragging, Source};
 use crate::hand::{BoardEdge, Carry, HandPlugin, Hands, Held, LIFT, PointerOnBoard, Rest, Route};
@@ -169,6 +169,10 @@ const LINE_WIDTH: f32 = 0.035;
 const EDGE_LINE_WIDTH: f32 = 0.07;
 /// A marked position's dot (a Go board's star points), across, in pitches.
 const MARK_SIZE: f32 = 0.2;
+/// The middle of a mark's ring from the mark's, and half its width, in pitches: clear of the
+/// dot, well inside the last move's ring and thinner than it.
+const MARK_RING: f32 = 0.2;
+const MARK_RING_HALF: f32 = 0.02;
 /// How far over the board a point a click lands on lies, so it is picked before the board.
 const POINT_RAISE: f32 = 0.0003;
 /// A portal opening on a point: a disc this far out from it, in pitches, as wide as a stone.
@@ -700,6 +704,9 @@ struct Kit {
     surface: f32,
     /// The kind of piece what a move aims is shown as, if the game's look says.
     aimed: Option<String>,
+    /// The actions whose selections' positions are always lit, where the game's look says
+    /// (`[play] lit`): lit whether the player lights the legal moves or not.
+    always_lit: Vec<String>,
     /// The kind of piece a move of each kind leaves where it started, where the game's look
     /// says (a disc dropped in a ring that moves on).
     leaves: HashMap<String, String>,
@@ -2275,28 +2282,57 @@ fn build_board(
         }
     }
 
-    // Marked positions (a Go board's star points): dots cut as the lines are.
-    let marked: Vec<Vec2> = tools
+    // Marked positions (a Go board's star points): dots cut as the lines are, or each of a
+    // material of its look's, a thin ring round it where the look says.
+    let marks = tools
         .look
         .map(|l| l.board.marks(&table.info.id))
-        .unwrap_or_default()
-        .iter()
-        .filter_map(|id| layout.centres.get(id))
-        .map(|c| Vec2::new(c.x, c.z))
-        .collect();
-    if !marked.is_empty() {
-        // A round spot's corners are 0.3 of its size from its middle.
-        let dot = slab::cell_corners(CellShape::Spot, pitch * MARK_SIZE / 0.6);
-        let ink = tools.material(&look::groove());
+        .unwrap_or_default();
+    let (dots, rings) = mark_groups(marks, |id| {
+        layout.centres.get(id).map(|c| Vec2::new(c.x, c.z))
+    });
+    // A round spot's corners are 0.3 of its size from its middle.
+    let dot = slab::cell_corners(CellShape::Spot, pitch * MARK_SIZE / 0.6);
+    let own = tools.look;
+    let spec = |name: Option<&String>| {
+        own.and_then(|l| l.material(name))
+            .cloned()
+            .unwrap_or_else(look::groove)
+    };
+    for (name, at) in dots {
+        let ink = tools.material(&spec(name.as_ref()));
         commands.spawn((
-            Name::new("Marks"),
+            Name::new(match &name {
+                Some(n) => format!("Marks of {n}"),
+                None => "Marks".into(),
+            }),
             Mesh3d(tools.meshes.add(look::world_uvs(
-                slab::flat_cells(&marked, &dot, surface.height() + 0.00015),
+                slab::flat_cells(&at, &dot, surface.height() + 0.00015),
                 Vec3::ZERO,
             ))),
             MeshMaterial3d(ink),
             ChildOf(root),
         ));
+    }
+    if !rings.is_empty() {
+        // Thinner than the last move's ring, and unlit: inlaid, half of it under the surface.
+        let ring = tools.meshes.add(Torus::new(
+            pitch * (MARK_RING - MARK_RING_HALF),
+            pitch * (MARK_RING + MARK_RING_HALF),
+        ));
+        for (name, at) in rings {
+            let metal = tools.material(&spec(Some(&name)));
+            for c in at {
+                commands.spawn((
+                    Name::new(format!("Mark's ring of {name}")),
+                    Mesh3d(ring.clone()),
+                    MeshMaterial3d(metal.clone()),
+                    Transform::from_xyz(c.x, surface.height(), c.y)
+                        .with_scale(Vec3::new(1.0, 0.5, 1.0)),
+                    ChildOf(root),
+                ));
+            }
+        }
     }
 
     // A goal's cells are shaded towards its edge; a points board has no cells to shade.
@@ -2888,6 +2924,7 @@ fn build_board(
         woodwork: std::mem::take(&mut tools.woodwork),
         surface: surface.height(),
         aimed: tools.look.and_then(|l| l.aimed.clone()),
+        always_lit: tools.look.map(|l| l.play.lit.clone()).unwrap_or_default(),
         leaves: tools
             .look
             .map(|l| {
@@ -3260,6 +3297,26 @@ type LitCell = (
     (Option<&'static OnPoint>, &'static Outline),
 );
 
+/// The dots of a board's marks by their material (None for the groove's), and the rings round
+/// them by theirs, each where `at` puts its position; a mark of a position the board does not
+/// have is left out.
+type MarkGroups = (
+    BTreeMap<Option<String>, Vec<Vec2>>,
+    BTreeMap<String, Vec<Vec2>>,
+);
+
+fn mark_groups(marks: &[Mark], at: impl Fn(&str) -> Option<Vec2>) -> MarkGroups {
+    let (mut dots, mut rings) = MarkGroups::default();
+    for mark in marks {
+        let Some(c) = at(&mark.at) else { continue };
+        dots.entry(mark.material.clone()).or_default().push(c);
+        if let Some(ring) = &mark.ring {
+            rings.entry(ring.clone()).or_default().push(c);
+        }
+    }
+    (dots, rings)
+}
+
 /// A point of a board played on points, `pitch` apart: lit as a dot while nothing stands on
 /// it, and round what stands there, at its top, while something does (`point_outline`).
 #[derive(Component, Debug, Clone, Copy)]
@@ -3311,8 +3368,8 @@ fn line_aim(
     }
 }
 
-/// Lights the cells a click would be taken on (when the player wants that, and always while a
-/// piece is in hand), and shows the move being built: each piece it moves, lifted over where it
+/// Lights the cells a click would be taken on (when the player wants that, always while a piece
+/// is in hand, and always towards a selection of an action the game's look lights), and shows the move being built: each piece it moves, lifted over where it
 /// stands or put down; and what it puts down new, see-through. What it aims is shown only
 /// see-through where the pointer is, and nothing is held for it.
 fn show_turn(
@@ -3335,6 +3392,10 @@ fn show_turn(
     // Like pieces of a store standing in for one a click is taken on are lit with it.
     let standing_in = crate::play::standing_in(&watch);
     let lit = legal.0 || turn.is_some_and(Turn::holding);
+    // What the look always lights is lit whatever the player's setting, and what stands in for it.
+    let always = turn
+        .map(|t| t.targets_of(&kit.always_lit))
+        .unwrap_or_default();
     // Where a tile in hand would go is shown by the tile, see-through (`show_tints`), not lit.
     let previewed = hovering
         .0
@@ -3353,7 +3414,13 @@ fn show_turn(
         // A line pointed at is lit alone, whether the legal moves are or not.
         let wanted = match &line.0 {
             Some(aimed) => aimed.captures.contains(&cell.id),
-            None => lit && (targets.contains(&cell.id) || standing_in.contains(&cell.id)),
+            None => {
+                (lit && (targets.contains(&cell.id) || standing_in.contains_key(&cell.id)))
+                    || always.contains(&cell.id)
+                    || standing_in
+                        .get(&cell.id)
+                        .is_some_and(|n| always.contains(n))
+            }
         } && previewed != Some(id)
             && (on_tile || !tiled.contains(&id));
         let toned = if wanted && turn.is_some_and(|t| t.takes_at(id)) {
@@ -6701,6 +6768,134 @@ wood = "contrast"
             assert_eq!(at.translation.xz(), layout.centres["c3"].xz());
             assert!(at.translation.y > put.translation.y);
             assert_eq!(spot, "c3");
+        }
+
+        /// A made-up game whose look lights the positions of its `remove` selections, and marks
+        /// three positions: one plainly, one in a material of its own, one ringed too.
+        fn with_own_look(id: &str) -> App {
+            let mut app = app();
+            let look = Appearance::parse(&format!(
+                "format = {}\ngames = [\"{id}\"]\n[play]\nlit = [\"remove\"]\n\
+                 [board.marks]\n\"{id}\" = [\"a3\", {{ at = \"b3\", material = \"chalk\" }}, \
+                 {{ at = \"c3\", material = \"chalk\", ring = \"gold\" }}]\n\
+                 [materials.chalk]\ntint = [0.9, 0.9, 0.9]\n\
+                 [materials.gold]\ntint = [1.0, 0.8, 0.4]\nmetallic = 1.0\n",
+                appearance::FORMAT
+            ))
+            .unwrap();
+            assert!(look.problems().is_empty(), "{:?}", look.problems());
+            app.insert_resource(Appearances(vec![look]));
+            app
+        }
+
+        /// The positions lit now, in order.
+        fn lit_now(app: &mut App) -> Vec<String> {
+            let mut q = app.world_mut().query_filtered::<&Cell, With<Lit>>();
+            let mut out: Vec<String> = q.iter(app.world()).map(|c| c.id.clone()).collect();
+            out.sort();
+            out
+        }
+
+        #[test]
+        fn what_a_look_always_lights_is_lit_with_the_legal_moves_off() {
+            use crate::net::api::{Gesture, LegalSelection, Selections};
+            use crate::play::Turn;
+
+            let act = |action: &str, at: &str| LegalSelection {
+                notation: format!("{action}{at}"),
+                action: action.into(),
+                to: Some(at.into()),
+                gestures: vec![Gesture::pos(at)],
+                ..Default::default()
+            };
+            let turn = || {
+                let mut turn = Turn::new(1);
+                turn.answered(Selections {
+                    seat: 1,
+                    ply: 3,
+                    made: vec![],
+                    options: vec![act("remove", "a1"), act("remove", "b1"), act("place", "c2")],
+                    complete: false,
+                    may_end: false,
+                    state: None,
+                });
+                turn
+            };
+            for (id, mut app, wanted) in [
+                ("ring-pull", with_own_look("ring-pull"), &["a1", "b1"][..]),
+                ("plain-pull", with_own_look("ring-pull"), &[][..]),
+            ] {
+                app.world_mut().resource_mut::<WatchStatus>().table = Some(grid_table(id, &[]));
+                app.update();
+                app.world_mut().resource_mut::<WatchStatus>().turn = Some(turn());
+                app.update();
+                assert_eq!(lit_now(&mut app), wanted, "{id}, the legal moves off");
+                app.world_mut().resource_mut::<ShowLegalMoves>().0 = true;
+                app.update();
+                assert_eq!(lit_now(&mut app), ["a1", "b1", "c2"], "{id}, on");
+            }
+        }
+
+        #[test]
+        fn a_mark_is_a_dot_of_its_own_material_and_may_have_a_ring() {
+            let named = |app: &mut App| {
+                let mut q = app.world_mut().query::<&Name>();
+                let mut out: Vec<String> = q
+                    .iter(app.world())
+                    .map(|n| n.as_str().to_string())
+                    .filter(|n| n.starts_with("Mark"))
+                    .collect();
+                out.sort();
+                out
+            };
+            let mut app = with_own_look("ring-pull");
+            app.world_mut().resource_mut::<WatchStatus>().table =
+                Some(grid_table("ring-pull", &[]));
+            app.update();
+            assert_eq!(
+                named(&mut app),
+                ["Mark's ring of gold", "Marks", "Marks of chalk"]
+            );
+            // A game whose look marks nothing has no marks.
+            let mut app = with_own_look("ring-pull");
+            app.world_mut().resource_mut::<WatchStatus>().table =
+                Some(grid_table("plain-pull", &[]));
+            app.update();
+            assert!(named(&mut app).is_empty());
+        }
+
+        #[test]
+        fn a_mark_groups_by_material_and_rings_only_where_it_says() {
+            let mark = |at: &str, material: Option<&str>, ring: Option<&str>| Mark {
+                at: at.into(),
+                material: material.map(Into::into),
+                ring: ring.map(Into::into),
+            };
+            let marks = [
+                mark("a1", None, None),
+                mark("b1", Some("chalk"), None),
+                mark("c1", Some("chalk"), Some("gold")),
+                mark("z9", None, Some("gold")),
+            ];
+            let at = |id: &str| match id {
+                "a1" => Some(Vec2::new(0.0, 0.0)),
+                "b1" => Some(Vec2::new(1.0, 0.0)),
+                "c1" => Some(Vec2::new(2.0, 0.0)),
+                _ => None,
+            };
+            let (dots, rings) = mark_groups(&marks, at);
+            assert_eq!(dots[&None], [Vec2::new(0.0, 0.0)]);
+            assert_eq!(
+                dots[&Some("chalk".to_string())],
+                [Vec2::new(1.0, 0.0), Vec2::new(2.0, 0.0)]
+            );
+            assert_eq!(dots.len(), 2);
+            assert_eq!(
+                rings["gold"],
+                [Vec2::new(2.0, 0.0)],
+                "not a position the board has"
+            );
+            assert_eq!(rings.len(), 1);
         }
 
         #[test]

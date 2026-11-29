@@ -470,12 +470,18 @@ The first hand-made look, Hex's, and the pipeline that makes it, so that more ca
   with lines cut between neighbouring positions (a square grid, or three ways on a hexagonal
   board), thicker along the edge, and the stones on the crossings; a click lands on an unseen
   disc at each point, which glows as a soft dot when it would be taken. An appearance file may mark
-  positions with a dot, per game id (`[board.marks]`): Go's star points, for each size.
+  positions with a dot, per game id (`[board.marks]`): Go's star points, for each size. A mark
+  may be a table with a material of its own and a thin ring round it of another, unlit and
+  thinner than the last move's (`{ at, material, ring }`, format 4): where a count that wins is
+  reached, say.
 - A position a click would be taken on glows (`highlight.rs`): a line of light traced round
   its edge and short streaks of light rising from it, slowly moving, drawn by a shader of the
   client's own and added to the picture; a point's is a ring small enough to read as a dot.
   It replaced an amber stain of the cell's own material; laid under the glow, the stain was
-  judged not needed, and is gone. The board only marks what is lit and its outline, so another
+  judged not needed, and is gone. A position is lit while the player lights the legal moves (L),
+  while something is chosen towards the selection, or, where a game's look names the
+  selection's action (`[play] lit`, format 4), always: a removal on a table with no board,
+  where nothing else shows what may be taken. The board only marks what is lit and its outline, so another
   effect can take the glow's place. The glow is tuned twice: for the window's camera, which
   blooms (the chosen look), and for where there is no bloom, a headset's eyes; `--no-bloom`
   shows the window as they see it. Fence sides are no longer lit: the see-through fence on the side aimed

@@ -391,7 +391,9 @@ A game's own rules and its players' words keep their terms.
   materials (`[board] squares`), its inlaid
   border (`[board] border`), a material for the cells of a region the board names
   (`[board.regions]`: Fist's keep), and the piece
-  what a move aims is shown as while it is built (`aimed`: the server does not say; without it nothing is shown where a move aims). A file is for the games that mean the same by a piece's id.
+  what a move aims is shown as while it is built (`aimed`: the server does not say; without it nothing is shown where a move aims), the
+  actions whose selections' positions are always lit, whatever the player's setting (`[play] lit`),
+  and a mark of `[board.marks]` with a material and a thin ring of its own. A file is for the games that mean the same by a piece's id.
   A game's name appears only there, never in shared code. The private folder's files are
   read the same way (`Appearances::all`), and say which private games are shown
   (`private_games`); with `BINGLE3D_PRIVATE_DIR` set, `cargo test` checks them too.
