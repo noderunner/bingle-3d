@@ -597,6 +597,72 @@ albedo = "textures/jade.png"
         }
     }
 
+    /// The folder `BINGLE3D_SERVER_LOOK_DIR` names (the test pack's when it is unset), read as a
+    /// server would send it (bingle#345): every file the client reads passes `check::path`,
+    /// `check::index` and `check::contents`, and each game its appearance files name reads whole.
+    #[test]
+    fn a_servers_look_from_a_folder_is_taken_whole() {
+        let dir = std::env::var("BINGLE3D_SERVER_LOOK_DIR").unwrap_or_else(|_| {
+            format!(
+                "{}/tests/pack/clients/bingle-3d",
+                env!("CARGO_MANIFEST_DIR")
+            )
+        });
+        fn walk(root: &Path, dir: &Path, out: &mut Vec<String>) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .starts_with(['.', '_'])
+                {
+                    continue;
+                }
+                if path.is_dir() {
+                    walk(root, &path, out);
+                } else {
+                    let relative = path.strip_prefix(root).unwrap();
+                    out.push(relative.to_string_lossy().replace('\\', "/"));
+                }
+            }
+        }
+        let root = Path::new(&dir);
+        let mut paths = Vec::new();
+        walk(root, root, &mut paths);
+        paths.sort();
+        let (mut index, mut files, mut games) = (Vec::new(), Vec::new(), Vec::new());
+        for path in &paths {
+            let Some(kind) = check::path(path).unwrap_or_else(|e| panic!("{path}: {e}")) else {
+                continue;
+            };
+            let bytes = std::fs::read(root.join(path)).unwrap();
+            assert_eq!(check::contents(kind, &bytes), Ok(()), "{path}");
+            if kind == check::Kind::Look {
+                let look: toml::Table =
+                    toml::from_str(std::str::from_utf8(&bytes).unwrap()).unwrap();
+                for game in look["games"].as_array().unwrap() {
+                    games.push(game.as_str().unwrap().to_string());
+                }
+            }
+            index.push(net::api::ClientFile {
+                path: path.clone(),
+                size: bytes.len() as u64,
+                sha256: cache::sha256(&bytes),
+            });
+            files.push(file(path, &bytes));
+        }
+        let (taken, problems) = check::index(&index);
+        assert_eq!(problems, Vec::<String>::new());
+        assert_eq!(taken.len(), files.len());
+        assert!(!games.is_empty(), "{dir} names no game");
+        let names = register(&EmbeddedAssetRegistry::default(), files);
+        for game in &games {
+            let (look, _) = read(game, Scope::Whole, &names);
+            assert!(look.is_ok(), "{game}: {}", look.err().unwrap());
+        }
+    }
+
     #[test]
     fn a_picture_is_asked_for_once_for_each_family_the_client_has_no_look_for() {
         let def = |id: &str, family: Option<&str>, clients: &[&str]| GameDef {
