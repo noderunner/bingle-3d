@@ -418,16 +418,22 @@ fn follow(
     }
     let press = drag.0.as_ref().expect("a press");
     if press.beside.is_none() && !press.left && over != Some(press.spot.as_str()) {
-        let spot = press.spot.clone();
+        let pressed = press.spot.clone();
+        // A like piece standing in for the one the gestures name is carried as that one
+        // (`alike.rs`): the board holds the piece pressed, by the position named.
+        let spot = play::counts_as(&watch, &pressed).unwrap_or_else(|| pressed.clone());
         let grabs = watch.turn.as_ref().is_some_and(|t| t.grabs(&spot));
-        if grabs && watch.turn.as_ref().and_then(Turn::in_hand_at) != Some(spot.as_str()) {
-            play::click_at(&net, &mut watch, (&aim, &line), &spot);
+        let in_hand = watch.turn.as_ref().and_then(Turn::in_hand_at) == Some(spot.as_str());
+        // Pressed on another like piece than the one in hand: that one is taken instead.
+        if grabs && (!in_hand || pressed != spot) {
+            play::click_at(&net, &mut watch, (&aim, &line), &pressed);
         }
         let carrying =
             grabs && watch.turn.as_ref().and_then(Turn::in_hand_at) == Some(spot.as_str());
         let press = drag.0.as_mut().expect("a press");
         press.left = true;
         press.carrying = carrying;
+        press.spot = spot;
     }
     if !released {
         return;
@@ -1292,5 +1298,139 @@ mod tests {
         table.release();
         assert_eq!(table.turn().made_notations(), ["2a1-a2a3"]);
         assert_eq!(table.asked(), 1);
+    }
+
+    /// A store of three like pebbles in a row (`a1`, `a2`, `a3`) of which the server names only
+    /// the first, to place on b1 or c3; e5 holds one too, in no row.
+    fn store() -> Table {
+        use crate::net::api::{Board, GameInfo, PieceOnBoard, Position};
+        use crate::net::api::{Game, GameState};
+        use crate::net::session::Opened;
+        let take = |to: &str| LegalSelection {
+            notation: format!("P{to}"),
+            action: "place".into(),
+            from: Some("a1".into()),
+            to: Some(to.into()),
+            gestures: vec![Gesture::pos("a1"), Gesture::pos(to)],
+            ..Default::default()
+        };
+        let mut t = Turn::new(1);
+        t.answered(answer(vec![take("b1"), take("c3")]));
+        let mut table = Table::new(t);
+        let pebble = || {
+            vec![PieceOnBoard {
+                piece: "pebble".into(),
+                color: "white".into(),
+            }]
+        };
+        let opened = Opened {
+            room_code: "AB12CD".into(),
+            info: GameInfo {
+                id: "pebble-store".into(),
+                board: Board {
+                    kind: "grid".into(),
+                    regions: [("row".into(), vec!["a1".into(), "a2".into(), "a3".into()])].into(),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            game: Game::default(),
+            state: GameState {
+                state: Position {
+                    cells: ["a1", "a2", "a3", "e5"]
+                        .map(|c| (c.to_string(), pebble()))
+                        .into(),
+                    ..Default::default()
+                },
+                move_seq: 1,
+                ..Default::default()
+            },
+            bots: vec![],
+        };
+        table.app.world_mut().resource_mut::<WatchStatus>().table =
+            Some(crate::table::Table::new(opened));
+        table.app.update();
+        table
+    }
+
+    #[test]
+    fn a_click_on_any_like_pebble_of_the_store_takes_the_one_named_and_that_one_moves() {
+        for at in ["a1", "a2", "a3"] {
+            let mut table = store();
+            table.press(at);
+            table.release();
+            let t = table.turn();
+            assert_eq!(t.gestures, [Gesture::pos("a1")], "{at}");
+            assert_eq!(t.held_at(), Some("a1"), "{at}");
+            let taken = (at != "a1").then_some(("a1", at));
+            assert_eq!(t.stand_in(), taken, "{at}");
+            table.press("c3");
+            table.release();
+            assert_eq!(
+                table.turn().made_notations(),
+                ["Pc3"],
+                "{at}: the move listed"
+            );
+        }
+    }
+
+    #[test]
+    fn a_like_pebble_of_the_store_is_dragged_as_the_one_named() {
+        let mut table = store();
+        table.press("a3");
+        table.over(Some("a2"));
+        assert_eq!(table.turn().gestures, [Gesture::pos("a1")]);
+        assert_eq!(table.turn().stand_in(), Some(("a1", "a3")));
+        assert_eq!(
+            table.carried().as_deref(),
+            Some("a1"),
+            "held as the one named"
+        );
+        table.over(Some("b1"));
+        table.release();
+        assert_eq!(table.turn().made_notations(), ["Pb1"]);
+        assert_eq!(
+            table.turn().stand_in(),
+            Some(("a1", "a3")),
+            "still the one moved"
+        );
+    }
+
+    #[test]
+    fn a_pebble_outside_the_store_or_a_cell_of_the_board_takes_nothing() {
+        let mut table = store();
+        let before = table.turn().clone();
+        for at in ["e5", "b1", "c3"] {
+            table.press(at);
+            table.release();
+            assert_eq!(*table.turn(), before, "{at}");
+        }
+        table.press("e5");
+        table.over(Some("b1"));
+        table.release();
+        assert_eq!(*table.turn(), before);
+    }
+
+    #[test]
+    fn another_like_pebble_taken_while_one_is_in_hand_is_taken_instead() {
+        let mut table = store();
+        table.press("a2");
+        table.release();
+        table.press("a3");
+        table.release();
+        let t = table.turn();
+        assert_eq!(t.gestures, [Gesture::pos("a1")]);
+        assert_eq!(t.stand_in(), Some(("a1", "a3")));
+        // The one named, clicked itself: its own piece is in hand, no stand-in.
+        table.press("a1");
+        table.release();
+        assert!(
+            table.turn().gestures.is_empty(),
+            "put down, as a click on what is in hand is"
+        );
+        table.press("a1");
+        table.release();
+        assert_eq!(table.turn().gestures, [Gesture::pos("a1")]);
+        assert_eq!(table.turn().stand_in(), None);
     }
 }
