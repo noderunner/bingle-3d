@@ -41,6 +41,7 @@ files![
     "appearance/points.toml",
     "appearance/stones.toml",
     "appearance/tak.toml",
+    "appearance/tumbleweed.toml",
     "environment/garden_diffuse.ktx2",
     "environment/garden_sky.ktx2",
     "environment/garden_specular.ktx2",

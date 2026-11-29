@@ -51,6 +51,7 @@ use crate::net::api::{
 };
 use crate::play::{Choice, Hovering, LineAim, SideAim, Spot, Stage, TakeToPlace, TakeUp, Turn};
 use crate::portal::{self, Passage, Portal};
+use crate::props;
 use crate::slab::{self, Rim};
 use crate::sounds::Cue;
 use crate::table::Table;
@@ -500,6 +501,9 @@ struct PieceAt {
     /// How much stands under it in its stack, in micrometres at the full pitch: a piece is put
     /// down again when what is under it changes height.
     under: u32,
+    /// For a die standing for its whole stack (`PieceLook::die`), the number it shows, which
+    /// is how many the stack is; 0 for any other piece.
+    showing: u8,
 }
 
 /// What is drawn over the board without knowing its pieces stands on (`arcs.rs`), in metres:
@@ -594,6 +598,8 @@ struct PieceKit {
     /// (`SimplifiedMesh`): Bevy's ray cast passes through a model's smallest triangles (an
     /// engraving's, in metres), so a tile lying face up could not be clicked on its face.
     hit: Handle<Mesh>,
+    /// Whether a stack of it is drawn as one die showing its count (`PieceLook::die`).
+    die: bool,
 }
 
 /// A part of a piece's model after its first: its mesh, the material its look gives it
@@ -1000,9 +1006,26 @@ impl Kit {
         }
     }
 
-    /// How tall a stack of pieces is, bottom first, at the full pitch.
+    /// How tall a stack of pieces is, bottom first, at the full pitch: one die's height for a
+    /// stack drawn as a die.
     fn stack_height<'a>(&self, stack: impl IntoIterator<Item = &'a PieceOnBoard>) -> f32 {
-        stack.into_iter().map(|p| self.piece(&p.piece).height).sum()
+        let stack: Vec<&PieceOnBoard> = stack.into_iter().collect();
+        match (self.die_shows(&stack), stack.first()) {
+            (Some(_), Some(top)) => self.piece(&top.piece).height,
+            _ => stack.iter().map(|p| self.piece(&p.piece).height).sum(),
+        }
+    }
+
+    /// The number a die standing for this stack shows: how many it is, if its pieces are all
+    /// of one kind drawn as a die (`PieceLook::die`) and one color, and a die has that many
+    /// sides. None for any other stack, which is drawn as a pile.
+    fn die_shows(&self, stack: &[&PieceOnBoard]) -> Option<u8> {
+        let first = stack.first()?;
+        let same = stack
+            .iter()
+            .all(|p| p.piece == first.piece && p.color == first.color);
+        let count = u8::try_from(stack.len()).ok()?;
+        (self.piece(&first.piece).die && same && props::die_side(count).is_some()).then_some(count)
     }
 
     /// Where a piece of this kind goes, on `under` (metres at the full pitch) of others on
@@ -1085,6 +1108,7 @@ impl Tools<'_> {
             height: high - low,
             stands: look.map(|l| l.stands).unwrap_or_default(),
             material: own.map(|spec| self.material(&spec)),
+            die: look.is_some_and(|l| l.die),
         }
     }
 
@@ -1537,6 +1561,9 @@ fn place_pieces(
             (&at.cell, at.layer),
             at.under as f32 * 1e-6,
         );
+        if at.showing > 0 {
+            rest.rotation *= props::die_showing(at.showing);
+        }
         let to = rest.translation.y;
         let settled = Rest(rest);
         // Passing to another board by portal, from the same position of the board it moved
@@ -1878,6 +1905,18 @@ fn wanted_pieces(table: &Table, kit: &Kit, previews: &[&Position]) -> Vec<PieceA
     let tints = table.state.state.tints();
     for (cell, stack) in &table.state.state.cells {
         let mut under = kit.floor(&tints, cell);
+        // A stack drawn as a die is its top piece alone, showing the stack's count.
+        let counted: Vec<&PieceOnBoard> = stack.iter().collect();
+        if let (Some(showing), Some(top)) = (kit.die_shows(&counted), stack.last()) {
+            out.push(PieceAt {
+                cell: cell.clone(),
+                layer: 0,
+                piece: top.clone(),
+                under: (under * 1e6_f32).round() as u32,
+                showing,
+            });
+            continue;
+        }
         for (layer, piece) in stack.iter().enumerate() {
             let mut piece = piece.clone();
             // A piece of two sides that the move being built turns over (the discs a ring
@@ -1902,6 +1941,7 @@ fn wanted_pieces(table: &Table, kit: &Kit, previews: &[&Position]) -> Vec<PieceA
                 layer,
                 piece,
                 under: (under * 1e6_f32).round() as u32,
+                showing: 0,
             });
             under += height;
         }
@@ -5595,6 +5635,61 @@ mod tests {
             let capstone = &shown[&("b2".to_string(), 1)];
             assert_ne!(capstone.4, before, "put down again");
             assert!(capstone.1.translation.y > SURFACE + wall + cap / 2.0);
+        }
+
+        #[test]
+        fn a_stack_of_a_piece_drawn_as_a_die_is_one_die_showing_its_count() {
+            let mut app = with_looks();
+            let side = props::DIE_SIDE;
+            let tokens = |n: usize, color: &'static str| vec![("token", color); n];
+            let (three, two, seven) = (tokens(3, "red"), tokens(2, "grey"), tokens(7, "white"));
+            let cells: &[(&str, &[(&str, &str)])] = &[
+                ("a1", &three),
+                ("b2", &two),
+                ("c3", &seven),
+                ("a3", &[("token", "red"), ("token", "white")]),
+            ];
+            app.world_mut().resource_mut::<WatchStatus>().table =
+                Some(grid_table("tumbleweed", cells));
+            app.update();
+            let shown = drawn(&mut app);
+            let shows = |shown: &HashMap<(String, usize), Drawn>, cell: &str| {
+                let rotation = shown[&(cell.to_string(), 0)].1.rotation;
+                (1..=6u8)
+                    .find(|n| (rotation * props::die_side(*n).unwrap()).distance(Vec3::Y) < 1e-4)
+                    .expect("a side up")
+            };
+            // One die for each stack of one color, showing how many it is, on the board.
+            assert!(!shown.contains_key(&("a1".to_string(), 1)));
+            assert_eq!(shows(&shown, "a1"), 3);
+            assert_eq!(
+                shows(&shown, "b2"),
+                2,
+                "the neutral stack, whose color no seat plays"
+            );
+            let middle = shown[&("a1".to_string(), 0)].1.translation.y - SURFACE;
+            assert!((middle - side / 2.0).abs() < 1e-6, "{middle}");
+            // Each color's die is its own.
+            assert_ne!(
+                shown[&("a1".to_string(), 0)].3,
+                shown[&("b2".to_string(), 0)].3
+            );
+            // A stack taller than a die has sides, or of two colors, is a pile.
+            assert!(shown.contains_key(&("c3".to_string(), 6)));
+            assert!(shown.contains_key(&("a3".to_string(), 1)));
+            assert_eq!(shown.len(), 2 + 7 + 2);
+
+            // A stack made higher is put down again, showing its new count.
+            let four = tokens(4, "red");
+            let mut watch = app.world_mut().resource_mut::<WatchStatus>();
+            watch.table.as_mut().unwrap().apply(&Event::Move {
+                seq: 2,
+                state: stacks(2, &[("a1", &four), ("b2", &two)]),
+            });
+            app.update();
+            let shown = drawn(&mut app);
+            assert_eq!(shown.len(), 2);
+            assert_eq!(shows(&shown, "a1"), 4);
         }
 
         #[test]

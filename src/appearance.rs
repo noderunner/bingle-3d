@@ -562,6 +562,11 @@ pub struct PieceLook {
     /// started, in the mover's color (a disc dropped in a ring before the ring moves). The
     /// server says only where the move goes; this shows the rest while it is built.
     pub leaves: Option<String>,
+    /// A stack of this piece, all of one color, is drawn as one die turned to show how many
+    /// it is (`props::DIE`, which its model must be): a game whose stacks are counted, not
+    /// built. A stack taller than a die has sides, or of mixed pieces, is drawn as a pile.
+    #[serde(default)]
+    pub die: bool,
 }
 
 /// How a piece is set down on its position.
@@ -851,6 +856,15 @@ impl Appearance {
                 && !self.materials.contains_key(name)
             {
                 out.push(format!("piece {id}: no material {name}"));
+            }
+            if piece.die && piece.model != crate::props::DIE {
+                out.push(format!(
+                    "piece {id}: a die, but its model is not {}",
+                    crate::props::DIE
+                ));
+            }
+            if piece.die && !piece.sides.is_empty() {
+                out.push(format!("piece {id}: a die and sides"));
             }
             out.extend(
                 sides_problems(piece, &self.materials)
@@ -1664,6 +1678,33 @@ mod tests {
         let stone = wrong("model = \"models/stone.glb\"\nsides = { light = \"m\", dark = \"m\" }");
         assert!(
             stone.iter().any(|p| p.contains("the model's parts")),
+            "{stone:?}"
+        );
+    }
+
+    #[test]
+    fn a_piece_drawn_as_a_die_is_the_die() {
+        let all = Appearances::built_in();
+        let tumbleweed = all.for_game("tumbleweed-11").expect("Tumbleweed has one");
+        assert!(
+            tumbleweed.problems().is_empty(),
+            "{:?}",
+            tumbleweed.problems()
+        );
+        assert!(tumbleweed.pieces["token"].die);
+        assert!(
+            !all.for_game("tak-5x5").unwrap().pieces["flat"].die,
+            "not unless it says"
+        );
+
+        let problems = |piece: &str| {
+            let text = format!("games = [\"g\"]\n[pieces.token]\ndie = true\n{piece}");
+            Appearance::parse(&text).unwrap().problems()
+        };
+        assert!(problems("model = \"models/die.glb\"").is_empty());
+        let stone = problems("model = \"models/stone.glb\"");
+        assert!(
+            stone.len() == 1 && stone[0].contains("its model is not models/die.glb"),
             "{stone:?}"
         );
     }

@@ -1,0 +1,81 @@
+# How this client draws Tumbleweed (Bingle's ADR 0124: the server says what things are, and each
+# client decides how they look). Data only: nothing here changes the rules.
+#
+# A stack is counted, not built: the server sends n tokens of one color for a stack n high, and
+# each stack is drawn as one die turned to show n (`die`), red, white or grey (the neutral
+# stack, whose color no seat plays), on a wooden hexhex board.
+
+games = ["tumbleweed", "tumbleweed-6", "tumbleweed-11"]
+
+# The die's body is its seat's material and its pips are of the seat's own (`parts`), so they
+# stand out on every body.
+[pieces.token]
+model = "models/die.glb"
+stands = "upright"
+die = true
+
+[seats.red]
+pieces = "red"
+paint = [0.70, 0.12, 0.10]
+parts = { pips = "light_pips" }
+
+[seats.white]
+pieces = "white"
+paint = [0.93, 0.90, 0.82]
+parts = { pips = "dark_pips" }
+
+[seats.grey]
+pieces = "grey"
+paint = [0.50, 0.50, 0.52]
+parts = { pips = "light_pips" }
+
+# Polished, as a die is.
+[materials.red]
+tint = [0.70, 0.12, 0.10]
+roughness = 0.3
+clearcoat = 0.5
+clearcoat_roughness = 0.1
+
+[materials.white]
+tint = [0.93, 0.90, 0.82]
+roughness = 0.3
+clearcoat = 0.5
+clearcoat_roughness = 0.1
+
+[materials.grey]
+tint = [0.42, 0.42, 0.44]
+roughness = 0.3
+clearcoat = 0.5
+clearcoat_roughness = 0.1
+
+[materials.light_pips]
+tint = [0.95, 0.94, 0.90]
+roughness = 0.5
+
+[materials.dark_pips]
+tint = [0.05, 0.05, 0.06]
+roughness = 0.5
+
+# Each seat's score, beside its name in the panel.
+[panel]
+counters = ["score"]
+
+# The empty hexes the view tints for the side that would score them: a dot of that side's paint.
+# The last stack (`last`) needs no tint of its own: the board marks the last move's hex.
+[tints.red-sees]
+stamp = "red_mark"
+size = 0.3
+
+[tints.white-sees]
+stamp = "white_mark"
+size = 0.3
+
+[materials.red_mark]
+tint = [0.70, 0.12, 0.10]
+roughness = 0.8
+reflectance = 0.2
+
+[materials.white_mark]
+tint = [0.93, 0.90, 0.82]
+roughness = 0.8
+reflectance = 0.2
