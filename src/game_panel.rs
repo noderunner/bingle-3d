@@ -305,6 +305,30 @@ fn game(p: &mut ChildSpawnerCommands, f: &UiFonts, table: &Table, appearances: &
             ));
         }
     }
+    // What is left in the bag the pieces are drawn from, as the view counts it: a dot of each
+    // kind's color and how many.
+    let held = in_bag(table, appearances);
+    if !held.is_empty() {
+        p.spawn(Node {
+            column_gap: px(10),
+            align_items: AlignItems::Center,
+            ..default()
+        })
+        .with_children(|row| {
+            row.spawn(line(f.regular(13.0), colors::MUTED, "In the bag"));
+            for (paint, count) in held {
+                row.spawn(Node {
+                    column_gap: px(4),
+                    align_items: AlignItems::Center,
+                    ..default()
+                })
+                .with_children(|kind| {
+                    kind.spawn(seat_dots(vec![paint], 12.0));
+                    kind.spawn(line(f.regular(13.0), colors::TEXT, &count.to_string()));
+                });
+            }
+        });
+    }
     let color = if table.finished() {
         colors::GOOD
     } else {
@@ -361,6 +385,22 @@ fn counts(table: &Table, appearances: &Appearances, seat: u32) -> String {
         .map(|(label, value)| format!("{label} {value}"))
         .collect::<Vec<_>>()
         .join("  ·  ")
+}
+
+/// What the bag of a game whose look has one (`[bag]`) holds, as the view counts it
+/// (`ext.view.supply`): each kind's paint and how many, in the view's order.
+fn in_bag(table: &Table, appearances: &Appearances) -> Vec<(Color, u32)> {
+    let game = &table.info.id;
+    if appearances.for_game(game).is_none_or(|l| l.bag.is_none()) {
+        return Vec::new();
+    }
+    table
+        .state
+        .state
+        .view_supply()
+        .into_iter()
+        .map(|(color, count)| (appearances.seat_paint(game, color, 0), count))
+        .collect()
 }
 
 /// One frame of a score sheet: its number, the marks of its balls, its total once scored, and
@@ -903,6 +943,47 @@ mod tests {
         );
         table.info.id = "other".into();
         assert_eq!(counts(&table, &appearances, 2), "", "a game with no look");
+    }
+
+    #[test]
+    fn the_panel_counts_what_is_left_in_a_games_bag_as_the_view_does() {
+        let appearances = Appearances(vec![
+            crate::appearance::Appearance::parse(
+                "games = [\"g\"]\n[bag]\nmaterial = \"m\"\ncord = \"m\"\n\
+                 [seats.red]\npaint = [0.8, 0.2, 0.1]\n[materials.m]\ntint = [0.5, 0.5, 0.5]",
+            )
+            .unwrap(),
+            crate::appearance::Appearance::parse("games = [\"plain\"]").unwrap(),
+        ]);
+        let mut table = crate::table::Table::new(crate::net::session::Opened {
+            room_code: "AB12CD".into(),
+            info: GameInfo {
+                id: "g".into(),
+                ..GameInfo::default()
+            },
+            game: serde_json::from_str(r#"{"game_def_id":"g","status":"active","seats":[]}"#)
+                .unwrap(),
+            state: serde_json::from_str(
+                r#"{"state":{"cells":{},"ext":{"view":{"supply":[
+                    {"piece":"ember","color":"red","count":28},
+                    {"piece":"drop","color":"blue","count":0},
+                    {"piece":"odd","color":"grey"}]}}},
+                    "status":"active","move_seq":4}"#,
+            )
+            .unwrap(),
+            bots: vec![],
+        });
+        // Each kind the view counts, in its order, in its color's paint: the look's, or the
+        // standard one. A row with no count is left out.
+        let held = in_bag(&table, &appearances);
+        assert_eq!(held.len(), 2);
+        assert_eq!(held[0], (Color::srgb(0.8, 0.2, 0.1), 28));
+        assert_eq!(held[1].1, 0);
+        // A game whose look has no bag counts none, whatever its view says.
+        table.info.id = "plain".into();
+        assert!(in_bag(&table, &appearances).is_empty());
+        table.info.id = "other".into();
+        assert!(in_bag(&table, &appearances).is_empty());
     }
 
     #[test]

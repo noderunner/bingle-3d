@@ -679,8 +679,9 @@ The first hand-made look, Hex's, and the pipeline that makes it, so that more ca
   small, and is carried over to the pile, one after another (`hand::Route`, as a capture goes
   to its tray), whoever drew it. Only a rise in the position's own count is a draw: a board
   just opened shows what its seats hold where it lies, and a piece whose laying is taken back
-  goes back to its pile from the board, not from the bag. The client is told nothing of what is in the bag, and draws
-  nothing of it: the game's panel may count it from the view. Nothing here names a game, and
+  goes back to its pile from the board, not from the bag. The bag is closed and nothing of what is in it is drawn; the
+  game's panel counts it where the view does (`ext.view.supply`, each kind's color and how
+  many): a dot in each color's paint and its number, under the seats. Nothing here names a game, and
   a look of format 2 cannot say `bag`, so the format is 3.
 - **What comes from a bowl, a supply or the stock may be dragged from it** (2026-11-27, #99;
   `drag.rs`), so whatever a click takes up, a press and a move carry, in every game. A press on

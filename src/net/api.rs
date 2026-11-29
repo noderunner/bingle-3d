@@ -1284,6 +1284,23 @@ impl Position {
         ))
     }
 
+    /// What the view says the game's supply holds, where its pieces are not on the table to be
+    /// counted (a bag they are drawn from): `ext.view.supply`, each kind's color word and how
+    /// many, in the view's order.
+    pub fn view_supply(&self) -> Vec<(&str, u32)> {
+        self.ext["view"]["supply"]
+            .as_array()
+            .map(|rows| {
+                rows.iter()
+                    .filter_map(|row| {
+                        let count = row["count"].as_u64()?.min(u32::MAX as u64) as u32;
+                        Some((row["color"].as_str()?, count))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     /// What the view calls a choice that has no label of its own in the game's definition (a
     /// team to pick, by its members' names), by the choice's value.
     pub fn choice_words(&self, value: &str) -> Option<&str> {

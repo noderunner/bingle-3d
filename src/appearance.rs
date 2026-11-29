@@ -46,7 +46,8 @@
 //!   and what its cloth and its `cord` are made of. A seat's reserve is then what it has drawn
 //!   and not yet placed, though it starts with none: each kind lies in a pile of its own in the
 //!   seat's supply, with room for as many as a seat may `hold`, and a piece that joins a pile
-//!   is carried there out of the bag;
+//!   is carried there out of the bag. The game's panel counts what is left in it, as the view
+//!   does (`ext.view.supply`);
 //! - `move_tiles`: the view's move cards, each a tile of wood beside the board with the squares
 //!   a piece may go to stamped on a grid (`move_tiles.rs`): where they are in the view, the
 //!   choice a click on one makes, and their wood and inks;
