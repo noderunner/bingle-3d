@@ -156,7 +156,7 @@ jobs:
           if-no-files-found: error
 
   # The only job given the signing key, and only on a merge into main: it declares the
-  # `release` environment, which holds the secret and admits deployments from main alone, so a
+  # `releases` environment, which holds the secret and admits deployments from main alone, so a
   # run of any other branch or of a pull request cannot read it. The key reaches one step, the
   # one that signs, through `env:`; it is never an argument, never printed, never written to a
   # file. The tool is built from this repository before that step, and checks each signature
@@ -165,7 +165,7 @@ jobs:
     if: github.event_name == 'push'
     needs: [version, build]
     runs-on: ubuntu-latest
-    environment: release
+    environment: releases
     permissions:
       contents: read
     steps:

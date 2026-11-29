@@ -1776,7 +1776,7 @@ itself from the server it plays on):
     offers and installs a newer version, any server it is pointed at (a `bingle-3d://` link can
     do that) could hand it a program; a server hash proves a download is whole, not whose it is.
     Each archive is signed with an Ed25519 key whose private half is a secret, `RELEASE_SIGNING_KEY`,
-    of an Actions *environment* named `release` that admits deployments from main only (a
+    of an Actions *environment* named `releases` that admits deployments from main only (a
     repository secret can be read by a run of any branch). Only the release workflow's `sign` job
     declares that environment and gets the secret, in the one step that signs. What is signed is
     four lines (a format line, the version, the platform, the archive's SHA-256), written in

@@ -51,9 +51,10 @@ An operator copies each `.sig` into the version's folder with its archive and `r
 The release workflow's `sign` job runs on a merge into main, after the builds, and nowhere else.
 
 - The private key (Ed25519, PEM, PKCS#8, as `openssl genpkey -algorithm ed25519` writes) is the secret
-  `RELEASE_SIGNING_KEY` of the Actions **environment** `release`, whose deployments are limited to
+  `RELEASE_SIGNING_KEY` of the Actions **environment** `releases`, whose deployments are limited to
   `main`. It is not a repository secret: those can be read by a run of any branch pushed here.
-  The `sign` job declares `environment: release`; no other job is given the secret.
+  The `sign` job declares `environment: releases`; no other job is given the secret.
+- The environment's name in the workflow must be exactly the one in the repository's settings (`releases`): a name that does not exist is created empty and unprotected, not refused.
 - The secret reaches one step, the one that signs, as an environment variable. It is never a
   command-line argument, never printed, never written to a file.
 - `tools/release-sign` (a package of its own that needs `ring` only, built before that step) signs
@@ -90,7 +91,7 @@ take an update, and is reinstalled by hand.
 **If the private key is leaked**: whoever has it can sign a program that every client accepts,
 until the key is out of the list.
 
-1. Delete the secret from the `release` environment, and the leaked key's other copies.
+1. Delete the secret from the `releases` environment, and the leaked key's other copies.
 2. Make a new key pair and ship a release that lists **only** the new public key (take the old one
    out in the same change). It must be signed with the new key, so set the secret first.
 3. Clients that have not yet updated still accept the old key and cannot take that update: tell
