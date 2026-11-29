@@ -1145,24 +1145,44 @@ impl Turn {
     /// The positions a click on would be taken, for the board to show. With something taken up
     /// that a click puts down, only where it may go.
     pub fn targets(&self) -> BTreeSet<String> {
+        self.targets_where(|_| true)
+    }
+
+    /// The positions a click on would be taken towards a selection of one of these actions
+    /// (a look's `[play] lit`): lit whether the player lights the legal moves or not.
+    pub fn targets_of(&self, actions: &[String]) -> BTreeSet<String> {
+        if actions.is_empty() {
+            return BTreeSet::new();
+        }
+        self.targets_where(|o| actions.contains(&o.action))
+    }
+
+    /// The positions a click on would be taken towards the selections `keep` keeps.
+    fn targets_where(&self, keep: impl Fn(&LegalSelection) -> bool) -> BTreeSet<String> {
         if self.stage != Stage::Choosing {
             return BTreeSet::new();
         }
         let lines = self.lines();
         if !lines.is_empty() {
-            return lines.iter().flat_map(|o| o.captures.clone()).collect();
+            return lines
+                .iter()
+                .filter(|o| keep(o))
+                .flat_map(|o| o.captures.clone())
+                .collect();
         }
         let n = self.gestures.len();
         if self.taken_after_click() {
             let choices = self.taken.as_deref().unwrap_or_default();
             return self
                 .matching()
+                .filter(|o| keep(o))
                 .filter_map(|o| taking(o, n, choices, true)?.0)
                 .map(|g| g.value.clone())
                 .collect();
         }
         let candidates: BTreeSet<&Gesture> = self
             .matching()
+            .filter(|o| keep(o))
             .filter_map(|o| o.gestures[n..].iter().find(|g| g.is_pos()))
             .collect();
         candidates
@@ -1737,16 +1757,14 @@ pub fn counts_as(watch: &WatchStatus, at: &str) -> Option<String> {
 }
 
 /// The positions whose pieces stand in for one a click is taken on now (`alike.rs`), lit with
-/// it.
-pub fn standing_in(watch: &WatchStatus) -> BTreeSet<String> {
+/// it: each with the position it stands in for.
+pub fn standing_in(watch: &WatchStatus) -> BTreeMap<String, String> {
     let (Some(turn), Some(table)) = (watch.turn.as_ref(), watch.table.as_ref()) else {
-        return BTreeSet::new();
+        return BTreeMap::new();
     };
     let board = &table.info.board;
     let cells = &table.state.state.cells;
     crate::alike::stand_ins(&turn.targets(), &turn.options, &board.regions, cells)
-        .into_keys()
-        .collect()
 }
 
 /// The player confirms the move.
