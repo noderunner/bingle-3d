@@ -712,6 +712,8 @@ struct Kit {
     beside: f32,
     /// How walls between positions are drawn and put down, for a game whose look has fences.
     fences: Option<FenceKit>,
+    /// The mouth of the bag the pieces are drawn from, for a game whose look has one.
+    bag: Option<Vec3>,
     /// The board's playing area's outline (its cells', or its points'), for what is held to
     /// stay over while the pointer is off the board.
     edge: Vec<Vec2>,
@@ -812,6 +814,16 @@ struct FenceKit {
 /// The space between the bowl of fences and the board, or what stands beside it.
 const FENCE_BOWL_GAP: f32 = 0.012;
 
+/// The space between a game's bag and the board, or what stands beside it.
+const BAG_GAP: f32 = 0.014;
+/// A piece drawn from the bag: how small it is as it comes out of the gathered mouth (it grows
+/// to its size on the way), how long after the one before it sets off, how long it takes over,
+/// and how far it is raised over the mouth first (metres at the full pitch).
+const DRAWN_SMALL: f32 = 0.55;
+const DRAWN_EACH: f32 = 0.22;
+const DRAWN_ACROSS: f32 = 0.5;
+const DRAWN_OVER: f32 = 0.03;
+
 /// A see-through fence on the side a click would put the one taken on.
 #[derive(Component)]
 struct FenceGhost;
@@ -832,6 +844,9 @@ struct SupplyPool {
     piece: String,
     slots: Vec<Transform>,
     height: f32,
+    /// A pile of what the seat has drawn from the game's bag: a piece that joins it comes out
+    /// of the bag.
+    piled: bool,
     /// The seat's number; the view's counter that says how many it has, when the reserves do
     /// not (`[supply]`); and the choice a click on it makes.
     seat: u32,
@@ -2543,6 +2558,7 @@ fn build_board(
                     id: counter.to_string(),
                     piece: piece.id.clone(),
                     start,
+                    piled: false,
                 },
                 Some(counter.to_string()),
                 Gesture {
@@ -2551,6 +2567,19 @@ fn build_board(
                 },
             ));
         }
+    }
+    // What each seat has drawn from the game's bag, where its look has one: a pile of each
+    // kind it starts with none of.
+    let bag_look = tools.look.and_then(|l| l.bag.as_ref());
+    if let Some(said) = bag_look {
+        kinds.extend(
+            crate::supply::drawn(&table.info, said.hold())
+                .into_iter()
+                .map(|k| {
+                    let take = Gesture::piece(&k.piece);
+                    (k, None, take)
+                }),
+        );
     }
     if !kinds.is_empty() {
         let lie = tools
@@ -2567,10 +2596,19 @@ fn build_board(
                     .map_or(look::PIECE_MODEL, |p| p.model.as_str());
                 let half = Vec3::new(0.013, STONE_THICKNESS / 2.0, 0.013);
                 let (low, high) = assets::model_bounds(model).unwrap_or((-half, half));
-                (
-                    crate::supply::Stance::of(low, high, pitch / PITCH, lie),
-                    k.start as usize,
-                )
+                // A pile lies flat, and takes one place in the line however high it is.
+                if k.piled {
+                    let lying = appearance::Lie::Flat;
+                    (
+                        crate::supply::Stance::of(low, high, pitch / PITCH, lying),
+                        1,
+                    )
+                } else {
+                    (
+                        crate::supply::Stance::of(low, high, pitch / PITCH, lie),
+                        k.start as usize,
+                    )
+                }
             })
             .collect();
         let seats = &table.info.seats;
@@ -2589,6 +2627,12 @@ fn build_board(
                         along_left.push((z - stance.along / 2.0, z + stance.along / 2.0));
                     }
                 }
+                let slots = match slots.first() {
+                    Some(foot) if kind.piled => {
+                        crate::supply::pile(*foot, stance.height, kind.start as usize)
+                    }
+                    _ => slots,
+                };
                 supply
                     .entry(seat.color.clone())
                     .or_default()
@@ -2597,6 +2641,7 @@ fn build_board(
                         piece: kind.piece.clone(),
                         slots,
                         height: stance.height,
+                        piled: kind.piled,
                         seat: seat.seat,
                         counter: counter.clone(),
                         take: take.clone(),
@@ -2604,6 +2649,51 @@ fn build_board(
             }
         }
     }
+    // The bag the pieces are drawn from, just off the board's side to the first seat's left,
+    // where the supply there leaves room, or beyond it: the bow of its drawstring towards the
+    // first seat.
+    let bag = bag_look.map(|said| {
+        let scale = pitch / PITCH;
+        let (low, high) = assets::model_bounds(&said.model).unwrap_or((
+            Vec3::new(-0.058, 0.0, -0.058),
+            Vec3::new(0.058, 0.099, 0.058),
+        ));
+        let radius = low.xz().abs().max(high.xz().abs()).max_element() * scale;
+        let side = edge
+            .iter()
+            .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), p| {
+                (lo.min(p.y), hi.max(p.y))
+            });
+        let at = crate::fences::bowl_place(board_left, side, &along_left, left, radius, BAG_GAP);
+        beside = beside.max(at.x.abs() + radius);
+        left = left.max(-at.x + radius);
+        along_left.push((at.y - radius, at.y + radius));
+        taken.push(Rect::from_center_half_size(at, Vec2::splat(radius)));
+        let mut part = |index: usize, name: &str| {
+            let spec = tools
+                .look
+                .and_then(|l| l.materials.get(name))
+                .cloned()
+                .unwrap_or_else(look::groove);
+            let mesh: Handle<Mesh> = tools.server.load(
+                GltfAssetLabel::Primitive {
+                    mesh: 0,
+                    primitive: index,
+                }
+                .from_asset(assets::path(&said.model)),
+            );
+            (Mesh3d(mesh), MeshMaterial3d(tools.material(&spec)))
+        };
+        let (cloth, cord) = (part(0, &said.material), part(1, &said.cord));
+        commands.spawn((
+            Name::new("Bag"),
+            cloth,
+            Transform::from_xyz(at.x, -low.y * scale, at.y).with_scale(Vec3::splat(scale)),
+            ChildOf(root),
+            children![cord],
+        ));
+        Vec3::new(at.x, (high.y - low.y) * scale, at.y)
+    });
     // The bowl of fences both seats take from, at the first seat's left hand, for a game whose
     // look has fences.
     let fences = tools.look.and_then(|l| l.fences.as_ref()).map(|said| {
@@ -2785,6 +2875,7 @@ fn build_board(
         size,
         on_table,
         fences,
+        bag,
         supply,
         pools,
         beside,
@@ -4183,14 +4274,24 @@ fn bowl_stones(
     }
 }
 
+/// What `show_supply` last saw each seat hold of each pool (by the seat's color word and the
+/// pool's id), on which board: a pile that holds more than it did was drawn from the bag.
+#[derive(Default)]
+struct Drawn {
+    board: Option<Entity>,
+    held: HashMap<(String, String), usize>,
+}
+
 /// Each seat's supply shows what it has left: the position's count, less what the move being
 /// built takes from it (the piece in hand among them), each piece in its place in the line. A
-/// click on this client's seat's own takes a piece of its pool.
+/// click on this client's seat's own takes a piece of its pool. A piece that joins a pile of
+/// what the seat has drawn (`[bag]`) is carried there out of the bag.
 fn show_supply(
     mut commands: Commands,
     watch: Res<WatchStatus>,
     roots: Query<(Entity, &Kit), With<BoardRoot>>,
     shown: Query<(Entity, &InSupply)>,
+    mut before: Local<Drawn>,
 ) {
     let (Some(table), Ok((root, kit))) = (&watch.table, roots.single()) else {
         return;
@@ -4198,12 +4299,28 @@ fn show_supply(
     if kit.supply.is_empty() {
         return;
     }
+    // A board just made shows what its seats hold as it is: nothing was seen to be drawn.
+    if before.board != Some(root) {
+        before.board = Some(root);
+        before.held.clear();
+    }
     let yours = table.yours().map_or("", |s| s.color.as_str());
     let turn = watch.turn.as_ref();
     let mut have: Vec<&InSupply> = Vec::new();
+    // How many pieces have set off from the bag this time, each a little after the last.
+    let mut drawn = 0usize;
     for (color, pools) in &kit.supply {
         for pool in pools {
             let mut count = pool.count(table, color);
+            // A pile the position gives more to than it had: they come out of the bag.
+            let from_bag = kit.bag.filter(|_| {
+                pool.piled
+                    && before
+                        .held
+                        .get(&(color.clone(), pool.id.clone()))
+                        .is_some_and(|had| count > *had)
+            });
+            before.held.insert((color.clone(), pool.id.clone()), count);
             if color == yours {
                 let source = format!("{color}/{}", pool.id);
                 count = count.saturating_sub(taken_from(turn, kit, yours, &source));
@@ -4233,14 +4350,32 @@ fn show_supply(
                 if have.contains(&&there) {
                     continue;
                 }
+                let place = pool.slots[index].with_scale(Vec3::splat(kit.scale));
                 let mut piece = commands.spawn((
                     Name::new(format!("{} of {color}'s supply", pool.piece)),
                     Mesh3d(kind.mesh.clone()),
                     MeshMaterial3d(material.clone()),
-                    pool.slots[index].with_scale(Vec3::splat(kit.scale)),
+                    place,
                     there,
                     ChildOf(root),
                 ));
+                if let Some(mouth) = from_bag {
+                    // Out of the bag's mouth, small, and over to its pile, one after another.
+                    piece.insert((
+                        place
+                            .with_translation(mouth)
+                            .with_scale(Vec3::splat(kit.scale * DRAWN_SMALL)),
+                        Rest(place),
+                        Route {
+                            delay: DRAWN_EACH * drawn as f32,
+                            over: DRAWN_OVER * kit.scale,
+                            across: DRAWN_ACROSS,
+                            lands: Some(Cue::Put),
+                        },
+                        Carry::Put(place),
+                    ));
+                    drawn += 1;
+                }
                 if color == yours {
                     piece.insert((
                         Pickable::default(),
@@ -8449,6 +8584,130 @@ tint = [0.1, 0.2, 0.6]
             assert!(look.problems().is_empty(), "{:?}", look.problems());
             app.insert_resource(Appearances(vec![look]));
             app
+        }
+
+        #[test]
+        fn what_a_seat_draws_comes_out_of_the_bag_to_a_pile_at_its_side() {
+            use crate::net::api::PieceDef;
+            let mut app = app();
+            let look = Appearance::parse(
+                r#"
+games = ["t-bag"]
+
+[pieces.ember]
+model = "models/disc_large.glb"
+
+[pieces.drop]
+model = "models/disc_large.glb"
+
+[bag]
+material = "cloth"
+cord = "cloth"
+hold = 3
+
+[materials.cloth]
+tint = [0.7, 0.6, 0.4]
+"#,
+            )
+            .unwrap();
+            assert!(look.problems().is_empty(), "{:?}", look.problems());
+            app.insert_resource(Appearances(vec![look]));
+            // Each seat starts with none of either kind: what it holds, it drew.
+            let mut table = grid_table("t-bag", &[]);
+            table.info.pieces = ["drop", "ember"]
+                .map(|id| PieceDef {
+                    id: id.into(),
+                    pool: id.into(),
+                    ..Default::default()
+                })
+                .to_vec();
+            table.info.reserves = [("drop", 0), ("ember", 0)]
+                .map(|(k, v)| (k.to_string(), v))
+                .into();
+            let holds = |ember: u32, drop: u32| {
+                serde_json::json!({
+                    "white": {"ember": ember, "drop": drop},
+                    "black": {"ember": 0, "drop": 0},
+                })
+            };
+            table.state.state.reserves = holds(1, 0);
+            app.world_mut().resource_mut::<WatchStatus>().table = Some(table);
+            app.update();
+            let mut bags = app.world_mut().query::<(&Name, &Transform)>();
+            let bag = bags
+                .iter(app.world())
+                .find(|(n, _)| n.as_str() == "Bag")
+                .map(|(_, t)| t.translation)
+                .expect("a bag beside the board");
+            assert!(bag.x < -0.04 && bag.y.abs() < 1e-4, "{bag}");
+            // What a seat holds when the game is opened lies in its pile: nobody saw it drawn.
+            let piles = |app: &mut App| {
+                let mut q = app
+                    .world_mut()
+                    .query::<(&InSupply, &Transform, Option<&Rest>, Option<&Route>)>();
+                let mut out: Vec<_> = q
+                    .iter(app.world())
+                    .map(|(s, t, rest, route)| {
+                        (
+                            (s.pool.clone(), s.index),
+                            *t,
+                            rest.map(|r| r.0),
+                            route.copied(),
+                        )
+                    })
+                    .collect();
+                out.sort_by(|a, b| a.0.cmp(&b.0));
+                out
+            };
+            let first = piles(&mut app);
+            assert_eq!(first.len(), 1);
+            let (ember, lies, rest, _) = &first[0];
+            assert_eq!(*ember, ("ember".to_string(), 0));
+            assert!(rest.is_none(), "it was not carried");
+            assert!(lies.translation.x > 0.04, "at the first seat's right hand");
+            // Two more embers and a drop drawn: each sets off from the bag's mouth, small, one
+            // after another, for its pile, an ember on the one before.
+            let mut watch = app.world_mut().resource_mut::<WatchStatus>();
+            watch.table.as_mut().unwrap().state.state.reserves = holds(3, 1);
+            app.update();
+            let now = piles(&mut app);
+            let drawn: Vec<_> = now.iter().filter(|p| p.2.is_some()).collect();
+            assert_eq!(now.len(), 4);
+            assert_eq!(
+                drawn.iter().map(|p| p.0.clone()).collect::<Vec<_>>(),
+                [("drop", 0), ("ember", 1), ("ember", 2)].map(|(p, i)| (p.to_string(), i))
+            );
+            let mut delays: Vec<f32> = drawn.iter().map(|p| p.3.unwrap().delay).collect();
+            delays.sort_by(f32::total_cmp);
+            assert!(delays[0] == 0.0 && delays[1] > 0.0 && delays[2] > delays[1]);
+            for (_, at, rest, _) in &drawn {
+                let rest = rest.unwrap();
+                assert!(
+                    at.translation.xz().distance(bag.xz()) < 1e-6,
+                    "from the bag"
+                );
+                assert!(at.translation.y > 0.05, "out of its mouth");
+                assert!(at.scale.x < rest.scale.x, "small as it comes out");
+                assert!(rest.translation.x > 0.04, "for the seat's side");
+            }
+            // The pile: one place, each ember the height of one over the last.
+            let ember = |i: usize| {
+                let p = now
+                    .iter()
+                    .find(|p| p.0 == ("ember".to_string(), i))
+                    .unwrap();
+                p.2.map_or(p.1.translation, |r| r.translation)
+            };
+            assert!(ember(1).xz().distance(ember(0).xz()) < 1e-6);
+            let step = ember(1).y - ember(0).y;
+            assert!(step > 0.002 && (ember(2).y - ember(1).y - step).abs() < 1e-6);
+            // One laid, and its laying taken back before the move is sent: it lies in its pile
+            // again without leaving the bag a second time.
+            let mut watch = app.world_mut().resource_mut::<WatchStatus>();
+            watch.table.as_mut().unwrap().state.state.reserves = holds(2, 1);
+            app.update();
+            app.update();
+            assert_eq!(piles(&mut app).len(), 3);
         }
 
         #[test]

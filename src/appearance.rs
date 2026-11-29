@@ -42,6 +42,12 @@
 //!   `piece` of the seat's own on it once that piece has left the board (`trays.rs`);
 //! - `stock.counts`: the view's count of each kind of piece both seats have still to place (a
 //!   draft's tiles), shown beside the board.
+//! - `bag`: a bag the pieces are drawn from, standing beside the board (`bags.rs`): its `model`
+//!   and what its cloth and its `cord` are made of. A seat's reserve is then what it has drawn
+//!   and not yet placed, though it starts with none: each kind lies in a pile of its own in the
+//!   seat's supply, with room for as many as a seat may `hold`, and a piece that joins a pile
+//!   is carried there out of the bag. The game's panel counts what is left in it, as the view
+//!   does (`ext.view.supply`);
 //! - `move_tiles`: the view's move cards, each a tile of wood beside the board with the squares
 //!   a piece may go to stamped on a grid (`move_tiles.rs`): where they are in the view, the
 //!   choice a click on one makes, and their wood and inks;
@@ -88,7 +94,9 @@ use crate::net::api::SeatDef;
 /// - 1: the first (2026-11-26).
 /// - 2: a seat's `colour` is its `paint` (2026-11-27, Bingle's ADR 0154). A file of format 1
 ///   that says `colour` is still read; a client that reads only 1 leaves a file of 2 out.
-pub const FORMAT: u32 = 2;
+/// - 3: `bag` (2026-11-29): a client that reads only 2 would refuse the key, and draw the game
+///   with nothing its seats drew.
+pub const FORMAT: u32 = 3;
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -134,6 +142,8 @@ pub struct Appearance {
     pub tints: BTreeMap<String, TintLook>,
     /// What both seats have still to place, counted in the view, beside the board.
     pub stock: Option<StockLook>,
+    /// A bag the pieces are drawn from, beside the board (`bags.rs`).
+    pub bag: Option<BagLook>,
     /// A card game's table, laid out as this file says (`card_table.rs`).
     pub cards: Option<CardsLook>,
     /// How its deck is shuffled and dealt (`deal.rs`), for any card game, a patience too.
@@ -439,6 +449,35 @@ pub struct FenceLook {
     pub size: Option<f32>,
     #[serde(default)]
     pub sides: BTreeMap<String, [f32; 2]>,
+}
+
+/// A bag the pieces are drawn from, standing beside the board: its model, whose first part is
+/// the cloth and second the drawstring, what each is made of (materials of this file's), and
+/// the most pieces of a kind a seat holds at once out of it, the room each pile of its supply
+/// has ([`BagLook::HOLD`] when not said).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BagLook {
+    #[serde(default = "BagLook::model")]
+    pub model: String,
+    pub material: String,
+    pub cord: String,
+    pub hold: Option<u32>,
+}
+
+impl BagLook {
+    /// The client's own bag.
+    pub const MODEL: &'static str = "models/bag.glb";
+    pub const HOLD: u32 = 4;
+
+    fn model() -> String {
+        Self::MODEL.into()
+    }
+
+    /// The room each pile has.
+    pub fn hold(&self) -> u32 {
+        self.hold.unwrap_or(Self::HOLD)
+    }
 }
 
 /// The trays in front of the seats, for a game that counts what each captures (`trays.rs`):
@@ -781,6 +820,9 @@ impl Appearance {
         if let Some(f) = &mut self.fences {
             out.extend([&mut f.model, &mut f.bowl, &mut f.heap]);
         }
+        if let Some(b) = &mut self.bag {
+            out.push(&mut b.model);
+        }
         let s = &mut self.sounds;
         out.extend(
             [
@@ -913,6 +955,19 @@ impl Appearance {
                 if !self.materials.contains_key(name) {
                     out.push(format!("fences: no material {name}"));
                 }
+            }
+        }
+        if let Some(b) = &self.bag {
+            if !assets::exists(&b.model) {
+                out.push(format!("bag: no model {}", b.model));
+            }
+            for name in [&b.material, &b.cord] {
+                if !self.materials.contains_key(name) {
+                    out.push(format!("bag: no material {name}"));
+                }
+            }
+            if !(1..=8).contains(&b.hold()) {
+                out.push("bag: a seat holds from 1 to 8 of a kind".into());
             }
         }
         if let Some(name) = &self.trays.material
@@ -1440,6 +1495,33 @@ mod tests {
     }
 
     #[test]
+    fn a_bag_names_its_model_and_what_it_is_made_of() {
+        let look = |bag: &str| {
+            Appearance::parse(&format!(
+                "games = [\"g\"]\n[bag]\n{bag}\n[materials.cloth]\ntint = [0.7, 0.6, 0.4]\n"
+            ))
+        };
+        // The client's own bag when it names none, and room for four of a kind.
+        let plain = look("material = \"cloth\"\ncord = \"cloth\"").unwrap();
+        let bag = plain.bag.as_ref().unwrap();
+        assert_eq!((bag.model.as_str(), bag.hold()), (BagLook::MODEL, 4));
+        assert!(plain.problems().is_empty(), "{:?}", plain.problems());
+        let said =
+            look("material = \"cloth\"\ncord = \"rope\"\nmodel = \"models/sack.glb\"\nhold = 0")
+                .unwrap();
+        let problems = said.problems().join("; ");
+        for wanted in [
+            "no model models/sack.glb",
+            "no material rope",
+            "from 1 to 8",
+        ] {
+            assert!(problems.contains(wanted), "{problems}");
+        }
+        assert!(look("material = \"cloth\"").is_err(), "a bag has a cord");
+        assert!(look("material = \"cloth\"\ncord = \"cloth\"\nsize = 2").is_err());
+    }
+
+    #[test]
     fn every_file_a_look_names_is_among_its_files() {
         let mut look = Appearance::parse(
             r#"games = ["g"]
@@ -1457,6 +1539,10 @@ mod tests {
             heap = "g"
             material = "m"
             bowl_material = "m"
+            [bag]
+            model = "t"
+            material = "m"
+            cord = "m"
             [sounds]
             lift = "h"
             put = "i"
@@ -1479,7 +1565,7 @@ mod tests {
         .unwrap();
         let mut names: Vec<String> = look.files_mut().into_iter().map(|f| f.clone()).collect();
         names.sort();
-        let all: Vec<String> = "abcdefghijklnopqrs".chars().map(String::from).collect();
+        let all: Vec<String> = "abcdefghijklnopqrst".chars().map(String::from).collect();
         assert_eq!(names, all);
     }
 

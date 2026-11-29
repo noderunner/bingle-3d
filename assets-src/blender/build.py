@@ -36,6 +36,7 @@ STEPS = [
     "dice",
     "chess_clock",
     "discs",
+    "bags",
     "garden",
     "garden_light",
 ]
