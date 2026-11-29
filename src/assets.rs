@@ -367,6 +367,17 @@ pub fn model_span(file: &str) -> Option<(f32, f32)> {
     span
 }
 
+/// Whether every part of a model's first mesh has a second set of texture coordinates, which a
+/// wood's relief is read from. A model that is not ours, or not found, has none.
+pub fn model_has_second_uvs(file: &str) -> bool {
+    let Some(doc) = model_json(file) else {
+        return false;
+    };
+    doc["meshes"][0]["primitives"]
+        .as_array()
+        .is_some_and(|parts| parts.iter().all(|p| p["attributes"]["TEXCOORD_1"].is_u64()))
+}
+
 /// The least and greatest corners of a model's first mesh's box, in metres.
 pub fn model_bounds(file: &str) -> Option<(Vec3, Vec3)> {
     mesh_bounds(file, 0)
@@ -492,6 +503,13 @@ impl Plugin for AssetsPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_model_is_known_by_whether_it_has_a_second_set_of_coordinates() {
+        assert!(!model_has_second_uvs("models/stone.glb"));
+        assert!(model_has_second_uvs("models/chess/pawn.glb"));
+        assert!(!model_has_second_uvs("models/not-there.glb"));
+    }
 
     /// Every file under `assets/`, but the fonts (compiled in by `fonts.rs`) and the credits.
     fn on_disk(dir: &Path, root: &Path, out: &mut Vec<String>) {

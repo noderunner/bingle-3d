@@ -608,6 +608,8 @@ struct PieceKit {
     hit: Handle<Mesh>,
     /// Whether a stack of it is drawn as one die showing its count (`PieceLook::die`).
     die: bool,
+    /// Whether its model has the second set of texture coordinates a wood reads its relief from.
+    second_uvs: bool,
 }
 
 /// A part of a piece's model after its first: its mesh, the material its look gives it
@@ -1139,6 +1141,7 @@ impl Tools<'_> {
             stands: look.map(|l| l.stands).unwrap_or_default(),
             material: own.map(|spec| self.material(&spec)),
             die: look.is_some_and(|l| l.die),
+            second_uvs: assets::model_has_second_uvs(model),
         }
     }
 
@@ -5356,7 +5359,14 @@ fn warm_boards(
                     drawn.extend(made.map(|m| (part.mesh.clone(), m.solid.clone())));
                     drawn.push((part.mesh.clone(), material.clone()));
                 }
-                drawn.push((kit.mesh.clone(), material));
+                // A wood of another game's seat is never put on a model without the coordinates
+                // its relief is read from, and a pipeline for the two would not compile.
+                let wooden = materials
+                    .get(&material)
+                    .is_some_and(|m| m.normal_map_channel == bevy::mesh::UvChannel::Uv1);
+                if kit.second_uvs || !wooden {
+                    drawn.push((kit.mesh.clone(), material));
+                }
             }
         }
     }
@@ -10117,6 +10127,19 @@ mod warm_tests {
                     .get(mesh)
                     .is_some_and(|mesh| mesh.attribute(Mesh::ATTRIBUTE_UV_1).is_some())
         }));
+        // And no mesh of one is without them: the pipeline's shader would not parse.
+        for (mesh, m) in &found {
+            if m.normal_map_channel != bevy::mesh::UvChannel::Uv1 {
+                continue;
+            }
+            let Some(mesh) = meshes.get(mesh) else {
+                continue; // a model, loaded from a file a test does not wait for
+            };
+            assert!(
+                mesh.attribute(Mesh::ATTRIBUTE_UV_1).is_some(),
+                "a mesh whose wood reads the second set of coordinates has none"
+            );
+        }
         // Pieces of more than one kind of material, but each kind once on each mesh.
         let kinds: Vec<_> = found
             .iter()
