@@ -703,6 +703,20 @@ The first hand-made look, Hex's, and the pipeline that makes it, so that more ca
   the button is down. Let go over the next space, it is one drop, as a click is, and what is
   left hovers there (`Carry::Over`) to be pressed and carried on. A sweep that drops a stone on
   every space crossed is not built.
+- **Any like piece of a store can be taken** (2026-11-29, #141; `alike.rs`). Where the pieces
+  taken from a region are all alike (a pool of marbles in a column of each color), the server
+  lists each move once, from one position of the region, and its gestures click that one:
+  before, only that piece could be taken. Now a click or a press on another position of the
+  same region holding the same pieces counts as that click (`play::counts_as`,
+  `Turn::take_alike`), they are all lit with it, and the piece taken is the one that moves:
+  the board draws each of the two as the other while the move has that click
+  (`Turn::stand_in`). The move sent is the one listed. A region is such a store only while
+  everything standing in it is alike and no selection offered puts, aims, passes or takes
+  anything there, and the piece named is one a selection moves out of it (not one taken away
+  where it stands): so a region of a board's own squares (its edges, a zone units start in,
+  the rings the marbles go on) is not one, as the issue asks ("board cells keep working exactly
+  as they do now") and its rule alone would not have kept. Another like piece taken while one
+  is in hand is taken instead.
 - A piece whose moves do not have it clicked (Courtfall's unit, once activated: each of its
   selections says it moves from its hex, and is a click on where it goes, then what it does
   there) is picked up by a click on it (`Turn::unclicked_from`, `Turn::lifted`): it is lifted

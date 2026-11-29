@@ -547,6 +547,12 @@ A game's own rules and its players' words keep their terms.
   kind of piece of the same pool in hand; the camera leaves it alone then, `camera::WheelTaken`)
   and the panel's buttons into gestures and commands. Picking is Bevy's mesh
   picking with markers: only what is `Pickable` is picked, through a `MeshPickingCamera`.
+- `src/alike.rs`: like pieces of a store, one another's stand-ins (`stand_ins`, no Bevy in it): a
+  region whose pieces are all alike and that no selection offered goes into, of which the
+  server names one position (a pool of marbles); a click or a press on another of them is the
+  click named (`play::counts_as`, `Turn::take_alike`), they are lit with it, and the piece
+  taken is the one drawn moving (`Turn::stand_in`, `board::show_turn`). A board's own cells
+  never are.
 - `src/drag.rs`: a piece on the board dragged: pressed, carried under the pointer while the
   button is down, let go where it goes; and what lies beside it (a `drag::Source`: a bowl, a
   supply, the bowl of fences, the stock, what waits in hand over them), taken up as the pointer

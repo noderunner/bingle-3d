@@ -178,6 +178,9 @@ pub struct Turn {
     /// Whether the move is sent as soon as the server says it is whole: its last choice was
     /// made by *Play* (`Turn::end`), which stands for it.
     ends: bool,
+    /// A like piece the player took in place of the one the gestures name (`alike.rs`): the
+    /// position named, and the one whose piece was taken (`Turn::stand_in`).
+    stand_in: Option<(String, String)>,
 }
 
 impl Turn {
@@ -200,6 +203,7 @@ impl Turn {
             auto_take: Vec::new(),
             clicks_only: false,
             ends: false,
+            stand_in: None,
         }
     }
 
@@ -909,6 +913,19 @@ impl Turn {
 
     /// A gesture from the player.
     pub fn gesture(&mut self, gesture: &Gesture) -> Outcome {
+        // The position named, clicked itself: its own piece, no stand-in's.
+        if self
+            .stand_in
+            .as_ref()
+            .is_some_and(|(named, _)| *gesture == Gesture::pos(named))
+        {
+            let was = self.stand_in.take();
+            let outcome = self.gesture(gesture);
+            if outcome == Outcome::Ignored {
+                self.stand_in = was;
+            }
+            return outcome;
+        }
         match self.stage {
             Stage::Choosing => self.enter(gesture),
             Stage::Ready => {
@@ -936,6 +953,49 @@ impl Turn {
             }
             _ => Outcome::Ignored,
         }
+    }
+
+    /// A click on `at`, whose piece stands in for the like one on `named` that the gestures
+    /// name (`alike.rs`): the click on `named`, the piece on `at` the one taken. What it did.
+    pub fn take_alike(&mut self, named: &str, at: &str) -> Outcome {
+        // The piece on `named`, or one standing in for it, is in hand: this one is instead.
+        if self.stage == Stage::Choosing
+            && self
+                .last_click()
+                .is_some_and(|i| self.gestures[i] == Gesture::pos(named))
+        {
+            self.stand_in = Some((named.to_string(), at.to_string()));
+            return Outcome::Changed;
+        }
+        let outcome = self.gesture(&Gesture::pos(named));
+        if outcome != Outcome::Ignored {
+            self.stand_in = Some((named.to_string(), at.to_string()));
+        }
+        outcome
+    }
+
+    /// The like piece taken in place of the one the gestures name, while the move being built
+    /// still has that click: the position named, and the one whose piece it is. The board
+    /// draws each piece of the two as the other.
+    pub fn stand_in(&self) -> Option<(&str, &str)> {
+        let (named, at) = self.stand_in.as_ref()?;
+        let click = Gesture::pos(named);
+        let made = self.made.iter().any(|s| s.gestures.contains(&click));
+        (made || self.gestures.contains(&click)).then_some((named.as_str(), at.as_str()))
+    }
+
+    /// The positions a click would be taken on if it started the selection afresh, as one that
+    /// does not follow on from the gestures made does (another piece to move): `targets`, but
+    /// as if nothing were chosen towards the selection yet.
+    pub fn afresh_targets(&self) -> BTreeSet<String> {
+        if self.stage != Stage::Choosing || self.gestures.len() <= self.forced {
+            return BTreeSet::new();
+        }
+        let mut fresh = self.clone();
+        fresh.gestures.truncate(self.forced);
+        fresh.taken = None;
+        fresh.lifted = false;
+        fresh.targets()
     }
 
     /// The gestures of a whole selection at once, when one listed is exactly those after the
@@ -1638,10 +1698,55 @@ pub fn click_at(
         return enter_all(net, watch, &clicks);
     }
     let taken = watch.turn.as_ref().is_some_and(|t| t.taken().is_some());
-    match (&aim.choice, taken) {
-        (Some(choice), true) => gesture(net, watch, &choice.clone()),
+    match (&aim.choice, taken, counts_as(watch, at)) {
+        (Some(choice), true, _) => gesture(net, watch, &choice.clone()),
+        // A like piece of a store, in place of the one the gestures name (`alike.rs`).
+        (_, _, Some(named)) => {
+            let Some(turn) = watch.bypass_change_detection().turn.as_mut() else {
+                return Outcome::Ignored;
+            };
+            let outcome = turn.take_alike(&named, at);
+            if outcome != Outcome::Ignored {
+                watch.set_changed();
+            }
+            follow(net, watch, outcome);
+            outcome
+        }
         _ => gesture(net, watch, &Gesture::pos(at)),
     }
+}
+
+/// The position the gestures name whose like piece stands on `at` (`alike.rs`), so a click on
+/// `at` is taken as a click there: none where a click on `at` is taken itself. As the gestures
+/// go now, or afresh (a piece of another store taken instead).
+pub fn counts_as(watch: &WatchStatus, at: &str) -> Option<String> {
+    let (turn, table) = (watch.turn.as_ref()?, watch.table.as_ref()?);
+    let mut named = turn.targets();
+    if named.contains(at) {
+        return None;
+    }
+    named.extend(turn.afresh_targets());
+    let board = &table.info.board;
+    crate::alike::stand_ins(
+        &named,
+        &turn.options,
+        &board.regions,
+        &table.state.state.cells,
+    )
+    .remove(at)
+}
+
+/// The positions whose pieces stand in for one a click is taken on now (`alike.rs`), lit with
+/// it.
+pub fn standing_in(watch: &WatchStatus) -> BTreeSet<String> {
+    let (Some(turn), Some(table)) = (watch.turn.as_ref(), watch.table.as_ref()) else {
+        return BTreeSet::new();
+    };
+    let board = &table.info.board;
+    let cells = &table.state.state.cells;
+    crate::alike::stand_ins(&turn.targets(), &turn.options, &board.regions, cells)
+        .into_keys()
+        .collect()
 }
 
 /// The player confirms the move.
@@ -1767,9 +1872,15 @@ fn sense(
     (watch, aim): (Res<WatchStatus>, Res<SideAim>),
     mut table: ResMut<TableFeel>,
 ) {
+    // A like piece standing in for one a click is taken on feels as that one (`alike.rs`).
+    let stand_in = under
+        .chain
+        .iter()
+        .find_map(|e| spots.get(*e).ok())
+        .and_then(|spot| counts_as(&watch, &spot.0));
     let what = under.chain.iter().find_map(|e| {
         if let Ok(spot) = spots.get(*e) {
-            Some(Clickable::Spot(&spot.0))
+            Some(Clickable::Spot(stand_in.as_deref().unwrap_or(&spot.0)))
         } else if let Ok(choice) = choices.get(*e) {
             Some(Clickable::Choice(&choice.0))
         } else if let Ok(take) = takes.get(*e) {

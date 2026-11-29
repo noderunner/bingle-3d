@@ -3332,6 +3332,8 @@ fn show_turn(
     };
     let turn = watch.turn.as_ref();
     let targets = turn.map(|t| t.targets()).unwrap_or_default();
+    // Like pieces of a store standing in for one a click is taken on are lit with it.
+    let standing_in = crate::play::standing_in(&watch);
     let lit = legal.0 || turn.is_some_and(Turn::holding);
     // Where a tile in hand would go is shown by the tile, see-through (`show_tints`), not lit.
     let previewed = hovering
@@ -3351,7 +3353,7 @@ fn show_turn(
         // A line pointed at is lit alone, whether the legal moves are or not.
         let wanted = match &line.0 {
             Some(aimed) => aimed.captures.contains(&cell.id),
-            None => lit && targets.contains(&cell.id),
+            None => lit && (targets.contains(&cell.id) || standing_in.contains(&cell.id)),
         } && previewed != Some(id)
             && (on_tile || !tiled.contains(&id));
         let toned = if wanted && turn.is_some_and(|t| t.takes_at(id)) {
@@ -3547,8 +3549,16 @@ fn show_turn(
         };
         carried.insert(key, up);
     }
+    // A like piece taken in place of the one the gestures name (`Turn::stand_in`) is drawn as
+    // that one, and that one as it: the piece the player took is the one that moves.
+    let stand_in = turn.and_then(Turn::stand_in);
+    let drawn_as = |cell: &str| match stand_in {
+        Some((named, taken)) if cell == taken => named.to_string(),
+        Some((named, taken)) if cell == named => taken.to_string(),
+        _ => cell.to_string(),
+    };
     for (entity, at, mut spot, now) in &mut pieces {
-        match carried.get(&(at.cell.clone(), at.layer)) {
+        match carried.get(&(drawn_as(&at.cell), at.layer)) {
             Some((carry, cell)) => {
                 // Only when it changes: a piece put down is carried there once.
                 if now != Some(carry) {
@@ -6691,6 +6701,90 @@ wood = "contrast"
             assert_eq!(at.translation.xz(), layout.centres["c3"].xz());
             assert!(at.translation.y > put.translation.y);
             assert_eq!(spot, "c3");
+        }
+
+        #[test]
+        fn every_like_piece_of_a_store_is_lit_and_the_one_taken_is_the_one_that_moves() {
+            use crate::net::api::{Gesture, LegalSelection, Selections};
+            use crate::play::Turn;
+
+            let mut app = with_looks();
+            let white: &[(&str, &str)] = &[("pebble", "white")];
+            let cells: &[(&str, &[(&str, &str)])] = &[("a3", white), ("b3", white), ("c3", white)];
+            let mut table = grid_table("pebble-store", cells);
+            table.info.board.regions = [(
+                "row".to_string(),
+                vec!["a3".into(), "b3".into(), "c3".into()],
+            )]
+            .into();
+            app.world_mut().resource_mut::<WatchStatus>().table = Some(table);
+            app.world_mut().resource_mut::<ShowLegalMoves>().0 = true;
+            app.update();
+            // The server names the row's first pebble only, whichever is meant.
+            let take = |to: &str| LegalSelection {
+                notation: format!("P{to}"),
+                action: "place".into(),
+                from: Some("a3".into()),
+                to: Some(to.into()),
+                gestures: vec![Gesture::pos("a3"), Gesture::pos(to)],
+                ..Default::default()
+            };
+            let mut turn = Turn::new(1);
+            turn.answered(Selections {
+                seat: 1,
+                ply: 3,
+                made: vec![],
+                options: vec![take("a1"), take("b1")],
+                complete: false,
+                may_end: false,
+                state: None,
+            });
+            app.world_mut().resource_mut::<WatchStatus>().turn = Some(turn);
+            app.update();
+            let lit = |app: &mut App| {
+                let mut q = app.world_mut().query_filtered::<&Cell, With<Lit>>();
+                let mut out: Vec<String> = q.iter(app.world()).map(|c| c.id.clone()).collect();
+                out.sort();
+                out
+            };
+            assert_eq!(lit(&mut app), ["a3", "b3", "c3"], "every pebble of the row");
+            let pebbles = |app: &mut App| {
+                let mut q = app.world_mut().query::<(&PieceAt, Option<&Carry>, &Spot)>();
+                let mut out: Vec<(String, Option<Carry>, String)> = q
+                    .iter(app.world())
+                    .map(|(at, carry, spot)| (at.cell.clone(), carry.copied(), spot.0.clone()))
+                    .collect();
+                out.sort_by(|a, b| a.0.cmp(&b.0));
+                out
+            };
+
+            // The middle one taken: it is lifted, a click on it a click on the one named.
+            app.world_mut()
+                .resource_mut::<WatchStatus>()
+                .turn
+                .as_mut()
+                .unwrap()
+                .take_alike("a3", "b3");
+            app.update();
+            let now = pebbles(&mut app);
+            assert!(now[0].1.is_none() && now[2].1.is_none(), "{now:?}");
+            assert!(matches!(now[1].1, Some(Carry::Held { .. })), "{now:?}");
+            assert_eq!(now[1].2, "a3");
+            assert_eq!(lit(&mut app), ["a1", "b1"]);
+
+            // Put on a1: the middle one goes there, the move the one the server listed.
+            let mut watch = app.world_mut().resource_mut::<WatchStatus>();
+            let turn = watch.turn.as_mut().unwrap();
+            turn.gesture(&Gesture::pos("a1"));
+            assert_eq!(turn.made_notations(), ["Pa1"]);
+            app.update();
+            let now = pebbles(&mut app);
+            let layout = Layout::new(&grid_table("pebble-store", cells).info.board.positions);
+            let Some(Carry::Put(put)) = now[1].1 else {
+                panic!("not put down: {now:?}");
+            };
+            assert_eq!(put.translation.xz(), layout.centres["a1"].xz());
+            assert!(now[0].1.is_none() && now[2].1.is_none(), "{now:?}");
         }
 
         #[test]

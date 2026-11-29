@@ -3,6 +3,7 @@
 //! A main screen that connects to a Bingle server and lists its games, and a table in 3D on which
 //! a game can be watched or played, from the API alone (docs/plan.md).
 
+mod alike;
 mod appearance;
 mod arcs;
 mod assets;
