@@ -10,7 +10,8 @@
 //!   picture inlaid in a tile); or, for a piece of two sides (`sides.rs`), the material of each of its
 //!   model's two parts (`sides`) and which side each seat's are up (`up`); and the piece a move
 //!   of it `leaves` where it started (a disc dropped in a ring that then moves), shown while
-//!   the move is built, since the server does not say;
+//!   the move is built, since the server does not say; and how high above its foot what stands
+//!   on it is put (`rests_at`), where that is below its top (a cup with a hollow a ball sits in);
 //! - `seats.<color>.pieces` and `.goal`: the material a seat's pieces are made of, and that
 //!   its goal's edges are stained; `.paint`, what the panels draw the color as (`colour` in a
 //!   file of format 1, still read); `.parts`, the material of a part of its pieces' models, by
@@ -102,7 +103,8 @@ use crate::net::api::SeatDef;
 ///   with nothing its seats drew.
 /// - 4: `[play] lit`, and a mark of `board.marks` that is a table with a `material` and a
 ///   `ring` of its own (2026-11-29): a client that reads only 3 would refuse both.
-pub const FORMAT: u32 = 4;
+/// - 5: a piece's `rests_at` (2026-11-29): a client that reads only 4 would refuse the key.
+pub const FORMAT: u32 = 5;
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -638,8 +640,12 @@ pub enum PlayOn {
 #[serde(deny_unknown_fields)]
 pub struct PieceLook {
     /// A glTF file; its first mesh is the piece. The client stands it by its foot, and what is
-    /// on it in a stack by its height (`assets::model_span`).
+    /// on it in a stack by its height (`assets::model_span`), or by `rests_at`.
     pub model: String,
+    /// How high above its foot what stands on it is put, in metres at its model's size, where
+    /// that is below its top: a cup with a hollow in its top that a ball rests in. Its height
+    /// without; never more than that (`Appearance::problems`).
+    pub rests_at: Option<f32>,
     /// How it is set down.
     #[serde(default)]
     pub stands: Stands,
@@ -969,6 +975,14 @@ impl Appearance {
             }
             if piece.die && !piece.sides.is_empty() {
                 out.push(format!("piece {id}: a die and sides"));
+            }
+            if let Some(rests) = piece.rests_at {
+                let height = assets::model_span(&piece.model).map(|(low, high)| high - low);
+                if !(rests >= 0.0 && height.is_none_or(|h| rests <= h)) {
+                    out.push(format!(
+                        "piece {id}: rests_at {rests} is not between its foot and its top"
+                    ));
+                }
             }
             out.extend(
                 sides_problems(piece, &self.materials)
@@ -1430,6 +1444,29 @@ mod tests {
             count += 1;
         }
         assert!(count > 0, "the private folder has no appearance files");
+    }
+
+    #[test]
+    fn what_stands_on_a_piece_rests_between_its_foot_and_its_top() {
+        let (low, high) = assets::model_span("models/ring.glb").unwrap();
+        let look = |rests: f32| {
+            Appearance::parse(&format!(
+                "format = {FORMAT}\ngames = [\"t\"]\n[pieces.cup]\n\
+                 model = \"models/ring.glb\"\nrests_at = {rests}"
+            ))
+            .unwrap()
+        };
+        let half = (high - low) / 2.0;
+        assert_eq!(look(half).pieces["cup"].rests_at, Some(half));
+        assert!(look(half).problems().is_empty());
+        assert!(look(0.0).problems().is_empty(), "on its foot");
+        for wrong in [-0.001, high - low + 0.001] {
+            let problems = look(wrong).problems();
+            assert!(
+                problems.len() == 1 && problems[0].contains("rests_at"),
+                "{wrong}: {problems:?}"
+            );
+        }
     }
 
     #[test]

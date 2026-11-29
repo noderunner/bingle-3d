@@ -798,7 +798,9 @@ The first hand-made look, Hex's, and the pipeline that makes it, so that more ca
   for a piece that is nobody's, a material of its own. A kind it does not name is the generic
   stone. A piece is stood by its model's foot, and what is on it in a stack is raised by its
   model's height, both read from the model's file, so a stack may be of several kinds: Tak's
-  flat stones under a wall or a capstone. A color word no seat plays may have a look too (the
+  flat stones under a wall or a capstone. Or by less, where its look says (`rests_at`, format 5):
+  a cup with a hollow a ball sits in, the ball raised to the hollow's floor, at rest, carried
+  and dragged alike. A color word no seat plays may have a look too (the
   pawn that is neither side's in Fist), and one with none still gets a color. The move being
   built shows the piece it would put down (the selection's `piece`, or what stands where it
   moves `from`), and nothing over a position a click would only pick a piece up from.

@@ -401,7 +401,8 @@ A game's own rules and its players' words keep their terms.
   layout coordinates and the position's cells; names no game. Each kind of piece is its
   appearance's model, or the generic stone: stood by the model's foot, and what is on it in a
   stack raised by the model's height (`assets::model_span` reads both from the file, so nothing
-  else says how tall a model is). The board is one slab
+  else says how tall a model is), or by its look's `rests_at` where that is less (a cup a ball
+  sits in: `PieceKit::rests`, which every stack, pile and piece put on another reads). The board is one slab
   (`src/slab.rs`: its outline, rounded rim, grid lines, and the shading of a goal's cells,
   geometry with no systems) with the cells cut into it (a slab for each board of a game on
   several side by side, the API's `boards`: Alice chess's two, set apart by `Layout::of`, all
