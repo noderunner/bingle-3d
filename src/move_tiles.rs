@@ -444,7 +444,6 @@ fn flat_square(side: f32) -> Mesh {
 /// The grid's lines as strips lying flat, `width` wide, mapped in metres (a wood's).
 fn grid_mesh(lines: &[(Vec2, Vec2)], width: f32) -> Mesh {
     let mut positions = Vec::new();
-    let mut uvs = Vec::new();
     let mut indices = Vec::new();
     for (a, b) in lines {
         let along = (*b - *a).normalize_or_zero();
@@ -453,23 +452,19 @@ fn grid_mesh(lines: &[(Vec2, Vec2)], width: f32) -> Mesh {
         let base = positions.len() as u32;
         for p in [a - across, b - across, b + across, a + across] {
             positions.push([p.x, 0.0, p.y]);
-            uvs.push([p.x, p.y]);
         }
         indices.extend([base, base + 2, base + 1, base, base + 3, base + 2]);
     }
     let n = positions.len();
-    let mut mesh = Mesh::new(
+    let mesh = Mesh::new(
         bevy::mesh::PrimitiveTopology::TriangleList,
         bevy::asset::RenderAssetUsages::default(),
     )
     .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
     .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 1.0, 0.0]; n])
-    .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
     .with_inserted_indices(bevy::mesh::Indices::U32(indices));
-    if let Err(e) = mesh.generate_tangents() {
-        warn!("a move tile's grid: {e}");
-    }
-    mesh
+    // Both sets of coordinates and the tangents, as every mesh of a wood has.
+    look::world_uvs(mesh, Vec3::ZERO)
 }
 
 /// The tiles' pale wood, without a look of its own: maple, oiled and a little warmed.
@@ -907,6 +902,34 @@ mod tests {
         app.update();
         app.update();
         assert!(tiles(&mut app).is_empty());
+    }
+
+    #[test]
+    fn no_mesh_of_a_tile_reads_its_normal_map_from_coordinates_it_lacks() {
+        let mut app = app();
+        app.world_mut().resource_mut::<WatchStatus>().table = Some(table(view(), 2));
+        app.update();
+        app.update();
+        let world = app.world_mut();
+        let mut parts = world.query::<(&Mesh3d, &MeshMaterial3d<StandardMaterial>)>();
+        let meshes = world.resource::<Assets<Mesh>>();
+        let materials = world.resource::<Assets<StandardMaterial>>();
+        let mut woods = 0;
+        for (mesh, material) in parts.iter(world) {
+            let m = materials.get(&material.0).unwrap();
+            if m.normal_map_channel == bevy::mesh::UvChannel::Uv1 {
+                // The tile's own model is loaded from a file, which a test does not wait for.
+                let Some(mesh) = meshes.get(&mesh.0) else {
+                    continue;
+                };
+                woods += 1;
+                assert!(
+                    mesh.attribute(Mesh::ATTRIBUTE_UV_1).is_some(),
+                    "a mesh whose wood reads the second set of coordinates has none"
+                );
+            }
+        }
+        assert!(woods > 0, "the tiles' wood and grid were found");
     }
 
     #[test]

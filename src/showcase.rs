@@ -407,11 +407,15 @@ fn lay_out(
     // The passage: a plank, two squares on it, and the tallest piece going from the left one
     // to the right one through a portal on each (`pass_on`).
     let wood = materials.add(look::tray().on_board(look::BOARD_WOODS[0]).build(&server));
+    let plank = Transform::from_xyz(0.0, PLANK_HEIGHT / 2.0, plank_at);
     commands.spawn((
         Name::new("Plank"),
-        Mesh3d(meshes.add(Cuboid::new(PLANK.x, PLANK_HEIGHT, PLANK.y))),
+        Mesh3d(meshes.add(look::world_uvs(
+            Cuboid::new(PLANK.x, PLANK_HEIGHT, PLANK.y).into(),
+            plank.translation,
+        ))),
         MeshMaterial3d(wood),
-        Transform::from_xyz(0.0, PLANK_HEIGHT / 2.0, plank_at),
+        plank,
         ChildOf(root),
     ));
     let tallest = pieces
@@ -527,6 +531,45 @@ fn clear_the_view(mut roots: Query<&mut Visibility, (With<Node>, Without<ChildOf
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_mesh_laid_out_reads_its_normal_map_from_coordinates_it_lacks() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Mesh>()
+            .init_asset::<StandardMaterial>()
+            .init_asset::<Image>()
+            .add_message::<BoardBuilt>()
+            .insert_resource(Appearances::built_in())
+            .insert_resource(Pictures {
+                face: None,
+                back: None,
+            })
+            .insert_resource(BloomOn(false))
+            .add_systems(Startup, lay_out);
+        app.update();
+        let world = app.world_mut();
+        let mut parts = world.query::<(&Mesh3d, &MeshMaterial3d<StandardMaterial>)>();
+        let meshes = world.resource::<Assets<Mesh>>();
+        let materials = world.resource::<Assets<StandardMaterial>>();
+        let mut woods = 0;
+        for (mesh, material) in parts.iter(world) {
+            let m = materials.get(&material.0).unwrap();
+            if m.normal_map_channel != bevy::mesh::UvChannel::Uv1 {
+                continue;
+            }
+            // A model is loaded from a file, which a test does not wait for.
+            let Some(mesh) = meshes.get(&mesh.0) else {
+                continue;
+            };
+            woods += 1;
+            assert!(
+                mesh.attribute(Mesh::ATTRIBUTE_UV_1).is_some(),
+                "a mesh whose wood reads the second set of coordinates has none"
+            );
+        }
+        assert!(woods > 0, "the plank was found");
+    }
 
     #[test]
     fn every_piece_model_is_shown_once_in_each_material_it_is_given() {
