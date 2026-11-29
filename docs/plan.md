@@ -667,6 +667,21 @@ The first hand-made look, Hex's, and the pipeline that makes it, so that more ca
   the panel), it is carried there from its column. Every tile is cut from the same place in the wood: one grain for all,
   for now. Any game whose view tints positions or counts a shared stock gets the same from a
   look of its own.
+- **A bag the pieces are drawn from** (2026-11-29; `[bag]`, `supply.rs`): a game whose seats
+  draw their pieces at random through the turn starts each with none, so nothing stood at a
+  seat's side for them (a supply was only what a seat starts with). A look with a bag has a
+  cloth pouch standing beside the board to the first seat's left, clear of any supply there, tied closed with a
+  drawstring (`models/bag.glb`, `bags.py`: its `cloth` and its `cord` each a material of the
+  look's), and each seat's supply is then a **pile of each kind** it starts with none of: lying
+  flat, one on another, with room for as many as the look says a seat may `hold` (four), in
+  its place in the line whether or not anything is in it, so a kind is always found where it
+  was. A piece the position gives a pile that it did not have **comes out of the bag's mouth**,
+  small, and is carried over to the pile, one after another (`hand::Route`, as a capture goes
+  to its tray), whoever drew it. Only a rise in the position's own count is a draw: a board
+  just opened shows what its seats hold where it lies, and a piece whose laying is taken back
+  goes back to its pile from the board, not from the bag. The client is told nothing of what is in the bag, and draws
+  nothing of it: the game's panel may count it from the view. Nothing here names a game, and
+  a look of format 2 cannot say `bag`, so the format is 3.
 - **What comes from a bowl, a supply or the stock may be dragged from it** (2026-11-27, #99;
   `drag.rs`), so whatever a click takes up, a press and a move carry, in every game. A press on
   a bowl, a seat's own supply, the bowl of fences or a tile of the stock (each a `drag::Source`)

@@ -8,6 +8,10 @@
 //! piece is taken from (`pieces[].pool`) and how many each seat has left (the position's
 //! reserves). A click on a seat's own supply takes a piece from it, as a bowl does (`board.rs`).
 //!
+//! A game whose pieces are drawn from a bag (its look's `[bag]`) starts each seat with none: its
+//! reserve is what it has drawn and not yet placed. Each kind then has a pile of its own in the
+//! line, lying flat one on another, with room for as many as a seat may hold ([`drawn`]).
+//!
 //! Which pools, and the layout, have no Bevy in them.
 
 use std::f32::consts::{FRAC_PI_2, TAU};
@@ -31,6 +35,8 @@ pub struct Pool {
     pub id: String,
     pub piece: String,
     pub start: u32,
+    /// Its pieces lie in one pile, not side by side: what a seat has drawn from a bag.
+    pub piled: bool,
 }
 
 /// The pools of pieces each seat starts with some of, fewest first (so a capstone stands
@@ -49,11 +55,45 @@ pub fn pools(info: &GameInfo) -> Vec<Pool> {
                 id: id.clone(),
                 piece: piece.id.clone(),
                 start: *start,
+                piled: false,
             })
         })
         .collect();
     out.sort_by_key(|p| p.start);
     out
+}
+
+/// The pools each seat starts with none of and a kind of piece is taken from, by id, for a game
+/// whose pieces are drawn from a bag: each a pile with room for `hold`, the most of a kind a
+/// seat holds at once.
+pub fn drawn(info: &GameInfo, hold: u32) -> Vec<Pool> {
+    let mut out: Vec<Pool> = info
+        .reserves
+        .iter()
+        .filter(|(_, start)| **start == 0)
+        .filter_map(|(id, _)| {
+            let piece = info.pieces.iter().find(|p| &p.pool == id)?;
+            Some(Pool {
+                id: id.clone(),
+                piece: piece.id.clone(),
+                start: hold,
+                piled: true,
+            })
+        })
+        .collect();
+    out.sort_by(|a, b| a.id.cmp(&b.id));
+    out
+}
+
+/// A pile's places: `count` of them, from `foot` up, each a piece's `height` over the last.
+pub fn pile(foot: Transform, height: f32, count: usize) -> Vec<Transform> {
+    (0..count)
+        .map(|k| {
+            let mut at = foot;
+            at.translation.y += height * k as f32;
+            at
+        })
+        .collect()
 }
 
 /// How a piece of a pool stands in the line: its length along the line, how far it reaches out
@@ -211,6 +251,28 @@ mod tests {
         let mut info = tak();
         info.reserves.insert("cap".into(), 0);
         assert_eq!(super::pools(&info).len(), 1);
+    }
+
+    #[test]
+    fn what_is_drawn_from_a_bag_is_a_pile_of_each_kind() {
+        // The kinds a seat starts with none of, each with room for what it may hold; a pool no
+        // piece is taken from (a count of captures) is no pile.
+        let mut info = tak();
+        info.reserves.insert("cap".into(), 0);
+        let got = drawn(&info, 4);
+        assert_eq!(got.len(), 1);
+        assert_eq!((got[0].id.as_str(), got[0].piece.as_str()), ("cap", "cap"));
+        assert!(got[0].piled && got[0].start == 4);
+        assert!(pools(&info).iter().all(|p| !p.piled));
+        // One on another, from the foot up.
+        let places = pile(Transform::from_xyz(0.1, 0.002, 0.2), 0.004, 3);
+        let heights: Vec<f32> = places.iter().map(|t| t.translation.y).collect();
+        assert!((heights[0] - 0.002).abs() < 1e-6 && (heights[2] - 0.010).abs() < 1e-6);
+        assert!(
+            places
+                .iter()
+                .all(|t| t.translation.x == 0.1 && t.translation.z == 0.2)
+        );
     }
 
     #[test]

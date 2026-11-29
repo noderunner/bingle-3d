@@ -51,6 +51,7 @@ files![
     "environments/garden.glb",
     "environments/garden.toml",
     "environments/room.toml",
+    "models/bag.glb",
     "models/bowl.glb",
     "models/bowl_fences.glb",
     "models/bowl_stones.glb",
