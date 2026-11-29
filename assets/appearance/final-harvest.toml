@@ -16,8 +16,10 @@ border = "inlay"
 model = "models/chess/queen.glb"
 stands = "upright"
 
+# A gravestone is nobody's, so always granite.
 [pieces.gravestone]
 model = "models/stone.glb"
+material = "granite"
 
 [seats.black]
 pieces = "ebonised"
