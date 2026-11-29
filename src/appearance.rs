@@ -1530,6 +1530,23 @@ mod tests {
     }
 
     #[test]
+    fn the_final_harvest_is_queens_and_stones_on_a_chessboard() {
+        let all = Appearances::built_in();
+        for id in ["chess-harvest", "chess-harvest~pie"] {
+            let a = all
+                .for_game(id)
+                .unwrap_or_else(|| panic!("{id} has a look"));
+            assert!(a.problems().is_empty(), "{id}: {:?}", a.problems());
+            assert!(a.board.squares.is_some(), "{id}'s board is checkered");
+            assert_eq!(a.pieces["reaper"].model, "models/chess/queen.glb");
+            assert_eq!(a.pieces["gravestone"].model, "models/stone.glb");
+            for color in ["black", "blue", "grey"] {
+                assert!(a.seats.contains_key(color), "{id} paints {color}");
+            }
+        }
+    }
+
+    #[test]
     fn a_game_finds_its_appearance_by_id() {
         let all = Appearances::built_in();
         let hex = all.for_game("hex-11").expect("Hex has one");

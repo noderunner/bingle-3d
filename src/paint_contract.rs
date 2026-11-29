@@ -108,6 +108,11 @@ const GAMES: &[(&[&str], Colors)] = &[
         ],
         &[(1, "white"), (2, "black")],
     ),
+    // Grey is the gravestones', which no seat plays (`extra_colors`).
+    (
+        &["chess-harvest", "chess-harvest~pie"],
+        &[(1, "black"), (2, "blue"), (3, "grey")],
+    ),
     (
         &["courtfall-1.0.0", "courtfall-1.0.0~arena"],
         &[(1, "white"), (2, "black")],

@@ -1,0 +1,72 @@
+# How this client draws The Final Harvest, by Vadrya Pokshtya, a chess variant (Bingle's ADR 0124:
+# the server says what things are, and each client decides how they look). Data only: nothing here
+# changes the rules.
+#
+# Until the game has models of its own, each Reaper is a chess queen, of dark wood for Black and
+# lacquered blue for Blue, and each gravestone a Go stone of weathered grey, on chess's board.
+
+# The game, and the game played with the pie rule, which the setup derives from it.
+games = ["chess-harvest", "chess-harvest~pie"]
+
+[board]
+squares = ["dark_square", "light_square"]
+border = "inlay"
+
+[pieces.reaper]
+model = "models/chess/queen.glb"
+stands = "upright"
+
+[pieces.gravestone]
+model = "models/stone.glb"
+
+[seats.black]
+pieces = "ebonised"
+paint = [0.13, 0.11, 0.10]
+
+[seats.blue]
+pieces = "lacquer"
+paint = [0.16, 0.28, 0.68]
+
+# The gravestones', which no seat plays.
+[seats.grey]
+pieces = "granite"
+paint = [0.58, 0.58, 0.60]
+
+# As in `chess.toml`: dark wood stained near black, polished.
+[materials.ebonised]
+wood = "walnut"
+tint = [0.30, 0.26, 0.25]
+clearcoat = 0.5
+clearcoat_roughness = 0.15
+
+# A deep blue lacquer.
+[materials.lacquer]
+tint = [0.16, 0.28, 0.68]
+roughness = 0.3
+clearcoat = 0.6
+clearcoat_roughness = 0.1
+
+# The shell's layered grain, greyed and left matt, as an old stone is.
+[materials.granite]
+albedo = "textures/stone/shell_albedo.jpg"
+tint = [0.62, 0.62, 0.64]
+roughness = 0.7
+reflectance = 0.3
+
+# The board, as in `chess.toml`.
+[materials.dark_square]
+wood = "walnut"
+clearcoat = 0.3
+clearcoat_roughness = 0.25
+
+[materials.light_square]
+wood = "maple"
+tint = [0.96, 0.84, 0.64]
+clearcoat = 0.3
+clearcoat_roughness = 0.25
+
+[materials.inlay]
+wood = "walnut"
+tint = [0.55, 0.5, 0.48]
+clearcoat = 0.3
+clearcoat_roughness = 0.25

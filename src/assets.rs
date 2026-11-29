@@ -35,6 +35,7 @@ files![
     "appearance/courtfall.toml",
     "appearance/draughts.toml",
     "appearance/fendo.toml",
+    "appearance/final-harvest.toml",
     "appearance/fist.toml",
     "appearance/hex.toml",
     "appearance/othello.toml",
