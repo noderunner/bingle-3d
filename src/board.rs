@@ -3517,10 +3517,10 @@ fn show_turn(
             ));
         }
     }
-    let mut shown: Vec<&str> = match turn.stage {
-        Stage::Asking | Stage::Ready | Stage::Sending => turn.placed().collect(),
-        Stage::Choosing | Stage::Failed => Vec::new(),
-    };
+    // What the selections made put down, at every stage of the move being built: while the next
+    // selection of the same impulse is chosen too (the second of an opening's two placements),
+    // and while the server cannot be asked what follows, until the move is sent or taken back.
+    let mut shown: Vec<&str> = turn.placed().collect();
     // Under the pointer too, where a click would put something (not where it would pick one up).
     // Not before anything is in hand, where what would go there comes from a bowl or the
     // supply: it is shown once it is taken.
@@ -6037,6 +6037,94 @@ wood = "contrast"
             app.update();
             app.update();
             assert_eq!(seen(&mut app)["b1"], solid("black"));
+        }
+
+        #[test]
+        fn each_placement_made_is_shown_until_the_impulse_is_sent_or_taken_back() {
+            use crate::net::api::{Gesture, LegalSelection, Selections};
+            use crate::net::session::Problem;
+            use crate::play::Turn;
+
+            let place = |cell: &str| LegalSelection {
+                notation: cell.into(),
+                action: "place".into(),
+                to: Some(cell.into()),
+                from: None,
+                piece: Some("stone".into()),
+                aim: None,
+                gestures: vec![Gesture::pos(cell)],
+                captures: Vec::new(),
+                converts_to: Default::default(),
+                path: Vec::new(),
+            };
+            let answer = |made: &[&str], options: Vec<LegalSelection>| Selections {
+                seat: 1,
+                ply: 1,
+                made: made.iter().map(|m| m.to_string()).collect(),
+                options,
+                complete: false,
+                may_end: false,
+                state: None,
+            };
+            let table = grid_table("g", &[]);
+            let layout = Layout::new(&table.info.board.positions);
+            // Where each see-through piece stands, by the cell under it.
+            let ghosts_on = |app: &mut App| {
+                let mut q = app.world_mut().query_filtered::<&Transform, With<Ghost>>();
+                let mut on: Vec<String> = q
+                    .iter(app.world())
+                    .filter_map(|t| {
+                        layout
+                            .centres
+                            .iter()
+                            .find(|(_, c)| c.xz().distance(t.translation.xz()) < 1e-5)
+                            .map(|(id, _)| id.clone())
+                    })
+                    .collect();
+                on.sort();
+                on
+            };
+            let mut app = with_looks();
+            app.world_mut().resource_mut::<WatchStatus>().table = Some(table);
+            app.update();
+
+            // An impulse of two placements: the first is made, and the server asked what follows.
+            let mut turn = Turn::new(1);
+            turn.answered(answer(&[], vec![place("a1"), place("b2"), place("c3")]));
+            assert_eq!(turn.gesture(&Gesture::pos("a1")), crate::play::Outcome::Ask);
+            app.world_mut().resource_mut::<WatchStatus>().turn = Some(turn);
+            app.update();
+            assert_eq!(ghosts_on(&mut app), ["a1"], "asking");
+
+            // The server says the second may go on b2 or c3: the first is still shown while it
+            // is chosen, and where the pointer would put the second too.
+            let mut watch = app.world_mut().resource_mut::<WatchStatus>();
+            let turn = watch.turn.as_mut().unwrap();
+            turn.answered(answer(&["a1"], vec![place("b2"), place("c3")]));
+            assert_eq!(turn.stage, Stage::Choosing);
+            app.update();
+            assert_eq!(ghosts_on(&mut app), ["a1"], "choosing the second");
+            app.world_mut().resource_mut::<Hovering>().0 = Some("c3".into());
+            app.update();
+            assert_eq!(ghosts_on(&mut app), ["a1", "c3"]);
+            app.world_mut().resource_mut::<Hovering>().0 = None;
+
+            // Taken back while the second is chosen: nothing is shown.
+            let mut watch = app.world_mut().resource_mut::<WatchStatus>();
+            let turn = watch.turn.as_mut().unwrap();
+            assert!(turn.back());
+            assert!(turn.made.is_empty());
+            app.update();
+            assert!(ghosts_on(&mut app).is_empty(), "taken back");
+
+            // Made again, and the server could not be asked what follows: what was made is still
+            // the move being built.
+            let mut watch = app.world_mut().resource_mut::<WatchStatus>();
+            let turn = watch.turn.as_mut().unwrap();
+            assert_eq!(turn.gesture(&Gesture::pos("b2")), crate::play::Outcome::Ask);
+            turn.ask_failed(Problem::Unreachable("gone".into()));
+            app.update();
+            assert_eq!(ghosts_on(&mut app), ["b2"], "failed");
         }
 
         #[test]
