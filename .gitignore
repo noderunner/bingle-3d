@@ -14,3 +14,4 @@ Thumbs.db
 # Local config and secrets
 *.local.toml
 .env
+/tools/release-sign/target/

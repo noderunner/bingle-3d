@@ -1,0 +1,16 @@
+# The tool the release workflow signs and checks the archives with. A package of its own, not
+# the client's: it needs `ring` and nothing else, so the job that holds the signing secret
+# builds it in seconds and never compiles the client. It includes the client's
+# src/release_signature.rs, so what it signs is what the client checks.
+[package]
+name = "release-sign"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.97.1"
+publish = false
+
+[dependencies]
+ring = "0.17.14"
+
+# Not a member of the client's workspace (it has none).
+[workspace]

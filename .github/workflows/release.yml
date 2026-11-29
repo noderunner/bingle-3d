@@ -3,7 +3,8 @@ name: Release
 # Every merge into main is a release (docs/plan.md, decision 11): the version job gives it the
 # next patch of Cargo.toml's major and minor (scripts/release-version.sh) and tags the merge with
 # it, the builds below take that version (scripts/release-stamp.sh, never committed), and a
-# GitHub release with their archives is published. Major and minor are raised by hand in
+# GitHub release with their archives is published, each with a signature (the sign job, and
+# docs/releases.md: only that job holds the signing key). Major and minor are raised by hand in
 # Cargo.toml. A pull request that changes how releases are built runs it all without tagging or
 # publishing.
 on:
@@ -154,9 +155,63 @@ jobs:
             target/dist/release.json
           if-no-files-found: error
 
-  publish:
+  # The only job given the signing key, and only on a merge into main: it declares the
+  # `releases` environment, which holds the secret and admits deployments from main alone, so a
+  # run of any other branch or of a pull request cannot read it. The key reaches one step, the
+  # one that signs, through `env:`; it is never an argument, never printed, never written to a
+  # file. The tool is built from this repository before that step, and checks each signature
+  # against the public key in the source, so a missing or wrong secret fails the release.
+  sign:
     if: github.event_name == 'push'
     needs: [version, build]
+    runs-on: ubuntu-latest
+    environment: releases
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - name: Signing tool
+        run: cargo build --release --locked --manifest-path tools/release-sign/Cargo.toml
+
+      - name: Sign
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          shopt -s nullglob
+          archives=(dist/*.zip dist/*.tar.gz)
+          [ "${#archives[@]}" -eq 3 ] || { echo "expected 3 archives, found ${#archives[@]}"; exit 1; }
+          tools/release-sign/target/release/release-sign sign "$VERSION" "${archives[@]}"
+
+      # Again, as a client does, with no secret in reach: every archive has a signature that
+      # the keys in the source accept.
+      - name: Check
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          shopt -s nullglob
+          tools/release-sign/target/release/release-sign verify "$VERSION" dist/*.zip dist/*.tar.gz
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: signatures
+          path: dist/*.sig
+          if-no-files-found: error
+
+  publish:
+    if: github.event_name == 'push'
+    needs: [version, build, sign]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -187,7 +242,9 @@ jobs:
           window otherwise.
 
           `release.json` is for a Bingle server that offers these builds to its players: it
-          goes in the version's folder with the archives.
+          goes in the version's folder with the archives, and so does each archive's `.sig`,
+          the project's signature of it (docs/releases.md in the source says what it holds and
+          how to check it).
           EOF
           gh release create "v$VERSION" dist/* --verify-tag \
             --repo "$GITHUB_REPOSITORY" --title "bingle-3d v$VERSION" \
