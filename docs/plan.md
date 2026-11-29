@@ -1768,3 +1768,22 @@ Proposed 2026-11-27, for the maintainer to settle (the graphics options' pull re
     `max_fps`, whatever `config.toml` says; `--no-bloom` still starts without bloom (the page shows it off, but is not kept: another row's change leaves the kept `bloom` as it was, and only a click on the Bloom row writes it). Kept as
     `ambient_occlusion`, `anti_aliasing`, `depth_of_field`, `bloom`, `shadows` and
     `contact_shadows`; a value it does not know is the default, with a warning.
+
+Settled 2026-11-29, with the maintainer (issue #149, the first of three for a client that updates
+itself from the server it plays on):
+
+17. **Releases are signed, so a client can tell a build is the project's own.** Once the client
+    offers and installs a newer version, any server it is pointed at (a `bingle-3d://` link can
+    do that) could hand it a program; a server hash proves a download is whole, not whose it is.
+    Each archive is signed with an Ed25519 key whose private half is a secret, `RELEASE_SIGNING_KEY`,
+    of an Actions *environment* named `release` that admits deployments from main only (a
+    repository secret can be read by a run of any branch). Only the release workflow's `sign` job
+    declares that environment and gets the secret, in the one step that signs. What is signed is
+    four lines (a format line, the version, the platform, the archive's SHA-256), written in
+    `src/release_signature.rs`, which `tools/release-sign` includes, so the workflow and the
+    client cannot disagree; the signature is `<archive>.sig`, base64 and a newline, which a
+    server carries to clients without checking it. The client holds a short list of accepted
+    public keys (the maintainer's first), so a key can be replaced by a release before the old
+    one is taken away. The check exists and is tested; nothing uses it yet (the update is the
+    next issue). [docs/releases.md](releases.md) says how, and what to do if the key is lost or
+    leaked.

@@ -60,6 +60,9 @@ mod props;
 // Used only by the headset so far.
 #[cfg_attr(not(feature = "vr"), allow(dead_code))]
 mod ray_pointer;
+// Nothing calls the check yet: the client's update is the next issue (docs/releases.md).
+#[allow(dead_code)]
+mod release_signature;
 mod run_limit;
 mod scene;
 mod seat_markers;

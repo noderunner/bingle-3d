@@ -353,7 +353,8 @@ request (`0.1.0-dev`); its merge is released as `0.1.0`. A pull request that cha
 release's scripts runs the builds without tagging or publishing. With the archives it publishes
 `release.json` (`scripts/release-json.sh`): the version, and the version of Bingle's API the
 builds were made for, which a server that offers the builds reads to offer only those it can be
-used by.
+used by. Each archive is also signed, so a client can tell a build is the project's own
+(`<archive>.sig`: [docs/releases.md](docs/releases.md) says what is signed and how to check it).
 
 The models, textures and light are made by Blender, run from scripts, from CC0 sources; how to
 make them again, or add to them, is in [assets-src/README.md](assets-src/README.md). Building

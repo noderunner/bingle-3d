@@ -66,6 +66,14 @@ jobs:
       - name: Test
         run: cargo test --profile ci --locked
 
+      # The tool the release workflow signs with (docs/releases.md): a package of its own.
+      - name: Release signing tool
+        if: runner.os == 'Linux'
+        run: |
+          cargo fmt --check --manifest-path tools/release-sign/Cargo.toml
+          cargo clippy --locked --manifest-path tools/release-sign/Cargo.toml --all-targets -- -D warnings
+          cargo test --locked --manifest-path tools/release-sign/Cargo.toml
+
       - name: Build
         run: cargo build --profile ci --locked
 
