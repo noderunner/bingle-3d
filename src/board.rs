@@ -589,6 +589,10 @@ struct PieceKit {
     /// Where the model's foot is below its origin, and how tall it is, at the full pitch.
     foot: f32,
     height: f32,
+    /// How high above its foot what stands on it is put, at the full pitch: its height, or
+    /// lower where its look says (`PieceLook::rests_at`: a cup a ball sits in). Every stack,
+    /// pile and piece put on another is raised by this, and nothing else.
+    rests: f32,
     stands: Stands,
     /// What it is made of, when that is not its seat's material, and the same see-through.
     material: Option<Handle<StandardMaterial>>,
@@ -1002,7 +1006,7 @@ impl Kit {
         let kind = self.piece(id);
         let facing = self.facing.get(color).copied().unwrap_or(0.0);
         let stance = stance(kind.stands, &format!("tray {seat}"), index, facing);
-        let y = centre.y + (layer as f32 * kind.height - kind.foot * stance.size) * self.tray_scale;
+        let y = centre.y + (layer as f32 * kind.rests - kind.foot * stance.size) * self.tray_scale;
         Some(
             Transform::from_xyz(centre.x, y, centre.z)
                 .with_rotation(stance.turn)
@@ -1023,18 +1027,18 @@ impl Kit {
     /// there (a tile), if any, which what stands there stands on. `tints` is the view's.
     fn floor(&self, tints: &BTreeMap<String, String>, cell: &str) -> f32 {
         match tints.get(cell).and_then(|key| self.tints.get(key)) {
-            Some(TintKit::Laid { piece, .. }) => self.piece(piece).height,
+            Some(TintKit::Laid { piece, .. }) => self.piece(piece).rests,
             _ => 0.0,
         }
     }
 
-    /// How tall a stack of pieces is, bottom first, at the full pitch: one die's height for a
-    /// stack drawn as a die.
+    /// How high on a stack of pieces, bottom first, what is put on it stands, at the full
+    /// pitch: each piece's `rests` over the last; one die's for a stack drawn as a die.
     fn stack_height<'a>(&self, stack: impl IntoIterator<Item = &'a PieceOnBoard>) -> f32 {
         let stack: Vec<&PieceOnBoard> = stack.into_iter().collect();
         match (self.die_shows(&stack), stack.first()) {
-            (Some(_), Some(top)) => self.piece(&top.piece).height,
-            _ => stack.iter().map(|p| self.piece(&p.piece).height).sum(),
+            (Some(_), Some(top)) => self.piece(&top.piece).rests,
+            _ => stack.iter().map(|p| self.piece(&p.piece).rests).sum(),
         }
     }
 
@@ -1128,6 +1132,10 @@ impl Tools<'_> {
             ),
             foot: low,
             height: high - low,
+            rests: look
+                .and_then(|l| l.rests_at)
+                .unwrap_or(high - low)
+                .min(high - low),
             stands: look.map(|l| l.stands).unwrap_or_default(),
             material: own.map(|spec| self.material(&spec)),
             die: look.is_some_and(|l| l.die),
@@ -1957,7 +1965,7 @@ fn wanted_pieces(table: &Table, kit: &Kit, previews: &[&Position]) -> Vec<PieceA
             {
                 piece.color = after.color.clone();
             }
-            let height = kit.piece(&piece.piece).height;
+            let rests = kit.piece(&piece.piece).rests;
             out.push(PieceAt {
                 cell: cell.clone(),
                 layer,
@@ -1965,7 +1973,7 @@ fn wanted_pieces(table: &Table, kit: &Kit, previews: &[&Position]) -> Vec<PieceA
                 under: (under * 1e6_f32).round() as u32,
                 showing: 0,
             });
-            under += height;
+            under += rests;
         }
     }
     out
@@ -2664,8 +2672,13 @@ fn build_board(
                     }
                 }
                 let slots = match slots.first() {
+                    // Each on the last, at the height its look says what is on it rests.
                     Some(foot) if kind.piled => {
-                        crate::supply::pile(*foot, stance.height, kind.start as usize)
+                        let step = tools
+                            .look
+                            .and_then(|l| l.pieces.get(&kind.piece)?.rests_at)
+                            .map_or(stance.height, |r| (r * pitch / PITCH).min(stance.height));
+                        crate::supply::pile(*foot, step, kind.start as usize)
                     }
                     _ => slots,
                 };
@@ -3568,7 +3581,7 @@ fn show_turn(
                         kit.floor(&tints, cell) + kit.stack_height(stack) + *above,
                     );
                     at.translation.y += lift;
-                    *above += kit.piece(&piece.piece).height;
+                    *above += kit.piece(&piece.piece).rests;
                     carried.insert(
                         key,
                         (
@@ -6685,6 +6698,145 @@ wood = "contrast"
                 trip.from.translation.xz().distance(under.xz()) < 1e-3,
                 "from where it was held: {trip:?}"
             );
+        }
+
+        /// A made-up game of cups on the table, each with a ball on it or not, whose cup's look
+        /// says how high what stands on it rests (`rests_at`), or does not.
+        fn with_cups(rests_at: Option<f32>) -> App {
+            let mut app = app();
+            app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+                Duration::from_millis(16),
+            ));
+            let rests = rests_at.map_or(String::new(), |r| format!("rests_at = {r}\n"));
+            let look = Appearance::parse(&format!(
+                "format = {}\ngames = [\"t-cups\"]\n[board]\non = \"table\"\n\
+                 [pieces.cup]\nmodel = \"models/ring.glb\"\nstands = \"upright\"\n{rests}\
+                 [pieces.ball]\nmodel = \"models/stone.glb\"\nstands = \"upright\"\n",
+                appearance::FORMAT
+            ))
+            .unwrap();
+            assert!(look.problems().is_empty(), "{:?}", look.problems());
+            app.insert_resource(Appearances(vec![look]));
+            let cells: &[(&str, &[(&str, &str)])] = &[
+                ("a1", &[("cup", "sand"), ("ball", "white")]),
+                ("b2", &[("cup", "sand")]),
+            ];
+            app.world_mut().resource_mut::<WatchStatus>().table = Some(grid_table("t-cups", cells));
+            app.update();
+            app
+        }
+
+        #[test]
+        fn a_piece_on_one_whose_look_says_where_it_rests_stands_there_put_carried_and_dragged() {
+            use crate::drag::{Drag, Press};
+            use crate::net::api::{Gesture, LegalSelection, Selections};
+            use bevy::picking::pointer::PointerId;
+
+            let (low, high) = assets::model_span("models/ring.glb").unwrap();
+            let (ball, _) = assets::model_span("models/stone.glb").unwrap();
+            let cup = high - low;
+            // With the key, a little under half the cup's height; without, the whole of it, as
+            // before.
+            for (rests_at, on) in [(Some(cup * 0.4), cup * 0.4), (None, cup)] {
+                for dragged in [false, true] {
+                    let mut app = with_cups(rests_at);
+                    let mut kits = app.world_mut().query::<&Kit>();
+                    let (surface, scale) = kits
+                        .single(app.world())
+                        .map(|k| (k.surface, k.scale))
+                        .unwrap();
+                    // Where the ball's middle is when its foot is on a cup.
+                    let on_cup = surface + (on - ball) * scale;
+                    let the_ball = |app: &mut App| {
+                        let mut q =
+                            app.world_mut()
+                                .query::<(&PieceAt, Option<&Carry>, Option<&Rest>, Has<Held>)>();
+                        let (at, carry, rest, held) = q
+                            .iter(app.world())
+                            .find(|(at, ..)| at.piece.piece == "ball")
+                            .unwrap();
+                        (at.under, carry.copied(), rest.copied(), held)
+                    };
+                    // At rest, on the cup's `rests`.
+                    let (under, _, rest, _) = the_ball(&mut app);
+                    assert_eq!(under, (on * 1e6).round() as u32, "{rests_at:?}");
+                    let rest = rest.unwrap().0.translation.y;
+                    assert!((rest - on_cup).abs() < 1e-6, "{rest} for {on_cup}");
+                    // The unseen cell of a cup alone is raised to where a ball would rest, so it
+                    // is lit there.
+                    app.update();
+                    let mut cells = app.world_mut().query::<(&Cell, &Transform)>();
+                    let raised = cells
+                        .iter(app.world())
+                        .find(|(c, _)| c.id == "b2")
+                        .map(|(_, t)| t.translation.y)
+                        .unwrap();
+                    assert!((raised - cell_height(on, scale)).abs() < 1e-6, "{raised}");
+
+                    // Picked up: lifted over where it rests.
+                    let step = LegalSelection {
+                        notation: "a1-b2".into(),
+                        action: "step".into(),
+                        from: Some("a1".into()),
+                        to: Some("b2".into()),
+                        gestures: vec![Gesture::pos("a1"), Gesture::pos("b2")],
+                        ..Default::default()
+                    };
+                    let mut turn = Turn::new(1);
+                    turn.answered(Selections {
+                        seat: 1,
+                        ply: 3,
+                        made: vec![],
+                        options: vec![step],
+                        complete: false,
+                        may_end: false,
+                        state: None,
+                    });
+                    turn.gesture(&Gesture::pos("a1"));
+                    app.world_mut().resource_mut::<WatchStatus>().turn = Some(turn);
+                    app.update();
+                    let (_, carry, rest, _) = the_ball(&mut app);
+                    let Some(Carry::Held { lift, .. }) = carry else {
+                        panic!("not lifted: {carry:?}");
+                    };
+                    assert!(lift > 0.0);
+                    assert!((rest.unwrap().0.translation.y - on_cup).abs() < 1e-6);
+
+                    if dragged {
+                        app.world_mut().resource_mut::<Drag>().0 = Some(Press {
+                            pointer: PointerId::Mouse,
+                            spot: "a1".into(),
+                            before: None,
+                            left: true,
+                            carrying: true,
+                            beside: None,
+                        });
+                        let under = Vec3::new(0.01, SURFACE, 0.02);
+                        app.world_mut().resource_mut::<PointerOnBoard>().0 =
+                            Some((under, under + Vec3::Y));
+                        app.update();
+                        assert!(the_ball(&mut app).3, "held under the pointer");
+                        app.world_mut().resource_mut::<Drag>().0 = None;
+                    }
+                    // Put on the other cup, by a click or let go there: carried to its `rests`.
+                    app.world_mut()
+                        .resource_mut::<WatchStatus>()
+                        .turn
+                        .as_mut()
+                        .unwrap()
+                        .gesture(&Gesture::pos("b2"));
+                    app.update();
+                    let (_, carry, ..) = the_ball(&mut app);
+                    let Some(Carry::Put(put)) = carry else {
+                        panic!("not put down: {carry:?}");
+                    };
+                    assert!(
+                        (put.translation.y - on_cup).abs() < 1e-6,
+                        "{} for {on_cup}, dragged {dragged}",
+                        put.translation.y
+                    );
+                }
+            }
         }
 
         #[test]
