@@ -5,8 +5,9 @@
 # Until the game has models of its own, each Reaper is a chess queen, of dark wood for Black and
 # lacquered blue for Blue, and each gravestone a Go stone of weathered grey, on chess's board.
 
-# The game, and the game played with the pie rule, which the setup derives from it.
-games = ["chess-harvest", "chess-harvest~pie"]
+# The game played with the pie rule, which the setup makes from it, is drawn the same: a look
+# holds for the games made from its game with setup options.
+games = ["chess-harvest"]
 
 [board]
 squares = ["dark_square", "light_square"]

@@ -165,12 +165,12 @@ impl CardPictures {
         self.files.contains_key(game) || self.drawn.contains_key(game)
     }
 
-    /// A game's picture: the one drawn of it, or else its look's.
+    /// A game's picture: the one drawn of it, or else its look's; for a game made with setup
+    /// options that has neither, those of the game it was made from (`appearance::said_of`).
     fn of(&self, game: &str) -> Option<Handle<Image>> {
-        self.drawn
-            .get(game)
-            .or_else(|| self.files.get(game))
-            .cloned()
+        crate::appearance::said_of(game, |id| {
+            self.drawn.get(id).or_else(|| self.files.get(id)).cloned()
+        })
     }
 
     /// The picture of the family's chosen member, or else of any of its members.

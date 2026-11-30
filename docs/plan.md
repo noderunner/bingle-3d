@@ -1106,7 +1106,8 @@ this repository may not hold (decision 2). This repository names none of them, h
   private look adds to the client, and never changes what another game draws.
 - **A private game is shown when the folder has its look** (`Appearances::private_games`,
   `session::public`); without one it stays hidden, as before. The binary is the same for
-  everyone.
+  everyone. A table of a game made from it with setup options is listed when it is
+  (`session::hides`; *Downloaded looks*, below).
 - **Its home is the overlay**: `bingle-3d/assets/` in `bingle-private`, beside the server's
   code for the same games, with an asset pipeline of its own there when a game needs models of
   its own. `cargo test` with `BINGLE3D_PRIVATE_DIR` set also checks the folder's looks (they
@@ -1216,6 +1217,21 @@ for Bingle's own Draughts fixture.
   one it gives that game, or its only one. It may name the client's own models, materials and
   sounds, as a private look does. Of several appearance files in a look, the one that names the
   game is read, else the only one.
+- **A look holds for the games made from its game with setup options** (2026-11-29). A game set
+  up with options has an id of its own, its base's, `~` and a word for what was chosen (`g~x`;
+  Bingle's ADR 0028), and is in every other way an ordinary game; a look named its games by
+  exact id, so one for `g` did not hold for `g~x` unless it listed each by hand. Now an id that
+  nothing names whole is read as its base's, in one function (`appearance::said_of`) that every
+  such question goes through: which look is a game's (built in, the private folder's or a
+  server's, and which of a server's several appearance files), what a look says by game id
+  (`board.marks`, `card.pictures`), the picture on a card, and whether a private game's table
+  is listed (`session::hides`: exactly when its base's look is on hand). Something that names
+  `g~x` whole, a file's `games` or a key of one of those tables, still wins for it. **The base
+  is read from the id**, cut at the first `~` with something on both sides, as the server cuts
+  it (`made_from`): the API has no field for it, and `family` is the base only where the base
+  has no family of its own (a size of a game made with the pie rule has the family of every
+  size). The look's format does not change: no file is read otherwise than before, but one
+  that listed such an id by hand no longer needs to.
 - **The appearance file has a format number** (`format`, now 2): a look from a server must say
   it; a built-in or private one may leave it out. Format 2 (2026-11-27, ADR 0154) calls a seat's
   paint `paint`, which format 1 called `colour`; a file of format 1 is still read, `colour` and
