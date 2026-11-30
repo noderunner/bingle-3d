@@ -376,7 +376,8 @@ A game's own rules and its players' words keep their terms.
   from both in Cycles: only the client's screenshot shows a card or a fence wound the wrong way.
 - `src/appearance.rs`: per-game appearance files (`assets/appearance/*.toml`, by game id): each
   kind of piece's model, how it stands (`Stands`: a stone lies loose, a block square to the
-  board but never quite, a piece with a face looks across it) and a material of its own if it
+  board but never quite, a piece with a face looks across it), how large it is drawn against
+  its model (`size`) and a material of its own if it
   has one, or two sides (`sides`, `up`: a disc light on one side and dark on the other, each
   seat's its own side up; `src/sides.rs`, no Bevy systems, which half is which and how one
   changing hands is turned over, `board::dress_sides` and `flip_pieces` drawing it); what a
@@ -402,7 +403,11 @@ A game's own rules and its players' words keep their terms.
   appearance's model, or the generic stone: stood by the model's foot, and what is on it in a
   stack raised by the model's height (`assets::model_span` reads both from the file, so nothing
   else says how tall a model is), or by its look's `rests_at` where that is less (a cup a ball
-  sits in: `PieceKit::rests`, which every stack, pile and piece put on another reads). The board is one slab
+  sits in: `PieceKit::rests`, which every stack, pile and piece put on another reads). A look
+  may say how large a piece is against its model (`size`, 0.3 to 3: `PieceLook::scale`, the one
+  reading of it): **every number `PieceKit` keeps is the piece's as drawn, its size in it, and
+  whatever puts a piece somewhere scales it by `Kit::drawn`**; never read a model's own
+  numbers for a piece, or scale by `Kit::scale` alone. The board is one slab
   (`src/slab.rs`: its outline, rounded rim, grid lines, and the shading of a goal's cells,
   geometry with no systems) with the cells cut into it (a slab for each board of a game on
   several side by side, the API's `boards`: Alice chess's two, set apart by `Layout::of`, all

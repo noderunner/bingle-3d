@@ -12,6 +12,8 @@
 //!   of it `leaves` where it started (a disc dropped in a ring that then moves), shown while
 //!   the move is built, since the server does not say; and how high above its foot what stands
 //!   on it is put (`rests_at`), where that is below its top (a cup with a hollow a ball sits in);
+//!   and how large it is drawn against its model (`size`: 1.4 is nearly half as large again),
+//!   which everything that follows from how large it is follows (`PieceLook::scale`);
 //! - `seats.<color>.pieces` and `.goal`: the material a seat's pieces are made of, and that
 //!   its goal's edges are stained; `.paint`, what the panels draw the color as (`colour` in a
 //!   file of format 1, still read); `.parts`, the material of a part of its pieces' models, by
@@ -104,7 +106,12 @@ use crate::net::api::SeatDef;
 /// - 4: `[play] lit`, and a mark of `board.marks` that is a table with a `material` and a
 ///   `ring` of its own (2026-11-29): a client that reads only 3 would refuse both.
 /// - 5: a piece's `rests_at` (2026-11-29): a client that reads only 4 would refuse the key.
-pub const FORMAT: u32 = 5;
+/// - 6: a piece's `size` (2026-11-29): a client that reads only 5 would refuse the key.
+pub const FORMAT: u32 = 6;
+
+/// The smallest and the largest a look may say a piece is, against its model
+/// (`PieceLook::size`): beyond them it is another model's work.
+pub const SIZES: std::ops::RangeInclusive<f32> = 0.3..=3.0;
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -644,8 +651,12 @@ pub struct PieceLook {
     pub model: String,
     /// How high above its foot what stands on it is put, in metres at its model's size, where
     /// that is below its top: a cup with a hollow in its top that a ball rests in. Its height
-    /// without; never more than that (`Appearance::problems`).
+    /// without; never more than that (`Appearance::problems`). Said of the model as made: a
+    /// piece drawn larger (`size`) has it as much higher, so the look stays right.
     pub rests_at: Option<f32>,
+    /// How large it is drawn, against its model: a number in [`SIZES`]; as its model is
+    /// without. Read through [`PieceLook::scale`], never by itself.
+    pub size: Option<f32>,
     /// How it is set down.
     #[serde(default)]
     pub stands: Stands,
@@ -674,6 +685,20 @@ pub struct PieceLook {
     /// built. A stack taller than a die has sides, or of mixed pieces, is drawn as a pile.
     #[serde(default)]
     pub die: bool,
+}
+
+impl PieceLook {
+    /// How large it is drawn against its model: its `size`, or 1. **The one reading of a
+    /// piece's size**: whatever draws a piece or makes room for one multiplies its model's
+    /// numbers (its box, its foot, its height, its `rests_at`) by this, so none of them is
+    /// left at the model's own. A size that is a problem of the look (`Appearance::problems`)
+    /// is kept within [`SIZES`], or is 1 where it is no finite number.
+    pub fn scale(&self) -> f32 {
+        match self.size {
+            Some(size) if size.is_finite() => size.clamp(*SIZES.start(), *SIZES.end()),
+            _ => 1.0,
+        }
+    }
 }
 
 /// How a piece is set down on its position.
@@ -983,6 +1008,15 @@ impl Appearance {
                         "piece {id}: rests_at {rests} is not between its foot and its top"
                     ));
                 }
+            }
+            if let Some(size) = piece.size
+                && !(size.is_finite() && SIZES.contains(&size))
+            {
+                out.push(format!(
+                    "piece {id}: size {size} is not a number from {} to {}",
+                    SIZES.start(),
+                    SIZES.end()
+                ));
             }
             out.extend(
                 sides_problems(piece, &self.materials)
@@ -1467,6 +1501,48 @@ mod tests {
                 "{wrong}: {problems:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_piece_is_as_large_as_its_look_says_within_what_a_look_may_say() {
+        let look = |size: &str| {
+            Appearance::parse(&format!(
+                "format = {FORMAT}\ngames = [\"t\"]\n[pieces.big]\n\
+                 model = \"models/ring.glb\"\n{size}"
+            ))
+            .unwrap()
+        };
+        let plain = look("");
+        assert_eq!(plain.pieces["big"].size, None);
+        assert_eq!(plain.pieces["big"].scale(), 1.0, "as its model is");
+        for right in [0.3, 1.0, 1.4, 3.0] {
+            let said = look(&format!("size = {right}"));
+            assert_eq!(said.pieces["big"].scale(), right);
+            assert!(said.problems().is_empty(), "{right}: {:?}", said.problems());
+        }
+        // Out of range, or no number: a problem of the look, and never drawn so.
+        for (wrong, drawn) in [
+            ("0.29", 0.3),
+            ("0.0", 0.3),
+            ("-1.0", 0.3),
+            ("3.01", 3.0),
+            ("inf", 1.0),
+            ("-inf", 1.0),
+            ("nan", 1.0),
+        ] {
+            let said = look(&format!("size = {wrong}"));
+            let problems = said.problems();
+            assert!(
+                problems.len() == 1 && problems[0].contains("piece big: size"),
+                "{wrong}: {problems:?}"
+            );
+            assert_eq!(said.pieces["big"].scale(), drawn, "{wrong}");
+        }
+        // A whole number is a number too.
+        assert_eq!(look("size = 2").pieces["big"].scale(), 2.0);
+        // Where what stands on it rests is said of the model, whatever its size.
+        let cup = look("size = 2.0\nrests_at = 0.001");
+        assert!(cup.problems().is_empty(), "{:?}", cup.problems());
     }
 
     #[test]
