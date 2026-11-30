@@ -997,10 +997,18 @@ mod sys {
     }
 }
 
-/// Listens, in a run `listens` allows, and keeps the heartbeat.
+/// Listens, in a run `listens` allows, and keeps the heartbeat. A copy that holds the channel
+/// tidies what an update stopped part way left (`update::install::tidy_here`): no other copy
+/// of this user's is running then, so none is updating.
 pub struct LinkChannelPlugin {
     pub listen: bool,
+    /// Started by the copy it replaces (`--updated-from`), which may still hold the channel for
+    /// a moment as it quits: waited for, up to [`OLD_COPY_QUITS_IN`].
+    pub after_update: bool,
 }
+
+/// How long a copy started by an update waits for the old one to let go of the channel.
+pub const OLD_COPY_QUITS_IN: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// The links handed over by other copies, waiting for the next frame (`link_open::take_handed`).
 #[derive(Resource)]
@@ -1022,9 +1030,19 @@ impl Plugin for LinkChannelPlugin {
         }
         let beat = Arc::new(Heartbeat::new());
         beat.beat();
-        match listen(beat.clone()) {
+        let started = std::time::Instant::now();
+        let mut listened = listen(beat.clone());
+        while self.after_update
+            && matches!(listened, Err(ListenError::Held))
+            && started.elapsed() < OLD_COPY_QUITS_IN
+        {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            listened = listen(beat.clone());
+        }
+        match listened {
             Ok(links) => {
                 info!("game links: links clicked while this copy runs come here");
+                crate::update::install::tidy_here();
                 app.insert_resource(Inbox(Mutex::new(links)))
                     .insert_resource(Beat(beat))
                     .add_systems(First, |beat: Res<Beat>| beat.0.beat());

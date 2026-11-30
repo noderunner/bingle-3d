@@ -365,6 +365,7 @@ fn main() -> AppExit {
     });
     app.add_plugins(link_channel::LinkChannelPlugin {
         listen: link_channel::listens(&opts, in_headset),
+        after_update: opts.updated_from.is_some(),
     });
     app.add_plugins(display::DisplayPlugin {
         fullscreen: opts.fullscreen,

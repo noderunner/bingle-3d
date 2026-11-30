@@ -156,6 +156,10 @@ pub struct Options {
     pub help: bool,
     /// `--version`: print `bingle-3d <version>` and quit.
     pub version: bool,
+    /// `--updated-from VERSION`: started by the version named, which has just put this one in
+    /// its place (`update::install::restart`). Not in the usage: only the update gives it, and
+    /// every later version must go on reading it.
+    pub updated_from: Option<String>,
 }
 
 impl Options {
@@ -165,6 +169,7 @@ impl Options {
         if self.sign_in || self.link.is_some() {
             crate::net::Start::Login
         } else if self.watch.is_some()
+            || self.updated_from.is_some()
             || self.new_game.is_some()
             || self.friends
             || self.talk.is_some()
@@ -212,6 +217,7 @@ impl Options {
             match name.as_str() {
                 "-h" | "--help" => opts.help = true,
                 "--version" => opts.version = true,
+                "--updated-from" => opts.updated_from = Some(value("a version")?),
                 "--sign-in" => opts.sign_in = true,
                 "--friends" => opts.friends = true,
                 "--voice-check" => opts.voice_check = true,
@@ -659,5 +665,25 @@ mod tests {
                 .version
         );
         assert!(parse(&["--version", "--no-such-option"]).is_err());
+    }
+
+    /// What an update starts its new program with: every later version must read it.
+    #[test]
+    fn updated_from() {
+        let opts = parse(&["--server", "localhost:8080", "--updated-from", "0.0.19"]).unwrap();
+        assert_eq!(opts.updated_from.as_deref(), Some("0.0.19"));
+        assert_eq!(
+            opts.start(),
+            crate::net::Start::StraightIn,
+            "signed in as before"
+        );
+        assert_eq!(
+            parse(&["--updated-from=0.0.19"])
+                .unwrap()
+                .updated_from
+                .as_deref(),
+            Some("0.0.19")
+        );
+        assert!(parse(&["--updated-from"]).is_err());
     }
 }

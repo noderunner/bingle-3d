@@ -46,9 +46,17 @@ impl Plugin for LinkOpenPlugin {
             .config
             .open_links;
         // A copy moved, or a newer one unpacked elsewhere, takes the links over while they are
-        // on: the copy started last is the one they open.
+        // on: the copy started last is the one they open. Not the old program an update keeps
+        // beside the new one (`update::install::PREVIOUS`), run to go back for a while.
+        let previous = std::env::current_exe()
+            .ok()
+            .and_then(|exe| {
+                exe.file_name()
+                    .map(|n| n == crate::update::install::PREVIOUS)
+            })
+            .unwrap_or(false);
         let mut on = false;
-        if !quiet && kept == Some(true) {
+        if !quiet && kept == Some(true) && !previous {
             match std::env::current_exe() {
                 Ok(exe) => match crate::link_handler::keep_pointing_at(&exe) {
                     Ok(said) => {

@@ -702,7 +702,15 @@ A game's own rules and its players' words keep their terms.
   thread, a range at a time as a look's files are, into `<cache>/update/<sha256>.part` (never
   beside the program), going on from a part already there; `check` reads it through one handle
   (length, SHA-256, signature once more) and returns that handle rewound, to unpack from. A
-  build that fails is deleted; one that did not all come is kept. No Bevy in any of them.
+  build that fails is deleted; one that did not all come is kept. `install.rs` puts a checked
+  build in place: staged inside the program's folder (`.update-<version>`), its program tried
+  with `--version` and the options it will start with, then the other files and the program
+  last, file by file, the old program kept as `bingle-3d.previous` (`PREVIOUS`, which takes no
+  game links over). Linux renames over the running program; Windows moves it aside first. Each
+  step is stopped short in the tests, and `tidy` (run by `LinkChannelPlugin` at a release's
+  start, once it holds the channel) leaves a client that starts. `restart` starts the new
+  program with the options `carried` keeps and `--updated-from`, which starts straight in and
+  waits for the old copy to let go of the channel. No Bevy in any of them.
 
 ## Dependencies and Bevy
 
