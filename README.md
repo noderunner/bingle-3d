@@ -187,7 +187,7 @@ wood with a dark border, and red checkers for arrows. Blooms' stones are polishe
 jasper and tiger's eye for Warm, lapis lazuli and slate for Cool), each color in a small wooden
 bowl beside the board: click a bowl to take a stone, then click where it goes. What each player
 captures is carried to a small wooden tray in front of them, with a square for every capture the win
-needs. The client needs a Bingle whose API is 1.31 or newer. Games a server builds from its private
+needs. The client needs a Bingle whose API is 1.36 or newer. Games a server builds from its private
 overlay (commercial games, marked `private`) are shown only when the client has their look: one the
 server offers, or one in the private folder.
 
@@ -355,6 +355,9 @@ release's scripts runs the builds without tagging or publishing. With the archiv
 builds were made for, which a server that offers the builds reads to offer only those it can be
 used by. Each archive is also signed, so a client can tell a build is the project's own
 (`<archive>.sig`: [docs/releases.md](docs/releases.md) says what is signed and how to check it).
+A client updates itself from the server it plays on, when that server offers a newer signed
+build: [docs/releases.md](docs/releases.md#updating-in-place) says what the player sees, how to go
+back, and what a server's operator keeps for it.
 
 The models, textures and light are made by Blender, run from scripts, from CC0 sources; how to
 make them again, or add to them, is in [assets-src/README.md](assets-src/README.md). Building

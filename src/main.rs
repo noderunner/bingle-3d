@@ -60,7 +60,7 @@ mod props;
 // Used only by the headset so far.
 #[cfg_attr(not(feature = "vr"), allow(dead_code))]
 mod ray_pointer;
-// Nothing calls the check yet: the client's update is the next issue (docs/releases.md).
+// Signing is the release tool's (`tools/release-sign` includes the file): the client only checks.
 #[allow(dead_code)]
 mod release_signature;
 mod run_limit;
@@ -79,8 +79,6 @@ mod textures;
 mod tints;
 mod toggles;
 mod trays;
-// The client's update (issue #150): built in steps, and nothing calls it until the last.
-#[allow(dead_code)]
 mod update;
 mod version;
 mod voice;
@@ -363,6 +361,7 @@ fn main() -> AppExit {
         limited: opts.last_frame().is_some(),
         in_headset,
     });
+    app.add_plugins(update::panel::UpdatePanelPlugin);
     app.add_plugins(link_channel::LinkChannelPlugin {
         listen: link_channel::listens(&opts, in_headset),
         after_update: opts.updated_from.is_some(),

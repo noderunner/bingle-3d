@@ -3,8 +3,8 @@
 //!
 //! The release workflow signs each archive with `tools/release-sign`, which includes this very
 //! file, so the text that is signed and the check cannot drift apart. The file therefore uses
-//! nothing but `std` and `ring`. Nothing in the client calls the check yet (a later issue
-//! does): it is built and tested here.
+//! nothing but `std` and `ring`. The client's update (`update::offer`, `update::download`) checks
+//! with it; signing is the tool's alone.
 //!
 //! **The signed text** binds a format line, the version, the platform and the archive's SHA-256,
 //! as four lines each ended by a single LF (`\n`), in this order, in ASCII:

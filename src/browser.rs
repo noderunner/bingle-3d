@@ -281,6 +281,8 @@ pub(crate) enum Action {
     Menu(crate::escape_menu::MenuAction),
     /// A link's questions, and the offer to open links here (`link_open.rs` acts on it).
     Link(crate::link_open::Answer),
+    /// The update's question and its progress (`update::panel` acts on it).
+    Update(crate::update::panel::Answer),
     /// List only this game's family (or every game), named as `name`.
     FindGames {
         family: Option<String>,
@@ -1330,7 +1332,8 @@ fn on_activate(
         | Action::Voice(_)
         | Action::Menu(_)
         | Action::Login(_)
-        | Action::Link(_) => {}
+        | Action::Link(_)
+        | Action::Update(_) => {}
         Action::SkipLook => {
             if let Some(downloads) = downloads.as_mut() {
                 downloads.skip(&net, &mut watching);

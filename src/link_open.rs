@@ -570,6 +570,12 @@ fn spawn_panel(mut commands: Commands) {
 /// A question: its title, its words, and its buttons.
 type Asked = (String, String, Vec<(String, Answer)>);
 
+/// Whether a link's question, or the offer to open links here, is on the screen: the update's
+/// question waits for it (`update::panel`).
+pub fn asking(open: Option<&LinkOpen>, setting: &LinkSetting, screen: Screen) -> bool {
+    asked(open, setting, screen).is_some()
+}
+
 /// What the panel asks now, if anything: a title, words, and the buttons.
 fn asked(open: Option<&LinkOpen>, setting: &LinkSetting, screen: Screen) -> Option<Asked> {
     if let Some(open) = open {

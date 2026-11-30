@@ -335,6 +335,11 @@ pub enum Request {
         kind: String,
         data: serde_json::Value,
     },
+    /// What the server offers of this client's own builds (`update`): sent once a run, by a
+    /// player's start that holds the link channel.
+    LookForUpdate,
+    /// The player's answer to the update's question (`update::Call`).
+    Update(crate::update::Call),
     /// Fetch this of the look the server offers for a game (`downloads`).
     FetchLook {
         game: String,
@@ -442,6 +447,8 @@ pub enum Target {
 }
 
 enum Reply {
+    /// What the update came to (`update::News`).
+    Update(crate::update::News),
     Connected(Snapshot),
     Failed(Problem),
     Probed {
@@ -621,13 +628,14 @@ fn run(mut session: Session, inbox: Receiver<Request>, outbox: Sender<Reply>) {
     let mut voice: Option<VoiceLink> = None;
     let cache = Cache::new(Cache::default_dir(), crate::downloads::cache::CAP);
     let mut fetcher = Fetcher::new(cache);
+    let mut updater = crate::update::Updater::default();
     loop {
         // With a socket to read or a look to fetch, the inbox is only looked at between reads;
         // signed in without one (waiting to open it again), it is waited on a little, so that
         // the account is still looked after; otherwise there is nothing to do until a request
         // comes.
         let busy = watching.is_some() || account.socket.is_some() || voice.is_some();
-        let request = if busy || fetcher.busy() {
+        let request = if busy || fetcher.busy() || updater.busy() {
             match inbox.try_recv() {
                 Ok(r) => Some(r),
                 Err(mpsc::TryRecvError::Empty) => None,
@@ -646,6 +654,10 @@ fn run(mut session: Session, inbox: Receiver<Request>, outbox: Sender<Reply>) {
             }
         };
         let replies = match request {
+            Some(Request::LookForUpdate) => vec![Reply::Update(updater.look(&session))],
+            Some(Request::Update(call)) => {
+                updater.call(call).map(Reply::Update).into_iter().collect()
+            }
             Some(Request::FetchLook { game, scope }) => {
                 fetcher.add(game, scope);
                 Vec::new()
@@ -689,6 +701,10 @@ fn run(mut session: Session, inbox: Receiver<Request>, outbox: Sender<Reply>) {
                     .into_iter()
                     .collect();
                 replies.extend(fetcher.step(&session).map(Reply::Look));
+                let mut say = |news| {
+                    let _ = outbox.send(Reply::Update(news));
+                };
+                replies.extend(updater.step(&session, &mut say).map(Reply::Update));
                 replies.extend(account.tick(&mut session, Instant::now()));
                 if let Some(link) = voice.as_mut() {
                     replies.extend(link.tick(&mut session, Instant::now()));
@@ -1155,12 +1171,14 @@ fn handle(
             join,
         }),
         Request::IceServers => Some(Reply::IceServers(session.ice_servers())),
-        // Taken by `run`, with the voice chat's link and the fetcher.
+        // Taken by `run`, with the voice chat's link, the fetcher and the update.
         Request::JoinVoice { .. }
         | Request::LeaveVoice
         | Request::VoiceSignal { .. }
         | Request::FetchLook { .. }
-        | Request::AbandonLook { .. } => None,
+        | Request::AbandonLook { .. }
+        | Request::LookForUpdate
+        | Request::Update(_) => None,
         Request::Signal { to, kind, data } => {
             // A message the other end does not need any more (the call ended) is refused; the
             // call itself says so.
@@ -1285,6 +1303,7 @@ pub fn poll_network(
     mut voice: ResMut<VoiceChat>,
     (screen, mut login, mut link): Screens,
     (mut downloads, appearances, mut samples): Looks,
+    mut update: Option<ResMut<crate::update::panel::UpdateState>>,
 ) {
     let on_login = screen.as_deref() == Some(&Screen::Login);
     let replies = net.replies.lock().unwrap_or_else(|e| e.into_inner());
@@ -1572,6 +1591,11 @@ pub fn poll_network(
             Ok(Reply::VoiceJoined { room, result }) => voice.joined(&net, &room, result),
             Ok(Reply::VoicePeers { room, peers }) => voice.peers(&room, &peers),
             Ok(Reply::Voice { room, event }) => voice.event(&room, event),
+            Ok(Reply::Update(news)) => {
+                if let Some(update) = update.as_mut() {
+                    update.news(news);
+                }
+            }
             Ok(Reply::Look(news)) => {
                 if let Some(downloads) = downloads.as_mut() {
                     downloads.push(news);

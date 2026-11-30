@@ -23,10 +23,12 @@ use serde::{Deserialize, Deserializer, Serialize};
 /// the viewer has a seat in (`GET /api/me/games`, [`OwnGames`]), 1.30 the code of a link
 /// that opens the client at a game, traded for who to be ([`ClientSignIn`], `link.rs`), and
 /// 1.31 a sample position for every game that starts empty (`GameInfo::preview`, Bingle's ADR
-/// 0164), which the pictures on the games' cards are drawn from (`card_pictures.rs`).
+/// 0164), which the pictures on the games' cards are drawn from (`card_pictures.rs`), and 1.36
+/// the signature of each build of this client the server offers (`ClientBuild::signature`),
+/// which the client's own update checks (`update::offer`).
 pub const API_VERSION: Version = Version {
     major: 1,
-    minor: 31,
+    minor: 36,
     patch: 0,
 };
 
@@ -526,7 +528,7 @@ pub struct ClientBuild {
     pub size: u64,
     /// The SHA-256 of the archive, in lower-case hex, and its ETag.
     pub sha256: String,
-    /// The archive's `.sig` file without its LF, when the server's folder has one (API 1.36).
+    /// The archive's `.sig` file without its LF, when the server's folder has one.
     #[serde(default)]
     pub signature: Option<String>,
 }
@@ -1731,8 +1733,13 @@ mod tests {
     #[test]
     fn a_server_must_share_the_major_and_have_at_least_the_minor() {
         use Compatibility::*;
-        assert_eq!(compatibility(Some("1.31.0")), Compatible);
-        assert_eq!(compatibility(Some("1.32.2")), Compatible);
+        assert_eq!(compatibility(Some("1.36.0")), Compatible);
+        assert_eq!(compatibility(Some("1.39.2")), Compatible);
+        assert_eq!(
+            compatibility(Some("1.35.0")),
+            ServerTooOld(Some("1.35.0".into())),
+            "1.35 sends no signature for the client's own update"
+        );
         assert_eq!(
             compatibility(Some("1.30.0")),
             ServerTooOld(Some("1.30.0".into())),
@@ -1892,7 +1899,7 @@ mod tests {
         assert!(Event::parse("not json").is_err());
     }
 
-    const SCHEMA: &str = include_str!("../../schema/bingle-api-1.31.0.schema.json");
+    const SCHEMA: &str = include_str!("../../schema/bingle-api-1.36.0.schema.json");
 
     fn schema() -> Value {
         serde_json::from_str(SCHEMA).expect("the schema is JSON")

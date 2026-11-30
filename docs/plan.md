@@ -66,7 +66,7 @@ being changed:
 | JSON | `serde` structs written by hand for the parts of the API we use, tolerant of unknown fields | The API adds fields often; we should not break when it does |
 | Picking | Bevy's built-in picking | Clicks become gestures; gestures narrow the legal selections |
 | Config | `config.toml` in the platform's config directory (server, trusted fingerprints) and `keys.toml` beside it (a guest key per server, owner-only on Linux) | Same places on Linux (XDG) and Windows (`%APPDATA%`); the config can be shared without giving a guest away; a file that cannot be read is reported and never overwritten |
-| API types | checked against the JSON Schema Bingle publishes (`schema/bingle-api-1.31.0.schema.json`): a test builds the smallest and the fullest message the schema allows and reads both | Catches a field that is renamed, required or retyped when the schema is updated |
+| API types | checked against the JSON Schema Bingle publishes (`schema/bingle-api-1.36.0.schema.json`): a test builds the smallest and the fullest message the schema allows and reads both | Catches a field that is renamed, required or retyped when the schema is updated |
 | Voice | `rtc` (webrtc-rs's sans-I/O stack, on *ring*) and `rusty-opus`, on a thread of its own; devices through `cpal`; echo cancellation through `sonora` | Speaks what browsers speak with no async runtime and no aws-lc-rs; sound must leave every 20 ms, which the network thread's blocking calls cannot promise (decision 7) |
 | Text | Fira Sans (SIL OFL), compiled into the binary | Bevy's built-in font is ASCII only, and game names are not ("Hex (11×11)") |
 | Assets | Made by Blender 5.3, run headless from Python scripts (`assets-src/`), from CC0 sources listed with their hashes; the results committed in `assets/` and compiled into the binary | Scripts can be read, reviewed and run again by a person or an agent; a `.blend` file cannot. CC0 ships with no conditions (decision 8) |
@@ -1815,6 +1815,21 @@ itself from the server it plays on):
     client cannot disagree; the signature is `<archive>.sig`, base64 and a newline, which a
     server carries to clients without checking it. The client holds a short list of accepted
     public keys (the maintainer's first), so a key can be replaced by a release before the old
-    one is taken away. The check exists and is tested; nothing uses it yet (the update is the
-    next issue). [docs/releases.md](releases.md) says how, and what to do if the key is lost or
-    leaked.
+    one is taken away. The update (decision 18) checks it. [docs/releases.md](releases.md) says
+    how, and what to do if the key is lost or leaked.
+
+Settled 2026-11-30, with the maintainer (issue #150, the third of the three):
+
+18. **The client updates itself from the server it plays on.** Once a run, on the main screen,
+    it asks its own server (the one `config.toml` names, never a link's or a `--server`'s for one
+    run) what it offers, and asks the player about a newer build only once its signature checks,
+    for the client's own platform; a newer version is greater as numbers. It downloads a range at
+    a time into its cache, checks the length, hash and signature through the handle it then
+    unpacks from, reads the archive strictly with readers of its own over `flate2` (no `tar` or
+    `zip` crate), tries the new program with `--version`, and swaps the files in place **file by
+    file inside the program's folder**, the program last, since Windows cannot rename a folder
+    that holds a running program. The old program is kept one version back as
+    `bingle-3d.previous`, the way back from a version that starts but misbehaves. A start tidies
+    what a stopped update left. The new program is started with the options that say how the
+    client runs and `--updated-from`, which every later version must go on reading.
+    `src/update/`; [docs/releases.md](releases.md), *Updating in place*.

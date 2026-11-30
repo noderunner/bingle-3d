@@ -2,8 +2,8 @@
 
 Every release carries a signature for each archive, so a client that is offered a build by a
 server can tell whether the project made it. A server only passes the signature on: it has no key
-that makes one. (The client does not check one yet; the check is `src/release_signature.rs`, and
-using it is a later issue. [docs/plan.md](plan.md), decision 17.)
+that makes one. The client checks it before it offers, and again before it installs, an update
+(*Updating in place*, below; [docs/plan.md](plan.md), decisions 17 and 18).
 
 ## What is signed
 
@@ -101,3 +101,49 @@ until the key is out of the list.
 
 The `.sig` files of earlier releases are not re-made: a client that accepts only the new key
 refuses them, which is the point.
+
+## Updating in place
+
+A client updates itself from the server it plays on (issue #150; `src/update/`).
+
+**What a player sees.** Once a run, when the main screen is first up and connected, the client
+asks its server (`GET /api/client`) whether a newer build is on offer. If one is, it asks:
+*Update to 0.0.21?* *Not now* asks nothing more this run. *Update* shows the download, with
+*Stop*; a download stopped goes on from where it was the next time. Then the window closes and
+the new version opens on the main screen, signed in as before. Where the program's folder cannot
+be written (a system folder, a read-only disk), the client says instead where the server has the
+build (`<server>/client`), and installs nothing.
+
+**When nothing is offered.** A build from the source (`-dev`) or a debug build; the Steam Frame
+(uploaded with its own tool); the old program kept (below), or a copy renamed; a server the client
+was pointed at by a link or by `--server` for one run, rather than the one `config.toml` names; a
+script's run (`--frames`, `--watch`…) or a second copy; and any build that is not newer (compared
+as numbers), not this platform's release archive, over 256 MiB, or **not signed by a key the
+client accepts**, for this client's own platform. A server that offers no builds says nothing.
+
+**What is checked, and when.** The signature, before the question is asked. After the download
+(kept in the client's cache folder, `update/<sha256>.part`): the length, the SHA-256 and the
+signature again, through the one open handle the archive is then unpacked from. The archive is
+read strictly (`src/update/archive.rs`): only files and folders under the one top folder, with
+names any system can make, within a size; anything else refuses it whole. The new program is
+run once with `--version` and the options it will be started with, and must answer with its
+version. A build that fails any of these is deleted, and the player told it could not be checked
+or installed.
+
+**How it is put in place.** Inside the program's folder, file by file, the program last: unpacked
+to `.update-<version>`, the other files moved over the old, the old program kept as
+`bingle-3d.previous` (`.exe`), and the new program moved into place (on Windows the running
+program is moved aside first, as it cannot be replaced). A stop at any point leaves a client that
+starts; the next start tidies what was left. Files in the folder that the archive does not hold
+(a setup file not yet used, anything a player put there) are not touched, and the config and keys
+are elsewhere.
+
+**Going back.** Run `bingle-3d.previous` in the same folder: it is the version before, with the
+same config, and offers no update. To stay on it, delete `bingle-3d` and rename it. The next update
+replaces it. Every version is also on the releases page.
+
+**What an operator does.** Run Bingle at API 1.36 or later with `BINGLE_CLIENT_BUILDS`, and keep
+each version's archives with their `.sig` files and `release.json`, as the release publishes them
+(Bingle's `docs/client-builds.md`); restart the server after adding a version. A build with no
+`.sig` is still on the server's page for people to download, and never offered as an update. A
+build of a client made locally is not signed, so it is never offered either.
