@@ -430,6 +430,27 @@ albedo = "textures/jade.png"
         app.update();
     }
 
+    /// A game made with setup options from one whose look is on hand waits for none, and nor
+    /// is its picture asked for.
+    #[test]
+    fn a_game_made_with_setup_options_waits_for_no_look_its_base_has() {
+        let offered = |id: &str| {
+            let mut opened = opened();
+            opened.info.id = id.into();
+            opened.info.clients = vec!["bingle-3d".into()];
+            opened.info
+        };
+        let here = Appearances(vec![Appearance::parse("games = [\"made-up\"]").unwrap()]);
+        let downloads = Downloads::default();
+        for id in ["made-up", "made-up~x"] {
+            assert!(!downloads.wants(&offered(id), &here), "{id}");
+            assert!(downloads.wants(&offered(id), &Appearances::default()));
+        }
+        for id in ["other~x", "made-up~", "~made-up"] {
+            assert!(downloads.wants(&offered(id), &here), "{id}");
+        }
+    }
+
     #[test]
     fn a_held_game_is_drawn_with_its_look_once_it_is_here() {
         let (mut app, inbox) = app();

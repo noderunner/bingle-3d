@@ -80,6 +80,10 @@
 //! - `format`: the format of appearance file it is written in ([`FORMAT`]), which a look a
 //!   server offers must say (`downloads.rs`): one written for a later format is left out.
 //!
+//! A file is for the games its `games` name and for those made from them with setup options
+//! (`g~x`, made from `g`: Bingle's ADR 0028), unless another names such a game whole; what a
+//! file says by game id is read the same way ([`said_of`]).
+//!
 //! The private folder (plan, decision 2) adds files of its own, for the games of Bingle's
 //! private overlay (ADR 0127), read here as these are; a game the server marks private is
 //! shown only when one of them is for it (`Appearances::private_games`), or the server offers
@@ -585,7 +589,7 @@ pub enum Passage {
 impl BoardLook {
     /// The positions marked on this game's board.
     pub fn marks(&self, game: &str) -> &[Mark] {
-        self.marks.get(game).map_or(&[], Vec::as_slice)
+        said_of(game, |id| self.marks.get(id)).map_or(&[], Vec::as_slice)
     }
 }
 
@@ -868,11 +872,16 @@ impl Appearance {
         look.card.pictures.remove(game)
     }
 
-    /// The appearance file of a server's look for this game: the one that names it, else the
-    /// only one.
+    /// The appearance file of a server's look for this game: the one that names it (or, when
+    /// none does, the game it was made from: `said_of`), else the only one.
     fn choose<'a>(game: &str, looks: &'a [(String, String)]) -> Result<(&'a str, &'a str), String> {
-        let named = looks.iter().find(|(_, text)| {
-            toml::from_str::<Games>(text).is_ok_and(|g| g.games.iter().any(|g| g == game))
+        let games: Vec<Vec<String>> = looks
+            .iter()
+            .map(|(_, text)| toml::from_str::<Games>(text).map_or_else(|_| Vec::new(), |g| g.games))
+            .collect();
+        let named = said_of(game, |id| {
+            let at = games.iter().position(|g| g.iter().any(|g| g == id))?;
+            looks.get(at)
         });
         match (named, looks) {
             (Some((path, text)), _) | (None, [(path, text)]) => Ok((path, text)),
@@ -884,14 +893,17 @@ impl Appearance {
     }
 
     /// For this game alone: what is said of a game by its id is said of this one, when it is
-    /// said of this one or of one game only (a pack's look need not know the id its game is
-    /// given, with its version in it).
+    /// said of this one (or, when not, of the game it was made from: `said_of`) or of one game
+    /// only (a pack's look need not know the id its game is given, with its version in it).
     fn retarget(&mut self, game: &str) {
         fn only<T>(map: &mut BTreeMap<String, T>, game: &str) {
-            let mine = map.remove(game).or_else(|| match map.len() {
-                1 => map.pop_first().map(|(_, v)| v),
-                _ => None,
-            });
+            let key = said_of(game, |id| map.contains_key(id).then(|| id.to_string()));
+            let mine = key
+                .and_then(|k| map.remove(&k))
+                .or_else(|| match map.len() {
+                    1 => map.pop_first().map(|(_, v)| v),
+                    _ => None,
+                });
             map.clear();
             if let Some(v) = mine {
                 map.insert(game.to_string(), v);
@@ -1029,7 +1041,7 @@ impl Appearance {
             if !assets::exists(picture) {
                 out.push(format!("card of {id}: no picture {picture}"));
             }
-            if !self.games.contains(id) {
+            if !holds_for(id, |id| self.games.iter().any(|g| g == id)) {
                 out.push(format!("card of {id}: not one of this file's games"));
             }
         }
@@ -1243,6 +1255,30 @@ impl Appearance {
     }
 }
 
+/// The game this one was made from with setup options, when its id says it was. Such a game's
+/// id is its base's, `~`, and a word for what was chosen (`g~x`; Bingle's ADR 0028), cut where
+/// the server cuts it, at the first `~`, with something on both sides. The id is all that says
+/// so: the game's `family` is its base's own family where the base has one.
+pub fn made_from(id: &str) -> Option<&str> {
+    let (base, choice) = id.split_once('~')?;
+    (!base.is_empty() && !choice.is_empty()).then_some(base)
+}
+
+/// What is said of a game by its id: of the id whole, else of the game it was made from with
+/// setup options (`made_from`). **The one place a look's game id is matched to a game's**:
+/// which look is a game's, what a table of a look keyed by game id gives it, and whether a
+/// private game's look is on hand, all ask here, so a look for `g` holds for `g~x` unless
+/// something names `g~x` whole.
+pub fn said_of<T>(id: &str, said: impl Fn(&str) -> Option<T>) -> Option<T> {
+    said(id).or_else(|| said(made_from(id)?))
+}
+
+/// Whether something holds for a game by its id, or else for the game it was made from
+/// (`said_of`).
+pub fn holds_for(id: &str, holds: impl Fn(&str) -> bool) -> bool {
+    said_of(id, |id| holds(id).then_some(())).is_some()
+}
+
 /// Only the games an appearance file is for.
 #[derive(Deserialize)]
 struct Games {
@@ -1293,7 +1329,8 @@ impl Appearances {
         Appearances(out)
     }
 
-    /// The games the private folder has a look for, by id.
+    /// The games the private folder has a look for, by id, as its files name them: whether
+    /// one is for a game is `holds_for`'s to say, as `session::hides` asks.
     pub fn private_games(&self) -> std::collections::HashSet<String> {
         self.0
             .iter()
@@ -1302,13 +1339,18 @@ impl Appearances {
             .collect()
     }
 
+    /// A game's look: the one that names its id, else the one that names the game it was made
+    /// from with setup options (`said_of`).
     pub fn for_game(&self, id: &str) -> Option<&Appearance> {
-        self.0.iter().find(|a| a.games.iter().any(|g| g == id))
+        said_of(id, |id| {
+            self.0.iter().find(|a| a.games.iter().any(|g| g == id))
+        })
     }
 
     /// The file of the picture on this game's card, if it has one.
     pub fn card_picture(&self, id: &str) -> Option<&str> {
-        self.for_game(id)?.card.pictures.get(id).map(String::as_str)
+        let pictures = &self.for_game(id)?.card.pictures;
+        said_of(id, |id| pictures.get(id)).map(String::as_str)
     }
 
     /// The paint a seat of a game is shown in: its appearance's, or the standard look's.
@@ -1797,9 +1839,13 @@ mod tests {
         }
     }
 
+    /// The game played with the pie rule is made from it by the setup, and its file need not
+    /// name that one.
     #[test]
     fn the_final_harvest_is_queens_and_stones_on_a_chessboard() {
         let all = Appearances::built_in();
+        let named = &all.for_game("chess-harvest").expect("it has a look").games;
+        assert_eq!(named, &["chess-harvest"]);
         for id in ["chess-harvest", "chess-harvest~pie"] {
             let a = all
                 .for_game(id)
@@ -1812,6 +1858,211 @@ mod tests {
                 assert!(a.seats.contains_key(color), "{id} paints {color}");
             }
         }
+    }
+
+    /// A game made with setup options, by its id: the game it was made from, cut as the
+    /// server cuts it.
+    #[test]
+    fn an_id_says_the_game_it_was_made_from() {
+        assert_eq!(made_from("g~x"), Some("g"));
+        assert_eq!(made_from("g-1.0.0~a-b-c"), Some("g-1.0.0"));
+        assert_eq!(made_from("g"), None);
+        // The first `~` is where the server cuts: what follows is all the choice.
+        assert_eq!(made_from("g~x~y"), Some("g"));
+        // Nothing on one side is no game made from another.
+        for id in ["~x", "g~", "~", "", "~~"] {
+            assert_eq!(made_from(id), None, "{id:?}");
+        }
+        // Whole first, then the game it was made from, and nothing else.
+        let asked = std::cell::RefCell::new(Vec::new());
+        let none = said_of("g~x~y", |id| {
+            asked.borrow_mut().push(id.to_string());
+            None::<()>
+        });
+        assert_eq!(none, None);
+        assert_eq!(*asked.borrow(), ["g~x~y", "g"]);
+        assert_eq!(said_of("g~x", |id| (id == "g~x").then_some(1)), Some(1));
+        assert!(holds_for("g~x", |id| id == "g"));
+        assert!(!holds_for("g~", |id| id == "g"));
+        assert!(!holds_for("g", |id| id == "g~x"));
+    }
+
+    /// Made-up looks, the second set the private folder's.
+    fn made_up(ours: &[&str], private: &[&str]) -> Appearances {
+        let name = |i: usize, private: bool| {
+            let folder = if private { "private" } else { "ours" };
+            format!("appearance/{folder}-{i}.toml")
+        };
+        let files: Vec<(String, &str, bool)> = ours
+            .iter()
+            .enumerate()
+            .map(|(i, text)| (name(i, false), *text, false))
+            .chain(
+                private
+                    .iter()
+                    .enumerate()
+                    .map(|(i, text)| (name(i, true), *text, true)),
+            )
+            .collect();
+        Appearances::read(
+            files
+                .iter()
+                .map(|(f, text, _)| (f.as_str(), text.as_bytes())),
+            |file| files.iter().any(|(f, _, private)| f == file && *private),
+        )
+    }
+
+    #[test]
+    fn a_games_look_holds_for_the_games_made_from_it_with_setup_options() {
+        let g = "games = [\"g\", \"g-small\"]\n[board]\nmargin = 2.0";
+        let all = made_up(&[g, "games = [\"other\"]"], &[]);
+        let look = all.for_game("g").expect("g has one");
+        assert!(look.board.margin.is_some());
+        for id in ["g~x", "g~a-b-c", "g-small~x", "g~x~y"] {
+            assert_eq!(all.for_game(id), Some(look), "{id}");
+        }
+        // No game with a look is what these were made from.
+        for id in ["h~x", "g-large~x", "~g", "g~", "~", "x~g", "gg~x"] {
+            assert_eq!(all.for_game(id), None, "{id}");
+        }
+        // The private folder's looks are found the same way.
+        let all = made_up(&["games = [\"other\"]"], &[g]);
+        let look = all.for_game("g~x").expect("the private folder's");
+        assert!(look.private && look.board.margin.is_some());
+        assert_eq!(all.for_game("g~x"), all.for_game("g"));
+        assert!(all.for_game("h~x").is_none());
+    }
+
+    #[test]
+    fn a_look_that_names_a_game_made_with_setup_options_whole_is_that_games() {
+        let g = "games = [\"g\"]\n[seats.red]\npaint = [0.1, 0.2, 0.3]";
+        let gx = "games = [\"g~x\"]\n[board]\nmargin = 2.0\n[seats.red]\npaint = [0.7, 0.8, 0.9]";
+        // Whichever is read first, and whichever folder each is in.
+        for all in [
+            made_up(&[g, gx], &[]),
+            made_up(&[gx, g], &[]),
+            made_up(&[g], &[gx]),
+            made_up(&[gx], &[g]),
+        ] {
+            assert!(all.for_game("g~x").unwrap().board.margin.is_some());
+            assert!(!all.for_game("g").unwrap().board.margin.is_some());
+            assert!(
+                !all.for_game("g~y").unwrap().board.margin.is_some(),
+                "g's, not g~x's"
+            );
+            assert_eq!(
+                all.seat_paint("g~x", "red", 1),
+                Color::srgb(0.7, 0.8, 0.9),
+                "everything it says is g~x's"
+            );
+            assert_eq!(all.seat_paint("g~y", "red", 1), Color::srgb(0.1, 0.2, 0.3));
+        }
+    }
+
+    #[test]
+    fn what_a_look_says_by_game_id_holds_for_the_games_made_from_it_too() {
+        let all = made_up(
+            &["games = [\"g\", \"h\"]\n\
+                 [board.marks]\ng = [\"a1\"]\n\"g~x\" = [\"b2\", \"c3\"]\nh = [\"d4\"]\n\
+                 [card.pictures]\ng = \"pictures/blank.png\"\n\"h~x\" = \"pictures/other.png\""],
+            &[],
+        );
+        let look = all.for_game("g").unwrap();
+        let marks = |id: &str| -> Vec<&str> {
+            let look = all
+                .for_game(id)
+                .unwrap_or_else(|| panic!("{id} has a look"));
+            look.board.marks(id).iter().map(|m| m.at.as_str()).collect()
+        };
+        assert_eq!(marks("g"), ["a1"]);
+        assert_eq!(marks("g~y"), ["a1"], "what its base has");
+        assert_eq!(marks("g~x"), ["b2", "c3"], "named whole");
+        assert_eq!(marks("h~x"), ["d4"]);
+        assert!(look.board.marks("i~x").is_empty());
+        assert!(look.board.marks("g~").is_empty());
+        assert_eq!(all.card_picture("g"), Some("pictures/blank.png"));
+        assert_eq!(all.card_picture("g~y"), Some("pictures/blank.png"));
+        assert_eq!(all.card_picture("h"), None);
+        assert_eq!(all.card_picture("h~y"), None);
+        assert_eq!(all.card_picture("h~x"), Some("pictures/other.png"));
+        // A picture for a game made from one of the file's games is the file's to give; one
+        // for any other game is a mistake.
+        let problems = look.problems().join("; ");
+        assert!(!problems.contains("card of h~x: not one"), "{problems}");
+        let stray =
+            Appearance::parse("games = [\"g\"]\n[card.pictures]\n\"i~x\" = \"pictures/blank.png\"")
+                .unwrap();
+        let problems = stray.problems().join("; ");
+        assert!(problems.contains("card of i~x: not one"), "{problems}");
+    }
+
+    #[test]
+    fn a_servers_look_holds_for_the_games_made_from_its_game_with_setup_options() {
+        assets::add_downloaded("downloads/test-option-card.png", b"x".to_vec());
+        let kept = |path: &str| {
+            (path == "pictures/g.png").then(|| "downloads/test-option-card.png".to_string())
+        };
+        let file = |name: &str, text: &str| (format!("appearance/{name}.toml"), text.to_string());
+        let two = vec![
+            file(
+                "g",
+                "format = 1\ngames = [\"g\"]\n[board]\nmargin = 2.0\n\
+                 [board.marks]\ng = [\"a1\"]\nh = [\"d4\"]\n\
+                 [card.pictures]\ng = \"pictures/g.png\"",
+            ),
+            file("h", "format = 1\ngames = [\"h\", \"i\"]"),
+        ];
+        // Of two files, the one that names the game it was made from.
+        let look = Appearance::downloaded("g~x", &two, kept).unwrap();
+        assert!(look.board.margin.is_some());
+        assert_eq!(look.games, ["g~x"], "for the game it came with alone");
+        assert_eq!(look.board.marks("g~x").len(), 1);
+        assert_eq!(look.board.marks("g~x")[0].at, "a1");
+        assert_eq!(
+            look.card.pictures,
+            BTreeMap::from([("g~x".into(), "downloads/test-option-card.png".into())])
+        );
+        assert_eq!(
+            Appearance::downloaded_picture("g~x", &two).as_deref(),
+            Some("pictures/g.png")
+        );
+        assert_eq!(Appearance::downloaded_picture("i~x", &two), None);
+        assert!(
+            !Appearance::downloaded("i~x", &two, kept)
+                .unwrap()
+                .board
+                .margin
+                .is_some()
+        );
+        // None names it or the game it was made from: no look.
+        for id in ["j~x", "~g", "g~"] {
+            assert!(Appearance::downloaded(id, &two, kept).is_err(), "{id}");
+        }
+        // A file that names it whole is read before the one that names its base, and what
+        // that file says of it by its id before what it says of its base.
+        let mut three = two.clone();
+        three.push(file(
+            "gx",
+            "format = 1\ngames = [\"g~x\"]\n\
+             [board.marks]\ng = [\"a1\"]\n\"g~x\" = [\"b2\"]\nh = [\"d4\"]",
+        ));
+        let look = Appearance::downloaded("g~x", &three, kept).unwrap();
+        assert!(!look.board.margin.is_some());
+        assert_eq!(look.board.marks("g~x")[0].at, "b2");
+        assert!(
+            Appearance::downloaded("g~y", &three, kept)
+                .unwrap()
+                .board
+                .margin
+                .is_some()
+        );
+        assert!(
+            Appearance::downloaded("g", &three, kept)
+                .unwrap()
+                .board
+                .margin
+                .is_some()
+        );
     }
 
     #[test]

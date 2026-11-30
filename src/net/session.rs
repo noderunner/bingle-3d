@@ -199,7 +199,8 @@ pub struct Session {
     /// The games built from the server's private overlay (commercial games) that the private
     /// folder has no look for, by id: left out of every list this client shows (`public`).
     hidden: HashSet<String>,
-    /// The games the private folder has a look for, by id (`Appearances::private_games`).
+    /// The games the private folder has a look for, by id (`Appearances::private_games`): a
+    /// look for a game holds for those made from it with setup options (`hides`).
     private_looks: HashSet<String>,
 }
 
@@ -1018,7 +1019,9 @@ impl Session {
         Ok(list
             .games
             .into_iter()
-            .filter(|g| g.status != "finished" && !self.hidden.contains(&g.game_def_id))
+            .filter(|g| {
+                g.status != "finished" && !hides(&g.game_def_id, &self.hidden, &self.private_looks)
+            })
             .collect())
     }
 
@@ -1026,7 +1029,7 @@ impl Session {
     fn shown(&self, games: Vec<OpenGame>) -> Vec<OpenGame> {
         games
             .into_iter()
-            .filter(|g| !self.hidden.contains(&g.game_def_id))
+            .filter(|g| !hides(&g.game_def_id, &self.hidden, &self.private_looks))
             .collect()
     }
 
@@ -1631,8 +1634,21 @@ pub fn client_path(game_def_id: &str, file: Option<&str>) -> String {
 pub fn public(defs: Vec<GameDef>, looks: &HashSet<String>) -> (Vec<GameDef>, HashSet<String>) {
     let (hidden, shown): (Vec<GameDef>, Vec<GameDef>) = defs
         .into_iter()
-        .partition(|d| d.private && !looks.contains(&d.id) && !d.offers_look());
+        .partition(|d| d.private && !has_look(&d.id, looks) && !d.offers_look());
     (shown, hidden.into_iter().map(|d| d.id).collect())
+}
+
+/// Whether the private folder has a look for this game: one that names it, or the game it was
+/// made from with setup options (`appearance::said_of`).
+fn has_look(id: &str, looks: &HashSet<String>) -> bool {
+    crate::appearance::holds_for(id, |id| looks.contains(id))
+}
+
+/// Whether a table of this game is left out of the lists: the game, or the one it was made
+/// from with setup options (the server lists only those: `hidden`), is left out (`public`), and
+/// the private folder has no look that names this one whole.
+pub fn hides(id: &str, hidden: &HashSet<String>, looks: &HashSet<String>) -> bool {
+    crate::appearance::holds_for(id, |id| hidden.contains(id)) && !has_look(id, looks)
 }
 
 pub fn games_path(query: &GameQuery) -> String {
@@ -1815,6 +1831,27 @@ pub(crate) mod tests {
         };
         assert!(offered(&["made-up", "bingle-3d"]).is_empty());
         assert_eq!(offered(&["made-up"]), HashSet::from(["p".to_string()]));
+        // A table of a game made from a private one with setup options is left out exactly
+        // when the game it was made from is, whose look holds for it.
+        let hidden = HashSet::from(["p".to_string()]);
+        for id in ["p", "p~x", "p~a-b", "p~x~y"] {
+            assert!(hides(id, &hidden, &none), "{id}: no look on hand");
+            assert!(
+                !hides(id, &public(defs(), &looks).1, &looks),
+                "{id}: p's look"
+            );
+        }
+        for id in ["hex", "hex~pie", "q~x", "p-2~x", "~p", "p~", "x~p"] {
+            assert!(!hides(id, &hidden, &none), "{id} is not p's");
+        }
+        // A look that names only the game made with options shows that one alone.
+        let whole = HashSet::from(["p~x".to_string()]);
+        assert_eq!(public(defs(), &whole).1, hidden, "p itself has no look");
+        assert!(!hides("p~x", &hidden, &whole));
+        assert!(hides("p", &hidden, &whole) && hides("p~y", &hidden, &whole));
+        // A private game the server lists made with options has its base's look.
+        let made = |looks: &HashSet<String>| public(vec![def("p~x", true)], looks).1.len();
+        assert_eq!((made(&none), made(&looks), made(&whole)), (1, 0, 0));
         // Read from the server: absent is public.
         let read: Vec<GameDef> = serde_json::from_str(
             r#"[{"id":"a","name":"A","seats_required":2},
