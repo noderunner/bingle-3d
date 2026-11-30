@@ -79,6 +79,9 @@ mod textures;
 mod tints;
 mod toggles;
 mod trays;
+// The client's update (issue #150): built in steps, and nothing calls it until the last.
+#[allow(dead_code)]
+mod update;
 mod version;
 mod voice;
 mod voice_chat;
