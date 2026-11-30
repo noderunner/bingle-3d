@@ -746,7 +746,7 @@ fn local_header(file: &mut (impl Read + Seek), e: &ZipEntry) -> Result<u64, Erro
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use flate2::Compression;
     use flate2::write::{DeflateEncoder, GzEncoder};
@@ -781,7 +781,7 @@ mod tests {
     // -- tar, written byte by byte --
 
     #[derive(Clone)]
-    struct TarItem {
+    pub(crate) struct TarItem {
         name: String,
         kind: u8,
         data: Vec<u8>,
@@ -794,7 +794,7 @@ mod tests {
     const GNU: &[u8; 8] = b"ustar  \x00";
     const POSIX: &[u8; 8] = b"ustar\x0000";
 
-    fn file(name: &str, data: &[u8]) -> TarItem {
+    pub(crate) fn file(name: &str, data: &[u8]) -> TarItem {
         TarItem {
             name: name.into(),
             kind: b'0',
@@ -805,7 +805,7 @@ mod tests {
         }
     }
 
-    fn folder(name: &str) -> TarItem {
+    pub(crate) fn folder(name: &str) -> TarItem {
         TarItem {
             kind: b'5',
             ..file(name, b"")
@@ -842,14 +842,14 @@ mod tests {
     }
 
     /// A whole tar: its entries, two blocks of zeros, and zeros to the end of a 10 KiB record.
-    fn tar(items: &[TarItem]) -> Vec<u8> {
+    pub(crate) fn tar(items: &[TarItem]) -> Vec<u8> {
         let mut out = tar_body(items);
         out.resize(out.len() + 2 * BLOCK, 0);
         out.resize(out.len().div_ceil(10240) * 10240, 0);
         out
     }
 
-    fn gz(bytes: &[u8]) -> Vec<u8> {
+    pub(crate) fn gz(bytes: &[u8]) -> Vec<u8> {
         let mut e = GzEncoder::new(Vec::new(), Compression::default());
         e.write_all(bytes).unwrap();
         e.finish().unwrap()
