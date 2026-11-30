@@ -174,6 +174,12 @@ fn main() -> AppExit {
         println!("{}", cli::USAGE);
         return AppExit::Success;
     }
+    // Only after every other option has been read: an update runs a new program with the
+    // options it will be started with and this, and a refusal there installs nothing (#150).
+    if opts.version {
+        println!("{}", version::SHOWN);
+        return AppExit::Success;
+    }
     // From a script: open game links with this program, or with nothing, and quit.
     if let Some(on) = opts.register_link {
         return register_link(on);

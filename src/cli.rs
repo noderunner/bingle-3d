@@ -79,6 +79,7 @@ Options:
   --frames N         quit after N frames (for scripts and CI)
   --screenshot PATH  save a PNG of the window at the last frame, then quit
                      (at frame 60 unless --frames says otherwise)
+  --version          print the version and quit (after reading the other options)
   -h, --help         show this help";
 
 /// The frame a screenshot is taken at when `--frames` does not say: late enough for the
@@ -153,6 +154,8 @@ pub struct Options {
     /// `--frame-times`: log the frame's time and each drawing pass's.
     pub frame_times: bool,
     pub help: bool,
+    /// `--version`: print `bingle-3d <version>` and quit.
+    pub version: bool,
 }
 
 impl Options {
@@ -208,6 +211,7 @@ impl Options {
             };
             match name.as_str() {
                 "-h" | "--help" => opts.help = true,
+                "--version" => opts.version = true,
                 "--sign-in" => opts.sign_in = true,
                 "--friends" => opts.friends = true,
                 "--voice-check" => opts.voice_check = true,
@@ -648,5 +652,12 @@ mod tests {
     fn help() {
         assert!(parse(&["-h"]).unwrap().help);
         assert!(parse(&["--help"]).unwrap().help);
+        assert!(parse(&["--version"]).unwrap().version);
+        assert!(
+            parse(&["--version", "--server", "localhost:8080"])
+                .unwrap()
+                .version
+        );
+        assert!(parse(&["--version", "--no-such-option"]).is_err());
     }
 }

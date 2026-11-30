@@ -506,6 +506,31 @@ pub struct ClientFile {
     pub sha256: String,
 }
 
+/// `GET /api/client`: the builds of this client the server offers, for each platform the newest
+/// it has that can use its API (API 1.18). The client's own update reads it (`update::offer`).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ClientBuilds {
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub builds: Vec<ClientBuild>,
+}
+
+/// One archive of a [`ClientBuilds`], fetched from `/api/client/files/{file}`. Nothing in it is
+/// the server's word: what counts is the signature, checked against the project's keys.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ClientBuild {
+    /// What it runs on, as its archive is named: `linux-x86_64`, `windows-x86_64`, `steam-frame`.
+    pub platform: String,
+    pub version: String,
+    /// The archive's name, and the last part of its address.
+    pub file: String,
+    pub size: u64,
+    /// The SHA-256 of the archive, in lower-case hex, and its ETag.
+    pub sha256: String,
+    /// The archive's `.sig` file without its LF, when the server's folder has one (API 1.36).
+    #[serde(default)]
+    pub signature: Option<String>,
+}
+
 /// `GET /api/games`.
 #[derive(Debug, Clone, Deserialize)]
 pub struct OpenGames {
@@ -2072,6 +2097,7 @@ mod tests {
         reads::<OwnGames>("GET /api/me/games");
         reads::<GameInfo>("GET /api/game-defs/{id}");
         reads::<ClientIndex>("GET /api/game-defs/{id}/clients/{client}");
+        reads::<ClientBuilds>("GET /api/client");
         reads::<Vec<BotInfo>>("GET /api/bots");
         reads::<BotMatchResponse>("POST /api/bot-matches");
         reads::<Game>("GET /api/games/{code}");
