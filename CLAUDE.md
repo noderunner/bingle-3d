@@ -694,7 +694,11 @@ A game's own rules and its players' words keep their terms.
   input** read strictly: regular files and folders under the one top folder only, names any
   system can make (no `..`, absolute path, link, device name or two names alike but for case),
   within a count and a size, and anything else refuses the whole archive and removes the folder.
-  Modes in the archive are ignored. No Bevy in it.
+  Modes in the archive are ignored. `offer.rs` decides, as one plain function (`decide`), whether
+  `GET /api/client` offers this copy a build: only a release run as `bingle-3d` by a player, on
+  Linux or Windows x86_64, from `config.toml`'s server, a newer version compared as numbers, and a
+  signature that checks for the client's own platform; to install, or only to be told of where
+  the program's folder cannot be written. No Bevy in either.
 
 ## Dependencies and Bevy
 

@@ -26,7 +26,7 @@ use super::api::{
     PlayerRequest, Selections,
 };
 use super::api::{AddBotRequest, AddBotResult, GameStatus, SeatRequest};
-use super::api::{CLIENT, ClientFile, ClientIndex, ClientSignIn};
+use super::api::{CLIENT, ClientBuilds, ClientFile, ClientIndex, ClientSignIn};
 use super::api::{
     CodeLoginRequest, LoginRequest, LogoutResponse, Me, SecondRequest, SessionTokenResponse,
 };
@@ -938,6 +938,15 @@ impl Session {
     /// kept under, since another server's game of the same id is another game.
     pub fn origin(&self) -> Option<String> {
         self.url.as_ref().ok().map(ServerUrl::origin)
+    }
+
+    /// `GET /api/client`: the builds of this client the server offers (API 1.18), for its own
+    /// update. A server that offers none answers `404`.
+    // Called by the update's last step (issue #150).
+    #[allow(dead_code)]
+    pub fn client_builds(&self) -> Result<ClientBuilds, Problem> {
+        let url = self.url.clone().map_err(Problem::BadAddress)?;
+        self.get(&url, "/api/client", None)
     }
 
     /// `GET /api/game-defs/{id}/clients/bingle-3d`: the files of the look the server offers for

@@ -75,7 +75,9 @@ impl std::fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-fn valid_version(v: &str) -> bool {
+/// Whether `v` is a version as a release's is written: `MAJOR.MINOR.PATCH`, each at most nine
+/// digits with no leading zero.
+pub fn valid_version(v: &str) -> bool {
     let parts: Vec<&str> = v.split('.').collect();
     parts.len() == 3
         && parts.iter().all(|p| {
