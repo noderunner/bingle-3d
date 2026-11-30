@@ -19,6 +19,9 @@ bevy = { version = "0.20.1", features = ["jpeg"] }
 bytes = "1"
 # Audio devices for voice chat. Bevy's audio already builds it (through rodio).
 cpal = "0.17.3"
+# Inflates a release's archives for the client's own update (src/update/archive.rs). Bevy's PNG
+# reading already builds it, on its pure Rust backend.
+flate2 = "1.1.11"
 ring = "0.17.14"
 # WebRTC for voice chat, sans I/O (its socket is ours), on ring like the rest.
 rtc = { version = "0.21.1", default-features = false, features = ["crypto-ring"] }
