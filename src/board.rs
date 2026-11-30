@@ -586,13 +586,22 @@ struct PassagePortal(u64);
 #[derive(Debug, Clone)]
 struct PieceKit {
     mesh: Handle<Mesh>,
-    /// Where the model's foot is below its origin, and how tall it is, at the full pitch.
+    /// How large it is drawn against its model, at the full pitch (`PieceLook::scale`: its
+    /// look's `size`, or 1). **Every number below is the piece's as drawn, this already in
+    /// it**, and whatever puts one somewhere scales it by `Kit::drawn`, which has it too:
+    /// nothing reads the model's own numbers again, so nothing is left at the model's size.
+    size: f32,
+    /// Where its foot is below its origin, and how tall it is, at the full pitch.
     foot: f32,
     height: f32,
     /// How high above its foot what stands on it is put, at the full pitch: its height, or
     /// lower where its look says (`PieceLook::rests_at`: a cup a ball sits in). Every stack,
     /// pile and piece put on another is raised by this, and nothing else.
     rests: f32,
+    /// The corners of the box it fills about its origin, at the full pitch: the room it takes
+    /// on the table (a seat's supply, a tile's outline, the light round it on a point).
+    low: Vec3,
+    high: Vec3,
     stands: Stands,
     /// What it is made of, when that is not its seat's material, and the same see-through.
     material: Option<Handle<StandardMaterial>>,
@@ -604,7 +613,8 @@ struct PieceKit {
     parts: Vec<PartKit>,
     /// A box of its model's size, which a click is found on in place of the model itself
     /// (`SimplifiedMesh`): Bevy's ray cast passes through a model's smallest triangles (an
-    /// engraving's, in metres), so a tile lying face up could not be clicked on its face.
+    /// engraving's, in metres), so a tile lying face up could not be clicked on its face. It
+    /// is the model's own, since it is on the piece and so drawn as large as the piece is.
     hit: Handle<Mesh>,
     /// Whether a stack of it is drawn as one die showing its count (`PieceLook::die`).
     die: bool,
@@ -926,6 +936,13 @@ impl Kit {
         self.pieces.get(id).unwrap_or(&self.stone)
     }
 
+    /// How large a piece of this kind is drawn on this board, against its model: the board's
+    /// scale and the piece's own size. What every piece's `Transform` is scaled by, wherever
+    /// it is put (a tray has its own: `in_tray`).
+    fn drawn(&self, kind: &PieceKit) -> f32 {
+        self.scale * kind.size
+    }
+
     /// Where its pieces stand and how tall the tallest is (`Footing`).
     fn footing(&self, pitch: f32) -> Footing {
         let tallest = self
@@ -1012,7 +1029,7 @@ impl Kit {
         Some(
             Transform::from_xyz(centre.x, y, centre.z)
                 .with_rotation(stance.turn)
-                .with_scale(Vec3::splat(self.tray_scale * stance.size)),
+                .with_scale(Vec3::splat(self.tray_scale * kind.size * stance.size)),
         )
     }
 
@@ -1073,7 +1090,7 @@ impl Kit {
         let aside = stance.aside * self.scale;
         Transform::from_translation(Vec3::new(centre.x + aside.x, y, centre.z + aside.y))
             .with_rotation(stance.turn)
-            .with_scale(Vec3::splat(self.scale * stance.size))
+            .with_scale(Vec3::splat(self.drawn(kind) * stance.size))
     }
 }
 
@@ -1120,8 +1137,14 @@ impl Tools<'_> {
         let half = Vec3::new(0.013, STONE_THICKNESS / 2.0, 0.013);
         let (lo, hi) = assets::model_bounds(model).unwrap_or((-half, half));
         let hit = self.meshes.add(Cuboid::from_corners(lo, hi));
+        // Everything that follows from how large the piece is, at its size.
+        let size = look.map_or(1.0, PieceLook::scale);
+        let (low, high) = (low * size, high * size);
         PieceKit {
             hit,
+            size,
+            low: lo * size,
+            high: hi * size,
             ghost,
             sides,
             parts,
@@ -1134,10 +1157,10 @@ impl Tools<'_> {
             ),
             foot: low,
             height: high - low,
+            // Its look says where of the model as made: as much higher on a larger piece.
             rests: look
                 .and_then(|l| l.rests_at)
-                .unwrap_or(high - low)
-                .min(high - low),
+                .map_or(high - low, |rests| (rests * size).min(high - low)),
             stands: look.map(|l| l.stands).unwrap_or_default(),
             material: own.map(|spec| self.material(&spec)),
             die: look.is_some_and(|l| l.die),
@@ -1550,7 +1573,8 @@ fn place_pieces(
                 let flip = Flipping {
                     rest,
                     axis: crate::sides::flip_axis(from, *centre),
-                    lift: crate::sides::FLIP_LIFT * kit.scale,
+                    // As far as it is large: it stands on its edge on the way over.
+                    lift: crate::sides::FLIP_LIFT * kit.drawn(kit.piece(&now.piece.piece)),
                     delay: crate::sides::flip_delay(from, *centre, layout.pitch),
                     secs: 0.0,
                 };
@@ -1616,8 +1640,9 @@ fn place_pieces(
             if !there {
                 start.translation.y += DROP_HEIGHT;
             }
-            let depth =
-                (at.under as f32 * 1e-6 * kit.scale + kind.height * rest.scale.y) + PASSAGE_CLEAR;
+            let depth = (at.under as f32 * 1e-6 * kit.scale
+                + kind.height * rest.scale.y / kind.size)
+                + PASSAGE_CLEAR;
             let seq = table.state.move_seq;
             let name = format!("{} at {}", at.piece.piece, at.cell);
             commands.spawn((
@@ -2637,12 +2662,9 @@ fn build_board(
         let stances: Vec<(crate::supply::Stance, usize)> = kinds
             .iter()
             .map(|(k, ..)| {
-                let model = tools
-                    .look
-                    .and_then(|l| l.pieces.get(&k.piece))
-                    .map_or(look::PIECE_MODEL, |p| p.model.as_str());
-                let half = Vec3::new(0.013, STONE_THICKNESS / 2.0, 0.013);
-                let (low, high) = assets::model_bounds(model).unwrap_or((-half, half));
+                // The room it takes in the line is its box as drawn, at its size.
+                let kit = pieces.get(&k.piece).unwrap_or(&stone);
+                let (low, high) = (kit.low, kit.high);
                 // A pile lies flat, and takes one place in the line however high it is.
                 if k.piled {
                     let lying = appearance::Lie::Flat;
@@ -2677,10 +2699,8 @@ fn build_board(
                 let slots = match slots.first() {
                     // Each on the last, at the height its look says what is on it rests.
                     Some(foot) if kind.piled => {
-                        let step = tools
-                            .look
-                            .and_then(|l| l.pieces.get(&kind.piece)?.rests_at)
-                            .map_or(stance.height, |r| (r * pitch / PITCH).min(stance.height));
+                        let rests = pieces.get(&kind.piece).unwrap_or(&stone).rests;
+                        let step = (rests * pitch / PITCH).min(stance.height);
                         crate::supply::pile(*foot, step, kind.start as usize)
                     }
                     _ => slots,
@@ -2837,10 +2857,11 @@ fn build_board(
             Some(Tinted::Laid(piece)) => {
                 // The tile's top, as its model is: the board's cell's shape, as wide across as
                 // the model.
-                let bounds = tools
-                    .look
-                    .and_then(|l| l.pieces.get(&piece))
-                    .and_then(|p| assets::model_bounds(&p.model));
+                // The tile's top as it is drawn. The outline is in the tile's own space, which
+                // is scaled as the tile is (`Kit::drawn`), so it is the model's there.
+                let bounds = pieces
+                    .get(&piece)
+                    .map(|k| (k.low / k.size, k.high / k.size));
                 let (across, top) =
                     bounds.map_or((PITCH * CELL_SCALE, 0.0), |(lo, hi)| (hi.x - lo.x, hi.y));
                 TintKit::Laid {
@@ -3343,15 +3364,16 @@ struct OnPoint {
 /// How far out from a point what stands on it is lit, in pitches: just beyond a ring's rim.
 const ON_POINT_LIT: f32 = 0.47;
 
-/// A point's outline as it is lit: a dot when nothing stands on it (whose stack is `under`
-/// high, in the cell's units), else round the piece, at its top, so the light is not hidden
-/// under it.
-fn point_outline(pitch: f32, under: Option<f32>) -> Outline {
-    match under {
+/// A point's outline as it is lit: a dot when nothing stands on it, else round the piece at
+/// the top of what stands there (`on`: how high the stack is, in the cell's units, and how
+/// large its top piece is drawn against its model, `PieceKit::size`), at its top, so the light
+/// is not hidden under it, and as much wider as the piece is larger.
+fn point_outline(pitch: f32, on: Option<(f32, f32)>) -> Outline {
+    match on {
         None => Outline::point(pitch, 0.0),
-        Some(top) => Outline::space(
+        Some((top, size)) => Outline::space(
             (0..24)
-                .map(|i| Vec2::from_angle(-(i as f32) * TAU / 24.0) * pitch * ON_POINT_LIT)
+                .map(|i| Vec2::from_angle(-(i as f32) * TAU / 24.0) * pitch * ON_POINT_LIT * size)
                 .collect(),
             top,
         ),
@@ -3449,10 +3471,14 @@ fn show_turn(
         let reshaped = point
             .filter(|_| wanted)
             .map(|p| {
-                let under = stacks.get(id).filter(|s| !s.is_empty()).map(|s| {
-                    (kit.floor(&floors, id) + kit.stack_height(s)) * kit.scale - POINT_RAISE
-                });
-                point_outline(p.pitch, under)
+                let on = stacks
+                    .get(id)
+                    .and_then(|s| Some((s, s.last()?)))
+                    .map(|(s, top)| {
+                        let high = (kit.floor(&floors, id) + kit.stack_height(s)) * kit.scale;
+                        (high - POINT_RAISE, kit.piece(&top.piece).size)
+                    });
+                point_outline(p.pitch, on)
             })
             .filter(|o| o != outline);
         if let Some(o) = reshaped {
@@ -4169,7 +4195,7 @@ fn bowl_stones(
     };
     // Where a piece from `source` waits: just over its bowl's rim, or over the place in the
     // supply it was taken from (the first left empty).
-    let over = |source: &str| {
+    let over = |source: &str, id: &str| {
         let at = match kit.supply_pool(source) {
             Some(pool) => {
                 let color = source.split_once('/').map_or("", |(c, _)| c);
@@ -4183,7 +4209,7 @@ fn bowl_stones(
             None => kit.bowls.get(source).copied().unwrap_or_default(),
         };
         Transform::from_translation(at + Vec3::Y * 0.012 * kit.scale)
-            .with_scale(Vec3::splat(kit.scale))
+            .with_scale(Vec3::splat(kit.drawn(kit.piece(id))))
     };
     for s in turn.placings() {
         let cell = s.to.as_deref().unwrap_or_default();
@@ -4223,7 +4249,7 @@ fn bowl_stones(
                     .insert((placed, Rest(to), Carry::Put(to)));
             }
             None => {
-                let at = over(&source);
+                let at = over(&source, id);
                 commands.spawn((
                     Name::new(format!("{id} for {cell}")),
                     placed,
@@ -4328,12 +4354,16 @@ fn bowl_stones(
             piece: id.to_string(),
             cell: None,
         };
+        let in_hand = Carry::Held {
+            lift: LIFT * kit.scale,
+            scale: kit.scale,
+        };
         match take(&|f| f.cell.is_none() && f.source == source) {
-            // Another kind of the same pool: the piece in hand becomes it.
+            // Another kind of the same pool: the piece in hand becomes it, as large as it is.
             Some((entity, was)) => {
                 let mut e = commands.entity(entity);
                 if was.piece != id {
-                    e.insert((looks(id), held));
+                    e.insert((looks(id), held, Rest(over(&source, id)), in_hand));
                 }
                 match click {
                     Some(c) => e.insert(c),
@@ -4341,7 +4371,7 @@ fn bowl_stones(
                 };
             }
             None => {
-                let at = over(&source);
+                let at = over(&source, id);
                 // Pressed where it waits, it is carried from there (`drag.rs`).
                 let mut e = commands.spawn((
                     Name::new(format!("{id} in hand")),
@@ -4349,10 +4379,7 @@ fn bowl_stones(
                     looks(id),
                     at,
                     Rest(at),
-                    Carry::Held {
-                        lift: LIFT * kit.scale,
-                        scale: kit.scale,
-                    },
+                    in_hand,
                     (Source, Pickable::default()),
                     ChildOf(root),
                 ));
@@ -4443,7 +4470,7 @@ fn show_supply(
                 if have.contains(&&there) {
                     continue;
                 }
-                let place = pool.slots[index].with_scale(Vec3::splat(kit.scale));
+                let place = pool.slots[index].with_scale(Vec3::splat(kit.drawn(kind)));
                 let mut piece = commands.spawn((
                     Name::new(format!("{} of {color}'s supply", pool.piece)),
                     Mesh3d(kind.mesh.clone()),
@@ -4457,7 +4484,7 @@ fn show_supply(
                     piece.insert((
                         place
                             .with_translation(mouth)
-                            .with_scale(Vec3::splat(kit.scale * DRAWN_SMALL)),
+                            .with_scale(Vec3::splat(kit.drawn(kind) * DRAWN_SMALL)),
                         Rest(place),
                         Route {
                             delay: DRAWN_EACH * drawn as f32,
@@ -6847,6 +6874,348 @@ wood = "contrast"
                     );
                 }
             }
+        }
+
+        /// A made-up game with two kinds of piece of one model, `big`, which its look gives a
+        /// size or does not, and `plain`, which it never does: each with a ball on it, each
+        /// alone, and each seat with two of each left to place.
+        fn with_sizes(size: Option<f32>) -> App {
+            use crate::net::api::PieceDef;
+            let mut app = app();
+            app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+                Duration::from_millis(16),
+            ));
+            let size = size.map_or(String::new(), |s| format!("size = {s}\n"));
+            let look = Appearance::parse(&format!(
+                "format = {}\ngames = [\"t-sizes\"]\n\
+                 [pieces.big]\nmodel = \"models/ring.glb\"\nstands = \"upright\"\n{size}\
+                 [pieces.plain]\nmodel = \"models/ring.glb\"\nstands = \"upright\"\n\
+                 [pieces.cup]\nmodel = \"models/ring.glb\"\nstands = \"upright\"\n{size}\
+                 rests_at = 0.001\n\
+                 [pieces.ball]\nmodel = \"models/stone.glb\"\nstands = \"upright\"\n",
+                appearance::FORMAT
+            ))
+            .unwrap();
+            assert!(look.problems().is_empty(), "{:?}", look.problems());
+            app.insert_resource(Appearances(vec![look]));
+            let cells: &[(&str, &[(&str, &str)])] = &[
+                ("a1", &[("big", "white"), ("ball", "white")]),
+                ("b1", &[("plain", "white"), ("ball", "white")]),
+                ("a3", &[("big", "white")]),
+                ("b3", &[("plain", "white")]),
+            ];
+            let mut table = grid_table("t-sizes", cells);
+            table.info.pieces = ["big", "plain"]
+                .map(|id| PieceDef {
+                    id: id.into(),
+                    pool: id.into(),
+                    ..Default::default()
+                })
+                .to_vec();
+            table.info.reserves = [("big", 2), ("plain", 2)]
+                .map(|(k, v)| (k.to_string(), v))
+                .into();
+            table.state.state.reserves = serde_json::json!({
+                "white": {"big": 2, "plain": 2},
+                "black": {"big": 2, "plain": 2},
+            });
+            table.game.seats = vec![crate::net::api::GameSeat {
+                seat: 1,
+                color: "white".into(),
+                name: "Ana".into(),
+                bot: String::new(),
+                yours: true,
+            }];
+            app.world_mut().resource_mut::<WatchStatus>().table = Some(table);
+            app.update();
+            app
+        }
+
+        /// What the board draws a kind of piece with, as numbers.
+        fn numbers(app: &mut App, id: &str) -> (f32, f32, f32, f32, Vec3, Vec3) {
+            let mut kits = app.world_mut().query::<&Kit>();
+            let kind = kits.single(app.world()).unwrap().piece(id).clone();
+            (
+                kind.size,
+                kind.foot,
+                kind.height,
+                kind.rests,
+                kind.low,
+                kind.high,
+            )
+        }
+
+        #[test]
+        fn a_piece_is_as_large_as_its_look_says_and_without_a_size_as_its_model_is() {
+            let (low, high) = assets::model_span("models/ring.glb").unwrap();
+            let (lo, hi) = assets::model_bounds("models/ring.glb").unwrap();
+            // The model's own numbers, exactly: what a piece was drawn with before a look
+            // could say a size.
+            let as_made = (1.0, low, high - low, high - low, lo, hi);
+            let mut plain = with_sizes(None);
+            assert_eq!(numbers(&mut plain, "plain"), as_made);
+            assert_eq!(numbers(&mut plain, "big"), as_made, "no size said");
+            let (.., cup_rests, _, _) = numbers(&mut plain, "cup");
+            assert_eq!(cup_rests, 0.001, "as its look says of the model");
+
+            let mut sized = with_sizes(Some(2.0));
+            assert_eq!(numbers(&mut sized, "plain"), as_made, "another's size");
+            let (size, foot, height, rests, box_low, box_high) = numbers(&mut sized, "big");
+            assert_eq!(size, 2.0);
+            // Twice as tall and twice as wide, its foot twice as far under it, and what
+            // stands on it twice as high.
+            assert_eq!(foot, 2.0 * low);
+            assert_eq!(height, 2.0 * (high - low));
+            assert_eq!(rests, 2.0 * (high - low));
+            assert_eq!((box_low, box_high), (2.0 * lo, 2.0 * hi));
+            // Where what stands on it rests is said of the model, and is as much higher.
+            let (.., cup_rests, _, _) = numbers(&mut sized, "cup");
+            assert_eq!(cup_rests, 0.002);
+            // The tallest piece, which the arcs of the last move rise over, is the large one.
+            let mut footings = sized.world_mut().query::<(&Footing, &Kit)>();
+            let (footing, kit) = footings.single(sized.world()).unwrap();
+            let (stone_low, stone_high) = assets::model_span(look::PIECE_MODEL).unwrap();
+            let tallest = (2.0 * (high - low)).max(stone_high - stone_low);
+            assert_eq!(footing.tallest, tallest * kit.scale);
+            assert!(2.0 * (high - low) > high - low + 1e-4 && tallest > high - low);
+            // A point is lit round what stands on it as much wider as that is larger.
+            let reach = |o: Outline| o.corners.iter().map(|c| c.length()).fold(0.0, f32::max);
+            let (small, large) = (
+                reach(point_outline(0.03, Some((0.01, 1.0)))),
+                reach(point_outline(0.03, Some((0.01, 2.0)))),
+            );
+            assert!((small - 0.03 * ON_POINT_LIT).abs() < 1e-7, "{small}");
+            assert!((large - 2.0 * small).abs() < 1e-7, "{large}");
+        }
+
+        #[test]
+        fn pieces_of_one_model_stand_side_by_side_each_at_its_size_at_rest_lifted_and_dragged() {
+            use crate::drag::{Drag, Press};
+            use crate::net::api::{Gesture, LegalSelection, Selections};
+            use bevy::picking::pointer::PointerId;
+
+            let (low, high) = assets::model_span("models/ring.glb").unwrap();
+            let (ball, _) = assets::model_span("models/stone.glb").unwrap();
+            for said in [None, Some(2.0)] {
+                let size = said.unwrap_or(1.0);
+                // The piece alone on its cell, and the one under a ball: which, how large,
+                // and whether it is dragged where it goes.
+                for (alone, under_ball, id, large, dragged) in [
+                    ("a3", "a1", "big", size, false),
+                    ("a3", "a1", "big", size, true),
+                    ("b3", "b1", "plain", 1.0, false),
+                    ("b3", "b1", "plain", 1.0, true),
+                ] {
+                    let mut app = with_sizes(said);
+                    let mut kits = app.world_mut().query::<&Kit>();
+                    let (surface, scale) = kits
+                        .single(app.world())
+                        .map(|k| (k.surface, k.scale))
+                        .unwrap();
+                    let piece = |app: &mut App, cell: &str, layer: usize| {
+                        let mut q = app.world_mut().query::<(
+                            &PieceAt,
+                            &Transform,
+                            Option<&Carry>,
+                            Option<&Rest>,
+                            Option<&Held>,
+                        )>();
+                        let (at, t, carry, rest, held) = q
+                            .iter(app.world())
+                            .find(|(at, ..)| at.cell == cell && at.layer == layer)
+                            .unwrap_or_else(|| panic!("nothing at {cell} {layer}"));
+                        (at.clone(), *t, carry.copied(), rest.copied(), held.copied())
+                    };
+                    // At rest: on its foot on the board, as large as it is. Written as it was
+                    // before a look could say a size, so a piece without one is where it was
+                    // to the last bit.
+                    let on_board = surface + (0.0 - low * large * 1.0) * scale;
+                    let (at, t, _, rest, _) = piece(&mut app, alone, 0);
+                    assert_eq!(at.piece.piece, id);
+                    assert_eq!(t.scale, Vec3::splat(scale * large), "{id} {said:?}");
+                    assert_eq!(t.translation.y, on_board, "{id} {said:?}");
+                    assert_eq!(rest.unwrap().0, t);
+                    if large == 1.0 {
+                        assert_eq!(t.scale, Vec3::splat(scale));
+                        assert_eq!(t.translation.y, surface + (0.0 - low * 1.0) * scale);
+                    }
+                    // What stands on it is as much higher, and no larger for it.
+                    let top = (high - low) * large;
+                    let (on, t, ..) = piece(&mut app, under_ball, 1);
+                    assert_eq!(on.piece.piece, "ball");
+                    assert_eq!(on.under, (top * 1e6).round() as u32);
+                    assert_eq!(t.scale, Vec3::splat(scale));
+                    let on_it = surface + (top - ball) * scale;
+                    assert!(
+                        (t.translation.y - on_it).abs() < 1e-6,
+                        "{}",
+                        t.translation.y
+                    );
+
+                    // Picked up: lifted over where it rests as far as any piece is (a stack
+                    // in hand keeps together), no smaller or larger for it.
+                    let step = LegalSelection {
+                        notation: format!("{alone}-c2"),
+                        action: "step".into(),
+                        from: Some(alone.into()),
+                        to: Some("c2".into()),
+                        gestures: vec![Gesture::pos(alone), Gesture::pos("c2")],
+                        ..Default::default()
+                    };
+                    let mut turn = Turn::new(1);
+                    turn.answered(Selections {
+                        seat: 1,
+                        ply: 3,
+                        made: vec![],
+                        options: vec![step],
+                        complete: false,
+                        may_end: false,
+                        state: None,
+                    });
+                    turn.gesture(&Gesture::pos(alone));
+                    app.world_mut().resource_mut::<WatchStatus>().turn = Some(turn);
+                    app.update();
+                    let (_, _, carry, rest, _) = piece(&mut app, alone, 0);
+                    assert_eq!(
+                        carry,
+                        Some(Carry::Held {
+                            lift: LIFT * scale,
+                            scale
+                        })
+                    );
+                    let rest = rest.unwrap().0;
+                    assert_eq!(rest.translation.y, on_board);
+                    assert_eq!(rest.scale, Vec3::splat(scale * large));
+
+                    if dragged {
+                        app.world_mut().resource_mut::<Drag>().0 = Some(Press {
+                            pointer: PointerId::Mouse,
+                            spot: alone.into(),
+                            before: None,
+                            left: true,
+                            carrying: true,
+                            beside: None,
+                        });
+                        let under = Vec3::new(0.01, SURFACE, 0.02);
+                        app.world_mut().resource_mut::<PointerOnBoard>().0 =
+                            Some((under, under + Vec3::Y));
+                        app.update();
+                        // Under the pointer, its foot (as far under it as it is large) a
+                        // lift over the board.
+                        let (.., held) = piece(&mut app, alone, 0);
+                        let held = held.expect("held under the pointer");
+                        assert_eq!(held.board, surface);
+                        let wanted = (LIFT - low * large) * scale;
+                        assert!((held.lift - wanted).abs() < 1e-7, "{} {wanted}", held.lift);
+                        app.update();
+                        let (_, t, ..) = piece(&mut app, alone, 0);
+                        assert_eq!(t.scale, Vec3::splat(scale * large), "dragged as large");
+                        app.world_mut().resource_mut::<Drag>().0 = None;
+                    }
+                    // Put on the empty cell, by a click or let go there: carried to stand on
+                    // its foot there, as large as it is, across as high over it as it is
+                    // large (`hand::travel` reads how large it is drawn).
+                    app.world_mut()
+                        .resource_mut::<WatchStatus>()
+                        .turn
+                        .as_mut()
+                        .unwrap()
+                        .gesture(&Gesture::pos("c2"));
+                    app.update();
+                    let (_, _, carry, ..) = piece(&mut app, alone, 0);
+                    let Some(Carry::Put(put)) = carry else {
+                        panic!("not put down: {carry:?}");
+                    };
+                    assert_eq!(put.translation.y, on_board, "{id} {said:?} {dragged}");
+                    assert_eq!(put.scale, Vec3::splat(scale * large));
+                    let from = put.with_translation(put.translation - Vec3::X * 0.03);
+                    let across = crate::hand::travel(from, put, crate::hand::ACROSS).unwrap();
+                    let over = on_board + LIFT * scale * large;
+                    assert!((across.translation.y - over).abs() < 1e-6, "{across:?}");
+                }
+            }
+        }
+
+        #[test]
+        fn a_larger_piece_takes_more_room_in_a_supply_and_is_clicked_on_its_larger_box() {
+            use bevy::camera::primitives::MeshAabb;
+            let (lo, hi) = assets::model_bounds("models/ring.glb").unwrap();
+            // Each seat's pieces left to place, by pool: where, how large, and the box a click
+            // is found on, in the table's space (its own are the first seat's).
+            let lines = |app: &mut App| {
+                let mut q = app
+                    .world_mut()
+                    .query::<(&InSupply, &Transform, Option<&SimplifiedMesh>)>();
+                let found: Vec<(InSupply, Transform, Option<Handle<Mesh>>)> = q
+                    .iter(app.world())
+                    .map(|(s, t, m)| (s.clone(), *t, m.map(|m| m.0.clone())))
+                    .collect();
+                let meshes = app.world().resource::<Assets<Mesh>>();
+                let mut out: Vec<(InSupply, Transform, Option<Vec3>)> = found
+                    .into_iter()
+                    .filter(|(s, ..)| s.color == "white")
+                    .map(|(s, t, hit)| {
+                        let size = hit.map(|h| {
+                            let aabb = meshes.get(&h).unwrap().get_aabb().unwrap();
+                            Vec3::from(aabb.max() - aabb.min()) * t.scale
+                        });
+                        (s, t, size)
+                    })
+                    .collect();
+                out.sort_by(|a, b| (&a.0.pool, a.0.index).cmp(&(&b.0.pool, b.0.index)));
+                out
+            };
+            let apart = |line: &[(InSupply, Transform, Option<Vec3>)], pool: &str| {
+                let of: Vec<Vec3> = line
+                    .iter()
+                    .filter(|(s, ..)| s.pool == pool)
+                    .map(|(_, t, _)| t.translation)
+                    .collect();
+                assert_eq!(of.len(), 2, "{pool}");
+                of[0].distance(of[1])
+            };
+            let mut plain = with_sizes(None);
+            let mut sized = with_sizes(Some(2.0));
+            let scale = {
+                let mut kits = sized.world_mut().query::<&Kit>();
+                kits.single(sized.world()).unwrap().scale
+            };
+            let (before, after) = (lines(&mut plain), lines(&mut sized));
+            assert_eq!(before.len(), 4);
+            assert_eq!(after.len(), 4);
+            // Without a size, both kinds are as the model: the same box, the same step.
+            for (s, t, hit) in &before {
+                assert_eq!(t.scale, Vec3::splat(scale), "{s:?}");
+                let hit = hit.expect("its own are clicked on a box");
+                assert!(hit.distance((hi - lo) * scale) < 1e-6, "{s:?} {hit}");
+            }
+            assert!((apart(&before, "big") - apart(&before, "plain")).abs() < 1e-6);
+            // With one, the large kind's are twice as large, twice as far apart, stand twice
+            // as high over the table, and are clicked on a box twice the size; the other
+            // kind's are as they were.
+            for ((s, t, hit), (_, was, was_hit)) in after.iter().zip(&before) {
+                let large = if s.pool == "big" { 2.0 } else { 1.0 };
+                assert_eq!(t.scale, Vec3::splat(scale * large), "{s:?}");
+                let (hit, was_hit) = (hit.unwrap(), was_hit.unwrap());
+                assert!(hit.distance(was_hit * large) < 1e-6, "{s:?} {hit}");
+                assert!(
+                    (t.translation.y - was.translation.y * large).abs() < 1e-6,
+                    "{s:?} {} {}",
+                    t.translation.y,
+                    was.translation.y
+                );
+            }
+            // As much further apart as each is longer along the line.
+            let along = |large: f32| {
+                crate::supply::Stance::of(lo * large, hi * large, scale, Default::default()).along
+            };
+            let further = apart(&after, "big") - apart(&before, "big");
+            assert!(along(2.0) > along(1.0) + 1e-4);
+            assert!(
+                (further - (along(2.0) - along(1.0))).abs() < 1e-6,
+                "{further}"
+            );
+            assert!((apart(&after, "plain") - apart(&before, "plain")).abs() < 1e-6);
         }
 
         #[test]

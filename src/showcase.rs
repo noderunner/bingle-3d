@@ -90,6 +90,8 @@ pub struct Shown {
     pub model: String,
     pub material: MaterialSpec,
     pub stands: Stands,
+    /// How large its look draws it against its model (`PieceLook::scale`).
+    pub size: f32,
     /// For a piece of two sides: its model's parts with their materials, in the model's order,
     /// and whether it lies turned over (`material` is then the side up's).
     pub sides: Option<(Vec<(String, MaterialSpec)>, bool)>,
@@ -98,8 +100,8 @@ pub struct Shown {
     pub parts: Vec<(String, MaterialSpec)>,
 }
 
-/// Every piece model the appearances name, once in each material it is given: each
-/// appearance's seats in turn, in the files' order.
+/// Every piece model the appearances name, once in each material and at each size it is given:
+/// each appearance's seats in turn, in the files' order.
 pub fn pieces(all: &Appearances) -> Vec<Shown> {
     let mut out: Vec<Shown> = Vec::new();
     for look in &all.0 {
@@ -113,10 +115,9 @@ pub fn pieces(all: &Appearances) -> Vec<Shown> {
                     Some((parts, turned)) => &parts[usize::from(*turned)].1,
                     None => look.material(piece.material.as_ref()).unwrap_or(theirs),
                 };
-                if out
-                    .iter()
-                    .any(|s| s.model == piece.model && s.material == *material)
-                {
+                if out.iter().any(|s| {
+                    s.model == piece.model && s.material == *material && s.size == piece.scale()
+                }) {
                     continue;
                 }
                 let parts = match &sides {
@@ -134,6 +135,7 @@ pub fn pieces(all: &Appearances) -> Vec<Shown> {
                     model: piece.model.clone(),
                     material: material.clone(),
                     stands: piece.stands,
+                    size: piece.scale(),
                     sides,
                     parts,
                 });
@@ -166,16 +168,23 @@ fn two_sides(
 }
 
 /// Where each of `count` pieces stands on the table (x across, y towards the player): in rows
-/// of `ROW` going back from y = 0, each row centred.
-pub fn places(count: usize) -> Vec<Vec2> {
+/// of `ROW` going back from y = 0, each row centred, `room` times as far apart as models as
+/// they are made stand ([`room`]).
+pub fn places(count: usize, room: f32) -> Vec<Vec2> {
     (0..count)
         .map(|i| {
             let (row, column) = (i / ROW, i % ROW);
             let in_row = ROW.min(count - row * ROW);
-            let x = (column as f32 - (in_row as f32 - 1.0) / 2.0) * ACROSS;
-            Vec2::new(x, -(row as f32) * BACK)
+            let x = (column as f32 - (in_row as f32 - 1.0) / 2.0) * ACROSS * room;
+            Vec2::new(x, -(row as f32) * BACK * room)
         })
         .collect()
+}
+
+/// How far apart the pieces stand, against models as they are made: as the largest of them is
+/// drawn, and never closer than those.
+pub fn room(pieces: &[Shown]) -> f32 {
+    pieces.iter().map(|s| s.size).fold(1.0, f32::max)
 }
 
 /// The piece passing between the showcase's portals: where it stands on each side, how far it
@@ -247,7 +256,9 @@ fn lay_out(
     mut built: MessageWriter<BoardBuilt>,
 ) {
     let pieces = pieces(&all);
-    let depth = (pieces.len().saturating_sub(1) / ROW) as f32 * BACK;
+    let room = room(&pieces);
+    let (across, back) = (ACROSS * room, BACK * room);
+    let depth = (pieces.len().saturating_sub(1) / ROW) as f32 * back;
     // In front of the pieces: the discs and rings, the dice, then the cards. The whole is
     // centred on the table.
     let rings_at = GAP + props::RING_SIZE.x / 2.0;
@@ -256,7 +267,7 @@ fn lay_out(
     let plank_at = cards_at + props::CARD_SIZE.y / 2.0 + GAP + PLANK.y / 2.0;
     let front = plank_at + PLANK.y / 2.0;
     // Behind the pieces: the chess clock.
-    let clock_at = -(depth + BACK / 2.0 + GAP + chess_clock::DEPTH / 2.0);
+    let clock_at = -(depth + back / 2.0 + GAP + chess_clock::DEPTH / 2.0);
     let behind = -clock_at + chess_clock::DEPTH / 2.0;
     let shift = (behind - front) / 2.0;
     let root = commands
@@ -267,7 +278,7 @@ fn lay_out(
         ))
         .id();
 
-    for (shown, spot) in pieces.iter().zip(places(pieces.len())) {
+    for (shown, spot) in pieces.iter().zip(places(pieces.len(), room)) {
         let Some((low, _)) = assets::model_span(&shown.model) else {
             continue;
         };
@@ -277,8 +288,10 @@ fn lay_out(
             Stands::Forward => 0.6,
             _ => 0.0,
         };
-        let at =
-            Transform::from_xyz(spot.x, -low, spot.y).with_rotation(Quat::from_rotation_y(turn));
+        // On its foot, as large as its look draws it.
+        let at = Transform::from_xyz(spot.x, -low * shown.size, spot.y)
+            .with_rotation(Quat::from_rotation_y(turn))
+            .with_scale(Vec3::splat(shown.size));
         if let Some((parts, turned)) = &shown.sides {
             let parts: Vec<(&str, Handle<StandardMaterial>)> = parts
                 .iter()
@@ -421,7 +434,10 @@ fn lay_out(
     let tallest = pieces
         .iter()
         .filter(|s| s.sides.is_none())
-        .filter_map(|s| Some((s, assets::model_span(&s.model)?)))
+        .filter_map(|s| {
+            let (low, high) = assets::model_span(&s.model)?;
+            Some((s, (low * s.size, high * s.size)))
+        })
         .max_by(|(_, (a, b)), (_, (c, d))| (b - a).total_cmp(&(d - c)));
     if let Some((shown, (low, high))) = tallest {
         let material = materials.add(shown.material.build(&server));
@@ -438,7 +454,8 @@ fn lay_out(
             })
             .collect();
         let first = Transform::from_xyz(-SQUARES_APART / 2.0, PLANK_HEIGHT - low, plank_at)
-            .with_rotation(Quat::from_rotation_y(0.6));
+            .with_rotation(Quat::from_rotation_y(0.6))
+            .with_scale(Vec3::splat(shown.size));
         let mut rest = first;
         rest.translation.x += SQUARES_APART;
         let piece = props::spawn(&mut commands, &server, &shown.model, &parts, first);
@@ -474,7 +491,7 @@ fn lay_out(
     commands.entity(clock).insert(ChildOf(root));
 
     // The camera frames it as it frames a board.
-    let widest = ROW.min(pieces.len()) as f32 * ACROSS;
+    let widest = ROW.min(pieces.len()) as f32 * across;
     built.write(BoardBuilt {
         size: Vec2::new(widest.max(count as f32 * step), behind + front),
         middle: Vec2::ZERO,
@@ -605,7 +622,7 @@ mod tests {
 
     #[test]
     fn the_rows_go_back_from_the_front_each_centred_and_nothing_touches() {
-        let all = places(2 * ROW + 3);
+        let all = places(2 * ROW + 3, 1.0);
         assert_eq!(all.len(), 2 * ROW + 3);
         for (i, a) in all.iter().enumerate() {
             for b in &all[i + 1..] {
@@ -618,7 +635,37 @@ mod tests {
             assert!(row.iter().all(|p| p.y == row[0].y));
         }
         assert!(all[0].y > all[ROW].y && all[ROW].y > all[2 * ROW].y);
-        assert!(places(0).is_empty());
+        assert!(places(0, 1.0).is_empty());
+        // The looks we ship say no size: every model is shown as it is made, where it was.
+        let shown = pieces(&Appearances::built_in());
+        assert!(shown.iter().all(|s| s.size == 1.0));
+        assert_eq!(room(&shown), 1.0);
+        assert!((all[1].x - all[0].x - ACROSS).abs() < 1e-6);
+        assert!((all[0].y - all[ROW].y - BACK).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_piece_its_look_gives_a_size_is_shown_at_it_with_room_for_the_largest() {
+        let look = crate::appearance::Appearance::parse(&format!(
+            "format = {}\ngames = [\"t-sizes\"]\n\
+             [materials.clay]\ntint = [0.6, 0.3, 0.2]\n\
+             [seats.white]\npieces = \"clay\"\n\
+             [pieces.big]\nmodel = \"models/ring.glb\"\nsize = 2.0\n\
+             [pieces.plain]\nmodel = \"models/ring.glb\"\n\
+             [pieces.same]\nmodel = \"models/ring.glb\"\n",
+            crate::appearance::FORMAT
+        ))
+        .unwrap();
+        assert!(look.problems().is_empty(), "{:?}", look.problems());
+        let shown = pieces(&Appearances(vec![look]));
+        // One model in one material: once as it is made, and once at the size given.
+        let sizes: Vec<f32> = shown.iter().map(|s| s.size).collect();
+        assert_eq!(sizes, [2.0, 1.0]);
+        assert_eq!(room(&shown), 2.0);
+        let at = places(shown.len(), room(&shown));
+        assert!((at[1].x - at[0].x - 2.0 * ACROSS).abs() < 1e-6);
+        // Smaller pieces stand no closer than models as they are made.
+        assert_eq!(room(&shown[1..]), 1.0);
     }
 
     #[test]

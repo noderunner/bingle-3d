@@ -800,7 +800,22 @@ The first hand-made look, Hex's, and the pipeline that makes it, so that more ca
   model's height, both read from the model's file, so a stack may be of several kinds: Tak's
   flat stones under a wall or a capstone. Or by less, where its look says (`rests_at`, format 5):
   a cup with a hollow a ball sits in, the ball raised to the hollow's floor, at rest, carried
-  and dragged alike. A color word no seat plays may have a look too (the
+  and dragged alike. **A look may say how large a piece is** (`size`, a number from 0.3 to 3
+  against its model, format 6; anything else is a problem of the look): one model for a small
+  piece and a large one. Its size is read in one place (`PieceLook::scale`) and is in every
+  number the board keeps of the piece (`PieceKit`: its foot, its height, where what stands on
+  it rests, its box), and in the scale it is drawn at wherever it is put (`Kit::drawn`), so
+  nothing is scaled in one place and left at the model's numbers in another: the room it
+  takes in a seat's supply, the pile it makes there, how high what stands on it is put, the
+  box a click is found on, the light round it on a point, the see-through copy where it would
+  go, the arc over the tallest piece, a disc's lift as it turns over, the showcase. `rests_at`
+  is said of the model as made and is as much higher on a larger piece, so a look written for
+  a model stays right. A piece in hand is lifted over where it rests as far as any other (a
+  stack in hand of several sizes keeps together); carried, it goes across as high over where
+  it is put as it is large (`hand::travel` reads how large it is drawn). A tray's squares and
+  a position are no larger for it: a look that makes a piece larger than its cell has it
+  overhang there as on the board. A seat's marker (`[markers]`) takes a piece's model and has
+  a size of its own. A color word no seat plays may have a look too (the
   pawn that is neither side's in Fist), and one with none still gets a color. The move being
   built shows the piece it would put down (the selection's `piece`, or what stands where it
   moves `from`), and nothing over a position a click would only pick a piece up from.
