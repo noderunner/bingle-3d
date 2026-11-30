@@ -967,13 +967,45 @@ impl Session {
         from: u64,
         to: u64,
     ) -> Result<(Received, ureq::BodyReader<'static>), Problem> {
+        let path = client_path(game_def_id, Some(&file.path));
+        self.ranged(&path, &file.sha256, &file.path, from, to)
+    }
+
+    /// One build's archive of `GET /api/client`, from byte `from` to `to` (exclusive), asked
+    /// for, as a look's file is, only while it is still the one whose hash the listing gave.
+    /// `file` is the listing's name, which the offer has held to a release's
+    /// (`update::offer::archive_name`).
+    // Called by the update's last step (issue #150).
+    #[allow(dead_code)]
+    pub fn client_build(
+        &self,
+        file: &str,
+        sha256: &str,
+        from: u64,
+        to: u64,
+    ) -> Result<(Received, ureq::BodyReader<'static>), Problem> {
+        let path = format!("/api/client/files/{}", query_value(file));
+        self.ranged(&path, sha256, file, from, to)
+    }
+
+    /// Bytes `from` to `to` (exclusive) of the file at `path`, whose strong ETag is `sha256`
+    /// (`If-Range`): a server whose file has changed sends the whole of the new one, from its
+    /// start, which a caller tells by [`Received::Whole`]. `what` names it in a problem.
+    fn ranged(
+        &self,
+        path: &str,
+        sha256: &str,
+        what: &str,
+        from: u64,
+        to: u64,
+    ) -> Result<(Received, ureq::BodyReader<'static>), Problem> {
         let url = self.url.clone().map_err(Problem::BadAddress)?;
-        let target = url.join(&client_path(game_def_id, Some(&file.path)));
+        let target = url.join(path);
         let response = self
             .agent
             .get(&target)
             .header("Range", format!("bytes={from}-{}", to.max(from + 1) - 1))
-            .header("If-Range", format!("\"{}\"", file.sha256))
+            .header("If-Range", format!("\"{sha256}\""))
             .call()
             .map_err(|e| self.transport_problem(&url, e))?;
         let status = response.status().as_u16();
@@ -993,8 +1025,7 @@ impl Session {
                     .and_then(starts_at);
                 if range != Some(from) {
                     return Err(Problem::NotBingle(format!(
-                        "{url} sent another part of {} than the one asked for.",
-                        file.path
+                        "{url} sent another part of {what} than the one asked for."
                     )));
                 }
                 Received::Part
@@ -1004,7 +1035,7 @@ impl Session {
                 let body = response.body_mut().read_to_string().unwrap_or_default();
                 let message = serde_json::from_str::<ErrorBody>(&body)
                     .map(|b| b.error)
-                    .unwrap_or_else(|_| format!("{} was answered with status {status}", file.path));
+                    .unwrap_or_else(|_| format!("{what} was answered with status {status}"));
                 return Err(Problem::Refused { status, message });
             }
         };
