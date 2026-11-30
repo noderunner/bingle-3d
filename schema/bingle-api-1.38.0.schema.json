@@ -4781,6 +4781,33 @@
       ],
       "type": "object"
     },
+    "SeatDetail": {
+      "description": "SeatDetail is one detail of a seat in a ruleset's view, under ext.view.seats[\"\u003cseat\u003e\"].details: something about the seat that is not a number, which describes itself, so a client that has never heard of the game can show it (ADR 0172). Numbers are the seat's counters. Kind says what the value is, and the value is the member named after the kind. A client shows the kinds it knows and leaves out any other detail whole, so a new kind breaks no client.",
+      "properties": {
+        "id": {
+          "description": "ID names the detail within the game, the same in every position.",
+          "type": "string"
+        },
+        "kind": {
+          "description": "Kind is \"seat\", the only kind so far: the value is a seat, which a client shows as it shows that seat (its label, and its colors' key).",
+          "type": "string"
+        },
+        "label": {
+          "description": "Label is what the game calls the detail, in its own words.",
+          "type": "string"
+        },
+        "seat": {
+          "description": "Seat is the value of a detail of kind \"seat\".",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "kind"
+      ],
+      "type": "object"
+    },
     "SeatEventData": {
       "description": "SeatEventData is one seat of a StateEventData.",
       "properties": {
@@ -5724,9 +5751,9 @@
   },
   "$id": "https://github.com/noderunner/bingle/docs/api.schema.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "description": "The requests, responses and WebSocket events of bingle's API, version 1.36.0. Generated from the Go types of the server: do not edit. Objects let unknown fields through: a client ignores those it does not know.",
+  "description": "The requests, responses and WebSocket events of bingle's API, version 1.38.0. Generated from the Go types of the server: do not edit. Objects let unknown fields through: a client ignores those it does not know.",
   "title": "Bingle API messages",
-  "x-api-version": "1.36.0",
+  "x-api-version": "1.38.0",
   "x-dm-events": {
     "badge": {
       "$ref": "#/$defs/BadgeEventData"
