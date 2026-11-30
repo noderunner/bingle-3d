@@ -689,8 +689,13 @@ A game's own rules and its players' words keep their terms.
   only when the maintainer asks; **never push a tag by hand**.
 - `src/version.rs`: the client's version as the player sees it, at the foot of the login
   screen and of the escape menu (`SHOWN`).
-- `src/update/`: the client's own update from its server (issue #150), built in steps and not yet
-  called. `archive.rs` unpacks a release's `.tar.gz` or `.zip` into a new folder, **hostile
+- `src/update/`: the client's own update from its server (issue #150; docs/releases.md,
+  *Updating in place*). The network thread holds an `Updater` (`mod.rs`): `Request::LookForUpdate`,
+  sent once a run by `panel.rs` from a player's start holding the link channel, on the main
+  screen, connected; `Request::Update` with the answer; `Reply::Update` with its news.
+  `panel.rs` asks the question, shows the download with *Stop*, says what came of it (its words
+  in `WORDS`, under keys for the client's catalogs to come), and once the new program is in
+  place starts it and quits, only with no game open. `archive.rs` unpacks a release's `.tar.gz` or `.zip` into a new folder, **hostile
   input** read strictly: regular files and folders under the one top folder only, names any
   system can make (no `..`, absolute path, link, device name or two names alike but for case),
   within a count and a size, and anything else refuses the whole archive and removes the folder.

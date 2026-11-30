@@ -940,10 +940,17 @@ impl Session {
         self.url.as_ref().ok().map(ServerUrl::origin)
     }
 
+    /// Whether the server in use is the one `config.toml` names: not a link's, nor a
+    /// `--server` for one run unless it names the same. Only that server offers an update.
+    pub fn own_server(&self) -> bool {
+        let own = ServerUrl::parse(self.store.server())
+            .ok()
+            .map(|u| u.origin());
+        own.is_some() && own == self.origin()
+    }
+
     /// `GET /api/client`: the builds of this client the server offers (API 1.18), for its own
     /// update. A server that offers none answers `404`.
-    // Called by the update's last step (issue #150).
-    #[allow(dead_code)]
     pub fn client_builds(&self) -> Result<ClientBuilds, Problem> {
         let url = self.url.clone().map_err(Problem::BadAddress)?;
         self.get(&url, "/api/client", None)
@@ -975,8 +982,6 @@ impl Session {
     /// for, as a look's file is, only while it is still the one whose hash the listing gave.
     /// `file` is the listing's name, which the offer has held to a release's
     /// (`update::offer::archive_name`).
-    // Called by the update's last step (issue #150).
-    #[allow(dead_code)]
     pub fn client_build(
         &self,
         file: &str,
@@ -1901,7 +1906,7 @@ pub(crate) mod tests {
         assert_eq!(public(read, &none).1, HashSet::from(["b".to_string()]));
     }
 
-    const INDEX: &str = r#"{"version":"0.115.0","api_version":"1.31.0","docs":"/api/docs"}"#;
+    const INDEX: &str = r#"{"version":"0.115.0","api_version":"1.36.0","docs":"/api/docs"}"#;
     const DEFS: &str =
         r#"[{"id":"hex-7","name":"Hex (7×7)","seats_required":2,"family":"hex-11"}]"#;
     const GAMES: &str = r#"{"games":[{"room_code":"N5WUVW","game_def_id":"hex-7","name":"Hex (7×7)","status":"active","seats":2,"open_seats":0,"players":[{"Seat":1,"Color":"red","Label":"","Name":"Ana","Bot":""}],"impulse_seat":1,"move_seq":0,"updated_at":"x"}]}"#;
@@ -1935,6 +1940,23 @@ pub(crate) mod tests {
         Session::new(Some(addr), Store::load(None))
     }
 
+    /// Only the server `config.toml` names offers the client an update.
+    #[test]
+    fn the_own_server_is_the_one_config_names() {
+        let store = || {
+            let mut store = Store::load(None);
+            store.config.server = Some("games.example.com".into());
+            store
+        };
+        assert!(Session::new(None, store()).own_server());
+        assert!(
+            Session::new(Some("https://games.example.com:443"), store()).own_server(),
+            "--server naming the same server"
+        );
+        assert!(!Session::new(Some("other.example.com"), store()).own_server());
+        assert!(!Session::new(Some("localhost:8080"), store()).own_server());
+    }
+
     #[test]
     fn a_probe_switches_server_and_says_what_it_is_without_making_a_guest() {
         let (good, seen) = serve(bingle(INDEX, &["bgg_new"]));
@@ -1942,7 +1964,7 @@ pub(crate) mod tests {
         assert!(matches!(s.probe(), Err(Problem::Unreachable(_))));
         s.use_server(&good);
         let probe = s.probe().expect("there");
-        assert_eq!(probe.api_version, "1.31.0");
+        assert_eq!(probe.api_version, "1.36.0");
         assert_eq!(probe.account, None);
         assert!(!probe.guest_key);
         let paths: Vec<String> = seen
@@ -1987,7 +2009,7 @@ pub(crate) mod tests {
         let (addr, seen) = serve(bingle(INDEX, &["bgg_new"]));
         let mut s = session(&addr);
         let snap = s.connect().expect("connects");
-        assert_eq!(snap.api_version, "1.31.0");
+        assert_eq!(snap.api_version, "1.36.0");
         assert_eq!(snap.version, "0.115.0");
         assert_eq!(snap.defs[0].name, "Hex (7×7)");
         assert_eq!(snap.games[0].players[0].name, "Ana");

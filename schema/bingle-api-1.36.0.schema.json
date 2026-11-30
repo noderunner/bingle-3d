@@ -1233,6 +1233,10 @@
           "description": "SHA256 is the hash of its contents, in lower-case hex, and its ETag.",
           "type": "string"
         },
+        "signature": {
+          "description": "Signature is the contents of the archive's \u003cfile\u003e.sig, when the folder has one in the form of a signature (88 base64 characters, no line end). The server checks nothing and holds no key: it passes on what the folder holds, and only a client with the project's public key can tell whether it is the project's.",
+          "type": "string"
+        },
         "size": {
           "description": "Size is its length in bytes.",
           "type": "integer"
@@ -1655,9 +1659,15 @@
       "type": "object"
     },
     "DirectHistoryRequest": {
-      "description": "dmReadRequest is the body of POST /dm/history: the correspondence with one person, after the message After (0 for all of it).",
+      "description": "dmReadRequest is the body of POST /dm/history: the correspondence with one person. Without Before or After it is the latest Limit messages (100 unless fewer are asked for, 200 at most); Before (a message's id) gives those before it, for reading further back, and After those after it.",
       "properties": {
         "after": {
+          "type": "integer"
+        },
+        "before": {
+          "type": "integer"
+        },
+        "limit": {
           "type": "integer"
         },
         "with": {
@@ -1715,7 +1725,7 @@
               "$ref": "#/$defs/ChatTranslation"
             }
           ],
-          "description": "Translation is the message in its reader's language (ADR 0143): only in the correspondence as POST /dm/history gives it, to the one it was written to; a \"dm-translation\" event brings it as it is made. Kept in memory with the message, and forgotten with it."
+          "description": "Translation is the message in its reader's language (ADR 0143): only in the correspondence as POST /dm/history gives it, to the one it was written to; a \"dm-translation\" event brings it as it is made. Kept with the message, and deleted with it."
         }
       },
       "required": [
@@ -1741,6 +1751,48 @@
       "required": [
         "to",
         "text"
+      ],
+      "type": "object"
+    },
+    "DirectRead": {
+      "description": "DirectRead is how far an account has read one correspondence: the data of /ws-dm's \"dm-read\" event, which tells its other pages and devices when one of them reads (ADR 0169).",
+      "properties": {
+        "last_id": {
+          "type": "integer"
+        },
+        "last_read_id": {
+          "description": "LastReadID is the last message read, and Unread how many of the other's come after it, counting up to the message LastID.",
+          "type": "integer"
+        },
+        "unread": {
+          "type": "integer"
+        },
+        "with": {
+          "description": "With is the other person's address.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "with",
+        "last_read_id",
+        "unread",
+        "last_id"
+      ],
+      "type": "object"
+    },
+    "DirectReadRequest": {
+      "description": "dmMarkReadRequest is the body of POST /dm/read: the correspondence with the address With is read up to the message ID.",
+      "properties": {
+        "id": {
+          "type": "integer"
+        },
+        "with": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "with",
+        "id"
       ],
       "type": "object"
     },
@@ -1817,6 +1869,10 @@
           "description": "Text is the last thing said, and Count how many messages are kept.",
           "type": "string"
         },
+        "unread": {
+          "description": "Unread is how many of the other's messages come after the last this account read (POST /dm/read), on whatever device (ADR 0169).",
+          "type": "integer"
+        },
         "with": {
           "description": "With is the other person's address, and Name what they go by (empty once they have gone).",
           "type": "string"
@@ -1827,7 +1883,8 @@
         "last_id",
         "last_at",
         "text",
-        "count"
+        "count",
+        "unread"
       ],
       "type": "object"
     },
@@ -1895,6 +1952,21 @@
             },
             "type": {
               "const": "dm-translation"
+            }
+          },
+          "required": [
+            "type",
+            "data"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "data": {
+              "$ref": "#/$defs/DirectRead"
+            },
+            "type": {
+              "const": "dm-read"
             }
           },
           "required": [
@@ -2037,6 +2109,9 @@
         "address": {
           "type": "string"
         },
+        "can_call": {
+          "type": "boolean"
+        },
         "can_write": {
           "type": "boolean"
         },
@@ -2048,7 +2123,7 @@
           "type": "string"
         },
         "online": {
-          "description": "Online says they can be seen to be here. CanWrite says a message would reach them: they are online, or are hidden but have themselves written or rung.",
+          "description": "Online says they can be seen to be here. CanWrite says they can be written to: always, for a friend, here or not, since a message waits for them (ADR 0169). CanCall says they can be rung: they are online, or are hidden but have themselves written or rung.",
           "type": "boolean"
         }
       },
@@ -2057,7 +2132,8 @@
         "handle",
         "address",
         "online",
-        "can_write"
+        "can_write",
+        "can_call"
       ],
       "type": "object"
     },
@@ -2079,6 +2155,10 @@
           "type": "string"
         },
         "room": {
+          "type": "string"
+        },
+        "start_at": {
+          "description": "StartAt is when a game set up for later starts (RFC 3339, UTC), while it has a time and has not started (ADR 0109); absent for any other.",
           "type": "string"
         },
         "status": {
@@ -2119,6 +2199,10 @@
           "description": "AcceptInvites says other players may invite the account to games.",
           "type": "boolean"
         },
+        "mail_messages": {
+          "description": "MailMessages says a mail tells the account when a friend writes to it while it has no page open (ADR 0169).",
+          "type": "boolean"
+        },
         "mail_requests": {
           "type": "boolean"
         },
@@ -2129,7 +2213,8 @@
       "required": [
         "mail_requests",
         "show_presence",
-        "accept_invites"
+        "accept_invites",
+        "mail_messages"
       ],
       "type": "object"
     },
@@ -2137,6 +2222,9 @@
       "description": "friendSettingsRequest is PUT /friends/settings' body: the settings to change. Those it leaves out stay as they are.",
       "properties": {
         "accept_invites": {
+          "type": "boolean"
+        },
+        "mail_messages": {
           "type": "boolean"
         },
         "mail_requests": {
@@ -2322,7 +2410,7 @@
               "$ref": "#/$defs/DisplayDef"
             }
           ],
-          "description": "Display is the legend for the tints and badges of a ruleset view."
+          "description": "Display is the legend for the tints and badges of a ruleset's or an install pack's view (ext.view), and of a declared game's end_of_turn tints."
         },
         "endings": {
           "additionalProperties": {
@@ -3513,6 +3601,10 @@
           },
           "type": "array"
         },
+        "browser_time_zone": {
+          "description": "BrowserTimeZone is the zone its browser last sent, which POST /auth/browser-time-zone sets; absent until one has.",
+          "type": "string"
+        },
         "caps": {
           "items": {
             "type": "string"
@@ -3578,6 +3670,14 @@
           "type": "boolean"
         },
         "signup_mode": {
+          "type": "string"
+        },
+        "time_zone": {
+          "description": "TimeZone is the time zone an account's times are told in (ADR 0171), an IANA name: the one chosen, else the one its browser last sent; absent for a guest and an account with neither, whose mail is in UTC.",
+          "type": "string"
+        },
+        "time_zone_choice": {
+          "description": "TimeZoneChoice is the zone the account chose, which POST /auth/time-zone sets; absent for its browser's own.",
           "type": "string"
         },
         "tour_seen": {
@@ -4586,12 +4686,25 @@
           },
           "type": "array"
         },
+        "local_at": {
+          "type": "string"
+        },
+        "local_slots": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "slots": {
           "items": {
             "format": "date-time",
             "type": "string"
           },
           "type": "array"
+        },
+        "zone": {
+          "description": "Zone, with LocalAt or LocalSlots in place of At or Slots, gives wall times with no zone of their own (\"2026-03-29T14:30\", as a datetime-local field holds them), read in that IANA zone (ADR 0171): a time the clocks skip falls after the change, a time they repeat is the first.",
+          "type": "string"
         }
       },
       "type": "object"
@@ -5235,6 +5348,30 @@
       },
       "type": "object"
     },
+    "TimeZoneRequest": {
+      "description": "TimeZoneRequest is POST /auth/time-zone's and POST /auth/browser-time-zone's body.",
+      "properties": {
+        "time_zone": {
+          "description": "TimeZone is an IANA time zone's name (\"Europe/Paris\"); for POST /auth/time-zone, \"\" is the browser's own.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "TimeZoneResponse": {
+      "description": "TimeZoneResponse is their answer.",
+      "properties": {
+        "time_zone": {
+          "description": "TimeZone is the zone now in force, absent when there is none (UTC).",
+          "type": "string"
+        },
+        "time_zone_choice": {
+          "description": "TimeZoneChoice is the zone chosen, absent for the browser's own.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
     "TourSeenResponse": {
       "description": "TourSeenResponse is POST /auth/tour-seen's answer.",
       "properties": {
@@ -5587,9 +5724,9 @@
   },
   "$id": "https://github.com/noderunner/bingle/docs/api.schema.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "description": "The requests, responses and WebSocket events of bingle's API, version 1.31.0. Generated from the Go types of the server: do not edit. Objects let unknown fields through: a client ignores those it does not know.",
+  "description": "The requests, responses and WebSocket events of bingle's API, version 1.36.0. Generated from the Go types of the server: do not edit. Objects let unknown fields through: a client ignores those it does not know.",
   "title": "Bingle API messages",
-  "x-api-version": "1.31.0",
+  "x-api-version": "1.36.0",
   "x-dm-events": {
     "badge": {
       "$ref": "#/$defs/BadgeEventData"
@@ -5599,6 +5736,9 @@
     },
     "dm-call": {
       "$ref": "#/$defs/DirectCall"
+    },
+    "dm-read": {
+      "$ref": "#/$defs/DirectRead"
     },
     "dm-rtc": {
       "$ref": "#/$defs/DirectSignal"
@@ -5821,6 +5961,14 @@
         "$ref": "#/$defs/DirectHistoryResponse"
       }
     },
+    "POST /api/dm/read": {
+      "request": {
+        "$ref": "#/$defs/DirectReadRequest"
+      },
+      "response": {
+        "$ref": "#/$defs/OKResponse"
+      }
+    },
     "POST /api/dm/signal": {
       "request": {
         "$ref": "#/$defs/DirectSignalRequest"
@@ -6007,6 +6155,14 @@
         "$ref": "#/$defs/AnnouncementsSeenResponse"
       }
     },
+    "POST /auth/browser-time-zone": {
+      "request": {
+        "$ref": "#/$defs/TimeZoneRequest"
+      },
+      "response": {
+        "$ref": "#/$defs/TimeZoneResponse"
+      }
+    },
     "POST /auth/client": {
       "request": {
         "$ref": "#/$defs/ClientSignInRequest"
@@ -6042,6 +6198,14 @@
       },
       "response": {
         "$ref": "#/$defs/SessionTokenResponse"
+      }
+    },
+    "POST /auth/time-zone": {
+      "request": {
+        "$ref": "#/$defs/TimeZoneRequest"
+      },
+      "response": {
+        "$ref": "#/$defs/TimeZoneResponse"
       }
     },
     "POST /auth/tour-seen": {
