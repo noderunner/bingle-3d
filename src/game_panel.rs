@@ -16,7 +16,7 @@ use crate::clock;
 use crate::downloads::Downloads;
 use crate::fonts::UiFonts;
 use crate::lobby;
-use crate::net::api::{GameInfo, Gesture};
+use crate::net::api::{GameInfo, Gesture, SeatDetail};
 use crate::net::{Connection, Net, Resign, ServerStatus, Target, WatchStatus, watch};
 use crate::play::{Stage, Turn};
 use crate::table::{Said, Table};
@@ -304,6 +304,17 @@ fn game(p: &mut ChildSpawnerCommands, f: &UiFonts, table: &Table, appearances: &
                 children![line(f.regular(13.0), colors::MUTED, &counted)],
             ));
         }
+        // What the view says of the seat that is not a number, after its counters.
+        let dots = |seat: u32| seat_paints(table, appearances, seat);
+        for detail in details(table, seat.seat) {
+            p.spawn((
+                Node {
+                    margin: UiRect::left(px(22)),
+                    ..default()
+                },
+                children![said(f.regular(13.0), colors::MUTED, &detail, &dots, 10.0)],
+            ));
+        }
     }
     // What is left in the bag the pieces are drawn from, as the view counts it: a dot of each
     // kind's color and how many.
@@ -385,6 +396,28 @@ fn counts(table: &Table, appearances: &Appearances, seat: u32) -> String {
         .map(|(label, value)| format!("{label} {value}"))
         .collect::<Vec<_>>()
         .join("  ·  ")
+}
+
+/// Seat `seat`'s details in the view (Bingle's ADR 0172), each a line as it reads: a detail of
+/// kind `seat` is its label, the named seat's dots and that seat's label ("Target: ● South").
+/// A detail naming a seat the game does not have is left out, as is one of a kind not known.
+fn details(table: &Table, seat: u32) -> Vec<Vec<Said>> {
+    table
+        .state
+        .state
+        .view_details(seat)
+        .into_iter()
+        .filter_map(|detail| match detail {
+            SeatDetail::Seat { label, seat } => {
+                let named = table.info.seats.iter().find(|d| d.seat == seat)?;
+                Some(vec![
+                    Said::words(format!("{label}:")),
+                    Said::Seat(seat),
+                    Said::words(named.label.clone()),
+                ])
+            }
+        })
+        .collect()
 }
 
 /// What the bag of a game whose look has one (`[bag]`) holds, as the view counts it
@@ -943,6 +976,51 @@ mod tests {
         );
         table.info.id = "other".into();
         assert_eq!(counts(&table, &appearances, 2), "", "a game with no look");
+    }
+
+    /// A detail of kind `seat` reads as its label, the seat's dots and the seat's label; one of a
+    /// kind this client does not know, or naming a seat the game lacks, is left out whole.
+    #[test]
+    fn the_panel_says_a_seats_details_of_the_kinds_it_knows() {
+        let seats: Vec<crate::net::api::SeatDef> = serde_json::from_str(
+            r#"[{"seat":1,"color":"n","label":"North"},{"seat":2,"color":"e","label":"East"},
+                {"seat":3,"color":"s","label":"South"}]"#,
+        )
+        .unwrap();
+        let table = crate::table::Table::new(crate::net::session::Opened {
+            room_code: "AB12CD".into(),
+            info: GameInfo {
+                id: "g".into(),
+                seats,
+                ..GameInfo::default()
+            },
+            game: serde_json::from_str(r#"{"game_def_id":"g","status":"active","seats":[]}"#)
+                .unwrap(),
+            state: serde_json::from_str(
+                r#"{"state":{"cells":{},"ext":{"view":{"seats":{"1":{
+                    "counters":[{"id":"score","label":"Points","value":3}],
+                    "details":[
+                        {"id":"smell","label":"Smell","kind":"smell","smell":"roses"},
+                        {"id":"across","label":"Across","kind":"seat","seat":3},
+                        {"id":"ghost","label":"Ghost","kind":"seat","seat":9},
+                        {"id":"blank","label":" ","kind":"seat","seat":2},
+                        {"id":"partner","label":"Partner","kind":"seat"}]}}}}},
+                    "status":"active","move_seq":4}"#,
+            )
+            .unwrap(),
+            bots: vec![],
+        });
+        let lines = details(&table, 1);
+        assert_eq!(
+            lines,
+            [vec![
+                Said::words("Across:"),
+                Said::Seat(3),
+                Said::words("South")
+            ]]
+        );
+        assert_eq!(crate::table::words(&lines[0]), "Across:South");
+        assert!(details(&table, 2).is_empty(), "a seat with no details");
     }
 
     #[test]

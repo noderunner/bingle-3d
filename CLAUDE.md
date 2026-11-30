@@ -241,6 +241,9 @@ A game's own rules and its players' words keep their terms.
   score sheet in the view (`[cards] sheet`) has it drawn there, a box for each frame; one
   whose look names counters of the view (`[panel] counters`) has them under each seat's
   name; a choice is labelled in the view's words where it has them (`Position::choice_words`).
+  Under each seat, after its counters, its details of the kinds the client knows
+  (`Position::view_details`, Bingle's ADR 0172): a `seat` detail as "Target: ● South"; a detail
+  of any other kind is left out whole, so a new kind breaks nothing.
 - `src/escape_menu.rs`: the menu Esc opens over a game or the main screen (resume, back to the
   main screen, settings, logout to the login screen, quit; game options and profile greyed). While it is open, play's keys and the camera
   stand aside (`escape_menu::closed`). Its *Settings* page (`Page::Settings`) sets the display and the chess clock, and leads to *Graphics*

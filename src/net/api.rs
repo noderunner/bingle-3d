@@ -25,10 +25,11 @@ use serde::{Deserialize, Deserializer, Serialize};
 /// 1.31 a sample position for every game that starts empty (`GameInfo::preview`, Bingle's ADR
 /// 0164), which the pictures on the games' cards are drawn from (`card_pictures.rs`), and 1.36
 /// the signature of each build of this client the server offers (`ClientBuild::signature`),
-/// which the client's own update checks (`update::offer`).
+/// which the client's own update checks (`update::offer`), and 1.38 the details a view gives of
+/// a seat, each by its kind (`Position::view_details`, Bingle's ADR 0172).
 pub const API_VERSION: Version = Version {
     major: 1,
-    minor: 36,
+    minor: 38,
     patch: 0,
 };
 
@@ -1278,6 +1279,31 @@ impl CardOnTable {
     }
 }
 
+/// One of a seat's details in the view (`SeatDetail` in Bingle's schema): its label in the
+/// game's own words, and its value by its kind. Only the kinds this client shows are here.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SeatDetail {
+    /// Kind `seat`: another seat of the game ("Target: South").
+    Seat { label: String, seat: u32 },
+}
+
+impl SeatDetail {
+    /// A detail as the view gives it, if it is of a kind this client knows and whole.
+    fn read(detail: &serde_json::Value) -> Option<SeatDetail> {
+        let label = detail["label"].as_str()?.trim();
+        if label.is_empty() {
+            return None;
+        }
+        match detail["kind"].as_str()? {
+            "seat" => Some(SeatDetail::Seat {
+                label: label.to_string(),
+                seat: u32::try_from(detail["seat"].as_u64()?).ok()?,
+            }),
+            _ => None,
+        }
+    }
+}
+
 impl Position {
     /// How many the seat of color word `seat` has in its pool `pool`; 0 when it has none.
     pub fn count(&self, seat: &str, pool: &str) -> u32 {
@@ -1309,6 +1335,16 @@ impl Position {
             counter["label"].as_str().unwrap_or(id),
             counter["value"].as_i64()?,
         ))
+    }
+
+    /// Seat `seat`'s details in the view (API 1.38, Bingle's ADR 0172), in the view's order: what
+    /// a game says of a seat that is not a number. A detail describes itself by its kind, and
+    /// one of a kind this client does not know is left out whole, so a new kind breaks nothing.
+    pub fn view_details(&self, seat: u32) -> Vec<SeatDetail> {
+        self.ext["view"]["seats"][seat.to_string()]["details"]
+            .as_array()
+            .map(|details| details.iter().filter_map(SeatDetail::read).collect())
+            .unwrap_or_default()
     }
 
     /// What the view says the game's supply holds, where its pieces are not on the table to be
@@ -1733,8 +1769,13 @@ mod tests {
     #[test]
     fn a_server_must_share_the_major_and_have_at_least_the_minor() {
         use Compatibility::*;
-        assert_eq!(compatibility(Some("1.36.0")), Compatible);
-        assert_eq!(compatibility(Some("1.39.2")), Compatible);
+        assert_eq!(compatibility(Some("1.38.0")), Compatible);
+        assert_eq!(compatibility(Some("1.40.2")), Compatible);
+        assert_eq!(
+            compatibility(Some("1.37.0")),
+            ServerTooOld(Some("1.37.0".into())),
+            "1.37 sends no seat's details"
+        );
         assert_eq!(
             compatibility(Some("1.35.0")),
             ServerTooOld(Some("1.35.0".into())),
@@ -1899,7 +1940,7 @@ mod tests {
         assert!(Event::parse("not json").is_err());
     }
 
-    const SCHEMA: &str = include_str!("../../schema/bingle-api-1.36.0.schema.json");
+    const SCHEMA: &str = include_str!("../../schema/bingle-api-1.38.0.schema.json");
 
     fn schema() -> Value {
         serde_json::from_str(SCHEMA).expect("the schema is JSON")
@@ -2093,6 +2134,31 @@ mod tests {
             schema()["x-api-version"].as_str(),
             Some(API_VERSION.to_string().as_str())
         );
+    }
+
+    /// The fullest detail the schema allows is read; one of a kind the schema does not list yet
+    /// is left out.
+    #[test]
+    fn a_seat_detail_as_the_schema_describes_it() {
+        let root = schema();
+        let node = root["$defs"]["SeatDetail"].clone();
+        assert!(node.is_object(), "the schema has SeatDetail");
+        let mut full = instance(&root, &node, true, 0);
+        full["kind"] = "seat".into();
+        full["label"] = "Across".into();
+        full["seat"] = 3.into();
+        let position: Position = serde_json::from_value(serde_json::json!({
+            "ext": {"view": {"seats": {"1": {"details": [full, {"id": "x", "label": "X", "kind": "smell", "smell": 1}]}}}}
+        }))
+        .unwrap();
+        assert_eq!(
+            position.view_details(1),
+            [SeatDetail::Seat {
+                label: "Across".into(),
+                seat: 3
+            }]
+        );
+        assert!(position.view_details(2).is_empty());
     }
 
     #[test]

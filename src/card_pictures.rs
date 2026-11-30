@@ -672,7 +672,7 @@ mod tests {
             connection: Connection::Ready(crate::net::session::Snapshot {
                 server: server.into(),
                 version: "1".into(),
-                api_version: "1.36.0".into(),
+                api_version: "1.38.0".into(),
                 defs,
                 games: vec![],
                 own: vec![],
