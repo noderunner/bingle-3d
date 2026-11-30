@@ -698,7 +698,11 @@ A game's own rules and its players' words keep their terms.
   `GET /api/client` offers this copy a build: only a release run as `bingle-3d` by a player, on
   Linux or Windows x86_64, from `config.toml`'s server, a newer version compared as numbers, and a
   signature that checks for the client's own platform; to install, or only to be told of where
-  the program's folder cannot be written. No Bevy in either.
+  the program's folder cannot be written. `download.rs` fetches the build offered on the network
+  thread, a range at a time as a look's files are, into `<cache>/update/<sha256>.part` (never
+  beside the program), going on from a part already there; `check` reads it through one handle
+  (length, SHA-256, signature once more) and returns that handle rewound, to unpack from. A
+  build that fails is deleted; one that did not all come is kept. No Bevy in any of them.
 
 ## Dependencies and Bevy
 

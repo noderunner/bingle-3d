@@ -164,23 +164,7 @@ pub fn decide(here: &Here, builds: &[ClientBuild], keys: &[[u8; 32]]) -> Offer {
     if build.file != archive_name(platform) || build.size == 0 || build.size > MAX_SIZE {
         return Offer::Nothing;
     }
-    let Some(signature) = build
-        .signature
-        .as_deref()
-        .filter(|s| s.len() == SIGNATURE_CHARS)
-    else {
-        return Offer::Nothing;
-    };
-    let file = format!("{signature}\n");
-    if release_signature::verify(
-        keys,
-        &build.version,
-        platform,
-        &build.sha256,
-        file.as_bytes(),
-    )
-    .is_err()
-    {
+    if !signature_checks(build, platform, keys) {
         return Offer::Nothing;
     }
     if here.writable {
@@ -190,8 +174,30 @@ pub fn decide(here: &Here, builds: &[ClientBuild], keys: &[[u8; 32]]) -> Offer {
     }
 }
 
+/// Whether `build`'s signature is the project's, over its version, `platform` (the client's
+/// own, never the listing's) and its SHA-256. The listing's 88 characters are given back the
+/// LF a `.sig` file ends with, so the file's own rule still holds them to exactly 89 bytes.
+pub fn signature_checks(build: &ClientBuild, platform: &str, keys: &[[u8; 32]]) -> bool {
+    let Some(signature) = build
+        .signature
+        .as_deref()
+        .filter(|s| s.len() == SIGNATURE_CHARS)
+    else {
+        return false;
+    };
+    let file = format!("{signature}\n");
+    release_signature::verify(
+        keys,
+        &build.version,
+        platform,
+        &build.sha256,
+        file.as_bytes(),
+    )
+    .is_ok()
+}
+
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use ring::rand::SystemRandom;
     use ring::signature::{Ed25519KeyPair, KeyPair};
@@ -199,7 +205,7 @@ mod tests {
     const HASH: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
     const PLATFORM: &str = "linux-x86_64";
 
-    fn throwaway() -> (Vec<u8>, [u8; 32]) {
+    pub(crate) fn throwaway() -> (Vec<u8>, [u8; 32]) {
         let doc = Ed25519KeyPair::generate_pkcs8(&SystemRandom::new()).unwrap();
         let pair = Ed25519KeyPair::from_pkcs8(doc.as_ref()).unwrap();
         (
@@ -209,7 +215,7 @@ mod tests {
     }
 
     /// The signature `GET /api/client` would give: the `.sig` file without its LF.
-    fn signature(key: &[u8], version: &str, platform: &str, sha256: &str) -> String {
+    pub(crate) fn signature(key: &[u8], version: &str, platform: &str, sha256: &str) -> String {
         let text = release_signature::signed_text(version, platform, sha256).unwrap();
         let sig = release_signature::sign(key, &text).unwrap();
         release_signature::signature_file(&sig)
