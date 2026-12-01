@@ -407,7 +407,8 @@ A game's own rules and its players' words keep their terms.
   and a mark of `[board.marks]` with a material and a thin ring of its own; and a board that is a picture with an
   area for each position (`[board] on = "areas"`, `[board.areas]`, format 7; `areas.rs`); and the pieces at one
   position side by side in place of a stack (`[board] gather = "crowd"`, `crowd_least`, format 8;
-  `BoardLook::crowd`, `crowd.rs`). A file is for the games that mean the same by a piece's id.
+  `BoardLook::crowd`, `crowd.rs`); and a board of words before each seat (`[seat_boards]`,
+  format 9; `seat_boards.rs`). A file is for the games that mean the same by a piece's id.
   **A look for a game holds for the games made from it with setup options** (`g~x`, Bingle's ADR 0028): an id nothing names
   whole is read as its base's, by `appearance::said_of`, the one place a look's game id is matched to a game's
   (`for_game`, a table of a look keyed by game id, a server's look, `session::hides`); never compare a game's id with a look's yourself.
@@ -433,6 +434,13 @@ A game's own rules and its players' words keep their terms.
   (`coordinates::upright`), kept over it wherever it is carried, turned to the camera that
   draws it (by render layer; a headset's eye first), unlit, never picked. It knows nothing
   of boards.
+- `src/seat_boards.rs`: a board of words lying before each seat (a player board), for a game
+  whose look has `[seat_boards]`: a band in the seat's paint, the seat's label (the server's)
+  and the look's own lines, engraved (`coordinates::words`, `lying`). Where they lie
+  (`places`: beyond the game's board and what lies beside it, no two meeting), how far they
+  reach for the camera (`reach`) and what one says where (`sheet`) have no Bevy systems and
+  no game in them; `spawn` draws them for `board.rs`, which adds them to `BesideBoard`. It
+  only shows: nothing of it is `Pickable`.
 - `src/board.rs`: the watched game's board and pieces, from the game definition's board kind and
   layout coordinates and the position's cells; names no game. Each kind of piece is its
   appearance's model, or the generic stone: stood by the model's foot, and what is on it in a
@@ -627,7 +635,11 @@ A game's own rules and its players' words keep their terms.
   on several), toggled with C, from position names that are letters then a number
   (`edge_labels`, no Bevy); none for any other naming.
   Engraved in the board's margin, from the glyph atlas the pipeline renders (`engraving.py`;
-  its order and grid are in both places).
+  its order and grid are in both places). The atlas is also the client's type for words on
+  the table: `upright` (a number, its glyphs a fixed step apart) and `words` with `lying` (a
+  line set as type is, each glyph as wide as its ink, `WIDTHS`, which a test measures from
+  the atlas: **make the atlas again and that test says which widths to change**). Small
+  letters and figures only: what it lacks is left out.
 - `src/highlight.rs`: how a lit position looks, which the board does not know: today a glow
   (`Effect::Glow`), a line of light traced round the outline and short streaks rising from it,
   drawn by a shader of our own (`src/highlight/cell_glow.wesl`, compiled in as
