@@ -102,10 +102,12 @@ pub fn is_beta(version: &str) -> bool {
         .is_none_or(|major| major < 1)
 }
 
-/// The definitions grouped into families, in natural order of their titles.
+/// The definitions grouped into families, in natural order of their titles. A game no longer
+/// offered for a new game (`GameDef::withdrawn`) is in none: it stays among the definitions only
+/// to name the games already made of it.
 pub fn families(defs: &[GameDef]) -> Vec<Family<'_>> {
     let mut groups: Vec<(String, Vec<&GameDef>)> = Vec::new();
-    for def in defs {
+    for def in defs.iter().filter(|d| !d.withdrawn) {
         let id = def.family.clone().unwrap_or_else(|| def.id.clone());
         match groups.iter_mut().find(|(g, _)| *g == id) {
             Some((_, members)) => members.push(def),
@@ -215,7 +217,27 @@ mod tests {
             tutorials: 0,
             private: false,
             clients: Vec::new(),
+            withdrawn: false,
         }
+    }
+
+    #[test]
+    fn a_withdrawn_game_is_not_among_the_games_to_start() {
+        let mut old = def("hex-7", "Hex (7×7)", Some("hex-11"));
+        old.withdrawn = true;
+        let mut gone = def("gone", "Gone", None);
+        gone.withdrawn = true;
+        let defs = [
+            old,
+            def("hex-11", "Hex (11×11)", Some("hex-11")),
+            def("hex-19", "Hex (19×19)", Some("hex-11")),
+            gone,
+        ];
+        let all = families(&defs);
+        assert_eq!(all.len(), 1, "a family withdrawn whole is not shown");
+        let labels: Vec<&str> = all[0].members.iter().map(|m| m.label.as_str()).collect();
+        assert_eq!(labels, ["11×11", "19×19"]);
+        assert_eq!(all[0].member(None).def.id, "hex-11");
     }
 
     #[test]

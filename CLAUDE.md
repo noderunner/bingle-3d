@@ -232,7 +232,7 @@ A game's own rules and its players' words keep their terms.
   (`board::lay_picture`, `card_table::lay_picture`: a root that is no `BoardRoot` or
   `CardRoot`) on a render layer of its own, framed from the player's side (`frame`) into an
   image; the camera, its sun and the board go once it has settled.
-  `src/families.rs`: the games to start grouped by family, the names of a family and its
+  `src/families.rs`: the games to start grouped by family (a withdrawn one in none, API 1.42), the names of a family and its
   members, and a card's marks and players, with no Bevy in it. `src/game_panel.rs`: the panel
   beside a watched game: what the seat on impulse is asked, in the server's words when its
   view says (`Position::impulse_words`), else generic hints, as also once the player has
