@@ -923,7 +923,9 @@ The first hand-made look, Hex's, and the pipeline that makes it, so that more ca
 - *Settings* is built (2026-11-23): fullscreen or a window, and the resolution (`display.rs`),
   kept in `config.toml` (`fullscreen`, `resolution`). Fullscreen is the default (decision 14).
   Esc on *Settings* goes back to the menu. Its *Graphics* page (decision 16) has a row for each
-  effect and the frame limit. A row for the chess clock (`chess_clock`) followed (#73).
+  effect and the frame limit. A row for the chess clock (`chess_clock`) followed (#73), and one
+  for the pace at which moves are shown (`move_pace`, `pace.rs`; #145, Bingle's ADR 0178: the
+  page's values).
 - Found while building it: the interface is blended in linear light (the cameras are HDR), so a
   faint white over the dark panels shows much lighter, and a nearly opaque panel much more
   see-through, than the same colors on the web page. The new parts use opaque colors.

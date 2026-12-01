@@ -31,6 +31,7 @@ use std::time::{Duration, Instant};
 use bevy::prelude::*;
 
 use crate::config::Store;
+use crate::pace::{CAP, Pace, Pacer, TIMED_CAP};
 use crate::play::{Outcome, Turn};
 use crate::table::{Step, Table};
 use api::{
@@ -154,7 +155,8 @@ impl Plugin for NetPlugin {
             warn!("{problem}");
         }
         app.insert_resource(crate::graphics::Kept(graphics))
-            .insert_resource(crate::chess_clock::Kept(store.config.chess_clock));
+            .insert_resource(crate::chess_clock::Kept(store.config.chess_clock))
+            .insert_resource(MovePace(Pace::from_word(store.config.move_pace.as_deref())));
         // The games the private folder has a look for are shown, though the server marks them
         // private (`appearance.rs` reads the folder before this).
         let private_looks = app
@@ -214,12 +216,14 @@ impl Plugin for NetPlugin {
             .init_resource::<DirectCalling>()
             .init_resource::<VoiceChat>()
             .init_resource::<Friends>()
+            .init_resource::<Paced>()
             .add_systems(PreUpdate, poll_network)
             .add_systems(
                 Update,
                 (
                     (retry_later, refresh_now, refresh_games).run_if(on_main),
                     rewatch_later,
+                    (show_the_rest, release_moves).chain(),
                 ),
             );
     }
@@ -315,6 +319,8 @@ pub enum Request {
     RememberOpenLinks(bool),
     /// Whether a timed game of two seats has a chess clock on the table, kept in the config.
     RememberChessClock(bool),
+    /// How fast moves that arrive together are shown (`pace.rs`), kept in the config.
+    RememberMovePace(&'static str),
     /// Read the account's friends list.
     Friends,
     /// Change the friends list, or answer an invitation.
@@ -1007,6 +1013,10 @@ fn handle(
             session.remember_chess_clock(on);
             None
         }
+        Request::RememberMovePace(pace) => {
+            session.remember_move_pace(pace);
+            None
+        }
         Request::Trust(fp) => Some(connected(session.trust(fp))),
         Request::Watch { target, watch } => {
             if let Some(old) = watching.take() {
@@ -1281,6 +1291,156 @@ type Screens<'w> = (
     Option<ResMut<'w, crate::link_open::LinkOpen>>,
 );
 
+/// The player's pace (`pace.rs`): what *Settings* changes, kept in `config.toml`.
+#[derive(Resource, Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct MovePace(pub Pace);
+
+/// The moves held back to be shown one at a time (`pace.rs`), for the watch they came on.
+#[derive(Resource, Debug, Default)]
+pub struct Paced {
+    watch: u64,
+    pacer: Pacer<Event>,
+}
+
+impl Paced {
+    /// The pacer of this watch: another watch's moves are dropped.
+    fn of(&mut self, watch: u64) -> &mut Pacer<Event> {
+        if self.watch != watch {
+            *self = Paced {
+                watch,
+                ..Default::default()
+            };
+        }
+        &mut self.pacer
+    }
+
+    /// How many moves wait to be shown.
+    pub fn waiting(&self) -> usize {
+        self.pacer.waiting()
+    }
+}
+
+/// The pace's gaps at this table, or none where each move is shown as it comes (Bingle's
+/// ADR 0178): a game for one seat, one played against oneself, and a table of bots alone (a bot
+/// match, which the server paces).
+fn gaps_at(table: &Table, pace: Pace) -> Option<(Duration, Duration)> {
+    let seats = &table.game.seats;
+    if table.info.seats.len() < 2
+        || seats.iter().filter(|s| s.yours).count() > 1
+        || (!seats.is_empty() && seats.iter().all(|s| !s.bot.is_empty()))
+    {
+        return None;
+    }
+    pace.gaps()
+}
+
+/// The longest a catch-up lasts at this table.
+fn cap_at(table: &Table) -> Duration {
+    if table.timed_game() { TIMED_CAP } else { CAP }
+}
+
+/// Shows events: the table takes each, in order, and is read again where one was missed.
+fn show_events(watch: &mut ResMut<WatchStatus>, net: &Net, events: Vec<Event>) {
+    let id = watch.id;
+    let Some(table) = watch.bypass_change_detection().table.as_mut() else {
+        return;
+    };
+    let mut changed = false;
+    for event in events {
+        match table.apply(&event) {
+            Step::Changed => changed = true,
+            Step::Unchanged => {}
+            Step::Reload => net.send(Request::Reload { watch: id }),
+        }
+    }
+    if changed {
+        watch.set_changed();
+    }
+}
+
+/// An event as it arrives: a move goes through the pace (the player's own at once, with what
+/// waits ahead of it), and anything else shows what waits first, then itself.
+fn take_event(
+    watch: &mut ResMut<WatchStatus>,
+    net: &Net,
+    paced: Option<&mut Paced>,
+    pace: Pace,
+    event: Event,
+) {
+    let id = watch.id;
+    let (Some(paced), Some(table)) = (paced, watch.bypass_change_detection().table.as_mut()) else {
+        return show_events(watch, net, vec![event]);
+    };
+    let now = Instant::now();
+    let pacer = paced.of(id);
+    let due = match &event {
+        Event::Move {
+            seq,
+            state,
+            by,
+            impulse,
+            made_for,
+        } => {
+            // The clocks follow the server, whatever the board shows.
+            table.arrived(*seq, state);
+            let own = !made_for
+                && by.is_some_and(|by| table.game.seats.iter().any(|s| s.seat == by && s.yours));
+            let (impulse, gaps, cap) = (*impulse, gaps_at(table, pace), cap_at(table));
+            pacer.push(event, impulse, now, own, gaps, cap)
+        }
+        _ => {
+            let mut all = pacer.flush(now);
+            all.push(event);
+            all
+        }
+    };
+    show_events(watch, net, due);
+}
+
+/// Shows the moves held back that are due.
+fn release_moves(
+    net: Res<Net>,
+    mut watch: ResMut<WatchStatus>,
+    mut paced: ResMut<Paced>,
+    pace: Option<Res<MovePace>>,
+) {
+    if paced.waiting() == 0 {
+        return;
+    }
+    let pace = pace.map_or(Pace::Off, |p| p.0);
+    let Some(table) = watch.table.as_ref() else {
+        return;
+    };
+    let (gaps, cap) = (gaps_at(table, pace), cap_at(table));
+    let id = watch.id;
+    let due = paced.of(id).due(Instant::now(), gaps, cap);
+    if !due.is_empty() {
+        show_events(&mut watch, &net, due);
+    }
+}
+
+/// While moves wait, a click or a key shows them all. While they wait, the seat on impulse in
+/// the position shown is another's, so the board offers nothing a click would choose.
+fn show_the_rest(
+    net: Res<Net>,
+    mut watch: ResMut<WatchStatus>,
+    mut paced: ResMut<Paced>,
+    mouse: Option<Res<ButtonInput<MouseButton>>>,
+    keys: Option<Res<ButtonInput<KeyCode>>>,
+) {
+    if paced.waiting() == 0 {
+        return;
+    }
+    let clicked = mouse.is_some_and(|m| m.get_just_pressed().next().is_some());
+    let pressed = keys.is_some_and(|k| k.get_just_pressed().next().is_some());
+    if !clicked && !pressed {
+        return;
+    }
+    let id = watch.id;
+    let all = paced.of(id).flush(Instant::now());
+    show_events(&mut watch, &net, all);
+}
+
 // A system: each resource it fills is a parameter.
 /// What a reply may change of the looks: a look the server offers, and the pictures on the
 /// games' cards.
@@ -1304,7 +1464,9 @@ pub fn poll_network(
     (screen, mut login, mut link): Screens,
     (mut downloads, appearances, mut samples): Looks,
     mut update: Option<ResMut<crate::update::panel::UpdateState>>,
+    (mut paced, pace): (Option<ResMut<Paced>>, Option<Res<MovePace>>),
 ) {
+    let pace = pace.map_or(Pace::Off, |p| p.0);
     let on_login = screen.as_deref() == Some(&Screen::Login);
     let replies = net.replies.lock().unwrap_or_else(|e| e.into_inner());
     loop {
@@ -1322,20 +1484,21 @@ pub fn poll_network(
                 open_table(&mut watch, *opened);
             }
             Ok(Reply::Event { watch: id, event }) if id == watch.id => {
-                let Some(table) = watch.bypass_change_detection().table.as_mut() else {
+                if watch.table.is_none() {
                     // A game held for its look reads what it missed once it is drawn.
                     if let Some(downloads) = downloads.as_mut().filter(|d| d.holds(id)) {
                         downloads.missed(id);
                     }
                     continue;
-                };
-                match table.apply(&event) {
-                    Step::Changed => watch.set_changed(),
-                    Step::Unchanged => {}
-                    Step::Reload => net.send(Request::Reload { watch: id }),
                 }
+                take_event(&mut watch, &net, paced.as_deref_mut(), pace, *event);
             }
             Ok(Reply::Reloaded { watch: id, state }) if id == watch.id => {
+                // Read again, the game stands where it is: what waited is shown first.
+                if let Some(paced) = paced.as_deref_mut() {
+                    let waited = paced.of(id).flush(Instant::now());
+                    show_events(&mut watch, &net, waited);
+                }
                 if let Some(table) = watch.bypass_change_detection().table.as_mut()
                     && table.reloaded(*state)
                 {
@@ -2013,6 +2176,159 @@ pub(crate) mod tests {
             },
             bots: vec![],
         }
+    }
+
+    /// A table of four seats, the first this client's and the others bots', with moves played
+    /// up to the `played`th selection.
+    fn four_seats() -> Table {
+        let mut o = opened();
+        let seat = |seat: u32, bot: &str, yours: bool| GameSeat {
+            seat,
+            color: format!("c{seat}"),
+            name: if yours {
+                "Ana".into()
+            } else {
+                format!("Bot {seat}")
+            },
+            bot: bot.into(),
+            yours,
+        };
+        o.info.seats = (1..=4)
+            .map(|seat| crate::net::api::SeatDef {
+                seat,
+                color: format!("c{seat}"),
+                label: format!("Seat {seat}"),
+                colors: vec![],
+            })
+            .collect();
+        o.game.seats = vec![
+            seat(1, "", true),
+            seat(2, "random", false),
+            seat(3, "random", false),
+            seat(4, "random", false),
+        ];
+        o.state.move_seq = 0;
+        o.state.ply = 0;
+        Table::new(o)
+    }
+
+    /// The `seq`th selection, by `seat`, the whole of impulse `seq`.
+    fn played(seq: u64, seat: u32, made_for: bool) -> Box<Event> {
+        Box::new(Event::Move {
+            seq,
+            state: GameState {
+                status: "active".into(),
+                impulse_seat: Some(seat % 4 + 1),
+                move_seq: seq,
+                ply: seq,
+                server_time: format!("2026-12-01T00:00:{seq:02}Z"),
+                ..Default::default()
+            },
+            by: Some(seat),
+            impulse: seq,
+            made_for,
+        })
+    }
+
+    /// The moves arrive together (Ana's and the three bots' replies, as the server sends them
+    /// at once): Ana's is shown at once and the others wait, with the clock already the server's
+    /// latest; a click shows them all; a reload shows what waits before it; a move the server
+    /// made for Ana waits like any other; and at *At once* nothing waits.
+    #[test]
+    fn moves_that_arrive_together_wait_and_a_click_or_a_reload_shows_them() {
+        let (net, _requests, replies) = Net::for_test_with_replies();
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(ServerStatus {
+                server: "http://127.0.0.1:8080".into(),
+                connection: Connection::Connecting,
+                notices: vec![],
+                retry_in: None,
+            })
+            .init_resource::<WatchStatus>()
+            .init_resource::<GameList>()
+            .init_resource::<NewGame>()
+            .init_resource::<Signing>()
+            .init_resource::<DirectCalling>()
+            .init_resource::<VoiceChat>()
+            .init_resource::<Friends>()
+            .init_resource::<Paced>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .insert_resource(MovePace(Pace::Normal))
+            .add_systems(PreUpdate, poll_network)
+            .add_systems(Update, (show_the_rest, release_moves).chain());
+        app.insert_resource(WatchStatus {
+            id: 3,
+            table: Some(four_seats()),
+            ..Default::default()
+        });
+        app.insert_resource(net);
+        let send = |event| replies.send(Reply::Event { watch: 3, event }).unwrap();
+        let shown = |app: &App| {
+            app.world()
+                .resource::<WatchStatus>()
+                .table
+                .as_ref()
+                .unwrap()
+                .state
+                .move_seq
+        };
+        let waiting = |app: &App| app.world().resource::<Paced>().waiting();
+
+        for (seq, seat) in [(1, 1), (2, 2), (3, 3), (4, 4)] {
+            send(played(seq, seat, false));
+        }
+        app.update();
+        assert_eq!(shown(&app), 1, "Ana's own move at once");
+        assert_eq!(waiting(&app), 3, "the bots' replies wait");
+        let table = app.world().resource::<WatchStatus>().table.clone().unwrap();
+        assert_eq!(table.timed_seq, 4, "the clock is the server's latest");
+        assert_eq!(table.running, Some(1), "and runs for Ana, whose turn it is");
+
+        // A click shows them all.
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Left);
+        app.update();
+        assert_eq!(shown(&app), 4);
+        assert_eq!(waiting(&app), 0);
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .clear();
+
+        // A move made for Ana (Auto-Play) is not her own doing, and waits behind the others.
+        send(played(5, 1, false));
+        send(played(6, 2, false));
+        send(played(7, 3, false));
+        send(played(8, 4, true));
+        app.update();
+        assert_eq!(shown(&app), 5);
+        assert_eq!(waiting(&app), 3);
+        // A reload shows what waits, then where the game stands.
+        let state = GameState {
+            status: "active".into(),
+            impulse_seat: Some(1),
+            move_seq: 8,
+            ply: 8,
+            ..Default::default()
+        };
+        replies
+            .send(Reply::Reloaded {
+                watch: 3,
+                state: Box::new(state),
+            })
+            .unwrap();
+        app.update();
+        assert_eq!(shown(&app), 8);
+        assert_eq!(waiting(&app), 0);
+
+        // At once: each as it comes.
+        app.insert_resource(MovePace(Pace::Off));
+        send(played(9, 1, false));
+        send(played(10, 2, false));
+        app.update();
+        assert_eq!(shown(&app), 10);
+        assert_eq!(waiting(&app), 0);
     }
 
     fn place(cell: &str) -> LegalSelection {

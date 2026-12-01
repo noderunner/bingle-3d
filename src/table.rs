@@ -45,8 +45,13 @@ pub struct Table {
     pub state: GameState,
     /// Where the last move was played, when it is known.
     pub last_move: Option<String>,
-    /// The time each seat has, in a timed game.
+    /// The time each seat has, in a timed game: the server's latest, which a move held back to
+    /// be shown (`pace.rs`) does not wait for.
     pub timing: Option<Timing>,
+    /// The seat whose time runs, as the timing was read: the server's, not the board's.
+    pub running: Option<u32>,
+    /// The move event the timing was read from, so that one shown later does not set it back.
+    pub timed_seq: u64,
     /// The bots an open seat can be given before the game starts.
     pub bots: Vec<BotInfo>,
     /// The selections played, as the socket counts them (its first message, then each move's
@@ -74,8 +79,13 @@ impl Table {
             &opened.game.impulse_deadline,
             &opened.game.server_time,
         );
+        let running = (opened.state.status == "active")
+            .then_some(opened.state.impulse_seat)
+            .flatten();
         Table {
             timing,
+            running,
+            timed_seq: 0,
             room_code: opened.room_code,
             info: opened.info,
             game: opened.game,
@@ -105,13 +115,13 @@ impl Table {
                 self.seq = Some(*seq);
                 Step::Reload
             }
-            Event::Move { seq, state } => {
+            Event::Move { seq, state, .. } => {
                 self.seq = Some(*seq);
                 // Read before the event came, the state may be ahead of it already.
                 if state.move_seq < self.state.move_seq {
                     return Step::Unchanged;
                 }
-                self.timed(state);
+                self.arrived(*seq, state);
                 self.last_move = arrived(&self.state, state);
                 self.state = state.clone();
                 Step::Changed
@@ -159,6 +169,9 @@ impl Table {
 
     /// The time an event reports, if it reports any; the time known before stands otherwise.
     fn timed(&mut self, state: &GameState) {
+        self.running = (state.status == "active")
+            .then_some(state.impulse_seat)
+            .flatten();
         if let Some(timing) = Timing::new(
             state.clock.clone(),
             &state.impulse_deadline,
@@ -168,12 +181,26 @@ impl Table {
         }
     }
 
+    /// The time of the `seq`th selection, as it arrives, whether it is shown now or later: the
+    /// clocks follow the server. An earlier one, shown after, leaves it as it is.
+    pub fn arrived(&mut self, seq: u64, state: &GameState) {
+        if seq > self.timed_seq {
+            self.timed_seq = seq;
+            self.timed(state);
+        }
+    }
+
     /// The time `seat` has left at `now`, in a timed game, if that seat's time is counted.
     pub fn time_left(&self, seat: u32, now: Instant) -> Option<f64> {
-        let running = (self.state.status == "active")
-            .then_some(self.state.impulse_seat)
-            .flatten();
-        self.timing.as_ref()?.left(seat, running, now)
+        self.timing.as_ref()?.left(seat, self.running, now)
+    }
+
+    /// Whether the game's clock does not wait for the board: a game clock, a time per move, or
+    /// a deadline on the turn (real time).
+    pub fn timed_game(&self) -> bool {
+        self.state.clock.is_some()
+            || self.game.move_time_seconds.is_some_and(|s| s > 0)
+            || !self.state.impulse_deadline.is_empty()
     }
 
     /// The state read again after [`Step::Reload`].
@@ -181,6 +208,7 @@ impl Table {
         if state.move_seq < self.state.move_seq || state == self.state {
             return false;
         }
+        self.timed(&state);
         self.state = state;
         self.last_move = None;
         true
@@ -467,6 +495,9 @@ mod tests {
 
     fn mv(seq: u64, cells: &[(&str, &str)]) -> Event {
         Event::Move {
+            by: None,
+            impulse: 0,
+            made_for: false,
             seq,
             state: state(seq, cells),
         }
@@ -763,6 +794,9 @@ mod tests {
     /// moves have been played.
     fn selection(seq: u64, played: u64, cells: &[(&str, &str)]) -> Event {
         Event::Move {
+            by: None,
+            impulse: 0,
+            made_for: false,
             seq,
             state: GameState {
                 move_seq: played,

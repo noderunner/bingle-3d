@@ -28,7 +28,9 @@ use crate::graphics::{
 };
 use crate::link_open::LinkSetting;
 use crate::login::{self, LoginScreen, Screen};
-use crate::net::{Connection, Net, Request, ServerStatus, WatchStatus, reconnect, stop_watching};
+use crate::net::{
+    Connection, MovePace, Net, Request, ServerStatus, WatchStatus, reconnect, stop_watching,
+};
 use crate::sign_in::Signing;
 use crate::version::version_line;
 
@@ -49,6 +51,7 @@ impl Plugin for EscapeMenuPlugin {
                             .or_eager(resource_exists_and_changed::<DisplaySettings>)
                             .or_eager(resource_exists_and_changed::<Graphics>)
                             .or_eager(resource_exists_and_changed::<ChessClockOn>)
+                            .or_eager(resource_exists_and_changed::<MovePace>)
                             .or_eager(resource_exists_and_changed::<LinkSetting>)
                             .or_eager(resource_exists_and_changed::<FrameTime>),
                     ),
@@ -104,6 +107,8 @@ pub enum MenuAction {
     FrameLimit,
     /// The chess clock on the table, or none.
     ChessClock,
+    /// How fast moves that arrive together are shown, to its next pace (`pace.rs`).
+    MovePace,
     /// Whether game links open this program (`link_open.rs`).
     OpenLinks,
 }
@@ -251,6 +256,7 @@ type Rows<'w> = (
     Option<ResMut<'w, BloomHeldOff>>,
     Option<ResMut<'w, ChessClockOn>>,
     Option<ResMut<'w, LinkSetting>>,
+    Option<ResMut<'w, MovePace>>,
 );
 
 /// What the settings' rows show: the frame limit, the chess clock, and game links.
@@ -258,6 +264,7 @@ type ShownRows<'w> = (
     Option<Res<'w, FrameTime>>,
     Option<Res<'w, ChessClockOn>>,
     Option<Res<'w, LinkSetting>>,
+    Option<Res<'w, MovePace>>,
 );
 
 #[expect(
@@ -275,7 +282,7 @@ fn on_item(
     (mut screen, mut login, mut signing): (ResMut<Screen>, ResMut<LoginScreen>, ResMut<Signing>),
     display: Option<ResMut<DisplaySettings>>,
     graphics: Option<ResMut<Graphics>>,
-    (frame_time, held_off, clock, links): Rows,
+    (frame_time, held_off, clock, links, pace): Rows,
 ) {
     let Ok(Action::Menu(action)) = actions.get(activate.entity) else {
         return;
@@ -323,6 +330,12 @@ fn on_item(
                 net.send(Request::RememberChessClock(clock.0));
             }
         }
+        MenuAction::MovePace => {
+            if let Some(mut pace) = pace {
+                pace.0 = pace.0.next();
+                net.send(Request::RememberMovePace(pace.0.word()));
+            }
+        }
         MenuAction::OpenLinks => {
             if let Some(mut links) = links {
                 let on = !links.on;
@@ -343,6 +356,7 @@ fn on_item(
         | MenuAction::Effect(_)
         | MenuAction::FrameLimit
         | MenuAction::ChessClock
+        | MenuAction::MovePace
         | MenuAction::OpenLinks => {}
         MenuAction::MainMenu => {
             // As the game panel's Back: stop watching, and read the server's lists again.
@@ -416,7 +430,7 @@ fn show(
     fonts: Res<UiFonts>,
     display: Option<Res<DisplaySettings>>,
     graphics: Option<Res<Graphics>>,
-    (frame_time, clock, links): ShownRows,
+    (frame_time, clock, links, pace): ShownRows,
     headset: Option<Res<HeadsetRun>>,
     window: Query<Option<&OnMonitor>, With<PrimaryWindow>>,
     monitors: Query<(&Monitor, Has<PrimaryMonitor>)>,
@@ -469,7 +483,17 @@ fn show(
                 title(list, "Settings");
                 let clock = clock.as_deref().is_none_or(|c| c.0);
                 let links = links.as_deref().filter(|l| l.shown).map(|l| l.on);
-                settings(list, f, display, monitor, (clock, links), headset.is_none());
+                let pace = pace
+                    .as_deref()
+                    .map_or(crate::pace::Pace::default(), |p| p.0);
+                settings(
+                    list,
+                    f,
+                    display,
+                    monitor,
+                    (clock, links, pace),
+                    headset.is_none(),
+                );
                 list.spawn(item(f, "Back", MenuAction::Back));
             });
         return;
@@ -500,7 +524,7 @@ fn settings(
     f: &UiFonts,
     display: DisplaySettings,
     monitor: Option<((u32, u32), Vec<bevy::window::VideoMode>)>,
-    (clock, links): (bool, Option<bool>),
+    (clock, links, pace): (bool, Option<bool>, crate::pace::Pace),
     flat: bool,
 ) {
     list.spawn(choice(
@@ -575,6 +599,13 @@ fn settings(
         },
         MenuAction::ChessClock,
         clock,
+        item_node(),
+    ));
+    list.spawn(choice(
+        f,
+        &format!("Move pace: {}", pace.label()),
+        MenuAction::MovePace,
+        pace != crate::pace::Pace::Off,
         item_node(),
     ));
     // Only where links can be opened here, and the run may change it.

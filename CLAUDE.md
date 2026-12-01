@@ -193,7 +193,14 @@ A game's own rules and its players' words keep their terms.
   (reload). **A move event's `seq` counts selections, of which a move may be several; a
   state's `move_seq` counts moves**: the table keeps the first apart (`Table::seq`) to tell a
   stale event or a gap, and an event's state says the moves played after it. Of several seats
-  this client holds (a game against oneself), `yours` is the one on impulse.
+  this client holds (a game against oneself), `yours` is the one on impulse. Its clock is the
+  server's latest (`Table::arrived`), not the position shown.
+- `src/pace.rs`: moves that arrive together are shown one at a time (Bingle's ADR 0178), plain
+  data with the time passed in. `net::take_event` sends each `move` event through it (the
+  player's own at once, anything else shows what waits first), `net::release_moves` shows what is
+  due each frame, `net::show_the_rest` shows it all on a click or a key, and a reload shows it
+  first. Not at a table of one seat, of oneself, or of bots alone. *Settings*' *Move pace*
+  (`net::MovePace`, `move_pace` in `config.toml`).
 - `src/config.rs`: `config.toml` and `keys.toml` (guest keys, and the session token of an account
   signed in). Keys never go in `config.toml`, and a file that
   cannot be read is never overwritten.
