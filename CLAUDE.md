@@ -596,7 +596,8 @@ A game's own rules and its players' words keep their terms.
   board's to say) is plain, or red where a click takes the piece standing there
   (`Turn::takes_at`, from API 1.10's `captures`: Fist's pin). What the move being built takes
   (`Turn::taking`: a pin chosen, a jump's pieces captured) is see-through until the move is
-  played (`board::show_taken`). Tuned twice, for a camera that
+  played (`board::show_taken`), and so is what the whole move takes off that no selection
+  captures, from the position after it that the server sends (`Turn::leaves_off`, API 1.37). Tuned twice, for a camera that
   blooms and one that does not (`scene::BloomOn`: off in a headset, and with `--no-bloom`). **Another effect is
   another `Effect` and its arm in `light`**, nothing else. The outline's geometry (`walk`, `ring`, `ribbon`) has no Bevy systems in it.
 - `src/portal.rs`: a portal that opens on a flat surface and closes again (`Portal`: an outline,

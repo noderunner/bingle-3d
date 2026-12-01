@@ -1135,6 +1135,10 @@ this repository may not hold (decision 2). This repository names none of them, h
   it turns to, as a piece placed is (`board::show_taken`, `Turn::turning`; 2026-11-27). The
   server says which pieces and what color (API 1.20's `converts_to`, bingle#293), so the client
   never guesses: a move may turn over the mover's own pieces as well as another seat's.
+- **What a whole move takes off** without a selection capturing it (a piece the end of the
+  impulse removes) is shown taken before *Play*, from the position after the move that the
+  server sends where nothing is rolled or drawn (API 1.37, bingle#447; `Turn::leaves_off`,
+  #144; 2026-11-30). Without that position the client shows what it did before.
 - **The second** is played with move cards: each card shows where a piece may go, and a seat
   chooses one of its own, then a piece and where it goes. **Move tiles** (`move_tiles.rs`,
   the look's `[move_tiles]`): each card of the view's is a tile of pale wood beside the board,
