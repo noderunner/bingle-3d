@@ -11,6 +11,7 @@
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 
+use crate::appearance::Appearances;
 use crate::board::{Footing, Layout};
 use crate::highlight::{self, Glow, GlowMaterial};
 use crate::net::WatchStatus;
@@ -129,6 +130,7 @@ fn show_arcs(
     roots: Query<(Entity, &Footing)>,
     arcs: Query<Entity, With<JumpArc>>,
     mut meshes: ResMut<Assets<Mesh>>,
+    appearances: Option<Res<Appearances>>,
 ) {
     let board = roots.single().ok();
     let hops: Vec<(String, String)> = watch
@@ -157,7 +159,10 @@ fn show_arcs(
     if drawn.hops.is_empty() {
         return;
     }
-    let layout = Layout::of(&table.info.board);
+    let look = appearances
+        .as_ref()
+        .and_then(|a| a.for_game(&table.info.id));
+    let layout = Layout::of(&table.info.board, look);
     let y = Vec3::Y * (footing.surface + END_LIFT);
     for (from, to) in &drawn.hops {
         let (Some(a), Some(b)) = (layout.centres.get(from), layout.centres.get(to)) else {

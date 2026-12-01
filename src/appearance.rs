@@ -29,6 +29,11 @@
 //!   are), or `{ at, material, ring }`, a dot of a material of this file's with, if it says, a
 //!   thin ring round it of another (where a count that wins is reached). `board.margin`: a wider margin of wood
 //!   round the positions, in their spacing (room for a score kept on it);
+//! - `board.on = "areas"` and `board.areas`: a board that is a picture, with an area of any
+//!   outline for each position (a map): the `picture` (a material of this file's), the `size`
+//!   it lies at, the `canvas` its outlines are measured on, and `at.<position id>`, each area's
+//!   `outline` (one polygon or several), where its pieces `stand`, the `room` free round there,
+//!   and a `plate` it is drawn as, if the picture does not show it (`AreasLook`, `areas.rs`);
 //! - `bowls`: a bowl of its stones for each seat, beside the board: the bowl's model, the heap of
 //!   stones in it, and the material the bowl is made of;
 //! - `card.pictures.<game id>`: the picture on the game's card in the main screen's list (an
@@ -111,7 +116,9 @@ use crate::net::api::SeatDef;
 ///   `ring` of its own (2026-11-29): a client that reads only 3 would refuse both.
 /// - 5: a piece's `rests_at` (2026-11-29): a client that reads only 4 would refuse the key.
 /// - 6: a piece's `size` (2026-11-29): a client that reads only 5 would refuse the key.
-pub const FORMAT: u32 = 6;
+/// - 7: `[board] on = "areas"` and `[board.areas]` (2026-12-01): a client that reads only 6
+///   would refuse both.
+pub const FORMAT: u32 = 7;
 
 /// The smallest and the largest a look may say a piece is, against its model
 /// (`PieceLook::size`): beyond them it is another model's work.
@@ -572,6 +579,81 @@ pub struct BoardLook {
     /// API's `boards`): put down there as any piece moved is, or by portal (`portal.rs`).
     #[serde(default)]
     pub passage: Passage,
+    /// The picture the board is, and its areas, for a board played on areas (`on = "areas"`).
+    pub areas: Option<AreasLook>,
+}
+
+/// A board that is a picture, with an area of any outline for each position (a map), for a
+/// game whose look says `[board] on = "areas"`: the picture lies on a slab of the board's wood,
+/// a click anywhere inside an area's outline is a click on its position, and its pieces stand
+/// where the area says. The server says which positions there are and how they touch; where
+/// each is on a picture is this client's (Bingle's ADR 0124).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AreasLook {
+    /// The picture: a material of this file's, with an `albedo`, drawn once across the whole
+    /// of `canvas`.
+    pub picture: String,
+    /// How wide and how deep the picture lies on the table, in metres ([`AREA_SIZES`]). It may
+    /// be wider than a board of cells is ever made.
+    pub size: [f32; 2],
+    /// The picture's width and height in the units the areas are measured in (its pixels,
+    /// say), of the same shape as `size`: x to the right, y towards the first seat, from the
+    /// picture's far left corner.
+    pub canvas: [f32; 2],
+    /// Each position's area, by the position's id. An area for a position the game does not
+    /// have is not drawn; a position with no area is a round space beyond the picture.
+    #[serde(default)]
+    pub at: BTreeMap<String, AreaLook>,
+}
+
+/// The least and the most a picture board may measure either way on the table, in metres.
+pub const AREA_SIZES: std::ops::RangeInclusive<f32> = 0.05..=1.5;
+
+/// One position's area on a picture board, in the picture's units (`AreasLook::canvas`).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AreaLook {
+    /// Its outline: one polygon or several (a sea the picture's edge cuts in two), each a list
+    /// of corners (`areas::MOST_CORNERS` at the most), either way round, hollows and all, that
+    /// does not cross itself.
+    pub outline: Vec<Vec<[f32; 2]>>,
+    /// Where its pieces stand: a point inside it.
+    pub stand: [f32; 2],
+    /// How far it is from there to the area's nearest side: the radius of the room its pieces
+    /// have round where they stand.
+    pub room: Option<f32>,
+    /// A material of this file's the area is drawn in, as a thin plate lying on the board:
+    /// for an area the picture does not show. Without it only the picture is seen there.
+    pub plate: Option<String>,
+}
+
+impl BoardLook {
+    /// The picture and areas the board is, when it is played on areas and says what they are
+    /// and how large: without a size and a canvas to lay them by (a problem of the look), the
+    /// board is drawn as any other.
+    pub fn areas(&self) -> Option<&AreasLook> {
+        self.areas
+            .as_ref()
+            .filter(|areas| self.on == PlayOn::Areas && areas.measured())
+    }
+}
+
+impl AreasLook {
+    /// Whether its size and its canvas are lengths: numbers above nothing.
+    pub fn measured(&self) -> bool {
+        self.size
+            .iter()
+            .chain(&self.canvas)
+            .all(|v| v.is_finite() && *v > 0.0)
+    }
+
+    /// Where a position's pieces stand on the picture, if it has an area that says where: one
+    /// that says nowhere (no number, a problem of the look) is as none.
+    pub fn stand_of(&self, id: &str) -> Option<[f32; 2]> {
+        let stand = self.at.get(id)?.stand;
+        stand.iter().all(|v| v.is_finite()).then_some(stand)
+    }
 }
 
 /// How a piece passes from one of a game's boards to another (`BoardLook::passage`).
@@ -645,6 +727,8 @@ pub enum PlayOn {
     Points,
     /// On the table itself: no board is drawn, and a position is seen only when it is lit.
     Table,
+    /// On the areas of a picture (`BoardLook::areas`): a map.
+    Areas,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
@@ -798,6 +882,82 @@ fn sides_problems(piece: &PieceLook, materials: &BTreeMap<String, MaterialSpec>)
     for (word, side) in &piece.up {
         if !piece.sides.contains_key(side) {
             out.push(format!("seat {word}'s side up is no side: {side}"));
+        }
+    }
+    out
+}
+
+/// What is wrong with a board played on areas: the picture, how large it lies, and each area's
+/// outline, standing point and room.
+fn areas_problems(board: &BoardLook, materials: &BTreeMap<String, MaterialSpec>) -> Vec<String> {
+    let mut out = Vec::new();
+    let areas = match (&board.areas, board.on) {
+        (Some(areas), PlayOn::Areas) => areas,
+        (None, PlayOn::Areas) => return vec!["board: on areas, and no [board.areas]".into()],
+        (Some(_), _) => return vec!["board: areas, and not on = \"areas\"".into()],
+        (None, _) => return out,
+    };
+    match materials.get(&areas.picture) {
+        None => out.push(format!("board: no material {}", areas.picture)),
+        Some(m) if m.albedo.is_none() => {
+            out.push(format!(
+                "board: the picture {} has no albedo",
+                areas.picture
+            ));
+        }
+        Some(_) => {}
+    }
+    let [wide, deep] = areas.size;
+    let [across, down] = areas.canvas;
+    let sized = AREA_SIZES.contains(&wide) && AREA_SIZES.contains(&deep);
+    if !sized {
+        out.push(format!(
+            "board: a picture from {} to {} metres each way",
+            AREA_SIZES.start(),
+            AREA_SIZES.end()
+        ));
+    }
+    let measured = areas.measured();
+    if !measured {
+        out.push("board: a canvas of some width and height".into());
+    }
+    if sized && measured && (wide / deep - across / down).abs() > 0.01 * (wide / deep) {
+        out.push("board: the size and the canvas are not the same shape".into());
+    }
+    let on_canvas = |[x, y]: [f32; 2]| (0.0..=across).contains(&x) && (0.0..=down).contains(&y);
+    for (id, area) in &areas.at {
+        let polygons: Vec<Vec<Vec2>> = area
+            .outline
+            .iter()
+            .map(|p| p.iter().map(|c| Vec2::from_array(*c)).collect())
+            .collect();
+        if polygons.is_empty() {
+            out.push(format!("area {id}: no outline"));
+        }
+        if measured && !area.outline.iter().flatten().all(|c| on_canvas(*c)) {
+            out.push(format!("area {id}: its outline leaves the canvas"));
+        }
+        if !polygons.iter().all(|p| crate::areas::sound(p)) {
+            out.push(format!(
+                "area {id}: an outline of fewer than three corners or more than {}, or one \
+                 that crosses itself",
+                crate::areas::MOST_CORNERS
+            ));
+        }
+        let stand = Vec2::from_array(area.stand);
+        if !crate::areas::holds(&polygons, stand) {
+            out.push(format!("area {id}: its pieces stand outside it"));
+        } else if let Some(room) = area.room
+            && !(room > 0.0 && room <= crate::areas::room(&polygons, stand) * 1.01)
+        {
+            out.push(format!(
+                "area {id}: room {room} is more than there is round where its pieces stand"
+            ));
+        }
+        if let Some(name) = &area.plate
+            && !materials.contains_key(name)
+        {
+            out.push(format!("area {id}: no material {name}"));
         }
     }
     out
@@ -1143,6 +1303,7 @@ impl Appearance {
         if self.board.margin.is_some_and(|m| !(0.5..=4.0).contains(&m)) {
             out.push("board: a margin from 0.5 to 4".into());
         }
+        out.extend(areas_problems(&self.board, &self.materials));
         for (key, tint) in &self.tints {
             match (&tint.piece, &tint.stamp) {
                 (Some(id), None) if !self.pieces.contains_key(id) => {
@@ -1585,6 +1746,141 @@ mod tests {
         // Where what stands on it rests is said of the model, whatever its size.
         let cup = look("size = 2.0\nrests_at = 0.001");
         assert!(cup.problems().is_empty(), "{:?}", cup.problems());
+    }
+
+    #[test]
+    fn a_board_may_be_a_picture_with_an_area_of_any_outline_for_each_position() {
+        let look = Appearance::parse(crate::areas::MADE_UP).unwrap();
+        assert!(look.problems().is_empty(), "{:?}", look.problems());
+        assert_eq!(look.board.on, PlayOn::Areas);
+        let areas = look.board.areas().expect("its picture and areas");
+        assert_eq!((areas.size, areas.canvas), ([0.8, 0.8], [8.0, 8.0]));
+        assert_eq!(areas.at.len(), 3);
+        // One polygon or several, whole numbers or not; room and a plate only where said.
+        let (hook, isles) = (&areas.at["hook"], &areas.at["isles"]);
+        assert_eq!((hook.outline.len(), hook.outline[0].len()), (1, 6));
+        assert_eq!(
+            (hook.stand, hook.room, &hook.plate),
+            ([1.0, 1.0], Some(1.0), &None)
+        );
+        assert_eq!((isles.outline.len(), isles.stand), (2, [6.5, 1.0]));
+        assert_eq!((isles.room, &isles.plate), (None, &None));
+        assert_eq!(areas.at["nowhere"].plate.as_deref(), Some("slate"));
+        // The picture is a file the look names, as any material's texture is.
+        let mut named = look.clone();
+        assert!(
+            named
+                .files_mut()
+                .iter()
+                .any(|f| f.as_str() == "textures/cards/back_albedo.jpg")
+        );
+        // Without `on = "areas"` the areas are not the board, and that is a problem of the look;
+        // so is saying it with no areas.
+        let off = Appearance::parse(&crate::areas::MADE_UP.replace("on = \"areas\"", "")).unwrap();
+        assert!(off.board.areas().is_none());
+        assert_eq!(off.problems(), ["board: areas, and not on = \"areas\""]);
+        let none = Appearance::parse("games = [\"t\"]\n[board]\non = \"areas\"").unwrap();
+        assert!(none.board.areas().is_none());
+        assert_eq!(none.problems(), ["board: on areas, and no [board.areas]"]);
+    }
+
+    #[test]
+    fn what_is_wrong_with_a_picture_board_is_a_problem_of_the_look() {
+        let wrong = |from: &str, to: &str| {
+            assert!(crate::areas::MADE_UP.contains(from), "{from}");
+            let look = Appearance::parse(&crate::areas::MADE_UP.replace(from, to)).unwrap();
+            look.problems()
+        };
+        // Each a change to the made-up look, and the one problem it then has.
+        let said = [
+            // The picture: a material of the file's, with something to show.
+            (
+                "picture = \"map\"",
+                "picture = \"chart\"",
+                "no material chart",
+            ),
+            (
+                "picture = \"map\"",
+                "picture = \"slate\"",
+                "slate has no albedo",
+            ),
+            // How large it lies, and that its canvas is the same shape.
+            (
+                "size = [0.8, 0.8]",
+                "size = [0.8, 2.0]",
+                "from 0.05 to 1.5 metres",
+            ),
+            (
+                "size = [0.8, 0.8]",
+                "size = [0.01, 0.01]",
+                "from 0.05 to 1.5 metres",
+            ),
+            (
+                "size = [0.8, 0.8]",
+                "size = [0.8, 0.4]",
+                "not the same shape",
+            ),
+            (
+                "canvas = [8, 8]",
+                "canvas = [8, 0]",
+                "a canvas of some width",
+            ),
+            // An area: an outline on the canvas that does not cross itself, its pieces
+            // standing inside it with no more room than there is, a plate of a material.
+            (
+                "[0, 8], [4, 8], [0, 5]",
+                "[0, 9], [4, 8], [0, 5]",
+                "leaves the canvas",
+            ),
+            (
+                "[5, 0], [8, 0], [8, 2]",
+                "[5, 0], [8, 2], [8, 0]",
+                "crosses itself",
+            ),
+            (
+                "stand = [1, 1]\nroom = 1",
+                "stand = [3, 3]",
+                "hook: its pieces stand outside",
+            ),
+            (
+                "room = 1",
+                "room = 1.2",
+                "hook: room 1.2 is more than there is",
+            ),
+            ("room = 1", "room = 0", "hook: room 0"),
+            (
+                "plate = \"slate\"",
+                "plate = \"tin\"",
+                "nowhere: no material tin",
+            ),
+        ];
+        for (from, to, says) in said {
+            let problems = wrong(from, to);
+            assert!(
+                problems.len() == 1 && problems[0].contains(says),
+                "{from} -> {to}: {problems:?}"
+            );
+        }
+        // No outline, or one of two corners, holds nothing: nowhere for its pieces to stand.
+        let none = wrong("outline = [[[0, 8], [4, 8], [0, 5]]]", "outline = []");
+        assert!(none.contains(&"area nowhere: no outline".to_string()));
+        let two = wrong("[[0, 8], [4, 8], [0, 5]]", "[[0, 8], [4, 8]]");
+        assert!(two[0].contains("fewer than three corners"), "{two:?}");
+        assert!(two[1].contains("stand outside it") && two.len() == 2);
+        // A picture of no size, or measured in nothing, is no board to lay: the game is drawn
+        // as any other.
+        for (from, to) in [
+            ("canvas = [8, 8]", "canvas = [8, 0]"),
+            ("[0.8, 0.8]", "[0.8, nan]"),
+        ] {
+            let look = Appearance::parse(&crate::areas::MADE_UP.replace(from, to)).unwrap();
+            assert!(look.board.areas.is_some() && look.board.areas().is_none());
+            assert!(!look.problems().is_empty());
+        }
+        // The largest and the smallest a picture may lie are not problems.
+        for size in ["[1.5, 1.5]", "[0.05, 0.05]"] {
+            assert!(wrong("size = [0.8, 0.8]", &format!("size = {size}")).is_empty());
+        }
     }
 
     #[test]

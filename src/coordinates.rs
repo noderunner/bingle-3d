@@ -210,12 +210,14 @@ fn sync_labels(
     if labels.is_empty() {
         return;
     }
-    let surface = Surface::of(&table.info.board, appearances.for_game(&table.info.id));
-    // A game with no board has no margin to engrave them in.
-    if matches!(surface, Surface::Table(_)) {
+    let look = appearances.for_game(&table.info.id);
+    let surface = Surface::of(&table.info.board, look);
+    // A game with no board has no margin to engrave them in, and a picture's areas are in no
+    // rows to name along its edges.
+    if matches!(surface, Surface::Table(_) | Surface::Areas) {
         return;
     }
-    let layout = Layout::of(&table.info.board);
+    let layout = Layout::of(&table.info.board, look);
     let material = materials.add(engraving(&server));
     let size = layout.pitch * GLYPH_SIZE;
     let mut shapes: Vec<Option<Handle<Mesh>>> = vec![None; GLYPHS.len()];
