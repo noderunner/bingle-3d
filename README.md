@@ -228,6 +228,12 @@ seat's right hand: a wooden case with an analog face at each seat's end, countin
 and an amber lamp lit under the face whose time runs. *Settings, Chess clock* leaves it out
 (`chess_clock = false` in `config.toml`). The panel's times stay.
 
+Moves that arrive together (bots answering at once) are shown one at a time, as on Bingle's page
+(its ADR 0178). *Settings, Move pace* goes round *Normal* (the default: 0.8 s between moves, 0.3 s
+between the steps of one), *Slow*, *At once* and *Fast* (`move_pace` in `config.toml`: `off`,
+`fast`, `normal` or `slow`). Your own move is shown at once, a catch-up lasts at most 5 s (3 s in a
+timed game), the clocks keep the server's time, and a click or a key shows the rest.
+
 The window draws at most 60 frames a second, which a board game does not need more than, so the
 GPU and its fans can rest. `max_fps` in `config.toml` changes it (0 draws at the monitor's pace),
 and `--max-fps N` for one run. On a 144 Hz monitor, 72 keeps in step with it.

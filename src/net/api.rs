@@ -1541,7 +1541,15 @@ pub enum Event {
     /// One selection was played, the `seq`th of the game; the game now stands as `state`
     /// says, whose `move_seq` and `ply` are the moves played (a move of several selections
     /// is several of these, the count rising with the last).
-    Move { seq: u64, state: GameState },
+    Move {
+        seq: u64,
+        state: GameState,
+        /// Who played it, when the server says, and the impulse it is part of (`pace.rs`).
+        by: Option<u32>,
+        impulse: u64,
+        /// The server played it for the seat (a timeout, Auto-Play): not the player's own doing.
+        made_for: bool,
+    },
     /// Something other than a move changed the game (a seat taken, an undo, a resignation).
     /// `seats` are who sits where now; they never say which is this client's.
     State {
@@ -1597,6 +1605,11 @@ impl Event {
                 // has then played that many, else one fewer (Bingle's ADR 0114).
                 let part_of = env.data["ply"].as_u64();
                 let ended = env.data["ends_impulse"].as_bool().unwrap_or(false);
+                let by = env.data["seat"]
+                    .as_u64()
+                    .and_then(|s| u32::try_from(s).ok());
+                let made_for = env.data["auto"].as_bool().unwrap_or(false)
+                    || env.data["auto_play"].as_bool().unwrap_or(false);
                 let d: MoveData = serde_json::from_value(env.data)?;
                 // A move event says where the game stands after it, but not how many moves
                 // have been played, as a state read does: its `seq` counts selections, of
@@ -1610,7 +1623,13 @@ impl Event {
                 };
                 state.move_seq = played;
                 state.ply = played;
-                Event::Move { seq: d.seq, state }
+                Event::Move {
+                    seq: d.seq,
+                    state,
+                    by,
+                    impulse: part_of.unwrap_or(d.seq),
+                    made_for,
+                }
             }
             "state" => {
                 let d: StateData = serde_json::from_value(env.data)?;
@@ -1894,10 +1913,19 @@ mod tests {
             "state":{"v":2,"cells":{"c3":[{"piece":"stone","color":"red"}]},"ply":5}}}"#,
         )
         .unwrap();
-        let Event::Move { seq, state } = mv else {
+        let Event::Move {
+            seq,
+            state,
+            by,
+            made_for,
+            ..
+        } = mv
+        else {
             panic!("{mv:?}")
         };
         assert_eq!(seq, 5);
+        assert_eq!(by, Some(1), "played by seat 1");
+        assert!(!made_for);
         assert_eq!(
             state.move_seq, 5,
             "the moves played, as a state read counts them"
@@ -1910,7 +1938,15 @@ mod tests {
                 "state":{{"cells":{{}}}}}}}}"#
             );
             match Event::parse(&text).unwrap() {
-                Event::Move { seq, state } => (seq, state.move_seq, state.ply),
+                Event::Move {
+                    seq,
+                    state,
+                    impulse,
+                    ..
+                } => {
+                    assert_eq!(impulse, 6, "part of the sixth move");
+                    (seq, state.move_seq, state.ply)
+                }
                 other => panic!("{other:?}"),
             }
         };

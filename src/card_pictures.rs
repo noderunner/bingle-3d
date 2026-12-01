@@ -277,6 +277,8 @@ fn table_of(info: GameInfo, position: Position) -> Table {
         info,
         last_move: None,
         timing: None,
+        running: None,
+        timed_seq: 0,
         bots: Vec::new(),
         seq: None,
     }

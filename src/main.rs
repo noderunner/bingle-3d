@@ -51,6 +51,7 @@ mod look;
 mod move_tiles;
 mod net;
 mod new_game;
+mod pace;
 #[cfg(test)]
 mod paint_contract;
 mod patience;

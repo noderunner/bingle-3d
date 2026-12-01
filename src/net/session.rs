@@ -351,6 +351,12 @@ impl Session {
         }
     }
 
+    pub fn remember_move_pace(&mut self, pace: &str) {
+        if let Err(e) = self.store.remember_move_pace(pace) {
+            bevy::log::warn!("could not save the config: {e}");
+        }
+    }
+
     pub fn remember_open_links(&mut self, on: bool) {
         if let Err(e) = self.store.remember_open_links(on) {
             bevy::log::warn!("could not save the config: {e}");

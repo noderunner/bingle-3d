@@ -5904,6 +5904,9 @@ mod tests {
             let before = at("b2", 1).4;
             let mut watch = app.world_mut().resource_mut::<WatchStatus>();
             watch.table.as_mut().unwrap().apply(&Event::Move {
+                by: None,
+                impulse: 0,
+                made_for: false,
                 seq: 2,
                 state: stacks(2, &[("b2", &[("wall", "black"), ("cap", "black")])]),
             });
@@ -5961,6 +5964,9 @@ mod tests {
             let four = tokens(4, "red");
             let mut watch = app.world_mut().resource_mut::<WatchStatus>();
             watch.table.as_mut().unwrap().apply(&Event::Move {
+                by: None,
+                impulse: 0,
+                made_for: false,
                 seq: 2,
                 state: stacks(2, &[("a1", &four), ("b2", &two)]),
             });
@@ -7696,6 +7702,9 @@ wood = "contrast"
             let mut watch = app.world_mut().resource_mut::<WatchStatus>();
             watch.turn = None;
             watch.table.as_mut().unwrap().apply(&Event::Move {
+                by: None,
+                impulse: 0,
+                made_for: false,
                 seq: 2,
                 state: stacks(
                     2,
@@ -7793,6 +7802,9 @@ wood = "contrast"
             let after = [("b2", "yellow"), ("c3", "red")];
             let mut watch = app.world_mut().resource_mut::<WatchStatus>();
             watch.table.as_mut().unwrap().apply(&Event::Move {
+                by: None,
+                impulse: 0,
+                made_for: false,
                 seq: 2,
                 state: captures_state(2, &after, 2, 0),
             });
@@ -9058,6 +9070,9 @@ wood = "contrast"
             let mut watch = app.world_mut().resource_mut::<WatchStatus>();
             watch.turn = None;
             watch.table.as_mut().unwrap().apply(&Event::Move {
+                by: None,
+                impulse: 0,
+                made_for: false,
                 seq: 2,
                 state: stacks(2, &[("a1", &[("red", "red")])]),
             });
@@ -9198,6 +9213,9 @@ wood = "contrast"
             // The rook goes a1 to b2 on board A, and passes to e2 on board B.
             let mut watch = app.world_mut().resource_mut::<WatchStatus>();
             watch.table.as_mut().unwrap().apply(&Event::Move {
+                by: None,
+                impulse: 0,
+                made_for: false,
                 seq: 2,
                 state: stacks(2, &[("e2", &[("rook", "white")])]),
             });
@@ -9241,6 +9259,9 @@ wood = "contrast"
             // done there at once, the portals gone.
             let mut watch = app.world_mut().resource_mut::<WatchStatus>();
             watch.table.as_mut().unwrap().apply(&Event::Move {
+                by: None,
+                impulse: 0,
+                made_for: false,
                 seq: 3,
                 state: stacks(3, &[("b2", &[("rook", "white")])]),
             });
@@ -9248,6 +9269,9 @@ wood = "contrast"
             assert_eq!(portals(&mut app).len(), 2);
             let mut watch = app.world_mut().resource_mut::<WatchStatus>();
             watch.table.as_mut().unwrap().apply(&Event::Move {
+                by: None,
+                impulse: 0,
+                made_for: false,
                 seq: 4,
                 state: stacks(
                     4,
@@ -9279,6 +9303,9 @@ wood = "contrast"
             app.update();
             let mut watch = app.world_mut().resource_mut::<WatchStatus>();
             watch.table.as_mut().unwrap().apply(&Event::Move {
+                by: None,
+                impulse: 0,
+                made_for: false,
                 seq: 2,
                 state: stacks(2, &[("e2", &[("stone", "white")])]),
             });
@@ -9350,6 +9377,9 @@ wood = "contrast"
             // Black plays c1, which turns b1 over.
             let mut watch = app.world_mut().resource_mut::<WatchStatus>();
             watch.table.as_mut().unwrap().apply(&Event::Move {
+                by: None,
+                impulse: 0,
+                made_for: false,
                 seq: 2,
                 state: stacks(
                     2,
@@ -9701,6 +9731,9 @@ metallic = 1.0
             let mut watch = app.world_mut().resource_mut::<WatchStatus>();
             let t = watch.table.as_mut().unwrap();
             t.apply(&Event::Move {
+                by: None,
+                impulse: 0,
+                made_for: false,
                 seq: 2,
                 state: state(2, &["a1", "b2"]),
             });
@@ -9804,6 +9837,9 @@ piece = "ring"
             let mut after = stacks(2, &[("c3", &[("ring", "black")])]);
             after.state.ext = rings_removed(1, 0);
             watch.table.as_mut().unwrap().apply(&Event::Move {
+                by: None,
+                impulse: 0,
+                made_for: false,
                 seq: 2,
                 state: after,
             });
