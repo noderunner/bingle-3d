@@ -27,7 +27,7 @@ use crate::camera::{PIXELS_PER_LINE, PointerOverUi, WheelTaken};
 use crate::cursor::{Feel, Sense, TableFeel, Under};
 use crate::drag::{self, Drag};
 use crate::escape_menu::{self, EscapeMenu};
-use crate::net::api::{Gesture, LegalSelection, Position, Selections};
+use crate::net::api::{Gesture, LegalSelection, PieceOnBoard, Position, Selections};
 use crate::net::session::Problem;
 use crate::net::{self, Net, WatchStatus};
 
@@ -812,8 +812,8 @@ impl Turn {
     }
 
     /// The server's previews while the move is built, the latest first: after the selections
-    /// made (none once the move is whole: the server previews only what it asks next), then
-    /// after each fewer. A piece the move takes away is found in the last that still had it,
+    /// made (once the move is whole, the position after it, from a server that sends one: API
+    /// 1.37, where the move rolls, draws and turns up nothing), then after each fewer. A piece the move takes away is found in the last that still had it,
     /// as it stood then (a disc turned over by the move, then removed with its line).
     pub fn previews(&self) -> Vec<&Position> {
         if self.stage == Stage::Failed || self.made.is_empty() {
@@ -1214,6 +1214,28 @@ impl Turn {
             }
         }
         out
+    }
+
+    /// What the whole move takes off the board that no selection says it captures (a piece the
+    /// end of the impulse removes), from the position after it the server sends (API 1.37): by
+    /// position, how many of the pieces standing there now stay, the others from the top going.
+    /// Empty until the move is whole, without that position, and where a selection carries a
+    /// piece away or says it captures (`taking`), which are drawn as they are.
+    pub fn leaves_off(&self, now: &BTreeMap<String, Vec<PieceOnBoard>>) -> BTreeMap<String, usize> {
+        let Some(after) = self.after.as_ref().filter(|_| self.stage == Stage::Ready) else {
+            return BTreeMap::new();
+        };
+        let carried: Vec<&str> = self.carried().iter().map(|c| c.from).collect();
+        let taking = self.taking();
+        now.iter()
+            .filter(|(cell, _)| {
+                !carried.contains(&cell.as_str()) && !taking.contains(cell.as_str())
+            })
+            .filter_map(|(cell, stack)| {
+                let stays = after.cells.get(cell).map_or(0, Vec::len);
+                (stays < stack.len()).then(|| (cell.clone(), stays))
+            })
+            .collect()
     }
 
     /// The positions whose pieces the move being built turns over where they stand, and the
@@ -3255,6 +3277,48 @@ mod tests {
             Outcome::Changed
         );
         t
+    }
+
+    /// A position of stones, by cell.
+    fn stones(cells: &[&str]) -> BTreeMap<String, Vec<PieceOnBoard>> {
+        cells
+            .iter()
+            .map(|c| {
+                let stone = PieceOnBoard {
+                    piece: "stone".into(),
+                    color: "red".into(),
+                };
+                (c.to_string(), vec![stone])
+            })
+            .collect()
+    }
+
+    #[test]
+    fn what_a_whole_move_takes_off_without_capturing_it_is_known_from_the_position_after_it() {
+        let now = stones(&["c1", "c2"]);
+        let after = |cells: &[&str]| Position {
+            cells: stones(cells),
+            ..Position::default()
+        };
+        let mut t = turn();
+        t.gesture(&Gesture::pos("a1"));
+        assert!(t.leaves_off(&now).is_empty(), "not whole yet");
+        // The move is whole, and the position after it has a1 played and c2 gone, which no
+        // selection says it captures.
+        t.answered(Selections {
+            state: Some(after(&["a1", "c1"])),
+            ..complete(1)
+        });
+        assert_eq!(t.leaves_off(&now), BTreeMap::from([("c2".to_string(), 0)]));
+        // Back undoes it, as any selection.
+        assert!(t.back());
+        assert!(t.leaves_off(&now).is_empty(), "taken back");
+
+        // A server that sends no position after a whole move: nothing is known to go.
+        let mut old = turn();
+        old.gesture(&Gesture::pos("a1"));
+        old.answered(complete(1));
+        assert!(old.leaves_off(&now).is_empty());
     }
 
     #[test]

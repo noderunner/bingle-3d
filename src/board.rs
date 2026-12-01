@@ -3507,6 +3507,12 @@ fn show_turn(
                 after.remove(cell);
             }
         }
+        // And what the whole move takes off otherwise (`Turn::leaves_off`).
+        for (cell, stays) in t.leaves_off(cells) {
+            if let Some(stack) = after.get_mut(&cell) {
+                stack.truncate(stays);
+            }
+        }
     }
     let mut carried: HashMap<(String, usize), (Carry, String)> = HashMap::new();
     // Which piece of the position stands where the move being built has put it (by its place in
@@ -4050,11 +4056,21 @@ fn show_taken(
                 .collect()
         })
         .unwrap_or_default();
+    // What the whole move takes off that no selection captures (`Turn::leaves_off`): the pieces
+    // above those that stay.
+    let left_off = match (&watch.turn, &watch.table) {
+        (Some(t), Some(table)) => t.leaves_off(&table.state.state.cells),
+        _ => Default::default(),
+    };
     // What it turns over (`Turn::turning`), and the color word each turns to.
     let turning = watch.turn.as_ref().map(|t| t.turning()).unwrap_or_default();
     for (entity, at, carry, mut material, was_taken, was_arriving, was_turning) in &mut pieces {
         let carried = carry.is_some();
-        let hide = !carried && taken.contains(&at.cell.as_str());
+        let hide = !carried
+            && (taken.contains(&at.cell.as_str())
+                || left_off
+                    .get(&at.cell)
+                    .is_some_and(|stays| at.layer >= *stays));
         if hide && !was_taken {
             commands.entity(entity).insert((Taken, Visibility::Hidden));
         } else if !hide && was_taken {
@@ -10067,6 +10083,66 @@ piece = "ring"
             assert_eq!(at.piece.color, "white");
             assert!(taken);
             assert_eq!(vis, Some(&Visibility::Hidden));
+        }
+
+        /// A whole move whose last selection removes a piece it does not capture (a line the
+        /// end of the impulse takes off, bingle#447): from the position after it that the server
+        /// sends (API 1.37), the piece is hidden as a captured one is, until *Play*; back, it is
+        /// seen again. With no such position it stays, as before.
+        #[test]
+        fn a_piece_the_whole_move_removes_is_hidden_before_play() {
+            for sent in [true, false] {
+                let mut app = with_rings_look(&[
+                    ("a1", &[("ring", "white")]),
+                    ("a2", &[("disc", "black")]),
+                    ("c3", &[("ring", "black")]),
+                ]);
+                let mut jump = option(&[("pos", "a1"), ("pos", "a3")], Some("a1"));
+                jump.to = Some("a3".into());
+                let mut turn = tak_turn(vec![jump]);
+                turn.gesture(&Gesture::pos("a1"));
+                assert_eq!(turn.gesture(&Gesture::pos("a3")), crate::play::Outcome::Ask);
+                let mut after = stacks(
+                    2,
+                    &[
+                        ("a1", &[("disc", "white")]),
+                        ("a3", &[("ring", "white")]),
+                        ("c3", &[("ring", "black")]),
+                    ],
+                )
+                .state;
+                after.ext = rings_removed(0, 0);
+                turn.answered(crate::net::api::Selections {
+                    seat: 1,
+                    ply: 4,
+                    made: vec!["m".into()],
+                    options: vec![],
+                    complete: true,
+                    may_end: false,
+                    state: sent.then_some(after),
+                });
+                app.world_mut().resource_mut::<WatchStatus>().turn = Some(turn);
+                app.update();
+                app.update();
+                let hidden = |app: &mut App, cell: &str| {
+                    let mut q = app
+                        .world_mut()
+                        .query::<(&PieceAt, Option<&Visibility>, Has<Taken>)>();
+                    let (_, vis, taken) = q
+                        .iter(app.world())
+                        .find(|(at, ..)| at.cell == cell)
+                        .unwrap();
+                    taken && vis == Some(&Visibility::Hidden)
+                };
+                assert_eq!(hidden(&mut app, "a2"), sent, "sent: {sent}");
+                assert!(!hidden(&mut app, "c3"), "what stays is drawn");
+                if sent {
+                    let mut watch = app.world_mut().resource_mut::<WatchStatus>();
+                    assert!(watch.turn.as_mut().unwrap().back());
+                    app.update();
+                    assert!(!hidden(&mut app, "a2"), "taken back");
+                }
+            }
         }
     }
 
