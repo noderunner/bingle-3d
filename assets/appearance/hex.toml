@@ -5,8 +5,9 @@
 # Slate and shell stones on a wooden board, each side's edges (the board's rim and the cells along
 # them) colored to match its stones, and each side's stones in a turned bowl beside the board.
 
-# The games this file is for, by the id the server gives them.
-games = ["hex-7", "hex-9", "hex-11", "hex-13"]
+# The games this file is for, by the id the server gives them. Bingle no longer offers hex-7 for a
+# new game (its ADR 0177), and the games already made of it are still drawn with this.
+games = ["hex-7", "hex-9", "hex-11", "hex-13", "hex-15", "hex-17", "hex-19"]
 
 # Each piece, by the id the game gives it: the model it is drawn as.
 [pieces.stone]

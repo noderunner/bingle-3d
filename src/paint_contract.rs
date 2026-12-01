@@ -125,7 +125,9 @@ const GAMES: &[(&[&str], Colors)] = &[
     // Green is the pawn's, which no seat plays (`extra_colors`).
     (&["fist"], &[(1, "white"), (2, "black"), (3, "green")]),
     (
-        &["hex-7", "hex-9", "hex-11", "hex-13"],
+        &[
+            "hex-7", "hex-9", "hex-11", "hex-13", "hex-15", "hex-17", "hex-19",
+        ],
         &[(1, "red"), (2, "blue")],
     ),
     (&["othello", "reversi"], &[(1, "black"), (2, "white")]),

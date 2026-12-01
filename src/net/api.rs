@@ -26,10 +26,11 @@ use serde::{Deserialize, Deserializer, Serialize};
 /// 0164), which the pictures on the games' cards are drawn from (`card_pictures.rs`), and 1.36
 /// the signature of each build of this client the server offers (`ClientBuild::signature`),
 /// which the client's own update checks (`update::offer`), and 1.38 the details a view gives of
-/// a seat, each by its kind (`Position::view_details`, Bingle's ADR 0172).
+/// a seat, each by its kind (`Position::view_details`, Bingle's ADR 0172), and 1.42 the games no
+/// longer offered for a new game (`GameDef::withdrawn`, Bingle's ADR 0177).
 pub const API_VERSION: Version = Version {
     major: 1,
-    minor: 38,
+    minor: 42,
     patch: 0,
 };
 
@@ -480,6 +481,10 @@ pub struct GameDef {
     /// (API 1.17): [`CLIENT`] among them means it offers a look to fetch.
     #[serde(default, deserialize_with = "null_as_default")]
     pub clients: Vec<String>,
+    /// No longer offered for a new game (API 1.42, Bingle's ADR 0177): the games already made of it
+    /// play on, so it is listed to name them, and left out of the games to start.
+    #[serde(default)]
+    pub withdrawn: bool,
 }
 
 impl GameDef {
@@ -1769,8 +1774,13 @@ mod tests {
     #[test]
     fn a_server_must_share_the_major_and_have_at_least_the_minor() {
         use Compatibility::*;
-        assert_eq!(compatibility(Some("1.38.0")), Compatible);
-        assert_eq!(compatibility(Some("1.40.2")), Compatible);
+        assert_eq!(compatibility(Some("1.42.0")), Compatible);
+        assert_eq!(compatibility(Some("1.44.2")), Compatible);
+        assert_eq!(
+            compatibility(Some("1.41.0")),
+            ServerTooOld(Some("1.41.0".into())),
+            "1.41 does not say which games are withdrawn"
+        );
         assert_eq!(
             compatibility(Some("1.37.0")),
             ServerTooOld(Some("1.37.0".into())),
@@ -1940,7 +1950,7 @@ mod tests {
         assert!(Event::parse("not json").is_err());
     }
 
-    const SCHEMA: &str = include_str!("../../schema/bingle-api-1.38.0.schema.json");
+    const SCHEMA: &str = include_str!("../../schema/bingle-api-1.42.0.schema.json");
 
     fn schema() -> Value {
         serde_json::from_str(SCHEMA).expect("the schema is JSON")

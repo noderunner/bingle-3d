@@ -1287,6 +1287,33 @@
       ],
       "type": "object"
     },
+    "ClientDownloadRequest": {
+      "description": "clientDownloadRequest is POST /client/download's body.",
+      "properties": {
+        "file": {
+          "description": "File is the archive's name, as GET /client lists it.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "ClientDownloadResponse": {
+      "description": "clientDownloadResponse is POST /client/download's answer.",
+      "properties": {
+        "setup": {
+          "description": "Setup says the archive at URL holds the asker's setup file.",
+          "type": "boolean"
+        },
+        "url": {
+          "description": "URL is where to download the archive: one with the asker's setup file beside the program, good once within a minute, or the published archive for somebody the file would not name.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "url"
+      ],
+      "type": "object"
+    },
     "ClientFileInfo": {
       "description": "ClientFileInfo is one file of a client's.",
       "properties": {
@@ -1571,6 +1598,10 @@
         },
         "seat": {
           "type": "integer"
+        },
+        "seat_code": {
+          "description": "SeatCode is the six digits anybody not invited gives to take an open seat in an invite-only game (ADR 0173): its creator sends them with the link.",
+          "type": "string"
         },
         "status": {
           "type": "string"
@@ -2344,6 +2375,10 @@
         "version": {
           "description": "Version is the game implementation's semantic version; a version below 1.0.0 is a beta.",
           "type": "string"
+        },
+        "withdrawn": {
+          "description": "Withdrawn marks a game that is no longer offered for a new game, and that a list to choose from leaves out. Games of it already made play on, so it is still listed to name them.",
+          "type": "boolean"
         }
       },
       "required": [
@@ -2569,6 +2604,10 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "withdrawn": {
+          "description": "Withdrawn marks a game that is no longer offered for a new game; games of it already made play on.",
+          "type": "boolean"
         }
       },
       "required": [
@@ -2585,14 +2624,23 @@
       "type": "object"
     },
     "GamePersonView": {
-      "description": "GamePersonView is somebody invited, as a page shows them.",
+      "description": "GamePersonView is somebody a muster counts, as a page shows them: an account invited, or somebody else holding a seat (ADR 0175).",
       "properties": {
         "answered": {
           "description": "Answered says they have said which times they can make.",
           "type": "boolean"
         },
         "handle": {
+          "description": "Handle is an invited account's handle; empty for a seat holder.",
           "type": "string"
+        },
+        "name": {
+          "description": "Name is the name a seat holder with no invitation sits under.",
+          "type": "string"
+        },
+        "seated": {
+          "description": "Seated says they are counted for holding a seat, with no invitation: a guest who came with the seat code, say.",
+          "type": "boolean"
         },
         "status": {
           "type": "string"
@@ -2854,6 +2902,14 @@
         },
         "schedule": {
           "$ref": "#/$defs/GameScheduleView"
+        },
+        "seat_code": {
+          "description": "SeatCode is the code of an invite-only game, sent to its creator alone (ADR 0173).",
+          "type": "string"
+        },
+        "seat_code_needed": {
+          "description": "SeatCodeNeeded says the one asking must give seat_code to POST /games/{code}/join to take an open seat: it is an invite-only game, and they neither made it nor were invited.",
+          "type": "boolean"
         },
         "seats": {
           "items": {
@@ -3243,6 +3299,10 @@
         "seat": {
           "description": "Seat optionally asks for a particular open seat (a player already at the table keeps theirs).",
           "type": "integer"
+        },
+        "seat_code": {
+          "description": "SeatCode is the seat code of an invite-only game, needed to take an open seat there by anybody who neither made it nor was invited (ADR 0173).",
+          "type": "string"
         }
       },
       "required": [
@@ -5751,9 +5811,9 @@
   },
   "$id": "https://github.com/noderunner/bingle/docs/api.schema.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "description": "The requests, responses and WebSocket events of bingle's API, version 1.38.0. Generated from the Go types of the server: do not edit. Objects let unknown fields through: a client ignores those it does not know.",
+  "description": "The requests, responses and WebSocket events of bingle's API, version 1.42.0. Generated from the Go types of the server: do not edit. Objects let unknown fields through: a client ignores those it does not know.",
   "title": "Bingle API messages",
-  "x-api-version": "1.38.0",
+  "x-api-version": "1.42.0",
   "x-dm-events": {
     "badge": {
       "$ref": "#/$defs/BadgeEventData"
@@ -5829,6 +5889,9 @@
       "response": {
         "$ref": "#/$defs/ClientBuildsResponse"
       }
+    },
+    "GET /api/client/download/{ticket}": {
+      "media_type": "application/octet-stream"
     },
     "GET /api/client/files/{file}": {
       "media_type": "application/octet-stream"
@@ -5959,6 +6022,14 @@
     "POST /api/client/code": {
       "response": {
         "$ref": "#/$defs/ClientCode"
+      }
+    },
+    "POST /api/client/download": {
+      "request": {
+        "$ref": "#/$defs/ClientDownloadRequest"
+      },
+      "response": {
+        "$ref": "#/$defs/ClientDownloadResponse"
       }
     },
     "POST /api/client/setup": {
