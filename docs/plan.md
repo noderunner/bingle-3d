@@ -1547,6 +1547,59 @@ setup) show each game in play, drawn by the client with its own models and mater
   minerals, the card faces) still holds one frame up by 0.2 to 0.65 s while its mipmaps are made
   (`textures.rs`), as opening that game would. So the fallback, a pipeline step, is not needed.
 
+### A board that is a picture, with areas of any outline (2026-12-01)
+
+A game whose positions are places on a picture (a map) can be drawn as that: its look says
+`[board] on = "areas"` and gives the picture and each position's area (`[board.areas]`, look
+format 7). Nothing here knows any game: the server says which positions there are and how they
+touch, and where each is on a picture is the look's (Bingle's ADR 0124).
+
+- **The look** (`appearance::AreasLook`): `picture`, a material of the file's with an `albedo`
+  (PNG, JPEG or KTX2, as any texture); `size`, how wide and deep it lies on the table, in
+  metres, from 0.05 to 1.5 either way; `canvas`, the picture's width and height in the units
+  the areas are measured in (its pixels, say), the same shape as `size`, x to the right and y
+  towards the first seat from the picture's far left corner; and `at.<position id>`, each
+  area: its `outline` (a list of polygons, one or several, each a list of corners either way
+  round, hollows and all, 1,024 corners at the most), where its pieces `stand`, the `room` free round there (the radius
+  of the largest circle about `stand` inside the outline, or less), and, where the picture
+  does not show the area, a `plate`, a material it is drawn in.
+- **What is a problem of the look** (`Appearance::problems`; a server's look with one is left
+  out whole): `on = "areas"` without the areas or the areas without it, a picture that is no
+  material of the file's or has no `albedo`, a size out of range, a canvas of another shape
+  than the size, an outline that leaves the canvas, has fewer than three corners or more than
+  1,024, or crosses itself, pieces standing outside their area, more `room` than there is, a plate of no
+  material.
+- **The board** (`board::Surface::Areas`): a slab of the board's wood, a frame of it round
+  the picture, the picture lying on its top. It is as large as the look says, so it may be
+  wider than the 0.5 m a board of cells is held to (`MAX_SIZE`), and the camera frames it
+  from as far back as it needs. Its pieces are their models' own size (the full pitch,
+  `PITCH`; a piece's `size` says the rest), each position's standing where its area says
+  (`Layout::on_areas`). No lines, cells or coordinates are drawn, and no goal's edge.
+- **An area** is a flat mesh of its polygons (`areas::flat`, cut into triangles by ear
+  clipping, `areas::triangles`, so a hollow outline is cut as it is), unseen over the picture
+  or drawn in its plate's material: **a click anywhere inside its outline is a click on its
+  position, and nowhere else** (Bevy's mesh picking finds it on that mesh; `areas::holds`
+  says the same of a point, and a test holds the two together). A piece standing in an area
+  is a click on it too, as on any board. Each polygon of an area is an entity of its own with
+  the position's id, so a lit area is **lit along each of its own outlines**
+  (`highlight::Trace::Area`: a band as wide all along it, drawn in from its own sides by
+  `areas::inset`, where a cell's is drawn in towards its middle, and as wide and as high as a
+  full cell's whatever the area's size).
+- **An area for a position the game does not have** is not drawn and takes no click (a look
+  may hold more areas than one table uses). **A position the look gives no area** is a round
+  space on the wood beyond the picture's far side, in a row in the server's order
+  (`areas::spare`), the slab reaching round them: every game still draws, whatever its look
+  leaves out.
+- **Where a position is** is asked in one place, `Layout::of`, with the game's look; the board
+  keeps the layout it was built with (`Kit::layout`) and its systems read that, where each
+  made it again every time before.
+- Not built: `room` is read and checked and nothing is arranged by it yet (several pieces at
+  one position stand in a stack, as everywhere); a plate is flat, of no thickness to stand
+  on; nothing engraves or prints an area's name; the last move's ring is a cell's, round
+  where the pieces stand; and what lies beside the board (supplies, trays, bowls) is placed
+  round the slab as round any other, which a table of many seats round a wide picture may
+  want otherwise.
+
 ### After that
 
 - The rest of a game: clocks, undo and take-back requests, draw offers, chat, move list and replay;

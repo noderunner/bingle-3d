@@ -40,6 +40,7 @@ use bevy::picking::mesh_picking::ray_cast::SimplifiedMesh;
 use bevy::prelude::*;
 
 use crate::appearance::{self, Appearance, Appearances, Mark, PieceLook, PlayOn, Stands};
+use crate::areas::{self, Canvas};
 use crate::assets;
 use crate::drag::{Drag, Dragging, Source};
 use crate::hand::{BoardEdge, Carry, HandPlugin, Hands, Held, LIFT, PointerOnBoard, Rest, Route};
@@ -175,6 +176,11 @@ const MARK_RING: f32 = 0.2;
 const MARK_RING_HALF: f32 = 0.02;
 /// How far over the board a point a click lands on lies, so it is picked before the board.
 const POINT_RAISE: f32 = 0.0003;
+/// The wood round a picture board's picture (`Surface::Areas`), in pitches: a frame.
+const AREAS_MARGIN: f32 = 0.45;
+/// How far over the slab a picture board's picture lies: under its areas, which are where a
+/// cell's top would be.
+const PICTURE_LIFT: f32 = 0.0001;
 /// A portal opening on a point: a disc this far out from it, in pitches, as wide as a stone.
 const PORTAL_ON_POINT: f32 = 0.4;
 
@@ -192,6 +198,8 @@ pub enum Surface {
     Points,
     /// The table itself, with no board on it: the cells are there to click and light, unseen.
     Table(CellShape),
+    /// A picture on a slab, with an area of any outline for each position (`areas.rs`): a map.
+    Areas,
 }
 
 impl Surface {
@@ -199,6 +207,10 @@ impl Surface {
         match look.map(|l| l.board.on) {
             Some(PlayOn::Points) => Surface::Points,
             Some(PlayOn::Table) => Surface::Table(CellShape::of(board)),
+            // Only with its picture and areas: a look that leaves them out is drawn as cells.
+            Some(PlayOn::Areas) if look.is_some_and(|l| l.board.areas().is_some()) => {
+                Surface::Areas
+            }
             _ => Surface::Cells(CellShape::of(board)),
         }
     }
@@ -206,7 +218,7 @@ impl Surface {
     /// The height pieces stand on.
     pub fn height(self) -> f32 {
         match self {
-            Surface::Cells(_) => SURFACE,
+            Surface::Cells(_) | Surface::Areas => SURFACE,
             Surface::Points => BOARD_HEIGHT,
             Surface::Table(_) => 0.0,
         }
@@ -220,6 +232,8 @@ impl Surface {
                 1.0 / 3f32.sqrt()
             }
             Surface::Cells(CellShape::Spot) | Surface::Table(CellShape::Spot) => 0.3,
+            // What the picture does not hold is a round space beside it.
+            Surface::Areas => 0.3,
             Surface::Cells(_) | Surface::Table(_) => 0.5,
             Surface::Points => 0.4,
         }
@@ -232,6 +246,7 @@ impl Surface {
         let usual = match self {
             Surface::Points => POINTS_MARGIN,
             Surface::Cells(_) | Surface::Table(_) => MARGIN,
+            Surface::Areas => AREAS_MARGIN,
         };
         match self {
             Surface::Table(_) => usual,
@@ -246,6 +261,7 @@ impl Surface {
         let margin = match self {
             Surface::Cells(_) | Surface::Table(_) => self.reach(along) + MARGIN,
             Surface::Points => POINTS_MARGIN,
+            Surface::Areas => AREAS_MARGIN,
         };
         margin - RIM_RADIUS / pitch
     }
@@ -351,8 +367,15 @@ fn bounds(positions: &[BoardPosition]) -> (Vec2, Vec2) {
 impl Layout {
     /// A board's positions laid out on the table, each of its boards (`parts`) set apart from
     /// the next by `BOARDS_APART`, and the size of a cell that of the largest board alone: two
-    /// boards side by side are each as big as one would be.
-    pub fn of(board: &Board) -> Self {
+    /// boards side by side are each as big as one would be. Or, for a game whose look makes
+    /// its board a picture with areas (`Surface::Areas`), each where its area says its pieces
+    /// stand (`Layout::on_areas`). **The one place a game's positions are put on the table**:
+    /// whatever needs to know where one is asks here with the game's look, or reads the layout
+    /// the board was built with.
+    pub fn of(board: &Board, look: Option<&Appearance>) -> Self {
+        if let Some(areas) = look.and_then(|l| l.board.areas()) {
+            return Layout::on_areas(board, areas);
+        }
         if board.boards.len() < 2 {
             return Layout::new(&board.positions);
         }
@@ -393,6 +416,44 @@ impl Layout {
         let mut layout = Layout::spread(positions, (max - min + 1.0).max_element());
         layout.parts = vec![positions.iter().map(|p| p.id.clone()).collect()];
         layout
+    }
+
+    /// A picture board's positions: each where its area says its pieces stand, on the picture
+    /// as large as the look lays it (wider than `MAX_SIZE`, if it says), and one the look
+    /// gives no area in a row beyond the picture's far side (`areas::spare`), in the order the
+    /// server lists them. The pieces are their models' size (the full pitch), and the board is
+    /// one board, whatever the server's `boards`: the picture is the look's.
+    fn on_areas(board: &Board, look: &appearance::AreasLook) -> Self {
+        let canvas = Canvas::of(look);
+        let on_table = |v: Vec2| Vec3::new(v.x, 0.0, v.y);
+        let mut centres: HashMap<String, Vec3> = HashMap::new();
+        let mut spare: Vec<&str> = Vec::new();
+        for p in &board.positions {
+            match look.stand_of(&p.id) {
+                Some(stand) => {
+                    centres.insert(p.id.clone(), on_table(canvas.at(stand)));
+                }
+                None => spare.push(&p.id),
+            }
+        }
+        let row = areas::spare(&canvas, spare.len(), PITCH);
+        // What it covers either side of the table's middle, which the picture is centred on.
+        let reach = row
+            .iter()
+            .map(|at| at.abs() + PITCH / 2.0)
+            .fold(canvas.size / 2.0, Vec2::max);
+        centres.extend(
+            spare
+                .iter()
+                .zip(&row)
+                .map(|(id, at)| (id.to_string(), on_table(*at))),
+        );
+        Layout {
+            pitch: PITCH,
+            centres,
+            size: reach * 2.0,
+            parts: vec![board.positions.iter().map(|p| p.id.clone()).collect()],
+        }
     }
 
     /// `positions` on the table, centred on the origin, a cell as large as fits a board `span`
@@ -703,6 +764,8 @@ pub struct BesideBoard(pub Vec<Rect>);
 /// The meshes and materials of the board being shown.
 #[derive(Component)]
 struct Kit {
+    /// Where every position of the board is on the table, as it was built (`Layout::of`).
+    layout: Layout,
     /// The generic piece, and each kind the game's look gives a model, by its id.
     stone: PieceKit,
     pieces: HashMap<String, PieceKit>,
@@ -1335,7 +1398,6 @@ fn sync_board(
         for (old, ..) in &roots {
             commands.entity(old).despawn();
         }
-        let layout = Layout::of(&table.info.board);
         let Drawing {
             meshes,
             materials,
@@ -1352,6 +1414,7 @@ fn sync_board(
             wood: wood.0,
             woodwork: Vec::new(),
         };
+        let layout = Layout::of(&table.info.board, tools.look);
         let kit = build_board(&mut commands, &mut tools, table, &layout);
         commands.insert_resource(BoardEdge(kit.1.edge.clone()));
         commands.insert_resource(BoardOutline(kit.1.outline.clone()));
@@ -1392,7 +1455,7 @@ fn sync_board(
         return;
     };
 
-    let layout = Layout::of(&table.info.board);
+    let layout = &kit.layout;
     let shown: Vec<(Entity, &PieceAt)> = pieces.iter().map(|(e, at, ..)| (e, at)).collect();
     // Where the move just played was shown put down already: what arrives there is not dropped.
     let put: Vec<&str> = pieces
@@ -1415,7 +1478,7 @@ fn sync_board(
         &mut commands,
         root,
         kit,
-        &layout,
+        layout,
         (table, &wanted),
         &shown,
         Some(&put),
@@ -1448,7 +1511,7 @@ pub(crate) fn lay_picture(
     wood: &'static str,
     table: &Table,
 ) -> (Entity, Vec<Vec3>) {
-    let layout = Layout::of(&table.info.board);
+    let layout = Layout::of(&table.info.board, look);
     let mut tools = Tools {
         server,
         meshes,
@@ -2052,15 +2115,46 @@ fn build_board(
         .map(|c| Vec2::new(c.x, c.z))
         .collect();
     let corners = slab::cell_corners(shape, pitch);
+    // A picture board's picture and areas, and the positions it gives no area: round spaces
+    // beside it.
+    let pictured = tools
+        .look
+        .and_then(|l| l.board.areas())
+        .filter(|_| surface == Surface::Areas);
+    let spare: Vec<(&String, Vec2)> = pictured
+        .map(|areas| {
+            let mut spare: Vec<(&String, Vec2)> = layout
+                .centres
+                .iter()
+                .filter(|(id, _)| areas.stand_of(id).is_none())
+                .map(|(id, c)| (id, Vec2::new(c.x, c.z)))
+                .collect();
+            spare.sort_by(|a, b| a.0.cmp(b.0));
+            spare
+        })
+        .unwrap_or_default();
+    let spot_corners = slab::cell_corners(CellShape::Spot, pitch);
     // Where play is on a board of these positions' cells or points.
-    let playing_of = |centres: &[Vec2]| match surface {
-        Surface::Cells(_) | Surface::Table(_) => slab::hull(
+    let playing_of = |centres: &[Vec2]| match (surface, pictured) {
+        // The picture, and the round spaces beside it.
+        (Surface::Areas, Some(areas)) => slab::hull(
+            &Canvas::of(areas)
+                .corners()
+                .into_iter()
+                .chain(
+                    spare
+                        .iter()
+                        .flat_map(|(_, c)| spot_corners.iter().map(move |k| *c + *k)),
+                )
+                .collect::<Vec<_>>(),
+        ),
+        (Surface::Cells(_) | Surface::Table(_), _) => slab::hull(
             &centres
                 .iter()
                 .flat_map(|c| corners.iter().map(move |k| *c + *k))
                 .collect::<Vec<_>>(),
         ),
-        Surface::Points => slab::hull(centres),
+        (Surface::Points | Surface::Areas, _) => slab::hull(centres),
     };
     // Each board's own centres: one board for most games, two side by side for Alice chess's.
     let boards: Vec<Vec<Vec2>> = layout
@@ -2078,7 +2172,9 @@ fn build_board(
     let playing = playing_of(&centres);
     let margin = surface.margin(tools.look);
     let outline = match surface {
-        Surface::Cells(_) | Surface::Points => slab::grown(&playing, pitch * margin, 6),
+        Surface::Cells(_) | Surface::Points | Surface::Areas => {
+            slab::grown(&playing, pitch * margin, 6)
+        }
         // No board: what stands round it (the supply) and the camera keep to the middle of the
         // table, where play is, however far its positions reach.
         Surface::Table(_) => slab::grown(
@@ -2092,7 +2188,11 @@ fn build_board(
         radius: RIM_RADIUS,
         steps: 5,
     };
-    let strips = goal_strips(&table.info, layout, shape);
+    // A goal's edge is found along its cells' outer sides, which a picture's areas have none of.
+    let strips = match surface {
+        Surface::Areas => Vec::new(),
+        _ => goal_strips(&table.info, layout, shape),
+    };
     let on_table = matches!(surface, Surface::Table(_));
     // A slab of wood for each board, with its own margin and rounded rim.
     let slabs: Vec<Vec<(Vec2, Vec2)>> = match boards.len() {
@@ -2265,6 +2365,86 @@ fn build_board(
                     Cell { id: id.clone() },
                     lit.clone(),
                     Spot(id.clone()),
+                    Pickable::default(),
+                    ChildOf(root),
+                ));
+            }
+        }
+        Surface::Areas => {
+            let areas = pictured.expect("a board on areas has them");
+            let canvas = Canvas::of(areas);
+            // The picture, on the slab's top, the board's wood round it.
+            if let Some(spec) = tools.look.and_then(|l| l.materials.get(&areas.picture)) {
+                let material = tools.material(&spec.clone());
+                commands.spawn((
+                    Name::new("Picture"),
+                    Mesh3d(
+                        tools
+                            .meshes
+                            .add(areas::picture(&canvas, BOARD_HEIGHT + PICTURE_LIFT)),
+                    ),
+                    MeshMaterial3d(material),
+                    ChildOf(root),
+                ));
+            }
+            // Each position's area a click lands on anywhere inside its outline, and nowhere
+            // else: unseen over the picture, or a thin plate of its own where the look says. A
+            // polygon each, so each is lit along its own outline (`highlight.rs`), all of an
+            // area's with it. An area the game has no position for is not drawn.
+            let unseen = tools.materials.add(StandardMaterial {
+                base_color: Color::NONE,
+                alpha_mode: AlphaMode::Blend,
+                unlit: true,
+                ..default()
+            });
+            let at = Vec3::Y * BOARD_HEIGHT;
+            for (id, area) in &areas.at {
+                if !layout.centres.contains_key(id) {
+                    continue;
+                }
+                let plate = tools
+                    .look
+                    .and_then(|l| l.material(area.plate.as_ref()))
+                    .cloned()
+                    .map(|spec| tools.material(&spec));
+                for polygon in &area.outline {
+                    let polygon = canvas.outline(polygon);
+                    // One that cannot be cut into triangles (a problem of the look) is not
+                    // drawn: there is nothing to find a click on.
+                    if !areas::sound(&polygon) {
+                        continue;
+                    }
+                    let mesh = areas::flat(std::slice::from_ref(&polygon), CELL_HEIGHT);
+                    commands.spawn((
+                        Name::new(format!("Area {id}")),
+                        Mesh3d(tools.meshes.add(look::world_uvs(mesh, at))),
+                        MeshMaterial3d(plate.clone().unwrap_or_else(|| unseen.clone())),
+                        Transform::from_translation(at),
+                        Cell { id: id.clone() },
+                        Outline::area(polygon, CELL_HEIGHT),
+                        Spot(id.clone()),
+                        Pickable::default(),
+                        ChildOf(root),
+                    ));
+                }
+            }
+            // A position the look gives no area: a round space on the wood beside the picture,
+            // as on any board of spots.
+            let spot = CellShape::Spot.mesh(pitch, CELL_SCALE, CELL_HEIGHT);
+            let lit = Outline::space(
+                slab::cell_corners(CellShape::Spot, pitch * CELL_SCALE),
+                CELL_HEIGHT,
+            );
+            for (id, centre) in &spare {
+                let at = Vec3::new(centre.x, BOARD_HEIGHT, centre.y);
+                commands.spawn((
+                    Name::new(format!("Cell {id}")),
+                    Mesh3d(tools.meshes.add(look::world_uvs(spot.clone(), at))),
+                    MeshMaterial3d(wood.clone()),
+                    Transform::from_translation(at),
+                    Cell { id: (*id).clone() },
+                    lit.clone(),
+                    Spot((*id).clone()),
                     Pickable::default(),
                     ChildOf(root),
                 ));
@@ -2939,8 +3119,10 @@ fn build_board(
         Surface::Cells(shape) | Surface::Table(shape) => {
             slab::cell_corners(shape, pitch * CELL_SCALE)
         }
+        Surface::Areas => slab::cell_corners(CellShape::Spot, pitch * CELL_SCALE),
     });
     let kit = Kit {
+        layout: layout.clone(),
         portal,
         edge: playing,
         outline: edge,
@@ -3391,13 +3573,13 @@ fn line_aim(
     mut aim: ResMut<LineAim>,
 ) {
     let wanted = (|| {
-        let table = watch.table.as_ref()?;
+        watch.table.as_ref()?;
         let lines = watch.turn.as_ref()?.lines();
         let at = hovering.0.as_deref()?;
         let kit = roots.single().ok()?;
         let (hit, eye) = pointer.0?;
         let on = crate::hand::on_surface(hit, eye, kit.surface);
-        let layout = Layout::of(&table.info.board);
+        let layout = &kit.layout;
         let centre = |c: &str| layout.centres.get(c).map(|v| (v.x, v.z));
         crate::play::nearest_line(&lines, at, (on.x, on.z), centre).cloned()
     })();
@@ -3492,7 +3674,7 @@ fn show_turn(
         }
     }
 
-    let layout = Layout::of(&table.info.board);
+    let layout = &kit.layout;
     let cells = &table.state.state.cells;
     let tints = table.state.state.tints();
     // The position as the move being built leaves it, so what it puts down stands on what will be
@@ -4193,7 +4375,7 @@ fn bowl_stones(
     };
     let yours = table.yours().map_or("", |s| s.color.as_str());
     let placing = placing_color(table);
-    let layout = Layout::of(&table.info.board);
+    let layout = &kit.layout;
     let cells = &table.state.state.cells;
     let mut take = |found: &dyn Fn(&FromBowl) -> bool| -> Option<(Entity, FromBowl)> {
         let i = left.iter().position(|(_, f)| found(f))?;
@@ -4554,7 +4736,7 @@ fn show_tints(
     if kit.tints.is_empty() && kit.stock.is_none() {
         return;
     }
-    let layout = Layout::of(&table.info.board);
+    let layout = &kit.layout;
     let tints = table.state.state.tints();
     // What the view stamps is what it points out, the preview's while a move is built (a line
     // the move makes, to be removed next); what it lays is the board's own (terrain),
@@ -4841,7 +5023,7 @@ fn show_fences(
     let Some(fence) = kit.fences.as_ref() else {
         return;
     };
-    let layout = Layout::of(&table.info.board);
+    let layout = &kit.layout;
     let turn = watch.turn.as_ref();
     // A game just opened shows its walls as they stand, without dropping each in.
     let opened = *room != table.room_code;
@@ -4855,7 +5037,7 @@ fn show_fences(
             let cell = s.to.as_deref().or(s.from.as_deref())?;
             s.gestures
                 .iter()
-                .find_map(|g| kit.fence_on(&layout, cell, &g.value))
+                .find_map(|g| kit.fence_on(layout, cell, &g.value))
         })
     });
     let taken = turn.and_then(Turn::taken);
@@ -4923,7 +5105,7 @@ fn show_fences(
         .state
         .walls()
         .iter()
-        .filter_map(|(a, b)| Some((crate::fences::key(a, b), kit.fence_between(&layout, a, b)?)))
+        .filter_map(|(a, b)| Some((crate::fences::key(a, b), kit.fence_between(layout, a, b)?)))
         .collect();
     let mut have: Vec<&str> = Vec::new();
     for (entity, wall) in &walls {
@@ -4977,16 +5159,16 @@ fn fence_aim(
     mut ghosts: Query<(&mut Transform, &mut Visibility), With<FenceGhost>>,
 ) {
     let places: Vec<(Gesture, Transform)> = (|| {
-        let table = watch.table.as_ref()?;
+        watch.table.as_ref()?;
         let turn = watch.turn.as_ref()?;
         let kit = roots.single().ok()?;
         let taken = turn.taken()?;
         let cell = turn.gestures.iter().rev().find(|g| g.is_pos())?;
-        let layout = Layout::of(&table.info.board);
+        let layout = &kit.layout;
         Some(
             taken
                 .into_iter()
-                .filter_map(|g| Some((g.clone(), kit.fence_on(&layout, &cell.value, &g.value)?.1)))
+                .filter_map(|g| Some((g.clone(), kit.fence_on(layout, &cell.value, &g.value)?.1)))
                 .collect(),
         )
     })()
@@ -9576,6 +9758,398 @@ tint = [0.7, 0.6, 0.4]
             assert_eq!(piles(&mut app).len(), 3);
         }
 
+        /// The made-up picture board (`areas::MADE_UP`): a picture 8 by 8 lying 0.8 m across.
+        fn with_map_look() -> App {
+            let mut app = app();
+            let look = Appearance::parse(areas::MADE_UP).unwrap();
+            assert!(look.problems().is_empty(), "{:?}", look.problems());
+            app.insert_resource(Appearances(vec![look]));
+            app
+        }
+
+        /// Its game, with these positions as the server gives a board of no shape: in a row.
+        fn map_table(positions: &[&str], cells: &[(&str, &[(&str, &str)])]) -> Table {
+            let mut t = grid_table("t-map", cells);
+            t.info.board.kind = "explicit".into();
+            t.info.board.positions = positions
+                .iter()
+                .enumerate()
+                .map(|(i, id)| pos(id, i as f32, 0.0))
+                .collect();
+            t
+        }
+
+        /// The meshes drawn under a name, each with its material.
+        fn named(app: &mut App, name: &str) -> Vec<(Handle<Mesh>, Handle<StandardMaterial>)> {
+            let mut q = app
+                .world_mut()
+                .query::<(&Name, &Mesh3d, &MeshMaterial3d<StandardMaterial>)>();
+            q.iter(app.world())
+                .filter(|(n, ..)| n.as_str() == name)
+                .map(|(_, mesh, material)| (mesh.0.clone(), material.0.clone()))
+                .collect()
+        }
+
+        /// Where a point of the made-up picture is on the table.
+        fn on_map(x: f32, y: f32) -> Vec2 {
+            (Vec2::new(x, y) / 8.0 - 0.5) * 0.8
+        }
+
+        /// What a ray straight down on the table at `at` meets of the board's positions: each
+        /// cell (an area, or a round space) with a face of its mesh under the point, as it is
+        /// drawn, that a click is found on.
+        fn cells_under(app: &mut App, at: Vec2) -> Vec<(Entity, String)> {
+            use bevy::mesh::{Indices, VertexAttributeValues};
+            let mut q = app
+                .world_mut()
+                .query_filtered::<(Entity, &Spot, &Mesh3d, &Transform), (With<Cell>, With<Pickable>)>();
+            let found: Vec<(Entity, String, Handle<Mesh>, Transform)> = q
+                .iter(app.world())
+                .map(|(e, spot, mesh, t)| (e, spot.0.clone(), mesh.0.clone(), *t))
+                .collect();
+            let meshes = app.world().resource::<Assets<Mesh>>();
+            let mut out: Vec<(Entity, String)> = found
+                .into_iter()
+                .filter(|(_, _, mesh, t)| {
+                    let mesh = meshes.get(mesh).expect("its mesh");
+                    let Some(VertexAttributeValues::Float32x3(positions)) =
+                        mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+                    else {
+                        panic!("positions");
+                    };
+                    let Some(Indices::U32(indices)) = mesh.indices() else {
+                        panic!("indices");
+                    };
+                    indices.chunks(3).any(|i| {
+                        let [a, b, c] = [0, 1, 2]
+                            .map(|k| t.transform_point(Vec3::from_array(positions[i[k] as usize])));
+                        // A face looking up, the point within its three sides.
+                        (b - a).cross(c - a).y > 0.0
+                            && [(a, b), (b, c), (c, a)]
+                                .iter()
+                                .all(|(u, v)| (v.xz() - u.xz()).perp_dot(at - u.xz()) <= 0.0)
+                    })
+                })
+                .map(|(e, id, ..)| (e, id))
+                .collect();
+            out.sort_by(|a, b| a.1.cmp(&b.1));
+            out
+        }
+
+        #[test]
+        fn a_picture_board_is_a_picture_on_a_slab_with_each_positions_pieces_where_its_area_says() {
+            use bevy::mesh::VertexAttributeValues;
+            let mut app = with_map_look();
+            let cells: &[(&str, &[(&str, &str)])] = &[
+                ("hook", &[("stone", "white")]),
+                ("isles", &[("stone", "black")]),
+                ("shoal", &[("stone", "white")]),
+            ];
+            app.world_mut().resource_mut::<WatchStatus>().table =
+                Some(map_table(&["hook", "isles", "shoal"], cells));
+            app.update();
+            // A slab of the board's wood, and on it the picture: no lines, no cells cut.
+            assert!(named(&mut app, "Lines").is_empty());
+            let [(slab, wood)] = &named(&mut app, "Board")[..] else {
+                panic!("one slab");
+            };
+            let [(picture, shows)] = &named(&mut app, "Picture")[..] else {
+                panic!("one picture");
+            };
+            let materials = app.world().resource::<Assets<StandardMaterial>>();
+            assert!(
+                materials.get(shows).unwrap().base_color_texture.is_some(),
+                "the look's picture"
+            );
+            assert_ne!(shows, wood, "on the board's wood, not in place of it");
+            let meshes = app.world().resource::<Assets<Mesh>>();
+            let span = |mesh: &Handle<Mesh>| {
+                let Some(VertexAttributeValues::Float32x3(positions)) = meshes
+                    .get(mesh)
+                    .unwrap()
+                    .attribute(Mesh::ATTRIBUTE_POSITION)
+                else {
+                    panic!("positions");
+                };
+                positions.iter().fold(
+                    (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY)),
+                    |(lo, hi), p| (lo.min(Vec3::from_array(*p)), hi.max(Vec3::from_array(*p))),
+                )
+            };
+            // The picture as large as the look lays it, wider than a board of cells is ever
+            // made, lying just on the slab's top, under where the pieces stand.
+            let (lo, hi) = span(picture);
+            assert!(lo.distance(Vec3::new(-0.4, BOARD_HEIGHT + PICTURE_LIFT, -0.4)) < 1e-6);
+            assert!(hi.distance(Vec3::new(0.4, BOARD_HEIGHT + PICTURE_LIFT, 0.4)) < 1e-6);
+            assert!(hi.x - lo.x > MAX_SIZE && hi.y < SURFACE);
+            // The wood reaches round it, on every side.
+            let (wood_lo, wood_hi) = span(slab);
+            assert!(wood_lo.x < lo.x - 0.005 && wood_hi.x > hi.x + 0.005);
+            assert!(wood_lo.z < lo.z - 0.005 && wood_hi.z > hi.z + 0.005);
+            assert_eq!(wood_hi.y, BOARD_HEIGHT);
+
+            // Each position's pieces stand where its area says, at their models' own size.
+            let shown = drawn(&mut app);
+            let stands = |cell: &str| shown[&(cell.to_string(), 0)].1;
+            let on = |cell: &str| stands(cell).translation.xz();
+            assert!(
+                on("hook").distance(on_map(1.0, 1.0)) < 1e-6,
+                "{}",
+                on("hook")
+            );
+            assert!(
+                on("isles").distance(on_map(6.5, 1.0)) < 1e-6,
+                "{}",
+                on("isles")
+            );
+            let stone = assets::model_span(look::PIECE_MODEL).unwrap();
+            for cell in ["hook", "isles", "shoal"] {
+                let at = stands(cell);
+                // A stone lies loose, a few parts in a hundred larger or smaller than its
+                // model: its foot is on the picture.
+                assert!((at.scale.x - 1.0).abs() < 0.05, "{cell}: {}", at.scale);
+                assert!((at.translation.y + stone.0 * at.scale.y - SURFACE).abs() < 1e-6);
+            }
+            let mut footing = app.world_mut().query::<&Footing>();
+            assert_eq!(footing.single(app.world()).unwrap().pitch, PITCH);
+            // The position the look gives no area: beyond the picture's far side, in the
+            // middle, on the slab, which reaches round it too.
+            let spare = on("shoal");
+            assert!(
+                spare.x.abs() < 1e-6 && spare.y < -0.4 - 0.3 * PITCH,
+                "{spare}"
+            );
+            assert!(wood_lo.z < spare.y - 0.3 * PITCH);
+            let outline = &app.world().resource::<BoardOutline>().0;
+            assert!(outline.iter().any(|p| p.y < spare.y - 0.3 * PITCH));
+            assert!(outline.iter().any(|p| p.x > 0.4) && outline.iter().any(|p| p.x < -0.4));
+
+            // The camera is told of the whole of it.
+            let built: Vec<BoardBuilt> = app
+                .world_mut()
+                .resource_mut::<Messages<BoardBuilt>>()
+                .drain()
+                .collect();
+            assert_eq!(built.len(), 1);
+            assert!(
+                built[0].size.x >= 0.8 && built[0].size.y >= 0.8,
+                "{:?}",
+                built[0]
+            );
+            assert!(
+                crate::camera::OrbitCamera::radius_to_frame(built[0].size)
+                    > crate::camera::OrbitCamera::radius_to_frame(Vec2::splat(MAX_SIZE)),
+                "framed from farther back than any board of cells"
+            );
+        }
+
+        #[test]
+        fn a_click_anywhere_inside_an_areas_outline_is_its_positions_and_nowhere_else() {
+            use crate::highlight::Trace;
+            use bevy::picking::backend::HitData;
+            use bevy::picking::events::{Pointer, PointerPress};
+            use bevy::picking::pointer::{
+                Location, PointerAction, PointerButton, PointerId, PointerInput,
+            };
+            let mut app = with_map_look();
+            app.add_plugins(crate::drag::DragPlugin)
+                .insert_resource(crate::net::Net::for_test().0)
+                .init_resource::<bevy::picking::hover::HoverMap>();
+            let mut table = map_table(&["hook", "isles", "shoal"], &[]);
+            table.game.seats = vec![crate::net::api::GameSeat {
+                seat: 1,
+                color: "white".into(),
+                name: "Ana".into(),
+                bot: String::new(),
+                yours: true,
+            }];
+            app.world_mut().resource_mut::<WatchStatus>().table = Some(table);
+            app.update();
+
+            // A polygon each: the hook's one, the isles' two, and the round space of the
+            // position with no area. None for the area of a position the game does not have.
+            let mut q = app.world_mut().query::<(&Cell, &Outline, &Name)>();
+            let mut cells: Vec<(String, Trace, String)> = q
+                .iter(app.world())
+                .map(|(c, o, n)| (c.id.clone(), o.trace, n.to_string()))
+                .collect();
+            cells.sort_by(|a, b| a.0.cmp(&b.0));
+            assert_eq!(
+                cells,
+                [
+                    ("hook", Trace::Area, "Area hook"),
+                    ("isles", Trace::Area, "Area isles"),
+                    ("isles", Trace::Area, "Area isles"),
+                    ("shoal", Trace::Space, "Cell shoal"),
+                ]
+                .map(|(id, trace, name)| (id.to_string(), trace, name.to_string()))
+            );
+
+            let under = |app: &mut App, x: f32, y: f32| -> Vec<String> {
+                cells_under(app, on_map(x, y))
+                    .into_iter()
+                    .map(|(_, id)| id)
+                    .collect()
+            };
+            // Both arms of the hook and its corner; its notch, inside the box round it, is
+            // nobody's.
+            for (x, y) in [(3.5, 0.5), (0.5, 3.5), (1.0, 1.0), (1.9, 3.9), (3.9, 1.9)] {
+                assert_eq!(under(&mut app, x, y), ["hook"], "({x}, {y})");
+            }
+            assert!(under(&mut app, 3.0, 3.0).is_empty(), "the hook's notch");
+            assert!(
+                under(&mut app, 2.1, 2.1).is_empty(),
+                "just inside its notch"
+            );
+            // Either polygon of the isles, and not the water between them or beside them.
+            assert_eq!(under(&mut app, 5.5, 1.0), ["isles"]);
+            assert_eq!(under(&mut app, 7.0, 4.0), ["isles"]);
+            assert!(under(&mut app, 7.0, 2.5).is_empty());
+            assert!(under(&mut app, 5.5, 4.0).is_empty());
+            // The area of a position the game does not have takes no click, though the look
+            // draws one there; nor does the picture where no area is.
+            assert!(under(&mut app, 1.0, 7.0).is_empty(), "nowhere");
+            assert!(under(&mut app, 6.0, 7.0).is_empty(), "open picture");
+            // The round space beyond the picture is its position's.
+            let spare = drawn_centre(&mut app, "shoal");
+            assert_eq!(
+                cells_under(&mut app, spare)
+                    .into_iter()
+                    .map(|(_, id)| id)
+                    .collect::<Vec<_>>(),
+                ["shoal"]
+            );
+
+            // A click there (a press and a release on what the pointer is over) is the
+            // position's gesture, whichever of an area's polygons it lands on, far from where
+            // its pieces stand.
+            let nowhere = Location {
+                target: bevy::camera::NormalizedRenderTarget::None {
+                    width: 1,
+                    height: 1,
+                },
+                position: Vec2::ZERO,
+            };
+            let click = |app: &mut App, at: Vec2| {
+                let options = ["hook", "isles", "shoal"]
+                    .iter()
+                    .map(|c| {
+                        let mut o = option(&[("pos", c)], None);
+                        o.to = Some(c.to_string());
+                        o.notation = format!("to {c}");
+                        o
+                    })
+                    .collect();
+                app.world_mut().resource_mut::<WatchStatus>().turn = Some(tak_turn(options));
+                app.update();
+                let [(entity, id)] = &cells_under(app, at)[..] else {
+                    panic!("one position under {at}");
+                };
+                // The pointer over it, as `play::on_over` has it from the entity's `Spot`.
+                app.world_mut().resource_mut::<Hovering>().0 = Some(id.clone());
+                app.world_mut().trigger(PointerPress {
+                    entity: *entity,
+                    pointer: Pointer::new(PointerId::Mouse, nowhere.clone()),
+                    button: PointerButton::Primary,
+                    hit: HitData::new(Entity::PLACEHOLDER, 0.0, None, None),
+                    count: 1,
+                });
+                app.update();
+                app.world_mut().write_message(PointerInput::new(
+                    PointerId::Mouse,
+                    nowhere.clone(),
+                    PointerAction::Release(PointerButton::Primary),
+                ));
+                app.update();
+                // The one gesture is the whole selection, which is made.
+                let watch = app.world().resource::<WatchStatus>();
+                watch.turn.as_ref().expect("a turn").made_notations()
+            };
+            assert_eq!(click(&mut app, on_map(0.5, 3.5)), ["to hook"]);
+            assert_eq!(click(&mut app, on_map(7.5, 4.5)), ["to isles"]);
+            assert_eq!(click(&mut app, on_map(5.5, 0.5)), ["to isles"]);
+            assert_eq!(click(&mut app, spare), ["to shoal"]);
+        }
+
+        /// Where a position's pieces stand on the table, as the board was built.
+        fn drawn_centre(app: &mut App, cell: &str) -> Vec2 {
+            let mut kits = app.world_mut().query::<&Kit>();
+            kits.single(app.world()).unwrap().layout.centres[cell].xz()
+        }
+
+        #[test]
+        fn a_lit_area_is_lit_along_each_of_its_outlines_and_a_plate_is_drawn_where_the_look_says() {
+            use crate::highlight::Trace;
+            let mut app = with_map_look();
+            // This time the game has the position the look draws as a plate, and not the one
+            // it gives no area.
+            let mut table = map_table(&["hook", "isles", "nowhere"], &[]);
+            table.game.seats = vec![crate::net::api::GameSeat {
+                seat: 1,
+                color: "white".into(),
+                name: "Ana".into(),
+                bot: String::new(),
+                yours: true,
+            }];
+            app.world_mut().resource_mut::<WatchStatus>().table = Some(table);
+            app.update();
+            let mut q = app.world_mut().query::<(
+                &Cell,
+                &MeshMaterial3d<StandardMaterial>,
+                &Outline,
+                &Transform,
+            )>();
+            let cells: Vec<(String, Handle<StandardMaterial>, Outline, Transform)> = q
+                .iter(app.world())
+                .map(|(c, m, o, t)| (c.id.clone(), m.0.clone(), o.clone(), *t))
+                .collect();
+            assert_eq!(cells.len(), 4, "no round space: every position has an area");
+            let materials = app.world().resource::<Assets<StandardMaterial>>();
+            for (id, material, outline, at) in &cells {
+                let made = materials.get(material).unwrap();
+                // Unseen over the picture, but the plate, which is the look's material.
+                if id == "nowhere" {
+                    assert_eq!(made.base_color, Color::srgb(0.2, 0.2, 0.25));
+                } else {
+                    assert_eq!(made.base_color.alpha(), 0.0, "{id}");
+                }
+                // Its outline is its polygon on the table, at the height its mesh is drawn:
+                // where a cell's top would be, which is where the pieces stand.
+                assert_eq!(outline.trace, Trace::Area);
+                assert!((at.translation.y + outline.top - SURFACE).abs() < 1e-7);
+                assert!(
+                    at.translation.xz().length() < 1e-9,
+                    "in the board's own space"
+                );
+            }
+            let outline_of = |id: &str| -> Vec<Vec<Vec2>> {
+                let mut found: Vec<Vec<Vec2>> = cells
+                    .iter()
+                    .filter(|(c, ..)| c == id)
+                    .map(|(_, _, o, _)| o.corners.clone())
+                    .collect();
+                found.sort_by(|a, b| a[0].y.total_cmp(&b[0].y));
+                found
+            };
+            let corners = |list: &[[f32; 2]]| -> Vec<Vec2> {
+                list.iter().map(|[x, y]| on_map(*x, *y)).collect()
+            };
+            assert_eq!(
+                outline_of("isles"),
+                [
+                    corners(&[[5.0, 0.0], [8.0, 0.0], [8.0, 2.0], [5.0, 2.0]]),
+                    corners(&[[6.0, 3.0], [8.0, 3.0], [8.0, 5.0], [6.0, 5.0]]),
+                ]
+            );
+            // A click may be taken on the isles: both its polygons are lit, and nothing else.
+            let mut to_isles = option(&[("pos", "isles")], None);
+            to_isles.to = Some("isles".into());
+            app.world_mut().resource_mut::<WatchStatus>().turn = Some(tak_turn(vec![to_isles]));
+            app.world_mut().resource_mut::<ShowLegalMoves>().0 = true;
+            app.update();
+            assert_eq!(lit_now(&mut app), ["isles", "isles"]);
+        }
+
         #[test]
         fn a_game_with_no_board_has_its_cells_unseen_on_the_table_and_raised_by_a_stack() {
             let mut app = with_table_look();
@@ -10432,7 +11006,7 @@ piece = "ring"
     fn boards_side_by_side_are_laid_apart_each_as_large_as_one_alone() {
         // Two boards of 12 files: together 24 would be made smaller to fit, each alone is not.
         let (a, b) = (files(0, 12, 8), files(12, 12, 8));
-        let layout = Layout::of(&board_of(&[&a, &b]));
+        let layout = Layout::of(&board_of(&[&a, &b]), None);
         assert_eq!(layout.pitch, Layout::new(&a).pitch);
         assert!(layout.pitch > Layout::new(&[a.clone(), b.clone()].concat()).pitch);
         assert_eq!(layout.parts.len(), 2);
@@ -10448,10 +11022,13 @@ piece = "ring"
         assert!((layout.size.x - width).abs() < 1e-5, "{}", layout.size.x);
 
         // One board, or none listed, is laid out as its positions are.
-        let one = Layout::of(&Board {
-            boards: vec![],
-            ..board_of(&[&a, &b])
-        });
+        let one = Layout::of(
+            &Board {
+                boards: vec![],
+                ..board_of(&[&a, &b])
+            },
+            None,
+        );
         assert_eq!(one, Layout::new(&[a.clone(), b.clone()].concat()));
         assert_eq!(one.parts.len(), 1);
     }

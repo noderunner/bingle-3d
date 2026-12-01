@@ -114,6 +114,9 @@ pub enum Trace {
     Space,
     /// A point where lines cross: a ring so small it reads as a dot.
     Point,
+    /// An area of any outline (`areas.rs`): its edge is traced as a space's is, by a band as
+    /// wide all along it, whatever its shape and however large it is.
+    Area,
 }
 
 /// A point's ring: how far out from the crossing, in pitches.
@@ -128,6 +131,10 @@ const POINT_RISE: f32 = 1.6;
 /// About how far apart the streaks are round an outline, in metres; a point has a few.
 const STREAK_SPACING: f32 = 0.006;
 const POINT_STREAKS: u32 = 4;
+/// How wide an area's ring is and how high its streaks rise, in metres: those of a space of the
+/// full pitch, since an area has no one width to take a share of.
+const AREA_BAND: f32 = 0.0045;
+const AREA_RISE: f32 = 0.008;
 /// How far over the top the ring lies, so it is not lost in it.
 const RING_LIFT: f32 = 0.00015;
 
@@ -152,6 +159,15 @@ impl Outline {
         }
     }
 
+    /// An area's outline, of any shape, its corners where they are in its entity's space.
+    pub fn area(corners: Vec<Vec2>, top: f32) -> Self {
+        Outline {
+            corners,
+            top,
+            trace: Trace::Area,
+        }
+    }
+
     /// How far its edge is from its middle, at the nearest.
     pub fn inradius(&self) -> f32 {
         let n = self.corners.len();
@@ -170,14 +186,31 @@ impl Outline {
         match self.trace {
             Trace::Space => (r * SPACE_BAND, r * SPACE_RISE),
             Trace::Point => (r * POINT_BAND, r * POINT_RISE),
+            Trace::Area => (AREA_BAND, AREA_RISE),
         }
     }
 
     /// How many streaks rise round it.
     pub fn streaks(&self) -> u32 {
         match self.trace {
-            Trace::Space => ((perimeter(&self.corners) / STREAK_SPACING).round() as u32).max(6),
+            Trace::Space | Trace::Area => {
+                ((perimeter(&self.corners) / STREAK_SPACING).round() as u32).max(6)
+            }
             Trace::Point => POINT_STREAKS,
+        }
+    }
+
+    /// The inner side of its ring, corner for corner: drawn in towards the middle, so for a
+    /// regular outline the band is as wide all round; an area's is drawn in from its own sides
+    /// (`areas::inset`), since its middle is nowhere in particular.
+    fn drawn_in(&self) -> Vec<Vec2> {
+        let (band, _) = self.band_and_rise();
+        match self.trace {
+            Trace::Area => crate::areas::inset(&self.corners, band),
+            Trace::Space | Trace::Point => {
+                let inner = 1.0 - band / self.inradius().max(f32::EPSILON);
+                self.corners.iter().map(|c| *c * inner).collect()
+            }
         }
     }
 
@@ -259,25 +292,20 @@ pub(crate) fn strip(n: usize) -> Vec<u32> {
 }
 
 /// The ring: a band lying on the top just inside the edge, its `v` 0 at the edge and 1 at its
-/// inner side `band` in. The corners are drawn in towards the middle, so for a regular outline
-/// the band is as wide all round.
+/// inner side `band` in (`Outline::drawn_in`).
 pub fn ring(outline: &Outline) -> Mesh {
-    let (band, _) = outline.band_and_rise();
-    let inner = 1.0 - band / outline.inradius().max(f32::EPSILON);
+    let inner = outline.drawn_in();
     let y = outline.top + RING_LIFT;
     let walked = walk(&outline.corners, outline.streaks());
     let n = walked.len();
     let rows = walked
         .into_iter()
-        .flat_map(|(c, u, share)| {
+        .enumerate()
+        .flat_map(|(i, (c, u, share))| {
+            let d = inner[i % inner.len()];
             [
                 (Vec3::new(c.x, y, c.y), Vec3::Y, [u, 0.0], [share, 0.0]),
-                (
-                    Vec3::new(c.x * inner, y, c.y * inner),
-                    Vec3::Y,
-                    [u, 1.0],
-                    [share, 0.0],
-                ),
+                (Vec3::new(d.x, y, d.y), Vec3::Y, [u, 1.0], [share, 0.0]),
             ]
         })
         .collect();
@@ -350,7 +378,7 @@ impl Glow {
         };
         let (at, width) = match trace {
             // A little in from the edge, a tenth of the band wide.
-            Trace::Space => (0.08, 0.1),
+            Trace::Space | Trace::Area => (0.08, 0.1),
             Trace::Point => (0.5, 0.45),
         };
         Glow {
@@ -425,8 +453,18 @@ struct Effects {
     meshes: HashMap<OutlineKey, [Handle<Mesh>; 2]>,
 }
 
-/// Each kind of outline, in the order of `Effects::glow`.
+/// Each kind of outline the glow is tuned for, in the order of `Effects::glow`.
 const TRACES: [Trace; 2] = [Trace::Space, Trace::Point];
+
+impl Trace {
+    /// The kind of outline its glow is tuned as: an area's as a space's.
+    fn tuned_as(self) -> usize {
+        match self {
+            Trace::Space | Trace::Area => 0,
+            Trace::Point => 1,
+        }
+    }
+}
 
 /// What an effect has drawn on a lit position.
 #[derive(Component)]
@@ -541,7 +579,7 @@ fn light(
                     .meshes
                     .entry(outline.key())
                     .or_insert_with(|| [meshes.add(ring(outline)), meshes.add(ribbon(outline))]);
-                let pair = &glow[TRACES.iter().position(|t| *t == outline.trace).unwrap_or(0)];
+                let pair = &glow[outline.trace.tuned_as()];
                 for (mesh, material) in made.iter().zip(pair) {
                     commands.spawn((
                         Name::new("Glow"),
@@ -628,6 +666,52 @@ mod tests {
         assert_eq!(p[0][1], 0.002);
         assert!(p[1][1] > 0.002);
         assert_eq!(w.indices().unwrap().len(), 4 * 6);
+    }
+
+    #[test]
+    fn an_area_of_any_outline_is_traced_by_a_band_inside_its_own_sides() {
+        // An L, a decimetre long each way, nowhere near its entity's middle: its notch is
+        // between it and there.
+        let at = Vec2::new(0.2, 0.3);
+        let hook: Vec<Vec2> = [[0, 0], [10, 0], [10, 4], [4, 4], [4, 10], [0, 10]]
+            .iter()
+            .map(|[x, y]| at + Vec2::new(*x as f32, *y as f32) * 0.01)
+            .collect();
+        let outline = Outline::area(hook.clone(), 0.0003);
+        let (band, rise) = outline.band_and_rise();
+        // As a full cell's, however large the area is.
+        let cell = Outline::space(square(0.0134), 0.0).band_and_rise();
+        assert!((band - cell.0).abs() < 5e-4 && (rise - cell.1).abs() < 5e-4);
+        assert_eq!(outline.streaks(), (0.4 / STREAK_SPACING).round() as u32);
+        let positions = |m: &Mesh| match m.attribute(Mesh::ATTRIBUTE_POSITION) {
+            Some(VertexAttributeValues::Float32x3(p)) => p.clone(),
+            _ => panic!("positions"),
+        };
+        let p = positions(&ring(&outline));
+        assert_eq!(p.len(), 2 * (hook.len() + 1));
+        for (i, pair) in p.chunks(2).enumerate() {
+            let (outer, inner) = (
+                Vec2::new(pair[0][0], pair[0][2]),
+                Vec2::new(pair[1][0], pair[1][2]),
+            );
+            // On its corner, and the band's width in from both of the corner's sides: inside
+            // the L, the corner of its notch too, where towards the middle would be outside.
+            assert_eq!(outer, hook[i % hook.len()]);
+            assert!(crate::areas::holds(std::slice::from_ref(&hook), inner));
+            assert!(crate::areas::room(std::slice::from_ref(&hook), inner) > band * 0.99);
+            assert!(((inner - outer).abs() - Vec2::splat(band)).length() < 1e-6);
+            assert!((pair[0][1] - 0.0003 - RING_LIFT).abs() < 1e-7);
+        }
+        // The streaks stand on its edge.
+        let w = positions(&ribbon(&outline));
+        assert_eq!([w[0][0], w[0][2]], [hook[0].x, hook[0].y]);
+        assert!((w[1][1] - w[0][1] - rise).abs() < 1e-7);
+        // Lit with a space's light.
+        assert_eq!(Trace::Area.tuned_as(), Trace::Space.tuned_as());
+        assert_eq!(
+            Glow::tuned(false, Trace::Area, true, Tone::Plain),
+            Glow::tuned(false, Trace::Space, true, Tone::Plain)
+        );
     }
 
     #[test]

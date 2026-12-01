@@ -404,13 +404,22 @@ A game's own rules and its players' words keep their terms.
   (`[board.regions]`: Fist's keep), and the piece
   what a move aims is shown as while it is built (`aimed`: the server does not say; without it nothing is shown where a move aims), the
   actions whose selections' positions are always lit, whatever the player's setting (`[play] lit`),
-  and a mark of `[board.marks]` with a material and a thin ring of its own. A file is for the games that mean the same by a piece's id.
+  and a mark of `[board.marks]` with a material and a thin ring of its own; and a board that is a picture with an
+  area for each position (`[board] on = "areas"`, `[board.areas]`, format 7; `areas.rs`). A file is for the games that mean the same by a piece's id.
   **A look for a game holds for the games made from it with setup options** (`g~x`, Bingle's ADR 0028): an id nothing names
   whole is read as its base's, by `appearance::said_of`, the one place a look's game id is matched to a game's
   (`for_game`, a table of a look keyed by game id, a server's look, `session::hides`); never compare a game's id with a look's yourself.
   A game's name appears only there, never in shared code. The private folder's files are
   read the same way (`Appearances::all`), and say which private games are shown
   (`private_games`); with `BINGLE3D_PRIVATE_DIR` set, `cargo test` checks them too.
+- `src/areas.rs`: a board that is a picture with areas of any outline (a map), as geometry with
+  no systems and no game in it: how the picture's own units lie on the table (`Canvas`: the
+  look's `size` and `canvas`, y towards the first seat), whether an area holds a point
+  (`holds`), an outline cut into triangles (`triangles`, ear clipping, so a hollow one is cut
+  as it is; `sound` says whether one can be), the flat mesh a click on an area is found on
+  (`flat`), the picture's own mesh (`picture`), an outline drawn in for its light (`inset`),
+  the room round a point (`room`), and where positions with no area go (`spare`). **A click on
+  an area is a click on its mesh**: keep `flat` and `holds` saying the same (a test does).
 - `src/board.rs`: the watched game's board and pieces, from the game definition's board kind and
   layout coordinates and the position's cells; names no game. Each kind of piece is its
   appearance's model, or the generic stone: stood by the model's foot, and what is on it in a
@@ -427,7 +436,13 @@ A game's own rules and its players' words keep their terms.
   else keeping clear of the whole), or, for a game whose appearance says
   `on = "points"` (`Surface`), lines cut into it and the pieces on their crossings, or for
   `on = "table"` no board at all: the cells unseen on the table, raised to the top of what
-  stands on them (`raise_cells`), the camera and the supply kept to the middle (`table_frame`); `BoardWood` is its wood, chosen by `src/wood_choice.rs`
+  stands on them (`raise_cells`), the camera and the supply kept to the middle (`table_frame`), or for
+  `on = "areas"` a picture on the slab and an area of any outline for each position (`Surface::Areas`:
+  as large as the look lays it, its pieces their models' size, each polygon of an area an entity with
+  the position's id, a position with no area a round space beyond the picture). **Where a position
+  is on the table is `Layout::of`'s to say, with the game's look**; the board keeps the layout it
+  was built with (`Kit::layout`), which its systems read: never lay a board's positions out
+  without its look. `BoardWood` is its wood, chosen by `src/wood_choice.rs`
   (stopgap buttons), and the materials made of it are built again when it changes.
   `src/look.rs`: generic defaults for how things look (a seat's paint in the standard look, the woods, the stone),
   and `MaterialSpec`, a material as data (its `wood` may be `board`, the board's, or `contrast`,
@@ -599,7 +614,8 @@ A game's own rules and its players' words keep their terms.
   drawn by a shader of our own (`src/highlight/cell_glow.wesl`, compiled in as
   `embedded://shaders/cell_glow.wesl`; Bevy 0.20's shaders are WESL), its light added to the
   picture; a point gets a ring small enough to read as a dot, or, with a piece on it, a ring
-  round the piece at its top (`board::point_outline`). A lit position's `Tone` (the
+  round the piece at its top (`board::point_outline`); an area of any outline (`Trace::Area`) a
+  band drawn in from its own sides, as wide whatever its size. A lit position's `Tone` (the
   board's to say) is plain, or red where a click takes the piece standing there
   (`Turn::takes_at`, from API 1.10's `captures`: Fist's pin). What the move being built takes
   (`Turn::taking`: a pin chosen, a jump's pieces captured) is see-through until the move is

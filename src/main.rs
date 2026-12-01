@@ -6,6 +6,7 @@
 mod alike;
 mod appearance;
 mod arcs;
+mod areas;
 mod assets;
 mod board;
 mod bowls;
