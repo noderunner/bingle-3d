@@ -34,6 +34,11 @@
 //!   it lies at, the `canvas` its outlines are measured on, and `at.<position id>`, each area's
 //!   `outline` (one polygon or several), where its pieces `stand`, the `room` free round there,
 //!   and a `plate` it is drawn as, if the picture does not show it (`AreasLook`, `areas.rs`);
+//! - `board.gather = "crowd"`: the pieces at one position stand side by side round its middle,
+//!   in the room it has, where they are otherwise a stack (the default, `stack`), and those of
+//!   one kind and one color are one model with how many they are floating over it
+//!   (`crowd.rs`, `counts.rs`); `board.crowd_least`: how small they may be drawn to fit, against
+//!   their full size (0.6 without);
 //! - `bowls`: a bowl of its stones for each seat, beside the board: the bowl's model, the heap of
 //!   stones in it, and the material the bowl is made of;
 //! - `card.pictures.<game id>`: the picture on the game's card in the main screen's list (an
@@ -118,7 +123,9 @@ use crate::net::api::SeatDef;
 /// - 6: a piece's `size` (2026-11-29): a client that reads only 5 would refuse the key.
 /// - 7: `[board] on = "areas"` and `[board.areas]` (2026-12-01): a client that reads only 6
 ///   would refuse both.
-pub const FORMAT: u32 = 7;
+/// - 8: `[board] gather` and `crowd_least` (2026-12-01): a client that reads only 7 would
+///   refuse both.
+pub const FORMAT: u32 = 8;
 
 /// The smallest and the largest a look may say a piece is, against its model
 /// (`PieceLook::size`): beyond them it is another model's work.
@@ -581,6 +588,26 @@ pub struct BoardLook {
     pub passage: Passage,
     /// The picture the board is, and its areas, for a board played on areas (`on = "areas"`).
     pub areas: Option<AreasLook>,
+    /// How several pieces at one position are drawn: one on another, or side by side.
+    #[serde(default)]
+    pub gather: Gather,
+    /// How small the pieces of a crowd may be drawn to fit their position's room, against
+    /// their full size ([`crate::crowd::LEASTS`]; `crowd::LEAST` without). Only with
+    /// `gather = "crowd"`. Read through [`BoardLook::crowd`].
+    pub crowd_least: Option<f32>,
+}
+
+/// How several pieces at one position are drawn (`BoardLook::gather`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Gather {
+    /// One on another, bottom first, as the server lists them: a stack that is built.
+    #[default]
+    Stack,
+    /// Side by side round the position's middle, in the room it has (`crowd.rs`): a position
+    /// that holds what stands in it. Those of one kind and one color are one model, with how
+    /// many they are floating over it.
+    Crowd,
 }
 
 /// A board that is a picture, with an area of any outline for each position (a map), for a
@@ -636,6 +663,21 @@ impl BoardLook {
         self.areas
             .as_ref()
             .filter(|areas| self.on == PlayOn::Areas && areas.measured())
+    }
+}
+
+impl BoardLook {
+    /// How small the pieces of a crowd may be drawn, if the pieces at one position stand side
+    /// by side (`gather = "crowd"`): what the look says, kept within what one may say, or
+    /// `crowd::LEAST`. None where they are a stack.
+    pub fn crowd(&self) -> Option<f32> {
+        let least = match self.crowd_least {
+            Some(least) if least.is_finite() => {
+                least.clamp(*crate::crowd::LEASTS.start(), *crate::crowd::LEASTS.end())
+            }
+            _ => crate::crowd::LEAST,
+        };
+        (self.gather == Gather::Crowd).then_some(least)
     }
 }
 
@@ -1304,6 +1346,19 @@ impl Appearance {
             out.push("board: a margin from 0.5 to 4".into());
         }
         out.extend(areas_problems(&self.board, &self.materials));
+        match self.board.crowd_least {
+            Some(_) if self.board.gather != Gather::Crowd => {
+                out.push("board: crowd_least, and not gather = \"crowd\"".into());
+            }
+            Some(least) if !crate::crowd::LEASTS.contains(&least) => {
+                out.push(format!(
+                    "board: crowd_least from {} to {}",
+                    crate::crowd::LEASTS.start(),
+                    crate::crowd::LEASTS.end()
+                ));
+            }
+            _ => {}
+        }
         for (key, tint) in &self.tints {
             match (&tint.piece, &tint.stamp) {
                 (Some(id), None) if !self.pieces.contains_key(id) => {
@@ -1881,6 +1936,45 @@ mod tests {
         for size in ["[1.5, 1.5]", "[0.05, 0.05]"] {
             assert!(wrong("size = [0.8, 0.8]", &format!("size = {size}")).is_empty());
         }
+    }
+
+    #[test]
+    fn a_look_may_say_the_pieces_at_a_position_stand_side_by_side() {
+        // Without it they are a stack, as they always were.
+        let plain = Appearance::parse("games = [\"t\"]").unwrap();
+        assert_eq!(plain.board.gather, Gather::Stack);
+        assert_eq!(plain.board.crowd(), None);
+        let stack = Appearance::parse("games = [\"t\"]\n[board]\ngather = \"stack\"").unwrap();
+        assert_eq!(stack.board.crowd(), None);
+        // A crowd, as small as the usual least, or as the look says.
+        let crowd = Appearance::parse("games = [\"t\"]\n[board]\ngather = \"crowd\"").unwrap();
+        assert_eq!(crowd.board.gather, Gather::Crowd);
+        assert_eq!(crowd.board.crowd(), Some(crate::crowd::LEAST));
+        assert!(crowd.problems().is_empty(), "{:?}", crowd.problems());
+        let said = |least: &str| {
+            Appearance::parse(&format!(
+                "games = [\"t\"]\n[board]\ngather = \"crowd\"\ncrowd_least = {least}"
+            ))
+            .unwrap()
+        };
+        assert_eq!(said("0.8").board.crowd(), Some(0.8));
+        assert!(said("0.8").problems().is_empty());
+        assert!(said("1").problems().is_empty() && said("0.2").problems().is_empty());
+        // Out of range, it is a problem of the look, and kept within what one may say.
+        for (least, kept) in [("0.1", 0.2), ("1.5", 1.0), ("nan", crate::crowd::LEAST)] {
+            let look = said(least);
+            assert_eq!(look.board.crowd(), Some(kept), "{least}");
+            assert_eq!(look.problems(), ["board: crowd_least from 0.2 to 1"]);
+        }
+        // Said of a stack, it means nothing.
+        let off = Appearance::parse("games = [\"t\"]\n[board]\ncrowd_least = 0.8").unwrap();
+        assert_eq!(off.board.crowd(), None);
+        assert_eq!(
+            off.problems(),
+            ["board: crowd_least, and not gather = \"crowd\""]
+        );
+        // Any other way to gather them is no look this client reads.
+        assert!(Appearance::parse("games = [\"t\"]\n[board]\ngather = \"heap\"").is_err());
     }
 
     #[test]

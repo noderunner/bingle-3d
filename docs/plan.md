@@ -1593,12 +1593,67 @@ touch, and where each is on a picture is the look's (Bingle's ADR 0124).
 - **Where a position is** is asked in one place, `Layout::of`, with the game's look; the board
   keeps the layout it was built with (`Kit::layout`) and its systems read that, where each
   made it again every time before.
-- Not built: `room` is read and checked and nothing is arranged by it yet (several pieces at
-  one position stand in a stack, as everywhere); a plate is flat, of no thickness to stand
+- Not built: a plate is flat, of no thickness to stand
   on; nothing engraves or prints an area's name; the last move's ring is a cell's, round
   where the pieces stand; and what lies beside the board (supplies, trays, bowls) is placed
   round the slab as round any other, which a table of many seats round a wide picture may
-  want otherwise.
+  want otherwise. (Several pieces at one position are arranged by its `room` since the next
+  section.)
+
+### Several pieces at one position, side by side (2026-12-01)
+
+A position may hold what stands in it, where nothing is built on anything (the units in an
+area of a map): its look says `[board] gather = "crowd"` (look format 8; `stack`, the
+default, is what every board did), and optionally `crowd_least`, how small the pieces may be
+drawn to fit, against their full size (from 0.2 to 1; 0.6 without). It is for any board: a
+picture's areas, cells, points or the table. Nothing here knows any game, and nothing is
+asked of the server: a position's pieces are the list it always sent.
+
+- **Like pieces are one model with their count over it.** The pieces of one kind and one
+  color at a position are drawn once (`crowd::groups`), and when they are several the number
+  floats over the model (`counts.rs`, below). So a position with five of one unit and a
+  larger one beside them is two models, not six. A kind whose look says `die` shows its
+  count as a die does, while a die has that many sides.
+- **Where they stand** (`crowd::stand`, plain arithmetic): one color's together, the colors
+  in the seats' order (one no seat plays after them), and of one color the largest first.
+  The first is put down, the second beside it, and each after that touching the one before
+  it and one more, as near the first as it fits (a coil), 2 mm apart at full size; the whole
+  is then centred on where the position's pieces stand. A piece's reach is half its model's
+  box across, as drawn (`Kit::reach`).
+- **In the room the position has**: an area's `room` (or, where its look does not say, what
+  its outline leaves round where its pieces stand, `areas::room`), a cell's half width, a
+  point's or a round space's own. At their full size while they fit; then all of that
+  position smaller together, down to `crowd_least`; past that they reach beyond the room,
+  still side by side and never on one another. One piece alone is in the middle at its full
+  size, as on any board.
+- **The same pieces always stand the same way**, however the server lists them, and each is
+  set down (turned, leaning) by its position, kind and color, not by its place in the list.
+  When one joins or leaves, a model that is still there is the same entity: it goes by
+  itself to where it now rests (`hand::carry`, to its `Rest`) with its new number, and is
+  not taken away and dropped in again (`board::stays_in_crowd`); only a kind new to the
+  position is dropped in. Such a model is not "gone" to a seat's tray either.
+- **The number** (`counts.rs`, which knows nothing of boards): what stands for several is
+  marked `Counted` (how many, how far over its origin, how large), and gets a small light
+  plate with dark figures in the client's own glyphs (the engraving atlas,
+  `coordinates::upright`), over its top, following it wherever it is carried. It is turned
+  to the camera that draws it, by render layer (the table's, a card picture's own, a
+  headset's eye before a flat camera), is unlit so it reads in any light, casts no shadow,
+  and is never picked: a click goes through it to what is behind. Its size is the board's,
+  not the crowd's: a crowd made smaller keeps numbers that can be read.
+- **A click on any of them is a click on the position**, as on any piece. The piece the
+  move being built names by its place in the position's list is the model that stands for
+  it (a model's place is its last piece's).
+- **What the move being built puts on a crowd** (a piece moved there, a see-through one
+  where a click would place it, a stone carried from a bowl) stands on the board beside
+  what stands there, where the coil would have it, and with the model of its own kind and
+  color if there is one (`Kit::put_on`, the one place a piece is put on what is at a
+  position); what stands there stays as it is until the move is played, and all are centred
+  then. Nothing stands on anything (`Kit::stack_height` is nothing).
+- Not built: a model that stands for several is carried whole by the move being built
+  (lifted, moved, shown see-through as taken) though the move takes one of them, until the
+  server's position follows; a stack carried by count (`Turn::stack_moves`) is not thought
+  through for a crowd; the number is as large near as far, and two over neighbours may
+  overlap from a low view; a seat's supply beside the board is laid out as ever.
 
 ### After that
 

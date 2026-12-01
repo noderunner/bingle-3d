@@ -157,6 +157,38 @@ pub fn glyph_mesh(index: usize, size: f32) -> Mesh {
     mesh
 }
 
+/// A word's glyphs side by side on one mesh that stands upright and faces +Z, centred on the
+/// origin, a glyph's cell one unit square (its figures a little over half that high), each
+/// with its cell of the atlas: a number floating over the table (`counts.rs`). What the atlas
+/// lacks is left out.
+pub fn upright(text: &str) -> Mesh {
+    let mut positions: Vec<[f32; 3]> = Vec::new();
+    let mut uvs: Vec<[f32; 2]> = Vec::new();
+    let mut indices: Vec<u32> = Vec::new();
+    for (index, offset) in glyphs(text) {
+        let (col, row) = ((index % COLUMNS) as f32, (index / COLUMNS) as f32);
+        let first = positions.len() as u32;
+        // Its corners from the top left, down, across and up: the atlas's rows run downwards.
+        for (x, y) in [(0.0, 0.0), (0.0, 1.0), (1.0, 1.0), (1.0, 0.0)] {
+            positions.push([offset + x - 0.5, 0.5 - y, 0.0]);
+            uvs.push([(col + x) / COLUMNS as f32, (row + y) / ROWS as f32]);
+        }
+        indices.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
+    }
+    let normals = vec![[0.0, 0.0, 1.0]; positions.len()];
+    Mesh::new(
+        bevy::mesh::PrimitiveTopology::TriangleList,
+        bevy::asset::RenderAssetUsages::default(),
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
+    .with_inserted_indices(bevy::mesh::Indices::U32(indices))
+}
+
+/// How far apart a word's glyphs stand, in glyph cells (`upright`).
+pub const UPRIGHT_ADVANCE: f32 = ADVANCE;
+
 /// The cut a glyph is engraved with: dark where it is deep, its walls catching the light, laid
 /// over the wood it is cut into.
 pub fn engraving(server: &AssetServer) -> StandardMaterial {
@@ -368,6 +400,43 @@ mod tests {
             glyphs("?").is_empty(),
             "a character with no glyph is left out"
         );
+    }
+
+    #[test]
+    fn an_upright_word_is_its_glyphs_side_by_side_facing_forwards() {
+        use bevy::mesh::Indices;
+        let mesh = upright("12");
+        let Some(VertexAttributeValues::Float32x3(p)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+        else {
+            panic!("positions");
+        };
+        let Some(VertexAttributeValues::Float32x2(uv)) = mesh.attribute(Mesh::ATTRIBUTE_UV_0)
+        else {
+            panic!("texture coordinates");
+        };
+        let Some(Indices::U32(indices)) = mesh.indices() else {
+            panic!("indices");
+        };
+        assert_eq!((p.len(), indices.len()), (8, 12), "a square for each glyph");
+        assert!(p.iter().all(|v| v[2] == 0.0), "upright");
+        // Centred: the 1 left of the middle and the 2 right of it, an advance apart.
+        let middle = |quad: &[[f32; 3]]| quad.iter().map(|v| v[0]).sum::<f32>() / 4.0;
+        assert!((middle(&p[..4]) + UPRIGHT_ADVANCE / 2.0).abs() < 1e-6);
+        assert!((middle(&p[4..]) - UPRIGHT_ADVANCE / 2.0).abs() < 1e-6);
+        for (quad, (v, t)) in p.iter().zip(uv).enumerate() {
+            // '1' and '2' are the second and third glyphs of the first row of 8 by 5.
+            let col = (1 + quad / 4) as f32;
+            assert!(t[0] >= col / 8.0 - 1e-6 && t[0] <= (col + 1.0) / 8.0 + 1e-6);
+            // A glyph's top (the texture's) is up.
+            assert_eq!(t[1] < 0.1, v[1] > 0.0);
+        }
+        // Every face looks forwards (+Z), where it is seen from.
+        for face in indices.chunks(3) {
+            let [a, b, c] = [0, 1, 2].map(|k| Vec3::from_array(p[face[k] as usize]));
+            assert!((b - a).cross(c - a).z > 0.0);
+        }
+        // What the atlas lacks is left out.
+        assert_eq!(upright("1 ?").count_vertices(), 4);
     }
 
     #[test]

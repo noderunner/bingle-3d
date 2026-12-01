@@ -405,7 +405,9 @@ A game's own rules and its players' words keep their terms.
   what a move aims is shown as while it is built (`aimed`: the server does not say; without it nothing is shown where a move aims), the
   actions whose selections' positions are always lit, whatever the player's setting (`[play] lit`),
   and a mark of `[board.marks]` with a material and a thin ring of its own; and a board that is a picture with an
-  area for each position (`[board] on = "areas"`, `[board.areas]`, format 7; `areas.rs`). A file is for the games that mean the same by a piece's id.
+  area for each position (`[board] on = "areas"`, `[board.areas]`, format 7; `areas.rs`); and the pieces at one
+  position side by side in place of a stack (`[board] gather = "crowd"`, `crowd_least`, format 8;
+  `BoardLook::crowd`, `crowd.rs`). A file is for the games that mean the same by a piece's id.
   **A look for a game holds for the games made from it with setup options** (`g~x`, Bingle's ADR 0028): an id nothing names
   whole is read as its base's, by `appearance::said_of`, the one place a look's game id is matched to a game's
   (`for_game`, a table of a look keyed by game id, a server's look, `session::hides`); never compare a game's id with a look's yourself.
@@ -420,6 +422,17 @@ A game's own rules and its players' words keep their terms.
   (`flat`), the picture's own mesh (`picture`), an outline drawn in for its light (`inset`),
   the room round a point (`room`), and where positions with no area go (`spare`). **A click on
   an area is a click on its mesh**: keep `flat` and `holds` saying the same (a test does).
+- `src/crowd.rs`: several pieces at one position standing side by side, for a game whose look
+  says `[board] gather = "crowd"`, as arithmetic with no systems and no game in it: the pieces
+  of one kind and color as one model (`groups`: one color's together in the seats' order, the
+  largest first, the same however the server lists them) and where each stands in the room
+  the position has (`stand`: a coil centred on the middle, full size while it fits, then all
+  smaller together down to the look's least, then beyond the room, never overlapping).
+  `src/counts.rs`: a number floating over something that stands for several (`Counted`, which
+  the board puts on such a model): a plate and figures of the engraving atlas
+  (`coordinates::upright`), kept over it wherever it is carried, turned to the camera that
+  draws it (by render layer; a headset's eye first), unlit, never picked. It knows nothing
+  of boards.
 - `src/board.rs`: the watched game's board and pieces, from the game definition's board kind and
   layout coordinates and the position's cells; names no game. Each kind of piece is its
   appearance's model, or the generic stone: stood by the model's foot, and what is on it in a
@@ -442,7 +455,13 @@ A game's own rules and its players' words keep their terms.
   the position's id, a position with no area a round space beyond the picture). **Where a position
   is on the table is `Layout::of`'s to say, with the game's look**; the board keeps the layout it
   was built with (`Kit::layout`), which its systems read: never lay a board's positions out
-  without its look. `BoardWood` is its wood, chosen by `src/wood_choice.rs`
+  without its look. Where the look gathers a position's pieces as a crowd (`Kit::crowd`), a
+  `PieceAt` is a model that stands for those of its kind and color there (`many`, its `layer`
+  the last of them, `aside` and `small` where and how large it stands), `Kit::rest_of` is where
+  it rests, one that is still there after a change is moved, not made again
+  (`stays_in_crowd`), and **whatever the move being built puts on what is at a position goes
+  through `Kit::put_on`**, which stands it on a stack or beside a crowd: never add
+  `stack_height` to a floor yourself. `BoardWood` is its wood, chosen by `src/wood_choice.rs`
   (stopgap buttons), and the materials made of it are built again when it changes.
   `src/look.rs`: generic defaults for how things look (a seat's paint in the standard look, the woods, the stone),
   and `MaterialSpec`, a material as data (its `wood` may be `board`, the board's, or `contrast`,

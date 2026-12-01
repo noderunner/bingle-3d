@@ -22,6 +22,8 @@ mod cli;
 mod clock;
 mod config;
 mod coordinates;
+mod counts;
+mod crowd;
 mod cursor;
 mod deal;
 mod display;
@@ -334,6 +336,7 @@ fn main() -> AppExit {
                 move_tiles::MoveTilesPlugin,
                 highlight::HighlightPlugin,
                 arcs::ArcsPlugin,
+                counts::CountsPlugin,
                 portal::PortalPlugin,
             ),
             sounds::SoundsPlugin {
