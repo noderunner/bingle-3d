@@ -857,8 +857,11 @@ struct Kit {
     /// A score kept on dots on the board's margin in place of trays, for a game whose look
     /// says: the view's counter, and the kind of piece of a seat's own that goes on a dot.
     score: Option<(String, String)>,
-    /// How far towards the player the first seat's tray reaches, if there are trays.
+    /// How far towards the player what lies before the first seat reaches (its tray, its
+    /// board of words), and how far away from them what lies before the seats across the
+    /// table does (their boards of words), where it is beyond the board itself.
     front: f32,
+    far: f32,
     /// How each key of the view's tints is drawn, for a game whose look says (`tints.rs`).
     tints: HashMap<String, TintKit>,
     /// What both seats have still to place, beside the board, for a game whose look says.
@@ -1604,10 +1607,10 @@ fn sync_board(
             beside = beside.max(crate::chess_clock::reach(at));
         }
         let size = kit.1.size;
-        let extra = (front - size.y / 2.0).max(0.0);
+        let (near, far) = (front.max(size.y / 2.0), kit.1.far.max(size.y / 2.0));
         built.write(BoardBuilt {
-            size: Vec2::new(size.x.max(2.0 * beside), size.y + extra),
-            middle: Vec2::Y * extra / 2.0,
+            size: Vec2::new(size.x.max(2.0 * beside), near + far),
+            middle: Vec2::Y * (near - far) / 2.0,
         });
         // A board just built shows the position as it is, without dropping every piece.
         let root = kit.0;
@@ -3321,6 +3324,50 @@ fn build_board(
         let half = crate::move_tiles::DEPTH / 2.0;
         taken.push(Rect::new(-reach, -half, reach, half));
     }
+    // A board of words before each seat, for a game whose look has them (`seat_boards.rs`):
+    // beyond the board and whatever lies between it and its seat, and framed with them.
+    let mut far = 0.0f32;
+    if let Some(said) = tools.look.and_then(|l| l.seat_boards.as_ref()) {
+        let seats = &table.info.seats;
+        let size = said.size();
+        let places = crate::seat_boards::places(seats.len(), &edge, &taken, size);
+        let spec = tools
+            .look
+            .and_then(|l| l.materials.get(said.material.as_ref()?))
+            .cloned()
+            .unwrap_or_else(look::seat_board);
+        let made = crate::seat_boards::Made {
+            board: tools.material(&spec),
+            ink: tools
+                .materials
+                .add(crate::coordinates::engraving(tools.server)),
+            rule: tools.material(&crate::seat_boards::rule()),
+        };
+        let bands: HashMap<String, Handle<StandardMaterial>> = seats
+            .iter()
+            .map(|s| {
+                let paint = crate::seat_boards::band_paint(tools.seat_paint(&s.color, s.seat));
+                (s.color.clone(), tools.material(&paint))
+            })
+            .collect();
+        crate::seat_boards::spawn(
+            commands,
+            tools.meshes,
+            root,
+            &made,
+            &bands,
+            seats,
+            &places,
+            (size, &said.lines),
+        );
+        taken.extend(
+            places
+                .iter()
+                .map(|place| turned_box(place.0, size / 2.0, place.1)),
+        );
+        let reach = crate::seat_boards::reach(&places, size);
+        (front, beside, far) = (front.max(reach.0), beside.max(reach.1), reach.2);
+    }
     // A piece passing between the game's boards goes by portal where its look says, each
     // portal the shape of the position it opens on (a disc on a point).
     let portal = (table.info.board.boards.len() > 1
@@ -3414,6 +3461,7 @@ fn build_board(
         tray_scale: pitch / PITCH * tray_size,
         score: score.map(|s| (s.counter.clone(), s.piece.clone())),
         front,
+        far,
         tints: tint_kits,
         stock,
     };
@@ -10080,6 +10128,241 @@ tint = [0.7, 0.6, 0.4]
                 .collect();
             out.sort_by(|a, b| a.1.cmp(&b.1));
             out
+        }
+
+        /// A made-up game round the 3 by 3 grid for the first `n` of five seats, each with a
+        /// label of its own.
+        fn seated(id: &str, n: usize) -> Table {
+            let mut t = grid_table(id, &[("b2", &[("stone", "green")])]);
+            t.info.seats = [
+                ("green", "Moss Wardens"),
+                ("blue", "Tide Singers"),
+                ("red", "Ember Court"),
+                ("yellow", "Gilded Reed"),
+                ("white", "Pale Orchard"),
+            ]
+            .iter()
+            .take(n)
+            .enumerate()
+            .map(|(i, (word, label))| SeatDef {
+                seat: i as u32 + 1,
+                color: word.to_string(),
+                label: label.to_string(),
+                colors: vec![],
+            })
+            .collect();
+            t
+        }
+
+        /// Each seat's board of words on the table, in seat order: whose it is, where it
+        /// lies, and its parts by name, each with its mesh and material.
+        type Laid = (
+            crate::seat_boards::SeatBoard,
+            Transform,
+            Vec<(String, Handle<Mesh>, Handle<StandardMaterial>)>,
+        );
+
+        fn seat_boards(app: &mut App) -> Vec<Laid> {
+            use crate::seat_boards::SeatBoard;
+            let mut q = app
+                .world_mut()
+                .query_filtered::<(Entity, &SeatBoard, &Transform), Without<Pickable>>();
+            let mut boards: Vec<(Entity, SeatBoard, Transform)> = q
+                .iter(app.world())
+                .map(|(e, board, at)| (e, board.clone(), *at))
+                .collect();
+            boards.sort_by_key(|(_, board, _)| board.seat);
+            let mut parts = app.world_mut().query_filtered::<(
+                &ChildOf,
+                &Name,
+                &Mesh3d,
+                &MeshMaterial3d<StandardMaterial>,
+            ), Without<Pickable>>();
+            boards
+                .into_iter()
+                .map(|(entity, board, at)| {
+                    let of = parts
+                        .iter(app.world())
+                        .filter(|(parent, ..)| parent.parent() == entity)
+                        .map(|(_, name, mesh, material)| {
+                            (name.to_string(), mesh.0.clone(), material.0.clone())
+                        })
+                        .collect();
+                    (board, at, of)
+                })
+                .collect()
+        }
+
+        #[test]
+        fn a_game_whose_look_has_seat_boards_has_one_before_each_seat_with_its_label() {
+            use crate::seat_boards::{GAP, SIZE};
+            let look = Appearance::parse(
+                "games = [\"t-seats\"]\n[seat_boards]\nlines = [\"Player board\"]\n\
+                 [seats.yellow]\npaint = [0.8, 0.65, 0.15]",
+            )
+            .unwrap();
+            assert!(look.problems().is_empty(), "{:?}", look.problems());
+            let mut app = app();
+            app.insert_resource(Appearances(vec![look.clone()]));
+            app.world_mut().resource_mut::<WatchStatus>().table = Some(seated("t-seats", 5));
+            app.update();
+            let boards = seat_boards(&mut app);
+            // One for each seat, saying its seat's label as the server gives it.
+            let labels: Vec<&str> = boards.iter().map(|(b, ..)| b.label.as_str()).collect();
+            assert_eq!(
+                labels,
+                [
+                    "Moss Wardens",
+                    "Tide Singers",
+                    "Ember Court",
+                    "Gilded Reed",
+                    "Pale Orchard"
+                ]
+            );
+            let outline = app.world().resource::<BoardOutline>().0.clone();
+            let materials = app.world().resource::<Assets<StandardMaterial>>();
+            let mut line_meshes = Vec::new();
+            let mut label_meshes = Vec::new();
+            for (i, (board, at, parts)) in boards.iter().enumerate() {
+                // On the table, on the line from its middle to the seat, turned to read from
+                // there, its far side beyond the game's board.
+                let turn = std::f32::consts::TAU * i as f32 / 5.0;
+                let back = Vec2::new(turn.sin(), turn.cos());
+                let out = at.translation.xz().dot(back);
+                assert_eq!(at.translation.y, 0.0);
+                assert!(
+                    (at.translation.xz() - back * out).length() < 1e-5,
+                    "{board:?}"
+                );
+                assert!((at.rotation * Vec3::Z).xz().distance(back) < 1e-5);
+                let reach = outline.iter().fold(0.0f32, |z, p| z.max(p.dot(back)));
+                assert!(out - SIZE.y / 2.0 >= reach + GAP - 1e-5, "{board:?}");
+                // Its edge, a band in its seat's paint, and two lines of words engraved: its
+                // label, and the look's line.
+                let named = |name: &str| -> Vec<_> {
+                    parts.iter().filter(|(n, ..)| n.as_str() == name).collect()
+                };
+                assert_eq!(named("Seat board's edge").len(), 1);
+                assert_eq!(named("Seat board's rule").len(), 1);
+                let [(_, _, band)] = named("Seat board's band")[..] else {
+                    panic!("one band: {board:?}");
+                };
+                let seat = &seated("t-seats", 5).info.seats[i];
+                let paint = appearance::seat_paint(Some(&look), &seat.color, seat.seat);
+                assert_eq!(materials.get(band).unwrap().base_color, paint, "{board:?}");
+                let [(_, label, ink), (_, line, _)] = named("Seat board's words")[..] else {
+                    panic!("two lines of words: {board:?}");
+                };
+                assert!(
+                    materials.get(ink).unwrap().base_color_texture.is_some(),
+                    "the engraving's atlas"
+                );
+                label_meshes.push(label.clone());
+                line_meshes.push(line.clone());
+            }
+            // The look's line is the same on every board; each label is its own.
+            assert!(line_meshes.iter().all(|m| *m == line_meshes[0]));
+            label_meshes.dedup();
+            assert_eq!(label_meshes.len(), 5);
+            // The yellow seat's band is the paint its look gives it.
+            let (_, _, parts) = &boards[3];
+            let band = parts
+                .iter()
+                .find(|(n, ..)| n == "Seat board's band")
+                .unwrap();
+            assert_eq!(
+                materials.get(&band.2).unwrap().base_color,
+                Color::srgb(0.8, 0.65, 0.15)
+            );
+            // What else stands beside the board keeps clear of them, and the camera frames
+            // them all: the first seat's nearer the player, the others to the sides and away.
+            assert_eq!(app.world().resource::<BesideBoard>().0.len(), 5);
+            let places: Vec<(Vec2, f32)> = boards
+                .iter()
+                .enumerate()
+                .map(|(i, (_, at, _))| {
+                    (at.translation.xz(), std::f32::consts::TAU * i as f32 / 5.0)
+                })
+                .collect();
+            let (front, beside, far) = crate::seat_boards::reach(&places, SIZE);
+            let built: Vec<BoardBuilt> = app
+                .world_mut()
+                .resource_mut::<Messages<BoardBuilt>>()
+                .drain()
+                .collect();
+            assert_eq!(built.len(), 1);
+            assert!((built[0].size.x - 2.0 * beside).abs() < 1e-5, "{built:?}");
+            assert!((built[0].size.y - front - far).abs() < 1e-5, "{built:?}");
+            assert!((built[0].middle.y - (front - far) / 2.0).abs() < 1e-5);
+
+            // Two seats: one on the player's side, one across the table.
+            app.world_mut().resource_mut::<WatchStatus>().table = Some({
+                let mut two = seated("t-seats", 2);
+                two.room_code = "CD34EF".into();
+                two
+            });
+            app.update();
+            let boards = seat_boards(&mut app);
+            assert_eq!(boards.len(), 2);
+            assert!(boards[0].1.translation.z > 0.0 && boards[1].1.translation.z < 0.0);
+            assert!(boards[0].1.translation.x.abs() < 1e-6);
+        }
+
+        #[test]
+        fn a_game_whose_look_does_not_ask_has_no_seat_boards() {
+            // The same game with no look, and with a look that says nothing of them.
+            for look in [None, Some("games = [\"t-seats\"]\n[board]\nmargin = 1")] {
+                let mut app = app();
+                if let Some(look) = look {
+                    let look = Appearance::parse(look).unwrap();
+                    app.insert_resource(Appearances(vec![look]));
+                }
+                app.world_mut().resource_mut::<WatchStatus>().table = Some(seated("t-seats", 5));
+                app.update();
+                assert!(seat_boards(&mut app).is_empty());
+                assert!(app.world().resource::<BesideBoard>().0.is_empty());
+                let built: Vec<BoardBuilt> = app
+                    .world_mut()
+                    .resource_mut::<Messages<BoardBuilt>>()
+                    .drain()
+                    .collect();
+                assert_eq!(built[0].middle, Vec2::ZERO, "framed as it always was");
+            }
+        }
+
+        #[test]
+        fn a_seats_board_lies_beyond_its_seats_tray() {
+            // A game that counts what each seat captures has a tray before each seat: the
+            // board of words lies beyond it, and neither on the other.
+            let look = Appearance::parse("games = [\"t-seats\"]\n[seat_boards]").unwrap();
+            let mut table = seated("t-seats", 2);
+            table.info.counters = vec![crate::net::api::Counter {
+                id: "captured".into(),
+                label: "Captured".into(),
+                max: 5,
+            }];
+            let plain = {
+                let mut app = app();
+                app.insert_resource(Appearances(vec![look.clone()]));
+                app.world_mut().resource_mut::<WatchStatus>().table = Some(seated("t-seats", 2));
+                app.update();
+                seat_boards(&mut app)[0].1.translation.z
+            };
+            let mut app = app();
+            app.insert_resource(Appearances(vec![look]));
+            app.world_mut().resource_mut::<WatchStatus>().table = Some(table);
+            app.update();
+            let boards = seat_boards(&mut app);
+            let beside = app.world().resource::<BesideBoard>().0.clone();
+            assert_eq!(beside.len(), 4, "two trays and two boards");
+            let tray = beside[0];
+            assert!(tray.min.y > 0.0, "the first seat's tray, before it");
+            let near = boards[0].1.translation.z - crate::seat_boards::SIZE.y / 2.0;
+            assert!((near - tray.max.y - crate::seat_boards::GAP).abs() < 1e-5);
+            assert!(
+                boards[0].1.translation.z > plain + 0.01,
+                "farther out than without"
+            );
         }
 
         #[test]

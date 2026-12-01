@@ -306,6 +306,18 @@ pub fn tray() -> MaterialSpec {
     }
 }
 
+/// A seat's board of words (`seat_boards.rs`) where its look does not say what it is made of:
+/// maple, oiled, pale enough for what is engraved in it to read.
+pub fn seat_board() -> MaterialSpec {
+    MaterialSpec {
+        wood: Some("maple".into()),
+        tint: Some([0.95, 0.88, 0.76]),
+        clearcoat: Some(0.25),
+        clearcoat_roughness: Some(0.35),
+        ..default()
+    }
+}
+
 /// The lines between the cells, cut into the board and darkened.
 pub fn groove() -> MaterialSpec {
     MaterialSpec {

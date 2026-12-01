@@ -1655,6 +1655,58 @@ asked of the server: a position's pieces are the list it always sent.
   through for a crowd; the number is as large near as far, and two over neighbours may
   overlap from a low view; a seat's supply beside the board is laid out as ever.
 
+### A board of words before each seat (2026-12-01)
+
+A game whose seats each keep a board of their own in front of them (a player board) can have
+one drawn there: its look says `[seat_boards]` (look format 9). It is a placeholder that says
+whose place it is, and only shows. Nothing here knows any game, and nothing is asked of the
+server: what a board says of its seat is the seat's `label`, which the API has always given,
+so a game made with setup options (`g~x`) names its seats itself.
+
+- **The look** (`appearance::SeatBoardsLook`), every key optional: `size`, how wide it is and
+  how deep, from its far side to its seat's, in metres (0.20 by 0.13 without, from 0.05 to
+  0.5 either way); `material`, a material of the file's that it is made of (a pale maple
+  without, which the engraving reads on); and `lines`, the look's own words under the label,
+  a line each, the same on every seat's board (three lines at the most, of 48 characters at
+  the most). A size out of range, a material the file lacks, or more lines or longer ones
+  are problems of the look.
+- **What a board is** (`seat_boards.rs`): a thin board (3 mm) with rounded corners; along its
+  far side a band in its seat's paint (`appearance::seat_paint`, the one resolver, so the
+  look's `seats.<color>.paint` where it gives one), a dark line round it so a pale paint
+  shows on a pale board; under the band the seat's label, large;
+  under that the look's lines, smaller. Everything on it is in proportion to its depth
+  (`sheet`, `band`), and a line too long for its width is as small as fits.
+- **The words** are engraved with the client's own glyphs (the atlas the coordinates and the
+  numbers over a crowd use), set as type is: each glyph as wide as its own ink, a letter's
+  gap between letters and a word's between words (`coordinates::words`, with each glyph's
+  width measured from the atlas, which a test reads again), a line as one mesh lying flat
+  (`coordinates::lying`). The atlas has small letters and figures only: **capitals are drawn
+  as their small letters, and anything else but a space is left out**, as on a move tile.
+- **Where they lie** (`seat_boards::places`, plain arithmetic): each on the line from the
+  table's middle to its seat (the seats sit round the table as everywhere, the first on the
+  player's side), turned to read from that seat, its far side 15 mm beyond the game's board
+  and beyond whatever lies beside that between it and the middle (a tray, a supply, a bowl:
+  `BesideBoard`'s boxes, of which it then is one, so the chess clock keeps clear of it too).
+  **No two seats' boards meet**, however small the game's board and however many the seats:
+  each lies no nearer the middle than where it is wholly within its own seat's share of the
+  table. Round a picture 0.90 m wide, five boards of the usual size lie just beyond it.
+- **The camera frames them** with the board (`BoardBuilt`): the first seat's nearer the
+  player, the others to the sides and away, so a table of four round a wide picture is seen
+  from farther back than the picture alone.
+- **Read from a seat.** A board reads from its own seat, as one on a real table does: from
+  the player's side the first seat's is the right way up and the others' are not. In a
+  headset the player sits at the first seat with it before them, nothing in it turning to
+  the eye. Its label's small letters are about 13 mm high at the usual size and its lines'
+  8 mm: read at arm's length in a headset, and in the window from near the table (the wheel,
+  W A S D), not from where the whole table is framed.
+- A game whose look does not ask has none, and is drawn and framed as it always was.
+- Not built: a board says nothing of the game as it is played (a seat's counters and
+  details are the panel's still); the seat of the player is not turned to the camera (the
+  table is always seen from the first seat's side); it keeps clear of nothing a look lays
+  before a seat by other means (move tiles, a seat's marker), and a card game's table has
+  none; the atlas has no capitals, accents or punctuation; nothing but the label and the
+  look's lines can be put on one (no picture, no places for pieces).
+
 ### After that
 
 - The rest of a game: clocks, undo and take-back requests, draw offers, chat, move list and replay;

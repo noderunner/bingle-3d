@@ -82,6 +82,9 @@
 //! - `markers`: a piece that stands for each seat, in front of it (`seat_markers.rs`): the
 //!   piece by the seat's color word, the materials it is stained when the view puts seats
 //!   on sides, and the choices clicks on them make (a team picked by its members);
+//! - `seat_boards`: a board of words lying in front of each seat (`seat_boards.rs`), a player
+//!   board: its `size`, the `material` it is made of, and the `lines` under the seat's label,
+//!   the look's own words, the same on every seat's board;
 //! - `panel.counters`: the view's counters of each seat shown under its name in the game's
 //!   panel (a score, tricks taken).
 //! - `play.lit`: the actions whose selections' positions are always lit, whether the player
@@ -125,7 +128,8 @@ use crate::net::api::SeatDef;
 ///   would refuse both.
 /// - 8: `[board] gather` and `crowd_least` (2026-12-01): a client that reads only 7 would
 ///   refuse both.
-pub const FORMAT: u32 = 8;
+/// - 9: `[seat_boards]` (2026-12-01): a client that reads only 8 would refuse the key.
+pub const FORMAT: u32 = 9;
 
 /// The smallest and the largest a look may say a piece is, against its model
 /// (`PieceLook::size`): beyond them it is another model's work.
@@ -188,6 +192,8 @@ pub struct Appearance {
     pub grid: Option<GridLook>,
     /// A piece that stands for each seat, in front of it (`seat_markers.rs`).
     pub markers: Option<MarkersLook>,
+    /// A board of words lying in front of each seat (`seat_boards.rs`).
+    pub seat_boards: Option<SeatBoardsLook>,
     /// What the game's panel shows of each seat.
     #[serde(default)]
     pub panel: PanelLook,
@@ -285,6 +291,43 @@ fn one_or_several<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>,
         Names::One(name) => vec![name],
         Names::Several(names) => names,
     })
+}
+
+/// A board of words lying in front of each seat, for a game whose seats each keep one (a
+/// player board): thin, turned to read from its seat, with a band in the seat's paint, the
+/// seat's label in large letters (the server's, so the look names no seat), and under it
+/// these lines, the same on every seat's board (`seat_boards.rs`). It only shows. The words
+/// are engraved in the client's own glyphs, which are small letters and figures: capitals are
+/// drawn as their small letters, and anything else but a space is left out.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SeatBoardsLook {
+    /// How wide it is and how deep, from its far side to its seat's, in metres
+    /// ([`crate::seat_boards::SIZES`]); `seat_boards::SIZE` when not said. Read through
+    /// [`SeatBoardsLook::size`].
+    pub size: Option<[f32; 2]>,
+    /// What it is made of: a material of this file's. A pale wood when not said, which the
+    /// engraving reads on.
+    pub material: Option<String>,
+    /// The look's own words under the label, a line each: `seat_boards::LINES` lines at the
+    /// most, each of `seat_boards::LINE_MOST` characters at the most. A line too long for the
+    /// board's width is drawn as small as fits.
+    #[serde(default)]
+    pub lines: Vec<String>,
+}
+
+impl SeatBoardsLook {
+    /// How wide and how deep a seat's board is: what the look says, kept within what one may
+    /// say, or the usual size.
+    pub fn size(&self) -> Vec2 {
+        use crate::seat_boards::{SIZE, SIZES};
+        match self.size {
+            Some(size) if size.iter().all(|v| v.is_finite()) => {
+                Vec2::from_array(size).clamp(Vec2::splat(*SIZES.start()), Vec2::splat(*SIZES.end()))
+            }
+            _ => SIZE,
+        }
+    }
 }
 
 /// What the game's panel shows of each seat beyond its name: the view's counters of the seat
@@ -1359,6 +1402,32 @@ impl Appearance {
             }
             _ => {}
         }
+        if let Some(boards) = &self.seat_boards {
+            use crate::seat_boards::{LINE_MOST, LINES, SIZES};
+            if boards
+                .size
+                .is_some_and(|size| !size.iter().all(|v| SIZES.contains(v)))
+            {
+                out.push(format!(
+                    "seat_boards: a size from {} to {} metres each way",
+                    SIZES.start(),
+                    SIZES.end()
+                ));
+            }
+            if let Some(name) = &boards.material
+                && !self.materials.contains_key(name)
+            {
+                out.push(format!("seat_boards: no material {name}"));
+            }
+            if boards.lines.len() > LINES
+                || boards.lines.iter().any(|l| l.chars().count() > LINE_MOST)
+            {
+                out.push(format!(
+                    "seat_boards: {LINES} lines at the most, each of {LINE_MOST} characters at \
+                     the most"
+                ));
+            }
+        }
         for (key, tint) in &self.tints {
             match (&tint.piece, &tint.stamp) {
                 (Some(id), None) if !self.pieces.contains_key(id) => {
@@ -1978,6 +2047,63 @@ mod tests {
     }
 
     #[test]
+    fn a_look_may_lay_a_board_of_words_before_each_seat() {
+        use crate::seat_boards::{LINE_MOST, LINES, SIZE};
+        // Without it a game has none, as it always had.
+        let plain = Appearance::parse("games = [\"t\"]").unwrap();
+        assert_eq!(plain.seat_boards, None);
+        // Asked for and nothing more: the usual size, a pale wood, no lines of its own.
+        let bare = Appearance::parse("games = [\"t\"]\n[seat_boards]").unwrap();
+        let boards = bare.seat_boards.as_ref().expect("asked for");
+        assert_eq!(boards.size(), SIZE);
+        assert_eq!((boards.material.as_ref(), boards.lines.len()), (None, 0));
+        assert!(bare.problems().is_empty(), "{:?}", bare.problems());
+        // Its size, what it is made of and its own words.
+        let said = |keys: &str| {
+            Appearance::parse(&format!(
+                "format = {FORMAT}\ngames = [\"t\"]\n[seat_boards]\n{keys}\n\
+                 [materials.card]\ntint = [0.9, 0.9, 0.85]"
+            ))
+            .unwrap()
+        };
+        let full = said("size = [0.3, 0.2]\nmaterial = \"card\"\nlines = [\"Player board\"]");
+        let boards = full.seat_boards.as_ref().unwrap();
+        assert_eq!(boards.size(), Vec2::new(0.3, 0.2));
+        assert_eq!(boards.lines, ["Player board"]);
+        assert!(full.problems().is_empty(), "{:?}", full.problems());
+        assert!(said("size = [0.5, 0.05]").problems().is_empty());
+        // What is wrong with one is a problem of the look, and its size is kept within what
+        // one may say.
+        let sizes = "seat_boards: a size from 0.05 to 0.5 metres each way";
+        for (size, kept) in [
+            ("[0.6, 0.13]", Vec2::new(0.5, 0.13)),
+            ("[0.2, 0.01]", Vec2::new(0.2, 0.05)),
+            ("[nan, 0.13]", SIZE),
+        ] {
+            let look = said(&format!("size = {size}"));
+            assert_eq!(look.seat_boards.as_ref().unwrap().size(), kept, "{size}");
+            assert_eq!(look.problems(), [sizes], "{size}");
+        }
+        assert_eq!(
+            said("material = \"slate\"").problems(),
+            ["seat_boards: no material slate"]
+        );
+        let lines = [format!(
+            "seat_boards: {LINES} lines at the most, each of {LINE_MOST} characters at the most"
+        )];
+        let many = ["\"a\""; LINES + 1].join(", ");
+        assert_eq!(said(&format!("lines = [{many}]")).problems(), lines);
+        let long = "a".repeat(LINE_MOST + 1);
+        assert_eq!(said(&format!("lines = [\"{long}\"]")).problems(), lines);
+        let most = [(); LINES]
+            .map(|()| format!("\"{}\"", "a".repeat(LINE_MOST)))
+            .join(", ");
+        assert!(said(&format!("lines = [{most}]")).problems().is_empty());
+        // A key it does not have is no look this client reads.
+        assert!(Appearance::parse("games = [\"t\"]\n[seat_boards]\ntitle = \"x\"").is_err());
+    }
+
+    #[test]
     fn a_file_says_its_format_and_one_for_a_later_format_is_not_read() {
         assert_eq!(Appearance::parse("games = [\"a\"]").unwrap().format, None);
         assert_eq!(
@@ -2082,12 +2208,13 @@ mod tests {
         // A look that does not say its format, or says a later one.
         let e = Appearance::downloaded("x", &one(text("").replace("format = 1", "")), kept);
         assert!(e.unwrap_err().contains("says the format"));
+        let next = FORMAT + 1;
         let e = Appearance::downloaded(
             "x",
-            &one(text("").replace("format = 1", "format = 9")),
+            &one(text("").replace("format = 1", &format!("format = {next}"))),
             kept,
         );
-        assert!(e.unwrap_err().contains("format 9"));
+        assert!(e.unwrap_err().contains(&format!("format {next}")));
 
         // Of several files, the one that names the game; none naming it is no look.
         let several = vec![

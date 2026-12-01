@@ -162,10 +162,72 @@ pub fn glyph_mesh(index: usize, size: f32) -> Mesh {
 /// with its cell of the atlas: a number floating over the table (`counts.rs`). What the atlas
 /// lacks is left out.
 pub fn upright(text: &str) -> Mesh {
+    set(&glyphs(text))
+}
+
+/// How wide each glyph's ink is in the atlas, in cells and in the atlas's order: a figure
+/// about three tenths of its cell, an `i` half that, an `m` nearly half as much again.
+/// Measured from the atlas, which a test reads again.
+const WIDTHS: [f32; GLYPHS.len()] = [
+    0.312, 0.227, 0.281, 0.289, 0.312, 0.297, 0.305, 0.273, 0.312, 0.312, // 0 to 9
+    0.305, 0.312, 0.266, 0.312, 0.305, 0.266, 0.320, 0.289, 0.141, 0.180, // a to j
+    0.289, 0.164, 0.430, 0.289, 0.312, 0.312, 0.312, 0.219, 0.273, 0.242, // k to t
+    0.281, 0.312, 0.422, 0.297, 0.312, 0.266, // u to z
+];
+/// Between two letters' ink in a word, and between two words, in cells: the ink measured is
+/// the whole cut, whose pale walls already stand a letter apart from the next.
+const LETTER_GAP: f32 = 0.02;
+const WORD_GAP: f32 = 0.17;
+/// How far a line of words reaches over and under its cells' middle, in cells: the top of a
+/// tall letter (`l`) and the foot of one that hangs (`g`), as the atlas has them.
+pub const WORDS_OVER: f32 = 0.23;
+pub const WORDS_UNDER: f32 = 0.36;
+
+/// A line of words set as type is, each glyph as wide as its own ink (where a coordinate's
+/// or a number's are a fixed step apart): each glyph with the offset of its middle from the
+/// line's, in cells and left to right, and how wide the line is, in cells. Capitals are
+/// their small letters, the atlas having no others; what it lacks is left out, and whatever
+/// stands between two words is one space.
+pub fn words(text: &str) -> (Vec<(usize, f32)>, f32) {
+    let mut out: Vec<(usize, f32)> = Vec::new();
+    let (mut width, mut spaced) = (0.0, false);
+    for ch in text.chars() {
+        let Some(index) = glyph(ch) else {
+            spaced |= ch.is_whitespace();
+            continue;
+        };
+        if !out.is_empty() {
+            width += if spaced { WORD_GAP } else { LETTER_GAP };
+        }
+        out.push((index, width + WIDTHS[index] / 2.0));
+        width += WIDTHS[index];
+        spaced = false;
+    }
+    out.iter_mut().for_each(|(_, at)| *at -= width / 2.0);
+    (out, width)
+}
+
+/// A line of words (`words`) as one mesh lying flat and reading from the player's side (its
+/// letters' tops away from them, towards -Z), centred on the origin, a glyph's cell one unit
+/// square: words engraved on something that lies on the table (`seat_boards.rs`), drawn with
+/// `engraving`.
+pub fn lying(glyphs: &[(usize, f32)]) -> Mesh {
+    let mut mesh = set(glyphs).rotated_by(Quat::from_rotation_x(-FRAC_PI_2));
+    if !glyphs.is_empty()
+        && let Err(e) = mesh.generate_tangents()
+    {
+        warn!("engraved words: {e}");
+    }
+    mesh
+}
+
+/// These glyphs of the atlas, each a unit square with its middle at its offset along x, on
+/// one mesh that stands upright and faces +Z.
+fn set(glyphs: &[(usize, f32)]) -> Mesh {
     let mut positions: Vec<[f32; 3]> = Vec::new();
     let mut uvs: Vec<[f32; 2]> = Vec::new();
     let mut indices: Vec<u32> = Vec::new();
-    for (index, offset) in glyphs(text) {
+    for &(index, offset) in glyphs {
         let (col, row) = ((index % COLUMNS) as f32, (index / COLUMNS) as f32);
         let first = positions.len() as u32;
         // Its corners from the top left, down, across and up: the atlas's rows run downwards.
@@ -437,6 +499,127 @@ mod tests {
         }
         // What the atlas lacks is left out.
         assert_eq!(upright("1 ?").count_vertices(), 4);
+    }
+
+    #[test]
+    fn a_line_of_words_is_set_as_type_is_each_glyph_as_wide_as_its_ink() {
+        let (line, width) = words("Ill Wind");
+        // Capitals are their small letters, and a space is no glyph.
+        let letters: Vec<usize> = "illwind".chars().filter_map(glyph).collect();
+        assert_eq!(line.iter().map(|g| g.0).collect::<Vec<_>>(), letters);
+        // Centred: the first glyph's ink starts where the last one's ends, the other way.
+        let ink = |i: usize| WIDTHS[line[i].0] / 2.0;
+        assert!((line[0].1 - ink(0) + width / 2.0).abs() < 1e-6);
+        assert!((line[6].1 + ink(6) - width / 2.0).abs() < 1e-6);
+        // Left to right, each a letter's gap from the last, and a word's gap between words:
+        // so two narrow letters are nearer one another than two wide ones.
+        let gap = |i: usize| line[i + 1].1 - ink(i + 1) - line[i].1 - ink(i);
+        for i in [0, 1, 3, 4, 5] {
+            assert!((gap(i) - LETTER_GAP).abs() < 1e-6, "{i}");
+        }
+        assert!((gap(2) - WORD_GAP).abs() < 1e-6);
+        assert!(line[1].1 - line[0].1 < 0.6 * (line[6].1 - line[5].1));
+        // What the atlas lacks is left out, and whatever is between two words is one space.
+        assert_eq!(words("Red (top \u{2013} bottom)"), words("red top bottom"));
+        assert_eq!(words("o'clock"), words("oclock"));
+        assert_eq!(words("  north  "), words("north"));
+        assert_eq!(words("?!"), (vec![], 0.0));
+        assert_eq!(words(""), (vec![], 0.0));
+    }
+
+    /// The atlas says how wide each glyph's ink is, and how far over and under its cells'
+    /// middle a line of them reaches: what `words` sets them by.
+    #[test]
+    fn the_glyphs_widths_are_the_atlass() {
+        use bevy::asset::RenderAssetUsages;
+        use bevy::image::{CompressedImageFormats, ImageSampler, ImageType};
+        let file = "textures/engraving/glyphs_albedo.png";
+        let bytes = crate::assets::FILES
+            .iter()
+            .find(|(f, _)| *f == file)
+            .expect("the atlas")
+            .1;
+        let image = Image::from_buffer(
+            bytes,
+            ImageType::Extension("png"),
+            CompressedImageFormats::NONE,
+            true,
+            ImageSampler::default(),
+            RenderAssetUsages::default(),
+        )
+        .unwrap();
+        let (wide, high) = (image.width() as usize, image.height() as usize);
+        let data = image.data.as_ref().expect("pixels");
+        assert_eq!(data.len(), wide * high * 4, "four bytes a pixel");
+        let (cell_w, cell_h) = (wide / COLUMNS, high / ROWS);
+        let (mut over, mut under) = (0.0f32, 0.0f32);
+        for (index, ch) in GLYPHS.chars().enumerate() {
+            let (left, top) = ((index % COLUMNS) * cell_w, (index / COLUMNS) * cell_h);
+            // Where the cut covers the wood: more than a quarter of it.
+            let inked = |x: usize, y: usize| data[((top + y) * wide + left + x) * 4 + 3] > 64;
+            let columns: Vec<usize> = (0..cell_w)
+                .filter(|x| (0..cell_h).any(|y| inked(*x, y)))
+                .collect();
+            let rows: Vec<usize> = (0..cell_h)
+                .filter(|y| (0..cell_w).any(|x| inked(x, *y)))
+                .collect();
+            let (first, last) = (columns[0], columns[columns.len() - 1] + 1);
+            let measured = (last - first) as f32 / cell_w as f32;
+            assert!(
+                (WIDTHS[index] - measured).abs() < 0.01,
+                "{ch}: {} is {measured} wide in the atlas",
+                WIDTHS[index]
+            );
+            // Its ink is in the middle of its cell, where `words` takes it to be.
+            let middle = (first + last) as f32 / 2.0 / cell_w as f32;
+            assert!((middle - 0.5).abs() < 0.03, "{ch}: its middle at {middle}");
+            over = over.max(0.5 - rows[0] as f32 / cell_h as f32);
+            under = under.max((rows[rows.len() - 1] + 1) as f32 / cell_h as f32 - 0.5);
+        }
+        assert!((WORDS_OVER - over).abs() < 0.01, "{over}");
+        assert!((WORDS_UNDER - under).abs() < 0.01, "{under}");
+    }
+
+    #[test]
+    fn words_lying_read_from_the_players_side_and_face_up() {
+        use bevy::mesh::Indices;
+        let (line, _) = words("no");
+        let mesh = lying(&line);
+        let Some(VertexAttributeValues::Float32x3(p)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+        else {
+            panic!("positions");
+        };
+        let Some(VertexAttributeValues::Float32x2(uv)) = mesh.attribute(Mesh::ATTRIBUTE_UV_0)
+        else {
+            panic!("texture coordinates");
+        };
+        let Some(Indices::U32(indices)) = mesh.indices() else {
+            panic!("indices");
+        };
+        assert_eq!((p.len(), indices.len()), (8, 12), "a square for each glyph");
+        assert!(p.iter().all(|v| v[1].abs() < 1e-6), "flat on the table");
+        // The n left of the o, each a unit square round its middle.
+        let middle = |quad: &[[f32; 3]]| quad.iter().map(|v| v[0]).sum::<f32>() / 4.0;
+        assert!((middle(&p[..4]) - line[0].1).abs() < 1e-6 && line[0].1 < 0.0);
+        assert!((middle(&p[4..]) - line[1].1).abs() < 1e-6 && line[1].1 > 0.0);
+        let n = GLYPHS.find('n').unwrap();
+        for (v, t) in p[..4].iter().zip(uv) {
+            assert!((v[2].abs() - 0.5).abs() < 1e-6);
+            // A glyph's top (the texture's) is away from the player (-Z), on its own cell.
+            let row = (n / COLUMNS) as f32;
+            let top = (t[1] - row / ROWS as f32).abs() < 1e-6;
+            assert_eq!(top, v[2] < 0.0);
+            assert!(top || (t[1] - (row + 1.0) / ROWS as f32).abs() < 1e-6);
+        }
+        // Every face looks up, where it is seen from, and the cut's slopes have their
+        // tangents to be lit by.
+        for face in indices.chunks(3) {
+            let [a, b, c] = [0, 1, 2].map(|k| Vec3::from_array(p[face[k] as usize]));
+            assert!((b - a).cross(c - a).y > 0.0);
+        }
+        assert!(mesh.attribute(Mesh::ATTRIBUTE_TANGENT).is_some());
+        // No words, no mesh to speak of.
+        assert_eq!(lying(&[]).count_vertices(), 0);
     }
 
     #[test]

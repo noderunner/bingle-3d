@@ -69,6 +69,7 @@ mod ray_pointer;
 mod release_signature;
 mod run_limit;
 mod scene;
+mod seat_boards;
 mod seat_markers;
 mod setup;
 mod showcase;
