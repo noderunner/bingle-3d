@@ -25,6 +25,7 @@ use bevy::time::TimeUpdateStrategy;
 use crate::appearance::{Appearances, Stands};
 use crate::board::BoardBuilt;
 use crate::look::{self, MaterialSpec, Shading};
+use crate::outline;
 use crate::portal::{self, Passage, Portal};
 use crate::rig::{self, Rigs};
 use crate::scene::BloomOn;
@@ -533,10 +534,12 @@ fn lay_out(
     commands.entity(clock).insert(ChildOf(root));
 
     // Beside it, a knight drawn each way light may fall on a material (`look::Shading`): as
-    // anything is, toon, and unlit, from the clock outwards. Larger than a piece, so that the
-    // bands read from as near as the camera comes.
+    // anything is, toon, and unlit, from the clock outwards; and last, toon with a line round it
+    // (`outline.rs`), as a cel is inked. Larger than a piece, so that the bands read from as
+    // near as the camera comes.
     let knight = assets::model_span(SHADED).map_or(0.0, |(low, _)| -low) * SHADED_SIZE;
     let names = assets::model_parts(SHADED);
+    let mut lined = Vec::new();
     for (i, spec) in shadings().iter().enumerate() {
         let material = toons.add(&mut materials, &server, spec);
         let parts: Vec<(&str, Handle<StandardMaterial>)> = names
@@ -551,6 +554,10 @@ fn lay_out(
         commands
             .entity(whole)
             .insert((Name::new(format!("Shaded {i}")), ChildOf(root)));
+        if i == INKED {
+            // Each of its parts lined (`props::spawn` puts them under the whole).
+            lined.push(whole);
+        }
     }
 
     // On the clock's other side, the rigged pawn twice, as large as the knights: standing, its
@@ -588,9 +595,21 @@ fn lay_out(
             ChildOf(root),
         ));
         if !standing {
-            piece.insert(Arriving);
+            // Lined as the inked knight is: the line bends with its skeleton.
+            piece.insert((Arriving, outline::Line(INK)));
         }
     }
+    commands.queue(move |world: &mut World| {
+        for whole in lined {
+            let parts: Vec<Entity> = world
+                .get::<Children>(whole)
+                .map(|c| c.iter().collect())
+                .unwrap_or_default();
+            for part in parts {
+                world.entity_mut(part).insert(outline::Line(INK));
+            }
+        }
+    });
 
     // The camera frames it as it frames a board.
     let widest = ROW.min(pieces.len()) as f32 * across;
@@ -641,15 +660,29 @@ const SHADED: &str = "models/chess/knight.glb";
 const SHADED_SIZE: f32 = 2.5;
 const SHADED_APART: f32 = 0.09;
 
-/// One material in each way light may fall on it: as on anything, toon, and unlit. A red
-/// lacquer, whose bands show plainly.
-fn shadings() -> [MaterialSpec; 3] {
+/// Which of `shadings` has a line round it, and the line: 0.4 mm off the model, a full millimetre
+/// at the knights' size, near black.
+const INKED: usize = 3;
+const INK: outline::OutlineLook = outline::OutlineLook {
+    width: 0.0004,
+    color: [0.02, 0.02, 0.025],
+};
+
+/// One material in each way light may fall on it: as on anything, toon, and unlit; and toon again,
+/// for the knight with a line round it (`INKED`). A red lacquer, whose bands show plainly.
+fn shadings() -> [MaterialSpec; 4] {
     let lacquer = MaterialSpec {
         tint: Some([0.75, 0.16, 0.1]),
         roughness: Some(0.4),
         ..default()
     };
-    [None, Some(Shading::Toon), Some(Shading::Unlit)].map(|shading| MaterialSpec {
+    [
+        None,
+        Some(Shading::Toon),
+        Some(Shading::Unlit),
+        Some(Shading::Toon),
+    ]
+    .map(|shading| MaterialSpec {
         shading,
         ..lacquer.clone()
     })

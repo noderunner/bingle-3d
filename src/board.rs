@@ -55,6 +55,7 @@ use crate::net::WatchStatus;
 use crate::net::api::{
     Board, BoardPosition, GameInfo, Gesture, LegalSelection, PieceOnBoard, Position,
 };
+use crate::outline::Outlines;
 use crate::play::{Choice, Hovering, LineAim, SideAim, Spot, Stage, TakeToPlace, TakeUp, Turn};
 use crate::portal::{self, Passage, Portal};
 use crate::props;
@@ -73,6 +74,7 @@ impl Plugin for BoardPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Toons>()
             .init_resource::<Rigs>()
+            .init_resource::<Outlines>()
             .add_plugins(HandPlugin)
             .configure_sets(
                 Update,
@@ -1354,6 +1356,8 @@ struct Tools<'a> {
     toons: &'a mut Toons,
     /// The kinds of piece with a skeleton (`rig.rs`).
     rigs: &'a mut Rigs,
+    /// The kinds of piece with a line round them (`outline.rs`).
+    outlines: &'a mut Outlines,
     look: Option<&'a Appearance>,
     wood: &'static str,
     /// The materials made so far of the board's wood.
@@ -1425,6 +1429,12 @@ impl Tools<'_> {
             let parts: Vec<Handle<Mesh>> = kit.parts.iter().map(|p| p.mesh.clone()).collect();
             self.rigs
                 .register(self.server, &look.model, &kit.mesh, &parts, &look.clips);
+            // With a line round it, if its look asks for one.
+            if let Some(line) = &look.outline {
+                let all: Vec<Handle<Mesh>> =
+                    std::iter::once(kit.mesh.clone()).chain(parts).collect();
+                self.outlines.register(&all, line);
+            }
         }
         kit
     }
@@ -1539,6 +1549,7 @@ struct Drawing<'w> {
     materials: ResMut<'w, Assets<StandardMaterial>>,
     toons: ResMut<'w, Toons>,
     rigs: ResMut<'w, Rigs>,
+    outlines: ResMut<'w, Outlines>,
     server: Res<'w, AssetServer>,
     appearances: Res<'w, Appearances>,
     wood: Res<'w, BoardWood>,
@@ -1603,6 +1614,7 @@ fn sync_board(
             materials,
             toons,
             rigs,
+            outlines,
             server,
             appearances,
             wood,
@@ -1614,6 +1626,7 @@ fn sync_board(
             materials,
             toons,
             rigs,
+            outlines,
             look: appearances.for_game(&table.info.id),
             wood: wood.0,
             woodwork: Vec::new(),
@@ -1706,12 +1719,13 @@ fn sync_board(
 /// piece stands.
 pub(crate) fn lay_picture(
     commands: &mut Commands,
-    (server, meshes, materials, toons, rigs): (
+    (server, meshes, materials, toons, rigs, outlines): (
         &AssetServer,
         &mut Assets<Mesh>,
         &mut Assets<StandardMaterial>,
         &mut Toons,
         &mut Rigs,
+        &mut Outlines,
     ),
     look: Option<&Appearance>,
     wood: &'static str,
@@ -1724,6 +1738,7 @@ pub(crate) fn lay_picture(
         materials,
         toons,
         rigs,
+        outlines,
         look,
         wood,
         woodwork: Vec::new(),
@@ -6013,6 +6028,7 @@ fn warm_boards(
         materials,
         toons,
         rigs,
+        outlines,
         server,
         appearances,
         wood,
@@ -6026,6 +6042,7 @@ fn warm_boards(
             materials,
             toons,
             rigs,
+            outlines,
             look,
             wood: wood.0,
             woodwork: Vec::new(),
@@ -12417,6 +12434,7 @@ mod warm_tests {
             .init_resource::<BoardWood>()
             .init_resource::<Toons>()
             .init_resource::<Rigs>()
+            .init_resource::<Outlines>()
             .init_resource::<WatchStatus>();
         app
     }

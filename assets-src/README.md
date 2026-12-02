@@ -114,6 +114,17 @@ not line up), `forward` (a piece with a face) or `fitted` (a tile: true to the b
 turned). A kind it does not name is the generic stone. A seat's
 pieces are all of that seat's material, unless a piece has a `material` of its own.
 
+A piece may have **a dark line round it**, as a comic or a cel inks one, drawn by the client
+(look format 12): `outline = { width = 0.0004, color = [0.02, 0.02, 0.025] }`, the width in
+metres at the model's own size (so a piece drawn larger has a line in proportion; above 0 and at
+most 5 mm), the color sRGB as a material's `tint`. The client draws the model again a little
+larger and inside out, with its normals averaged where faces meet, so a hard edge opens no gap
+and nothing in the model is needed for it (`src/outline.rs`). **A model need not carry a line
+of its own**: a shell of its own, pushed out and turned inside out in a black material, can be
+dropped from it once its look asks for `outline` (it relied on a `StandardMaterial` culling back
+faces, which the look never promised). A part turned inside out has no line drawn round it, so
+a model that keeps its own shell may still be outlined.
+
 A piece is mapped in metres from every side, with the finer second set (`meshkit.box_uv(…,
 detail=True)`), so it can be made of a wood; each kind from its own place in the wood
 (`offset`). **A mesh cut with a boolean is put in order after** (`meshkit.boolean` does it,
