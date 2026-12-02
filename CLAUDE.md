@@ -586,7 +586,8 @@ A game's own rules and its players' words keep their terms.
   numbered to thirteen, are the pipeline's, `card_faces.py`).
   A patience's cards are drawn with them (`card_table.rs`); no game's dice, discs or rings yet. `src/showcase.rs`: `--showcase`, every
   piece model the appearance files name, with discs and rings, cards and dice, a knight in each way light may
-  fall on a material (lit, toon, unlit), the rigged pawn standing and arriving, laid out to look at, and the
+  fall on a material (lit, toon, unlit), the rigged pawn standing and arriving, a look's piece
+  with `clips` standing as it would on a board, laid out to look at, and the
   tallest piece passing between two portals over and over (`pass_on`; in a run a script limits, time goes on a
   thirtieth of a second a frame); it names no game either.
 - `src/play.rs`: playing a seat (Enter plays, Backspace or a right-click goes back; Esc is the
@@ -680,7 +681,11 @@ A game's own rules and its players' words keep their terms.
   `AnimationTargetId::from_names` along the file's node names), a `SkinnedMesh` (on its parts
   too) and an `AnimationPlayer`, so the board's dressing, picking and ghosts by mesh and material
   are untouched. `Stand` loops `stands`; `Play` plays a moment once, back to standing or the
-  rest pose after. The board chooses: `choose_standing` (the nearest `MOST_STANDING` on top of
+  rest pose after. **Any entity drawing a skinned model's part is skinned** (a loose part, as
+  a warm board or `props::spawn` lays them, gets a rest skeleton of its own, and a model with a
+  skin is registered even with no clips): Bevy draws a mesh with joints in its skinned pipeline,
+  and one drawn without a `SkinnedMesh` fails the GPU's validation and quits the client. The
+  board chooses: `choose_standing` (the nearest `MOST_STANDING` on top of
   their stacks; none with *Still pieces*), `play_moments` (a move's `Table::played`, through
   `rig::moments`), `taken_moments`.
 - `src/toggles.rs`: stopgap buttons and keys for the table's settings: coordinates (C) and
