@@ -1,6 +1,7 @@
 //! `--showcase`: every model the client has for a piece, in each material its games give it,
 //! with two-sided discs and their rings, the dice, a chess clock, a few playing cards of the
-//! usual deck, and the tallest piece passing between two portals over and over (`portal.rs`),
+//! usual deck, a knight drawn each way light may fall on a material (`look::Shading`), and the
+//! tallest piece passing between two portals over and over (`portal.rs`),
 //! laid out on the table with nothing
 //! else: to look at an asset in the client's own light, as the asset pipeline asks before one
 //! is called done (`assets-src/README.md`). A face is seen from one side here, as nowhere in
@@ -23,9 +24,10 @@ use bevy::time::TimeUpdateStrategy;
 
 use crate::appearance::{Appearances, Stands};
 use crate::board::BoardBuilt;
-use crate::look::{self, MaterialSpec};
+use crate::look::{self, MaterialSpec, Shading};
 use crate::portal::{self, Passage, Portal};
 use crate::scene::BloomOn;
+use crate::toon::Toons;
 use crate::{assets, chess_clock, props};
 
 pub struct ShowcasePlugin {
@@ -48,6 +50,7 @@ impl Plugin for ShowcasePlugin {
             face: self.card_face.clone(),
             back: self.card_back.clone(),
         })
+        .init_resource::<Toons>()
         .add_systems(Startup, lay_out)
         .add_systems(Update, (clear_the_view, pass_on));
         if self.scripted {
@@ -252,7 +255,7 @@ fn lay_out(
     all: Res<Appearances>,
     (pictures, bloom): (Res<Pictures>, Res<BloomOn>),
     (mut materials, mut meshes): (ResMut<Assets<StandardMaterial>>, ResMut<Assets<Mesh>>),
-    mut images: ResMut<Assets<Image>>,
+    (mut images, mut toons): (ResMut<Assets<Image>>, ResMut<Toons>),
     mut built: MessageWriter<BoardBuilt>,
 ) {
     let pieces = pieces(&all);
@@ -295,7 +298,7 @@ fn lay_out(
         if let Some((parts, turned)) = &shown.sides {
             let parts: Vec<(&str, Handle<StandardMaterial>)> = parts
                 .iter()
-                .map(|(part, spec)| (part.as_str(), materials.add(spec.build(&server))))
+                .map(|(part, spec)| (part.as_str(), toons.add(&mut materials, &server, spec)))
                 .collect();
             // Turned over as a disc is (`props::disc_shows`): about the axis across.
             let at = at.with_rotation(props::disc_shows(!turned));
@@ -305,14 +308,14 @@ fn lay_out(
         }
         // Every part of its model: those given a material of their own in it, the rest in
         // the piece's.
-        let whole_of = materials.add(shown.material.build(&server));
+        let whole_of = toons.add(&mut materials, &server, &shown.material);
         let names = assets::model_parts(&shown.model);
         let parts: Vec<(&str, Handle<StandardMaterial>)> = names
             .iter()
             .map(|name| {
                 let own = shown.parts.iter().find(|(part, _)| part == name);
                 let material = match own {
-                    Some((_, spec)) => materials.add(spec.build(&server)),
+                    Some((_, spec)) => toons.add(&mut materials, &server, spec),
                     None => whole_of.clone(),
                 };
                 (name.as_str(), material)
@@ -440,14 +443,14 @@ fn lay_out(
         })
         .max_by(|(_, (a, b)), (_, (c, d))| (b - a).total_cmp(&(d - c)));
     if let Some((shown, (low, high))) = tallest {
-        let material = materials.add(shown.material.build(&server));
+        let material = toons.add(&mut materials, &server, &shown.material);
         let names = assets::model_parts(&shown.model);
         let parts: Vec<(&str, Handle<StandardMaterial>)> = names
             .iter()
             .map(|name| {
                 let own = shown.parts.iter().find(|(part, _)| part == name);
                 let m = match own {
-                    Some((_, spec)) => materials.add(spec.build(&server)),
+                    Some((_, spec)) => toons.add(&mut materials, &server, spec),
                     None => material.clone(),
                 };
                 (name.as_str(), m)
@@ -490,12 +493,53 @@ fn lay_out(
     );
     commands.entity(clock).insert(ChildOf(root));
 
+    // Beside it, a knight drawn each way light may fall on a material (`look::Shading`): as
+    // anything is, toon, and unlit, from the clock outwards. Larger than a piece, so that the
+    // bands read from as near as the camera comes.
+    let knight = assets::model_span(SHADED).map_or(0.0, |(low, _)| -low) * SHADED_SIZE;
+    let names = assets::model_parts(SHADED);
+    for (i, spec) in shadings().iter().enumerate() {
+        let material = toons.add(&mut materials, &server, spec);
+        let parts: Vec<(&str, Handle<StandardMaterial>)> = names
+            .iter()
+            .map(|name| (name.as_str(), material.clone()))
+            .collect();
+        let x = -(chess_clock::LENGTH / 2.0 + GAP + (i as f32 + 0.5) * SHADED_APART);
+        let at = Transform::from_xyz(x, knight, clock_at)
+            .with_rotation(Quat::from_rotation_y(0.6))
+            .with_scale(Vec3::splat(SHADED_SIZE));
+        let whole = props::spawn(&mut commands, &server, SHADED, &parts, at);
+        commands
+            .entity(whole)
+            .insert((Name::new(format!("Shaded {i}")), ChildOf(root)));
+    }
+
     // The camera frames it as it frames a board.
     let widest = ROW.min(pieces.len()) as f32 * across;
     built.write(BoardBuilt {
         size: Vec2::new(widest.max(count as f32 * step), behind + front),
         middle: Vec2::ZERO,
     });
+}
+
+/// The piece shown in each way light may fall on a material, how much larger than it is made,
+/// and how far apart.
+const SHADED: &str = "models/chess/knight.glb";
+const SHADED_SIZE: f32 = 2.5;
+const SHADED_APART: f32 = 0.09;
+
+/// One material in each way light may fall on it: as on anything, toon, and unlit. A red
+/// lacquer, whose bands show plainly.
+fn shadings() -> [MaterialSpec; 3] {
+    let lacquer = MaterialSpec {
+        tint: Some([0.75, 0.16, 0.1]),
+        roughness: Some(0.4),
+        ..default()
+    };
+    [None, Some(Shading::Toon), Some(Shading::Unlit)].map(|shading| MaterialSpec {
+        shading,
+        ..lacquer.clone()
+    })
 }
 
 /// The row of discs and rings: for each place, a ring (light or dark) or none, and a disc
@@ -563,6 +607,7 @@ mod tests {
                 back: None,
             })
             .insert_resource(BloomOn(false))
+            .init_resource::<Toons>()
             .add_systems(Startup, lay_out);
         app.update();
         let world = app.world_mut();

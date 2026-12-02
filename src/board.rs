@@ -62,6 +62,7 @@ use crate::slab::{self, Rim};
 use crate::sounds::Cue;
 use crate::table::Table;
 use crate::tints::{self, Tinted};
+use crate::toon::Toons;
 use crate::trays;
 use crate::warm::{self, Warm};
 
@@ -69,7 +70,8 @@ pub struct BoardPlugin;
 
 impl Plugin for BoardPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins(HandPlugin)
+        app.init_resource::<Toons>()
+            .add_plugins(HandPlugin)
             .configure_sets(
                 Update,
                 (
@@ -1339,6 +1341,8 @@ struct Tools<'a> {
     server: &'a AssetServer,
     meshes: &'a mut Assets<Mesh>,
     materials: &'a mut Assets<StandardMaterial>,
+    /// The materials of them drawn toon (`toon.rs`).
+    toons: &'a mut Toons,
     look: Option<&'a Appearance>,
     wood: &'static str,
     /// The materials made so far of the board's wood.
@@ -1348,8 +1352,8 @@ struct Tools<'a> {
 impl Tools<'_> {
     fn material(&mut self, spec: &MaterialSpec) -> Handle<StandardMaterial> {
         let handle = self
-            .materials
-            .add(spec.on_board(self.wood).build(self.server));
+            .toons
+            .add(self.materials, self.server, &spec.on_board(self.wood));
         if spec.is_board_wood() {
             self.woodwork.push((handle.clone(), spec.clone()));
         }
@@ -1515,6 +1519,7 @@ impl Tools<'_> {
 struct Drawing<'w> {
     meshes: ResMut<'w, Assets<Mesh>>,
     materials: ResMut<'w, Assets<StandardMaterial>>,
+    toons: ResMut<'w, Toons>,
     server: Res<'w, AssetServer>,
     appearances: Res<'w, Appearances>,
     wood: Res<'w, BoardWood>,
@@ -1577,6 +1582,7 @@ fn sync_board(
         let Drawing {
             meshes,
             materials,
+            toons,
             server,
             appearances,
             wood,
@@ -1586,6 +1592,7 @@ fn sync_board(
             server,
             meshes,
             materials,
+            toons,
             look: appearances.for_game(&table.info.id),
             wood: wood.0,
             woodwork: Vec::new(),
@@ -1678,10 +1685,11 @@ fn sync_board(
 /// piece stands.
 pub(crate) fn lay_picture(
     commands: &mut Commands,
-    (server, meshes, materials): (
+    (server, meshes, materials, toons): (
         &AssetServer,
         &mut Assets<Mesh>,
         &mut Assets<StandardMaterial>,
+        &mut Toons,
     ),
     look: Option<&Appearance>,
     wood: &'static str,
@@ -1692,6 +1700,7 @@ pub(crate) fn lay_picture(
         server,
         meshes,
         materials,
+        toons,
         look,
         wood,
         woodwork: Vec::new(),
@@ -5822,6 +5831,7 @@ fn warm_boards(
     let Drawing {
         meshes,
         materials,
+        toons,
         server,
         appearances,
         wood,
@@ -5833,6 +5843,7 @@ fn warm_boards(
             server,
             meshes,
             materials,
+            toons,
             look,
             wood: wood.0,
             woodwork: Vec::new(),
@@ -7233,6 +7244,49 @@ wood = "contrast"
                 trip.from.translation.xz().distance(under.xz()) < 1e-3,
                 "from where it was held: {trip:?}"
             );
+        }
+
+        #[test]
+        fn a_seats_pieces_of_a_toon_material_are_drawn_toon_and_their_see_through_ones_are_not() {
+            let mut app = app();
+            let look = Appearance::parse(&format!(
+                "format = {}\ngames = [\"t-toon\"]\n[board]\non = \"table\"\n\
+                 [seats.white]\npieces = \"lacquer\"\n\
+                 [materials.lacquer]\ntint = [0.8, 0.2, 0.1]\nshading = \"toon\"\n",
+                appearance::FORMAT
+            ))
+            .unwrap();
+            assert!(look.problems().is_empty(), "{:?}", look.problems());
+            app.insert_resource(Appearances(vec![look]));
+            let cells: &[(&str, &[(&str, &str)])] =
+                &[("a1", &[("stone", "white")]), ("b2", &[("stone", "black")])];
+            app.world_mut().resource_mut::<WatchStatus>().table = Some(grid_table("t-toon", cells));
+            app.update();
+            let mut pieces = app
+                .world_mut()
+                .query::<(&PieceAt, &MeshMaterial3d<StandardMaterial>)>();
+            let drawn: HashMap<String, AssetId<StandardMaterial>> = pieces
+                .iter(app.world())
+                .map(|(at, m)| (at.piece.color.clone(), m.id()))
+                .collect();
+            let toons = app.world().resource::<Toons>();
+            assert!(toons.draws_toon(drawn["white"]), "the look's toon material");
+            assert!(
+                !toons.draws_toon(drawn["black"]),
+                "the standard look's paint"
+            );
+            // Each seat's see-through material is a copy of its own, drawn as any other.
+            let mut kits = app.world_mut().query::<&Kit>();
+            let kit = kits.single(app.world()).unwrap();
+            let toons = app.world().resource::<Toons>();
+            let ghosts: Vec<_> = kit
+                .dress
+                .iter()
+                .filter(|(_, (_, see_through))| *see_through)
+                .map(|(id, _)| *id)
+                .collect();
+            assert!(!ghosts.is_empty());
+            assert!(ghosts.iter().all(|id| !toons.draws_toon(*id)));
         }
 
         /// A made-up game of cups on the table, each with a ball on it or not, whose cup's look
@@ -12167,6 +12221,7 @@ mod warm_tests {
             .init_asset::<Image>()
             .insert_resource(Appearances::built_in())
             .init_resource::<BoardWood>()
+            .init_resource::<Toons>()
             .init_resource::<WatchStatus>();
         app
     }

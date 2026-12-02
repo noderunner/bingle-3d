@@ -1,0 +1,382 @@
+//! A material drawn flat, as a cel is inked (`shading = "toon"` on a `look::MaterialSpec`): the
+//! sun's light on it in a few hard bands, over the sky's and the room's, and no shine. It takes a
+//! `StandardMaterial`'s textures, shadows and glow, and is drawn by a shader of our own
+//! (`toon/toon.wesl`) as a Bevy `ExtendedMaterial` of one.
+//!
+//! **The rest of the client never sees it.** Every piece, part and kit keeps its
+//! `Handle<StandardMaterial>`, which is what the board dresses, makes see-through and turns over
+//! (`board.rs`). A material made toon is registered here by its `StandardMaterial`'s id
+//! (`Toons::add`); this module makes its toon twin and keeps it the same as the standard one when
+//! that changes (a board's wood chosen again), and in the render world it points each mesh drawn
+//! in a registered material at the twin instead (`point_at_toons`). Bevy draws a mesh in the one
+//! material its render world holds for it, by an id of any type, and specializes it by that
+//! material, so nothing else is needed. A copy of a toon material (a see-through ghost) is a new
+//! `StandardMaterial`, not registered: it is drawn as any other.
+
+use std::collections::HashMap;
+
+use bevy::asset::AssetEventSystems;
+use bevy::asset::io::embedded::EmbeddedAssetRegistry;
+use bevy::pbr::{
+    ExtendedMaterial, MaterialExtension, MaterialExtractionSystems, RenderMaterialInstance,
+    RenderMaterialInstances,
+};
+use bevy::prelude::*;
+use bevy::render::camera::DirtySpecializations;
+use bevy::render::render_resource::AsBindGroup;
+use bevy::render::sync_world::MainEntity;
+use bevy::render::{Extract, ExtractSchedule, RenderApp};
+use bevy::shader::ShaderRef;
+
+use crate::look::MaterialSpec;
+
+/// Where the shader is loaded from: compiled in, as every file the scene uses is.
+const SHADER: &str = "shaders/toon.wesl";
+
+/// The bands a toon material has when its look does not say, and the bounds a look may say.
+pub const BANDS: u32 = 3;
+pub const BANDS_LEAST: u32 = 2;
+pub const BANDS_MOST: u32 = 8;
+/// How much of the sun's light the darkest band has when its look does not say: none, as in a
+/// shadow. The sky's and the room's light is there besides, so it is not black; and the sun is
+/// many times brighter than they are, so a little of it lifts the darkest band a long way.
+pub const SHADE: f32 = 0.0;
+
+/// A material drawn flat: a `StandardMaterial` and its bands.
+pub type ToonMaterial = ExtendedMaterial<StandardMaterial, Toon>;
+
+/// What a toon material adds to a `StandardMaterial`: how many bands of light (`x`), and how much
+/// of the sun's light the darkest has (`y`).
+#[derive(Asset, AsBindGroup, Reflect, Debug, Clone, Copy, PartialEq)]
+pub struct Toon {
+    #[uniform(100)]
+    pub bands: Vec4,
+}
+
+impl Toon {
+    pub fn new(bands: u32, shade: f32) -> Toon {
+        Toon {
+            bands: Vec4::new(bands as f32, shade, 0.0, 0.0),
+        }
+    }
+}
+
+impl MaterialExtension for Toon {
+    fn fragment_shader() -> ShaderRef {
+        ShaderRef::Path(crate::assets::path(SHADER).into())
+    }
+}
+
+pub struct ToonPlugin;
+
+impl Plugin for ToonPlugin {
+    fn build(&self, app: &mut App) {
+        app.world_mut()
+            .resource_mut::<EmbeddedAssetRegistry>()
+            .insert_asset(
+                std::path::PathBuf::new(),
+                std::path::Path::new(SHADER),
+                include_bytes!("toon/toon.wesl").as_slice(),
+            );
+        app.add_plugins(MaterialPlugin::<ToonMaterial>::default())
+            .add_plugins(ToonSystems);
+        if let Some(render) = app.get_sub_app_mut(RenderApp) {
+            render.init_resource::<ToonIds>().add_systems(
+                ExtractSchedule,
+                (extract_toon_ids, point_at_toons)
+                    .chain()
+                    .after(MaterialExtractionSystems),
+            );
+        }
+    }
+}
+
+/// The systems alone, without the shader and its renderer: what a test with no window adds.
+pub struct ToonSystems;
+
+impl Plugin for ToonSystems {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<Toons>()
+            .init_asset::<ToonMaterial>()
+            .add_systems(PostUpdate, make_toons.after(AssetEventSystems));
+    }
+}
+
+/// The `StandardMaterial`s drawn toon, by id: each one's bands, and its twin once made.
+#[derive(Resource, Default)]
+pub struct Toons {
+    of: HashMap<AssetId<StandardMaterial>, Twin>,
+}
+
+struct Twin {
+    toon: Toon,
+    made: Option<Handle<ToonMaterial>>,
+}
+
+impl Toons {
+    /// Builds a material and adds it, registered to be drawn toon if its look says so.
+    pub fn add(
+        &mut self,
+        materials: &mut Assets<StandardMaterial>,
+        server: &AssetServer,
+        spec: &MaterialSpec,
+    ) -> Handle<StandardMaterial> {
+        let handle = materials.add(spec.build(server));
+        self.register(&handle, spec);
+        handle
+    }
+
+    /// Registers a material made from a look to be drawn toon, if the look says so.
+    fn register(&mut self, handle: &Handle<StandardMaterial>, spec: &MaterialSpec) {
+        if let Some(toon) = spec.toon() {
+            self.of.insert(handle.id(), Twin { toon, made: None });
+        }
+    }
+
+    /// Whether a material is drawn toon.
+    #[cfg(test)]
+    pub fn draws_toon(&self, of: AssetId<StandardMaterial>) -> bool {
+        self.of.contains_key(&of)
+    }
+
+    /// The twin a material is drawn in, once it has been made.
+    #[cfg(test)]
+    pub fn twin(&self, of: AssetId<StandardMaterial>) -> Option<&Handle<ToonMaterial>> {
+        self.of.get(&of)?.made.as_ref()
+    }
+}
+
+/// Makes the twin of each material newly registered, makes each again when its standard one has
+/// changed, and lets each go with its standard one.
+fn make_toons(
+    mut toons: ResMut<Toons>,
+    mut events: MessageReader<AssetEvent<StandardMaterial>>,
+    materials: Res<Assets<StandardMaterial>>,
+    mut twins: ResMut<Assets<ToonMaterial>>,
+) {
+    let mut changed: Vec<AssetId<StandardMaterial>> = Vec::new();
+    for event in events.read() {
+        match event {
+            AssetEvent::Modified { id } => changed.push(*id),
+            // Looked up first, so the resource is changed only when a twin goes.
+            AssetEvent::Removed { id } | AssetEvent::Unused { id } if toons.of.contains_key(id) => {
+                toons.of.remove(id);
+            }
+            _ => {}
+        }
+    }
+    // Only what needs it, so the resource is changed (and the render world told) only then.
+    let wanted: Vec<AssetId<StandardMaterial>> = toons
+        .of
+        .iter()
+        .filter(|(id, twin)| twin.made.is_none() || changed.contains(id))
+        .map(|(id, _)| *id)
+        .collect();
+    for id in wanted {
+        let Some(base) = materials.get(id) else {
+            continue;
+        };
+        // A twin made again is the same asset: the render world's ids stay as they are.
+        let twin = toons
+            .bypass_change_detection()
+            .of
+            .get_mut(&id)
+            .expect("listed above");
+        let made = ToonMaterial {
+            base: base.clone(),
+            extension: twin.toon,
+        };
+        match &twin.made {
+            Some(handle) => {
+                if let Some(mut m) = twins.get_mut(handle) {
+                    *m = made;
+                }
+            }
+            None => {
+                twin.made = Some(twins.add(made));
+                toons.set_changed();
+            }
+        }
+    }
+}
+
+/// In the render world: the twin of each registered material that has one, by id.
+#[derive(Resource, Default)]
+struct ToonIds(HashMap<AssetId<StandardMaterial>, AssetId<ToonMaterial>>);
+
+/// Copies the twins' ids into the render world when they have changed, and says whether they
+/// have, for `point_at_toons`.
+fn extract_toon_ids(toons: Extract<Res<Toons>>, mut ids: ResMut<ToonIds>) {
+    if !toons.is_changed() {
+        return;
+    }
+    ids.0 = toons
+        .of
+        .iter()
+        .filter_map(|(id, twin)| Some((*id, twin.made.as_ref()?.id())))
+        .collect();
+}
+
+/// A mesh drawn in a `StandardMaterial`, as the render world reads it.
+type Drawn = (
+    Entity,
+    &'static ViewVisibility,
+    &'static MeshMaterial3d<StandardMaterial>,
+);
+
+/// Points each mesh drawn in a registered material at its twin, in place of what Bevy has just
+/// extracted for it (`MaterialExtractionSystems`): each mesh whose material or visibility
+/// changed this frame, as Bevy extracts them, or every mesh when the twins have changed.
+#[allow(clippy::type_complexity)]
+fn point_at_toons(
+    toons: Extract<Res<Toons>>,
+    ids: Res<ToonIds>,
+    changed: Extract<
+        Query<
+            Drawn,
+            Or<(
+                Changed<ViewVisibility>,
+                Changed<MeshMaterial3d<StandardMaterial>>,
+            )>,
+        >,
+    >,
+    every: Extract<Query<Drawn>>,
+    mut instances: ResMut<RenderMaterialInstances>,
+    mut dirty: ResMut<DirtySpecializations>,
+) {
+    if ids.0.is_empty() {
+        return;
+    }
+    let all = toons.is_changed();
+    let tick = instances.current_change_tick;
+    let mut point = |(entity, visibility, material): (
+        Entity,
+        &ViewVisibility,
+        &MeshMaterial3d<StandardMaterial>,
+    )| {
+        let Some(twin) = ids.0.get(&material.id()) else {
+            return;
+        };
+        if !visibility.get() {
+            return;
+        }
+        let entity = MainEntity::from(entity);
+        instances.instances.insert(
+            entity,
+            RenderMaterialInstance {
+                asset_id: twin.untyped(),
+                last_change_tick: tick,
+            },
+        );
+        // Bevy specializes what it extracted itself; one pointed again only here is told.
+        dirty.changed_renderables.insert(entity);
+    };
+    if all {
+        every.iter().for_each(&mut point);
+    } else {
+        changed.iter().for_each(&mut point);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::look::Shading;
+
+    fn app() -> App {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Image>()
+            .init_asset::<StandardMaterial>()
+            .add_plugins(ToonSystems);
+        app
+    }
+
+    fn add(app: &mut App, spec: &MaterialSpec) -> Handle<StandardMaterial> {
+        let world = app.world_mut();
+        world.resource_scope(|world, mut toons: Mut<Toons>| {
+            world.resource_scope(|world, mut materials: Mut<Assets<StandardMaterial>>| {
+                let server = world.resource::<AssetServer>();
+                toons.add(&mut materials, server, spec)
+            })
+        })
+    }
+
+    fn toon(bands: Option<u32>) -> MaterialSpec {
+        MaterialSpec {
+            tint: Some([0.8, 0.2, 0.1]),
+            shading: Some(Shading::Toon),
+            bands,
+            ..default()
+        }
+    }
+
+    #[test]
+    fn a_toon_material_has_a_twin_of_its_bands_and_another_has_none() {
+        let mut app = app();
+        let flat = add(&mut app, &toon(Some(4)));
+        let smooth = add(&mut app, &MaterialSpec::default());
+        let unlit = add(
+            &mut app,
+            &MaterialSpec {
+                shading: Some(Shading::Unlit),
+                ..default()
+            },
+        );
+        app.update();
+        let toons = app.world().resource::<Toons>();
+        let twin = toons.twin(flat.id()).expect("a toon material's twin");
+        assert!(toons.twin(smooth.id()).is_none());
+        assert!(
+            toons.twin(unlit.id()).is_none(),
+            "unlit is the standard one's own"
+        );
+        let twins = app.world().resource::<Assets<ToonMaterial>>();
+        let made = twins.get(twin).unwrap();
+        assert_eq!(made.extension, Toon::new(4, SHADE));
+        let standard = app.world().resource::<Assets<StandardMaterial>>();
+        assert_eq!(
+            made.base.base_color,
+            standard.get(&flat).unwrap().base_color
+        );
+        assert!(standard.get(&unlit).unwrap().unlit);
+    }
+
+    #[test]
+    fn a_twin_follows_its_standard_material_when_that_is_changed() {
+        let mut app = app();
+        let flat = add(&mut app, &toon(None));
+        app.update();
+        let twin = app.world().resource::<Toons>().twin(flat.id()).cloned();
+        app.world_mut()
+            .resource_mut::<Assets<StandardMaterial>>()
+            .get_mut(&flat)
+            .unwrap()
+            .base_color = Color::srgb(0.1, 0.5, 0.2);
+        app.update();
+        let toons = app.world().resource::<Toons>();
+        assert_eq!(
+            toons.twin(flat.id()).cloned(),
+            twin,
+            "the same twin, changed"
+        );
+        let twins = app.world().resource::<Assets<ToonMaterial>>();
+        let made = twins.get(twin.as_ref().unwrap()).unwrap();
+        assert_eq!(made.base.base_color, Color::srgb(0.1, 0.5, 0.2));
+        assert_eq!(made.extension, Toon::new(BANDS, SHADE));
+    }
+
+    #[test]
+    fn a_twin_goes_with_its_standard_material() {
+        let mut app = app();
+        let flat = add(&mut app, &toon(None));
+        app.update();
+        let id = flat.id();
+        drop(flat);
+        for _ in 0..3 {
+            app.update();
+        }
+        assert!(app.world().resource::<Toons>().of.is_empty(), "{id:?}");
+        assert_eq!(app.world().resource::<Assets<ToonMaterial>>().len(), 0);
+    }
+}

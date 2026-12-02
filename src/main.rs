@@ -83,6 +83,7 @@ mod test_hand;
 mod textures;
 mod tints;
 mod toggles;
+mod toon;
 mod trays;
 mod update;
 mod version;
@@ -339,6 +340,7 @@ fn main() -> AppExit {
                 arcs::ArcsPlugin,
                 counts::CountsPlugin,
                 portal::PortalPlugin,
+                toon::ToonPlugin,
             ),
             sounds::SoundsPlugin {
                 on: !opts.no_audio_devices,

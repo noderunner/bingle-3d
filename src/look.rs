@@ -123,6 +123,23 @@ pub struct MaterialSpec {
     /// What it reflects is tinted this (sRGB): a pond among trees gives back their dark green,
     /// where the sky's light alone would make it a white sheet.
     pub reflects: Option<[f32; 3]>,
+    /// How light falls on it, when not as on anything else: `toon`, flat as a cel is inked (the
+    /// sun's light on it in a few hard bands, its shadows and the room's light still on it, and
+    /// no shine: `toon.rs`), or `unlit`, exactly its color whatever the light (and so as if
+    /// pasted on, since no shadow falls on it either).
+    pub shading: Option<Shading>,
+    /// A toon material's bands of light (`toon::BANDS_LEAST` to `BANDS_MOST`; `BANDS` when it
+    /// does not say), and how much of the sun's light the darkest has (0 to 1; `SHADE`).
+    pub bands: Option<u32>,
+    pub shade: Option<f32>,
+}
+
+/// How light falls on a material (`MaterialSpec::shading`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Shading {
+    Toon,
+    Unlit,
 }
 
 impl MaterialSpec {
@@ -150,7 +167,39 @@ impl MaterialSpec {
         if self.albedo.is_some() && self.wood.is_some() {
             out.push("both a texture and a wood".into());
         }
+        let toon = self.shading == Some(Shading::Toon);
+        if let Some(bands) = self.bands {
+            if !toon {
+                out.push("bands, but not shading = \"toon\"".into());
+            } else if !(crate::toon::BANDS_LEAST..=crate::toon::BANDS_MOST).contains(&bands) {
+                out.push(format!(
+                    "{bands} bands: from {} to {}",
+                    crate::toon::BANDS_LEAST,
+                    crate::toon::BANDS_MOST
+                ));
+            }
+        }
+        if let Some(shade) = self.shade {
+            if !toon {
+                out.push("shade, but not shading = \"toon\"".into());
+            } else if !(0.0..=1.0).contains(&shade) {
+                out.push(format!("shade {shade}: from 0 to 1"));
+            }
+        }
+        if self.shading.is_some() && self.opacity.is_some() {
+            out.push("shading and opacity: a see-through material is drawn as any other".into());
+        }
         out
+    }
+
+    /// Its bands, if it is drawn toon (`toon.rs`).
+    pub fn toon(&self) -> Option<crate::toon::Toon> {
+        (self.shading == Some(Shading::Toon)).then(|| {
+            crate::toon::Toon::new(
+                self.bands.unwrap_or(crate::toon::BANDS),
+                self.shade.unwrap_or(crate::toon::SHADE),
+            )
+        })
     }
 
     /// The same, with `board` for a wood replaced by the board's wood, and `contrast` by the
@@ -216,6 +265,8 @@ impl MaterialSpec {
             m.alpha_mode = AlphaMode::Blend;
             m.base_color.set_alpha(opacity);
         }
+        // A toon material is this one, drawn by its twin (`toon::Toons`).
+        m.unlit = self.shading == Some(Shading::Unlit);
         let name = match self.wood.as_deref() {
             Some(BOARD) => Some(BOARD_WOODS[0]),
             Some(CONTRAST) => Some(contrasting(BOARD_WOODS[0])),
