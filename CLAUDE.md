@@ -361,7 +361,13 @@ A game's own rules and its players' words keep their terms.
   (`Kit::crowded`: in the middle, the pieces round it, all as small together); where they are
   a stack it lies on the position, on a tint's tile, and the stack stands on it (`Kit::floor`).
   `laid` and `apart` have no Bevy in them; `board::show_badges` draws them (`BadgeAt`), each
-  carried to where it stands as its crowd changes. **What the view marks a position with is
+  carried to where it stands as its crowd changes. **A badge's piece may carry one piece of
+  its position** (the look's `carries`: whoever holds the structure): the one of the look's
+  color whose kind the view names for the position, in a map of the view's that the look
+  names (`Kit::carried_by`, `badges::carried`), stands on it in a crowd (`PieceAt::on_badge`:
+  a model of its own, the one beside it standing for one fewer, `badges::without`). **Which
+  piece that is is the game's, so the look says where the view says it**: nothing here reads
+  a key of any game's view by name. **What the view marks a position with is
   one value** (`board::Marks`, tints and badges): `Kit::floor`, `Kit::put_on` and
   `Kit::crowded` take it, so nothing puts a piece down by the tints alone. **Kinds of one
   model** may differ only in what a part after the first is made of (one structure, lit for

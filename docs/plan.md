@@ -1886,9 +1886,39 @@ format 13). Nothing here knows any game.
   piece's parts by its mesh, which is the same for all of them, and so gave every one the
   first's. It goes by the piece's kind now (`PieceAt`, `OfKind`). `--showcase` left all but
   the first out for the same reason, and shows each.
-- Not built: a badge as a stamp or with a count; a piece of the position standing on a badge's
-  piece (which of them does is the game's to say, and the view has no general way to say it
-  yet); the badges of a move's preview. **Not yet looked at in a headset.**
+- Not built: a badge as a stamp or with a count; the badges of a move's preview. **Not yet
+  looked at in a headset.**
+
+### A piece of the position on a badge's piece (2026-12-02, #189)
+
+A structure may have one of its position's pieces on it: the one that holds it. Which one is
+the game's to say. A look may say that a badge's piece carries it, and where the view names it
+(look format 14):
+
+```toml
+[badges.tower-red]
+piece = "tower-red"
+carries = { kinds = "keepers", color = "red" }
+```
+
+- **The key** (`appearance::CarriesLook`): `kinds` is the name of a map of the view's
+  (`ext.view.<kinds>`: for a position, the kind of piece on its structure), `color` whose piece
+  it is.
+- **Decided: the look names the view's key.** The view has no general way to say which piece
+  stands on a structure, and the client knows no game. A look is written for its game, and
+  names a key of its view already (`[stock] counts`, `[supply] counter`). Not chosen: a
+  convention every server would follow (a decision of Bingle's, not this client's), and
+  guessing from the badge's key.
+- **In a crowd** (`Kit::crowded`, `badges::carried`, `badges::without`): the first piece of
+  that kind and color in the position's list stands on the badge's piece, in its middle, at
+  its `rests_at`, as small as the crowd is. It is a model of its own (`PieceAt::on_badge`),
+  with no count; the model beside it stands for the others of its kind and color, one fewer,
+  and is gone when it stood for that one alone. The two take the room of the larger.
+- **Nothing on it** where the view names no kind for the position, or the position has no such
+  piece: the crowd is as it was.
+- **Under a stack** `carries` changes nothing: the whole stack stands on the badge's piece.
+- A click on it is a click on its position, as on any piece of a crowd. Not built: a gesture
+  of its own for the piece on a structure. **Not yet looked at in a headset.**
 
 ### After that
 
