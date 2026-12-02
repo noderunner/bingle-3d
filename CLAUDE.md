@@ -586,7 +586,8 @@ A game's own rules and its players' words keep their terms.
   numbered to thirteen, are the pipeline's, `card_faces.py`).
   A patience's cards are drawn with them (`card_table.rs`); no game's dice, discs or rings yet. `src/showcase.rs`: `--showcase`, every
   piece model the appearance files name, with discs and rings, cards and dice, a knight in each way light may
-  fall on a material (lit, toon, unlit), the rigged pawn standing and arriving, a look's piece
+  fall on a material (lit, toon, unlit, and toon with a line round it), the rigged pawn standing
+  and arriving (the arriving one lined), a look's piece
   with `clips` standing as it would on a board, laid out to look at, and the
   tallest piece passing between two portals over and over (`pass_on`; in a run a script limits, time goes on a
   thirtieth of a second a frame); it names no game either.
@@ -688,6 +689,13 @@ A game's own rules and its players' words keep their terms.
   board chooses: `choose_standing` (the nearest `MOST_STANDING` on top of
   their stacks; none with *Still pieces*), `play_moments` (a move's `Table::played`, through
   `rig::moments`), `taken_moments`.
+- `src/outline.rs`: a dark line round a piece (`outline` in a look, `outline/outline.wesl`): the
+  piece's mesh drawn again by a child (`Shell`), a copy whose normals are averaged where faces
+  meet (`shell_of`), pushed out along them in the vertex shader (skinned as Bevy's own
+  `mesh.wesl` is, so it bends with a rigged piece and shares its `SkinnedMesh`), front faces
+  culled, one flat color, no prepass, no shadow, never picked. Registered by mesh
+  (`Outlines::register`, in `Tools::piece_kit`) and given to every entity drawing it, as
+  `rig.rs` dresses; `Line` lines one entity alone. Hidden while its part is see-through.
 - `src/toggles.rs`: stopgap buttons and keys for the table's settings: coordinates (C) and
   lighting the legal moves (L, `board::ShowLegalMoves`, off by default; `--legal-moves` starts
   with it on).

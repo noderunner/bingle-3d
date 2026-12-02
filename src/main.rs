@@ -54,6 +54,7 @@ mod look;
 mod move_tiles;
 mod net;
 mod new_game;
+mod outline;
 mod pace;
 #[cfg(test)]
 mod paint_contract;
@@ -343,6 +344,7 @@ fn main() -> AppExit {
                 portal::PortalPlugin,
                 toon::ToonPlugin,
                 rig::RigPlugin,
+                outline::OutlinePlugin,
             ),
             sounds::SoundsPlugin {
                 on: !opts.no_audio_devices,

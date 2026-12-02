@@ -135,7 +135,9 @@ use crate::net::api::SeatDef;
 /// - 10: a material's `shading`, `bands` and `shade` (2026-12-01, #171): a client that reads only
 ///   9 would refuse the keys.
 /// - 11: a piece's `clips` (2026-12-02, #172): a client that reads only 10 would refuse the key.
-pub const FORMAT: u32 = 11;
+/// - 12: a piece's `outline` (2026-12-02, #174): a client that reads only 11 would refuse the
+///   key.
+pub const FORMAT: u32 = 12;
 
 /// The smallest and the largest a look may say a piece is, against its model
 /// (`PieceLook::size`): beyond them it is another model's work.
@@ -871,6 +873,12 @@ pub struct PieceLook {
     /// action of the game, by its id, played once when a move does it (a "devour").
     #[serde(default)]
     pub clips: BTreeMap<String, String>,
+    /// A dark line round it, as a comic or a cel inks one, drawn by the client (`outline.rs`):
+    /// `{ width = <metres>, color = [r, g, b] }`, the width at the model's own size (so a piece
+    /// drawn larger has a line in proportion), above 0 and at most 5 mm, the color sRGB as a
+    /// material's `tint`. A model need not carry a line of its own.
+    #[serde(default)]
+    pub outline: Option<crate::outline::OutlineLook>,
 }
 
 impl PieceLook {
@@ -1298,6 +1306,7 @@ impl Appearance {
                         !piece.sides.is_empty(),
                         piece.die,
                     ))
+                    .chain(piece.outline.iter().flat_map(|o| o.problems()))
                     .map(|p| format!("piece {id}: {p}")),
             );
         }
@@ -1889,6 +1898,32 @@ mod tests {
         // Where what stands on it rests is said of the model, whatever its size.
         let cup = look("size = 2.0\nrests_at = 0.001");
         assert!(cup.problems().is_empty(), "{:?}", cup.problems());
+    }
+
+    #[test]
+    fn a_piece_may_ask_for_a_line_round_it_from_format_12() {
+        let look = |line: &str| {
+            Appearance::parse(&format!(
+                "format = 12\ngames = [\"chess\"]\n[pieces.knight]\nmodel = \"models/chess/knight.glb\"\n{line}"
+            ))
+        };
+        let inked = look("outline = { width = 0.0004, color = [0.02, 0.02, 0.025] }").unwrap();
+        assert!(inked.problems().is_empty(), "{:?}", inked.problems());
+        let line = inked.pieces["knight"].outline.expect("its line");
+        assert_eq!((line.width, line.color), (0.0004, [0.02, 0.02, 0.025]));
+        // None without the key, as every look before format 12.
+        assert!(look("").unwrap().pieces["knight"].outline.is_none());
+        // Too wide, and a color out of range: said of the piece.
+        let wrong = look("outline = { width = 0.02, color = [2.0, 0.0, 0.0] }").unwrap();
+        let problems = wrong.problems();
+        assert_eq!(problems.len(), 2, "{problems:?}");
+        assert!(
+            problems
+                .iter()
+                .all(|p| p.starts_with("piece knight: outline"))
+        );
+        // A key the line has not is refused, as anywhere in the file.
+        assert!(look("outline = { width = 0.0004, color = [0, 0, 0], glow = 1 }").is_err());
     }
 
     #[test]

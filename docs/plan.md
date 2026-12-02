@@ -1738,10 +1738,8 @@ game.
   **a ghost of a toon piece is drawn as today's ghosts are.**
 - `--showcase` has a large knight in a red lacquer three ways beside the clock: lit, toon,
   unlit.
-- Not built: **a line round a piece** (the issue's third part: the mesh drawn again, pushed out
-  along its normals, front faces culled), left to an issue of its own with its question of how it
-  looks in a headset; until then a model carries its own shell, which works because a
-  `StandardMaterial` culls back faces. Point and spot lights fall on a toon material smoothly,
+- Not built here: **a line round a piece** (the issue's third part), built after in #174 (*A
+  line round a piece*, below). Point and spot lights fall on a toon material smoothly,
   with the sky's (the scene has none). The Cycles previews draw a toon material as any other.
   A toon material is drawn toon on a board and what it lays (pieces, parts, bowls, trays), in
   the showcase and in a game's picture; elsewhere a look's material is drawn lit (an
@@ -1789,6 +1787,47 @@ arrives, moves, is taken and acts (look format 11). Nothing here knows any game.
 - Not built: blending between clips (a moment cuts in and out); a moment on a piece of two sides
   or a die; a skeleton in the Cycles previews (they draw the rest pose). No real game's look
   names clips yet: the first is to be a private game's. Not yet looked at in a headset.
+
+### A line round a piece (2026-12-02, #174)
+
+A look may ask for a dark line round a piece, as a comic or a cel inks one, drawn by the client
+(look format 12), so a model need not carry one of its own. Nothing here knows any game.
+
+- **The key** (`appearance::PieceLook::outline`, `outline::OutlineLook`): `outline = { width,
+  color }` on a piece, not a material (a line belongs to a figure, not a paint). The width is in
+  metres at the model's own size, above 0 and at most 5 mm, so a piece drawn larger, or smaller
+  in a crowd, has a line in proportion; the color is sRGB, as a `tint`.
+- **Decided: metres in the world, not pixels on the screen.** A shell in the world is the same
+  in both eyes of a headset; one pushed in clip space may not be, and is left out.
+- **Decided: the client makes the shell's mesh.** `outline::shell_of` copies a part's mesh with
+  its normals averaged over the vertices at one place (to a micrometre), so a hard edge (split
+  normals) opens no gap, with no change to the pipeline or any model; only what the shell needs
+  is kept (positions, normals, joints and weights, indices), once per mesh.
+- **How it is drawn** (`outline.rs`, `outline/outline.wesl`): each part of an outlined kind has
+  a child (`Shell`) drawing its copy in an `OutlineMaterial`, whose vertex shader pushes each
+  vertex out along its normal and then moves it as Bevy's `mesh.wesl` does, by its skeleton when
+  it has one; front faces culled, so only the rim behind the piece shows; one flat color; no
+  depth prepass, no shadow, never picked. A kind is registered by its meshes
+  (`Outlines::register`, in `board::Tools::piece_kit`) and every entity drawing one gets its
+  shell wherever it was spawned (board, picture, warm board), as `rig.rs` dresses; a `Line` lines
+  one entity alone (the showcase's). The board never sees a shell: its systems ask for
+  `MeshMaterial3d<StandardMaterial>`.
+- **A rigged piece's line bends with it**: the shell shares the part's `SkinnedMesh`, and waits
+  for it (a mesh with joints drawn without a skin quits the client, #179).
+- **Hidden while its part is see-through** (`AlphaMode::Blend`: a ghost, a piece shown taken).
+- **A part turned inside out has no line round it** (`shell_of`: its triangles enclose less than
+  nothing). It is a line already, a model's own shell, and a shell round it would come out the
+  right way round, covering the piece: found outlining Great Cthulhu, whose model carries its
+  `ink`, which was drawn solid black until this. A model that keeps its own shell can so be
+  outlined too.
+- Deep creases in a carved model (the knight's mane) show a little of the shell's far side: ink
+  in the creases, as a pen would put it.
+- `--showcase`: a fourth knight beside the three of #171, toon with a line round it; and the
+  arriving rigged pawn lined, its line squashing and rising with it.
+- Cost: one more draw of each outlined part, at about its own cost, and a copy of each outlined
+  mesh. Not built: a line on a material, a width in pixels. **Not yet looked at in a headset**,
+  though it is drawn there wherever a look asks for it. No look asks for it yet: the first is to
+  be Great Cthulhu's, in the private overlay, dropping the shell its model carries.
 
 ### After that
 

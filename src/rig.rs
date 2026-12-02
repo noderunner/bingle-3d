@@ -292,6 +292,11 @@ impl Rigs {
         }
     }
 
+    /// Whether a mesh is a skinned kind's, its first or another part: drawn only with its skin.
+    pub fn is_skinned(&self, mesh: AssetId<Mesh>) -> bool {
+        self.of.contains_key(&mesh) || self.part_of.contains_key(&mesh)
+    }
+
     /// Whether a rigged kind has a clip for a moment.
     pub fn has_moment(&self, mesh: AssetId<Mesh>, moment: &str) -> bool {
         self.of
