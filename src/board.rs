@@ -598,6 +598,9 @@ struct PieceAt {
     /// How many pieces it stands for: in a crowd, those of its kind and color at its position
     /// (`layer` is then the last of them); one anywhere else.
     many: u32,
+    /// Whether it stands on the piece a badge of its position is drawn as (`badges.rs`), and
+    /// not among the crowd: a model of its own, beside the one of its kind and color there.
+    on_badge: bool,
 }
 
 impl PieceAt {
@@ -608,9 +611,9 @@ impl PieceAt {
 
     /// Whether it is the same model as `other` in a crowd, standing elsewhere there, another
     /// size or for another count: of the same kind and color at the same position, which a
-    /// crowd has one of. It is moved where it now stands, not taken away and put down again.
+    /// crowd has one of, and one more where one stands on a badge's piece. It is moved where it now stands, not taken away and put down again.
     fn same_of_crowd(&self, other: &PieceAt) -> bool {
-        self.cell == other.cell && self.piece == other.piece
+        self.cell == other.cell && self.piece == other.piece && self.on_badge == other.on_badge
     }
 }
 
@@ -880,9 +883,9 @@ struct Kit {
     far: f32,
     /// How each key of the view's tints is drawn, for a game whose look says (`tints.rs`).
     tints: HashMap<String, TintKit>,
-    /// The piece each badge of the view's is drawn as, by its key, for a game whose look says
+    /// How each badge of the view's is drawn, by its key, for a game whose look says
     /// (`badges.rs`).
-    badges: HashMap<String, String>,
+    badges: HashMap<String, BadgeKit>,
     /// What both seats have still to place, beside the board, for a game whose look says.
     stock: Option<StockKit>,
     /// The outline of a portal on a position, for a game on several boards whose look says a
@@ -941,19 +944,44 @@ struct TintAt {
 /// What the view marks the positions with: the key each is tinted with, and the badges on
 /// each. A piece a tint lays on a position, and one a badge is drawn as where the pieces are
 /// a stack, is under what stands there (`Kit::floor`); a badge's piece stands among the
-/// pieces of a crowd (`Kit::crowded`).
-struct Marks {
+/// pieces of a crowd (`Kit::crowded`). And the view itself, which says what stands on a
+/// badge's piece in a map the look names (`BadgeKit::carries`).
+struct Marks<'a> {
     tints: BTreeMap<String, String>,
     badges: BTreeMap<String, Vec<String>>,
+    view: &'a serde_json::Value,
 }
 
-impl Marks {
-    fn of(position: &Position) -> Self {
+impl<'a> Marks<'a> {
+    fn of(position: &'a Position) -> Self {
         Self {
             tints: position.tints(),
             badges: position.badges(),
+            view: &position.ext["view"],
         }
     }
+}
+
+/// How a badge of the view's is drawn: the piece of the look it is, and, where one piece of
+/// its position stands on that, the name of the view's map that says its kind by position,
+/// and its color (`appearance::CarriesLook`).
+#[derive(Debug, Clone)]
+struct BadgeKit {
+    piece: String,
+    carries: Option<(String, String)>,
+}
+
+/// The pieces of a position that stand side by side, with what its badges are drawn as
+/// (`Kit::crowded`).
+struct Stood {
+    /// The models that stand for the position's pieces (`crowd::groups`), without those on
+    /// a badge's piece.
+    groups: Vec<crowd::Group>,
+    /// Where each of `groups` stands, and how small they all are.
+    crowd: crowd::Crowd,
+    /// Each badge's piece, in `Kit::badges_at`'s order: where it stands, and the piece of the
+    /// position that stands on it, by its place in the position's list.
+    badges: Vec<(Vec2, Option<usize>)>,
 }
 
 /// A badge drawn on a position as a piece of the look's: where, its key, and how it stands
@@ -1239,7 +1267,7 @@ impl Kit {
     /// with its piece (`badges::laid`).
     fn badges_at<'a>(&'a self, marks: &'a Marks, cell: &str) -> Vec<(&'a str, &'a str)> {
         badges::laid(&marks.badges, cell, |key| {
-            self.badges.get(key).map(String::as_str)
+            self.badges.get(key).map(|badge| badge.piece.as_str())
         })
     }
 
@@ -1261,7 +1289,7 @@ impl Kit {
         let mut out = Vec::new();
         for (i, (key, piece)) in drawn.into_iter().enumerate() {
             let (aside, small) = match &stood {
-                Some((_, all, first)) => (first[i], all.scale),
+                Some(all) => (all.badges[i].0, all.crowd.scale),
                 None => (Vec2::ZERO, 1.0),
             };
             out.push(BadgeAt {
@@ -1280,7 +1308,7 @@ impl Kit {
 
     /// Where a badge's piece rests, its position's middle at `centre`.
     fn badge_rest(&self, at: &BadgeAt, centre: Vec3) -> Transform {
-        let piece = self.badges.get(&at.key).map_or("", String::as_str);
+        let piece = self.badges.get(&at.key).map_or("", |b| b.piece.as_str());
         let aside = Vec3::new(at.aside.0 as f32, 0.0, at.aside.1 as f32) * 1e-6;
         let by = format!("{}/{}", at.cell, at.key);
         let (under, shrunk) = (at.under as f32 * 1e-6, at.small as f32 / 1e4);
@@ -1394,8 +1422,12 @@ impl Kit {
         };
         let mut with = stack.to_vec();
         with.push(piece.clone());
-        let (were, now, _) = self.crowded(crowd, marks, cell, stack);
-        let (groups, then, _) = self.crowded(crowd, marks, cell, &with);
+        let (were, then) = (
+            self.crowded(crowd, marks, cell, stack),
+            self.crowded(crowd, marks, cell, &with),
+        );
+        let (were, now) = (were.groups, were.crowd);
+        let (groups, then) = (then.groups, then.crowd);
         let place = |of: &PieceOnBoard| {
             let i = groups.iter().position(|g| g.piece == *of)?;
             Some(then.at[i])
@@ -1427,29 +1459,64 @@ impl Kit {
     /// The models that stand for a position's pieces in a crowd (`crowd::groups`), and where
     /// each stands in the room `cell` has (`crowd::stand`); and where the pieces its badges
     /// are drawn as stand (`badges_at`), which are of the crowd, the first of it: in its
-    /// middle, the position's own pieces round them.
+    /// middle, the position's own pieces round them. A piece of the position that stands on
+    /// a badge's piece (`carried_by`) is not among them: the two take the room of the larger.
     fn crowded(
         &self,
         crowd: &CrowdKit,
         marks: &Marks,
         cell: &str,
         stack: &[PieceOnBoard],
-    ) -> (Vec<crowd::Group>, crowd::Crowd, Vec<Vec2>) {
-        let groups = crowd::groups(stack, &crowd.colors, |id| self.reach(id));
+    ) -> Stood {
         let first = self.badges_at(marks, cell);
+        let mut taken: Vec<usize> = Vec::new();
+        let on: Vec<Option<usize>> = first
+            .iter()
+            .map(|(key, _)| {
+                let place = self.carried_by(marks, cell, key, stack, &taken);
+                taken.extend(place);
+                place
+            })
+            .collect();
+        let groups = crowd::groups(stack, &crowd.colors, |id| self.reach(id));
+        let groups = badges::without(groups, stack, &taken);
         let reaches: Vec<f32> = first
             .iter()
-            .map(|(_, piece)| self.reach(piece))
+            .zip(&on)
+            .map(|((_, piece), on)| {
+                let own = self.reach(piece);
+                on.map_or(own, |place| own.max(self.reach(&stack[place].piece)))
+            })
             .chain(groups.iter().map(|g| self.reach(&g.piece.piece)))
             .collect();
         let room = crowd.rooms.get(cell).copied().unwrap_or(crowd.room);
         let stood = crowd::stand(&reaches, room, crowd.least);
         let (first, at) = badges::apart(stood.at, first.len());
-        let stood = crowd::Crowd {
-            at,
-            scale: stood.scale,
-        };
-        (groups, stood, first)
+        Stood {
+            groups,
+            crowd: crowd::Crowd {
+                at,
+                scale: stood.scale,
+            },
+            badges: first.into_iter().zip(on).collect(),
+        }
+    }
+
+    /// The place in `stack`, the pieces at `cell`, of the one that stands on the piece badge
+    /// `key` is drawn as, where its look says one does (`carries`): of the kind the view
+    /// names for the position in the map the look names, and of the look's color, and not one
+    /// of those `taken` already (`badges::carried`).
+    fn carried_by(
+        &self,
+        marks: &Marks,
+        cell: &str,
+        key: &str,
+        stack: &[PieceOnBoard],
+        taken: &[usize],
+    ) -> Option<usize> {
+        let (kinds, color) = self.badges.get(key)?.carries.as_ref()?;
+        let kind = marks.view[kinds.as_str()][cell].as_str()?;
+        badges::carried(stack, kind, color, taken)
     }
 
     /// The number floating over a piece that stands for several (`counts.rs`), none over one
@@ -2411,9 +2478,34 @@ fn wanted_pieces(table: &Table, kit: &Kit, previews: &[&Position]) -> Vec<PieceA
             aside: (0, 0),
             small: 10_000,
             many: 1,
+            on_badge: false,
         };
         if let Some(crowd) = &kit.crowd {
-            let (groups, stood, _) = kit.crowded(crowd, &marks, cell, stack);
+            let Stood {
+                groups,
+                crowd: stood,
+                badges: on,
+            } = kit.crowded(crowd, &marks, cell, stack);
+            let micro = |at: Vec2| {
+                (
+                    (at.x * 1e6_f32).round() as i32,
+                    (at.y * 1e6_f32).round() as i32,
+                )
+            };
+            let small = (stood.scale * 1e4_f32).round() as u32;
+            // One that stands on a badge's piece: in its middle, on what it rests things at,
+            // which is as much lower as the crowd is smaller.
+            for ((_, badge), (at, place)) in kit.badges_at(&marks, cell).into_iter().zip(&on) {
+                if let Some(place) = *place {
+                    let rests = kit.piece(badge).rests * stood.scale;
+                    out.push(PieceAt {
+                        aside: micro(*at),
+                        small,
+                        on_badge: true,
+                        ..alone(place, stack[place].clone(), under + rests, 0)
+                    });
+                }
+            }
             for (group, at) in groups.into_iter().zip(&stood.at) {
                 // Those drawn as a die show how many they are as a die does, while it can.
                 let showing = u8::try_from(group.count)
@@ -2421,11 +2513,8 @@ fn wanted_pieces(table: &Table, kit: &Kit, previews: &[&Position]) -> Vec<PieceA
                     .filter(|n| kit.piece(&group.piece.piece).die && props::die_side(*n).is_some())
                     .unwrap_or(0);
                 out.push(PieceAt {
-                    aside: (
-                        (at.x * 1e6_f32).round() as i32,
-                        (at.y * 1e6_f32).round() as i32,
-                    ),
-                    small: (stood.scale * 1e4_f32).round() as u32,
+                    aside: micro(*at),
+                    small,
                     many: group.count as u32,
                     ..alone(group.last, group.piece, under, showing)
                 });
@@ -3463,14 +3552,21 @@ fn build_board(
         };
         tint_kits.insert(key.clone(), kit);
     }
-    // The piece each badge of the view's is drawn as: one the look has.
-    let badges: HashMap<String, String> = tools
+    // How each badge of the view's is drawn: as a piece the look has.
+    let badges: HashMap<String, BadgeKit> = tools
         .look
         .map(|l| &l.badges)
         .into_iter()
         .flatten()
         .filter(|(_, said)| pieces.contains_key(&said.piece))
-        .map(|(key, said)| (key.clone(), said.piece.clone()))
+        .map(|(key, said)| {
+            let carries = said
+                .carries
+                .as_ref()
+                .map(|c| (c.kinds.clone(), c.color.clone()));
+            let piece = said.piece.clone();
+            (key.clone(), BadgeKit { piece, carries })
+        })
         .collect();
     // What both seats have still to place, beside the board to the first seat's left, beyond
     // anything there: room for as many of each kind as the view counts now.
@@ -5212,11 +5308,12 @@ fn show_badges(
         have.extend(now.map(|(now, _)| now.clone()));
     }
     for at in wanted {
-        let (Some(centre), Some(piece)) =
+        let (Some(centre), Some(badge)) =
             (kit.layout.centres.get(&at.cell), kit.badges.get(&at.key))
         else {
             continue;
         };
+        let piece = &badge.piece;
         if have.contains(&at) {
             continue;
         }
@@ -11230,6 +11327,7 @@ tint = [0.7, 0.6, 0.4]
             rest: Transform,
             counted: Option<Counted>,
             dropping: bool,
+            on_badge: bool,
         }
 
         /// The models standing at `cell`, in the order of their colors and kinds.
@@ -11252,9 +11350,10 @@ tint = [0.7, 0.6, 0.4]
                     rest: rest.map_or(*transform, |r| r.0),
                     counted: counted.copied(),
                     dropping,
+                    on_badge: at.on_badge,
                 })
                 .collect();
-            out.sort_by(|a, b| a.piece.cmp(&b.piece));
+            out.sort_by(|a, b| (&a.piece, a.on_badge).cmp(&(&b.piece, b.on_badge)));
             out
         }
 
@@ -11723,7 +11822,8 @@ tint = [0.7, 0.6, 0.4]
 
         /// A made-up game whose view marks positions with a tower, one seat's or another's:
         /// two pieces of one model (a ring of the client's own), its trim in a paint of the
-        /// seat's, and a mark the look does not draw. With these lines of its `[board]`.
+        /// seat's, and a mark the look does not draw. A tower carries the piece of its seat
+        /// whose kind the view's `keepers` names. With these lines of its `[board]`.
         fn with_badge_look(board: &str) -> App {
             let mut app = app();
             let look = Appearance::parse(&format!(
@@ -11735,7 +11835,9 @@ tint = [0.7, 0.6, 0.4]
                  [pieces.tower-blue]\nmodel = \"models/ring.glb\"\nstands = \"fitted\"\n\
                  material = \"stone\"\nparts = {{ trim = \"blue\" }}\n\
                  [badges.tower-red]\npiece = \"tower-red\"\n\
+                 carries = {{ kinds = \"keepers\", color = \"white\" }}\n\
                  [badges.tower-blue]\npiece = \"tower-blue\"\n\
+                 carries = {{ kinds = \"keepers\", color = \"black\" }}\n\
                  [materials.stone]\ntint = [0.4, 0.4, 0.4]\n\
                  [materials.red]\ntint = [0.8, 0.1, 0.1]\n\
                  [materials.blue]\ntint = [0.1, 0.1, 0.8]\n",
@@ -11869,6 +11971,158 @@ tint = [0.7, 0.6, 0.4]
             );
             let last_trim = trim(&app, last[0].2);
             assert!(last_trim.blue > last_trim.red, "{last_trim:?}");
+        }
+
+        #[test]
+        fn a_badges_piece_carries_the_piece_the_view_names_and_the_rest_stand_round_it() {
+            let mut app = with_badge_look("gather = \"crowd\"");
+            let cells: &[(&str, &[(&str, &str)])] = &[
+                (
+                    "b2",
+                    &[
+                        ("pawn", "white"),
+                        ("king", "white"),
+                        ("pawn", "white"),
+                        ("pawn", "white"),
+                        ("pawn", "black"),
+                    ],
+                ),
+                ("a1", &[("king", "black")]),
+                ("c3", &[("pawn", "white")]),
+            ];
+            let view = |keepers: serde_json::Value| {
+                serde_json::json!({"view": {
+                    "badges": {"b2": ["tower-red"], "a1": ["tower-blue"], "c3": ["tower-red"]},
+                    "keepers": keepers,
+                }})
+            };
+            let mut table = grid_table("t-badges", cells);
+            table.state.state.ext = view(serde_json::json!({"b2": "pawn", "a1": "king"}));
+            app.world_mut().resource_mut::<WatchStatus>().table = Some(table);
+            app.update();
+            app.update();
+            let towers = badges_drawn(&mut app);
+            assert_eq!(towers.len(), 3);
+            let tower = |cell: &str| towers.iter().find(|t| t.0 == cell).unwrap().3;
+            let (_, _, ring_top) = reach_of("models/ring.glb");
+            // On `tower`: in its middle, its foot on the tower's top, as small as it is.
+            let on = |piece: &Stood, tower: Transform| {
+                let (_, low, _) = chess_reach(piece);
+                let scale = tower.scale.x;
+                assert!((piece.rest.scale.x - scale).abs() < 1e-6);
+                let aside = piece.rest.translation.xz().distance(tower.translation.xz());
+                assert!(aside < 1e-6, "{aside} from the middle");
+                let foot = piece.rest.translation.y + low * scale;
+                let top = tower.translation.y + ring_top * scale;
+                assert!((foot - top).abs() < 1e-6, "{foot} on {top}");
+            };
+
+            // One white pawn of the three is on the tower, a model of its own with no
+            // number; the two others are the model beside it, named by the last of them.
+            let stood = stood_at(&mut app, "b2");
+            let said: Vec<(&str, &str, u32, bool, Option<u32>)> = stood
+                .iter()
+                .map(|s| {
+                    let count = s.counted.map(|c| c.count);
+                    (
+                        s.piece.0.as_str(),
+                        s.piece.1.as_str(),
+                        s.many,
+                        s.on_badge,
+                        count,
+                    )
+                })
+                .collect();
+            assert_eq!(
+                said,
+                [
+                    ("black", "pawn", 1, false, None),
+                    ("white", "king", 1, false, None),
+                    ("white", "pawn", 2, false, Some(2)),
+                    ("white", "pawn", 1, true, None),
+                ]
+            );
+            on(&stood[3], tower("b2"));
+            let round: Vec<Stood> = stood_at(&mut app, "b2")
+                .into_iter()
+                .filter(|s| !s.on_badge)
+                .collect();
+            side_by_side(&round);
+            let (ring, ..) = reach_of("models/ring.glb");
+            for piece in &round {
+                let between = piece
+                    .rest
+                    .translation
+                    .xz()
+                    .distance(tower("b2").translation.xz());
+                let need = (ring + chess_reach(piece).0) * tower("b2").scale.x;
+                assert!(between >= need, "{:?}: {between} of {need}", piece.piece);
+            }
+            let layers = |app: &mut App| {
+                let mut q = app.world_mut().query::<&PieceAt>();
+                let mut all: Vec<(bool, usize)> = q
+                    .iter(app.world())
+                    .filter(|at| at.cell == "b2" && at.piece.piece == "pawn")
+                    .filter(|at| at.piece.color == "white")
+                    .map(|at| (at.on_badge, at.layer))
+                    .collect();
+                all.sort();
+                all
+            };
+            assert_eq!(layers(&mut app), [(false, 3), (true, 0)]);
+
+            // The only piece of its position: on the tower, which stands in the middle at
+            // its full size, as a tower alone does.
+            let alone = stood_at(&mut app, "a1");
+            assert_eq!(alone.len(), 1);
+            assert!(alone[0].on_badge);
+            on(&alone[0], tower("a1"));
+            let middle = drawn_centre(&mut app, "a1");
+            assert!(tower("a1").translation.xz().distance(middle) < 1e-6);
+            assert!((tower("a1").scale.x - 1.0).abs() < 1e-6);
+            // A position the view names no kind for: its piece stands beside its tower.
+            let beside = stood_at(&mut app, "c3");
+            assert_eq!(beside.len(), 1);
+            assert!(!beside[0].on_badge);
+            assert!(
+                beside[0]
+                    .rest
+                    .translation
+                    .xz()
+                    .distance(tower("c3").translation.xz())
+                    > ring
+            );
+
+            // The view names none at b2 any more: the one on the tower is gone, and the
+            // model beside it, the same one, stands for all three.
+            let pawns = |stood: &[Stood], on_badge: bool| {
+                stood
+                    .iter()
+                    .find(|s| s.piece == ("white".into(), "pawn".into()) && s.on_badge == on_badge)
+                    .map(|s| (s.entity, s.many))
+            };
+            let (crowd_model, _) = pawns(&stood, false).unwrap();
+            let mut watch = app.world_mut().resource_mut::<WatchStatus>();
+            watch.table.as_mut().unwrap().state.state.ext = view(serde_json::json!({"a1": "king"}));
+            app.update();
+            let after = stood_at(&mut app, "b2");
+            assert_eq!(pawns(&after, true), None);
+            assert_eq!(pawns(&after, false), Some((crowd_model, 3)));
+            // Named again: one of them is on the tower, the model beside it for two.
+            let mut watch = app.world_mut().resource_mut::<WatchStatus>();
+            watch.table.as_mut().unwrap().state.state.ext =
+                view(serde_json::json!({"b2": "pawn", "a1": "king"}));
+            app.update();
+            let again = stood_at(&mut app, "b2");
+            assert_eq!(pawns(&again, false), Some((crowd_model, 2)));
+            assert_eq!(pawns(&again, true).map(|(_, many)| many), Some(1));
+            // A kind the position has none of, or of another color's alone: none on it.
+            let mut watch = app.world_mut().resource_mut::<WatchStatus>();
+            watch.table.as_mut().unwrap().state.state.ext =
+                view(serde_json::json!({"b2": "rook", "a1": "pawn"}));
+            app.update();
+            assert!(stood_at(&mut app, "b2").iter().all(|s| !s.on_badge));
+            assert!(stood_at(&mut app, "a1").iter().all(|s| !s.on_badge));
         }
 
         #[test]

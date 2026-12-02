@@ -54,7 +54,9 @@
 //! - `badges.<key>`: how a badge the view marks a position with, by a key of the game's legend,
 //!   is drawn (`badges.rs`): a `piece` of this file, nobody's, standing among the position's
 //!   pieces where they stand side by side, or lying under them where they are a stack. A key
-//!   without one is not drawn;
+//!   without one is not drawn. It may carry one piece of its position (`carries`): the one of
+//!   a `color` whose kind the view names for the position in a map of its own (`kinds`, the
+//!   map's name in the view), which stands on it and not among the others;
 //! - `supply`: how what each seat has left to place lies beside the board (`lie`: on its
 //!   `edge`, the default for a flat piece, or `flat`, its face up to be seen), and, for a game
 //!   whose view counts it rather than its reserves, the view's `counter` and the choice that
@@ -142,7 +144,9 @@ use crate::net::api::SeatDef;
 /// - 12: a piece's `outline` (2026-12-02, #174): a client that reads only 11 would refuse the
 ///   key.
 /// - 13: `[badges]` (2026-12-02, #187): a client that reads only 12 would refuse the key.
-pub const FORMAT: u32 = 13;
+/// - 14: a badge's `carries` (2026-12-02, #189): a client that reads only 13 would refuse the
+///   key.
+pub const FORMAT: u32 = 14;
 
 /// The smallest and the largest a look may say a piece is, against its model
 /// (`PieceLook::size`): beyond them it is another model's work.
@@ -455,6 +459,21 @@ pub struct TintLook {
 #[serde(deny_unknown_fields)]
 pub struct BadgeLook {
     pub piece: String,
+    /// The piece of its position that stands on it, where one does.
+    pub carries: Option<CarriesLook>,
+}
+
+/// The piece of a position that stands on the piece a badge there is drawn as (whoever holds
+/// the structure), and not among the position's others: which one is the game's to say, in
+/// its view.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CarriesLook {
+    /// The name of the view's map (`ext.view.<kinds>`) that says, for a position, the kind of
+    /// piece that stands on its structure. A position it does not name has none on it.
+    pub kinds: String,
+    /// Whose piece it is, by the color word.
+    pub color: String,
 }
 
 /// Move tiles: tiles that show, as squares stamped on a grid, where a piece may go, one for
@@ -3050,7 +3069,30 @@ mod tests {
         )
         .unwrap();
         assert_eq!(a.badges["tower-red"].piece, "tower");
+        assert_eq!(a.badges["tower-red"].carries, None);
         assert_eq!(a.problems(), ["badge tower-blue: no piece keep"]);
+        // It may carry a piece of its position: the kind the view names, of a color.
+        let carries = Appearance::parse(
+            "games = [\"g\"]\n[pieces.tower]\nmodel = \"models/chess/rook.glb\"\n\
+             [badges.tower-red]\npiece = \"tower\"\n\
+             carries = { kinds = \"keepers\", color = \"red\" }",
+        )
+        .unwrap();
+        let said = carries.badges["tower-red"].carries.as_ref().unwrap();
+        assert_eq!(
+            (said.kinds.as_str(), said.color.as_str()),
+            ("keepers", "red")
+        );
+        assert!(carries.problems().is_empty(), "{:?}", carries.problems());
+        for half in [
+            "kinds = \"keepers\"",
+            "color = \"red\"",
+            "kinds = \"k\", color = \"c\", on = 1",
+        ] {
+            let text =
+                format!("games = [\"g\"]\n[badges.x]\npiece = \"p\"\ncarries = {{ {half} }}");
+            assert!(Appearance::parse(&text).is_err(), "{half}");
+        }
         // A badge says its piece, and nothing this client does not know.
         assert!(Appearance::parse("games = [\"g\"]\n[badges.x]").is_err());
         assert!(
