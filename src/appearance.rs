@@ -20,7 +20,10 @@
 //!   the part's name, where one seat's differs from another's (a ring's trim, gold on one
 //!   seat's and silver on the other's). A color no seat plays may have one too, for the pieces
 //!   that are nobody's;
-//! - `materials.<name>`: those materials (`look::MaterialSpec`);
+//! - `materials.<name>`: those materials (`look::MaterialSpec`); one may be drawn flat, as a
+//!   cel is inked (`shading = "toon"`, with `bands` of light and how much of the sun the darkest
+//!   has, its `shade`: `toon.rs`), or be exactly its color whatever the light
+//!   (`shading = "unlit"`);
 //! - `board.on`: `points` for a game played where the board's lines cross, as Go is, rather
 //!   than in its spaces (the default, `cells`); `table` for one played on the table itself, with
 //!   no board, its positions unseen until lit. The web page's `style: points` and `style: free`
@@ -129,7 +132,9 @@ use crate::net::api::SeatDef;
 /// - 8: `[board] gather` and `crowd_least` (2026-12-01): a client that reads only 7 would
 ///   refuse both.
 /// - 9: `[seat_boards]` (2026-12-01): a client that reads only 8 would refuse the key.
-pub const FORMAT: u32 = 9;
+/// - 10: a material's `shading`, `bands` and `shade` (2026-12-01, #171): a client that reads only
+///   9 would refuse the keys.
+pub const FORMAT: u32 = 10;
 
 /// The smallest and the largest a look may say a piece is, against its model
 /// (`PieceLook::size`): beyond them it is another model's work.
@@ -2101,6 +2106,64 @@ mod tests {
         assert!(said(&format!("lines = [{most}]")).problems().is_empty());
         // A key it does not have is no look this client reads.
         assert!(Appearance::parse("games = [\"t\"]\n[seat_boards]\ntitle = \"x\"").is_err());
+    }
+
+    #[test]
+    fn a_material_may_be_drawn_toon_or_unlit_and_has_bands_only_when_toon() {
+        let look = |keys: &str| {
+            Appearance::parse(&format!(
+                "format = {FORMAT}\ngames = [\"t\"]\n[materials.paint]\ntint = [0.8, 0.2, 0.1]\n{keys}"
+            ))
+        };
+        let problems = |keys: &str| look(keys).unwrap().problems();
+        let toon = look("shading = \"toon\"\nbands = 4\nshade = 0.2").unwrap();
+        assert!(toon.problems().is_empty(), "{:?}", toon.problems());
+        let paint = &toon.materials["paint"];
+        assert_eq!(paint.shading, Some(look::Shading::Toon));
+        assert_eq!(paint.toon(), Some(crate::toon::Toon::new(4, 0.2)));
+        // Its bands and shade, when it does not say.
+        let plain = look("shading = \"toon\"").unwrap();
+        assert_eq!(
+            plain.materials["paint"].toon(),
+            Some(crate::toon::Toon::new(
+                crate::toon::BANDS,
+                crate::toon::SHADE
+            ))
+        );
+        let unlit = look("shading = \"unlit\"").unwrap();
+        assert!(unlit.problems().is_empty());
+        assert_eq!(unlit.materials["paint"].toon(), None);
+        // A way light falls that the client does not have is no look it reads.
+        assert!(look("shading = \"pencil\"").is_err());
+        for (keys, says) in [
+            ("bands = 3", "bands, but not"),
+            ("shading = \"unlit\"\nshade = 0.5", "shade, but not"),
+            ("shading = \"toon\"\nbands = 1", "1 bands"),
+            ("shading = \"toon\"\nbands = 9", "9 bands"),
+            ("shading = \"toon\"\nshade = 1.5", "shade 1.5"),
+            ("shading = \"toon\"\nopacity = 0.5", "shading and opacity"),
+        ] {
+            let found = problems(keys);
+            assert!(
+                found
+                    .iter()
+                    .any(|p| p.starts_with("paint: ") && p.contains(says)),
+                "{keys}: {found:?}"
+            );
+        }
+    }
+
+    /// A look written before a material could say how light falls on it reads as it did: each
+    /// material lit as anything is.
+    #[test]
+    fn a_look_of_format_9_draws_its_materials_lit() {
+        let old = Appearance::parse(
+            "format = 9\ngames = [\"t\"]\n[materials.paint]\ntint = [0.8, 0.2, 0.1]\n",
+        )
+        .unwrap();
+        assert!(old.problems().is_empty());
+        let paint = &old.materials["paint"];
+        assert_eq!((paint.shading, paint.toon()), (None, None));
     }
 
     #[test]

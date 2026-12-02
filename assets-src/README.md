@@ -95,6 +95,13 @@ How the client reads them:
   gives it (`parts`), or its seat's look (`seats.<word>.parts`: a trim that is gold on one
   seat's pieces and silver on the other's), or else the piece's own material. A metal is a
   material with `metallic` (and no color but its `tint`, which is what it reflects).
+- **A material may be drawn flat**, as a cel is inked (look format 10): `shading = "toon"` cuts
+  the sun's light on it into a few hard bands (`bands`, 2 to 8, 3 without) over the sky's and
+  the room's, with no shine, and `shade` (0 to 1, 0 without) is how much of the sun the darkest
+  band still has; its shadows fall on it as on anything. `shading = "unlit"` is exactly its
+  color whatever the light, so it may look pasted on. So a figure painted in flat inks need not
+  carry a normal or a roughness map, which only work against the look. The previews
+  (`matlib.py`) draw either as any other material: see one in the client (`--showcase`).
 
 ## A piece
 
@@ -144,8 +151,9 @@ cargo run -- --showcase --card-face my-face.png --view 0,62,0.22,0,0.11   # a pi
 
 `--showcase` lays every piece model the appearance files name on the table, in each material it
 is given, with the dice and a few cards (four of the usual deck face up, one face down and a
-pile); `--view`'s last two numbers aim the camera at a place
-on the table.
+pile), and beside the chess clock a large knight in each way light may fall on a material (as
+on anything, toon, unlit, from the clock out); `--view`'s last two numbers aim the camera at a
+place on the table.
 
 ## An environment
 

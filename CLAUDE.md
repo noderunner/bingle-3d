@@ -473,7 +473,7 @@ A game's own rules and its players' words keep their terms.
   (stopgap buttons), and the materials made of it are built again when it changes.
   `src/look.rs`: generic defaults for how things look (a seat's paint in the standard look, the woods, the stone),
   and `MaterialSpec`, a material as data (its `wood` may be `board`, the board's, or `contrast`,
-  one that stands out against it: an inlay; `metallic` makes it a metal); a wooden mesh needs texture coordinates in metres
+  one that stands out against it: an inlay; `metallic` makes it a metal; `shading` draws it toon or unlit, `toon.rs`); a wooden mesh needs texture coordinates in metres
   (`world_uvs`). Do not read `shape`, `style` or other fields ADR 0124 moves to `web.yaml`: they
   are leaving the API. Each seat's `connect` goals are found along their regions' outer sides
   (`goal_strips`): the rim there is stained, and the cells shaded, in its color; a goal every
@@ -585,7 +585,8 @@ A game's own rules and its players' words keep their terms.
   rank's label (`standard_face`; the usual 52, and `1`, `11`, `12` and `13` for a deck
   numbered to thirteen, are the pipeline's, `card_faces.py`).
   A patience's cards are drawn with them (`card_table.rs`); no game's dice, discs or rings yet. `src/showcase.rs`: `--showcase`, every
-  piece model the appearance files name, with discs and rings, cards and dice, laid out to look at, and the
+  piece model the appearance files name, with discs and rings, cards and dice, a knight in each way light may
+  fall on a material (lit, toon, unlit), laid out to look at, and the
   tallest piece passing between two portals over and over (`pass_on`; in a run a script limits, time goes on a
   thirtieth of a second a frame); it names no game either.
 - `src/play.rs`: playing a seat (Enter plays, Backspace or a right-click goes back; Esc is the
@@ -665,6 +666,13 @@ A game's own rules and its players' words keep their terms.
   another (`board::passes_from`) sinks on the same position of the board it moved on
   (`board::twin`) and rises where it now stands (`board::Passing`, `pass_pieces`), finished at once
   when another move is played.
+- `src/toon.rs`: a material drawn flat, as a cel is inked (`shading = "toon"`), by a shader of
+  our own (`src/toon/toon.wesl`, an `ExtendedMaterial` of a `StandardMaterial`): the sun's light
+  in hard bands over the sky's, its shadows, no shine. **The rest of the client keeps its
+  `Handle<StandardMaterial>`**: a material made from a toon look is registered by its id
+  (`Toons::add`; the board's `Tools::material` does it), its twin is made and kept the same, and
+  in the render world each mesh in it is pointed at the twin (`point_at_toons`). Build a look's
+  material through `Toons::add` wherever toon should reach; a see-through copy is not toon.
 - `src/toggles.rs`: stopgap buttons and keys for the table's settings: coordinates (C) and
   lighting the legal moves (L, `board::ShowLegalMoves`, off by default; `--legal-moves` starts
   with it on).

@@ -1707,6 +1707,47 @@ so a game made with setup options (`g~x`) names its seats itself.
   none; the atlas has no capitals, accents or punctuation; nothing but the label and the
   look's lines can be put on one (no picture, no places for pieces).
 
+### A material drawn flat (2026-12-01, #171)
+
+A look may ask for a material to be drawn flat, as a cel is inked (look format 10), so that a
+figure painted in flat inks keeps its flatness in the client's light. Nothing here knows any
+game.
+
+- **The keys** (`look::MaterialSpec`): `shading = "toon"`, with `bands` (2 to 8, 3 without)
+  and `shade` (0 to 1, 0 without), or `shading = "unlit"`. `bands` or `shade` without toon, a
+  number out of range, or `shading` with `opacity` are problems of the look; a way of shading
+  the client does not have is no look it reads.
+- **Unlit** is `StandardMaterial::unlit`: exactly its color, no shadow on it.
+- **Toon** (`toon.rs`, `toon/toon.wesl`) is an `ExtendedMaterial<StandardMaterial, _>` with a
+  fragment shader of its own. It measures the light on a white, rough, non-metal copy of the
+  surface with Bevy's own lighting, takes the sun's share out of it (as face on and in the
+  open, and as it reaches the point, through its shadow), cuts that share into `bands` steps no
+  lower than `shade`, and draws the albedo by the steps plus the rest of the light (the sky's,
+  the room's), with its glow. No shine. A band's edge is softened over a pixel. The sun is many
+  times brighter than the sky here, so a `shade` of even 0.15 lifts the darkest band well above
+  the shaded side of a lit piece: 0 by default.
+- **Decided: the rest of the client never sees the toon material.** Pieces, parts and kits keep
+  their `Handle<StandardMaterial>`, which the board dresses, makes see-through and turns over by
+  (`show_taken`, `dress_sides`, `dress_parts` query it), so swapping the component would have
+  lost a toon piece to all of them. A material made from a toon look is registered by its id
+  (`Toons::add`, in `board::Tools::material`, the showcase and a game's picture); its twin is
+  made, and made again when the standard one changes (a board's wood chosen again); and in the
+  render world each mesh in a registered material is pointed at the twin
+  (`RenderMaterialInstances`, which Bevy keeps one per entity by an untyped id, specializing by
+  it), after Bevy's own extraction. A see-through copy is a new standard material, unregistered:
+  **a ghost of a toon piece is drawn as today's ghosts are.**
+- `--showcase` has a large knight in a red lacquer three ways beside the clock: lit, toon,
+  unlit.
+- Not built: **a line round a piece** (the issue's third part: the mesh drawn again, pushed out
+  along its normals, front faces culled), left to an issue of its own with its question of how it
+  looks in a headset; until then a model carries its own shell, which works because a
+  `StandardMaterial` culls back faces. Point and spot lights fall on a toon material smoothly,
+  with the sky's (the scene has none). The Cycles previews draw a toon material as any other.
+  A toon material is drawn toon on a board and what it lays (pieces, parts, bowls, trays), in
+  the showcase and in a game's picture; elsewhere a look's material is drawn lit (an
+  environment's, a seat's marker, a card's, a move tile's), until one asks. Not yet looked at
+  in a headset.
+
 ### After that
 
 - The rest of a game: clocks, undo and take-back requests, draw offers, chat, move list and replay;
