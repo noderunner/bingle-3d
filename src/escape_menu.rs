@@ -655,6 +655,7 @@ fn value(setting: Setting, g: &Graphics) -> &'static str {
             Shadows::High => "High",
         },
         Setting::ContactShadows => on(g.contact_shadows),
+        Setting::StillPieces => on(g.still_pieces),
     }
 }
 
@@ -667,6 +668,7 @@ fn name(setting: Setting) -> &'static str {
         Setting::Bloom => "Bloom",
         Setting::Shadows => "Shadows",
         Setting::ContactShadows => "Contact shadows",
+        Setting::StillPieces => "Still pieces",
     }
 }
 
@@ -689,6 +691,7 @@ fn effects(list: &mut ChildSpawnerCommands, f: &UiFonts, g: Graphics, limit: Opt
         Setting::Bloom,
         Setting::Shadows,
         Setting::ContactShadows,
+        Setting::StillPieces,
     ] {
         if setting == Setting::AmbientOcclusion && !g.can_occlude() {
             list.spawn(greyed(f, "Ambient occlusion: Off (not with MSAA)"));

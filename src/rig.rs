@@ -1,0 +1,709 @@
+//! A piece with a skeleton: its model's animations played as it stands, arrives and acts
+//! (#172). A look names which of the model's animations plays at which moment
+//! (`PieceLook::clips`); this module builds the skeleton and plays them, and the board says which
+//! piece plays what (`board::moments`, `board::choose_standing`).
+//!
+//! **The skin is built by hand**, not by spawning the file's scene. A piece is its model's first
+//! mesh on an entity of its own, which the board dresses, picks and makes see-through by that
+//! mesh (`board::dress_parts`, `show_taken`), and a scene would put the mesh on another entity in
+//! a material of the file's. So a kind of piece whose model has a skin is registered by its mesh
+//! (`Rigs::register`), and every entity drawing that mesh, wherever it was spawned, is dressed
+//! (`dress`): its joints as its children, in the file's hierarchy and rest pose, each aimed at by
+//! the file's animations as Bevy's glTF loader aims them (`AnimationTargetId::from_names` along
+//! the names from the model's top node); `SkinnedMesh` on it and on its parts; an
+//! `AnimationPlayer` with a graph of the look's clips. A model with no skin is never registered,
+//! and is drawn as it always was.
+//!
+//! **What plays.** A piece told to stand (`Stand(true)`) loops its `stands` clip; one given a
+//! moment (`Play`) plays that clip once and goes back to standing, or to its rest pose. A piece
+//! not told to stand holds its rest pose: a ghost, one under another in a stack, one beyond the
+//! nearest [`MOST_STANDING`], and every piece while *Still pieces* is on
+//! (`graphics::Graphics::still_pieces`). Animations run on Bevy's virtual time, which a run a
+//! script limits steps by a fixed frame, so a picture at a frame is the same on any machine.
+
+use std::collections::{BTreeMap, HashMap};
+
+use bevy::animation::{AnimatedBy, AnimationTargetId};
+use bevy::mesh::skinning::{SkinnedMesh, SkinnedMeshInverseBindposes};
+use bevy::prelude::*;
+
+use crate::assets::{self, ModelSkin};
+use crate::net::api::Played;
+
+/// The moments the client tells by itself. Any other a look names is an action of the game,
+/// by its id, played when a move does it.
+pub const STANDS: &str = "stands";
+pub const ARRIVES: &str = "arrives";
+pub const MOVES: &str = "moves";
+pub const TAKEN: &str = "taken";
+pub const OWN_MOMENTS: [&str; 4] = [STANDS, ARRIVES, MOVES, TAKEN];
+
+/// The most joints a model's skeleton may have, and a vertex be weighted to.
+pub const MOST_JOINTS: usize = 64;
+pub const MOST_PER_VERTEX: usize = 4;
+/// The most rigged pieces that stand moving at once: the nearest the camera. The others hold
+/// their rest pose; a moment still plays on any.
+pub const MOST_STANDING: usize = 24;
+
+pub struct RigPlugin;
+
+impl Plugin for RigPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<Rigs>().add_systems(
+            PostUpdate,
+            (make_graphs, dress, dress_parts, play)
+                .chain()
+                .in_set(RigSystems)
+                .before(bevy::app::AnimationSystems)
+                .before(bevy::transform::TransformSystems::Propagate),
+        );
+    }
+}
+
+/// Where pieces are dressed and told what to play: after the board's own dressing (its parts),
+/// before the animations are applied and where everything is is worked out, so a piece is never
+/// drawn without its skeleton.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct RigSystems;
+
+/// What is wrong with a piece's clips, if it names any: its model must have a skeleton within
+/// the limits, standing where the model's origin is, and every clip named must be one of its
+/// animations. Not on a piece of two sides, or one drawn as a die.
+pub fn clip_problems(
+    model: &str,
+    clips: &BTreeMap<String, String>,
+    sides: bool,
+    die: bool,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    if clips.is_empty() {
+        return out;
+    }
+    if sides {
+        out.push("clips and sides".into());
+    }
+    if die {
+        out.push("clips and a die".into());
+    }
+    let Some(skin) = assets::model_skin(model) else {
+        out.push(format!("clips, but {model} has no skeleton"));
+        return out;
+    };
+    if skin.joints.len() > MOST_JOINTS {
+        out.push(format!(
+            "{} joints: at most {MOST_JOINTS}",
+            skin.joints.len()
+        ));
+    }
+    if skin.per_vertex > MOST_PER_VERTEX {
+        out.push(format!(
+            "{} joints to a vertex: at most {MOST_PER_VERTEX}",
+            skin.per_vertex
+        ));
+    }
+    let roots = skin.joints.iter().filter(|j| j.parent.is_none()).count();
+    if roots != 1 {
+        out.push(format!("{roots} root joints: one"));
+    }
+    if !skin.at_origin {
+        out.push("its mesh is moved, turned or scaled in the file: its skeleton must be at the model's origin".into());
+    }
+    let animations = assets::model_animations(model);
+    for (moment, clip) in clips {
+        if !animations.contains(clip) {
+            out.push(format!(
+                "{moment}: no animation {clip} in {model}: {animations:?}"
+            ));
+        }
+    }
+    out
+}
+
+/// A piece on the board as moments are chosen among: where it is, its kind and its color.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OnBoard<'a> {
+    pub cell: &'a str,
+    pub kind: &'a str,
+    pub color: &'a str,
+}
+
+/// Which pieces play which moment for a selection played (`Played`), by their places in
+/// `pieces`; `has` says whether a piece's kind has a clip for a moment.
+///
+/// - An action a look names (any moment but the client's own) plays on the piece the selection
+///   names, where it went (`to`, or `from` when it went nowhere); if none there has it (an action
+///   that names no piece, as Devour), on each of the acting seat's pieces that has it.
+/// - Otherwise the piece where the selection went plays `moves`, if it came from somewhere
+///   else, or `arrives`, if it came from nowhere (a placement).
+pub fn moments(
+    played: &Played,
+    pieces: &[OnBoard],
+    has: impl Fn(usize, &str) -> bool,
+) -> Vec<(usize, String)> {
+    let kind_ok = |p: &OnBoard| played.piece.is_empty() || p.kind == played.piece;
+    let color_ok = |p: &OnBoard| played.color.is_empty() || p.color == played.color;
+    let action = played.action.as_str();
+    if !action.is_empty() && !OWN_MOMENTS.contains(&action) {
+        let at = if played.to.is_empty() {
+            &played.from
+        } else {
+            &played.to
+        };
+        let named: Vec<usize> = (0..pieces.len())
+            .filter(|&i| {
+                let p = &pieces[i];
+                !at.is_empty() && p.cell == at && kind_ok(p) && color_ok(p) && has(i, action)
+            })
+            .collect();
+        let chosen = if named.is_empty() {
+            (0..pieces.len())
+                .filter(|&i| !played.color.is_empty() && color_ok(&pieces[i]) && has(i, action))
+                .collect()
+        } else {
+            named
+        };
+        if !chosen.is_empty() {
+            return chosen
+                .into_iter()
+                .map(|i| (i, action.to_string()))
+                .collect();
+        }
+    }
+    if played.to.is_empty() {
+        return Vec::new();
+    }
+    let moment = if !played.from.is_empty() && played.from != played.to {
+        MOVES
+    } else {
+        ARRIVES
+    };
+    (0..pieces.len())
+        .filter(|&i| {
+            let p = &pieces[i];
+            p.cell == played.to && kind_ok(p) && color_ok(p) && has(i, moment)
+        })
+        .map(|i| (i, moment.to_string()))
+        .collect()
+}
+
+/// Which pieces stand moving, of those that may (each `Some` of its distance from the camera;
+/// `None` for one that may not: a ghost, one taken, one under another): the nearest
+/// [`MOST_STANDING`] of them, and none at all while `still`.
+pub fn who_stands(pieces: &[Option<f32>], still: bool) -> Vec<bool> {
+    let mut may: Vec<(usize, f32)> = pieces
+        .iter()
+        .enumerate()
+        .filter_map(|(i, d)| d.filter(|_| !still).map(|d| (i, d)))
+        .collect();
+    may.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
+    let mut out = vec![false; pieces.len()];
+    for (i, _) in may.into_iter().take(MOST_STANDING) {
+        out[i] = true;
+    }
+    out
+}
+
+/// Whether a piece stands moving (its `stands` clip), or holds its rest pose. The board sets it
+/// on each rigged piece of the table (`board::choose_standing`), the showcase on its own.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Stand(pub bool);
+
+/// A moment for a piece to play once, by the look's name for it: taken off when it starts.
+#[derive(Component, Debug, Clone, PartialEq, Eq)]
+pub struct Play(pub String);
+
+/// A dressed piece: its joints, in the skin's order, and what is playing on it.
+#[derive(Component, Debug, Clone)]
+pub struct Dressed {
+    mesh: AssetId<Mesh>,
+    joints: Vec<Entity>,
+    once: Option<AnimationNodeIndex>,
+}
+
+/// The kinds of piece with a skeleton, by their mesh.
+#[derive(Resource, Default)]
+pub struct Rigs {
+    of: HashMap<AssetId<Mesh>, Rig>,
+}
+
+/// A kind of piece with a skeleton: its skin, the matrices that bind its mesh to it, its clips
+/// (each moment the look names, by the look's name, and the file's animation it plays), and the
+/// graph made of them once it is.
+struct Rig {
+    skin: ModelSkin,
+    inverse_bindposes: Handle<SkinnedMeshInverseBindposes>,
+    clips: Vec<(String, Handle<AnimationClip>)>,
+    graph: Option<(Handle<AnimationGraph>, HashMap<String, AnimationNodeIndex>)>,
+    /// Its model's parts after the first, which its pieces carry as children (`board::Parts`):
+    /// bound to the same skeleton.
+    parts: Vec<AssetId<Mesh>>,
+    /// The look's clips it was registered with: a look giving the same model others (another
+    /// game's) registers it again.
+    names: BTreeMap<String, String>,
+}
+
+impl Rigs {
+    /// Registers a kind of piece drawn by `mesh` (its model's first part, `parts` the others)
+    /// to be dressed with its model's skeleton and to play `clips`, the look's names of moments
+    /// to the file's names of animations. Nothing for a model with no skin, or no clips.
+    pub fn register(
+        &mut self,
+        server: &AssetServer,
+        model: &str,
+        mesh: &Handle<Mesh>,
+        parts: &[Handle<Mesh>],
+        clips: &BTreeMap<String, String>,
+    ) {
+        if clips.is_empty() || self.of.get(&mesh.id()).is_some_and(|r| r.names == *clips) {
+            return;
+        }
+        let Some(skin) = assets::model_skin(model) else {
+            return;
+        };
+        let animations = assets::model_animations(model);
+        let names = clips;
+        let clips = names
+            .iter()
+            .filter_map(|(moment, clip)| {
+                let index = animations.iter().position(|a| a == clip)?;
+                let label = GltfAssetLabel::Animation(index).from_asset(assets::path(model));
+                Some((moment.clone(), server.load(label)))
+            })
+            .collect();
+        let inverse_bindposes =
+            server.load(GltfAssetLabel::InverseBindMatrices(0).from_asset(assets::path(model)));
+        self.of.insert(
+            mesh.id(),
+            Rig {
+                skin,
+                inverse_bindposes,
+                clips,
+                graph: None,
+                parts: parts.iter().map(Handle::id).collect(),
+                names: names.clone(),
+            },
+        );
+    }
+
+    /// Whether a rigged kind has a clip for a moment.
+    pub fn has_moment(&self, mesh: AssetId<Mesh>, moment: &str) -> bool {
+        self.of
+            .get(&mesh)
+            .is_some_and(|rig| rig.clips.iter().any(|(m, _)| m == moment))
+    }
+}
+
+/// Makes the graph of each kind newly registered.
+fn make_graphs(mut rigs: ResMut<Rigs>, mut graphs: ResMut<Assets<AnimationGraph>>) {
+    if rigs.of.values().all(|r| r.graph.is_some()) {
+        return;
+    }
+    for rig in rigs.of.values_mut().filter(|r| r.graph.is_none()) {
+        let (graph, nodes) = AnimationGraph::from_clips(rig.clips.iter().map(|(_, c)| c.clone()));
+        let by_moment = rig
+            .clips
+            .iter()
+            .map(|(moment, _)| moment.clone())
+            .zip(nodes)
+            .collect();
+        rig.graph = Some((graphs.add(graph), by_moment));
+    }
+}
+
+/// The entity names of a skeleton's top node: what the joints' paths start with, standing for
+/// the piece itself.
+fn joint_target(joint: &assets::Joint) -> AnimationTargetId {
+    AnimationTargetId::from_names(
+        joint
+            .path
+            .iter()
+            .map(|n| Name::new(n.clone()))
+            .collect::<Vec<_>>()
+            .iter(),
+    )
+}
+
+/// Dresses each entity newly drawing a rigged kind's mesh: its joints, its skin and its player.
+#[allow(clippy::type_complexity)]
+fn dress(
+    mut commands: Commands,
+    rigs: Res<Rigs>,
+    pieces: Query<(Entity, &Mesh3d, Option<&Children>), (Added<Mesh3d>, Without<Dressed>)>,
+    meshes: Query<&Mesh3d>,
+) {
+    for (piece, mesh, children) in &pieces {
+        let Some(rig) = rigs.of.get(&mesh.id()) else {
+            continue;
+        };
+        let Some((graph, _)) = &rig.graph else {
+            continue;
+        };
+        let mut joints: Vec<Entity> = Vec::with_capacity(rig.skin.joints.len());
+        for joint in &rig.skin.joints {
+            let parent = joint.parent.map_or(piece, |p| joints[p]);
+            joints.push(
+                commands
+                    .spawn((
+                        Name::new(joint.name.clone()),
+                        joint.rest,
+                        Visibility::default(),
+                        joint_target(joint),
+                        AnimatedBy(piece),
+                        ChildOf(parent),
+                    ))
+                    .id(),
+            );
+        }
+        let skinned = SkinnedMesh {
+            inverse_bindposes: rig.inverse_bindposes.clone(),
+            joints: joints.clone(),
+        };
+        // Parts there already: bound to it too.
+        for child in children.into_iter().flatten() {
+            if meshes
+                .get(*child)
+                .is_ok_and(|m| rig.parts.contains(&m.id()))
+            {
+                commands.entity(*child).insert(skinned.clone());
+            }
+        }
+        commands.entity(piece).insert((
+            skinned,
+            AnimationPlayer::default(),
+            AnimationGraphHandle(graph.clone()),
+            Dressed {
+                mesh: mesh.id(),
+                joints,
+                once: None,
+            },
+        ));
+    }
+}
+
+/// Binds each part newly given to a dressed piece (`board::dress_parts`) to its skeleton.
+#[allow(clippy::type_complexity)]
+fn dress_parts(
+    mut commands: Commands,
+    rigs: Res<Rigs>,
+    parts: Query<(Entity, &Mesh3d, &ChildOf), (Added<Mesh3d>, Without<SkinnedMesh>)>,
+    pieces: Query<(&Dressed, &SkinnedMesh)>,
+) {
+    for (part, mesh, parent) in &parts {
+        let Ok((dressed, skinned)) = pieces.get(parent.parent()) else {
+            continue;
+        };
+        if rigs
+            .of
+            .get(&dressed.mesh)
+            .is_some_and(|rig| rig.parts.contains(&mesh.id()))
+        {
+            commands.entity(part).insert(skinned.clone());
+        }
+    }
+}
+
+/// What a dressed piece should be doing now: a moment it was given, once; else its `stands`
+/// clip, looping, while it is told to stand; else nothing, at its rest pose.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Doing {
+    Once(String),
+    Standing,
+    Still,
+}
+
+/// What a piece does next: a moment given starts at once, a moment playing goes on until it is
+/// done, and then it stands or holds still as it is told. A moment its kind has no clip for is
+/// none.
+pub fn next(
+    given: Option<&str>,
+    playing_once: bool,
+    stand: bool,
+    has: impl Fn(&str) -> bool,
+) -> Doing {
+    match given {
+        Some(moment) if has(moment) && moment != STANDS => Doing::Once(moment.to_string()),
+        _ if playing_once => Doing::Once(String::new()),
+        _ if stand && has(STANDS) => Doing::Standing,
+        _ => Doing::Still,
+    }
+}
+
+/// Plays on each dressed piece what it should be doing (`next`).
+#[allow(clippy::type_complexity)]
+fn play(
+    mut commands: Commands,
+    rigs: Res<Rigs>,
+    mut pieces: Query<(
+        Entity,
+        &mut Dressed,
+        &mut AnimationPlayer,
+        Option<&Stand>,
+        Option<&Play>,
+    )>,
+    mut joints: Query<&mut Transform>,
+) {
+    for (entity, mut dressed, mut player, stand, given) in &mut pieces {
+        let Some(rig) = rigs.of.get(&dressed.mesh) else {
+            continue;
+        };
+        let Some((_, nodes)) = &rig.graph else {
+            continue;
+        };
+        if given.is_some() {
+            commands.entity(entity).remove::<Play>();
+        }
+        let once = dressed
+            .once
+            .filter(|node| player.animation(*node).is_some_and(|a| !a.is_finished()));
+        let stand = stand.is_some_and(|s| s.0);
+        match next(given.map(|p| p.0.as_str()), once.is_some(), stand, |m| {
+            nodes.contains_key(m)
+        }) {
+            Doing::Once(moment) if !moment.is_empty() => {
+                let node = nodes[&moment];
+                player.stop_all();
+                player.play(node);
+                dressed.once = Some(node);
+            }
+            Doing::Once(_) => {}
+            Doing::Standing => {
+                dressed.once = None;
+                let node = nodes[STANDS];
+                if !player.is_playing_animation(node) {
+                    player.stop_all();
+                    player.play(node).repeat();
+                }
+            }
+            Doing::Still => {
+                let was_moving =
+                    dressed.once.take().is_some() || player.playing_animations().next().is_some();
+                if was_moving {
+                    player.stop_all();
+                    // Stopped, a skeleton keeps the pose it was last given: back to its rest.
+                    for (joint, rest) in dressed.joints.iter().zip(&rig.skin.joints) {
+                        if let Ok(mut t) = joints.get_mut(*joint) {
+                            *t = rest.rest;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_moment_given_plays_once_then_the_piece_stands_or_holds_still_as_told() {
+        let all = |m: &str| [STANDS, ARRIVES, "devour"].contains(&m);
+        assert_eq!(
+            next(Some(ARRIVES), false, true, all),
+            Doing::Once(ARRIVES.into())
+        );
+        assert_eq!(
+            next(Some("devour"), true, false, all),
+            Doing::Once("devour".into()),
+            "a new moment over one playing"
+        );
+        assert_eq!(
+            next(None, true, true, all),
+            Doing::Once(String::new()),
+            "goes on"
+        );
+        assert_eq!(next(None, false, true, all), Doing::Standing);
+        assert_eq!(next(None, false, false, all), Doing::Still);
+        // A moment its kind has no clip for is none; nor is standing one.
+        assert_eq!(next(Some(MOVES), false, true, all), Doing::Standing);
+        assert_eq!(next(Some(STANDS), false, false, all), Doing::Still);
+        // A kind with no `stands` clip holds still between moments.
+        let no_idle = |m: &str| m == ARRIVES;
+        assert_eq!(next(None, false, true, no_idle), Doing::Still);
+    }
+
+    #[test]
+    fn a_move_plays_moves_a_placement_arrives_and_an_action_plays_on_its_piece_or_its_seats() {
+        let board = [
+            OnBoard {
+                cell: "ocean",
+                kind: "cthulhu",
+                color: "green",
+            },
+            OnBoard {
+                cell: "ocean",
+                kind: "cultist",
+                color: "green",
+            },
+            OnBoard {
+                cell: "arctic",
+                kind: "cultist",
+                color: "green",
+            },
+            OnBoard {
+                cell: "arctic",
+                kind: "cultist",
+                color: "red",
+            },
+            OnBoard {
+                cell: "europe",
+                kind: "cthulhu",
+                color: "red",
+            },
+        ];
+        // Every kind has the client's own moments; Cthulhu has a `devour` as well.
+        let has = |i: usize, m: &str| {
+            OWN_MOMENTS.contains(&m) || (m == "devour" && board[i].kind == "cthulhu")
+        };
+        let played = |action: &str, piece: &str, color: &str, from: &str, to: &str| Played {
+            action: action.into(),
+            piece: piece.into(),
+            color: color.into(),
+            from: from.into(),
+            to: to.into(),
+        };
+        let m = |p: &Played| moments(p, &board, has);
+        // A move: the piece where it went, of its kind and color.
+        assert_eq!(
+            m(&played("go", "cultist", "green", "ocean", "arctic")),
+            [(2, MOVES.to_string())]
+        );
+        // A placement: it arrives.
+        assert_eq!(
+            m(&played("place", "cultist", "red", "", "arctic")),
+            [(3, ARRIVES.to_string())]
+        );
+        // An action a look names, on the piece it names...
+        assert_eq!(
+            m(&played("devour", "cthulhu", "green", "", "ocean")),
+            [(0, "devour".to_string())]
+        );
+        // ...or, naming none, on each of the acting seat's pieces that has the clip.
+        assert_eq!(
+            m(&played("devour", "", "red", "", "")),
+            [(4, "devour".to_string())]
+        );
+        // An action no piece has a clip for is a move as any other.
+        assert_eq!(
+            m(&played("summon", "cultist", "green", "", "ocean")),
+            [(1, ARRIVES.to_string())]
+        );
+        // One of the client's own names is never an action's.
+        let own = |i: usize, m: &str| m == ARRIVES && i == 0;
+        assert_eq!(
+            moments(&played(ARRIVES, "", "green", "", ""), &board, own),
+            []
+        );
+        // Nothing said: nothing plays.
+        assert_eq!(m(&Played::default()), []);
+    }
+
+    #[test]
+    fn the_nearest_pieces_that_may_stand_do_and_none_while_still() {
+        let mut pieces: Vec<Option<f32>> = (0..30).map(|i| Some(30.0 - i as f32)).collect();
+        pieces[29] = None; // the nearest, but a ghost
+        let stands = who_stands(&pieces, false);
+        assert_eq!(stands.iter().filter(|s| **s).count(), MOST_STANDING);
+        assert!(!stands[29]);
+        assert!(stands[28] && stands[5], "the nearest who may");
+        assert!(!stands[4] && !stands[0], "the farthest hold still");
+        assert!(who_stands(&pieces, true).iter().all(|s| !s));
+        assert_eq!(who_stands(&[Some(1.0), None], false), [true, false]);
+    }
+
+    #[test]
+    fn a_pieces_clips_must_be_its_models_animations_on_a_skeleton_within_the_limits() {
+        let clips = |pairs: &[(&str, &str)]| -> BTreeMap<String, String> {
+            pairs
+                .iter()
+                .map(|(m, c)| (m.to_string(), c.to_string()))
+                .collect()
+        };
+        let good = clips(&[(STANDS, "idle"), (ARRIVES, "arrive"), ("devour", "spin")]);
+        assert!(clip_problems(assets::RIGGED_PAWN, &good, false, false).is_empty());
+        assert!(clip_problems("models/chess/pawn.glb", &BTreeMap::new(), false, false).is_empty());
+        let none = clip_problems(
+            assets::RIGGED_PAWN,
+            &clips(&[(MOVES, "walk")]),
+            false,
+            false,
+        );
+        assert!(
+            none.iter().any(|p| p.contains("no animation walk")),
+            "{none:?}"
+        );
+        let plain = clip_problems("models/chess/pawn.glb", &good, false, false);
+        assert!(plain.iter().any(|p| p.contains("no skeleton")), "{plain:?}");
+        let sided = clip_problems(assets::RIGGED_PAWN, &good, true, true);
+        assert!(sided.iter().any(|p| p == "clips and sides"), "{sided:?}");
+        assert!(sided.iter().any(|p| p == "clips and a die"), "{sided:?}");
+    }
+
+    /// The pawn dressed in a headless app: its joints under it in the file's order and rest
+    /// pose, aimed at as the file's animations aim them, its skin, and its player.
+    #[test]
+    fn a_rigged_piece_is_dressed_with_its_skeleton_and_a_plain_one_is_not() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Mesh>()
+            .init_asset::<AnimationClip>()
+            .init_asset::<AnimationGraph>()
+            .init_asset::<SkinnedMeshInverseBindposes>()
+            .add_plugins(RigPlugin);
+        let (rigged, plain) = {
+            let mut meshes = app.world_mut().resource_mut::<Assets<Mesh>>();
+            (
+                meshes.add(Mesh::from(Cuboid::default())),
+                meshes.add(Mesh::from(Cuboid::default())),
+            )
+        };
+        let looks = [(STANDS, "idle"), (ARRIVES, "arrive")]
+            .iter()
+            .map(|(m, c)| (m.to_string(), c.to_string()))
+            .collect();
+        app.world_mut()
+            .resource_scope(|world, mut rigs: Mut<Rigs>| {
+                let server = world.resource::<AssetServer>();
+                rigs.register(server, assets::RIGGED_PAWN, &rigged, &[], &looks);
+            });
+        app.update();
+        let piece = app
+            .world_mut()
+            .spawn((Mesh3d(rigged.clone()), Stand(true)))
+            .id();
+        let bare = app.world_mut().spawn(Mesh3d(plain)).id();
+        app.update();
+        let world = app.world();
+        assert!(world.get::<Dressed>(bare).is_none());
+        assert!(world.get::<SkinnedMesh>(bare).is_none());
+        let skinned = world.get::<SkinnedMesh>(piece).expect("skinned");
+        let names: Vec<String> = skinned
+            .joints
+            .iter()
+            .map(|j| world.get::<Name>(*j).unwrap().to_string())
+            .collect();
+        assert_eq!(names, ["root", "body", "head"]);
+        let skin = assets::model_skin(assets::RIGGED_PAWN).unwrap();
+        for (entity, joint) in skinned.joints.iter().zip(&skin.joints) {
+            assert_eq!(world.get::<Transform>(*entity), Some(&joint.rest));
+            assert_eq!(
+                world.get::<AnimationTargetId>(*entity),
+                Some(&joint_target(joint))
+            );
+            assert_eq!(world.get::<AnimatedBy>(*entity).map(|a| a.0), Some(piece));
+        }
+        // In the file's hierarchy: the root under the piece, each other under its parent.
+        assert_eq!(
+            world.get::<ChildOf>(skinned.joints[0]).map(ChildOf::parent),
+            Some(piece)
+        );
+        assert_eq!(
+            world.get::<ChildOf>(skinned.joints[2]).map(ChildOf::parent),
+            Some(skinned.joints[1])
+        );
+        assert!(world.get::<AnimationPlayer>(piece).is_some());
+        let rigs = world.resource::<Rigs>();
+        assert!(rigs.has_moment(rigged.id(), ARRIVES));
+        assert!(!rigs.has_moment(rigged.id(), MOVES));
+    }
+}

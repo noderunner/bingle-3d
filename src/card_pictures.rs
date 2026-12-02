@@ -55,7 +55,8 @@ impl Plugin for CardPicturesPlugin {
                 .insert_resource(waiting.clone())
                 .add_systems(Render, count_waiting.in_set(RenderSystems::Cleanup));
         }
-        app.init_resource::<crate::toon::Toons>();
+        app.init_resource::<crate::toon::Toons>()
+            .init_resource::<crate::rig::Rigs>();
         app.insert_resource(waiting)
             .init_resource::<Samples>()
             .add_plugins(HierarchyPropagatePlugin::<RenderLayers>::new(PostUpdate))
@@ -277,6 +278,7 @@ fn table_of(info: GameInfo, position: Position) -> Table {
         },
         info,
         last_move: None,
+        played: None,
         timing: None,
         running: None,
         timed_seq: 0,
@@ -367,6 +369,7 @@ type Laying<'w> = (
     ResMut<'w, Assets<StandardMaterial>>,
     ResMut<'w, Assets<Image>>,
     ResMut<'w, crate::toon::Toons>,
+    ResMut<'w, crate::rig::Rigs>,
 );
 
 /// Lays the game whose definition has come, with its camera and its sun.
@@ -378,7 +381,7 @@ fn start_drawing(
     appearances: Res<Appearances>,
     wood: Res<BoardWood>,
     (environments, chosen): (Res<Environments>, Res<Chosen>),
-    (server, mut meshes, mut materials, mut images, mut toons): Laying,
+    (server, mut meshes, mut materials, mut images, mut toons, mut rigs): Laying,
 ) {
     if !between_games(&watch) || samples.drawing.is_some() {
         return;
@@ -406,7 +409,7 @@ fn start_drawing(
         crate::card_table::lay_picture(&mut commands, tools, look, &table)
     } else {
         let (server, meshes, materials) = tools;
-        let tools = (server, meshes, materials, &mut *toons);
+        let tools = (server, meshes, materials, &mut *toons, &mut *rigs);
         crate::board::lay_picture(&mut commands, tools, look, wood.0, &table)
     };
     let layer = RenderLayers::layer(LAYER);

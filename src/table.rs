@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use std::time::Instant;
 
 use crate::clock::Timing;
-use crate::net::api::{BotInfo, Event, Game, GameInfo, GameSeat, GameState};
+use crate::net::api::{BotInfo, Event, Game, GameInfo, GameSeat, GameState, Played};
 use crate::net::session::Opened;
 
 /// A piece of a line of words that names seats: words, or a seat whose dots stand before the
@@ -45,6 +45,9 @@ pub struct Table {
     pub state: GameState,
     /// Where the last move was played, when it is known.
     pub last_move: Option<String>,
+    /// What the last selection did, as its event said, and its `seq`; none when the table was
+    /// read rather than told (opened, reloaded, or changed otherwise than by a move).
+    pub played: Option<(u64, Played)>,
     /// The time each seat has, in a timed game: the server's latest, which a move held back to
     /// be shown (`pace.rs`) does not wait for.
     pub timing: Option<Timing>,
@@ -91,6 +94,7 @@ impl Table {
             game: opened.game,
             state: opened.state,
             last_move: None,
+            played: None,
             bots: opened.bots,
             seq: None,
         }
@@ -115,7 +119,9 @@ impl Table {
                 self.seq = Some(*seq);
                 Step::Reload
             }
-            Event::Move { seq, state, .. } => {
+            Event::Move {
+                seq, state, played, ..
+            } => {
                 self.seq = Some(*seq);
                 // Read before the event came, the state may be ahead of it already.
                 if state.move_seq < self.state.move_seq {
@@ -123,6 +129,7 @@ impl Table {
                 }
                 self.arrived(*seq, state);
                 self.last_move = arrived(&self.state, state);
+                self.played = Some((*seq, played.clone()));
                 self.state = state.clone();
                 Step::Changed
             }
@@ -161,6 +168,7 @@ impl Table {
                 self.game.host_seat = *host_seat;
                 // An undo or a new seat: the last move is no longer certain.
                 self.last_move = None;
+                self.played = None;
                 Step::Changed
             }
             Event::Other(_) => Step::Unchanged,
@@ -211,6 +219,7 @@ impl Table {
         self.timed(&state);
         self.state = state;
         self.last_move = None;
+        self.played = None;
         true
     }
 
@@ -498,6 +507,7 @@ mod tests {
             by: None,
             impulse: 0,
             made_for: false,
+            played: Default::default(),
             seq,
             state: state(seq, cells),
         }
@@ -797,6 +807,7 @@ mod tests {
             by: None,
             impulse: 0,
             made_for: false,
+            played: Default::default(),
             seq,
             state: GameState {
                 move_seq: played,

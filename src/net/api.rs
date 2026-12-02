@@ -1549,6 +1549,8 @@ pub enum Event {
         impulse: u64,
         /// The server played it for the seat (a timeout, Auto-Play): not the player's own doing.
         made_for: bool,
+        /// What the selection did, as the server says: what a look's moments are played by.
+        played: Played,
     },
     /// Something other than a move changed the game (a seat taken, an undo, a resignation).
     /// `seats` are who sits where now; they never say which is this client's.
@@ -1610,6 +1612,7 @@ impl Event {
                     .and_then(|s| u32::try_from(s).ok());
                 let made_for = env.data["auto"].as_bool().unwrap_or(false)
                     || env.data["auto_play"].as_bool().unwrap_or(false);
+                let did = Played::of(&env.data);
                 let d: MoveData = serde_json::from_value(env.data)?;
                 // A move event says where the game stands after it, but not how many moves
                 // have been played, as a state read does: its `seq` counts selections, of
@@ -1629,6 +1632,7 @@ impl Event {
                     by,
                     impulse: part_of.unwrap_or(d.seq),
                     made_for,
+                    played: did,
                 }
             }
             "state" => {
@@ -1643,6 +1647,32 @@ impl Event {
             }
             other => Event::Other(other.to_string()),
         })
+    }
+}
+
+/// What a selection did, as a `move` event says (Bingle's `docs/api.md`): the action it is, by
+/// the game's id for it, the kind of piece it moves and whose, and where from and to. Each is
+/// empty when the event does not say: an action that names no piece (a battle's Devour), a
+/// placement, which comes from nowhere.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Played {
+    pub action: String,
+    pub piece: String,
+    pub color: String,
+    pub from: String,
+    pub to: String,
+}
+
+impl Played {
+    fn of(data: &serde_json::Value) -> Played {
+        let text = |key: &str| data[key].as_str().unwrap_or_default().to_string();
+        Played {
+            action: text("action"),
+            piece: text("piece"),
+            color: text("color"),
+            from: text("from"),
+            to: text("to"),
+        }
     }
 }
 
@@ -1918,12 +1948,22 @@ mod tests {
             state,
             by,
             made_for,
+            played,
             ..
         } = mv
         else {
             panic!("{mv:?}")
         };
         assert_eq!(seq, 5);
+        assert_eq!(
+            played,
+            Played {
+                color: "red".into(),
+                to: "c3".into(),
+                ..Default::default()
+            },
+            "a placement: where to, and whose; no action or piece said"
+        );
         assert_eq!(by, Some(1), "played by seat 1");
         assert!(!made_for);
         assert_eq!(

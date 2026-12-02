@@ -61,6 +61,7 @@ mod patience;
 mod play;
 mod portal;
 mod props;
+mod rig;
 // Used only by the headset so far.
 #[cfg_attr(not(feature = "vr"), allow(dead_code))]
 mod ray_pointer;
@@ -341,6 +342,7 @@ fn main() -> AppExit {
                 counts::CountsPlugin,
                 portal::PortalPlugin,
                 toon::ToonPlugin,
+                rig::RigPlugin,
             ),
             sounds::SoundsPlugin {
                 on: !opts.no_audio_devices,

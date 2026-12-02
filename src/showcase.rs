@@ -26,6 +26,7 @@ use crate::appearance::{Appearances, Stands};
 use crate::board::BoardBuilt;
 use crate::look::{self, MaterialSpec, Shading};
 use crate::portal::{self, Passage, Portal};
+use crate::rig::{self, Rigs};
 use crate::scene::BloomOn;
 use crate::toon::Toons;
 use crate::{assets, chess_clock, props};
@@ -52,7 +53,7 @@ impl Plugin for ShowcasePlugin {
         })
         .init_resource::<Toons>()
         .add_systems(Startup, lay_out)
-        .add_systems(Update, (clear_the_view, pass_on));
+        .add_systems(Update, (clear_the_view, pass_on, arrive_again));
         if self.scripted {
             app.insert_resource(TimeUpdateStrategy::ManualDuration(FRAME));
         }
@@ -255,7 +256,7 @@ fn lay_out(
     all: Res<Appearances>,
     (pictures, bloom): (Res<Pictures>, Res<BloomOn>),
     (mut materials, mut meshes): (ResMut<Assets<StandardMaterial>>, ResMut<Assets<Mesh>>),
-    (mut images, mut toons): (ResMut<Assets<Image>>, ResMut<Toons>),
+    (mut images, mut toons, mut rigs): (ResMut<Assets<Image>>, ResMut<Toons>, ResMut<Rigs>),
     mut built: MessageWriter<BoardBuilt>,
 ) {
     let pieces = pieces(&all);
@@ -514,12 +515,86 @@ fn lay_out(
             .insert((Name::new(format!("Shaded {i}")), ChildOf(root)));
     }
 
+    // On the clock's other side, the rigged pawn twice, as large as the knights: standing, its
+    // `stands` clip going round; and arriving, again each time a piece passes (`arrive_again`).
+    let pawn: Handle<Mesh> = server.load(
+        GltfAssetLabel::Primitive {
+            mesh: 0,
+            primitive: 0,
+        }
+        .from_asset(assets::path(assets::RIGGED_PAWN)),
+    );
+    rigs.register(&server, assets::RIGGED_PAWN, &pawn, &[], &rigged_clips());
+    let boxwood = toons.add(
+        &mut materials,
+        &server,
+        &MaterialSpec {
+            tint: Some([0.85, 0.7, 0.5]),
+            roughness: Some(0.45),
+            ..default()
+        },
+    );
+    let foot = assets::model_span(assets::RIGGED_PAWN).map_or(0.0, |(low, _)| -low) * SHADED_SIZE;
+    for (i, standing) in [true, false].into_iter().enumerate() {
+        let x = chess_clock::LENGTH / 2.0 + GAP + (i as f32 + 0.5) * SHADED_APART;
+        let mut piece = commands.spawn((
+            Name::new(if standing {
+                "Rigged, standing"
+            } else {
+                "Rigged, arriving"
+            }),
+            Mesh3d(pawn.clone()),
+            MeshMaterial3d(boxwood.clone()),
+            Transform::from_xyz(x, foot, clock_at).with_scale(Vec3::splat(SHADED_SIZE)),
+            rig::Stand(standing),
+            ChildOf(root),
+        ));
+        if !standing {
+            piece.insert(Arriving);
+        }
+    }
+
     // The camera frames it as it frames a board.
     let widest = ROW.min(pieces.len()) as f32 * across;
     built.write(BoardBuilt {
         size: Vec2::new(widest.max(count as f32 * step), behind + front),
         middle: Vec2::ZERO,
     });
+}
+
+/// The rigged pawn's clips: it stands in its `idle`, and arrives in its `arrive`.
+fn rigged_clips() -> std::collections::BTreeMap<String, String> {
+    [(rig::STANDS, "idle"), (rig::ARRIVES, "arrive")]
+        .into_iter()
+        .map(|(m, c)| (m.to_string(), c.to_string()))
+        .collect()
+}
+
+/// The rigged pawn that arrives again each time a piece passes between the portals.
+#[derive(Component)]
+struct Arriving;
+
+/// Gives the arriving pawn its moment at the start of each passage, on the same clock as the
+/// passage, so a frame shows the same moment of it everywhere.
+fn arrive_again(
+    mut commands: Commands,
+    time: Res<Time>,
+    pawns: Query<Entity, With<Arriving>>,
+    mut began: Local<Option<i64>>,
+) {
+    let period = PASSAGE.length() + PASSAGE_PAUSE;
+    let since = time.elapsed_secs() - PASSAGE_START;
+    if since < 0.0 {
+        return;
+    }
+    let which = (since / period).floor() as i64;
+    if *began == Some(which) {
+        return;
+    }
+    *began = Some(which);
+    for pawn in &pawns {
+        commands.entity(pawn).insert(rig::Play(rig::ARRIVES.into()));
+    }
 }
 
 /// The piece shown in each way light may fall on a material, how much larger than it is made,
@@ -600,6 +675,9 @@ mod tests {
             .init_asset::<Mesh>()
             .init_asset::<StandardMaterial>()
             .init_asset::<Image>()
+            .init_asset::<AnimationClip>()
+            .init_asset::<AnimationGraph>()
+            .init_asset::<bevy::mesh::skinning::SkinnedMeshInverseBindposes>()
             .add_message::<BoardBuilt>()
             .insert_resource(Appearances::built_in())
             .insert_resource(Pictures {
@@ -608,6 +686,7 @@ mod tests {
             })
             .insert_resource(BloomOn(false))
             .init_resource::<Toons>()
+            .init_resource::<Rigs>()
             .add_systems(Startup, lay_out);
         app.update();
         let world = app.world_mut();

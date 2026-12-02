@@ -1748,6 +1748,41 @@ game.
   environment's, a seat's marker, a card's, a move tile's), until one asks. Not yet looked at
   in a headset.
 
+### A piece with a skeleton (2026-12-02, #172)
+
+A piece's model may have a skeleton, whose animations the client plays as the piece stands,
+arrives, moves, is taken and acts (look format 11). Nothing here knows any game.
+
+- **The key** (`appearance::PieceLook::clips`): a moment to the name of one of the model's
+  animations. The client's own moments are `stands`, `arrives`, `moves` and `taken`; **any
+  other is the id of an action of the game** (`devour`, `submerge`), played once when a move
+  does it, so a faction's ability needs nothing new of the server: the `move` event's `action`,
+  `piece`, `color`, `from` and `to` (`api::Played`, kept as `Table::played`). The look's
+  problems: no skeleton, more than 64 joints or 4 to a vertex, not one root, a skeleton not at
+  the model's origin, an animation the file lacks, clips with sides or a die. A moment that is
+  no action of the game is said once when it is opened.
+- **Who plays what** (`rig::moments`): an action a look names plays on the piece where the
+  selection went (or came from), of its kind and color; if none there has the clip (Devour names
+  no piece), on each of the acting seat's pieces that has it. Otherwise the piece where it went
+  plays `moves`, or `arrives` if it came from nowhere. A piece put into a tray plays `taken`. A
+  move's moment waits up to 1.5 s for its piece to be dressed.
+- **Standing** (`rig::who_stands`): the 24 nearest the camera of those on top of their stacks
+  loop `stands`; a ghost, a piece taken or under another, and every piece with **Still pieces**
+  on (a graphics setting, off by default: less motion) hold their rest pose.
+- **Decided: the skin is built by hand, not by spawning the file's scene.** The board knows a
+  piece by its own entity's mesh and material (`dress_parts`, picking, `show_taken`), which a
+  scene would move to a child in a material of the file's. A kind with clips is registered by
+  its mesh (`rig::Rigs`), and any entity drawing it is dressed: the joints as its children in
+  the file's hierarchy and rest pose, named as Bevy's glTF loader names its targets
+  (`AnimationTargetId::from_names`), the file's inverse bind matrices and clips loaded by label,
+  one graph per kind.
+- `models/rigged_pawn.glb` (the `rigged` step): the chessmen's pawn with three joints and
+  `idle`, `arrive` and `spin`. `--showcase` stands it twice by the knights: one standing, one
+  arriving at the start of each passage.
+- Not built: blending between clips (a moment cuts in and out); a moment on a piece of two sides
+  or a die; a skeleton in the Cycles previews (they draw the rest pose). No real game's look
+  names clips yet: the first is to be a private game's. Not yet looked at in a headset.
+
 ### After that
 
 - The rest of a game: clocks, undo and take-back requests, draw offers, chat, move list and replay;

@@ -26,6 +26,7 @@ STEPS = [
     "surfaces",
     "tableware",
     "chessmen",
+    "rigged",
     "checkers",
     "tak",
     "fences",

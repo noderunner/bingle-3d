@@ -1,8 +1,9 @@
 //! The effects the flat cameras and the sun have, and which of them are on: ambient occlusion,
-//! anti-aliasing, depth of field, bloom, the sun's shadows and its contact shadows. The escape
+//! anti-aliasing, depth of field, bloom, the sun's shadows and its contact shadows; and whether
+//! pieces with a skeleton hold still (`still_pieces`, `rig.rs`), for less motion. The escape
 //! menu's *Graphics* page changes them (`escape_menu.rs`), `scene.rs` puts them on and takes them
 //! off the cameras and the sun at once, and `config.toml` keeps them (`ambient_occlusion`,
-//! `anti_aliasing`, `depth_of_field`, `bloom`, `shadows`, `contact_shadows`). The defaults are
+//! `anti_aliasing`, `depth_of_field`, `bloom`, `shadows`, `contact_shadows`, `still_pieces`). The defaults are
 //! what the table has always been drawn with.
 //!
 //! Some do not go together: SSAO and temporal anti-aliasing both need MSAA off, so choosing MSAA
@@ -130,6 +131,7 @@ pub enum Setting {
     Bloom,
     Shadows,
     ContactShadows,
+    StillPieces,
 }
 
 /// Which effects are on, and how much.
@@ -141,6 +143,8 @@ pub struct Graphics {
     pub bloom: bool,
     pub shadows: Shadows,
     pub contact_shadows: bool,
+    /// Pieces with a skeleton hold their rest pose, playing nothing (`rig.rs`): less motion.
+    pub still_pieces: bool,
 }
 
 impl Default for Graphics {
@@ -153,6 +157,7 @@ impl Default for Graphics {
             bloom: true,
             shadows: Shadows::default(),
             contact_shadows: true,
+            still_pieces: false,
         }
     }
 }
@@ -167,6 +172,7 @@ impl Graphics {
         bloom: Option<bool>,
         shadows: Option<&str>,
         contact_shadows: Option<bool>,
+        still_pieces: Option<bool>,
     ) -> (Self, Vec<String>) {
         let mut problems = Vec::new();
         let ao = read_choice("ambient_occlusion", ambient_occlusion, &mut problems);
@@ -180,6 +186,7 @@ impl Graphics {
             bloom: bloom.unwrap_or(d.bloom),
             shadows: sh.unwrap_or(d.shadows),
             contact_shadows: contact_shadows.unwrap_or(d.contact_shadows),
+            still_pieces: still_pieces.unwrap_or(d.still_pieces),
         }
         .sanitized();
         (graphics, problems)
@@ -219,6 +226,7 @@ impl Graphics {
             Setting::Bloom => self.bloom = !self.bloom,
             Setting::Shadows => self.shadows = self.shadows.next(),
             Setting::ContactShadows => self.contact_shadows = !self.contact_shadows,
+            Setting::StillPieces => self.still_pieces = !self.still_pieces,
         }
         *self = self.sanitized();
     }
@@ -342,6 +350,7 @@ mod tests {
             None,
             Some("Low"),
             Some(false),
+            None,
         );
         assert_eq!(g.ambient_occlusion, AmbientOcclusion::High);
         assert_eq!(g.anti_aliasing, AntiAliasing::Smaa);
@@ -349,7 +358,7 @@ mod tests {
         assert_eq!(g.shadows, Shadows::Low);
         assert_eq!(problems.len(), 1);
         assert!(problems[0].contains("ambient_occlusion") && problems[0].contains("ultra"));
-        let (none, problems) = Graphics::read(None, None, None, None, None, None);
+        let (none, problems) = Graphics::read(None, None, None, None, None, None, None);
         assert_eq!(none, Graphics::default());
         assert!(problems.is_empty());
     }
@@ -372,7 +381,7 @@ mod tests {
         assert_eq!(g.ambient_occlusion, AmbientOcclusion::Low);
 
         // A config with both is read as without ambient occlusion.
-        let (read, _) = Graphics::read(Some("high"), Some("msaa"), None, None, None, None);
+        let (read, _) = Graphics::read(Some("high"), Some("msaa"), None, None, None, None, None);
         assert_eq!(read.ambient_occlusion, AmbientOcclusion::Off);
     }
 

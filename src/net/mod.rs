@@ -150,6 +150,7 @@ impl Plugin for NetPlugin {
             c.bloom,
             c.shadows.as_deref(),
             c.contact_shadows,
+            c.still_pieces,
         );
         for problem in &problems {
             warn!("{problem}");
@@ -1380,6 +1381,7 @@ fn take_event(
             by,
             impulse,
             made_for,
+            ..
         } => {
             // The clocks follow the server, whatever the board shows.
             table.arrived(*seq, state);
@@ -2227,6 +2229,7 @@ pub(crate) mod tests {
             by: Some(seat),
             impulse: seq,
             made_for,
+            played: Default::default(),
         })
     }
 

@@ -70,6 +70,7 @@ files![
     "models/disc_large.glb",
     "models/fence.glb",
     "models/move_tile.glb",
+    "models/rigged_pawn.glb",
     "models/ring.glb",
     "models/stone.glb",
     "models/tak/flat.glb",
@@ -442,12 +443,6 @@ pub fn model_nodes(file: &str) -> Vec<ModelNode> {
     let Some(doc) = model_json(file) else {
         return Vec::new();
     };
-    let numbers = |v: &serde_json::Value| -> Option<Vec<f32>> {
-        v.as_array()?
-            .iter()
-            .map(|n| n.as_f64().map(|n| n as f32))
-            .collect()
-    };
     let Some(nodes) = doc["nodes"].as_array() else {
         return Vec::new();
     };
@@ -455,23 +450,145 @@ pub fn model_nodes(file: &str) -> Vec<ModelNode> {
         .iter()
         .filter_map(|node| {
             let mesh = node["mesh"].as_u64()? as usize;
-            let mut at = Transform::default();
-            if let Some([x, y, z]) = numbers(&node["translation"]).as_deref() {
-                at.translation = Vec3::new(*x, *y, *z);
-            }
-            if let Some([x, y, z, w]) = numbers(&node["rotation"]).as_deref() {
-                at.rotation = Quat::from_xyzw(*x, *y, *z, *w);
-            }
-            if let Some([x, y, z]) = numbers(&node["scale"]).as_deref() {
-                at.scale = Vec3::new(*x, *y, *z);
-            }
             Some(ModelNode {
                 name: node["name"].as_str().unwrap_or_default().to_string(),
                 mesh,
-                at,
+                at: node_transform(node),
             })
         })
         .collect()
+}
+
+/// The rigged pawn the asset pipeline makes (`rigged.py`): the showcase's, and the tests'.
+pub const RIGGED_PAWN: &str = "models/rigged_pawn.glb";
+
+/// A model's skeleton (`rig.rs`), as its file has it: the skin of the node that draws its first
+/// mesh, its joints in the skin's order.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ModelSkin {
+    pub joints: Vec<Joint>,
+    /// Joints a vertex of the first mesh is weighted to at the most (4 for each set of
+    /// `JOINTS_n`).
+    pub per_vertex: usize,
+    /// Whether the node of the mesh and every node above it stand where the model's origin is,
+    /// unturned and at its size: the skeleton is then in the piece's own space.
+    pub at_origin: bool,
+}
+
+/// A joint of a skeleton: its name, the names from the model's top node down to it (what an
+/// animation in the file is aimed at it by: Bevy's `AnimationTargetId::from_names`), the joint
+/// it hangs from (by its place in `ModelSkin::joints`), and where it stands under that.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Joint {
+    pub name: String,
+    pub path: Vec<String>,
+    pub parent: Option<usize>,
+    pub rest: Transform,
+}
+
+/// The transform a node of a model's file says it has (none: where its parent is).
+fn node_transform(node: &serde_json::Value) -> Transform {
+    let numbers = |v: &serde_json::Value| -> Option<Vec<f32>> {
+        v.as_array()?
+            .iter()
+            .map(|n| n.as_f64().map(|n| n as f32))
+            .collect()
+    };
+    let mut at = Transform::default();
+    if let Some([x, y, z]) = numbers(&node["translation"]).as_deref() {
+        at.translation = Vec3::new(*x, *y, *z);
+    }
+    if let Some([x, y, z, w]) = numbers(&node["rotation"]).as_deref() {
+        at.rotation = Quat::from_xyzw(*x, *y, *z, *w);
+    }
+    if let Some([x, y, z]) = numbers(&node["scale"]).as_deref() {
+        at.scale = Vec3::new(*x, *y, *z);
+    }
+    at
+}
+
+/// A model's skeleton, if the node that draws its first mesh has a skin.
+pub fn model_skin(file: &str) -> Option<ModelSkin> {
+    let doc = model_json(file)?;
+    let nodes = doc["nodes"].as_array()?;
+    let parent_of = |index: usize| {
+        nodes.iter().position(|n| {
+            n["children"]
+                .as_array()
+                .is_some_and(|c| c.iter().any(|c| c.as_u64() == Some(index as u64)))
+        })
+    };
+    let name_of = |index: usize| {
+        nodes[index]["name"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string()
+    };
+    let path_to = |index: usize| {
+        let mut path = vec![name_of(index)];
+        let mut at = index;
+        while let Some(up) = parent_of(at) {
+            path.push(name_of(up));
+            at = up;
+        }
+        path.reverse();
+        path
+    };
+    let holder = nodes
+        .iter()
+        .position(|n| n["mesh"].as_u64() == Some(0) && n["skin"].is_u64())?;
+    let skin = &doc["skins"][nodes[holder]["skin"].as_u64()? as usize];
+    let order: Vec<usize> = skin["joints"]
+        .as_array()?
+        .iter()
+        .map(|j| j.as_u64().map(|j| j as usize))
+        .collect::<Option<_>>()?;
+    let joints = order
+        .iter()
+        .map(|&index| Joint {
+            name: name_of(index),
+            path: path_to(index),
+            parent: parent_of(index).and_then(|up| order.iter().position(|&j| j == up)),
+            rest: node_transform(&nodes[index]),
+        })
+        .collect();
+    let mut at_origin = true;
+    let mut at = Some(holder);
+    while let Some(index) = at {
+        at_origin &= node_transform(&nodes[index]) == Transform::IDENTITY;
+        at = parent_of(index);
+    }
+    let sets = doc["meshes"][0]["primitives"]
+        .as_array()?
+        .iter()
+        .map(|p| {
+            (0..)
+                .take_while(|n| p["attributes"][format!("JOINTS_{n}")].is_u64())
+                .count()
+        })
+        .max()
+        .unwrap_or(0);
+    Some(ModelSkin {
+        joints,
+        per_vertex: 4 * sets,
+        at_origin,
+    })
+}
+
+/// The names of a model's animations, in the file's order (Bevy's `GltfAssetLabel::Animation`
+/// is the place in it).
+pub fn model_animations(file: &str) -> Vec<String> {
+    let Some(doc) = model_json(file) else {
+        return Vec::new();
+    };
+    doc["animations"]
+        .as_array()
+        .map(|all| {
+            all.iter()
+                .map(|a| a["name"].as_str().unwrap_or_default().to_string())
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 pub struct AssetsPlugin {
@@ -502,6 +619,34 @@ impl Plugin for AssetsPlugin {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_rigged_models_skeleton_and_animations_are_read_from_its_file() {
+        let skin = model_skin(RIGGED_PAWN).expect("a skin");
+        let names: Vec<&str> = skin.joints.iter().map(|j| j.name.as_str()).collect();
+        assert_eq!(names, ["root", "body", "head"]);
+        assert_eq!(skin.joints[2].path, ["Rig", "root", "body", "head"]);
+        let parents: Vec<Option<usize>> = skin.joints.iter().map(|j| j.parent).collect();
+        assert_eq!(parents, [None, Some(0), Some(1)]);
+        // The root at the pawn's foot, the others above it.
+        assert_eq!(
+            Some(skin.joints[0].rest.translation.y),
+            model_span(RIGGED_PAWN).map(|(low, _)| low)
+        );
+        assert!(skin.joints[1..].iter().all(|j| j.rest.translation.y > 0.0));
+        assert_eq!(skin.per_vertex, 4);
+        assert!(skin.at_origin);
+        assert_eq!(model_animations(RIGGED_PAWN), ["idle", "arrive", "spin"]);
+        // Its rest pose is the plain pawn's shape.
+        assert_eq!(
+            model_bounds(RIGGED_PAWN),
+            model_bounds("models/chess/pawn.glb")
+        );
+        // A model with none.
+        assert_eq!(model_skin("models/chess/pawn.glb"), None);
+        assert!(model_animations("models/chess/pawn.glb").is_empty());
+    }
+
     use super::*;
 
     #[test]
