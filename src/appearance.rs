@@ -1303,7 +1303,6 @@ impl Appearance {
                     .chain(crate::rig::clip_problems(
                         &piece.model,
                         &piece.clips,
-                        !piece.sides.is_empty(),
                         piece.die,
                     ))
                     .chain(piece.outline.iter().flat_map(|o| o.problems()))

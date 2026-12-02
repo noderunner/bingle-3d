@@ -682,7 +682,8 @@ A game's own rules and its players' words keep their terms.
   `AnimationTargetId::from_names` along the file's node names), a `SkinnedMesh` (on its parts
   too) and an `AnimationPlayer`, so the board's dressing, picking and ghosts by mesh and material
   are untouched. `Stand` loops `stands`; `Play` plays a moment once, back to standing or the
-  rest pose after. **Every change of clip fades** over `FADE` (Bevy's `AnimationTransitions`);
+  rest pose after. A piece of two sides may be rigged: its lower half is a part of the rig, and
+  `flip_pieces` plays `turns` as it lands; a die may not (`clip_problems`). **Every change of clip fades** over `FADE` (Bevy's `AnimationTransitions`);
   the rest pose is a clip the client makes per kind (`rest_clip`), so holding still is playing
   it. **Any entity drawing a skinned model's part is skinned** (a loose part, as
   a warm board or `props::spawn` lays them, gets a rest skeleton of its own, and a model with a

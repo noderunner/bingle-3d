@@ -47,7 +47,7 @@ zstandard (KTX2) and tomllib. Nothing is installed into it.
 | `surfaces` | `textures/garden/*`: what the garden is made of | scanned surfaces resized as the woods are (tatami, hinoki, linen, moss, cut stone, bark, a bamboo fence, the rocks' own); and, drawn with numpy, the raked gravel (a scan of gravel with a furrow's shape laid over it), the water's ripples, a bamboo cane, clipped shrubs' leaves, sprays of maple and bamboo leaves cut out (PNG with alpha), and the trees and hills beyond the fence |
 | `tableware` | `models/bowl.glb`, `models/bowl_stones.glb`: a turned bowl, and the heap of stones in it | the bowl's profile, turned; the board's stone with few triangles, three dozen of them heaped |
 | `chessmen` | `models/chess/{king,queen,bishop,knight,rook,pawn}.glb`: a set of chessmen of the usual pattern, the king 46 mm tall | five turned from profiles written in `chessmen.py`, with what a lathe cannot do added after (the rook's battlements, the queen's coronet, the cut in the bishop's mitre, the king's cross); the knight's head from an outline of its side, given a carved head's thickness, with a mane, an eye and a mouth cut in |
-| `rigged` | `models/rigged_pawn.glb`: the chessmen's pawn with a skeleton of three joints (`root`, `body`, `head`) and three animations (`idle`, a 4 s loop; `arrive`, 1 s; `spin`, 1.2 s), for the showcase and the client's tests | `chessmen.make("pawn")`, each vertex weighted to the joints by its height; each animation an action of its own on an NLA track, exported by name (*A rigged piece*) |
+| `rigged` | `models/rigged_pawn.glb`: the chessmen's pawn with a skeleton of three joints (`root`, `body`, `head`) and three animations (`idle`, a 4 s loop; `arrive`, 1 s; `spin`, 1.2 s); `models/rigged_disc.glb`: the disc of two sides (its parts `light`, its upper half, and `dark`) with three joints (`root`, `body`, `top`) and two animations (`idle`, a 3 s loop; `turns`, 0.6 s); for the showcase and the client's tests | `chessmen.make("pawn")` and `discs.disc()`, each vertex weighted to the joints by its height; each animation an action of its own on an NLA track, exported by name (*A rigged piece*) |
 | `checkers` | `models/checkers/{man,king}.glb`: a wooden draughtsman, and a king, which is two | a profile turned, its edge milled |
 | `tak` | `models/tak/{flat,wall}.glb`: a square block lying flat, and the same block on its edge (Tak's capstone is the chessmen's pawn) | a box with its edges eased |
 | `fences` | `models/fence.glb`, `models/bowl_fences.glb`: a slender rail of wood 90 % of a 28 mm cell's side long, so the squares' corners show between fences (Fendo's), and a heap of them for the bowl | a box with its edges eased; the heap plain boxes dropped every way |
@@ -157,9 +157,18 @@ A piece may have a skeleton, whose animations the client plays as it stands, arr
   over where it should turn.
 
 The moments are `stands` (looped while it stands), `arrives` (once, when it is put on the
-board), `moves` (once, when it moves), `taken` (once, as it is carried off), or the id of an
-action of the game (once, on the piece that does it, or on each of the acting seat's pieces
-that has the clip when the action names none: a Devour).
+board), `moves` (once, when it moves), `taken` (once, as it is carried off), `turns` (once, as a
+piece of two sides lands turned over), or the id of an action of the game (once, on the piece
+that does it, or on each of the acting seat's pieces that has the clip when the action names
+none: a Devour).
+
+**A piece of two sides may have a skeleton** (#177): both its halves (its model's first two
+parts) bound to the one skin, one set of clips for the kind whichever side is up. It never lies
+upside down: turning it over swaps its halves' materials, so a clip moves the same halves either
+way. A moment given while it turns over plays as it goes, the skeleton turning with it.
+**A die may not** (`clips and a die`): it lies turned to show a stack's count, its model's up
+any of six ways, so a clip made upright would play on its side; and a die counts, it does not
+act.
 
 ## A card and a die
 

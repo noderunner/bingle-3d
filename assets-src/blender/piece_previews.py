@@ -4,7 +4,7 @@ discs and their rings, on a board on the table, in the room's light. Each is mad
 makes it, and wears the materials its appearance file gives it (the card, the die and the disc
 their generic look, repeated here from `src/look.rs`), so a picture shows what the client will.
 
-A rigged piece (`rigged`, the pawn with a skeleton) is shown at rest, as the client draws it when
+A rigged piece (`rigged`: the pawn with a skeleton, and the disc of two sides) is shown at rest, as the client draws it when
 nothing plays, and then in each of its animations at three poses: its start, its middle and its
 peak (the key furthest from rest), each pose its animation's at that frame.
 
@@ -334,26 +334,19 @@ def peak(rig, action):
     return max(keys, key=lambda k: (away(k), -k))
 
 
-def rigged_pawn():
-    """The pawn with a skeleton: at rest, then three of it for each animation, each a copy of the
-    pawn and its skeleton holding one pose (`rigged.pose_at`), in time order, each labelled on the
-    board in front with its animation and frame (30 a second)."""
+def pose_row(obj, rig, actions, low, y, ink):
+    """One rigged piece, at rest and then three of it for each animation, each a copy of it and
+    its skeleton holding one pose (`rigged.pose_at`), in time order, along a row at `y`, each
+    labelled on the board in front with its animation and frame (30 a second)."""
     import rigged
 
-    stage(board=(0.36, 0.11))
-    look = previews.appearance("chessmen")
-    materials(look)
-    wood = list(look["seats"].values())[0]["pieces"]
-    obj, rig, actions, low, tall = rigged.make()
     rig.animation_data_clear()
-    obj.data.materials.clear()
-    obj.data.materials.append(bpy.data.materials[wood])
     poses = [("rest", None, 0)]
     for action in actions:
         start, end = (round(v) for v in action.frame_range)
         frames = sorted({start, (start + end) // 2, peak(rig, action)})
-        poses += [(action.name, action, f) for f in frames]
-    ink = matlib.build("label", {"tint": [0.05, 0.045, 0.04], "roughness": 0.6})
+        # Its name as the file has it: a second piece's actions are numbered apart in Blender.
+        poses += [(action.name.split(".")[0], action, f) for f in frames]
     for i, (name, action, frame) in enumerate(poses):
         x = (i - (len(poses) - 1) / 2) * PITCH * 1.15
         body, bones = (obj, rig) if i == 0 else (obj.copy(), rig.copy())
@@ -367,20 +360,42 @@ def rigged_pawn():
                 bone.rotation_quaternion, bone.location, bone.scale = Quaternion(), (0, 0, 0), (1, 1, 1)
         else:
             rigged.pose_at(bones, action, frame)
-        bones.location = (x, 0.0, BOARD_TOP - low)
-        text = bpy.data.curves.new(f"Label {i}", "FONT")
+        bones.location = (x, y, BOARD_TOP - low)
+        text = bpy.data.curves.new(f"Label {y} {i}", "FONT")
         text.body = name if action is None else f"{name}\n{frame}"
         text.size = 0.0042
         text.align_x = "CENTER"
         text.materials.append(ink)
-        label = bpy.data.objects.new(f"Label {i}", text)
+        label = bpy.data.objects.new(f"Label {y} {i}", text)
         bpy.context.scene.collection.objects.link(label)
-        label.location = (x, -0.026, BOARD_TOP + 0.0002)
-    shot("rigged", (0.0, -0.42, 0.16), (0.0, 0.0, 0.01), lens=50)
+        label.location = (x, y - 0.024, BOARD_TOP + 0.0002)
+
+
+def rigged_pieces():
+    """The rigged pieces: the pawn, and in front of it the disc of two sides (#177), its upper
+    half light and its lower dark, each in a row of its poses (`pose_row`)."""
+    import rigged
+
+    stage(board=(0.36, 0.16))
+    look = previews.appearance("chessmen")
+    materials(look)
+    for name, spec in (("light", DISC_LIGHT), ("dark", DISC_DARK)):
+        matlib.build(name, spec)
+    ink = matlib.build("label", {"tint": [0.05, 0.045, 0.04], "roughness": 0.6})
+    wood = list(look["seats"].values())[0]["pieces"]
+    obj, rig, actions, low, _ = rigged.make()
+    obj.data.materials.clear()
+    obj.data.materials.append(bpy.data.materials[wood])
+    pose_row(obj, rig, actions, low, 0.03, ink)
+    obj, rig, actions, low, _ = rigged.make_disc()
+    obj.data.materials[0] = bpy.data.materials["light"]
+    obj.data.materials[1] = bpy.data.materials["dark"]
+    pose_row(obj, rig, actions, low, -0.03, ink)
+    shot("rigged", (0.0, -0.40, 0.20), (0.0, 0.0, 0.0), lens=50)
 
 
 SCENES = {
-    rigged_pawn: ("rigged",),
+    rigged_pieces: ("rigged",),
     chess: ("chess", "chess-knight", "chess-heads"),
     draughts: ("checkers", "checkers-close"),
     tak_pieces: ("tak", "tak-close"),

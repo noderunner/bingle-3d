@@ -11,6 +11,14 @@ ball to `head`, blended across a little band at each joint. Three animations, by
 - `arrive`, 1 s, once: the body squashes as if set down hard, rises past its height and settles;
 - `spin`, 1.2 s, once: the head turns right round, for a moment a look names after an action.
 
+And `models/rigged_disc.glb`, a piece of two sides with a skeleton (#177): the `discs` step's
+disc, its two parts `light` (its upper half) and `dark` (its lower), with three joints: `root` at
+its foot, `body` from there to its middle, and `top` from the middle up. The lower half is
+weighted to `body`, the upper to `top`. Two animations:
+
+- `idle`, 3 s, made to loop: the upper half swells a little and settles, as if it breathed;
+- `turns`, 0.6 s, once: the whole squashes as it lands, turned over, and springs back.
+
 No animation moves `root`: the client moves the piece, and a skeleton moves only under it
 (`assets-src/README.md`, *A rigged piece*).
 """
@@ -22,6 +30,8 @@ from mathutils import Quaternion, Vector
 
 import chessmen
 import common
+import discs
+import meshkit
 
 FPS = 30
 # Where the stem meets the collar, and where the foot ends, as shares of the pawn's height from
@@ -177,10 +187,67 @@ def pose_at(rig, action, frame):
         getattr(owner, curve.data_path.rsplit(".", 1)[1])[curve.array_index] = curve.evaluate(frame)
 
 
-def run():
-    bpy.ops.wm.read_factory_settings(use_empty=True)
-    obj, rig, _, _, tall = make()
-    path = common.output("models", "rigged_pawn.glb")
+def disc_armature(low, tall):
+    """The disc's skeleton: `root` at its foot, `body` to its middle, `top` from there up."""
+    data = bpy.data.armatures.new("Rig")
+    rig = bpy.data.objects.new("Rig", data)
+    bpy.context.collection.objects.link(rig)
+    bpy.context.view_layer.objects.active = rig
+    bpy.ops.object.mode_set(mode="EDIT")
+    foot, middle, top = low, low + tall / 2, low + tall
+    bones = {}
+    for name, head, tail, parent in (
+        ("root", foot, foot + tall / 8, None),
+        ("body", foot + tall / 8, middle, "root"),
+        ("top", middle, top, "body"),
+    ):
+        bone = data.edit_bones.new(name)
+        bone.head, bone.tail = Vector((0, 0, head)), Vector((0, 0, tail))
+        if parent:
+            bone.parent = bones[parent]
+        bones[name] = bone
+    bpy.ops.object.mode_set(mode="OBJECT")
+    for bone in rig.pose.bones:
+        bone.rotation_mode = "QUATERNION"
+    return rig
+
+
+def make_disc():
+    """The disc bound to its skeleton, with its animations: as `make`, for the piece of two
+    sides."""
+    bpy.context.scene.render.fps = FPS
+    obj, tall = discs.disc()
+    low = min(v.co.z for v in obj.data.vertices)
+    rig = disc_armature(low, tall)
+    body, top = obj.vertex_groups.new(name="body"), obj.vertex_groups.new(name="top")
+    middle = low + tall / 2
+    for v in obj.data.vertices:
+        (top if v.co.z > middle + 1e-6 else body).add([v.index], 1.0, "REPLACE")
+    obj.parent = rig
+    obj.modifiers.new("Rig", "ARMATURE").object = rig
+    rig.animation_data_create()
+    still = Quaternion()
+    idle = bpy.data.actions.new("idle")
+    for frame, swell in [(0, 1.0), (45, 1.3), (90, 1.0)]:
+        key(rig, idle, "top", frame, rotation=still, scale=stretch(1.0 + (swell - 1.0) / 6, swell))
+    turns = bpy.data.actions.new("turns")
+    for frame, squash in [(0, 1.0), (3, 0.7), (9, 1.12), (14, 0.96), (18, 1.0)]:
+        wide = 1.0 / math.sqrt(squash)
+        key(rig, turns, "body", frame, rotation=still, scale=stretch(wide, squash))
+    made = [idle, turns]
+    for action in made:
+        for curve in fcurves(action):
+            for point in curve.keyframe_points:
+                point.interpolation = "BEZIER"
+        track = rig.animation_data.nla_tracks.new()
+        track.name = action.name
+        track.strips.new(action.name, 0, action)
+    rig.animation_data.action = None
+    return obj, rig, made, low, tall
+
+
+def export(obj, rig, path, materials):
+    """Writes the piece and its skeleton, each animation by its name (an NLA track)."""
     bpy.ops.object.select_all(action="DESELECT")
     obj.select_set(True)
     rig.select_set(True)
@@ -190,7 +257,7 @@ def run():
         export_format="GLB",
         use_selection=True,
         export_tangents=True,
-        export_materials="NONE",
+        export_materials="EXPORT" if materials else "NONE",
         export_image_format="NONE",
         export_extras=False,
         export_yup=True,
@@ -203,4 +270,16 @@ def run():
         export_frame_step=1,
         export_optimize_animation_size=False,
     )
+
+
+def run():
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    obj, rig, _, _, tall = make()
+    export(obj, rig, common.output("models", "rigged_pawn.glb"), materials=False)
     print(f"wrote models/rigged_pawn.glb: {tall * 1000:.1f} mm tall")
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    obj, rig, _, _, tall = make_disc()
+    path = common.output("models", "rigged_disc.glb")
+    export(obj, rig, path, materials=True)
+    meshkit.check_parts(path, discs.PARTS)
+    print(f"wrote models/rigged_disc.glb: {tall * 1000:.1f} mm thick")
