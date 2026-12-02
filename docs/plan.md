@@ -1799,7 +1799,7 @@ arrives, moves, is taken and acts (look format 11). Nothing here knows any game.
   at that frame on a copy of the pawn and its skeleton (`rigged.pose_at`). Its first sheet
   showed the `rigged` step's clips turning its bones about the wrong axes: a bone's own Y runs
   along it, so `spin` tips the head over rather than turning it, and `idle`'s lean is a twist
-  (a follow-up issue).
+  (#183).
 - Not built: a moment on a piece of two sides or a die. Not yet looked at in a headset.
 
 ### A line round a piece (2026-12-02, #174)
