@@ -224,6 +224,8 @@ pub struct Dressed {
 #[derive(Resource, Default)]
 pub struct Rigs {
     of: HashMap<AssetId<Mesh>, Rig>,
+    /// Each rigged kind's parts after the first, to the kind's first.
+    part_of: HashMap<AssetId<Mesh>, AssetId<Mesh>>,
 }
 
 /// A kind of piece with a skeleton: its skin, the matrices that bind its mesh to it, its clips
@@ -245,7 +247,9 @@ struct Rig {
 impl Rigs {
     /// Registers a kind of piece drawn by `mesh` (its model's first part, `parts` the others)
     /// to be dressed with its model's skeleton and to play `clips`, the look's names of moments
-    /// to the file's names of animations. Nothing for a model with no skin, or no clips.
+    /// to the file's names of animations. Nothing for a model with no skin. **A model with a skin
+    /// is registered even with no clips**, and stands at rest: Bevy draws a mesh with joints in
+    /// its skinned pipeline, and one drawn without a skin fails the GPU's checks.
     pub fn register(
         &mut self,
         server: &AssetServer,
@@ -254,7 +258,7 @@ impl Rigs {
         parts: &[Handle<Mesh>],
         clips: &BTreeMap<String, String>,
     ) {
-        if clips.is_empty() || self.of.get(&mesh.id()).is_some_and(|r| r.names == *clips) {
+        if self.of.get(&mesh.id()).is_some_and(|r| r.names == *clips) {
             return;
         }
         let Some(skin) = assets::model_skin(model) else {
@@ -283,6 +287,9 @@ impl Rigs {
                 names: names.clone(),
             },
         );
+        for part in parts {
+            self.part_of.insert(part.id(), mesh.id());
+        }
     }
 
     /// Whether a rigged kind has a clip for a moment.
@@ -338,26 +345,8 @@ fn dress(
         let Some((graph, _)) = &rig.graph else {
             continue;
         };
-        let mut joints: Vec<Entity> = Vec::with_capacity(rig.skin.joints.len());
-        for joint in &rig.skin.joints {
-            let parent = joint.parent.map_or(piece, |p| joints[p]);
-            joints.push(
-                commands
-                    .spawn((
-                        Name::new(joint.name.clone()),
-                        joint.rest,
-                        Visibility::default(),
-                        joint_target(joint),
-                        AnimatedBy(piece),
-                        ChildOf(parent),
-                    ))
-                    .id(),
-            );
-        }
-        let skinned = SkinnedMesh {
-            inverse_bindposes: rig.inverse_bindposes.clone(),
-            joints: joints.clone(),
-        };
+        let skinned = skeleton(&mut commands, rig, piece, true);
+        let joints = skinned.joints.clone();
         // Parts there already: bound to it too.
         for child in children.into_iter().flatten() {
             if meshes
@@ -380,25 +369,58 @@ fn dress(
     }
 }
 
-/// Binds each part newly given to a dressed piece (`board::dress_parts`) to its skeleton.
+/// A skeleton of a rigged kind under `owner`, in its rest pose, as the skin of a mesh: its joints
+/// aimed at by the file's animations, played by `owner`'s player if it is `animated`.
+fn skeleton(commands: &mut Commands, rig: &Rig, owner: Entity, animated: bool) -> SkinnedMesh {
+    let mut joints: Vec<Entity> = Vec::with_capacity(rig.skin.joints.len());
+    for joint in &rig.skin.joints {
+        let parent = joint.parent.map_or(owner, |p| joints[p]);
+        let mut made = commands.spawn((
+            Name::new(joint.name.clone()),
+            joint.rest,
+            Visibility::default(),
+            ChildOf(parent),
+        ));
+        if animated {
+            made.insert((joint_target(joint), AnimatedBy(owner)));
+        }
+        joints.push(made.id());
+    }
+    SkinnedMesh {
+        inverse_bindposes: rig.inverse_bindposes.clone(),
+        joints,
+    }
+}
+
+/// Binds each rigged kind's part newly drawn to a skeleton: a part of a dressed piece
+/// (`board::dress_parts`) to the piece's; **one drawn anywhere else** (a warm board's,
+/// `warm.rs`, which lays a model's parts side by side; the showcase's passing piece) to one of
+/// its own, at rest, so it is never drawn unskinned.
 #[allow(clippy::type_complexity)]
 fn dress_parts(
     mut commands: Commands,
     rigs: Res<Rigs>,
-    parts: Query<(Entity, &Mesh3d, &ChildOf), (Added<Mesh3d>, Without<SkinnedMesh>)>,
+    parts: Query<
+        (Entity, &Mesh3d, Option<&ChildOf>),
+        (Added<Mesh3d>, Without<SkinnedMesh>, Without<Dressed>),
+    >,
     pieces: Query<(&Dressed, &SkinnedMesh)>,
 ) {
     for (part, mesh, parent) in &parts {
-        let Ok((dressed, skinned)) = pieces.get(parent.parent()) else {
+        let Some(kind) = rigs.part_of.get(&mesh.id()) else {
             continue;
         };
-        if rigs
-            .of
-            .get(&dressed.mesh)
-            .is_some_and(|rig| rig.parts.contains(&mesh.id()))
-        {
-            commands.entity(part).insert(skinned.clone());
-        }
+        let on_piece = parent
+            .and_then(|p| pieces.get(p.parent()).ok())
+            .filter(|(dressed, _)| dressed.mesh == *kind);
+        let skinned = match on_piece {
+            Some((_, skinned)) => skinned.clone(),
+            None => match rigs.of.get(kind) {
+                Some(rig) => skeleton(&mut commands, rig, part, false),
+                None => continue,
+            },
+        };
+        commands.entity(part).insert(skinned);
     }
 }
 
@@ -611,6 +633,31 @@ mod tests {
         assert_eq!(who_stands(&[Some(1.0), None], false), [true, false]);
     }
 
+    /// A model with a skeleton whose look names no clips is still registered: drawn without its
+    /// skin it would fail the GPU's checks.
+    #[test]
+    fn a_model_with_a_skin_is_registered_without_clips_and_a_plain_one_never() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Mesh>()
+            .init_asset::<AnimationClip>()
+            .init_asset::<SkinnedMeshInverseBindposes>();
+        let (a, b) = {
+            let mut meshes = app.world_mut().resource_mut::<Assets<Mesh>>();
+            (
+                meshes.add(Mesh::from(Cuboid::default())),
+                meshes.add(Mesh::from(Cuboid::default())),
+            )
+        };
+        let server = app.world().resource::<AssetServer>().clone();
+        let mut rigs = Rigs::default();
+        rigs.register(&server, assets::RIGGED_PAWN, &a, &[], &BTreeMap::new());
+        rigs.register(&server, "models/chess/pawn.glb", &b, &[], &BTreeMap::new());
+        assert!(rigs.of.contains_key(&a.id()));
+        assert!(!rigs.of.contains_key(&b.id()));
+        assert!(!rigs.has_moment(a.id(), STANDS));
+    }
+
     #[test]
     fn a_pieces_clips_must_be_its_models_animations_on_a_skeleton_within_the_limits() {
         let clips = |pairs: &[(&str, &str)]| -> BTreeMap<String, String> {
@@ -650,9 +697,10 @@ mod tests {
             .init_asset::<AnimationGraph>()
             .init_asset::<SkinnedMeshInverseBindposes>()
             .add_plugins(RigPlugin);
-        let (rigged, plain) = {
+        let (rigged, plain, part) = {
             let mut meshes = app.world_mut().resource_mut::<Assets<Mesh>>();
             (
+                meshes.add(Mesh::from(Cuboid::default())),
                 meshes.add(Mesh::from(Cuboid::default())),
                 meshes.add(Mesh::from(Cuboid::default())),
             )
@@ -664,7 +712,13 @@ mod tests {
         app.world_mut()
             .resource_scope(|world, mut rigs: Mut<Rigs>| {
                 let server = world.resource::<AssetServer>();
-                rigs.register(server, assets::RIGGED_PAWN, &rigged, &[], &looks);
+                rigs.register(
+                    server,
+                    assets::RIGGED_PAWN,
+                    &rigged,
+                    std::slice::from_ref(&part),
+                    &looks,
+                );
             });
         app.update();
         let piece = app
@@ -672,6 +726,12 @@ mod tests {
             .spawn((Mesh3d(rigged.clone()), Stand(true)))
             .id();
         let bare = app.world_mut().spawn(Mesh3d(plain)).id();
+        // A part on the piece, and one drawn loose (as a warm board lays parts side by side).
+        let on_piece = app
+            .world_mut()
+            .spawn((Mesh3d(part.clone()), ChildOf(piece)))
+            .id();
+        let loose = app.world_mut().spawn(Mesh3d(part.clone())).id();
         app.update();
         let world = app.world();
         assert!(world.get::<Dressed>(bare).is_none());
@@ -702,6 +762,21 @@ mod tests {
             Some(skinned.joints[1])
         );
         assert!(world.get::<AnimationPlayer>(piece).is_some());
+        // The part on the piece shares its skeleton; the loose one has one of its own, at rest
+        // and played by nothing.
+        assert_eq!(
+            world.get::<SkinnedMesh>(on_piece).map(|s| &s.joints),
+            Some(&skinned.joints)
+        );
+        let own = world
+            .get::<SkinnedMesh>(loose)
+            .expect("a loose part is skinned");
+        assert_eq!(own.joints.len(), 3);
+        assert_eq!(
+            world.get::<ChildOf>(own.joints[0]).map(ChildOf::parent),
+            Some(loose)
+        );
+        assert!(world.get::<AnimatedBy>(own.joints[0]).is_none());
         let rigs = world.resource::<Rigs>();
         assert!(rigs.has_moment(rigged.id(), ARRIVES));
         assert!(!rigs.has_moment(rigged.id(), MOVES));

@@ -1779,6 +1779,13 @@ arrives, moves, is taken and acts (look format 11). Nothing here knows any game.
 - `models/rigged_pawn.glb` (the `rigged` step): the chessmen's pawn with three joints and
   `idle`, `arrive` and `spin`. `--showcase` stands it twice by the knights: one standing, one
   arriving at the start of each passage.
+- **Every mesh of a skinned model is drawn skinned** (2026-12-02, found with the first real
+  one, Cthulhu Wars' Great Cthulhu): Bevy draws a mesh with joints in its skinned pipeline, and
+  one drawn without a `SkinnedMesh` fails the GPU's validation, which quits the client. A
+  warm board (`warm.rs`) and the showcase lay a model's parts side by side, not under a dressed
+  piece, so a part drawn anywhere but on a dressed piece gets a skeleton of its own at rest
+  (`rig::dress_parts`), and a model with a skin is registered even when its look names no
+  clips. The showcase stands a look's piece with clips as a board would.
 - Not built: blending between clips (a moment cuts in and out); a moment on a piece of two sides
   or a die; a skeleton in the Cycles previews (they draw the rest pose). No real game's look
   names clips yet: the first is to be a private game's. Not yet looked at in a headset.

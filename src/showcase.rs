@@ -102,6 +102,8 @@ pub struct Shown {
     /// Its model's parts after the first that are given a material of their own, by the
     /// piece's look or the seat's (`Appearance::part_material`); any other is of `material`.
     pub parts: Vec<(String, MaterialSpec)>,
+    /// Its look's clips, for a model with a skeleton (`PieceLook::clips`): shown standing.
+    pub clips: std::collections::BTreeMap<String, String>,
 }
 
 /// Every piece model the appearances name, once in each material and at each size it is given:
@@ -140,6 +142,11 @@ pub fn pieces(all: &Appearances) -> Vec<Shown> {
                     material: material.clone(),
                     stands: piece.stands,
                     size: piece.scale(),
+                    clips: if sides.is_some() {
+                        Default::default()
+                    } else {
+                        piece.clips.clone()
+                    },
                     sides,
                     parts,
                 });
@@ -322,6 +329,37 @@ fn lay_out(
                 (name.as_str(), material)
             })
             .collect();
+        // A model with a skeleton is dressed with it wherever it is drawn (`rig.rs`).
+        let meshes: Vec<Handle<Mesh>> = (0..parts.len())
+            .map(|i| props::part(&server, &shown.model, i))
+            .collect();
+        if let Some(first) = meshes.first() {
+            rigs.register(&server, &shown.model, first, &meshes[1..], &shown.clips);
+        }
+        if !shown.clips.is_empty() {
+            // Playing its clips: drawn as the board draws a piece, its first part on it and the
+            // others its children (`rig::dress` binds them so), standing as its look has it.
+            if let (Some(first), Some((_, material))) = (meshes.first(), parts.first()) {
+                let whole = commands
+                    .spawn((
+                        Name::new(shown.model.clone()),
+                        Mesh3d(first.clone()),
+                        MeshMaterial3d(material.clone()),
+                        at,
+                        rig::Stand(true),
+                        ChildOf(root),
+                    ))
+                    .id();
+                for (mesh, (_, material)) in meshes.iter().zip(&parts).skip(1) {
+                    commands.spawn((
+                        Mesh3d(mesh.clone()),
+                        MeshMaterial3d(material.clone()),
+                        ChildOf(whole),
+                    ));
+                }
+            }
+            continue;
+        }
         let whole = props::spawn(&mut commands, &server, &shown.model, &parts, at);
         commands
             .entity(whole)
