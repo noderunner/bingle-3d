@@ -586,7 +586,7 @@ A game's own rules and its players' words keep their terms.
   numbered to thirteen, are the pipeline's, `card_faces.py`).
   A patience's cards are drawn with them (`card_table.rs`); no game's dice, discs or rings yet. `src/showcase.rs`: `--showcase`, every
   piece model the appearance files name, with discs and rings, cards and dice, a knight in each way light may
-  fall on a material (lit, toon, unlit), laid out to look at, and the
+  fall on a material (lit, toon, unlit), the rigged pawn standing and arriving, laid out to look at, and the
   tallest piece passing between two portals over and over (`pass_on`; in a run a script limits, time goes on a
   thirtieth of a second a frame); it names no game either.
 - `src/play.rs`: playing a seat (Enter plays, Backspace or a right-click goes back; Esc is the
@@ -673,6 +673,16 @@ A game's own rules and its players' words keep their terms.
   (`Toons::add`; the board's `Tools::material` does it), its twin is made and kept the same, and
   in the render world each mesh in it is pointed at the twin (`point_at_toons`). Build a look's
   material through `Toons::add` wherever toon should reach; a see-through copy is not toon.
+- `src/rig.rs`: a piece with a skeleton (`clips` in a look; the model's contract is
+  `assets-src/README.md`, *A rigged piece*). **Built by hand, not by spawning the file's
+  scene**: a kind is registered by its mesh (`Rigs::register`, in `board::Tools::piece_kit`),
+  and every entity drawing that mesh is dressed with joints as its children (aimed at by
+  `AnimationTargetId::from_names` along the file's node names), a `SkinnedMesh` (on its parts
+  too) and an `AnimationPlayer`, so the board's dressing, picking and ghosts by mesh and material
+  are untouched. `Stand` loops `stands`; `Play` plays a moment once, back to standing or the
+  rest pose after. The board chooses: `choose_standing` (the nearest `MOST_STANDING` on top of
+  their stacks; none with *Still pieces*), `play_moments` (a move's `Table::played`, through
+  `rig::moments`), `taken_moments`.
 - `src/toggles.rs`: stopgap buttons and keys for the table's settings: coordinates (C) and
   lighting the legal moves (L, `board::ShowLegalMoves`, off by default; `--legal-moves` starts
   with it on).

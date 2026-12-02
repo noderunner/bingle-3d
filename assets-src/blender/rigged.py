@@ -1,0 +1,174 @@
+"""`rigged`: a piece with a skeleton and animations, for the client's showcase and tests (a rigged
+piece of this repository's own: the first real one is a private game's).
+
+The chessmen's pawn (`chessmen.make`), its rest pose exactly the plain pawn's, centred on its
+middle, with three joints: `root` at its foot, `body` from there to its collar, and `head` from
+the collar up. Each vertex is weighted by its height: the foot to `root`, the stem to `body`, the
+ball to `head`, blended across a little band at each joint. Three animations, by name:
+
+- `idle`, 4 s, made to loop (its last key is its first): the body leans a little one way and the
+  other, and the head follows a beat behind;
+- `arrive`, 1 s, once: the body squashes as if set down hard, rises past its height and settles;
+- `spin`, 1.2 s, once: the head turns right round, for a moment a look names after an action.
+
+No animation moves `root`: the client moves the piece, and a skeleton moves only under it
+(`assets-src/README.md`, *A rigged piece*).
+"""
+
+import math
+
+import bpy
+from mathutils import Quaternion, Vector
+
+import chessmen
+import common
+
+FPS = 30
+# Where the stem meets the collar, and where the foot ends, as shares of the pawn's height from
+# its foot (from `chessmen.pawn`'s profile: the foot to 0.74, the collar at 1.70, of about 2.9).
+FOOT = 0.25
+NECK = 0.60
+# How wide the blend between two joints' weights is, as a share of the height.
+BLEND = 0.08
+
+
+def weights(z, low, tall):
+    """The joints' weights for a vertex at height `z`: `root`, `body`, `head`."""
+    h = (z - low) / tall
+
+    def ramp(at):
+        return min(1.0, max(0.0, (h - (at - BLEND / 2)) / BLEND))
+
+    up_foot, up_neck = ramp(FOOT), ramp(NECK)
+    return 1.0 - up_foot, up_foot * (1.0 - up_neck), up_neck
+
+
+def armature(low, tall):
+    """The skeleton, in the pawn's space (Blender's z up; the pawn centred on its middle)."""
+    data = bpy.data.armatures.new("Rig")
+    rig = bpy.data.objects.new("Rig", data)
+    bpy.context.collection.objects.link(rig)
+    bpy.context.view_layer.objects.active = rig
+    bpy.ops.object.mode_set(mode="EDIT")
+    foot, neck, top = low, low + NECK * tall, low + tall
+    root = data.edit_bones.new("root")
+    root.head, root.tail = Vector((0, 0, foot)), Vector((0, 0, foot + FOOT * tall))
+    body = data.edit_bones.new("body")
+    body.head, body.tail = Vector((0, 0, foot + FOOT * tall)), Vector((0, 0, neck))
+    body.parent = root
+    head = data.edit_bones.new("head")
+    head.head, head.tail = Vector((0, 0, neck)), Vector((0, 0, top))
+    head.parent = body
+    bpy.ops.object.mode_set(mode="OBJECT")
+    for bone in rig.pose.bones:
+        bone.rotation_mode = "QUATERNION"
+    return rig
+
+
+def skin(obj, rig, low, tall):
+    """Weights each vertex to the joints by its height, and binds the pawn to the skeleton."""
+    groups = [obj.vertex_groups.new(name=n) for n in ("root", "body", "head")]
+    for v in obj.data.vertices:
+        for group, w in zip(groups, weights(v.co.z, low, tall)):
+            if w > 0.0:
+                group.add([v.index], w, "REPLACE")
+    obj.parent = rig
+    mod = obj.modifiers.new("Rig", "ARMATURE")
+    mod.object = rig
+
+
+def key(rig, action, bone, frame, rotation=None, scale=None):
+    rig.animation_data.action = action
+    pose = rig.pose.bones[bone]
+    if rotation is not None:
+        pose.rotation_quaternion = rotation
+        pose.keyframe_insert("rotation_quaternion", frame=frame)
+    if scale is not None:
+        pose.scale = scale
+        pose.keyframe_insert("scale", frame=frame)
+
+
+def lean(degrees, axis="X"):
+    return Quaternion(Vector((1, 0, 0)) if axis == "X" else Vector((0, 1, 0)), math.radians(degrees))
+
+
+def fcurves(action):
+    """An action's curves: in Blender 5 they are in its layers' strips' channel bags."""
+    return [
+        curve
+        for layer in action.layers
+        for strip in layer.strips
+        for bag in strip.channelbags
+        for curve in bag.fcurves
+    ]
+
+
+def animations(rig):
+    """The three animations, each an action of its own, left on the skeleton's NLA tracks so the
+    exporter writes each by its name."""
+    rig.animation_data_create()
+    still = Quaternion()
+    made = []
+
+    idle = bpy.data.actions.new("idle")
+    for second, body, head in [(0, 0, 0), (1, 3, -1), (2, 0, 2), (3, -3, 1), (4, 0, 0)]:
+        key(rig, idle, "body", second * FPS, rotation=lean(body, "Y"))
+        key(rig, idle, "head", second * FPS, rotation=lean(head, "Y") @ lean(head / 2))
+    made.append(idle)
+
+    arrive = bpy.data.actions.new("arrive")
+    for frame, squash in [(0, 1.0), (4, 0.82), (12, 1.08), (20, 0.97), (30, 1.0)]:
+        wide = 1.0 / math.sqrt(squash)
+        key(rig, arrive, "body", frame, rotation=still, scale=(wide, wide, squash))
+        key(rig, arrive, "head", frame, rotation=still)
+    made.append(arrive)
+
+    spin = bpy.data.actions.new("spin")
+    for frame, turn in [(0, 0), (9, 90), (18, 180), (27, 270), (36, 360)]:
+        key(rig, spin, "head", frame, rotation=Quaternion(Vector((0, 0, 1)), math.radians(turn)))
+        key(rig, spin, "body", frame, rotation=still)
+    made.append(spin)
+
+    for action in made:
+        for curve in fcurves(action):
+            for point in curve.keyframe_points:
+                point.interpolation = "BEZIER"
+        track = rig.animation_data.nla_tracks.new()
+        track.name = action.name
+        track.strips.new(action.name, 0, action)
+    rig.animation_data.action = None
+    return made
+
+
+def run():
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    bpy.context.scene.render.fps = FPS
+    obj, tall = chessmen.make("pawn")
+    low = min(v.co.z for v in obj.data.vertices)
+    rig = armature(low, tall)
+    skin(obj, rig, low, tall)
+    animations(rig)
+    path = common.output("models", "rigged_pawn.glb")
+    bpy.ops.object.select_all(action="DESELECT")
+    obj.select_set(True)
+    rig.select_set(True)
+    bpy.context.view_layer.objects.active = rig
+    bpy.ops.export_scene.gltf(
+        filepath=path,
+        export_format="GLB",
+        use_selection=True,
+        export_tangents=True,
+        export_materials="NONE",
+        export_image_format="NONE",
+        export_extras=False,
+        export_yup=True,
+        export_skins=True,
+        export_animations=True,
+        export_animation_mode="NLA_TRACKS",
+        export_def_bones=False,
+        export_anim_single_armature=True,
+        export_force_sampling=True,
+        export_frame_step=1,
+        export_optimize_animation_size=False,
+    )
+    print(f"wrote models/rigged_pawn.glb: {tall * 1000:.1f} mm tall")

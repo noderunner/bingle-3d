@@ -73,6 +73,9 @@ pub struct Config {
     /// Whether the shadows under a stone and in a cut line are drawn; true when there is none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub contact_shadows: Option<bool>,
+    /// Whether pieces with a skeleton hold still (`rig.rs`); false when there is none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub still_pieces: Option<bool>,
     /// Whether a timed game of two seats has a chess clock beside the board (`chess_clock.rs`);
     /// true when there is none.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -249,6 +252,7 @@ impl Store {
             &bloom,
             &shadows,
             &Some(graphics.contact_shadows),
+            &Some(graphics.still_pieces),
         );
         let now = (
             &self.config.ambient_occlusion,
@@ -257,6 +261,7 @@ impl Store {
             &self.config.bloom,
             &self.config.shadows,
             &self.config.contact_shadows,
+            &self.config.still_pieces,
         );
         if kept == now {
             return Ok(());
@@ -267,6 +272,7 @@ impl Store {
         self.config.bloom = bloom;
         self.config.shadows = shadows;
         self.config.contact_shadows = Some(graphics.contact_shadows);
+        self.config.still_pieces = Some(graphics.still_pieces);
         self.save_config()
     }
 
@@ -595,6 +601,7 @@ mod tests {
             bloom: false,
             shadows: Shadows::High,
             contact_shadows: false,
+            still_pieces: true,
         };
         store.remember_graphics(&graphics, false).unwrap();
         store.remember_max_fps(0).unwrap();
@@ -607,6 +614,7 @@ mod tests {
             c.bloom,
             c.shadows.as_deref(),
             c.contact_shadows,
+            c.still_pieces,
         );
         assert!(problems.is_empty());
         assert_eq!(read, graphics);

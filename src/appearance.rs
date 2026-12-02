@@ -134,7 +134,8 @@ use crate::net::api::SeatDef;
 /// - 9: `[seat_boards]` (2026-12-01): a client that reads only 8 would refuse the key.
 /// - 10: a material's `shading`, `bands` and `shade` (2026-12-01, #171): a client that reads only
 ///   9 would refuse the keys.
-pub const FORMAT: u32 = 10;
+/// - 11: a piece's `clips` (2026-12-02, #172): a client that reads only 10 would refuse the key.
+pub const FORMAT: u32 = 11;
 
 /// The smallest and the largest a look may say a piece is, against its model
 /// (`PieceLook::size`): beyond them it is another model's work.
@@ -863,6 +864,13 @@ pub struct PieceLook {
     /// built. A stack taller than a die has sides, or of mixed pieces, is drawn as a pile.
     #[serde(default)]
     pub die: bool,
+    /// For a piece whose model has a skeleton (`rig.rs`): which of its model's animations plays
+    /// at which moment, by the animation's name in the file. The client's own moments are
+    /// `stands` (goes round while it stands), `arrives` (once, when it is put on the board),
+    /// `moves` (once, when it moves) and `taken` (once, as it is carried off); any other is an
+    /// action of the game, by its id, played once when a move does it (a "devour").
+    #[serde(default)]
+    pub clips: BTreeMap<String, String>,
 }
 
 impl PieceLook {
@@ -1284,6 +1292,12 @@ impl Appearance {
                 sides_problems(piece, &self.materials)
                     .into_iter()
                     .chain(parts_problems(piece, &self.materials))
+                    .chain(crate::rig::clip_problems(
+                        &piece.model,
+                        &piece.clips,
+                        !piece.sides.is_empty(),
+                        piece.die,
+                    ))
                     .map(|p| format!("piece {id}: {p}")),
             );
         }

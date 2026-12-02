@@ -47,6 +47,7 @@ zstandard (KTX2) and tomllib. Nothing is installed into it.
 | `surfaces` | `textures/garden/*`: what the garden is made of | scanned surfaces resized as the woods are (tatami, hinoki, linen, moss, cut stone, bark, a bamboo fence, the rocks' own); and, drawn with numpy, the raked gravel (a scan of gravel with a furrow's shape laid over it), the water's ripples, a bamboo cane, clipped shrubs' leaves, sprays of maple and bamboo leaves cut out (PNG with alpha), and the trees and hills beyond the fence |
 | `tableware` | `models/bowl.glb`, `models/bowl_stones.glb`: a turned bowl, and the heap of stones in it | the bowl's profile, turned; the board's stone with few triangles, three dozen of them heaped |
 | `chessmen` | `models/chess/{king,queen,bishop,knight,rook,pawn}.glb`: a set of chessmen of the usual pattern, the king 46 mm tall | five turned from profiles written in `chessmen.py`, with what a lathe cannot do added after (the rook's battlements, the queen's coronet, the cut in the bishop's mitre, the king's cross); the knight's head from an outline of its side, given a carved head's thickness, with a mane, an eye and a mouth cut in |
+| `rigged` | `models/rigged_pawn.glb`: the chessmen's pawn with a skeleton of three joints (`root`, `body`, `head`) and three animations (`idle`, a 4 s loop; `arrive`, 1 s; `spin`, 1.2 s), for the showcase and the client's tests | `chessmen.make("pawn")`, each vertex weighted to the joints by its height; each animation an action of its own on an NLA track, exported by name (*A rigged piece*) |
 | `checkers` | `models/checkers/{man,king}.glb`: a wooden draughtsman, and a king, which is two | a profile turned, its edge milled |
 | `tak` | `models/tak/{flat,wall}.glb`: a square block lying flat, and the same block on its edge (Tak's capstone is the chessmen's pawn) | a box with its edges eased |
 | `fences` | `models/fence.glb`, `models/bowl_fences.glb`: a slender rail of wood 90 % of a 28 mm cell's side long, so the squares' corners show between fences (Fendo's), and a heap of them for the bowl | a box with its edges eased; the heap plain boxes dropped every way |
@@ -118,6 +119,31 @@ detail=True)`), so it can be made of a wood; each kind from its own place in the
 (`offset`). **A mesh cut with a boolean is put in order after** (`meshkit.boolean` does it,
 with `meshkit.settle`): the cut leaves its vertices in whatever order its threads finished, and
 the file would differ from run to run.
+
+## A rigged piece
+
+A piece may have a skeleton, whose animations the client plays as it stands, arrives and acts
+(`src/rig.rs`): a look names which animation plays at which moment, by its name in the file
+(`clips`, look format 11). Such a model must:
+
+- **be one mesh bound to one skin**, its first mesh (the one the piece draws), with at most 64
+  joints and at most 4 joints to a vertex (one set of `JOINTS_0`/`WEIGHTS_0`); its other parts,
+  if any, bound to the same skin;
+- **have its skeleton at the model's origin**: the mesh and everything above it in the file
+  neither moved, turned nor scaled (an armature applied, its object at the origin), and its
+  joints all under **one root joint**;
+- **stand at rest in the pose a plain model would**: the rest pose is what is drawn when nothing
+  plays (a ghost, a piece under a stack, *Still pieces*), and what the client measures the
+  piece's height and foot by;
+- **not move its root** in any animation: the client moves the piece; a skeleton moves only
+  under it. An animation that loops (`stands`) ends where it starts;
+- **export each animation by the name a look uses**: an action of its own on an NLA track,
+  exported with `export_animation_mode = "NLA_TRACKS"` and sampled (`rigged.py`).
+
+The moments are `stands` (looped while it stands), `arrives` (once, when it is put on the
+board), `moves` (once, when it moves), `taken` (once, as it is carried off), or the id of an
+action of the game (once, on the piece that does it, or on each of the acting seat's pieces
+that has the clip when the action names none: a Devour).
 
 ## A card and a die
 

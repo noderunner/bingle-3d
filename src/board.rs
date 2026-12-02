@@ -58,6 +58,7 @@ use crate::net::api::{
 use crate::play::{Choice, Hovering, LineAim, SideAim, Spot, Stage, TakeToPlace, TakeUp, Turn};
 use crate::portal::{self, Passage, Portal};
 use crate::props;
+use crate::rig::{self, Rigs};
 use crate::slab::{self, Rim};
 use crate::sounds::Cue;
 use crate::table::Table;
@@ -71,6 +72,7 @@ pub struct BoardPlugin;
 impl Plugin for BoardPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Toons>()
+            .init_resource::<Rigs>()
             .add_plugins(HandPlugin)
             .configure_sets(
                 Update,
@@ -91,7 +93,14 @@ impl Plugin for BoardPlugin {
             // drawn is worked out, so a piece is never seen undressed.
             .add_systems(
                 PostUpdate,
-                (dress_sides, dress_parts).before(bevy::transform::TransformSystems::Propagate),
+                (dress_sides, dress_parts)
+                    .before(bevy::transform::TransformSystems::Propagate)
+                    .before(rig::RigSystems),
+            )
+            // Who of a table's rigged pieces stands moving, and what plays when a move is shown.
+            .add_systems(
+                Update,
+                (play_moments, taken_moments, choose_standing).after(pass_pieces),
             )
             .add_systems(
                 Update,
@@ -1343,6 +1352,8 @@ struct Tools<'a> {
     materials: &'a mut Assets<StandardMaterial>,
     /// The materials of them drawn toon (`toon.rs`).
     toons: &'a mut Toons,
+    /// The kinds of piece with a skeleton (`rig.rs`).
+    rigs: &'a mut Rigs,
     look: Option<&'a Appearance>,
     wood: &'static str,
     /// The materials made so far of the board's wood.
@@ -1383,7 +1394,7 @@ impl Tools<'_> {
         // Everything that follows from how large the piece is, at its size.
         let size = look.map_or(1.0, PieceLook::scale);
         let (low, high) = (low * size, high * size);
-        PieceKit {
+        let kit = PieceKit {
             hit,
             size,
             low: lo * size,
@@ -1408,7 +1419,14 @@ impl Tools<'_> {
             material: own.map(|spec| self.material(&spec)),
             die: look.is_some_and(|l| l.die),
             second_uvs: assets::model_has_second_uvs(model),
+        };
+        // With a skeleton, if its model has one and its look gives it clips.
+        if let Some(look) = look {
+            let parts: Vec<Handle<Mesh>> = kit.parts.iter().map(|p| p.mesh.clone()).collect();
+            self.rigs
+                .register(self.server, &look.model, &kit.mesh, &parts, &look.clips);
         }
+        kit
     }
 
     /// A material, see-through: for a piece of the move being built.
@@ -1520,6 +1538,7 @@ struct Drawing<'w> {
     meshes: ResMut<'w, Assets<Mesh>>,
     materials: ResMut<'w, Assets<StandardMaterial>>,
     toons: ResMut<'w, Toons>,
+    rigs: ResMut<'w, Rigs>,
     server: Res<'w, AssetServer>,
     appearances: Res<'w, Appearances>,
     wood: Res<'w, BoardWood>,
@@ -1583,6 +1602,7 @@ fn sync_board(
             meshes,
             materials,
             toons,
+            rigs,
             server,
             appearances,
             wood,
@@ -1593,6 +1613,7 @@ fn sync_board(
             meshes,
             materials,
             toons,
+            rigs,
             look: appearances.for_game(&table.info.id),
             wood: wood.0,
             woodwork: Vec::new(),
@@ -1685,11 +1706,12 @@ fn sync_board(
 /// piece stands.
 pub(crate) fn lay_picture(
     commands: &mut Commands,
-    (server, meshes, materials, toons): (
+    (server, meshes, materials, toons, rigs): (
         &AssetServer,
         &mut Assets<Mesh>,
         &mut Assets<StandardMaterial>,
         &mut Toons,
+        &mut Rigs,
     ),
     look: Option<&Appearance>,
     wood: &'static str,
@@ -1701,6 +1723,7 @@ pub(crate) fn lay_picture(
         meshes,
         materials,
         toons,
+        rigs,
         look,
         wood,
         woodwork: Vec::new(),
@@ -5701,6 +5724,163 @@ fn dress_parts(
     }
 }
 
+/// How long a move's moment waits for its piece to be dressed (`rig.rs`): a piece put down by
+/// the move is made in the frame it is shown, and dressed after.
+const MOMENT_WAIT: f32 = 1.5;
+
+/// Plays the moments of each selection shown (`Table::played`, `rig::moments`) on the table's
+/// rigged pieces: a move's, a placement's, or an action the look names. Says once, when a game is
+/// opened, of a moment its look names that is no action of the game.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn play_moments(
+    mut commands: Commands,
+    watch: Res<WatchStatus>,
+    time: Res<Time>,
+    rigs: Res<Rigs>,
+    appearances: Res<Appearances>,
+    graphics: Option<Res<crate::graphics::Graphics>>,
+    (mut seen, mut pending, mut checked): (
+        Local<Option<(String, u64)>>,
+        Local<Option<(crate::net::api::Played, f32)>>,
+        Local<Option<String>>,
+    ),
+    pieces: Query<
+        (Entity, &PieceAt, &Mesh3d),
+        (With<rig::Dressed>, Without<Ghost>, Without<Taken>),
+    >,
+) {
+    let Some(table) = &watch.table else {
+        *pending = None;
+        return;
+    };
+    if checked.as_deref() != Some(table.room_code.as_str()) {
+        *checked = Some(table.room_code.clone());
+        for p in unknown_moments(appearances.for_game(&table.info.id), &table.info.actions) {
+            warn!("{}: {p}", table.info.id);
+        }
+    }
+    if let Some((seq, played)) = &table.played {
+        let now = (table.room_code.clone(), *seq);
+        if seen.as_ref() != Some(&now) {
+            *seen = Some(now);
+            *pending = Some((played.clone(), MOMENT_WAIT));
+        }
+    }
+    if graphics.is_some_and(|g| g.still_pieces) {
+        *pending = None;
+    }
+    let Some((played, left)) = pending.as_mut() else {
+        return;
+    };
+    let found: Vec<(Entity, &PieceAt, &Mesh3d)> = pieces.iter().collect();
+    let on_board: Vec<rig::OnBoard> = found
+        .iter()
+        .map(|(_, at, _)| rig::OnBoard {
+            cell: &at.cell,
+            kind: &at.piece.piece,
+            color: &at.piece.color,
+        })
+        .collect();
+    let chosen = rig::moments(played, &on_board, |i, m| {
+        rigs.has_moment(found[i].2.id(), m)
+    });
+    if chosen.is_empty() {
+        *left -= time.delta_secs();
+        if *left <= 0.0 {
+            *pending = None;
+        }
+        return;
+    }
+    for (i, moment) in chosen {
+        commands.entity(found[i].0).insert(rig::Play(moment));
+    }
+    *pending = None;
+}
+
+/// The moments a look names that are no action of its game, nor one of the client's own: each
+/// said as what is wrong with it.
+fn unknown_moments(
+    look: Option<&Appearance>,
+    actions: &[crate::net::api::ActionDef],
+) -> Vec<String> {
+    let Some(look) = look else {
+        return Vec::new();
+    };
+    look.pieces
+        .iter()
+        .flat_map(|(id, piece)| piece.clips.keys().map(move |m| (id, m)))
+        .filter(|(_, m)| {
+            !rig::OWN_MOMENTS.contains(&m.as_str()) && !actions.iter().any(|a| a.id == **m)
+        })
+        .map(|(id, m)| format!("piece {id}: a moment {m}, which is no action of the game"))
+        .collect()
+}
+
+/// A rigged piece carried off to a tray plays its `taken` moment.
+#[allow(clippy::type_complexity)]
+fn taken_moments(
+    mut commands: Commands,
+    rigs: Res<Rigs>,
+    graphics: Option<Res<crate::graphics::Graphics>>,
+    pieces: Query<(Entity, &Mesh3d), (Added<InTray>, With<rig::Dressed>)>,
+) {
+    if graphics.is_some_and(|g| g.still_pieces) {
+        return;
+    }
+    for (entity, mesh) in &pieces {
+        if rigs.has_moment(mesh.id(), rig::TAKEN) {
+            commands.entity(entity).insert(rig::Play(rig::TAKEN.into()));
+        }
+    }
+}
+
+/// Which of the table's rigged pieces stand moving (`rig::Stand`): the nearest the camera
+/// (`rig::MOST_STANDING`) of those on the board, not see-through, not hidden as taken, and on
+/// top of their stack; none while *Still pieces* is on. The rest hold their rest pose.
+#[allow(clippy::type_complexity)]
+fn choose_standing(
+    mut commands: Commands,
+    watch: Res<WatchStatus>,
+    graphics: Option<Res<crate::graphics::Graphics>>,
+    kits: Query<&Kit, With<BoardRoot>>,
+    cameras: Query<&GlobalTransform, With<crate::camera::OrbitCamera>>,
+    pieces: Query<
+        (
+            Entity,
+            &PieceAt,
+            &GlobalTransform,
+            Has<Ghost>,
+            Has<Taken>,
+            Option<&rig::Stand>,
+        ),
+        With<rig::Dressed>,
+    >,
+) {
+    let still = graphics.is_some_and(|g| g.still_pieces);
+    let crowded = kits.single().is_ok_and(|k| k.crowd.is_some());
+    let cells = watch.table.as_ref().map(|t| &t.state.state.cells);
+    let on_top = |at: &PieceAt| {
+        crowded
+            || cells
+                .and_then(|c| c.get(&at.cell))
+                .is_none_or(|stack| at.layer + 1 >= stack.len())
+    };
+    let eye = cameras.iter().next().map(GlobalTransform::translation);
+    let may: Vec<Option<f32>> = pieces
+        .iter()
+        .map(|(_, at, t, ghost, taken, _)| {
+            (!ghost && !taken && on_top(at))
+                .then(|| eye.map_or(0.0, |eye| eye.distance_squared(t.translation())))
+        })
+        .collect();
+    let wants = rig::who_stands(&may, still);
+    for ((entity, .., stand), want) in pieces.iter().zip(wants) {
+        if stand.map(|s| s.0) != Some(want) {
+            commands.entity(entity).insert(rig::Stand(want));
+        }
+    }
+}
+
 /// Turns each piece turning over (`Flipping`), and lays it where it lies once it is done, with
 /// the soft sound of a piece set down.
 fn flip_pieces(
@@ -5832,6 +6012,7 @@ fn warm_boards(
         meshes,
         materials,
         toons,
+        rigs,
         server,
         appearances,
         wood,
@@ -5844,6 +6025,7 @@ fn warm_boards(
             meshes,
             materials,
             toons,
+            rigs,
             look,
             wood: wood.0,
             woodwork: Vec::new(),
@@ -6394,6 +6576,7 @@ mod tests {
                 by: None,
                 impulse: 0,
                 made_for: false,
+                played: Default::default(),
                 seq: 2,
                 state: stacks(2, &[("b2", &[("wall", "black"), ("cap", "black")])]),
             });
@@ -6454,6 +6637,7 @@ mod tests {
                 by: None,
                 impulse: 0,
                 made_for: false,
+                played: Default::default(),
                 seq: 2,
                 state: stacks(2, &[("a1", &four), ("b2", &two)]),
             });
@@ -8235,6 +8419,7 @@ wood = "contrast"
                 by: None,
                 impulse: 0,
                 made_for: false,
+                played: Default::default(),
                 seq: 2,
                 state: stacks(
                     2,
@@ -8335,6 +8520,7 @@ wood = "contrast"
                 by: None,
                 impulse: 0,
                 made_for: false,
+                played: Default::default(),
                 seq: 2,
                 state: captures_state(2, &after, 2, 0),
             });
@@ -9603,6 +9789,7 @@ wood = "contrast"
                 by: None,
                 impulse: 0,
                 made_for: false,
+                played: Default::default(),
                 seq: 2,
                 state: stacks(2, &[("a1", &[("red", "red")])]),
             });
@@ -9746,6 +9933,7 @@ wood = "contrast"
                 by: None,
                 impulse: 0,
                 made_for: false,
+                played: Default::default(),
                 seq: 2,
                 state: stacks(2, &[("e2", &[("rook", "white")])]),
             });
@@ -9792,6 +9980,7 @@ wood = "contrast"
                 by: None,
                 impulse: 0,
                 made_for: false,
+                played: Default::default(),
                 seq: 3,
                 state: stacks(3, &[("b2", &[("rook", "white")])]),
             });
@@ -9802,6 +9991,7 @@ wood = "contrast"
                 by: None,
                 impulse: 0,
                 made_for: false,
+                played: Default::default(),
                 seq: 4,
                 state: stacks(
                     4,
@@ -9836,6 +10026,7 @@ wood = "contrast"
                 by: None,
                 impulse: 0,
                 made_for: false,
+                played: Default::default(),
                 seq: 2,
                 state: stacks(2, &[("e2", &[("stone", "white")])]),
             });
@@ -9910,6 +10101,7 @@ wood = "contrast"
                 by: None,
                 impulse: 0,
                 made_for: false,
+                played: Default::default(),
                 seq: 2,
                 state: stacks(
                     2,
@@ -11408,6 +11600,7 @@ metallic = 1.0
                 by: None,
                 impulse: 0,
                 made_for: false,
+                played: Default::default(),
                 seq: 2,
                 state: state(2, &["a1", "b2"]),
             });
@@ -11514,6 +11707,7 @@ piece = "ring"
                 by: None,
                 impulse: 0,
                 made_for: false,
+                played: Default::default(),
                 seq: 2,
                 state: after,
             });
@@ -12222,6 +12416,7 @@ mod warm_tests {
             .insert_resource(Appearances::built_in())
             .init_resource::<BoardWood>()
             .init_resource::<Toons>()
+            .init_resource::<Rigs>()
             .init_resource::<WatchStatus>();
         app
     }
