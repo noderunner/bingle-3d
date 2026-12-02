@@ -1859,10 +1859,41 @@ A look may ask for a dark line round a piece, as a comic or a cel inks one, draw
   though it is drawn there wherever a look asks for it. No look asks for it yet: the first is to
   be Great Cthulhu's, in the private overlay, dropping the shell its model carries.
 
+### A badge drawn as a piece (2026-12-02, #187)
+
+A game's view may mark a position with badges (`ext.view.badges`: for each position, keys of
+the game's legend), as it tints one: what the rules put there that is no piece of the position
+(a structure, and whose it is). A look may say a badge is drawn as a piece of its own (look
+format 13). Nothing here knows any game.
+
+- **The key** (`appearance::BadgeLook`): `[badges.<key>] piece = "<a piece of the file>"`. A
+  key the look does not name is not drawn, as with tints; a piece the file has not is a problem
+  of the look.
+- **Decided: among a crowd, it is one of the crowd, and the first.** Where a position's pieces
+  stand side by side (`gather = "crowd"`) the badge's piece takes room as they do
+  (`Kit::crowded`): first in the coil, so in the middle with the pieces round it, and as small
+  as they all are. Nothing overlaps, and the arithmetic is the crowd's own (`crowd::stand`).
+  Not chosen: laid under the crowd as a floor (a crowd is wider than most structures, so
+  some would stand on it and some hang off it).
+- **Under a stack** it lies on the position as a tint's tile does, on the tile where there is
+  one, each on the last in the view's order, and the stack stands on them (`Kit::floor`, each
+  piece's `rests_at`).
+- **It is the board's, and nobody's**: its look's material, its model's other parts theirs; a
+  click on it is a click on its position (`Spot`); the move being built does not change it.
+  When its crowd changes it is carried to where it now stands (`hand::Rest`), not made again.
+- **Kinds of one model** (one structure, lit for one seat or another, each a piece of the look
+  naming the same model with another material for a part): `board::dress_parts` found a
+  piece's parts by its mesh, which is the same for all of them, and so gave every one the
+  first's. It goes by the piece's kind now (`PieceAt`, `OfKind`). `--showcase` left all but
+  the first out for the same reason, and shows each.
+- Not built: a badge as a stamp or with a count; a piece of the position standing on a badge's
+  piece (which of them does is the game's to say, and the view has no general way to say it
+  yet); the badges of a move's preview. **Not yet looked at in a headset.**
+
 ### After that
 
 - The rest of a game: clocks, undo and take-back requests, draw offers, chat, move list and replay;
-  reserves and pools; tints, badges and counters by name; card zones for card games that are not
+  reserves and pools; tints and counters by name, and the badges no look draws as a piece; card zones for card games that are not
   a patience.
 - More games: boards that are neither a grid nor hexagons, reserves beside the board (Tak's
   stones in hand), drawn from their definitions.

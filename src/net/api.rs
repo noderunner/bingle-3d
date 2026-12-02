@@ -1414,6 +1414,30 @@ impl Position {
             .unwrap_or_default()
     }
 
+    /// The badges the view marks positions with, each position's in the view's order: keys of
+    /// the game's legend (a structure the rules put there, and whose it is). A position it
+    /// marks with none is left out.
+    pub fn badges(&self) -> BTreeMap<String, Vec<String>> {
+        self.ext["view"]["badges"]
+            .as_object()
+            .map(|badges| {
+                badges
+                    .iter()
+                    .map(|(at, keys)| {
+                        let keys: Vec<String> = keys
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|key| Some(key.as_str()?.to_string()))
+                            .collect();
+                        (at.clone(), keys)
+                    })
+                    .filter(|(_, keys)| !keys.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     /// A count the view keeps of each of several things, by its name in the view (a draft's
     /// tiles left, by kind); empty when it has none.
     pub fn view_counts(&self, name: &str) -> BTreeMap<String, u32> {
@@ -1802,6 +1826,22 @@ mod tests {
         let left = position.view_counts("tiles_left");
         assert_eq!(left.len(), 2);
         assert_eq!((left["green"], left["blue"]), (3, 0));
+    }
+
+    #[test]
+    fn a_view_says_which_positions_it_marks_with_badges() {
+        let position: Position = serde_json::from_str(r#"{"cells":{}}"#).unwrap();
+        assert!(position.badges().is_empty());
+        let position: Position = serde_json::from_str(
+            r#"{"cells":{},"ext":{"view":{"badges":{"d4":["tower-red","burnt"],"c3":[],
+            "b2":"tower-red","a1":["flag",7]}}}}"#,
+        )
+        .unwrap();
+        let badges = position.badges();
+        // Each position's in the view's order; one with none, or with no list, is left out.
+        assert_eq!(badges.len(), 2);
+        assert_eq!(badges["d4"], ["tower-red", "burnt"]);
+        assert_eq!(badges["a1"], ["flag"]);
     }
 
     #[test]

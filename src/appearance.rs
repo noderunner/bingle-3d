@@ -51,6 +51,10 @@
 //! - `tints.<key>`: how a position the view tints with a key of the game's legend is drawn
 //!   (`tints.rs`): a `piece` of this file laid on it (a tile), or a `stamp` of a material
 //!   printed on it. A key without one is not drawn;
+//! - `badges.<key>`: how a badge the view marks a position with, by a key of the game's legend,
+//!   is drawn (`badges.rs`): a `piece` of this file, nobody's, standing among the position's
+//!   pieces where they stand side by side, or lying under them where they are a stack. A key
+//!   without one is not drawn;
 //! - `supply`: how what each seat has left to place lies beside the board (`lie`: on its
 //!   `edge`, the default for a flat piece, or `flat`, its face up to be seen), and, for a game
 //!   whose view counts it rather than its reserves, the view's `counter` and the choice that
@@ -137,7 +141,8 @@ use crate::net::api::SeatDef;
 /// - 11: a piece's `clips` (2026-12-02, #172): a client that reads only 10 would refuse the key.
 /// - 12: a piece's `outline` (2026-12-02, #174): a client that reads only 11 would refuse the
 ///   key.
-pub const FORMAT: u32 = 12;
+/// - 13: `[badges]` (2026-12-02, #187): a client that reads only 12 would refuse the key.
+pub const FORMAT: u32 = 13;
 
 /// The smallest and the largest a look may say a piece is, against its model
 /// (`PieceLook::size`): beyond them it is another model's work.
@@ -185,6 +190,10 @@ pub struct Appearance {
     /// How the positions the view tints are drawn, by the legend's key (`tints.rs`).
     #[serde(default)]
     pub tints: BTreeMap<String, TintLook>,
+    /// How the badges the view marks positions with are drawn, by the legend's key
+    /// (`badges.rs`).
+    #[serde(default)]
+    pub badges: BTreeMap<String, BadgeLook>,
     /// What both seats have still to place, counted in the view, beside the board.
     pub stock: Option<StockLook>,
     /// A bag the pieces are drawn from, beside the board (`bags.rs`).
@@ -438,6 +447,14 @@ pub struct TintLook {
     pub piece: Option<String>,
     pub stamp: Option<String>,
     pub size: Option<f32>,
+}
+
+/// How a badge the view marks a position with is drawn: a piece of the file's, nobody's (a
+/// structure standing there).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BadgeLook {
+    pub piece: String,
 }
 
 /// Move tiles: tiles that show, as squares stamped on a grid, where a piece may go, one for
@@ -1470,6 +1487,11 @@ impl Appearance {
             }
             if tint.size.is_some_and(|s| !(0.05..=1.0).contains(&s)) {
                 out.push(format!("tint {key}: a size from 0.05 to 1"));
+            }
+        }
+        for (key, badge) in &self.badges {
+            if !self.pieces.contains_key(&badge.piece) {
+                out.push(format!("badge {key}: no piece {}", badge.piece));
             }
         }
         if let Some(tiles) = &self.move_tiles {
@@ -3011,6 +3033,30 @@ mod tests {
         )
         .unwrap();
         assert_eq!(a.problems().len(), 5, "{:?}", a.problems());
+    }
+
+    #[test]
+    fn a_badge_is_a_piece_of_the_files() {
+        let a = Appearance::parse(
+            r#"
+            games = ["g"]
+            [pieces.tower]
+            model = "models/chess/rook.glb"
+            [badges.tower-red]
+            piece = "tower"
+            [badges.tower-blue]
+            piece = "keep"
+            "#,
+        )
+        .unwrap();
+        assert_eq!(a.badges["tower-red"].piece, "tower");
+        assert_eq!(a.problems(), ["badge tower-blue: no piece keep"]);
+        // A badge says its piece, and nothing this client does not know.
+        assert!(Appearance::parse("games = [\"g\"]\n[badges.x]").is_err());
+        assert!(
+            Appearance::parse("games = [\"g\"]\n[badges.x]\npiece = \"p\"\nstamp = \"ink\"")
+                .is_err()
+        );
     }
 
     #[test]

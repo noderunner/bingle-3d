@@ -107,8 +107,9 @@ pub struct Shown {
     pub clips: std::collections::BTreeMap<String, String>,
 }
 
-/// Every piece model the appearances name, once in each material and at each size it is given:
-/// each appearance's seats in turn, in the files' order.
+/// Every piece model the appearances name, once in each material and at each size it is given,
+/// and once for each way its parts after the first are made (kinds of one model, lit in one
+/// color or another): each appearance's seats in turn, in the files' order.
 pub fn pieces(all: &Appearances) -> Vec<Shown> {
     let mut out: Vec<Shown> = Vec::new();
     for look in &all.0 {
@@ -122,11 +123,6 @@ pub fn pieces(all: &Appearances) -> Vec<Shown> {
                     Some((parts, turned)) => &parts[usize::from(*turned)].1,
                     None => look.material(piece.material.as_ref()).unwrap_or(theirs),
                 };
-                if out.iter().any(|s| {
-                    s.model == piece.model && s.material == *material && s.size == piece.scale()
-                }) {
-                    continue;
-                }
                 let parts = match &sides {
                     Some(_) => Vec::new(),
                     None => assets::model_parts(&piece.model)
@@ -138,6 +134,14 @@ pub fn pieces(all: &Appearances) -> Vec<Shown> {
                         })
                         .collect(),
                 };
+                if out.iter().any(|s| {
+                    s.model == piece.model
+                        && s.material == *material
+                        && s.size == piece.scale()
+                        && s.parts == parts
+                }) {
+                    continue;
+                }
                 out.push(Shown {
                     model: piece.model.clone(),
                     material: material.clone(),
@@ -969,6 +973,30 @@ mod tests {
         assert!((at[1].x - at[0].x - 2.0 * ACROSS).abs() < 1e-6);
         // Smaller pieces stand no closer than models as they are made.
         assert_eq!(room(&shown[1..]), 1.0);
+    }
+
+    #[test]
+    fn kinds_of_one_model_whose_parts_are_made_otherwise_are_each_shown() {
+        let look = crate::appearance::Appearance::parse(&format!(
+            "format = {}\ngames = [\"t-lit\"]\n\
+             [materials.stone]\ntint = [0.4, 0.4, 0.4]\n\
+             [materials.red]\ntint = [0.8, 0.1, 0.1]\n\
+             [materials.blue]\ntint = [0.1, 0.1, 0.8]\n\
+             [seats.white]\npieces = \"stone\"\n\
+             [pieces.a]\nmodel = \"models/ring.glb\"\nmaterial = \"stone\"\n\
+             parts = {{ trim = \"red\" }}\n\
+             [pieces.b]\nmodel = \"models/ring.glb\"\nmaterial = \"stone\"\n\
+             parts = {{ trim = \"blue\" }}\n\
+             [pieces.c]\nmodel = \"models/ring.glb\"\nmaterial = \"stone\"\n\
+             parts = {{ trim = \"red\" }}\n",
+            crate::appearance::FORMAT
+        ))
+        .unwrap();
+        assert!(look.problems().is_empty(), "{:?}", look.problems());
+        // One model in one material: once with its trim red, once blue.
+        let shown = pieces(&Appearances(vec![look]));
+        assert_eq!(shown.len(), 2);
+        assert_ne!(shown[0].parts, shown[1].parts);
     }
 
     #[test]
