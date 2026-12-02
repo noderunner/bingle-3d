@@ -1785,9 +1785,16 @@ arrives, moves, is taken and acts (look format 11). Nothing here knows any game.
   piece, so a part drawn anywhere but on a dressed piece gets a skeleton of its own at rest
   (`rig::dress_parts`), and a model with a skin is registered even when its look names no
   clips. The showcase stands a look's piece with clips as a board would.
-- Not built: blending between clips (a moment cuts in and out); a moment on a piece of two sides
-  or a die; a skeleton in the Cycles previews (they draw the rest pose). No real game's look
-  names clips yet: the first is to be a private game's. Not yet looked at in a headset.
+- **Clips fade into one another** (2026-12-02, #176): every change of clip takes `rig::FADE`
+  (0.2 s), through Bevy's `AnimationTransitions`: into a moment, from one into another, back
+  to standing, and into the rest pose, which is a clip the client makes for each kind
+  (`rest_clip`: every joint held where it rests), so a piece settles into it rather than
+  snapping. **Decided: one fixed length, no look key**: one suits the clips there are; a look's
+  own (`blend`) can come when one needs another. Measured on the showcase's arriving pawn: its
+  top rose 15 px in two frames as `arrive` cut in, and eases up over the fade now; once the
+  fade is over the frames are the same as before.
+- Not built: a moment on a piece of two sides or a die; a skeleton in the Cycles previews (they
+  draw the rest pose). Not yet looked at in a headset.
 
 ### A line round a piece (2026-12-02, #174)
 

@@ -23,6 +23,11 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use std::time::Duration;
+
+use bevy::animation::animated_field;
+use bevy::animation::animation_curves::{AnimatableCurve, AnimatableKeyframeCurve};
+use bevy::animation::transition::AnimationTransitions;
 use bevy::animation::{AnimatedBy, AnimationTargetId};
 use bevy::mesh::skinning::{SkinnedMesh, SkinnedMeshInverseBindposes};
 use bevy::prelude::*;
@@ -37,6 +42,11 @@ pub const ARRIVES: &str = "arrives";
 pub const MOVES: &str = "moves";
 pub const TAKEN: &str = "taken";
 pub const OWN_MOMENTS: [&str; 4] = [STANDS, ARRIVES, MOVES, TAKEN];
+
+/// How long a piece takes to go from one clip to the next (#176): into a moment, from one into
+/// another, back to standing, and into its rest pose. The old clip fades out as the new one
+/// fades in.
+pub const FADE: Duration = Duration::from_millis(200);
 
 /// The most joints a model's skeleton may have, and a vertex be weighted to.
 pub const MOST_JOINTS: usize = 64;
@@ -212,11 +222,10 @@ pub struct Stand(pub bool);
 #[derive(Component, Debug, Clone, PartialEq, Eq)]
 pub struct Play(pub String);
 
-/// A dressed piece: its joints, in the skin's order, and what is playing on it.
+/// A dressed piece: its kind (its joints are its `SkinnedMesh`'s), and the moment playing on it.
 #[derive(Component, Debug, Clone)]
 pub struct Dressed {
     mesh: AssetId<Mesh>,
-    joints: Vec<Entity>,
     once: Option<AnimationNodeIndex>,
 }
 
@@ -235,7 +244,7 @@ struct Rig {
     skin: ModelSkin,
     inverse_bindposes: Handle<SkinnedMeshInverseBindposes>,
     clips: Vec<(String, Handle<AnimationClip>)>,
-    graph: Option<(Handle<AnimationGraph>, HashMap<String, AnimationNodeIndex>)>,
+    graph: Option<RigGraph>,
     /// Its model's parts after the first, which its pieces carry as children (`board::Parts`):
     /// bound to the same skeleton.
     parts: Vec<AssetId<Mesh>>,
@@ -305,21 +314,76 @@ impl Rigs {
     }
 }
 
-/// Makes the graph of each kind newly registered.
-fn make_graphs(mut rigs: ResMut<Rigs>, mut graphs: ResMut<Assets<AnimationGraph>>) {
+/// A rigged kind's graph: its clips, by the look's moment, and its rest pose.
+struct RigGraph {
+    handle: Handle<AnimationGraph>,
+    nodes: HashMap<String, AnimationNodeIndex>,
+    /// A clip of the client's own holding every joint where it rests (`rest_clip`): holding
+    /// still is playing it, faded into as any other clip is.
+    rest: AnimationNodeIndex,
+}
+
+/// Makes the graph of each kind newly registered: its clips and its rest pose.
+fn make_graphs(
+    mut rigs: ResMut<Rigs>,
+    mut graphs: ResMut<Assets<AnimationGraph>>,
+    mut clips: ResMut<Assets<AnimationClip>>,
+) {
     if rigs.of.values().all(|r| r.graph.is_some()) {
         return;
     }
     for rig in rigs.of.values_mut().filter(|r| r.graph.is_none()) {
-        let (graph, nodes) = AnimationGraph::from_clips(rig.clips.iter().map(|(_, c)| c.clone()));
+        let rest = clips.add(rest_clip(&rig.skin));
+        let (graph, mut nodes) = AnimationGraph::from_clips(
+            rig.clips
+                .iter()
+                .map(|(_, c)| c.clone())
+                .chain(std::iter::once(rest)),
+        );
+        let rest = nodes.pop().expect("the rest pose's node");
         let by_moment = rig
             .clips
             .iter()
             .map(|(moment, _)| moment.clone())
             .zip(nodes)
             .collect();
-        rig.graph = Some((graphs.add(graph), by_moment));
+        rig.graph = Some(RigGraph {
+            handle: graphs.add(graph),
+            nodes: by_moment,
+            rest,
+        });
     }
+}
+
+/// A clip holding every joint of a skeleton where it rests, a second long, to go round: what a
+/// piece plays to hold still, so that it settles into its rest pose rather than snapping to it.
+fn rest_clip(skin: &ModelSkin) -> AnimationClip {
+    let mut clip = AnimationClip::default();
+    for joint in &skin.joints {
+        let target = joint_target(joint);
+        let held = |v| AnimatableKeyframeCurve::new([(0.0, v), (1.0, v)]).expect("two keys");
+        let rest = joint.rest;
+        clip.add_curve_to_target(
+            target,
+            AnimatableCurve::new(
+                animated_field!(Transform::translation),
+                held(rest.translation),
+            ),
+        );
+        clip.add_curve_to_target(
+            target,
+            AnimatableCurve::new(
+                animated_field!(Transform::rotation),
+                AnimatableKeyframeCurve::new([(0.0, rest.rotation), (1.0, rest.rotation)])
+                    .expect("two keys"),
+            ),
+        );
+        clip.add_curve_to_target(
+            target,
+            AnimatableCurve::new(animated_field!(Transform::scale), held(rest.scale)),
+        );
+    }
+    clip
 }
 
 /// The entity names of a skeleton's top node: what the joints' paths start with, standing for
@@ -347,11 +411,10 @@ fn dress(
         let Some(rig) = rigs.of.get(&mesh.id()) else {
             continue;
         };
-        let Some((graph, _)) = &rig.graph else {
+        let Some(graph) = &rig.graph else {
             continue;
         };
         let skinned = skeleton(&mut commands, rig, piece, true);
-        let joints = skinned.joints.clone();
         // Parts there already: bound to it too.
         for child in children.into_iter().flatten() {
             if meshes
@@ -364,10 +427,10 @@ fn dress(
         commands.entity(piece).insert((
             skinned,
             AnimationPlayer::default(),
-            AnimationGraphHandle(graph.clone()),
+            AnimationTransitions::new(),
+            AnimationGraphHandle(graph.handle.clone()),
             Dressed {
                 mesh: mesh.id(),
-                joints,
                 once: None,
             },
         ));
@@ -455,7 +518,8 @@ pub fn next(
     }
 }
 
-/// Plays on each dressed piece what it should be doing (`next`).
+/// Plays on each dressed piece what it should be doing (`next`), fading from what it was
+/// doing over `FADE`. Holding still is playing the rest pose's clip.
 #[allow(clippy::type_complexity)]
 fn play(
     mut commands: Commands,
@@ -464,16 +528,16 @@ fn play(
         Entity,
         &mut Dressed,
         &mut AnimationPlayer,
+        &mut AnimationTransitions,
         Option<&Stand>,
         Option<&Play>,
     )>,
-    mut joints: Query<&mut Transform>,
 ) {
-    for (entity, mut dressed, mut player, stand, given) in &mut pieces {
+    for (entity, mut dressed, mut player, mut transitions, stand, given) in &mut pieces {
         let Some(rig) = rigs.of.get(&dressed.mesh) else {
             continue;
         };
-        let Some((_, nodes)) = &rig.graph else {
+        let Some(graph) = &rig.graph else {
             continue;
         };
         if given.is_some() {
@@ -483,35 +547,28 @@ fn play(
             .once
             .filter(|node| player.animation(*node).is_some_and(|a| !a.is_finished()));
         let stand = stand.is_some_and(|s| s.0);
+        // Into a clip, fading from whatever was playing; at once if nothing was.
+        let main = transitions.get_main_animation();
         match next(given.map(|p| p.0.as_str()), once.is_some(), stand, |m| {
-            nodes.contains_key(m)
+            graph.nodes.contains_key(m)
         }) {
             Doing::Once(moment) if !moment.is_empty() => {
-                let node = nodes[&moment];
-                player.stop_all();
-                player.play(node);
+                let node = graph.nodes[&moment];
+                transitions.play(&mut player, node, FADE);
                 dressed.once = Some(node);
             }
             Doing::Once(_) => {}
             Doing::Standing => {
                 dressed.once = None;
-                let node = nodes[STANDS];
-                if !player.is_playing_animation(node) {
-                    player.stop_all();
-                    player.play(node).repeat();
+                let node = graph.nodes[STANDS];
+                if main != Some(node) {
+                    transitions.play(&mut player, node, FADE).repeat();
                 }
             }
             Doing::Still => {
-                let was_moving =
-                    dressed.once.take().is_some() || player.playing_animations().next().is_some();
-                if was_moving {
-                    player.stop_all();
-                    // Stopped, a skeleton keeps the pose it was last given: back to its rest.
-                    for (joint, rest) in dressed.joints.iter().zip(&rig.skin.joints) {
-                        if let Ok(mut t) = joints.get_mut(*joint) {
-                            *t = rest.rest;
-                        }
-                    }
+                dressed.once = None;
+                if main != Some(graph.rest) {
+                    transitions.play(&mut player, graph.rest, FADE).repeat();
                 }
             }
         }
@@ -785,5 +842,52 @@ mod tests {
         let rigs = world.resource::<Rigs>();
         assert!(rigs.has_moment(rigged.id(), ARRIVES));
         assert!(!rigs.has_moment(rigged.id(), MOVES));
+
+        // What it plays goes through its transitions, each clip faded into from the last: it
+        // stands, as told; given a moment, it plays it; a piece told to hold still plays its
+        // rest pose.
+        let graph = rigs.of[&rigged.id()].graph.as_ref().expect("its graph");
+        let (stands, arrives, rest) = (graph.nodes[STANDS], graph.nodes[ARRIVES], graph.rest);
+        let main = |app: &App, e: Entity| {
+            app.world()
+                .get::<AnimationTransitions>(e)
+                .and_then(AnimationTransitions::get_main_animation)
+        };
+        assert_eq!(main(&app, piece), Some(stands));
+        app.world_mut()
+            .entity_mut(piece)
+            .insert(Play(ARRIVES.into()));
+        let still = app
+            .world_mut()
+            .spawn((Mesh3d(rigged.clone()), Stand(false)))
+            .id();
+        app.update();
+        assert_eq!(main(&app, piece), Some(arrives));
+        let player = app.world().get::<AnimationPlayer>(piece).expect("a player");
+        assert!(
+            player.is_playing_animation(stands),
+            "standing fades out under the moment rather than stopping at once"
+        );
+        assert!(
+            app.world().get::<Play>(piece).is_none(),
+            "taken off as it starts"
+        );
+        assert_eq!(main(&app, still), Some(rest));
+    }
+
+    /// The rest pose's clip holds each joint of the skeleton where it rests, aimed at as the
+    /// file's own clips aim it.
+    #[test]
+    fn the_rest_pose_is_a_clip_holding_every_joint_where_it_rests() {
+        let skin = assets::model_skin(assets::RIGGED_PAWN).expect("a skin");
+        let clip = rest_clip(&skin);
+        assert_eq!(clip.duration(), 1.0);
+        for joint in &skin.joints {
+            let curves = clip
+                .curves_for_target(joint_target(joint))
+                .unwrap_or_else(|| panic!("{} is not held", joint.name));
+            assert_eq!(curves.len(), 3, "its translation, rotation and scale");
+        }
+        assert_eq!(clip.curves().len(), skin.joints.len());
     }
 }
