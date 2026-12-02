@@ -149,7 +149,12 @@ A piece may have a skeleton, whose animations the client plays as it stands, arr
 - **not move its root** in any animation: the client moves the piece; a skeleton moves only
   under it. An animation that loops (`stands`) ends where it starts;
 - **export each animation by the name a look uses**: an action of its own on an NLA track,
-  exported with `export_animation_mode = "NLA_TRACKS"` and sampled (`rigged.py`).
+  exported with `export_animation_mode = "NLA_TRACKS"` and sampled (`rigged.py`);
+- **key a pose in each bone's own axes**: a pose bone turns and stretches about its own, not
+  the scene's, and a bone runs up its own Y, so a bone standing upright turns about the table's
+  up by its Y and leans by its X or Z (`rigged.py`'s `lean` and `stretch`, #183). The
+  `rigged` preview sheet (`piece_previews`) shows a clip keyed the wrong way: a head tipped
+  over where it should turn.
 
 The moments are `stands` (looped while it stands), `arrives` (once, when it is put on the
 board), `moves` (once, when it moves), `taken` (once, as it is carried off), or the id of an

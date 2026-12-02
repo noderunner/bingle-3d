@@ -1798,8 +1798,9 @@ arrives, moves, is taken and acts (look format 11). Nothing here knows any game.
   start, its middle and its peak (the key furthest from rest), each pose the action evaluated
   at that frame on a copy of the pawn and its skeleton (`rigged.pose_at`). Its first sheet
   showed the `rigged` step's clips turning its bones about the wrong axes: a bone's own Y runs
-  along it, so `spin` tips the head over rather than turning it, and `idle`'s lean is a twist
-  (#183).
+  along it, so `spin` tipped the head over rather than turning it, `idle`'s lean was a twist
+  and `arrive` squashed the pawn across rather than down. Fixed in #183: each is keyed in the
+  table's axes and turned into the bone's (`rigged.lean`, `rigged.stretch`).
 - Not built: a moment on a piece of two sides or a die. Not yet looked at in a headset.
 
 ### A line round a piece (2026-12-02, #174)
