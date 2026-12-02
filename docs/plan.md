@@ -1764,8 +1764,9 @@ arrives, moves, is taken and acts (look format 11). Nothing here knows any game.
   no piece), on each of the acting seat's pieces that has it. Otherwise the piece where it went
   plays `moves`, or `arrives` if it came from nowhere. A piece put into a tray plays `taken`. A
   move's moment waits up to 1.5 s for its piece to be dressed.
-- **Standing** (`rig::who_stands`): the 24 nearest the camera of those on top of their stacks
-  loop `stands`; a ghost, a piece taken or under another, and every piece with **Still pieces**
+- **Standing** (`rig::who_stands`, `board::may_stand`): the 24 nearest the camera of those on
+  top of their stacks, or waiting in a seat's supply (Great Cthulhu before it is summoned), loop
+  `stands`; a piece in a tray holds still; a ghost, a piece taken or under another, and every piece with **Still pieces**
   on (a graphics setting, off by default: less motion) hold their rest pose.
 - **Decided: the skin is built by hand, not by spawning the file's scene.** The board knows a
   piece by its own entity's mesh and material (`dress_parts`, picking, `show_taken`), which a

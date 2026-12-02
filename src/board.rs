@@ -5850,8 +5850,9 @@ fn taken_moments(
 }
 
 /// Which of the table's rigged pieces stand moving (`rig::Stand`): the nearest the camera
-/// (`rig::MOST_STANDING`) of those on the board, not see-through, not hidden as taken, and on
-/// top of their stack; none while *Still pieces* is on. The rest hold their rest pose.
+/// (`rig::MOST_STANDING`) of those that may (`may_stand`): on the board and on top of their
+/// stack, or waiting in a seat's supply; none while *Still pieces* is on. The rest hold their
+/// rest pose.
 #[allow(clippy::type_complexity)]
 fn choose_standing(
     mut commands: Commands,
@@ -5862,7 +5863,8 @@ fn choose_standing(
     pieces: Query<
         (
             Entity,
-            &PieceAt,
+            Option<&PieceAt>,
+            Has<InSupply>,
             &GlobalTransform,
             Has<Ghost>,
             Has<Taken>,
@@ -5883,8 +5885,8 @@ fn choose_standing(
     let eye = cameras.iter().next().map(GlobalTransform::translation);
     let may: Vec<Option<f32>> = pieces
         .iter()
-        .map(|(_, at, t, ghost, taken, _)| {
-            (!ghost && !taken && on_top(at))
+        .map(|(_, at, supply, t, ghost, taken, _)| {
+            may_stand(at.map(on_top), supply, ghost, taken)
                 .then(|| eye.map_or(0.0, |eye| eye.distance_squared(t.translation())))
         })
         .collect();
@@ -5894,6 +5896,14 @@ fn choose_standing(
             commands.entity(entity).insert(rig::Stand(want));
         }
     }
+}
+
+/// Whether a rigged piece may stand moving: one on the board on top of its stack (`on_board`:
+/// whether it is on top, if it is on the board), or one waiting in a seat's supply; never a
+/// ghost, nor one taken. Anything else that draws its model (a tray's, a warm board's) holds its
+/// rest pose.
+fn may_stand(on_board: Option<bool>, in_supply: bool, ghost: bool, taken: bool) -> bool {
+    !ghost && !taken && on_board.unwrap_or(in_supply)
 }
 
 /// Turns each piece turning over (`Flipping`), and lays it where it lies once it is done, with
@@ -6127,6 +6137,21 @@ fn warm_boards(
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_rigged_piece_stands_on_top_of_the_board_or_in_a_supply_and_nowhere_else() {
+        // On the board: only on top of its stack.
+        assert!(may_stand(Some(true), false, false, false));
+        assert!(!may_stand(Some(false), false, false, false));
+        // In a seat's supply, off the board (Great Cthulhu before it is summoned).
+        assert!(may_stand(None, true, false, false));
+        // Anywhere else (a tray, a warm board): at rest.
+        assert!(!may_stand(None, false, false, false));
+        // Never a ghost, nor one taken.
+        assert!(!may_stand(Some(true), false, true, false));
+        assert!(!may_stand(Some(true), false, false, true));
+        assert!(!may_stand(None, true, true, false));
+    }
     use super::*;
     use crate::net::api::{BoardPart, Goal};
 
