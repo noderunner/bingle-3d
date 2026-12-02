@@ -8,6 +8,7 @@ mod appearance;
 mod arcs;
 mod areas;
 mod assets;
+mod badges;
 mod board;
 mod bowls;
 mod browser;

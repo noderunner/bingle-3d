@@ -45,6 +45,7 @@ use bevy::prelude::*;
 use crate::appearance::{self, Appearance, Appearances, Mark, PieceLook, PlayOn, Stands};
 use crate::areas::{self, Canvas};
 use crate::assets;
+use crate::badges;
 use crate::counts::Counted;
 use crate::crowd;
 use crate::drag::{Drag, Dragging, Source};
@@ -85,7 +86,8 @@ impl Plugin for BoardPlugin {
                         .after(hold_beside)
                         .after(bowl_stones)
                         .after(show_fences)
-                        .after(show_tints),
+                        .after(show_tints)
+                        .after(show_badges),
                     // A drop is a click: the turn it makes is shown in the same frame.
                     Dragging.before(show_turn),
                 ),
@@ -130,6 +132,7 @@ impl Plugin for BoardPlugin {
                     show_tints.run_if(
                         resource_changed::<WatchStatus>.or_eager(resource_changed::<Hovering>),
                     ),
+                    show_badges.run_if(resource_changed::<WatchStatus>),
                     fence_aim,
                     hold_beside,
                     drop_pieces,
@@ -877,6 +880,9 @@ struct Kit {
     far: f32,
     /// How each key of the view's tints is drawn, for a game whose look says (`tints.rs`).
     tints: HashMap<String, TintKit>,
+    /// The piece each badge of the view's is drawn as, by its key, for a game whose look says
+    /// (`badges.rs`).
+    badges: HashMap<String, String>,
     /// What both seats have still to place, beside the board, for a game whose look says.
     stock: Option<StockKit>,
     /// The outline of a portal on a position, for a game on several boards whose look says a
@@ -931,6 +937,42 @@ struct TintAt {
     cell: String,
     key: String,
 }
+
+/// What the view marks the positions with: the key each is tinted with, and the badges on
+/// each. A piece a tint lays on a position, and one a badge is drawn as where the pieces are
+/// a stack, is under what stands there (`Kit::floor`); a badge's piece stands among the
+/// pieces of a crowd (`Kit::crowded`).
+struct Marks {
+    tints: BTreeMap<String, String>,
+    badges: BTreeMap<String, Vec<String>>,
+}
+
+impl Marks {
+    fn of(position: &Position) -> Self {
+        Self {
+            tints: position.tints(),
+            badges: position.badges(),
+        }
+    }
+}
+
+/// A badge drawn on a position as a piece of the look's: where, its key, and how it stands
+/// there, as a `PieceAt` says it of a piece (`under`, and `aside` and `small` for one that
+/// stands in a crowd).
+#[derive(Component, Debug, Clone, PartialEq, Eq)]
+struct BadgeAt {
+    cell: String,
+    key: String,
+    under: u32,
+    aside: (i32, i32),
+    small: u32,
+}
+
+/// The kind of piece something on the board is, by its id in the look, where its mesh does
+/// not say: several kinds may be of one model, and differ in what its parts after the first
+/// are made of (`dress_parts`).
+#[derive(Component, Debug, Clone, PartialEq, Eq)]
+struct OfKind(String);
 
 /// A piece of the stock beside the board: its kind, and its place in the kind's column.
 #[derive(Component, Debug, Clone, PartialEq, Eq)]
@@ -1169,12 +1211,80 @@ impl Kit {
     }
 
     /// How high a position's floor is over the board, at the full pitch: the piece a tint lays
-    /// there (a tile), if any, which what stands there stands on. `tints` is the view's.
-    fn floor(&self, tints: &BTreeMap<String, String>, cell: &str) -> f32 {
-        match tints.get(cell).and_then(|key| self.tints.get(key)) {
+    /// there (a tile), if any, and on it the pieces its badges are drawn as, which what stands
+    /// there stands on. Not the badges' where the pieces at a position stand side by side:
+    /// they stand among them (`crowded`). `marks` is the view's.
+    fn floor(&self, marks: &Marks, cell: &str) -> f32 {
+        let tile = self.tile(marks, cell);
+        if self.crowd.is_some() {
+            return tile;
+        }
+        let badges = self.badges_at(marks, cell);
+        tile + badges
+            .iter()
+            .map(|(_, piece)| self.piece(piece).rests)
+            .sum::<f32>()
+    }
+
+    /// How high the piece a tint lays on a position (a tile) raises what is on it, at the
+    /// full pitch; nothing where it lays none.
+    fn tile(&self, marks: &Marks, cell: &str) -> f32 {
+        match marks.tints.get(cell).and_then(|key| self.tints.get(key)) {
             Some(TintKit::Laid { piece, .. }) => self.piece(piece).rests,
             _ => 0.0,
         }
+    }
+
+    /// The badges on `cell` that the look draws as a piece, in the view's order, each key
+    /// with its piece (`badges::laid`).
+    fn badges_at<'a>(&'a self, marks: &'a Marks, cell: &str) -> Vec<(&'a str, &'a str)> {
+        badges::laid(&marks.badges, cell, |key| {
+            self.badges.get(key).map(String::as_str)
+        })
+    }
+
+    /// How each badge on `cell` that is drawn as a piece stands there, `stack` the position's
+    /// pieces: first among them where they stand side by side, so in the middle with them
+    /// round it, as small as they all are; or, where they are a stack, lying on the
+    /// position's floor one on another, the stack on them.
+    fn badges_stand(&self, marks: &Marks, cell: &str, stack: &[PieceOnBoard]) -> Vec<BadgeAt> {
+        let drawn = self.badges_at(marks, cell);
+        if drawn.is_empty() {
+            return Vec::new();
+        }
+        let micro = |v: f32| (v * 1e6_f32).round();
+        let mut under = self.tile(marks, cell);
+        let stood = self
+            .crowd
+            .as_ref()
+            .map(|crowd| self.crowded(crowd, marks, cell, stack));
+        let mut out = Vec::new();
+        for (i, (key, piece)) in drawn.into_iter().enumerate() {
+            let (aside, small) = match &stood {
+                Some((_, all, first)) => (first[i], all.scale),
+                None => (Vec2::ZERO, 1.0),
+            };
+            out.push(BadgeAt {
+                cell: cell.to_string(),
+                key: key.to_string(),
+                under: micro(under) as u32,
+                aside: (micro(aside.x) as i32, micro(aside.y) as i32),
+                small: (small * 1e4_f32).round() as u32,
+            });
+            if stood.is_none() {
+                under += self.piece(piece).rests;
+            }
+        }
+        out
+    }
+
+    /// Where a badge's piece rests, its position's middle at `centre`.
+    fn badge_rest(&self, at: &BadgeAt, centre: Vec3) -> Transform {
+        let piece = self.badges.get(&at.key).map_or("", String::as_str);
+        let aside = Vec3::new(at.aside.0 as f32, 0.0, at.aside.1 as f32) * 1e-6;
+        let by = format!("{}/{}", at.cell, at.key);
+        let (under, shrunk) = (at.under as f32 * 1e-6, at.small as f32 / 1e4);
+        self.stood(piece, "", centre + aside, (&by, 0), under, shrunk)
     }
 
     /// How high on a stack of pieces, bottom first, what is put on it stands, at the full
@@ -1260,8 +1370,8 @@ impl Kit {
 
     /// Where a piece of kind `id` and color `color` that the move being built puts on `cell`
     /// stands, the position's middle at `centre`, `stack` what will be there under it and
-    /// `floor` what the position's own floor raises it by (`Kit::floor`): on top of the
-    /// stack. Or, where the pieces at a position stand side by side, beside them: where it
+    /// `marks` what the view marks the positions with, whose floor raises it (`Kit::floor`):
+    /// on top of the stack. Or, where the pieces at a position stand side by side, beside them: where it
     /// would stand among them once it is there, as small as they would then all be, but
     /// from where they stand now, since they stay as they are until the move is played
     /// (with the model of its own kind and color, if one is there).
@@ -1271,8 +1381,9 @@ impl Kit {
         color: &str,
         centre: Vec3,
         (cell, stack): (&str, &[PieceOnBoard]),
-        floor: f32,
+        marks: &Marks,
     ) -> Transform {
+        let floor = self.floor(marks, cell);
         let Some(crowd) = &self.crowd else {
             let under = floor + self.stack_height(stack);
             return self.set_down(id, color, centre, (cell, stack.len()), under);
@@ -1283,8 +1394,8 @@ impl Kit {
         };
         let mut with = stack.to_vec();
         with.push(piece.clone());
-        let (were, now) = self.crowded(crowd, cell, stack);
-        let (groups, then) = self.crowded(crowd, cell, &with);
+        let (were, now, _) = self.crowded(crowd, marks, cell, stack);
+        let (groups, then, _) = self.crowded(crowd, marks, cell, &with);
         let place = |of: &PieceOnBoard| {
             let i = groups.iter().position(|g| g.piece == *of)?;
             Some(then.at[i])
@@ -1314,18 +1425,31 @@ impl Kit {
     }
 
     /// The models that stand for a position's pieces in a crowd (`crowd::groups`), and where
-    /// each stands in the room `cell` has (`crowd::stand`).
+    /// each stands in the room `cell` has (`crowd::stand`); and where the pieces its badges
+    /// are drawn as stand (`badges_at`), which are of the crowd, the first of it: in its
+    /// middle, the position's own pieces round them.
     fn crowded(
         &self,
         crowd: &CrowdKit,
+        marks: &Marks,
         cell: &str,
         stack: &[PieceOnBoard],
-    ) -> (Vec<crowd::Group>, crowd::Crowd) {
+    ) -> (Vec<crowd::Group>, crowd::Crowd, Vec<Vec2>) {
         let groups = crowd::groups(stack, &crowd.colors, |id| self.reach(id));
-        let reaches: Vec<f32> = groups.iter().map(|g| self.reach(&g.piece.piece)).collect();
+        let first = self.badges_at(marks, cell);
+        let reaches: Vec<f32> = first
+            .iter()
+            .map(|(_, piece)| self.reach(piece))
+            .chain(groups.iter().map(|g| self.reach(&g.piece.piece)))
+            .collect();
         let room = crowd.rooms.get(cell).copied().unwrap_or(crowd.room);
         let stood = crowd::stand(&reaches, room, crowd.least);
-        (groups, stood)
+        let (first, at) = badges::apart(stood.at, first.len());
+        let stood = crowd::Crowd {
+            at,
+            scale: stood.scale,
+        };
+        (groups, stood, first)
     }
 
     /// The number floating over a piece that stands for several (`counts.rs`), none over one
@@ -1804,10 +1928,10 @@ fn raise_cells(
         return;
     }
     let stacks = &table.state.state.cells;
-    let tints = table.state.state.tints();
+    let marks = Marks::of(&table.state.state);
     for (cell, mut t) in &mut cells {
         let under = stacks.get(&cell.id).map_or(0.0, |stack| {
-            kit.floor(&tints, &cell.id) + kit.stack_height(stack)
+            kit.floor(&marks, &cell.id) + kit.stack_height(stack)
         });
         let y = cell_height(under, kit.scale);
         if (t.translation.y - y).abs() > 1e-6 {
@@ -2275,9 +2399,9 @@ fn stance(stands: Stands, cell: &str, layer: usize, facing: f32) -> Stance {
 /// and color there.
 fn wanted_pieces(table: &Table, kit: &Kit, previews: &[&Position]) -> Vec<PieceAt> {
     let mut out = Vec::new();
-    let tints = table.state.state.tints();
+    let marks = Marks::of(&table.state.state);
     for (cell, stack) in &table.state.state.cells {
-        let mut under = kit.floor(&tints, cell);
+        let mut under = kit.floor(&marks, cell);
         let alone = |layer: usize, piece: PieceOnBoard, under: f32, showing: u8| PieceAt {
             cell: cell.clone(),
             layer,
@@ -2289,7 +2413,7 @@ fn wanted_pieces(table: &Table, kit: &Kit, previews: &[&Position]) -> Vec<PieceA
             many: 1,
         };
         if let Some(crowd) = &kit.crowd {
-            let (groups, stood) = kit.crowded(crowd, cell, stack);
+            let (groups, stood, _) = kit.crowded(crowd, &marks, cell, stack);
             for (group, at) in groups.into_iter().zip(&stood.at) {
                 // Those drawn as a die show how many they are as a die does, while it can.
                 let showing = u8::try_from(group.count)
@@ -3339,6 +3463,15 @@ fn build_board(
         };
         tint_kits.insert(key.clone(), kit);
     }
+    // The piece each badge of the view's is drawn as: one the look has.
+    let badges: HashMap<String, String> = tools
+        .look
+        .map(|l| &l.badges)
+        .into_iter()
+        .flatten()
+        .filter(|(_, said)| pieces.contains_key(&said.piece))
+        .map(|(key, said)| (key.clone(), said.piece.clone()))
+        .collect();
     // What both seats have still to place, beside the board to the first seat's left, beyond
     // anything there: room for as many of each kind as the view counts now.
     let stock = tools.look.and_then(|l| l.stock.as_ref()).and_then(|said| {
@@ -3517,6 +3650,7 @@ fn build_board(
         front,
         far,
         tints: tint_kits,
+        badges,
         stock,
     };
     (root, kit)
@@ -3982,7 +4116,7 @@ fn show_turn(
         .map(|(_, c, ..)| c.id.as_str())
         .collect();
     let stacks = &table.state.state.cells;
-    let floors = table.state.state.tints();
+    let floors = Marks::of(&table.state.state);
     for (entity, cell, was, on_tile, tone, (point, outline)) in &cells {
         let id = cell.id.as_str();
         // A line pointed at is lit alone, whether the legal moves are or not.
@@ -4030,7 +4164,7 @@ fn show_turn(
 
     let layout = &kit.layout;
     let cells = &table.state.state.cells;
-    let tints = table.state.state.tints();
+    let tints = Marks::of(&table.state.state);
     // The position as the move being built leaves it, so what it puts down stands on what will be
     // there: each piece it moves taken off its space, and on where it is put.
     let mut after = cells.clone();
@@ -4066,13 +4200,7 @@ fn show_turn(
         let (carry, at) = match c.to.and_then(|to| Some((to, layout.centres.get(to)?))) {
             Some((to, centre)) => {
                 let stack = after.entry(to.to_string()).or_default();
-                let put = kit.put_on(
-                    &piece.piece,
-                    &piece.color,
-                    *centre,
-                    (to, stack),
-                    kit.floor(&tints, to),
-                );
+                let put = kit.put_on(&piece.piece, &piece.color, *centre, (to, stack), &tints);
                 origin.insert((to.to_string(), stack.len()), key.clone());
                 stack.push(piece);
                 (Carry::Put(put), to)
@@ -4112,13 +4240,7 @@ fn show_turn(
                 && let Some(centre) = layout.centres.get(to)
             {
                 let stack = after.entry(to.to_string()).or_default();
-                let put = kit.put_on(
-                    &piece.piece,
-                    &piece.color,
-                    *centre,
-                    (to, stack),
-                    kit.floor(&tints, to),
-                );
+                let put = kit.put_on(&piece.piece, &piece.color, *centre, (to, stack), &tints);
                 stack.push(piece);
                 carried.insert(key, (Carry::Put(put), to.to_string()));
                 over = Some((to, 0.0));
@@ -4258,13 +4380,7 @@ fn show_turn(
                         .or_else(|| kit.ghosts.get(&moved.color).cloned())
                         .unwrap_or_else(|| kit.ghost.clone()),
                 ),
-                kit.put_on(
-                    left,
-                    &moved.color,
-                    *centre,
-                    (cell, under),
-                    kit.floor(&tints, cell),
-                ),
+                kit.put_on(left, &moved.color, *centre, (cell, under), &tints),
                 ChildOf(root),
             ));
         }
@@ -4357,7 +4473,7 @@ fn show_turn(
         }
         .unwrap_or_default();
         let stack = after.get(cell).map_or(&[][..], Vec::as_slice);
-        let at = kit.put_on(id, color, *centre, (cell, stack), kit.floor(&tints, cell));
+        let at = kit.put_on(id, color, *centre, (cell, stack), &tints);
         let kind = kit.piece(id);
         let word = kit.color_of(id, placing_color(table));
         // Once the move is sent it is shown as played, solid, without waiting for the server.
@@ -4776,7 +4892,7 @@ fn bowl_stones(
             kit.color_of(id, placing),
             *centre,
             (cell, stack),
-            kit.floor(&table.state.state.tints(), cell),
+            &Marks::of(&table.state.state),
         );
         let placed = FromBowl {
             source: source.clone(),
@@ -4812,7 +4928,7 @@ fn bowl_stones(
     // ring that then moves on): put down there from the hand as the piece is picked up, in the
     // mover's color, and see-through while a later selection of the move takes it off again
     // (in a row that the move made).
-    let tints = table.state.state.tints();
+    let tints = Marks::of(&table.state.state);
     let taking = turn.taking();
     for c in turn.carried() {
         let Some(stack) = cells.get(c.from).filter(|s| !s.is_empty()) else {
@@ -4823,13 +4939,7 @@ fn bowl_stones(
         else {
             continue;
         };
-        let to = kit.put_on(
-            left,
-            &moved.color,
-            *centre,
-            (c.from, under),
-            kit.floor(&tints, c.from),
-        );
+        let to = kit.put_on(left, &moved.color, *centre, (c.from, under), &tints);
         let kind = kit.piece(left);
         let material = if taking.contains(c.from) {
             kind.ghost
@@ -5055,6 +5165,79 @@ fn show_supply(
     }
 }
 
+/// The badges the view marks positions with, each drawn as the game's look says: a piece of
+/// the look, nobody's, standing first among the position's pieces where they stand side by
+/// side, or lying under them where they are a stack (`Kit::badges_stand`). The board's own,
+/// as a tile a tint lays is: the move being built does not change them. One whose position
+/// gains or loses a piece goes where it now stands by itself (`hand::carry`, to its `Rest`).
+fn show_badges(
+    mut commands: Commands,
+    watch: Res<WatchStatus>,
+    roots: Query<(Entity, &Kit), With<BoardRoot>>,
+    drawn: Query<(Entity, &BadgeAt)>,
+) {
+    let (Some(table), Ok((root, kit))) = (&watch.table, roots.single()) else {
+        return;
+    };
+    if kit.badges.is_empty() {
+        return;
+    }
+    let position = &table.state.state;
+    let marks = Marks::of(position);
+    let wanted: Vec<BadgeAt> = marks
+        .badges
+        .keys()
+        .flat_map(|cell| {
+            let stack = position.cells.get(cell).map_or(&[][..], Vec::as_slice);
+            kit.badges_stand(&marks, cell, stack)
+        })
+        .collect();
+    let mut have: Vec<BadgeAt> = Vec::new();
+    for (entity, at) in &drawn {
+        let now = wanted
+            .iter()
+            .find(|w| w.cell == at.cell && w.key == at.key)
+            .zip(kit.layout.centres.get(&at.cell));
+        match now {
+            Some((now, _)) if now == at => {}
+            Some((now, centre)) => {
+                let rest = kit.badge_rest(now, *centre);
+                commands.entity(entity).insert((Rest(rest), now.clone()));
+            }
+            None => {
+                commands.entity(entity).despawn();
+                continue;
+            }
+        }
+        have.extend(now.map(|(now, _)| now.clone()));
+    }
+    for at in wanted {
+        let (Some(centre), Some(piece)) =
+            (kit.layout.centres.get(&at.cell), kit.badges.get(&at.key))
+        else {
+            continue;
+        };
+        if have.contains(&at) {
+            continue;
+        }
+        let kind = kit.piece(piece);
+        let rest = kit.badge_rest(&at, *centre);
+        commands.spawn((
+            Name::new(format!("{} at {}", at.key, at.cell)),
+            Mesh3d(kind.mesh.clone()),
+            MeshMaterial3d(kind.material.clone().unwrap_or_default()),
+            rest,
+            Rest(rest),
+            OfKind(piece.clone()),
+            // A click on it is a click on its position.
+            Spot(at.cell.clone()),
+            Pickable::default(),
+            at,
+            ChildOf(root),
+        ));
+    }
+}
+
 /// What `show_tints` keeps of the stock: the pieces in it, and the one taken from it.
 type StockParts<'w, 's> = (
     Query<'w, 's, Entity, With<InStock>>,
@@ -5085,7 +5268,8 @@ fn show_tints(
         return;
     }
     let layout = &kit.layout;
-    let tints = table.state.state.tints();
+    let marks = Marks::of(&table.state.state);
+    let tints = &marks.tints;
     // What the view stamps is what it points out, the preview's while a move is built (a line
     // the move makes, to be removed next); what it lays is the board's own (terrain),
     // which the move being built shows for itself.
@@ -5096,8 +5280,8 @@ fn show_tints(
         .map(|p| p.tints());
     let laid = |key: &str| matches!(kit.tints.get(key), Some(TintKit::Laid { .. }));
     let stamped = |key: &str| matches!(kit.tints.get(key), Some(TintKit::Stamp { .. }));
-    let wanted: Vec<TintAt> = tints::shown(&tints, laid)
-        .chain(tints::shown(preview.as_ref().unwrap_or(&tints), stamped))
+    let wanted: Vec<TintAt> = tints::shown(tints, laid)
+        .chain(tints::shown(preview.as_ref().unwrap_or(tints), stamped))
         .map(|(cell, key)| TintAt {
             cell: cell.to_string(),
             key: key.to_string(),
@@ -5209,7 +5393,7 @@ fn show_tints(
                     .or_else(|| piece.material.clone())
                     .unwrap_or_default(),
             ),
-            kit.set_down(kind, "", *centre, (cell, 0), kit.floor(&tints, cell)),
+            kit.set_down(kind, "", *centre, (cell, 0), kit.floor(&marks, cell)),
             ChildOf(root),
         ));
     }
@@ -5258,7 +5442,7 @@ fn show_tints(
     // carried from there (or, chosen on the panel, from that place) to where it goes.
     let put_at = |kind: &str, cell: &str| {
         let centre = layout.centres.get(cell)?;
-        Some(kit.set_down(kind, "", *centre, (cell, 0), kit.floor(&tints, cell)))
+        Some(kit.set_down(kind, "", *centre, (cell, 0), kit.floor(&marks, cell)))
     };
     let mut kept = false;
     for (entity, hand) in &in_hand {
@@ -5698,19 +5882,31 @@ fn dress_parts(
             &MeshMaterial3d<StandardMaterial>,
             Has<Pickable>,
             Option<&Parts>,
+            Option<&PieceAt>,
+            Option<&OfKind>,
         ),
         Changed<MeshMaterial3d<StandardMaterial>>,
     >,
 ) {
-    for (entity, mesh, material, pickable, dressed) in &pieces {
+    for (entity, mesh, material, pickable, dressed, at, of_kind) in &pieces {
         let Some(kit) = kits.of(entity) else {
             continue;
         };
-        let Some(kind) = kit
-            .pieces
-            .values()
-            .find(|k| !k.parts.is_empty() && k.mesh == mesh.0)
-        else {
+        // By its kind where it says: several kinds may be of one model, their parts after
+        // the first of other materials. By its mesh otherwise (one beside the board).
+        let said = at
+            .map(|at| at.piece.piece.as_str())
+            .or(of_kind.map(|kind| kind.0.as_str()))
+            .and_then(|id| kit.pieces.get(id))
+            .filter(|k| k.mesh == mesh.0);
+        let kind = match said {
+            Some(own) => Some(own).filter(|k| !k.parts.is_empty()),
+            None => kit
+                .pieces
+                .values()
+                .find(|k| !k.parts.is_empty() && k.mesh == mesh.0),
+        };
+        let Some(kind) = kind else {
             continue;
         };
         let seat = kit.dress.get(&material.0.id());
@@ -11523,6 +11719,188 @@ tint = [0.7, 0.6, 0.4]
             let (out, scale) = round(&mut app, "shoal");
             assert!(out > 0.3 * PITCH);
             assert!((scale - crowd::LEAST).abs() < 0.03, "{scale}");
+        }
+
+        /// A made-up game whose view marks positions with a tower, one seat's or another's:
+        /// two pieces of one model (a ring of the client's own), its trim in a paint of the
+        /// seat's, and a mark the look does not draw. With these lines of its `[board]`.
+        fn with_badge_look(board: &str) -> App {
+            let mut app = app();
+            let look = Appearance::parse(&format!(
+                "format = {}\ngames = [\"t-badges\"]\n[board]\n{board}\n\
+                 [pieces.king]\nmodel = \"models/chess/king.glb\"\nstands = \"upright\"\n\
+                 [pieces.pawn]\nmodel = \"models/chess/pawn.glb\"\nstands = \"upright\"\n\
+                 [pieces.tower-red]\nmodel = \"models/ring.glb\"\nstands = \"fitted\"\n\
+                 material = \"stone\"\nparts = {{ trim = \"red\" }}\n\
+                 [pieces.tower-blue]\nmodel = \"models/ring.glb\"\nstands = \"fitted\"\n\
+                 material = \"stone\"\nparts = {{ trim = \"blue\" }}\n\
+                 [badges.tower-red]\npiece = \"tower-red\"\n\
+                 [badges.tower-blue]\npiece = \"tower-blue\"\n\
+                 [materials.stone]\ntint = [0.4, 0.4, 0.4]\n\
+                 [materials.red]\ntint = [0.8, 0.1, 0.1]\n\
+                 [materials.blue]\ntint = [0.1, 0.1, 0.8]\n",
+                appearance::FORMAT
+            ))
+            .unwrap();
+            assert!(look.problems().is_empty(), "{:?}", look.problems());
+            app.insert_resource(Appearances(vec![look]));
+            app
+        }
+
+        /// A table of the made-up game, its view marking these positions with these badges.
+        fn badged(cells: &[(&str, &[(&str, &str)])], badges: serde_json::Value) -> Table {
+            let mut table = grid_table("t-badges", cells);
+            table.state.state.ext = serde_json::json!({"view": {"badges": badges}});
+            table
+        }
+
+        /// The badges drawn as pieces: where, its key, the model, and where it rests.
+        fn badges_drawn(app: &mut App) -> Vec<(String, String, Entity, Transform)> {
+            let mut q = app
+                .world_mut()
+                .query::<(Entity, &BadgeAt, &Rest, &Spot, Has<Pickable>)>();
+            let mut out: Vec<(String, String, Entity, Transform)> = q
+                .iter(app.world())
+                .map(|(entity, at, rest, spot, pickable)| {
+                    assert_eq!(spot.0, at.cell, "a click on it is one on its position");
+                    assert!(pickable);
+                    (at.cell.clone(), at.key.clone(), entity, rest.0)
+                })
+                .collect();
+            out.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
+            out
+        }
+
+        #[test]
+        fn a_badge_the_look_draws_as_a_piece_stands_first_in_its_positions_crowd() {
+            let mut app = with_badge_look("gather = \"crowd\"");
+            let cells: &[(&str, &[(&str, &str)])] = &[
+                ("b2", &[("king", "white"), ("pawn", "black")]),
+                ("a1", &[("king", "black")]),
+            ];
+            let marks = serde_json::json!({
+                "b2": ["tower-red", "burnt", "tower-red"],
+                "c3": ["tower-blue"],
+            });
+            app.world_mut().resource_mut::<WatchStatus>().table = Some(badged(cells, marks));
+            app.update();
+            app.update();
+            // One model for each badge the look draws, and none for the mark it does not.
+            let towers = badges_drawn(&mut app);
+            let said: Vec<(&str, &str)> = towers
+                .iter()
+                .map(|(cell, key, ..)| (cell.as_str(), key.as_str()))
+                .collect();
+            assert_eq!(said, [("b2", "tower-red"), ("c3", "tower-blue")]);
+            let (ring, low, _) = reach_of("models/ring.glb");
+            let (red, blue) = (towers[0].3, towers[1].3);
+            // Alone on its position, where nothing stands: in the middle, as large as it is
+            // made, on the board, never turned.
+            let middle = drawn_centre(&mut app, "c3");
+            assert!(blue.translation.xz().distance(middle) < 1e-6);
+            assert!((blue.scale.x - 1.0).abs() < 1e-6);
+            assert!((blue.translation.y + low - SURFACE).abs() < 1e-6);
+            assert_eq!(blue.rotation, Quat::IDENTITY);
+            // With pieces: one of their crowd, as small as they are, none of them on it.
+            let stood = stood_at(&mut app, "b2");
+            assert_eq!(stood.len(), 2);
+            side_by_side(&stood);
+            assert!((red.translation.y + low * red.scale.x - SURFACE).abs() < 1e-6);
+            for piece in &stood {
+                assert!((piece.rest.scale.x - red.scale.x).abs() < 1e-6, "one size");
+                let between = piece.rest.translation.xz().distance(red.translation.xz());
+                let need = (ring + chess_reach(piece).0) * red.scale.x;
+                assert!(between >= need, "{:?}: {between} of {need}", piece.piece);
+            }
+            // It stands first, so the pieces stand round it: no nearer the middle than it.
+            let middle = drawn_centre(&mut app, "b2");
+            let out = |at: Vec3| at.xz().distance(middle);
+            assert!(
+                stood
+                    .iter()
+                    .all(|s| out(s.rest.translation) > out(red.translation))
+            );
+            // A position without a badge is as it was without the look's badges.
+            let alone = stood_at(&mut app, "a1");
+            assert!((alone[0].rest.scale.x - 1.0).abs() < 1e-6);
+
+            // Each is its own kind of the one model: its trim in its own paint.
+            let trim = |app: &App, tower: Entity| {
+                let parts = &app.world().get::<Parts>(tower).expect("dressed").0;
+                assert_eq!(parts.len(), 1);
+                let made = app
+                    .world()
+                    .get::<MeshMaterial3d<StandardMaterial>>(parts[0])
+                    .unwrap();
+                let materials = app.world().resource::<Assets<StandardMaterial>>();
+                materials.get(&made.0).unwrap().base_color.to_srgba()
+            };
+            let (red_trim, blue_trim) = (trim(&app, towers[0].2), trim(&app, towers[1].2));
+            assert!(red_trim.red > red_trim.blue, "{red_trim:?}");
+            assert!(blue_trim.blue > blue_trim.red, "{blue_trim:?}");
+
+            // A piece leaves: the same model, moved to where it now stands in the crowd.
+            let cells: &[(&str, &[(&str, &str)])] =
+                &[("b2", &[("king", "white")]), ("a1", &[("king", "black")])];
+            let state = stacks(2, cells);
+            let mut watch = app.world_mut().resource_mut::<WatchStatus>();
+            let table = watch.table.as_mut().unwrap();
+            let ext = table.state.state.ext.clone();
+            table.state = state;
+            table.state.state.ext = ext;
+            app.update();
+            let now = badges_drawn(&mut app);
+            assert_eq!(now.len(), 2);
+            assert_eq!(now[0].2, towers[0].2, "not made again");
+            assert_ne!(now[0].3.translation, red.translation, "moved");
+            assert_eq!(now[1].3, blue, "the other is where it was");
+
+            // The view marks the position otherwise: the one is gone, the other's is made.
+            let mut watch = app.world_mut().resource_mut::<WatchStatus>();
+            let table = watch.table.as_mut().unwrap();
+            table.state.state.ext = serde_json::json!({"view": {"badges": {"b2": ["tower-blue"]}}});
+            app.update();
+            app.update();
+            let last = badges_drawn(&mut app);
+            assert_eq!(last.len(), 1);
+            assert_eq!(
+                (last[0].0.as_str(), last[0].1.as_str()),
+                ("b2", "tower-blue")
+            );
+            let last_trim = trim(&app, last[0].2);
+            assert!(last_trim.blue > last_trim.red, "{last_trim:?}");
+        }
+
+        #[test]
+        fn a_badges_piece_lies_under_a_stack_which_stands_on_it() {
+            let mut app = with_badge_look("");
+            let cells: &[(&str, &[(&str, &str)])] = &[
+                ("b2", &[("pawn", "white"), ("pawn", "black")]),
+                ("a1", &[("pawn", "white"), ("pawn", "black")]),
+            ];
+            let marks = serde_json::json!({"b2": ["tower-red", "tower-blue"]});
+            app.world_mut().resource_mut::<WatchStatus>().table = Some(badged(cells, marks));
+            app.update();
+            let towers = badges_drawn(&mut app);
+            assert_eq!(towers.len(), 2);
+            let (_, low, high) = reach_of("models/ring.glb");
+            let thick = high - low;
+            // Listed by key: blue, then red.
+            let (blue, red) = (towers[0].3, towers[1].3);
+            // In the middle of the position, the first on the board and the next on it (the
+            // view's order: red, then blue).
+            let middle = drawn_centre(&mut app, "b2");
+            assert!(red.translation.xz().distance(middle) < 1e-6);
+            assert!(blue.translation.xz().distance(middle) < 1e-6);
+            assert!((red.translation.y + low - SURFACE).abs() < 1e-6);
+            assert!((blue.translation.y - red.translation.y - thick).abs() < 1e-6);
+            // The stack stands on both, each of its pieces as much higher as they are thick.
+            let shown = drawn(&mut app);
+            for layer in 0..2 {
+                let on = shown[&("b2".to_string(), layer)].1.translation.y;
+                let off = shown[&("a1".to_string(), layer)].1.translation.y;
+                assert!((on - off - 2.0 * thick).abs() < 1e-6, "{layer}: {on} {off}");
+            }
         }
 
         /// Where a position's pieces stand on the table, as the board was built.

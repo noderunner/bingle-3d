@@ -354,6 +354,19 @@ A game's own rules and its players' words keep their terms.
   see-through in place of its light (`board::TileGhost`), and a click on one makes the click and
   the tile's choice that follows it), and it is carried where it goes (`board::FromStock`).
   `Tinted`, `shown`, `stock` and `takes` have no Bevy in them; `board::show_tints` draws them.
+- `src/badges.rs`: the badges the view marks positions with, keys of the game's legend
+  (`Position::badges`: a structure the rules put on a position, and whose it is), drawn as the
+  look's `[badges]` say: a piece of the look, nobody's; a key the look does not name is not
+  drawn. Where a position's pieces stand side by side it is the first of their crowd
+  (`Kit::crowded`: in the middle, the pieces round it, all as small together); where they are
+  a stack it lies on the position, on a tint's tile, and the stack stands on it (`Kit::floor`).
+  `laid` and `apart` have no Bevy in them; `board::show_badges` draws them (`BadgeAt`), each
+  carried to where it stands as its crowd changes. **What the view marks a position with is
+  one value** (`board::Marks`, tints and badges): `Kit::floor`, `Kit::put_on` and
+  `Kit::crowded` take it, so nothing puts a piece down by the tints alone. **Kinds of one
+  model** may differ only in what a part after the first is made of (one structure, lit for
+  one seat or another): `dress_parts` goes by a piece's kind (`PieceAt`, `board::OfKind`), not
+  by its mesh, wherever one says it.
 - `src/move_tiles.rs`: a game played with move cards, for a game whose look has `[move_tiles]`:
   each card the view lists (`view`: those each seat holds and the one at the side, each its
   id, name, moves as its holder sees them, and its stamp's seat) is a tile of wood beside the
