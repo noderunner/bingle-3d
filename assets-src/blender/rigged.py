@@ -140,14 +140,33 @@ def animations(rig):
     return made
 
 
-def run():
-    bpy.ops.wm.read_factory_settings(use_empty=True)
+def make():
+    """The pawn bound to its skeleton, in the scene as it is: the pawn, the skeleton, its
+    animations, and the pawn's lowest point and height (the Cycles previews pose it, #178)."""
     bpy.context.scene.render.fps = FPS
     obj, tall = chessmen.make("pawn")
     low = min(v.co.z for v in obj.data.vertices)
     rig = armature(low, tall)
     skin(obj, rig, low, tall)
-    animations(rig)
+    made = animations(rig)
+    return obj, rig, made, low, tall
+
+
+def pose_at(rig, action, frame):
+    """Sets the skeleton's pose to an animation's at a frame, and leaves it there: each of the
+    action's curves evaluated, so nothing plays after and a copy of the skeleton holds its own."""
+    for bone in rig.pose.bones:
+        bone.rotation_quaternion = Quaternion()
+        bone.location = (0, 0, 0)
+        bone.scale = (1, 1, 1)
+    for curve in fcurves(action):
+        owner = rig.path_resolve(curve.data_path.rsplit(".", 1)[0])
+        getattr(owner, curve.data_path.rsplit(".", 1)[1])[curve.array_index] = curve.evaluate(frame)
+
+
+def run():
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    obj, rig, _, _, tall = make()
     path = common.output("models", "rigged_pawn.glb")
     bpy.ops.object.select_all(action="DESELECT")
     obj.select_set(True)

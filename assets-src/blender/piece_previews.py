@@ -4,6 +4,10 @@ discs and their rings, on a board on the table, in the room's light. Each is mad
 makes it, and wears the materials its appearance file gives it (the card, the die and the disc
 their generic look, repeated here from `src/look.rs`), so a picture shows what the client will.
 
+A rigged piece (`rigged`, the pawn with a skeleton) is shown at rest, as the client draws it when
+nothing plays, and then in each of its animations at three poses: its start, its middle and its
+peak (the key furthest from rest), each pose its animation's at that frame.
+
 They go to `target/asset-previews/`; nothing here is shipped. `PIECE_VIEWS=chess,chess-knight`
 renders only those."""
 
@@ -12,6 +16,7 @@ import os
 import random
 
 import bpy
+from mathutils import Quaternion, Vector
 
 import common
 import matlib
@@ -313,7 +318,69 @@ def discs_and_rings():
     shot("discs-close", (0.03, -0.10, 0.055), (0.0, -0.005, 0.02), lens=85)
 
 
+def peak(rig, action):
+    """The key of an animation whose pose is furthest from rest: the largest turn or stretch of
+    any joint, so a broken weight or a clip that pulls the mesh apart is at its worst."""
+    import rigged
+
+    def away(frame):
+        rigged.pose_at(rig, action, frame)
+        return max(
+            max(b.rotation_quaternion.rotation_difference(Quaternion()).angle, (b.scale - Vector((1, 1, 1))).length * 4)
+            for b in rig.pose.bones
+        )
+
+    keys = sorted({round(p.co.x) for c in rigged.fcurves(action) for p in c.keyframe_points})
+    return max(keys, key=lambda k: (away(k), -k))
+
+
+def rigged_pawn():
+    """The pawn with a skeleton: at rest, then three of it for each animation, each a copy of the
+    pawn and its skeleton holding one pose (`rigged.pose_at`), in time order, each labelled on the
+    board in front with its animation and frame (30 a second)."""
+    import rigged
+
+    stage(board=(0.36, 0.11))
+    look = previews.appearance("chessmen")
+    materials(look)
+    wood = list(look["seats"].values())[0]["pieces"]
+    obj, rig, actions, low, tall = rigged.make()
+    rig.animation_data_clear()
+    obj.data.materials.clear()
+    obj.data.materials.append(bpy.data.materials[wood])
+    poses = [("rest", None, 0)]
+    for action in actions:
+        start, end = (round(v) for v in action.frame_range)
+        frames = sorted({start, (start + end) // 2, peak(rig, action)})
+        poses += [(action.name, action, f) for f in frames]
+    ink = matlib.build("label", {"tint": [0.05, 0.045, 0.04], "roughness": 0.6})
+    for i, (name, action, frame) in enumerate(poses):
+        x = (i - (len(poses) - 1) / 2) * PITCH * 1.15
+        body, bones = (obj, rig) if i == 0 else (obj.copy(), rig.copy())
+        if i:
+            bpy.context.scene.collection.objects.link(body)
+            bpy.context.scene.collection.objects.link(bones)
+            body.parent = bones
+            body.modifiers["Rig"].object = bones
+        if action is None:
+            for bone in bones.pose.bones:
+                bone.rotation_quaternion, bone.location, bone.scale = Quaternion(), (0, 0, 0), (1, 1, 1)
+        else:
+            rigged.pose_at(bones, action, frame)
+        bones.location = (x, 0.0, BOARD_TOP - low)
+        text = bpy.data.curves.new(f"Label {i}", "FONT")
+        text.body = name if action is None else f"{name}\n{frame}"
+        text.size = 0.0042
+        text.align_x = "CENTER"
+        text.materials.append(ink)
+        label = bpy.data.objects.new(f"Label {i}", text)
+        bpy.context.scene.collection.objects.link(label)
+        label.location = (x, -0.026, BOARD_TOP + 0.0002)
+    shot("rigged", (0.0, -0.42, 0.16), (0.0, 0.0, 0.01), lens=50)
+
+
 SCENES = {
+    rigged_pawn: ("rigged",),
     chess: ("chess", "chess-knight", "chess-heads"),
     draughts: ("checkers", "checkers-close"),
     tak_pieces: ("tak", "tak-close"),

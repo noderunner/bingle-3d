@@ -1793,8 +1793,14 @@ arrives, moves, is taken and acts (look format 11). Nothing here knows any game.
   own (`blend`) can come when one needs another. Measured on the showcase's arriving pawn: its
   top rose 15 px in two frames as `arrive` cut in, and eases up over the fade now; once the
   fade is over the frames are the same as before.
-- Not built: a moment on a piece of two sides or a die; a skeleton in the Cycles previews (they
-  draw the rest pose). Not yet looked at in a headset.
+- **The Cycles previews pose a skeleton** (2026-12-02, #178): `PIECE_VIEWS=rigged` renders a
+  sheet of the rigged pawn bound to its skeleton, at rest and then in each animation at its
+  start, its middle and its peak (the key furthest from rest), each pose the action evaluated
+  at that frame on a copy of the pawn and its skeleton (`rigged.pose_at`). Its first sheet
+  showed the `rigged` step's clips turning its bones about the wrong axes: a bone's own Y runs
+  along it, so `spin` tips the head over rather than turning it, and `idle`'s lean is a twist
+  (#183).
+- Not built: a moment on a piece of two sides or a die. Not yet looked at in a headset.
 
 ### A line round a piece (2026-12-02, #174)
 
