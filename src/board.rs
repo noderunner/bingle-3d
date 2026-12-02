@@ -1424,9 +1424,16 @@ impl Tools<'_> {
             die: look.is_some_and(|l| l.die),
             second_uvs: assets::model_has_second_uvs(model),
         };
-        // With a skeleton, if its model has one and its look gives it clips.
+        // With a skeleton, if its model has one and its look gives it clips. A piece of two
+        // sides' lower half is its model's second part, bound to the same skeleton: drawn
+        // without it, a skinned mesh fails the GPU's checks (#177).
         if let Some(look) = look {
-            let parts: Vec<Handle<Mesh>> = kit.parts.iter().map(|p| p.mesh.clone()).collect();
+            let parts: Vec<Handle<Mesh>> = kit
+                .parts
+                .iter()
+                .map(|p| p.mesh.clone())
+                .chain(kit.sides.as_ref().map(|s| s.under.clone()))
+                .collect();
             self.rigs
                 .register(self.server, &look.model, &kit.mesh, &parts, &look.clips);
             // With a line round it, if its look asks for one.
@@ -5907,14 +5914,18 @@ fn may_stand(on_board: Option<bool>, in_supply: bool, ghost: bool, taken: bool) 
 }
 
 /// Turns each piece turning over (`Flipping`), and lays it where it lies once it is done, with
-/// the soft sound of a piece set down.
+/// the soft sound of a piece set down, and, if it has a skeleton with a clip for it, its `turns`
+/// (#177): a moment given while it turns plays as it goes over, the skeleton turning with it.
 fn flip_pieces(
     mut commands: Commands,
     time: Res<Time>,
-    mut pieces: Query<(Entity, &mut Flipping, &mut Transform)>,
+    rigs: Res<Rigs>,
+    graphics: Option<Res<crate::graphics::Graphics>>,
+    mut pieces: Query<(Entity, &mut Flipping, &mut Transform, Option<&Mesh3d>)>,
     mut cues: MessageWriter<Cue>,
 ) {
-    for (entity, mut flip, mut t) in &mut pieces {
+    let still = graphics.is_some_and(|g| g.still_pieces);
+    for (entity, mut flip, mut t, mesh) in &mut pieces {
         flip.secs += time.delta_secs();
         let (at, done) =
             crate::sides::flip_pose(flip.rest, flip.axis, flip.lift, flip.delay, flip.secs);
@@ -5925,6 +5936,9 @@ fn flip_pieces(
                 .entity(entity)
                 .remove::<Flipping>()
                 .insert(Rest(flip.rest));
+            if !still && mesh.is_some_and(|m| rigs.has_moment(m.id(), rig::TURNS)) {
+                commands.entity(entity).insert(rig::Play(rig::TURNS.into()));
+            }
         }
     }
 }
@@ -10188,6 +10202,112 @@ wood = "contrast"
             // The others were left as they were.
             assert_eq!(sides(&mut app)["c3"], shown["c3"]);
             assert_eq!(sides(&mut app)["a1"].2, black.2);
+        }
+
+        /// A rigged disc of two sides (#177): its lower half bound to its skeleton, which a turn
+        /// over leaves as it was; it stands as it turns, and plays `turns` as it lands.
+        #[test]
+        fn a_rigged_disc_turns_over_with_its_skeleton_and_plays_its_turns_as_it_lands() {
+            let mut app = app();
+            app.init_asset::<AnimationClip>()
+                .init_asset::<AnimationGraph>()
+                .init_asset::<bevy::mesh::skinning::SkinnedMeshInverseBindposes>()
+                .add_plugins(rig::RigPlugin)
+                .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+                    Duration::from_millis(50),
+                ));
+            let look = Appearance::parse(
+                r#"
+games = ["t-rigged-sides"]
+
+[pieces.disc]
+model = "models/rigged_disc.glb"
+stands = "upright"
+sides = { light = "light", dark = "dark" }
+up = { black = "dark", white = "light" }
+clips = { stands = "idle", turns = "turns" }
+
+[materials.light]
+tint = [0.9, 0.88, 0.82]
+
+[materials.dark]
+tint = [0.05, 0.05, 0.06]
+"#,
+            )
+            .unwrap();
+            assert!(look.problems().is_empty(), "{:?}", look.problems());
+            app.insert_resource(Appearances(vec![look]));
+            let cells: &[(&str, &[(&str, &str)])] =
+                &[("a1", &[("disc", "black")]), ("b1", &[("disc", "white")])];
+            app.world_mut().resource_mut::<WatchStatus>().table =
+                Some(grid_table("t-rigged-sides", cells));
+            for _ in 0..3 {
+                app.update();
+            }
+            let (_, _, disc) = sides(&mut app)["b1"];
+            let skin = |app: &App, e: Entity| {
+                app.world()
+                    .get::<bevy::mesh::skinning::SkinnedMesh>(e)
+                    .map(|s| s.joints.clone())
+            };
+            let under = app.world().get::<Sides>(disc).unwrap().under;
+            let joints = skin(&app, disc).expect("the disc is dressed with its skeleton");
+            assert_eq!(joints.len(), 3);
+            assert_eq!(
+                skin(&app, under).as_ref(),
+                Some(&joints),
+                "its lower half is bound to the same skeleton"
+            );
+            let mesh = app.world().get::<Mesh3d>(disc).unwrap().id();
+            let main = |app: &App| {
+                app.world()
+                    .get::<AnimationTransitions>(disc)
+                    .and_then(AnimationTransitions::get_main_animation)
+            };
+            let rigs = app.world().resource::<Rigs>();
+            let (stands, turns) = (
+                rigs.node(mesh, rig::STANDS).unwrap(),
+                rigs.node(mesh, rig::TURNS).unwrap(),
+            );
+            assert_eq!(main(&app), Some(stands));
+
+            // Black plays c1, which turns b1 over.
+            let mut watch = app.world_mut().resource_mut::<WatchStatus>();
+            watch.table.as_mut().unwrap().apply(&Event::Move {
+                by: None,
+                impulse: 0,
+                made_for: false,
+                played: Default::default(),
+                seq: 2,
+                state: stacks(
+                    2,
+                    &[
+                        ("a1", &[("disc", "black")]),
+                        ("b1", &[("disc", "black")]),
+                        ("c1", &[("disc", "black")]),
+                    ],
+                ),
+            });
+            app.update();
+            app.update();
+            assert!(app.world().get::<Flipping>(disc).is_some(), "turning over");
+            // Its new side's materials, its skeleton as it was: it stands as it goes over.
+            assert_eq!(skin(&app, disc).as_ref(), Some(&joints));
+            assert_eq!(skin(&app, under).as_ref(), Some(&joints));
+            assert_eq!(main(&app), Some(stands));
+            let mut landed = false;
+            for _ in 0..30 {
+                app.update();
+                if app.world().get::<Flipping>(disc).is_none() {
+                    landed = true;
+                    break;
+                }
+            }
+            assert!(landed, "over by now");
+            app.update();
+            assert_eq!(main(&app), Some(turns), "its turns, as it lands");
+            assert!(app.world().get::<rig::Play>(disc).is_none());
+            assert_eq!(skin(&app, under).as_ref(), Some(&joints));
         }
 
         /// A game with no board (`board.on = "table"`) whose pieces have a part of their own:

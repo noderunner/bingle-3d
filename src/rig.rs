@@ -41,7 +41,9 @@ pub const STANDS: &str = "stands";
 pub const ARRIVES: &str = "arrives";
 pub const MOVES: &str = "moves";
 pub const TAKEN: &str = "taken";
-pub const OWN_MOMENTS: [&str; 4] = [STANDS, ARRIVES, MOVES, TAKEN];
+/// A piece of two sides as it lands, turned over, its new side up (#177).
+pub const TURNS: &str = "turns";
+pub const OWN_MOMENTS: [&str; 5] = [STANDS, ARRIVES, MOVES, TAKEN, TURNS];
 
 /// How long a piece takes to go from one clip to the next (#176): into a moment, from one into
 /// another, back to standing, and into its rest pose. The old clip fades out as the new one
@@ -79,21 +81,16 @@ pub struct RigSystems;
 /// What is wrong with a piece's clips, if it names any: its model must have a skeleton within
 /// the limits, standing where the model's origin is, and every clip named must be one of its
 /// animations. Not on a piece of two sides, or one drawn as a die.
-pub fn clip_problems(
-    model: &str,
-    clips: &BTreeMap<String, String>,
-    sides: bool,
-    die: bool,
-) -> Vec<String> {
+pub fn clip_problems(model: &str, clips: &BTreeMap<String, String>, die: bool) -> Vec<String> {
     let mut out = Vec::new();
     if clips.is_empty() {
         return out;
     }
-    if sides {
-        out.push("clips and sides".into());
-    }
+    // A die lies turned to show a stack's count (`props::die_side`), its model's up any of six
+    // ways, so a clip made upright would play on its side; and a die counts, it does not act
+    // (#177). A piece of two sides may have clips: it never lies upside down.
     if die {
-        out.push("clips and a die".into());
+        out.push("clips and a die: a die lies turned to show its count".into());
     }
     let Some(skin) = assets::model_skin(model) else {
         out.push(format!("clips, but {model} has no skeleton"));
@@ -304,6 +301,18 @@ impl Rigs {
     /// Whether a mesh is a skinned kind's, its first or another part: drawn only with its skin.
     pub fn is_skinned(&self, mesh: AssetId<Mesh>) -> bool {
         self.of.contains_key(&mesh) || self.part_of.contains_key(&mesh)
+    }
+
+    /// The node of a rigged kind's graph that plays a moment, once its graph is made.
+    #[cfg(test)]
+    pub fn node(&self, mesh: AssetId<Mesh>, moment: &str) -> Option<AnimationNodeIndex> {
+        self.of
+            .get(&mesh)?
+            .graph
+            .as_ref()?
+            .nodes
+            .get(moment)
+            .copied()
     }
 
     /// Whether a rigged kind has a clip for a moment.
@@ -729,23 +738,23 @@ mod tests {
                 .collect()
         };
         let good = clips(&[(STANDS, "idle"), (ARRIVES, "arrive"), ("devour", "spin")]);
-        assert!(clip_problems(assets::RIGGED_PAWN, &good, false, false).is_empty());
-        assert!(clip_problems("models/chess/pawn.glb", &BTreeMap::new(), false, false).is_empty());
-        let none = clip_problems(
-            assets::RIGGED_PAWN,
-            &clips(&[(MOVES, "walk")]),
-            false,
-            false,
-        );
+        assert!(clip_problems(assets::RIGGED_PAWN, &good, false).is_empty());
+        assert!(clip_problems("models/chess/pawn.glb", &BTreeMap::new(), false).is_empty());
+        let none = clip_problems(assets::RIGGED_PAWN, &clips(&[(MOVES, "walk")]), false);
         assert!(
             none.iter().any(|p| p.contains("no animation walk")),
             "{none:?}"
         );
-        let plain = clip_problems("models/chess/pawn.glb", &good, false, false);
+        let plain = clip_problems("models/chess/pawn.glb", &good, false);
         assert!(plain.iter().any(|p| p.contains("no skeleton")), "{plain:?}");
-        let sided = clip_problems(assets::RIGGED_PAWN, &good, true, true);
-        assert!(sided.iter().any(|p| p == "clips and sides"), "{sided:?}");
-        assert!(sided.iter().any(|p| p == "clips and a die"), "{sided:?}");
+        let die = clip_problems(assets::RIGGED_PAWN, &good, true);
+        assert!(
+            die.iter().any(|p| p.starts_with("clips and a die")),
+            "{die:?}"
+        );
+        // A piece of two sides may have clips (#177).
+        let sided = clips(&[(STANDS, "idle"), (TURNS, "turns")]);
+        assert!(clip_problems(assets::RIGGED_DISC, &sided, false).is_empty());
     }
 
     /// The pawn dressed in a headless app: its joints under it in the file's order and rest

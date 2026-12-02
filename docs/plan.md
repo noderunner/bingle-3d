@@ -1801,7 +1801,22 @@ arrives, moves, is taken and acts (look format 11). Nothing here knows any game.
   along it, so `spin` tipped the head over rather than turning it, `idle`'s lean was a twist
   and `arrive` squashed the pawn across rather than down. Fixed in #183: each is keyed in the
   table's axes and turned into the bone's (`rigged.lean`, `rigged.stretch`).
-- Not built: a moment on a piece of two sides or a die. Not yet looked at in a headset.
+- **A piece of two sides with a skeleton** (2026-12-02, #177): the look's `clips` on a piece
+  with `sides`. Its lower half (the model's second part, `sides_kit`'s `under`) is registered
+  as a part of the rig, bound to the piece's skeleton: a skinned two-sided model would have
+  drawn it without one and quit the client. `dress_sides` changes only materials, so a turn over
+  leaves the skin as it was. **Decided: one set of clips for the kind**, no `sides.<side>.clips`:
+  the piece never lies upside down (its halves are mirror images, and only their materials
+  swap), so a clip moves the same halves whichever side is up; a game that wants a side to act
+  apart names an action. **Decided: moments play while it turns over**: the turn moves the
+  whole piece, its skeleton under it; it stands as it goes over. A moment of the client's own,
+  `turns`, plays once as it lands, its new side up. `models/rigged_disc.glb` (the `rigged` step)
+  is one, posed in the `rigged` preview sheet; the showcase turns it over at each passage.
+- **Decided: a die keeps no skeleton** (#177): a die lies turned to show a stack's count
+  (`props::die_side`), its model's up any of six ways, so a clip made upright would play on its
+  side on five of them; and a die counts a stack, it does not act. A wobble before it settles
+  would be its motion's, not a skeleton's. `clip_problems` says so.
+- Not yet looked at in a headset.
 
 ### A line round a piece (2026-12-02, #174)
 

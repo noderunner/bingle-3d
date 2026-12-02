@@ -54,7 +54,7 @@ impl Plugin for ShowcasePlugin {
         })
         .init_resource::<Toons>()
         .add_systems(Startup, lay_out)
-        .add_systems(Update, (clear_the_view, pass_on, arrive_again));
+        .add_systems(Update, (clear_the_view, pass_on, arrive_again, turn_again));
         if self.scripted {
             app.insert_resource(TimeUpdateStrategy::ManualDuration(FRAME));
         }
@@ -599,6 +599,52 @@ fn lay_out(
             piece.insert((Arriving, outline::Line(INK)));
         }
     }
+    // Beside them, the rigged disc of two sides (#177), standing in its `idle`: turned over
+    // each time a piece passes (`turn_again`), its lower half bound to its skeleton, and its
+    // `turns` played as it lands.
+    let half = |primitive| -> Handle<Mesh> {
+        server.load(
+            GltfAssetLabel::Primitive { mesh: 0, primitive }
+                .from_asset(assets::path(assets::RIGGED_DISC)),
+        )
+    };
+    let (upper, lower) = (half(0), half(1));
+    rigs.register(
+        &server,
+        assets::RIGGED_DISC,
+        &upper,
+        std::slice::from_ref(&lower),
+        &disc_clips(),
+    );
+    let sides = [
+        materials.add(look::disc_light().build(&server)),
+        materials.add(look::disc_dark().build(&server)),
+    ];
+    let thick = assets::model_span(assets::RIGGED_DISC).map_or(0.0, |(low, _)| -low) * SHADED_SIZE;
+    let x = chess_clock::LENGTH / 2.0 + GAP + 2.5 * SHADED_APART;
+    let (light, dark) = (sides[0].clone(), sides[1].clone());
+    let rest = Transform::from_xyz(x, thick, clock_at).with_scale(Vec3::splat(SHADED_SIZE));
+    commands
+        .spawn((
+            Name::new("Rigged, two sides"),
+            Mesh3d(upper),
+            MeshMaterial3d(light),
+            rest,
+            rig::Stand(true),
+            TurningOver {
+                rest,
+                sides,
+                light_up: true,
+                secs: None,
+            },
+            ChildOf(root),
+        ))
+        .with_child((
+            Name::new("lower half"),
+            Mesh3d(lower),
+            MeshMaterial3d(dark),
+            Transform::default(),
+        ));
     commands.queue(move |world: &mut World| {
         for whole in lined {
             let parts: Vec<Entity> = world
@@ -627,9 +673,71 @@ fn rigged_clips() -> std::collections::BTreeMap<String, String> {
         .collect()
 }
 
+/// The rigged disc's clips: it stands in its `idle`, and lands in its `turns`.
+fn disc_clips() -> std::collections::BTreeMap<String, String> {
+    [(rig::STANDS, "idle"), (rig::TURNS, "turns")]
+        .into_iter()
+        .map(|(m, c)| (m.to_string(), c.to_string()))
+        .collect()
+}
+
 /// The rigged pawn that arrives again each time a piece passes between the portals.
 #[derive(Component)]
 struct Arriving;
+
+/// The rigged disc, turned over each time a piece passes, as the board turns one over
+/// (`sides::flip_pose`): where it lies, its sides' materials (light, dark), which is up, and how
+/// long since it began to turn, while it turns.
+#[derive(Component)]
+struct TurningOver {
+    rest: Transform,
+    sides: [Handle<StandardMaterial>; 2],
+    light_up: bool,
+    secs: Option<f32>,
+}
+
+/// How high the disc is raised as it goes over: enough for it, as large as it is shown, to clear
+/// the table on its edge.
+const TURN_LIFT: f32 = 0.022;
+
+/// Turns the rigged disc over at the start of each passage, on the passage's clock: its halves'
+/// materials swap at once, and it goes from upside down (its old side up) to where it lies, then
+/// plays its `turns`.
+fn turn_again(
+    mut commands: Commands,
+    time: Res<Time>,
+    mut discs: Query<(Entity, &mut TurningOver, &mut Transform, &Children)>,
+    mut began: Local<Option<i64>>,
+) {
+    let period = PASSAGE.length() + PASSAGE_PAUSE;
+    let since = time.elapsed_secs() - PASSAGE_START;
+    let which = (since >= 0.0).then(|| (since / period).floor() as i64);
+    let start = which.is_some() && *began != which;
+    if start {
+        *began = which;
+    }
+    for (entity, mut turning, mut t, children) in &mut discs {
+        if start {
+            turning.light_up = !turning.light_up;
+            turning.secs = Some(0.0);
+            let (up, down) = crate::sides::halves(&turning.sides, !turning.light_up);
+            commands.entity(entity).insert(MeshMaterial3d(up));
+            for child in children.iter() {
+                commands.entity(child).insert(MeshMaterial3d(down.clone()));
+            }
+        }
+        let Some(secs) = turning.secs.map(|s| s + time.delta_secs()) else {
+            continue;
+        };
+        turning.secs = Some(secs);
+        let (at, done) = crate::sides::flip_pose(turning.rest, Vec3::X, TURN_LIFT, 0.0, secs);
+        *t = at;
+        if done {
+            turning.secs = None;
+            commands.entity(entity).insert(rig::Play(rig::TURNS.into()));
+        }
+    }
+}
 
 /// Gives the arriving pawn its moment at the start of each passage, on the same clock as the
 /// passage, so a frame shows the same moment of it everywhere.

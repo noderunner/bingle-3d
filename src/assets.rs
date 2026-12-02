@@ -70,6 +70,7 @@ files![
     "models/disc_large.glb",
     "models/fence.glb",
     "models/move_tile.glb",
+    "models/rigged_disc.glb",
     "models/rigged_pawn.glb",
     "models/ring.glb",
     "models/stone.glb",
@@ -461,6 +462,8 @@ pub fn model_nodes(file: &str) -> Vec<ModelNode> {
 
 /// The rigged pawn the asset pipeline makes (`rigged.py`): the showcase's, and the tests'.
 pub const RIGGED_PAWN: &str = "models/rigged_pawn.glb";
+/// A piece of two sides with a skeleton (`rigged`, #177): the disc, `idle` and `turns`.
+pub const RIGGED_DISC: &str = "models/rigged_disc.glb";
 
 /// A model's skeleton (`rig.rs`), as its file has it: the skin of the node that draws its first
 /// mesh, its joints in the skin's order.
