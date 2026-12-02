@@ -7,7 +7,7 @@ changed by a person or an agent, and made again (plan, decision 8).
 bash scripts/assets.sh                 # every step (the table below)
 bash scripts/assets.sh stones          # one step
 bash scripts/assets.sh previews        # render the assets in Cycles, to look at
-bash scripts/assets.sh piece_previews  # the same for the chessmen, checkers, Tak, cards, dice and discs
+bash scripts/assets.sh piece_previews  # the same for the chessmen, checkers, Tak, cards, dice, discs and the rigged pawn
 bash scripts/assets.sh garden_previews # the same for the garden, from where a player sits
 ```
 
@@ -62,7 +62,7 @@ zstandard (KTX2) and tomllib. Nothing is installed into it.
 | `garden` | `environments/garden.glb`: the whole garden, one file | modelled in `garden.py` with the helpers of `meshkit.py`; the rocks are a scanned set, made lighter |
 | `garden_light` | `environment/garden_{diffuse,specular,sky}.ktx2`: the garden's light, and its sky | Cycles renders the garden from just above the table, all the way round, under the sun and sky that `assets/environments/garden.toml` gives the client; that panorama is filtered as the room's photograph is. The sky is a photograph (pure sky, no ground), turned to put its sun where the garden's is, with the sun itself clipped out |
 | `previews` | `target/asset-previews/*.png`, not shipped | Cycles, with the materials of `assets/appearance/hex.toml` |
-| `piece_previews` | `target/asset-previews/{chess,checkers,tak,blooms,fendo,cards-dice,discs,…}.png`, not shipped | Cycles, each piece made as its step makes it, in the materials its appearance file gives it (the card, the die and the disc in their generic look, `src/look.rs`, with two of the usual deck's faces); `PIECE_VIEWS=chess,tak` renders only those |
+| `piece_previews` | `target/asset-previews/{chess,checkers,tak,blooms,fendo,cards-dice,discs,rigged,…}.png`, not shipped | Cycles, each piece made as its step makes it, in the materials its appearance file gives it (the card, the die and the disc in their generic look, `src/look.rs`, with two of the usual deck's faces); `rigged`, a sheet of the rigged pawn bound to its skeleton: at rest, then each animation at its start, its middle and its peak (the key furthest from rest), each labelled with its animation and frame; `PIECE_VIEWS=chess,tak` renders only those |
 | `garden_previews` | `target/asset-previews/garden-*.png`, not shipped | Cycles, the garden from the client's camera at a few places, and from high above (`GARDEN_VIEWS=garden-seat,garden-plan` renders only those) |
 
 The sounds (`sounds/{tick,thump,key,tock,cheer,groan}.ogg`) are not Blender's: `python3
