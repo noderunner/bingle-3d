@@ -88,8 +88,21 @@ def key(rig, action, bone, frame, rotation=None, scale=None):
         pose.keyframe_insert("scale", frame=frame)
 
 
+# A pose bone turns and stretches in its own axes, not the table's: each of these bones runs up
+# its own Y, so its X is the table's X, its Y the table's up (z) and its Z the table's -y
+# (#183). `BONE` gives each of the table's axes as the bone's.
+BONE = {"X": Vector((1, 0, 0)), "Y": Vector((0, 0, -1)), "Z": Vector((0, 1, 0))}
+
+
 def lean(degrees, axis="X"):
-    return Quaternion(Vector((1, 0, 0)) if axis == "X" else Vector((0, 1, 0)), math.radians(degrees))
+    """A turn about one of the table's axes (`X` across it, `Y` away from the viewer, `Z` up),
+    as a bone's pose rotation."""
+    return Quaternion(BONE[axis], math.radians(degrees))
+
+
+def stretch(across, up):
+    """A bone's pose scale: `across` on the table's two level axes, `up` along the bone."""
+    return (across, up, across)
 
 
 def fcurves(action):
@@ -119,13 +132,13 @@ def animations(rig):
     arrive = bpy.data.actions.new("arrive")
     for frame, squash in [(0, 1.0), (4, 0.82), (12, 1.08), (20, 0.97), (30, 1.0)]:
         wide = 1.0 / math.sqrt(squash)
-        key(rig, arrive, "body", frame, rotation=still, scale=(wide, wide, squash))
+        key(rig, arrive, "body", frame, rotation=still, scale=stretch(wide, squash))
         key(rig, arrive, "head", frame, rotation=still)
     made.append(arrive)
 
     spin = bpy.data.actions.new("spin")
     for frame, turn in [(0, 0), (9, 90), (18, 180), (27, 270), (36, 360)]:
-        key(rig, spin, "head", frame, rotation=Quaternion(Vector((0, 0, 1)), math.radians(turn)))
+        key(rig, spin, "head", frame, rotation=lean(turn, "Z"))
         key(rig, spin, "body", frame, rotation=still)
     made.append(spin)
 
