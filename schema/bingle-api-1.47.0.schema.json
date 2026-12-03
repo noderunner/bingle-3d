@@ -1067,6 +1067,906 @@
       ],
       "type": "object"
     },
+    "BotReport": {
+      "description": "Report is what the bots' searches did in a game. Times depend on the machine (Host) and on what else it was doing; the counts beside them do not, but for what a search bounded by time reached.",
+      "properties": {
+        "calls": {
+          "items": {
+            "$ref": "#/$defs/BotReportCall"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "engine": {
+          "type": "string"
+        },
+        "findings": {
+          "items": {
+            "$ref": "#/$defs/BotReportFinding"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "game": {
+          "type": "string"
+        },
+        "heuristic": {
+          "$ref": "#/$defs/BotReportHeuristic"
+        },
+        "hidden": {
+          "$ref": "#/$defs/BotReportHidden"
+        },
+        "hooks": {
+          "description": "Hooks are the optional parts of a search the game has (state.Heuristic and the like), and Settings how it says the bots should search it.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "host": {
+          "$ref": "#/$defs/BotReportHost"
+        },
+        "left_out": {
+          "description": "LeftOut is what could not be measured, the game being searched inside its own rules (state.Searcher).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "mcts": {
+          "items": {
+            "$ref": "#/$defs/BotReportMCTS"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "minimax": {
+          "items": {
+            "$ref": "#/$defs/BotReportMinimax"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "phases": {
+          "items": {
+            "$ref": "#/$defs/BotReportPhase"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "positions": {
+          "description": "Positions are those the bots were run on; a decision names one by its index.",
+          "items": {
+            "$ref": "#/$defs/BotReportPosition"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "random_games": {
+          "$ref": "#/$defs/BotReportRandomGames"
+        },
+        "repetition": {
+          "items": {
+            "$ref": "#/$defs/BotReportRepetition"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "reproducible": {
+          "items": {
+            "$ref": "#/$defs/BotReportReproducible"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "seconds": {
+          "description": "Seconds is how long the report took to make.",
+          "type": "number"
+        },
+        "seed": {
+          "type": "integer"
+        },
+        "settings": {
+          "$ref": "#/$defs/BotsDef"
+        },
+        "steadiness": {
+          "items": {
+            "$ref": "#/$defs/BotReportSteadiness"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "tactical": {
+          "items": {
+            "$ref": "#/$defs/BotReportTactical"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "title": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "game",
+        "title",
+        "version",
+        "engine",
+        "seed",
+        "host",
+        "hooks",
+        "random_games",
+        "phases",
+        "calls",
+        "positions",
+        "tactical",
+        "mcts",
+        "minimax",
+        "steadiness",
+        "repetition",
+        "reproducible",
+        "findings",
+        "seconds"
+      ],
+      "type": "object"
+    },
+    "BotReportCall": {
+      "description": "Call is what one call of the rules costs. Allocs is left out on a server, whose other work allocates too.",
+      "properties": {
+        "allocs": {
+          "type": "number"
+        },
+        "calls": {
+          "type": "integer"
+        },
+        "micros": {
+          "type": "number"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "calls",
+        "micros"
+      ],
+      "type": "object"
+    },
+    "BotReportFilter": {
+      "description": "FilterStats is what the one-ply filter (classify) made of the selections it was given.",
+      "properties": {
+        "Applied": {
+          "description": "Applied is how many selections and replies it applied.",
+          "type": "integer"
+        },
+        "Safe": {
+          "type": "integer"
+        },
+        "Unlooked": {
+          "description": "Unlooked is how many of Safe were kept without looking at the replies, the budget for that (replyBudget) having run out.",
+          "type": "integer"
+        },
+        "Unsafe": {
+          "type": "integer"
+        },
+        "Wins": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "Wins",
+        "Safe",
+        "Unsafe",
+        "Unlooked",
+        "Applied"
+      ],
+      "type": "object"
+    },
+    "BotReportFinding": {
+      "description": "Finding is something out of line, in a sentence. Timed says it hangs on a time, or on what a search bounded by time reached, and so on the machine.",
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "timed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "code",
+        "text"
+      ],
+      "type": "object"
+    },
+    "BotReportHeuristic": {
+      "description": "Heuristic is what the game's own valuation says, over the random games.",
+      "properties": {
+        "finished": {
+          "description": "Finished is how many finished games had a winner, and ForWinner how many of them were valued above any other seat for the winner.",
+          "type": "integer"
+        },
+        "for_winner": {
+          "type": "integer"
+        },
+        "foretell_asked": {
+          "description": "Foretold is at how many of Asked positions from halfway on (a position and a losing seat) the seat that went on to win was valued above it.",
+          "type": "integer"
+        },
+        "foretold": {
+          "type": "integer"
+        },
+        "max": {
+          "type": "number"
+        },
+        "min": {
+          "type": "number"
+        },
+        "opposite": {
+          "type": "integer"
+        },
+        "outside": {
+          "type": "integer"
+        },
+        "pairs": {
+          "description": "Pairs is how many positions of a game of two seats were valued for both, and Opposite at how many the two values add up to nothing.",
+          "type": "integer"
+        },
+        "values": {
+          "description": "Values is how many were asked for, Min and Max their range, and Outside how many were not in [-1, 1].",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "values",
+        "min",
+        "max",
+        "outside",
+        "finished",
+        "for_winner",
+        "foretell_asked",
+        "foretold"
+      ],
+      "type": "object"
+    },
+    "BotReportHidden": {
+      "description": "Hidden is what Determinize did to the random games' positions.",
+      "properties": {
+        "differ": {
+          "description": "Differ is at how many it gave different worlds for different seeds.",
+          "type": "integer"
+        },
+        "legal_changed": {
+          "type": "integer"
+        },
+        "positions": {
+          "type": "integer"
+        },
+        "view_changed": {
+          "description": "ViewChanged is at how many the seat's own view was no longer the same, and LegalChanged at how many its legal selections were not.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "positions",
+        "view_changed",
+        "legal_changed",
+        "differ"
+      ],
+      "type": "object"
+    },
+    "BotReportHost": {
+      "description": "Host is what a report ran on. A server does not say its processor and its Go (Options.Shared).",
+      "properties": {
+        "beside": {
+          "type": "integer"
+        },
+        "cpu": {
+          "type": "string"
+        },
+        "cpus": {
+          "description": "CPUs is how many the program could use, and Workers how many searches ran at once.",
+          "type": "integer"
+        },
+        "go": {
+          "type": "string"
+        },
+        "searches": {
+          "description": "Searches is how many of the bots' searches a server counted, and Beside at how many of them something else was searching there.",
+          "type": "integer"
+        },
+        "workers": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "cpus",
+        "workers"
+      ],
+      "type": "object"
+    },
+    "BotReportInfo": {
+      "description": "Info is a game's bot report in a listing.",
+      "properties": {
+        "can_stop": {
+          "description": "CanStop says the asker may stop it.",
+          "type": "boolean"
+        },
+        "error": {
+          "description": "Error is why it failed, and Limit names the limit that ended it (\"time\").",
+          "type": "string"
+        },
+        "game_def_id": {
+          "type": "string"
+        },
+        "kept": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/BotReportKept"
+            }
+          ],
+          "description": "Kept is the finished report there is to read, also while another is made."
+        },
+        "limit": {
+          "type": "string"
+        },
+        "status": {
+          "description": "Status is queued, running, done or failed: of the report being made or the last one that could not be, else of the one that is kept.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "game_def_id",
+        "status"
+      ],
+      "type": "object"
+    },
+    "BotReportKept": {
+      "description": "Kept is a finished report of a game.",
+      "properties": {
+        "engine": {
+          "type": "string"
+        },
+        "finished_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "game_version": {
+          "description": "GameVersion and Engine are what it was made with, and OutOfDate says either has changed since.",
+          "type": "string"
+        },
+        "out_of_date": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "game_version",
+        "engine",
+        "finished_at"
+      ],
+      "type": "object"
+    },
+    "BotReportListResponse": {
+      "description": "botReportListResponse is GET /bot-reports' body.",
+      "properties": {
+        "bot_reports": {
+          "description": "BotReports has one entry for each game with a report kept, queued, running or failed.",
+          "items": {
+            "$ref": "#/$defs/BotReportInfo"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "bot_reports"
+      ],
+      "type": "object"
+    },
+    "BotReportMCTS": {
+      "description": "MCTSDecision is the MCTS bot's decision at a position, at the strength a player meets.",
+      "properties": {
+        "best_line": {
+          "description": "BestLine is how deep the tree went along its most visited line, MeanPlies the length of a playout, and CutOff how many stopped at Cap plies, scored by the heuristic (ByHeuristic) or as draws.",
+          "type": "integer"
+        },
+        "by_heuristic": {
+          "type": "boolean"
+        },
+        "candidates": {
+          "description": "Candidates is how many selections it chose between; where the rules search for themselves, all the legal ones, the filter being theirs.",
+          "type": "integer"
+        },
+        "cap": {
+          "type": "integer"
+        },
+        "cut_off": {
+          "type": "integer"
+        },
+        "decided": {
+          "type": "string"
+        },
+        "filter_ms": {
+          "description": "FilterMillis is the part of Millis before the search, which is not in the search's time.",
+          "type": "number"
+        },
+        "mean_plies": {
+          "type": "number"
+        },
+        "ms": {
+          "type": "number"
+        },
+        "never": {
+          "type": "integer"
+        },
+        "once": {
+          "type": "integer"
+        },
+        "per_candidate": {
+          "type": "number"
+        },
+        "playouts": {
+          "type": "integer"
+        },
+        "position": {
+          "type": "integer"
+        },
+        "visits": {
+          "description": "Visits are the visits of the selection it chose and of the next three; Once and Never how many were visited once or never.",
+          "items": {
+            "type": "integer"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "win_rate": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "position",
+        "decided",
+        "ms",
+        "filter_ms",
+        "candidates",
+        "playouts",
+        "per_candidate",
+        "visits",
+        "once",
+        "never",
+        "win_rate",
+        "best_line",
+        "mean_plies",
+        "cut_off",
+        "cap",
+        "by_heuristic"
+      ],
+      "type": "object"
+    },
+    "BotReportMinimax": {
+      "description": "MinimaxDecision is the minimax bot's decision at a position.",
+      "properties": {
+        "cut_short": {
+          "type": "integer"
+        },
+        "decided": {
+          "type": "string"
+        },
+        "forced": {
+          "type": "boolean"
+        },
+        "leaf": {
+          "type": "string"
+        },
+        "levels": {
+          "type": "integer"
+        },
+        "lost": {
+          "type": "boolean"
+        },
+        "max_depth": {
+          "type": "integer"
+        },
+        "moves": {
+          "description": "Moves is how many root selections the last whole pass scored, and Levels how many different scores it gave. Tied is how many are known to tie for best, and TiedAtMost counts with them those it had only a bound for, a bound that reaches the best. Won says the best is a forced win, and Lost that all are forced losses.",
+          "type": "integer"
+        },
+        "ms": {
+          "type": "number"
+        },
+        "position": {
+          "type": "integer"
+        },
+        "positions": {
+          "description": "Positions is how many it looked at, CutShort how many of them in a pass that was cut short, and ThrownAway how many of those in one that did not count towards its choice.",
+          "type": "integer"
+        },
+        "scored_again": {
+          "description": "Scored is set when the scores are a second search's, which scores every root selection exactly, to ScoredDepth: past the opening, when the first one's bounds left open whether more than half of them tie.",
+          "type": "boolean"
+        },
+        "scored_depth": {
+          "type": "integer"
+        },
+        "thrown_away": {
+          "type": "integer"
+        },
+        "tied": {
+          "type": "integer"
+        },
+        "tied_at_most": {
+          "type": "integer"
+        },
+        "whole": {
+          "description": "Whole is the depth of the last pass it finished, of at most MaxDepth; Forced says it stopped at a forced win.",
+          "type": "integer"
+        },
+        "win_rate": {
+          "type": "number"
+        },
+        "won": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "position",
+        "decided",
+        "ms",
+        "whole",
+        "max_depth",
+        "forced",
+        "positions",
+        "cut_short",
+        "thrown_away",
+        "win_rate",
+        "moves",
+        "tied",
+        "tied_at_most",
+        "levels",
+        "won",
+        "lost"
+      ],
+      "type": "object"
+    },
+    "BotReportPhase": {
+      "description": "Phase is the random games' positions at one point of the game.",
+      "properties": {
+        "guide_all": {
+          "type": "integer"
+        },
+        "guide_asked": {
+          "type": "integer"
+        },
+        "guide_none": {
+          "type": "integer"
+        },
+        "guided": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/BotReportRange"
+            }
+          ],
+          "description": "Guided is what the game's guide leaves of them; of the Asked positions with a choice, it kept them all at GuideAll and none at GuideNone, where the search falls back on all. Nil for a game without one."
+        },
+        "legal": {
+          "$ref": "#/$defs/BotReportRange"
+        },
+        "not_worth": {
+          "description": "NotWorth is at how many positions WorthSearching said no; left out, as the guide is, where the rules search for themselves.",
+          "type": "integer"
+        },
+        "phase": {
+          "type": "string"
+        },
+        "positions": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "phase",
+        "positions",
+        "legal",
+        "not_worth"
+      ],
+      "type": "object"
+    },
+    "BotReportPosition": {
+      "description": "Position is a position the bots were run on.",
+      "properties": {
+        "game": {
+          "type": "integer"
+        },
+        "guided": {
+          "type": "integer"
+        },
+        "legal": {
+          "type": "integer"
+        },
+        "phase": {
+          "type": "string"
+        },
+        "ply": {
+          "type": "integer"
+        },
+        "seat": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "game",
+        "phase",
+        "ply",
+        "seat",
+        "legal",
+        "guided"
+      ],
+      "type": "object"
+    },
+    "BotReportRandomGames": {
+      "description": "RandomGames is how games of random guided selections ran.",
+      "properties": {
+        "cap": {
+          "description": "Cap is the plies a game was stopped at, and Capped how many were.",
+          "type": "integer"
+        },
+        "capped": {
+          "type": "integer"
+        },
+        "endings": {
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "games": {
+          "type": "integer"
+        },
+        "longest": {
+          "type": "integer"
+        },
+        "median": {
+          "type": "integer"
+        },
+        "no_winner": {
+          "description": "NoWinner is how many ended with nobody winning, and Endings how they ended.",
+          "type": "integer"
+        },
+        "shortest": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "games",
+        "cap",
+        "shortest",
+        "median",
+        "longest",
+        "capped",
+        "no_winner",
+        "endings"
+      ],
+      "type": "object"
+    },
+    "BotReportRange": {
+      "description": "Range is the least, the median and the most of some counts.",
+      "properties": {
+        "max": {
+          "type": "integer"
+        },
+        "median": {
+          "type": "integer"
+        },
+        "min": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "min",
+        "median",
+        "max"
+      ],
+      "type": "object"
+    },
+    "BotReportRepetition": {
+      "description": "Repetition is a short game of a bot against itself.",
+      "properties": {
+        "back": {
+          "description": "Back is after how many plies the pieces of the seat that moved stood again as they had within the last dozen plies.",
+          "type": "integer"
+        },
+        "bot": {
+          "type": "string"
+        },
+        "budget": {
+          "type": "integer"
+        },
+        "cut_chosen": {
+          "type": "integer"
+        },
+        "cut_listed": {
+          "type": "integer"
+        },
+        "guard": {
+          "description": "Guard says the game has a RepetitionGuard: then CutChosen is how many of the selections made it would have taken away, and CutListed how many of all those offered.",
+          "type": "boolean"
+        },
+        "listed": {
+          "type": "integer"
+        },
+        "plies": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "bot",
+        "plies",
+        "back",
+        "guard"
+      ],
+      "type": "object"
+    },
+    "BotReportReproducible": {
+      "description": "ReproducibleCheck is whether one seed and one count of playouts or positions gave the same decision twice.",
+      "properties": {
+        "bot": {
+          "type": "string"
+        },
+        "positions": {
+          "type": "integer"
+        },
+        "same": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "bot",
+        "positions",
+        "same"
+      ],
+      "type": "object"
+    },
+    "BotReportResponse": {
+      "description": "botReportResponse is GET /bot-reports/{game}'s body.",
+      "properties": {
+        "bot_report": {
+          "$ref": "#/$defs/BotReportInfo"
+        },
+        "report": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/BotReport"
+            }
+          ],
+          "description": "Report is the kept report, left out when there is none."
+        },
+        "text": {
+          "description": "Text is its numbers for a person to read, in English, without its findings.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "bot_report"
+      ],
+      "type": "object"
+    },
+    "BotReportSteadiness": {
+      "description": "Steadiness is how often searches of one position with different seeds chose the same selection.",
+      "properties": {
+        "bot": {
+          "type": "string"
+        },
+        "position": {
+          "type": "integer"
+        },
+        "runs": {
+          "items": {
+            "$ref": "#/$defs/BotReportSteadyRun"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "bot",
+        "position",
+        "runs"
+      ],
+      "type": "object"
+    },
+    "BotReportSteadyRun": {
+      "description": "SteadyRun is one of those: Times the budget, which is Budget playouts or positions. Same is how many of Seeds chose the selection most of them chose, and Choices how many different ones were chosen.",
+      "properties": {
+        "budget": {
+          "type": "integer"
+        },
+        "choices": {
+          "type": "integer"
+        },
+        "same": {
+          "type": "integer"
+        },
+        "seeds": {
+          "type": "integer"
+        },
+        "times": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "times",
+        "budget",
+        "seeds",
+        "same",
+        "choices"
+      ],
+      "type": "object"
+    },
+    "BotReportTactical": {
+      "description": "TacticalDecision is the tactical bot's decision at a position.",
+      "properties": {
+        "decided": {
+          "type": "string"
+        },
+        "filter": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/BotReportFilter"
+            }
+          ],
+          "description": "Filter is what its look one ply ahead found. Nil where the rules search for themselves."
+        },
+        "ms": {
+          "type": "number"
+        },
+        "position": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "position",
+        "ms",
+        "decided"
+      ],
+      "type": "object"
+    },
     "BotsDef": {
       "description": "BotsDef is how the built-in bots search a game: what suits the game, never what a search costs (positions, iterations and time are the server's and a batch's). The names are a batch player's own (bots.Config). A zero (or false) keeps the bot's default, and a bot's own setting (a batch player's, a match's) wins over the game's.",
       "properties": {
@@ -2196,13 +3096,13 @@
       "type": "object"
     },
     "ErrorResponse": {
-      "description": "errorResponse is the JSON shape of every error response: {\"error\": \"\u003cmessage\u003e\"}, and for a batch that ran into a limit also which one (ADR 0161).",
+      "description": "errorResponse is the JSON shape of every error response: {\"error\": \"\u003cmessage\u003e\"}, and for a batch or a bot report that ran into a limit also which one (ADR 0161, ADR 0184).",
       "properties": {
         "error": {
           "type": "string"
         },
         "limit": {
-          "description": "Limit names the limit a batch ran into (a field of a batch's limits, or name, queue, queued_per_player, stored_per_player or games_per_day) and Max is its value.",
+          "description": "Limit names the limit a batch ran into (a field of a batch's limits, or name, queue, queued_per_player, stored_per_player or games_per_day), or a bot report (queue, queued_per_player or reports_per_day), and Max is its value.",
           "type": "string"
         },
         "max": {
@@ -3926,6 +4826,10 @@
           "description": "Ply is the impulse the move is a selection of (ADR 0114).",
           "type": "integer"
         },
+        "reaction": {
+          "description": "Reaction: the move answered a reaction of its seat, one the game asked or one the server declined for them; a client that marks \"since your last turn\" skips it. A move of several selections has it when any of them does.",
+          "type": "boolean"
+        },
         "seat": {
           "type": "integer"
         },
@@ -4057,6 +4961,10 @@
         "ply": {
           "description": "Ply is the impulse this selection is part of (ADR 0114), and EndsImpulse says it ended it: the game's ply is then Ply, else Ply-1.",
           "type": "integer"
+        },
+        "reaction": {
+          "description": "Reaction: the move answered a reaction of its seat (not a turn of its own).",
+          "type": "boolean"
         },
         "seat": {
           "type": "integer"
@@ -5957,9 +6865,9 @@
   },
   "$id": "https://github.com/noderunner/bingle/docs/api.schema.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "description": "The requests, responses and WebSocket events of bingle's API, version 1.45.0. Generated from the Go types of the server: do not edit. Objects let unknown fields through: a client ignores those it does not know.",
+  "description": "The requests, responses and WebSocket events of bingle's API, version 1.47.0. Generated from the Go types of the server: do not edit. Objects let unknown fields through: a client ignores those it does not know.",
   "title": "Bingle API messages",
-  "x-api-version": "1.45.0",
+  "x-api-version": "1.47.0",
   "x-dm-events": {
     "badge": {
       "$ref": "#/$defs/BadgeEventData"
@@ -5988,6 +6896,7 @@
   },
   "x-endpoints": {
     "DELETE /api/batches/{id}": {},
+    "DELETE /api/bot-reports/{game}": {},
     "GET /api": {
       "response": {
         "$ref": "#/$defs/IndexResponse"
@@ -6021,6 +6930,16 @@
     "GET /api/batches/{id}/report": {
       "response": {
         "$ref": "#/$defs/BatchReportResponse"
+      }
+    },
+    "GET /api/bot-reports": {
+      "response": {
+        "$ref": "#/$defs/BotReportListResponse"
+      }
+    },
+    "GET /api/bot-reports/{game}": {
+      "response": {
+        "$ref": "#/$defs/BotReportResponse"
       }
     },
     "GET /api/bots": {
@@ -6163,6 +7082,11 @@
       },
       "response": {
         "$ref": "#/$defs/BotMatchResponse"
+      }
+    },
+    "POST /api/bot-reports/{game}": {
+      "response": {
+        "$ref": "#/$defs/BotReportInfo"
       }
     },
     "POST /api/client/code": {

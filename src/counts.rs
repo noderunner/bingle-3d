@@ -52,13 +52,13 @@ pub struct Count {
 /// The plate's half height, in a figure's cells: round the figures, with a rim of its own
 /// round that (`RIM`, of the plate's half height).
 pub const PLATE: f32 = 0.43;
-const RIM: f32 = 0.86;
+pub(crate) const RIM: f32 = 0.86;
 /// How far in front of its plate's rim the plate lies, and the figures in front of that, in
 /// a figure's cells: drawn over one another in that order from wherever they are seen.
-const LAYER: f32 = 0.02;
+pub(crate) const LAYER: f32 = 0.02;
 /// The plate's paint and its rim's. The figures are the atlas's own cut, as dark as it is.
-const PAPER: Color = Color::srgb(0.93, 0.9, 0.82);
-const EDGE: Color = Color::srgb(0.1, 0.09, 0.08);
+pub(crate) const PAPER: Color = Color::srgb(0.93, 0.9, 0.82);
+pub(crate) const EDGE: Color = Color::srgb(0.1, 0.09, 0.08);
 
 /// What every number is drawn with, made when the first is wanted: the plate and the ink, and
 /// the meshes made so far, a number's figures by the number and a plate by how many figures
@@ -104,7 +104,7 @@ pub fn plate(figures: usize, half: f32) -> Mesh {
 }
 
 /// A flat paint that is the same in any light, as a number must read anywhere on the table.
-fn flat(paint: Color) -> StandardMaterial {
+pub(crate) fn flat(paint: Color) -> StandardMaterial {
     StandardMaterial {
         base_color: paint,
         unlit: true,
@@ -207,7 +207,7 @@ fn show(
 
 /// A camera a number may be turned to: where it is, whether it draws, what it draws, and
 /// whether it is a headset's eye.
-type Viewer = (
+pub(crate) type Viewer = (
     &'static GlobalTransform,
     &'static Camera,
     Option<&'static RenderLayers>,
@@ -217,7 +217,7 @@ type Viewer = (
 /// Which way something drawn on `layers` is turned to be read: as the camera that draws it
 /// is turned (a headset's eye before a flat camera), so it faces whoever looks, upright on
 /// their screen. As it is, with no such camera.
-fn turned_to<'a>(
+pub(crate) fn turned_to<'a>(
     layers: &RenderLayers,
     viewers: impl IntoIterator<
         Item = (

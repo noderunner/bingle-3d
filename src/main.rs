@@ -53,6 +53,7 @@ mod lobby;
 mod login;
 mod look;
 mod move_tiles;
+mod moves;
 mod net;
 mod new_game;
 mod outline;
@@ -78,6 +79,7 @@ mod setup;
 mod showcase;
 mod sides;
 mod sign_in;
+mod since_marks;
 mod slab;
 mod sounds;
 mod supply;
@@ -341,6 +343,7 @@ fn main() -> AppExit {
                 move_tiles::MoveTilesPlugin,
                 highlight::HighlightPlugin,
                 arcs::ArcsPlugin,
+                since_marks::SinceMarksPlugin,
                 counts::CountsPlugin,
                 portal::PortalPlugin,
                 toon::ToonPlugin,

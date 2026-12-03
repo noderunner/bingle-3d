@@ -39,6 +39,7 @@ use super::socket::{self, Role, Socket};
 use super::tls::{Fingerprint, TlsConnector, Trust};
 use super::{FriendCall, GameQuery, GameSettings, LobbyCall, TimeControl};
 use crate::config::Store;
+use crate::moves::MoveRecord;
 
 /// What a server has, once connected.
 #[derive(Debug, Clone, PartialEq)]
@@ -1251,6 +1252,30 @@ impl Session {
         self.get_as_me(&url, &path)
     }
 
+    /// The game's moves so far, one for each impulse (`GET …/moves`), in the order played.
+    pub fn moves(&mut self, room_code: &str) -> Result<Vec<MoveRecord>, Problem> {
+        let url = self.url.clone().map_err(Problem::BadAddress)?;
+        let entries: serde_json::Value =
+            self.get_as_me(&url, &format!("/api/games/{room_code}/moves"))?;
+        Ok(MoveRecord::list(&entries))
+    }
+
+    /// The position after `ply` moves (0 is the start), as `viewer` sees it when it is given
+    /// (the seat's own hand, in a game that keeps secrets).
+    pub fn state_at(
+        &mut self,
+        room_code: &str,
+        ply: u64,
+        viewer: Option<&str>,
+    ) -> Result<GameState, Problem> {
+        let url = self.url.clone().map_err(Problem::BadAddress)?;
+        let mut path = format!("/api/games/{room_code}/state?at_ply={ply}");
+        if let Some(name) = viewer {
+            path.push_str(&format!("&player_name={}", query_value(name)));
+        }
+        self.get_as_me(&url, &path)
+    }
+
     /// Where a game stands now, as this client sees it from the seats it holds (`held`): as
     /// the one on impulse, when it holds several, else the first; as everybody, with none.
     pub fn state_seen(
@@ -1913,7 +1938,7 @@ pub(crate) mod tests {
         assert_eq!(public(read, &none).1, HashSet::from(["b".to_string()]));
     }
 
-    const INDEX: &str = r#"{"version":"0.115.0","api_version":"1.45.0","docs":"/api/docs"}"#;
+    const INDEX: &str = r#"{"version":"0.115.0","api_version":"1.47.0","docs":"/api/docs"}"#;
     const DEFS: &str =
         r#"[{"id":"hex-7","name":"Hex (7×7)","seats_required":2,"family":"hex-11"}]"#;
     const GAMES: &str = r#"{"games":[{"room_code":"N5WUVW","game_def_id":"hex-7","name":"Hex (7×7)","status":"active","seats":2,"open_seats":0,"players":[{"Seat":1,"Color":"red","Label":"","Name":"Ana","Bot":""}],"impulse_seat":1,"move_seq":0,"updated_at":"x"}]}"#;
@@ -1971,7 +1996,7 @@ pub(crate) mod tests {
         assert!(matches!(s.probe(), Err(Problem::Unreachable(_))));
         s.use_server(&good);
         let probe = s.probe().expect("there");
-        assert_eq!(probe.api_version, "1.45.0");
+        assert_eq!(probe.api_version, "1.47.0");
         assert_eq!(probe.account, None);
         assert!(!probe.guest_key);
         let paths: Vec<String> = seen
@@ -2016,7 +2041,7 @@ pub(crate) mod tests {
         let (addr, seen) = serve(bingle(INDEX, &["bgg_new"]));
         let mut s = session(&addr);
         let snap = s.connect().expect("connects");
-        assert_eq!(snap.api_version, "1.45.0");
+        assert_eq!(snap.api_version, "1.47.0");
         assert_eq!(snap.version, "0.115.0");
         assert_eq!(snap.defs[0].name, "Hex (7×7)");
         assert_eq!(snap.games[0].players[0].name, "Ana");
@@ -2943,6 +2968,50 @@ pub(crate) mod tests {
                 // The seat on impulse is another of this client's: read again as that one.
                 "/api/games/AB12CD/state?player_name=Ana%20%C2%B7%20Blue",
                 "/api/games/AB12CD/state",
+            ]
+        );
+    }
+
+    /// The moves are read from the list, and a position after some of them as the player's
+    /// own, by `at_ply` and the player's name.
+    #[test]
+    fn the_moves_and_the_position_after_some_of_them_are_read() {
+        let (addr, seen) = serve(Box::new(move |r: &Seen| {
+            match (r.method.as_str(), r.path.as_str()) {
+                ("POST", "/api/guest") => (201, r#"{"key":"bgg_new"}"#.into()),
+                (_, "/api/games/AB12CD/moves") => (
+                    200,
+                    r#"[{"seq":1,"ply":1,"seat":2,"from":"a1","to":"a2"},
+                        {"seq":2,"ply":2,"seat":1,"reaction":true,"selections":[{"seq":2,"to":"b2"}]}]"#
+                        .into(),
+                ),
+                (_, p) if p.starts_with("/api/games/AB12CD/state") => (
+                    200,
+                    r#"{"state":{"cells":{}},"status":"active","move_seq":1,"impulse_seat":1}"#.into(),
+                ),
+                _ => (404, "{}".into()),
+            }
+        }));
+        let mut s = session(&addr);
+        let moves = s.moves("AB12CD").unwrap();
+        assert_eq!(moves.len(), 2);
+        assert_eq!(moves[0].squares(), ["a1", "a2"]);
+        assert!(moves[1].reaction && moves[1].seat == Some(1));
+        assert_eq!(moves[1].squares(), ["b2"]);
+        assert_eq!(s.state_at("AB12CD", 1, Some("Ana")).unwrap().move_seq, 1);
+        s.state_at("AB12CD", 0, None).unwrap();
+        let paths: Vec<String> = seen
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|r| r.path.contains("/state"))
+            .map(|r| r.path.clone())
+            .collect();
+        assert_eq!(
+            paths,
+            [
+                "/api/games/AB12CD/state?at_ply=1&player_name=Ana",
+                "/api/games/AB12CD/state?at_ply=0",
             ]
         );
     }

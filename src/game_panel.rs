@@ -182,6 +182,7 @@ fn rebuild(
             match &watching.table {
                 Some(table) => {
                     game(p, f, table, &appearances);
+                    show_again(p, f, table);
                     score_sheet(p, f, table, &appearances);
                     if let Some(turn) = &watching.turn {
                         your_turn(p, f, table, turn, &appearances);
@@ -241,6 +242,31 @@ fn rebuild(
                 row.spawn(button(f, "Back to the games", Action::Back));
             });
         });
+}
+
+/// The control that shows what the others played since the player's last turn once more
+/// (`net::again`), at a table where those are marked: a button, with its words, since this
+/// client has no tooltips to carry an icon's meaning. While it runs it stops the run.
+fn show_again(p: &mut ChildSpawnerCommands, f: &UiFonts, table: &Table) {
+    let moves = table.since().list.len();
+    if moves == 0 {
+        return;
+    }
+    let (label, said) = if table.again.is_some() {
+        ("Stop", "Showing again…".to_string())
+    } else {
+        let s = if moves == 1 { "" } else { "s" };
+        ("Show again", format!("{moves} move{s} since yours"))
+    };
+    p.spawn(Node {
+        column_gap: px(8),
+        align_items: AlignItems::Center,
+        ..default()
+    })
+    .with_children(|row| {
+        row.spawn(button(f, label, Action::ShowAgain));
+        row.spawn(line(f.regular(13.0), colors::MUTED, &said));
+    });
 }
 
 fn game(p: &mut ChildSpawnerCommands, f: &UiFonts, table: &Table, appearances: &Appearances) {

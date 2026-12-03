@@ -201,6 +201,23 @@ A game's own rules and its players' words keep their terms.
   due each frame, `net::show_the_rest` shows it all on a click or a key, and a reload shows it
   first. Not at a table of one seat, of oneself, or of bots alone. *Settings*' *Move pace*
   (`net::MovePace`, `move_pace` in `config.toml`).
+- `src/moves.rs`: the moves of a game as `GET …/moves` and the `move` events say them
+  (`MoveRecord`: one per impulse, with the squares of each selection), and what is read from
+  them: `since` (the moves the other seats played after the viewer's last full turn: theirs,
+  chosen by them, no `auto`, `auto_play` or `reaction`; numbered in order; none yet is every
+  move so far), `Since::marks` (each square with its moves) and `Since::frames` (the
+  `at_ply` positions *Show again* reads). **The page's boundary, numbering and fallback
+  (Bingle's `docs/ui.md`), kept the same.** No Bevy in it; #197's history reads the same
+  records. `Table::moves` holds them as far as the position shown (`Table::set_moves`,
+  `note_move`; a gap or an undo reads them again: `moves_asked`), `Table::since`,
+  `since_marks`, `marks_last_move` (the last move's own ring only where none are marked).
+  `src/since_marks.rs`: a ring and a numbered plate for each, over the board
+  (`Footing`), the rim in the seat's paint, turned to whoever looks (`counts::turned_to`).
+  `src/net/again.rs`: *Show again* (`AgainRun`): the table keeps the game's own position in
+  `Table::again` and draws the frames (`begin_again`, `show_frame`, `end_again`); each frame's
+  position is `Request::StateAt`, one ahead; `Run::step` takes the time passed in. A move
+  event, a reload or another watch ends it (`Table::apply`), as a click or a key does
+  (`end_on_input`); `Table::to_play` is false meanwhile.
 - `src/config.rs`: `config.toml` and `keys.toml` (guest keys, and the session token of an account
   signed in). Keys never go in `config.toml`, and a file that
   cannot be read is never overwritten.
