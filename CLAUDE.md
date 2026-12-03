@@ -709,7 +709,8 @@ A game's own rules and its players' words keep their terms.
   skin is registered even with no clips): Bevy draws a mesh with joints in its skinned pipeline,
   and one drawn without a `SkinnedMesh` fails the GPU's validation and quits the client. The
   board chooses: `choose_standing` (the nearest `MOST_STANDING` on top of
-  their stacks; none with *Still pieces*), `play_moments` (a move's `Table::played`, through
+  their stacks; none with *Still pieces*; **among a table's pieces only**, those on the board or
+  in a supply, so the showcase's keep the `Stand` it gave them), `play_moments` (a move's `Table::played`, through
   `rig::moments`), `taken_moments`.
 - `src/outline.rs`: a dark line round a piece (`outline` in a look, `outline/outline.wesl`): the
   piece's mesh drawn again by a child (`Shell`), a copy whose normals are averaged where faces
