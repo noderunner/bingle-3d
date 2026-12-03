@@ -440,7 +440,8 @@ name = "Ana"    # the name you sit at a table under ("Player" if not set)
   ship (an install pack's `clients/bingle-3d/`, Bingle's ADR 0147). The client fetches it when the
   game is opened (its card's picture when the list shows it), checks it, and keeps it in the
   platform's cache directory (`~/.cache/bingle-3d`, `%LOCALAPPDATA%\bingle-3d\cache`), up to 2 GB;
-  `BINGLE3D_CACHE_DIR` names another. `bash scripts/pack-server.sh` runs a Bingle, built from the
+  `BINGLE3D_CACHE_DIR` names another. The main screen's pictures of the games, which the client
+  draws, are kept there too (`pictures`, up to 64 MiB). `bash scripts/pack-server.sh` runs a Bingle, built from the
   checkout beside this one, with a pack that offers one (`tests/pack/`).
 - A server built with Bingle's private overlay offers games this repository does not draw. The
   client shows them only with their look: one the server offers, or the private folder of their

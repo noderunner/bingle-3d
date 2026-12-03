@@ -18,20 +18,29 @@
 //! - **Which first**: each family's member shown by default, then the others, so the
 //!   gallery fills first; each member has its own, so the picture changes with the size chip.
 //!   The pictures are of one server's games: another server's are drawn anew.
+//! - **Kept between starts** (`kept_pictures.rs`): a picture drawn is read back from the graphics
+//!   card and kept on disk. At the next start the kept ones are shown at once, off the main thread
+//!   until they are here, and only for the games to draw; then each game's definition is asked
+//!   for as before, and only one drawn from another sample is drawn again. Those with none kept
+//!   come first.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::f32::consts::PI;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use bevy::app::{HierarchyPropagatePlugin, Propagate};
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::visibility::RenderLayers;
 use bevy::camera::{ImageRenderTarget, RenderTarget};
+use bevy::ecs::system::SystemParam;
 use bevy::light::EnvironmentMapLight;
 use bevy::prelude::*;
-use bevy::render::render_resource::{PipelineCache, TextureFormat};
+use bevy::render::gpu_readback::{ReadbackComplete, ReadbackOnce};
+use bevy::render::render_resource::{PipelineCache, TextureFormat, TextureUsages};
+use bevy::render::renderer::RenderAdapterInfo;
 use bevy::render::{Render, RenderApp, RenderSystems};
 
 use crate::appearance::{Appearance, Appearances};
@@ -40,12 +49,17 @@ use crate::browser::CardPictures;
 use crate::camera::OrbitCamera;
 use crate::environment::{Chosen, Environments};
 use crate::families::families;
+use crate::kept_pictures::{self, Facts, Folder};
 use crate::net::api::{GameDef, GameInfo, GameState, Position};
+use crate::net::server_url::ServerUrl;
 use crate::net::session::Problem;
 use crate::net::{Connection, Net, Request, ServerStatus, WatchStatus};
 use crate::table::Table;
 
-pub struct CardPicturesPlugin;
+pub struct CardPicturesPlugin {
+    /// A run a script limits (`--frames`), which leaves the player's kept pictures alone.
+    pub scripted: bool,
+}
 
 impl Plugin for CardPicturesPlugin {
     fn build(&self, app: &mut App) {
@@ -58,6 +72,17 @@ impl Plugin for CardPicturesPlugin {
         app.init_resource::<crate::toon::Toons>()
             .init_resource::<crate::rig::Rigs>()
             .init_resource::<crate::outline::Outlines>();
+        if let (Some(folder), Some(build)) = (
+            Folder::of_run(self.scripted, kept_pictures::folder_named()),
+            kept_pictures::build(),
+        ) {
+            app.insert_resource(Keeping {
+                folder,
+                build,
+                gpu: None,
+            })
+            .add_systems(Startup, name_card);
+        }
         app.insert_resource(waiting)
             .init_resource::<Samples>()
             .add_plugins(HierarchyPropagatePlugin::<RenderLayers>::new(PostUpdate))
@@ -67,6 +92,7 @@ impl Plugin for CardPicturesPlugin {
                     queue_games.run_if(
                         resource_changed::<ServerStatus>.or_eager(resource_changed::<Appearances>),
                     ),
+                    take_kept,
                     ask_next,
                     start_drawing,
                     finish_drawing,
@@ -107,6 +133,14 @@ pub struct Samples {
     /// Drawn, or with nothing to draw.
     tried: HashSet<String>,
     drawing: Option<Drawing>,
+    /// The games whose kept pictures were looked for, and the readings under way.
+    looked_for: HashSet<String>,
+    reading: Vec<Mutex<Receiver<Kept>>>,
+    /// The games whose cards show a kept picture, and the digest of the sample it was drawn from,
+    /// until it is known whether the sample is still that.
+    unchecked: HashMap<String, String>,
+    /// How many pictures were drawn.
+    drew: usize,
     /// When the first picture of this server's was asked for, to log how long they took.
     began: Option<Instant>,
     /// What the pictures drawn so far were drawn with, kept until every picture is: a texture
@@ -116,12 +150,76 @@ pub struct Samples {
 }
 
 impl Samples {
+    /// The games with no kept picture first, as they were otherwise.
+    fn kept_last(&mut self) {
+        let Samples {
+            queue, unchecked, ..
+        } = self;
+        queue
+            .make_contiguous()
+            .sort_by_key(|game| unchecked.contains_key(game));
+    }
+
     /// The network thread's answer for a game's definition.
     pub fn answered(&mut self, game: String, result: Result<GameInfo, Problem>) {
         if self.asked.as_deref() == Some(game.as_str()) {
             self.asked = None;
             self.answers.push_back((game, result));
         }
+    }
+}
+
+/// Where this run keeps its pictures, and the program it is.
+#[derive(Resource)]
+struct Keeping {
+    folder: Folder,
+    build: String,
+    /// The graphics card pictures are drawn with; nothing is kept when it is not known.
+    gpu: Option<String>,
+}
+
+fn name_card(mut keeping: ResMut<Keeping>, gpu: Option<Res<RenderAdapterInfo>>) {
+    keeping.gpu = gpu.map(|gpu| format!("{:?}", **gpu));
+}
+
+/// A kept picture, read: its game, the digest of the sample it was drawn from, and the picture.
+struct Kept {
+    game: String,
+    sample: String,
+    image: Image,
+}
+
+/// What a picture depends on but its game, where there is a folder to keep pictures in.
+#[derive(SystemParam)]
+struct Depends<'w> {
+    keeping: Option<Res<'w, Keeping>>,
+    wood: Option<Res<'w, BoardWood>>,
+    environments: Option<Res<'w, Environments>>,
+    chosen: Option<Res<'w, Chosen>>,
+}
+
+impl Depends<'_> {
+    /// All of it for a game of this server's list, if pictures are kept.
+    fn facts(
+        &self,
+        server: &str,
+        game: &str,
+        version: &str,
+        look: Option<&Appearance>,
+    ) -> Option<Facts> {
+        let keeping = self.keeping.as_ref()?;
+        let environments = self.environments.as_ref()?;
+        Some(Facts {
+            origin: ServerUrl::parse(server).ok()?.origin(),
+            game: game.into(),
+            version: version.into(),
+            build: keeping.build.clone(),
+            gpu: keeping.gpu.clone()?,
+            wood: self.wood.as_ref()?.0,
+            environment: format!("{:?}", environments.chosen(self.chosen.as_ref()?)?),
+            look: format!("{look:?}"),
+            private: look.is_some_and(|l| l.private),
+        })
     }
 }
 
@@ -132,6 +230,9 @@ struct Drawing {
     camera: Entity,
     sun: Entity,
     image: Handle<Image>,
+    /// What it depends on, and the digest of the sample it is drawn from.
+    facts: Option<Facts>,
+    sample: String,
     frames: u32,
     settled: u32,
     began: Instant,
@@ -302,6 +403,7 @@ fn queue_games(
     mut commands: Commands,
     status: Res<ServerStatus>,
     appearances: Res<Appearances>,
+    depends: Depends,
     mut samples: ResMut<Samples>,
     mut pictures: ResMut<CardPictures>,
 ) {
@@ -337,13 +439,120 @@ fn queue_games(
     if *queue != wanted {
         *queue = wanted.into();
     }
+    samples.kept_last();
+    if let Some(keeping) = &depends.keeping {
+        let facts = look_for(
+            &mut samples,
+            &snap.server,
+            &snap.defs,
+            &appearances,
+            &depends,
+        );
+        if !facts.is_empty() {
+            samples
+                .reading
+                .push(read_kept(keeping.folder.clone(), facts));
+        }
+    }
+}
+
+/// What the pictures of the games waiting to be drawn depend on, of those not looked for yet.
+fn look_for(
+    samples: &mut Samples,
+    server: &str,
+    defs: &[GameDef],
+    appearances: &Appearances,
+    depends: &Depends,
+) -> Vec<Facts> {
+    let Samples {
+        queue, looked_for, ..
+    } = samples;
+    let versions: HashMap<&str, &str> = defs
+        .iter()
+        .map(|d| (d.id.as_str(), d.version.as_str()))
+        .collect();
+    queue
+        .iter()
+        .filter_map(|game| {
+            let version = versions.get(game.as_str())?;
+            let facts = depends.facts(server, game, version, appearances.for_game(game))?;
+            looked_for.insert(game.clone()).then_some(facts)
+        })
+        .collect()
+}
+
+/// Reads the kept pictures of these, off the main thread.
+fn read_kept(folder: Folder, facts: Vec<Facts>) -> Mutex<Receiver<Kept>> {
+    let (send, receive) = channel();
+    let read = move || {
+        for facts in facts {
+            let Some((sample, image)) = folder.read(&facts.key(crate::assets::private_digest))
+            else {
+                continue;
+            };
+            let game = facts.game;
+            let kept = Kept {
+                game,
+                sample,
+                image,
+            };
+            // Nobody takes them any more: another server's are shown.
+            if send.send(kept).is_err() {
+                return;
+            }
+        }
+    };
+    let started = std::thread::Builder::new()
+        .name("kept pictures".into())
+        .spawn(read);
+    if let Err(e) = started {
+        warn!("the games' kept pictures are not read: {e}");
+    }
+    Mutex::new(receive)
+}
+
+/// Gives the cards the kept pictures read since the last frame, all at once, since the list is
+/// made again for them.
+fn take_kept(
+    mut samples: ResMut<Samples>,
+    mut pictures: ResMut<CardPictures>,
+    mut images: Option<ResMut<Assets<Image>>>,
+) {
+    if samples.reading.is_empty() {
+        return;
+    }
+    let mut came = Vec::new();
+    samples.reading.retain(|receive| {
+        let receive = receive.lock().unwrap_or_else(|e| e.into_inner());
+        loop {
+            match receive.try_recv() {
+                Ok(kept) => came.push(kept),
+                Err(TryRecvError::Empty) => return true,
+                Err(TryRecvError::Disconnected) => return false,
+            }
+        }
+    });
+    let Some(images) = images.as_mut().filter(|_| !came.is_empty()) else {
+        return;
+    };
+    debug!("{} kept pictures are here", came.len());
+    for kept in came {
+        pictures.drawn(kept.game.clone(), images.add(kept.image));
+        samples.unchecked.insert(kept.game, kept.sample);
+    }
+    samples.kept_last();
 }
 
 /// Asks for the next game's definition, while nothing else is being drawn or asked for.
 fn ask_next(net: Res<Net>, watch: Res<WatchStatus>, mut samples: ResMut<Samples>) {
     // The next game's definition is asked for while one is drawn, so it is here as that is
     // done.
-    if !between_games(&watch) || samples.asked.is_some() || !samples.answers.is_empty() {
+    // Nor before the kept pictures are read, which need not be drawn.
+    if !between_games(&watch)
+        || samples.asked.is_some()
+        || !samples.answers.is_empty()
+        || !samples.reading.is_empty()
+    {
         return;
     }
     let Some(game) = samples.queue.pop_front() else {
@@ -352,8 +561,9 @@ fn ask_next(net: Res<Net>, watch: Res<WatchStatus>, mut samples: ResMut<Samples>
         {
             samples.kept.clear();
             info!(
-                "the games' pictures are drawn: {} games in {:.1?}",
+                "the games' pictures are drawn: {} games ({} drawn now) in {:.1?}",
                 samples.tried.len(),
+                samples.drew,
                 began.elapsed()
             );
         }
@@ -386,6 +596,7 @@ fn start_drawing(
     appearances: Res<Appearances>,
     wood: Res<BoardWood>,
     (environments, chosen): (Res<Environments>, Res<Chosen>),
+    (status, depends, mut pictures): (Res<ServerStatus>, Depends, ResMut<CardPictures>),
     (server, mut meshes, mut materials, mut images, mut toons, mut rigs, mut outlines): Laying,
 ) {
     if !between_games(&watch) || samples.drawing.is_some() {
@@ -402,10 +613,27 @@ fn start_drawing(
             return;
         }
     };
-    let look = appearances.for_game(&info.id);
-    let (Some(position), Some(env)) = (sample(&info, look), environments.chosen(&chosen)) else {
+    let digest = kept_pictures::sample_of(&info);
+    let shown = samples.unchecked.remove(&game);
+    if shown.as_deref() == Some(digest.as_str()) {
         samples.tried.insert(game);
         return;
+    }
+    let look = appearances.for_game(&info.id);
+    let (Some(position), Some(env)) = (sample(&info, look), environments.chosen(&chosen)) else {
+        if shown.is_some() {
+            pictures.forget(&game);
+        }
+        samples.tried.insert(game);
+        return;
+    };
+    let facts = match &status.connection {
+        Connection::Ready(snap) => snap
+            .defs
+            .iter()
+            .find(|d| d.id == game)
+            .and_then(|d| depends.facts(&snap.server, &game, &d.version, look)),
+        _ => None,
     };
     let cards = crate::card_table::on_table(&info, look);
     let table = table_of(info, position);
@@ -429,6 +657,8 @@ fn start_drawing(
 
     let mut image = Image::new_target_texture(PIXELS, PIXELS, TextureFormat::Rgba8UnormSrgb, None);
     image.asset_usage = RenderAssetUsages::RENDER_WORLD;
+    // To be read back, to be kept.
+    image.texture_descriptor.usage |= TextureUsages::COPY_SRC;
     let image = images.add(image);
     let orbit = frame(&points);
     let camera = commands
@@ -462,6 +692,8 @@ fn start_drawing(
         camera,
         sun,
         image,
+        facts,
+        sample: digest,
         frames: 0,
         settled: 0,
         began: Instant::now(),
@@ -500,6 +732,7 @@ fn finish_drawing(
     mut pictures: ResMut<CardPictures>,
     waiting: Res<Waiting>,
     assets: Loaded,
+    keeping: Option<Res<Keeping>>,
     (children, parts, skies): Drawn,
 ) {
     let Some(drawing) = samples.drawing.as_mut() else {
@@ -549,6 +782,8 @@ fn finish_drawing(
     let drawing = samples.drawing.take().expect("one is drawn");
     if drawing.frames >= GIVE_UP {
         warn!("the picture of {} is taken unfinished", drawing.game);
+    } else if let (Some(keeping), Some(facts)) = (keeping, drawing.facts.clone()) {
+        keep(&mut commands, &keeping.folder, facts, &drawing);
     }
     debug!(
         "drew the picture of {} in {} frames, {:.0?}",
@@ -567,7 +802,40 @@ fn finish_drawing(
     samples.kept.extend(made_with);
     take_down(&mut commands, &drawing);
     pictures.drawn(drawing.game.clone(), drawing.image.clone());
+    samples.drew += 1;
     samples.tried.insert(drawing.game);
+}
+
+/// Keeps a picture drawn: the image is read back from the graphics card, which takes a few frames
+/// and holds up none, then packed and written off the main thread.
+fn keep(commands: &mut Commands, folder: &Folder, facts: Facts, drawing: &Drawing) {
+    let (folder, sample) = (folder.clone(), drawing.sample.clone());
+    let mut work = Some((folder, facts, sample));
+    commands
+        .spawn((
+            Name::new(format!("The picture of {} read back", drawing.game)),
+            ReadbackOnce::texture(drawing.image.clone()),
+        ))
+        .observe(move |read: On<ReadbackComplete>, mut commands: Commands| {
+            commands.entity(read.entity).try_despawn();
+            let Some((folder, facts, sample)) = work.take() else {
+                return;
+            };
+            let data = read.data.clone();
+            bevy::tasks::IoTaskPool::get()
+                .spawn(async move {
+                    let kept = kept_pictures::rows(&data)
+                        .ok_or_else(|| "its size is another".to_string())
+                        .and_then(|pixels| {
+                            let key = facts.key(crate::assets::private_digest);
+                            folder.write(&key, &sample, pixels)
+                        });
+                    if let Err(e) = kept {
+                        warn_once!("a game's picture is not kept: {e}");
+                    }
+                })
+                .detach();
+        });
 }
 
 /// Takes away what draws a picture; the image stays, for the card that shows it.
@@ -745,6 +1013,154 @@ mod tests {
         app.insert_resource(ready("http://127.0.0.1:2", defs));
         app.update();
         assert_eq!(asked(&requests), ["a"]);
+    }
+
+    /// An app that keeps pictures in this folder and shows a server's games: nothing is rendered,
+    /// so a picture begun is never done.
+    fn keeping(
+        folder: &Folder,
+        server: &str,
+        defs: Vec<GameDef>,
+    ) -> (App, std::sync::mpsc::Receiver<Request>) {
+        let (net, requests) = Net::for_test();
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Image>()
+            .init_asset::<Mesh>()
+            .init_asset::<StandardMaterial>()
+            .insert_resource(net)
+            .init_resource::<WatchStatus>()
+            .init_resource::<Samples>()
+            .init_resource::<CardPictures>()
+            .init_resource::<Appearances>()
+            .init_resource::<BoardWood>()
+            .init_resource::<Environments>()
+            .init_resource::<Chosen>()
+            .init_resource::<crate::toon::Toons>()
+            .init_resource::<crate::rig::Rigs>()
+            .init_resource::<crate::outline::Outlines>()
+            .insert_resource(Keeping {
+                folder: folder.clone(),
+                build: "this build".into(),
+                gpu: Some("this card".into()),
+            })
+            .insert_resource(ready(server, defs))
+            .add_systems(
+                Update,
+                (queue_games, take_kept, ask_next, start_drawing).chain(),
+            );
+        (app, requests)
+    }
+
+    /// Runs the app until the kept pictures are read and a game is asked for, and says which.
+    fn first_asked(app: &mut App, requests: &std::sync::mpsc::Receiver<Request>) -> Vec<String> {
+        for _ in 0..500 {
+            app.update();
+            let asked = asked(requests);
+            if !asked.is_empty() {
+                return asked;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        panic!("nothing was asked for");
+    }
+
+    /// A game's definition with one piece on its board.
+    fn game(id: &str, at: &str) -> GameInfo {
+        info(serde_json::json!({ "id": id,
+            "start": { "cells": { at: [{ "piece": "stone", "color": "white" }] } } }))
+    }
+
+    fn answer(app: &mut App, info: GameInfo) {
+        let mut samples = app.world_mut().resource_mut::<Samples>();
+        samples.answered(info.id.clone(), Ok(info));
+        app.update();
+    }
+
+    /// Keeps a picture of the game as this app would one it drew.
+    fn keep_one(app: &mut App, folder: &Folder, server: &str, info: &GameInfo) {
+        let world = app.world_mut();
+        let mut state = bevy::ecs::system::SystemState::<Depends>::new(world);
+        let facts = state
+            .get(world)
+            .unwrap()
+            .facts(server, &info.id, "1.0.0", None)
+            .unwrap();
+        let key = facts.key(String::new);
+        folder
+            .write(
+                &key,
+                &kept_pictures::sample_of(info),
+                kept_pictures::tests::pixels(3),
+            )
+            .unwrap();
+    }
+
+    const SERVER: &str = "http://127.0.0.1:1";
+
+    #[test]
+    fn a_kept_picture_is_shown_before_anything_is_asked_for_and_stays_while_its_sample_does() {
+        let folder = kept_pictures::tests::scratch("shown");
+        let defs = vec![
+            def("a", None, &[]),
+            def("b", None, &[]),
+            def("c", None, &[]),
+        ];
+        let (mut app, requests) = keeping(&folder, SERVER, defs);
+        for id in ["a", "c", "not-listed"] {
+            keep_one(&mut app, &folder, SERVER, &game(id, "a1"));
+        }
+        let asked_first = first_asked(&mut app, &requests);
+        let pictures = app.world().resource::<CardPictures>();
+        let shown = pictures.drawn_of("a").expect("shown from disk");
+        assert!(pictures.has("c"));
+        assert!(!pictures.has("not-listed"), "only a game of the list's");
+        assert_eq!(asked_first, ["b"], "one with none kept comes first");
+        answer(&mut app, info(serde_json::json!({ "id": "b" })));
+        // Then each kept one is checked: the same sample, and nothing is drawn.
+        assert_eq!(first_asked(&mut app, &requests), ["a"]);
+        answer(&mut app, game("a", "a1"));
+        let samples = app.world().resource::<Samples>();
+        assert!(samples.drawing.is_none() && samples.tried.contains("a"));
+        let pictures = app.world().resource::<CardPictures>();
+        assert_eq!(pictures.drawn_of("a"), Some(shown), "the same image");
+        // Another sample: it is drawn again, what was kept shown until it is done.
+        assert_eq!(first_asked(&mut app, &requests), ["c"]);
+        answer(&mut app, game("c", "b2"));
+        let samples = app.world().resource::<Samples>();
+        assert_eq!(samples.drawing.as_ref().unwrap().game, "c");
+        assert!(samples.drawing.as_ref().unwrap().facts.is_some());
+        assert!(app.world().resource::<CardPictures>().has("c"));
+    }
+
+    #[test]
+    fn a_kept_picture_of_a_game_with_nothing_to_draw_now_is_taken_away() {
+        let folder = kept_pictures::tests::scratch("nothing");
+        let (mut app, requests) = keeping(&folder, SERVER, vec![def("a", None, &[])]);
+        keep_one(&mut app, &folder, SERVER, &game("a", "a1"));
+        assert_eq!(first_asked(&mut app, &requests), ["a"]);
+        assert!(app.world().resource::<CardPictures>().has("a"));
+        answer(&mut app, info(serde_json::json!({ "id": "a" })));
+        assert!(!app.world().resource::<CardPictures>().has("a"));
+    }
+
+    #[test]
+    fn another_servers_picture_is_never_shown_nor_one_of_another_wood() {
+        let folder = kept_pictures::tests::scratch("server");
+        let (mut app, requests) = keeping(&folder, "http://127.0.0.1:2", vec![def("a", None, &[])]);
+        keep_one(&mut app, &folder, SERVER, &game("a", "a1"));
+        first_asked(&mut app, &requests);
+        assert!(!app.world().resource::<CardPictures>().has("a"));
+        // Back on its own server it is, until the wood is another.
+        app.insert_resource(ready(SERVER, vec![def("a", None, &[])]));
+        first_asked(&mut app, &requests);
+        assert!(app.world().resource::<CardPictures>().has("a"));
+        app.insert_resource(BoardWood(crate::look::BOARD_WOODS[1]))
+            .insert_resource(Samples::default())
+            .insert_resource(CardPictures::default())
+            .insert_resource(ready(SERVER, vec![def("a", None, &[])]));
+        first_asked(&mut app, &requests);
+        assert!(!app.world().resource::<CardPictures>().has("a"));
     }
 
     /// Where a point falls in the picture of a camera.

@@ -321,6 +321,27 @@ pub fn all() -> impl Iterator<Item = (&'static str, &'static [u8])> {
         .chain(private.iter().map(|(f, bytes)| (f.as_str(), *bytes)))
 }
 
+/// A digest of every file of the private folder, made the first time it is asked for: not on
+/// the main thread.
+pub fn private_digest() -> String {
+    static DIGEST: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    DIGEST
+        .get_or_init(|| {
+            let files = PRIVATE.get().map(Vec::as_slice).unwrap_or_default();
+            digest(files.iter().map(|(f, bytes)| (f.as_str(), *bytes)))
+        })
+        .clone()
+}
+
+/// A digest of some files: their names and their bytes, in this order.
+fn digest<'a>(files: impl Iterator<Item = (&'a str, &'a [u8])>) -> String {
+    use crate::downloads::cache::sha256;
+    let each: Vec<String> = files
+        .map(|(f, bytes)| format!("{f:?} {}", sha256(bytes)))
+        .collect();
+    sha256(each.join("\n").as_bytes())
+}
+
 /// Whether this file is the private folder's.
 pub fn is_private(file: &str) -> bool {
     PRIVATE
@@ -750,6 +771,21 @@ mod tests {
         assert!(!new && std::ptr::eq(first, again));
         assert_eq!(text(name), Some("format = 1"));
         assert!(!all().any(|(f, _)| f == name), "not listed with ours");
+    }
+
+    #[test]
+    fn a_digest_of_files_changes_with_a_name_a_byte_and_a_file_more() {
+        let of = |files: &[(&str, &[u8])]| digest(files.iter().copied());
+        let one = of(&[("a", b"1")]);
+        assert_eq!(one, of(&[("a", b"1")]));
+        for other in [
+            of(&[]),
+            of(&[("b", b"1")]),
+            of(&[("a", b"2")]),
+            of(&[("a", b"1"), ("b", b"")]),
+        ] {
+            assert_ne!(one, other);
+        }
     }
 
     #[test]

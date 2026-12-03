@@ -1581,6 +1581,40 @@ setup) show each game in play, drawn by the client with its own models and mater
   minerals, the card faces) still holds one frame up by 0.2 to 0.65 s while its mipmaps are made
   (`textures.rs`), as opening that game would. So the fallback, a pipeline step, is not needed.
 
+#### Kept between starts (2026-12-03, #198)
+
+A picture drawn is kept on disk (`kept_pictures.rs`), and at the next start the gallery is filled
+from there before anything of a game is asked for, loaded or drawn. As decided on the issue:
+
+- **The key** is the file's name, a SHA-256 of all a picture depends on that is known before its
+  game's definition is asked for (`Facts`): the server's origin, the game and its version, the
+  program (its version, its file's length and time), the graphics card and driver, the wood, the
+  environment and the game's look as loaded, and, for a look of the private folder, a digest of all
+  that folder's files. A changed one is a miss. The graphics settings are not in it: a picture has
+  the defaults. Every update draws the gallery once; a hand-raised version would be forgotten.
+- **Shown at once and checked after.** The file holds a digest of the sample it was drawn from
+  (`sample_of`: the `GameInfo` the client reads, never the server's raw answer, of which an example
+  move changes each time). Each definition is asked for as before, one at a time; another sample is
+  drawn, and takes the old picture's place once done. Games with no kept picture come first. A game
+  the server deals anew for each request is drawn at each start, until the server has one sample
+  for it.
+- **The file** is a header (a digest over the key, the sample and the picture) and a PNG without
+  alpha (190 to 266 KB), in `<cache>/pictures`, written beside its place and moved there. It is
+  checked, its size too, before it is decoded, and deleted when it is not what was written. 64 MiB
+  are kept, what was used longest ago going first; clients may share the folder.
+- **Whose**: the origin is in the key, and a picture is looked for only for a game the list shows
+  and the client would draw, so a private game's is shown only where that game is offered; a game
+  whose look the server offers has none until that look is here, as before. The files stay after
+  signing out, as downloaded looks do: they show samples, nobody's game.
+- **Off the main thread**: reading, checking and decoding on a thread of its own, given to the cards
+  in batches; reading back by Bevy's `ReadbackOnce`; packing and writing on its I/O tasks.
+- **Measured** (a release build on the maintainer's GPU, a shared machine, under gamescope's headless
+  backend at 1280 × 720, 60 pictures of a loopback server's games, from the list being read): 18 to
+  20 s to fill the gallery before, 0.17 to 0.18 s from disk, and 3 s in all with each definition
+  checked and the two games dealt anew drawn. Most of the time before is not loading or compiling
+  but the frames each picture counts, one game at a time. The first game opened is no slower in
+  a way seen over the noise (`warm_boards` and `warm_cards` compile what it draws with).
+
 ### A board that is a picture, with areas of any outline (2026-12-01)
 
 A game whose positions are places on a picture (a map) can be drawn as that: its look says

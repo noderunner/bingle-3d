@@ -191,7 +191,7 @@ impl Cache {
         let Ok(entries) = fs::read_dir(self.dir.join("files")) else {
             return;
         };
-        let mut files: Vec<(SystemTime, u64, PathBuf)> = entries
+        let files: Vec<(SystemTime, u64, PathBuf)> = entries
             .flatten()
             .filter_map(|e| {
                 let meta = e.metadata().ok()?;
@@ -208,21 +208,27 @@ impl Cache {
             .filter_map(|sha| fs::metadata(self.file(sha)).ok())
             .map(|m| m.len())
             .sum();
-        let mut total = kept + files.iter().map(|(_, len, _)| len).sum::<u64>();
-        files.sort();
-        for (_, len, path) in files {
-            if total <= self.cap {
-                break;
-            }
-            if fs::remove_file(&path).is_ok() {
-                total -= len;
-            }
+        drop_oldest(files, kept, self.cap);
+    }
+}
+
+/// Deletes the files used longest ago (each when, how large and where) until what is left of
+/// them, beside so many bytes not to be deleted, is within the cap.
+pub(crate) fn drop_oldest(mut files: Vec<(SystemTime, u64, PathBuf)>, beside: u64, cap: u64) {
+    let mut total = beside + files.iter().map(|(_, len, _)| len).sum::<u64>();
+    files.sort();
+    for (_, len, path) in files {
+        if total <= cap {
+            break;
+        }
+        if fs::remove_file(&path).is_ok() {
+            total -= len;
         }
     }
 }
 
 /// A file's bytes, but no more than `limit` of them.
-fn read_at_most(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
+pub(crate) fn read_at_most(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
     File::open(path)?.take(limit + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > limit {
@@ -232,7 +238,7 @@ fn read_at_most(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
 }
 
 /// Marks a file as used now, which is what the cap drops by.
-fn touch(path: &Path) {
+pub(crate) fn touch(path: &Path) {
     if let Ok(f) = File::options().write(true).open(path) {
         let _ = f.set_modified(SystemTime::now());
     }
