@@ -230,6 +230,8 @@ pub(crate) enum Action {
     WatchBots(String),
     /// Watch a game being played.
     Watch(String),
+    /// Show once more what the others played since the player's last turn, or stop it.
+    ShowAgain,
     /// Play on without the look the server offers, which is still being fetched.
     SkipLook,
     /// Play this game against the server's bots.
@@ -1202,6 +1204,10 @@ fn on_activate(
     mut screen: ResMut<MainScreen>,
     mut list_scroll: Query<&mut ScrollPosition, With<ListArea>>,
     mut downloads: Option<ResMut<crate::downloads::Downloads>>,
+    (mut again, mut paced): (
+        Option<ResMut<crate::net::AgainRun>>,
+        Option<ResMut<crate::net::Paced>>,
+    ),
 ) {
     let Ok(action) = actions.get(activate.entity) else {
         return;
@@ -1241,6 +1247,11 @@ fn on_activate(
             },
         ),
         Action::Join(room_code) => watch(&net, &mut watching, Target::Join(room_code.clone())),
+        Action::ShowAgain => {
+            if let Some(again) = again.as_deref_mut() {
+                again.toggle(&net, &mut watching, paced.as_deref_mut());
+            }
+        }
         Action::Resign => match watching.resign {
             Resign::Confirming => resign(&net, &mut watching),
             _ => watching.resign = Resign::Confirming,

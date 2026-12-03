@@ -18,11 +18,14 @@
 //! A game's look from the server is fetched in the same loop, a range of a file at a time
 //! (`downloads::fetch`), whenever there is no request to answer.
 
+mod again;
 pub mod api;
 pub mod server_url;
 pub mod session;
 pub mod socket;
 pub mod tls;
+
+pub use again::AgainRun;
 
 use std::sync::Mutex;
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -218,6 +221,7 @@ impl Plugin for NetPlugin {
             .init_resource::<VoiceChat>()
             .init_resource::<Friends>()
             .init_resource::<Paced>()
+            .init_resource::<again::AgainRun>()
             .add_systems(PreUpdate, poll_network)
             .add_systems(
                 Update,
@@ -225,6 +229,7 @@ impl Plugin for NetPlugin {
                     (retry_later, refresh_now, refresh_games).run_if(on_main),
                     rewatch_later,
                     (show_the_rest, release_moves).chain(),
+                    (again::end_on_input, again::advance, ask_moves).chain(),
                 ),
             );
     }
@@ -242,6 +247,16 @@ pub enum Request {
     Watch { target: Target, watch: u64 },
     /// Read the watched game's state again (a move was missed).
     Reload { watch: u64 },
+    /// Read the watched game's moves (`GET …/moves`: the others' since the player's last are
+    /// marked from them).
+    Moves { watch: u64 },
+    /// Read the position after `ply` moves, for frame `frame` of *Show again* `run`.
+    StateAt {
+        watch: u64,
+        run: u64,
+        frame: usize,
+        ply: u64,
+    },
     /// What the seat on impulse may select after `made`. `asked_at` is the turn's, and comes
     /// back with the answer.
     Selections {
@@ -473,6 +488,16 @@ enum Reply {
     Reloaded {
         watch: u64,
         state: Box<GameState>,
+    },
+    Moves {
+        watch: u64,
+        result: Result<Vec<crate::moves::MoveRecord>, Problem>,
+    },
+    StateAt {
+        watch: u64,
+        run: u64,
+        frame: usize,
+        result: Result<Box<GameState>, Problem>,
     },
     WatchFailed {
         watch: u64,
@@ -1068,6 +1093,30 @@ fn handle(
                 Err(problem) => Reply::WatchFailed { watch, problem },
             })
         }
+        Request::Moves { watch } => {
+            let w = watching.as_ref().filter(|w| w.watch == watch)?;
+            Some(Reply::Moves {
+                watch,
+                result: session.moves(&w.room_code),
+            })
+        }
+        Request::StateAt {
+            watch,
+            run,
+            frame,
+            ply,
+        } => {
+            let w = watching.as_ref().filter(|w| w.watch == watch)?;
+            // As the player's own seat sees it, where a game keeps secrets from a seat.
+            let viewer = w.held.first().map(|(_, name)| name.as_str());
+            let result = session.state_at(&w.room_code, ply, viewer).map(Box::new);
+            Some(Reply::StateAt {
+                watch,
+                run,
+                frame,
+                result,
+            })
+        }
         Request::Selections {
             watch,
             asked_at,
@@ -1406,6 +1455,21 @@ fn take_event(
     show_events(watch, net, due);
 }
 
+/// Asks for the moves of a table that marks those since the player's last, once.
+fn ask_moves(net: Res<Net>, mut watch: ResMut<WatchStatus>) {
+    let id = watch.id;
+    let Some(table) = watch
+        .bypass_change_detection()
+        .table
+        .as_mut()
+        .filter(|t| t.wants_moves())
+    else {
+        return;
+    };
+    table.moves_asked = true;
+    net.send(Request::Moves { watch: id });
+}
+
 /// Shows the moves held back that are due.
 fn release_moves(
     net: Res<Net>,
@@ -1474,6 +1538,7 @@ pub fn poll_network(
     (mut downloads, appearances, mut samples): Looks,
     mut update: Option<ResMut<crate::update::panel::UpdateState>>,
     (mut paced, pace): (Option<ResMut<Paced>>, Option<Res<MovePace>>),
+    mut again: Option<ResMut<again::AgainRun>>,
 ) {
     let pace = pace.map_or(Pace::Off, |p| p.0);
     let on_login = screen.as_deref() == Some(&Screen::Login);
@@ -1512,6 +1577,26 @@ pub fn poll_network(
                     && table.reloaded(*state)
                 {
                     watch.set_changed();
+                }
+            }
+            Ok(Reply::Moves { watch: id, result }) if id == watch.id => match result {
+                Ok(list) => {
+                    if let Some(table) = watch.bypass_change_detection().table.as_mut() {
+                        table.set_moves(list);
+                        watch.set_changed();
+                    }
+                }
+                // Not asked for again: the last move is marked, as at a table of two.
+                Err(problem) => warn!("could not read the moves: {}", problem.message()),
+            },
+            Ok(Reply::StateAt {
+                watch: id,
+                run,
+                frame,
+                result,
+            }) if id == watch.id => {
+                if let Some(again) = again.as_mut() {
+                    again.arrived(run, frame, result);
                 }
             }
             Ok(Reply::WatchFailed { watch: id, problem }) if id == watch.id => {
@@ -1606,6 +1691,8 @@ pub fn poll_network(
                 Reply::Opened { .. }
                 | Reply::Event { .. }
                 | Reply::Reloaded { .. }
+                | Reply::Moves { .. }
+                | Reply::StateAt { .. }
                 | Reply::WatchFailed { .. }
                 | Reply::Selections { .. }
                 | Reply::Played { .. }
@@ -2238,6 +2325,281 @@ pub(crate) mod tests {
             made_for,
             played: Default::default(),
         })
+    }
+
+    /// A table of four seats with the moves listed as the server would: seat 2, Ana (1), seat 3,
+    /// Ana's answer to a reaction, seat 4, and seat 2's pass. Her last full turn is the second,
+    /// so three moves are marked.
+    fn council_app() -> (App, Receiver<Request>, Sender<Reply>) {
+        let (net, requests, replies) = Net::for_test_with_replies();
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<WatchStatus>()
+            .init_resource::<GameList>()
+            .init_resource::<NewGame>()
+            .init_resource::<Signing>()
+            .init_resource::<DirectCalling>()
+            .init_resource::<VoiceChat>()
+            .init_resource::<Friends>()
+            .init_resource::<Paced>()
+            .init_resource::<again::AgainRun>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .insert_resource(ServerStatus {
+                server: "http://127.0.0.1:8080".into(),
+                connection: Connection::Connecting,
+                notices: vec![],
+                retry_in: None,
+            })
+            .insert_resource(MovePace(Pace::Off))
+            .add_systems(PreUpdate, poll_network)
+            .add_systems(
+                Update,
+                (again::end_on_input, again::advance, ask_moves).chain(),
+            );
+        let mut table = four_seats();
+        table.state.move_seq = 6;
+        table.state.ply = 6;
+        table.state.state.cells.insert("live".into(), vec![]);
+        app.insert_resource(WatchStatus {
+            id: 3,
+            table: Some(table),
+            ..Default::default()
+        });
+        app.insert_resource(net);
+        (app, requests, replies)
+    }
+
+    fn listed() -> Vec<crate::moves::MoveRecord> {
+        let rec =
+            |ply: u64, seat: u32, from: &str, to: &str, reaction: bool| crate::moves::MoveRecord {
+                ply,
+                seat: Some(seat),
+                reaction,
+                parts: vec![crate::moves::Part {
+                    from: from.into(),
+                    to: to.into(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            };
+        vec![
+            rec(1, 2, "b1", "b2", false),
+            rec(2, 1, "a1", "a2", false),
+            rec(3, 3, "c1", "c2", false),
+            rec(4, 1, "a2", "a3", true),
+            rec(5, 4, "d1", "d2", false),
+            rec(6, 2, "", "", false),
+        ]
+    }
+
+    fn table_of(app: &App) -> Table {
+        app.world().resource::<WatchStatus>().table.clone().unwrap()
+    }
+
+    fn asked(requests: &Receiver<Request>) -> Vec<Request> {
+        requests.try_iter().collect()
+    }
+
+    fn toggle(app: &mut App) {
+        app.world_mut()
+            .run_system_once(
+                |net: Res<Net>,
+                 mut watch: ResMut<WatchStatus>,
+                 mut run: ResMut<again::AgainRun>| {
+                    run.toggle(&net, &mut watch, None)
+                },
+            )
+            .unwrap();
+    }
+
+    fn frame(ply: u64) -> GameState {
+        GameState {
+            status: "active".into(),
+            move_seq: ply,
+            ply,
+            impulse_seat: Some(3),
+            ..Default::default()
+        }
+    }
+
+    /// The moves are asked for once, and what is read marks the moves since the player's own.
+    #[test]
+    fn a_table_of_four_reads_its_moves_once_and_marks_those_since_the_players_own() {
+        let (mut app, requests, replies) = council_app();
+        app.update();
+        app.update();
+        assert_eq!(asked(&requests), [Request::Moves { watch: 3 }], "once");
+        // The list is a move longer than what is shown (one waits in the pace): it is cut.
+        let mut list = listed();
+        list.push(list[0].clone());
+        replies
+            .send(Reply::Moves {
+                watch: 3,
+                result: Ok(list),
+            })
+            .unwrap();
+        app.update();
+        let table = table_of(&app);
+        assert_eq!(table.moves.as_ref().map(Vec::len), Some(6));
+        let since = table.since();
+        assert_eq!(since.from, 2);
+        let seen: Vec<(usize, u32)> = since.list.iter().map(|m| (m.n, m.seat)).collect();
+        assert_eq!(seen, [(1, 3), (2, 4), (3, 2)], "her answer is none of them");
+        assert!(!table.marks_last_move());
+        // A failed read marks the last move, and is not asked again.
+        let (mut app, requests, replies) = council_app();
+        app.update();
+        asked(&requests);
+        replies
+            .send(Reply::Moves {
+                watch: 3,
+                result: Err(Problem::Unreachable("down".into())),
+            })
+            .unwrap();
+        app.update();
+        app.update();
+        assert!(asked(&requests).is_empty());
+        assert!(table_of(&app).since().list.is_empty());
+    }
+
+    /// Show again: the position after her turn is read, then shown; a click ends it and the game
+    /// is where it was; so does a move arriving live.
+    #[test]
+    fn show_again_shows_earlier_positions_and_a_click_or_a_live_move_ends_it() {
+        let (mut app, requests, replies) = council_app();
+        app.world_mut()
+            .resource_mut::<WatchStatus>()
+            .table
+            .as_mut()
+            .unwrap()
+            .set_moves(listed());
+        let live = table_of(&app);
+        toggle(&mut app);
+        // The first position is the one after her turn (two moves).
+        assert_eq!(
+            asked(&requests),
+            [Request::StateAt {
+                watch: 3,
+                run: 1,
+                frame: 0,
+                ply: 2
+            }]
+        );
+        assert_eq!(
+            table_of(&app).state,
+            live.state,
+            "nothing moves till it is read"
+        );
+        replies
+            .send(Reply::StateAt {
+                watch: 3,
+                run: 1,
+                frame: 0,
+                result: Ok(Box::new(frame(2))),
+            })
+            .unwrap();
+        app.update();
+        let shown = table_of(&app);
+        assert_eq!(shown.state.move_seq, 2, "the position after her turn");
+        assert!(
+            shown.since_marks().is_empty(),
+            "none of the moves since yet"
+        );
+        assert!(!shown.to_play());
+        assert!(
+            matches!(
+                asked(&requests)[..],
+                [Request::StateAt {
+                    frame: 1,
+                    ply: 3,
+                    ..
+                }]
+            ),
+            "the next is read ahead"
+        );
+        // A click ends it, and the game stands where it stood.
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Left);
+        app.update();
+        assert_eq!(table_of(&app), live);
+        assert!(!app.world().resource::<again::AgainRun>().is_on());
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .clear();
+
+        // Again, and a live move arrives during it.
+        toggle(&mut app);
+        asked(&requests);
+        replies
+            .send(Reply::StateAt {
+                watch: 3,
+                run: 2,
+                frame: 0,
+                result: Ok(Box::new(frame(2))),
+            })
+            .unwrap();
+        app.update();
+        assert_eq!(table_of(&app).state.move_seq, 2);
+        replies
+            .send(Reply::Event {
+                watch: 3,
+                event: played(7, 3, false),
+            })
+            .unwrap();
+        app.update();
+        let after = table_of(&app);
+        assert!(after.again.is_none());
+        assert_eq!(after.state.move_seq, 7, "the game, with the move");
+        assert!(!app.world().resource::<again::AgainRun>().is_on());
+        // The new move joined the marks as the next number.
+        assert_eq!(after.since().list.len(), 4);
+    }
+
+    /// The button that started a run also ends it, and a position that cannot be read ends it.
+    #[test]
+    fn the_button_ends_what_it_started_and_a_failed_read_ends_the_run() {
+        let (mut app, requests, replies) = council_app();
+        app.world_mut()
+            .resource_mut::<WatchStatus>()
+            .table
+            .as_mut()
+            .unwrap()
+            .set_moves(listed());
+        let live = table_of(&app);
+        // A move being built (her turn is on): it waits, and is hers again.
+        app.world_mut().resource_mut::<WatchStatus>().turn = Some(Turn::new(6));
+        toggle(&mut app);
+        assert!(
+            app.world().resource::<WatchStatus>().turn.is_none(),
+            "nothing is offered meanwhile"
+        );
+        toggle(&mut app);
+        assert_eq!(
+            app.world()
+                .resource::<WatchStatus>()
+                .turn
+                .as_ref()
+                .map(|t| t.asked_at),
+            Some(6),
+            "her pending move survives"
+        );
+        assert_eq!(table_of(&app), live, "the second press ends it");
+        assert!(!app.world().resource::<again::AgainRun>().is_on());
+        asked(&requests);
+        toggle(&mut app);
+        replies
+            .send(Reply::StateAt {
+                watch: 3,
+                run: 2,
+                frame: 0,
+                result: Err(Problem::Unreachable("down".into())),
+            })
+            .unwrap();
+        app.update();
+        assert!(!app.world().resource::<again::AgainRun>().is_on());
+        assert_eq!(table_of(&app), live);
     }
 
     /// The moves arrive together (Ana's and the three bots' replies, as the server sends them

@@ -285,6 +285,9 @@ fn table_of(info: GameInfo, position: Position) -> Table {
         timed_seq: 0,
         bots: Vec::new(),
         seq: None,
+        moves: None,
+        moves_asked: false,
+        again: None,
     }
 }
 
@@ -691,7 +694,7 @@ mod tests {
             connection: Connection::Ready(crate::net::session::Snapshot {
                 server: server.into(),
                 version: "1".into(),
-                api_version: "1.45.0".into(),
+                api_version: "1.47.0".into(),
                 defs,
                 games: vec![],
                 own: vec![],

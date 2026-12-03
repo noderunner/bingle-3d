@@ -1900,7 +1900,12 @@ fn sync_board(
         &taken,
     );
     for (mut t, mut vis) in &mut marks {
-        match table.last_move.as_ref().and_then(|c| layout.centres.get(c)) {
+        match table
+            .last_move
+            .as_ref()
+            .filter(|_| table.marks_last_move())
+            .and_then(|c| layout.centres.get(c))
+        {
             Some(centre) => {
                 t.translation = *centre + Vec3::Y * (kit.surface + 0.0005);
                 *vis = Visibility::Inherited;

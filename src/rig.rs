@@ -709,6 +709,7 @@ mod tests {
             color: color.into(),
             from: from.into(),
             to: to.into(),
+            ..Default::default()
         };
         let m = |p: &Played| moments(p, &board, has);
         // A move: the piece where it went, of its kind and color.

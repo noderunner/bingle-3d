@@ -66,7 +66,7 @@ being changed:
 | JSON | `serde` structs written by hand for the parts of the API we use, tolerant of unknown fields | The API adds fields often; we should not break when it does |
 | Picking | Bevy's built-in picking | Clicks become gestures; gestures narrow the legal selections |
 | Config | `config.toml` in the platform's config directory (server, trusted fingerprints) and `keys.toml` beside it (a guest key per server, owner-only on Linux) | Same places on Linux (XDG) and Windows (`%APPDATA%`); the config can be shared without giving a guest away; a file that cannot be read is reported and never overwritten |
-| API types | checked against the JSON Schema Bingle publishes (`schema/bingle-api-1.45.0.schema.json`): a test builds the smallest and the fullest message the schema allows and reads both | Catches a field that is renamed, required or retyped when the schema is updated |
+| API types | checked against the JSON Schema Bingle publishes (`schema/bingle-api-1.47.0.schema.json`): a test builds the smallest and the fullest message the schema allows and reads both | Catches a field that is renamed, required or retyped when the schema is updated |
 | Voice | `rtc` (webrtc-rs's sans-I/O stack, on *ring*) and `rusty-opus`, on a thread of its own; devices through `cpal`; echo cancellation through `sonora` | Speaks what browsers speak with no async runtime and no aws-lc-rs; sound must leave every 20 ms, which the network thread's blocking calls cannot promise (decision 7) |
 | Text | Fira Sans (SIL OFL), compiled into the binary | Bevy's built-in font is ASCII only, and game names are not ("Hex (11×11)") |
 | Assets | Made by Blender 5.3, run headless from Python scripts (`assets-src/`), from CC0 sources listed with their hashes; the results committed in `assets/` and compiled into the binary | Scripts can be read, reviewed and run again by a person or an agent; a `.blend` file cannot. CC0 ships with no conditions (decision 8) |
@@ -1319,6 +1319,33 @@ look of its own:
   *At once*, nor at a table the pace does not govern, nor for a table just opened or read
   again; no zone's name or caption is read, so a game needs no entry in its look. A `row` shows what a seat has
   taken. A card the client may not know shows its back from both sides.
+- **The moves since the player's last turn** (#146, Bingle's #449 and `docs/ui.md`, API 1.46's
+  `reaction`): at a table of three or more seats a seated player sees every move the others
+  played since their own last full turn, in the order played, and can have them shown again.
+  The boundary, the numbering and the fallback are the web page's, as built: a move is the
+  player's turn when it is theirs, they chose it, and it answered no reaction (`auto`,
+  `auto_play`, and the server's `reaction` say otherwise, so an answer to a reaction does not
+  clear the marks, after a reload either); only the other seats' moves are marked, numbered
+  from one, a move with no square (a pass, a card) taking its number and showing nowhere; with
+  none, the last move is marked as before (a table of two, a spectator, a game against
+  oneself, a game whose moves could not be read). The marks come from what the moves say
+  (`from`, `to` or `path`, `aim`, of every selection), not from comparing positions: the list
+  is read once (`GET …/moves`, `moves.rs`, which #197's history reads too) and each move
+  shown joins it (`Table::moves`). Each marked square has a ring in the seat's paint and a
+  plate with the number, its rim in the seat's paint (not by paint alone), up to three plates
+  side by side where more moves touched it (`since_marks.rs`); the plate floats over what
+  stands there and turns to whoever looks (a headset's eye too), as the counts do. *Show
+  again* (a button in the panel, with its words: there are no tooltips to carry an icon) draws
+  the position after the player's turn and then after each of those moves
+  (`GET …/state?at_ply=`, as the player's own view, one read ahead), at the pace's gap between
+  impulses (*Normal* at *At once*, no cap), over the game, which waits unchanged in
+  `Table::again`; nothing is offered to play meanwhile, a click or a key, a move shown, a
+  reload or another game ends it. **Not done:** arcs for the moves (the jump arcs draw only
+  the move being built), a spoken text (the client has no screen-reader layer), a setting to
+  turn the marks off (the client has no *Highlight last move* setting), and a table drawn by
+  a game's own page module (not a thing here). A table that draws no board (cards) has the
+  button and no marks; it redraws its cards at each frame. Older servers (before API 1.46)
+  are refused, as for any newer API.
 - **A click on a card of the hand plays it** (`[cards] play`: the look's choice, then the
   card's kind; the game says whether that plays, discards or passes it). The cards that may be
   played stand a little out of the fan while not all may be, and the one under the pointer

@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 use std::time::Instant;
 
 use crate::clock::Timing;
+use crate::moves::{self, MoveRecord, Since, SquareMarks};
 use crate::net::api::{BotInfo, Event, Game, GameInfo, GameSeat, GameState, Played};
 use crate::net::session::Opened;
 
@@ -62,6 +63,27 @@ pub struct Table {
     /// (`state.move_seq`), of which each may be several selections. Until the socket says,
     /// taken to be the same.
     pub seq: Option<u64>,
+    /// The moves played so far, one for each impulse, as far as the position shown: read from
+    /// the server (`GET …/moves`) and then added to as each move is shown (`moves.rs`). None
+    /// until read, or where it could not be (a table of fewer than three seats never reads it).
+    pub moves: Option<Vec<MoveRecord>>,
+    /// The moves were asked for, so they are not asked for again until they are known to be
+    /// out of date.
+    pub moves_asked: bool,
+    /// *Show again* is on: the position shown is an earlier one, and the game's own is kept here.
+    pub again: Option<Again>,
+}
+
+/// *Show again* (Bingle's `docs/ui.md`): the table draws the position at the end of the player's
+/// last turn, then the one after each move the others played since, and nothing of the game
+/// changes: the game's own position waits here, and is put back when it ends.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Again {
+    live: Box<GameState>,
+    last_move: Option<String>,
+    played: Option<(u64, Played)>,
+    /// How many of the moves since have been shown; none until the first frame is.
+    pub shown: Option<usize>,
 }
 
 /// What an event did.
@@ -97,10 +119,17 @@ impl Table {
             played: None,
             bots: opened.bots,
             seq: None,
+            moves: None,
+            moves_asked: false,
+            again: None,
         }
     }
 
     pub fn apply(&mut self, event: &Event) -> Step {
+        // The game moved on, or was changed: what is shown is the game's again.
+        if !matches!(event, Event::Joined { .. } | Event::Other(_)) {
+            self.end_again();
+        }
         let have = self.seq.unwrap_or(self.state.move_seq);
         match event {
             // The socket's own count of selections. More than the state read was taken to
@@ -120,13 +149,19 @@ impl Table {
                 Step::Reload
             }
             Event::Move {
-                seq, state, played, ..
+                seq,
+                state,
+                played,
+                by,
+                made_for,
+                impulse,
             } => {
                 self.seq = Some(*seq);
                 // Read before the event came, the state may be ahead of it already.
                 if state.move_seq < self.state.move_seq {
                     return Step::Unchanged;
                 }
+                self.note_move(*by, *made_for, *impulse, played);
                 self.arrived(*seq, state);
                 self.last_move = arrived(&self.state, state);
                 self.played = Some((*seq, played.clone()));
@@ -134,12 +169,15 @@ impl Table {
                 Step::Changed
             }
             Event::State {
+                reason,
                 state,
                 seats,
                 lobby,
                 host_seat,
-                ..
             } => {
+                // An undo takes moves away, whatever their number: the list is read again.
+                let undone =
+                    state.move_seq < self.state.move_seq || reason.to_lowercase().contains("undo");
                 self.timed(state);
                 self.state = state.clone();
                 // A seat taken, changed or given up. The event does not say which seat is this
@@ -166,6 +204,14 @@ impl Table {
                 self.game.status = state.status.clone();
                 self.game.lobby = *lobby;
                 self.game.host_seat = *host_seat;
+                if undone
+                    || self
+                        .moves
+                        .as_ref()
+                        .is_some_and(|m| m.len() as u64 > state.move_seq + 1)
+                {
+                    self.forget_moves();
+                }
                 // An undo or a new seat: the last move is no longer certain.
                 self.last_move = None;
                 self.played = None;
@@ -213,13 +259,151 @@ impl Table {
 
     /// The state read again after [`Step::Reload`].
     pub fn reloaded(&mut self, state: GameState) -> bool {
+        self.end_again();
         if state.move_seq < self.state.move_seq || state == self.state {
             return false;
         }
+        // What was missed is missing from the moves too.
+        self.forget_moves();
         self.timed(&state);
         self.state = state;
         self.last_move = None;
         self.played = None;
+        true
+    }
+
+    /// The moves to be read again.
+    fn forget_moves(&mut self) {
+        self.moves = None;
+        self.moves_asked = false;
+    }
+
+    /// Whether the moves are to be asked for: a table of three or more seats marks the moves
+    /// since the player's last (a table of fewer does not), and has not got them.
+    pub fn wants_moves(&self) -> bool {
+        self.moves.is_none() && !self.moves_asked && self.info.seats.len() >= 3
+    }
+
+    /// The moves as the server listed them: those up to the position shown are kept, since the
+    /// rest are still to be shown (`pace.rs`) and arrive as events. A list shorter than the
+    /// position says moves it does not have: it is not used (marks fall back to the last move).
+    pub fn set_moves(&mut self, mut list: Vec<MoveRecord>) {
+        let shown = self
+            .again
+            .as_ref()
+            .map_or(&self.state, |a| &a.live)
+            .move_seq as usize;
+        list.truncate(shown);
+        self.moves = (list.len() == shown).then_some(list);
+    }
+
+    /// A selection of the move `impulse` is shown: it joins the moves held. A gap says the list
+    /// is out of date.
+    fn note_move(&mut self, by: Option<u32>, made_for: bool, impulse: u64, played: &Played) {
+        let Some(list) = self.moves.as_mut() else {
+            return;
+        };
+        let record = MoveRecord {
+            ply: impulse,
+            seat: by,
+            auto: made_for,
+            auto_play: false,
+            reaction: played.reaction,
+            parts: vec![moves::Part {
+                from: played.from.clone(),
+                to: played.to.clone(),
+                path: played.path.clone(),
+                aim: played.aim.clone(),
+            }],
+        };
+        if !moves::push_selection(list, record) {
+            self.forget_moves();
+        }
+    }
+
+    /// The seats this client holds, when it holds exactly one: the viewer whose turns the
+    /// moves since are counted from. A game against oneself has none.
+    fn viewer(&self) -> Option<u32> {
+        let mut mine = self.game.seats.iter().filter(|s| s.yours);
+        let first = mine.next()?.seat;
+        mine.next().is_none().then_some(first)
+    }
+
+    /// The moves the other seats played since this client's own last full turn, in the order
+    /// played (`moves::since`), for a table of three or more seats, where the moves are known.
+    /// Empty for a spectator, a table of one or two seats, a game against oneself, or moves not
+    /// read: then only the last move is marked, as it always was.
+    pub fn since(&self) -> Since {
+        match (&self.moves, self.viewer()) {
+            (Some(list), Some(me)) if self.info.seats.len() >= 3 => moves::since(list, &[me]),
+            _ => Since::default(),
+        }
+    }
+
+    /// The squares marked with the moves since, as many as *Show again* has shown, with each
+    /// move's number and seat. Empty when there are none (the last move is marked then).
+    pub fn since_marks(&self) -> Vec<SquareMarks> {
+        let since = self.since();
+        let shown = self
+            .again
+            .as_ref()
+            .and_then(|a| a.shown)
+            .unwrap_or(since.list.len());
+        since.marks(shown)
+    }
+
+    /// Whether the last move is marked by its own mark: not while the moves since the player's
+    /// last are, which carry every move's.
+    pub fn marks_last_move(&self) -> bool {
+        self.since().list.is_empty()
+    }
+
+    /// *Show again* begins: the game's own position is set aside, and the frames come one by
+    /// one (`show_frame`). The frames to read, none when there is nothing to show again or it
+    /// is on already.
+    pub fn begin_again(&mut self) -> Vec<u64> {
+        let since = self.since();
+        if self.again.is_some() || since.list.is_empty() {
+            return Vec::new();
+        }
+        self.again = Some(Again {
+            live: Box::new(self.state.clone()),
+            last_move: self.last_move.clone(),
+            played: self.played.clone(),
+            shown: None,
+        });
+        since.frames()
+    }
+
+    /// Frame `k` is shown: the position read for it (with the game's own end, if it ended), and
+    /// the marks of the first `k` moves since.
+    pub fn show_frame(&mut self, k: usize, mut frame: GameState) {
+        let Some(again) = self.again.as_mut() else {
+            return;
+        };
+        // The game's own timing and end; only the position, the seat to move and the count
+        // of moves are earlier.
+        frame.status = again.live.status.clone();
+        frame.winner_seat = again.live.winner_seat;
+        frame.end_reason = again.live.end_reason.clone();
+        frame.clock = again.live.clock.clone();
+        frame.impulse_deadline = again.live.impulse_deadline.clone();
+        again.shown = Some(k);
+        self.state = frame;
+        self.last_move = None;
+        self.played = None;
+    }
+
+    /// *Show again* ends: the game's own position is shown again. False when it was not on.
+    pub fn end_again(&mut self) -> bool {
+        let Some(again) = self.again.take() else {
+            return false;
+        };
+        if again.shown.is_some() {
+            self.state = *again.live;
+            self.last_move = again.last_move;
+            self.played = again.played;
+        }
         true
     }
 
@@ -265,7 +449,9 @@ impl Table {
 
     /// The game is waiting for this client's seat.
     pub fn to_play(&self) -> bool {
-        self.state.status == "active"
+        // Nothing is offered while an earlier position is shown.
+        self.again.is_none()
+            && self.state.status == "active"
             && self
                 .yours()
                 .is_some_and(|s| self.state.impulse_seat == Some(s.seat))
@@ -842,5 +1028,235 @@ mod tests {
         assert_eq!(ahead.apply(&selection(5, 3, &[])), Step::Unchanged);
         assert_eq!(ahead.state.move_seq, 4);
         assert_eq!(ahead.seq, Some(5));
+    }
+
+    /// A table of three seats, the first this client's, whose position is after `move_seq`
+    /// moves, with the moves read as `list` says.
+    fn council(move_seq: u64, list: &[(u32, &str, &str)]) -> Table {
+        let mut t = table(move_seq);
+        t.info.seats.push(SeatDef {
+            seat: 3,
+            color: "green".into(),
+            label: "Green".into(),
+            colors: vec![],
+        });
+        t.set_moves(
+            list.iter()
+                .enumerate()
+                .map(|(i, (seat, from, to))| crate::moves::MoveRecord {
+                    ply: i as u64 + 1,
+                    seat: Some(*seat),
+                    parts: vec![crate::moves::Part {
+                        from: (*from).into(),
+                        to: (*to).into(),
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                })
+                .collect(),
+        );
+        t
+    }
+
+    /// The whole of move `ply`, by `seat`, as an event says it.
+    fn by(ply: u64, seat: u32, from: &str, to: &str, reaction: bool) -> Event {
+        Event::Move {
+            by: Some(seat),
+            impulse: ply,
+            made_for: false,
+            played: Played {
+                from: from.into(),
+                to: to.into(),
+                reaction,
+                ..Default::default()
+            },
+            seq: ply,
+            state: state(ply, &[(to, "red")]),
+        }
+    }
+
+    fn numbered(t: &Table) -> Vec<(String, Vec<(usize, u32)>)> {
+        t.since_marks()
+            .into_iter()
+            .map(|m| (m.square, m.moves))
+            .collect()
+    }
+
+    #[test]
+    fn the_moves_since_the_players_own_are_marked_in_the_order_played() {
+        // Ana (seat 1) moved, then seats 2 and 3 played twice between them.
+        let mut t = council(
+            4,
+            &[
+                (1, "a1", "a2"),
+                (2, "b1", "b2"),
+                (3, "c1", "c2"),
+                (2, "b2", "b3"),
+            ],
+        );
+        assert_eq!(t.since().from, 1);
+        assert_eq!(
+            numbered(&t),
+            [
+                ("b1".to_string(), vec![(1, 2)]),
+                ("b2".to_string(), vec![(1, 2), (3, 2)]),
+                ("c1".to_string(), vec![(2, 3)]),
+                ("c2".to_string(), vec![(2, 3)]),
+                ("b3".to_string(), vec![(3, 2)]),
+            ],
+            "a square two moves touched lists both, each with its seat"
+        );
+        assert!(!t.marks_last_move(), "they carry the last one too");
+        // A move shown after joins them, as the next number.
+        assert_eq!(t.apply(&by(5, 3, "c2", "c3", false)), Step::Changed);
+        assert_eq!(numbered(&t).last().unwrap().1, vec![(4, 3)]);
+        // Her own move clears them, and the last move is marked alone, as before.
+        assert_eq!(t.apply(&by(6, 1, "a2", "a3", false)), Step::Changed);
+        assert!(t.since().list.is_empty() && numbered(&t).is_empty());
+        assert!(t.marks_last_move());
+        assert_eq!(t.last_move.as_deref(), Some("a3"));
+    }
+
+    #[test]
+    fn an_answer_to_a_reaction_does_not_clear_the_marks_and_is_never_marked() {
+        let mut t = council(3, &[(1, "a1", "a2"), (2, "b1", "b2"), (3, "c1", "c2")]);
+        assert_eq!(t.apply(&by(4, 1, "a2", "a3", true)), Step::Changed);
+        assert_eq!(t.since().from, 1, "her answer was no turn of hers");
+        let seats: Vec<u32> = t.since().list.iter().map(|m| m.seat).collect();
+        assert_eq!(seats, [2, 3], "and it is not one of the others'");
+        // The same move listed (a reload, a page opened later) says the same, as the server
+        // works `reaction` out for the list as for the event.
+        let mut listed = t.moves.clone().unwrap();
+        assert!(listed[3].reaction);
+        t.set_moves(std::mem::take(&mut listed));
+        assert_eq!(t.since().from, 1);
+    }
+
+    #[test]
+    fn where_the_moves_are_not_known_or_not_marked_the_last_move_is_marked_as_before() {
+        // Not read (an older table, a failed call): the position's own last move.
+        let mut t = council(2, &[]);
+        t.moves = None;
+        assert!(t.wants_moves());
+        t.apply(&by(3, 2, "b1", "b2", false));
+        assert!(t.since().list.is_empty() && t.marks_last_move());
+        assert_eq!(t.last_move.as_deref(), Some("b2"));
+        // A list shorter than the position is not trusted.
+        t.moves_asked = true;
+        t.set_moves(vec![]);
+        assert!(
+            t.moves.is_none() && !t.wants_moves(),
+            "marks fall back, no asking again"
+        );
+        // A table of two seats, and a spectator, mark the last move alone.
+        let mut two = table(2);
+        two.set_moves(vec![
+            crate::moves::MoveRecord {
+                ply: 1,
+                seat: Some(2),
+                ..Default::default()
+            };
+            2
+        ]);
+        assert!(two.since().list.is_empty(), "two seats");
+        assert!(!two.wants_moves());
+        let mut watcher = council(2, &[(2, "b1", "b2"), (3, "c1", "c2")]);
+        watcher.game.seats.iter_mut().for_each(|s| s.yours = false);
+        assert!(watcher.since().list.is_empty(), "no seat of one's own");
+    }
+
+    #[test]
+    fn a_gap_or_an_undo_asks_for_the_moves_again() {
+        let mut t = council(2, &[(2, "b1", "b2"), (3, "c1", "c2")]);
+        // Move 3 is missing: the list is not trusted, and is asked for again.
+        t.moves_asked = true;
+        let mut skipping = by(5, 2, "b2", "b3", false);
+        if let Event::Move { seq, state, .. } = &mut skipping {
+            (*seq, state.move_seq) = (3, 3);
+        }
+        assert_eq!(t.apply(&skipping), Step::Changed);
+        assert!(t.moves.is_none() && !t.moves_asked && t.wants_moves());
+        // An undo takes moves away.
+        let mut t = council(3, &[(2, "b1", "b2"), (3, "c1", "c2"), (2, "b2", "b3")]);
+        let undone = Event::State {
+            reason: "undo".into(),
+            state: state(1, &[("b2", "red")]),
+            seats: vec![],
+            lobby: false,
+            host_seat: None,
+        };
+        t.apply(&undone);
+        assert!(t.wants_moves());
+        // Even one move taken back, which leaves the list only one too long.
+        let mut t = council(3, &[(2, "b1", "b2"), (3, "c1", "c2"), (2, "b2", "b3")]);
+        t.apply(&Event::State {
+            reason: "undo".into(),
+            state: state(2, &[("b2", "red")]),
+            seats: vec![],
+            lobby: false,
+            host_seat: None,
+        });
+        assert!(t.wants_moves());
+    }
+
+    #[test]
+    fn show_again_draws_earlier_positions_and_leaves_the_game_where_it_stands() {
+        let mut t = council(
+            5,
+            &[
+                (1, "a1", "a2"),
+                (2, "b1", "b2"),
+                (3, "c1", "c2"),
+                (2, "b2", "b3"),
+                (3, "c2", "c3"),
+            ],
+        );
+        let live = t.clone();
+        let frames = t.begin_again();
+        assert_eq!(
+            frames,
+            [1, 2, 3, 4, 5],
+            "the position after her turn, then each move"
+        );
+        assert!(t.begin_again().is_empty(), "already on");
+        // Nothing changes until the first frame is read; the marks stay.
+        assert_eq!(t.state, live.state);
+        assert_eq!(t.since_marks().len(), live.since_marks().len());
+        t.show_frame(0, state(1, &[("a2", "red")]));
+        assert_eq!(t.state.move_seq, 1);
+        assert!(t.since_marks().is_empty(), "no move since yet");
+        assert!(!t.to_play(), "nothing is offered meanwhile");
+        t.show_frame(2, state(3, &[("c2", "red")]));
+        assert_eq!(
+            t.since_marks()
+                .iter()
+                .map(|m| m.square.as_str())
+                .collect::<Vec<_>>(),
+            ["b1", "b2", "c1", "c2"]
+        );
+        // The game's own end is kept: a frame is only an earlier position.
+        assert_eq!(t.state.status, live.state.status);
+        // Ended, the table is as it was: position, last move, moves.
+        assert!(t.end_again());
+        assert_eq!(t, live);
+        assert!(!t.end_again());
+    }
+
+    #[test]
+    fn a_move_arriving_during_show_again_ends_it_and_is_shown_on_the_game() {
+        let mut t = council(3, &[(1, "a1", "a2"), (2, "b1", "b2"), (3, "c1", "c2")]);
+        t.begin_again();
+        t.show_frame(0, state(1, &[("a2", "red")]));
+        assert_eq!(t.apply(&by(4, 2, "b2", "b3", false)), Step::Changed);
+        assert!(t.again.is_none());
+        assert_eq!(t.state.move_seq, 4, "the game's, with the new move");
+        assert_eq!(numbered(&t).last().unwrap().1, vec![(3, 2)]);
+        // Read again, or the game changed: the same.
+        let mut r = council(3, &[(1, "a1", "a2"), (2, "b1", "b2"), (3, "c1", "c2")]);
+        r.begin_again();
+        r.show_frame(1, state(2, &[]));
+        r.reloaded(state(3, &[("zz", "red")]));
+        assert!(r.again.is_none());
+        assert_eq!(r.state.move_seq, 3);
     }
 }

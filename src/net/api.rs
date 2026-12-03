@@ -28,10 +28,12 @@ use serde::{Deserialize, Deserializer, Serialize};
 /// which the client's own update checks (`update::offer`), and 1.38 the details a view gives of
 /// a seat, each by its kind (`Position::view_details`, Bingle's ADR 0172), and 1.42 the games no
 /// longer offered for a new game (`GameDef::withdrawn`, Bingle's ADR 0177), and 1.45 where a
-/// finished trick was played and who took it (`Position::finished_tricks`, ADR 0182).
+/// finished trick was played and who took it (`Position::finished_tricks`, ADR 0182), and 1.46
+/// that a move says it answered a reaction of its seat (`reaction`, [`Played::reaction`]). 1.47
+/// added the bot reports, which this client does not read.
 pub const API_VERSION: Version = Version {
     major: 1,
-    minor: 45,
+    minor: 47,
     patch: 0,
 };
 
@@ -1741,6 +1743,11 @@ pub struct Played {
     pub color: String,
     pub from: String,
     pub to: String,
+    /// The positions a jump went through, and the one aimed at, as the event says (`moves.rs`).
+    pub path: Vec<String>,
+    pub aim: String,
+    /// The move answered a reaction of its seat (API 1.46).
+    pub reaction: bool,
 }
 
 impl Played {
@@ -1752,6 +1759,9 @@ impl Played {
             color: text("color"),
             from: text("from"),
             to: text("to"),
+            path: crate::moves::texts(&data["path"]),
+            aim: text("aim"),
+            reaction: data["reaction"].as_bool().unwrap_or(false),
         }
     }
 }
@@ -1919,12 +1929,12 @@ mod tests {
     #[test]
     fn a_server_must_share_the_major_and_have_at_least_the_minor() {
         use Compatibility::*;
-        assert_eq!(compatibility(Some("1.45.0")), Compatible);
-        assert_eq!(compatibility(Some("1.46.2")), Compatible);
+        assert_eq!(compatibility(Some("1.47.0")), Compatible);
+        assert_eq!(compatibility(Some("1.47.2")), Compatible);
         assert_eq!(
-            compatibility(Some("1.44.2")),
-            ServerTooOld(Some("1.44.2".into())),
-            "1.44 does not say where a finished trick was played"
+            compatibility(Some("1.45.2")),
+            ServerTooOld(Some("1.45.2".into())),
+            "1.45 does not say that a move answered a reaction"
         );
         assert_eq!(
             compatibility(Some("1.41.0")),
@@ -2127,7 +2137,7 @@ mod tests {
         assert!(Event::parse("not json").is_err());
     }
 
-    const SCHEMA: &str = include_str!("../../schema/bingle-api-1.45.0.schema.json");
+    const SCHEMA: &str = include_str!("../../schema/bingle-api-1.47.0.schema.json");
 
     fn schema() -> Value {
         serde_json::from_str(SCHEMA).expect("the schema is JSON")
@@ -2313,6 +2323,34 @@ mod tests {
             read,
             [API_VERSION.major, API_VERSION.minor, API_VERSION.patch]
         );
+    }
+
+    /// What a move event says of where it went, and that it answered a reaction (API 1.46), is
+    /// read as a listed move says it.
+    #[test]
+    fn a_move_event_says_its_squares_and_whether_it_answered_a_reaction() {
+        let text = r#"{"type":"move","data":{"seq":9,"status":"active","ply":5,"seat":3,
+            "ends_impulse":true,"from":"a1","to":"c3","path":["b2","c3"],"aim":"d4",
+            "reaction":true,"auto":true,"state":{"cells":{}}}}"#;
+        let Event::Move {
+            by,
+            made_for,
+            played,
+            ..
+        } = Event::parse(text).unwrap()
+        else {
+            panic!("a move");
+        };
+        assert_eq!(by, Some(3));
+        assert!(made_for, "declined for the seat");
+        assert_eq!(played.path, ["b2", "c3"]);
+        assert_eq!(played.aim, "d4");
+        assert!(played.reaction);
+        let plain = r#"{"type":"move","data":{"seq":1,"status":"active","state":{"cells":{}}}}"#;
+        let Event::Move { played, .. } = Event::parse(plain).unwrap() else {
+            panic!("a move");
+        };
+        assert!(!played.reaction && played.path.is_empty() && played.aim.is_empty());
     }
 
     #[test]
