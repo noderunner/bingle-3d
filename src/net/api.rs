@@ -1671,6 +1671,15 @@ pub struct ChatLine {
     pub server: bool,
 }
 
+/// What a move did, as the game narrated it (`GET /api/games/{code}/history`, which Bingle's
+/// schema does not list). A server's words: shown through `chat::clean`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct HistoryEntry {
+    pub ply: u64,
+    #[serde(default)]
+    pub lines: Vec<String>,
+}
+
 /// `POST /api/games/{code}/chat`'s body.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ChatRequest {
@@ -1779,6 +1788,8 @@ pub struct Played {
     pub aim: String,
     /// The move answered a reaction of its seat (API 1.46).
     pub reaction: bool,
+    /// The server's notation of the selection.
+    pub notation: String,
 }
 
 impl Played {
@@ -1793,6 +1804,7 @@ impl Played {
             path: crate::moves::texts(&data["path"]),
             aim: text("aim"),
             reaction: data["reaction"].as_bool().unwrap_or(false),
+            notation: text("notation"),
         }
     }
 }

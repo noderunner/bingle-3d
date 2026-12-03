@@ -149,6 +149,13 @@ read. It shares its place with the friends panel: opening one closes the other. 
 with the game. Letters the client's font lacks (emoji, Arabic, Chinese) are empty boxes, and there
 is no chat in a headset yet.
 
+*History* on the game's panel, or H, lists the game's moves on the right, in place of the chat. A
+move chosen is shown on the table as the position after it, which the panel says is *not the game
+now*; *Earlier*, *Later* and *Now* (Page Up, Page Down, End; Esc also returns) go through them.
+The game goes on meanwhile, nothing can be played, and a move you were building is there again
+when you return. A game that tells its story has the chosen move's under the list. In a headset
+there are only the steps. `--at-ply 12` opens a game there.
+
 Signed in, *Call* beside a friend who is online rings them, in the client or on Bingle's web page;
 the call shows at the top of the friends panel, with *Answer* and *Decline* when somebody rings
 you, and *Mute* and *Hang up* while you talk. It uses your default microphone and speaker. What

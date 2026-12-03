@@ -70,13 +70,17 @@ pub struct Table {
     /// The moves were asked for, so they are not asked for again until they are known to be
     /// out of date.
     pub moves_asked: bool,
-    /// *Show again* is on: the position shown is an earlier one, and the game's own is kept here.
+    /// An earlier position is shown (*Show again*, or a move of the history), and the game's own
+    /// is kept here.
     pub again: Option<Again>,
 }
 
 /// *Show again* (Bingle's `docs/ui.md`): the table draws the position at the end of the player's
 /// last turn, then the one after each move the others played since, and nothing of the game
 /// changes: the game's own position waits here, and is put back when it ends.
+///
+/// The same holds for a move looked at in the history (`look`), but that the game goes on under
+/// it: events change the position that waits here, and the old one stays on the table.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Again {
     live: Box<GameState>,
@@ -84,6 +88,14 @@ pub struct Again {
     played: Option<(u64, Played)>,
     /// How many of the moves since have been shown; none until the first frame is.
     pub shown: Option<usize>,
+    /// The history's: the position after the move looked at is shown, rather than a frame of
+    /// *Show again*.
+    pub look: bool,
+}
+
+/// The history's position as taken off the table: the move it is after, if it was shown.
+struct Look {
+    shown: Option<(u64, GameState)>,
 }
 
 /// What an event did.
@@ -125,7 +137,21 @@ impl Table {
         }
     }
 
+    /// What an event does. A move looked at in the history stays on the table, and the game
+    /// under it changes, unless the event took back the moves up to it.
     pub fn apply(&mut self, event: &Event) -> Step {
+        let before = self.live().move_seq;
+        let undo =
+            matches!(event, Event::State { reason, .. } if reason.to_lowercase().contains("undo"));
+        let look = self.lift_look();
+        let step = self.apply_live(event);
+        if !undo && self.state.move_seq >= before {
+            self.put_look_back(look);
+        }
+        step
+    }
+
+    fn apply_live(&mut self, event: &Event) -> Step {
         // The game moved on, or was changed: what is shown is the game's again.
         if !matches!(
             event,
@@ -262,6 +288,13 @@ impl Table {
 
     /// The state read again after [`Step::Reload`].
     pub fn reloaded(&mut self, state: GameState) -> bool {
+        let look = self.lift_look();
+        let changed = self.reloaded_live(state);
+        self.put_look_back(look);
+        changed
+    }
+
+    fn reloaded_live(&mut self, state: GameState) -> bool {
         self.end_again();
         if state.move_seq < self.state.move_seq || state == self.state {
             return false;
@@ -291,11 +324,7 @@ impl Table {
     /// rest are still to be shown (`pace.rs`) and arrive as events. A list shorter than the
     /// position says moves it does not have: it is not used (marks fall back to the last move).
     pub fn set_moves(&mut self, mut list: Vec<MoveRecord>) {
-        let shown = self
-            .again
-            .as_ref()
-            .map_or(&self.state, |a| &a.live)
-            .move_seq as usize;
+        let shown = self.live().move_seq as usize;
         list.truncate(shown);
         self.moves = (list.len() == shown).then_some(list);
     }
@@ -317,6 +346,7 @@ impl Table {
                 to: played.to.clone(),
                 path: played.path.clone(),
                 aim: played.aim.clone(),
+                notation: played.notation.clone(),
             }],
         };
         if !moves::push_selection(list, record) {
@@ -346,6 +376,9 @@ impl Table {
     /// The squares marked with the moves since, as many as *Show again* has shown, with each
     /// move's number and seat. Empty when there are none (the last move is marked then).
     pub fn since_marks(&self) -> Vec<SquareMarks> {
+        if self.looked_at().is_some() {
+            return Vec::new();
+        }
         let since = self.since();
         let shown = self
             .again
@@ -374,6 +407,7 @@ impl Table {
             last_move: self.last_move.clone(),
             played: self.played.clone(),
             shown: None,
+            look: false,
         });
         since.frames()
     }
@@ -381,9 +415,10 @@ impl Table {
     /// Frame `k` is shown: the position read for it (with the game's own end, if it ended), and
     /// the marks of the first `k` moves since.
     pub fn show_frame(&mut self, k: usize, mut frame: GameState) {
-        let Some(again) = self.again.as_mut() else {
+        let Some(again) = self.again.as_mut().filter(|a| !a.look) else {
             return;
         };
+        again.shown = Some(k);
         // The game's own timing and end; only the position, the seat to move and the count
         // of moves are earlier.
         frame.status = again.live.status.clone();
@@ -391,10 +426,106 @@ impl Table {
         frame.end_reason = again.live.end_reason.clone();
         frame.clock = again.live.clock.clone();
         frame.impulse_deadline = again.live.impulse_deadline.clone();
-        again.shown = Some(k);
         self.state = frame;
         self.last_move = None;
         self.played = None;
+    }
+
+    /// The game's own position, whatever is shown.
+    pub fn live(&self) -> &GameState {
+        match &self.again {
+            Some(again) if again.shown.is_some() => &again.live,
+            _ => &self.state,
+        }
+    }
+
+    /// The move of the history whose position is shown (0: the start).
+    pub fn looked_at(&self) -> Option<u64> {
+        self.again
+            .as_ref()
+            .filter(|a| a.look)
+            .and_then(|a| a.shown)
+            .map(|n| n as u64)
+    }
+
+    /// The history goes to an earlier position, shown or still to be read: nothing is offered
+    /// to play until it ends (`end_look`). False when *Show again* is on.
+    pub fn begin_look(&mut self) -> bool {
+        match &self.again {
+            Some(again) => again.look,
+            None => {
+                self.again = Some(Again {
+                    live: Box::new(self.state.clone()),
+                    last_move: self.last_move.clone(),
+                    played: self.played.clone(),
+                    shown: None,
+                    look: true,
+                });
+                true
+            }
+        }
+    }
+
+    /// The position after `ply` moves is shown, with the game's own end and clock.
+    pub fn look_at(&mut self, ply: u64, frame: GameState) {
+        let look = self.lift_look();
+        if look.is_some() {
+            self.put_look_back(Some(Look {
+                shown: Some((ply, frame)),
+            }));
+        }
+    }
+
+    /// The game's own position is shown again, as if it had just been read: what was played
+    /// meanwhile is not shown being played. False when the history was not looking back.
+    pub fn end_look(&mut self) -> bool {
+        let Some(look) = self.lift_look() else {
+            return false;
+        };
+        if look.shown.is_some() {
+            self.played = None;
+        }
+        true
+    }
+
+    /// Takes the history's position off the table, which then shows its game.
+    fn lift_look(&mut self) -> Option<Look> {
+        let again = self.again.take_if(|a| a.look)?;
+        let shown = again.shown.map(|ply| {
+            self.last_move = again.last_move;
+            self.played = again.played;
+            (ply as u64, std::mem::replace(&mut self.state, *again.live))
+        });
+        Some(Look { shown })
+    }
+
+    /// Puts it back over the game as it stands now, unless the game has no such move.
+    fn put_look_back(&mut self, look: Option<Look>) {
+        let Some(Look { shown }) = look else {
+            return;
+        };
+        if shown
+            .as_ref()
+            .is_some_and(|(ply, _)| *ply >= self.state.move_seq)
+            || !self.begin_look()
+        {
+            return;
+        }
+        if let (Some((ply, mut frame)), Some(again)) = (shown, self.again.as_mut()) {
+            again.shown = Some(ply as usize);
+            let live = &again.live;
+            frame.status = live.status.clone();
+            frame.winner_seat = live.winner_seat;
+            frame.drawn_seats = live.drawn_seats.clone();
+            frame.all_lost = live.all_lost;
+            frame.end_reason = live.end_reason.clone();
+            frame.end_detail = live.end_detail.clone();
+            frame.clock = live.clock.clone();
+            frame.impulse_deadline = live.impulse_deadline.clone();
+            self.state = frame;
+            self.last_move = None;
+            self.played = None;
+        }
     }
 
     /// *Show again* ends: the game's own position is shown again. False when it was not on.
@@ -414,8 +545,10 @@ impl Table {
     /// the one on impulse, else the first.
     pub fn yours(&self) -> Option<&GameSeat> {
         let mut mine = self.game.seats.iter().filter(|s| s.yours);
-        let on_impulse = (self.state.status == "active")
-            .then_some(self.state.impulse_seat)
+        // The game's own impulse, also while an earlier position is shown.
+        let live = self.live();
+        let on_impulse = (live.status == "active")
+            .then_some(live.impulse_seat)
             .flatten();
         mine.clone()
             .find(|s| Some(s.seat) == on_impulse)

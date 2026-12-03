@@ -370,6 +370,7 @@ const OTHER_VALUED: &[&str] = &[
     "--host",
     "--join",
     "--new-game",
+    "--at-ply",
     "--talk",
     "--call",
     "--setup",

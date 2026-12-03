@@ -324,6 +324,8 @@ pub(crate) enum Action {
     SignOut,
     /// On the friends panel (`friends.rs` acts on it).
     Friends(FriendAction),
+    /// The game's moves (`history.rs` acts on it).
+    History(crate::history::HistoryAction),
     /// The game's voice chat (`voice_chat.rs` acts on it).
     Voice(crate::voice_chat::VoiceAction),
 }
@@ -1155,7 +1157,7 @@ pub(crate) fn dotted_button(f: &UiFonts, label: &str, action: Action, paint: Col
 
 /// Whether a button is the choice made (see [`chip`]).
 #[derive(Component)]
-pub(crate) struct Chosen(bool);
+pub(crate) struct Chosen(pub(crate) bool);
 
 fn button_in(
     f: &UiFonts,
@@ -1354,6 +1356,7 @@ fn on_activate(
         Action::Friends(_)
         | Action::Voice(_)
         | Action::Chat(_)
+        | Action::History(_)
         | Action::Menu(_)
         | Action::Login(_)
         | Action::Link(_)

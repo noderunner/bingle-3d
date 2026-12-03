@@ -385,14 +385,13 @@ fn follow_game(
     }
 }
 
-fn toggle_on_key(
-    keys: Res<ButtonInput<KeyCode>>,
-    focus: Res<InputFocus>,
-    menu: Option<Res<EscapeMenu>>,
-    headset: Option<Res<InHeadset>>,
-    net: Res<Net>,
-    mut chat: ResMut<GameChat>,
-) {
+/// Whether a key that opens or works a panel may be pressed: alone, with no field focused and
+/// the escape menu closed.
+pub fn keys_free(
+    keys: &ButtonInput<KeyCode>,
+    focus: &InputFocus,
+    menu: Option<&EscapeMenu>,
+) -> bool {
     let other = [
         KeyCode::ControlLeft,
         KeyCode::ControlRight,
@@ -401,10 +400,19 @@ fn toggle_on_key(
         KeyCode::SuperLeft,
         KeyCode::SuperRight,
     ];
+    !keys.any_pressed(other) && focus.get().is_none() && escape_menu::closed(menu)
+}
+
+fn toggle_on_key(
+    keys: Res<ButtonInput<KeyCode>>,
+    focus: Res<InputFocus>,
+    menu: Option<Res<EscapeMenu>>,
+    headset: Option<Res<InHeadset>>,
+    net: Res<Net>,
+    mut chat: ResMut<GameChat>,
+) {
     if !keys.just_pressed(KEY)
-        || keys.any_pressed(other)
-        || focus.get().is_some()
-        || !escape_menu::closed(menu.as_deref())
+        || !keys_free(&keys, &focus, menu.as_deref())
         || headset.is_some_and(|h| h.0)
         || chat.place.is_none()
     {
@@ -484,6 +492,19 @@ impl Default for Following {
 }
 
 impl Following {
+    /// Scrolled from its end to something in it, which a list still growing stays at.
+    pub fn let_go(&mut self) {
+        self.at_end = false;
+    }
+
+    /// Back to its end.
+    pub fn take_up(&mut self) {
+        *self = Following {
+            range: -1.0,
+            ..default()
+        };
+    }
+
     /// Where the list, scrolled to `at`, should stand now that it can be scrolled to `range`.
     fn step(&mut self, at: f32, range: f32) -> f32 {
         if range == self.range {
@@ -974,6 +995,7 @@ mod tests {
             .init_resource::<ButtonInput<KeyCode>>()
             .init_resource::<InputFocus>()
             .init_resource::<crate::friends::Friends>()
+            .init_resource::<crate::net::LookBack>()
             .add_plugins(MinimalPlugins)
             .add_plugins((crate::side::SidePlugin, ChatPlugin { open: false }));
         app.update();

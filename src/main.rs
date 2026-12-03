@@ -45,6 +45,7 @@ mod graphics;
 mod hand;
 mod hand_strip;
 mod highlight;
+mod history;
 mod hud;
 mod kept_pictures;
 mod link;
@@ -320,6 +321,7 @@ fn main() -> AppExit {
             (
                 side::SidePlugin,
                 chat::ChatPlugin { open: opts.chat },
+                history::HistoryPlugin { at: opts.at_ply },
                 friends::FriendsPlugin {
                     open: opts.friends || opts.talk.is_some() || opts.call.is_some(),
                     talk: opts.talk.clone(),

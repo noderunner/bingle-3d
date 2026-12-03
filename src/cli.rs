@@ -20,6 +20,7 @@ Options:
   --friends          open the friends panel (signed in)
   --talk HANDLE      open the conversation with this friend (signed in)
   --chat             open the chat of the game watched or played
+  --at-ply N         open the moves of the game watched or played, at the position after N of them
   --call HANDLE      ring this friend once they are online, or answer them if they
                      are ringing (signed in)
   --voice            join the voice chat of the game you play, once seated
@@ -101,6 +102,8 @@ pub struct Options {
     pub new_game: Option<String>,
     /// Start on the login screen, whatever the config says.
     pub sign_in: bool,
+    /// Open the game's moves, and the position after this many, as the game opens.
+    pub at_ply: Option<u64>,
     /// Open the game's chat as the game opens.
     pub chat: bool,
     /// Open the friends panel at start.
@@ -224,6 +227,13 @@ impl Options {
                 "--sign-in" => opts.sign_in = true,
                 "--friends" => opts.friends = true,
                 "--chat" => opts.chat = true,
+                "--at-ply" => {
+                    let v = value("a number of moves")?;
+                    opts.at_ply = Some(
+                        v.parse()
+                            .map_err(|_| format!("--at-ply: {v:?} is not a number of moves"))?,
+                    );
+                }
                 "--voice-check" => opts.voice_check = true,
                 "--call" => opts.call = Some(value("a friend's handle")?),
                 "--no-audio-devices" => opts.no_audio_devices = true,
@@ -535,6 +545,8 @@ mod tests {
         assert!(!parse(&[]).unwrap().sign_in);
         assert!(parse(&["--friends"]).unwrap().friends);
         assert!(parse(&["--chat"]).unwrap().chat);
+        assert_eq!(parse(&["--at-ply", "12"]).unwrap().at_ply, Some(12));
+        assert!(parse(&["--at-ply", "x"]).is_err());
         assert_eq!(parse(&["--talk", "bob"]).unwrap().talk, Some("bob".into()));
         assert!(parse(&["--voice-check"]).unwrap().voice_check);
         assert!(!parse(&[]).unwrap().voice_check);

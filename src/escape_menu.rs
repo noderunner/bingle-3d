@@ -29,7 +29,8 @@ use crate::graphics::{
 use crate::link_open::LinkSetting;
 use crate::login::{self, LoginScreen, Screen};
 use crate::net::{
-    Connection, MovePace, Net, Request, ServerStatus, WatchStatus, reconnect, stop_watching,
+    Connection, LookBack, MovePace, Net, Request, ServerStatus, WatchStatus, reconnect,
+    stop_watching,
 };
 use crate::sign_in::Signing;
 use crate::version::version_line;
@@ -384,13 +385,21 @@ fn on_item(
     }
 }
 
+/// What leaving a past position changes.
+type LookingBack<'w> = (
+    Option<Res<'w, Net>>,
+    Option<ResMut<'w, LookBack>>,
+    Option<ResMut<'w, WatchStatus>>,
+);
+
 /// Esc opens the menu, over a game or the main screen, and closes it again. A text field that
-/// has the keyboard is let go of first. Not on the login screen.
+/// has the keyboard is let go of first, and a past position left (`net::past`). Not on the login screen.
 fn toggle_on_escape(
     keys: Res<ButtonInput<KeyCode>>,
     screen: Option<Res<Screen>>,
     focus: Option<ResMut<InputFocus>>,
     mut menu: ResMut<EscapeMenu>,
+    (net, back, watch): LookingBack,
 ) {
     if !keys.just_pressed(KeyCode::Escape) || screen.as_deref() == Some(&Screen::Login) {
         return;
@@ -399,6 +408,12 @@ fn toggle_on_escape(
         && focus.get().is_some()
     {
         focus.clear();
+        return;
+    }
+    if let (false, Some(net), Some(mut back), Some(mut watch)) = (menu.open, net, back, watch)
+        && back.target().is_some()
+    {
+        back.now(&net, &mut watch);
         return;
     }
     if menu.open && menu.page != Page::Menu {
