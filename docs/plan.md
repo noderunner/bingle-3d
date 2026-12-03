@@ -1793,6 +1793,19 @@ arrives, moves, is taken and acts (look format 11). Nothing here knows any game.
   own (`blend`) can come when one needs another. Measured on the showcase's arriving pawn: its
   top rose 15 px in two frames as `arrive` cut in, and eases up over the fade now; once the
   fade is over the frames are the same as before.
+- **Pieces of a kind stand apart** (2026-12-02, #191): every piece started `stands` at the
+  clip's first frame, so several of one figure laid out together breathed as one. Each now
+  starts at a place of its own in the clip (`rig::phase`), and comes back to it after a moment
+  or after holding still; a moment played once starts at its first frame. A clip is read after
+  its piece starts standing, and its length is not known until then: the piece is moved once
+  the clip is read. **Decided: a counted step, nothing random.** Each kind counts its pieces
+  as they first stand, and the nth starts n steps of the golden ratio round the clip: the
+  first where the clip starts (a kind with one piece standing plays as it did), any run of
+  pieces spread over the clip with no two close (of 24, none within a fiftieth of it), and a
+  picture at a frame the same on any machine. A piece that never stands (a ghost, a part laid
+  loose) takes no number. **Decided: no speed of its own per piece**: two pieces stay as far
+  apart as they started, which reads as natural for a loop of breathing; it can follow if it
+  does not. No look key.
 - **The Cycles previews pose a skeleton** (2026-12-02, #178): `PIECE_VIEWS=rigged` renders a
   sheet of the rigged pawn bound to its skeleton, at rest and then in each animation at its
   start, its middle and its peak (the key furthest from rest), each pose the action evaluated

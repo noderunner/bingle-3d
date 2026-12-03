@@ -20,6 +20,11 @@
 //! nearest [`MOST_STANDING`], and every piece while *Still pieces* is on
 //! (`graphics::Graphics::still_pieces`). Animations run on Bevy's virtual time, which a run a
 //! script limits steps by a fixed frame, so a picture at a frame is the same on any machine.
+//!
+//! **Pieces of a kind stand apart** (#191). Each starts its `stands` clip at a place of its own
+//! in it ([`phase`]: the first of a kind to stand at the clip's start, each next one a step of
+//! the golden ratio further round), so several of one figure do not breathe as one. A moment
+//! played once starts at its first frame.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -224,6 +229,26 @@ pub struct Play(pub String);
 pub struct Dressed {
     mesh: AssetId<Mesh>,
     once: Option<AnimationNodeIndex>,
+    /// Which piece of its kind it was to stand, from 0, once it has stood: where in the
+    /// standing clip it starts ([`phase`]). A piece that never stands (a ghost, a part laid
+    /// loose) takes no number.
+    nth: Option<u32>,
+    /// Whether the standing clip playing on it has been moved to its own place in it: not
+    /// until the clip is read, since the place is a share of its length.
+    apart: bool,
+}
+
+/// Where in its kind's standing clip the `nth` piece of a kind to stand starts, as a share of
+/// the clip's length, from 0 up to 1 (#191): `nth` steps of the golden ratio round it. The
+/// first starts where the clip does; any run of pieces is spread over the clip with no two of them
+/// close (of the first five, none within a seventh of it of another; of as many as stand at
+/// once, [`MOST_STANDING`], none within a fiftieth), and nothing is random, so a picture at a
+/// frame stays the same on any machine. Whole-number arithmetic: the step is 2³² over the
+/// golden ratio, and the top 24 bits of the product are the share, which an `f32` holds
+/// exactly.
+pub fn phase(nth: u32) -> f32 {
+    const STEP: u32 = 0x9E37_79B9;
+    (nth.wrapping_mul(STEP) >> 8) as f32 / (1u32 << 24) as f32
 }
 
 /// The kinds of piece with a skeleton, by their mesh.
@@ -248,6 +273,15 @@ struct Rig {
     /// The look's clips it was registered with: a look giving the same model others (another
     /// game's) registers it again.
     names: BTreeMap<String, String>,
+}
+
+impl Rig {
+    /// How long the clip of a moment is, in seconds: none for a moment the kind has no clip
+    /// for, and none until the clip is read.
+    fn length(&self, moment: &str, clips: &Assets<AnimationClip>) -> Option<f32> {
+        let (_, clip) = self.clips.iter().find(|(m, _)| m == moment)?;
+        clips.get(clip).map(AnimationClip::duration)
+    }
 }
 
 impl Rigs {
@@ -441,6 +475,8 @@ fn dress(
             Dressed {
                 mesh: mesh.id(),
                 once: None,
+                nth: None,
+                apart: false,
             },
         ));
     }
@@ -528,11 +564,15 @@ pub fn next(
 }
 
 /// Plays on each dressed piece what it should be doing (`next`), fading from what it was
-/// doing over `FADE`. Holding still is playing the rest pose's clip.
+/// doing over `FADE`. Holding still is playing the rest pose's clip. A piece that starts
+/// standing is moved to its own place in the clip ([`phase`]: `stood` counts each kind's
+/// pieces as they first stand), as soon as the clip is read.
 #[allow(clippy::type_complexity)]
 fn play(
     mut commands: Commands,
     rigs: Res<Rigs>,
+    clips: Res<Assets<AnimationClip>>,
+    mut stood: Local<HashMap<AssetId<Mesh>, u32>>,
     mut pieces: Query<(
         Entity,
         &mut Dressed,
@@ -572,6 +612,21 @@ fn play(
                 let node = graph.nodes[STANDS];
                 if main != Some(node) {
                     transitions.play(&mut player, node, FADE).repeat();
+                    dressed.apart = false;
+                    if dressed.nth.is_none() {
+                        // The next of its kind to stand.
+                        let count = stood.entry(dressed.mesh).or_default();
+                        dressed.nth = Some(*count);
+                        *count = count.wrapping_add(1);
+                    }
+                }
+                if !dressed.apart
+                    && let Some(nth) = dressed.nth
+                    && let Some(length) = rig.length(STANDS, &clips)
+                    && let Some(standing) = player.animation_mut(node)
+                {
+                    standing.set_seek_time(phase(nth) * length);
+                    dressed.apart = true;
                 }
             }
             Doing::Still => {
@@ -882,6 +937,129 @@ mod tests {
             "taken off as it starts"
         );
         assert_eq!(main(&app, still), Some(rest));
+    }
+
+    /// Where each piece of a kind starts in its standing clip: the first at the clip's start,
+    /// each next one a step of the golden ratio further round, always short of its end, and no
+    /// two of a run close to each other.
+    #[test]
+    fn pieces_of_a_kind_start_apart_round_the_clip() {
+        assert_eq!(phase(0), 0.0);
+        for (nth, share) in [(1, 0.618_034), (2, 0.236_068), (3, 0.854_102)] {
+            assert!((phase(nth) - share).abs() < 1e-6, "{nth}: {}", phase(nth));
+        }
+        let apart = |a: f32, b: f32| ((a - b).abs()).min(1.0 - (a - b).abs());
+        for (many, least) in [(5, 1.0 / 7.0), (MOST_STANDING as u32, 1.0 / 50.0)] {
+            for a in 0..many {
+                for b in 0..a {
+                    let gap = apart(phase(a), phase(b));
+                    assert!(gap > least, "{a} and {b} of {many}: {gap}");
+                }
+            }
+        }
+        // However many have been dressed: a share of the clip, short of the whole.
+        for nth in [u32::MAX, u32::MAX / 2, 1 << 31, 0x9E37_79B9] {
+            assert!((0.0..1.0).contains(&phase(nth)), "{nth}: {}", phase(nth));
+        }
+    }
+
+    /// Pieces of one kind told to stand are each moved to their own place in the clip once it
+    /// is read, and a piece comes back to its own after holding still; the first of a kind to
+    /// stand, and so a piece of another kind, starts where the clip does.
+    #[test]
+    fn standing_pieces_of_a_kind_are_each_at_their_own_place_in_the_clip() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Mesh>()
+            .init_asset::<AnimationClip>()
+            .init_asset::<AnimationGraph>()
+            .init_asset::<SkinnedMeshInverseBindposes>()
+            .add_plugins(RigPlugin);
+        let (kind, other) = {
+            let mut meshes = app.world_mut().resource_mut::<Assets<Mesh>>();
+            (
+                meshes.add(Mesh::from(Cuboid::default())),
+                meshes.add(Mesh::from(Cuboid::default())),
+            )
+        };
+        let looks = [(STANDS.to_string(), "idle".to_string())].into();
+        // The standing clip of each kind: a handle with nothing behind it yet, as a file's is
+        // until it is read.
+        let idle = app
+            .world()
+            .resource::<Assets<AnimationClip>>()
+            .reserve_handle();
+        app.world_mut()
+            .resource_scope(|world, mut rigs: Mut<Rigs>| {
+                let server = world.resource::<AssetServer>();
+                for mesh in [&kind, &other] {
+                    rigs.register(server, assets::RIGGED_PAWN, mesh, &[], &looks);
+                    rigs.of.get_mut(&mesh.id()).expect("registered").clips =
+                        vec![(STANDS.to_string(), idle.clone())];
+                }
+            });
+        app.update();
+        // One of the kind that never stands (a ghost, a part laid loose) comes first: it takes
+        // no place in the count.
+        let never = app.world_mut().spawn(Mesh3d(kind.clone())).id();
+        let pieces: Vec<Entity> = (0..3)
+            .map(|_| {
+                app.world_mut()
+                    .spawn((Mesh3d(kind.clone()), Stand(true)))
+                    .id()
+            })
+            .collect();
+        let alone = app.world_mut().spawn((Mesh3d(other), Stand(true))).id();
+        app.update();
+        let stands = app.world().resource::<Rigs>().of[&kind.id()]
+            .graph
+            .as_ref()
+            .expect("its graph")
+            .nodes[STANDS];
+        let at = |app: &App, e: Entity| {
+            app.world()
+                .get::<AnimationPlayer>(e)
+                .and_then(|p| p.animation(stands))
+                .map(bevy::animation::ActiveAnimation::seek_time)
+        };
+        // Not read yet: each stands, at the start.
+        for piece in &pieces {
+            assert_eq!(at(&app, *piece), Some(0.0));
+        }
+        let mut clip = AnimationClip::default();
+        clip.set_duration(4.0);
+        app.world_mut()
+            .resource_mut::<Assets<AnimationClip>>()
+            .insert(idle.id(), clip)
+            .expect("the clip is read");
+        app.update();
+        let places: Vec<f32> = pieces.iter().map(|p| at(&app, *p).unwrap()).collect();
+        assert_eq!(places, [0.0, 4.0 * phase(1), 4.0 * phase(2)]);
+        assert!((places[1] - 2.472).abs() < 1e-3 && (places[2] - 0.944).abs() < 1e-3);
+        assert_eq!(at(&app, alone), Some(0.0), "the first of its own kind");
+        assert_eq!(at(&app, never), None, "it holds still");
+        // Moved once: where it has got to since is left alone.
+        app.world_mut()
+            .get_mut::<AnimationPlayer>(pieces[1])
+            .unwrap()
+            .animation_mut(stands)
+            .unwrap()
+            .set_seek_time(3.0);
+        app.update();
+        assert_eq!(at(&app, pieces[1]), Some(3.0));
+        // Held still and told to stand again: back at its own place, not the clip's start.
+        app.world_mut().entity_mut(pieces[1]).insert(Stand(false));
+        app.update();
+        app.world_mut().entity_mut(pieces[1]).insert(Stand(true));
+        app.update();
+        assert_eq!(at(&app, pieces[1]), Some(4.0 * phase(1)));
+        // A piece that stands later is the next of its kind.
+        let late = app
+            .world_mut()
+            .spawn((Mesh3d(kind.clone()), Stand(true)))
+            .id();
+        app.update();
+        assert_eq!(at(&app, late), Some(4.0 * phase(3)));
     }
 
     /// The rest pose's clip holds each joint of the skeleton where it rests, aimed at as the
