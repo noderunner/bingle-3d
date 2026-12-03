@@ -1,0 +1,333 @@
+//! The card of words beside the pointer: a heading, what it means, and a quieter line under
+//! that. One card, said by whoever knows what the pointer is over: a system in [`Say`] puts its
+//! words in [`Saying`] each frame they are to be shown (`choice_grid.rs`, `piece_words.rs`). It
+//! is words only: it is never picked, so clicks and the wheel go through it to the table.
+//! `card_at` is where it goes, with no Bevy systems in it.
+
+use bevy::picking::Pickable;
+use bevy::prelude::*;
+use bevy::window::PrimaryWindow;
+
+use crate::browser::{colors, seat_dot};
+use crate::cursor::Sense;
+use crate::fonts::UiFonts;
+
+pub struct WordsCardPlugin;
+
+impl Plugin for WordsCardPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<Saying>()
+            .configure_sets(Update, Say.after(Sense))
+            .add_systems(Startup, spawn_card)
+            .add_systems(Update, (hush.before(Say), show.after(Say)));
+    }
+}
+
+/// The systems that say what the card shows this frame.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Say;
+
+/// A few words of the heading, after the dot of the color they name, if they name one.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Run {
+    pub dot: Option<Color>,
+    pub words: String,
+}
+
+/// What the card shows. A meaning or a note that is empty is not shown.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Words {
+    pub heading: Vec<Run>,
+    pub meaning: String,
+    pub note: String,
+}
+
+impl Words {
+    /// A heading that names no color, and its meaning.
+    pub fn plain(heading: String, meaning: String) -> Self {
+        Words {
+            heading: vec![Run {
+                dot: None,
+                words: heading,
+            }],
+            meaning,
+            note: String::new(),
+        }
+    }
+}
+
+/// What is said this frame: nothing, unless a system in [`Say`] says it.
+#[derive(Resource, Debug, Default, PartialEq)]
+pub struct Saying(pub Option<Words>);
+
+fn hush(mut saying: ResMut<Saying>) {
+    saying.bypass_change_detection().0 = None;
+}
+
+/// How wide the card of words is, how far from the pointer, and how near the window's edge
+/// it may come, in logical pixels.
+const CARD_WIDTH: f32 = 300.0;
+const CARD_OFF: Vec2 = Vec2::new(22.0, 18.0);
+const CARD_EDGE: f32 = 8.0;
+/// About how tall the card is, for keeping it inside the window when its words are not yet
+/// laid out.
+const CARD_TALL: f32 = 120.0;
+/// How wide the dot of a color named in the heading is.
+const DOT: f32 = 10.0;
+
+/// The card, and its three parts.
+#[derive(Component)]
+pub struct WordsCard;
+
+#[derive(Component)]
+struct Heading;
+
+#[derive(Component)]
+struct Meaning;
+
+#[derive(Component)]
+struct Note;
+
+/// The card of words, hidden until something is said.
+fn spawn_card(mut commands: Commands, fonts: Option<Res<UiFonts>>) {
+    let Some(fonts) = fonts else {
+        return;
+    };
+    commands.spawn((
+        Name::new("Words card"),
+        WordsCard,
+        crate::login::MainOnly,
+        // Only words: clicks and the wheel go through to the table.
+        Pickable::IGNORE,
+        Node {
+            display: Display::None,
+            position_type: PositionType::Absolute,
+            width: px(CARD_WIDTH),
+            flex_direction: FlexDirection::Column,
+            row_gap: px(4),
+            padding: UiRect::axes(px(12), px(10)),
+            border: UiRect::all(px(1)),
+            border_radius: BorderRadius::all(px(8)),
+            ..default()
+        },
+        BackgroundColor(colors::PANEL),
+        BorderColor::all(colors::BORDER),
+        GlobalZIndex(40),
+        children![
+            (
+                Heading,
+                Node {
+                    flex_wrap: FlexWrap::Wrap,
+                    align_items: AlignItems::Center,
+                    column_gap: px(4),
+                    ..default()
+                },
+                Pickable::IGNORE,
+            ),
+            (
+                Meaning,
+                Text::new(""),
+                fonts.regular(13.0),
+                TextColor(colors::TEXT),
+                Pickable::IGNORE,
+            ),
+            (
+                Note,
+                Text::new(""),
+                fonts.regular(13.0),
+                TextColor(colors::MUTED),
+                Pickable::IGNORE,
+            ),
+        ],
+    ));
+}
+
+/// Where the card's top left corner goes for a pointer at `pointer` in a window of `window`
+/// logical pixels: below and to the right of the pointer, or on its other side where that
+/// would leave the window.
+pub fn card_at(pointer: Vec2, window: Vec2, tall: f32) -> Vec2 {
+    let fits = |at: f32, size: f32, room: f32| at + size + CARD_EDGE <= room;
+    let x = if fits(pointer.x + CARD_OFF.x, CARD_WIDTH, window.x) {
+        pointer.x + CARD_OFF.x
+    } else {
+        pointer.x - CARD_OFF.x - CARD_WIDTH
+    };
+    let y = if fits(pointer.y + CARD_OFF.y, tall, window.y) {
+        pointer.y + CARD_OFF.y
+    } else {
+        pointer.y - CARD_OFF.y - tall
+    };
+    Vec2::new(x.max(CARD_EDGE), y.max(CARD_EDGE))
+}
+
+type TheCard = (With<WordsCard>, Without<Meaning>, Without<Note>);
+
+/// The lines under the heading.
+type Line = Or<(With<Meaning>, With<Note>)>;
+type LineParts = (&'static mut Text, &'static mut Node, Has<Note>);
+
+/// Shows what is said beside the pointer, or hides the card.
+#[allow(clippy::too_many_arguments)]
+fn show(
+    mut commands: Commands,
+    saying: Res<Saying>,
+    fonts: Option<Res<UiFonts>>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    mut card: Query<(&mut Node, &ComputedNode), TheCard>,
+    headings: Query<Entity, With<Heading>>,
+    mut lines: Query<LineParts, Line>,
+    mut headed: Local<Vec<Run>>,
+) {
+    let Ok((mut node, laid)) = card.single_mut() else {
+        return;
+    };
+    let pointer = windows
+        .single()
+        .ok()
+        .and_then(|w| Some((w.cursor_position()?, w.size())));
+    let (Some(said), Some((pointer, window)), Some(fonts)) = (&saying.0, pointer, fonts) else {
+        if node.display != Display::None {
+            node.display = Display::None;
+        }
+        return;
+    };
+    if *headed != said.heading
+        && let Ok(heading) = headings.single()
+    {
+        headed.clone_from(&said.heading);
+        commands.entity(heading).despawn_children();
+        for run in said.heading.iter().filter(|r| !r.words.is_empty()) {
+            let piece = commands
+                .spawn((
+                    Node {
+                        column_gap: px(3),
+                        align_items: AlignItems::Center,
+                        max_width: percent(100),
+                        ..default()
+                    },
+                    Pickable::IGNORE,
+                    ChildOf(heading),
+                ))
+                .id();
+            if let Some(paint) = run.dot {
+                commands.spawn((seat_dot(paint, DOT), Pickable::IGNORE, ChildOf(piece)));
+            }
+            commands.spawn((
+                Text::new(run.words.clone()),
+                fonts.semibold(15.0),
+                TextColor(colors::TEXT),
+                Pickable::IGNORE,
+                ChildOf(piece),
+            ));
+        }
+    }
+    for (mut text, mut line, note) in &mut lines {
+        let words = if note { &said.note } else { &said.meaning };
+        if text.0 != *words {
+            text.0.clone_from(words);
+        }
+        let display = if words.is_empty() {
+            Display::None
+        } else {
+            Display::Flex
+        };
+        if line.display != display {
+            line.display = display;
+        }
+    }
+    let tall = match laid.size().y * laid.inverse_scale_factor() {
+        t if t > 1.0 => t,
+        _ => CARD_TALL,
+    };
+    let at = card_at(pointer, window, tall);
+    let (left, top) = (px(at.x), px(at.y));
+    if node.display != Display::Flex || node.left != left || node.top != top {
+        node.display = Display::Flex;
+        node.left = left;
+        node.top = top;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_card_of_words_is_beside_the_pointer_and_stays_in_the_window() {
+        let window = Vec2::new(1280.0, 720.0);
+        assert_eq!(
+            card_at(Vec2::new(400.0, 300.0), window, 90.0),
+            Vec2::new(400.0, 300.0) + CARD_OFF
+        );
+        // Near the right edge it goes to the pointer's left; near the bottom, above it.
+        let right = card_at(Vec2::new(1200.0, 300.0), window, 90.0);
+        assert!((right.x + CARD_WIDTH + CARD_OFF.x - 1200.0).abs() < 1e-3);
+        let low = card_at(Vec2::new(400.0, 700.0), window, 90.0);
+        assert!((low.y + 90.0 + CARD_OFF.y - 700.0).abs() < 1e-3);
+        // And never off the window's top or left.
+        let corner = card_at(Vec2::new(5.0, 5.0), Vec2::new(200.0, 60.0), 90.0);
+        assert_eq!(corner, Vec2::splat(CARD_EDGE));
+    }
+
+    #[test]
+    fn the_card_shows_what_is_said_this_frame_and_is_never_picked() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, WordsCardPlugin))
+            .insert_resource(UiFonts::for_test())
+            .add_systems(
+                Update,
+                (|said: Res<Said>, mut saying: ResMut<Saying>| saying.0 = said.0.clone())
+                    .in_set(Say),
+            )
+            .init_resource::<Said>();
+        let mut window = Window::default();
+        window.set_cursor_position(Some(Vec2::new(200.0, 100.0)));
+        app.world_mut().spawn((window, PrimaryWindow));
+        app.update();
+        let shown = |app: &mut App| {
+            let mut q = app.world_mut().query_filtered::<&Node, With<WordsCard>>();
+            q.single(app.world()).unwrap().clone()
+        };
+        assert_eq!(shown(&mut app).display, Display::None);
+        app.world_mut().resource_mut::<Said>().0 = Some(Words {
+            heading: vec![
+                Run {
+                    dot: None,
+                    words: "Ember ·".into(),
+                },
+                Run {
+                    dot: Some(Color::WHITE),
+                    words: "blue drop".into(),
+                },
+            ],
+            meaning: "Leaps.".into(),
+            note: String::new(),
+        });
+        app.update();
+        app.update();
+        let node = shown(&mut app);
+        assert_eq!(node.display, Display::Flex);
+        assert_eq!((node.left, node.top), (px(222), px(118)));
+        let mut texts = app.world_mut().query::<(&Text, &Node)>();
+        let mut words: Vec<String> = texts
+            .iter(app.world())
+            .filter(|(_, n)| n.display != Display::None)
+            .map(|(t, _)| t.0.clone())
+            .collect();
+        words.sort();
+        assert_eq!(words, ["Ember ·", "Leaps.", "blue drop"], "no empty line");
+        // Every node of it, the heading's pieces and dots too, leaves the pointer alone.
+        let mut nodes = app.world_mut().query::<(&Node, Option<&Pickable>)>();
+        assert!(
+            nodes
+                .iter(app.world())
+                .all(|(_, p)| p == Some(&Pickable::IGNORE))
+        );
+        app.world_mut().resource_mut::<Said>().0 = None;
+        app.update();
+        assert_eq!(shown(&mut app).display, Display::None);
+    }
+
+    #[derive(Resource, Default)]
+    struct Said(Option<Words>);
+}

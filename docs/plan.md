@@ -1350,6 +1350,11 @@ look of its own:
   card's kind; the game says whether that plays, discards or passes it). The cards that may be
   played stand a little out of the fan while not all may be, and the one under the pointer
   further; the pointer's hand points at one.
+- **The words of a piece** (#201; `piece_words.rs`): with the pointer resting half a second on a
+  piece on the board or in the player's own supply, the card of words the board of choices has
+  (moved to `words_card.rs`) says what the server calls the piece, how many stand there, its rules
+  and the position's tint, in a game where two kinds or more have rules: the web page's words, in
+  its order. Not yet in a headset.
 - **A board of choices** (`choice_grid.rs`, the look's `[grid]`): the view's lines of boxes
   as a board of wood on the table, a tile for each box with the look's picture for it and
   each line's picture at its head. A click on a box makes its choice. A box a seat crossed

@@ -377,6 +377,7 @@ mod tests {
                 start: None,
                 preview: Default::default(),
                 sample_view: None,
+                display: None,
             },
             vec![BotInfo {
                 id: "mcts".into(),

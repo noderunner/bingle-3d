@@ -765,6 +765,7 @@ mod tests {
                 start: None,
                 preview: Default::default(),
                 sample_view: None,
+                display: None,
             },
             game: Game {
                 game_def_id: "g".into(),
