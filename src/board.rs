@@ -1780,8 +1780,11 @@ fn sync_board(
     roots: Query<(Entity, &BoardRoot, &Kit)>,
     (pieces, sent, from_bowls, in_trays): Others,
     mut marks: Query<(&mut Transform, &mut Visibility), With<LastMoveMark>>,
-    mut built: MessageWriter<BoardBuilt>,
+    (mut built, mut looked): (MessageWriter<BoardBuilt>, Local<Option<u64>>),
 ) {
+    // A past position, and the game again after one, stand at once, as on a board just built.
+    let now_looked = watch.table.as_ref().and_then(Table::looked_at);
+    let at_once = std::mem::replace(&mut *looked, now_looked).is_some() || now_looked.is_some();
     let Some(table) = &watch.table else {
         for (root, ..) in &roots {
             commands.entity(root).despawn();
@@ -1884,7 +1887,9 @@ fn sync_board(
     let wanted = wanted_pieces(table, kit, &previews);
     let gone: Vec<(Entity, &PieceAt)> = shown
         .iter()
-        .filter(|(_, at)| !wanted.contains(at) && stays_in_crowd(kit, at, &wanted).is_none())
+        .filter(|(_, at)| {
+            !at_once && !wanted.contains(at) && stays_in_crowd(kit, at, &wanted).is_none()
+        })
         .copied()
         .collect();
     let held: Vec<(Entity, InTray)> = in_trays.iter().map(|(e, t)| (e, *t)).collect();
@@ -1896,7 +1901,7 @@ fn sync_board(
         layout,
         (table, &wanted),
         &shown,
-        Some(&put),
+        (!at_once).then_some(&put),
         &taken,
     );
     for (mut t, mut vis) in &mut marks {
@@ -2054,6 +2059,9 @@ fn place_pieces(
             let rest = kit.rest_of(now, *centre);
             let mut piece = commands.entity(*entity);
             piece.remove::<Dropping>().insert((Rest(rest), now.clone()));
+            if animate.is_none() {
+                piece.insert(rest);
+            }
             match kit.counted(now, &rest) {
                 Some(counted) => piece.insert(counted),
                 None => piece.remove::<Counted>(),
@@ -10440,6 +10448,25 @@ wood = "contrast"
             assert_eq!(pieces(&mut app), [("e2".to_string(), true)], "dropping");
             let mut q = app.world_mut().query_filtered::<(), With<Passing>>();
             assert_eq!(q.iter(app.world()).count(), 0);
+        }
+
+        #[test]
+        fn a_past_position_and_the_game_again_after_it_stand_at_once() {
+            let mut app = with_looks();
+            let mut t = two_boards("two-boards");
+            t.state = stacks(2, &[("e2", &[("stone", "white")])]);
+            app.world_mut().resource_mut::<WatchStatus>().table = Some(t);
+            app.update();
+            let mut watch = app.world_mut().resource_mut::<WatchStatus>();
+            let table = watch.table.as_mut().unwrap();
+            assert!(table.begin_look());
+            table.look_at(1, stacks(1, &[("a1", &[("stone", "white")])]));
+            app.update();
+            assert_eq!(pieces(&mut app), [("a1".to_string(), false)]);
+            let mut watch = app.world_mut().resource_mut::<WatchStatus>();
+            assert!(watch.table.as_mut().unwrap().end_look());
+            app.update();
+            assert_eq!(pieces(&mut app), [("e2".to_string(), false)]);
         }
 
         fn pieces(app: &mut App) -> Vec<(String, bool)> {

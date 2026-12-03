@@ -2028,9 +2028,32 @@ As built (`src/chat.rs`, `src/side.rs`):
 - Shared with the global chat (#199): `Log`, `clean`, the list and the field. With the move
   history (#197): the column.
 
+### The moves of a game, and looking back (#197)
+
+As built (`src/history.rs`, `src/net/past.rs`):
+
+- **Where**: the column on the right, one at a time with friends and chat; *History (H)* on the
+  game's panel. The steps stand on that panel, so a headset has them too (its list comes with the
+  chat's panel).
+- **The list** is read once (`GET …/moves`, when opened, for any table) and grown from events
+  (`Table::moves`): number, dots, label, the server's notation. At most 200 rows are drawn, in
+  blocks of 100; an arriving move adds one.
+- **Looking back** sets the live position aside as *Show again* does (`Table::again`, `look`), but
+  the game goes on under it: an event is applied to the live position and the old one put back.
+  The pace holds nothing meanwhile, and what it held is shown first. An undo, the game opened
+  again or a change of seat, account or server returns to the game. The turn waits in `LookBack`
+  and comes back if the game has not moved on. Not begun while a move is being sent.
+- **Nothing animates** in the past or on the way back, one step included: a board's pieces and a
+  card table's cards lie at once, and no trick is held, moment played or start dealt.
+- **Reading**: as the seat held (the one on impulse of several), one `?at_ply` at a time, only
+  when chosen, 16 kept. It costs the server more the earlier the move (noderunner/bingle#523).
+- **Told**: only of the move looked at (`GET …/history`, not in Bingle's schema, the same for
+  every viewer), read when first wanted and again for a move since.
+- **Later**: replay by itself, analysis, the list in a headset.
+
 ### After that
 
-- The rest of a game: clocks, undo and take-back requests, draw offers, move list and replay;
+- The rest of a game: clocks, undo and take-back requests, draw offers, replay by itself and analysis;
   reserves and pools; tints and counters by name, and the badges no look draws as a piece; card zones for card games that are not
   a patience.
 - More games: boards that are neither a grid nor hexagons, reserves beside the board (Tak's

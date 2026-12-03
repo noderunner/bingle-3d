@@ -1,13 +1,15 @@
 //! The column on the right of the window: the friends panel (`friends.rs`), and under it the
-//! panel of the game being watched that is open (the chat, `chat.rs`). Each takes the room it
+//! panel of the game being watched that is open (the chat, `chat.rs`, or the moves,
+//! `history.rs`). Each takes the room it
 //! needs, so a ringing call pushes the one below down rather than covering it. One of them is
-//! open at a time: opening one closes the other.
+//! open at a time: opening one closes the others.
 
 use bevy::picking::Pickable;
 use bevy::prelude::*;
 
 use crate::chat::GameChat;
 use crate::friends::Friends;
+use crate::net::LookBack;
 
 pub struct SidePlugin;
 
@@ -43,21 +45,29 @@ fn spawn_column(mut commands: Commands) {
     ));
 }
 
-/// The panel opened last closes the other.
+/// The panel opened last closes the others.
 pub fn one_at_a_time(
     mut friends: ResMut<Friends>,
     mut chat: ResMut<GameChat>,
-    mut were: Local<(bool, bool)>,
+    mut history: ResMut<LookBack>,
+    mut were: Local<[bool; 3]>,
 ) {
-    let (friends_were, chat_was) = *were;
-    if friends.open && chat.open {
-        if chat_was && !friends_were {
-            chat.open = false;
-        } else {
-            friends.open = false;
-        }
+    let open = [friends.open, chat.open, history.open];
+    // The one opened just now; of those that were open, or opened together, the last.
+    let stays = (0..3)
+        .rev()
+        .find(|i| open[*i] && !were[*i])
+        .or_else(|| (0..3).rev().find(|i| open[*i]));
+    if friends.open && stays != Some(0) {
+        friends.open = false;
     }
-    *were = (friends.open, chat.open);
+    if chat.open && stays != Some(1) {
+        chat.open = false;
+    }
+    if history.open && stays != Some(2) {
+        history.open = false;
+    }
+    *were = [friends.open, chat.open, history.open];
 }
 
 #[cfg(test)]
@@ -65,24 +75,32 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_panel_opened_last_closes_the_other() {
+    fn the_panel_opened_last_closes_the_others() {
         let mut app = App::new();
         app.init_resource::<Friends>()
             .init_resource::<GameChat>()
+            .init_resource::<LookBack>()
             .add_systems(Update, one_at_a_time);
         let open = |app: &App| {
             (
                 app.world().resource::<Friends>().open,
                 app.world().resource::<GameChat>().open,
+                app.world().resource::<LookBack>().open,
             )
         };
         app.world_mut().resource_mut::<Friends>().open = true;
         app.update();
         app.world_mut().resource_mut::<GameChat>().open = true;
         app.update();
-        assert_eq!(open(&app), (false, true));
+        assert_eq!(open(&app), (false, true, false));
         app.world_mut().resource_mut::<Friends>().open = true;
         app.update();
-        assert_eq!(open(&app), (true, false));
+        assert_eq!(open(&app), (true, false, false));
+        app.world_mut().resource_mut::<LookBack>().open = true;
+        app.update();
+        assert_eq!(open(&app), (false, false, true));
+        app.world_mut().resource_mut::<GameChat>().open = true;
+        app.update();
+        assert_eq!(open(&app), (false, true, false));
     }
 }

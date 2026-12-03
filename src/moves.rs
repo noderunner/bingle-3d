@@ -20,6 +20,8 @@ pub struct Part {
     /// The positions a jump went through: they stand for `to` when there are some.
     pub path: Vec<String>,
     pub aim: String,
+    /// The server's notation.
+    pub notation: String,
 }
 
 impl Part {
@@ -31,6 +33,7 @@ impl Part {
             to: text("to"),
             path: texts(&data["path"]),
             aim: text("aim"),
+            notation: text("notation"),
         }
     }
 
@@ -114,6 +117,21 @@ impl MoveRecord {
         let mut out = Vec::new();
         self.parts.iter().for_each(|p| p.squares(&mut out));
         out
+    }
+
+    /// What the move was, in the server's notation; its squares where the server gives none.
+    pub fn words(&self) -> String {
+        let words: Vec<String> = self
+            .parts
+            .iter()
+            .map(|p| match p.notation.as_str() {
+                "" if p.from.is_empty() => p.to.clone(),
+                "" => format!("{}-{}", p.from, p.to),
+                notation => notation.to_string(),
+            })
+            .filter(|w| !w.is_empty())
+            .collect();
+        words.join("; ")
     }
 
     /// The viewer's own turn: a move they chose, which answered no reaction. A move made for

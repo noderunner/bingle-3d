@@ -16,6 +16,7 @@ use crate::chat::{self, ChatButton};
 use crate::clock;
 use crate::downloads::Downloads;
 use crate::fonts::UiFonts;
+use crate::history::{self, Steps};
 use crate::lobby;
 use crate::net::api::{GameInfo, Gesture, SeatDetail};
 use crate::net::{Connection, Net, Resign, ServerStatus, Target, WatchStatus, watch};
@@ -40,6 +41,7 @@ impl Plugin for GamePanelPlugin {
                         resource_changed::<WatchStatus>
                             .or_eager(resource_changed::<VoiceChat>)
                             .or_eager(resource_changed::<ChatButton>)
+                            .or_eager(resource_changed::<Steps>)
                             .or_eager(resource_changed::<Downloads>),
                     ),
                     tick_clocks,
@@ -169,7 +171,7 @@ fn rebuild(
     mut commands: Commands,
     watching: Res<WatchStatus>,
     voice: Res<VoiceChat>,
-    chat: Res<ChatButton>,
+    (chat, steps): (Res<ChatButton>, Res<Steps>),
     fonts: Res<UiFonts>,
     appearances: Res<Appearances>,
     downloads: Res<Downloads>,
@@ -189,6 +191,7 @@ fn rebuild(
             match &watching.table {
                 Some(table) => {
                     game(p, f, table, &appearances);
+                    history::draw_steps(p, f, &steps);
                     show_again(p, f, table);
                     score_sheet(p, f, table, &appearances);
                     if let Some(turn) = &watching.turn {
@@ -199,6 +202,7 @@ fn rebuild(
                     resigning(p, f, table, &watching.resign);
                     voice_chat::draw(p, f, &voice, table);
                     chat::draw_button(p, f, &chat);
+                    history::draw_button(p, f, &steps);
                 }
                 None if downloads.holds(watching.id()) => {
                     looking(p, f, downloads.waiting(watching.id()).unwrap_or_default());
@@ -257,7 +261,7 @@ fn rebuild(
 /// client has no tooltips to carry an icon's meaning. While it runs it stops the run.
 fn show_again(p: &mut ChildSpawnerCommands, f: &UiFonts, table: &Table) {
     let moves = table.since().list.len();
-    if moves == 0 {
+    if moves == 0 || table.again.as_ref().is_some_and(|a| a.look) {
         return;
     }
     let (label, said) = if table.again.is_some() {

@@ -500,6 +500,13 @@ fn hold_trick(
     };
     let input = mouse.is_some_and(|m| m.get_just_pressed().next().is_some())
         || keys.is_some_and(|k| k.get_just_pressed().next().is_some());
+    // Nothing is held while the player looks back, nor of what was played meanwhile.
+    if table.again.as_ref().is_some_and(|a| a.look) {
+        if holding.hold.is_some() || holding.seen.is_some() {
+            *holding = Holding::default();
+        }
+        return;
+    }
     let gap = crate::net::hold_gap(table, pace.map_or(Pace::Off, |p| p.0));
     // Looked at every frame for its time and the keys; changed only when it is.
     let now = time.elapsed_secs();
@@ -885,8 +892,12 @@ fn sync_cards(
     in_headset: Res<InHeadset>,
     (time, mut dealing): (Res<Time>, ResMut<Dealing>),
     (holding, marks): (Res<Holding>, Query<Entity, With<TakenMark>>),
+    mut looked: Local<Option<u64>>,
 ) {
     let look = |t: &Table| appearances.for_game(&t.info.id);
+    // A past position, and the game again after one, lie at once.
+    let now_looked = watch.table.as_ref().and_then(Table::looked_at);
+    let at_once = std::mem::replace(&mut *looked, now_looked).is_some() || now_looked.is_some();
     let Some(table) = watch.table.as_ref().filter(|t| on_table(&t.info, look(t))) else {
         for (root, _) in &roots {
             commands.entity(root).despawn();
@@ -922,6 +933,9 @@ fn sync_cards(
         let deals = (&dealing_look, &mut *dealing, now);
         return place_fresh(&mut commands, table, fresh, &server, &mut materials, deals);
     };
+    if at_once && dealing.running {
+        *dealing = Dealing::default();
+    }
     let root_data = &mut *shown;
     let layout = root_data.layout.clone();
     let info_cards = table.info.cards.as_ref();
@@ -1095,6 +1109,13 @@ fn sync_cards(
                         }
                         continue;
                     }
+                    if at_once {
+                        commands
+                            .entity(*entity)
+                            .remove::<(Carry, Route, Dealt)>()
+                            .insert(goal);
+                        continue;
+                    }
                     commands.entity(*entity).insert(Carry::Put(goal));
                     going.push(Going {
                         card: *entity,
@@ -1108,7 +1129,8 @@ fn sync_cards(
                     let from = gone_at
                         .remove(&(zone.to_string(), i))
                         .map(|t| (t, zone.to_string()))
-                        .or_else(|| gone.next());
+                        .or_else(|| gone.next())
+                        .filter(|_| !at_once);
                     let whole = spawn_card(
                         &mut commands,
                         root,
@@ -1246,7 +1268,8 @@ fn place_fresh(
         ));
         laid.push((whole, zone, i, rest));
     }
-    let start = table.state.status == "active" && table.state.move_seq == 0;
+    let start =
+        table.state.status == "active" && table.state.move_seq == 0 && table.looked_at().is_none();
     if start && look.deal && !laid.is_empty() && !dealing.shown_start(&table.room_code) {
         deal_start(commands, table, &layout, &piles, &laid, look, dealing, now);
     }
@@ -3289,6 +3312,44 @@ mod tests {
             .iter(world)
             .map(|t| t.translation)
             .collect()
+    }
+
+    #[test]
+    fn looking_back_lays_the_cards_at_once_and_holds_no_trick() {
+        let mut app = held_app();
+        watch(&mut app, last_card_to_the_trick(2, true), None);
+        frames(&mut app, 3);
+        let at_rest = |app: &mut App| {
+            let world = app.world_mut();
+            let mut q = world.query::<(&Transform, &Rest, Has<Carry>, Has<Route>)>();
+            assert!(q.iter(world).count() > 0);
+            for (t, rest, carry, route) in q.iter(world) {
+                assert!(t.translation.distance(rest.0.translation) < 1e-4);
+                assert!(!carry && !route);
+            }
+        };
+        let past = last_card_to_the_trick(1, false).state;
+        {
+            let mut w = app.world_mut().resource_mut::<WatchStatus>();
+            let table = w.table.as_mut().unwrap();
+            assert!(table.begin_look());
+            table.look_at(1, past);
+        }
+        app.update();
+        app.update();
+        assert_eq!(zone_of(&mut app)["spades-K"], "trick");
+        at_rest(&mut app);
+        // Back: the trick that was finished long ago is not shown being finished.
+        let mut w = app.world_mut().resource_mut::<WatchStatus>();
+        assert!(w.table.as_mut().unwrap().end_look());
+        app.update();
+        app.update();
+        assert_ne!(
+            zone_of(&mut app).get("spades-K").map(String::as_str),
+            Some("trick")
+        );
+        assert!(marks(&mut app).is_empty());
+        at_rest(&mut app);
     }
 
     #[test]

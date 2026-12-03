@@ -19,6 +19,7 @@ use ureq::unversioned::transport::{ConnectProxyConnector, Connector, TcpConnecto
 
 use rustls::ClientConfig;
 
+use super::api::HistoryEntry;
 use super::api::{
     self, BotInfo, BotMatchRequest, BotMatchResponse, Compatibility, CreateGameRequest,
     CreateGameResponse, ErrorBody, Game, GameDef, GameInfo, GameSeat, GameState, GuestKey, Index,
@@ -1297,6 +1298,13 @@ impl Session {
         let entries: serde_json::Value =
             self.get_as_me(&url, &format!("/api/games/{room_code}/moves"))?;
         Ok(MoveRecord::list(&entries))
+    }
+
+    /// What each move of the game did, in the game's words, oldest first: none for a game that
+    /// does not narrate. The same for whoever asks.
+    pub fn told(&mut self, room_code: &str) -> Result<Vec<HistoryEntry>, Problem> {
+        let url = self.url.clone().map_err(Problem::BadAddress)?;
+        self.get_as_me(&url, &format!("/api/games/{room_code}/history"))
     }
 
     /// The position after `ply` moves (0 is the start), as `viewer` sees it when it is given
@@ -3073,6 +3081,10 @@ pub(crate) mod tests {
                     200,
                     r#"{"state":{"cells":{}},"status":"active","move_seq":1,"impulse_seat":1}"#.into(),
                 ),
+                (_, "/api/games/AB12CD/history") => (
+                    200,
+                    r#"[{"ply":2,"seat":1,"lines":["It rains."]}]"#.into(),
+                ),
                 _ => (404, "{}".into()),
             }
         }));
@@ -3084,6 +3096,11 @@ pub(crate) mod tests {
         assert_eq!(moves[1].squares(), ["b2"]);
         assert_eq!(s.state_at("AB12CD", 1, Some("Ana")).unwrap().move_seq, 1);
         s.state_at("AB12CD", 0, None).unwrap();
+        let told = s.told("AB12CD").unwrap();
+        assert_eq!(
+            (told[0].ply, &*told[0].lines),
+            (2, &["It rains.".into()][..])
+        );
         let paths: Vec<String> = seen
             .lock()
             .unwrap()
