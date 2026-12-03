@@ -843,6 +843,7 @@ mod tests {
         let mut once = vec![
             "--sign-in",
             "--chat",
+            "--global-chat",
             "--friends",
             "--voice",
             "--voice-check",

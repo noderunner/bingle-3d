@@ -236,6 +236,10 @@ struct WriteField;
 
 /// Keeps the chat the server's and the main screen's: the socket wanted while the main screen
 /// shows, who and where it is, whether the tab shows.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a Bevy system takes what it reads as parameters"
+)]
 fn follow(
     net: Res<Net>,
     watching: Res<WatchStatus>,
@@ -281,10 +285,6 @@ fn follow(
 }
 
 /// Shows the tab's area, with its list and field (or why there is none), or takes them down.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a Bevy system takes what it reads as parameters"
-)]
 fn show_area(
     mut commands: Commands,
     chat: Res<GlobalChat>,

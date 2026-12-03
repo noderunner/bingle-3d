@@ -161,7 +161,7 @@ said before, what is said now, and a line to write (Enter sends). The tab counts
 while another tab (or a game) was open, and since the client was last open (kept per server in
 `config.toml`; the first time on a server counts nothing). An account writes under its handle; a
 guest only where the server lets guests; where one may not, the tab says why instead of showing a
-field. `--global-chat` opens the tab. It is read-only text like the game's chat, and there is no
+field. `--global-chat` opens the tab. It is plain text, as the game's chat is, and there is no
 emoji picker, translation or headset panel yet.
 
 Signed in, *Call* beside a friend who is online rings them, in the client or on Bingle's web page;

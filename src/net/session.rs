@@ -2952,7 +2952,7 @@ pub(crate) mod tests {
             s.say_global("fast"),
             Err(Problem::Refused { status: 429, .. })
         ));
-        assert_eq!(s.may_say_global().unwrap(), true, "a guest key is a bearer");
+        assert!(s.may_say_global().unwrap(), "a guest key is a bearer");
         let own = s.player_name();
         let posted: Vec<String> = seen
             .lock()

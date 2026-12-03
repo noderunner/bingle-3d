@@ -732,7 +732,8 @@ fn run(mut session: Session, inbox: Receiver<Request>, outbox: Sender<Reply>) {
     let mut updater = crate::update::Updater::default();
     loop {
         // With a socket to read or a look to fetch, the inbox is only looked at between reads;
-        // signed in without one (waiting to open it again), it is waited on a little, so that
+        // signed in without one (waiting to open it again), or with the global chat wanted and its
+        // socket not open, it is waited on a little, so that
         // the account is still looked after; otherwise there is nothing to do until a request
         // comes.
         let busy = watching.is_some()
@@ -745,7 +746,7 @@ fn run(mut session: Session, inbox: Receiver<Request>, outbox: Sender<Reply>) {
                 Err(mpsc::TryRecvError::Empty) => None,
                 Err(mpsc::TryRecvError::Disconnected) => break,
             }
-        } else if session.has_account() {
+        } else if session.has_account() || global.wanted {
             match inbox.recv_timeout(ACCOUNT_WAIT) {
                 Ok(r) => Some(r),
                 Err(mpsc::RecvTimeoutError::Timeout) => None,
@@ -3931,6 +3932,33 @@ pub(crate) mod tests {
             }
         });
         (addr, seen)
+    }
+
+    /// The network thread itself, not only the link: with nothing else to do it still looks after
+    /// the chat's socket once asked for it (it once waited for the next request, for ever).
+    #[test]
+    fn the_network_thread_opens_the_global_chat_when_asked_with_nothing_else_going_on() {
+        let (addr, _seen) = chat_server(
+            r#"[{"id":1,"name":"bo","text":"before","at":""}]"#,
+            vec![r#"{"type":"chat","data":{"id":2,"name":"bo","text":"now","at":""}}"#],
+        );
+        let (requests, inbox) = mpsc::channel();
+        let (outbox, replies) = mpsc::channel();
+        let session = session::tests::session(&addr);
+        let thread = std::thread::spawn(move || run(session, inbox, outbox));
+        requests.send(Request::GlobalChatSocket(true)).unwrap();
+        let mut got = (false, false);
+        let until = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < until && got != (true, true) {
+            match replies.recv_timeout(Duration::from_millis(200)) {
+                Ok(Reply::GlobalChat { result: Ok(l), .. }) if l.len() == 1 => got.0 = true,
+                Ok(Reply::GlobalLine(l)) if l.id == 2 => got.1 = true,
+                _ => {}
+            }
+        }
+        drop(requests);
+        thread.join().unwrap();
+        assert_eq!(got, (true, true), "read, then the pushed line");
     }
 
     #[test]
