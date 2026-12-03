@@ -281,6 +281,8 @@ pub(crate) enum Action {
     AllGames,
     /// The escape menu's (`escape_menu.rs` acts on it).
     Menu(crate::escape_menu::MenuAction),
+    /// The game's chat (`chat.rs` acts on it).
+    Chat(crate::chat::ChatAction),
     /// A link's questions, and the offer to open links here (`link_open.rs` acts on it).
     Link(crate::link_open::Answer),
     /// The update's question and its progress (`update::panel` acts on it).
@@ -1341,6 +1343,7 @@ fn on_activate(
         Action::SignOut => net.send(Request::SignOut),
         Action::Friends(_)
         | Action::Voice(_)
+        | Action::Chat(_)
         | Action::Menu(_)
         | Action::Login(_)
         | Action::Link(_)

@@ -17,6 +17,7 @@ mod camera;
 mod card_layout;
 mod card_pictures;
 mod card_table;
+mod chat;
 mod chess_clock;
 mod choice_grid;
 mod cli;
@@ -77,6 +78,7 @@ mod seat_boards;
 mod seat_markers;
 mod setup;
 mod showcase;
+mod side;
 mod sides;
 mod sign_in;
 mod since_marks;
@@ -314,10 +316,14 @@ fn main() -> AppExit {
                 new_game: opts.new_game.clone(),
             },
             sign_in::SignInPlugin,
-            friends::FriendsPlugin {
-                open: opts.friends || opts.talk.is_some() || opts.call.is_some(),
-                talk: opts.talk.clone(),
-            },
+            (
+                side::SidePlugin,
+                chat::ChatPlugin { open: opts.chat },
+                friends::FriendsPlugin {
+                    open: opts.friends || opts.talk.is_some() || opts.call.is_some(),
+                    talk: opts.talk.clone(),
+                },
+            ),
             call::CallPlugin {
                 no_devices: opts.no_audio_devices,
                 call: opts.call.clone(),

@@ -11,6 +11,7 @@
 
 use std::time::Instant;
 
+use bevy::input_focus::InputFocus;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::ui_widgets::Button;
@@ -159,6 +160,7 @@ pub(super) fn end_on_input(
     mut watch: ResMut<WatchStatus>,
     mouse: Option<Res<ButtonInput<MouseButton>>>,
     keys: Option<Res<ButtonInput<KeyCode>>>,
+    focus: Option<Res<InputFocus>>,
     buttons: Query<&Hovered, With<Button>>,
 ) {
     if !run.is_on() {
@@ -166,7 +168,9 @@ pub(super) fn end_on_input(
     }
     let over_a_button = buttons.iter().any(|h| h.get());
     let clicked = mouse.is_some_and(|m| m.get_just_pressed().next().is_some()) && !over_a_button;
-    let pressed = keys.is_some_and(|k| k.get_just_pressed().next().is_some());
+    // Not a key typed in a field.
+    let pressed = focus.is_none_or(|f| f.get().is_none())
+        && keys.is_some_and(|k| k.get_just_pressed().next().is_some());
     if clicked || pressed {
         run.end(&mut watch);
     }

@@ -28,10 +28,12 @@ use super::api::{
 use super::api::{AddBotRequest, AddBotResult, GameStatus, SeatRequest};
 use super::api::{CLIENT, ClientBuilds, ClientFile, ClientIndex, ClientSignIn};
 use super::api::{
+    ChatLine, ChatRequest, DirectHistory, DirectHistoryRequest, DirectMessage, DirectMessageRequest,
+};
+use super::api::{
     CodeLoginRequest, LoginRequest, LogoutResponse, Me, SecondRequest, SessionTokenResponse,
 };
 use super::api::{DirectCallRequest, DirectSignalRequest, IceServer, RtcConfig};
-use super::api::{DirectHistory, DirectHistoryRequest, DirectMessage, DirectMessageRequest};
 use super::api::{FriendBody, FriendSettings, FriendsList, HereRequest, HereResponse, OkResponse};
 use super::api::{VoicePeer, VoicePeers, VoiceRequest, VoiceSignalRequest};
 use super::server_url::{Scheme, ServerUrl, query_value};
@@ -1147,6 +1149,43 @@ impl Session {
             let _: GameStatus = self.as_me(&url, "POST", &path, Some(&body))?;
         }
         Ok(())
+    }
+
+    /// The latest lines of a game's chat, oldest first (100: the server's default).
+    pub fn chat(&mut self, room_code: &str) -> Result<Vec<ChatLine>, Problem> {
+        let url = self.url.clone().map_err(Problem::BadAddress)?;
+        if !valid_room_code(room_code) {
+            return Err(not_a_room_code(room_code));
+        }
+        self.get_as_me(&url, &format!("/api/games/{room_code}/chat"))
+    }
+
+    /// Says something in a game's chat, as the player at a seat (`player_name`), or as somebody
+    /// who watches: by this client's own name, or one like it that nobody at the table (`seats`)
+    /// goes by.
+    pub fn say(
+        &mut self,
+        room_code: &str,
+        player_name: Option<&str>,
+        seats: &[GameSeat],
+        text: &str,
+    ) -> Result<ChatLine, Problem> {
+        let url = self.url.clone().map_err(Problem::BadAddress)?;
+        if !valid_room_code(room_code) {
+            return Err(not_a_room_code(room_code));
+        }
+        let body = serde_json::to_value(ChatRequest {
+            player_name: player_name
+                .map_or_else(|| free_name(&self.player_name(), seats), str::to_string),
+            text: text.to_string(),
+        })
+        .expect("a chat line is JSON");
+        self.as_me(
+            &url,
+            "POST",
+            &format!("/api/games/{room_code}/chat"),
+            Some(&body),
+        )
     }
 
     /// The server's bots, read once.
@@ -2768,6 +2807,51 @@ pub(crate) mod tests {
             ],
             "a message is sent trimmed, to the friend's address"
         );
+    }
+
+    #[test]
+    fn a_games_chat_is_read_and_written_to_under_the_seat_or_a_free_name() {
+        const LINE: &str = r#"{"id":4,"seat":1,"name":"Ana","text":"hi","at":""}"#;
+        let (addr, seen) = serve(Box::new(move |req: &Seen| {
+            match (req.method.as_str(), req.path.as_str()) {
+                ("POST", "/api/guest") => (201, r#"{"key":"bgg_new","link":""}"#.into()),
+                ("GET", "/api/games/AB12CD/chat") => (200, format!("[{LINE}]")),
+                ("POST", "/api/games/AB12CD/chat") if req.body.contains("fast") => (
+                    429,
+                    r#"{"error":"session: you are sending messages too fast"}"#.into(),
+                ),
+                ("POST", "/api/games/AB12CD/chat") => (200, LINE.into()),
+                _ => (404, r#"{"error":"not here"}"#.into()),
+            }
+        }));
+        let mut s = session(&addr);
+        assert_eq!(s.chat("AB12CD").unwrap()[0].text, "hi");
+        assert!(s.chat("../me").is_err(), "no path is made of it");
+        let own = s.player_name();
+        let seats = [GameSeat {
+            seat: 1,
+            color: "white".into(),
+            name: own.clone(),
+            bot: String::new(),
+            yours: false,
+        }];
+        s.say("AB12CD", Some("Ana"), &seats, "hi").unwrap();
+        s.say("AB12CD", None, &seats, "hi").unwrap();
+        assert!(matches!(
+            s.say("AB12CD", Some("Ana"), &seats, "fast"),
+            Err(Problem::Refused { status: 429, .. })
+        ));
+        let names: Vec<String> = seen
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|r| r.method == "POST" && r.path.ends_with("/chat"))
+            .map(|r| {
+                let body: serde_json::Value = serde_json::from_str(&r.body).unwrap();
+                body["player_name"].as_str().unwrap().to_string()
+            })
+            .collect();
+        assert_eq!(names, ["Ana".to_string(), format!("{own} 2"), "Ana".into()]);
     }
 
     #[test]

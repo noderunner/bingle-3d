@@ -1970,9 +1970,33 @@ carries = { kinds = "keepers", color = "red" }
 - A click on it is a click on its position, as on any piece of a crowd. Not built: a gesture
   of its own for the piece on a structure. **Not yet looked at in a headset.**
 
+### A game's chat (#196)
+
+As built (`src/chat.rs`, `src/side.rs`):
+
+- **Where**: a column on the right holds the friends panel and, under it, the chat: opening one
+  closes the other, and a call that rings pushes the chat down. *Chat (T)* on the game's panel
+  opens it, with a count of the unread. Closed, it takes no key, click or room.
+- **Arriving**: the latest 100 lines are read when the game opens, when it opens again, and when
+  the panel does (the server drops events for a client that falls behind, and a finished game's
+  socket is not reopened); pushed lines are merged by id, 300 held. No `?after=`: it answers with
+  the oldest lines after an id, so it would have to be paged.
+- **Writing**: as the seat on impulse of those held, or as a spectator by a name nobody at the
+  table has. One message in flight; a refused one stays in the field with the server's reason.
+  No permission is asked about first (guests and accounts hold `chat_game` unless an
+  administrator says otherwise, and a `403` may be about the name).
+- **Typing**: play's keys, the camera's, push to talk, the pace's "any key shows the rest" and
+  *Show again*'s "any key ends it" stand aside while a field has the keyboard.
+- **Text is data**: control, line-separator and bidirectional override, embedding and isolate
+  characters go; long words wrap; no links.
+- **Later**: translations (`chat_translation`), letters the font lacks (#75: drawn as empty
+  boxes), and a headset, where the window's panels are hidden during a game.
+- Shared with the global chat (#199): `Log`, `clean`, the list and the field. With the move
+  history (#197): the column.
+
 ### After that
 
-- The rest of a game: clocks, undo and take-back requests, draw offers, chat, move list and replay;
+- The rest of a game: clocks, undo and take-back requests, draw offers, move list and replay;
   reserves and pools; tints and counters by name, and the badges no look draws as a piece; card zones for card games that are not
   a patience.
 - More games: boards that are neither a grid nor hexagons, reserves beside the board (Tak's

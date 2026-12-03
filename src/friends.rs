@@ -31,6 +31,7 @@ use crate::fonts::UiFonts;
 use crate::net::api::{DirectMessage, FriendSettings, FriendsList};
 use crate::net::session::Problem;
 use crate::net::{Connection, FriendCall, Net, Request, ServerStatus, Target, WatchStatus, watch};
+use crate::side::SideColumn;
 use crate::sign_in::text_field;
 
 /// How often the list is read again while the panel is open, for who is online.
@@ -490,18 +491,12 @@ fn keep_typed(focus: Res<InputFocus>, fields: TextFields, mut friends: ResMut<Fr
 #[derive(Component)]
 struct FriendsPanel;
 
-fn spawn_panel(mut commands: Commands) {
-    commands.spawn((
+fn spawn_panel(mut commands: Commands, column: Single<Entity, With<SideColumn>>) {
+    commands.entity(*column).with_child((
         FriendsPanel,
-        crate::login::MainOnly,
         Node {
             display: Display::None,
-            position_type: PositionType::Absolute,
-            right: px(16),
-            // Below the frame rate.
-            top: px(40),
-            max_height: percent(80),
-            width: px(300),
+            max_height: percent(100),
             flex_direction: FlexDirection::Column,
             padding: UiRect::all(px(12)),
             row_gap: px(6),

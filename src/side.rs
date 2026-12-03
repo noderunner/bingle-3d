@@ -1,0 +1,88 @@
+//! The column on the right of the window: the friends panel (`friends.rs`), and under it the
+//! panel of the game being watched that is open (the chat, `chat.rs`). Each takes the room it
+//! needs, so a ringing call pushes the one below down rather than covering it. One of them is
+//! open at a time: opening one closes the other.
+
+use bevy::picking::Pickable;
+use bevy::prelude::*;
+
+use crate::chat::GameChat;
+use crate::friends::Friends;
+
+pub struct SidePlugin;
+
+impl Plugin for SidePlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(PreStartup, spawn_column)
+            .add_systems(Update, one_at_a_time);
+    }
+}
+
+/// The column, whose children are the panels, spawned in `Startup`.
+#[derive(Component)]
+pub struct SideColumn;
+
+fn spawn_column(mut commands: Commands) {
+    commands.spawn((
+        SideColumn,
+        crate::login::MainOnly,
+        // Only its panels: beside and below them the table is clicked.
+        Pickable::IGNORE,
+        Node {
+            position_type: PositionType::Absolute,
+            right: px(16),
+            // Below the frame rate.
+            top: px(40),
+            // Above the rows of buttons at the bottom right.
+            bottom: px(130),
+            width: px(300),
+            flex_direction: FlexDirection::Column,
+            row_gap: px(8),
+            ..default()
+        },
+    ));
+}
+
+/// The panel opened last closes the other.
+pub fn one_at_a_time(
+    mut friends: ResMut<Friends>,
+    mut chat: ResMut<GameChat>,
+    mut were: Local<(bool, bool)>,
+) {
+    let (friends_were, chat_was) = *were;
+    if friends.open && chat.open {
+        if chat_was && !friends_were {
+            chat.open = false;
+        } else {
+            friends.open = false;
+        }
+    }
+    *were = (friends.open, chat.open);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_panel_opened_last_closes_the_other() {
+        let mut app = App::new();
+        app.init_resource::<Friends>()
+            .init_resource::<GameChat>()
+            .add_systems(Update, one_at_a_time);
+        let open = |app: &App| {
+            (
+                app.world().resource::<Friends>().open,
+                app.world().resource::<GameChat>().open,
+            )
+        };
+        app.world_mut().resource_mut::<Friends>().open = true;
+        app.update();
+        app.world_mut().resource_mut::<GameChat>().open = true;
+        app.update();
+        assert_eq!(open(&app), (false, true));
+        app.world_mut().resource_mut::<Friends>().open = true;
+        app.update();
+        assert_eq!(open(&app), (true, false));
+    }
+}
