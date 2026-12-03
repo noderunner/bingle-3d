@@ -255,7 +255,12 @@ A game's own rules and its players' words keep their terms.
   else `preview`, else `start`; none made up), laid as the table lays it
   (`board::lay_picture`, `card_table::lay_picture`: a root that is no `BoardRoot` or
   `CardRoot`) on a render layer of its own, framed from the player's side (`frame`) into an
-  image; the camera, its sun and the board go once it has settled.
+  image; the camera, its sun and the board go once it has settled. A picture drawn is kept on
+  disk and shown from there at the next start (`src/kept_pictures.rs`: its key, its file, its
+  folder, no Bevy systems). **Whatever a picture comes to depend on goes into
+  `kept_pictures::Facts`** (or is in the game's definition), else a kept one is wrong. Two
+  drawings of a game are never the same bytes, so pictures are not compared. A run a script
+  limits keeps none unless `BINGLE3D_CACHE_DIR` is set.
   `src/families.rs`: the games to start grouped by family (a withdrawn one in none, API 1.42), the names of a family and its
   members, and a card's marks and players, with no Bevy in it. `src/game_panel.rs`: the panel
   beside a watched game: what the seat on impulse is asked, in the server's words when its

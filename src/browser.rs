@@ -155,9 +155,19 @@ impl CardPictures {
         self.drawn.insert(game, picture);
     }
 
+    /// The picture drawn of a game forgotten: the server has nothing to draw it from now.
+    pub(crate) fn forget(&mut self, game: &str) {
+        self.drawn.remove(game);
+    }
+
     /// Every picture drawn forgotten: they were of another server's games.
     pub(crate) fn forget_drawn(&mut self) {
         self.drawn.clear();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn drawn_of(&self, game: &str) -> Option<Handle<Image>> {
+        self.drawn.get(game).cloned()
     }
 
     #[cfg(test)]

@@ -46,6 +46,7 @@ mod hand;
 mod hand_strip;
 mod highlight;
 mod hud;
+mod kept_pictures;
 mod link;
 mod link_channel;
 mod link_handler;
@@ -340,7 +341,9 @@ fn main() -> AppExit {
                 board::BoardPlugin,
                 board::WarmBoardsPlugin,
                 card_table::CardTablePlugin,
-                card_pictures::CardPicturesPlugin,
+                card_pictures::CardPicturesPlugin {
+                    scripted: opts.last_frame().is_some(),
+                },
                 hand_strip::HandStripPlugin,
                 (
                     choice_grid::ChoiceGridPlugin,
