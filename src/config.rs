@@ -95,6 +95,10 @@ pub struct Config {
     /// changed in *Settings*. While it is on, a copy started elsewhere takes the links over.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub open_links: Option<bool>,
+    /// The newest line of the global chat shown, per server origin: what is newer counts as
+    /// unread at the next start. Not a secret, so here and not in `keys.toml`.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub chat_seen: BTreeMap<String, u64>,
     /// Certificates the player has said are their server's, by fingerprint.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub trusted: Vec<TrustedCertificate>,
@@ -309,6 +313,15 @@ impl Store {
             return Ok(());
         }
         self.config.open_links = Some(on);
+        self.save_config()
+    }
+
+    /// Remembers the newest line of the global chat shown at `origin`.
+    pub fn remember_chat_seen(&mut self, origin: &str, id: u64) -> io::Result<()> {
+        if self.config.chat_seen.get(origin) == Some(&id) {
+            return Ok(());
+        }
+        self.config.chat_seen.insert(origin.to_string(), id);
         self.save_config()
     }
 
@@ -532,6 +545,20 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn how_far_the_global_chat_was_read_is_kept_in_the_config_and_not_in_the_keys() {
+        let tmp = TempDir::new("chat-seen");
+        let mut store = Store::load(Some(tmp.0.clone()));
+        store.remember_chat_seen("http://a:1", 12).unwrap();
+        store.remember_chat_seen("http://b:2", 5).unwrap();
+        store.remember_chat_seen("http://a:1", 20).unwrap();
+        let again = Store::load(Some(tmp.0.clone()));
+        assert_eq!(again.config.chat_seen["http://a:1"], 20);
+        assert_eq!(again.config.chat_seen["http://b:2"], 5);
+        let keys = fs::read_to_string(tmp.0.join("keys.toml")).unwrap_or_default();
+        assert!(!keys.contains("chat"), "{keys}");
     }
 
     #[test]

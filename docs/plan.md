@@ -896,7 +896,7 @@ The first hand-made look, Hex's, and the pipeline that makes it, so that more ca
 ### The main screen and the escape menu (UI basics)
 
 - The list panel is now the main screen, laid out as the web page's home: the server's status
-  above, then tabs (*Games*; *Puzzles*, *Ratings*, *Tournaments* and *Global Chat* are shown
+  above, then tabs (*Games* and *Global Chat* (#199); *Puzzles*, *Ratings* and *Tournaments* are shown
   greyed until they are built), and in *Games* a toggle between *New* and *Active*.
 - *New* is the web page's gallery: a card for each family (`families.rs`), with its picture, its
   title, its marks (*Prototype*, else *Beta* while the default member's `version` is below 1.0,
@@ -2050,6 +2050,25 @@ As built (`src/history.rs`, `src/net/past.rs`):
 - **Told**: only of the move looked at (`GET …/history`, not in Bingle's schema, the same for
   every viewer), read when first wanted and again for a move since.
 - **Later**: replay by itself, analysis, the list in a headset.
+
+### The Global Chat tab (#199)
+
+As built (`src/global_chat.rs`, the network thread's `GlobalLink`):
+
+- **Where**: the main screen's tabs can be chosen (`MainScreen::tab`); the chat has an area of its
+  own beside the list, so a list rebuilt does not take the typing.
+- **Socket**: `/ws-chat` is open only while the main screen shows (so unread is right) and closed
+  in a game (each open socket adds up to 25 ms to a turn of the one network thread). Every
+  opening reads the latest 200 lines (`?after=` returns the oldest after an id, so it is not
+  used); lines merge by id, 300 held. It reopens by itself after a loss, every 5 s.
+- **Unread**: lines newer than the last read, not one's own, as the tab's count (99+); the first
+  time on a server counts nothing (the page counts everything). The number is kept per server in
+  `config.toml`, not `keys.toml` (not a secret), a second after it changes.
+- **Who may write**: `caps` of `/auth/me` with the session or the guest key as bearer. An account
+  writes under its handle whatever name goes with it; without `chat_global` the tab says why
+  instead of showing a field.
+- **Refusals, text, keys**: as the game's chat. No links.
+- **Later**: the emoji picker, translations, and a panel in a headset.
 
 ### After that
 

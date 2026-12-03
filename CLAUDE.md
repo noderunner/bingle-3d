@@ -304,6 +304,13 @@ A game's own rules and its players' words keep their terms.
 - `src/side.rs`: the column on the right of the window (`SideColumn`), whose children are the
   friends panel, the chat's and the moves': one open at a time, the lower pushed down by the upper. A panel
   beside a game goes in it.
+- `src/global_chat.rs`: the main screen's *Global Chat* tab, `Area` in the browser panel (apart
+  from `ListArea`, which is rebuilt as the lists change, so that typing is not lost). The network
+  thread's `GlobalLink` keeps `/ws-chat` open only while `Request::GlobalChatSocket(true)` stands
+  (the main screen shows, no game), reads `GET /api/chat?limit=200` on every opening, and replies
+  `GlobalChat`/`GlobalLine`; `Log` merges by id. Who may write is `caps` of `/auth/me`
+  (`Request::MaySayGlobal`). How far it was read is `Config::chat_seen` per origin (not a secret,
+  so not `keys.toml`), written a second after it changes. Never log a line.
 - `src/chat.rs`: the chat of the game watched. `Log` (no Bevy) holds a chat's lines, read or
   pushed, each once, and what is unread; `clean` is what other people's names and words go
   through; `list`, `draw_line`, `field` and `Following` (a list that stays at its end until

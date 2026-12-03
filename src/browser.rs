@@ -1,6 +1,6 @@
 //! The main screen: which server, whether it is there, and what it has, laid out as the web
-//! page's home is: tabs (*Games*, and *Puzzles*, *Ratings*, *Tournaments* and *Global Chat*,
-//! which are not built yet and only shown), and in *Games* a choice between *New* (a card for
+//! page's home is: tabs (*Games* and *Global Chat* are built, `global_chat.rs`; *Puzzles*,
+//! *Ratings* and *Tournaments* are only shown), and in *Games* a choice between *New* (a card for
 //! each game to start, with its picture, name, marks and how many play it; picking one opens
 //! its setup) and *Active* (the games being played or waiting for players).
 //!
@@ -111,8 +111,17 @@ pub(crate) mod colors {
 /// is open in *New*, by its family's id.
 #[derive(Resource, Debug, Default, Clone, PartialEq)]
 pub(crate) struct MainScreen {
+    pub tab: Tab,
     pub games: GamesView,
     pub family: Option<String>,
+}
+
+/// The main screen's tabs that are built.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Tab {
+    #[default]
+    Games,
+    GlobalChat,
 }
 
 /// The *Games* tab's two lists.
@@ -125,13 +134,13 @@ pub(crate) enum GamesView {
     Active,
 }
 
-/// The main screen's tabs, as the web page's. Only *Games* is built.
-const TABS: [(&str, bool); 5] = [
-    ("Games", true),
-    ("Puzzles", false),
-    ("Ratings", false),
-    ("Tournaments", false),
-    ("Global Chat", false),
+/// The main screen's tabs, as the web page's. Those with a [`Tab`] are built.
+const TABS: [(&str, Option<Tab>); 5] = [
+    ("Games", Some(Tab::Games)),
+    ("Puzzles", None),
+    ("Ratings", None),
+    ("Tournaments", None),
+    ("Global Chat", Some(Tab::GlobalChat)),
 ];
 
 /// The pictures on the games' cards, by game id: those the client draws of each game in play
@@ -227,6 +236,10 @@ struct HeadArea;
 #[derive(Component)]
 struct ListArea;
 
+/// The label of the *Global Chat* tab, which says how many lines are unread.
+#[derive(Component)]
+pub(crate) struct ChatTabLabel;
+
 /// The "trying again in N s" line.
 #[derive(Component)]
 struct Countdown;
@@ -293,6 +306,10 @@ pub(crate) enum Action {
     Menu(crate::escape_menu::MenuAction),
     /// The game's chat (`chat.rs` acts on it).
     Chat(crate::chat::ChatAction),
+    /// On the main screen: show this tab.
+    ShowTab(Tab),
+    /// The global chat's (`global_chat.rs` acts on it).
+    GlobalChat(crate::global_chat::GlobalAction),
     /// A link's questions, and the offer to open links here (`link_open.rs` acts on it).
     Link(crate::link_open::Answer),
     /// The update's question and its progress (`update::panel` acts on it).
@@ -384,6 +401,19 @@ fn spawn_panel(mut commands: Commands, fonts: Res<UiFonts>) {
                     ..default()
                 },
             ),
+            // The global chat's tab, filled and shown by `global_chat.rs`: apart from the list,
+            // which is rebuilt as the server's lists change, so that what is typed is not lost.
+            (
+                crate::global_chat::Area,
+                Node {
+                    display: Display::None,
+                    flex_direction: FlexDirection::Column,
+                    flex_grow: 1.0,
+                    min_height: px(0),
+                    row_gap: px(8),
+                    ..default()
+                },
+            ),
         ],
     ));
 }
@@ -441,14 +471,24 @@ fn rebuild_list(
     list: Res<GameList>,
     new_game: Res<NewGame>,
     screen: (Res<MainScreen>, Res<ChosenMembers>, Res<CardPictures>),
-    friends: Res<Friends>,
+    (friends, global): (Res<Friends>, Res<crate::global_chat::GlobalChat>),
     fonts: Res<UiFonts>,
     appearances: Res<Appearances>,
     head_area: Single<Entity, With<HeadArea>>,
-    list_area: Single<(Entity, &mut ScrollPosition), With<ListArea>>,
+    list_area: Single<(Entity, &mut ScrollPosition, &mut Node), With<ListArea>>,
 ) {
     let (screen, chosen, pictures) = screen;
-    let (area_id, mut scroll) = list_area.into_inner();
+    let (area_id, mut scroll, mut area_node) = list_area.into_inner();
+    // The chat tab has an area of its own; this list stands down for it.
+    let chat_tab = screen.tab == Tab::GlobalChat && new_game.form.is_none();
+    let display = if chat_tab {
+        Display::None
+    } else {
+        Display::Flex
+    };
+    if area_node.display != display {
+        area_node.display = display;
+    }
     // A list read again keeps its place; a new connection starts at the top.
     if !matches!(status.connection, Connection::Ready(_)) {
         scroll.0 = Vec2::ZERO;
@@ -461,14 +501,17 @@ fn rebuild_list(
         .despawn_related::<Children>()
         .with_children(|head| {
             if tabs {
-                tab_bar(head, f);
-                games_toggle(head, f, screen.games, list.games.len());
+                tab_bar(head, f, screen.tab, &global.tab_label());
+                if screen.tab == Tab::Games {
+                    games_toggle(head, f, screen.games, list.games.len());
+                }
             }
         });
     commands
         .entity(area_id)
         .despawn_related::<Children>()
         .with_children(|area| match &status.connection {
+            Connection::Ready(_) if chat_tab => {}
             Connection::Ready(snap) => match &new_game.form {
                 Some(form) => {
                     // A seat can be kept for a friend only by an account that has them.
@@ -505,9 +548,9 @@ fn rebuild_list(
         });
 }
 
-/// The main screen's tabs, the web page's: only *Games* can be chosen yet; the others are shown
-/// greyed, for what is to come.
-fn tab_bar(head: &mut ChildSpawnerCommands, f: &UiFonts) {
+/// The main screen's tabs, the web page's: those built can be chosen; the others are shown
+/// greyed, for what is to come. `chat` is the *Global Chat* tab's label.
+fn tab_bar(head: &mut ChildSpawnerCommands, f: &UiFonts, shown: Tab, chat: &str) {
     head.spawn((
         Node {
             column_gap: px(4),
@@ -517,13 +560,20 @@ fn tab_bar(head: &mut ChildSpawnerCommands, f: &UiFonts) {
         BorderColor::all(colors::BORDER),
     ))
     .with_children(|bar| {
-        for (name, built) in TABS {
-            let (background, edge, color) = if built {
-                (colors::ACCENT_SOFT, colors::BORDER, colors::TEXT)
-            } else {
-                (Color::NONE, Color::NONE, colors::DISABLED)
+        for (name, tab) in TABS {
+            let built = tab.is_some();
+            let chosen = tab == Some(shown);
+            let (background, edge, color) = match (chosen, built) {
+                (true, _) => (colors::ACCENT_SOFT, colors::BORDER, colors::TEXT),
+                (false, true) => (Color::NONE, Color::NONE, colors::MUTED),
+                (false, false) => (Color::NONE, Color::NONE, colors::DISABLED),
             };
-            bar.spawn((
+            let label = if tab == Some(Tab::GlobalChat) {
+                chat
+            } else {
+                name
+            };
+            let mut node = bar.spawn((
                 Node {
                     padding: UiRect::axes(px(18), px(8)),
                     border: UiRect {
@@ -537,13 +587,21 @@ fn tab_bar(head: &mut ChildSpawnerCommands, f: &UiFonts) {
                 },
                 BackgroundColor(background),
                 BorderColor::all(edge),
-                children![(
-                    Text::new(name),
+            ));
+            node.with_children(|n| {
+                let mut text = n.spawn((
+                    Text::new(label),
                     f.semibold(15.0),
                     TextColor(color),
                     Pickable::IGNORE,
-                )],
-            ));
+                ));
+                if tab == Some(Tab::GlobalChat) {
+                    text.insert(ChatTabLabel);
+                }
+            });
+            if let Some(tab) = tab {
+                node.insert((Button, Action::ShowTab(tab), observe(on_activate)));
+            }
         }
     });
 }
@@ -1323,6 +1381,11 @@ fn on_activate(
             screen.games = GamesView::Active;
             to_top();
         }
+        Action::ShowTab(tab) => {
+            if screen.tab != *tab {
+                screen.tab = *tab;
+            }
+        }
         Action::ShowGames(view) => {
             if screen.games != *view {
                 screen.games = *view;
@@ -1357,6 +1420,7 @@ fn on_activate(
         | Action::Voice(_)
         | Action::Chat(_)
         | Action::History(_)
+        | Action::GlobalChat(_)
         | Action::Menu(_)
         | Action::Login(_)
         | Action::Link(_)
@@ -1630,10 +1694,30 @@ mod tests {
     }
 
     #[test]
-    fn only_the_games_tab_is_built() {
-        let built: Vec<&str> = TABS.iter().filter(|(_, b)| *b).map(|(n, _)| *n).collect();
-        assert_eq!(built, ["Games"]);
+    fn only_the_games_and_global_chat_tabs_are_built() {
+        let built: Vec<&str> = TABS
+            .iter()
+            .filter(|(_, t)| t.is_some())
+            .map(|(n, _)| *n)
+            .collect();
+        assert_eq!(built, ["Games", "Global Chat"]);
         assert_eq!(TABS.len(), 5);
+    }
+
+    #[test]
+    fn a_tab_is_chosen_by_pressing_it() {
+        let (mut app, requests) = app_with(Connection::Connecting);
+        let button = app
+            .world_mut()
+            .spawn(Action::ShowTab(Tab::GlobalChat))
+            .observe(on_activate)
+            .id();
+        app.world_mut().trigger(Activate { entity: button });
+        assert_eq!(app.world().resource::<MainScreen>().tab, Tab::GlobalChat);
+        assert!(
+            requests.try_recv().is_err(),
+            "nothing is asked of the server"
+        );
     }
 
     #[test]

@@ -366,6 +366,14 @@ pub enum Request {
         seats: Vec<GameSeat>,
         text: String,
     },
+    /// Open the global chat's socket (and read the chat each time it opens), or close it.
+    GlobalChatSocket(bool),
+    /// Say something in the global chat.
+    SayGlobal { text: String },
+    /// Whether this client may write in the global chat.
+    MaySayGlobal,
+    /// The newest line of the global chat shown: kept for the server.
+    KeepChatSeen(u64),
     /// What was said with this address.
     Messages { with: String },
     /// Write to this address.
@@ -610,6 +618,18 @@ enum Reply {
         room: String,
         result: Result<Box<ChatLine>, Problem>,
     },
+    /// The global chat's latest lines, read as its socket opened, and how far it was read last
+    /// (kept for this server).
+    GlobalChat {
+        result: Result<Vec<ChatLine>, Problem>,
+        seen: Option<u64>,
+    },
+    /// Somebody said something in the global chat.
+    GlobalLine(Box<ChatLine>),
+    /// What this client said in the global chat, or why not.
+    GlobalSaid(Result<Box<ChatLine>, Problem>),
+    /// Whether this client may write in the global chat, or why that is not known.
+    MayGlobal(Result<bool, Problem>),
     /// A message arrived on the account's socket.
     Message(Box<DirectMessage>),
     /// A call was rung, answered or hung up (`join`), or why not.
@@ -706,6 +726,7 @@ fn run(mut session: Session, inbox: Receiver<Request>, outbox: Sender<Reply>) {
     let mut watching: Option<Watching> = None;
     let mut account = AccountLink::default();
     let mut voice: Option<VoiceLink> = None;
+    let mut global = GlobalLink::default();
     let cache = Cache::new(Cache::default_dir(), crate::downloads::cache::CAP);
     let mut fetcher = Fetcher::new(cache);
     let mut updater = crate::update::Updater::default();
@@ -714,7 +735,10 @@ fn run(mut session: Session, inbox: Receiver<Request>, outbox: Sender<Reply>) {
         // signed in without one (waiting to open it again), it is waited on a little, so that
         // the account is still looked after; otherwise there is nothing to do until a request
         // comes.
-        let busy = watching.is_some() || account.socket.is_some() || voice.is_some();
+        let busy = watching.is_some()
+            || account.socket.is_some()
+            || global.socket.is_some()
+            || voice.is_some();
         let request = if busy || fetcher.busy() || updater.busy() {
             match inbox.try_recv() {
                 Ok(r) => Some(r),
@@ -754,6 +778,10 @@ fn run(mut session: Session, inbox: Receiver<Request>, outbox: Sender<Reply>) {
                 voice = link;
                 vec![reply]
             }
+            Some(Request::GlobalChatSocket(on)) => {
+                global.wanted = on;
+                Vec::new()
+            }
             Some(Request::LeaveVoice) => {
                 if let Some(old) = voice.take() {
                     old.leave(&mut session);
@@ -786,6 +814,7 @@ fn run(mut session: Session, inbox: Receiver<Request>, outbox: Sender<Reply>) {
                 };
                 replies.extend(updater.step(&session, &mut say).map(Reply::Update));
                 replies.extend(account.tick(&mut session, Instant::now()));
+                replies.extend(global.tick(&mut session, Instant::now()));
                 if let Some(link) = voice.as_mut() {
                     replies.extend(link.tick(&mut session, Instant::now()));
                 }
@@ -800,6 +829,9 @@ fn run(mut session: Session, inbox: Receiver<Request>, outbox: Sender<Reply>) {
         w.socket.close();
     }
     if let Some(s) = account.socket {
+        s.close();
+    }
+    if let Some(s) = global.socket {
         s.close();
     }
     if let Some(link) = voice {
@@ -1018,6 +1050,88 @@ impl AccountLink {
                 None
             }
         }
+    }
+}
+
+/// The global chat's socket on the network thread: open while the main screen shows (so unread
+/// is right), closed in a game. Each time it opens the chat is read, so what was said while it
+/// was closed is there; lines that arrive on it are merged by their ids on the screen's side.
+#[derive(Default)]
+struct GlobalLink {
+    wanted: bool,
+    socket: Option<Socket>,
+    /// The server and key it was opened with: another closes it, and it opens again.
+    opened_for: Option<(String, Option<String>)>,
+    /// When to open it again, after it failed.
+    retry_at: Option<Instant>,
+}
+
+impl GlobalLink {
+    fn close(&mut self) {
+        if let Some(s) = self.socket.take() {
+            s.close();
+        }
+        self.opened_for = None;
+    }
+
+    fn tick(&mut self, session: &mut Session, now: Instant) -> Vec<Reply> {
+        if !self.wanted {
+            self.close();
+            self.retry_at = None;
+            return Vec::new();
+        }
+        if self.socket.is_some() && self.opened_for != session.chat_identity() {
+            self.close();
+            self.retry_at = None;
+        }
+        let mut replies = Vec::new();
+        if self.socket.is_none() && !self.retry_at.is_some_and(|t| now < t) {
+            // The socket first, then the reading: what is said between is in both, and merged.
+            match session.chat_socket() {
+                Ok(socket) => {
+                    info!("the global chat's socket is open");
+                    self.socket = Some(socket);
+                    self.retry_at = None;
+                    let result = session.global_chat();
+                    // After the reading, which may make the guest key the socket goes on with.
+                    self.opened_for = session.chat_identity();
+                    if result.is_err() {
+                        self.close();
+                        self.retry_at = Some(now + RETRY_AFTER);
+                    }
+                    replies.push(Reply::GlobalChat {
+                        result,
+                        seen: session.chat_seen(),
+                    });
+                }
+                Err(problem) => {
+                    warn!("the global chat's socket: {}", problem.message());
+                    self.retry_at = Some(now + RETRY_AFTER);
+                    replies.push(Reply::GlobalChat {
+                        result: Err(problem),
+                        seen: None,
+                    });
+                }
+            }
+        }
+        let Some(socket) = self.socket.as_mut() else {
+            return replies;
+        };
+        match socket.next() {
+            Ok(None) => {}
+            Ok(Some(text)) => match Event::parse(&text) {
+                Ok(Event::Chat(line)) => replies.push(Reply::GlobalLine(Box::new(line))),
+                // A translation, or a kind added later.
+                Ok(_) => {}
+                Err(e) => warn!("skipped a global chat event this client cannot read: {e}"),
+            },
+            Err(e) => {
+                warn!("the global chat's socket closed: {e}");
+                self.close();
+                self.retry_at = Some(now + RETRY_AFTER);
+            }
+        }
+        replies
     }
 }
 
@@ -1304,6 +1418,14 @@ fn handle(
                 .map(Box::new),
             room,
         }),
+        Request::SayGlobal { text } => {
+            Some(Reply::GlobalSaid(session.say_global(&text).map(Box::new)))
+        }
+        Request::MaySayGlobal => Some(Reply::MayGlobal(session.may_say_global())),
+        Request::KeepChatSeen(id) => {
+            session.keep_chat_seen(id);
+            None
+        }
         Request::Messages { with } => Some(Reply::Messages {
             result: session.history(&with),
             with,
@@ -1321,6 +1443,7 @@ fn handle(
         // Taken by `run`, with the voice chat's link, the fetcher and the update.
         Request::JoinVoice { .. }
         | Request::LeaveVoice
+        | Request::GlobalChatSocket(_)
         | Request::VoiceSignal { .. }
         | Request::FetchLook { .. }
         | Request::AbandonLook { .. }
@@ -1641,6 +1764,7 @@ pub fn poll_network(
     mut update: Option<ResMut<crate::update::panel::UpdateState>>,
     (mut paced, pace): (Option<ResMut<Paced>>, Option<Res<MovePace>>),
     (mut again, mut chat, mut back): Beside,
+    mut global: Option<ResMut<crate::global_chat::GlobalChat>>,
 ) {
     let pace = pace.map_or(Pace::Off, |p| p.0);
     let on_login = screen.as_deref() == Some(&Screen::Login);
@@ -1972,6 +2096,26 @@ pub fn poll_network(
                     chat.said(result);
                 }
             }
+            Ok(Reply::GlobalChat { result, seen }) => {
+                if let Some(global) = global.as_mut() {
+                    global.read(result, seen);
+                }
+            }
+            Ok(Reply::GlobalLine(line)) => {
+                if let Some(global) = global.as_mut() {
+                    global.arrived(*line);
+                }
+            }
+            Ok(Reply::GlobalSaid(result)) => {
+                if let Some(global) = global.as_mut() {
+                    global.said(result);
+                }
+            }
+            Ok(Reply::MayGlobal(result)) => {
+                if let Some(global) = global.as_mut() {
+                    global.may(result);
+                }
+            }
             Ok(Reply::Written { to, result }) => friends.written(&to, result),
             Ok(Reply::Message(message)) => friends.received(*message),
             Ok(Reply::Called { to, join, result }) => {
@@ -2187,6 +2331,12 @@ impl WatchStatus {
         self.id += 1;
         self.target = Some(Target::Room("AB12CD".into()));
         self.id
+    }
+
+    /// Stops the watch started for a test.
+    #[cfg(test)]
+    pub fn stop_for_test(&mut self) {
+        self.target = None;
     }
 
     /// The position to draw what lies on the table from: the game's, or, while this client
@@ -3713,5 +3863,138 @@ pub(crate) mod tests {
             .collect();
         // A friend who sees the account here may ring it at once: the socket must be listening.
         assert_eq!(paths, ["/ws-dm", "/api/here"]);
+    }
+
+    /// A server on loopback for the global chat's link: its lines, over HTTP and (the socket)
+    /// as pushed; each socket takes the messages it is given and is then closed by the server.
+    fn chat_server(
+        lines: &'static str,
+        pushed: Vec<&'static str>,
+    ) -> (String, Arc<std::sync::Mutex<Vec<String>>>) {
+        use std::io::{BufRead, BufReader, Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = format!("http://{}", listener.local_addr().unwrap());
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let log = seen.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(stream) = stream else { return };
+                let mut head = [0u8; 16];
+                let n = stream.peek(&mut head).unwrap_or(0);
+                if head[..n].starts_with(b"GET /ws-chat") {
+                    log.lock().unwrap().push("socket".into());
+                    let pushed = pushed.clone();
+                    std::thread::spawn(move || {
+                        let mut ws = tungstenite::accept(stream).unwrap();
+                        for text in &pushed {
+                            ws.send(tungstenite::Message::text(*text)).unwrap();
+                        }
+                        let _ = ws.close(None);
+                        while ws.read().is_ok() {}
+                    });
+                    continue;
+                }
+                let mut stream = stream;
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut first = String::new();
+                reader.read_line(&mut first).unwrap();
+                let mut length = 0;
+                loop {
+                    let mut header = String::new();
+                    reader.read_line(&mut header).unwrap();
+                    if header.trim().is_empty() {
+                        break;
+                    }
+                    if let Some((name, value)) = header.split_once(':')
+                        && name.eq_ignore_ascii_case("content-length")
+                    {
+                        length = value.trim().parse().unwrap_or(0);
+                    }
+                }
+                reader.read_exact(&mut vec![0; length]).unwrap();
+                let path = first
+                    .split_whitespace()
+                    .nth(1)
+                    .unwrap_or_default()
+                    .to_string();
+                log.lock().unwrap().push(path.clone());
+                let body = if path.starts_with("/api/chat") {
+                    lines.to_string()
+                } else {
+                    r#"{"key":"bgg_new","link":""}"#.to_string()
+                };
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        });
+        (addr, seen)
+    }
+
+    #[test]
+    fn the_global_chats_link_reads_then_listens_and_opens_again_after_a_loss() {
+        let (addr, seen) = chat_server(
+            r#"[{"id":1,"name":"bo","text":"before","at":""}]"#,
+            vec![
+                r#"{"type":"chat","data":{"id":2,"name":"@ana","text":"now","at":""}}"#,
+                r#"{"type":"chat_translation","data":{"id":2,"lang":"fr","from":"en","text":"x"}}"#,
+            ],
+        );
+        let mut session = session::tests::session(&addr);
+        let mut link = GlobalLink::default();
+        let t0 = Instant::now();
+        // Not wanted: nothing opens.
+        assert!(link.tick(&mut session, t0).is_empty());
+        assert!(seen.lock().unwrap().is_empty());
+
+        link.wanted = true;
+        let mut replies = link.tick(&mut session, t0);
+        assert!(
+            matches!(&replies[0], Reply::GlobalChat { result: Ok(l), seen: None } if l[0].id == 1),
+            "read as it opens: {:?}",
+            match &replies[0] {
+                Reply::GlobalChat { result: Err(p), .. } => p.message(),
+                _ => "?".into(),
+            }
+        );
+        let mut now = t0;
+        // The pushed line comes, the translation is skipped, then the server closes it.
+        for _ in 0..100 {
+            now += Duration::from_millis(30);
+            replies.extend(link.tick(&mut session, now));
+            if link.socket.is_none() {
+                break;
+            }
+        }
+        let lines: Vec<u64> = replies
+            .iter()
+            .filter_map(|r| match r {
+                Reply::GlobalLine(l) => Some(l.id),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(lines, [2]);
+        assert!(link.socket.is_none(), "closed by the server");
+        // It waits before trying again, and then reads again: what was missed is there.
+        assert!(
+            link.tick(&mut session, now + Duration::from_secs(1))
+                .is_empty()
+        );
+        let again = link.tick(&mut session, now + RETRY_AFTER + Duration::from_secs(1));
+        assert!(matches!(&again[0], Reply::GlobalChat { result: Ok(_), .. }));
+        let log = seen.lock().unwrap().clone();
+        assert_eq!(log.iter().filter(|p| *p == "socket").count(), 2);
+        assert_eq!(
+            log.iter().filter(|p| p.starts_with("/api/chat")).count(),
+            2,
+            "one reading per opening"
+        );
+
+        // Not wanted any more (a game opens): it is closed.
+        link.wanted = false;
+        assert!(link.tick(&mut session, now).is_empty());
+        assert!(link.socket.is_none());
     }
 }

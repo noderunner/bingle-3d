@@ -181,6 +181,16 @@ impl Socket {
         Self::connect(url, account_socket_url(url), Some(token), tls)
     }
 
+    /// Opens `/ws-chat`, the global chat's: pushes only. Everybody may read it; `bearer` is the
+    /// session or guest key kept, for a server that admits only those it knows.
+    pub fn open_chat(
+        url: &ServerUrl,
+        bearer: Option<&str>,
+        tls: Arc<ClientConfig>,
+    ) -> Result<Self, Error> {
+        Self::connect(url, chat_socket_url(url), bearer, tls)
+    }
+
     fn connect(
         url: &ServerUrl,
         target: String,
@@ -280,6 +290,11 @@ pub fn account_socket_url(url: &ServerUrl) -> String {
     format!("{}/ws-dm", ws_origin(url))
 }
 
+/// The global chat's socket.
+pub fn chat_socket_url(url: &ServerUrl) -> String {
+    format!("{}/ws-chat", ws_origin(url))
+}
+
 /// `ws://` or `wss://`, to the room's socket as a spectator or a seat's player.
 pub fn socket_url(url: &ServerUrl, room_code: &str, role: Role) -> String {
     let rest = ws_origin(url);
@@ -319,6 +334,7 @@ mod tests {
             "the name is a player's, and the key is not in the address"
         );
         assert_eq!(account_socket_url(&local), "ws://localhost:8080/ws-dm");
+        assert_eq!(chat_socket_url(&local), "ws://localhost:8080/ws-chat");
         assert_eq!(
             account_socket_url(&remote),
             "wss://games.example.com:443/ws-dm"
