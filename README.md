@@ -142,6 +142,13 @@ in the client or on Bingle's web page: each has a volume, and there are *Mute*, 
 talk (hold V), the microphone and speaker to use (*Devices*), and *Leave*. `--voice` joins at
 start.
 
+*Chat* on the game's panel, or T, opens the game's chat on the right, for players and for those
+who watch: what was said before, what is said now, and a line to write (Enter sends; Esc or a
+click on the table gives the keys back to the game). Closed, the button counts the messages not
+read. It shares its place with the friends panel: opening one closes the other. `--chat` opens it
+with the game. Letters the client's font lacks (emoji, Arabic, Chinese) are empty boxes, and there
+is no chat in a headset yet.
+
 Signed in, *Call* beside a friend who is online rings them, in the client or on Bingle's web page;
 the call shows at the top of the friends panel, with *Answer* and *Decline* when somebody rings
 you, and *Mute* and *Hang up* while you talk. It uses your default microphone and speaker. What

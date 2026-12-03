@@ -12,6 +12,7 @@ use bevy::prelude::*;
 
 use crate::appearance::Appearances;
 use crate::browser::{Action, button, buttons, colors, dotted_button, line, said, seat_dots};
+use crate::chat::{self, ChatButton};
 use crate::clock;
 use crate::downloads::Downloads;
 use crate::fonts::UiFonts;
@@ -38,6 +39,7 @@ impl Plugin for GamePanelPlugin {
                     rebuild.run_if(
                         resource_changed::<WatchStatus>
                             .or_eager(resource_changed::<VoiceChat>)
+                            .or_eager(resource_changed::<ChatButton>)
                             .or_eager(resource_changed::<Downloads>),
                     ),
                     tick_clocks,
@@ -159,10 +161,15 @@ fn spawn_panel(mut commands: Commands) {
     ));
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a Bevy system takes what it reads as parameters"
+)]
 fn rebuild(
     mut commands: Commands,
     watching: Res<WatchStatus>,
     voice: Res<VoiceChat>,
+    chat: Res<ChatButton>,
     fonts: Res<UiFonts>,
     appearances: Res<Appearances>,
     downloads: Res<Downloads>,
@@ -191,6 +198,7 @@ fn rebuild(
                     lobby::draw(p, f, table, &appearances, watching.lobby_problem.as_ref());
                     resigning(p, f, table, &watching.resign);
                     voice_chat::draw(p, f, &voice, table);
+                    chat::draw_button(p, f, &chat);
                 }
                 None if downloads.holds(watching.id()) => {
                     looking(p, f, downloads.waiting(watching.id()).unwrap_or_default());

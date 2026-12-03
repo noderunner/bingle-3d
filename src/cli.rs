@@ -19,6 +19,7 @@ Options:
   --sign-in          start on the login screen, even with auto-login on
   --friends          open the friends panel (signed in)
   --talk HANDLE      open the conversation with this friend (signed in)
+  --chat             open the chat of the game watched or played
   --call HANDLE      ring this friend once they are online, or answer them if they
                      are ringing (signed in)
   --voice            join the voice chat of the game you play, once seated
@@ -100,6 +101,8 @@ pub struct Options {
     pub new_game: Option<String>,
     /// Start on the login screen, whatever the config says.
     pub sign_in: bool,
+    /// Open the game's chat as the game opens.
+    pub chat: bool,
     /// Open the friends panel at start.
     pub friends: bool,
     /// Open the conversation with this friend at start.
@@ -220,6 +223,7 @@ impl Options {
                 "--updated-from" => opts.updated_from = Some(value("a version")?),
                 "--sign-in" => opts.sign_in = true,
                 "--friends" => opts.friends = true,
+                "--chat" => opts.chat = true,
                 "--voice-check" => opts.voice_check = true,
                 "--call" => opts.call = Some(value("a friend's handle")?),
                 "--no-audio-devices" => opts.no_audio_devices = true,
@@ -530,6 +534,7 @@ mod tests {
         assert!(parse(&["--sign-in"]).unwrap().sign_in);
         assert!(!parse(&[]).unwrap().sign_in);
         assert!(parse(&["--friends"]).unwrap().friends);
+        assert!(parse(&["--chat"]).unwrap().chat);
         assert_eq!(parse(&["--talk", "bob"]).unwrap().talk, Some("bob".into()));
         assert!(parse(&["--voice-check"]).unwrap().voice_check);
         assert!(!parse(&[]).unwrap().voice_check);

@@ -127,7 +127,10 @@ impl Table {
 
     pub fn apply(&mut self, event: &Event) -> Step {
         // The game moved on, or was changed: what is shown is the game's again.
-        if !matches!(event, Event::Joined { .. } | Event::Other(_)) {
+        if !matches!(
+            event,
+            Event::Joined { .. } | Event::Chat(_) | Event::Other(_)
+        ) {
             self.end_again();
         }
         let have = self.seq.unwrap_or(self.state.move_seq);
@@ -217,7 +220,7 @@ impl Table {
                 self.played = None;
                 Step::Changed
             }
-            Event::Other(_) => Step::Unchanged,
+            Event::Chat(_) | Event::Other(_) => Step::Unchanged,
         }
     }
 

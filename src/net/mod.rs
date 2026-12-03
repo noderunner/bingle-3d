@@ -31,6 +31,7 @@ use std::sync::Mutex;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
 
+use bevy::input_focus::InputFocus;
 use bevy::prelude::*;
 
 use crate::config::Store;
@@ -38,9 +39,9 @@ use crate::pace::{CAP, Pace, Pacer, TIMED_CAP};
 use crate::play::{Outcome, Turn};
 use crate::table::{Step, Table};
 use api::{
-    AccountEvent, BotInfo, DirectCall, DirectMessage, DirectSignal, Event, FriendSettings,
-    FriendsList, GameInfo, GameState, IceServer, OpenGame, OwnGame, Selections, VoiceEvent,
-    VoicePeer,
+    AccountEvent, BotInfo, ChatLine, DirectCall, DirectMessage, DirectSignal, Event,
+    FriendSettings, FriendsList, GameInfo, GameSeat, GameState, IceServer, OpenGame, OwnGame,
+    Selections, VoiceEvent, VoicePeer,
 };
 use std::collections::BTreeMap;
 
@@ -343,6 +344,16 @@ pub enum Request {
     Friend(FriendCall),
     /// Read the friends settings, or change them to these.
     FriendSettings(Option<FriendSettings>),
+    /// The latest lines of this game's chat.
+    Chat { room: String },
+    /// Say something in this game's chat, as the player at a seat, or (none) as one who watches
+    /// the table these seats are at.
+    Say {
+        room: String,
+        player_name: Option<String>,
+        seats: Vec<GameSeat>,
+        text: String,
+    },
     /// What was said with this address.
     Messages { with: String },
     /// Write to this address.
@@ -561,6 +572,22 @@ enum Reply {
     Written {
         to: String,
         result: Result<DirectMessage, Problem>,
+    },
+    /// The latest lines of a game's chat.
+    Chat {
+        room: String,
+        result: Result<Vec<ChatLine>, Problem>,
+    },
+    /// Somebody said something in the watched game's chat. Apart from the game's own events:
+    /// it waits for no pace, and changes nothing of the game.
+    ChatLine {
+        room: String,
+        line: Box<ChatLine>,
+    },
+    /// What this client said in a game's chat, or why not.
+    Said {
+        room: String,
+        result: Result<Box<ChatLine>, Problem>,
     },
     /// A message arrived on the account's socket.
     Message(Box<DirectMessage>),
@@ -1217,6 +1244,21 @@ fn handle(
             Some(Reply::FriendDone { call, result })
         }
         Request::FriendSettings(new) => Some(Reply::FriendSettings(session.friend_settings(new))),
+        Request::Chat { room } => Some(Reply::Chat {
+            result: session.chat(&room),
+            room,
+        }),
+        Request::Say {
+            room,
+            player_name,
+            seats,
+            text,
+        } => Some(Reply::Said {
+            result: session
+                .say(&room, player_name.as_deref(), &seats, &text)
+                .map(Box::new),
+            room,
+        }),
         Request::Messages { with } => Some(Reply::Messages {
             result: session.history(&with),
             with,
@@ -1272,7 +1314,7 @@ fn own_view(session: &mut Session, w: &mut Watching, event: &mut Event) {
             }
             state
         }
-        Event::Joined { .. } | Event::Other(_) => return,
+        Event::Joined { .. } | Event::Chat(_) | Event::Other(_) => return,
     };
     let Some(name) = session::viewer(&w.held, state.impulse_seat) else {
         return;
@@ -1290,6 +1332,10 @@ fn read_socket(session: &mut Session, watching: &mut Option<Watching>) -> Option
         Ok(None) => None,
         Ok(Some(text)) => match Event::parse(&text) {
             Ok(Event::Other(_)) => None,
+            Ok(Event::Chat(line)) => Some(Reply::ChatLine {
+                room: w.room_code.clone(),
+                line: Box::new(line),
+            }),
             Ok(mut event) => {
                 own_view(session, w, &mut event);
                 Some(Reply::Event {
@@ -1500,12 +1546,15 @@ fn show_the_rest(
     mut paced: ResMut<Paced>,
     mouse: Option<Res<ButtonInput<MouseButton>>>,
     keys: Option<Res<ButtonInput<KeyCode>>>,
+    focus: Option<Res<InputFocus>>,
 ) {
     if paced.waiting() == 0 {
         return;
     }
     let clicked = mouse.is_some_and(|m| m.get_just_pressed().next().is_some());
-    let pressed = keys.is_some_and(|k| k.get_just_pressed().next().is_some());
+    // Not a key typed in a field.
+    let pressed = focus.is_none_or(|f| f.get().is_none())
+        && keys.is_some_and(|k| k.get_just_pressed().next().is_some());
     if !clicked && !pressed {
         return;
     }
@@ -1538,7 +1587,10 @@ pub fn poll_network(
     (mut downloads, appearances, mut samples): Looks,
     mut update: Option<ResMut<crate::update::panel::UpdateState>>,
     (mut paced, pace): (Option<ResMut<Paced>>, Option<Res<MovePace>>),
-    mut again: Option<ResMut<again::AgainRun>>,
+    (mut again, mut chat): (
+        Option<ResMut<again::AgainRun>>,
+        Option<ResMut<crate::chat::GameChat>>,
+    ),
 ) {
     let pace = pace.map_or(Pace::Off, |p| p.0);
     let on_login = screen.as_deref() == Some(&Screen::Login);
@@ -1834,6 +1886,21 @@ pub fn poll_network(
                     friends.problem = Some(problem);
                 }
             },
+            Ok(Reply::Chat { room, result }) => {
+                if let Some(chat) = chat.as_mut().filter(|c| c.is_in(&room)) {
+                    chat.read(result);
+                }
+            }
+            Ok(Reply::ChatLine { room, line }) => {
+                if let Some(chat) = chat.as_mut().filter(|c| c.is_in(&room)) {
+                    chat.arrived(*line);
+                }
+            }
+            Ok(Reply::Said { room, result }) => {
+                if let Some(chat) = chat.as_mut().filter(|c| c.is_in(&room)) {
+                    chat.said(result);
+                }
+            }
             Ok(Reply::Written { to, result }) => friends.written(&to, result),
             Ok(Reply::Message(message)) => friends.received(*message),
             Ok(Reply::Called { to, join, result }) => {
@@ -2555,6 +2622,70 @@ pub(crate) mod tests {
         assert!(!app.world().resource::<again::AgainRun>().is_on());
         // The new move joined the marks as the next number.
         assert_eq!(after.since().list.len(), 4);
+    }
+
+    /// A line of the chat changes nothing of the game (its panel is not drawn again), and goes
+    /// only to the chat of its room; and a key typed in a field ends no run.
+    #[test]
+    fn a_chat_line_and_typing_leave_the_game_as_it_is() {
+        #[derive(Resource, Default)]
+        struct Changes(usize);
+        let (mut app, _requests, replies) = council_app();
+        app.init_resource::<Changes>()
+            .init_resource::<crate::chat::GameChat>()
+            .init_resource::<InputFocus>()
+            .add_systems(
+                Last,
+                |watch: Res<WatchStatus>, mut changes: ResMut<Changes>| {
+                    changes.0 += usize::from(watch.is_changed());
+                },
+            );
+        app.update();
+        let changes = app.world().resource::<Changes>().0;
+        let line = Box::new(ChatLine {
+            id: 1,
+            ..Default::default()
+        });
+        for reply in [
+            Reply::ChatLine {
+                room: "AB12CD".into(),
+                line: line.clone(),
+            },
+            Reply::Chat {
+                room: "AB12CD".into(),
+                result: Ok(vec![*line.clone()]),
+            },
+            Reply::Said {
+                room: "AB12CD".into(),
+                result: Ok(line),
+            },
+        ] {
+            replies.send(reply).unwrap();
+        }
+        app.update();
+        assert_eq!(app.world().resource::<Changes>().0, changes);
+        assert!(
+            !app.world()
+                .resource::<crate::chat::GameChat>()
+                .is_in("AB12CD"),
+            "nowhere, the chat of that room not being open"
+        );
+
+        app.world_mut()
+            .resource_mut::<WatchStatus>()
+            .table
+            .as_mut()
+            .unwrap()
+            .set_moves(listed());
+        toggle(&mut app);
+        assert!(app.world().resource::<again::AgainRun>().is_on());
+        let field = app.world_mut().spawn_empty().id();
+        app.insert_resource(InputFocus::from_entity(field));
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::KeyA);
+        app.update();
+        assert!(app.world().resource::<again::AgainRun>().is_on(), "typed");
     }
 
     /// The button that started a run also ends it, and a position that cannot be read ends it.

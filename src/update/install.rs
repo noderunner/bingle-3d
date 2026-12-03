@@ -841,6 +841,7 @@ mod tests {
     fn every_option_is_carried_or_not() {
         let mut once = vec![
             "--sign-in",
+            "--chat",
             "--friends",
             "--voice",
             "--voice-check",

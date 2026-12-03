@@ -1644,8 +1644,38 @@ pub enum Event {
         lobby: bool,
         host_seat: Option<u32>,
     },
-    /// A kind this client skips (chat, connections, voice, and any added later).
+    /// Somebody said something in the game's chat (`chat.rs`).
+    Chat(ChatLine),
+    /// A kind this client skips (connections, voice, and any added later).
     Other(String),
+}
+
+/// One line of a chat: a game's (`GET /api/games/{code}/chat`), or the global one's, which says
+/// no seat. The name and the text are other people's words: shown through `chat::clean`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct ChatLine {
+    pub id: u64,
+    /// The seat it was said from; 0 for a spectator.
+    #[serde(default)]
+    pub seat: u32,
+    pub name: String,
+    pub text: String,
+    /// The account that said it.
+    #[serde(default)]
+    pub handle: String,
+    /// A guest said it.
+    #[serde(default)]
+    pub guest: bool,
+    /// The server wrote it (a badge earned).
+    #[serde(default)]
+    pub server: bool,
+}
+
+/// `POST /api/games/{code}/chat`'s body.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ChatRequest {
+    pub player_name: String,
+    pub text: String,
 }
 
 impl Event {
@@ -1684,6 +1714,7 @@ impl Event {
             "joined" => Event::Joined {
                 move_seq: serde_json::from_value::<JoinedData>(env.data)?.move_seq,
             },
+            "chat" => Event::Chat(serde_json::from_value(env.data)?),
             "move" => {
                 // The impulse the selection is part of, and whether it ended it: the game
                 // has then played that many, else one fewer (Bingle's ADR 0114).
@@ -2131,8 +2162,8 @@ mod tests {
         assert_eq!(host_seat, Some(2));
         assert_eq!(seats[0].name, "Ana");
         assert_eq!(
-            Event::parse(r#"{"type":"chat","data":{"text":"hi"}}"#).unwrap(),
-            Event::Other("chat".into())
+            Event::parse(r#"{"type":"voice","data":{"seat":1}}"#).unwrap(),
+            Event::Other("voice".into())
         );
         assert!(Event::parse("not json").is_err());
     }
@@ -2386,6 +2417,31 @@ mod tests {
         assert!(position.view_details(2).is_empty());
     }
 
+    /// A line of a chat with every field the schema has, with only those it requires, and one of
+    /// the global chat.
+    #[test]
+    fn a_chat_line_as_the_schema_describes_it() {
+        let root = schema();
+        let node = root["$defs"]["ChatLine"].clone();
+        assert!(node.is_object(), "the schema has ChatLine");
+        for full in [false, true] {
+            let line: ChatLine =
+                serde_json::from_value(instance(&root, &node, full, 0)).expect("a line");
+            assert_eq!((line.id, line.seat, line.guest), (1, 1, full));
+        }
+        let global: ChatLine =
+            serde_json::from_str(r#"{"id":7,"name":"@ana","text":"hi","at":"now"}"#).unwrap();
+        assert_eq!((global.id, global.seat), (7, 0));
+        let Event::Chat(line) = Event::parse(
+            r#"{"type":"chat","data":{"id":3,"seat":2,"color":"white","name":"Bo","text":"hi",
+            "at":"2026-12-03 10:00:00","handle":"bo"}}"#,
+        )
+        .unwrap() else {
+            panic!("a chat line");
+        };
+        assert_eq!((line.id, line.seat, &*line.handle), (3, 2, "bo"));
+    }
+
     /// The fullest zone the schema allows is read for the finished trick it says; one with no
     /// `from` is no finished trick.
     #[test]
@@ -2495,7 +2551,7 @@ mod tests {
             }
         }
         acted_on.dedup();
-        assert_eq!(acted_on, ["joined", "move", "state"]);
+        assert_eq!(acted_on, ["joined", "move", "state", "chat"]);
     }
 
     /// Every field `sent` has is in the schema of `endpoint`'s request, and every field the schema

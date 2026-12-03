@@ -296,6 +296,15 @@ A game's own rules and its players' words keep their terms.
   messages (kept per friend address, unread counted here: the server keeps no record of it). The list is filled by
   the network thread, which also keeps the account's own socket (`/ws-dm`) open and says it is
   here every minute (`AccountLink` in `net/mod.rs`).
+- `src/side.rs`: the column on the right of the window (`SideColumn`), whose children are the
+  friends panel and the chat's: one open at a time, the lower pushed down by the upper. A panel
+  beside a game goes in it.
+- `src/chat.rs`: the chat of the game watched. `Log` (no Bevy) holds a chat's lines, read or
+  pushed, each once, and what is unread; `clean` is what other people's names and words go
+  through; `list`, `draw_line`, `field` and `Following` (a list that stays at its end until
+  scrolled up) draw one, for any chat. A pushed line comes as a reply of its own
+  (`Reply::ChatLine`): it waits for no pace and never marks `WatchStatus` changed, and the game's
+  panel is drawn again only when `ChatButton` is. Never log a line.
 - `src/login.rs`: the login screen at start (`Screen::Login`; `Screen::Main` is the rest): the
   server's address, checked by `Request::Probe` with a light (green, yellow for an API that does
   not go together, red), the sign-in's fields, *Continue as guest* with an optional guest key
