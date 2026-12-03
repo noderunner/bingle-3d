@@ -21,6 +21,7 @@ Options:
   --talk HANDLE      open the conversation with this friend (signed in)
   --chat             open the chat of the game watched or played
   --at-ply N         open the moves of the game watched or played, at the position after N of them
+  --global-chat      open the main screen's Global Chat tab
   --call HANDLE      ring this friend once they are online, or answer them if they
                      are ringing (signed in)
   --voice            join the voice chat of the game you play, once seated
@@ -106,6 +107,8 @@ pub struct Options {
     pub at_ply: Option<u64>,
     /// Open the game's chat as the game opens.
     pub chat: bool,
+    /// Show the main screen's Global Chat tab.
+    pub global_chat: bool,
     /// Open the friends panel at start.
     pub friends: bool,
     /// Open the conversation with this friend at start.
@@ -234,6 +237,7 @@ impl Options {
                             .map_err(|_| format!("--at-ply: {v:?} is not a number of moves"))?,
                     );
                 }
+                "--global-chat" => opts.global_chat = true,
                 "--voice-check" => opts.voice_check = true,
                 "--call" => opts.call = Some(value("a friend's handle")?),
                 "--no-audio-devices" => opts.no_audio_devices = true,
@@ -547,6 +551,7 @@ mod tests {
         assert!(parse(&["--chat"]).unwrap().chat);
         assert_eq!(parse(&["--at-ply", "12"]).unwrap().at_ply, Some(12));
         assert!(parse(&["--at-ply", "x"]).is_err());
+        assert!(parse(&["--global-chat"]).unwrap().global_chat);
         assert_eq!(parse(&["--talk", "bob"]).unwrap().talk, Some("bob".into()));
         assert!(parse(&["--voice-check"]).unwrap().voice_check);
         assert!(!parse(&[]).unwrap().voice_check);

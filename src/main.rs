@@ -40,6 +40,7 @@ mod fonts;
 mod frame_pace;
 mod friends;
 mod game_panel;
+mod global_chat;
 mod gpu_memory;
 mod graphics;
 mod hand;
@@ -324,6 +325,9 @@ fn main() -> AppExit {
                 side::SidePlugin,
                 chat::ChatPlugin { open: opts.chat },
                 history::HistoryPlugin { at: opts.at_ply },
+                global_chat::GlobalChatPlugin {
+                    open: opts.global_chat,
+                },
                 friends::FriendsPlugin {
                     open: opts.friends || opts.talk.is_some() || opts.call.is_some(),
                     talk: opts.talk.clone(),

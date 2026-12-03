@@ -135,6 +135,17 @@ impl Log {
         self.lines.drain(..over);
     }
 
+    /// The latest line read.
+    pub fn read_to(&self) -> Option<u64> {
+        self.read_to
+    }
+
+    /// Where a chat read before this one had got to, told before the first reading: what is
+    /// newer than that counts as unread, and the rest as read.
+    pub fn start_after(&mut self, id: u64) {
+        self.read_to.get_or_insert(id);
+    }
+
     /// Everything held has been seen.
     pub fn seen(&mut self) {
         if let Some(read_to) = &mut self.read_to {
@@ -622,7 +633,33 @@ pub fn draw_line(
 
 /// A line of the list, by its id.
 #[derive(Component)]
-struct SaidLine(u64);
+pub struct SaidLine(u64);
+
+/// What a list shows (`standing`, its children) of `lines`: nothing to do (`None`), the lines
+/// that came after those drawn (`Some((false, …))`), or every line again once the list is
+/// emptied (`Some((true, …))`).
+pub fn lines_to_draw<'a>(
+    standing: &[Entity],
+    drawn: &Query<&SaidLine>,
+    lines: &'a [ChatLine],
+) -> Option<(bool, &'a [ChatLine])> {
+    let ids: Vec<u64> = standing
+        .iter()
+        .filter_map(|e| drawn.get(*e).ok())
+        .map(|l| l.0)
+        .collect();
+    let goes_on = ids.len() == standing.len()
+        && ids.len() <= lines.len()
+        && ids.iter().zip(lines).all(|(id, l)| *id == l.id);
+    if goes_on && !ids.is_empty() && ids.len() == lines.len() {
+        return None;
+    }
+    Some(if goes_on {
+        (false, &lines[ids.len()..])
+    } else {
+        (true, lines)
+    })
+}
 
 /// What stands beside a name: that they only watch, and the account, or that it is a guest.
 fn tag(said: &ChatLine) -> String {
@@ -745,24 +782,13 @@ fn draw_list(
     };
     let lines = chat.log.lines();
     let standing: Vec<Entity> = children.map(|c| c.to_vec()).unwrap_or_default();
-    let ids: Vec<u64> = standing
-        .iter()
-        .filter_map(|e| drawn.get(*e).ok())
-        .map(|l| l.0)
-        .collect();
-    let goes_on = ids.len() == standing.len()
-        && ids.len() <= lines.len()
-        && ids.iter().zip(lines).all(|(id, l)| *id == l.id);
-    if goes_on && !ids.is_empty() && ids.len() == lines.len() {
+    let Some((again, new)) = lines_to_draw(&standing, &drawn, lines) else {
         return;
-    }
-    let mut list = commands.entity(list);
-    let new = if goes_on {
-        &lines[ids.len()..]
-    } else {
-        list.despawn_related::<Children>();
-        lines
     };
+    let mut list = commands.entity(list);
+    if again {
+        list.despawn_related::<Children>();
+    }
     let f = &*fonts;
     list.with_children(|p| {
         if lines.is_empty() {

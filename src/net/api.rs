@@ -117,6 +117,9 @@ pub struct Me {
     /// The account may do nothing but change its password until it does.
     #[serde(default)]
     pub must_change_password: bool,
+    /// What the asker may do here (`chat_global`, …); absent when nothing.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub caps: Vec<String>,
 }
 
 /// `POST /auth/logout`'s answer: what the request is now.

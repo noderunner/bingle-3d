@@ -1189,6 +1189,66 @@ impl Session {
         )
     }
 
+    /// The latest lines of the global chat, oldest first: 200, the most the server gives.
+    pub fn global_chat(&mut self) -> Result<Vec<ChatLine>, Problem> {
+        let url = self.url.clone().map_err(Problem::BadAddress)?;
+        self.get_as_me(&url, "/api/chat?limit=200")
+    }
+
+    /// Says something in the global chat. An account speaks under its handle whatever name goes
+    /// with it; a guest the server lets write, under this client's own.
+    pub fn say_global(&mut self, text: &str) -> Result<ChatLine, Problem> {
+        let url = self.url.clone().map_err(Problem::BadAddress)?;
+        let body = serde_json::to_value(ChatRequest {
+            player_name: self.player_name(),
+            text: text.to_string(),
+        })
+        .expect("a chat line is JSON");
+        self.as_me(&url, "POST", "/api/chat", Some(&body))
+    }
+
+    /// Whether the asker, an account or a guest, may write in the global chat.
+    pub fn may_say_global(&mut self) -> Result<bool, Problem> {
+        let url = self.url.clone().map_err(Problem::BadAddress)?;
+        let me: Me = self.get_as_me(&url, "/auth/me")?;
+        Ok(me.caps.iter().any(|c| c == "chat_global"))
+    }
+
+    /// What the global chat's socket is opened with: the server, and the session's token or else
+    /// the guest key kept (none made for it). A socket opened with another is closed.
+    pub fn chat_identity(&self) -> Option<(String, Option<String>)> {
+        let origin = self.url.as_ref().ok()?.origin();
+        let bearer = self
+            .store
+            .session_token(&origin)
+            .or_else(|| self.store.guest_key(&origin))
+            .map(str::to_string);
+        Some((origin, bearer))
+    }
+
+    /// Opens the global chat's socket, `/ws-chat`.
+    pub fn chat_socket(&mut self) -> Result<Socket, Problem> {
+        let url = self.url.clone().map_err(Problem::BadAddress)?;
+        let bearer = self.chat_identity().and_then(|(_, b)| b);
+        Socket::open_chat(&url, bearer.as_deref(), self.tls.clone())
+            .map_err(|e| self.socket_problem(&url, e))
+    }
+
+    /// The newest line of the global chat shown, kept for this server.
+    pub fn chat_seen(&self) -> Option<u64> {
+        let origin = self.url.as_ref().ok()?.origin();
+        self.store.config.chat_seen.get(&origin).copied()
+    }
+
+    /// Keeps the newest line of the global chat shown, for this server.
+    pub fn keep_chat_seen(&mut self, id: u64) {
+        if let Ok(url) = &self.url
+            && let Err(e) = self.store.remember_chat_seen(&url.origin(), id)
+        {
+            bevy::log::warn!("could not keep how far the global chat was read: {e}");
+        }
+    }
+
     /// The server's bots, read once.
     fn bots(&mut self, url: &ServerUrl) -> Result<Vec<BotInfo>, Problem> {
         if let Some(bots) = &self.bots {
@@ -2860,6 +2920,66 @@ pub(crate) mod tests {
             })
             .collect();
         assert_eq!(names, ["Ana".to_string(), format!("{own} 2"), "Ana".into()]);
+    }
+
+    #[test]
+    fn the_global_chat_is_read_written_and_asked_about_as_whoever_this_client_is() {
+        const LINE: &str = r#"{"id":4,"name":"@ana","text":"hi","at":""}"#;
+        let (addr, seen) = serve(Box::new(move |req: &Seen| {
+            let guest = req.auth.as_deref() == Some("Bearer bgg_new");
+            match (req.method.as_str(), req.path.as_str()) {
+                ("POST", "/api/guest") => (201, r#"{"key":"bgg_new","link":""}"#.into()),
+                ("GET", "/api/chat?limit=200") => (200, format!("[{LINE}]")),
+                ("POST", "/api/chat") if req.body.contains("fast") => (
+                    429,
+                    r#"{"error":"session: you are sending messages too fast"}"#.into(),
+                ),
+                ("POST", "/api/chat") => (200, LINE.into()),
+                // A guest has no capabilities by default; this one's server has opened it.
+                ("GET", "/auth/me") if guest => (
+                    200,
+                    r#"{"kind":"guest","accounts":true,"signup":false,"caps":["play","chat_global"]}"#
+                        .into(),
+                ),
+                ("GET", "/auth/me") => (200, r#"{"kind":"anonymous","caps":null}"#.into()),
+                _ => (404, r#"{"error":"not here"}"#.into()),
+            }
+        }));
+        let mut s = session(&addr);
+        assert_eq!(s.global_chat().unwrap()[0].text, "hi");
+        assert_eq!(s.say_global("hi").unwrap().id, 4);
+        assert!(matches!(
+            s.say_global("fast"),
+            Err(Problem::Refused { status: 429, .. })
+        ));
+        assert!(s.may_say_global().unwrap(), "a guest key is a bearer");
+        let own = s.player_name();
+        let posted: Vec<String> = seen
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|r| r.method == "POST" && r.path == "/api/chat")
+            .map(|r| {
+                let body: serde_json::Value = serde_json::from_str(&r.body).unwrap();
+                body["player_name"].as_str().unwrap().to_string()
+            })
+            .collect();
+        assert_eq!(posted, [own.clone(), own], "the name of this client");
+        let (identity, key) = s.chat_identity().unwrap();
+        assert_eq!(
+            (identity.as_str(), key.as_deref()),
+            (addr.as_str(), Some("bgg_new"))
+        );
+    }
+
+    #[test]
+    fn how_far_the_global_chat_was_read_is_kept_per_server() {
+        let (addr, _) = serve(Box::new(|_| (404, "{}".into())));
+        let mut s = session(&addr);
+        assert_eq!(s.chat_seen(), None);
+        s.keep_chat_seen(9);
+        assert_eq!(s.chat_seen(), Some(9));
+        assert_eq!(s.store().config.chat_seen.len(), 1);
     }
 
     #[test]
