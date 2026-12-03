@@ -66,7 +66,7 @@ being changed:
 | JSON | `serde` structs written by hand for the parts of the API we use, tolerant of unknown fields | The API adds fields often; we should not break when it does |
 | Picking | Bevy's built-in picking | Clicks become gestures; gestures narrow the legal selections |
 | Config | `config.toml` in the platform's config directory (server, trusted fingerprints) and `keys.toml` beside it (a guest key per server, owner-only on Linux) | Same places on Linux (XDG) and Windows (`%APPDATA%`); the config can be shared without giving a guest away; a file that cannot be read is reported and never overwritten |
-| API types | checked against the JSON Schema Bingle publishes (`schema/bingle-api-1.42.0.schema.json`): a test builds the smallest and the fullest message the schema allows and reads both | Catches a field that is renamed, required or retyped when the schema is updated |
+| API types | checked against the JSON Schema Bingle publishes (`schema/bingle-api-1.45.0.schema.json`): a test builds the smallest and the fullest message the schema allows and reads both | Catches a field that is renamed, required or retyped when the schema is updated |
 | Voice | `rtc` (webrtc-rs's sans-I/O stack, on *ring*) and `rusty-opus`, on a thread of its own; devices through `cpal`; echo cancellation through `sonora` | Speaks what browsers speak with no async runtime and no aws-lc-rs; sound must leave every 20 ms, which the network thread's blocking calls cannot promise (decision 7) |
 | Text | Fira Sans (SIL OFL), compiled into the binary | Bevy's built-in font is ASCII only, and game names are not ("Hex (11×11)") |
 | Assets | Made by Blender 5.3, run headless from Python scripts (`assets-src/`), from CC0 sources listed with their hashes; the results committed in `assets/` and compiled into the binary | Scripts can be read, reviewed and run again by a person or an agent; a `.blend` file cannot. CC0 ships with no conditions (decision 8) |
@@ -1310,7 +1310,14 @@ look of its own:
   table**. A pile `played` (a trick) lies in the middle, each card a little towards the seat
   that played it, as the view's captions say who did. A pile shown `unless` another has
   cards (the trick before) stays where it was played until the next is led, and a card it
-  shows is not also drawn where else the position has it. A `row` shows what a seat has
+  shows is not also drawn where else the position has it. A trick finished by the last card
+  stays in the middle (#147, Bingle's ADR 0182, API 1.45): the position's zone that says
+  `from` (where its cards were last together) is shown there, every card, the one that took it
+  (`taken_by`, the card captioned with that seat's label) lifted and glowing, for the pace's
+  gap between two impulses, until the next move is shown, or a click or a key (a click on a
+  card of the hand plays it too: what is on the table is the game's own position). Never with
+  *At once*, nor at a table the pace does not govern, nor for a table just opened or read
+  again; no zone's name or caption is read, so a game needs no entry in its look. A `row` shows what a seat has
   taken. A card the client may not know shows its back from both sides.
 - **A click on a card of the hand plays it** (`[cards] play`: the look's choice, then the
   card's kind; the game says whether that plays, discards or passes it). The cards that may be
@@ -1373,7 +1380,7 @@ look of its own:
   server, to look at it.
 - Not built: a card dragged to the middle; the cards a seat may play lit (they stand out
   instead); a place printed for a pile on a round table; a taken trick carried to its
-  winner's pile (it leaves the middle when the next is led, and the pile has grown already);
+  winner's pile (the trick is held in the middle for a moment, then goes to the zone the position has it in);
   the round table in a headset is not tried.
 - **Next**: the maintainer's eye on it, and a game played through with other people.
 

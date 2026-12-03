@@ -142,7 +142,7 @@ are elsewhere.
 same config, and offers no update. To stay on it, delete `bingle-3d` and rename it. The next update
 replaces it. Every version is also on the releases page.
 
-**What an operator does.** Run Bingle at API 1.42 or later (what the client needs) with `BINGLE_CLIENT_BUILDS`, and keep
+**What an operator does.** Run Bingle at API 1.45 or later (what the client needs) with `BINGLE_CLIENT_BUILDS`, and keep
 each version's archives with their `.sig` files and `release.json`, as the release publishes them
 (Bingle's `docs/client-builds.md`); restart the server after adding a version. A build with no
 `.sig` is still on the server's page for people to download, and never offered as an update. A

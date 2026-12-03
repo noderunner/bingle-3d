@@ -35,6 +35,7 @@
 //! table), and a card turned up on its way when it was face down where it came from.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::time::Duration;
 
 use bevy::light::NotShadowCaster;
 use bevy::picking::Pickable;
@@ -54,8 +55,11 @@ use crate::hand::{BoardEdge, Carry, Hands, Held, Rest, Route, Surface};
 use crate::hand_strip::{HandStrip, StripCard};
 use crate::highlight::{Lit, Outline};
 use crate::look::{self, MaterialSpec};
-use crate::net::api::{CardOnTable, Cards, GameInfo, Gesture, LegalSelection, Position};
-use crate::net::{Net, WatchStatus};
+use crate::net::api::{
+    CardOnTable, Cards, FinishedTrick, GameInfo, Gesture, LegalSelection, Position,
+};
+use crate::net::{MovePace, Net, WatchStatus};
+use crate::pace::Pace;
 use crate::patience::{self, Click};
 use crate::play::{self, Outcome, Stage, Turn};
 use crate::props::{self, CARD, CARD_SIZE};
@@ -77,6 +81,7 @@ impl Plugin for CardTablePlugin {
             .init_resource::<HandStrip>()
             .init_resource::<InHeadset>()
             .init_resource::<Dealing>()
+            .init_resource::<Holding>()
             .add_message::<PointerInput>()
             .add_observer(on_press)
             .add_message::<BoardBuilt>()
@@ -95,8 +100,10 @@ impl Plugin for CardTablePlugin {
                     let_go,
                     follow_cards,
                     hold_cards.run_if(resource_changed::<Drag>),
+                    hold_trick,
                     sync_cards.run_if(
                         resource_changed::<WatchStatus>
+                            .or_eager(resource_changed::<Holding>)
                             .or_eager(resource_changed::<Together>)
                             .or_eager(resource_changed::<InHeadset>),
                     ),
@@ -148,6 +155,8 @@ const CHOSEN_BOB: f32 = 0.6;
 /// not every card may be; and how much further the one under the pointer.
 const PLAYABLE_OUT: f32 = 0.009;
 const POINTED_OUT: f32 = 0.014;
+/// How far above the rest of its trick the card that took it lies.
+const TAKEN_LIFT: f32 = 0.006;
 /// How much of a round table the camera frames at first, and where it looks, against the
 /// cloth's width: left of the middle, so the table is clear of the panel, and towards the
 /// player.
@@ -354,6 +363,175 @@ struct Parts(Vec<Entity>);
 /// What would land where the pointer is, see-through.
 #[derive(Component)]
 struct CardGhost;
+
+/// The mark by the card that took a finished trick (`Holding`), a glow like a pile's.
+#[derive(Component)]
+struct TakenMark;
+
+/// A finished trick kept where it was played (Bingle's ADR 0182): the position says where its
+/// cards were last together (`from`) and who took them (`taken_by`), so nothing here knows a
+/// game. It is shown in `from`'s place until the next move is shown, the pace's gap passes, or a
+/// click or a key; never with *At once*, and not for a table just opened or read again.
+#[derive(Debug, Clone, PartialEq)]
+struct Hold {
+    trick: FinishedTrick,
+    /// When it is let go, by `Time::elapsed_secs`.
+    ends: f32,
+}
+
+impl Hold {
+    /// Whether it is drawn with `position`: the layout has the place it was played in, and
+    /// nothing has been led there since.
+    fn applies(&self, position: &Position, layout: &Layout) -> bool {
+        layout.piles.contains_key(&self.trick.from)
+            && position
+                .card_zones()
+                .get(&self.trick.from)
+                .is_none_or(Vec::is_empty)
+    }
+}
+
+/// The finished trick being held, and what is known of the position before the one shown.
+#[derive(Resource, Debug, Default)]
+struct Holding {
+    room: String,
+    /// The `move_seq` last seen of this table.
+    seen: Option<u64>,
+    /// The cards each zone that says where it was played held in that position, by `from`.
+    before: BTreeMap<String, Vec<String>>,
+    hold: Option<Hold>,
+}
+
+/// The finished trick the position has that the one before did not, if the position is the one
+/// move on from it: what a table just opened or read again (any other jump) does not hold.
+fn finished_now(
+    position: &Position,
+    before: &BTreeMap<String, Vec<String>>,
+    next: bool,
+) -> Option<FinishedTrick> {
+    if !next {
+        return None;
+    }
+    position
+        .finished_tricks()
+        .into_iter()
+        .find(|t| before.get(&t.from).is_none_or(|b| *b != t.ids()))
+}
+
+/// The place of the card that took the trick among its cards: the one captioned with the seat's
+/// label, the last if several are.
+fn taker_card(info: &GameInfo, trick: &FinishedTrick) -> Option<usize> {
+    if trick.taken_by == 0 {
+        return None;
+    }
+    trick.captions.iter().rposition(|caption| {
+        caption_seat(info, caption).is_some_and(|i| info.seats[i].seat == trick.taken_by)
+    })
+}
+
+/// One step of keeping a finished trick, at `now`: it is let go on `input` or when its time is
+/// up, and the position of `table` (`gap`: how long a new finished trick is held, none at
+/// *At once*) is looked at if it is not the one seen last. Whether anything changed.
+fn keep_trick(
+    holding: &mut Holding,
+    table: &Table,
+    now: f32,
+    input: bool,
+    gap: Option<Duration>,
+) -> bool {
+    let mut changed = false;
+    if holding.room != table.room_code {
+        changed = holding.hold.is_some();
+        *holding = Holding {
+            room: table.room_code.clone(),
+            ..default()
+        };
+    }
+    if holding
+        .hold
+        .as_ref()
+        .is_some_and(|h| input || now >= h.ends)
+    {
+        holding.hold = None;
+        changed = true;
+    }
+    let seq = table.state.move_seq;
+    if holding.seen != Some(seq) {
+        let position = &table.state.state;
+        let next = holding.seen.is_some_and(|seen| seq == seen + 1);
+        let new = finished_now(position, &holding.before, next);
+        holding.hold = gap.zip(new).map(|(gap, trick)| Hold {
+            trick,
+            ends: now + gap.as_secs_f32(),
+        });
+        holding.before = position
+            .finished_tricks()
+            .into_iter()
+            .map(|t| {
+                let ids = t.ids().into_iter().map(str::to_string).collect();
+                (t.from, ids)
+            })
+            .collect();
+        holding.seen = Some(seq);
+        changed = true;
+    }
+    changed
+}
+
+/// Keeps the finished trick of the position shown for the time it is held, and lets it go.
+fn hold_trick(
+    watch: Res<WatchStatus>,
+    appearances: Res<Appearances>,
+    pace: Option<Res<MovePace>>,
+    time: Res<Time>,
+    mouse: Option<Res<ButtonInput<MouseButton>>>,
+    keys: Option<Res<ButtonInput<KeyCode>>>,
+    mut holding: ResMut<Holding>,
+) {
+    let table = watch
+        .table
+        .as_ref()
+        .filter(|t| on_table(&t.info, appearances.for_game(&t.info.id)));
+    let Some(table) = table else {
+        if holding.hold.is_some() || holding.seen.is_some() {
+            *holding = Holding::default();
+        }
+        return;
+    };
+    let input = mouse.is_some_and(|m| m.get_just_pressed().next().is_some())
+        || keys.is_some_and(|k| k.get_just_pressed().next().is_some());
+    let gap = crate::net::hold_gap(table, pace.map_or(Pace::Off, |p| p.0));
+    // Looked at every frame for its time and the keys; changed only when it is.
+    let now = time.elapsed_secs();
+    if keep_trick(holding.bypass_change_detection(), table, now, input, gap) {
+        holding.set_changed();
+    }
+}
+
+/// `piles` with a finished trick held: its cards in the place they were played, and nowhere
+/// else (not in the zone that has them now, nor in whoever's pile took them).
+fn with_hold(
+    mut all: BTreeMap<String, Vec<CardOnTable>>,
+    hold: Option<&Hold>,
+) -> BTreeMap<String, Vec<CardOnTable>> {
+    let Some(hold) = hold else {
+        return all;
+    };
+    let ids: HashSet<&str> = hold
+        .trick
+        .ids()
+        .into_iter()
+        .filter(|i| !i.is_empty())
+        .collect();
+    for (zone, cards) in all.iter_mut() {
+        if *zone != hold.trick.from {
+            cards.retain(|c| c.id.is_empty() || !ids.contains(c.id.as_str()));
+        }
+    }
+    all.insert(hold.trick.from.clone(), hold.trick.cards.clone());
+    all.entry(hold.trick.zone.clone()).and_modify(Vec::clear);
+    all
+}
 
 /// A pile's glow, where what is in hand would land on it.
 #[derive(Component)]
@@ -706,6 +884,7 @@ fn sync_cards(
     (mut built, mut cues): (MessageWriter<BoardBuilt>, MessageWriter<Cue>),
     in_headset: Res<InHeadset>,
     (time, mut dealing): (Res<Time>, ResMut<Dealing>),
+    (holding, marks): (Res<Holding>, Query<Entity, With<TakenMark>>),
 ) {
     let look = |t: &Table| appearances.for_game(&t.info.id);
     let Some(table) = watch.table.as_ref().filter(|t| on_table(&t.info, look(t))) else {
@@ -747,8 +926,15 @@ fn sync_cards(
     let layout = root_data.layout.clone();
     let info_cards = table.info.cards.as_ref();
     let position = watch.shown().unwrap_or(&table.state.state);
-    let piles = piles(position, &layout, root_data.by_look.as_ref());
-    let captions = position.card_captions();
+    let hold = holding
+        .hold
+        .as_ref()
+        .filter(|h| h.applies(position, &layout));
+    let piles = with_hold(piles(position, &layout, root_data.by_look.as_ref()), hold);
+    let mut captions = position.card_captions();
+    if let Some(hold) = hold {
+        captions.insert(hold.trick.from.clone(), hold.trick.captions.clone());
+    }
     let turn = watch.turn.as_ref();
     let held = in_hand(turn);
     let put = put_down(turn).zip(put_on.0.clone());
@@ -796,13 +982,28 @@ fn sync_cards(
     gone.sort_by_key(|(order, ..)| *order);
     let mut gone = gone.into_iter().map(|(_, t, zone)| (t, zone));
 
+    // The card that took a finished trick, and where its mark stands.
+    let taker = hold.and_then(|h| taker_card(&table.info, &h.trick));
+    let mut mark_at: Option<Transform> = None;
+    for mark in &marks {
+        commands.entity(mark).despawn();
+    }
+
     // The cards set off, in the order they set off unless one pile deals them.
     let mut going: Vec<Going> = Vec::new();
     let mut lifting = false;
     for (zone, pile) in &order {
         let up = ups(pile);
-        let rests =
+        let mut rests =
             layout.lie_towards(zone, &up, &towards(table, &captions, seen_from, zone), BASE);
+        // The card that took the trick lies a little above the rest, with a mark by it.
+        if let Some(rest) = taker
+            .filter(|_| hold.is_some_and(|h| h.trick.from == *zone))
+            .and_then(|k| rests.get_mut(k))
+        {
+            rest.translation.y += TAKEN_LIFT;
+            mark_at = Some(*rest);
+        }
         let lifted = held
             .as_ref()
             .filter(|(z, _)| z == zone)
@@ -936,6 +1137,19 @@ fn sync_cards(
     }
     if lifting {
         cues.write(Cue::Lift);
+    }
+    if let Some(rest) = mark_at {
+        let yaw = rest.rotation.to_euler(EulerRot::YXZ).0;
+        commands.spawn((
+            Name::new("Mark of the card that took the trick"),
+            TakenMark,
+            Lit,
+            Outline::space(card_corners(), 0.0),
+            Transform::from_translation(rest.translation + Vec3::Y * (CARD_SIZE.z / 2.0))
+                .with_rotation(Quat::from_rotation_y(yaw)),
+            Visibility::default(),
+            ChildOf(root),
+        ));
     }
 
     // One move on, several cards from one pile to several others: dealt, round the piles.
@@ -1529,6 +1743,7 @@ fn show_aim(
     mut glows: Query<(Entity, &PileGlow, &mut Transform, Has<Lit>)>,
     ghosts: Query<Entity, With<CardGhost>>,
     together: Res<Together>,
+    holding: Res<Holding>,
 ) {
     for ghost in &ghosts {
         commands.entity(ghost).despawn();
@@ -1549,7 +1764,11 @@ fn show_aim(
         _ => Vec::new(),
     };
     let position = watch.shown().unwrap_or(&table.state.state);
-    let piles = piles(position, &shown.layout, shown.by_look.as_ref());
+    let hold = holding
+        .hold
+        .as_ref()
+        .filter(|h| h.applies(position, &shown.layout));
+    let piles = with_hold(piles(position, &shown.layout, shown.by_look.as_ref()), hold);
     let home = held.as_ref().and_then(|h| home_of(table, h));
     let targets: Vec<&str> = match (&shown.by_look, turn) {
         // Laid by its look: the piles whose choice plays what is chosen, once something is.
@@ -3014,6 +3233,167 @@ mod tests {
         assert!(lying["before"].is_empty());
         assert_eq!(lying["taken:3"].len(), 1);
         assert_eq!(lying["trick"].len(), 1);
+    }
+
+    /// The trick of three before its last card, and after it: the position has the trick taken
+    /// (the view's `before` zone says it was played in `trick`, and who took it).
+    fn last_card_to_the_trick(seq: u64, finished: bool) -> Table {
+        let zones = if !finished {
+            json!([
+                {"id": "hand", "owner": 2, "count": 1, "cards": [{"id": "spades-2"}]},
+                {"id": "trick", "count": 2,
+                 "cards": [{"id": "spades-K", "up": true}, {"id": "hearts-A", "up": true}],
+                 "captions": ["Owlet", "Fox"]}
+            ])
+        } else {
+            let all = json!([
+                {"id": "spades-K", "up": true}, {"id": "hearts-A", "up": true},
+                {"id": "spades-2", "up": true}
+            ]);
+            json!([
+                {"id": "hand", "owner": 2, "count": 0},
+                {"id": "trick", "count": 0},
+                {"id": "before", "count": 3, "cards": all, "from": "trick", "taken_by": 3,
+                 "captions": ["Owlet", "Fox", "Owl"]},
+                {"id": "taken", "owner": 3, "count": 3, "cards": all}
+            ])
+        };
+        tricks(seq, zones)
+    }
+
+    fn held_app() -> App {
+        let mut app = app();
+        app.insert_resource(Appearances(vec![seated_look()]))
+            .insert_resource(InHeadset(true))
+            .insert_resource(MovePace(Pace::Normal))
+            .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+                Duration::from_nanos(1_000_000_000 / 30),
+            ));
+        app
+    }
+
+    /// Where each card of the scene is, by the zone it is in.
+    fn zone_of(app: &mut App) -> BTreeMap<String, String> {
+        let world = app.world_mut();
+        world
+            .query::<&CardAt>()
+            .iter(world)
+            .map(|c| (c.key.clone(), c.zone.clone()))
+            .collect()
+    }
+
+    fn marks(app: &mut App) -> Vec<Vec3> {
+        let world = app.world_mut();
+        world
+            .query_filtered::<&Transform, With<TakenMark>>()
+            .iter(world)
+            .map(|t| t.translation)
+            .collect()
+    }
+
+    #[test]
+    fn the_last_card_to_a_trick_finds_every_card_and_whose_it_is_before_the_table_clears() {
+        let mut app = held_app();
+        watch(&mut app, last_card_to_the_trick(1, false), None);
+        frames(&mut app, 3);
+        assert!(marks(&mut app).is_empty());
+        // The player's card finishes the trick, and the position has it taken.
+        watch(&mut app, last_card_to_the_trick(2, true), None);
+        frames(&mut app, 3);
+        let zones = zone_of(&mut app);
+        for card in ["spades-K", "hearts-A", "spades-2"] {
+            assert_eq!(
+                zones[card], "trick",
+                "{card} is in the middle, where it was played"
+            );
+        }
+        assert_eq!(zones.len(), 3, "and nowhere else");
+        // The card that took it, the third seat's, is marked and lies above the rest.
+        let marked = marks(&mut app);
+        assert_eq!(marked.len(), 1);
+        let king = card(&mut app, "spades-K");
+        let rest = app.world().get::<Rest>(king).unwrap().0.translation;
+        let other = card(&mut app, "hearts-A");
+        let lower = app.world().get::<Rest>(other).unwrap().0.translation;
+        assert!(rest.y > lower.y, "{rest} over {lower}");
+        assert!((marked[0].x - rest.x).abs() < 1e-5 && (marked[0].z - rest.z).abs() < 1e-5);
+        // A moment on it is let go: the cards leave for where the position has them.
+        frames(&mut app, 30);
+        let zones = zone_of(&mut app);
+        assert_eq!(zones.len(), 3);
+        assert!(zones.values().all(|z| z == "before"), "{zones:?}");
+        assert!(marks(&mut app).is_empty());
+    }
+
+    #[test]
+    fn a_click_lets_a_finished_trick_go_and_at_once_never_holds_it() {
+        let mut app = held_app();
+        app.init_resource::<ButtonInput<MouseButton>>();
+        watch(&mut app, last_card_to_the_trick(1, false), None);
+        frames(&mut app, 2);
+        watch(&mut app, last_card_to_the_trick(2, true), None);
+        frames(&mut app, 3);
+        assert_eq!(zone_of(&mut app)["spades-K"], "trick");
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Left);
+        frames(&mut app, 2);
+        assert_eq!(zone_of(&mut app)["spades-K"], "before");
+
+        let mut app = held_app();
+        app.insert_resource(MovePace(Pace::Off));
+        watch(&mut app, last_card_to_the_trick(1, false), None);
+        frames(&mut app, 2);
+        watch(&mut app, last_card_to_the_trick(2, true), None);
+        frames(&mut app, 3);
+        assert_eq!(zone_of(&mut app)["spades-K"], "before");
+    }
+
+    #[test]
+    fn a_finished_trick_is_held_only_one_move_on_and_until_the_next_move_is_shown() {
+        let gap = Some(Duration::from_millis(800));
+        let before = last_card_to_the_trick(1, false);
+        let after = last_card_to_the_trick(2, true);
+        let mut holding = Holding::default();
+        // A table just opened shows its trick as it is, and so does one read again far on.
+        keep_trick(&mut holding, &after, 0.0, false, gap);
+        assert!(holding.hold.is_none());
+        let mut holding = Holding::default();
+        keep_trick(&mut holding, &before, 0.0, false, gap);
+        let mut far = last_card_to_the_trick(5, true);
+        far.state.move_seq = 5;
+        keep_trick(&mut holding, &far, 1.0, false, gap);
+        assert!(holding.hold.is_none());
+        // One move on it is held, for the gap, and the same position is not held again.
+        let mut holding = Holding::default();
+        keep_trick(&mut holding, &before, 0.0, false, gap);
+        keep_trick(&mut holding, &after, 1.0, false, gap);
+        let held = holding.hold.clone().expect("held");
+        assert_eq!(held.trick.taken_by, 3);
+        assert_eq!(
+            taker_card(&after.info, &held.trick),
+            Some(0),
+            "Owlet's card"
+        );
+        keep_trick(&mut holding, &after, 1.5, false, gap);
+        assert!(holding.hold.is_some(), "not yet");
+        keep_trick(&mut holding, &after, 1.9, false, gap);
+        assert!(holding.hold.is_none(), "the gap is over");
+        // The next move shown lets it go, whatever time it is.
+        let mut holding = Holding::default();
+        keep_trick(&mut holding, &before, 0.0, false, gap);
+        keep_trick(&mut holding, &after, 1.0, false, gap);
+        let led = tricks(
+            3,
+            json!([
+                {"id": "trick", "count": 1, "cards": [{"id": "spades-2", "up": true}]},
+                {"id": "before", "count": 3, "from": "trick", "taken_by": 3,
+                 "cards": [{"id": "spades-K", "up": true}, {"id": "hearts-A", "up": true},
+                           {"id": "spades-2", "up": true}]}
+            ]),
+        );
+        keep_trick(&mut holding, &led, 1.1, false, gap);
+        assert!(holding.hold.is_none());
     }
 
     #[test]

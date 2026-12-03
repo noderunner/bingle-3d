@@ -1335,6 +1335,13 @@ fn gaps_at(table: &Table, pace: Pace) -> Option<(Duration, Duration)> {
     pace.gaps()
 }
 
+/// How long a finished trick stays in place at this table (Bingle's ADR 0182): the pace's gap
+/// between two impulses, and none where moves are not paced (*At once*, a table of one seat or
+/// of bots alone).
+pub fn hold_gap(table: &Table, pace: Pace) -> Option<Duration> {
+    gaps_at(table, pace).map(|(impulse, _)| impulse)
+}
+
 /// The longest a catch-up lasts at this table.
 fn cap_at(table: &Table) -> Duration {
     if table.timed_game() { TIMED_CAP } else { CAP }
