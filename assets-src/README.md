@@ -147,7 +147,8 @@ A piece may have a skeleton, whose animations the client plays as it stands, arr
   plays (a ghost, a piece under a stack, *Still pieces*), and what the client measures the
   piece's height and foot by;
 - **not move its root** in any animation: the client moves the piece; a skeleton moves only
-  under it. An animation that loops (`stands`) ends where it starts;
+  under it. An animation that loops (`stands`) ends where it starts, and reads well started
+  anywhere in it: pieces of a kind each start it at a place of their own (#191);
 - **export each animation by the name a look uses**: an action of its own on an NLA track,
   exported with `export_animation_mode = "NLA_TRACKS"` and sampled (`rigged.py`);
 - **key a pose in each bone's own axes**: a pose bone turns and stretches about its own, not
