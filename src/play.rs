@@ -751,6 +751,25 @@ impl Turn {
             .any(|o| taking(o, n, choices, true).is_some_and(|(click, _)| click.is_some()))
     }
 
+    /// Whether the move being built has to do with position `at` so far: it is clicked there,
+    /// moves something from, through or to it, or takes or turns over what stands there. What
+    /// the table shows there may then differ from the position. It reads no rules, only what
+    /// the server lists.
+    pub fn concerns(&self, at: &str) -> bool {
+        let clicked = |gestures: &[Gesture]| gestures.iter().any(|g| g.is_pos() && g.value == at);
+        clicked(&self.gestures)
+            || self.legs().contains(&at)
+            || self.taking().contains(at)
+            || self.made.iter().any(|s| {
+                [&s.from, &s.to, &s.aim]
+                    .into_iter()
+                    .any(|p| p.as_deref() == Some(at))
+                    || s.path.iter().any(|p| p == at)
+                    || s.converts_to.contains_key(at)
+                    || clicked(&s.gestures)
+            })
+    }
+
     /// What the selections made place (not move): where, and the kind of piece when they say.
     pub fn placements(&self) -> impl Iterator<Item = (&str, Option<&str>)> {
         self.made

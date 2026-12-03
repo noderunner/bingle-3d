@@ -627,9 +627,20 @@ A game's own rules and its players' words keep their terms.
   it; a click on a box makes its choice, a box a seat crossed has that seat's small marker on
   it (carried there from the seat's own), a box out of the game is covered, the one left on a
   line is rimmed. A box that may be crossed is lit while the pointer is over it and the hand
-  points at it (`light`, `sense`); the pointer over a box or a line's head shows a card of
-  words beside it, what the view says it means (`explain`: its `label` and `hint`). `read`,
-  `places`, `words` and `card_at` have no Bevy in them.
+  points at it (`light`, `sense`); the pointer over a box or a line's head shows the card of
+  words, what the view says it means (`explain`: its `label` and `hint`). `read`,
+  `places` and `words` have no Bevy in them.
+- `src/words_card.rs`: the card of words beside the pointer, one for whoever knows what the pointer
+  is over: a system in `Say` puts its words in `Saying` each frame they are to be shown. Never
+  picked; kept inside the window (`card_at`).
+- `src/piece_words.rs`: a piece's words on that card, once the pointer has rested half a second on
+  a piece on the board or on the player's own supply (`board::Supplies`), in a game where two kinds
+  of piece or more have `rules`: the label, the height of a stack (what is in it, when the pieces
+  differ, each color with its dot), the rules, the position's tint (`GameInfo::display`). **The
+  page's words and order (Bingle's `docs/ui.md`), kept the same.** It describes the position drawn
+  (`Table::state`, also while looking back), the top piece only, and nothing of a position the
+  move being built has to do with (`Turn::concerns`), of a board of areas or of crowds. Not while a
+  button is down, nor in a headset. `on_board`, `in_supply` and `Rested` have no Bevy systems in them.
 - `src/seat_markers.rs`: a piece that stands for each seat in front of it, for a game whose
   look has `[markers]` (`Marker`, dressed by `dress` wherever one is put): of its side's
   material once the view puts seats on sides, the look's `seat_parts` in its seat's color, a

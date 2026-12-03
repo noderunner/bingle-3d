@@ -18,15 +18,12 @@ use bevy::picking::Pickable;
 use bevy::picking::events::PointerClick;
 use bevy::picking::pointer::PointerButton;
 use bevy::prelude::*;
-use bevy::window::PrimaryWindow;
 use serde_json::Value;
 
 use crate::appearance::{Appearances, GridLook};
 use crate::board::{BoardWood, CellShape, ShowLegalMoves};
-use crate::browser::colors;
 use crate::card_table::CLOTH;
 use crate::cursor::{Feel, Sense, TableFeel, Under};
-use crate::fonts::UiFonts;
 use crate::hand::{Carry, Hands, Rest, Route};
 use crate::highlight::{Lit, Outline};
 use crate::look::{self, MaterialSpec};
@@ -35,6 +32,7 @@ use crate::net::{Net, WatchStatus};
 use crate::play::{self, Stage};
 use crate::seat_markers::{self, Marker};
 use crate::table::Table;
+use crate::words_card::{Say, Saying, Words};
 
 pub struct ChoiceGridPlugin;
 
@@ -45,9 +43,9 @@ impl Plugin for ChoiceGridPlugin {
             .init_resource::<ShowLegalMoves>()
             .init_resource::<Under>()
             .init_resource::<TableFeel>()
+            .init_resource::<Saying>()
             .add_observer(on_click)
-            .add_systems(Startup, spawn_card)
-            .add_systems(Update, (sense.in_set(Sense), explain.after(Sense)))
+            .add_systems(Update, (sense.in_set(Sense), explain.in_set(Say)))
             .add_systems(
                 Update,
                 (
@@ -231,16 +229,6 @@ struct Head {
 /// The choice a click on a box's tile makes, when the move may make it.
 #[derive(Component, Debug, Clone, PartialEq, Eq)]
 struct Pick(Gesture);
-
-/// The card of words shown beside the pointer, and its two lines.
-#[derive(Component)]
-struct WordsCard;
-
-#[derive(Component)]
-struct Heading;
-
-#[derive(Component)]
-struct Meaning;
 
 /// The rim of a box, seen when it is the one left on its line.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
@@ -625,100 +613,25 @@ fn sense(
     table.set_if_neq(TableFeel(feel));
 }
 
-/// How wide the card of words is, how far from the pointer, and how near the window's edge
-/// it may come, in logical pixels.
-const CARD_WIDTH: f32 = 300.0;
-const CARD_OFF: Vec2 = Vec2::new(22.0, 18.0);
-const CARD_EDGE: f32 = 8.0;
-/// About how tall the card is, for keeping it inside the window when its words are not yet
-/// laid out.
-const CARD_TALL: f32 = 120.0;
-
-/// The card of words, hidden until the pointer is over something the view explains.
-fn spawn_card(mut commands: Commands, fonts: Option<Res<UiFonts>>) {
-    let Some(fonts) = fonts else {
-        return;
-    };
-    commands.spawn((
-        Name::new("Grid words"),
-        WordsCard,
-        crate::login::MainOnly,
-        // Only words: clicks and the wheel go through to the table.
-        Pickable::IGNORE,
-        Node {
-            display: Display::None,
-            position_type: PositionType::Absolute,
-            width: px(CARD_WIDTH),
-            flex_direction: FlexDirection::Column,
-            row_gap: px(4),
-            padding: UiRect::axes(px(12), px(10)),
-            border: UiRect::all(px(1)),
-            border_radius: BorderRadius::all(px(8)),
-            ..default()
-        },
-        BackgroundColor(colors::PANEL),
-        BorderColor::all(colors::BORDER),
-        GlobalZIndex(40),
-        children![
-            (
-                Heading,
-                Text::new(""),
-                fonts.semibold(15.0),
-                TextColor(colors::TEXT),
-                Pickable::IGNORE,
-            ),
-            (
-                Meaning,
-                Text::new(""),
-                fonts.regular(13.0),
-                TextColor(colors::TEXT),
-                Pickable::IGNORE,
-            ),
-        ],
-    ));
-}
-
-/// Where the card's top left corner goes for a pointer at `pointer` in a window of `window`
-/// logical pixels: below and to the right of the pointer, or on its other side where that
-/// would leave the window.
-pub fn card_at(pointer: Vec2, window: Vec2, tall: f32) -> Vec2 {
-    let fits = |at: f32, size: f32, room: f32| at + size + CARD_EDGE <= room;
-    let x = if fits(pointer.x + CARD_OFF.x, CARD_WIDTH, window.x) {
-        pointer.x + CARD_OFF.x
-    } else {
-        pointer.x - CARD_OFF.x - CARD_WIDTH
-    };
-    let y = if fits(pointer.y + CARD_OFF.y, tall, window.y) {
-        pointer.y + CARD_OFF.y
-    } else {
-        pointer.y - CARD_OFF.y - tall
-    };
-    Vec2::new(x.max(CARD_EDGE), y.max(CARD_EDGE))
-}
-
 /// What words are shown of: a box's tile, or a line's head.
 type Explained = (Option<&'static Tile>, Option<&'static Head>);
 type OnGrid = Or<(With<Tile>, With<Head>)>;
 
-/// Shows the card of words beside the pointer while it is over a box or a line's head the
-/// view says something of.
-#[allow(clippy::too_many_arguments)]
+/// Says what the view says of the box or the line's head under the pointer (`words_card.rs`).
 fn explain(
     under: Res<Under>,
     watch: Res<WatchStatus>,
     appearances: Res<Appearances>,
-    windows: Query<&Window, With<PrimaryWindow>>,
     tiles: Query<Explained, OnGrid>,
-    mut card: Query<(&mut Node, &ComputedNode), With<WordsCard>>,
-    mut heading: Query<&mut Text, (With<Heading>, Without<Meaning>)>,
-    mut meaning: Query<&mut Text, (With<Meaning>, Without<Heading>)>,
+    mut saying: ResMut<Saying>,
 ) {
-    let Ok((mut node, laid)) = card.single_mut() else {
+    if under.ui {
         return;
-    };
-    let said = (!under.ui)
-        .then(|| under.chain.iter().find_map(|e| tiles.get(*e).ok()))
-        .flatten()
+    }
+    let said = under
+        .chain
+        .iter()
+        .find_map(|e| tiles.get(*e).ok())
         .and_then(|(tile, head)| {
             let table = watch.table.as_ref()?;
             let (_, lines) = grid_of(table, watch.shown()?, &appearances)?;
@@ -728,36 +641,8 @@ fn explain(
                 (None, None) => None,
             }
         });
-    let pointer = windows
-        .single()
-        .ok()
-        .and_then(|w| Some((w.cursor_position()?, w.size())));
-    let (Some((title, body)), Some((pointer, window))) = (said, pointer) else {
-        if node.display != Display::None {
-            node.display = Display::None;
-        }
-        return;
-    };
-    if let Ok(mut text) = heading.single_mut()
-        && text.0 != title
-    {
-        text.0 = title;
-    }
-    if let Ok(mut text) = meaning.single_mut()
-        && text.0 != body
-    {
-        text.0 = body;
-    }
-    let tall = match laid.size().y * laid.inverse_scale_factor() {
-        t if t > 1.0 => t,
-        _ => CARD_TALL,
-    };
-    let at = card_at(pointer, window, tall);
-    let (left, top) = (px(at.x), px(at.y));
-    if node.display != Display::Flex || node.left != left || node.top != top {
-        node.display = Display::Flex;
-        node.left = left;
-        node.top = top;
+    if let Some((heading, meaning)) = said {
+        saying.0 = Some(Words::plain(heading, meaning));
     }
 }
 
@@ -1069,23 +954,6 @@ mod tests {
         assert_eq!(said(1, None), None);
         assert_eq!(said(0, Some(9)), None);
         assert_eq!(said(7, None), None);
-    }
-
-    #[test]
-    fn the_card_of_words_is_beside_the_pointer_and_stays_in_the_window() {
-        let window = Vec2::new(1280.0, 720.0);
-        assert_eq!(
-            card_at(Vec2::new(400.0, 300.0), window, 90.0),
-            Vec2::new(400.0, 300.0) + CARD_OFF
-        );
-        // Near the right edge it goes to the pointer's left; near the bottom, above it.
-        let right = card_at(Vec2::new(1200.0, 300.0), window, 90.0);
-        assert!((right.x + CARD_WIDTH + CARD_OFF.x - 1200.0).abs() < 1e-3);
-        let low = card_at(Vec2::new(400.0, 700.0), window, 90.0);
-        assert!((low.y + 90.0 + CARD_OFF.y - 700.0).abs() < 1e-3);
-        // And never off the window's top or left.
-        let corner = card_at(Vec2::new(5.0, 5.0), Vec2::new(200.0, 60.0), 90.0);
-        assert_eq!(corner, Vec2::splat(CARD_EDGE));
     }
 
     #[test]

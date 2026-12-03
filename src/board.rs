@@ -1092,6 +1092,25 @@ struct InSupply {
     index: usize,
 }
 
+/// What a piece lying beside the board is of, for whoever says what is under the pointer
+/// (`piece_words.rs`).
+#[derive(SystemParam)]
+pub struct Supplies<'w, 's> {
+    kits: Query<'w, 's, &'static Kit, With<BoardRoot>>,
+    pieces: Query<'w, 's, &'static InSupply>,
+}
+
+impl Supplies<'_, '_> {
+    /// The pool `entity` is a piece of, as `color/pool`: the kind of piece a click on it takes,
+    /// and how many the position shown says its seat has left. None for anything else.
+    pub fn of(&self, table: &Table, entity: Entity) -> Option<(String, String, usize)> {
+        let piece = self.pieces.get(entity).ok()?;
+        let source = format!("{}/{}", piece.color, piece.pool);
+        let pool = self.kits.single().ok()?.supply_pool(&source)?;
+        Some((source, pool.piece.clone(), pool.count(table, &piece.color)))
+    }
+}
+
 /// A seat's tray of what it captured: the color word its count is kept under, the colors it
 /// plays, and where each square's middle is.
 struct Tray {
@@ -6794,6 +6813,7 @@ mod tests {
                     start: None,
                     preview: Default::default(),
                     sample_view: None,
+                    display: None,
                 },
                 game: Game {
                     game_def_id: "g".into(),
@@ -9130,6 +9150,43 @@ wood = "contrast"
                 .collect();
             out.sort();
             out
+        }
+
+        #[test]
+        fn a_piece_of_a_supply_says_its_kind_and_how_many_the_position_shown_has_left() {
+            use bevy::ecs::system::RunSystemOnce;
+            let mut app = with_looks();
+            app.world_mut().resource_mut::<WatchStatus>().table =
+                Some(tak_table(&[], (3, 1), (2, 0)));
+            app.update();
+            let mut q = app
+                .world_mut()
+                .query::<(Entity, &InSupply, Has<Pickable>)>();
+            let mut own: Vec<(Entity, String)> = q
+                .iter(app.world())
+                .filter(|(_, _, pick)| *pick)
+                .map(|(e, s, _)| (e, format!("{}/{}", s.color, s.pool)))
+                .collect();
+            own.sort_by(|a, b| a.1.cmp(&b.1));
+            own.dedup_by(|a, b| a.1 == b.1);
+            assert_eq!(own.len(), 2, "its two pools");
+            let mut said = |entity: Entity| {
+                app.world_mut()
+                    .run_system_once(move |watch: Res<WatchStatus>, supplies: Supplies| {
+                        supplies.of(watch.table.as_ref().unwrap(), entity)
+                    })
+                    .unwrap()
+            };
+            for (entity, source) in own {
+                let (of, kind, left) = said(entity).unwrap();
+                assert_eq!(of, source);
+                let wanted = match source.as_str() {
+                    "white/stone" => ("flat", 3),
+                    _ => ("cap", 1),
+                };
+                assert_eq!((kind.as_str(), left), wanted, "{source}");
+            }
+            assert_eq!(said(Entity::PLACEHOLDER), None);
         }
 
         #[test]
@@ -12967,6 +13024,7 @@ piece = "ring"
             start: None,
             preview: Default::default(),
             sample_view: None,
+            display: None,
         }
     }
 

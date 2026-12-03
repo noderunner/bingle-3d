@@ -64,6 +64,7 @@ mod pace;
 #[cfg(test)]
 mod paint_contract;
 mod patience;
+mod piece_words;
 mod play;
 mod portal;
 mod props;
@@ -107,6 +108,7 @@ mod vr_panels;
 mod warm;
 mod wood_choice;
 #[cfg_attr(not(feature = "vr"), allow(dead_code))]
+mod words_card;
 mod world_panel;
 
 use bevy::picking::mesh_picking::{MeshPickingPlugin, MeshPickingSettings};
@@ -348,6 +350,8 @@ fn main() -> AppExit {
                 },
                 hand_strip::HandStripPlugin,
                 (
+                    words_card::WordsCardPlugin,
+                    piece_words::PieceWordsPlugin,
                     choice_grid::ChoiceGridPlugin,
                     seat_markers::SeatMarkersPlugin,
                 ),

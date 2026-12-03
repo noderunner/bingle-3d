@@ -664,6 +664,24 @@ pub struct GameInfo {
     /// not a board (a card game). Kept as it came.
     #[serde(default)]
     pub sample_view: Option<serde_json::Value>,
+    /// What the keys of the view's overlays mean.
+    #[serde(default)]
+    pub display: Option<Legend>,
+}
+
+/// `GameInfo::display`: the words of each tint's key. How one is drawn is the client's.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+pub struct Legend {
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub tints: BTreeMap<String, Tint>,
+}
+
+/// What a tint is called, and what it does.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+pub struct Tint {
+    pub label: String,
+    #[serde(default)]
+    pub text: String,
 }
 
 /// `GameInfo::start`: the pieces on each position, the bottom one first, and what each color
@@ -754,6 +772,11 @@ pub struct PieceDef {
     /// Its id, as a selection's `piece` names it.
     #[serde(rename = "type")]
     pub id: String,
+    /// What players call it ("Ember"), and how it plays, in words, when the game says.
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub rules: String,
     /// The color word it is played in, when it has one (Blooms' stones each have their own).
     #[serde(default)]
     pub color: String,
@@ -1436,6 +1459,16 @@ impl Position {
                     .collect()
             })
             .unwrap_or_default()
+    }
+
+    /// The key of the game's legend that position `at` is tinted by: the view's, or, for a game
+    /// with no view, the one its declared rules tint it by.
+    pub fn tint_at(&self, at: &str) -> Option<&str> {
+        let tints = match &self.ext["view"] {
+            serde_json::Value::Null => &self.ext["tints"],
+            view => &view["tints"],
+        };
+        tints[at].as_str()
     }
 
     /// The badges the view marks positions with, each position's in the view's order: keys of
