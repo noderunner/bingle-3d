@@ -6152,7 +6152,9 @@ fn taken_moments(
 /// Which of the table's rigged pieces stand moving (`rig::Stand`): the nearest the camera
 /// (`rig::MOST_STANDING`) of those that may (`may_stand`): on the board and on top of their
 /// stack, or waiting in a seat's supply; none while *Still pieces* is on. The rest hold their
-/// rest pose.
+/// rest pose. **Only a table's pieces are chosen among**: those on the board or in a supply. A
+/// rigged piece drawn by anything else keeps what its maker told it: the showcase stands its
+/// own, and a tray's or a warm board's is told nothing and holds its rest pose.
 #[allow(clippy::type_complexity)]
 fn choose_standing(
     mut commands: Commands,
@@ -6170,7 +6172,7 @@ fn choose_standing(
             Has<Taken>,
             Option<&rig::Stand>,
         ),
-        With<rig::Dressed>,
+        (With<rig::Dressed>, Or<(With<PieceAt>, With<InSupply>)>),
     >,
 ) {
     let still = graphics.is_some_and(|g| g.still_pieces);
@@ -6452,12 +6454,62 @@ mod tests {
         assert!(!may_stand(Some(false), false, false, false));
         // In a seat's supply, off the board (Great Cthulhu before it is summoned).
         assert!(may_stand(None, true, false, false));
-        // Anywhere else (a tray, a warm board): at rest.
+        // Anywhere else: not one the board chooses among (`choose_standing` leaves it alone).
         assert!(!may_stand(None, false, false, false));
         // Never a ghost, nor one taken.
         assert!(!may_stand(Some(true), false, true, false));
         assert!(!may_stand(Some(true), false, false, true));
         assert!(!may_stand(None, true, true, false));
+    }
+
+    /// The board chooses who stands among a table's pieces only. A rigged piece of anything
+    /// else keeps what it was told: the showcase's goes on standing, and one told nothing (a
+    /// tray's) is told nothing.
+    #[test]
+    fn a_rigged_piece_that_is_not_a_tables_keeps_what_it_was_told() {
+        use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Mesh>()
+            .init_asset::<AnimationClip>()
+            .init_asset::<AnimationGraph>()
+            .init_asset::<SkinnedMeshInverseBindposes>()
+            .add_plugins(rig::RigPlugin)
+            .init_resource::<WatchStatus>()
+            .add_systems(Update, choose_standing);
+        let mesh = app
+            .world_mut()
+            .resource_mut::<Assets<Mesh>>()
+            .add(Mesh::from(Cuboid::default()));
+        let clips = [(rig::STANDS.to_string(), "idle".to_string())].into();
+        app.world_mut()
+            .resource_scope(|world, mut rigs: Mut<Rigs>| {
+                let server = world.resource::<AssetServer>();
+                rigs.register(server, assets::RIGGED_PAWN, &mesh, &[], &clips);
+            });
+        app.update();
+        let piece = || (Mesh3d(mesh.clone()), Transform::default());
+        let shown = app.world_mut().spawn((piece(), rig::Stand(true))).id();
+        let told_nothing = app.world_mut().spawn(piece()).id();
+        let waiting = app
+            .world_mut()
+            .spawn((
+                piece(),
+                InSupply {
+                    color: "red".into(),
+                    pool: "pieces".into(),
+                    index: 0,
+                },
+            ))
+            .id();
+        // Dressed after the first frame's choice; chosen among in the second.
+        app.update();
+        app.update();
+        let stand = |e: Entity| app.world().get::<rig::Stand>(e).copied();
+        assert!(app.world().get::<rig::Dressed>(shown).is_some());
+        assert_eq!(stand(waiting), Some(rig::Stand(true)), "a supply's stands");
+        assert_eq!(stand(shown), Some(rig::Stand(true)), "left standing");
+        assert_eq!(stand(told_nothing), None);
     }
     use super::*;
     use crate::net::api::{BoardPart, Goal};
