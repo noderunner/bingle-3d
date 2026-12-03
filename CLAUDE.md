@@ -577,6 +577,14 @@ A game's own rules and its players' words keep their terms.
   function for a click there, which every click on a patience's cards is), anywhere else the
   turn is as it was. Cards go where the position puts them by `hand::Carry::Put`,
   one after another, turned over on the way when they were face down where they came from.
+  **A finished trick is held** (`Holding`, `hold_trick`, `keep_trick`; Bingle's ADR 0182, API 1.45):
+  when the position one move on has a view zone with `from` whose cards differ from the zone's in the
+  position before (`Position::finished_tricks`, `finished_now`), `with_hold` draws them in `from`'s
+  place, nowhere else, the card that took them (`taken_by`, found by its caption: `taker_card`)
+  lifted with a glow (`TakenMark`). It ends when the next move is shown, after the pace's impulse
+  gap (`net::hold_gap`), or on a click or a key; never with *At once*, at a table the pace does not
+  govern, on a table just opened or read again (anything but one move on), or where the layout has
+  no place for `from`. No zone's name and no caption's mark is read.
 - `src/choice_grid.rs`: the view's board of choices (lines of boxes), for a game whose look
   has `[grid]`: a board of wood on the table, a tile for each box with the look's picture for
   it; a click on a box makes its choice, a box a seat crossed has that seat's small marker on

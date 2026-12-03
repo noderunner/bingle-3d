@@ -27,10 +27,11 @@ use serde::{Deserialize, Deserializer, Serialize};
 /// the signature of each build of this client the server offers (`ClientBuild::signature`),
 /// which the client's own update checks (`update::offer`), and 1.38 the details a view gives of
 /// a seat, each by its kind (`Position::view_details`, Bingle's ADR 0172), and 1.42 the games no
-/// longer offered for a new game (`GameDef::withdrawn`, Bingle's ADR 0177).
+/// longer offered for a new game (`GameDef::withdrawn`, Bingle's ADR 0177), and 1.45 where a
+/// finished trick was played and who took it (`Position::finished_tricks`, ADR 0182).
 pub const API_VERSION: Version = Version {
     major: 1,
-    minor: 42,
+    minor: 45,
     patch: 0,
 };
 
@@ -1284,6 +1285,27 @@ impl CardOnTable {
     }
 }
 
+/// A zone of the view's table that holds cards last played together (`ZoneView` with `from`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FinishedTrick {
+    /// The zone that holds them now.
+    pub zone: String,
+    /// The zone they were last in, together: where they are shown for a moment.
+    pub from: String,
+    /// The seat that took them, 0 for none. The card it won them with is the one captioned
+    /// with that seat's label.
+    pub taken_by: u32,
+    pub cards: Vec<CardOnTable>,
+    pub captions: Vec<String>,
+}
+
+impl FinishedTrick {
+    /// The cards by which a client knows these are not the ones shown before.
+    pub fn ids(&self) -> Vec<&str> {
+        self.cards.iter().map(|c| c.id.as_str()).collect()
+    }
+}
+
 /// One of a seat's details in the view (`SeatDetail` in Bingle's schema): its label in the
 /// game's own words, and its value by its kind. Only the kinds this client shows are here.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1516,6 +1538,40 @@ impl Position {
                         .collect(),
                 ))
             })
+            .collect()
+    }
+
+    /// The zones of the view's table that say where their cards were last played together
+    /// (`from`, API 1.45, Bingle's ADR 0182): a finished trick, with the seat that took it.
+    pub fn finished_tricks(&self) -> Vec<FinishedTrick> {
+        let Some(table) = self.ext["view"]["table"].as_array() else {
+            return Vec::new();
+        };
+        table
+            .iter()
+            .filter_map(|z| {
+                let zone = z["id"].as_str()?.to_string();
+                let from = z["from"].as_str().filter(|f| !f.is_empty())?.to_string();
+                let cards: Vec<CardOnTable> = z["cards"]
+                    .as_array()?
+                    .iter()
+                    .map(|c| serde_json::from_value(c.clone()).unwrap_or_default())
+                    .collect();
+                let captions = z["captions"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|c| c.as_str().unwrap_or_default().to_string())
+                    .collect();
+                Some(FinishedTrick {
+                    zone,
+                    from,
+                    taken_by: z["taken_by"].as_u64().unwrap_or(0).min(u32::MAX as u64) as u32,
+                    cards,
+                    captions,
+                })
+            })
+            .filter(|t| !t.cards.is_empty())
             .collect()
     }
 
@@ -1863,8 +1919,13 @@ mod tests {
     #[test]
     fn a_server_must_share_the_major_and_have_at_least_the_minor() {
         use Compatibility::*;
-        assert_eq!(compatibility(Some("1.42.0")), Compatible);
-        assert_eq!(compatibility(Some("1.44.2")), Compatible);
+        assert_eq!(compatibility(Some("1.45.0")), Compatible);
+        assert_eq!(compatibility(Some("1.46.2")), Compatible);
+        assert_eq!(
+            compatibility(Some("1.44.2")),
+            ServerTooOld(Some("1.44.2".into())),
+            "1.44 does not say where a finished trick was played"
+        );
         assert_eq!(
             compatibility(Some("1.41.0")),
             ServerTooOld(Some("1.41.0".into())),
@@ -2066,7 +2127,7 @@ mod tests {
         assert!(Event::parse("not json").is_err());
     }
 
-    const SCHEMA: &str = include_str!("../../schema/bingle-api-1.42.0.schema.json");
+    const SCHEMA: &str = include_str!("../../schema/bingle-api-1.45.0.schema.json");
 
     fn schema() -> Value {
         serde_json::from_str(SCHEMA).expect("the schema is JSON")
@@ -2285,6 +2346,39 @@ mod tests {
             }]
         );
         assert!(position.view_details(2).is_empty());
+    }
+
+    /// The fullest zone the schema allows is read for the finished trick it says; one with no
+    /// `from` is no finished trick.
+    #[test]
+    fn a_finished_trick_as_the_schema_describes_it() {
+        let root = schema();
+        let node = root["$defs"]["ZoneView"].clone();
+        assert!(node.is_object(), "the schema has ZoneView");
+        let mut full = instance(&root, &node, true, 0);
+        full["id"] = "last".into();
+        full["from"] = "trick".into();
+        full["taken_by"] = 3.into();
+        full["cards"] = serde_json::json!([{"id": "a", "up": true}, {"id": "b", "up": true}]);
+        full["captions"] = serde_json::json!(["Fox", "Owl"]);
+        let plain = serde_json::json!({"id": "trick", "count": 0});
+        let position: Position = serde_json::from_value(serde_json::json!({
+            "ext": {"view": {"table": [full, plain]}}
+        }))
+        .unwrap();
+        let tricks = position.finished_tricks();
+        assert_eq!(tricks.len(), 1);
+        assert_eq!(
+            (
+                tricks[0].zone.as_str(),
+                tricks[0].from.as_str(),
+                tricks[0].taken_by
+            ),
+            ("last", "trick", 3)
+        );
+        assert_eq!(tricks[0].ids(), ["a", "b"]);
+        assert_eq!(tricks[0].captions, ["Fox", "Owl"]);
+        assert!(Position::default().finished_tricks().is_empty());
     }
 
     #[test]
