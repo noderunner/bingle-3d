@@ -2143,7 +2143,12 @@ pub fn poll_network(
                         direct.threads(threads);
                     }
                 }
-                Err(problem) => warn!("reading what is unread: {}", problem.message()),
+                Err(problem) => {
+                    warn!("reading what is unread: {}", problem.message());
+                    if let Some(direct) = direct.as_mut() {
+                        direct.threads_failed();
+                    }
+                }
             },
             Ok(Reply::DirectRead(read)) => {
                 if let Some(direct) = direct.as_mut() {
