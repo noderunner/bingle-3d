@@ -1623,6 +1623,15 @@ from there before anything of a game is asked for, loaded or drawn. As decided o
   checked and the two games dealt anew drawn. Most of the time before is not loading or compiling
   but the frames each picture counts, one game at a time. The first game opened is no slower in
   a way seen over the noise (`warm_boards` and `warm_cards` compile what it draws with).
+- **The first fill** (nothing kept: the first start, and the first after an update; #202,
+  2026-12-03): a picture counts 4 frames in place of 12 (`SETTLE`), still one game at a time:
+  about 17 s to 9 s for 60 pictures, measured as above. Of 2, 4, 6, 8 and 12 frames, 8 could not
+  be told from 12 by number, and 4 is a little over the noise between two drawings and was not
+  seen in the pictures. Several at once is faster (four: 6 s at 12 frames) and was left out: a
+  camera each drew broken lines and other boards' lines, most likely since Bevy hands out TAA's
+  histories by size, in the order it meets the cameras, and all the pictures have one size.
+  Cameras kept for the whole fill avoid it, but only while that order stays as it is, and a wrong
+  picture would be kept on disk.
 
 ### A board that is a picture, with areas of any outline (2026-12-01)
 
