@@ -32,7 +32,7 @@
 //! it would land. A game's appearance may lay the cells in two materials by turns, as a
 //! chessboard's (`squares`).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::f32::consts::{FRAC_PI_2, TAU};
 use std::time::Duration;
 
@@ -713,6 +713,10 @@ struct PieceKit {
     /// What it is made of, when that is not its seat's material, and the same see-through.
     material: Option<Handle<StandardMaterial>>,
     ghost: Option<Handle<StandardMaterial>>,
+    /// For a piece of a material of its own whose parts the seats' looks give materials of
+    /// theirs (`SeatLook::parts`): that material again for each such color word, solid and
+    /// see-through, as `Kit::dress` knows it, so a piece wearing it is dressed as its seat's.
+    worn: HashMap<String, PartMaterial>,
     /// Its two sides, for a piece of two sides (`sides.rs`): `mesh` is then its upper half.
     sides: Option<SidesKit>,
     /// Its model's parts after the first (an inlay, a trim), each its mesh and what it is made
@@ -865,8 +869,8 @@ struct Kit {
     /// Each color word's see-through material.
     ghosts: HashMap<String, Handle<StandardMaterial>>,
     /// Which color word each of the materials a piece is given is, and whether it is the
-    /// see-through one: how a piece of two sides is dressed (`dress_sides`), wherever it was
-    /// made.
+    /// see-through one: how a piece of two sides is dressed (`dress_sides`), and a piece's
+    /// parts (`dress_parts`), wherever it was made.
     dress: HashMap<AssetId<StandardMaterial>, (String, bool)>,
     /// Each seat's tray, in seat order, for a game that counts what each captures (none
     /// otherwise); the pool the count is kept in; how big the pieces in them are.
@@ -1149,6 +1153,27 @@ impl Kit {
 
     fn piece(&self, id: &str) -> &PieceKit {
         self.pieces.get(id).unwrap_or(&self.stone)
+    }
+
+    /// What a piece of this kind in this color word wears: its own material (the copy its
+    /// color word has, if it has one: `PieceKit::worn`), or else its color word's.
+    fn wears(&self, kind: &PieceKit, color: &str) -> Handle<StandardMaterial> {
+        kind.worn
+            .get(color)
+            .map(|worn| worn.solid.clone())
+            .or_else(|| kind.material.clone())
+            .or_else(|| self.materials.get(color).cloned())
+            .unwrap_or_default()
+    }
+
+    /// The same, see-through: for a piece of the move being built, or one it takes.
+    fn wears_see_through(&self, kind: &PieceKit, color: &str) -> Handle<StandardMaterial> {
+        kind.worn
+            .get(color)
+            .map(|worn| worn.ghost.clone())
+            .or_else(|| kind.ghost.clone())
+            .or_else(|| self.ghosts.get(color).cloned())
+            .unwrap_or_else(|| self.ghost.clone())
     }
 
     /// How large a piece of this kind is drawn on this board, against its model: the board's
@@ -1602,6 +1627,22 @@ impl Tools<'_> {
         let ghost = own.as_ref().map(|spec| self.see_through(spec));
         let sides = look.and_then(|l| self.sides_kit(l));
         let parts = look.map(|l| self.parts_kit(l)).unwrap_or_default();
+        // Worn by a piece of every seat, its own material says nothing of whose it is: each
+        // color word whose look gives one of its parts a material is given a copy of its own.
+        let worn = own
+            .as_ref()
+            .map(|spec| {
+                let words: BTreeSet<&String> = parts
+                    .iter()
+                    .filter(|p| p.own.is_none())
+                    .flat_map(|p| p.seats.keys())
+                    .collect();
+                words
+                    .into_iter()
+                    .map(|word| (word.clone(), self.part_material(spec)))
+                    .collect()
+            })
+            .unwrap_or_default();
         let half = Vec3::new(0.013, STONE_THICKNESS / 2.0, 0.013);
         let (lo, hi) = assets::model_bounds(model).unwrap_or((-half, half));
         let hit = self.meshes.add(Cuboid::from_corners(lo, hi));
@@ -1614,6 +1655,7 @@ impl Tools<'_> {
             low: lo * size,
             high: hi * size,
             ghost,
+            worn,
             sides,
             parts,
             mesh: self.server.load(
@@ -2132,11 +2174,7 @@ fn place_pieces(
             continue;
         };
         let kind = kit.piece(&at.piece.piece);
-        let material = kind
-            .material
-            .clone()
-            .or_else(|| kit.materials.get(&at.piece.color).cloned())
-            .unwrap_or_default();
+        let material = kit.wears(kind, &at.piece.color);
         let mut rest = kit.rest_of(&at, *centre);
         let counted = kit.counted(&at, &rest);
         let to = rest.translation.y;
@@ -2391,11 +2429,7 @@ fn fill_trays(
                         continue;
                     };
                     let kind = kit.piece(id);
-                    let material = kind
-                        .material
-                        .clone()
-                        .or_else(|| kit.materials.get(&color).cloned())
-                        .unwrap_or_default();
+                    let material = kit.wears(kind, &color);
                     commands.spawn((
                         Name::new(format!("{color} captured by seat {}", seat + 1)),
                         Mesh3d(kind.mesh.clone()),
@@ -3125,6 +3159,10 @@ fn build_board(
     }
     for (word, handle) in &ghosts {
         dress.insert(handle.id(), (word.clone(), true));
+    }
+    for (word, worn) in pieces.values().flat_map(|kind| &kind.worn) {
+        dress.insert(worn.solid.id(), (word.clone(), false));
+        dress.insert(worn.ghost.id(), (word.clone(), true));
     }
     let piece_color: HashMap<String, String> = table
         .info
@@ -4502,12 +4540,7 @@ fn show_turn(
                 Name::new(format!("{left} to leave on {cell}")),
                 Ghost,
                 Mesh3d(kind.mesh.clone()),
-                MeshMaterial3d(
-                    kind.ghost
-                        .clone()
-                        .or_else(|| kit.ghosts.get(&moved.color).cloned())
-                        .unwrap_or_else(|| kit.ghost.clone()),
-                ),
+                MeshMaterial3d(kit.wears_see_through(kind, &moved.color)),
                 kit.put_on(left, &moved.color, *centre, (cell, under), &tints),
                 ChildOf(root),
             ));
@@ -4607,15 +4640,9 @@ fn show_turn(
         // Once the move is sent it is shown as played, solid, without waiting for the server.
         let sent = turn.stage == Stage::Sending;
         let material = if sent {
-            kind.material
-                .clone()
-                .or_else(|| kit.materials.get(word).cloned())
-                .unwrap_or_default()
+            kit.wears(kind, word)
         } else {
-            kind.ghost
-                .clone()
-                .or_else(|| kit.ghosts.get(word).cloned())
-                .unwrap_or_else(|| kit.ghost.clone())
+            kit.wears_see_through(kind, word)
         };
         let mut ghost = commands.spawn((
             Name::new(format!("Ghost at {cell}")),
@@ -4874,15 +4901,9 @@ fn show_taken(
         let kind = kit.piece(&at.piece.piece);
         let color = turning_to.as_ref().unwrap_or(&at.piece.color);
         let wanted = if see_through {
-            kind.ghost
-                .clone()
-                .or_else(|| kit.ghosts.get(color).cloned())
-                .unwrap_or_else(|| kit.ghost.clone())
+            kit.wears_see_through(kind, color)
         } else {
-            kind.material
-                .clone()
-                .or_else(|| kit.materials.get(color).cloned())
-                .unwrap_or_default()
+            kit.wears(kind, color)
         };
         // A piece of two sides wears its upper side's own once dressed (`dress_sides`).
         let dressed = kind.sides.as_ref().map(|s| {
@@ -4976,11 +4997,7 @@ fn bowl_stones(
     let looks = |id: &str| {
         let kind = kit.piece(id);
         let color = kit.color_of(id, placing);
-        let material = kind
-            .material
-            .clone()
-            .or_else(|| kit.materials.get(color).cloned())
-            .unwrap_or_default();
+        let material = kit.wears(kind, color);
         (Mesh3d(kind.mesh.clone()), MeshMaterial3d(material))
     };
     // Where a piece from `source` waits: just over its bowl's rim, or over the place in the
@@ -5070,15 +5087,9 @@ fn bowl_stones(
         let to = kit.put_on(left, &moved.color, *centre, (c.from, under), &tints);
         let kind = kit.piece(left);
         let material = if taking.contains(c.from) {
-            kind.ghost
-                .clone()
-                .or_else(|| kit.ghosts.get(&moved.color).cloned())
-                .unwrap_or_else(|| kit.ghost.clone())
+            kit.wears_see_through(kind, &moved.color)
         } else {
-            kind.material
-                .clone()
-                .or_else(|| kit.materials.get(&moved.color).cloned())
-                .unwrap_or_default()
+            kit.wears(kind, &moved.color)
         };
         let placed = FromBowl {
             source: HAND.to_string(),
@@ -5240,11 +5251,7 @@ fn show_supply(
                 }
             }
             let kind = kit.piece(&pool.piece);
-            let material = kind
-                .material
-                .clone()
-                .or_else(|| kit.materials.get(color).cloned())
-                .unwrap_or_default();
+            let material = kit.wears(kind, color);
             for index in 0..count {
                 let there = InSupply {
                     color: color.clone(),
@@ -12510,6 +12517,97 @@ metallic = 1.0
             assert_eq!(gilt.metallic, 1.0);
             assert_eq!(gilt.base_color.alpha(), 1.0);
             assert_eq!(black_part, black.3, "nothing said: as the piece itself");
+        }
+
+        #[test]
+        fn a_part_a_seat_gives_a_material_is_that_seats_on_a_piece_of_a_material_of_its_own() {
+            let mut app = app();
+            let look = Appearance::parse(
+                r#"
+games = ["t-table"]
+
+[pieces.die]
+model = "models/die.glb"
+stands = "fitted"
+material = "bone"
+
+[seats.white]
+parts = { pips = "gilt" }
+
+[seats.black]
+parts = { pips = "jet" }
+
+[materials.bone]
+tint = [0.9, 0.88, 0.8]
+
+[materials.gilt]
+tint = [1.0, 0.8, 0.4]
+
+[materials.jet]
+tint = [0.05, 0.05, 0.06]
+"#,
+            )
+            .unwrap();
+            assert!(look.problems().is_empty(), "{:?}", look.problems());
+            app.insert_resource(Appearances(vec![look]));
+            let cells: &[(&str, &[(&str, &str)])] =
+                &[("a1", &[("die", "white")]), ("c3", &[("die", "black")])];
+            app.world_mut().resource_mut::<WatchStatus>().table =
+                Some(grid_table("t-table", cells));
+            app.update();
+            app.update();
+            let shown = drawn(&mut app);
+            let (white, black) = (&shown[&("a1".into(), 0)], &shown[&("c3".into(), 0)]);
+            let part = |piece: Entity| {
+                let children = &app.world().get::<Parts>(piece).expect("dressed").0;
+                assert_eq!(children.len(), 1);
+                app.world()
+                    .get::<MeshMaterial3d<StandardMaterial>>(children[0])
+                    .unwrap()
+                    .0
+                    .clone()
+            };
+            let materials = app.world().resource::<Assets<StandardMaterial>>();
+            let paint =
+                |m: &Handle<StandardMaterial>| materials.get(m).unwrap().base_color.to_srgba();
+            // The piece itself is of its own material on both seats' pieces.
+            for piece in [white, black] {
+                let own = paint(&piece.3);
+                assert!(
+                    (own.red - 0.9).abs() < 0.01 && (own.blue - 0.8).abs() < 0.01,
+                    "{own:?}"
+                );
+            }
+            // Its part is each seat's.
+            let (gilt, jet) = (paint(&part(white.4)), paint(&part(black.4)));
+            assert!(
+                (gilt.red - 1.0).abs() < 0.01 && (gilt.blue - 0.4).abs() < 0.01,
+                "{gilt:?}"
+            );
+            assert!(jet.red < 0.1 && jet.blue < 0.1, "{jet:?}");
+            // Wherever else a piece of it is drawn (the supply, a hand, the move being built),
+            // in its color word's copy of its own material, solid or see-through, which the
+            // part's dressing knows as that seat's.
+            let mut kits = app.world_mut().query::<&Kit>();
+            let kit = kits.single(app.world()).unwrap();
+            let die = kit.piece("die");
+            let materials = app.world().resource::<Assets<StandardMaterial>>();
+            for (word, see_through) in [("white", false), ("black", false), ("white", true)] {
+                let worn = if see_through {
+                    kit.wears_see_through(die, word)
+                } else {
+                    kit.wears(die, word)
+                };
+                let seat = kit.dress.get(&worn.id());
+                assert_eq!(seat, Some(&(word.to_string(), see_through)));
+                let made = materials.get(&die.parts[0].material(&worn, seat)).unwrap();
+                let alpha = made.base_color.alpha();
+                assert_eq!(alpha < 1.0, see_through, "{word}: {alpha}");
+                let red = made.base_color.to_srgba().red;
+                assert_eq!(red > 0.5, word == "white", "{word}: {red}");
+            }
+            // A color word whose look gives its parts nothing wears the piece's own, as before.
+            assert_eq!(kit.wears(die, "green"), die.material.clone().unwrap());
         }
 
         #[test]
