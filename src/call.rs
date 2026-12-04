@@ -411,8 +411,8 @@ fn follow_account(status: Res<ServerStatus>, mut calling: ResMut<DirectCalling>)
     }
 }
 
-/// The friend `--call` named, until the list shows them here (the server rings only a friend
-/// who is).
+/// The friend `--call` named, until the list says they can be rung (`can_call`: here, or
+/// hidden but lately in touch), as the panel's button does.
 #[derive(Resource)]
 struct CallOnStart(Option<String>);
 
@@ -428,18 +428,28 @@ fn call_on_start(
     if direct.address().is_none() {
         return;
     }
-    let Some(friend) = friends.list.as_ref().and_then(|l| {
-        l.friends.iter().find(|x| {
-            x.online
-                && x.handle
-                    .eq_ignore_ascii_case(handle.trim_start_matches('@'))
-        })
-    }) else {
+    let Some(friend) = friends
+        .list
+        .as_ref()
+        .and_then(|l| to_ring(&l.friends, handle))
+    else {
         return;
     };
     let (address, name) = (friend.address.clone(), friend.name.clone());
     pending.0 = None;
     calling.ring(&net, &address, &name);
+}
+
+/// The friend `--call` names, once the server would ring them.
+fn to_ring<'a>(
+    friends: &'a [crate::net::api::Friend],
+    handle: &str,
+) -> Option<&'a crate::net::api::Friend> {
+    friends.iter().find(|x| {
+        x.can_call
+            && x.handle
+                .eq_ignore_ascii_case(handle.trim_start_matches('@'))
+    })
 }
 
 /// What the connection says: messages for the other end, whether it is up, who speaks. The
@@ -605,6 +615,29 @@ mod tests {
             inbox.try_recv(),
             Ok(Request::Call { join: false, .. })
         ));
+    }
+
+    #[test]
+    fn call_on_start_rings_a_friend_the_server_would_ring() {
+        let friend = |handle: &str, online, can_call| crate::net::api::Friend {
+            handle: handle.into(),
+            name: format!("@{handle}"),
+            address: format!("addr-{handle}"),
+            online,
+            can_call,
+        };
+        // Hidden, but wrote or rang lately: the server rings them, as the panel's button does.
+        let list = [friend("bo", false, true), friend("cy", false, false)];
+        assert_eq!(
+            to_ring(&list, "@bo").map(|f| f.address.as_str()),
+            Some("addr-bo")
+        );
+        assert_eq!(
+            to_ring(&list, "BO").map(|f| f.address.as_str()),
+            Some("addr-bo")
+        );
+        assert!(to_ring(&list, "cy").is_none(), "not until they may be rung");
+        assert!(to_ring(&list, "dee").is_none());
     }
 
     #[test]
