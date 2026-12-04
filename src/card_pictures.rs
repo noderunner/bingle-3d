@@ -114,9 +114,10 @@ const PITCH: f32 = 0.85;
 /// What the picture leaves round what it frames, as a share of its half-width.
 const MARGIN: f32 = 0.06;
 /// Frames drawn after everything has loaded and compiled, for the temporal effects (TAA, the
-/// shadows' filtering) to settle; and the most a picture waits for everything before it is
-/// taken as it is.
-const SETTLE: u32 = 12;
+/// shadows' filtering) to settle: few, since nothing in a picture moves and some were drawn
+/// before (#202: 12 look the same, and take twice as long). And the most a picture waits for
+/// everything before it is taken as it is.
+const SETTLE: u32 = 4;
 const GIVE_UP: u32 = 900;
 /// Where a picture is drawn from while nothing is drawn round it: the panel's blank.
 const BACKGROUND: Color = Color::srgb(0.15, 0.16, 0.18);
