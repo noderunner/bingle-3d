@@ -138,6 +138,8 @@ pub struct DirectMessages {
     /// The message being written, and the one sent and not answered yet (to whom, and the text).
     writing: String,
     sending: Option<(String, String)>,
+    /// What was written to each friend whose conversation is not open, by address.
+    drafts: HashMap<String, String>,
     /// Enter was pressed in the field.
     entered: bool,
     /// What was sent is in the conversation, and goes from the field.
@@ -241,7 +243,7 @@ impl DirectMessages {
         self.talks.entry(with).or_default().log.push(said);
     }
 
-    /// The server answered a message sent. A refused one stays in the field.
+    /// The server answered a message sent. A refused one stays in the field, or in the draft.
     pub fn written(&mut self, to: &str, result: Result<DirectMessage, Problem>) {
         let sent = self.sending.take();
         let here = self.with.as_deref() == Some(to);
@@ -253,6 +255,11 @@ impl DirectMessages {
                         self.writing.clear();
                         self.sent = true;
                     }
+                } else if let Some((_, text)) = sent
+                    && self.drafts.get(to).is_some_and(|d| d.trim() == text)
+                {
+                    // Sent before another friend was opened.
+                    self.drafts.remove(to);
                 }
                 self.received(message);
             }
@@ -275,8 +282,11 @@ impl DirectMessages {
 
     /// Opens the conversation with the friend at `address`.
     fn talk_with(&mut self, net: &Net, address: &str) {
+        if self.with.as_deref() != Some(address) {
+            self.put_away();
+            self.writing = self.drafts.remove(address).unwrap_or_default();
+        }
         self.with = Some(address.to_string());
-        self.writing.clear();
         self.entered = false;
         self.sent = false;
         self.problem = None;
@@ -287,9 +297,19 @@ impl DirectMessages {
     }
 
     fn stop_talking(&mut self) {
-        self.with = None;
+        self.put_away();
         self.problem = None;
         self.read_problem = None;
+    }
+
+    /// Closes the conversation open, keeping what was written in it as that friend's draft.
+    fn put_away(&mut self) {
+        let writing = std::mem::take(&mut self.writing);
+        if let Some(with) = self.with.take()
+            && !writing.is_empty()
+        {
+            self.drafts.insert(with, writing);
+        }
     }
 
     fn talk(&self) -> Option<&Talk> {
@@ -1160,6 +1180,8 @@ mod tests {
         let leave = |app: &mut App| {
             with(app, |d, net| {
                 d.threads(vec![thread("bo", 5, 2)]);
+                d.talk_with(net, "cy");
+                d.writing = "dear cy".into();
                 d.talk_with(net, "bo");
                 d.received(message(6, "bo", "me"));
                 d.writing = "dear bo".into();
@@ -1172,6 +1194,7 @@ mod tests {
         let gone = |app: &mut App| {
             with(app, |d, _| {
                 assert!(d.talks.is_empty() && d.with.is_none() && d.writing.is_empty());
+                assert!(d.drafts.is_empty());
             });
         };
         // Signed out.
@@ -1253,6 +1276,67 @@ mod tests {
         app.update();
         app.update();
         assert_eq!(with(&mut app, |d, _| d.writing.clone()), "");
+    }
+
+    #[test]
+    fn each_friend_keeps_what_was_written_to_them() {
+        let (mut app, requests) = app();
+        let open = |app: &mut App, address: &str| {
+            with(app, |d, net| d.talk_with(net, address));
+            app.update();
+            app.update();
+        };
+        let shows = |app: &mut App| {
+            let field = field_of(app).expect("a field");
+            let text = app.world().get::<EditableText>(field).unwrap().value();
+            text.to_string()
+        };
+        let send = |app: &mut App| {
+            with(app, |d, _| d.entered = true);
+            app.update();
+        };
+        open(&mut app, "bo");
+        typed(&mut app, "for bo");
+        open(&mut app, "cy");
+        assert_eq!(shows(&mut app), "");
+        typed(&mut app, "for cy");
+        open(&mut app, "bo");
+        assert_eq!(shows(&mut app), "for bo");
+        open(&mut app, "bo");
+        assert_eq!(shows(&mut app), "for bo", "the same friend again");
+        with(&mut app, |d, _| d.stop_talking());
+        app.update();
+        open(&mut app, "cy");
+        assert_eq!(shows(&mut app), "for cy", "after Back to friends");
+
+        // Sent to bo, and cy opened before the answer: it was sent, so it goes.
+        open(&mut app, "bo");
+        asked(&requests);
+        send(&mut app);
+        let write = Request::Write {
+            to: "bo".into(),
+            text: "for bo".into(),
+        };
+        assert_eq!(asked(&requests), [write]);
+        open(&mut app, "cy");
+        with(&mut app, |d, _| d.written("bo", Ok(message(1, "me", "bo"))));
+        app.update();
+        assert_eq!(shows(&mut app), "for cy");
+        open(&mut app, "bo");
+        assert_eq!(shows(&mut app), "");
+
+        // Sent to cy, and refused after bo was opened: it stays.
+        open(&mut app, "cy");
+        send(&mut app);
+        open(&mut app, "bo");
+        let refused = Problem::Refused {
+            status: 429,
+            message: "session: you are sending messages too fast".into(),
+        };
+        with(&mut app, |d, _| d.written("cy", Err(refused)));
+        app.update();
+        open(&mut app, "cy");
+        assert_eq!(shows(&mut app), "for cy");
     }
 
     #[test]
