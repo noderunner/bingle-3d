@@ -5,20 +5,33 @@
 //! rebuilt whenever [`WatchStatus`] changes.
 //!
 //! It also starts the watch that `--watch` or `--watch-bots` asked for, once the server is there.
+//!
+//! A seat whose view has details too large for a line (Bingle's ADR 0172: kinds `pieces` and
+//! `rows`) has a card, opened under its line with a button, one seat's at a time: each kind of
+//! piece as its picture (`PieceLook::picture`) or its color's dot and name, with how many, and
+//! each row of words after its mark. It is the seat's card of the web page, drawn from what the
+//! view says alone (a pool still to be placed, pieces taken, what has been earned).
 
+use std::collections::HashMap;
 use std::time::Instant;
 
+use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
+use bevy::ui_widgets::{Activate, Button, ScrollArea, observe};
+use bevy::window::PrimaryWindow;
 
 use crate::appearance::Appearances;
-use crate::browser::{Action, button, buttons, colors, dotted_button, line, said, seat_dots};
+use crate::browser::{
+    Action, button, buttons, colors, dotted_button, line, said, seat_dot, seat_dots,
+};
 use crate::chat::{self, ChatButton};
 use crate::clock;
 use crate::downloads::Downloads;
 use crate::fonts::UiFonts;
 use crate::history::{self, Steps};
+use crate::hud::{BOTTOM_LINE_AT, BottomLine};
 use crate::lobby;
-use crate::net::api::{GameInfo, Gesture, SeatDetail};
+use crate::net::api::{DetailPieces, DetailRow, GameInfo, Gesture, SeatDetail};
 use crate::net::{Connection, Net, Resign, ServerStatus, Target, WatchStatus, watch};
 use crate::play::{Stage, Turn};
 use crate::table::{Said, Table};
@@ -32,6 +45,8 @@ pub struct GamePanelPlugin {
 impl Plugin for GamePanelPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(WatchOnStart(self.on_start.clone()))
+            .init_resource::<SeatCards>()
+            .init_resource::<PiecePictures>()
             .add_systems(Startup, spawn_panel)
             .add_systems(
                 Update,
@@ -42,12 +57,69 @@ impl Plugin for GamePanelPlugin {
                             .or_eager(resource_changed::<VoiceChat>)
                             .or_eager(resource_changed::<ChatButton>)
                             .or_eager(resource_changed::<Steps>)
-                            .or_eager(resource_changed::<Downloads>),
+                            .or_eager(resource_changed::<Downloads>)
+                            .or_eager(resource_changed::<SeatCards>),
                     ),
                     tick_clocks,
+                    color_toggles,
+                    fit_panel,
                 )
                     .chain(),
             );
+    }
+}
+
+/// Whose card is open on the panel, and in which room: one seat's at a time, so that the panel
+/// stays within the window, and none in a room opened since.
+#[derive(Resource, Debug, Default)]
+pub struct SeatCards {
+    open: Option<(String, u32)>,
+}
+
+impl SeatCards {
+    fn is_open(&self, room: &str, seat: u32) -> bool {
+        self.open
+            .as_ref()
+            .is_some_and(|(r, s)| r == room && *s == seat)
+    }
+
+    /// Opens a seat's card, closing any other, or closes it if it is open.
+    fn toggle(&mut self, room: &str, seat: u32) {
+        self.open = if self.is_open(room, seat) {
+            None
+        } else {
+            Some((room.to_string(), seat))
+        };
+    }
+}
+
+/// The pictures of the pieces on the seats' cards, by file, each loaded once: a panel built
+/// again shows the same image, not one loaded anew.
+#[derive(Resource, Debug, Default)]
+struct PiecePictures(HashMap<String, Handle<Image>>);
+
+/// The button that opens and closes a seat's card.
+#[derive(Component, Debug, Clone, PartialEq)]
+struct CardToggle {
+    room: String,
+    seat: u32,
+}
+
+fn toggle_card(activate: On<Activate>, toggles: Query<&CardToggle>, mut cards: ResMut<SeatCards>) {
+    if let Ok(toggle) = toggles.get(activate.entity) {
+        cards.toggle(&toggle.room, toggle.seat);
+    }
+}
+
+type ToggleHoverChanged = (With<CardToggle>, Changed<Hovered>);
+
+fn color_toggles(mut toggles: Query<(&Hovered, &mut BackgroundColor), ToggleHoverChanged>) {
+    for (hovered, mut color) in &mut toggles {
+        color.0 = if hovered.get() {
+            colors::BUTTON_HOVER
+        } else {
+            colors::BUTTON
+        };
     }
 }
 
@@ -147,6 +219,7 @@ fn watch_on_start(
 fn spawn_panel(mut commands: Commands) {
     commands.spawn((
         GamePanel,
+        ScrollArea,
         Node {
             display: Display::None,
             position_type: PositionType::Absolute,
@@ -157,10 +230,42 @@ fn spawn_panel(mut commands: Commands) {
             padding: UiRect::all(px(14)),
             row_gap: px(8),
             border_radius: BorderRadius::all(px(10)),
+            overflow: Overflow::scroll_y(),
             ..default()
         },
         BackgroundColor(colors::PANEL),
     ));
+}
+
+/// The panel scrolls rather than run past the window (a seat's card open, the server's long
+/// words): it reaches down no further than a margin above the line along the window's bottom
+/// (`hud::BottomLine`). Hung in a headset's world it is as tall as it is.
+fn fit_panel(
+    windows: Query<&Window, With<PrimaryWindow>>,
+    lines: Query<&ComputedNode, With<BottomLine>>,
+    panel: Single<(&mut Node, Has<UiTargetCamera>), With<GamePanel>>,
+) {
+    let (mut node, hung) = panel.into_inner();
+    let wanted = match windows.single() {
+        Ok(window) if !hung => {
+            let line = lines
+                .iter()
+                .map(|c| BOTTOM_LINE_AT + c.size().y * c.inverse_scale_factor())
+                .fold(BOTTOM_LINE_AT, f32::max);
+            px(tallest(window.height(), line))
+        }
+        _ => Val::Auto,
+    };
+    if node.max_height != wanted {
+        node.max_height = wanted;
+    }
+}
+
+/// How tall the panel may be in a window this high, whose line along the bottom reaches this
+/// far up: from its margin at the top to a margin above the line, and never so little that
+/// nothing shows.
+fn tallest(window: f32, line: f32) -> f32 {
+    (window - MARGIN - line - MARGIN).max(120.0)
 }
 
 #[expect(
@@ -175,6 +280,7 @@ fn rebuild(
     fonts: Res<UiFonts>,
     appearances: Res<Appearances>,
     downloads: Res<Downloads>,
+    (cards, mut pictures, server): (Res<SeatCards>, ResMut<PiecePictures>, Res<AssetServer>),
     panel: Single<(Entity, &mut Node), With<GamePanel>>,
 ) {
     let (panel, mut node) = panel.into_inner();
@@ -190,7 +296,14 @@ fn rebuild(
         .with_children(|p| {
             match &watching.table {
                 Some(table) => {
-                    game(p, f, table, &appearances);
+                    let mut picture = |file: &str| {
+                        pictures
+                            .0
+                            .entry(file.to_string())
+                            .or_insert_with(|| server.load(crate::assets::path(file)))
+                            .clone()
+                    };
+                    game(p, f, table, &appearances, &cards, &mut picture);
                     history::draw_steps(p, f, &steps);
                     show_again(p, f, table);
                     score_sheet(p, f, table, &appearances);
@@ -281,7 +394,14 @@ fn show_again(p: &mut ChildSpawnerCommands, f: &UiFonts, table: &Table) {
     });
 }
 
-fn game(p: &mut ChildSpawnerCommands, f: &UiFonts, table: &Table, appearances: &Appearances) {
+fn game(
+    p: &mut ChildSpawnerCommands,
+    f: &UiFonts,
+    table: &Table,
+    appearances: &Appearances,
+    cards: &SeatCards,
+    picture: &mut dyn FnMut(&str) -> Handle<Image>,
+) {
     p.spawn(line(f.semibold(20.0), colors::TEXT, &table.info.name));
     let doing = if table.yours().is_some() {
         "playing"
@@ -331,16 +451,33 @@ fn game(p: &mut ChildSpawnerCommands, f: &UiFonts, table: &Table, appearances: &
                 ));
             }
         });
-        // What the look has the panel count for each seat, as the view counts it.
+        // What the look has the panel count for each seat, as the view counts it, and the
+        // button that opens the seat's card, if it has one.
         let counted = counts(table, appearances, seat.seat);
-        if !counted.is_empty() {
-            p.spawn((
-                Node {
-                    margin: UiRect::left(px(22)),
-                    ..default()
-                },
-                children![line(f.regular(13.0), colors::MUTED, &counted)],
-            ));
+        let card = card_details(table, seat.seat);
+        let open = cards.is_open(&table.room_code, seat.seat);
+        if !counted.is_empty() || !card.is_empty() {
+            p.spawn(Node {
+                margin: UiRect::left(px(22)),
+                column_gap: px(8),
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::SpaceBetween,
+                ..default()
+            })
+            .with_children(|row| {
+                if !counted.is_empty() {
+                    row.spawn((
+                        line(f.regular(13.0), colors::MUTED, &counted),
+                        Node {
+                            flex_shrink: 1.0,
+                            ..default()
+                        },
+                    ));
+                }
+                if !card.is_empty() {
+                    row.spawn(card_toggle(f, &table.room_code, seat.seat, open));
+                }
+            });
         }
         // What the view says of the seat that is not a number, after its counters.
         let dots = |seat: u32| seat_paints(table, appearances, seat);
@@ -352,6 +489,10 @@ fn game(p: &mut ChildSpawnerCommands, f: &UiFonts, table: &Table, appearances: &
                 },
                 children![said(f.regular(13.0), colors::MUTED, &detail, &dots, 10.0)],
             ));
+        }
+        // What the view says of the seat that takes more room than a line: its card.
+        if open && !card.is_empty() {
+            seat_card(p, f, table, appearances, &card, picture);
         }
     }
     // What is left in the bag the pieces are drawn from, as the view counts it: a dot of each
@@ -454,8 +595,228 @@ fn details(table: &Table, seat: u32) -> Vec<Vec<Said>> {
                     Said::words(named.label.clone()),
                 ])
             }
+            SeatDetail::Pieces { .. } | SeatDetail::Rows { .. } => None,
         })
         .collect()
+}
+
+/// Seat `seat`'s details in the view that are its card: those of kinds `pieces` and `rows`, in
+/// the view's order.
+fn card_details(table: &Table, seat: u32) -> Vec<SeatDetail> {
+    table
+        .state
+        .state
+        .view_details(seat)
+        .into_iter()
+        .filter(|d| matches!(d, SeatDetail::Pieces { .. } | SeatDetail::Rows { .. }))
+        .collect()
+}
+
+/// The button under a seat's line that opens its card, or closes it.
+fn card_toggle(f: &UiFonts, room: &str, seat: u32, open: bool) -> impl Bundle {
+    (
+        Button,
+        CardToggle {
+            room: room.to_string(),
+            seat,
+        },
+        Hovered::default(),
+        Node {
+            padding: UiRect::axes(px(8), px(3)),
+            border_radius: BorderRadius::all(px(5)),
+            flex_shrink: 0.0,
+            margin: UiRect::left(Val::Auto),
+            ..default()
+        },
+        BackgroundColor(colors::BUTTON),
+        observe(toggle_card),
+        children![(
+            line(
+                f.regular(12.0),
+                colors::TEXT,
+                if open { "Hide card" } else { "Show card" },
+            ),
+            Pickable::IGNORE,
+        )],
+    )
+}
+
+/// A seat's card: each of its details under its label, its pieces in a row that wraps, its
+/// rows one under another.
+fn seat_card(
+    p: &mut ChildSpawnerCommands,
+    f: &UiFonts,
+    table: &Table,
+    appearances: &Appearances,
+    details: &[SeatDetail],
+    picture: &mut dyn FnMut(&str) -> Handle<Image>,
+) {
+    p.spawn((
+        Node {
+            margin: UiRect::left(px(22)),
+            padding: UiRect::axes(px(10), px(8)),
+            flex_direction: FlexDirection::Column,
+            row_gap: px(3),
+            border_radius: BorderRadius::all(px(6)),
+            ..default()
+        },
+        BackgroundColor(colors::CARD),
+    ))
+    .with_children(|card| {
+        for (i, detail) in details.iter().enumerate() {
+            let (label, top) = match detail {
+                SeatDetail::Pieces { label, .. } | SeatDetail::Rows { label, .. } => {
+                    (label, if i == 0 { 0.0 } else { 5.0 })
+                }
+                SeatDetail::Seat { .. } => continue,
+            };
+            card.spawn((
+                line(f.semibold(12.0), colors::TEXT, label),
+                Node {
+                    margin: UiRect::top(px(top)),
+                    ..default()
+                },
+            ));
+            match detail {
+                SeatDetail::Pieces { pieces, .. } => {
+                    card.spawn(Node {
+                        flex_wrap: FlexWrap::Wrap,
+                        align_items: AlignItems::Center,
+                        column_gap: px(10),
+                        row_gap: px(4),
+                        ..default()
+                    })
+                    .with_children(|row| {
+                        for kind in pieces {
+                            pieces_of_a_kind(row, f, table, appearances, kind, picture);
+                        }
+                    });
+                }
+                SeatDetail::Rows { rows, .. } => {
+                    for row in rows {
+                        card.spawn(row_line(f, row));
+                    }
+                }
+                SeatDetail::Seat { .. } => {}
+            }
+        }
+    });
+}
+
+/// How large a piece's picture is on a seat's card.
+const PICTURE: f32 = 30.0;
+
+/// One kind of piece on a seat's card: its picture, or its color's dot and its name, and how
+/// many ("4/6"), faint when there are none.
+fn pieces_of_a_kind(
+    row: &mut ChildSpawnerCommands,
+    f: &UiFonts,
+    table: &Table,
+    appearances: &Appearances,
+    kind: &DetailPieces,
+    picture: &mut dyn FnMut(&str) -> Handle<Image>,
+) {
+    let game = &table.info.id;
+    let none = kind.count == 0;
+    let count = match kind.of {
+        Some(of) => format!("{}/{of}", kind.count),
+        None => kind.count.to_string(),
+    };
+    let shown = if none { colors::MUTED } else { colors::TEXT };
+    let file = appearances.piece_picture(game, &kind.piece, &kind.color);
+    let image = file.map(&mut *picture);
+    row.spawn(Node {
+        column_gap: px(4),
+        align_items: AlignItems::Center,
+        ..default()
+    })
+    .with_children(|at| {
+        match image {
+            Some(image) => {
+                at.spawn((
+                    Node {
+                        width: px(PICTURE),
+                        height: px(PICTURE),
+                        flex_shrink: 0.0,
+                        border_radius: BorderRadius::all(px(4)),
+                        ..default()
+                    },
+                    ImageNode::new(image).with_color(Color::WHITE.with_alpha(if none {
+                        0.35
+                    } else {
+                        1.0
+                    })),
+                ));
+            }
+            None => {
+                let seat = table
+                    .info
+                    .seats
+                    .iter()
+                    .find(|d| d.played().any(|c| c == kind.color))
+                    .map_or(0, |d| d.seat);
+                at.spawn(seat_dot(
+                    appearances.seat_paint(game, &kind.color, seat),
+                    10.0,
+                ));
+                let name = table
+                    .info
+                    .pieces
+                    .iter()
+                    .find(|p| p.id == kind.piece)
+                    .map_or(kind.piece.as_str(), |p| p.label.as_str());
+                at.spawn(line(f.regular(12.0), colors::MUTED, name));
+            }
+        }
+        at.spawn(line(f.regular(13.0), shown, &count));
+    });
+}
+
+/// One row of words on a seat's card, after its mark if it has one: filled when done, an empty
+/// box when not yet, and its words faint until it is done.
+fn row_line(f: &UiFonts, row: &DetailRow) -> impl Bundle {
+    let mark = row.done.map(|done| {
+        let (fill, edge) = if done {
+            (colors::GOOD, colors::GOOD)
+        } else {
+            (Color::NONE, colors::MUTED)
+        };
+        (
+            Node {
+                width: px(8),
+                height: px(8),
+                margin: UiRect::top(px(4)),
+                border: UiRect::all(px(1)),
+                border_radius: BorderRadius::all(px(2)),
+                flex_shrink: 0.0,
+                ..default()
+            },
+            BackgroundColor(fill),
+            BorderColor::all(edge),
+        )
+    });
+    let shown = if row.done == Some(false) {
+        colors::MUTED
+    } else {
+        colors::TEXT
+    };
+    (
+        Node {
+            column_gap: px(6),
+            align_items: AlignItems::FlexStart,
+            ..default()
+        },
+        Children::spawn((
+            SpawnIter(mark.into_iter()),
+            Spawn((
+                line(f.regular(12.0), shown, &row.text),
+                Node {
+                    flex_shrink: 1.0,
+                    ..default()
+                },
+            )),
+        )),
+    )
 }
 
 /// What the bag of a game whose look has one (`[bag]`) holds, as the view counts it
@@ -1060,6 +1421,99 @@ mod tests {
         );
         assert_eq!(crate::table::words(&lines[0]), "Across:South");
         assert!(details(&table, 2).is_empty(), "a seat with no details");
+    }
+
+    /// A seat's pieces and rows are its card, in the view's order, and no line of the panel's.
+    #[test]
+    fn a_seats_pieces_and_rows_are_its_card_and_not_its_lines() {
+        let seats: Vec<crate::net::api::SeatDef> = serde_json::from_str(
+            r#"[{"seat":1,"color":"n","label":"North"},{"seat":2,"color":"s","label":"South"}]"#,
+        )
+        .unwrap();
+        let table = crate::table::Table::new(crate::net::session::Opened {
+            room_code: "AB12CD".into(),
+            info: GameInfo {
+                id: "g".into(),
+                seats,
+                ..GameInfo::default()
+            },
+            game: serde_json::from_str(r#"{"game_def_id":"g","status":"active","seats":[]}"#)
+                .unwrap(),
+            state: serde_json::from_str(
+                r#"{"state":{"cells":{},"ext":{"view":{"seats":{"1":{
+                    "details":[
+                        {"id":"books","label":"Books","kind":"rows","rows":[
+                            {"text":"Read","done":true},{"text":"Unread","done":false},
+                            {"text":"Plain"}]},
+                        {"id":"across","label":"Across","kind":"seat","seat":2},
+                        {"id":"pool","label":"Pool","kind":"pieces","pieces":[
+                            {"piece":"pawn","color":"n","count":0,"of":4},
+                            {"piece":"pawn","color":"s","count":1}]}]}}}}},
+                    "status":"active","move_seq":4}"#,
+            )
+            .unwrap(),
+            bots: vec![],
+        });
+        assert_eq!(details(&table, 1).len(), 1, "only the seat is a line");
+        let card = card_details(&table, 1);
+        let [
+            SeatDetail::Rows { label: books, rows },
+            SeatDetail::Pieces {
+                label: pool,
+                pieces,
+            },
+        ] = card.as_slice()
+        else {
+            panic!("the card is the rows, then the pieces: {card:?}");
+        };
+        assert_eq!((books.as_str(), pool.as_str()), ("Books", "Pool"));
+        let marks: Vec<Option<bool>> = rows.iter().map(|r| r.done).collect();
+        assert_eq!(marks, [Some(true), Some(false), None]);
+        let counts: Vec<(&str, u32, Option<u32>)> = pieces
+            .iter()
+            .map(|p| (p.color.as_str(), p.count, p.of))
+            .collect();
+        assert_eq!(counts, [("n", 0, Some(4)), ("s", 1, None)]);
+        assert!(card_details(&table, 2).is_empty(), "a seat with no card");
+    }
+
+    /// One seat's card is open at a time: opening another closes it, its button again closes
+    /// it, and none is open in a room opened since.
+    #[test]
+    fn one_seats_card_is_open_at_a_time() {
+        let mut app = App::new();
+        app.init_resource::<SeatCards>();
+        let toggle = |app: &mut App, room: &str, seat: u32| {
+            let button = app
+                .world_mut()
+                .spawn((
+                    CardToggle {
+                        room: room.into(),
+                        seat,
+                    },
+                    observe(toggle_card),
+                ))
+                .id();
+            app.world_mut().trigger(Activate { entity: button });
+        };
+        let open = |app: &App, room: &str, seat: u32| {
+            app.world().resource::<SeatCards>().is_open(room, seat)
+        };
+        toggle(&mut app, "AB12CD", 2);
+        assert!(open(&app, "AB12CD", 2));
+        toggle(&mut app, "AB12CD", 3);
+        assert!(open(&app, "AB12CD", 3) && !open(&app, "AB12CD", 2));
+        assert!(!open(&app, "ZZ99ZZ", 3), "another room's seat 3");
+        toggle(&mut app, "AB12CD", 3);
+        assert!(!open(&app, "AB12CD", 3));
+    }
+
+    /// The panel reaches a margin above the line along the window's bottom, and shows something
+    /// in a window too low for that.
+    #[test]
+    fn the_panel_ends_above_the_line_along_the_bottom() {
+        assert_eq!(tallest(720.0, 30.0), 720.0 - 16.0 - 30.0 - 16.0);
+        assert_eq!(tallest(100.0, 30.0), 120.0);
     }
 
     #[test]

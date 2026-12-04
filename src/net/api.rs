@@ -30,10 +30,12 @@ use serde::{Deserialize, Deserializer, Serialize};
 /// longer offered for a new game (`GameDef::withdrawn`, Bingle's ADR 0177), and 1.45 where a
 /// finished trick was played and who took it (`Position::finished_tricks`, ADR 0182), and 1.46
 /// that a move says it answered a reaction of its seat (`reaction`, [`Played::reaction`]). 1.47
-/// added the bot reports, which this client does not read.
+/// added the bot reports and 1.48 single-elimination tournaments, which this client does not
+/// read, and 1.49 a seat's details of kinds `pieces` and `rows` ([`SeatDetail::Pieces`],
+/// [`SeatDetail::Rows`]: a seat's card, `game_panel.rs`).
 pub const API_VERSION: Version = Version {
     major: 1,
-    minor: 47,
+    minor: 49,
     patch: 0,
 };
 
@@ -1380,6 +1382,58 @@ impl FinishedTrick {
 pub enum SeatDetail {
     /// Kind `seat`: another seat of the game ("Target: South").
     Seat { label: String, seat: u32 },
+    /// Kind `pieces` (API 1.49): pieces standing by the seat and not on the board, each kind
+    /// with how many (a pool still to be placed, pieces taken).
+    Pieces {
+        label: String,
+        pieces: Vec<DetailPieces>,
+    },
+    /// Kind `rows` (API 1.49): lines in the game's own words, each perhaps marked done or not
+    /// yet (a checklist).
+    Rows { label: String, rows: Vec<DetailRow> },
+}
+
+/// One kind of piece in a detail of kind `pieces`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct DetailPieces {
+    /// A piece type of the game's definition.
+    pub piece: String,
+    /// The color they are (a name, never paint): the seat's own, or another's for pieces taken.
+    pub color: String,
+    /// How many there are, none included.
+    pub count: u32,
+    /// How many there are in all, when the game says.
+    #[serde(default)]
+    pub of: Option<u32>,
+}
+
+/// One line of a detail of kind `rows`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct DetailRow {
+    /// The line, in the game's own words.
+    pub text: String,
+    /// Done (true) or not yet (false); a line without it has no mark.
+    #[serde(default)]
+    pub done: Option<bool>,
+    /// More about the line, which this client does not show.
+    #[serde(default)]
+    pub note: String,
+}
+
+impl DetailPieces {
+    /// A kind of piece as the view gives it, if it is whole.
+    fn read(value: &serde_json::Value) -> Option<DetailPieces> {
+        let kind: DetailPieces = serde_json::from_value(value.clone()).ok()?;
+        (!kind.piece.is_empty() && !kind.color.is_empty()).then_some(kind)
+    }
+}
+
+impl DetailRow {
+    /// A line as the view gives it, if it has words.
+    fn read(value: &serde_json::Value) -> Option<DetailRow> {
+        let row: DetailRow = serde_json::from_value(value.clone()).ok()?;
+        (!row.text.trim().is_empty()).then_some(row)
+    }
 }
 
 impl SeatDetail {
@@ -1394,6 +1448,28 @@ impl SeatDetail {
                 label: label.to_string(),
                 seat: u32::try_from(detail["seat"].as_u64()?).ok()?,
             }),
+            "pieces" => {
+                let pieces: Vec<DetailPieces> = detail["pieces"]
+                    .as_array()?
+                    .iter()
+                    .filter_map(DetailPieces::read)
+                    .collect();
+                (!pieces.is_empty()).then(|| SeatDetail::Pieces {
+                    label: label.to_string(),
+                    pieces,
+                })
+            }
+            "rows" => {
+                let rows: Vec<DetailRow> = detail["rows"]
+                    .as_array()?
+                    .iter()
+                    .filter_map(DetailRow::read)
+                    .collect();
+                (!rows.is_empty()).then(|| SeatDetail::Rows {
+                    label: label.to_string(),
+                    rows,
+                })
+            }
             _ => None,
         }
     }
@@ -2048,8 +2124,13 @@ mod tests {
     #[test]
     fn a_server_must_share_the_major_and_have_at_least_the_minor() {
         use Compatibility::*;
-        assert_eq!(compatibility(Some("1.47.0")), Compatible);
-        assert_eq!(compatibility(Some("1.47.2")), Compatible);
+        assert_eq!(compatibility(Some("1.49.0")), Compatible);
+        assert_eq!(compatibility(Some("1.49.2")), Compatible);
+        assert_eq!(
+            compatibility(Some("1.48.1")),
+            ServerTooOld(Some("1.48.1".into())),
+            "1.48 sends no seat's pieces or rows"
+        );
         assert_eq!(
             compatibility(Some("1.45.2")),
             ServerTooOld(Some("1.45.2".into())),
@@ -2256,7 +2337,7 @@ mod tests {
         assert!(Event::parse("not json").is_err());
     }
 
-    const SCHEMA: &str = include_str!("../../schema/bingle-api-1.47.0.schema.json");
+    const SCHEMA: &str = include_str!("../../schema/bingle-api-1.49.0.schema.json");
 
     fn schema() -> Value {
         serde_json::from_str(SCHEMA).expect("the schema is JSON")
@@ -2503,6 +2584,73 @@ mod tests {
             }]
         );
         assert!(position.view_details(2).is_empty());
+    }
+
+    /// A seat's pieces and rows (API 1.49), with every field the schema has and with only those
+    /// it requires, are read; a kind of piece or a line with nothing to show is left out, and a
+    /// detail left with none is left out whole.
+    #[test]
+    fn a_seats_pieces_and_rows_as_the_schema_describes_them() {
+        let root = schema();
+        let node = root["$defs"]["SeatDetail"].clone();
+        let mut pieces = instance(&root, &node, true, 0);
+        pieces["kind"] = "pieces".into();
+        pieces["label"] = "Pool".into();
+        let least = instance(&root, &root["$defs"]["DetailPieces"], false, 0);
+        pieces["pieces"]
+            .as_array_mut()
+            .unwrap()
+            .extend([least, json!({"piece": "", "color": "green", "count": 2})]);
+        let mut rows = instance(&root, &node, true, 0);
+        rows["kind"] = "rows".into();
+        rows["label"] = "Earned".into();
+        let least = instance(&root, &root["$defs"]["DetailRow"], false, 0);
+        rows["rows"]
+            .as_array_mut()
+            .unwrap()
+            .extend([least, json!({"text": "  ", "done": true})]);
+        let empty = json!({"id": "e", "label": "Empty", "kind": "rows", "rows": [{"text": ""}]});
+        let position: Position = serde_json::from_value(json!({
+            "ext": {"view": {"seats": {"1": {"details": [pieces, rows, empty]}}}}
+        }))
+        .unwrap();
+        assert_eq!(
+            position.view_details(1),
+            [
+                SeatDetail::Pieces {
+                    label: "Pool".into(),
+                    pieces: vec![
+                        DetailPieces {
+                            piece: "x".into(),
+                            color: "x".into(),
+                            count: 1,
+                            of: Some(1)
+                        },
+                        DetailPieces {
+                            piece: "x".into(),
+                            color: "x".into(),
+                            count: 1,
+                            of: None
+                        },
+                    ]
+                },
+                SeatDetail::Rows {
+                    label: "Earned".into(),
+                    rows: vec![
+                        DetailRow {
+                            text: "x".into(),
+                            done: Some(true),
+                            note: "x".into()
+                        },
+                        DetailRow {
+                            text: "x".into(),
+                            done: None,
+                            note: String::new()
+                        },
+                    ]
+                },
+            ]
+        );
     }
 
     /// A line of a chat with every field the schema has, with only those it requires, and one of
