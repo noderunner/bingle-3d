@@ -1119,7 +1119,10 @@ this repository may not hold (decision 2). This repository names none of them, h
 
 - **The private folder** is laid out as `assets/` is: `appearance/*.toml`, and any models,
   textures, sounds and pictures of its own. `--private-dir`, else `BINGLE3D_PRIVATE_DIR`, else
-  `config.toml`'s `private_dir` names it. Its files are read once at start-up and found by the
+  `config.toml`'s `private_dir` names it, else it is a folder named `private` beside the
+  program (2026-12-04): a build that carries the private looks puts them there, and a launcher
+  that names them is not needed, since the program is also started by a game's link and by its
+  own update, which know nothing of a launcher. Its files are read once at start-up and found by the
   same paths as ours (`assets::all`), so a private look names our models (the disc and the
   ring) or its own the same way. A file in place of one of ours is left out, and logged: a
   private look adds to the client, and never changes what another game draws.

@@ -218,6 +218,18 @@ files![
 /// The variable that names the private folder, when `--private-dir` does not.
 pub const PRIVATE_DIR_VAR: &str = "BINGLE3D_PRIVATE_DIR";
 
+/// The name of the private folder a build may carry beside the program, which is the private
+/// folder when nothing else names one ([`private_beside`]).
+pub const PRIVATE_BESIDE: &str = "private";
+
+/// The private folder beside the program at `exe`, if there is one: where a build that carries
+/// the private games' looks has them, so that the program finds them however it is started (by
+/// itself, from a game's link, after an update), not only by a launcher that names them.
+pub fn private_beside(exe: &std::path::Path) -> Option<PathBuf> {
+    let dir = exe.parent()?.join(PRIVATE_BESIDE);
+    dir.is_dir().then_some(dir)
+}
+
 /// The private folder's files, by their paths in it, once read (`use_private`).
 static PRIVATE: OnceLock<Vec<(String, &'static [u8])>> = OnceLock::new();
 
@@ -734,6 +746,25 @@ mod tests {
             let (low, high) = model_span(file).unwrap_or_else(|| panic!("{file}"));
             assert!(high > low, "{file}");
         }
+    }
+
+    #[test]
+    fn a_private_folder_beside_the_program_is_found() {
+        let dir = std::env::temp_dir().join(format!("bingle-3d-beside-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("bingle-3d");
+        assert_eq!(private_beside(&exe), None, "no folder");
+        std::fs::write(dir.join(PRIVATE_BESIDE), b"x").unwrap();
+        assert_eq!(
+            private_beside(&exe),
+            None,
+            "a file of that name is no folder"
+        );
+        std::fs::remove_file(dir.join(PRIVATE_BESIDE)).unwrap();
+        std::fs::create_dir(dir.join(PRIVATE_BESIDE)).unwrap();
+        assert_eq!(private_beside(&exe), Some(dir.join(PRIVATE_BESIDE)));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
