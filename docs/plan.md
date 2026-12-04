@@ -295,7 +295,8 @@ Friends, direct messages and calls need a signed-in account (ADR 0105); a guest 
   when the account's socket opens with one open, and what arrives on that socket (`dm` events),
   from either side and from anywhere the account is signed in; the socket's `ready` gives the
   account's own address, which tells its messages from the friend's. A refusal is shown and the
-  text kept. Somebody no longer a friend has no field. `--talk HANDLE` opens one at start.
+  text kept. Each friend keeps what was written to them until it is sent, in memory only (#219).
+  Somebody no longer a friend has no field. `--talk HANDLE` opens one at start.
 - What is unread is the server's count, the same on every device: `POST /dm/threads` each time the
   socket opens, then the messages that arrive and `dm-read` events. A conversation is marked read
   (`POST /dm/read`) while it shows and the window has the focus, so a client left open behind
