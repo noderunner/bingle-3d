@@ -1771,6 +1771,50 @@ type Talking<'w> = (
     Option<ResMut<'w, crate::direct_messages::DirectMessages>>,
 );
 
+/// The server's answer to what the turn may select next.
+fn take_selections(
+    net: &Net,
+    watch: &mut ResMut<WatchStatus>,
+    asked_at: u64,
+    made: &[String],
+    result: Result<Box<Selections>, Problem>,
+) {
+    let w = watch.bypass_change_detection();
+    let Some(turn) = w.turn.as_mut().filter(|t| {
+        t.asked_at == asked_at
+            && t.stage == crate::play::Stage::Asking
+            && t.made_notations() == made
+    }) else {
+        // For a question no longer asked: the player went back, or the game moved on.
+        return;
+    };
+    let outcome = match result {
+        Ok(selections) => turn.answered(*selections),
+        Err(problem) => {
+            warn!("could not read the legal selections: {}", problem.message());
+            turn.ask_failed(problem);
+            Outcome::Changed
+        }
+    };
+    watch.set_changed();
+    crate::play::follow(net, watch, outcome);
+}
+
+/// The turn's move was refused.
+fn take_refusal(net: &Net, watch: &mut ResMut<WatchStatus>, asked_at: u64, problem: Problem) {
+    let Some(turn) = watch.turn.as_mut().filter(|t| t.asked_at == asked_at) else {
+        return;
+    };
+    warn!("the move was refused: {}", problem.message());
+    // Refused because the game moved on: read where it stands.
+    let moved_on = matches!(problem, Problem::Refused { status: 409, .. });
+    turn.send_failed(problem);
+    ask(net, watch);
+    if moved_on {
+        net.send(Request::Reload { watch: watch.id });
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn poll_network(
     net: Res<Net>,
@@ -1804,7 +1848,12 @@ pub fn poll_network(
                     downloads.hold(&net, id, opened);
                     continue;
                 }
+                // Opened again: the turn that waited under *Show again* goes on.
+                if let Some(again) = again.as_mut() {
+                    again.end(&mut watch);
+                }
                 open_table(&mut watch, *opened);
+                ask_reopened(&net, &watch);
             }
             Ok(Reply::Event { watch: id, event }) if id == watch.id => {
                 if watch.table.is_none() {
@@ -1886,25 +1935,13 @@ pub fn poll_network(
                 made,
                 result,
             }) if id == watch.id => {
-                let w = watch.bypass_change_detection();
-                let Some(turn) = w.turn.as_mut().filter(|t| {
-                    t.asked_at == asked_at
-                        && t.stage == crate::play::Stage::Asking
-                        && t.made_notations() == made
-                }) else {
-                    // For a question no longer asked: the player went back, or the game moved on.
-                    continue;
+                let take = |watch: &mut ResMut<WatchStatus>| {
+                    take_selections(&net, watch, asked_at, &made, result)
                 };
-                let outcome = match result {
-                    Ok(selections) => turn.answered(*selections),
-                    Err(problem) => {
-                        warn!("could not read the legal selections: {}", problem.message());
-                        turn.ask_failed(problem);
-                        Outcome::Changed
-                    }
-                };
-                watch.set_changed();
-                crate::play::follow(&net, &mut watch, outcome);
+                match again.as_mut() {
+                    Some(again) => again.with_turn(&mut watch, take),
+                    None => take(&mut watch),
+                }
             }
             Ok(Reply::Played {
                 watch: id,
@@ -1915,16 +1952,11 @@ pub fn poll_network(
                     // Taken: the turn ends when the move arrives on the socket.
                     continue;
                 };
-                let Some(turn) = watch.turn.as_mut().filter(|t| t.asked_at == asked_at) else {
-                    continue;
-                };
-                warn!("the move was refused: {}", problem.message());
-                // Refused because the game moved on: read where it stands.
-                let moved_on = matches!(problem, Problem::Refused { status: 409, .. });
-                turn.send_failed(problem);
-                ask(&net, &watch);
-                if moved_on {
-                    net.send(Request::Reload { watch: id });
+                let take =
+                    |watch: &mut ResMut<WatchStatus>| take_refusal(&net, watch, asked_at, problem);
+                match again.as_mut() {
+                    Some(again) => again.with_turn(&mut watch, take),
+                    None => take(&mut watch),
                 }
             }
             Ok(Reply::Resigned { watch: id, result }) if id == watch.id => {
@@ -2233,6 +2265,9 @@ pub fn poll_network(
             }
         }
     }
+    if let Some(again) = again.as_mut() {
+        again.end_with_table(&mut watch);
+    }
 }
 
 /// Whether the main screen shows (rather than the login screen), for what only it does: trying
@@ -2499,6 +2534,19 @@ pub fn ask(net: &Net, status: &WatchStatus) {
             made: turn.made_notations(),
             ply: turn.ply,
         });
+    }
+}
+
+/// Asks again for a turn that was waiting when its game's connection was lost: the answer is
+/// lost with it, or is for the watch before.
+fn ask_reopened(net: &Net, status: &WatchStatus) {
+    let waits = |t: &crate::play::Turn, table: &Table| {
+        t.stage == crate::play::Stage::Asking && t.asked_at == table.state.move_seq
+    };
+    if let (Some(turn), Some(table)) = (&status.turn, &status.table)
+        && waits(turn, table)
+    {
+        ask(net, status);
     }
 }
 
@@ -3280,6 +3328,287 @@ pub(crate) mod tests {
         app.update();
         assert!(!app.world().resource::<again::AgainRun>().is_on());
         assert_eq!(table_of(&app), live);
+    }
+
+    /// Ana's table of four, at her turn, waiting for the server to say what she may select.
+    fn waiting_app() -> (App, Receiver<Request>, Sender<Reply>) {
+        let (mut app, requests, replies) = council_app();
+        {
+            let mut watch = app.world_mut().resource_mut::<WatchStatus>();
+            watch.target = Some(Target::Room("AB12CD".into()));
+            let table = watch.table.as_mut().unwrap();
+            table.state.impulse_seat = Some(1);
+            table.set_moves(listed());
+        }
+        app.add_systems(Update, play::start_turn);
+        app.update();
+        assert_eq!(questions(&requests), 1);
+        assert_eq!(stage(&app), Some(Stage::Asking));
+        (app, requests, replies)
+    }
+
+    fn is_on(app: &App) -> bool {
+        app.world().resource::<again::AgainRun>().is_on()
+    }
+
+    /// How often the server was asked what may be selected.
+    fn questions(requests: &Receiver<Request>) -> usize {
+        let asks = |r: &Request| matches!(r, Request::Selections { asked_at: 6, .. });
+        asked(requests).iter().filter(|r| asks(r)).count()
+    }
+
+    fn say(app: &mut App, replies: &Sender<Reply>, reply: Reply) {
+        replies.send(reply).unwrap();
+        app.update();
+    }
+
+    fn may_select(watch: u64, result: Result<Selections, Problem>) -> Reply {
+        Reply::Selections {
+            watch,
+            asked_at: 6,
+            made: vec![],
+            result: result.map(Box::new),
+        }
+    }
+
+    fn down() -> Problem {
+        Problem::Unreachable("down".into())
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum When {
+        Before,
+        During,
+        After,
+    }
+
+    /// The answer to what may be selected reaches the turn whenever it comes, and is asked for
+    /// once; so does one that could not be had.
+    #[test]
+    fn an_answer_reaches_the_turn_before_during_and_after_show_again() {
+        for when in [When::Before, When::During, When::After] {
+            for (result, then) in [
+                (Ok(selections(&[], vec![place("a1")])), Stage::Choosing),
+                (Err(down()), Stage::Failed),
+                (
+                    Err(Problem::Refused {
+                        status: 403,
+                        message: "no".into(),
+                    }),
+                    Stage::Failed,
+                ),
+            ] {
+                let (mut app, requests, replies) = waiting_app();
+                let answer = may_select(3, result);
+                let mut answer = Some(answer);
+                if when == When::Before {
+                    say(&mut app, &replies, answer.take().unwrap());
+                }
+                toggle(&mut app);
+                app.update();
+                if when == When::During {
+                    say(&mut app, &replies, answer.take().unwrap());
+                    assert!(is_on(&app), "it goes on");
+                    assert_eq!(stage(&app), None, "nothing is offered meanwhile");
+                }
+                toggle(&mut app);
+                app.update();
+                if when == When::After {
+                    assert_eq!(stage(&app), Some(Stage::Asking));
+                    say(&mut app, &replies, answer.take().unwrap());
+                }
+                assert_eq!(stage(&app), Some(then), "{when:?}");
+                assert_eq!(questions(&requests), 0, "asked once, {when:?}");
+            }
+        }
+    }
+
+    /// A whole move that plays itself is sent when the answer comes, as without *Show again*.
+    #[test]
+    fn a_move_that_plays_itself_is_sent_during_show_again() {
+        let (mut app, requests, replies) = waiting_app();
+        let turn = |app: &mut App| {
+            let mut watch = app.world_mut().resource_mut::<WatchStatus>();
+            watch.turn.as_mut().unwrap().clicks_only = true;
+        };
+        turn(&mut app);
+        toggle(&mut app);
+        app.update();
+        let mut whole = selections(&[], vec![]);
+        whole.complete = true;
+        say(&mut app, &replies, may_select(3, Ok(whole)));
+        let sent = asked(&requests);
+        let plays = sent.iter().filter(|r| matches!(r, Request::Play { .. }));
+        assert_eq!(plays.count(), 1);
+        toggle(&mut app);
+        assert_eq!(stage(&app), Some(Stage::Sending));
+    }
+
+    /// A move refused starts the turn again, whenever the refusal comes; the game moved on is
+    /// read again.
+    #[test]
+    fn a_refused_move_starts_the_turn_again_before_during_and_after_show_again() {
+        for when in [When::Before, When::During, When::After] {
+            for status in [400, 409] {
+                let (mut app, requests, replies) = waiting_app();
+                app.world_mut()
+                    .resource_mut::<WatchStatus>()
+                    .turn
+                    .as_mut()
+                    .unwrap()
+                    .stage = Stage::Sending;
+                let refuse = |app: &mut App| {
+                    let reply = Reply::Played {
+                        watch: 3,
+                        asked_at: 6,
+                        result: Err(Problem::Refused {
+                            status,
+                            message: "no".into(),
+                        }),
+                    };
+                    say(app, &replies, reply);
+                };
+                if when == When::Before {
+                    refuse(&mut app);
+                }
+                toggle(&mut app);
+                app.update();
+                if when == When::During {
+                    refuse(&mut app);
+                }
+                toggle(&mut app);
+                app.update();
+                if when == When::After {
+                    refuse(&mut app);
+                }
+                assert_eq!(stage(&app), Some(Stage::Asking), "{when:?}");
+                let w = app.world().resource::<WatchStatus>();
+                assert!(w.turn.as_ref().unwrap().problem.is_some(), "it says why");
+                let sent = asked(&requests);
+                let read = sent.contains(&Request::Reload { watch: 3 });
+                assert_eq!(read, status == 409);
+                let asks = |r: &&Request| matches!(r, Request::Selections { asked_at: 6, .. });
+                assert_eq!(sent.iter().filter(asks).count(), 1, "{when:?}");
+                // The same question's answer.
+                let answer = may_select(3, Ok(selections(&[], vec![place("a1")])));
+                say(&mut app, &replies, answer);
+                assert_eq!(stage(&app), Some(Stage::Choosing));
+            }
+        }
+    }
+
+    /// The connection is lost with the question, and the game opened again: the turn waiting
+    /// asks again, whether *Show again* was on, over or never begun.
+    #[test]
+    fn a_turn_waiting_when_the_connection_was_lost_asks_again() {
+        for (pressed, ended) in [(false, false), (true, false), (true, true)] {
+            let (mut app, requests, replies) = waiting_app();
+            if pressed {
+                toggle(&mut app);
+                app.update();
+            }
+            let lost = Reply::WatchFailed {
+                watch: 3,
+                problem: down(),
+            };
+            say(&mut app, &replies, lost);
+            if ended {
+                toggle(&mut app);
+                app.update();
+            }
+            // As `rewatch_later` does, and the game opens before the next frame.
+            let mut watch = app.world_mut().resource_mut::<WatchStatus>();
+            watch.id = 4;
+            let mut again = opened();
+            again.state = watch.table.as_ref().unwrap().live().clone();
+            again.info = watch.table.as_ref().unwrap().info.clone();
+            again.game = watch.table.as_ref().unwrap().game.clone();
+            asked(&requests);
+            let late = may_select(3, Ok(selections(&[], vec![place("a1")])));
+            let reopened = Reply::Opened {
+                watch: 4,
+                opened: Box::new(again),
+            };
+            say(&mut app, &replies, late);
+            say(&mut app, &replies, reopened);
+            assert!(!is_on(&app));
+            assert_eq!(stage(&app), Some(Stage::Asking));
+            assert_eq!(questions(&requests), 1, "{pressed} {ended}");
+            let answer = may_select(4, Ok(selections(&[], vec![place("a1")])));
+            say(&mut app, &replies, answer);
+            assert_eq!(stage(&app), Some(Stage::Choosing));
+        }
+    }
+
+    /// An event that ends the run and leaves the game where it is gives the turn back as it was:
+    /// its answer in the same frame reaches it, and no second turn begins.
+    #[test]
+    fn a_seat_changed_during_show_again_leaves_the_turn_as_it_was() {
+        let (mut app, requests, replies) = waiting_app();
+        toggle(&mut app);
+        app.update();
+        let state = table_of(&app).live().clone();
+        let event = Event::State {
+            reason: "seats".into(),
+            state,
+            seats: vec![],
+            lobby: false,
+            host_seat: None,
+        };
+        replies
+            .send(Reply::Event {
+                watch: 3,
+                event: Box::new(event),
+            })
+            .unwrap();
+        let answer = may_select(3, Ok(selections(&[], vec![place("a1")])));
+        say(&mut app, &replies, answer);
+        assert!(!is_on(&app));
+        assert_eq!(stage(&app), Some(Stage::Choosing));
+        assert_eq!(questions(&requests), 0);
+    }
+
+    /// The game moved on during it: the turn set aside is gone, its answer is for nothing, and
+    /// the game asks for its own.
+    #[test]
+    fn a_turn_the_game_left_behind_during_show_again_does_not_come_back() {
+        let (mut app, requests, replies) = waiting_app();
+        toggle(&mut app);
+        app.update();
+        asked(&requests);
+        let event = played(7, 3, false);
+        replies.send(Reply::Event { watch: 3, event }).unwrap();
+        let answer = may_select(3, Ok(selections(&[], vec![place("a1")])));
+        say(&mut app, &replies, answer);
+        app.update();
+        assert!(!is_on(&app));
+        assert_ne!(stage(&app), Some(Stage::Choosing));
+        assert_eq!(questions(&requests), 0);
+    }
+
+    /// The history does not begin while a move is being sent, *Show again* or not.
+    #[test]
+    fn a_move_being_sent_under_show_again_keeps_the_history_shut() {
+        let (mut app, _requests, _replies) = waiting_app();
+        app.world_mut()
+            .resource_mut::<WatchStatus>()
+            .turn
+            .as_mut()
+            .unwrap()
+            .stage = Stage::Sending;
+        toggle(&mut app);
+        app.world_mut()
+            .run_system_once(
+                |net: Res<Net>,
+                 mut watch: ResMut<WatchStatus>,
+                 mut run: ResMut<again::AgainRun>,
+                 mut back: ResMut<LookBack>| {
+                    back.go(2, &net, &mut watch, (Some(&mut *run), None))
+                },
+            )
+            .unwrap();
+        assert_eq!(app.world().resource::<LookBack>().target(), None);
+        assert_eq!(stage(&app), Some(Stage::Sending));
     }
 
     /// The moves arrive together (Ana's and the three bots' replies, as the server sends them

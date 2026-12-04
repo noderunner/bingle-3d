@@ -117,16 +117,17 @@ impl LookBack {
         (run, paced): (Option<&mut again::AgainRun>, Option<&mut Paced>),
     ) {
         if self.target.is_none() {
+            // What waits to be shown is shown first: the list has it. (*Show again* may hold the
+            // turn.)
+            if let Some(run) = run.filter(|r| r.is_on()) {
+                run.end(watch);
+            }
             if watch
                 .turn
                 .as_ref()
                 .is_some_and(|t| t.stage == Stage::Sending)
             {
                 return;
-            }
-            // What waits to be shown is shown first: the list has it.
-            if let Some(run) = run.filter(|r| r.is_on()) {
-                run.end(watch);
             }
             if let Some(paced) = paced {
                 let id = watch.id;
