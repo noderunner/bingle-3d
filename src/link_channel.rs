@@ -76,7 +76,7 @@ pub fn hands_over(opts: &crate::cli::Options) -> Option<&Handed> {
 
 /// Whether a run listens for the links clicked while it runs: a player's, not a script's nor a
 /// special run's (`--frames`, `--screenshot`, `--watch` and its kin, `--new-game`, `--setup`,
-/// `--showcase`, `--test-hand`), not in a headset, in a build that opens links. A second copy
+/// `--showcase`, `--models`, `--test-hand`), not in a headset, in a build that opens links. A second copy
 /// started by hand finds the first listening, and starts as it would without it.
 pub fn listens(opts: &crate::cli::Options, in_headset: bool) -> bool {
     !in_headset
@@ -86,6 +86,7 @@ pub fn listens(opts: &crate::cli::Options, in_headset: bool) -> bool {
         && opts.new_game.is_none()
         && opts.setup.is_none()
         && !opts.showcase
+        && opts.models.is_none()
         && opts.test_hand.is_none()
 }
 
@@ -1284,6 +1285,7 @@ mod tests {
             &["--setup", "x.toml"],
             &["--new-game", "go"],
             &["--showcase"],
+            &["--models", "knight"],
             &["--test-hand", "5"],
         ] {
             assert!(!players(scripted), "{scripted:?}");

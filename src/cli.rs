@@ -46,14 +46,24 @@ Options:
                      the server marks private is shown only when it has its look
   --environment NAME where the table stands, for this run: room (a plain table) or
                      garden
-  --view Y,P,R[,X,Z] where the camera starts: degrees round the table (0 is your
+  --view Y,P,R[,X,Z[,H]]
+                     where the camera starts: degrees round the table (0 is your
                      side), degrees above it, metres from what it looks at; that is
                      the table's middle, or the place X metres to its right and Z
-                     towards you (for pictures)
+                     towards you, H over the table (for pictures)
   --showcase         lay every piece's model, some cards and the dice on the table,
                      with nothing else: to look at an asset (with --view, --frames,
                      --screenshot); in front, a piece passes between two portals
                      (with --frames, from frame 60, the same frame on any machine)
+  --models NAME[,NAME...]
+                     show these models and nothing else, side by side, on black in
+                     the plain table's light (or --environment's): to look at one
+                     closely (with --frames, --screenshot, --no-dof). A NAME is a
+                     piece's name in a look or a model's file (knight,
+                     models/chess/knight.glb), NAME@SEAT that piece as a seat of
+                     its look has it (knight@black). The camera frames them from
+                     in front; --view turns it, R 0 for the distance that frames
+                     them, X,Z,H measured from their middle
   --card-face FILE   in the showcase, a picture (JPEG or PNG, 5 to 7) for the cards'
                      faces
   --card-back FILE   and one for their backs, in place of the client's own
@@ -72,6 +82,8 @@ Options:
   --windowed         draw in a window, for this run
   --legal-moves      start with every position a click would be taken on lit (L)
   --no-bloom         draw without the camera's bloom, as a headset sees the table
+  --no-dof           draw without depth of field, sharp at every distance, for this
+                     run (for pictures taken close)
   --max-fps N        draw at most N frames a second, for this run (60 unless
                      config.toml's max_fps says; 0 is the monitor's pace)
   --vr-refresh HZ    in a headset, ask for this display rate (72, 90, 120...), where
@@ -135,10 +147,12 @@ pub struct Options {
     pub register_link: Option<bool>,
     /// The private folder of games' looks, for this run (`assets::read_private`).
     pub private_dir: Option<PathBuf>,
-    /// Where the camera starts, as `YAW,PITCH,RADIUS[,X,Z]`.
+    /// Where the camera starts, as `YAW,PITCH,RADIUS[,X,Z[,H]]`.
     pub view: Option<String>,
     /// Lay the piece models, cards and dice out on the table, to look at.
     pub showcase: bool,
+    /// `--models`: show these models and nothing else (`model_view.rs`).
+    pub models: Option<Vec<String>>,
     /// `--test-hand`: a made-up card game, the player holding this many cards.
     pub test_hand: Option<usize>,
     /// `--test-deal`: that game at its start, shuffled and dealt.
@@ -156,6 +170,8 @@ pub struct Options {
     pub legal_moves: bool,
     /// `--no-bloom`: the camera starts without bloom.
     pub no_bloom: bool,
+    /// `--no-dof`: the camera starts without depth of field.
+    pub no_dof: bool,
     /// `--max-fps`: the most frames a second, in place of the config's.
     pub max_fps: Option<u32>,
     /// `--vr-refresh`: the headset's display rate to ask for, in place of the config's.
@@ -173,9 +189,10 @@ pub struct Options {
 
 impl Options {
     /// Where the run starts: an option that does something on the server goes straight in,
-    /// with what is kept; `--sign-in` shows the login screen; else as the config says.
+    /// with what is kept; `--sign-in` shows the login screen, and `--models` stays on it
+    /// (hidden: it needs no server); else as the config says.
     pub fn start(&self) -> crate::net::Start {
-        if self.sign_in || self.link.is_some() {
+        if self.sign_in || self.link.is_some() || self.models.is_some() {
             crate::net::Start::Login
         } else if self.watch.is_some()
             || self.updated_from.is_some()
@@ -251,9 +268,18 @@ impl Options {
                 "--fullscreen" => opts.fullscreen = Some(true),
                 "--windowed" => opts.fullscreen = Some(false),
                 "--no-bloom" => opts.no_bloom = true,
+                "--no-dof" => opts.no_dof = true,
                 "--legal-moves" => opts.legal_moves = true,
                 "--frame-times" => opts.frame_times = true,
                 "--showcase" => opts.showcase = true,
+                "--models" => {
+                    let v = value("the models to show")?;
+                    let names: Vec<String> = v.split(',').map(|n| n.trim().to_string()).collect();
+                    if names.iter().any(|n| n.is_empty() || n.starts_with('@')) {
+                        return Err(format!("--models: {v:?} is not NAME[,NAME...]"));
+                    }
+                    opts.models.get_or_insert_default().extend(names);
+                }
                 "--test-hand" => {
                     let v = value("a number of cards")?;
                     let n: usize = v
@@ -290,7 +316,7 @@ impl Options {
                 "--register-link" => opts.register_link = Some(true),
                 "--unregister-link" => opts.register_link = Some(false),
                 "--view" => {
-                    let v = value("YAW,PITCH,RADIUS[,X,Z]")?;
+                    let v = value("YAW,PITCH,RADIUS[,X,Z[,H]]")?;
                     crate::camera::StartView::parse(&v).map_err(|e| format!("--view: {e}"))?;
                     opts.view = Some(v);
                 }
@@ -362,15 +388,21 @@ impl Options {
         if (opts.card_face.is_some() || opts.card_back.is_some()) && !opts.showcase {
             return Err("--card-face and --card-back are for --showcase".into());
         }
+        if opts.models.is_some() && (opts.showcase || opts.test_hand.is_some()) {
+            return Err("--models shows nothing else: not with --showcase or --test-hand".into());
+        }
+        if opts.models.is_some() && opts.vr {
+            return Err("--models is for the window: not with --vr".into());
+        }
         Ok(opts)
     }
 
     /// Whether to look for a headset waiting, and start in it if there is one: not when told
     /// where to start, nor in a run that a script limits (`--frames`, `--screenshot`), which
-    /// should do the same whatever else runs on the machine.
+    /// should do the same whatever else runs on the machine, nor to look at models (`--models`).
     #[cfg_attr(not(feature = "vr"), allow(dead_code))]
     pub fn looks_for_headset(&self) -> bool {
-        !self.vr && !self.desktop && self.last_frame().is_none()
+        !self.vr && !self.desktop && self.last_frame().is_none() && self.models.is_none()
     }
 
     /// The frame to stop at, if the run is limited: `--frames`, or the default screenshot frame.
@@ -573,6 +605,9 @@ mod tests {
         assert!(parse(&["--desktop"]).unwrap().desktop);
         assert!(parse(&["--no-bloom"]).unwrap().no_bloom);
         assert!(!parse(&[]).unwrap().no_bloom);
+        assert!(parse(&["--no-dof"]).unwrap().no_dof);
+        assert!(!parse(&[]).unwrap().no_dof && !parse(&["--no-bloom"]).unwrap().no_dof);
+        assert!(parse(&["--view", "30,20,1.5,0,0,0.1"]).is_ok());
         assert!(parse(&["--legal-moves"]).unwrap().legal_moves);
         assert!(parse(&["--vr", "--desktop"]).is_err());
         // A headset is looked for unless told, or in a script's run.
@@ -585,6 +620,44 @@ mod tests {
                 .unwrap()
                 .looks_for_headset()
         );
+    }
+
+    #[test]
+    fn the_models_to_show_alone() {
+        let models = |args: &[&str]| Options::parse(args.iter().copied()).map(|o| o.models);
+        assert_eq!(models(&[]), Ok(None));
+        assert_eq!(
+            models(&["--models", "knight"]),
+            Ok(Some(vec!["knight".into()]))
+        );
+        // A list, a seat's, a file; and given again, more of them.
+        assert_eq!(
+            models(&[
+                "--models=knight@black, models/chess/pawn.glb",
+                "--models",
+                "king"
+            ]),
+            Ok(Some(vec![
+                "knight@black".into(),
+                "models/chess/pawn.glb".into(),
+                "king".into()
+            ]))
+        );
+        for wrong in [
+            &["--models"][..],
+            &["--models", ""],
+            &["--models", "knight,,king"],
+            &["--models", "@black"],
+            &["--models", "knight", "--showcase"],
+            &["--models", "knight", "--test-hand", "5"],
+            &["--models", "knight", "--vr"],
+        ] {
+            assert!(models(wrong).is_err(), "{wrong:?}");
+        }
+        // It looks for no headset, and is no player's run.
+        let opts = Options::parse(["--models", "knight"]).unwrap();
+        assert!(!opts.looks_for_headset());
+        assert_eq!(opts.start(), crate::net::Start::Login);
     }
 
     #[test]

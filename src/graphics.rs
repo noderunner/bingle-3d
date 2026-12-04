@@ -12,7 +12,8 @@
 //! option of its own.
 //!
 //! A run a script limits (`--frames`, `--screenshot`) uses the defaults whatever `config.toml`
-//! says, so its pictures are the same everywhere; `--no-bloom` starts without bloom. A headset
+//! says, so its pictures are the same everywhere; `--no-bloom` starts without bloom and `--no-dof`
+//! without depth of field, for the run only (`HeldOff`). A headset
 //! has its own cameras, which these never touch, and the page is of no use there (`HeadsetRun`).
 
 use bevy::prelude::*;
@@ -232,11 +233,15 @@ impl Graphics {
     }
 
     /// The settings of a run: the defaults in one a script limits (`--frames`, `--screenshot`),
-    /// else what is kept; and no bloom with `--no-bloom`.
-    pub fn chosen(limited: bool, no_bloom: bool, kept: Graphics) -> Self {
+    /// else what is kept; and without what the run's options hold off (`--no-bloom`,
+    /// `--no-dof`).
+    pub fn chosen(limited: bool, off: HeldOff, kept: Graphics) -> Self {
         let mut graphics = if limited { Graphics::default() } else { kept };
-        if no_bloom {
+        if off.bloom {
             graphics.bloom = false;
+        }
+        if off.depth_of_field {
+            graphics.depth_of_field = false;
         }
         graphics.sanitized()
     }
@@ -271,11 +276,25 @@ fn read_choice<T: Choice>(key: &str, text: Option<&str>, problems: &mut Vec<Stri
 #[derive(Resource, Debug, Clone, Copy, Default)]
 pub struct Kept(pub Graphics);
 
-/// Whether this run was started with `--no-bloom` and bloom has not been chosen since: its
-/// being off is the run's, so what the page keeps leaves the kept choice of bloom alone, until
-/// the Bloom row itself is clicked.
-#[derive(Resource, Debug, Clone, Copy)]
-pub struct BloomHeldOff(pub bool);
+/// What this run's options hold off (`--no-bloom`, `--no-dof`) and has not been chosen since:
+/// its being off is the run's, so what the page keeps leaves the kept choice of it alone, until
+/// its own row is clicked.
+#[derive(Resource, Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct HeldOff {
+    pub bloom: bool,
+    pub depth_of_field: bool,
+}
+
+impl HeldOff {
+    /// A row of the page was clicked: what it sets is a choice from now on.
+    pub fn chose(&mut self, setting: Setting) {
+        match setting {
+            Setting::Bloom => self.bloom = false,
+            Setting::DepthOfField => self.depth_of_field = false,
+            _ => {}
+        }
+    }
+}
 
 /// In a headset's run: the cameras are the headset's, and the settings do nothing.
 #[derive(Resource, Debug, Clone, Copy)]
@@ -284,8 +303,8 @@ pub struct HeadsetRun;
 pub struct GraphicsPlugin {
     /// A run a script limits (`--frames`, `--screenshot`).
     pub limited: bool,
-    /// `--no-bloom`.
-    pub no_bloom: bool,
+    /// `--no-bloom` and `--no-dof`.
+    pub off: HeldOff,
     /// Drawing in a headset.
     pub in_headset: bool,
 }
@@ -297,8 +316,8 @@ impl Plugin for GraphicsPlugin {
             .get_resource::<Kept>()
             .copied()
             .unwrap_or_default();
-        app.insert_resource(Graphics::chosen(self.limited, self.no_bloom, kept.0))
-            .insert_resource(BloomHeldOff(self.no_bloom));
+        app.insert_resource(Graphics::chosen(self.limited, self.off, kept.0))
+            .insert_resource(self.off);
         if self.in_headset {
             app.insert_resource(HeadsetRun);
         }
@@ -407,10 +426,17 @@ mod tests {
             shadows: Shadows::Off,
             ..Graphics::default()
         };
-        assert_eq!(Graphics::chosen(false, false, kept), kept);
-        assert_eq!(Graphics::chosen(true, false, kept), Graphics::default());
+        let (none, no_bloom) = (
+            HeldOff::default(),
+            HeldOff {
+                bloom: true,
+                ..default()
+            },
+        );
+        assert_eq!(Graphics::chosen(false, none, kept), kept);
+        assert_eq!(Graphics::chosen(true, none, kept), Graphics::default());
         // --no-bloom is the command line's, kept or not.
-        let no_bloom = Graphics::chosen(true, true, kept);
+        let no_bloom = Graphics::chosen(true, no_bloom, kept);
         assert!(!no_bloom.bloom);
         assert_eq!(
             Graphics {
@@ -419,7 +445,20 @@ mod tests {
             },
             Graphics::default()
         );
-        assert!(!Graphics::chosen(false, true, Graphics::default()).bloom);
+        let off = HeldOff {
+            bloom: true,
+            ..default()
+        };
+        assert!(!Graphics::chosen(false, off, Graphics::default()).bloom);
+        // `--no-dof`: no depth of field, whatever is kept or the defaults are, and bloom as it was.
+        let sharp = HeldOff {
+            depth_of_field: true,
+            ..default()
+        };
+        for limited in [false, true] {
+            let g = Graphics::chosen(limited, sharp, Graphics::default());
+            assert!(!g.depth_of_field && g.bloom);
+        }
     }
 
     #[test]
@@ -441,12 +480,15 @@ mod tests {
         }))
         .add_plugins(GraphicsPlugin {
             limited: false,
-            no_bloom: true,
+            off: HeldOff {
+                bloom: true,
+                ..default()
+            },
             in_headset: true,
         });
         let g = *app.world().resource::<Graphics>();
         assert!(!g.depth_of_field && !g.bloom);
         assert!(app.world().get_resource::<HeadsetRun>().is_some());
-        assert!(app.world().resource::<BloomHeldOff>().0);
+        assert!(app.world().resource::<HeldOff>().bloom);
     }
 }

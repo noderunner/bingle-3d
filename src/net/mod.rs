@@ -337,10 +337,10 @@ pub enum Request {
         resolution: Option<(u32, u32)>,
     },
     /// Remember which effects are on (`graphics.rs`).
-    /// With `keep_bloom`, the kept choice of bloom stays as it is (`--no-bloom`'s run).
+    /// What `keep` names stays as it is kept: the run holds it off (`--no-bloom`, `--no-dof`).
     RememberGraphics {
         graphics: crate::graphics::Graphics,
-        keep_bloom: bool,
+        keep: crate::graphics::HeldOff,
     },
     /// Remember the most frames a second to draw, 0 for the monitor's pace.
     RememberMaxFps(u32),
@@ -1191,11 +1191,8 @@ fn handle(
             session.remember_display(fullscreen, resolution);
             None
         }
-        Request::RememberGraphics {
-            graphics,
-            keep_bloom,
-        } => {
-            session.remember_graphics(&graphics, keep_bloom);
+        Request::RememberGraphics { graphics, keep } => {
+            session.remember_graphics(&graphics, keep);
             None
         }
         Request::RememberOpenLinks(on) => {

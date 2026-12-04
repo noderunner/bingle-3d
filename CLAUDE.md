@@ -87,6 +87,9 @@ R=noderunner/bingle-3d
   look at the picture. A green build does not prove a scene draws. `--showcase` lays every piece
   model, the dice and some cards on the table, for a model no game draws yet, and a piece passing
   between two portals, the same moment at the same frame on any machine (`--frames`).
+  `--models NAME[,NAME...] --no-dof` shows only the pieces or model files named, large, on black
+  in the plain table's light: the way to look at one model closely (`NAME@SEAT` for a seat's;
+  `--view YAW,PITCH,R,X,Z,H` from their middle, R 0 for the framed distance).
 - `docs/plan.md` updated when a stage moves on or a decision is made; README updated when building
   or running changes.
 - Push back, in the PR or the issue, on anything that hurts performance, simplicity, security or
@@ -289,7 +292,8 @@ A game's own rules and its players' words keep their terms.
   `bloom`, `shadows` and `contact_shadows`. `scene::set_effects` puts them on a camera and takes
   them off, `scene::retune` and `tune_sun` again at once on a change, and bloom's flips
   `scene::BloomOn`. A run limited by `--frames` or `--screenshot` has the defaults whatever is
-  kept, and `--no-bloom` bloom off; a headset's eyes are never touched (`HeadsetRun`: the page is
+  kept, and `--no-bloom` bloom off and `--no-dof` depth of field (`HeldOff`: for the run, never
+  written to `config.toml` until its own row is clicked); a headset's eyes are never touched (`HeadsetRun`: the page is
   greyed there). **A new effect is a field, a row of the page and an arm in `set_effects`.**
 - `src/new_game.rs`: the form that sets up a new game (seats, bots, time, whether it waits for the
   player's start), drawn on the list panel in place of the lists while it is open; `Form` has no

@@ -347,8 +347,12 @@ impl Session {
         }
     }
 
-    pub fn remember_graphics(&mut self, graphics: &crate::graphics::Graphics, keep_bloom: bool) {
-        if let Err(e) = self.store.remember_graphics(graphics, keep_bloom) {
+    pub fn remember_graphics(
+        &mut self,
+        graphics: &crate::graphics::Graphics,
+        keep: crate::graphics::HeldOff,
+    ) {
+        if let Err(e) = self.store.remember_graphics(graphics, keep) {
             bevy::log::warn!("could not save the config: {e}");
         }
     }

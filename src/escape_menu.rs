@@ -24,7 +24,7 @@ use crate::display::{self, DisplaySettings};
 use crate::fonts::UiFonts;
 use crate::frame_pace::{self, FrameTime};
 use crate::graphics::{
-    AmbientOcclusion, AntiAliasing, BloomHeldOff, Graphics, HeadsetRun, Setting, Shadows,
+    AmbientOcclusion, AntiAliasing, Graphics, HeadsetRun, HeldOff, Setting, Shadows,
 };
 use crate::link_open::LinkSetting;
 use crate::login::{self, LoginScreen, Screen};
@@ -250,11 +250,11 @@ fn greyed_in(f: &UiFonts, label: &str, node: Node) -> impl Bundle {
     )
 }
 
-/// What the settings' other rows change: the frame limit, whether bloom is held off, and the
+/// What the settings' other rows change: the frame limit, what the run holds off, and the
 /// chess clock.
 type Rows<'w> = (
     Option<ResMut<'w, FrameTime>>,
-    Option<ResMut<'w, BloomHeldOff>>,
+    Option<ResMut<'w, HeldOff>>,
     Option<ResMut<'w, ChessClockOn>>,
     Option<ResMut<'w, LinkSetting>>,
     Option<ResMut<'w, MovePace>>,
@@ -306,15 +306,14 @@ fn on_item(
             if let Some(mut graphics) = graphics {
                 graphics.cycle(*setting);
                 // A click on Bloom itself is a choice; another row's is not one about bloom.
+                // The same for depth of field.
                 let mut held_off = held_off;
-                if *setting == Setting::Bloom
-                    && let Some(held_off) = held_off.as_deref_mut()
-                {
-                    held_off.0 = false;
+                if let Some(held_off) = held_off.as_deref_mut() {
+                    held_off.chose(*setting);
                 }
                 net.send(Request::RememberGraphics {
                     graphics: *graphics,
-                    keep_bloom: held_off.is_some_and(|h| h.0),
+                    keep: held_off.map(|h| *h).unwrap_or_default(),
                 });
             }
         }
@@ -1011,22 +1010,25 @@ mod tests {
             asked.last(),
             Some(&Request::RememberGraphics {
                 graphics: g,
-                keep_bloom: false
+                keep: HeldOff::default()
             })
         );
     }
 
     #[test]
-    fn a_run_with_no_bloom_keeps_what_was_kept_of_bloom_until_its_row_is_clicked() {
+    fn a_run_that_holds_an_effect_off_keeps_what_was_kept_of_it_until_its_row_is_clicked() {
         let (mut app, requests) = app();
-        app.insert_resource(BloomHeldOff(true));
+        app.insert_resource(HeldOff {
+            bloom: true,
+            depth_of_field: true,
+        });
         app.world_mut().resource_mut::<Graphics>().bloom = false;
         requests.try_iter().count();
         let kept = |asked: &Request| {
             matches!(
                 asked,
                 Request::RememberGraphics {
-                    keep_bloom: true,
+                    keep: HeldOff { bloom: true, .. },
                     ..
                 }
             )
@@ -1045,6 +1047,23 @@ mod tests {
         choose(&mut app, MenuAction::Effect(Setting::Shadows));
         let asked: Vec<Request> = requests.try_iter().collect();
         assert!(!kept(&asked[0]), "{asked:?}");
+        // Depth of field, held off by `--no-dof`, is its own: still left alone, until its row.
+        let sharp = |asked: &Request| {
+            matches!(
+                asked,
+                Request::RememberGraphics {
+                    keep: HeldOff {
+                        depth_of_field: true,
+                        ..
+                    },
+                    ..
+                }
+            )
+        };
+        assert!(sharp(&asked[0]), "{asked:?}");
+        choose(&mut app, MenuAction::Effect(Setting::DepthOfField));
+        let asked: Vec<Request> = requests.try_iter().collect();
+        assert!(!sharp(&asked[0]), "{asked:?}");
     }
 
     #[test]

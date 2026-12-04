@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::graphics::Graphics;
+use crate::graphics::{Graphics, HeldOff};
 
 /// Where the client looks first, which is what `cargo run` on Bingle's defaults needs.
 pub const DEFAULT_SERVER: &str = "http://127.0.0.1:8080";
@@ -240,19 +240,25 @@ impl Store {
         self.save_config()
     }
 
-    /// Remembers which effects are on (`graphics.rs`). With `keep_bloom`, whether it blooms is
-    /// left as it was kept: a run started with `--no-bloom` has it off for the run only.
-    pub fn remember_graphics(&mut self, graphics: &Graphics, keep_bloom: bool) -> io::Result<()> {
-        let bloom = if keep_bloom {
+    /// Remembers which effects are on (`graphics.rs`). What `keep` names (bloom, depth of field)
+    /// is left as it was kept: a run started with `--no-bloom` or `--no-dof` has it off for the
+    /// run only.
+    pub fn remember_graphics(&mut self, graphics: &Graphics, keep: HeldOff) -> io::Result<()> {
+        let bloom = if keep.bloom {
             self.config.bloom
         } else {
             Some(graphics.bloom)
+        };
+        let depth_of_field = if keep.depth_of_field {
+            self.config.depth_of_field
+        } else {
+            Some(graphics.depth_of_field)
         };
         let [ambient_occlusion, anti_aliasing, shadows] = graphics.names().map(|n| Some(n.into()));
         let kept = (
             &ambient_occlusion,
             &anti_aliasing,
-            &Some(graphics.depth_of_field),
+            &depth_of_field,
             &bloom,
             &shadows,
             &Some(graphics.contact_shadows),
@@ -272,7 +278,7 @@ impl Store {
         }
         self.config.ambient_occlusion = ambient_occlusion;
         self.config.anti_aliasing = anti_aliasing;
-        self.config.depth_of_field = Some(graphics.depth_of_field);
+        self.config.depth_of_field = depth_of_field;
         self.config.bloom = bloom;
         self.config.shadows = shadows;
         self.config.contact_shadows = Some(graphics.contact_shadows);
@@ -630,7 +636,9 @@ mod tests {
             contact_shadows: false,
             still_pieces: true,
         };
-        store.remember_graphics(&graphics, false).unwrap();
+        store
+            .remember_graphics(&graphics, HeldOff::default())
+            .unwrap();
         store.remember_max_fps(0).unwrap();
         let again = Store::load(Some(tmp.0.clone()));
         let c = &again.config;
@@ -673,8 +681,15 @@ mod tests {
             bloom: false,
             ..Graphics::default()
         };
+        let (all, bloom) = (
+            HeldOff::default(),
+            HeldOff {
+                bloom: true,
+                ..HeldOff::default()
+            },
+        );
         // Nothing kept: another row's change leaves bloom unwritten.
-        store.remember_graphics(&off, true).unwrap();
+        store.remember_graphics(&off, bloom).unwrap();
         assert_eq!(Store::load(Some(tmp.0.clone())).config.bloom, None);
         assert_eq!(
             Store::load(Some(tmp.0.clone()))
@@ -685,13 +700,39 @@ mod tests {
             "the rest is kept"
         );
         // Kept on: stays on.
-        store
-            .remember_graphics(&Graphics::default(), false)
-            .unwrap();
-        store.remember_graphics(&off, true).unwrap();
+        store.remember_graphics(&Graphics::default(), all).unwrap();
+        store.remember_graphics(&off, bloom).unwrap();
         assert_eq!(Store::load(Some(tmp.0.clone())).config.bloom, Some(true));
-        store.remember_graphics(&off, false).unwrap();
+        store.remember_graphics(&off, all).unwrap();
         assert_eq!(Store::load(Some(tmp.0.clone())).config.bloom, Some(false));
+    }
+
+    #[test]
+    fn a_depth_of_field_held_back_is_left_as_it_was_kept() {
+        let tmp = TempDir::new("dof");
+        let mut store = Store::load(Some(tmp.0.clone()));
+        let sharp = Graphics {
+            depth_of_field: false,
+            ..Graphics::default()
+        };
+        let (all, held) = (
+            HeldOff::default(),
+            HeldOff {
+                depth_of_field: true,
+                ..HeldOff::default()
+            },
+        );
+        let kept = |tmp: &TempDir| Store::load(Some(tmp.0.clone())).config.depth_of_field;
+        // Nothing kept: another row's change leaves it unwritten, and bloom is written.
+        store.remember_graphics(&sharp, held).unwrap();
+        assert_eq!(kept(&tmp), None);
+        assert_eq!(Store::load(Some(tmp.0.clone())).config.bloom, Some(true));
+        // Kept on: stays on, until its own row is clicked.
+        store.remember_graphics(&Graphics::default(), all).unwrap();
+        store.remember_graphics(&sharp, held).unwrap();
+        assert_eq!(kept(&tmp), Some(true));
+        store.remember_graphics(&sharp, all).unwrap();
+        assert_eq!(kept(&tmp), Some(false));
     }
 
     #[test]
