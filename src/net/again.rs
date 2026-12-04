@@ -45,7 +45,8 @@ struct Run {
     /// A position could not be read: the run ends.
     failed: bool,
     /// The move the player was building, which waits here (nothing is offered while an
-    /// earlier position is shown) and is theirs again when the run ends.
+    /// earlier position is shown), takes the server's answers meanwhile (`with_turn`) and is
+    /// theirs again when the run ends.
     turn: Option<Turn>,
 }
 
@@ -97,17 +98,54 @@ impl AgainRun {
         }
     }
 
-    /// Ends the run, and the table shows its game again.
+    /// Ends the run, and the table shows its game again, with the turn that waited if the game
+    /// has not moved on (nor another is watched).
     pub fn end(&mut self, watch: &mut ResMut<WatchStatus>) {
-        if let Some(turn) = self.run.take().and_then(|r| r.turn)
-            && watch.turn.is_none()
-        {
-            watch.turn = Some(turn);
-        }
-        if let Some(table) = watch.bypass_change_detection().table.as_mut()
-            && table.end_again()
-        {
+        let turn = self.run.take().and_then(|r| r.turn);
+        let Some(table) = watch.bypass_change_detection().table.as_mut() else {
+            return;
+        };
+        let shown = table.end_again();
+        let turn = turn.filter(|t| t.asked_at == table.state.move_seq);
+        if shown {
             watch.set_changed();
+        }
+        if turn.is_some() && watch.turn.is_none() {
+            watch.turn = turn;
+        }
+    }
+
+    /// Ends a run whose table already shows its game (an event, a reload), before anything else
+    /// sees the table without the turn that waits here.
+    pub(super) fn end_with_table(&mut self, watch: &mut ResMut<WatchStatus>) {
+        let over = |w: &WatchStatus| w.table.as_ref().is_some_and(|t| t.again.is_none());
+        if self.is_on() && over(watch) {
+            self.end(watch);
+        }
+    }
+
+    /// Does `what` with the turn that waits here as the watched game's, so that the server's
+    /// answer to it is taken as if no run were on; with none waiting (or the game gone on), just
+    /// does it.
+    pub(super) fn with_turn(
+        &mut self,
+        watch: &mut ResMut<WatchStatus>,
+        what: impl FnOnce(&mut ResMut<WatchStatus>),
+    ) {
+        let live = watch.table.as_ref().map(|t| t.live().move_seq);
+        let waiting = match &mut self.run {
+            Some(run) if run.watch == watch.id && watch.turn.is_none() => {
+                run.turn.take_if(|t| Some(t.asked_at) == live)
+            }
+            _ => None,
+        };
+        let lent = waiting.is_some();
+        if lent {
+            watch.bypass_change_detection().turn = waiting;
+        }
+        what(watch);
+        if lent && let Some(run) = &mut self.run {
+            run.turn = watch.bypass_change_detection().turn.take();
         }
     }
 
