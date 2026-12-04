@@ -119,7 +119,8 @@ use bevy::prelude::*;
 use bevy::window::WindowResolution;
 
 /// The private folder of games' looks (`assets::read_private`): the command line's, else the
-/// variable's, else `config.toml`'s.
+/// variable's, else `config.toml`'s, else the one a build carries beside the program
+/// (`assets::private_beside`).
 fn private_dir(opts: &cli::Options) -> Option<std::path::PathBuf> {
     opts.private_dir
         .clone()
@@ -132,6 +133,11 @@ fn private_dir(opts: &cli::Options) -> Option<std::path::PathBuf> {
             config::Store::load(config::Store::default_dir())
                 .config
                 .private_dir
+        })
+        .or_else(|| {
+            std::env::current_exe()
+                .ok()
+                .and_then(|exe| assets::private_beside(&exe))
         })
 }
 

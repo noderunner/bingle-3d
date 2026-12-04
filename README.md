@@ -481,8 +481,9 @@ name = "Ana"    # the name you sit at a table under ("Player" if not set)
   checkout beside this one, with a pack that offers one (`tests/pack/`).
 - A server built with Bingle's private overlay offers games this repository does not draw. The
   client shows them only with their look: one the server offers, or the private folder of their
-  looks (`bingle-3d/assets` in the overlay): `--private-dir DIR`, `BINGLE3D_PRIVATE_DIR`, or
-  `private_dir` in `config.toml`. A look in the private folder is used before one the server
+  looks (`bingle-3d/assets` in the overlay): `--private-dir DIR`, `BINGLE3D_PRIVATE_DIR`,
+  `private_dir` in `config.toml`, or else a folder named `private` beside the program (where a
+  build that carries the looks puts them, so it finds them however it is started). A look in the private folder is used before one the server
   offers, which is how a look is tried before it goes into a pack.
 
 **Windows**: install the [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/)

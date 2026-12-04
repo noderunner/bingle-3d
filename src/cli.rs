@@ -42,8 +42,9 @@ Options:
                      taken in once and deleted; one named bingle-3d-setup.toml
                      beside the program is taken without being asked for
   --private-dir DIR  the private folder of games' looks this client may not ship
-                     ($BINGLE3D_PRIVATE_DIR, or config.toml's private_dir): a game
-                     the server marks private is shown only when it has its look
+                     ($BINGLE3D_PRIVATE_DIR, config.toml's private_dir, or a
+                     folder named private beside the program): a game the
+                     server marks private is shown only when it has its look
   --environment NAME where the table stands, for this run: room (a plain table) or
                      garden
   --view Y,P,R[,X,Z[,H]]
