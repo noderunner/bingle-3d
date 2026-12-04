@@ -62,7 +62,7 @@ impl Plugin for ShowcasePlugin {
 }
 
 /// How far time goes on each frame of a run a script limits.
-const FRAME: std::time::Duration = std::time::Duration::from_nanos(1_000_000_000 / 30);
+pub(crate) const FRAME: std::time::Duration = std::time::Duration::from_nanos(1_000_000_000 / 30);
 
 /// When the first passage starts, in seconds (frame 60 of a run a script limits), and the
 /// pause after each before the next.
@@ -105,19 +105,34 @@ pub struct Shown {
     pub parts: Vec<(String, MaterialSpec)>,
     /// Its look's clips, for a model with a skeleton (`PieceLook::clips`): shown standing.
     pub clips: std::collections::BTreeMap<String, String>,
+    /// The line its look draws round it (`PieceLook::outline`). The showcase draws none: a
+    /// view of models alone does (`model_view.rs`).
+    pub outline: Option<outline::OutlineLook>,
 }
 
 /// Every piece model the appearances name, once in each material and at each size it is given,
 /// and once for each way its parts after the first are made (kinds of one model, lit in one
 /// color or another): each appearance's seats in turn, in the files' order.
 pub fn pieces(all: &Appearances) -> Vec<Shown> {
+    pieces_where(all, |_, _, _| true)
+}
+
+/// As `pieces`, of those `keep` says: by a piece's name in its look, its look, and the seat
+/// whose it would be.
+pub fn pieces_where(
+    all: &Appearances,
+    keep: impl Fn(&str, &crate::appearance::PieceLook, &str) -> bool,
+) -> Vec<Shown> {
     let mut out: Vec<Shown> = Vec::new();
     for look in &all.0 {
         for (word, seat) in &look.seats {
             let Some(theirs) = look.material(seat.pieces.as_ref()) else {
                 continue;
             };
-            for piece in look.pieces.values() {
+            for (name, piece) in &look.pieces {
+                if !keep(name, piece, word) {
+                    continue;
+                }
                 let sides = two_sides(look, piece, word);
                 let material = match &sides {
                     Some((parts, turned)) => &parts[usize::from(*turned)].1,
@@ -154,6 +169,7 @@ pub fn pieces(all: &Appearances) -> Vec<Shown> {
                     },
                     sides,
                     parts,
+                    outline: piece.outline,
                 });
             }
         }
@@ -262,6 +278,88 @@ fn pass_on(
     }
 }
 
+/// Stands one piece under `root`, as its look draws it: of two sides, lying with its seat's
+/// up; else every part of its model in its material, and with a skeleton, playing its clips as
+/// it stands. Returns the piece: its parts are its children, and with a skeleton its first part
+/// is the piece itself.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "what a piece is made with, each kept in a resource of its own"
+)]
+pub(crate) fn stand(
+    commands: &mut Commands,
+    server: &AssetServer,
+    materials: &mut Assets<StandardMaterial>,
+    toons: &mut Toons,
+    rigs: &mut Rigs,
+    shown: &Shown,
+    at: Transform,
+    root: Entity,
+) -> Entity {
+    if let Some((parts, turned)) = &shown.sides {
+        let parts: Vec<(&str, Handle<StandardMaterial>)> = parts
+            .iter()
+            .map(|(part, spec)| (part.as_str(), toons.add(materials, server, spec)))
+            .collect();
+        // Turned over as a disc is (`props::disc_shows`): about the axis across.
+        let at = at.with_rotation(props::disc_shows(!turned));
+        let whole = props::spawn(commands, server, &shown.model, &parts, at);
+        commands.entity(whole).insert(ChildOf(root));
+        return whole;
+    }
+    // Every part of its model: those given a material of their own in it, the rest in
+    // the piece's.
+    let whole_of = toons.add(materials, server, &shown.material);
+    let names = assets::model_parts(&shown.model);
+    let parts: Vec<(&str, Handle<StandardMaterial>)> = names
+        .iter()
+        .map(|name| {
+            let own = shown.parts.iter().find(|(part, _)| part == name);
+            let material = match own {
+                Some((_, spec)) => toons.add(materials, server, spec),
+                None => whole_of.clone(),
+            };
+            (name.as_str(), material)
+        })
+        .collect();
+    // A model with a skeleton is dressed with it wherever it is drawn (`rig.rs`).
+    let meshes: Vec<Handle<Mesh>> = (0..parts.len())
+        .map(|i| props::part(server, &shown.model, i))
+        .collect();
+    if let Some(first) = meshes.first() {
+        rigs.register(server, &shown.model, first, &meshes[1..], &shown.clips);
+    }
+    // Playing its clips: drawn as the board draws a piece, its first part on it and the
+    // others its children (`rig::dress` binds them so), standing as its look has it.
+    if !shown.clips.is_empty()
+        && let (Some(first), Some((_, material))) = (meshes.first(), parts.first())
+    {
+        let whole = commands
+            .spawn((
+                Name::new(shown.model.clone()),
+                Mesh3d(first.clone()),
+                MeshMaterial3d(material.clone()),
+                at,
+                rig::Stand(true),
+                ChildOf(root),
+            ))
+            .id();
+        for (mesh, (_, material)) in meshes.iter().zip(&parts).skip(1) {
+            commands.spawn((
+                Mesh3d(mesh.clone()),
+                MeshMaterial3d(material.clone()),
+                ChildOf(whole),
+            ));
+        }
+        return whole;
+    }
+    let whole = props::spawn(commands, server, &shown.model, &parts, at);
+    commands
+        .entity(whole)
+        .insert((Name::new(shown.model.clone()), ChildOf(root)));
+    whole
+}
+
 fn lay_out(
     mut commands: Commands,
     server: Res<AssetServer>,
@@ -308,67 +406,16 @@ fn lay_out(
         let at = Transform::from_xyz(spot.x, -low * shown.size, spot.y)
             .with_rotation(Quat::from_rotation_y(turn))
             .with_scale(Vec3::splat(shown.size));
-        if let Some((parts, turned)) = &shown.sides {
-            let parts: Vec<(&str, Handle<StandardMaterial>)> = parts
-                .iter()
-                .map(|(part, spec)| (part.as_str(), toons.add(&mut materials, &server, spec)))
-                .collect();
-            // Turned over as a disc is (`props::disc_shows`): about the axis across.
-            let at = at.with_rotation(props::disc_shows(!turned));
-            let whole = props::spawn(&mut commands, &server, &shown.model, &parts, at);
-            commands.entity(whole).insert(ChildOf(root));
-            continue;
-        }
-        // Every part of its model: those given a material of their own in it, the rest in
-        // the piece's.
-        let whole_of = toons.add(&mut materials, &server, &shown.material);
-        let names = assets::model_parts(&shown.model);
-        let parts: Vec<(&str, Handle<StandardMaterial>)> = names
-            .iter()
-            .map(|name| {
-                let own = shown.parts.iter().find(|(part, _)| part == name);
-                let material = match own {
-                    Some((_, spec)) => toons.add(&mut materials, &server, spec),
-                    None => whole_of.clone(),
-                };
-                (name.as_str(), material)
-            })
-            .collect();
-        // A model with a skeleton is dressed with it wherever it is drawn (`rig.rs`).
-        let meshes: Vec<Handle<Mesh>> = (0..parts.len())
-            .map(|i| props::part(&server, &shown.model, i))
-            .collect();
-        if let Some(first) = meshes.first() {
-            rigs.register(&server, &shown.model, first, &meshes[1..], &shown.clips);
-        }
-        if !shown.clips.is_empty() {
-            // Playing its clips: drawn as the board draws a piece, its first part on it and the
-            // others its children (`rig::dress` binds them so), standing as its look has it.
-            if let (Some(first), Some((_, material))) = (meshes.first(), parts.first()) {
-                let whole = commands
-                    .spawn((
-                        Name::new(shown.model.clone()),
-                        Mesh3d(first.clone()),
-                        MeshMaterial3d(material.clone()),
-                        at,
-                        rig::Stand(true),
-                        ChildOf(root),
-                    ))
-                    .id();
-                for (mesh, (_, material)) in meshes.iter().zip(&parts).skip(1) {
-                    commands.spawn((
-                        Mesh3d(mesh.clone()),
-                        MeshMaterial3d(material.clone()),
-                        ChildOf(whole),
-                    ));
-                }
-            }
-            continue;
-        }
-        let whole = props::spawn(&mut commands, &server, &shown.model, &parts, at);
-        commands
-            .entity(whole)
-            .insert((Name::new(shown.model.clone()), ChildOf(root)));
+        stand(
+            &mut commands,
+            &server,
+            &mut materials,
+            &mut toons,
+            &mut rigs,
+            shown,
+            at,
+            root,
+        );
     }
 
     // The discs and rings, in their generic looks: a ring of each with a disc lying in it
@@ -839,7 +886,7 @@ fn picture(file: &Path) -> Result<Image, String> {
 
 /// Nothing but the table is in the picture: the interface (the login screen, at start) stands
 /// aside.
-fn clear_the_view(mut roots: Query<&mut Visibility, (With<Node>, Without<ChildOf>)>) {
+pub(crate) fn clear_the_view(mut roots: Query<&mut Visibility, (With<Node>, Without<ChildOf>)>) {
     for mut visibility in &mut roots {
         if *visibility != Visibility::Hidden {
             *visibility = Visibility::Hidden;

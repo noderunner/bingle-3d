@@ -880,6 +880,15 @@ The first hand-made look, Hex's, and the pipeline that makes it, so that more ca
   some cards on the table,
   to look at an asset in the client's own light; `--card-face` and `--card-back` try a picture
   on a card, and `--view` takes a place on the table to look at.
+  `--models NAME[,NAME...]` (`model_view.rs`) shows only what is named, to look at one model
+  closely: the showcase shows everything, small, behind a clock and blurred by depth of field
+  from near. Each name is a piece's in a look or a model's file, `NAME@SEAT` one seat's, drawn
+  by the showcase's own `stand` (materials, seat parts, size, clips) with its look's line; in a
+  row on black, in the plain table's light and nothing of the table (`Environment::bare`, an
+  environment in no file, chosen for the run and never kept); the camera frames them from in
+  front and may come to 2 cm (`camera::Closest`), with `--view` measured from their middle. An
+  unknown name stops the run before a window opens, with the names there are. In a script's
+  run the pointer's hand is not drawn (`cursor::NoHand`).
 - Cost: 3 MB of models. A chessman is 3,700 to 6,500 triangles, a checker 5,000, a die 2,900,
   a disc 3,000 (3,900 the large one) and a ring 4,600;
   a board full of them (Fist's thirty) is over 100,000, and held the display's 60 frames a
@@ -1537,7 +1546,7 @@ each choice here is the issue's first suggestion, and one the maintainer may rev
   and one that answers is never taken over; on Windows the first-instance flag.
 - **Only links**: only a run started with `--link` (one that parsed, no script limiting it)
   hands over. A copy listens unless the run is a script's or a special one (`--frames`,
-  `--screenshot`, `--watch` and its kin, `--new-game`, `--setup`, `--showcase`, `--test-hand`), in
+  `--screenshot`, `--watch` and its kin, `--new-game`, `--setup`, `--showcase`, `--models`, `--test-hand`), in
   a headset, or a build that registers no links. Those, and a second copy started by hand, start
   as they always have.
 - **The same questions as a link at start** (`link_open::take_handed`): a link for the game shown
@@ -2347,7 +2356,7 @@ Proposed 2026-11-27, for the maintainer to settle (the graphics options' pull re
     highlights' glow and the arcs retune. A headset's cameras (4× MSAA, nothing screen-space)
     are never touched and a headset has no limit of ours, so the *Graphics* item is greyed
     there. A run limited by `--frames` or `--screenshot` uses the defaults, and ignores
-    `max_fps`, whatever `config.toml` says; `--no-bloom` still starts without bloom (the page shows it off, but is not kept: another row's change leaves the kept `bloom` as it was, and only a click on the Bloom row writes it). Kept as
+    `max_fps`, whatever `config.toml` says; `--no-bloom` still starts without bloom (the page shows it off, but is not kept: another row's change leaves the kept `bloom` as it was, and only a click on the Bloom row writes it), and `--no-dof` without depth of field, the same way (`graphics::HeldOff`). Kept as
     `ambient_occlusion`, `anti_aliasing`, `depth_of_field`, `bloom`, `shadows` and
     `contact_shadows`; a value it does not know is the default, with a warning.
 

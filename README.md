@@ -230,11 +230,13 @@ cargo run -- --environment garden --view 60,15,2 --frames 200 --screenshot garde
 
 `--view YAW,PITCH,RADIUS` puts the camera somewhere for a picture: degrees round the table (0 is
 your side), degrees above it, and metres from its middle. Two more numbers, `,X,Z`, aim it at a
-place on the table instead: metres to the right of the middle, and towards you.
+place on the table instead: metres to the right of the middle, and towards you; a sixth, `,H`,
+how high over the table.
 
 The positions a click would be taken on glow: a line of light traced round each, with short
 streaks rising from it. `--legal-moves` starts with every such position lit, and `--no-bloom`
-without the camera's bloom, as a headset sees the table.
+without the camera's bloom, as a headset sees the table. `--no-dof` starts without depth of
+field, so a picture taken close is sharp all over. Neither changes what `config.toml` keeps.
 
 The client starts fullscreen, at the resolution the desktop is in. Esc, *Settings* turns
 fullscreen off and chooses a resolution (in fullscreen, one the monitor offers; in a window, the
@@ -284,6 +286,21 @@ machine: the first passage starts at frame 60 and takes about 55 frames.
 ```sh
 cargo run -- --showcase --view 15,38,0.5
 cargo run -- --showcase --view 0,40,0.22,0,0.24 --frames 80 --screenshot sinking.png
+```
+
+`--models NAME[,NAME...]` shows those models and nothing else: side by side, on black, in the plain
+table's light (or `--environment`'s), each as its look draws it, the camera framing them from in
+front. A name is a piece's in a look (`knight`) or a model's file (`models/chess/knight.glb`,
+`knight.glb`); `NAME@SEAT` is that piece as one seat of its look has it, and with no seat it is
+the first seat's. A model no look draws is shown in grey, and a name nothing answers to stops the
+run with the names there are. `--view` turns the camera: its distance may be far less than at a
+table (0 keeps the one that frames them), and its `X,Z,H` are measured from the models' middle.
+With `--private-dir`, a private look's pieces are shown the same way.
+
+```sh
+cargo run -- --models knight
+cargo run -- --models king@white,knight@black,pawn --no-dof --frames 120 --screenshot row.png
+cargo run -- --models knight@black --no-dof --view 180,8,0.05,0,0,0.01 --frames 120 --screenshot head.png
 ```
 
 `--test-hand N` lays a made-up card game of three seats on the table, with you holding N cards of

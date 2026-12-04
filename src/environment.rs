@@ -29,6 +29,9 @@ use crate::look::MaterialSpec;
 
 /// The environment the client starts in, by id: the plain table.
 pub const DEFAULT: &str = "room";
+/// Nowhere: the light of an environment with nothing of it to see (`Environment::bare`). It is
+/// in no file and no list a player chooses from.
+pub const BARE: &str = "bare";
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -154,6 +157,32 @@ pub struct Shadows {
 }
 
 impl Environment {
+    /// This one's light and nothing of it to see: its sun and its sky as they are, no ground,
+    /// no model, no seats, and black behind everything. For a picture of models alone
+    /// (`model_view.rs`).
+    pub fn bare(&self) -> Self {
+        Environment {
+            id: BARE.into(),
+            name: "Nothing".into(),
+            model: None,
+            ground: None,
+            background: [0.0; 3],
+            fog: Fog {
+                color: [0.0; 3],
+                ..self.fog.clone()
+            },
+            sky: Sky {
+                backdrop: None,
+                ..self.sky.clone()
+            },
+            seating: None,
+            shadows: Shadows::default(),
+            drift: BTreeMap::new(),
+            materials: BTreeMap::new(),
+            ..self.clone()
+        }
+    }
+
     pub fn parse(id: &str, text: &str) -> Result<Self, String> {
         let mut parsed: Environment = toml::from_str(text).map_err(|e| e.to_string())?;
         parsed.id = id.to_string();
@@ -319,6 +348,28 @@ impl Plugin for EnvironmentPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bare_environment_keeps_the_light_and_shows_nothing() {
+        let all = Environments::built_in();
+        for e in &all.0 {
+            let bare = e.bare();
+            assert_eq!(bare.id, BARE);
+            assert!(all.get(BARE).is_none(), "no file is called so");
+            assert_eq!((&bare.sun, bare.exposure), (&e.sun, e.exposure));
+            assert_eq!(
+                (&bare.sky.diffuse, &bare.sky.specular, bare.sky.intensity),
+                (&e.sky.diffuse, &e.sky.specular, e.sky.intensity)
+            );
+            assert_eq!(bare.sky_rotation(), e.sky_rotation());
+            assert!(bare.model.is_none() && bare.ground.is_none() && bare.seating.is_none());
+            assert!(bare.sky.backdrop.is_none() && bare.materials.is_empty());
+            assert_eq!((bare.background, bare.fog.color), ([0.0; 3], [0.0; 3]));
+            // Nothing of it names what it no longer has. (A file's must have a ground or a
+            // model: this is no file's.)
+            assert_eq!(bare.problems(), ["neither a model nor a ground"]);
+        }
+    }
 
     #[test]
     fn every_built_in_environment_reads_and_names_only_what_it_has() {

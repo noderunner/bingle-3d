@@ -57,6 +57,7 @@ mod link_open;
 mod lobby;
 mod login;
 mod look;
+mod model_view;
 mod move_tiles;
 mod moves;
 mod net;
@@ -411,7 +412,10 @@ fn main() -> AppExit {
     });
     app.add_plugins(graphics::GraphicsPlugin {
         limited: opts.last_frame().is_some(),
-        no_bloom: opts.no_bloom,
+        off: graphics::HeldOff {
+            bloom: opts.no_bloom,
+            depth_of_field: opts.no_dof,
+        },
         in_headset,
     });
     app.add_plugins(chess_clock::ChessClockPlugin {
@@ -431,6 +435,19 @@ fn main() -> AppExit {
             card_back: opts.card_back.clone(),
             scripted: opts.last_frame().is_some(),
         });
+    }
+    if let Some(names) = &opts.models {
+        app.add_plugins(model_view::ModelViewPlugin {
+            names: names.clone(),
+            view: opts.view.clone(),
+            environment: opts.environment.clone(),
+            scripted: opts.last_frame().is_some(),
+        });
+        // Before anything is drawn: a name nothing answers to shows nothing worth a picture.
+        if let Some(unknown) = app.world().get_resource::<model_view::Unknown>() {
+            eprintln!("bingle-3d: {unknown}");
+            return AppExit::from_code(2);
+        }
     }
     if let Some(cards) = opts.test_hand {
         app.add_plugins(test_hand::TestHandPlugin {

@@ -104,6 +104,11 @@ pub struct HandShown {
     pub at: Option<Vec2>,
 }
 
+/// No hand is drawn at all: a picture of models taken by a script has no pointer in it
+/// (`model_view.rs`).
+#[derive(Resource, Debug, Default, Clone, Copy)]
+pub struct NoHand;
+
 fn find_under(
     hovers: Res<HoverMap>,
     nodes: Query<(), With<Node>>,
@@ -150,7 +155,7 @@ fn decide(
     buttons: Query<Has<InteractionDisabled>, With<Button>>,
     fields: Query<(), TakesTyping>,
     mut windows: Query<(&Window, &mut CursorOptions), With<PrimaryWindow>>,
-    mut shown: ResMut<HandShown>,
+    (mut shown, none): (ResMut<HandShown>, Option<Res<NoHand>>),
 ) {
     let Ok((window, mut cursor)) = windows.single_mut() else {
         return;
@@ -175,7 +180,9 @@ fn decide(
     };
     shown.set_if_neq(HandShown {
         feel,
-        at: window.cursor_position().filter(|_| !holding),
+        at: window
+            .cursor_position()
+            .filter(|_| !holding && none.is_none()),
     });
 }
 
@@ -896,5 +903,19 @@ mod tests {
         hover(&mut app, None);
         app.update();
         assert_eq!(app.world().resource::<TableFeel>().0, Feel::Open);
+    }
+
+    #[test]
+    fn a_run_with_no_hand_draws_none_wherever_the_pointer_is() {
+        let (mut app, _window) = app();
+        app.update();
+        assert!(app.world().resource::<HandShown>().at.is_some());
+        app.insert_resource(NoHand);
+        let panel = app.world_mut().spawn(Node::default()).id();
+        for over in [None, Some(panel)] {
+            hover(&mut app, over);
+            app.update();
+            assert_eq!(app.world().resource::<HandShown>().at, None, "{over:?}");
+        }
     }
 }

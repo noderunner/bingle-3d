@@ -350,6 +350,7 @@ const CARRIED_FLAGS: &[&str] = &[
     "--windowed",
     "--desktop",
     "--no-bloom",
+    "--no-dof",
     "--legal-moves",
     "--no-audio-devices",
     "--relay-only",
@@ -375,6 +376,7 @@ const OTHER_VALUED: &[&str] = &[
     "--call",
     "--setup",
     "--view",
+    "--models",
     "--card-face",
     "--card-back",
     "--test-hand",
@@ -809,6 +811,9 @@ mod tests {
                 "--frames",
                 "10",
                 "--no-bloom",
+                "--models",
+                "knight",
+                "--no-dof",
                 "--setup",
                 "s.toml",
                 "--relay-only",
@@ -823,6 +828,7 @@ mod tests {
                 "--max-fps=30",
                 "--private-dir=/x y",
                 "--no-bloom",
+                "--no-dof",
                 "--relay-only"
             ]),
         );

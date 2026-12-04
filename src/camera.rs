@@ -21,6 +21,7 @@ pub struct OrbitCameraPlugin;
 impl Plugin for OrbitCameraPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Reach>()
+            .init_resource::<Closest>()
             .init_resource::<WheelTaken>()
             .init_resource::<StartView>()
             .add_systems(Startup, spawn_camera)
@@ -42,6 +43,17 @@ impl Default for Reach {
     }
 }
 
+/// How near what it looks at the camera may come, in metres: as near as a player at a table
+/// comes, unless what is looked at is a few models and nothing else (`model_view.rs`).
+#[derive(Resource, Debug, Clone, Copy, PartialEq)]
+pub struct Closest(pub f32);
+
+impl Default for Closest {
+    fn default() -> Self {
+        Closest(OrbitCamera::MIN_RADIUS)
+    }
+}
+
 /// Where the camera is put at start and for each new board, when the command line says
 /// (`--view`): for pictures taken by a script.
 #[derive(Resource, Debug, Clone, Copy, Default, PartialEq)]
@@ -50,22 +62,10 @@ pub struct StartView(pub Option<OrbitCamera>);
 impl StartView {
     /// `YAW,PITCH,RADIUS`: degrees round the table (0 is the player's side), degrees above it,
     /// and metres from what it looks at: the table's middle, or with `,X,Z` after those, the
-    /// place on the table that many metres to the right of its middle and towards the player.
+    /// place on the table that many metres to the right of its middle and towards the player,
+    /// and with `,H` after those, that many metres over the table.
     pub fn parse(text: &str) -> Result<OrbitCamera, String> {
-        let numbers: Vec<f32> = text
-            .split(',')
-            .map(|n| n.trim().parse::<f32>())
-            .collect::<Result<_, _>>()
-            .map_err(|_| format!("{text:?} is not YAW,PITCH,RADIUS or YAW,PITCH,RADIUS,X,Z"))?;
-        let (yaw, pitch, radius, focus) = match numbers[..] {
-            [yaw, pitch, radius] => (yaw, pitch, radius, Vec3::ZERO),
-            [yaw, pitch, radius, x, z] => (yaw, pitch, radius, Vec3::new(x, 0.0, z)),
-            _ => {
-                return Err(format!(
-                    "{text:?} is not YAW,PITCH,RADIUS or YAW,PITCH,RADIUS,X,Z"
-                ));
-            }
-        };
+        let (yaw, pitch, radius, focus) = Self::numbers(text)?;
         let mut orbit = OrbitCamera {
             focus,
             radius,
@@ -79,6 +79,26 @@ impl StartView {
             OrbitCamera::MAX_RADIUS,
         );
         Ok(orbit)
+    }
+
+    /// What `parse` reads, as it is written: the two angles in degrees, the distance, and the
+    /// place looked at. For a view that measures them its own way (`model_view.rs`).
+    pub fn numbers(text: &str) -> Result<(f32, f32, f32, Vec3), String> {
+        let wrong = || format!("{text:?} is not YAW,PITCH,RADIUS, nor those with ,X,Z or ,X,Z,H");
+        let numbers: Vec<f32> = text
+            .split(',')
+            .map(|n| n.trim().parse::<f32>())
+            .collect::<Result<_, _>>()
+            .map_err(|_| wrong())?;
+        if numbers.iter().any(|n| !n.is_finite()) {
+            return Err(wrong());
+        }
+        match numbers[..] {
+            [yaw, pitch, radius] => Ok((yaw, pitch, radius, Vec3::ZERO)),
+            [yaw, pitch, radius, x, z] => Ok((yaw, pitch, radius, Vec3::new(x, 0.0, z))),
+            [yaw, pitch, radius, x, z, h] => Ok((yaw, pitch, radius, Vec3::new(x, h, z))),
+            _ => Err(wrong()),
+        }
     }
 }
 
@@ -123,10 +143,22 @@ impl OrbitCamera {
     /// Turns by the given angles and moves in or out by a factor, keeping within limits: no
     /// further back than `reach`.
     pub fn orbit(&mut self, d_yaw: f32, d_pitch: f32, zoom_factor: f32, reach: f32) {
+        self.orbit_within(d_yaw, d_pitch, zoom_factor, Self::MIN_RADIUS, reach);
+    }
+
+    /// As `orbit`, no nearer than `closest`.
+    pub fn orbit_within(
+        &mut self,
+        d_yaw: f32,
+        d_pitch: f32,
+        zoom_factor: f32,
+        closest: f32,
+        reach: f32,
+    ) {
         self.yaw = (self.yaw + d_yaw).rem_euclid(TAU);
         self.pitch = (self.pitch + d_pitch).clamp(Self::MIN_PITCH, Self::MAX_PITCH);
-        let furthest = reach.clamp(Self::MIN_RADIUS, Self::MAX_RADIUS);
-        self.radius = (self.radius * zoom_factor).clamp(Self::MIN_RADIUS, furthest);
+        let furthest = reach.clamp(closest, Self::MAX_RADIUS);
+        self.radius = (self.radius * zoom_factor).clamp(closest, furthest);
     }
 
     /// The camera's transform: on the sphere, looking at the focus, with +Y up.
@@ -198,7 +230,7 @@ fn orbit_input(
     pointer: PointerOverUi,
     focus: Option<Res<InputFocus>>,
     menu: Option<Res<crate::escape_menu::EscapeMenu>>,
-    reach: Res<Reach>,
+    (reach, closest): (Res<Reach>, Option<Res<Closest>>),
     (taken, mut cameras): (Option<Res<WheelTaken>>, Query<&mut OrbitCamera>),
 ) {
     // The escape menu covers the table: the table stays as it is behind it.
@@ -242,7 +274,8 @@ fn orbit_input(
         return;
     }
     for mut orbit in &mut cameras {
-        orbit.orbit(turn.x, -turn.y, zoom, reach.0);
+        let closest = closest.as_deref().copied().unwrap_or_default().0;
+        orbit.orbit_within(turn.x, -turn.y, zoom, closest, reach.0);
         if slide != Vec2::ZERO {
             orbit.pan(slide.x, slide.y);
         }
@@ -450,6 +483,21 @@ mod tests {
         assert_eq!(aside.focus, Vec3::new(0.1, 0.0, -0.05));
         assert_eq!(aside.radius, 0.3);
         assert!(StartView::parse("0,40,0.3,0.1").is_err());
+        // No nearer than a player comes.
+        assert_eq!(
+            StartView::parse("0,40,0.05").unwrap().radius,
+            OrbitCamera::MIN_RADIUS
+        );
+        // A sixth number is how high over the table the place looked at is.
+        let high = StartView::parse("0,40,0.3,0.1,-0.2,0.05").unwrap();
+        assert_eq!(high.focus, Vec3::new(0.1, 0.05, -0.2));
+        assert!(StartView::parse("0,40,0.3,0.1,-0.2,0.05,1").is_err());
+        assert!(StartView::parse("0,40,inf").is_err());
+        assert_eq!(
+            StartView::numbers("30, 20, 0").unwrap(),
+            (30.0, 20.0, 0.0, Vec3::ZERO),
+            "as written, for a view that reads them its own way"
+        );
     }
 
     #[test]
