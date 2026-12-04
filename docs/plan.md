@@ -2123,6 +2123,40 @@ As built (`src/game_panel.rs`, API 1.49, Bingle's ADR 0172 as amended):
   the window's bottom, and the wheel over it scrolls it, not the camera.
 - **Later**: a row's note, and the card drawn on the board before each seat (`seat_boards.rs`).
 
+### An action panel (2026-12-04)
+
+A prototype, as built (`src/action_panel.rs`, appearance format 16). It names no game: the look
+says which picture stands for which actions, and the server what may be selected and what each
+action is called and does (`ActionDef::hint`, from API 1.49's `ActionDTO`).
+
+- **The look**: `[[action_panel.icons]]`, each with the `actions` it stands for (a selection's
+  `action`, as `[play] lit` names them), an optional `picture`, and `pieces`, the piece a choice
+  of it stands for where its selections name none. Sixteen icons at the most, an action in one
+  icon only, and a picture the client has, or the look has a problem.
+- **Where**: a card along the window's bottom, over the line of keys, centred between the game's
+  panel and the rows of buttons at the bottom right. It shows while this client has a seat in a
+  game not yet over; on another seat's impulse every icon is faint.
+- **What a click on an icon does** follows from what comes next towards its selections: one
+  choice, made; several, shown in a row over the card, each its piece's picture; a click on the
+  board, whose positions it lights. An icon without a picture is its choices themselves, side by
+  side. Every other choice the game's panel would have offered as a button (an action, not a
+  piece or a count) is a tile with its label, and the game's panel then offers none: *Play*,
+  *Back*, pieces and counts stay there.
+- **Pointed at**, an icon that may be chosen is rimmed and glows in the paint of the seat being
+  played, the card of words says its label and hint, and the positions its selections go to next
+  are lit on the board whatever the player's setting (`PanelAim`, read by `board::show_turn`).
+  Chosen (its row open, its positions lit, its choice made, or its selection waiting for *Play*)
+  it stays so until the move goes on.
+- **A click on the board that could begin several selections** begins one of the chosen icon's
+  (`Turn::prefer`): with moving chosen, a click on an area where something could also be built
+  moves from it, where before it began nothing.
+- **Sounds**: the pointer coming onto an icon that may be chosen ticks, softly and higher than a
+  piece picked up (`Cue::Point`); a choice made tocks (`Cue::Choose`). Both are files the client
+  already has.
+- **Later**: an icon's cost (the web page shows what each action costs now, from its page
+  script), a key for each icon, the panel in a headset (it is the window's alone), and the
+  tiles' own pictures.
+
 ### After that
 
 - The rest of a game: clocks, undo and take-back requests, draw offers, replay by itself and analysis;

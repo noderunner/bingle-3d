@@ -181,6 +181,9 @@ pub struct Turn {
     /// A like piece the player took in place of the one the gestures name (`alike.rs`): the
     /// position named, and the one whose piece was taken (`Turn::stand_in`).
     stand_in: Option<(String, String)>,
+    /// The actions the player chose on the action panel (`action_panel.rs`): a click that
+    /// could begin several selections begins one of theirs. Empty for none.
+    pub prefer: Vec<String>,
 }
 
 impl Turn {
@@ -204,6 +207,7 @@ impl Turn {
             clicks_only: false,
             ends: false,
             stand_in: None,
+            prefer: Vec::new(),
         }
     }
 
@@ -1344,6 +1348,18 @@ impl Turn {
         out
     }
 
+    /// Each selection the gestures made so far could still become, with the gesture that comes
+    /// next towards it, while the player is choosing (the action panel's icons stand for them).
+    pub fn next_gestures(&self) -> Vec<(&LegalSelection, &Gesture)> {
+        if self.stage != Stage::Choosing {
+            return Vec::new();
+        }
+        let n = self.gestures.len();
+        self.matching()
+            .filter_map(|o| Some((o, o.gestures.get(n)?)))
+            .collect()
+    }
+
     /// The choices the panel offers as buttons: `choices`, but for the one *Play* makes.
     pub fn panel_choices(&self) -> Vec<Gesture> {
         let ending = self.ending_choice();
@@ -1378,9 +1394,25 @@ impl Turn {
     /// positions which the one way to reach it needs. `None` when no selection goes that way, or
     /// when several would by different choices (then the player makes the choice first).
     fn path_to(&self, gesture: &Gesture) -> Option<Vec<Gesture>> {
+        self.path_among(gesture, |_| true).or_else(|| {
+            // Where the click could begin several selections, those of the actions the player
+            // chose on the action panel (`prefer`) are the ones it begins.
+            if self.prefer.is_empty() {
+                return None;
+            }
+            self.path_among(gesture, |o| self.prefer.contains(&o.action))
+        })
+    }
+
+    /// `path_to`, among the selections `keep` keeps.
+    fn path_among(
+        &self,
+        gesture: &Gesture,
+        keep: impl Fn(&LegalSelection) -> bool,
+    ) -> Option<Vec<Gesture>> {
         let n = self.gestures.len();
         let mut found: Option<&[Gesture]> = None;
-        for o in self.matching() {
+        for o in self.matching().filter(|o| keep(o)) {
             let rest = &o.gestures[n..];
             let Some(i) = rest.iter().position(|g| g == gesture) else {
                 continue;

@@ -3,6 +3,7 @@
 //! A main screen that connects to a Bingle server and lists its games, and a table in 3D on which
 //! a game can be watched or played, from the API alone (docs/plan.md).
 
+mod action_panel;
 mod alike;
 mod appearance;
 mod arcs;
@@ -383,7 +384,11 @@ fn main() -> AppExit {
                 on: !opts.no_audio_devices,
             },
             escape_menu::EscapeMenuPlugin,
-            (play::PlayPlugin, drag::DragPlugin),
+            (
+                play::PlayPlugin,
+                drag::DragPlugin,
+                action_panel::ActionPanelPlugin,
+            ),
             game_panel::GamePanelPlugin {
                 on_start: link_target(&opts).or(opts.watch.clone().map(|w| match w {
                     cli::Watch::Room(code) => net::Target::Room(code),
