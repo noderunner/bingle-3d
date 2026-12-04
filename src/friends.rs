@@ -89,6 +89,8 @@ pub struct Friends {
     /// The handle field had the keyboard when the panel was last drawn.
     typing: bool,
     refresh: Timer,
+    /// Whose list it is: the server and the account's handle.
+    place: Option<(String, String)>,
 }
 
 impl Default for Friends {
@@ -104,6 +106,7 @@ impl Default for Friends {
             invited: BTreeSet::new(),
             typing: false,
             refresh: Timer::new(REFRESH_EVERY, TimerMode::Repeating),
+            place: None,
         }
     }
 }
@@ -153,7 +156,7 @@ impl Friends {
         }
     }
 
-    /// Nobody is signed in any more.
+    /// Somebody else is signed in, or nobody.
     fn forget(&mut self) {
         *self = Friends::default();
     }
@@ -254,19 +257,32 @@ pub fn accepted(net: &Net, watching: &mut WatchStatus, call: &FriendCall) {
     }
 }
 
-/// Signed in, the list and the settings are read; signed out, they are forgotten.
+/// Signed in, the list and the settings are read. They are one account's on one server, as
+/// the conversations are: kept while connecting again, forgotten on signing out or when either
+/// changes.
 fn follow_account(status: Res<ServerStatus>, net: Res<Net>, mut friends: ResMut<Friends>) {
     if !status.is_changed() {
         return;
     }
-    let signed_in = matches!(&status.connection, Connection::Ready(s) if s.account.is_some());
-    if !signed_in {
-        if friends.list.is_some() || friends.settings.is_some() {
+    // Connecting again: nobody has changed.
+    let Connection::Ready(snap) = &status.connection else {
+        return;
+    };
+    let place = snap
+        .account
+        .as_ref()
+        .map(|a| (status.server.clone(), a.handle.clone()));
+    if friends.place != place {
+        // Before any was known, what was read is this account's.
+        if friends.place.is_some() {
             let open = friends.open;
             friends.forget();
             // Still open for the next account, as it was asked to be.
             friends.open = open;
         }
+        friends.place = place;
+    }
+    if friends.place.is_none() {
         return;
     }
     if friends.settings.is_none() {
@@ -748,6 +764,105 @@ mod tests {
         friends.done(&FriendCall::Ask("zz".into()), Err(nobody.clone()));
         assert_eq!(friends.problem, Some(nobody));
         assert_eq!(friends.removing.as_deref(), Some("cy"), "untouched");
+    }
+
+    fn ready_as(server: &str, account: Option<&str>) -> ServerStatus {
+        ServerStatus {
+            server: server.into(),
+            connection: Connection::Ready(crate::net::session::Snapshot {
+                server: server.into(),
+                version: "1".into(),
+                api_version: "1.0".into(),
+                defs: vec![],
+                games: vec![],
+                own: vec![],
+                account: account.map(|handle| crate::net::session::Account {
+                    handle: handle.into(),
+                    display_name: String::new(),
+                    must_change_password: false,
+                }),
+                session_ended: false,
+            }),
+            notices: vec![],
+            retry_in: None,
+        }
+    }
+
+    #[test]
+    fn connecting_again_keeps_the_list_and_another_server_or_account_forgets_it() {
+        const HERE: &str = "http://127.0.0.1:8080";
+        let (net, _requests) = Net::for_test();
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(net)
+            .insert_resource(ready_as(HERE, Some("me")))
+            .init_resource::<Friends>()
+            .add_systems(Update, follow_account);
+        app.update();
+        let settings = FriendSettings {
+            mail_requests: true,
+            show_presence: false,
+            accept_invites: true,
+            mail_messages: false,
+        };
+        let fill = |app: &mut App| {
+            let mut f = app.world_mut().resource_mut::<Friends>();
+            f.list = Some(FriendsList {
+                friends: vec![friend("bo", true)],
+                ..Default::default()
+            });
+            f.settings = Some(settings);
+            f.asking = "c".into();
+            f.open = true;
+        };
+        let set = |app: &mut App, status: ServerStatus| {
+            *app.world_mut().resource_mut::<ServerStatus>() = status;
+            app.update();
+        };
+        let kept = |app: &App| {
+            let f = app.world().resource::<Friends>();
+            (
+                f.list.is_some(),
+                f.settings.is_some(),
+                f.asking.clone(),
+                f.open,
+            )
+        };
+        fill(&mut app);
+        let mut lost = ready_as(HERE, Some("me"));
+        lost.connection = Connection::Connecting;
+        set(&mut app, lost.clone());
+        assert_eq!(
+            kept(&app),
+            (true, true, "c".into(), true),
+            "connecting again"
+        );
+        lost.connection = Connection::Failed(Problem::Unreachable("down".into()));
+        set(&mut app, lost);
+        assert_eq!(
+            kept(&app),
+            (true, true, "c".into(), true),
+            "while it is down"
+        );
+        set(&mut app, ready_as(HERE, Some("me")));
+        assert_eq!(
+            kept(&app),
+            (true, true, "c".into(), true),
+            "back as the same account"
+        );
+
+        // Signed out, another account, another server: forgotten, the panel still open.
+        let gone = (false, false, String::new(), true);
+        for status in [
+            ready_as(HERE, None),
+            ready_as(HERE, Some("other")),
+            ready_as("http://127.0.0.1:9090", Some("me")),
+        ] {
+            set(&mut app, ready_as(HERE, Some("me")));
+            fill(&mut app);
+            set(&mut app, status.clone());
+            assert_eq!(kept(&app), gone, "{status:?}");
+        }
     }
 
     #[test]
