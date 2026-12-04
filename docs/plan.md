@@ -623,7 +623,10 @@ The first hand-made look, Hex's, and the pipeline that makes it, so that more ca
   the move's. Its opening places the other seat's stone, shown in that color (`opening.owner`).
   The road goals every seat shares no longer shade the board's edges in no one's color: that
   marking says something only where each seat has its own (Hex). Generic: any game whose seats
-  keep pieces in reserve gets a supply.
+  keep pieces in reserve gets a supply. At more than two seats the side at a seat's right hand
+  is the next seat's, so each seat's supply lies on its own side instead (#226): along the
+  board's near edge before it, within its share of the table, rows going out towards it, and
+  its board of words (`seat_boards.rs`) beyond them.
 - Fendo (`assets/appearance/fendo.toml`): chess pawns of boxwood and of orange-stained maple, and
   fences of dark walnut (`fences.py`: a slender rail 90 % of a cell's side long, so a square's
   corners show between the fences round it). The fences are the walls the position's view gives
