@@ -66,7 +66,7 @@ being changed:
 | JSON | `serde` structs written by hand for the parts of the API we use, tolerant of unknown fields | The API adds fields often; we should not break when it does |
 | Picking | Bevy's built-in picking | Clicks become gestures; gestures narrow the legal selections |
 | Config | `config.toml` in the platform's config directory (server, trusted fingerprints) and `keys.toml` beside it (a guest key per server, owner-only on Linux) | Same places on Linux (XDG) and Windows (`%APPDATA%`); the config can be shared without giving a guest away; a file that cannot be read is reported and never overwritten |
-| API types | checked against the JSON Schema Bingle publishes (`schema/bingle-api-1.47.0.schema.json`): a test builds the smallest and the fullest message the schema allows and reads both | Catches a field that is renamed, required or retyped when the schema is updated |
+| API types | checked against the JSON Schema Bingle publishes (`schema/bingle-api-1.49.0.schema.json`): a test builds the smallest and the fullest message the schema allows and reads both | Catches a field that is renamed, required or retyped when the schema is updated |
 | Voice | `rtc` (webrtc-rs's sans-I/O stack, on *ring*) and `rusty-opus`, on a thread of its own; devices through `cpal`; echo cancellation through `sonora` | Speaks what browsers speak with no async runtime and no aws-lc-rs; sound must leave every 20 ms, which the network thread's blocking calls cannot promise (decision 7) |
 | Text | Fira Sans (SIL OFL), compiled into the binary | Bevy's built-in font is ASCII only, and game names are not ("Hex (11×11)") |
 | Assets | Made by Blender 5.3, run headless from Python scripts (`assets-src/`), from CC0 sources listed with their hashes; the results committed in `assets/` and compiled into the binary | Scripts can be read, reviewed and run again by a person or an agent; a `.blend` file cannot. CC0 ships with no conditions (decision 8) |
@@ -1394,7 +1394,8 @@ look of its own:
   selections made (the team's woods, the ring, the card gone from the hand) until the move is
   played or taken back.
 - **The panel counts for each seat** what the look names of the view's counters
-  (`[panel] counters`: points, tricks taken), under the seat's name, with the view's labels.
+  (`[panel] counters`: points, tricks taken), under the seat's name, with the view's labels;
+  a counter the view does not give a seat is left out for it.
 - **A deck numbered from 1 to 13** has faces too (`card_faces.py`): `1`, `11`, `12` and `13`
   of each suit beside the usual 52, found the same way (`props::standard_face`).
 - The pictures and the markers' models are the look's own, made by scripts in the overlay
@@ -2100,6 +2101,24 @@ As built (`src/global_chat.rs`, the network thread's `GlobalLink`):
   instead of showing a field.
 - **Refusals, text, keys**: as the game's chat. No links.
 - **Later**: the emoji picker, translations, and a panel in a headset.
+
+### A seat's card (2026-12-04)
+
+As built (`src/game_panel.rs`, API 1.49, Bingle's ADR 0172 as amended):
+
+- **What**: a seat's `details` of kinds `pieces` (pieces standing by the seat, off the board: a
+  pool, pieces taken) and `rows` (lines in the game's words, each perhaps marked done or not yet:
+  what a seat has earned, what it still has to do) are the seat's card. The web page draws some
+  games' with their page scripts; this client draws any game's from what the view says alone.
+- **Where**: under the seat's line in the game's panel, opened by a button beside the seat's
+  counters, one seat's at a time (a second closes the first) and none in another room. A kind
+  of piece is its look's picture (`picture`, or `pictures` by the color word: appearance format
+  15) and "4/6", faint when none are left, or, with no picture, its color's dot and its name.
+  A row is its words after a box, filled when done, its words faint until then. A row's `note`
+  is not shown: the panel has no hover cards.
+- **The panel scrolls** rather than run past the window: it ends a margin above the line along
+  the window's bottom, and the wheel over it scrolls it, not the camera.
+- **Later**: a row's note, and the card drawn on the board before each seat (`seat_boards.rs`).
 
 ### After that
 

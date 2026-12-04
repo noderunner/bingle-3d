@@ -2645,6 +2645,54 @@
       ],
       "type": "object"
     },
+    "DetailPieces": {
+      "description": "DetailPieces is one kind of piece in a detail of kind \"pieces\".",
+      "properties": {
+        "color": {
+          "description": "Color is the color the pieces are: the seat's own, or another seat's for pieces taken from it.",
+          "type": "string"
+        },
+        "count": {
+          "description": "Count is how many there are, none included: a kind with none left is still worth showing beside how many there are in all.",
+          "type": "integer"
+        },
+        "of": {
+          "description": "Of is how many there are in all, when that is worth saying (\"4 of 6\").",
+          "type": "integer"
+        },
+        "piece": {
+          "description": "Piece is a piece type of the game's definition.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "piece",
+        "color",
+        "count"
+      ],
+      "type": "object"
+    },
+    "DetailRow": {
+      "description": "DetailRow is one line of a detail of kind \"rows\".",
+      "properties": {
+        "done": {
+          "description": "Done marks the line done (true) or not yet (false); a line without it has no mark.",
+          "type": "boolean"
+        },
+        "note": {
+          "description": "Note says more about the line, for a client to show when asked (a hover card, a screen reader).",
+          "type": "string"
+        },
+        "text": {
+          "description": "Text is the line, in the game's own words.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "type": "object"
+    },
     "DirectCall": {
       "description": "DirectCall is the wire form of a \"dm-call\" event: somebody is calling, or a call has ended. A ring still waiting for an answer when /ws-dm opens follows its ready event, and may come twice.",
       "properties": {
@@ -5853,15 +5901,29 @@
           "type": "string"
         },
         "kind": {
-          "description": "Kind is \"seat\", the only kind so far: the value is a seat, which a client shows as it shows that seat (its label, and its colors' key).",
+          "description": "Kind is \"seat\", \"pieces\" or \"rows\": which of the members below is the value.",
           "type": "string"
         },
         "label": {
           "description": "Label is what the game calls the detail, in its own words.",
           "type": "string"
         },
+        "pieces": {
+          "description": "Pieces is the value of a detail of kind \"pieces\": pieces that stand by the seat and not on the board (a pool still to be placed, pieces it has taken), each kind of piece with how many, in the order to show them.",
+          "items": {
+            "$ref": "#/$defs/DetailPieces"
+          },
+          "type": "array"
+        },
+        "rows": {
+          "description": "Rows is the value of a detail of kind \"rows\": lines in the game's own words, in the order to show them, each perhaps marked done or not yet (a checklist, such as what a seat has earned and what it may still earn).",
+          "items": {
+            "$ref": "#/$defs/DetailRow"
+          },
+          "type": "array"
+        },
         "seat": {
-          "description": "Seat is the value of a detail of kind \"seat\".",
+          "description": "Seat is the value of a detail of kind \"seat\": another seat, which a client shows as it shows that seat (its label, and its colors' key).",
           "type": "integer"
         }
       },
@@ -6865,9 +6927,9 @@
   },
   "$id": "https://github.com/noderunner/bingle/docs/api.schema.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "description": "The requests, responses and WebSocket events of bingle's API, version 1.47.0. Generated from the Go types of the server: do not edit. Objects let unknown fields through: a client ignores those it does not know.",
+  "description": "The requests, responses and WebSocket events of bingle's API, version 1.49.0. Generated from the Go types of the server: do not edit. Objects let unknown fields through: a client ignores those it does not know.",
   "title": "Bingle API messages",
-  "x-api-version": "1.47.0",
+  "x-api-version": "1.49.0",
   "x-dm-events": {
     "badge": {
       "$ref": "#/$defs/BadgeEventData"

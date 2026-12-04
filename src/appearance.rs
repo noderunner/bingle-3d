@@ -13,7 +13,9 @@
 //!   the move is built, since the server does not say; and how high above its foot what stands
 //!   on it is put (`rests_at`), where that is below its top (a cup with a hollow a ball sits in);
 //!   and how large it is drawn against its model (`size`: 1.4 is nearly half as large again),
-//!   which everything that follows from how large it is follows (`PieceLook::scale`);
+//!   which everything that follows from how large it is follows (`PieceLook::scale`); and a
+//!   `picture` of it, an image file shown where the panels show a piece rather than the table
+//!   (a seat's card), with `pictures` by the color word where one seat's differs;
 //! - `seats.<color>.pieces` and `.goal`: the material a seat's pieces are made of, and that
 //!   its goal's edges are stained; `.paint`, what the panels draw the color as (`colour` in a
 //!   file of format 1, still read); `.parts`, the material of a part of its pieces' models, by
@@ -146,7 +148,9 @@ use crate::net::api::SeatDef;
 /// - 13: `[badges]` (2026-12-02, #187): a client that reads only 12 would refuse the key.
 /// - 14: a badge's `carries` (2026-12-02, #189): a client that reads only 13 would refuse the
 ///   key.
-pub const FORMAT: u32 = 14;
+/// - 15: a piece's `picture` and `pictures` (2026-12-04): a client that reads only 14 would
+///   refuse the keys.
+pub const FORMAT: u32 = 15;
 
 /// The smallest and the largest a look may say a piece is, against its model
 /// (`PieceLook::size`): beyond them it is another model's work.
@@ -915,6 +919,13 @@ pub struct PieceLook {
     /// material's `tint`. A model need not carry a line of its own.
     #[serde(default)]
     pub outline: Option<crate::outline::OutlineLook>,
+    /// A picture of it, where a panel shows a piece rather than the table (a seat's card in the
+    /// game's panel, `game_panel.rs`): an image of the client's files, square, drawn small on a
+    /// dark panel. Every seat's piece, but for those `pictures` names.
+    pub picture: Option<String>,
+    /// The picture of a seat's piece where it differs from `picture`, by the color word.
+    #[serde(default)]
+    pub pictures: BTreeMap<String, String>,
 }
 
 impl PieceLook {
@@ -1219,7 +1230,11 @@ impl Appearance {
     /// Every file it names: models, pictures, textures and sounds.
     pub fn files_mut(&mut self) -> Vec<&mut String> {
         let mut out: Vec<&mut String> = Vec::new();
-        out.extend(self.pieces.values_mut().map(|p| &mut p.model));
+        for piece in self.pieces.values_mut() {
+            out.push(&mut piece.model);
+            out.extend(piece.picture.iter_mut());
+            out.extend(piece.pictures.values_mut());
+        }
         out.extend(self.card.pictures.values_mut());
         if let Some(b) = &mut self.bowls {
             out.extend([&mut b.model, &mut b.stones]);
@@ -1698,6 +1713,16 @@ impl Appearances {
         said_of(id, |id| {
             self.0.iter().find(|a| a.games.iter().any(|g| g == id))
         })
+    }
+
+    /// The file of the picture of a game's piece of a color (`PieceLook::picture`), if its look
+    /// has one.
+    pub fn piece_picture(&self, game: &str, piece: &str, color: &str) -> Option<&str> {
+        let look = self.for_game(game)?.pieces.get(piece)?;
+        look.pictures
+            .get(color)
+            .or(look.picture.as_ref())
+            .map(String::as_str)
     }
 
     /// The file of the picture on this game's card, if it has one.
@@ -2420,6 +2445,8 @@ mod tests {
             r#"games = ["g"]
             [pieces.p]
             model = "a"
+            picture = "u"
+            pictures = { green = "v" }
             [card.pictures]
             g = "b"
             [bowls]
@@ -2458,8 +2485,30 @@ mod tests {
         .unwrap();
         let mut names: Vec<String> = look.files_mut().into_iter().map(|f| f.clone()).collect();
         names.sort();
-        let all: Vec<String> = "abcdefghijklnopqrst".chars().map(String::from).collect();
+        let all: Vec<String> = "abcdefghijklnopqrstuv".chars().map(String::from).collect();
         assert_eq!(names, all);
+    }
+
+    /// A piece's picture is its color's where the look names one, and its own for any other.
+    #[test]
+    fn a_pieces_picture_is_its_colors_or_its_own() {
+        let look = Appearance::parse(
+            r#"games = ["g"]
+            [pieces.p]
+            model = "a"
+            picture = "p.png"
+            pictures = { green = "p-green.png" }
+            [pieces.q]
+            model = "a""#,
+        )
+        .unwrap();
+        let all = Appearances(vec![look]);
+        assert_eq!(all.piece_picture("g", "p", "green"), Some("p-green.png"));
+        assert_eq!(all.piece_picture("g", "p", "red"), Some("p.png"));
+        assert_eq!(all.piece_picture("g~x", "p", "red"), Some("p.png"));
+        assert_eq!(all.piece_picture("g", "q", "red"), None);
+        assert_eq!(all.piece_picture("g", "r", "red"), None);
+        assert_eq!(all.piece_picture("h", "p", "red"), None);
     }
 
     #[test]
