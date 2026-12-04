@@ -6,6 +6,7 @@
 //! **What is unread is the server's count**, the same on every device: read for every
 //! conversation when the socket opens (`POST /dm/threads`), and then kept by what arrives: a
 //! friend's messages after the last one counted, and `dm-read` events when another device reads.
+//! A count that could not be read is asked again a few times, each later than the last.
 //! A conversation is marked read (`POST /dm/read`) while it is looked at: it shows, the server has
 //! been asked what is in it, and the window has the focus (or the main screen shows in a headset).
 //! Only people on the friends list count: the server also counts those of somebody no longer a
@@ -36,9 +37,12 @@ use crate::fonts::UiFonts;
 use crate::friends::{FriendAction, Friends};
 use crate::net::api::{ChatLine, DirectMessage, DirectRead, DirectThread, FriendsList};
 use crate::net::session::Problem;
-use crate::net::{Connection, Net, Request, ServerStatus, WatchStatus};
+use crate::net::{Connection, Net, RETRY_AFTER, Request, ServerStatus, WatchStatus};
 use crate::side::SideColumn;
 use crate::vr_panels::InHeadset;
+
+/// How often a count that could not be read is asked again before the socket opens again.
+const THREADS_TRIES: u32 = 3;
 
 /// The longest name shown, in characters (the server takes no longer one).
 const NAME_MAX: usize = 64;
@@ -60,6 +64,7 @@ impl Plugin for DirectMessagesPlugin {
                 Update,
                 (
                     follow_account,
+                    retry_threads,
                     talk_on_start,
                     follow_panel,
                     mark_read,
@@ -140,6 +145,9 @@ pub struct DirectMessages {
     /// Why the last message was not sent, and why the conversation could not be read.
     problem: Option<Problem>,
     read_problem: Option<Problem>,
+    /// The count asked again after it could not be read, and how often it was since it last was.
+    threads_retry: Option<Timer>,
+    threads_tries: u32,
 }
 
 impl DirectMessages {
@@ -150,6 +158,8 @@ impl DirectMessages {
             *self = DirectMessages::default();
         }
         self.address = Some(address);
+        self.threads_tries = 0;
+        self.threads_retry = None;
         for talk in self.talks.values_mut() {
             talk.read = false;
         }
@@ -166,6 +176,8 @@ impl DirectMessages {
 
     /// The server's count of what is unread in every conversation.
     pub fn threads(&mut self, threads: Vec<DirectThread>) {
+        self.threads_tries = 0;
+        self.threads_retry = None;
         for talk in self.talks.values_mut() {
             talk.counted_to.get_or_insert(0);
         }
@@ -177,6 +189,17 @@ impl DirectMessages {
                 talk.counted_to = Some(thread.last_id);
             }
         }
+    }
+
+    /// The server's count could not be read: it is asked again a few times, each later than the
+    /// last, until it is read or the socket opens again. Not for nobody signed in.
+    pub fn threads_failed(&mut self) {
+        if self.place.is_none() || self.threads_tries >= THREADS_TRIES {
+            return;
+        }
+        self.threads_tries += 1;
+        let after = RETRY_AFTER * 2u32.pow(self.threads_tries - 1);
+        self.threads_retry = Some(Timer::new(after, TimerMode::Once));
     }
 
     /// Another device (or this one) read a conversation.
@@ -370,6 +393,19 @@ fn follow_account(status: Res<ServerStatus>, net: Res<Net>, mut direct: ResMut<D
         }
     }
     direct.place = place;
+}
+
+/// A count that could not be read, asked again once its time comes.
+fn retry_threads(time: Res<Time>, net: Res<Net>, mut direct: ResMut<DirectMessages>) {
+    // Nothing shown changes until the answer comes.
+    let direct = direct.bypass_change_detection();
+    let Some(retry) = direct.threads_retry.as_mut() else {
+        return;
+    };
+    if retry.tick(time.delta()).is_finished() {
+        direct.threads_retry = None;
+        net.send(Request::DirectThreads);
+    }
 }
 
 /// The friend `--talk` named, until the list shows their address.
@@ -674,6 +710,7 @@ mod tests {
     use crate::net::api::Friend;
     use crate::net::session::{Account, Snapshot};
     use std::sync::mpsc::Receiver;
+    use std::time::Duration;
 
     fn message(id: u64, from: &str, to: &str) -> DirectMessage {
         DirectMessage {
@@ -901,6 +938,60 @@ mod tests {
             d.send(net);
         });
         assert_eq!(asked(&requests), []);
+    }
+
+    #[test]
+    fn a_count_that_could_not_be_read_is_asked_again_a_few_times() {
+        let (mut app, requests) = app();
+        // A fifth of a second a frame: virtual time takes no longer step.
+        app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+            Duration::from_millis(200),
+        ));
+        let wait = |app: &mut App, seconds: u64| (0..seconds * 5).for_each(|_| app.update());
+        with(&mut app, |d, _| d.threads_failed());
+        wait(&mut app, 6);
+        assert_eq!(asked(&requests), [Request::DirectThreads]);
+        // A good answer counts, and a later failure is tried again as the first was.
+        with(&mut app, |d, _| d.threads(vec![thread("bo", 5, 2)]));
+        app.update();
+        assert_eq!(unread(&app, "bo"), 2);
+        // Bounded: each later than the last, and no more after a few.
+        let mut asks = 0;
+        for _ in 0..10 {
+            with(&mut app, |d, _| d.threads_failed());
+            wait(&mut app, 60);
+            asks += asked(&requests).len();
+        }
+        assert_eq!(asks, 3);
+        // Once the socket opens again, it starts over.
+        with(&mut app, |d, net| d.ready(net, "me".into()));
+        assert_eq!(asked(&requests), [Request::DirectThreads]);
+        with(&mut app, |d, _| d.threads_failed());
+        wait(&mut app, 6);
+        assert_eq!(asked(&requests), [Request::DirectThreads]);
+    }
+
+    #[test]
+    fn a_count_that_could_not_be_read_is_not_asked_again_for_somebody_else() {
+        for account in [None, Some("other")] {
+            let (mut app, requests) = app();
+            app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+                Duration::from_millis(200),
+            ));
+            with(&mut app, |d, _| d.threads_failed());
+            app.update();
+            app.world_mut().resource_mut::<ServerStatus>().connection = ready_as(account);
+            app.update();
+            requests.try_iter().for_each(drop);
+            (0..300).for_each(|_| app.update());
+            assert_eq!(asked(&requests), [], "{account:?}");
+            // Nor does one that fails while signed out wait to be tried.
+            if account.is_none() {
+                with(&mut app, |d, _| d.threads_failed());
+                (0..300).for_each(|_| app.update());
+                assert_eq!(asked(&requests), []);
+            }
+        }
     }
 
     #[test]
