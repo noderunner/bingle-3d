@@ -22,7 +22,7 @@ Options:
   --chat             open the chat of the game watched or played
   --at-ply N         open the moves of the game watched or played, at the position after N of them
   --global-chat      open the main screen's Global Chat tab
-  --call HANDLE      ring this friend once they are online, or answer them if they
+  --call HANDLE      ring this friend once they can be rung, or answer them if they
                      are ringing (signed in)
   --voice            join the voice chat of the game you play, once seated
   --no-audio-devices open no microphone and no speaker in a call (for tests)

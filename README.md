@@ -185,7 +185,7 @@ your address from the others in the call.
 
 ```sh
 cargo run -- --host hex-7 --voice          # host a game, and join its voice chat once seated
-cargo run -- --call ana                    # ring the friend @ana once she is online (or answer her)
+cargo run -- --call ana                    # ring the friend @ana once she can be rung (or answer her)
 cargo run -- --voice-check                 # hear your microphone through your speaker
 cargo run -- --host hex-7 --voice --relay-only   # the same call, only through the relay
 ```
