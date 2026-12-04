@@ -28,6 +28,7 @@ mod counts;
 mod crowd;
 mod cursor;
 mod deal;
+mod direct_messages;
 mod display;
 mod downloads;
 mod drag;
@@ -330,6 +331,8 @@ fn main() -> AppExit {
                 },
                 friends::FriendsPlugin {
                     open: opts.friends || opts.talk.is_some() || opts.call.is_some(),
+                },
+                direct_messages::DirectMessagesPlugin {
                     talk: opts.talk.clone(),
                 },
             ),

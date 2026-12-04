@@ -149,6 +149,10 @@ read. It shares its place with the friends panel: opening one closes the other. 
 with the game. Letters the client's font lacks (emoji, Arabic, Chinese) are empty boxes, and there
 is no chat in a headset yet.
 
+*Write* beside a friend on the friends panel opens what you have said to each other, and a line to
+write. A friend who is away finds it later. The panel counts what you have not read, as the web page
+does: reading it in one clears it in the other. The latest 200 messages are shown.
+
 *History* on the game's panel, or H, lists the game's moves on the right, in place of the chat. A
 move chosen is shown on the table as the position after it, which the panel says is *not the game
 now*; *Earlier*, *Later* and *Now* (Page Up, Page Down, End; Esc also returns) go through them.

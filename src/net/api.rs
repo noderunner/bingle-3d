@@ -155,9 +155,9 @@ pub struct Friend {
     /// They can be seen to be here (only ever true for a friend).
     #[serde(default)]
     pub online: bool,
-    /// A message would reach them: they are here, or hidden but have written themselves.
+    /// They can be rung: they are here, or hidden but have written or rung lately.
     #[serde(default)]
-    pub can_write: bool,
+    pub can_call: bool,
 }
 
 /// One direct message, pushed as a `dm` event, answered by `POST /api/dm`, and listed by
@@ -188,6 +188,8 @@ pub struct DirectMessageRequest {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct DirectHistoryRequest {
     pub with: String,
+    /// How many of the latest to give.
+    pub limit: u32,
 }
 
 /// `POST /api/dm/history`'s answer, oldest first.
@@ -195,6 +197,39 @@ pub struct DirectHistoryRequest {
 pub struct DirectHistory {
     #[serde(default, deserialize_with = "null_as_default")]
     pub messages: Vec<DirectMessage>,
+}
+
+/// `POST /api/dm/threads`' answer: the account's conversations.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct DirectThreads {
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub threads: Vec<DirectThread>,
+}
+
+/// One conversation, and how much of it is unread on every device.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct DirectThread {
+    /// The other's address.
+    pub with: String,
+    pub last_id: u64,
+    /// The other's messages after the last this account read, up to `last_id`.
+    pub unread: usize,
+}
+
+/// `POST /api/dm/read`'s body: the conversation is read up to the message `id`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct DirectReadRequest {
+    pub with: String,
+    pub id: u64,
+}
+
+/// A `dm-read` event: a device of this account read a conversation.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct DirectRead {
+    pub with: String,
+    /// The other's messages not read, up to the message `last_id`.
+    pub unread: usize,
+    pub last_id: u64,
 }
 
 /// An invitation to a game, from a friend.
@@ -239,6 +274,8 @@ pub struct FriendSettings {
     pub show_presence: bool,
     /// Friends may invite the account to games.
     pub accept_invites: bool,
+    /// A mail says when a friend writes while the account has no page open (Bingle's ADR 0169).
+    pub mail_messages: bool,
 }
 
 /// `POST /api/here`'s body: here, or (`false`) gone.
@@ -416,6 +453,8 @@ pub enum AccountEvent {
     Friends,
     /// A direct message, from a friend or sent by this account (from here or elsewhere).
     Message(DirectMessage),
+    /// A device of this account read a conversation.
+    Read(DirectRead),
     /// A call rings, or ends.
     Call(DirectCall),
     /// A WebRTC message of a call.
@@ -445,6 +484,7 @@ impl AccountEvent {
             },
             "friends" => AccountEvent::Friends,
             "dm" => AccountEvent::Message(serde_json::from_value(env.data)?),
+            "dm-read" => AccountEvent::Read(serde_json::from_value(env.data)?),
             "dm-call" => AccountEvent::Call(serde_json::from_value(env.data)?),
             "dm-rtc" => AccountEvent::Signal(serde_json::from_value(env.data)?),
             other => AccountEvent::Other(other.to_string()),
@@ -2554,6 +2594,7 @@ mod tests {
         reads::<HereResponse>("POST /api/here");
         reads::<DirectMessage>("POST /api/dm");
         reads::<DirectHistory>("POST /api/dm/history");
+        reads::<DirectThreads>("POST /api/dm/threads");
         reads::<OkResponse>("POST /api/dm/call");
         reads::<OkResponse>("POST /api/dm/signal");
         reads::<RtcConfig>("GET /api/rtc/config");
@@ -2735,6 +2776,7 @@ mod tests {
                 mail_requests: false,
                 show_presence: true,
                 accept_invites: true,
+                mail_messages: true,
             }),
         );
         sends("POST /api/here", json(HereRequest { here: false }));
@@ -2787,6 +2829,14 @@ mod tests {
             "POST /api/dm/history",
             json(DirectHistoryRequest {
                 with: "addr".into(),
+                limit: 200,
+            }),
+        );
+        sends(
+            "POST /api/dm/read",
+            json(DirectReadRequest {
+                with: "addr".into(),
+                id: 7,
             }),
         );
         sends(
@@ -2877,7 +2927,10 @@ mod tests {
             }
         }
         acted_on.dedup();
-        assert_eq!(acted_on, ["ready", "dm", "dm-call", "dm-rtc", "friends"]);
+        assert_eq!(
+            acted_on,
+            ["ready", "dm", "dm-read", "dm-call", "dm-rtc", "friends"]
+        );
     }
 
     #[test]
