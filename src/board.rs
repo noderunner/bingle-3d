@@ -3320,6 +3320,9 @@ fn build_board(
     // Each seat's supply beside the board, for a game whose seats keep pieces to place.
     let mut supply: HashMap<String, Vec<SupplyPool>> = HashMap::new();
     let mut beside = 0.0f32;
+    // How far from the middle away from the player things beside the board reach: a supply on
+    // its own seat's side, at a table of more than two seats, and the seats' boards (below).
+    let mut far = 0.0f32;
     // How far to the first seat's left the supply reaches (the other seat's line, at its right).
     let mut left = edge.iter().fold(0.0f32, |l, p| l.max(-p.x));
     // The board's own side there, and the stretches of it the supply lies along (z).
@@ -3423,7 +3426,11 @@ fn build_board(
                     let half = Vec2::splat(stance.out.max(stance.along) / 2.0);
                     taken.push(Rect::from_center_half_size(t.translation.xz(), half));
                     beside = beside.max(t.translation.x.abs() + stance.out);
-                    if t.translation.x < 0.0 {
+                    if seats.len() > 2 {
+                        let z = t.translation.z;
+                        (front, far) = (front.max(z + half.y), far.max(half.y - z));
+                    }
+                    if t.translation.x < -board_left {
                         left = left.max(-t.translation.x + stance.out / 2.0);
                         let z = t.translation.z;
                         along_left.push((z - stance.along / 2.0, z + stance.along / 2.0));
@@ -3679,7 +3686,6 @@ fn build_board(
     }
     // A board of words before each seat, for a game whose look has them (`seat_boards.rs`):
     // beyond the board and whatever lies between it and its seat, and framed with them.
-    let mut far = 0.0f32;
     if let Some(said) = tools.look.and_then(|l| l.seat_boards.as_ref()) {
         let seats = &table.info.seats;
         let size = said.size();
@@ -3719,7 +3725,7 @@ fn build_board(
                 .map(|place| turned_box(place.0, size / 2.0, place.1)),
         );
         let reach = crate::seat_boards::reach(&places, size);
-        (front, beside, far) = (front.max(reach.0), beside.max(reach.1), reach.2);
+        (front, beside, far) = (front.max(reach.0), beside.max(reach.1), far.max(reach.2));
     }
     // A piece passing between the game's boards goes by portal where its look says, each
     // portal the shape of the position it opens on (a disc on a point).
@@ -11212,6 +11218,87 @@ tint = [0.7, 0.6, 0.4]
                 boards[0].1.translation.z > plain + 0.01,
                 "farther out than without"
             );
+        }
+
+        #[test]
+        fn at_more_than_two_seats_each_supply_lies_on_its_own_seats_side() {
+            // A made-up game of 3, 4 and 5 seats, each keeping stones and capstones to place,
+            // with a board of words before each seat.
+            use crate::net::api::PieceDef;
+            let look = Appearance::parse("games = [\"t-seats\"]\n[seat_boards]").unwrap();
+            for n in 3..=5 {
+                let mut table = seated("t-seats", n);
+                table
+                    .info
+                    .pieces
+                    .extend(
+                        [("cap", "cap"), ("flat", "stone")].map(|(id, pool)| PieceDef {
+                            id: id.into(),
+                            pool: pool.into(),
+                            coverable: id == "flat",
+                            ..Default::default()
+                        }),
+                    );
+                table.info.reserves = [("stone", 9), ("cap", 1)]
+                    .map(|(k, v)| (k.to_string(), v))
+                    .into();
+                table.state.state.reserves = table
+                    .info
+                    .seats
+                    .iter()
+                    .map(|s| (s.color.clone(), serde_json::json!({"stone": 9, "cap": 1})))
+                    .collect::<serde_json::Map<_, _>>()
+                    .into();
+                let mut app = app();
+                app.insert_resource(Appearances(vec![look.clone()]));
+                app.world_mut().resource_mut::<WatchStatus>().table = Some(table.clone());
+                app.update();
+                let outline = app.world().resource::<BoardOutline>().0.clone();
+                let boards = seat_boards(&mut app);
+                assert_eq!(boards.len(), n);
+                let mut q = app.world_mut().query::<(&InSupply, &Transform)>();
+                let pieces: Vec<(InSupply, Vec2)> = q
+                    .iter(app.world())
+                    .map(|(s, t)| (s.clone(), t.translation.xz()))
+                    .collect();
+                assert_eq!(pieces.len(), n * 10, "{n} seats");
+                let share = std::f32::consts::PI / n as f32;
+                for (piece, at) in &pieces {
+                    let i = table
+                        .info
+                        .seats
+                        .iter()
+                        .position(|s| s.color == piece.color)
+                        .unwrap();
+                    let turn = std::f32::consts::TAU * i as f32 / n as f32;
+                    let back = Vec2::new(turn.sin(), turn.cos());
+                    let right = Vec2::new(turn.cos(), -turn.sin());
+                    // Within its own seat's share of the table round the middle: nearer its
+                    // seat's line than the lines half way to its neighbours.
+                    let (out, across) = (at.dot(back), at.dot(right));
+                    assert!(
+                        out > 0.0 && across.abs() < out * share.tan(),
+                        "{n} seats: {piece:?} at {at} is not on its own seat's side"
+                    );
+                    // Off the game's board, before it, and nearer it than its own seat's board.
+                    let near = outline.iter().fold(0.0f32, |z, p| z.max(p.dot(back)));
+                    assert!(out > near, "{n} seats: {piece:?} at {at} on the board");
+                    let board = boards[i].1.translation.xz();
+                    let board_near = board.dot(back) - crate::seat_boards::SIZE.y / 2.0;
+                    assert!(
+                        out < board_near,
+                        "{n} seats: {piece:?} beyond its seat's board"
+                    );
+                    // Beside its own seat's board, not another's: nearer its own than any.
+                    let mine = at.distance(board);
+                    for (j, (_, other, _)) in boards.iter().enumerate().filter(|(j, _)| *j != i) {
+                        assert!(
+                            at.distance(other.translation.xz()) > mine,
+                            "{n} seats: {piece:?} at {at} nearer seat {j}'s board than its own"
+                        );
+                    }
+                }
+            }
         }
 
         #[test]

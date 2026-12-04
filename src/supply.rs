@@ -1,6 +1,7 @@
 //! What each seat has left to place, beside the board: the pieces of its reserve (Tak's stones
 //! and capstones), in a line along the board's side at the seat's right hand, from its near
-//! corner. A flat piece stands on its edge, the line of them a low wall, unless the game's look
+//! corner. At more than two seats that side is the next seat's, so each seat's line lies on its
+//! own side instead, along the board's near edge and within its share of the table. A flat piece stands on its edge, the line of them a low wall, unless the game's look
 //! lays it flat (`Lie::Flat`: a tile whose face says what it is); a tall one (a capstone) stands
 //! upright, nearest the seat.
 //!
@@ -14,7 +15,7 @@
 //!
 //! Which pools, and the layout, have no Bevy in them.
 
-use std::f32::consts::{FRAC_PI_2, TAU};
+use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 use bevy::prelude::*;
 
@@ -165,14 +166,20 @@ pub fn line(pools: &[(Stance, usize)], run: f32) -> Vec<Vec<Vec2>> {
 }
 
 /// Seat `seat`'s (of `seats`) supply on the table: each pool's places, from [`line`], beside a
-/// board of this `outline`, along its side at the seat's right hand from the seat's near corner,
-/// each turned as its stance says. Seats sit round the table as `bowls::places` has them.
+/// board of this `outline`, each turned as its stance says. Seats sit round the table as
+/// `bowls::places` has them. Of one or two seats, along the board's side at the seat's right hand
+/// from the seat's near corner, where nobody sits. Of more, that side is the next seat's, so
+/// along the board's near edge before the seat, from its right hand to its left, in rows going
+/// out towards it ([`own_side`]).
 pub fn places(
     seat: usize,
     seats: usize,
     outline: &[Vec2],
     pools: &[(Stance, usize)],
 ) -> Vec<Vec<Transform>> {
+    if seats > 2 {
+        return own_side(seat, seats, outline, pools);
+    }
     let turn = TAU * seat as f32 / seats.max(1) as f32;
     let back = Vec2::new(turn.sin(), turn.cos());
     let right = Vec2::new(turn.cos(), -turn.sin());
@@ -186,6 +193,51 @@ pub fn places(
             at.into_iter()
                 .map(|p| {
                     let on = right * (side + GAP + p.x) + back * (near - p.y);
+                    Transform::from_xyz(on.x, stance.raise, on.y)
+                        .with_rotation(Quat::from_rotation_y(turn) * stance.turn)
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// A supply of a table of more than two seats: along the board's near edge before the seat, as
+/// long as the edge is but no wider than the seat's share of the table round its middle (the
+/// lines half way to its neighbours, as `seat_boards::places` has them, half a gap short), and
+/// so never before another seat. Each piece stands as it would on the seat's right, so what
+/// it takes along the line is how far it reaches out there, and the other way about.
+fn own_side(
+    seat: usize,
+    seats: usize,
+    outline: &[Vec2],
+    pools: &[(Stance, usize)],
+) -> Vec<Vec<Transform>> {
+    let turn = TAU * seat as f32 / seats as f32;
+    let back = Vec2::new(turn.sin(), turn.cos());
+    let right = Vec2::new(turn.cos(), -turn.sin());
+    let near = outline.iter().fold(0.0f32, |z, p| z.max(p.dot(back)));
+    let (lo, hi) = outline
+        .iter()
+        .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), p| {
+            (lo.min(p.dot(right)), hi.max(p.dot(right)))
+        });
+    let share = (near + GAP) * (PI / seats as f32).tan() - GAP / 2.0;
+    let run = (hi - lo).min(2.0 * share).max(0.0);
+    let crossed: Vec<(Stance, usize)> = pools
+        .iter()
+        .map(|(stance, count)| {
+            let mut crossed = *stance;
+            (crossed.along, crossed.out) = (stance.out, stance.along);
+            (crossed, *count)
+        })
+        .collect();
+    line(&crossed, run)
+        .into_iter()
+        .zip(pools)
+        .map(|(at, (stance, _))| {
+            at.into_iter()
+                .map(|p| {
+                    let on = back * (near + GAP + p.x) + right * (run / 2.0 - p.y);
                     Transform::from_xyz(on.x, stance.raise, on.y)
                         .with_rotation(Quat::from_rotation_y(turn) * stance.turn)
                 })
