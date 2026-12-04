@@ -286,18 +286,22 @@ Friends, direct messages and calls need a signed-in account (ADR 0105); a guest 
   (*Join* accepts and joins the game, as *Join* on the list does; *Decline*; *Dismiss* for news
   of one answered), requests in (*Accept*, *Decline*), friends with a dot for online (*Remove*,
   asked twice; *Invite* while this client has a seat in a game that has not started), requests
-  out (*Cancel*), a handle field to ask somebody, and the three settings (`show_presence`,
-  `accept_invites`, `mail_requests`). `--friends` opens it at start.
-- Direct messages. *Write* beside a friend opens the conversation in the panel (*Back to
-  friends* returns): what the server keeps (`POST /dm/history`: the last 200 of a pair, for two
-  hours), with messages arriving on the account's socket (`dm` events) as they are sent, from
-  either side and from anywhere the account is signed in; the socket's `ready` gives the
-  account's own address, which tells its messages from the friend's. A field (500 characters,
-  the server's limit) and Enter or *Send* write (`POST /dm`); a refusal is shown and the text
-  kept. A friend who cannot be reached (`can_write` false) is said to be away before writing.
-  The server keeps no record of what was read, so unread messages are those that arrived while
-  their conversation was not open; they count on *Write* (*Write · 2*) and in the closed panel's
-  *waiting*. `--talk HANDLE` opens a conversation at start.
+  out (*Cancel*), a handle field to ask somebody, and the four settings (`show_presence`,
+  `accept_invites`, `mail_requests`, `mail_messages`). `--friends` opens it at start.
+- Direct messages (`direct_messages.rs`; Bingle's ADRs 0168 and 0169; #203). *Write* beside a
+  friend, here or not, opens the conversation in a panel of its own under the friends panel,
+  which gives way to it (*Back to friends* returns). It is the game chat's list and field: the
+  latest 200 messages (`POST /dm/history`; no further back yet), read when it is opened and again
+  when the account's socket opens with one open, and what arrives on that socket (`dm` events),
+  from either side and from anywhere the account is signed in; the socket's `ready` gives the
+  account's own address, which tells its messages from the friend's. A refusal is shown and the
+  text kept. Somebody no longer a friend has no field. `--talk HANDLE` opens one at start.
+- What is unread is the server's count, the same on every device: `POST /dm/threads` each time the
+  socket opens, then the messages that arrive and `dm-read` events. A conversation is marked read
+  (`POST /dm/read`) while it shows and the window has the focus, so a client left open behind
+  other windows clears nothing elsewhere and stops no mail; in a headset, while the main screen
+  shows. Only friends on the list count. It shows on *Write* (*Write · 2*) and in the closed
+  panel's *waiting*. Nothing is kept on disk. Not built: translations, blocking.
 - A seat kept for a friend (Bingle's ADR 0107). Signed in, each seat of the new game form also
   offers the account's friends (`@bob`); a friend has one seat at most. The game is made with
   `reserved_seats`; the server then keeps it waiting for its creator's *Start* (the form shows

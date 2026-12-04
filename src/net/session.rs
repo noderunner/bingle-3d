@@ -35,6 +35,7 @@ use super::api::{
     CodeLoginRequest, LoginRequest, LogoutResponse, Me, SecondRequest, SessionTokenResponse,
 };
 use super::api::{DirectCallRequest, DirectSignalRequest, IceServer, RtcConfig};
+use super::api::{DirectReadRequest, DirectThread, DirectThreads};
 use super::api::{FriendBody, FriendSettings, FriendsList, HereRequest, HereResponse, OkResponse};
 use super::api::{VoicePeer, VoicePeers, VoiceRequest, VoiceSignalRequest};
 use super::server_url::{Scheme, ServerUrl, query_value};
@@ -185,6 +186,9 @@ pub struct Probe {
     /// Whether a guest a link's code took the place of is set aside for it.
     pub set_aside: bool,
 }
+
+/// The most messages the server gives of a conversation at once.
+const HISTORY_MOST: u32 = 200;
 
 pub struct Session {
     url: Result<ServerUrl, String>,
@@ -716,15 +720,36 @@ impl Session {
         self.as_me(&url, "POST", "/api/dm", Some(&body))
     }
 
-    /// What was said with an address (the server keeps the last 200 of a pair, for two hours).
+    /// The latest of what was said with an address, as many as the server gives at once.
     pub fn history(&mut self, with: &str) -> Result<Vec<DirectMessage>, Problem> {
         let url = self.url.clone().map_err(Problem::BadAddress)?;
         let body = serde_json::to_value(DirectHistoryRequest {
             with: with.to_string(),
+            limit: HISTORY_MOST,
         })
         .expect("a history request is JSON");
         let history: DirectHistory = self.as_me(&url, "POST", "/api/dm/history", Some(&body))?;
         Ok(history.messages)
+    }
+
+    /// The account's conversations, with how much of each is unread.
+    pub fn direct_threads(&mut self) -> Result<Vec<DirectThread>, Problem> {
+        let url = self.url.clone().map_err(Problem::BadAddress)?;
+        let body = serde_json::json!({});
+        let answer: DirectThreads = self.as_me(&url, "POST", "/api/dm/threads", Some(&body))?;
+        Ok(answer.threads)
+    }
+
+    /// Marks the conversation with an address read up to a message, for every device.
+    pub fn mark_read(&mut self, with: &str, id: u64) -> Result<(), Problem> {
+        let url = self.url.clone().map_err(Problem::BadAddress)?;
+        let body = serde_json::to_value(DirectReadRequest {
+            with: with.to_string(),
+            id,
+        })
+        .expect("a read request is JSON");
+        let _: OkResponse = self.as_me(&url, "POST", "/api/dm/read", Some(&body))?;
+        Ok(())
     }
 
     /// Rings a friend at their address (or answers them, when they rang first); with `join`
@@ -2755,13 +2780,13 @@ pub(crate) mod tests {
                 }
                 ("GET", "/api/friends") if signed_in => (
                     200,
-                    r#"{"friends":[{"name":"@bo","handle":"bo","address":"a","online":true,"can_write":true}],
+                    r#"{"friends":[{"name":"@bo","handle":"bo","address":"a","online":true,"can_call":true}],
                     "incoming":null,"outgoing":[],"invites":[{"room":"AB12CD","game":"Hex (7×7)","def":"hex-7","from":"@bo","status":"pending"}]}"#
                         .into(),
                 ),
                 ("PUT" | "GET", "/api/friends/settings") if signed_in => (
                     200,
-                    r#"{"mail_requests":false,"show_presence":false,"accept_invites":true}"#.into(),
+                    r#"{"mail_requests":false,"show_presence":false,"accept_invites":true,"mail_messages":true}"#.into(),
                 ),
                 ("POST", "/api/here") if signed_in => (200, r#"{"people":[]}"#.into()),
                 ("POST", "/api/dm") if signed_in => (
@@ -2772,6 +2797,11 @@ pub(crate) mod tests {
                     200,
                     r#"{"messages":[{"id":6,"from":"a","name":"bo","to":"me","text":"hi","at":"x"}]}"#.into(),
                 ),
+                ("POST", "/api/dm/threads") if signed_in => (
+                    200,
+                    r#"{"address":"me","threads":[{"with":"a","last_id":6,"last_at":"x","text":"hi","count":9,"unread":2}]}"#.into(),
+                ),
+                ("POST", "/api/dm/read") if signed_in => (200, r#"{"ok":true}"#.into()),
                 _ => inner(req),
             }
         }));
@@ -2806,6 +2836,7 @@ pub(crate) mod tests {
             mail_requests: false,
             show_presence: false,
             accept_invites: true,
+            mail_messages: true,
         };
         assert_eq!(s.friend_settings(Some(off)).unwrap(), off);
         s.here(true).unwrap();
@@ -2813,6 +2844,9 @@ pub(crate) mod tests {
         assert_eq!((sent_message.id, sent_message.text.as_str()), (7, "hello"));
         let history = s.history("a").unwrap();
         assert_eq!(history[0].name, "bo");
+        let threads = s.direct_threads().unwrap();
+        assert_eq!((threads[0].last_id, threads[0].unread), (6, 2));
+        s.mark_read("a", 6).unwrap();
 
         let seen = seen.lock().unwrap();
         let sent: Vec<(String, String, serde_json::Value)> = seen
@@ -2850,7 +2884,7 @@ pub(crate) mod tests {
                 (
                     "PUT".to_string(),
                     "/api/friends/settings".to_string(),
-                    json!({"mail_requests": false, "show_presence": false, "accept_invites": true})
+                    json!({"mail_requests": false, "show_presence": false, "accept_invites": true, "mail_messages": true})
                 ),
                 post("/api/here", json!({"here": true})),
             ],
@@ -2871,7 +2905,12 @@ pub(crate) mod tests {
             dm,
             [
                 ("/api/dm".to_string(), json!({"to": "a", "text": "hello"})),
-                ("/api/dm/history".to_string(), json!({"with": "a"})),
+                (
+                    "/api/dm/history".to_string(),
+                    json!({"with": "a", "limit": 200})
+                ),
+                ("/api/dm/threads".to_string(), json!({})),
+                ("/api/dm/read".to_string(), json!({"with": "a", "id": 6})),
             ],
             "a message is sent trimmed, to the friend's address"
         );

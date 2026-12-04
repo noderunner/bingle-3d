@@ -123,7 +123,7 @@ Read by hand from the screen's phrases:
   point as `٫`; Bingle's page leaves that to `Intl` (its `docs/languages.md:46-48`), which the client does not have.
 - **Times**: the clock (`clock.rs:57-66`: `4:05`, `1:02:09`, `"{d} d {h} h"`), the time controls offered
   (`new_game.rs:61-84`: `"5 min + 3 s"`, `"1 day a move"`), `"Trying again in {} s."` (`browser.rs:1347`),
-  `"read again every {} s."`, and `"Messages are kept for two hours."` (`friends.rs:846`, a number in words).
+  `"read again every {} s."`.
 - **Dates**: none. The client parses the server's RFC 3339 times (`clock.rs:68-`) and shows only durations.
 - **Lists**: handles joined by `" and "` (`lobby.rs:163-168`), drawn seats joined by `" and "` (`table.rs:296-300`),
   players joined by `" vs "` (`browser.rs:905-910`). Bingle's page uses `Intl.ListFormat` for these.

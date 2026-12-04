@@ -420,11 +420,12 @@ fn call_on_start(
     mut pending: ResMut<CallOnStart>,
     net: Res<Net>,
     friends: Res<crate::friends::Friends>,
+    direct: Res<crate::direct_messages::DirectMessages>,
     mut calling: ResMut<DirectCalling>,
 ) {
     let Some(handle) = &pending.0 else { return };
     // Who offers depends on this account's address, which its socket gives.
-    if friends.address.is_none() {
+    if direct.address().is_none() {
         return;
     }
     let Some(friend) = friends.list.as_ref().and_then(|l| {

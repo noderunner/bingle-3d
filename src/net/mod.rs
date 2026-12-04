@@ -41,9 +41,9 @@ use crate::pace::{CAP, Pace, Pacer, TIMED_CAP};
 use crate::play::{Outcome, Turn};
 use crate::table::{Step, Table};
 use api::{
-    AccountEvent, BotInfo, ChatLine, DirectCall, DirectMessage, DirectSignal, Event,
-    FriendSettings, FriendsList, GameInfo, GameSeat, GameState, IceServer, OpenGame, OwnGame,
-    Selections, VoiceEvent, VoicePeer,
+    AccountEvent, BotInfo, ChatLine, DirectCall, DirectMessage, DirectRead, DirectSignal,
+    DirectThread, Event, FriendSettings, FriendsList, GameInfo, GameSeat, GameState, IceServer,
+    OpenGame, OwnGame, Selections, VoiceEvent, VoicePeer,
 };
 use std::collections::BTreeMap;
 
@@ -376,6 +376,10 @@ pub enum Request {
     KeepChatSeen(u64),
     /// What was said with this address.
     Messages { with: String },
+    /// How much of each conversation is unread.
+    DirectThreads,
+    /// The conversation with this address is read up to this message.
+    MarkRead { with: String, id: u64 },
     /// Write to this address.
     Write { to: String, text: String },
     /// Ring a friend at this address, or answer them; with `join` false, hang up.
@@ -598,6 +602,7 @@ enum Reply {
         with: String,
         result: Result<Vec<DirectMessage>, Problem>,
     },
+    DirectThreads(Result<Vec<DirectThread>, Problem>),
     Written {
         to: String,
         result: Result<DirectMessage, Problem>,
@@ -632,6 +637,8 @@ enum Reply {
     MayGlobal(Result<bool, Problem>),
     /// A message arrived on the account's socket.
     Message(Box<DirectMessage>),
+    /// A device of this account read a conversation.
+    DirectRead(DirectRead),
     /// A call was rung, answered or hung up (`join`), or why not.
     Called {
         to: String,
@@ -1036,6 +1043,7 @@ impl AccountLink {
                 }
                 Ok(AccountEvent::Ready { address }) => Some(Reply::AccountAddress(address)),
                 Ok(AccountEvent::Message(message)) => Some(Reply::Message(Box::new(message))),
+                Ok(AccountEvent::Read(read)) => Some(Reply::DirectRead(read)),
                 Ok(AccountEvent::Call(call)) => Some(Reply::CallEvent(call)),
                 Ok(AccountEvent::Signal(signal)) => Some(Reply::CallSignal(Box::new(signal))),
                 Ok(AccountEvent::Other(_)) => None,
@@ -1431,6 +1439,14 @@ fn handle(
             result: session.history(&with),
             with,
         }),
+        Request::DirectThreads => Some(Reply::DirectThreads(session.direct_threads())),
+        Request::MarkRead { with, id } => {
+            // Lost, it is marked again once the socket has opened again.
+            if let Err(problem) = session.mark_read(&with, id) {
+                warn!("marking messages read: {}", problem.message());
+            }
+            None
+        }
         Request::Write { to, text } => Some(Reply::Written {
             result: session.write(&to, &text),
             to,
@@ -1749,6 +1765,12 @@ type Beside<'w> = (
     Option<ResMut<'w, LookBack>>,
 );
 
+/// What is said outside a game: the global chat, and with friends.
+type Talking<'w> = (
+    Option<ResMut<'w, crate::global_chat::GlobalChat>>,
+    Option<ResMut<'w, crate::direct_messages::DirectMessages>>,
+);
+
 #[allow(clippy::too_many_arguments)]
 pub fn poll_network(
     net: Res<Net>,
@@ -1765,7 +1787,7 @@ pub fn poll_network(
     mut update: Option<ResMut<crate::update::panel::UpdateState>>,
     (mut paced, pace): (Option<ResMut<Paced>>, Option<Res<MovePace>>),
     (mut again, mut chat, mut back): Beside,
-    mut global: Option<ResMut<crate::global_chat::GlobalChat>>,
+    (mut global, mut direct): Talking,
 ) {
     let pace = pace.map_or(Pace::Off, |p| p.0);
     let on_login = screen.as_deref() == Some(&Screen::Login);
@@ -2071,17 +2093,31 @@ pub fn poll_network(
                 }
             },
             Ok(Reply::AccountAddress(address)) => {
-                if friends.address.as_ref() != Some(&address) {
-                    friends.address = Some(address);
+                if let Some(direct) = direct.as_mut() {
+                    direct.ready(&net, address);
                 }
             }
-            Ok(Reply::Messages { with, result }) => match result {
-                Ok(messages) => friends.history(&with, messages),
-                Err(problem) => {
+            Ok(Reply::Messages { with, result }) => {
+                if let Err(problem) = &result {
                     warn!("reading the messages: {}", problem.message());
-                    friends.problem = Some(problem);
                 }
+                if let Some(direct) = direct.as_mut() {
+                    direct.history(&with, result);
+                }
+            }
+            Ok(Reply::DirectThreads(result)) => match result {
+                Ok(threads) => {
+                    if let Some(direct) = direct.as_mut() {
+                        direct.threads(threads);
+                    }
+                }
+                Err(problem) => warn!("reading what is unread: {}", problem.message()),
             },
+            Ok(Reply::DirectRead(read)) => {
+                if let Some(direct) = direct.as_mut() {
+                    direct.read_elsewhere(&net, read);
+                }
+            }
             Ok(Reply::Chat { room, result }) => {
                 if let Some(chat) = chat.as_mut().filter(|c| c.is_in(&room)) {
                     chat.read(result);
@@ -2117,8 +2153,16 @@ pub fn poll_network(
                     global.may(result);
                 }
             }
-            Ok(Reply::Written { to, result }) => friends.written(&to, result),
-            Ok(Reply::Message(message)) => friends.received(*message),
+            Ok(Reply::Written { to, result }) => {
+                if let Some(direct) = direct.as_mut() {
+                    direct.written(&to, result);
+                }
+            }
+            Ok(Reply::Message(message)) => {
+                if let Some(direct) = direct.as_mut() {
+                    direct.received(*message);
+                }
+            }
             Ok(Reply::Called { to, join, result }) => {
                 if let Err(problem) = &result {
                     warn!("the call: {}", problem.message());
@@ -2126,7 +2170,8 @@ pub fn poll_network(
                 call.called(&net, &to, join, result);
             }
             Ok(Reply::IceServers(result)) => {
-                call.ice_servers(&net, friends.address.as_deref(), result)
+                let me = direct.as_ref().and_then(|d| d.address());
+                call.ice_servers(&net, me, result)
             }
             Ok(Reply::CallEvent(event)) => call.event(&net, event),
             Ok(Reply::CallSignal(signal)) => call.signal(*signal),
