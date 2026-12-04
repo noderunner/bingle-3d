@@ -1456,7 +1456,8 @@ mod tests {
                     beat.beat();
                     if let Ok(link) = links.recv_timeout(Duration::from_millis(50)) {
                         println!("received {}", link.room);
-                        return;
+                        // It runs on until it is killed: a process that ends here may end
+                        // before the accepting thread has answered (#209).
                     }
                 }
             }
