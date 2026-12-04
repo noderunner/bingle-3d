@@ -42,6 +42,7 @@ use bevy::picking::Pickable;
 use bevy::picking::mesh_picking::ray_cast::SimplifiedMesh;
 use bevy::prelude::*;
 
+use crate::action_panel::PanelAim;
 use crate::appearance::{self, Appearance, Appearances, Mark, PieceLook, PlayOn, Stands};
 use crate::areas::{self, Canvas};
 use crate::assets;
@@ -116,7 +117,8 @@ impl Plugin for BoardPlugin {
                         resource_changed::<WatchStatus>
                             .or_eager(resource_changed::<Hovering>)
                             .or_eager(resource_changed::<ShowLegalMoves>)
-                            .or_eager(resource_changed::<LineAim>),
+                            .or_eager(resource_changed::<LineAim>)
+                            .or_eager(resource_changed::<PanelAim>),
                     ),
                     hold_dragged
                         .run_if(resource_changed::<Drag>.or_eager(resource_changed::<WatchStatus>)),
@@ -147,6 +149,7 @@ impl Plugin for BoardPlugin {
             .init_resource::<BoardOutline>()
             .init_resource::<SideAim>()
             .init_resource::<LineAim>()
+            .init_resource::<PanelAim>()
             .init_resource::<ShowLegalMoves>();
     }
 }
@@ -4249,13 +4252,19 @@ fn line_aim(
 }
 
 /// Lights the cells a click would be taken on (when the player wants that, always while a piece
-/// is in hand, and always towards a selection of an action the game's look lights), and shows the move being built: each piece it moves, lifted over where it
+/// is in hand, always towards a selection of an action the game's look lights, and those the
+/// action panel points at), and shows the move being built: each piece it moves, lifted over where it
 /// stands or put down; and what it puts down new, see-through. What it aims is shown only
 /// see-through where the pointer is, and nothing is held for it.
 fn show_turn(
     mut commands: Commands,
     watch: Res<WatchStatus>,
-    (hovering, legal, line): (Res<Hovering>, Res<ShowLegalMoves>, Res<LineAim>),
+    (hovering, legal, line, panel): (
+        Res<Hovering>,
+        Res<ShowLegalMoves>,
+        Res<LineAim>,
+        Res<PanelAim>,
+    ),
     roots: Query<(Entity, &Kit), With<BoardRoot>>,
     cells: Query<LitCell>,
     mut pieces: Query<TurnPiece>,
@@ -4273,9 +4282,11 @@ fn show_turn(
     let standing_in = crate::play::standing_in(&watch);
     let lit = legal.0 || turn.is_some_and(Turn::holding);
     // What the look always lights is lit whatever the player's setting, and what stands in for it.
-    let always = turn
+    let mut always = turn
         .map(|t| t.targets_of(&kit.always_lit))
         .unwrap_or_default();
+    // What the action panel points at (an icon under the pointer, or the one chosen).
+    always.extend(panel.0.iter().cloned());
     // Where a tile in hand would go is shown by the tile, see-through (`show_tints`), not lit.
     let previewed = hovering
         .0

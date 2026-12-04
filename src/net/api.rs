@@ -884,6 +884,9 @@ pub struct ActionDef {
     /// between piles).
     #[serde(rename = "type", default)]
     pub kind: String,
+    /// What it does, in a few sentences, for a card shown while it is pointed at.
+    #[serde(default)]
+    pub hint: String,
 }
 
 /// A seat of a game definition.

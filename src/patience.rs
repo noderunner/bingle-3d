@@ -274,6 +274,7 @@ mod tests {
             id: "patience".into(),
             label: "Move".into(),
             kind: "patience".into(),
+            hint: String::new(),
         }];
         assert!(!plays(&info), "no cards");
         info.cards = Some(Default::default());

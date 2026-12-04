@@ -1013,7 +1013,11 @@ fn your_turn(
     if !hint.is_empty() {
         p.spawn(line(f.regular(14.0), colors::TEXT, &hint));
     }
-    let (choices, _) = on_panel(turn.panel_choices(), &drawn);
+    let (mut choices, _) = on_panel(turn.panel_choices(), &drawn);
+    // A game with an action panel has its actions there (`action_panel.rs`).
+    if crate::action_panel::has_panel(appearances, &table.info.id) {
+        choices.retain(|c| c.kind != "action");
+    }
     let can_go_back = turn.can_go_back();
     if choices.is_empty() && !can_go_back && !turn.can_play() && turn.stage != Stage::Failed {
         return;
@@ -1146,6 +1150,7 @@ mod tests {
                 id: "swap".into(),
                 label: "Swap sides".into(),
                 kind: "swap".into(),
+                hint: String::new(),
             }],
             goals: vec![],
             pieces: vec![],

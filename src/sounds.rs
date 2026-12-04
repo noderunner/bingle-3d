@@ -34,16 +34,22 @@ pub enum Cue {
     /// A piece captured, set down where its captor keeps what it took (a tray beside the
     /// board): several may follow one another, so it is softer still.
     Capture,
+    /// The pointer come onto something that may be chosen (an icon of the action panel): soft.
+    Point,
+    /// Something chosen that is not a piece (an icon of the action panel).
+    Choose,
 }
 
 impl Cue {
-    const ALL: [Cue; 6] = [
+    const ALL: [Cue; 8] = [
         Cue::Lift,
         Cue::Put,
         Cue::Play,
         Cue::Win,
         Cue::Lose,
         Cue::Capture,
+        Cue::Point,
+        Cue::Choose,
     ];
 
     /// The sound every game makes for it, unless its look gives another: synthesised by
@@ -56,6 +62,8 @@ impl Cue {
             Cue::Win => "sounds/cheer.ogg",
             Cue::Lose => "sounds/groan.ogg",
             Cue::Capture => "sounds/tock.ogg",
+            Cue::Point => "sounds/tick.ogg",
+            Cue::Choose => "sounds/tock.ogg",
         }
     }
 
@@ -74,6 +82,7 @@ impl Cue {
             Cue::Win => sounds.win.as_deref(),
             Cue::Lose => sounds.lose.as_deref(),
             Cue::Capture => sounds.capture.as_deref(),
+            Cue::Point | Cue::Choose => None,
         }
     }
 }
@@ -271,6 +280,18 @@ pub fn speed(cue: Cue, n: u32) -> f32 {
     const CAPTURES: [f32; 5] = [1.0, 1.05, 0.96, 1.03, 0.98];
     match cue {
         Cue::Capture => CAPTURES[n as usize % CAPTURES.len()],
+        // Higher than a piece picked up, so the two are not mistaken.
+        Cue::Point => 1.6,
+        _ => 1.0,
+    }
+}
+
+/// How loud `cue` is played, against its file: the pointer passing over what may be chosen is
+/// heard often, so quietly.
+pub fn loudness(cue: Cue) -> f32 {
+    match cue {
+        Cue::Point => 0.25,
+        Cue::Choose => 0.7,
         _ => 1.0,
     }
 }
@@ -292,7 +313,9 @@ fn play(
         commands.spawn((
             Name::new(format!("Sound of {cue:?}")),
             AudioPlayer::new(handle.clone()),
-            PlaybackSettings::DESPAWN.with_speed(speed(*cue, *played)),
+            PlaybackSettings::DESPAWN
+                .with_speed(speed(*cue, *played))
+                .with_volume(bevy::audio::Volume::Linear(loudness(*cue))),
         ));
     }
 }
@@ -398,11 +421,14 @@ mod tests {
                 assert_eq!(cue.file(look), cue.default_file());
             }
         }
-        // Each cue its own sound, and every default one the client has.
-        let files: std::collections::HashSet<_> =
-            Cue::ALL.iter().map(|c| c.default_file()).collect();
-        assert_eq!(files.len(), Cue::ALL.len());
-        assert!(files.iter().all(|f| assets::exists(f)));
+        // Each cue of the game its own sound, and every default one the client has. The action
+        // panel's two are sounds of those, played otherwise (`speed`, `loudness`).
+        let game = &Cue::ALL[..6];
+        let files: std::collections::HashSet<_> = game.iter().map(|c| c.default_file()).collect();
+        assert_eq!(files.len(), game.len());
+        assert!(Cue::ALL.iter().all(|c| assets::exists(c.default_file())));
+        assert_ne!(speed(Cue::Point, 0), speed(Cue::Lift, 0));
+        assert!(loudness(Cue::Point) < loudness(Cue::Choose));
     }
 
     #[test]

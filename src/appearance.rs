@@ -100,6 +100,10 @@
 //!   panel (a score, tricks taken).
 //! - `play.lit`: the actions whose selections' positions are always lit, whether the player
 //!   lights the legal moves or not (a ring that may be removed, on a table with no board).
+//! - `action_panel.icons`: a card of icons along the window's bottom for the actions a seat may
+//!   take (`action_panel.rs`): each the `actions` it stands for (by a selection's `action`), its
+//!   `picture`, and the piece a choice of it stands for where its selections name none
+//!   (`pieces`); the rest of what may be chosen is a tile with its label.
 //!
 //! - `format`: the format of appearance file it is written in ([`FORMAT`]), which a look a
 //!   server offers must say (`downloads.rs`): one written for a later format is left out.
@@ -150,7 +154,11 @@ use crate::net::api::SeatDef;
 ///   key.
 /// - 15: a piece's `picture` and `pictures` (2026-12-04): a client that reads only 14 would
 ///   refuse the keys.
-pub const FORMAT: u32 = 15;
+/// - 16: `[action_panel]` (2026-12-04): a client that reads only 15 would refuse the key.
+pub const FORMAT: u32 = 16;
+
+/// The most icons an action panel may have (`ActionPanelLook::icons`).
+pub const MOST_ICONS: usize = 16;
 
 /// The smallest and the largest a look may say a piece is, against its model
 /// (`PieceLook::size`): beyond them it is another model's work.
@@ -219,6 +227,8 @@ pub struct Appearance {
     pub markers: Option<MarkersLook>,
     /// A board of words lying in front of each seat (`seat_boards.rs`).
     pub seat_boards: Option<SeatBoardsLook>,
+    /// A card of icons for the actions a seat may take (`action_panel.rs`).
+    pub action_panel: Option<ActionPanelLook>,
     /// What the game's panel shows of each seat.
     #[serde(default)]
     pub panel: PanelLook,
@@ -362,6 +372,64 @@ impl SeatBoardsLook {
 pub struct PanelLook {
     #[serde(default)]
     pub counters: Vec<String>,
+}
+
+/// The action panel (`action_panel.rs`): a card along the window's bottom with an icon for each
+/// of these, in this order. An icon stands for the selections of some of the game's actions (by
+/// a selection's `action`, as `[play] lit`), which the server lists: the look says only which
+/// picture shows them, and nothing of what they do. What the panel offers that no icon stands for
+/// is a tile with the action's label.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ActionPanelLook {
+    #[serde(default)]
+    pub icons: Vec<ActionIcon>,
+}
+
+/// One icon of the action panel.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ActionIcon {
+    /// The actions whose selections it stands for (a selection's `action`).
+    pub actions: Vec<String>,
+    /// Its picture (PNG, JPEG or KTX2). Without one, each choice its selections start with is
+    /// an icon of its own on the panel, showing the piece it stands for; with one, a click shows
+    /// those choices beside it, when there are several.
+    pub picture: Option<String>,
+    /// The piece a choice stands for, by the choice's value, where its selections do not name
+    /// one: its picture (`PieceLook::picture`) is the choice's.
+    #[serde(default)]
+    pub pieces: BTreeMap<String, String>,
+}
+
+impl ActionPanelLook {
+    /// What is wrong with it.
+    fn problems(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        if self.icons.len() > MOST_ICONS {
+            out.push(format!(
+                "action_panel: {} icons, more than {MOST_ICONS}",
+                self.icons.len()
+            ));
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        for (n, icon) in self.icons.iter().enumerate() {
+            if icon.actions.is_empty() {
+                out.push(format!("action_panel: icon {} stands for no action", n + 1));
+            }
+            for action in &icon.actions {
+                if !seen.insert(action) {
+                    out.push(format!("action_panel: {action} has two icons"));
+                }
+            }
+            if let Some(file) = &icon.picture
+                && !assets::exists(file)
+            {
+                out.push(format!("action_panel: no picture {file}"));
+            }
+        }
+        out
+    }
 }
 
 /// How playing a seat is shown: the actions whose selections' positions are always lit (by
@@ -1262,6 +1330,9 @@ impl Appearance {
             out.extend(g.pictures.values_mut());
             out.extend(&mut g.covered);
         }
+        if let Some(p) = &mut self.action_panel {
+            out.extend(p.icons.iter_mut().filter_map(|i| i.picture.as_mut()));
+        }
         for m in self.materials.values_mut() {
             out.extend(
                 [&mut m.albedo, &mut m.normal, &mut m.arm]
@@ -1276,6 +1347,9 @@ impl Appearance {
     /// not have.
     pub fn problems(&self) -> Vec<String> {
         let mut out = Vec::new();
+        if let Some(panel) = &self.action_panel {
+            out.extend(panel.problems());
+        }
         if let Some(supply) = &self.supply
             && supply.counter.is_some() != supply.take.is_some()
         {
@@ -2480,13 +2554,73 @@ mod tests {
             albedo = "q"
             normal = "r"
             arm = "s"
+            [[action_panel.icons]]
+            actions = ["x"]
+            picture = "w"
+            [[action_panel.icons]]
+            actions = ["y"]
             "#,
         )
         .unwrap();
         let mut names: Vec<String> = look.files_mut().into_iter().map(|f| f.clone()).collect();
         names.sort();
-        let all: Vec<String> = "abcdefghijklnopqrstuv".chars().map(String::from).collect();
+        let all: Vec<String> = "abcdefghijklnopqrstuvw".chars().map(String::from).collect();
         assert_eq!(names, all);
+    }
+
+    /// An action panel's icons, in order, and what is wrong with one.
+    #[test]
+    fn an_action_panel_is_icons_for_actions() {
+        let look = Appearance::parse(
+            r#"games = ["g"]
+            [[action_panel.icons]]
+            actions = ["go"]
+            picture = "pictures/badges/no-such.png"
+            [[action_panel.icons]]
+            actions = ["recruit"]
+            pieces = { recruit = "worker" }"#,
+        )
+        .unwrap();
+        let panel = look.action_panel.as_ref().unwrap();
+        assert_eq!(panel.icons.len(), 2);
+        assert_eq!(panel.icons[0].actions, ["go"]);
+        assert_eq!(panel.icons[1].picture, None);
+        assert_eq!(panel.icons[1].pieces["recruit"], "worker");
+        assert_eq!(
+            look.problems(),
+            ["action_panel: no picture pictures/badges/no-such.png"]
+        );
+
+        let bad = Appearance::parse(
+            r#"games = ["g"]
+            [[action_panel.icons]]
+            actions = []
+            [[action_panel.icons]]
+            actions = ["a", "b"]
+            [[action_panel.icons]]
+            actions = ["b"]"#,
+        )
+        .unwrap();
+        assert_eq!(
+            bad.problems(),
+            [
+                "action_panel: icon 1 stands for no action",
+                "action_panel: b has two icons"
+            ]
+        );
+        let many = format!(
+            "games = [\"g\"]\n{}",
+            (0..=MOST_ICONS)
+                .map(|n| format!("[[action_panel.icons]]\nactions = [\"a{n}\"]\n"))
+                .collect::<String>()
+        );
+        let many = Appearance::parse(&many).unwrap();
+        assert!(
+            many.problems()[0].contains("more than 16"),
+            "{:?}",
+            many.problems()
+        );
+        assert!(Appearance::parse("[action_panel]\nicon = []").is_err());
     }
 
     /// A piece's picture is its color's where the look names one, and its own for any other.

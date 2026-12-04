@@ -1,0 +1,943 @@
+//! The action panel: a card along the window's bottom with an icon for each of the actions a
+//! seat may take, for a game whose look has `[action_panel]` (look format 16). Nothing here names
+//! a game: the look says which picture stands for which of the game's actions (by a selection's
+//! `action`), and the server, as ever, what may be selected and what each action is called.
+//!
+//! - **An icon** stands for the selections of its actions that the gestures made so far could
+//!   still become (`Turn::next_gestures`). What a click on it does depends on what comes next
+//!   towards them: one choice, which it makes (build a tower); several, which it shows in a row
+//!   over the panel, each the picture of the piece it stands for (call which beast); or a
+//!   click on the board (move: where from), whose positions it lights. With none of its
+//!   selections open it is faint, and a click does nothing.
+//! - **An icon with no picture** is the choices themselves, side by side on the panel, each the
+//!   picture of the piece it stands for (`ActionIcon::pieces` where its selections name none).
+//! - **Anything else the turn offers as a choice** that no icon stands for (an ability of a card,
+//!   Pass) is a tile with the action's label.
+//! - **The pointer over an icon** rims it in the paint of the seat being played and lights, on
+//!   the board, the positions its selections go to next ([`PanelAim`], which `board.rs` lights);
+//!   the card of words beside the pointer says the action's label and what it does (its
+//!   `hint`). An icon chosen (its row open, its positions lit, or its choice made) stays rimmed,
+//!   and its positions lit, until the move goes on.
+//! - It makes the sounds of the game's own: a soft tick as the pointer comes onto an icon that
+//!   may be chosen, and a tock as one is (`sounds::Cue`).
+//!
+//! The game's panel then offers no button for an action (`game_panel::your_turn`): pieces,
+//! counts, *Play* and *Back* stay there. [`shown`], what the panel shows of a turn, has no Bevy
+//! in it.
+
+use std::collections::{BTreeSet, HashMap};
+
+use bevy::picking::Pickable;
+use bevy::picking::hover::Hovered;
+use bevy::prelude::*;
+use bevy::ui_widgets::{Activate, Button, observe};
+
+use crate::appearance::{ActionPanelLook, Appearances};
+use crate::browser::colors;
+use crate::fonts::UiFonts;
+use crate::game_panel::{self, choice_label};
+use crate::hud::{BOTTOM_LINE_AT, BottomLine, BottomRight};
+use crate::net::api::{ActionDef, GameInfo, Gesture, LegalSelection};
+use crate::net::{Net, WatchStatus};
+use crate::play::{self, Outcome, Stage, Turn};
+use crate::sounds::Cue;
+use crate::words_card::{Say, Saying, Words};
+
+pub struct ActionPanelPlugin;
+
+impl Plugin for ActionPanelPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<PanelAim>()
+            .init_resource::<Opened>()
+            .init_resource::<Pictures>()
+            .init_resource::<Saying>()
+            .add_message::<Cue>()
+            .add_systems(Startup, spawn_bar)
+            .add_systems(
+                Update,
+                (forget, prefer, rebuild, style, aim, place)
+                    .chain()
+                    .before(crate::cursor::Sense),
+            )
+            .add_systems(Update, explain.in_set(Say));
+    }
+}
+
+/// Whether a game's look has an action panel.
+pub fn has_panel(appearances: &Appearances, game: &str) -> bool {
+    panel_of(appearances, game).is_some()
+}
+
+fn panel_of<'a>(appearances: &'a Appearances, game: &str) -> Option<&'a ActionPanelLook> {
+    appearances
+        .for_game(game)?
+        .action_panel
+        .as_ref()
+        .filter(|p| !p.icons.is_empty())
+}
+
+/// The positions the panel points at on the board, lit there whether the player lights the
+/// legal moves or not (`board::show_turn`).
+#[derive(Resource, Debug, Default, PartialEq)]
+pub struct PanelAim(pub BTreeSet<String>);
+
+/// Which icon the player opened (its choices shown, or its positions lit) towards the selection
+/// being made. Forgotten once a gesture is made, or the turn moves on.
+#[derive(Resource, Debug, Default)]
+struct Opened {
+    at: Option<At>,
+    icon: Option<usize>,
+}
+
+/// Where a turn stands: its room, the move it began at, the selections made and the gestures
+/// made towards the next.
+type At = (String, u64, usize, usize);
+
+/// What an icon or a tile is, for the hover card and the lit positions.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Key {
+    /// The look's icon of this place in its list.
+    Icon(usize),
+    /// A choice, by its value: one of an icon's, or a tile.
+    Choice(String),
+}
+
+/// What a click on an icon or a tile does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Press {
+    /// Nothing: none of its selections is open.
+    Nothing,
+    /// This gesture, made.
+    Make(Gesture),
+    /// The icon's choices, shown over the panel (or hidden again).
+    Open(usize),
+    /// The positions its selections start from, lit (or not).
+    Aim(usize),
+}
+
+/// An icon or a tile, as the panel shows it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Slot {
+    pub key: Key,
+    /// Its picture's file; a tile has none, and shows its label.
+    pub picture: Option<String>,
+    pub label: String,
+    /// What it does, for the hover card.
+    pub hint: String,
+    pub press: Press,
+    /// Chosen: its choices shown, its positions lit, or its choice made.
+    pub on: bool,
+    /// Where its selections go next on the board, lit while it is pointed at (or on).
+    pub aims: BTreeSet<String>,
+}
+
+/// What the panel shows.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Shown {
+    pub slots: Vec<Slot>,
+    /// The choices of the icon opened, in a row over the panel.
+    pub row: Vec<Slot>,
+}
+
+/// What the panel shows of `turn` (none: nobody's turn here, and every icon is faint): `look`'s
+/// icons, each for the next gestures its actions stand for, then a tile for each choice the
+/// game's panel would have offered as a button that no icon stands for. `open` is the icon the
+/// player opened; `picture`, a piece's picture file; `words`, the view's words for a choice.
+pub fn shown(
+    look: &ActionPanelLook,
+    info: &GameInfo,
+    turn: Option<&Turn>,
+    open: Option<usize>,
+    picture: &dyn Fn(&str) -> Option<String>,
+    words: &dyn Fn(&str) -> Option<String>,
+) -> Shown {
+    let next = turn.map(Turn::next_gestures).unwrap_or_default();
+    let n = turn.map_or(0, |t| t.gestures.len());
+    let started = n > 0;
+    let last_action = turn.and_then(|t| t.gestures.iter().rev().find(|g| g.kind == "action"));
+    // The selection made and shown, waiting for the player to play it: its icon stays chosen.
+    let waiting = turn
+        .filter(|t| t.stage == Stage::Ready)
+        .and_then(|t| t.made.last());
+    let mut claimed: Vec<Vec<(&LegalSelection, &Gesture)>> = vec![Vec::new(); look.icons.len()];
+    let mut rest: Vec<(&LegalSelection, &Gesture)> = Vec::new();
+    for (o, g) in &next {
+        match look
+            .icons
+            .iter()
+            .position(|i| i.actions.contains(&o.action))
+        {
+            Some(i) => claimed[i].push((o, g)),
+            None => rest.push((o, g)),
+        }
+    }
+    let mut out = Shown::default();
+    for (i, icon) in look.icons.iter().enumerate() {
+        let mine = &claimed[i];
+        let choices = distinct(mine.iter().map(|(_, g)| *g).filter(|g| g.kind == "action"));
+        // Every selection still open is one of its own, and a gesture towards them is made:
+        // its choice was made here, or a click on the board began one of its selections.
+        let made = started && !mine.is_empty() && mine.len() == next.len();
+        let ready = waiting.filter(|w| icon.actions.contains(&w.action));
+        let aims = aims(n, mine.iter().map(|(o, _)| *o));
+        let member = |g: &Gesture, on: bool| {
+            let piece = icon.pieces.get(&g.value).cloned().or_else(|| {
+                // Its selections' piece: those it leads to, or, once it is made, those left.
+                let pieces = distinct(
+                    mine.iter()
+                        .filter(|(_, h)| on || *h == g)
+                        .filter_map(|(o, _)| o.piece.as_ref()),
+                );
+                (pieces.len() == 1).then(|| pieces[0].clone())
+            });
+            let (label, hint) = said(info, &g.value, || choice_label(info, g));
+            Slot {
+                key: Key::Choice(g.value.clone()),
+                picture: piece.as_deref().and_then(picture),
+                label,
+                hint,
+                press: if on {
+                    Press::Nothing
+                } else {
+                    Press::Make(g.clone())
+                },
+                on,
+                aims: self::aims(n, mine.iter().filter(|(_, h)| *h == g).map(|(o, _)| *o)),
+            }
+        };
+        let Some(file) = &icon.picture else {
+            // Its choices themselves, side by side; the one made stays, chosen.
+            for g in &choices {
+                out.slots.push(member(g, false));
+            }
+            if made
+                && choices.is_empty()
+                && let Some(g) = last_action
+            {
+                let mut slot = member(g, true);
+                slot.aims = aims.clone();
+                out.slots.push(slot);
+            }
+            if let Some(w) = ready
+                && let Some(g) = w.gestures.iter().find(|g| g.kind == "action")
+            {
+                let mut slot = member(g, true);
+                if slot.picture.is_none() {
+                    slot.picture = w.piece.as_deref().and_then(picture);
+                }
+                out.slots.push(slot);
+            }
+            continue;
+        };
+        let clicks = mine.iter().any(|(_, g)| g.is_pos());
+        let press = if made || mine.is_empty() {
+            Press::Nothing
+        } else if choices.len() == 1 && !clicks {
+            Press::Make(choices[0].clone())
+        } else if !choices.is_empty() {
+            Press::Open(i)
+        } else if clicks {
+            Press::Aim(i)
+        } else {
+            Press::Nothing
+        };
+        let opened = open == Some(i) && matches!(press, Press::Open(_) | Press::Aim(_));
+        if opened && matches!(press, Press::Open(_)) {
+            out.row = choices.iter().map(|g| member(g, false)).collect();
+        }
+        let first = icon.actions.first().map_or("", String::as_str);
+        let (label, hint) = said(info, first, || capital(first));
+        out.slots.push(Slot {
+            key: Key::Icon(i),
+            picture: Some(file.clone()),
+            label,
+            hint,
+            press,
+            on: made || opened || ready.is_some(),
+            aims,
+        });
+    }
+    let offered = turn.map(Turn::panel_choices).unwrap_or_default();
+    let tiles = distinct(
+        rest.iter()
+            .map(|(_, g)| *g)
+            .filter(|g| g.kind == "action" && offered.contains(g)),
+    );
+    for g in tiles {
+        let (label, hint) = said(info, &g.value, || {
+            words(&g.value).unwrap_or_else(|| choice_label(info, g))
+        });
+        out.slots.push(Slot {
+            key: Key::Choice(g.value.clone()),
+            picture: None,
+            label,
+            hint,
+            press: Press::Make(g.clone()),
+            on: false,
+            aims: aims(n, rest.iter().filter(|(_, h)| *h == g).map(|(o, _)| *o)),
+        });
+    }
+    out
+}
+
+/// Each one once, in the order first met.
+fn distinct<'a, T: PartialEq + 'a>(all: impl Iterator<Item = &'a T>) -> Vec<&'a T> {
+    let mut out: Vec<&T> = Vec::new();
+    for t in all {
+        if !out.contains(&t) {
+            out.push(t);
+        }
+    }
+    out
+}
+
+/// Where these selections go next on the board, after the `n` gestures made: the first click
+/// on a position each still wants.
+fn aims<'a>(n: usize, of: impl Iterator<Item = &'a LegalSelection>) -> BTreeSet<String> {
+    of.filter_map(|o| {
+        o.gestures
+            .get(n..)?
+            .iter()
+            .find(|g| g.is_pos())
+            .map(|g| g.value.clone())
+    })
+    .collect()
+}
+
+/// An action's label and what it does, as the game says (by its id), or `otherwise` and
+/// nothing.
+fn said(info: &GameInfo, id: &str, otherwise: impl FnOnce() -> String) -> (String, String) {
+    match info.actions.iter().find(|a: &&ActionDef| a.id == id) {
+        Some(a) => (a.label.clone(), a.hint.clone()),
+        None => (otherwise(), String::new()),
+    }
+}
+
+/// A word with its first letter a capital.
+fn capital(word: &str) -> String {
+    let mut c = word.chars();
+    match c.next() {
+        Some(first) => first.to_uppercase().chain(c).collect(),
+        None => String::new(),
+    }
+}
+
+/// How large an icon is, how far apart, and the room round them, in logical pixels.
+const ICON: f32 = 64.0;
+const GAP: f32 = 8.0;
+const PAD: f32 = 8.0;
+/// How far over the line along the window's bottom the panel stands.
+const OVER_LINE: f32 = 10.0;
+/// How far from the window's right edge the rows in its bottom right corner are.
+const CORNER_AT: f32 = 12.0;
+
+/// The panel: a strip across the window, holding the row of an icon's choices and the card of
+/// icons, centred in the room the game's panel leaves.
+#[derive(Component)]
+struct ActionBar;
+
+/// An icon or a tile on the panel, and how it is drawn.
+#[derive(Component, Debug, Clone)]
+struct SlotOf {
+    label: String,
+    hint: String,
+    press: Press,
+    on: bool,
+    aims: BTreeSet<String>,
+    /// The paint of the seat being played, in which it is rimmed.
+    paint: Color,
+}
+
+impl SlotOf {
+    fn live(&self) -> bool {
+        self.press != Press::Nothing
+    }
+}
+
+/// The icons' pictures, by file, each loaded once.
+#[derive(Resource, Default)]
+struct Pictures(HashMap<String, Handle<Image>>);
+
+fn spawn_bar(mut commands: Commands) {
+    commands.spawn((
+        Name::new("Action panel"),
+        ActionBar,
+        crate::login::MainOnly,
+        // The strip itself is no target: the table is clicked through it beside the cards.
+        Pickable::IGNORE,
+        Node {
+            display: Display::None,
+            position_type: PositionType::Absolute,
+            left: px(game_panel::WIDTH + 2.0 * game_panel::MARGIN),
+            right: px(game_panel::MARGIN),
+            bottom: px(BOTTOM_LINE_AT + 30.0),
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::Center,
+            row_gap: px(GAP),
+            ..default()
+        },
+    ));
+}
+
+/// Forgets the icon opened once a gesture is made or the turn moves on.
+fn forget(watching: Res<WatchStatus>, mut opened: ResMut<Opened>) {
+    let at = watching
+        .table
+        .as_ref()
+        .zip(watching.turn.as_ref())
+        .map(|(t, turn)| {
+            (
+                t.room_code.clone(),
+                turn.asked_at,
+                turn.made.len(),
+                turn.gestures.len(),
+            )
+        });
+    if opened.at != at {
+        opened.at = at;
+        opened.icon = None;
+    }
+}
+
+/// Tells the turn which actions the icon opened stands for, so that a click on the board that
+/// could begin several selections begins one of theirs (move chosen, a click on an area where a
+/// tower could also be built moves from it).
+fn prefer(mut watching: ResMut<WatchStatus>, opened: Res<Opened>, appearances: Res<Appearances>) {
+    let wanted = (|| {
+        let table = watching.table.as_ref()?;
+        let look = panel_of(&appearances, &table.info.id)?;
+        Some(look.icons.get(opened.icon?)?.actions.clone())
+    })()
+    .unwrap_or_default();
+    // The turn reads it on the next click: nothing to draw again.
+    if let Some(turn) = watching.bypass_change_detection().turn.as_mut()
+        && turn.prefer != wanted
+    {
+        turn.prefer = wanted;
+    }
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a Bevy system takes what it reads as parameters"
+)]
+fn rebuild(
+    mut commands: Commands,
+    watching: Res<WatchStatus>,
+    appearances: Res<Appearances>,
+    opened: Res<Opened>,
+    fonts: Res<UiFonts>,
+    server: Res<AssetServer>,
+    mut pictures: ResMut<Pictures>,
+    bar: Single<(Entity, &mut Node), With<ActionBar>>,
+    mut before: Local<Option<(Shown, Color)>>,
+) {
+    let (bar, mut node) = bar.into_inner();
+    let now = (|| {
+        if !watching.is_watching() {
+            return None;
+        }
+        let table = watching.table.as_ref()?;
+        let look = panel_of(&appearances, &table.info.id)?;
+        let seat = table.yours().filter(|_| !table.finished())?;
+        let game = &table.info.id;
+        let color = seat.color.clone();
+        let paint = appearances.seat_paint(game, &color, seat.seat);
+        let turn = watching.turn.as_ref();
+        let picture = |piece: &str| {
+            appearances
+                .piece_picture(game, piece, &color)
+                .map(str::to_string)
+        };
+        let words = |value: &str| table.state.state.choice_words(value).map(str::to_string);
+        let shown = shown(look, &table.info, turn, opened.icon, &picture, &words);
+        Some((shown, paint))
+    })();
+    if *before == now {
+        return;
+    }
+    let display = if now.is_some() {
+        Display::Flex
+    } else {
+        Display::None
+    };
+    if node.display != display {
+        node.display = display;
+    }
+    let f = &*fonts;
+    let mut picture = |file: &str| {
+        pictures
+            .0
+            .entry(file.to_string())
+            .or_insert_with(|| server.load(crate::assets::path(file)))
+            .clone()
+    };
+    commands
+        .entity(bar)
+        .despawn_related::<Children>()
+        .with_children(|p| {
+            let Some((shown, paint)) = &now else {
+                return;
+            };
+            for row in [&shown.row, &shown.slots] {
+                if row.is_empty() {
+                    continue;
+                }
+                p.spawn((
+                    Node {
+                        flex_wrap: FlexWrap::Wrap,
+                        justify_content: JustifyContent::Center,
+                        column_gap: px(GAP),
+                        row_gap: px(GAP),
+                        padding: UiRect::all(px(PAD)),
+                        border_radius: BorderRadius::all(px(12)),
+                        ..default()
+                    },
+                    BackgroundColor(colors::PANEL),
+                ))
+                .with_children(|card| {
+                    for slot in row {
+                        spawn_slot(card, f, slot, *paint, &mut picture);
+                    }
+                });
+            }
+        });
+    *before = now;
+}
+
+/// An icon (its picture) or a tile (its label in a box as tall as an icon).
+fn spawn_slot(
+    card: &mut ChildSpawnerCommands,
+    f: &UiFonts,
+    slot: &Slot,
+    paint: Color,
+    picture: &mut dyn FnMut(&str) -> Handle<Image>,
+) {
+    let of = SlotOf {
+        label: slot.label.clone(),
+        hint: slot.hint.clone(),
+        press: slot.press.clone(),
+        on: slot.on,
+        aims: slot.aims.clone(),
+        paint,
+    };
+    let live = of.live();
+    let (border, background, shadow) = looks(&of, false);
+    let mut node = Node {
+        height: px(ICON),
+        min_width: px(ICON),
+        border: UiRect::all(px(2)),
+        border_radius: BorderRadius::all(px(10)),
+        justify_content: JustifyContent::Center,
+        align_items: AlignItems::Center,
+        ..default()
+    };
+    if slot.picture.is_some() {
+        node.width = px(ICON);
+    } else {
+        node.max_width = px(ICON * 2.5);
+        node.padding = UiRect::axes(px(10), px(4));
+    }
+    let mut e = card.spawn((
+        Name::new(format!("Action: {}", slot.label)),
+        of,
+        Hovered::default(),
+        node,
+        BorderColor::all(border),
+        BackgroundColor(background),
+        shadow,
+    ));
+    if live {
+        e.insert((Button, observe(on_press)));
+    }
+    e.with_children(|s| match &slot.picture {
+        Some(file) => {
+            s.spawn((
+                Node {
+                    width: percent(100),
+                    height: percent(100),
+                    ..default()
+                },
+                ImageNode::new(picture(file))
+                    .with_color(Color::WHITE.with_alpha(if live || slot.on { 1.0 } else { 0.3 })),
+                Pickable::IGNORE,
+            ));
+        }
+        None => {
+            s.spawn((
+                Text::new(slot.label.clone()),
+                f.semibold(13.0),
+                TextColor(if live { colors::TEXT } else { colors::MUTED }),
+                TextLayout::justify(Justify::Center),
+                Pickable::IGNORE,
+            ));
+        }
+    });
+}
+
+/// How an icon is drawn: its rim, its ground and its glow. In the seat's paint when it is
+/// pointed at and may be chosen, or chosen.
+fn looks(of: &SlotOf, hovered: bool) -> (Color, Color, BoxShadow) {
+    let lit = of.on || (hovered && of.live());
+    let glow = if lit {
+        of.paint.with_alpha(if of.on { 0.9 } else { 0.7 })
+    } else {
+        Color::NONE
+    };
+    let shadow = BoxShadow::new(glow, px(0), px(0), px(2), px(14));
+    match (lit, of.live()) {
+        (true, _) => (
+            of.paint,
+            of.paint.with_alpha(if of.on { 0.40 } else { 0.25 }),
+            shadow,
+        ),
+        (false, true) => (colors::BORDER_HOVER, colors::CARD, shadow),
+        (false, false) => (colors::BORDER, Color::NONE, shadow),
+    }
+}
+
+type HoverChanged = Or<(Changed<Hovered>, Added<SlotOf>)>;
+
+/// Draws an icon pointed at, and sounds as the pointer comes onto one that may be chosen.
+fn style(
+    mut slots: Query<
+        (
+            &SlotOf,
+            &Hovered,
+            &mut BorderColor,
+            &mut BackgroundColor,
+            &mut BoxShadow,
+        ),
+        HoverChanged,
+    >,
+    mut cues: MessageWriter<Cue>,
+) {
+    for (of, hovered, mut border, mut background, mut shadow) in &mut slots {
+        let (b, g, s) = looks(of, hovered.get());
+        *border = BorderColor::all(b);
+        background.0 = g;
+        *shadow = s;
+        if hovered.get() && of.live() {
+            cues.write(Cue::Point);
+        }
+    }
+}
+
+/// What the panel points at on the board: what the icon under the pointer would choose, else
+/// what the icons chosen did.
+fn aim(slots: Query<(&SlotOf, &Hovered)>, mut lit: ResMut<PanelAim>) {
+    let pointed = slots
+        .iter()
+        .find(|(of, hovered)| hovered.get() && of.live())
+        .map(|(of, _)| of.aims.clone());
+    let wanted = pointed.unwrap_or_else(|| {
+        slots
+            .iter()
+            .filter(|(of, _)| of.on)
+            .flat_map(|(of, _)| of.aims.iter().cloned())
+            .collect()
+    });
+    if lit.0 != wanted {
+        lit.0 = wanted;
+    }
+}
+
+/// The card of words for the icon under the pointer: the action's label and what it does.
+fn explain(slots: Query<(&SlotOf, &Hovered)>, mut saying: ResMut<Saying>) {
+    if let Some((of, _)) = slots.iter().find(|(_, h)| h.get()) {
+        saying.0 = Some(Words::plain(of.label.clone(), of.hint.clone()));
+    }
+}
+
+/// Keeps the panel over the line along the window's bottom, however tall that is, and clear
+/// of the rows of buttons in the window's bottom right corner, however wide they are.
+fn place(
+    lines: Query<&ComputedNode, With<BottomLine>>,
+    corner: Query<(&ComputedNode, &InheritedVisibility), With<BottomRight>>,
+    bar: Single<&mut Node, With<ActionBar>>,
+) {
+    let line = lines
+        .iter()
+        .map(|c| BOTTOM_LINE_AT + c.size().y * c.inverse_scale_factor())
+        .fold(BOTTOM_LINE_AT, f32::max);
+    let widest = corner
+        .iter()
+        .filter(|(_, seen)| seen.get())
+        .map(|(c, _)| c.size().x * c.inverse_scale_factor())
+        .fold(0.0, f32::max);
+    let bottom = px(line + OVER_LINE);
+    let right = px(CORNER_AT + widest + GAP);
+    let mut node = bar.into_inner();
+    if node.bottom != bottom {
+        node.bottom = bottom;
+    }
+    if node.right != right {
+        node.right = right;
+    }
+}
+
+fn on_press(
+    activate: On<Activate>,
+    slots: Query<&SlotOf>,
+    net: Res<Net>,
+    mut watching: ResMut<WatchStatus>,
+    mut opened: ResMut<Opened>,
+    mut cues: MessageWriter<Cue>,
+) {
+    let Ok(of) = slots.get(activate.entity) else {
+        return;
+    };
+    match &of.press {
+        Press::Make(g) => {
+            if play::gesture(&net, &mut watching, g) != Outcome::Ignored {
+                cues.write(Cue::Choose);
+            }
+        }
+        Press::Open(i) | Press::Aim(i) => {
+            opened.icon = if opened.icon == Some(*i) {
+                None
+            } else {
+                Some(*i)
+            };
+            cues.write(Cue::Choose);
+        }
+        Press::Nothing => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::appearance::ActionIcon;
+    use crate::net::api::Selections;
+
+    fn act(value: &str) -> Gesture {
+        Gesture {
+            kind: "action".into(),
+            value: value.into(),
+        }
+    }
+
+    fn sel(action: &str, piece: Option<&str>, gestures: Vec<Gesture>) -> LegalSelection {
+        LegalSelection {
+            notation: format!("{action}{gestures:?}"),
+            action: action.into(),
+            piece: piece.map(String::from),
+            gestures,
+            ..Default::default()
+        }
+    }
+
+    /// A game of areas: a unit moved from where it stands, a tower built, a beast called to a
+    /// den, a worker hired, and a pass.
+    fn turn() -> Turn {
+        let pos = Gesture::pos;
+        let mut turn = Turn::new(1);
+        turn.answered(Selections {
+            seat: 1,
+            ply: 4,
+            made: vec![],
+            options: vec![
+                sel(
+                    "go",
+                    Some("worker"),
+                    vec![pos("a"), Gesture::piece("worker"), pos("b")],
+                ),
+                sel(
+                    "go",
+                    Some("worker"),
+                    vec![pos("d"), Gesture::piece("worker"), pos("b")],
+                ),
+                sel("build", None, vec![act("build"), pos("a")]),
+                sel("build", None, vec![act("build"), pos("c")]),
+                sel("call", Some("imp"), vec![act("call-imp"), pos("g")]),
+                sel("call", Some("ogre"), vec![act("call-ogre"), pos("g")]),
+                sel("hire", None, vec![act("hire"), pos("a")]),
+                sel("hire", Some("captain"), vec![act("hire-captain"), pos("a")]),
+                sel("pass", None, vec![act("pass")]),
+            ],
+            complete: false,
+            may_end: false,
+            state: None,
+        });
+        turn
+    }
+
+    fn look() -> ActionPanelLook {
+        let icon = |actions: &[&str], picture: Option<&str>| ActionIcon {
+            actions: actions.iter().map(|a| a.to_string()).collect(),
+            picture: picture.map(String::from),
+            pieces: Default::default(),
+        };
+        let mut hire = icon(&["hire"], None);
+        hire.pieces.insert("hire".into(), "worker".into());
+        ActionPanelLook {
+            icons: vec![
+                icon(&["go"], Some("move.png")),
+                hire,
+                icon(&["call"], Some("call.png")),
+                icon(&["build"], Some("tower.png")),
+                icon(&["raid"], Some("raid.png")),
+            ],
+        }
+    }
+
+    fn info() -> GameInfo {
+        let mut info = GameInfo::default();
+        let def = |id: &str, label: &str, hint: &str| ActionDef {
+            id: id.into(),
+            label: label.into(),
+            kind: "ruleset".into(),
+            hint: hint.into(),
+        };
+        info.actions = vec![
+            def("build", "Build a Tower", "Put up a tower."),
+            def("call", "Call a Beast", ""),
+            def("call-imp", "Call an Imp", "A small one."),
+            def("pass", "Pass", "Do nothing."),
+        ];
+        info
+    }
+
+    fn show(turn: Option<&Turn>, open: Option<usize>) -> Shown {
+        let picture = |piece: &str| Some(format!("{piece}.png"));
+        shown(&look(), &info(), turn, open, &picture, &|_| None)
+    }
+
+    fn labels(slots: &[Slot]) -> Vec<&str> {
+        slots.iter().map(|s| s.label.as_str()).collect()
+    }
+
+    fn set(of: &[&str]) -> BTreeSet<String> {
+        of.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn each_icon_stands_for_its_actions_and_the_rest_are_tiles() {
+        let turn = turn();
+        let shown = show(Some(&turn), None);
+        assert_eq!(
+            labels(&shown.slots),
+            [
+                "Go",
+                "Hire",
+                "Hire-captain",
+                "Call a Beast",
+                "Build a Tower",
+                "Raid",
+                "Pass"
+            ]
+        );
+        let s = &shown.slots;
+        // Moving: where from is a click on the board, so its icon lights where its units stand.
+        assert_eq!(s[0].press, Press::Aim(0));
+        assert_eq!(s[0].aims, set(&["a", "d"]));
+        // An icon with no picture is its choices, each the picture of its piece: the look's,
+        // where the selections name none.
+        assert_eq!(s[1].picture.as_deref(), Some("worker.png"));
+        assert_eq!(s[1].press, Press::Make(act("hire")));
+        assert_eq!(s[2].picture.as_deref(), Some("captain.png"));
+        // Several choices are opened; one is made.
+        assert_eq!(s[3].press, Press::Open(2));
+        assert_eq!(s[4].press, Press::Make(act("build")));
+        assert_eq!(s[4].aims, set(&["a", "c"]));
+        assert_eq!(s[4].hint, "Put up a tower.");
+        // Nothing to raid: faint, and a click does nothing.
+        assert_eq!(s[5].press, Press::Nothing);
+        assert!(s[5].aims.is_empty());
+        // A tile for what no icon stands for.
+        assert_eq!(s[6].picture, None);
+        assert_eq!(s[6].press, Press::Make(act("pass")));
+        assert!(shown.row.is_empty());
+        assert!(s.iter().all(|s| !s.on));
+    }
+
+    #[test]
+    fn an_icon_opened_shows_its_choices_and_one_aimed_is_on() {
+        let turn = turn();
+        let shown = show(Some(&turn), Some(2));
+        assert!(shown.slots[3].on);
+        assert_eq!(labels(&shown.row), ["Call an Imp", "Call-ogre"]);
+        assert_eq!(shown.row[0].picture.as_deref(), Some("imp.png"));
+        assert_eq!(shown.row[0].press, Press::Make(act("call-imp")));
+        assert_eq!(shown.row[0].aims, set(&["g"]));
+        let aimed = show(Some(&turn), Some(0));
+        assert!(aimed.slots[0].on);
+        assert!(aimed.row.is_empty(), "nothing to open for a move");
+    }
+
+    #[test]
+    fn an_icon_whose_choice_is_made_stays_on_and_lights_where_it_goes() {
+        let mut turn = turn();
+        turn.gesture(&act("call-ogre"));
+        let shown = show(Some(&turn), None);
+        let call = shown.slots.iter().find(|s| s.key == Key::Icon(2)).unwrap();
+        assert!(call.on);
+        assert_eq!(call.press, Press::Nothing);
+        assert_eq!(call.aims, set(&["g"]));
+        assert!(shown.slots.iter().filter(|s| s.on).count() == 1);
+
+        // A choice of an icon with no picture stays, chosen, once made.
+        let mut turn = self::turn();
+        turn.gesture(&act("hire-captain"));
+        let shown = show(Some(&turn), None);
+        let made: Vec<&Slot> = shown.slots.iter().filter(|s| s.on).collect();
+        assert_eq!(made.len(), 1);
+        assert_eq!(made[0].picture.as_deref(), Some("captain.png"));
+        assert_eq!(made[0].aims, set(&["a"]));
+
+        // Made and waiting to be played, it stays chosen.
+        let mut turn = self::turn();
+        turn.gesture(&act("hire-captain"));
+        turn.gesture(&Gesture::pos("a"));
+        assert_eq!(
+            turn.stage,
+            Stage::Asking,
+            "the server is asked what follows"
+        );
+        turn.answered(Selections {
+            seat: 1,
+            ply: 4,
+            made: vec![turn.made[0].notation.clone()],
+            options: vec![],
+            complete: true,
+            may_end: false,
+            state: None,
+        });
+        assert_eq!(turn.stage, Stage::Ready);
+        let shown = show(Some(&turn), None);
+        let made: Vec<&Slot> = shown.slots.iter().filter(|s| s.on).collect();
+        assert_eq!(made.len(), 1);
+        assert_eq!(made[0].picture.as_deref(), Some("captain.png"));
+        assert_eq!(made[0].press, Press::Nothing);
+
+        // A unit picked up on the board is a move begun: Move is on.
+        let mut turn = self::turn();
+        assert_eq!(turn.gesture(&Gesture::pos("d")), Outcome::Changed);
+        let shown = show(Some(&turn), None);
+        assert_eq!(shown.slots[0].key, Key::Icon(0));
+        assert!(shown.slots[0].on);
+        assert_eq!(shown.slots[0].aims, set(&["b"]));
+    }
+
+    /// Moving chosen, a click on an area that could begin a move or a tower begins the move.
+    #[test]
+    fn a_click_that_could_begin_several_selections_begins_the_chosen_actions() {
+        let mut turn = turn();
+        let mut tried = turn.clone();
+        assert_eq!(tried.gesture(&Gesture::pos("a")), Outcome::Ignored);
+        turn.prefer = vec!["go".into()];
+        assert_eq!(turn.gesture(&Gesture::pos("a")), Outcome::Changed);
+        assert_eq!(turn.gestures[0], Gesture::pos("a"));
+    }
+
+    #[test]
+    fn with_no_turn_every_icon_is_faint() {
+        let shown = show(None, None);
+        assert_eq!(
+            labels(&shown.slots),
+            ["Go", "Call a Beast", "Build a Tower", "Raid"]
+        );
+        assert!(shown.slots.iter().all(|s| s.press == Press::Nothing));
+    }
+}
