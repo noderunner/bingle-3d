@@ -36,6 +36,7 @@ mod direct_messages;
 mod display;
 mod downloads;
 mod drag;
+mod emblems;
 mod environment;
 mod environment_choice;
 mod escape_menu;
@@ -391,7 +392,11 @@ fn main() -> AppExit {
                 portal::PortalPlugin,
                 toon::ToonPlugin,
                 rig::RigPlugin,
-                (outline::OutlinePlugin, aura::AuraPlugin),
+                (
+                    outline::OutlinePlugin,
+                    aura::AuraPlugin,
+                    emblems::EmblemsPlugin,
+                ),
             ),
             sounds::SoundsPlugin {
                 on: !opts.no_audio_devices,

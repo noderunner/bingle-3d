@@ -33,7 +33,9 @@
 //!   game's board, as a Go board's star points are: each a position's id (a dot cut as the lines
 //!   are), or `{ at, material, ring }`, a dot of a material of this file's with, if it says, a
 //!   thin ring round it of another (where a count that wins is reached). `board.margin`: a wider margin of wood
-//!   round the positions, in their spacing (room for a score kept on it);
+//!   round the positions, in their spacing (room for a score kept on it, or for the seats'
+//!   emblems); `board.material`: what the board itself is made of, a material of this file's
+//!   (a slab of stone), in place of the wood the player chose;
 //! - `board.on = "areas"` and `board.areas`: a board that is a picture, with an area of any
 //!   outline for each position (a map): the `picture` (a material of this file's), the `size`
 //!   it lies at, the `canvas` its outlines are measured on, and `at.<position id>`, each area's
@@ -97,6 +99,11 @@
 //! - `seat_boards`: a board of words lying in front of each seat (`seat_boards.rs`), a player
 //!   board: its `size`, the `material` it is made of, and the `lines` under the seat's label,
 //!   the look's own words, the same on every seat's board;
+//! - `emblems`: a piece set into the board's margin on each seat's side (`emblems.rs`): for
+//!   each color word its `base`, sunk into the board (`sunk`), and the `piece` standing in the
+//!   middle of it, both pieces of this file, drawn `size` times as large as they are; while
+//!   it is a seat's impulse, light in its paint rises round its own (`light`: how far out), so
+//!   who is to play is read off the board's edge;
 //! - `panel.counters`: the view's counters of each seat shown under its name in the game's
 //!   panel (a score, tricks taken).
 //! - `play.lit`: the actions whose selections' positions are always lit, whether the player
@@ -179,7 +186,9 @@ use crate::net::api::SeatDef;
 ///   reads only 18 would refuse the key.
 /// - 20: an action panel's `submit`, `picks` and `against` (2026-12-05): a client that reads
 ///   only 19 would refuse the keys.
-pub const FORMAT: u32 = 20;
+/// - 21: `[board] material`, a margin of up to 6, and `[emblems]` (2026-12-05): a client that
+///   reads only 20 would refuse the keys.
+pub const FORMAT: u32 = 21;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -251,6 +260,9 @@ pub struct Appearance {
     pub markers: Option<MarkersLook>,
     /// A board of words lying in front of each seat (`seat_boards.rs`).
     pub seat_boards: Option<SeatBoardsLook>,
+    /// A piece set into the board's margin on each seat's side, lit while it is the seat's
+    /// impulse (`emblems.rs`).
+    pub emblems: Option<EmblemsLook>,
     /// A card of icons for the actions a seat may take (`action_panel.rs`).
     pub action_panel: Option<ActionPanelLook>,
     /// A battle the view describes, shown while it is fought (`battle.rs`).
@@ -388,6 +400,93 @@ impl SeatBoardsLook {
             }
             _ => SIZE,
         }
+    }
+}
+
+/// A seat's emblem set into the board's margin on its side, for a game whose seats each have
+/// one (a side's sign): a base sunk into the board, the seat's own piece in the middle of
+/// it, and, while it is that seat's impulse, light in the seat's paint rising round it
+/// (`emblems.rs`, `highlight::Beacon`), so who is to play is read off the board's edge. They
+/// only show. The board's margin must be wide enough to hold them (`board.margin`).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EmblemsLook {
+    /// Each seat's, by its color word. A seat whose color is not named has none.
+    #[serde(default)]
+    pub seats: BTreeMap<String, EmblemLook>,
+    /// How large they are drawn, against what their pieces are drawn at on the board (a
+    /// number in [`SIZES`]; 1 without): a piece that is also a badge on the map may be a seat's
+    /// emblem several times as large. Read through [`EmblemsLook::scale`].
+    pub size: Option<f32>,
+    /// How deep a base is set into the board, in metres at its model's size, as a piece's
+    /// `rests_at` is said: that much of it, from its foot up, is under the board's top. None of
+    /// it without; never more than its height.
+    pub sunk: Option<f32>,
+    /// How far out from a base's middle its light rises, in metres at its model's size: its
+    /// rim. Half its model's width without.
+    pub light: Option<f32>,
+}
+
+/// One seat's emblem (`EmblemsLook::seats`).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EmblemLook {
+    /// The piece set into the board's margin: its id in `pieces`.
+    pub base: String,
+    /// The piece standing in the middle of the base, where the base's look says what is on it
+    /// rests (`rests_at`): its id in `pieces`. The base alone without.
+    pub piece: Option<String>,
+}
+
+impl EmblemsLook {
+    /// How large the emblems are drawn against their pieces: the look's `size` kept within
+    /// [`SIZES`], or 1.
+    pub fn scale(&self) -> f32 {
+        match self.size {
+            Some(size) if size.is_finite() => size.clamp(*SIZES.start(), *SIZES.end()),
+            _ => 1.0,
+        }
+    }
+
+    fn problems(&self, pieces: &BTreeMap<String, PieceLook>) -> Vec<String> {
+        let mut out = Vec::new();
+        if self
+            .size
+            .is_some_and(|s| !(s.is_finite() && SIZES.contains(&s)))
+        {
+            out.push(format!(
+                "emblems: a size from {} to {}",
+                SIZES.start(),
+                SIZES.end()
+            ));
+        }
+        if self.light.is_some_and(|l| !(l.is_finite() && l > 0.0)) {
+            out.push("emblems: light is how far out it rises, above nothing".into());
+        }
+        if self.seats.is_empty() {
+            out.push("emblems: for no seat".into());
+        }
+        for (word, emblem) in &self.seats {
+            let Some(base) = pieces.get(&emblem.base) else {
+                out.push(format!("emblems: no piece {} for {word}", emblem.base));
+                continue;
+            };
+            if let Some(id) = &emblem.piece
+                && !pieces.contains_key(id)
+            {
+                out.push(format!("emblems: no piece {id} for {word}"));
+            }
+            if let Some(sunk) = self.sunk {
+                let height = assets::model_span(&base.model).map(|(low, high)| high - low);
+                if !(sunk >= 0.0 && height.is_none_or(|h| sunk <= h)) {
+                    out.push(format!(
+                        "emblems: sunk {sunk} is not between the foot and the top of {}",
+                        emblem.base
+                    ));
+                }
+            }
+        }
+        out
     }
 }
 
@@ -877,8 +976,14 @@ pub struct BoardLook {
     #[serde(default)]
     pub regions: BTreeMap<String, String>,
     /// How far the wood reaches beyond the outermost spaces or points, in the spacing of the
-    /// positions, when it is wider than the usual (room for a score kept on it).
+    /// positions, when it is wider than the usual (room for a score kept on it, or for the
+    /// seats' emblems): from 0.5 to [`MARGIN_MOST`].
     pub margin: Option<f32>,
+    /// What the board itself is made of, its top, its rim and its sides: a material of this
+    /// file's, mapped in metres as a wood is (give it `metres` if it has textures), in place
+    /// of the board's wood, which the player's choice of wood then does not change. A slab of
+    /// stone.
+    pub material: Option<String>,
     /// How a piece goes from one of the game's boards to another, for a game on several (the
     /// API's `boards`): put down there as any piece moved is, or by portal (`portal.rs`).
     #[serde(default)]
@@ -893,6 +998,10 @@ pub struct BoardLook {
     /// `gather = "crowd"`. Read through [`BoardLook::crowd`].
     pub crowd_least: Option<f32>,
 }
+
+/// The widest margin a look may give its board, in the spacing of its positions
+/// (`BoardLook::margin`).
+pub const MARGIN_MOST: f32 = 6.0;
 
 /// How several pieces at one position are drawn (`BoardLook::gather`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
@@ -1605,6 +1714,7 @@ impl Appearance {
             .iter()
             .flatten()
             .chain(&self.board.border)
+            .chain(&self.board.material)
             .chain(self.board.regions.values())
         {
             if !self.materials.contains_key(name) {
@@ -1684,8 +1794,15 @@ impl Appearance {
                 }
             }
         }
-        if self.board.margin.is_some_and(|m| !(0.5..=4.0).contains(&m)) {
-            out.push("board: a margin from 0.5 to 4".into());
+        if self
+            .board
+            .margin
+            .is_some_and(|m| !(0.5..=MARGIN_MOST).contains(&m))
+        {
+            out.push(format!("board: a margin from 0.5 to {MARGIN_MOST}"));
+        }
+        if let Some(emblems) = &self.emblems {
+            out.extend(emblems.problems(&self.pieces));
         }
         out.extend(areas_problems(&self.board, &self.materials));
         match self.board.crowd_least {
@@ -3585,6 +3702,88 @@ mod tests {
         )
         .unwrap();
         assert_eq!(wrong.problems().len(), 4, "{:?}", wrong.problems());
+    }
+
+    #[test]
+    fn a_board_may_be_of_a_material_with_emblems_set_into_a_wide_margin() {
+        let a = Appearance::parse(
+            r#"
+            format = 21
+            games = ["g"]
+            [board]
+            margin = 6.0
+            material = "slate"
+            [materials.slate]
+            tint = [0.1, 0.1, 0.12]
+            [pieces.dais]
+            model = "models/ring.glb"
+            rests_at = 0.003
+            [pieces.sign]
+            model = "models/stone.glb"
+            [emblems]
+            size = 2.5
+            sunk = 0.0015
+            light = 0.0125
+            [emblems.seats.green]
+            base = "dais"
+            piece = "sign"
+            [emblems.seats.blue]
+            base = "dais"
+            "#,
+        )
+        .unwrap();
+        assert!(a.problems().is_empty(), "{:?}", a.problems());
+        assert_eq!(a.board.material.as_deref(), Some("slate"));
+        assert_eq!(a.board.margin, Some(MARGIN_MOST));
+        let emblems = a.emblems.as_ref().unwrap();
+        assert_eq!(emblems.scale(), 2.5);
+        assert_eq!((emblems.sunk, emblems.light), (Some(0.0015), Some(0.0125)));
+        assert_eq!(emblems.seats["green"].base, "dais");
+        assert_eq!(emblems.seats["green"].piece.as_deref(), Some("sign"));
+        assert_eq!(emblems.seats["blue"].piece, None);
+        // As large as their pieces, without a size.
+        assert_eq!(EmblemsLook::default().scale(), 1.0);
+
+        // A material and pieces it has not, a size and a light out of range, a base sunk
+        // deeper than it is tall (a ring is 4 mm), and a margin wider than the widest.
+        let wrong = Appearance::parse(
+            r#"
+            games = ["g"]
+            [board]
+            margin = 6.5
+            material = "absent"
+            [pieces.dais]
+            model = "models/ring.glb"
+            [emblems]
+            size = 9.0
+            sunk = 0.005
+            light = 0.0
+            [emblems.seats.green]
+            base = "dais"
+            piece = "nothing"
+            [emblems.seats.blue]
+            base = "nowhere"
+            "#,
+        )
+        .unwrap();
+        let problems = wrong.problems();
+        for said in [
+            "board: no material absent",
+            "board: a margin from 0.5 to 6",
+            "emblems: a size from 0.3 to 3",
+            "emblems: light is how far out it rises, above nothing",
+            "emblems: no piece nothing for green",
+            "emblems: no piece nowhere for blue",
+            "emblems: sunk 0.005 is not between the foot and the top of dais",
+        ] {
+            assert!(problems.iter().any(|p| p == said), "{said}: {problems:?}");
+        }
+        assert_eq!(problems.len(), 7, "{problems:?}");
+        // Emblems for no seat are a mistake too.
+        let none = Appearance::parse("games = [\"g\"]\n[emblems]\nsize = 2").unwrap();
+        assert_eq!(none.problems(), ["emblems: for no seat"]);
+        // A look written for the last format cannot say any of it.
+        assert!(Appearance::parse("format = 22\ngames = [\"g\"]").is_err());
     }
 
     #[test]
