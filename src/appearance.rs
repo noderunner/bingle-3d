@@ -40,10 +40,10 @@
 //!   `outline` (one polygon or several), where its pieces `stand`, the `room` free round there,
 //!   and a `plate` it is drawn as, if the picture does not show it (`AreasLook`, `areas.rs`);
 //! - `board.gather = "crowd"`: the pieces at one position stand side by side round its middle,
-//!   in the room it has, where they are otherwise a stack (the default, `stack`), and those of
-//!   one kind and one color are one model with how many they are floating over it
-//!   (`crowd.rs`, `counts.rs`); `board.crowd_least`: how small they may be drawn to fit, against
-//!   their full size (0.6 without);
+//!   in the room it has, where they are otherwise a stack (the default, `stack`), each a model
+//!   of its own, and every piece of the board as small as the fullest position needs to fit
+//!   (`crowd.rs`); `board.crowd_least`: how small they may be drawn to fit, against their full
+//!   size (0.6 without);
 //! - `bowls`: a bowl of its stones for each seat, beside the board: the bowl's model, the heap of
 //!   stones in it, and the material the bowl is made of;
 //! - `card.pictures.<game id>`: the picture on the game's card in the main screen's list (an

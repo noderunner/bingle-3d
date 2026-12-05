@@ -3,12 +3,14 @@
 //! what stands in it and nothing is built on anything. No systems here, and no game:
 //! `board.rs` asks where each stands and draws them.
 //!
-//! The pieces of one kind and one color at a position are one model, with how many they are
-//! floating over it when they are several (`groups`, `counts.rs`). The models stand round the
-//! position's middle in the room it has (`stand`): one color's together, in the seats' order,
-//! the largest first, each touching the one before it and as near the middle as it can be. At
-//! their full size while they fit the room, then all smaller together, down to the least the
-//! look allows, and beyond the room after that, still side by side.
+//! Each piece is a model of its own: none stands on another, and none stands for several
+//! (`groups`). They stand round the position's middle (`at_scale`): one color's
+//! together, in the seats' order, the largest first, each touching the one before it and as
+//! near the middle as it can be. Every piece of the board is drawn at one size: its full size
+//! while every position's pieces fit the room it has, and else as small as the position with
+//! the least room for its own needs (`fit`), down to the least the look allows, and beyond the
+//! room after that, still side by side. So a piece is always as large against another as their
+//! models are, wherever each stands (`board::Kit::crowd_scale`).
 
 use bevy::math::Vec2;
 
@@ -25,9 +27,9 @@ pub const LEASTS: std::ops::RangeInclusive<f32> = 0.2..=1.0;
 /// arithmetic may be out by. Far less than the space between them.
 const CLEAR: f32 = 1e-5;
 
-/// The pieces of one kind and one color at a position, drawn as one model: one of them, how
-/// many they are, and the place of the last of them in the position's list as the server has
-/// it (what the move being built names a piece by).
+/// A piece of a position, drawn as a model of its own: the piece, how many it stands for (one),
+/// and its place in the position's list as the server has it (what the move being built names a
+/// piece by).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Group {
     pub piece: PieceOnBoard,
@@ -35,30 +37,26 @@ pub struct Group {
     pub last: usize,
 }
 
-/// A position's pieces as the models that stand for them, in the order they are stood
-/// (`stand`): one color's together, the colors in the seats' order (`colors`; one no seat
+/// A position's pieces as the models that stand for them, one each, in the order they are
+/// stood (`at_scale`): one color's together, the colors in the seats' order (`colors`; one no seat
 /// plays after them, by its name), and of one color the largest first (`reach`: how far a
-/// kind of piece reaches from its middle), by its id where two are as large. The same pieces
-/// are the same groups in the same order, however the server lists them.
+/// kind of piece reaches from its middle), by its id where two are as large, and the server's
+/// order where they are alike. The same pieces stand in the same order, however the server
+/// lists them.
 pub fn groups(
     stack: &[PieceOnBoard],
     colors: &[String],
     reach: impl Fn(&str) -> f32,
 ) -> Vec<Group> {
-    let mut out: Vec<Group> = Vec::new();
-    for (place, piece) in stack.iter().enumerate() {
-        match out.iter_mut().find(|g| g.piece == *piece) {
-            Some(group) => {
-                group.count += 1;
-                group.last = place;
-            }
-            None => out.push(Group {
-                piece: piece.clone(),
-                count: 1,
-                last: place,
-            }),
-        }
-    }
+    let mut out: Vec<Group> = stack
+        .iter()
+        .enumerate()
+        .map(|(place, piece)| Group {
+            piece: piece.clone(),
+            count: 1,
+            last: place,
+        })
+        .collect();
     let rank = |color: &str| {
         colors
             .iter()
@@ -82,45 +80,55 @@ pub struct Crowd {
     pub scale: f32,
 }
 
-/// Stands pieces side by side round a position's middle, in the order given: `reaches` is how
-/// far each reaches from its own middle at its full size (the radius of its foot), `room` how
-/// far the position reaches from its middle, both in metres, and `least` how small they may
-/// be drawn.
-///
-/// The first is put down, the second beside it, and each after that touching the one before
-/// it and one more, as near the first as it fits: a coil, so those that follow one another
-/// (one color's) stand together. The whole is then centred on the position's middle. They
-/// are their full size while they fit the room, all smaller together when they do not, and
-/// never smaller than `least`: past that they reach beyond the room, still side by side. One
-/// piece alone stands in the middle at its full size, whatever the room, as on any board.
-///
-/// The same pieces always stand the same way. One more at the end moves the others only as
-/// far as the whole is centred again, or made smaller.
-pub fn stand(reaches: &[f32], room: f32, least: f32) -> Crowd {
+/// How small pieces standing side by side round a position's middle (`at_scale`) must be
+/// drawn for all of them to fit its room, `room` how far the position reaches from its middle
+/// in metres: 1 where they fit at their full size, and for one piece or none, whatever the
+/// room.
+pub fn fit(reaches: &[f32], room: f32) -> f32 {
     if reaches.len() < 2 {
-        return Crowd {
-            at: vec![Vec2::ZERO; reaches.len()],
-            scale: 1.0,
-        };
+        return 1.0;
     }
-    let padded: Vec<f32> = reaches.iter().map(|r| r.max(0.0) + GAP / 2.0).collect();
-    let coil = coil(&padded);
-    let middle = middle(&coil, reaches);
+    let (coil, middle) = coiled(reaches);
     let reach = coil
         .iter()
         .zip(reaches)
         .map(|(p, r)| p.distance(middle) + r)
         .fold(0.0, f32::max);
-    let least = least.clamp(*LEASTS.start(), *LEASTS.end());
-    let scale = if reach <= room {
-        1.0
-    } else {
-        (room / reach).max(least)
-    };
+    if reach <= room { 1.0 } else { room / reach }
+}
+
+/// Stands pieces side by side round a position's middle, in the order given, all drawn `scale`
+/// of their full size: `reaches` is how far each reaches from its own middle at its full size
+/// (the radius of its foot), in metres.
+///
+/// The first is put down, the second beside it, and each after that touching the one before
+/// it and one more, as near the first as it fits: a coil, so those that follow one another
+/// (one color's) stand together. The whole is then centred on the position's middle. One
+/// piece alone stands in the middle.
+///
+/// The same pieces always stand the same way. One more at the end moves the others only as
+/// far as the whole is centred again.
+pub fn at_scale(reaches: &[f32], scale: f32) -> Crowd {
+    if reaches.len() < 2 {
+        return Crowd {
+            at: vec![Vec2::ZERO; reaches.len()],
+            scale,
+        };
+    }
+    let (coil, middle) = coiled(reaches);
     Crowd {
         at: coil.iter().map(|p| (*p - middle) * scale).collect(),
         scale,
     }
+}
+
+/// Where pieces of these reaches stand side by side at their full size (`coil`), with the
+/// space between them, and the middle of the whole.
+fn coiled(reaches: &[f32]) -> (Vec<Vec2>, Vec2) {
+    let padded: Vec<f32> = reaches.iter().map(|r| r.max(0.0) + GAP / 2.0).collect();
+    let coil = coil(&padded);
+    let middle = middle(&coil, reaches);
+    (coil, middle)
 }
 
 /// Circles of these radii side by side, the first at the origin: each after the second
@@ -223,6 +231,18 @@ mod tests {
         }
     }
 
+    /// The pieces stood in `room` as one position's alone would be: full size while they fit,
+    /// all smaller together when they do not, never smaller than `least`; one alone at its
+    /// full size whatever the room.
+    fn stand(reaches: &[f32], room: f32, least: f32) -> Crowd {
+        let scale = if reaches.len() < 2 {
+            1.0
+        } else {
+            fit(reaches, room).max(least.clamp(*LEASTS.start(), *LEASTS.end()))
+        };
+        at_scale(reaches, scale)
+    }
+
     /// No two overlap, as large as they are drawn, and each keeps the space between them.
     fn apart(reaches: &[f32], crowd: &Crowd) {
         for i in 0..reaches.len() {
@@ -248,7 +268,7 @@ mod tests {
     }
 
     #[test]
-    fn like_pieces_are_one_group_and_the_groups_are_in_the_seats_order_largest_first() {
+    fn each_piece_is_a_model_of_its_own_in_the_seats_order_largest_first() {
         // As a server might list them: in no order.
         let stack = [
             piece("pawn", "black"),
@@ -286,8 +306,10 @@ mod tests {
                 ("white", "bishop", 1, 7),
                 ("white", "rook", 1, 4),
                 ("white", "pawn", 1, 2),
-                // Black's three pawns are one model: the last of them is the sixth listed.
-                ("black", "pawn", 3, 6),
+                // Black's three pawns are three models, in the server's order.
+                ("black", "pawn", 1, 0),
+                ("black", "pawn", 1, 3),
+                ("black", "pawn", 1, 6),
                 // A color no seat plays comes after the seats'.
                 ("grey", "pawn", 1, 5),
             ]
@@ -307,6 +329,34 @@ mod tests {
                 .collect::<Vec<_>>()
         );
         assert!(groups(&[], &colors, reach).is_empty());
+    }
+
+    #[test]
+    fn pieces_fit_at_the_size_they_would_stand_at_and_stand_at_any_size_asked() {
+        let reaches = [0.0075; 6];
+        // Room enough: full size.
+        assert_eq!(fit(&reaches, 0.5), 1.0);
+        assert_eq!(fit(&[0.02], 0.005), 1.0, "one piece fits anywhere");
+        // Too little: as small as fills the room, past the least a look allows.
+        let room = 0.012;
+        let small = fit(&reaches, room);
+        assert!(small > 0.0 && small < 1.0, "{small}");
+        let crowd = at_scale(&reaches, small);
+        assert!((reach(&reaches, &crowd) - room).abs() < 1e-4);
+        apart(&reaches, &crowd);
+        // At another size, the same places nearer or further.
+        let half = at_scale(&reaches, 0.5);
+        for (a, b) in half.at.iter().zip(&at_scale(&reaches, 1.0).at) {
+            assert!(a.abs_diff_eq(*b * 0.5, 1e-6));
+        }
+        // One alone stands in the middle at the size asked.
+        assert_eq!(
+            at_scale(&[0.02], 0.4),
+            Crowd {
+                at: vec![Vec2::ZERO],
+                scale: 0.4
+            }
+        );
     }
 
     #[test]
