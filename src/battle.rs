@@ -1,0 +1,1053 @@
+//! A battle the view describes, for a game whose look has `[battle]` (look format 18): a card
+//! over the board while it is fought, and each side's dice thrown on its position. Nothing here
+//! names a game or says what a battle is: the look says where the view keeps it, what its parts
+//! are called and in what order, what a die's faces mean and how what each side takes is said
+//! (`BattleLook`); the view, as ever, what is happening.
+//!
+//! - **The card** names the battle and its position, lists the battle's parts in order with
+//!   the one under way lit and those behind it done, the abilities of that part that ask for a
+//!   choice (the one the game waits on brighter), and each side: its seat, its dice once
+//!   thrown, each lit as its face means, and what it takes.
+//! - **The parts are passed one at a time.** The server may go through several in one move
+//!   (no ability to use before the dice: the battle goes straight on to them), so the card
+//!   lights each it passed in turn, a moment apiece ([`STEP`]), before it stops where the
+//!   battle is. A battle seen first when a game is opened is shown where it is at once.
+//! - **The dice are thrown** onto the battle's position as the card comes to the part they are
+//!   rolled in (`BattleLook::roll`), and again if they change there (a reroll): each side's in
+//!   a row of its own, in its seat's paint, each tumbling down to show the face it rolled,
+//!   with a ring under it in the card's color of what the face means.
+//! - **Once the battle is over** the card and the dice stay for the position it ended in and
+//!   are gone with the next move. A battle over before this client saw it is not shown.
+//!
+//! [`read`] and [`Follow`], which decide what is shown, have no Bevy in them.
+
+use std::f32::consts::{PI, TAU};
+
+use bevy::color::Luminance;
+use bevy::light::NotShadowCaster;
+use bevy::picking::Pickable;
+use bevy::prelude::*;
+
+use crate::appearance::{Appearances, BattleLook};
+use crate::board::{Footing, Layout};
+use crate::browser::{self, colors};
+use crate::fonts::UiFonts;
+use crate::game_panel;
+use crate::look;
+use crate::net::WatchStatus;
+use crate::props;
+use crate::table::{Said, Table};
+
+pub struct BattlePlugin;
+
+impl Plugin for BattlePlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<Follow>()
+            .init_resource::<Drawn>()
+            .add_systems(Startup, spawn_card)
+            .add_systems(Update, (follow, card, dice, tumble).chain());
+    }
+}
+
+/// How long the card lights each part the battle passed, in seconds.
+pub const STEP: f64 = 0.9;
+/// How long a die takes to come to rest, in seconds, and how much later than the one before
+/// it the next of its row is thrown.
+const THROW: f64 = 0.9;
+const STAGGER: f64 = 0.08;
+
+/// A battle as the view says it, through the game's look.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Battle {
+    /// Its position.
+    pub area: String,
+    /// Its position's name, for the card.
+    pub area_name: String,
+    /// The part under way; none once it is over.
+    pub part: Option<String>,
+    pub resolved: bool,
+    pub sides: Vec<Side>,
+    pub abilities: Vec<Ability>,
+}
+
+/// One side of a battle.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Side {
+    pub seat: u32,
+    /// The faces it rolled, in order.
+    pub dice: Vec<u8>,
+    /// What it takes, each as the look says it (`BattleLook::results`): only those not none.
+    pub takes: Vec<String>,
+}
+
+/// An ability of the part under way that asks for a choice.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Ability {
+    pub name: String,
+    /// The seat it belongs to, which may not be the one that answers it.
+    pub seat: u32,
+    /// Whether the game waits on it now.
+    pub current: bool,
+}
+
+/// The battle the view keeps (`ext.view.<look.view>`), if it keeps one.
+pub fn read(ext: &serde_json::Value, look: &BattleLook) -> Option<Battle> {
+    let b = &ext["view"][look.view.as_str()];
+    let area = b["area"].as_str()?.to_string();
+    let seat = |v: &serde_json::Value| v.as_u64().and_then(|s| u32::try_from(s).ok());
+    let sides = b["sides"]
+        .as_array()?
+        .iter()
+        .filter_map(|s| {
+            Some(Side {
+                seat: seat(&s["seat"])?,
+                dice: s["dice"]
+                    .as_array()
+                    .map(|d| {
+                        d.iter()
+                            .filter_map(|v| v.as_u64().and_then(|n| u8::try_from(n).ok()))
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                takes: look
+                    .results
+                    .iter()
+                    .filter_map(|(field, words)| {
+                        let n = s[field.as_str()].as_i64().filter(|n| *n != 0)?;
+                        Some(words.replace("{}", &n.to_string()))
+                    })
+                    .collect(),
+            })
+        })
+        .collect();
+    let abilities = b["abilities"]
+        .as_array()
+        .map(|list| {
+            list.iter()
+                .filter_map(|a| {
+                    Some(Ability {
+                        name: a["name"].as_str()?.to_string(),
+                        seat: seat(&a["seat"])?,
+                        current: a["current"].as_bool().unwrap_or(false),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let resolved = b["resolved"].as_bool().unwrap_or(false);
+    Some(Battle {
+        area_name: b["area_name"].as_str().unwrap_or(&area).to_string(),
+        area,
+        part: b["part"]
+            .as_str()
+            .filter(|p| !p.is_empty() && !resolved)
+            .map(String::from),
+        resolved,
+        sides,
+        abilities,
+    })
+}
+
+impl Battle {
+    /// Whether this is the same fight as `other` goes on with: at the same position between
+    /// the same seats, and not over where `other` was (the next battle there is another).
+    fn goes_on_from(&self, other: &Battle) -> bool {
+        let seats = |b: &Battle| b.sides.iter().map(|s| s.seat).collect::<Vec<_>>();
+        self.area == other.area
+            && seats(self) == seats(other)
+            && (!other.resolved || self.dice() == other.dice())
+    }
+
+    /// Every side's dice.
+    fn dice(&self) -> Vec<&[u8]> {
+        self.sides.iter().map(|s| s.dice.as_slice()).collect()
+    }
+
+    fn rolled(&self) -> bool {
+        self.sides.iter().any(|s| !s.dice.is_empty())
+    }
+
+    /// How far along the look's parts it is: the place of the part under way, or past them
+    /// all once over. None for a part the look does not name.
+    fn reached(&self, look: &BattleLook) -> Option<usize> {
+        if self.resolved {
+            return Some(look.parts.len());
+        }
+        let part = self.part.as_deref()?;
+        look.parts.iter().position(|(p, _)| p == part)
+    }
+}
+
+/// What is shown of the battle of the game watched, from what the view says, move by move.
+#[derive(Resource, Debug, Default, Clone)]
+pub struct Follow {
+    room: Option<String>,
+    /// The battle followed, as last read.
+    pub battle: Option<Battle>,
+    /// The move it ended in (its position is the last it is shown in).
+    ended_at: Option<u64>,
+    /// The parts lit as passed: the part lit now is this one.
+    pub shown: usize,
+    stepped_at: f64,
+    /// The dice thrown, and when; none thrown yet. A time of `f64::NEG_INFINITY` lies at rest.
+    pub thrown: Option<(Vec<Vec<u8>>, f64)>,
+    /// Whether the card and the dice are shown.
+    pub visible: bool,
+}
+
+impl Follow {
+    /// Follows the battle the view of `room` keeps after `seq` moves, at `now` seconds, every
+    /// frame; says whether what is shown changed.
+    pub fn update(
+        &mut self,
+        room: &str,
+        seq: u64,
+        battle: Option<Battle>,
+        look: &BattleLook,
+        now: f64,
+    ) -> bool {
+        let before = (
+            self.room.clone(),
+            self.battle.clone(),
+            self.shown,
+            self.thrown.clone(),
+            self.visible,
+        );
+        self.follow(room, seq, battle, look, now);
+        before
+            != (
+                self.room.clone(),
+                self.battle.clone(),
+                self.shown,
+                self.thrown.clone(),
+                self.visible,
+            )
+    }
+
+    fn follow(
+        &mut self,
+        room: &str,
+        seq: u64,
+        battle: Option<Battle>,
+        look: &BattleLook,
+        now: f64,
+    ) {
+        let opened = self.room.as_deref() != Some(room);
+        let Some(battle) = battle else {
+            *self = Follow {
+                room: Some(room.to_string()),
+                ..Follow::default()
+            };
+            return;
+        };
+        let target = battle.reached(look);
+        if opened {
+            // A game opened: shown as it is, with nothing passed again, and only if still on.
+            *self = Follow {
+                room: Some(room.to_string()),
+                visible: !battle.resolved,
+                shown: target.unwrap_or(0),
+                stepped_at: now,
+                thrown: battle
+                    .rolled()
+                    .then(|| (dice_of(&battle), f64::NEG_INFINITY)),
+                battle: Some(battle),
+                ended_at: None,
+            };
+            return;
+        }
+        let fresh = !self
+            .battle
+            .as_ref()
+            .is_some_and(|before| battle.goes_on_from(before));
+        if fresh {
+            self.shown = 0;
+            self.stepped_at = now;
+            self.thrown = None;
+            self.ended_at = None;
+            self.visible = true;
+        }
+        if battle.resolved && self.ended_at.is_none() {
+            self.ended_at = Some(seq);
+        }
+        if self.ended_at.is_some_and(|ended| seq > ended) {
+            self.visible = false;
+        }
+        // One part at a time, towards where the battle is; where it is, the next part it goes
+        // on to is lit a moment after it does.
+        match target {
+            Some(target) if self.shown < target => {
+                while self.shown < target && now - self.stepped_at >= STEP - 1e-6 {
+                    self.shown += 1;
+                    self.stepped_at += STEP;
+                }
+            }
+            _ => self.stepped_at = now,
+        }
+        let roll = look.parts.iter().position(|(p, _)| *p == look.roll);
+        if battle.rolled() && roll.is_some_and(|r| self.shown >= r) {
+            let dice = dice_of(&battle);
+            if self.thrown.as_ref().is_none_or(|(d, _)| *d != dice) {
+                self.thrown = Some((dice, now));
+            }
+        }
+        self.battle = Some(battle);
+    }
+
+    /// Whether the card has caught up with the battle.
+    fn caught_up(&self, look: &BattleLook) -> bool {
+        self.battle
+            .as_ref()
+            .and_then(|b| b.reached(look))
+            .is_none_or(|t| self.shown >= t)
+    }
+}
+
+fn dice_of(battle: &Battle) -> Vec<Vec<u8>> {
+    battle.sides.iter().map(|s| s.dice.clone()).collect()
+}
+
+/// The battle look of the game watched.
+fn look_of<'a>(appearances: &'a Appearances, table: &Table) -> Option<&'a BattleLook> {
+    appearances.for_game(&table.info.id)?.battle.as_ref()
+}
+
+fn follow(
+    watching: Res<WatchStatus>,
+    appearances: Res<Appearances>,
+    time: Res<Time>,
+    mut followed: ResMut<Follow>,
+) {
+    let Some(table) = watching.table.as_ref() else {
+        if followed.room.is_some() {
+            *followed = Follow::default();
+        }
+        return;
+    };
+    let Some(look) = look_of(&appearances, table) else {
+        return;
+    };
+    let battle = read(&table.state.state.ext, look);
+    // Its clock moves every frame; only what is shown changing is a change.
+    let changed = followed.bypass_change_detection().update(
+        &table.room_code,
+        table.state.move_seq,
+        battle,
+        look,
+        time.elapsed_secs_f64(),
+    );
+    if changed {
+        followed.set_changed();
+    }
+}
+
+// ---- the card --------------------------------------------------------------------------------
+
+/// The strip along the window's top the card is centred in.
+#[derive(Component)]
+struct CardStrip;
+
+fn spawn_card(mut commands: Commands) {
+    commands.spawn((
+        Name::new("Battle card"),
+        CardStrip,
+        crate::login::MainOnly,
+        Pickable::IGNORE,
+        Node {
+            display: Display::None,
+            position_type: PositionType::Absolute,
+            left: px(game_panel::WIDTH + 2.0 * game_panel::MARGIN),
+            right: px(game_panel::MARGIN),
+            top: px(game_panel::MARGIN),
+            justify_content: JustifyContent::Center,
+            ..default()
+        },
+    ));
+}
+
+/// The paint a face is lit in on the card and ringed in on the table, by its place among the
+/// look's faces (the best is 0); none for one that gives nothing.
+fn face_paint(rank: Option<usize>) -> Option<Color> {
+    match rank {
+        Some(0) => Some(colors::BAD),
+        Some(_) => Some(colors::WARN),
+        None => None,
+    }
+}
+
+/// What the card was last built from.
+#[derive(Debug, PartialEq)]
+struct CardKey {
+    room: Option<String>,
+    battle: Option<Battle>,
+    shown: usize,
+    landed: bool,
+    thrown: bool,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn card(
+    mut commands: Commands,
+    followed: Res<Follow>,
+    watching: Res<WatchStatus>,
+    appearances: Res<Appearances>,
+    fonts: Option<Res<UiFonts>>,
+    time: Res<Time>,
+    mut strip: Query<(Entity, &mut Node), With<CardStrip>>,
+    mut built: Local<Option<CardKey>>,
+) {
+    let Ok((strip, mut node)) = strip.single_mut() else {
+        return;
+    };
+    // The dice on the card wait for those on the table to land.
+    let landed = followed
+        .thrown
+        .as_ref()
+        .is_some_and(|(_, at)| time.elapsed_secs_f64() - at >= THROW);
+    let key = CardKey {
+        room: watching.table.as_ref().map(|t| t.room_code.clone()),
+        battle: followed.battle.clone().filter(|_| followed.visible),
+        shown: followed.shown,
+        landed,
+        thrown: followed.thrown.is_some(),
+    };
+    if built.as_ref() == Some(&key) {
+        return;
+    }
+    *built = Some(key);
+    let (Some(table), Some(battle), Some(fonts)) = (
+        watching.table.as_ref(),
+        followed.battle.as_ref().filter(|_| followed.visible),
+        fonts,
+    ) else {
+        node.display = Display::None;
+        commands.entity(strip).despawn_related::<Children>();
+        return;
+    };
+    let Some(look) = look_of(&appearances, table) else {
+        node.display = Display::None;
+        return;
+    };
+    node.display = Display::Flex;
+    commands.entity(strip).despawn_related::<Children>();
+    let f = &*fonts;
+    let dots = |seat: u32| {
+        table
+            .info
+            .seats
+            .iter()
+            .find(|d| d.seat == seat)
+            .map(|d| appearances.seat_paints(&table.info.id, d))
+            .unwrap_or_default()
+    };
+    let label = |seat: u32| {
+        table
+            .info
+            .seats
+            .iter()
+            .find(|d| d.seat == seat)
+            .map_or_else(|| format!("Seat {seat}"), |d| d.label.clone())
+    };
+    let roll = look.parts.iter().position(|(p, _)| *p == look.roll);
+    let past_roll = roll.is_some_and(|r| followed.shown > r) || battle.resolved;
+    commands.entity(strip).with_children(|p| {
+        p.spawn((
+            Name::new("Battle"),
+            Pickable::IGNORE,
+            Node {
+                flex_direction: FlexDirection::Column,
+                row_gap: px(8),
+                padding: UiRect::axes(px(14), px(10)),
+                border_radius: BorderRadius::all(px(12)),
+                max_width: px(620),
+                ..default()
+            },
+            BackgroundColor(colors::PANEL),
+        ))
+        .with_children(|c| {
+            c.spawn(browser::line(
+                f.semibold(17.0),
+                colors::TEXT,
+                &look.title.replace("{}", &battle.area_name),
+            ));
+            // The parts, in order.
+            c.spawn(Node {
+                flex_wrap: FlexWrap::Wrap,
+                column_gap: px(6),
+                row_gap: px(4),
+                align_items: AlignItems::Center,
+                ..default()
+            })
+            .with_children(|row| {
+                for (n, (_, words)) in look.parts.iter().enumerate() {
+                    let (fill, ink, edge, font) = match n.cmp(&followed.shown) {
+                        std::cmp::Ordering::Less => (
+                            colors::ACCENT_SOFT,
+                            colors::MUTED,
+                            colors::ACCENT_SOFT,
+                            f.regular(13.0),
+                        ),
+                        std::cmp::Ordering::Equal => (
+                            colors::CHOSEN,
+                            colors::TEXT,
+                            colors::CHOSEN_HOVER,
+                            f.semibold(14.0),
+                        ),
+                        std::cmp::Ordering::Greater => (
+                            Color::NONE,
+                            colors::DISABLED,
+                            colors::BORDER,
+                            f.regular(13.0),
+                        ),
+                    };
+                    row.spawn((
+                        Node {
+                            padding: UiRect::axes(px(9), px(3)),
+                            border: UiRect::all(px(1)),
+                            border_radius: BorderRadius::all(px(10)),
+                            ..default()
+                        },
+                        BackgroundColor(fill),
+                        BorderColor::all(edge),
+                    ))
+                    .with_child(browser::line(font, ink, words));
+                }
+            });
+            // The abilities of the part under way, once the card has caught up with it.
+            if followed.caught_up(look) && !battle.resolved {
+                for a in &battle.abilities {
+                    let (ink, font) = if a.current {
+                        (colors::WARN, f.semibold(14.0))
+                    } else {
+                        (colors::MUTED, f.regular(14.0))
+                    };
+                    c.spawn(browser::said(
+                        font,
+                        ink,
+                        &[Said::Seat(a.seat), Said::words(a.name.clone())],
+                        &dots,
+                        11.0,
+                    ));
+                }
+            }
+            // The sides.
+            for side in &battle.sides {
+                c.spawn(Node {
+                    align_items: AlignItems::Center,
+                    column_gap: px(10),
+                    ..default()
+                })
+                .with_children(|row| {
+                    row.spawn(browser::said(
+                        f.semibold(15.0),
+                        colors::TEXT,
+                        &[Said::Seat(side.seat), Said::words(label(side.seat))],
+                        &dots,
+                        12.0,
+                    ));
+                    if landed || (past_roll && followed.thrown.is_none()) {
+                        for &face in &side.dice {
+                            let meant = look.face(face);
+                            let fill = face_paint(meant.map(|(n, _)| n)).unwrap_or(colors::BLANK);
+                            let ink = if meant.is_some() {
+                                Color::srgb(0.08, 0.08, 0.09)
+                            } else {
+                                colors::MUTED
+                            };
+                            row.spawn((
+                                Node {
+                                    width: px(24),
+                                    height: px(24),
+                                    justify_content: JustifyContent::Center,
+                                    align_items: AlignItems::Center,
+                                    border_radius: BorderRadius::all(px(5)),
+                                    ..default()
+                                },
+                                BackgroundColor(fill),
+                            ))
+                            .with_child(browser::line(
+                                f.semibold(14.0),
+                                ink,
+                                &face.to_string(),
+                            ));
+                        }
+                    }
+                    if past_roll && !side.takes.is_empty() {
+                        row.spawn(browser::line(
+                            f.regular(14.0),
+                            colors::MUTED,
+                            &side.takes.join("  ·  "),
+                        ));
+                    }
+                });
+            }
+        });
+    });
+}
+
+// ---- the dice on the table -------------------------------------------------------------------
+
+/// A die thrown: where it starts and lands in the board's space, how it lies when it has, the
+/// axis it tumbles about, and when it was thrown.
+#[derive(Component, Debug, Clone, Copy)]
+struct Thrown {
+    from: Vec3,
+    to: Vec3,
+    lies: Quat,
+    axis: Vec3,
+    at: f64,
+}
+
+/// The ring under a die, shown once it has landed.
+#[derive(Component)]
+struct Landed {
+    at: f64,
+}
+
+/// The dice drawn, so they are thrown again only when they change.
+#[derive(Resource, Default)]
+struct Drawn {
+    key: Option<(Entity, String, Vec<Vec<u8>>, u64)>,
+    things: Vec<Entity>,
+}
+
+/// Where each of a side's dice lands, in the board's space around `centre`: `ahead` of it
+/// towards the near edge, clear of what stands there, the first side's row to the left and the
+/// second's to the right, the rows' dice `apart` from one another. Each row reads from left to
+/// right in the order its dice were rolled, as the card lists them.
+pub fn landings(centre: Vec3, counts: &[usize], apart: f32, ahead: f32) -> Vec<Vec<Vec3>> {
+    counts
+        .iter()
+        .enumerate()
+        .map(|(side, &n)| {
+            let toward = if side == 0 { -1.0 } else { 1.0 };
+            (0..n)
+                .map(|i| {
+                    // Each row starts a die's width out from the middle and goes outwards: the
+                    // left one ends at the middle.
+                    let out = if side == 0 { n - 1 - i } else { i };
+                    let x = toward * apart * (0.75 + out as f32);
+                    centre + Vec3::new(x, 0.0, ahead)
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// A number from 0 to 1, the same for the same seed.
+fn scatter(seed: u32) -> f32 {
+    let mut x = seed.wrapping_mul(0x9E37_79B9) ^ 0x85EB_CA6B;
+    x ^= x >> 15;
+    x = x.wrapping_mul(0x2C1B_3C6D);
+    x ^= x >> 12;
+    (x & 0xFFFF) as f32 / 65535.0
+}
+
+#[allow(clippy::too_many_arguments)]
+fn dice(
+    mut commands: Commands,
+    followed: Res<Follow>,
+    watching: Res<WatchStatus>,
+    appearances: Res<Appearances>,
+    roots: Query<(Entity, &Footing)>,
+    server: Res<AssetServer>,
+    mut drawn: ResMut<Drawn>,
+    (mut meshes, mut materials): (ResMut<Assets<Mesh>>, ResMut<Assets<StandardMaterial>>),
+) {
+    let board = roots.single().ok();
+    let wanted = (|| {
+        let (root, footing) = board?;
+        let battle = followed.battle.as_ref().filter(|_| followed.visible)?;
+        let (dice, at) = followed.thrown.as_ref()?;
+        Some((root, footing, battle, dice, *at))
+    })();
+    let key = wanted
+        .map(|(root, _, battle, dice, at)| (root, battle.area.clone(), dice.clone(), at.to_bits()));
+    if drawn.key == key {
+        return;
+    }
+    for thing in drawn.things.drain(..) {
+        commands.entity(thing).despawn();
+    }
+    drawn.key = key;
+    let (Some((root, footing, battle, dice, at)), Some(table)) = (wanted, watching.table.as_ref())
+    else {
+        return;
+    };
+    let game_look = appearances.for_game(&table.info.id);
+    let Some(look) = game_look.and_then(|l| l.battle.as_ref()) else {
+        return;
+    };
+    let layout = Layout::of(&table.info.board, game_look);
+    let Some(centre) = layout.centres.get(&battle.area) else {
+        return;
+    };
+    // A little smaller than a figure's base is wide.
+    let side_len = (footing.pitch * 0.16).clamp(props::DIE_SIDE * 0.6, props::DIE_SIDE * 2.5);
+    let scale = side_len / props::DIE_SIDE;
+    let rest_y = footing.surface + side_len / 2.0;
+    let counts: Vec<usize> = dice.iter().map(Vec::len).collect();
+    // Ahead of what stands there: most of the way to the edge of the room a picture board's
+    // area has round where its pieces stand, or most of a pitch on any other board.
+    let room = game_look
+        .and_then(|l| l.board.areas.as_ref())
+        .and_then(|areas| {
+            let room = areas.at.get(&battle.area)?.room?;
+            Some(room * areas.size[0] / areas.canvas[0])
+        })
+        .filter(|r| r.is_finite() && *r > 0.0);
+    let ahead = room.map_or(footing.pitch * 0.8, |r| (r * 0.65).max(footing.pitch * 0.8));
+    let rows = landings(*centre, &counts, side_len * 1.5, ahead);
+    let pips_dark = materials.add(look::pips().build(&server));
+    let pips_light = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.95, 0.94, 0.9),
+        perceptual_roughness: 0.5,
+        ..default()
+    });
+    let ring = meshes.add(Torus::new(side_len * 0.62, side_len * 0.78));
+    for (s, (faces, spots)) in dice.iter().zip(&rows).enumerate() {
+        let seat = battle.sides.get(s).map_or(0, |side| side.seat);
+        let paint = table
+            .info
+            .seats
+            .iter()
+            .find(|d| d.seat == seat)
+            .and_then(|d| {
+                appearances
+                    .seat_paints(&table.info.id, d)
+                    .into_iter()
+                    .next()
+            })
+            .unwrap_or_else(|| look::seat_paint("", seat));
+        let mut body = look::die().build(&server);
+        body.base_color = paint;
+        let body = materials.add(body);
+        let pips = if paint.luminance() > 0.35 {
+            pips_dark.clone()
+        } else {
+            pips_light.clone()
+        };
+        for (i, (&face, &to)) in faces.iter().zip(spots).enumerate() {
+            let seed = (s as u32) * 31 + i as u32 + face as u32 * 7;
+            let to = to + Vec3::Y * rest_y;
+            let out = if s == 0 { -1.0 } else { 1.0 };
+            let from = to + Vec3::new(out * side_len * 4.0, side_len * 9.0, side_len * 5.0);
+            let lies =
+                Quat::from_rotation_y((scatter(seed) - 0.5) * 0.9) * props::die_showing(face);
+            let axis = Vec3::new(scatter(seed + 1) - 0.5, 0.3, scatter(seed + 2) - 0.5)
+                .normalize_or(Vec3::X);
+            let start = at + i as f64 * STAGGER;
+            let whole = props::spawn(
+                &mut commands,
+                &server,
+                props::DIE,
+                &[("body", body.clone()), ("pips", pips.clone())],
+                Transform::from_translation(to)
+                    .with_rotation(lies)
+                    .with_scale(Vec3::splat(scale)),
+            );
+            commands.entity(whole).insert((
+                Name::new(format!("Die {face} of seat {seat}")),
+                Thrown {
+                    from,
+                    to,
+                    lies,
+                    axis,
+                    at: start,
+                },
+                ChildOf(root),
+            ));
+            drawn.things.push(whole);
+            if let Some(paint) = face_paint(look.face(face).map(|(n, _)| n)) {
+                let mark = commands
+                    .spawn((
+                        Name::new("Die's result"),
+                        Landed { at: start + THROW },
+                        Mesh3d(ring.clone()),
+                        MeshMaterial3d(materials.add(StandardMaterial {
+                            base_color: paint,
+                            emissive: paint.to_linear() * 0.6,
+                            unlit: true,
+                            ..default()
+                        })),
+                        Transform::from_translation(to.with_y(footing.surface + 0.0008)),
+                        Visibility::Hidden,
+                        NotShadowCaster,
+                        Pickable::IGNORE,
+                        ChildOf(root),
+                    ))
+                    .id();
+                drawn.things.push(mark);
+            }
+        }
+    }
+}
+
+/// Where a die thrown `t` seconds ago is and how it lies: falling and tumbling, slower and
+/// slower, onto its place, with a small bounce; at rest after [`THROW`].
+fn flight(thrown: &Thrown, t: f64) -> (Vec3, Quat) {
+    let p = (t / THROW).clamp(0.0, 1.0) as f32;
+    if p >= 1.0 {
+        return (thrown.to, thrown.lies);
+    }
+    let ease = 1.0 - (1.0 - p).powi(3);
+    let mut at = thrown.from.lerp(thrown.to, ease);
+    // It falls, lands at seven tenths, hops once and lands again.
+    let drop = thrown.from.y - thrown.to.y;
+    at.y = if p < 0.7 {
+        thrown.to.y + drop * (1.0 - (p / 0.7).powi(2))
+    } else {
+        let q = (p - 0.7) / 0.3;
+        thrown.to.y + drop * 0.08 * (q * PI).sin()
+    };
+    let spin = TAU * 2.5 * (1.0 - p).powi(2);
+    (at, Quat::from_axis_angle(thrown.axis, spin) * thrown.lies)
+}
+
+fn tumble(
+    time: Res<Time>,
+    mut dice: Query<(&Thrown, &mut Transform)>,
+    mut rings: Query<(&Landed, &mut Visibility)>,
+) {
+    let now = time.elapsed_secs_f64();
+    for (thrown, mut transform) in &mut dice {
+        let (at, lies) = flight(thrown, now - thrown.at);
+        if transform.translation != at || transform.rotation != lies {
+            transform.translation = at;
+            transform.rotation = lies;
+        }
+    }
+    for (landed, mut visibility) in &mut rings {
+        let shown = if now >= landed.at {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+        visibility.set_if_neq(shown);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn look() -> BattleLook {
+        BattleLook {
+            view: "fight".into(),
+            title: "Fight at {}".into(),
+            parts: ["before", "throw", "hits", "after", "away"]
+                .map(|p| (p.to_string(), p.to_uppercase()))
+                .to_vec(),
+            roll: "throw".into(),
+            faces: vec![(6, "Hit".into()), (4, "Graze".into())],
+            results: vec![
+                ("hits".into(), "Hits: {}".into()),
+                ("grazes".into(), "Grazes: {}".into()),
+            ],
+        }
+    }
+
+    fn ext(part: &str, resolved: bool, dice: [&[u8]; 2]) -> serde_json::Value {
+        json!({"view": {"fight": {
+            "area": "hill", "area_name": "The Hill", "part": part, "resolved": resolved,
+            "sides": [
+                {"seat": 2, "dice": dice[0], "hits": 0, "grazes": 1},
+                {"seat": 1, "dice": dice[1], "hits": 1, "grazes": 0}],
+            "abilities": [{"name": "Charge", "seat": 2, "current": true}]}}})
+    }
+
+    #[test]
+    fn a_battle_is_read_from_the_view_through_the_look() {
+        let b = read(&ext("hits", false, [&[6, 2], &[4]]), &look()).unwrap();
+        assert_eq!(
+            (b.area.as_str(), b.area_name.as_str()),
+            ("hill", "The Hill")
+        );
+        assert_eq!(b.part.as_deref(), Some("hits"));
+        assert_eq!(b.sides[0].seat, 2);
+        assert_eq!(b.sides[0].dice, [6, 2]);
+        // What each side takes, as the look says it, leaving out what it takes none of.
+        assert_eq!(b.sides[0].takes, ["Grazes: 1"]);
+        assert_eq!(b.sides[1].takes, ["Hits: 1"]);
+        assert_eq!(
+            b.abilities,
+            [Ability {
+                name: "Charge".into(),
+                seat: 2,
+                current: true
+            }]
+        );
+        assert_eq!(b.reached(&look()), Some(2));
+        // Over: past every part, whatever it says.
+        let over = read(&ext("", true, [&[6, 2], &[4]]), &look()).unwrap();
+        assert_eq!((over.part.clone(), over.reached(&look())), (None, Some(5)));
+        // No battle in the view, or another key.
+        assert!(read(&json!({"view": {}}), &look()).is_none());
+        assert!(read(&json!({}), &look()).is_none());
+    }
+
+    /// The card passes the parts one at a time and the dice are thrown at the roll.
+    #[test]
+    fn the_parts_a_battle_went_through_in_one_move_are_lit_one_at_a_time() {
+        let look = look();
+        let mut f = Follow::default();
+        f.update("R", 4, None, &look, 0.0);
+        assert!(!f.visible);
+        // The battle is declared and goes straight on to the hits.
+        let b = read(&ext("hits", false, [&[6, 2], &[4]]), &look).unwrap();
+        f.update("R", 5, Some(b.clone()), &look, 1.0);
+        assert!(f.visible);
+        assert_eq!(
+            (f.shown, f.thrown.is_none()),
+            (0, true),
+            "before comes first"
+        );
+        f.update("R", 5, Some(b.clone()), &look, 1.5);
+        assert_eq!(f.shown, 0, "a moment for each");
+        f.update("R", 5, Some(b.clone()), &look, 1.0 + STEP);
+        assert_eq!(f.shown, 1);
+        // The dice are thrown as the card comes to the roll.
+        assert_eq!(f.thrown, Some((vec![vec![6, 2], vec![4]], 1.0 + STEP)));
+        f.update("R", 5, Some(b.clone()), &look, 1.0 + 2.0 * STEP);
+        assert_eq!(f.shown, 2);
+        f.update("R", 5, Some(b.clone()), &look, 10.0);
+        assert_eq!(f.shown, 2, "it stops where the battle is");
+        assert!(f.caught_up(&look));
+        // Thrown once only.
+        assert_eq!(f.thrown.as_ref().unwrap().1, 1.0 + STEP);
+
+        // It goes on and ends: shown for the position it ended in, gone with the next move.
+        let over = read(&ext("", true, [&[6, 2], &[4]]), &look).unwrap();
+        f.update("R", 6, Some(over.clone()), &look, 11.0);
+        assert!(f.visible);
+        f.update("R", 6, Some(over.clone()), &look, 30.0);
+        assert_eq!(f.shown, 5);
+        f.update("R", 7, Some(over.clone()), &look, 31.0);
+        assert!(!f.visible);
+        // The next battle at the same place, between the same seats, is another.
+        let next = read(&ext("before", false, [&[], &[]]), &look).unwrap();
+        f.update("R", 9, Some(next), &look, 40.0);
+        assert!(f.visible);
+        assert_eq!((f.shown, f.thrown.is_none()), (0, true));
+    }
+
+    /// A battle that waited on a choice and then went through several parts in one move passes
+    /// them one at a time from when it moved on, not all at once.
+    #[test]
+    fn a_battle_that_goes_on_after_a_wait_passes_its_parts_one_at_a_time() {
+        let look = look();
+        let mut f = Follow::default();
+        f.update("R", 1, None, &look, 0.0);
+        let waits = read(&ext("hits", false, [&[6], &[4]]), &look).unwrap();
+        // Frames of a sixtieth of a second.
+        for frame in 0..3600 {
+            f.update("R", 2, Some(waits.clone()), &look, frame as f64 / 60.0);
+        }
+        assert_eq!(f.shown, 2);
+        let over = read(&ext("", true, [&[6], &[4]]), &look).unwrap();
+        f.update("R", 3, Some(over.clone()), &look, 60.0);
+        assert_eq!(f.shown, 2, "not yet");
+        assert!(
+            !f.update("R", 3, Some(over.clone()), &look, 60.5),
+            "nothing new to show"
+        );
+        assert!(f.update("R", 3, Some(over.clone()), &look, 60.0 + STEP));
+        assert_eq!(f.shown, 3, "one part");
+        f.update("R", 3, Some(over), &look, 60.0 + 2.0 * STEP);
+        assert_eq!(f.shown, 4);
+    }
+
+    #[test]
+    fn a_battle_seen_first_as_a_game_opens_is_shown_where_it_is_if_it_is_on() {
+        let look = look();
+        let mut f = Follow::default();
+        let b = read(&ext("after", false, [&[6], &[1]]), &look).unwrap();
+        f.update("R", 12, Some(b), &look, 0.0);
+        assert!(f.visible);
+        assert_eq!(f.shown, 3);
+        assert_eq!(f.thrown, Some((vec![vec![6], vec![1]], f64::NEG_INFINITY)));
+        // One over before it was opened is not shown.
+        let mut g = Follow::default();
+        let over = read(&ext("", true, [&[6], &[1]]), &look).unwrap();
+        g.update("Q", 12, Some(over), &look, 0.0);
+        assert!(!g.visible);
+    }
+
+    #[test]
+    fn a_battle_fought_whole_in_one_move_is_shown_from_its_start() {
+        let look = look();
+        let mut f = Follow::default();
+        f.update("R", 3, None, &look, 0.0);
+        let over = read(&ext("", true, [&[6, 6], &[2]]), &look).unwrap();
+        f.update("R", 4, Some(over.clone()), &look, 1.0);
+        assert!(f.visible);
+        assert_eq!(f.shown, 0);
+        f.update("R", 4, Some(over.clone()), &look, 1.0 + STEP);
+        assert!(f.thrown.is_some());
+        // The same battle again, as the view keeps it, is not another.
+        f.update("R", 4, Some(over), &look, 1.0 + 2.0 * STEP);
+        assert_eq!(f.shown, 2);
+    }
+
+    #[test]
+    fn dice_rolled_again_are_thrown_again() {
+        let look = look();
+        let mut f = Follow::default();
+        f.update("R", 1, None, &look, 0.0);
+        let first = read(&ext("throw", false, [&[1, 2], &[3]]), &look).unwrap();
+        f.update("R", 2, Some(first), &look, 0.0);
+        f.update("R", 2, f.battle.clone(), &look, STEP);
+        assert_eq!(f.thrown.as_ref().unwrap().1, STEP);
+        let again = read(&ext("throw", false, [&[6, 2], &[3]]), &look).unwrap();
+        f.update("R", 3, Some(again), &look, 5.0);
+        assert_eq!(f.thrown, Some((vec![vec![6, 2], vec![3]], 5.0)));
+    }
+
+    #[test]
+    fn each_sides_dice_land_in_a_row_of_its_own_either_side_of_the_middle() {
+        let rows = landings(Vec3::ZERO, &[2, 1], 1.0, 3.0);
+        assert!(
+            rows.concat().iter().all(|p| p.z == 3.0),
+            "ahead of what stands there"
+        );
+        assert_eq!(rows[0].len(), 2);
+        assert!(rows[0].iter().all(|p| p.x < 0.0));
+        assert!(rows[1].iter().all(|p| p.x > 0.0));
+        // Each row in the order rolled, from left to right.
+        assert!(rows[0][0].x < rows[0][1].x);
+        let rows = landings(Vec3::ZERO, &[1, 3], 1.0, 3.0);
+        assert!(rows[1][0].x < rows[1][1].x && rows[1][1].x < rows[1][2].x);
+        // Never two in one place.
+        let all: Vec<Vec3> = rows.concat();
+        for (i, a) in all.iter().enumerate() {
+            for b in &all[i + 1..] {
+                assert!(a.distance(*b) >= 1.0);
+            }
+        }
+    }
+
+    #[test]
+    fn a_die_falls_tumbling_and_comes_to_rest_showing_its_face() {
+        let thrown = Thrown {
+            from: Vec3::new(1.0, 2.0, 1.0),
+            to: Vec3::ZERO,
+            lies: props::die_showing(6),
+            axis: Vec3::X,
+            at: 0.0,
+        };
+        let (start, _) = flight(&thrown, 0.0);
+        assert!(start.distance(thrown.from) < 1e-4);
+        let (mid, turned) = flight(&thrown, THROW * 0.4);
+        assert!(mid.y > 0.0 && mid.y < 2.0);
+        assert!(turned.angle_between(thrown.lies) > 0.01, "still tumbling");
+        assert_eq!(flight(&thrown, THROW), (thrown.to, thrown.lies));
+        assert_eq!(flight(&thrown, 100.0), (thrown.to, thrown.lies));
+        // Never below where it lands.
+        for n in 0..=50 {
+            let (at, _) = flight(&thrown, THROW * n as f64 / 50.0);
+            assert!(at.y >= -1e-5, "{n}: {at}");
+        }
+    }
+}

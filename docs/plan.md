@@ -2186,6 +2186,39 @@ appearance format 17):
   of its own, split from its kind's), and a piece's card on a board of crowds (`piece_words.rs`
   says nothing there).
 
+### A battle, its parts and its dice (2026-12-05)
+
+As built, after a battle was played through in the client and found to tell the player nothing:
+a battle was declared, the server went through every part it could in one move (no ability to
+use before the dice: straight on to them, and on to whatever waited on a choice), and the
+player was next asked which unit takes a hit, or where a unit that must fall back goes, with no
+word of the dice or of the battle (`src/battle.rs`, appearance format 18):
+
+- **`[battle]`**: where the view keeps the battle under way (`view`), and how the card says it:
+  its heading (`title`), its `parts` in order (the view's `part`, each with its words), the part
+  the dice are rolled in (`roll`), what a die's `faces` mean (the least face that gives each),
+  and what each side takes (`results`: a field of the view's side and its words). The client
+  knows no game's battle: the view says where it is, what part is under way, each side's seat
+  and dice, and the abilities of the part that ask for a choice.
+- **A card over the board** names the battle and lights the part under way, those behind it
+  done, those ahead faint; lists the abilities of that part (the one the game waits on
+  brighter); and, once the dice are thrown, each side's dice, each lit as its face means, and
+  what it takes.
+- **The parts a battle went through in one move are lit one at a time**, a moment apiece
+  (`battle::STEP`), from when it moved on, so a part with nothing to do in it is still seen to
+  pass. A battle under way when a game is opened is shown where it is at once.
+- **The dice are thrown on the battle's position** as the card comes to the roll (and again if
+  they change there: a reroll): each side's in a row of its own, ahead of what stands there, in
+  its seat's paint, tumbling down to the face rolled, with a ring under each in the card's color
+  of what it means. Once the battle is over the card and the dice stay for that position and go
+  with the next move; one over before the client saw it is not shown.
+- **Later**, found in the same play-through: the panel's question before *Play* is the move's
+  notation, and after an action that is a click on a position (not a move) is chosen it says
+  "Click or drag it where it goes"; a unit that must fall back is not marked on the board, and
+  where it may go is not lit (its selection names a piece and where it goes, not where it is, so
+  a click on the unit does nothing, though one on a place it may go does); a unit the move
+  removes stays on the board until the move is played.
+
 ### After that
 
 - The rest of a game: clocks, undo and take-back requests, draw offers, replay by itself and analysis;
