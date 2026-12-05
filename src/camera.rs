@@ -284,7 +284,7 @@ fn orbit_input(
 
 /// A new board on the table: every camera comes to where it sees it whole, looking from the
 /// player's side.
-fn frame_board(
+pub(crate) fn frame_board(
     mut built: MessageReader<BoardBuilt>,
     start: Res<StartView>,
     mut cameras: Query<&mut OrbitCamera>,

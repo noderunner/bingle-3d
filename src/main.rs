@@ -4,6 +4,7 @@
 //! a game can be watched or played, from the API alone (docs/plan.md).
 
 mod action_panel;
+mod aim;
 mod alike;
 mod appearance;
 mod arcs;
@@ -317,6 +318,15 @@ fn main() -> AppExit {
                 .as_deref()
                 .and_then(|v| camera::StartView::parse(v).ok()),
         ))
+        .insert_resource(aim::StartAim {
+            targets: opts.center_on.clone().unwrap_or_default(),
+            view: opts
+                .view
+                .as_deref()
+                .and_then(|v| camera::StartView::numbers(v).ok())
+                .map(|(yaw, pitch, radius, _)| (yaw.to_radians(), pitch.to_radians(), radius)),
+        })
+        .insert_resource(aim::NoPanels(opts.no_panels))
         // Where the table stands.
         .add_plugins((
             environment::EnvironmentPlugin {
@@ -327,7 +337,7 @@ fn main() -> AppExit {
         .add_plugins((
             fonts::FontsPlugin,
             scene::ScenePlugin,
-            camera::OrbitCameraPlugin,
+            (camera::OrbitCameraPlugin, aim::AimPlugin),
             hud::HudPlugin,
             browser::BrowserPlugin {
                 new_game: opts.new_game.clone(),

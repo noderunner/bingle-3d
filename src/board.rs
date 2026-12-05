@@ -1159,6 +1159,51 @@ impl Supplies<'_, '_> {
     }
 }
 
+/// Where a board's positions and pieces are on the table, for what aims the camera at them
+/// (`aim.rs`).
+#[derive(SystemParam)]
+pub struct Places<'w, 's> {
+    roots: Query<
+        'w,
+        's,
+        (
+            Entity,
+            &'static Kit,
+            &'static Footing,
+            &'static GlobalTransform,
+        ),
+        With<BoardRoot>,
+    >,
+    pieces: Query<'w, 's, (&'static PieceAt, &'static GlobalTransform, &'static ChildOf)>,
+}
+
+impl Places<'_, '_> {
+    /// The middle of position `id`, on the board's surface, and the distance between
+    /// neighbouring positions; none where the board has no such position.
+    pub fn position(&self, id: &str) -> Option<(Vec3, f32)> {
+        let (_, kit, footing, root) = self.roots.single().ok()?;
+        let centre = kit.layout.centres.get(id)?;
+        let at = root.transform_point(centre.with_y(footing.surface));
+        Some((at, footing.pitch * root.scale().y))
+    }
+
+    /// The middle of the first piece of kind `kind` (of any, where none is said) standing at
+    /// position `at`, halfway up it, and how tall it is drawn; none where none stands there.
+    pub fn piece(&self, kind: Option<&str>, at: &str) -> Option<(Vec3, f32)> {
+        let (root, kit, ..) = self.roots.single().ok()?;
+        let (piece, place, _) = self
+            .pieces
+            .iter()
+            .filter(|(p, _, parent)| parent.parent() == root && p.cell == at)
+            .filter(|(p, ..)| kind.is_none_or(|k| p.piece.piece == k))
+            .min_by_key(|(p, ..)| p.layer)?;
+        let drawn = kit.piece(&piece.piece.piece);
+        let scale = place.scale().y / drawn.size;
+        let middle = place.translation() + Vec3::Y * (drawn.foot + drawn.height / 2.0) * scale;
+        Some((middle, drawn.height * scale))
+    }
+}
+
 /// A seat's tray of what it captured: the color word its count is kept under, the colors it
 /// plays, and where each square's middle is.
 struct Tray {
@@ -12385,6 +12430,62 @@ tint = [0.7, 0.6, 0.4]
             let stood = stood_at(&mut app, "b2");
             assert_eq!(stood.len(), 11);
             assert!(stood.iter().all(|s| s.many == 1 && s.counted.is_none()));
+        }
+
+        #[test]
+        fn the_camera_is_aimed_at_a_position_or_a_piece_where_the_board_draws_it() {
+            use crate::camera::OrbitCamera;
+            use bevy::ecs::system::RunSystemOnce;
+            let mut app = with_crowd_look("");
+            app.add_plugins(TransformPlugin)
+                .init_resource::<ButtonInput<KeyCode>>()
+                .add_systems(Update, crate::aim::centre_on_pointer);
+            app.world_mut().resource_mut::<WatchStatus>().table = Some(grid_table("t-crowd", NINE));
+            app.update();
+            app.update();
+            let found = |app: &mut App, kind: Option<&'static str>, at: &'static str| {
+                app.world_mut()
+                    .run_system_once(move |places: Places| match kind {
+                        Some(k) => places.piece(Some(k), at),
+                        None => places.position(at),
+                    })
+                    .unwrap()
+            };
+            // A position: its middle, on the board.
+            let (b2, pitch) = found(&mut app, None, "b2").expect("b2");
+            assert!(b2.xz().distance(drawn_centre(&mut app, "b2")) < 1e-6);
+            assert!((b2.y - SURFACE).abs() < 1e-6);
+            assert!((pitch - PITCH).abs() < 1e-6);
+            assert!(found(&mut app, None, "z9").is_none());
+            // A piece: where it stands, halfway up it.
+            let king = stood_at(&mut app, "b2")
+                .into_iter()
+                .find(|s| s.piece.1 == "king")
+                .unwrap();
+            let (at, tall) = found(&mut app, Some("king"), "b2").expect("the king");
+            assert!(at.xz().distance(king.rest.translation.xz()) < 1e-5);
+            assert!(at.y > SURFACE && tall > 0.0 && at.y < SURFACE + tall);
+            assert!(found(&mut app, Some("king"), "a1").is_some(), "a black one");
+            assert!(found(&mut app, Some("rook"), "a1").is_none());
+
+            // F, over a position: the camera looks at it, from where it was.
+            let camera = app.world_mut().spawn(OrbitCamera::default()).id();
+            app.world_mut().resource_mut::<Hovering>().0 = Some("a1".into());
+            app.world_mut()
+                .resource_mut::<ButtonInput<KeyCode>>()
+                .press(KeyCode::KeyF);
+            app.update();
+            let orbit = *app.world().get::<OrbitCamera>(camera).unwrap();
+            let (a1, _) = found(&mut app, None, "a1").unwrap();
+            assert_eq!(orbit.focus, a1);
+            assert_eq!(
+                (orbit.yaw, orbit.pitch, orbit.radius),
+                (
+                    OrbitCamera::default().yaw,
+                    OrbitCamera::default().pitch,
+                    OrbitCamera::default().radius
+                )
+            );
         }
 
         #[test]
