@@ -1,7 +1,8 @@
 //! The action panel: a card along the window's bottom with an icon for each of the actions a
-//! seat may take, for a game whose look has `[action_panel]` (look format 16). Nothing here names
-//! a game: the look says which picture stands for which of the game's actions (by a selection's
-//! `action`), and the server, as ever, what may be selected and what each action is called.
+//! seat may take, for a game whose look has `[action_panel]` (look format 16; its costs and
+//! facts, 17). Nothing here names a game: the look says which picture stands for which of the
+//! game's actions (by a selection's `action`), and the server, as ever, what may be selected and
+//! what each action is called.
 //!
 //! - **An icon** stands for the selections of its actions that the gestures made so far could
 //!   still become (`Turn::next_gestures`). What a click on it does depends on what comes next
@@ -18,6 +19,11 @@
 //!   the card of words beside the pointer says the action's label and what it does (its
 //!   `hint`). An icon chosen (its row open, its positions lit, or its choice made) stays rimmed,
 //!   and its positions lit, until the move goes on.
+//! - **What a choice costs now**, where the look names the view's map of it
+//!   (`[action_panel.costs]`), is a number on a disc over its icon's corner: on one that stands
+//!   for a piece whatever it is, on any other where it costs something. Its card says it too,
+//!   then what the view says of the piece it stands for (`[action_panel.facts]`: a unit's
+//!   strength).
 //! - It makes the sounds of the game's own: a soft tick as the pointer comes onto an icon that
 //!   may be chosen, and a tock as one is (`sounds::Cue`).
 //!
@@ -129,6 +135,20 @@ pub struct Slot {
     pub on: bool,
     /// Where its selections go next on the board, lit while it is pointed at (or on).
     pub aims: BTreeSet<String>,
+    /// The piece it stands for, if it stands for one (its picture's).
+    pub piece: Option<String>,
+    /// What its choice costs now, where the view says (`priced`): drawn on it.
+    pub cost: Option<i64>,
+    /// More for its card, under the hint: its cost, and what the view says of its piece.
+    pub note: String,
+}
+
+impl Slot {
+    /// The number drawn on it: what it costs, on one that stands for a piece whatever it is,
+    /// and on any other only where it costs something.
+    pub fn badge(&self) -> Option<i64> {
+        self.cost.filter(|c| self.piece.is_some() || *c != 0)
+    }
 }
 
 /// What the panel shows.
@@ -203,6 +223,9 @@ pub fn shown(
                 },
                 on,
                 aims: self::aims(n, mine.iter().filter(|(_, h)| *h == g).map(|(o, _)| *o)),
+                piece,
+                cost: None,
+                note: String::new(),
             }
         };
         let Some(file) = &icon.picture else {
@@ -224,6 +247,7 @@ pub fn shown(
                 let mut slot = member(g, true);
                 if slot.picture.is_none() {
                     slot.picture = w.piece.as_deref().and_then(picture);
+                    slot.piece = slot.piece.take().or_else(|| w.piece.clone());
                 }
                 out.slots.push(slot);
             }
@@ -255,6 +279,9 @@ pub fn shown(
             press,
             on: made || opened || ready.is_some(),
             aims,
+            piece: None,
+            cost: None,
+            note: String::new(),
         });
     }
     let offered = turn.map(Turn::panel_choices).unwrap_or_default();
@@ -275,9 +302,40 @@ pub fn shown(
             press: Press::Make(g.clone()),
             on: false,
             aims: aims(n, rest.iter().filter(|(_, h)| *h == g).map(|(o, _)| *o)),
+            piece: None,
+            cost: None,
+            note: String::new(),
         });
     }
     out
+}
+
+/// Gives each slot shown what its choice costs now (`cost`, by the choice's value: a choice's
+/// own, or the one an icon makes by itself) and its card's note: the cost in `cost_words`
+/// (`{}` the number), then what the view says of the piece it stands for (`facts`), each a
+/// line.
+pub fn priced(
+    shown: &mut Shown,
+    cost: &dyn Fn(&str) -> Option<i64>,
+    cost_words: Option<&str>,
+    facts: &dyn Fn(&str) -> Vec<String>,
+) {
+    for slot in shown.slots.iter_mut().chain(shown.row.iter_mut()) {
+        let value = match (&slot.key, &slot.press) {
+            (Key::Choice(value), _) => Some(value.as_str()),
+            (Key::Icon(_), Press::Make(g)) => Some(g.value.as_str()),
+            _ => None,
+        };
+        slot.cost = value.and_then(cost);
+        let mut lines: Vec<String> = Vec::new();
+        if let (Some(c), Some(words)) = (slot.cost, cost_words) {
+            lines.push(words.replace("{}", &c.to_string()));
+        }
+        if let Some(piece) = &slot.piece {
+            lines.extend(facts(piece));
+        }
+        slot.note = lines.join("\n");
+    }
 }
 
 /// Each one once, in the order first met.
@@ -324,6 +382,8 @@ fn capital(word: &str) -> String {
 
 /// How large an icon is, how far apart, and the room round them, in logical pixels.
 const ICON: f32 = 64.0;
+/// How wide the disc its cost is drawn on is.
+const BADGE: f32 = 22.0;
 const GAP: f32 = 8.0;
 const PAD: f32 = 8.0;
 /// How far over the line along the window's bottom the panel stands.
@@ -341,6 +401,7 @@ struct ActionBar;
 struct SlotOf {
     label: String,
     hint: String,
+    note: String,
     press: Press,
     on: bool,
     aims: BTreeSet<String>,
@@ -450,7 +511,27 @@ fn rebuild(
                 .map(str::to_string)
         };
         let words = |value: &str| table.state.state.choice_words(value).map(str::to_string);
-        let shown = shown(look, &table.info, turn, opened.icon, &picture, &words);
+        let mut shown = shown(look, &table.info, turn, opened.icon, &picture, &words);
+        let position = &table.state.state;
+        let cost = |value: &str| {
+            let map = &look.costs.as_ref()?.view;
+            position.view_number(map, value)
+        };
+        let facts = |piece: &str| -> Vec<String> {
+            let Some(facts) = &look.facts else {
+                return Vec::new();
+            };
+            facts
+                .words
+                .iter()
+                .filter_map(|(field, words)| {
+                    let value = position.view_piece_fact(seat.seat, &facts.view, piece, field)?;
+                    Some(words.replace("{}", &value))
+                })
+                .collect()
+        };
+        let cost_words = look.costs.as_ref().map(|c| c.words.as_str());
+        priced(&mut shown, &cost, cost_words, &facts);
         Some((shown, paint))
     })();
     if *before == now {
@@ -516,6 +597,7 @@ fn spawn_slot(
     let of = SlotOf {
         label: slot.label.clone(),
         hint: slot.hint.clone(),
+        note: slot.note.clone(),
         press: slot.press.clone(),
         on: slot.on,
         aims: slot.aims.clone(),
@@ -573,6 +655,43 @@ fn spawn_slot(
             ));
         }
     });
+    // What it costs, on a disc over its top right corner, rimmed in the seat's paint.
+    if let Some(cost) = slot.badge() {
+        e.with_children(|s| {
+            s.spawn((
+                Name::new("Cost"),
+                Node {
+                    position_type: PositionType::Absolute,
+                    top: px(-BADGE / 3.0),
+                    right: px(-BADGE / 3.0),
+                    width: px(BADGE),
+                    height: px(BADGE),
+                    border: UiRect::all(px(2)),
+                    border_radius: BorderRadius::all(px(BADGE / 2.0)),
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::Center,
+                    ..default()
+                },
+                BorderColor::all(if live || slot.on {
+                    paint
+                } else {
+                    colors::BORDER
+                }),
+                BackgroundColor(colors::PANEL),
+                Pickable::IGNORE,
+                children![(
+                    Text::new(cost.to_string()),
+                    f.semibold(12.0),
+                    TextColor(if live || slot.on {
+                        colors::TEXT
+                    } else {
+                        colors::MUTED
+                    }),
+                    Pickable::IGNORE,
+                )],
+            ));
+        });
+    }
 }
 
 /// How an icon is drawn: its rim, its ground and its glow. In the seat's paint when it is
@@ -645,7 +764,10 @@ fn aim(slots: Query<(&SlotOf, &Hovered)>, mut lit: ResMut<PanelAim>) {
 /// The card of words for the icon under the pointer: the action's label and what it does.
 fn explain(slots: Query<(&SlotOf, &Hovered)>, mut saying: ResMut<Saying>) {
     if let Some((of, _)) = slots.iter().find(|(_, h)| h.get()) {
-        saying.0 = Some(Words::plain(of.label.clone(), of.hint.clone()));
+        saying.0 = Some(Words {
+            note: of.note.clone(),
+            ..Words::plain(of.label.clone(), of.hint.clone())
+        });
     }
 }
 
@@ -779,6 +901,7 @@ mod tests {
                 icon(&["build"], Some("tower.png")),
                 icon(&["raid"], Some("raid.png")),
             ],
+            ..Default::default()
         }
     }
 
@@ -810,6 +933,56 @@ mod tests {
 
     fn set(of: &[&str]) -> BTreeSet<String> {
         of.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn a_choice_that_costs_says_so_on_its_icon_and_its_card_with_its_pieces_facts() {
+        let turn = turn();
+        let mut shown = show(Some(&turn), Some(2));
+        let cost = |value: &str| match value {
+            "call-imp" => Some(2),
+            "call-ogre" => Some(0),
+            "hire" | "build" => Some(1),
+            "pass" => Some(0),
+            _ => None,
+        };
+        let facts = |piece: &str| match piece {
+            "imp" => vec!["Strength: 1".to_string()],
+            _ => Vec::new(),
+        };
+        priced(&mut shown, &cost, Some("Cost: {} gold"), &facts);
+        let slot = |slots: &[Slot], key: Key| -> Slot {
+            slots.iter().find(|s| s.key == key).cloned().unwrap()
+        };
+        let choice = |v: &str| Key::Choice(v.into());
+        // The beasts the row offers, each with its cost on it, even one that costs nothing,
+        // and on its card with what the view says of it.
+        let imp = slot(&shown.row, choice("call-imp"));
+        assert_eq!(
+            (imp.badge(), imp.note.as_str()),
+            (Some(2), "Cost: 2 gold\nStrength: 1")
+        );
+        let ogre = slot(&shown.row, choice("call-ogre"));
+        assert_eq!(
+            (ogre.badge(), ogre.note.as_str()),
+            (Some(0), "Cost: 0 gold")
+        );
+        // A worker hired: the choice of an icon with no picture, its piece the look's.
+        assert_eq!(slot(&shown.slots, choice("hire")).badge(), Some(1));
+        // The icon that makes its one choice by itself costs what that does.
+        let build = slot(&shown.slots, Key::Icon(3));
+        assert_eq!(
+            (build.badge(), build.note.as_str()),
+            (Some(1), "Cost: 1 gold")
+        );
+        // A tile costing nothing has no number on it; one the view says nothing of, nothing.
+        let pass = slot(&shown.slots, choice("pass"));
+        assert_eq!((pass.cost, pass.badge()), (Some(0), None));
+        assert_eq!(pass.note, "Cost: 0 gold");
+        let captain = slot(&shown.slots, choice("hire-captain"));
+        assert_eq!((captain.badge(), captain.note.as_str()), (None, ""));
+        // An icon that opens a row is no one choice: its choices cost, not it.
+        assert_eq!(slot(&shown.slots, Key::Icon(2)).cost, None);
     }
 
     #[test]

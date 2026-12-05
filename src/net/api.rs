@@ -1521,6 +1521,33 @@ impl Position {
             .unwrap_or_default()
     }
 
+    /// A number the view gives something by name, in a map of its own (`ext.view.<map>`): what
+    /// a choice costs now, by its value.
+    pub fn view_number(&self, map: &str, key: &str) -> Option<i64> {
+        self.ext["view"][map][key].as_i64()
+    }
+
+    /// What the view says of seat `seat`'s kind of piece `piece`, in a list of its own
+    /// (`ext.view.seats.<seat>.<list>`, each entry by its `id`): its field `field`, in words (a
+    /// number written out). None where it does not say.
+    pub fn view_piece_fact(
+        &self,
+        seat: u32,
+        list: &str,
+        piece: &str,
+        field: &str,
+    ) -> Option<String> {
+        let entry = self.ext["view"]["seats"][seat.to_string()][list]
+            .as_array()?
+            .iter()
+            .find(|e| e["id"] == piece)?;
+        match &entry[field] {
+            serde_json::Value::String(words) if !words.trim().is_empty() => Some(words.clone()),
+            serde_json::Value::Number(n) => Some(n.to_string()),
+            _ => None,
+        }
+    }
+
     /// What the view says the game's supply holds, where its pieces are not on the table to be
     /// counted (a bag they are drawn from): `ext.view.supply`, each kind's color word and how
     /// many, in the view's order.
@@ -2122,6 +2149,32 @@ mod tests {
         assert_eq!(position.view_counter(2, "territory"), None);
         assert_eq!(position.walls(), [("d3".to_string(), "e3".to_string())]);
         assert!(Position::default().walls().is_empty());
+    }
+
+    #[test]
+    fn a_view_says_what_choices_cost_and_what_each_seats_pieces_are() {
+        let position: Position = serde_json::from_str(
+            r#"{"cells":{},"ext":{"view":{"prices":{"call-imp":2,"pass":0},
+            "seats":{"1":{"beasts":[{"id":"imp","strength":1,"speed":"fast","note":""},
+            {"id":"ogre","strength":"twice its age"}]}}}}}"#,
+        )
+        .unwrap();
+        assert_eq!(position.view_number("prices", "call-imp"), Some(2));
+        assert_eq!(position.view_number("prices", "pass"), Some(0));
+        assert_eq!(position.view_number("prices", "hire"), None);
+        assert_eq!(position.view_number("costs", "pass"), None);
+        let fact = |seat, piece, field| position.view_piece_fact(seat, "beasts", piece, field);
+        assert_eq!(fact(1, "imp", "strength").as_deref(), Some("1"));
+        assert_eq!(fact(1, "imp", "speed").as_deref(), Some("fast"));
+        assert_eq!(
+            fact(1, "ogre", "strength").as_deref(),
+            Some("twice its age")
+        );
+        // Empty words, a field or a piece it does not have, another seat's: nothing.
+        assert_eq!(fact(1, "imp", "note"), None);
+        assert_eq!(fact(1, "ogre", "speed"), None);
+        assert_eq!(fact(1, "troll", "strength"), None);
+        assert_eq!(fact(2, "imp", "strength"), None);
     }
 
     #[test]

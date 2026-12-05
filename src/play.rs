@@ -105,6 +105,15 @@ pub struct Carried<'a> {
     pub to: Option<&'a str>,
 }
 
+/// A piece the move being built has moved from one position to another: where from, where to,
+/// and its kind, where its selections name it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Moved<'a> {
+    pub from: &'a str,
+    pub to: &'a str,
+    pub piece: Option<&'a str>,
+}
+
 /// A stack picked up to move (Tak's): where from, how many of its top pieces, and where each
 /// has been dropped so far, bottom first. Its gestures are the position, the count, then a
 /// position for each piece dropped.
@@ -247,6 +256,31 @@ impl Turn {
             })
             .collect();
         out.extend(self.entering());
+        out
+    }
+
+    /// The pieces the move being built has put somewhere (`carried`, but not one still in hand),
+    /// each with its kind where the selections name it: for a board whose pieces have no top to
+    /// be taken from (a crowd), which must know which of those at a position moved.
+    pub fn moved(&self) -> Vec<Moved<'_>> {
+        let mut out: Vec<Moved> = self
+            .made
+            .iter()
+            .filter(|s| StackMove::of(&s.gestures).is_none())
+            .filter_map(|s| {
+                Some(Moved {
+                    from: s.from.as_deref()?,
+                    to: s.to.as_deref()?,
+                    piece: s.piece.as_deref(),
+                })
+            })
+            .collect();
+        if let Some(Carried { from, to: Some(to) }) = self.entering() {
+            let mut kinds = self.matching().map(|s| s.piece.as_deref());
+            let first = kinds.next().flatten();
+            let piece = first.filter(|k| kinds.all(|o| o == Some(*k)));
+            out.push(Moved { from, to, piece });
+        }
         out
     }
 
@@ -822,6 +856,16 @@ impl Turn {
             out.aimed &= other.aimed;
         }
         Some(out)
+    }
+
+    /// The selections that put something at `cell`: those made, the latest first, then those
+    /// the gestures could still become.
+    pub fn landing_at<'a>(&'a self, cell: &'a str) -> impl Iterator<Item = &'a LegalSelection> {
+        self.made
+            .iter()
+            .rev()
+            .chain(self.matching())
+            .filter(move |s| s.to.as_deref() == Some(cell))
     }
 
     /// The position after the selections made, as the server previews it, while any are and

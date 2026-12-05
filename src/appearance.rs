@@ -62,7 +62,8 @@
 //! - `supply`: how what each seat has left to place lies beside the board (`lie`: on its
 //!   `edge`, the default for a flat piece, or `flat`, its face up to be seen), and, for a game
 //!   whose view counts it rather than its reserves, the view's `counter` and the choice that
-//!   `take`s one (`supply.rs`);
+//!   `take`s one (`supply.rs`); or that it is not laid on the table at all (`off_table`), for
+//!   a game whose own choices bring its pieces on (on its action panel);
 //! - `score`: a seat's score as the view counts it (`counter`), kept on a row of dots on the
 //!   board's margin at the seat's right hand, one for each point its win wants, each with a
 //!   `piece` of the seat's own on it once that piece has left the board (`trays.rs`);
@@ -100,6 +101,11 @@
 //!   panel (a score, tricks taken).
 //! - `play.lit`: the actions whose selections' positions are always lit, whether the player
 //!   lights the legal moves or not (a ring that may be removed, on a table with no board).
+//! - `action_panel.costs` and `action_panel.facts`: what each choice of the action panel costs
+//!   now (`view`: the view's map of it, by the choice's value), drawn on its icon and said on
+//!   its card (`words`, `{}` the number), and what the view says of each kind of piece the seat
+//!   has (`view`: the seat's list of them, by `id`), on the card of a choice that stands for one
+//!   (`words`: each a field and how it is said);
 //! - `action_panel.icons`: a card of icons along the window's bottom for the actions a seat may
 //!   take (`action_panel.rs`): each the `actions` it stands for (by a selection's `action`), its
 //!   `picture`, and the piece a choice of it stands for where its selections name none
@@ -155,7 +161,9 @@ use crate::net::api::SeatDef;
 /// - 15: a piece's `picture` and `pictures` (2026-12-04): a client that reads only 14 would
 ///   refuse the keys.
 /// - 16: `[action_panel]` (2026-12-04): a client that reads only 15 would refuse the key.
-pub const FORMAT: u32 = 16;
+/// - 17: `[supply] off_table`, and an action panel's `costs` and `facts` (2026-12-04): a client
+///   that reads only 16 would refuse the keys.
+pub const FORMAT: u32 = 17;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -384,6 +392,34 @@ pub struct PanelLook {
 pub struct ActionPanelLook {
     #[serde(default)]
     pub icons: Vec<ActionIcon>,
+    /// What each choice costs now, where the view says.
+    pub costs: Option<CostsLook>,
+    /// What the view says of each kind of piece a seat has, on the card of a choice that
+    /// stands for one.
+    pub facts: Option<FactsLook>,
+}
+
+/// What each choice of the panel costs now: the view's map of it (`ext.view.<view>`), a number
+/// by the choice's value, drawn on the choice's icon and said on its card in `words`, where
+/// `{}` stands for the number ("Cost: {}"). A choice the map leaves out costs nothing said.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CostsLook {
+    pub view: String,
+    pub words: String,
+}
+
+/// What the view says of each kind of piece a seat has: its list of them
+/// (`ext.view.seats.<seat>.<view>`), each by its `id`, a piece type. On the card of a choice
+/// that stands for a piece of the seat being played, each of `words` is said in turn: a field
+/// of the piece's entry, and how, where `{}` stands for its value (`["strength", "Strength: {}"]`).
+/// A field the entry does not have is left out.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FactsLook {
+    pub view: String,
+    #[serde(default)]
+    pub words: Vec<(String, String)>,
 }
 
 /// One icon of the action panel.
@@ -426,6 +462,13 @@ impl ActionPanelLook {
                 && !assets::exists(file)
             {
                 out.push(format!("action_panel: no picture {file}"));
+            }
+        }
+        let said = self.costs.iter().map(|c| ("costs", &c.words));
+        let facts = self.facts.iter().flat_map(|f| &f.words);
+        for (what, words) in said.chain(facts.map(|(field, words)| (field.as_str(), words))) {
+            if !words.contains("{}") {
+                out.push(format!("action_panel: {what}: no {{}} in \"{words}\""));
             }
         }
         out
@@ -610,7 +653,8 @@ pub struct BowlLook {
 
 /// A seat's pieces left to place: how they lie beside the board, and, when the view counts
 /// them (a game whose rules are written in Go), the counter that says how many and the choice
-/// (an action's id) that places one, both or neither.
+/// (an action's id) that places one, both or neither; or that they are not laid on the table
+/// at all (`off_table`), where the game's own choices bring them on (its action panel's).
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SupplyLook {
@@ -618,6 +662,8 @@ pub struct SupplyLook {
     pub take: Option<String>,
     #[serde(default)]
     pub lie: Lie,
+    #[serde(default)]
+    pub off_table: bool,
 }
 
 impl SupplyLook {
@@ -2570,6 +2616,51 @@ mod tests {
 
     /// An action panel's icons, in order, and what is wrong with one.
     #[test]
+    fn an_action_panel_may_say_what_its_choices_cost_and_its_pieces_facts() {
+        let look = Appearance::parse(
+            r#"games = ["g"]
+            [[action_panel.icons]]
+            actions = ["call"]
+            [action_panel.costs]
+            view = "prices"
+            words = "Cost: {} gold"
+            [action_panel.facts]
+            view = "beasts"
+            words = [["strength", "Strength: {}"], ["speed", "Speed: {}"]]"#,
+        )
+        .unwrap();
+        let panel = look.action_panel.as_ref().unwrap();
+        let costs = panel.costs.as_ref().unwrap();
+        assert_eq!(
+            (costs.view.as_str(), costs.words.as_str()),
+            ("prices", "Cost: {} gold")
+        );
+        let facts = panel.facts.as_ref().unwrap();
+        assert_eq!(facts.view, "beasts");
+        assert_eq!(facts.words[1], ("speed".into(), "Speed: {}".into()));
+        assert!(look.problems().is_empty(), "{:?}", look.problems());
+
+        // Words with nowhere for the number.
+        let bad = Appearance::parse(
+            r#"games = ["g"]
+            [action_panel.costs]
+            view = "prices"
+            words = "Cost"
+            [action_panel.facts]
+            view = "beasts"
+            words = [["strength", "Strong"]]"#,
+        )
+        .unwrap();
+        assert_eq!(
+            bad.problems(),
+            [
+                "action_panel: costs: no {} in \"Cost\"",
+                "action_panel: strength: no {} in \"Strong\""
+            ]
+        );
+    }
+
+    #[test]
     fn an_action_panel_is_icons_for_actions() {
         let look = Appearance::parse(
             r#"games = ["g"]
@@ -3299,6 +3390,10 @@ mod tests {
         let half = Appearance::parse("games = [\"g\"]\n[supply]\ncounter = \"stock\"").unwrap();
         assert_eq!(half.problems().len(), 1, "{:?}", half.problems());
         assert!(Appearance::parse("games = [\"g\"]\n[supply]\nlie = \"askew\"").is_err());
+        assert!(!supply.off_table, "laid on the table unless the look says");
+        let off = Appearance::parse("games = [\"g\"]\n[supply]\noff_table = true").unwrap();
+        assert!(off.supply.as_ref().unwrap().off_table);
+        assert!(off.problems().is_empty(), "{:?}", off.problems());
     }
 
     #[test]
