@@ -2157,6 +2157,35 @@ action is called and does (`ActionDef::hint`, from API 1.49's `ActionDTO`).
   script), a key for each icon, the panel in a headset (it is the window's alone), and the
   tiles' own pictures.
 
+### A crowd's move, a supply off the table and what a choice costs (2026-12-04)
+
+As built, after the action panel was first played with (`src/board.rs`, `src/action_panel.rs`,
+appearance format 17):
+
+- **A crowd's piece moved by the move being built stands where it went, alone.** Where pieces
+  gather as a crowd, the pieces of one kind and color at a position are one model with their
+  count over it, and a crowd has no top: carrying "the top piece" carried that whole model, its
+  number with it (a unit moved out of a group of five showed as five, sunk into the map), until
+  the move was played. Now such a board is drawn from the position as the move leaves it
+  (`crowd_after`): each piece a selection has put somewhere (`Turn::moved`) is taken from among
+  those where it was (the last of the kind it names, of the mover's color) and drawn among those
+  where it went, and nothing of a crowd is carried or lifted. Only for the turn of the position
+  shown (`Turn::asked_at`), so a move played is not made twice for a frame.
+- **What a move puts down is never the client's own stone** in a game whose look gives its
+  pieces models: a selection that names no piece (a unit recruited) is shown as the piece the
+  look's action panel says its choice stands for (`ActionIcon::pieces`), or not at all.
+- **`[supply] off_table`**: a seat's pieces left to place are not laid beside the board, for a
+  game whose own choices (its action panel's) bring them on and whose panel counts them.
+- **`[action_panel.costs]`**: the view's map of what each choice costs now, by its value. Its
+  number is on a disc over the icon's corner (on one standing for a piece always, on another
+  where it costs something) and on its card, in the look's words. **`[action_panel.facts]`**:
+  the view's list of each kind of piece a seat has, by `id`, and the fields of it the card of a
+  choice standing for one says (a unit's strength), each in the look's words. Both read the
+  view by the names the look gives, as `[panel] counters` does: the client knows no game's.
+- **Later**: a crowd's piece lifted while the player chooses where it goes (it would be a model
+  of its own, split from its kind's), and a piece's card on a board of crowds (`piece_words.rs`
+  says nothing there).
+
 ### After that
 
 - The rest of a game: clocks, undo and take-back requests, draw offers, replay by itself and analysis;

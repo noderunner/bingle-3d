@@ -58,7 +58,9 @@ use crate::net::api::{
     Board, BoardPosition, GameInfo, Gesture, LegalSelection, PieceOnBoard, Position,
 };
 use crate::outline::Outlines;
-use crate::play::{Choice, Hovering, LineAim, SideAim, Spot, Stage, TakeToPlace, TakeUp, Turn};
+use crate::play::{
+    Choice, Hovering, LineAim, Moved, SideAim, Spot, Stage, TakeToPlace, TakeUp, Turn,
+};
 use crate::portal::{self, Passage, Portal};
 use crate::props;
 use crate::rig::{self, Rigs};
@@ -839,6 +841,10 @@ struct Kit {
     /// The actions whose selections' positions are always lit, where the game's look says
     /// (`[play] lit`): lit whether the player lights the legal moves or not.
     always_lit: Vec<String>,
+    /// The piece a choice stands for where its selections name none, by the choice's value, as
+    /// the game's look says on its action panel (`ActionIcon::pieces`): what a move of it is
+    /// shown putting down.
+    choice_pieces: HashMap<String, String>,
     /// The kind of piece a move of each kind leaves where it started, where the game's look
     /// says (a disc dropped in a ring that moves on).
     leaves: HashMap<String, String>,
@@ -1920,7 +1926,7 @@ fn sync_board(
         });
         // A board just built shows the position as it is, without dropping every piece.
         let root = kit.0;
-        let wanted = wanted_pieces(table, &kit.1, &previews);
+        let wanted = wanted_pieces(table, &kit.1, &previews, watch.turn.as_ref());
         place_pieces(
             &mut commands,
             root,
@@ -1948,7 +1954,7 @@ fn sync_board(
         .chain(from_bowls.iter().filter_map(|f| f.cell.as_deref()))
         .collect();
     // What left the board and was captured goes to its captor's tray, rather than away.
-    let wanted = wanted_pieces(table, kit, &previews);
+    let wanted = wanted_pieces(table, kit, &previews, watch.turn.as_ref());
     let gone: Vec<(Entity, &PieceAt)> = shown
         .iter()
         .filter(|(_, at)| {
@@ -2016,7 +2022,7 @@ pub(crate) fn lay_picture(
         woodwork: Vec::new(),
     };
     let (root, kit) = build_board(commands, &mut tools, table, &layout);
-    let wanted = wanted_pieces(table, &kit, &[]);
+    let wanted = wanted_pieces(table, &kit, &[], None);
     place_pieces(
         commands,
         root,
@@ -2532,11 +2538,25 @@ fn stance(stands: Stands, cell: &str, layer: usize, facing: f32) -> Stance {
 
 /// Every piece of the position, bottom of each stack first; or, where the pieces at a
 /// position stand side by side (`Kit::crowd`), each model that stands for those of one kind
-/// and color there.
-fn wanted_pieces(table: &Table, kit: &Kit, previews: &[&Position]) -> Vec<PieceAt> {
+/// and color there, as the move being built for it (`turn`) leaves them: a crowd has no top to
+/// lift a piece from, so what it moves is drawn where it went, and the model of its kind where
+/// it was stands for one fewer (`crowd_after`).
+fn wanted_pieces(
+    table: &Table,
+    kit: &Kit,
+    previews: &[&Position],
+    turn: Option<&Turn>,
+) -> Vec<PieceAt> {
     let mut out = Vec::new();
     let marks = Marks::of(&table.state.state);
-    for (cell, stack) in &table.state.state.cells {
+    let moved = turn
+        .filter(|_| kit.crowd.is_some())
+        .filter(|t| t.asked_at == table.state.move_seq)
+        .map(Turn::moved)
+        .unwrap_or_default();
+    let mover = table.yours().map_or("", |s| s.color.as_str());
+    let cells = crowd_after(&table.state.state.cells, &moved, mover);
+    for (cell, stack) in &cells {
         let mut under = kit.floor(&marks, cell);
         let alone = |layer: usize, piece: PieceOnBoard, under: f32, showing: u8| PieceAt {
             cell: cell.clone(),
@@ -2620,6 +2640,34 @@ fn wanted_pieces(table: &Table, kit: &Kit, previews: &[&Position]) -> Vec<PieceA
         }
     }
     out
+}
+
+/// The pieces at each position after the moves `moved`, for a board whose pieces stand as a
+/// crowd: each taken from among those where it was and put among those where it went. A crowd
+/// has no top, so the piece taken is the last there of the kind its selection names, and of
+/// the mover's `color` where one is; the last there of any kind where it names none.
+fn crowd_after(
+    cells: &BTreeMap<String, Vec<PieceOnBoard>>,
+    moved: &[Moved],
+    color: &str,
+) -> BTreeMap<String, Vec<PieceOnBoard>> {
+    let mut after = cells.clone();
+    for m in moved {
+        let Some(stack) = after.get_mut(m.from) else {
+            continue;
+        };
+        let kind = |p: &PieceOnBoard| m.piece.is_none_or(|k| p.piece == k);
+        let place = stack
+            .iter()
+            .rposition(|p| kind(p) && p.color == color)
+            .or_else(|| stack.iter().rposition(kind));
+        let Some(place) = place else {
+            continue;
+        };
+        let piece = stack.remove(place);
+        after.entry(m.to.to_string()).or_default().push(piece);
+    }
+    after
 }
 
 /// How far from the middle of the table the frame of a game with no board reaches, in pitches:
@@ -3392,6 +3440,15 @@ fn build_board(
                 }),
         );
     }
+    // Nothing, where the game's look keeps the supply off the table: its own choices bring
+    // its pieces on.
+    if tools
+        .look
+        .and_then(|l| l.supply.as_ref())
+        .is_some_and(|s| s.off_table)
+    {
+        kinds.clear();
+    }
     if !kinds.is_empty() {
         let lie = tools
             .look
@@ -3805,6 +3862,17 @@ fn build_board(
         surface: surface.height(),
         aimed: tools.look.and_then(|l| l.aimed.clone()),
         always_lit: tools.look.map(|l| l.play.lit.clone()).unwrap_or_default(),
+        choice_pieces: tools
+            .look
+            .and_then(|l| l.action_panel.as_ref())
+            .map(|panel| {
+                panel
+                    .icons
+                    .iter()
+                    .flat_map(|icon| icon.pieces.clone())
+                    .collect()
+            })
+            .unwrap_or_default(),
         leaves: tools
             .look
             .map(|l| {
@@ -4348,9 +4416,16 @@ fn show_turn(
     let layout = &kit.layout;
     let cells = &table.state.state.cells;
     let tints = Marks::of(&table.state.state);
+    // Where pieces stand as a crowd, what the move being built moves is drawn where it went
+    // already (`wanted_pieces`): nothing of the position is carried.
+    let crowded = kit.crowd.is_some();
+    let carrying = turn.filter(|_| !crowded);
     // The position as the move being built leaves it, so what it puts down stands on what will be
     // there: each piece it moves taken off its space, and on where it is put.
-    let mut after = cells.clone();
+    let mut after = match turn.filter(|t| crowded && t.asked_at == table.state.move_seq) {
+        Some(t) => crowd_after(cells, &t.moved(), table.yours().map_or("", |s| &s.color)),
+        None => cells.clone(),
+    };
     // What it is sure to take is off the board already, so a piece arriving where one is taken
     // stands in its place, not on it (`show_taken`).
     if let Some(t) = turn {
@@ -4372,7 +4447,7 @@ fn show_turn(
     // the position), so one moved again in the same impulse (a unit's second action) is the
     // same piece, carried on.
     let mut origin: HashMap<(String, usize), (String, usize)> = HashMap::new();
-    for c in turn.map(Turn::carried).unwrap_or_default() {
+    for c in carrying.map(Turn::carried).unwrap_or_default() {
         let Some(piece) = after.get_mut(c.from).and_then(Vec::pop) else {
             continue;
         };
@@ -4405,7 +4480,7 @@ fn show_turn(
     }
     // A stack moved: as many of its top pieces as are carried, lifted over it; each dropped
     // carried to where it was dropped, bottom first; what is left held over the last of those.
-    for m in turn.map(Turn::stack_moves).unwrap_or_default() {
+    for m in carrying.map(Turn::stack_moves).unwrap_or_default() {
         let height = after.get(m.from).map_or(0, Vec::len);
         if m.count == 0 || m.count > height {
             continue;
@@ -4477,7 +4552,7 @@ fn show_turn(
     // piece clicked is, a click on it a click on its space; or one part-way through a chain,
     // over where it stands, while it may jump on. Over where the move being built has put it,
     // if it has moved it already.
-    let lifted = turn.and_then(Turn::held_at).and_then(|from| {
+    let lifted = carrying.and_then(Turn::held_at).and_then(|from| {
         let top = (from.to_string(), after.get(from)?.len().checked_sub(1)?);
         Some(origin.get(&top).cloned().unwrap_or(top))
     });
@@ -4639,6 +4714,15 @@ fn show_turn(
         let a_piece = |id: &&str| {
             kit.pieces.contains_key(*id) || table.info.pieces.iter().any(|p| p.id == *id)
         };
+        // A choice of the action panel the selections there are made by, where the look names
+        // the piece it stands for (a worker hired, whose selection names none).
+        let named = || {
+            turn.landing_at(cell)
+                .flat_map(|s| &s.gestures)
+                .filter(|g| g.kind == "action")
+                .find_map(|g| kit.choice_pieces.get(&g.value))
+                .map(String::as_str)
+        };
         let id = if coming.aimed {
             aimed
         } else {
@@ -4648,8 +4732,14 @@ fn show_turn(
                 .or_else(|| Some(cells.get(coming.from?)?.last()?.piece.as_str()))
                 // What is in hand, when the selections do not say (Fendo's pawn, added).
                 .or(in_hand.as_deref())
+                .or_else(named)
         }
         .unwrap_or_default();
+        // Never the client's own stone for a piece nothing names, where the game's look gives
+        // its pieces models of their own: it would stand for none of them.
+        if id.is_empty() && !kit.pieces.is_empty() {
+            continue;
+        }
         let stack = after.get(cell).map_or(&[][..], Vec::as_slice);
         let at = kit.put_on(id, color, *centre, (cell, stack), &tints);
         let kind = kit.piece(id);
@@ -12007,6 +12097,194 @@ tint = [0.7, 0.6, 0.4]
             let pawn = ghost(&mut app, "c3");
             assert!(pawn.translation.xz().distance(drawn_centre(&mut app, "c3")) < 1e-6);
             assert_eq!(pawn.scale, Vec3::ONE);
+        }
+
+        /// A seat that is this client's, playing white, for a table of `with_crowd_look`.
+        fn white_is_yours(table: &mut Table) {
+            table.game.seats = vec![crate::net::api::GameSeat {
+                seat: 1,
+                color: "white".into(),
+                name: "Ana".into(),
+                bot: String::new(),
+                yours: true,
+            }];
+        }
+
+        #[test]
+        fn one_of_a_crowd_the_move_being_built_moves_stands_where_it_went_alone() {
+            use crate::net::api::{Gesture, LegalSelection, Selections};
+            use crate::play::Turn;
+
+            let mut app = with_crowd_look("");
+            let cells: &[(&str, &[(&str, &str)])] = &[(
+                "c3",
+                &[
+                    ("pawn", "white"),
+                    ("pawn", "white"),
+                    ("king", "white"),
+                    ("pawn", "white"),
+                ],
+            )];
+            let mut table = grid_table("t-crowd", cells);
+            white_is_yours(&mut table);
+            let seq = table.state.move_seq;
+            app.world_mut().resource_mut::<WatchStatus>().table = Some(table);
+            app.update();
+            let go = |to: &str| LegalSelection {
+                notation: format!("pawn c3-{to}"),
+                action: "go".into(),
+                from: Some("c3".into()),
+                to: Some(to.into()),
+                piece: Some("pawn".into()),
+                gestures: vec![Gesture::pos("c3"), Gesture::piece("pawn"), Gesture::pos(to)],
+                ..Default::default()
+            };
+            let mut turn = Turn::new(seq);
+            turn.answered(Selections {
+                seat: 1,
+                ply: 3,
+                made: vec![],
+                options: vec![go("b2"), go("a1")],
+                complete: false,
+                may_end: false,
+                state: None,
+            });
+            let many = |app: &mut App, cell: &str| -> Vec<(String, u32, Option<u32>)> {
+                stood_at(app, cell)
+                    .into_iter()
+                    .map(|s| (s.piece.1, s.many, s.counted.map(|c| c.count)))
+                    .collect()
+            };
+            let carried = |app: &mut App| {
+                let mut q = app.world_mut().query_filtered::<(), With<Carry>>();
+                q.iter(app.world()).count()
+            };
+            // Picked up: nothing of the crowd is lifted, its three pawns one model still.
+            turn.gesture(&Gesture::pos("c3"));
+            turn.gesture(&Gesture::piece("pawn"));
+            app.world_mut().resource_mut::<WatchStatus>().turn = Some(turn.clone());
+            app.update();
+            assert_eq!(carried(&mut app), 0);
+            assert_eq!(
+                many(&mut app, "c3"),
+                [("king".into(), 1, None), ("pawn".into(), 3, Some(3))]
+            );
+            // Put down: one pawn stands where it went, alone and with no number, and the model
+            // it left stands for the two that stay.
+            turn.gesture(&Gesture::pos("b2"));
+            assert_eq!(turn.made_notations(), ["pawn c3-b2"]);
+            app.world_mut().resource_mut::<WatchStatus>().turn = Some(turn);
+            app.update();
+            app.update();
+            assert_eq!(carried(&mut app), 0, "the whole crowd is not carried");
+            assert_eq!(
+                many(&mut app, "c3"),
+                [("king".into(), 1, None), ("pawn".into(), 2, Some(2))]
+            );
+            assert_eq!(many(&mut app, "b2"), [("pawn".into(), 1, None)]);
+            // Taken back: as the position has it again.
+            app.world_mut().resource_mut::<WatchStatus>().turn = None;
+            app.update();
+            assert!(many(&mut app, "b2").is_empty());
+            assert_eq!(many(&mut app, "c3")[1], ("pawn".into(), 3, Some(3)));
+        }
+
+        #[test]
+        fn a_crowds_piece_a_move_takes_is_the_last_there_of_its_kind_and_the_movers_color() {
+            let p = |piece: &str, color: &str| PieceOnBoard {
+                piece: piece.into(),
+                color: color.into(),
+            };
+            let cells = BTreeMap::from([(
+                "a".to_string(),
+                vec![
+                    p("pawn", "white"),
+                    p("pawn", "black"),
+                    p("king", "white"),
+                    p("pawn", "black"),
+                ],
+            )]);
+            let moved = |piece: Option<&'static str>| {
+                [Moved {
+                    from: "a",
+                    to: "b",
+                    piece,
+                }]
+            };
+            let after = crowd_after(&cells, &moved(Some("pawn")), "white");
+            assert_eq!(
+                after["a"],
+                [p("pawn", "black"), p("king", "white"), p("pawn", "black")]
+            );
+            assert_eq!(after["b"], [p("pawn", "white")]);
+            // Of another color where the mover has none of the kind there.
+            let after = crowd_after(&cells, &moved(Some("pawn")), "red");
+            assert_eq!(after["b"], [p("pawn", "black")]);
+            assert_eq!(after["a"].len(), 3);
+            // The last of any kind where the selection names none; nothing where there is none.
+            assert_eq!(
+                crowd_after(&cells, &moved(None), "white")["b"],
+                [p("king", "white")]
+            );
+            assert_eq!(crowd_after(&cells, &moved(Some("rook")), "white"), cells);
+        }
+
+        #[test]
+        fn a_piece_put_down_is_shown_as_the_look_names_it_where_its_selection_does_not() {
+            use crate::net::api::{Gesture, LegalSelection, Selections};
+            use crate::play::Turn;
+
+            let ghost = |names: bool| {
+                let panel = if names {
+                    "[[action_panel.icons]]\nactions = [\"hire\"]\npieces = { hire = \"pawn\" }"
+                } else {
+                    ""
+                };
+                let mut app = with_crowd_look(panel);
+                let mut table = grid_table("t-crowd", &[("c3", &[("king", "white")])]);
+                white_is_yours(&mut table);
+                let seq = table.state.move_seq;
+                app.world_mut().resource_mut::<WatchStatus>().table = Some(table);
+                app.update();
+                let act = Gesture {
+                    kind: "action".into(),
+                    value: "hire".into(),
+                };
+                let mut turn = Turn::new(seq);
+                turn.answered(Selections {
+                    seat: 1,
+                    ply: 3,
+                    made: vec![],
+                    options: vec![LegalSelection {
+                        notation: "hire c3".into(),
+                        action: "hire".into(),
+                        to: Some("c3".into()),
+                        gestures: vec![act.clone(), Gesture::pos("c3")],
+                        ..Default::default()
+                    }],
+                    complete: false,
+                    may_end: false,
+                    state: None,
+                });
+                turn.gesture(&act);
+                turn.gesture(&Gesture::pos("c3"));
+                assert_eq!(turn.made_notations(), ["hire c3"]);
+                app.world_mut().resource_mut::<WatchStatus>().turn = Some(turn);
+                app.update();
+                let mut kits = app.world_mut().query::<&Kit>();
+                let pawn = kits.single(app.world()).unwrap().pieces["pawn"]
+                    .mesh
+                    .clone();
+                let mut ghosts = app.world_mut().query_filtered::<&Mesh3d, With<Ghost>>();
+                let shown: Vec<Handle<Mesh>> =
+                    ghosts.iter(app.world()).map(|m| m.0.clone()).collect();
+                (shown, pawn)
+            };
+            // The look's action panel says a hire is a pawn: shown so, see-through.
+            let (shown, pawn) = ghost(true);
+            assert_eq!(shown, [pawn]);
+            // Nothing names it: nothing, not the client's own stone among the look's pieces.
+            assert!(ghost(false).0.is_empty());
         }
 
         #[test]
