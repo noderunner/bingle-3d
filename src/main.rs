@@ -10,6 +10,7 @@ mod arcs;
 mod areas;
 mod assets;
 mod badges;
+mod battle;
 mod board;
 mod bowls;
 mod browser;
@@ -388,6 +389,7 @@ fn main() -> AppExit {
                 play::PlayPlugin,
                 drag::DragPlugin,
                 action_panel::ActionPanelPlugin,
+                battle::BattlePlugin,
             ),
             game_panel::GamePanelPlugin {
                 on_start: link_target(&opts).or(opts.watch.clone().map(|w| match w {

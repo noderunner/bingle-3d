@@ -110,6 +110,10 @@
 //!   take (`action_panel.rs`): each the `actions` it stands for (by a selection's `action`), its
 //!   `picture`, and the piece a choice of it stands for where its selections name none
 //!   (`pieces`); the rest of what may be chosen is a tile with its label.
+//! - `battle`: a battle the view describes, shown while it is fought (`battle.rs`): the
+//!   view's battle (`view`), the card's heading (`title`), the battle's `parts` in order and
+//!   how each is said, the part the dice are rolled in (`roll`), what a die's `faces` mean,
+//!   and how what each side takes is said (`results`).
 //!
 //! - `format`: the format of appearance file it is written in ([`FORMAT`]), which a look a
 //!   server offers must say (`downloads.rs`): one written for a later format is left out.
@@ -163,7 +167,8 @@ use crate::net::api::SeatDef;
 /// - 16: `[action_panel]` (2026-12-04): a client that reads only 15 would refuse the key.
 /// - 17: `[supply] off_table`, and an action panel's `costs` and `facts` (2026-12-04): a client
 ///   that reads only 16 would refuse the keys.
-pub const FORMAT: u32 = 17;
+/// - 18: `[battle]` (2026-12-05): a client that reads only 17 would refuse the key.
+pub const FORMAT: u32 = 18;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -237,6 +242,8 @@ pub struct Appearance {
     pub seat_boards: Option<SeatBoardsLook>,
     /// A card of icons for the actions a seat may take (`action_panel.rs`).
     pub action_panel: Option<ActionPanelLook>,
+    /// A battle the view describes, shown while it is fought (`battle.rs`).
+    pub battle: Option<BattleLook>,
     /// What the game's panel shows of each seat.
     #[serde(default)]
     pub panel: PanelLook,
@@ -420,6 +427,66 @@ pub struct FactsLook {
     pub view: String,
     #[serde(default)]
     pub words: Vec<(String, String)>,
+}
+
+/// A battle the view describes, shown while it is fought (`battle.rs`): a card over the board
+/// with the battle's parts in order, the one under way lit, and each side's dice, which are
+/// thrown on its position as the card comes to the part they are rolled in. Nothing here says
+/// what a battle is: the view's battle (`ext.view.<view>`) says where it is (`area`, a
+/// position, and its `area_name`), the part under way (`part`; none once `resolved`), its two
+/// `sides` (each its `seat`, the `dice` it rolled and the fields `results` names), and the
+/// `abilities` of the part under way that ask for a choice (each its `name`, the `seat` it
+/// belongs to, and whether the game waits on it now, `current`).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BattleLook {
+    pub view: String,
+    /// The card's heading, where `{}` stands for the area's name ("Battle at {}").
+    pub title: String,
+    /// The battle's parts in order: each the view's `part` and how it is said.
+    pub parts: Vec<(String, String)>,
+    /// The part the dice are rolled in.
+    pub roll: String,
+    /// What a die's face means, the best first: the least face that gives it, and how it is
+    /// said ("Hit"). A face below them all gives nothing.
+    #[serde(default)]
+    pub faces: Vec<(u8, String)>,
+    /// What each side takes, as the view counts it: a field of its side, and how it is said,
+    /// where `{}` stands for the number ("Hits: {}"). One of none is left out.
+    #[serde(default)]
+    pub results: Vec<(String, String)>,
+}
+
+impl BattleLook {
+    /// What is wrong with it.
+    fn problems(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        if !self.title.contains("{}") {
+            out.push(format!("battle: no {{}} in \"{}\"", self.title));
+        }
+        if !self.parts.iter().any(|(part, _)| *part == self.roll) {
+            out.push(format!(
+                "battle: the dice are rolled in {}, not a part",
+                self.roll
+            ));
+        }
+        for (field, words) in &self.results {
+            if !words.contains("{}") {
+                out.push(format!("battle: {field}: no {{}} in \"{words}\""));
+            }
+        }
+        out
+    }
+
+    /// How a die's face is said, and its place among the faces (the best is 0); none for a
+    /// face that gives nothing.
+    pub fn face(&self, face: u8) -> Option<(usize, &str)> {
+        self.faces
+            .iter()
+            .enumerate()
+            .find(|(_, (least, _))| face >= *least)
+            .map(|(n, (_, words))| (n, words.as_str()))
+    }
 }
 
 /// One icon of the action panel.
@@ -1395,6 +1462,9 @@ impl Appearance {
         let mut out = Vec::new();
         if let Some(panel) = &self.action_panel {
             out.extend(panel.problems());
+        }
+        if let Some(battle) = &self.battle {
+            out.extend(battle.problems());
         }
         if let Some(supply) = &self.supply
             && supply.counter.is_some() != supply.take.is_some()
@@ -2658,6 +2728,49 @@ mod tests {
                 "action_panel: strength: no {} in \"Strong\""
             ]
         );
+    }
+
+    /// A battle's look: its parts, what its dice's faces mean, and what is wrong with one.
+    #[test]
+    fn a_battle_says_its_parts_its_dice_and_what_each_side_takes() {
+        let look = Appearance::parse(
+            r#"games = ["g"]
+            [battle]
+            view = "fight"
+            title = "Fight at {}"
+            parts = [["before", "Before"], ["throw", "Throw"], ["after", "After"]]
+            roll = "throw"
+            faces = [[5, "Hit"], [3, "Graze"]]
+            results = [["hits", "Hits: {}"]]"#,
+        )
+        .unwrap();
+        let battle = look.battle.as_ref().unwrap();
+        assert_eq!(battle.parts[2], ("after".into(), "After".into()));
+        assert_eq!(battle.face(6), Some((0, "Hit")));
+        assert_eq!(battle.face(5), Some((0, "Hit")));
+        assert_eq!(battle.face(4), Some((1, "Graze")));
+        assert_eq!(battle.face(2), None);
+        assert!(look.problems().is_empty(), "{:?}", look.problems());
+
+        let bad = Appearance::parse(
+            r#"games = ["g"]
+            [battle]
+            view = "fight"
+            title = "Fight"
+            parts = [["before", "Before"]]
+            roll = "throw"
+            results = [["hits", "Hits"]]"#,
+        )
+        .unwrap();
+        assert_eq!(
+            bad.problems(),
+            [
+                "battle: no {} in \"Fight\"",
+                "battle: the dice are rolled in throw, not a part",
+                "battle: hits: no {} in \"Hits\""
+            ]
+        );
+        assert!(Appearance::parse("[battle]\nview = \"f\"\nsides = 2").is_err());
     }
 
     #[test]
