@@ -4151,7 +4151,8 @@ fn build_board(
                     Name::new(format!("Emblem's {id}")),
                     Mesh3d(kind.mesh.clone()),
                     MeshMaterial3d(kit.wears(kind, &seat.color)),
-                    Transform::from_xyz(0.0, y, 0.0).with_scale(Vec3::splat(by)),
+                    // Each at its own size in the look, as a piece on the board is.
+                    Transform::from_xyz(0.0, y, 0.0).with_scale(Vec3::splat(by * kind.size)),
                     OfKind(id.clone()),
                     ChildOf(node),
                 ));
@@ -11932,6 +11933,7 @@ tint = [0.7, 0.6, 0.4]
             rests_at = 0.003
             [pieces.sign]
             model = "models/stone.glb"
+            size = 1.5
             [emblems]
             size = 2.0
             sunk = 0.001
@@ -12035,9 +12037,11 @@ tint = [0.7, 0.6, 0.4]
                 // it rests; the second's look names none.
                 match (i, &parts[1..]) {
                     (0, [(kind, sign)]) => {
+                        // Half as large again as its model, as its look says: it may fill
+                        // more of the base than a piece of the base's own scale would.
                         assert_eq!(kind, "sign");
-                        assert_eq!(sign.scale, Vec3::splat(by));
-                        let stands = sign.translation.y + stone_low * by;
+                        assert_eq!(sign.scale, Vec3::splat(by * 1.5));
+                        let stands = sign.translation.y + stone_low * 1.5 * by;
                         assert!((stands - foot - 0.003 * by).abs() < 1e-6, "{stands}");
                         assert_eq!(sign.translation.xz(), Vec2::ZERO);
                     }

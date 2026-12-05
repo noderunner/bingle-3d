@@ -434,7 +434,8 @@ pub struct EmblemLook {
     /// The piece set into the board's margin: its id in `pieces`.
     pub base: String,
     /// The piece standing in the middle of the base, where the base's look says what is on it
-    /// rests (`rests_at`): its id in `pieces`. The base alone without.
+    /// rests (`rests_at`): its id in `pieces`. The base alone without. Its own `size` says how
+    /// large it is against the base (a sign that fills the base's floor).
     pub piece: Option<String>,
 }
 
