@@ -59,7 +59,7 @@ use crate::net::api::{
 };
 use crate::outline::Outlines;
 use crate::play::{
-    Choice, Hovering, LineAim, Moved, SideAim, Spot, Stage, TakeToPlace, TakeUp, Turn,
+    Choice, Hovering, LineAim, Moved, PieceAim, SideAim, Spot, Stage, TakeToPlace, TakeUp, Turn,
 };
 use crate::portal::{self, Passage, Portal};
 use crate::props;
@@ -137,6 +137,8 @@ impl Plugin for BoardPlugin {
                         resource_changed::<WatchStatus>.or_eager(resource_changed::<Hovering>),
                     ),
                     show_badges.run_if(resource_changed::<WatchStatus>),
+                    show_picks,
+                    piece_aim,
                     fence_aim,
                     hold_beside,
                     drop_pieces,
@@ -152,6 +154,8 @@ impl Plugin for BoardPlugin {
             .init_resource::<BoardOutline>()
             .init_resource::<SideAim>()
             .init_resource::<LineAim>()
+            .init_resource::<PieceAim>()
+            .init_resource::<crate::cursor::Under>()
             .init_resource::<PanelAim>()
             .init_resource::<ShowLegalMoves>();
     }
@@ -4395,6 +4399,103 @@ fn line_aim(
     }
 }
 
+/// A piece a click on chooses whose pieces a selection is against (`picks.rs`): the gestures the
+/// click makes, or none where it is of several selections that want different ones (a click on
+/// it is then one on its position).
+#[derive(Component, Debug, Clone, PartialEq, Eq)]
+struct Picked(Option<Vec<Gesture>>);
+
+/// What a click on each piece a click chooses by makes, by its position and its place there
+/// (`picks::by_piece`).
+type PicksByPiece = BTreeMap<(String, usize), Option<Vec<Gesture>>>;
+
+/// How far a picked piece's glow stands off it at its furthest, against the widest it reaches
+/// from its middle.
+const PICK_GLOW: f32 = 0.12;
+
+/// Gives each piece a click on chooses whose pieces the selection being made is against a red
+/// glow (`picks.rs`, `aura.rs`), and marks it with what the click makes (`Picked`); takes both
+/// off one that no longer is. Every frame, since a piece may be drawn again at any time; what
+/// is picked is worked out again only when the turn changes.
+fn show_picks(
+    mut commands: Commands,
+    watch: Res<WatchStatus>,
+    appearances: Res<Appearances>,
+    roots: Query<&Kit, With<BoardRoot>>,
+    pieces: Query<(Entity, &PieceAt, Option<&Picked>)>,
+    mut wanted: Local<PicksByPiece>,
+) {
+    if watch.is_changed() || appearances.is_changed() {
+        *wanted = (|| {
+            let table = watch.table.as_ref()?;
+            let turn = watch.turn.as_ref()?;
+            let look = appearances
+                .for_game(&table.info.id)?
+                .action_panel
+                .as_ref()?;
+            let picks = crate::picks::picks(turn, look);
+            Some(
+                crate::picks::by_piece(&picks, &table.state.state.cells)
+                    .into_iter()
+                    .map(|(at, gestures)| (at, gestures.map(<[Gesture]>::to_vec)))
+                    .collect(),
+            )
+        })()
+        .unwrap_or_default();
+    }
+    let Ok(kit) = roots.single() else {
+        return;
+    };
+    for (entity, at, was) in &pieces {
+        let now = wanted.get(&(at.cell.clone(), at.layer));
+        if now == was.map(|p| &p.0) {
+            continue;
+        }
+        match now {
+            Some(gestures) => {
+                // In the model's own metres, as large as it is.
+                let kind = kit.piece(&at.piece.piece);
+                let across = kind.low.xz().abs().max(kind.high.xz().abs()).max_element();
+                commands.entity(entity).insert((
+                    Picked(gestures.clone()),
+                    crate::aura::Aura {
+                        width: across / kind.size * PICK_GLOW,
+                    },
+                ));
+            }
+            None => {
+                commands
+                    .entity(entity)
+                    .remove::<(Picked, crate::aura::Aura)>();
+            }
+        }
+    }
+}
+
+/// The piece under the pointer that a click on chooses by (`Picked`), for `play::click_at`.
+fn piece_aim(
+    under: Res<crate::cursor::Under>,
+    picked: Query<(&Picked, &Spot)>,
+    mut aim: ResMut<PieceAim>,
+) {
+    let wanted = under
+        .chain
+        .iter()
+        .find_map(|e| picked.get(*e).ok())
+        .and_then(|(p, spot)| Some((spot.0.clone(), p.0.clone()?)));
+    aim.set_if_neq(PieceAim(wanted));
+}
+
+/// What `show_turn` lights by, besides the turn: the position under the pointer, the player's
+/// setting, the line and the panel's icon pointed at, and the game's look.
+type TurnAims<'w> = (
+    Res<'w, Hovering>,
+    Res<'w, ShowLegalMoves>,
+    Res<'w, LineAim>,
+    Res<'w, PanelAim>,
+    Res<'w, Appearances>,
+);
+
 /// Lights the cells a click would be taken on (when the player wants that, always while a piece
 /// is in hand, always towards a selection of an action the game's look lights, and those the
 /// action panel points at), and shows the move being built: each piece it moves, lifted over where it
@@ -4403,12 +4504,7 @@ fn line_aim(
 fn show_turn(
     mut commands: Commands,
     watch: Res<WatchStatus>,
-    (hovering, legal, line, panel): (
-        Res<Hovering>,
-        Res<ShowLegalMoves>,
-        Res<LineAim>,
-        Res<PanelAim>,
-    ),
+    (hovering, legal, line, panel, appearances): TurnAims,
     roots: Query<(Entity, &Kit), With<BoardRoot>>,
     cells: Query<LitCell>,
     mut pieces: Query<TurnPiece>,
@@ -4431,6 +4527,16 @@ fn show_turn(
         .unwrap_or_default();
     // What the action panel points at (an icon under the pointer, or the one chosen).
     always.extend(panel.0.iter().cloned());
+    // Where every click goes on towards a selection a click on a piece makes, the pieces are
+    // lit (`show_picks`), not the position.
+    let only_picked = turn
+        .zip(
+            appearances
+                .for_game(&table.info.id)
+                .and_then(|l| l.action_panel.as_ref()),
+        )
+        .map(|(t, look)| crate::picks::only_picked(t, look))
+        .unwrap_or_default();
     // Where a tile in hand would go is shown by the tile, see-through (`show_tints`), not lit.
     let previewed = hovering
         .0
@@ -4457,6 +4563,7 @@ fn show_turn(
                         .is_some_and(|n| always.contains(n))
             }
         } && previewed != Some(id)
+            && !only_picked.contains(id)
             && (on_tile || !tiled.contains(&id));
         let toned = if wanted && turn.is_some_and(|t| t.takes_at(id)) {
             Tone::Take

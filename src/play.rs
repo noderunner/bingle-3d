@@ -42,6 +42,7 @@ impl Plugin for PlayPlugin {
             .init_resource::<TableFeel>()
             .init_resource::<SideAim>()
             .init_resource::<LineAim>()
+            .init_resource::<PieceAim>()
             .add_observer(on_click)
             .add_observer(on_over)
             .add_observer(on_out)
@@ -193,6 +194,10 @@ pub struct Turn {
     /// The actions the player chose on the action panel (`action_panel.rs`): a click that
     /// could begin several selections begins one of theirs. Empty for none.
     pub prefer: Vec<String>,
+    /// The choices that end the seat's turn, by their value (the game's look's
+    /// `[action_panel] submit`: Done): *Play* makes one where it is offered as a selection
+    /// of its own (`Turn::ending_choice`).
+    pub submit: Vec<String>,
 }
 
 impl Turn {
@@ -217,6 +222,7 @@ impl Turn {
             ends: false,
             stand_in: None,
             prefer: Vec::new(),
+            submit: Vec::new(),
         }
     }
 
@@ -974,6 +980,7 @@ impl Turn {
         Turn {
             auto_take: self.auto_take.clone(),
             clicks_only: self.clicks_only,
+            submit: self.submit.clone(),
             ..Turn::new(self.asked_at)
         }
     }
@@ -1151,7 +1158,7 @@ impl Turn {
     }
 
     /// Whether the selections made are a move that may be sent as they are.
-    fn can_send(&self) -> bool {
+    pub fn can_send(&self) -> bool {
         match self.stage {
             Stage::Ready => true,
             Stage::Choosing => self.may_end && !self.made.is_empty(),
@@ -1174,15 +1181,15 @@ impl Turn {
     /// being entered (not at its start, where the one choice may be a pass or a swap), exactly
     /// one choice that is not a click on the board is offered, and making it completes the
     /// selection: the choice that ends a chain, or a step that pins nothing. The game's own
-    /// words for it are never read.
+    /// words for it are never read. Or, with nothing chosen towards it, a choice the game's look
+    /// says ends the turn (`submit`), where it is a selection of its own.
     pub fn ending_choice(&self) -> Option<Gesture> {
         let n = self.gestures.len();
-        if self.stage != Stage::Choosing
-            || self.clicks_only
-            || n <= self.forced
-            || self.taken.is_some()
-        {
+        if self.stage != Stage::Choosing || self.clicks_only || self.taken.is_some() {
             return None;
+        }
+        if n <= self.forced {
+            return self.submit_choice();
         }
         let mut choices = self.choices().into_iter();
         let (Some(choice), None) = (choices.next(), choices.next()) else {
@@ -1195,6 +1202,20 @@ impl Turn {
             (Some(only), None) if only.gestures.len() == n + 1 => Some(choice),
             _ => None,
         }
+    }
+
+    /// The choice the game's look says ends the turn (`submit`), where it is offered as a
+    /// selection of its own, and nothing has been chosen towards another.
+    fn submit_choice(&self) -> Option<Gesture> {
+        if self.submit.is_empty() || self.gestures.len() > self.forced {
+            return None;
+        }
+        let n = self.gestures.len();
+        self.matching()
+            .filter(|o| o.gestures.len() == n + 1)
+            .map(|o| &o.gestures[n])
+            .find(|g| g.kind == "action" && self.submit.contains(&g.value))
+            .cloned()
     }
 
     /// *Play* where it ends the selection: makes the choice `ending_choice` names, and the move
@@ -1706,6 +1727,11 @@ pub fn nearest_line<'a>(
 #[derive(Resource, Debug, Default, Clone, PartialEq)]
 pub struct LineAim(pub Option<LegalSelection>);
 
+/// The piece under the pointer that a click on chooses whose pieces the selection is against
+/// (`picks.rs`): its position, and the gestures a click on it makes.
+#[derive(Resource, Debug, Default, Clone, PartialEq, Eq)]
+pub struct PieceAim(pub Option<(String, Vec<Gesture>)>);
+
 /// The position the pointer is over, if it is one on the board.
 #[derive(Resource, Debug, Default, Clone, PartialEq, Eq)]
 pub struct Hovering(pub Option<String>);
@@ -1772,6 +1798,19 @@ pub(crate) fn start_turn(
                 let look = appearances.as_ref().and_then(|a| a.for_game(&t.info.id));
                 crate::card_table::on_table(&t.info, look)
             });
+            // The choices that end the turn, which *Play* makes (the action panel's *Submit*).
+            turn.submit = watch
+                .table
+                .as_ref()
+                .and_then(|t| {
+                    appearances
+                        .as_ref()?
+                        .for_game(&t.info.id)?
+                        .action_panel
+                        .as_ref()
+                })
+                .map(|p| p.submit.clone())
+                .unwrap_or_default();
             watch.turn = Some(turn);
             net::ask(&net, &watch);
         }
@@ -1819,14 +1858,23 @@ pub fn enter_all(net: &Net, watch: &mut ResMut<WatchStatus>, gestures: &[Gesture
 
 /// What a click on the space `at` of the board does (on its cell, or on a piece standing
 /// there), whether the click is a press and a release there or a drag let go there
-/// (`drag.rs`): the line pointed at is chosen whole, by all its clicks; with something taken
-/// up, it is put where it is aimed; else the click on the position. What it did.
+/// (`drag.rs`): the line pointed at is chosen whole, by all its clicks; so is a selection
+/// against the piece pointed at (`PieceAim`); with something taken up, it is put where it is
+/// aimed; else the click on the position. What it did.
 pub fn click_at(
     net: &Net,
     watch: &mut ResMut<WatchStatus>,
-    (aim, line): (&SideAim, &LineAim),
+    (aim, line, piece): (&SideAim, &LineAim, &PieceAim),
     at: &str,
 ) -> Outcome {
+    if let Some((cell, gestures)) = &piece.0
+        && cell == at
+    {
+        let outcome = enter_all(net, watch, gestures);
+        if outcome != Outcome::Ignored {
+            return outcome;
+        }
+    }
     if let Some(chosen) = &line.0
         && chosen.captures.iter().any(|c| c == at)
     {
@@ -3709,6 +3757,43 @@ mod tests {
         assert_eq!(t.end(), Outcome::Ask);
         assert_eq!(t.answered(complete(1)), Outcome::Submit);
         assert_eq!(t.submit(), Some(("jump".to_string(), 1)));
+    }
+
+    #[test]
+    fn play_makes_the_choice_the_look_says_ends_the_turn_and_sends_the_move_once_whole() {
+        let options = || {
+            vec![
+                sel("done", None, &[("action", "done")]),
+                sel(
+                    "gate@asia",
+                    Some("asia"),
+                    &[("action", "gate"), ("pos", "asia")],
+                ),
+            ]
+        };
+        // Without the look's word, Done is a choice like any other, and Play does nothing.
+        let mut t = Turn::new(1);
+        t.answered(answer(1, options()));
+        assert!(!t.can_play());
+        assert!(t.panel_choices().contains(&g("action", "done")));
+        // With it, Play (the action panel's Submit) is Done: no button of its own.
+        let mut t = Turn::new(1);
+        t.submit = vec!["done".into()];
+        t.answered(answer(1, options()));
+        assert!(t.can_play());
+        assert!(!t.can_send(), "nothing to send as it is");
+        assert!(!t.panel_choices().contains(&g("action", "done")));
+        assert_eq!(t.end(), Outcome::Ask);
+        assert_eq!(t.answered(complete(1)), Outcome::Submit);
+        assert_eq!(t.submit(), Some(("done".to_string(), 1)));
+        // Once something is chosen towards another selection, it is not: Back first.
+        let mut t = Turn::new(1);
+        t.submit = vec!["done".into()];
+        t.answered(answer(1, options()));
+        assert_eq!(t.gesture(&g("action", "gate")), Outcome::Changed);
+        assert_eq!(t.ending_choice(), None);
+        // And it carries over a turn begun again.
+        assert_eq!(t.afresh().submit, ["done"]);
     }
 
     #[test]

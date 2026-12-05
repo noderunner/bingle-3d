@@ -9,6 +9,7 @@ mod appearance;
 mod arcs;
 mod areas;
 mod assets;
+mod aura;
 mod badges;
 mod battle;
 mod board;
@@ -69,6 +70,7 @@ mod pace;
 #[cfg(test)]
 mod paint_contract;
 mod patience;
+mod picks;
 mod piece_words;
 mod play;
 mod portal;
@@ -379,7 +381,7 @@ fn main() -> AppExit {
                 portal::PortalPlugin,
                 toon::ToonPlugin,
                 rig::RigPlugin,
-                outline::OutlinePlugin,
+                (outline::OutlinePlugin, aura::AuraPlugin),
             ),
             sounds::SoundsPlugin {
                 on: !opts.no_audio_devices,

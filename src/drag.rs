@@ -46,7 +46,7 @@ use crate::escape_menu::{self, EscapeMenu};
 use crate::net::api::Gesture;
 use crate::net::{Net, WatchStatus};
 use crate::play::{
-    self, Choice, Hovering, LineAim, Outcome, SideAim, Spot, TakeToPlace, TakeUp, Turn,
+    self, Choice, Hovering, LineAim, Outcome, PieceAim, SideAim, Spot, TakeToPlace, TakeUp, Turn,
 };
 
 pub struct DragPlugin;
@@ -61,6 +61,7 @@ impl Plugin for DragPlugin {
             .init_resource::<Hovering>()
             .init_resource::<SideAim>()
             .init_resource::<LineAim>()
+            .init_resource::<PieceAim>()
             .add_message::<PointerInput>()
             .add_observer(on_press)
             .add_systems(Update, follow.in_set(Dragging));
@@ -369,7 +370,7 @@ fn follow(
     mut inputs: MessageReader<PointerInput>,
     hovering: Res<Hovering>,
     menu: Option<Res<EscapeMenu>>,
-    (net, aim, line): (Res<Net>, Res<SideAim>, Res<LineAim>),
+    (net, aim, line, piece): (Res<Net>, Res<SideAim>, Res<LineAim>, Res<PieceAim>),
     mut watch: ResMut<WatchStatus>,
     (hover, parents): (Option<Res<HoverMap>>, Query<&ChildOf>),
 ) {
@@ -426,7 +427,7 @@ fn follow(
         let in_hand = watch.turn.as_ref().and_then(Turn::in_hand_at) == Some(spot.as_str());
         // Pressed on another like piece than the one in hand: that one is taken instead.
         if grabs && (!in_hand || pressed != spot) {
-            play::click_at(&net, &mut watch, (&aim, &line), &pressed);
+            play::click_at(&net, &mut watch, (&aim, &line, &piece), &pressed);
         }
         let carrying =
             grabs && watch.turn.as_ref().and_then(Turn::in_hand_at) == Some(spot.as_str());
@@ -453,10 +454,10 @@ fn follow(
     };
     match what {
         LetGo::Click(at) => {
-            play::click_at(&net, &mut watch, (&aim, &line), &at);
+            play::click_at(&net, &mut watch, (&aim, &line, &piece), &at);
         }
         LetGo::Drop(at) => {
-            if play::click_at(&net, &mut watch, (&aim, &line), &at) == Outcome::Ignored {
+            if play::click_at(&net, &mut watch, (&aim, &line, &piece), &at) == Outcome::Ignored {
                 restore(&mut watch, press.before);
             }
         }

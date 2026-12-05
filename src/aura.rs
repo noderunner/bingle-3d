@@ -1,0 +1,222 @@
+//! A glow round a piece that a click would choose by (`picks.rs`: an enemy's Cultist that may be
+//! captured), drawn by the client on the piece itself rather than on its position: whatever
+//! entity has an [`Aura`] gets, round every part of its model, the part's mesh drawn again a
+//! little larger and inside out (`outline::shell_of`, as the ink line round a piece is), in a
+//! material of its own (`AuraMaterial`, `aura/aura.wesl`) whose light is added to what is behind
+//! it and breathes, out and brighter and back, about once a second. Where the camera blooms, it
+//! blooms. A rigged part's glow shares the part's skin and bends with it (it waits for the
+//! skin, as the line does). It is never picked, casts no shadow and has no depth prepass.
+//!
+//! Taking the `Aura` off takes the glow off every part.
+
+use std::collections::HashMap;
+
+use bevy::asset::io::embedded::EmbeddedAssetRegistry;
+use bevy::light::NotShadowCaster;
+use bevy::mesh::MeshVertexBufferLayoutRef;
+use bevy::mesh::skinning::SkinnedMesh;
+use bevy::pbr::{MaterialPipeline, MaterialPipelineKey};
+use bevy::picking::Pickable;
+use bevy::prelude::*;
+use bevy::render::render_resource::{
+    AsBindGroup, Face, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError,
+};
+use bevy::shader::ShaderRef;
+
+use crate::outline::{Shell, shell_of};
+use crate::rig::Rigs;
+
+/// Where the shader is loaded from: compiled in, as every file the scene uses is.
+const SHADER: &str = "shaders/aura.wesl";
+
+/// The glow's color at its brightest, linear: past white in red, so it blooms red.
+const COLOR: Vec4 = Vec4::new(2.4, 0.22, 0.12, 1.0);
+
+/// A glow round this entity's model, standing `width` off it at its furthest, in the model's
+/// metres.
+#[derive(Component, Debug, Clone, Copy, PartialEq)]
+pub struct Aura {
+    pub width: f32,
+}
+
+/// The copy of a part's mesh its glow is drawn with, a child of the part.
+#[derive(Component)]
+struct AuraShell;
+
+/// A part given its glow.
+#[derive(Component)]
+struct Glowing;
+
+pub struct AuraPlugin;
+
+impl Plugin for AuraPlugin {
+    fn build(&self, app: &mut App) {
+        app.world_mut()
+            .resource_mut::<EmbeddedAssetRegistry>()
+            .insert_asset(
+                std::path::PathBuf::new(),
+                std::path::Path::new(SHADER),
+                include_bytes!("aura/aura.wesl").as_slice(),
+            );
+        app.add_plugins(MaterialPlugin::<AuraMaterial>::default())
+            .init_resource::<Auras>()
+            .add_systems(PostUpdate, (fade, dress).chain());
+    }
+}
+
+/// The glow's material: its color and how far out it stands.
+#[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
+pub struct AuraMaterial {
+    #[uniform(0)]
+    aura: AuraUniform,
+}
+
+#[derive(Clone, Copy, Debug, ShaderType)]
+struct AuraUniform {
+    color: Vec4,
+    width: Vec4,
+}
+
+impl Material for AuraMaterial {
+    fn vertex_shader() -> ShaderRef {
+        ShaderRef::Path(crate::assets::path(SHADER).into())
+    }
+
+    fn fragment_shader() -> ShaderRef {
+        ShaderRef::Path(crate::assets::path(SHADER).into())
+    }
+
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Add
+    }
+
+    fn enable_prepass() -> bool {
+        false
+    }
+
+    fn enable_shadows() -> bool {
+        false
+    }
+
+    fn specialize(
+        _pipeline: &MaterialPipeline,
+        descriptor: &mut RenderPipelineDescriptor,
+        _layout: &MeshVertexBufferLayoutRef,
+        _key: MaterialPipelineKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        // Inside out: only the far side of the shell, the rim behind the piece, is drawn.
+        descriptor.primitive.cull_mode = Some(Face::Front);
+        Ok(())
+    }
+}
+
+/// What the glow is drawn with: each mesh's shell (none for one that has none), and a material
+/// for each width asked for, in micrometres.
+#[derive(Resource, Default)]
+struct Auras {
+    shells: HashMap<AssetId<Mesh>, Option<Handle<Mesh>>>,
+    materials: HashMap<u32, Handle<AuraMaterial>>,
+}
+
+/// Gives each part of an entity with an `Aura` (itself, and whatever under it draws a mesh) its
+/// glow, once its mesh is loaded and, for a rigged part, once it is skinned.
+#[expect(
+    clippy::too_many_arguments,
+    clippy::type_complexity,
+    reason = "a Bevy system takes what it reads as parameters"
+)]
+fn dress(
+    mut commands: Commands,
+    mut auras: ResMut<Auras>,
+    rigs: Option<Res<Rigs>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<AuraMaterial>>,
+    roots: Query<(Entity, &Aura)>,
+    children: Query<&Children>,
+    parts: Query<
+        (&Mesh3d, Option<&SkinnedMesh>),
+        (Without<Glowing>, Without<AuraShell>, Without<Shell>),
+    >,
+) {
+    for (root, aura) in &roots {
+        for part in std::iter::once(root).chain(children.iter_descendants(root)) {
+            let Ok((mesh, skinned)) = parts.get(part) else {
+                continue;
+            };
+            if skinned.is_none() && rigs.as_ref().is_some_and(|r| r.is_skinned(mesh.id())) {
+                continue;
+            }
+            let shell = match auras.shells.get(&mesh.id()) {
+                Some(shell) => shell.clone(),
+                None => {
+                    // Not loaded yet: again next frame.
+                    let Some(source) = meshes.get(&mesh.0) else {
+                        continue;
+                    };
+                    let made = shell_of(source).map(|shell| meshes.add(shell));
+                    auras.shells.insert(mesh.id(), made.clone());
+                    made
+                }
+            };
+            commands.entity(part).insert(Glowing);
+            let Some(shell) = shell else {
+                continue;
+            };
+            let micrometres = (aura.width * 1e6).round().max(1.0) as u32;
+            let material = auras
+                .materials
+                .entry(micrometres)
+                .or_insert_with(|| {
+                    materials.add(AuraMaterial {
+                        aura: AuraUniform {
+                            color: COLOR,
+                            width: Vec4::new(micrometres as f32 * 1e-6, 0.0, 0.0, 0.0),
+                        },
+                    })
+                })
+                .clone();
+            let mut made = commands.spawn((
+                Name::new("Aura"),
+                AuraShell,
+                Mesh3d(shell),
+                MeshMaterial3d(material),
+                Transform::IDENTITY,
+                Visibility::Inherited,
+                NotShadowCaster,
+                Pickable::IGNORE,
+                ChildOf(part),
+            ));
+            if let Some(skinned) = skinned {
+                made.insert(skinned.clone());
+            }
+        }
+    }
+}
+
+/// Takes the glow off every part of an entity whose `Aura` was taken off, so that it may be
+/// given one again.
+fn fade(
+    mut commands: Commands,
+    mut gone: RemovedComponents<Aura>,
+    roots: Query<(), With<Aura>>,
+    children: Query<&Children>,
+    shells: Query<(), With<AuraShell>>,
+    glowing: Query<(), With<Glowing>>,
+) {
+    for root in gone.read() {
+        if roots.contains(root) {
+            continue;
+        }
+        for part in std::iter::once(root).chain(children.iter_descendants(root)) {
+            if shells.contains(part) {
+                if let Ok(mut e) = commands.get_entity(part) {
+                    e.despawn();
+                }
+            } else if glowing.contains(part)
+                && let Ok(mut e) = commands.get_entity(part)
+            {
+                e.remove::<Glowing>();
+            }
+        }
+    }
+}
