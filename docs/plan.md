@@ -1855,7 +1855,8 @@ A piece's model may have a skeleton, whose animations the client plays as the pi
 arrives, moves, is taken and acts (look format 11). Nothing here knows any game.
 
 - **The key** (`appearance::PieceLook::clips`): a moment to the name of one of the model's
-  animations. The client's own moments are `stands`, `arrives`, `moves` and `taken`; **any
+  animations. The client's own moments are `stands`, `arrives`, `moves` and `taken` (and,
+  later, `turns`, `rises` and `calls`); **any
   other is the id of an action of the game** (`devour`, `submerge`), played once when a move
   does it, so a faction's ability needs nothing new of the server: the `move` event's `action`,
   `piece`, `color`, `from` and `to` (`api::Played`, kept as `Table::played`). The look's
@@ -2218,6 +2219,28 @@ word of the dice or of the battle (`src/battle.rs`, appearance format 18):
   where it may go is not lit (its selection names a piece and where it goes, not where it is, so
   a click on the unit does nothing, though one on a place it may go does); a unit the move
   removes stays on the board until the move is played.
+
+### A piece called up through a portal (2026-12-05)
+
+A game whose pieces are brought onto the board by an action (a summoning) may show it: the piece
+rises out of a portal that opens where it arrives, while one of its color there calls it up
+(look format 19). Nothing here knows any game.
+
+- **The key** (`appearance::PieceLook::rises`): the actions, by id, that put this kind of piece
+  on the board by a portal. A piece new on the board whose selection was one of them (its `to`,
+  and its kind and color where the selection names them) is not dropped in: it starts its whole
+  height under where it will stand, hidden, and rises out of a round portal (`portal::round`,
+  half again as wide as the piece) once it has opened (`portal::Emergence`: the portal opens half
+  a second after the move is shown, the piece rises over a second, and the portal closes behind
+  it). The portal is the passage's (`portal.rs`); a move played meanwhile ends it at once. An
+  action it names that is no action of the game is said once when the game is opened.
+- **Two moments** (`rig::RISES`, `rig::CALLS`): the piece plays `rises` as it starts up, and the
+  pieces of its color where it rises that have a `calls` clip play it as the move is shown: only
+  the one on a badge's piece there (a gate's keeper), if one of them is. A figure's clip of
+  calling holds a hand up for the half second before the portal opens and the second the piece
+  takes to rise.
+- **Not done**: a piece that joins one of its kind and color in a crowd is counted, not drawn
+  again, so nothing rises; only one kind has a clip for it so far.
 
 ### After that
 

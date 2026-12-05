@@ -237,6 +237,54 @@ impl Passage {
     }
 }
 
+/// A piece's rise out of a portal opened where it arrives, in place of being set down there:
+/// the portal opens `lead` seconds after the move is shown (while whoever calls it up raises a
+/// hand), the piece rises out of it, slower than a passage's, and the portal closes behind it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Emergence {
+    pub lead: f32,
+}
+
+/// How long a piece takes to rise out of a portal it is called up from.
+const EMERGE: f32 = 1.0;
+
+impl Emergence {
+    /// When it starts rising: once its portal is open.
+    pub fn rise_at(&self) -> f32 {
+        self.lead + OPENING
+    }
+
+    /// When it is there, risen.
+    pub fn risen(&self) -> f32 {
+        self.rise_at() + EMERGE
+    }
+
+    /// Where the piece is `secs` into it: under until its portal is open, then rising.
+    pub fn stage(&self, secs: f32) -> Stage {
+        if secs < self.rise_at() {
+            Stage::Under
+        } else if secs < self.risen() {
+            Stage::Rising(ease((secs - self.rise_at()) / EMERGE))
+        } else {
+            Stage::Done
+        }
+    }
+
+    /// Its portal's time (`opens`, `stays`): open as the piece starts rising, closing once it is
+    /// out.
+    pub fn portal(&self) -> (f32, f32) {
+        (self.lead, EMERGE)
+    }
+}
+
+/// A round portal's outline, of radius `r`, as a `Portal`'s `corners`.
+pub fn round(r: f32) -> Vec<Vec2> {
+    const SIDES: usize = 32;
+    (0..SIDES)
+        .map(|i| Vec2::from_angle(i as f32 * std::f32::consts::TAU / SIDES as f32) * r)
+        .collect()
+}
+
 /// Where a piece on its passage is at `stage`, and whether it is seen: coming down onto `first`
 /// from `drop` over it (falling faster and faster, as a dropped piece does), going `depth` down
 /// into it, unseen as deep while wholly under, coming up out of `rest` from as deep, and at
@@ -433,6 +481,36 @@ mod tests {
         let closing = p.openness(0.5 + OPENING + 1.0 + CLOSING / 2.0).unwrap();
         assert!((closing - 0.5).abs() < 1e-5, "{closing}");
         assert_eq!(p.openness(0.5 + OPENING + 1.0 + CLOSING + 0.01), None);
+    }
+
+    #[test]
+    fn a_piece_called_up_rises_once_its_portal_is_open_and_the_portal_closes_behind_it() {
+        let e = Emergence { lead: 0.4 };
+        let (opens, stays) = e.portal();
+        let portal = Portal::new(round(0.01), opens, stays);
+        assert_eq!(e.stage(0.0), Stage::Under);
+        assert_eq!(e.stage(0.4 + OPENING - 0.01), Stage::Under);
+        assert_eq!(
+            portal.openness(e.rise_at()),
+            Some(1.0),
+            "open as it starts up"
+        );
+        let Stage::Rising(half) = e.stage((e.rise_at() + e.risen()) / 2.0) else {
+            panic!("rising");
+        };
+        assert!((half - 0.5).abs() < 1e-5, "{half}");
+        assert_eq!(e.stage(e.risen()), Stage::Done);
+        assert_eq!(
+            portal.openness(e.risen()),
+            Some(1.0),
+            "open until it is out"
+        );
+        assert!(
+            portal.openness(e.risen() + CLOSING / 2.0).unwrap() < 1.0,
+            "then closing"
+        );
+        assert_eq!(round(0.01).len(), 32);
+        assert!((inradius(&round(0.01)) - 0.01).abs() < 1e-3);
     }
 
     #[test]
