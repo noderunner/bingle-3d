@@ -168,7 +168,9 @@ use crate::net::api::SeatDef;
 /// - 17: `[supply] off_table`, and an action panel's `costs` and `facts` (2026-12-04): a client
 ///   that reads only 16 would refuse the keys.
 /// - 18: `[battle]` (2026-12-05): a client that reads only 17 would refuse the key.
-pub const FORMAT: u32 = 18;
+/// - 19: a piece's `rises`, and the moments `calls` and `rises` (2026-12-05): a client that
+///   reads only 18 would refuse the key.
+pub const FORMAT: u32 = 19;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -1090,10 +1092,16 @@ pub struct PieceLook {
     /// For a piece whose model has a skeleton (`rig.rs`): which of its model's animations plays
     /// at which moment, by the animation's name in the file. The client's own moments are
     /// `stands` (goes round while it stands), `arrives` (once, when it is put on the board),
-    /// `moves` (once, when it moves) and `taken` (once, as it is carried off); any other is an
-    /// action of the game, by its id, played once when a move does it (a "devour").
+    /// `moves` (once, when it moves), `taken` (once, as it is carried off), `rises` (once, as
+    /// it rises out of a portal: `rises` below) and `calls` (once, when a piece of its color
+    /// rises out of a portal where it stands); any other is an action of the game, by its id,
+    /// played once when a move does it (a "devour").
     #[serde(default)]
     pub clips: BTreeMap<String, String>,
+    /// The actions, by id, that put this piece on the board by a portal (`board::Rising`): a
+    /// portal opens where it arrives and it rises out of it, in place of being set down.
+    #[serde(default)]
+    pub rises: Vec<String>,
     /// A dark line round it, as a comic or a cel inks one, drawn by the client (`outline.rs`):
     /// `{ width = <metres>, color = [r, g, b] }`, the width at the model's own size (so a piece
     /// drawn larger has a line in proportion), above 0 and at most 5 mm, the color sRGB as a

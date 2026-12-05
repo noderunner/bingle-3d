@@ -107,7 +107,7 @@ impl Plugin for BoardPlugin {
             // Who of a table's rigged pieces stands moving, and what plays when a move is shown.
             .add_systems(
                 Update,
-                (play_moments, taken_moments, choose_standing).after(pass_pieces),
+                (play_moments, call_moments, taken_moments, choose_standing).after(rise_pieces),
             )
             .add_systems(
                 Update,
@@ -142,6 +142,7 @@ impl Plugin for BoardPlugin {
                     drop_pieces,
                     flip_pieces,
                     pass_pieces,
+                    rise_pieces,
                     change_wood.run_if(resource_changed::<BoardWood>),
                 )
                     .chain(),
@@ -689,6 +690,27 @@ struct Passing {
     seq: u64,
 }
 
+/// A piece put on the board by an action its look says it rises by (`PieceLook::rises`): it
+/// rises out of a portal opened where it arrives (`portal::Emergence`), up from `depth` under
+/// `rest`, in place of its `Rest` until it is done, playing its `rises` as it starts up. It is
+/// done at once when another move has been played since (`seq`).
+#[derive(Component, Debug, Clone)]
+struct Rising {
+    emergence: portal::Emergence,
+    secs: f32,
+    rest: Transform,
+    depth: f32,
+    seq: u64,
+    started: bool,
+}
+
+/// How long after a move is shown the portal a piece rises out of starts opening: as long as
+/// whoever calls it up takes to raise a hand (`rig::CALLS`).
+const CALL_LEAD: f32 = 0.5;
+
+/// How much wider than the piece the portal it rises out of is.
+const RISE_ROOM: f32 = 1.5;
+
 /// A portal a passage opened, closed at once when another move has been played since (the
 /// moves played when it opened).
 #[derive(Component, Debug, Clone, Copy)]
@@ -734,6 +756,8 @@ struct PieceKit {
     hit: Handle<Mesh>,
     /// Whether a stack of it is drawn as one die showing its count (`PieceLook::die`).
     die: bool,
+    /// The actions that put it on the board by a portal (`PieceLook::rises`).
+    rises: Vec<String>,
     /// Whether its model has the second set of texture coordinates a wood reads its relief from.
     second_uvs: bool,
 }
@@ -1683,6 +1707,7 @@ impl Tools<'_> {
             stands: look.map(|l| l.stands).unwrap_or_default(),
             material: own.map(|spec| self.material(&spec)),
             die: look.is_some_and(|l| l.die),
+            rises: look.map(|l| l.rises.clone()).unwrap_or_default(),
             second_uvs: assets::model_has_second_uvs(model),
         };
         // With a skeleton, if its model has one and its look gives it clips. A piece of two
@@ -2240,6 +2265,57 @@ fn place_pieces(
                     ChildOf(root),
                 ));
             }
+            continue;
+        }
+        // Called up by an action its look says it rises by: out of a portal opened where it
+        // arrives, whoever put it there.
+        let called = animate.and(table.played.as_ref()).is_some_and(|(_, p)| {
+            kind.rises.contains(&p.action)
+                && p.to == at.cell
+                && (p.piece.is_empty() || p.piece == at.piece.piece)
+                && (p.color.is_empty() || p.color == at.piece.color)
+        });
+        if called {
+            let s = rest.scale / kind.size;
+            let depth = kind.height * s.y + PASSAGE_CLEAR;
+            let across = (kind.high - kind.low).abs();
+            let r = 0.5 * across.x.max(across.z) * s.x * RISE_ROOM;
+            let emergence = portal::Emergence { lead: CALL_LEAD };
+            let seq = table.state.move_seq;
+            let mut under = rest;
+            under.translation.y -= depth;
+            let mut piece = commands.spawn((
+                Name::new(format!("{} at {}", at.piece.piece, at.cell)),
+                Mesh3d(kind.mesh.clone()),
+                MeshMaterial3d(material),
+                under,
+                Visibility::Hidden,
+                Spot(at.cell.clone()),
+                Pickable::default(),
+                at,
+                ChildOf(root),
+                Rising {
+                    emergence,
+                    secs: 0.0,
+                    rest,
+                    depth,
+                    seq,
+                    started: false,
+                },
+            ));
+            if let Some(counted) = counted {
+                piece.insert(counted);
+            }
+            let (opens, stays) = emergence.portal();
+            let mut place = rest.translation;
+            place.y = kit.surface + portal::LIFT;
+            commands.spawn((
+                Name::new("Portal"),
+                Portal::new(portal::round(r), opens, stays),
+                PassagePortal(seq),
+                Transform::from_translation(place),
+                ChildOf(root),
+            ));
             continue;
         }
         let animate = animate.is_some_and(|put| !put.contains(&at.cell.as_str()));
@@ -6207,7 +6283,12 @@ fn play_moments(
     ),
     pieces: Query<
         (Entity, &PieceAt, &Mesh3d),
-        (With<rig::Dressed>, Without<Ghost>, Without<Taken>),
+        (
+            With<rig::Dressed>,
+            Without<Ghost>,
+            Without<Taken>,
+            Without<Rising>,
+        ),
     >,
 ) {
     let Some(table) = &watch.table else {
@@ -6274,6 +6355,13 @@ fn unknown_moments(
             !rig::OWN_MOMENTS.contains(&m.as_str()) && !actions.iter().any(|a| a.id == **m)
         })
         .map(|(id, m)| format!("piece {id}: a moment {m}, which is no action of the game"))
+        .chain(look.pieces.iter().flat_map(|(id, piece)| {
+            piece
+                .rises
+                .iter()
+                .filter(|a| !actions.iter().any(|d| d.id == **a))
+                .map(move |a| format!("piece {id}: rises by {a}, which is no action of the game"))
+        }))
         .collect()
 }
 
@@ -6429,6 +6517,98 @@ fn pass_pieces(
         } else {
             Visibility::Hidden
         });
+    }
+}
+
+/// Raises each piece rising out of a portal (`Rising`) as its emergence says, playing its
+/// `rises` as it starts up, and lays it where it lies once it is done, or at once when another
+/// move has been played since it began.
+fn rise_pieces(
+    mut commands: Commands,
+    time: Res<Time>,
+    watch: Res<WatchStatus>,
+    rigs: Res<Rigs>,
+    graphics: Option<Res<crate::graphics::Graphics>>,
+    mut pieces: Query<(
+        Entity,
+        &mut Rising,
+        &mut Transform,
+        &mut Visibility,
+        &Mesh3d,
+    )>,
+) {
+    let seq = watch.table.as_ref().map(|t| t.state.move_seq);
+    let still = graphics.is_some_and(|g| g.still_pieces);
+    for (entity, mut rising, mut t, mut visibility, mesh) in &mut pieces {
+        rising.secs += time.delta_secs();
+        let stage = if Some(rising.seq) == seq {
+            rising.emergence.stage(rising.secs)
+        } else {
+            portal::Stage::Done
+        };
+        if stage == portal::Stage::Done {
+            *t = rising.rest;
+            visibility.set_if_neq(Visibility::Inherited);
+            commands
+                .entity(entity)
+                .remove::<Rising>()
+                .insert(Rest(rising.rest));
+            continue;
+        }
+        if matches!(stage, portal::Stage::Rising(_)) && !rising.started {
+            rising.started = true;
+            if !still && rigs.has_moment(mesh.id(), rig::RISES) {
+                commands.entity(entity).insert(rig::Play(rig::RISES.into()));
+            }
+        }
+        let (at, seen) = portal::pose(stage, rising.rest, rising.rest, rising.depth, 0.0);
+        *t = at;
+        visibility.set_if_neq(if seen {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
+    }
+}
+
+/// When a piece starts rising out of a portal, the pieces of its color where it rises that have
+/// a `calls` clip play it, calling it up: only the one on a badge's piece there (a gate's
+/// keeper), if one of them is.
+#[allow(clippy::type_complexity)]
+fn call_moments(
+    mut commands: Commands,
+    rigs: Res<Rigs>,
+    graphics: Option<Res<crate::graphics::Graphics>>,
+    risen: Query<&PieceAt, Added<Rising>>,
+    pieces: Query<
+        (Entity, &PieceAt, &Mesh3d),
+        (
+            With<rig::Dressed>,
+            Without<Ghost>,
+            Without<Taken>,
+            Without<Rising>,
+        ),
+    >,
+) {
+    if graphics.is_some_and(|g| g.still_pieces) {
+        return;
+    }
+    for rising in &risen {
+        let callers: Vec<(Entity, bool)> = pieces
+            .iter()
+            .filter(|(_, at, mesh)| {
+                at.cell == rising.cell
+                    && at.piece.color == rising.piece.color
+                    && rigs.has_moment(mesh.id(), rig::CALLS)
+            })
+            .map(|(e, at, _)| (e, at.on_badge))
+            .collect();
+        let keeper = callers.iter().any(|(_, on)| *on);
+        for (entity, on_badge) in callers {
+            if on_badge || !keeper {
+                commands.entity(entity).insert(rig::Play(rig::CALLS.into()));
+            }
+        }
     }
 }
 
@@ -10856,6 +11036,140 @@ tint = [0.05, 0.05, 0.06]
             assert_eq!(main(&app), Some(turns), "its turns, as it lands");
             assert!(app.world().get::<rig::Play>(disc).is_none());
             assert_eq!(skin(&app, under).as_ref(), Some(&joints));
+        }
+
+        /// A piece put on the board by an action its look says it rises by comes up out of a
+        /// portal opened where it arrives, playing its `rises`; the piece of its color there with
+        /// a `calls` clip plays it as the move is shown, and one elsewhere does not.
+        #[test]
+        fn a_piece_called_up_rises_out_of_a_portal_and_the_one_where_it_rises_calls_it() {
+            let mut app = app();
+            app.init_asset::<AnimationClip>()
+                .init_asset::<AnimationGraph>()
+                .init_asset::<bevy::mesh::skinning::SkinnedMeshInverseBindposes>()
+                .init_asset::<crate::portal::PortalMaterial>()
+                .add_plugins((rig::RigPlugin, crate::portal::PortalSystems))
+                .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+                    Duration::from_millis(50),
+                ));
+            let look = Appearance::parse(
+                r#"
+games = ["t-rises"]
+
+[pieces.keeper]
+model = "models/rigged_disc.glb"
+clips = { stands = "idle", calls = "turns" }
+
+[pieces.beast]
+model = "models/rigged_pawn.glb"
+clips = { stands = "idle", rises = "arrive" }
+rises = ["call"]
+"#,
+            )
+            .unwrap();
+            assert!(look.problems().is_empty(), "{:?}", look.problems());
+            app.insert_resource(Appearances(vec![look]));
+            let cells: &[(&str, &[(&str, &str)])] = &[
+                ("a1", &[("keeper", "white")]),
+                ("b1", &[("keeper", "white")]),
+            ];
+            app.world_mut().resource_mut::<WatchStatus>().table =
+                Some(grid_table("t-rises", cells));
+            for _ in 0..3 {
+                app.update();
+            }
+            let pieces = |app: &mut App| {
+                let mut q = app.world_mut().query::<(Entity, &PieceAt)>();
+                q.iter(app.world())
+                    .map(|(e, at)| ((at.cell.clone(), at.piece.piece.clone()), e))
+                    .collect::<HashMap<_, _>>()
+            };
+            let found = pieces(&mut app);
+            let (keeper, other) = (
+                found[&("a1".to_string(), "keeper".to_string())],
+                found[&("b1".to_string(), "keeper".to_string())],
+            );
+            let main = |app: &App, e: Entity| {
+                app.world()
+                    .get::<AnimationTransitions>(e)
+                    .and_then(AnimationTransitions::get_main_animation)
+            };
+            let node = |app: &App, e: Entity, moment: &str| {
+                let mesh = app.world().get::<Mesh3d>(e).unwrap().id();
+                app.world().resource::<Rigs>().node(mesh, moment)
+            };
+
+            // White calls a beast up onto a1, where its keeper stands.
+            let mut watch = app.world_mut().resource_mut::<WatchStatus>();
+            watch.table.as_mut().unwrap().apply(&Event::Move {
+                by: None,
+                impulse: 0,
+                made_for: false,
+                played: crate::net::api::Played {
+                    action: "call".into(),
+                    piece: "beast".into(),
+                    color: "white".into(),
+                    to: "a1".into(),
+                    ..Default::default()
+                },
+                seq: 2,
+                state: stacks(
+                    2,
+                    &[
+                        ("a1", &[("keeper", "white"), ("beast", "white")]),
+                        ("b1", &[("keeper", "white")]),
+                    ],
+                ),
+            });
+            app.update();
+            let beast = pieces(&mut app)[&("a1".to_string(), "beast".to_string())];
+            let rising = app.world().get::<Rising>(beast).cloned().expect("rising");
+            let start = *app.world().get::<Transform>(beast).unwrap();
+            assert!(
+                (rising.rest.translation.y - rising.depth - start.translation.y).abs() < 1e-5,
+                "its whole height under where it will stand"
+            );
+            assert_eq!(
+                app.world().get::<Visibility>(beast),
+                Some(&Visibility::Hidden)
+            );
+            let mut q = app
+                .world_mut()
+                .query_filtered::<&Transform, With<crate::portal::Portal>>();
+            let portals: Vec<Vec3> = q.iter(app.world()).map(|t| t.translation).collect();
+            assert_eq!(portals.len(), 1);
+            assert!((portals[0].xz() - rising.rest.translation.xz()).length() < 1e-5);
+            app.update();
+            app.update();
+            assert_eq!(
+                main(&app, keeper),
+                node(&app, keeper, rig::CALLS),
+                "its keeper calls"
+            );
+            assert_ne!(
+                main(&app, other),
+                node(&app, other, rig::CALLS),
+                "not the other"
+            );
+
+            let mut rose = false;
+            for _ in 0..60 {
+                app.update();
+                rose |= main(&app, beast).is_some()
+                    && main(&app, beast) == node(&app, beast, rig::RISES);
+            }
+            assert!(rose, "it played its rises");
+            assert!(app.world().get::<Rising>(beast).is_none());
+            assert_eq!(app.world().get::<Rest>(beast).unwrap().0, rising.rest);
+            assert_eq!(*app.world().get::<Transform>(beast).unwrap(), rising.rest);
+            assert_eq!(
+                app.world().get::<Visibility>(beast),
+                Some(&Visibility::Inherited)
+            );
+            let mut q = app
+                .world_mut()
+                .query_filtered::<(), With<crate::portal::Portal>>();
+            assert_eq!(q.iter(app.world()).count(), 0, "closed and gone");
         }
 
         /// A game with no board (`board.on = "table"`) whose pieces have a part of their own:

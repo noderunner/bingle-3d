@@ -48,7 +48,11 @@ pub const MOVES: &str = "moves";
 pub const TAKEN: &str = "taken";
 /// A piece of two sides as it lands, turned over, its new side up (#177).
 pub const TURNS: &str = "turns";
-pub const OWN_MOMENTS: [&str; 5] = [STANDS, ARRIVES, MOVES, TAKEN, TURNS];
+/// A piece as it rises out of a portal opened where it arrives (`PieceLook::rises`), and one of
+/// its color where it rises, which calls it up: the one on a badge's piece there, if one is.
+pub const RISES: &str = "rises";
+pub const CALLS: &str = "calls";
+pub const OWN_MOMENTS: [&str; 7] = [STANDS, ARRIVES, MOVES, TAKEN, TURNS, RISES, CALLS];
 
 /// How long a piece takes to go from one clip to the next (#176): into a moment, from one into
 /// another, back to standing, and into its rest pose. The old clip fades out as the new one
