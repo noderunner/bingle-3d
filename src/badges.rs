@@ -32,7 +32,7 @@ pub fn laid<'a>(
     out
 }
 
-/// A crowd's places as `crowd::stand` gives them, the badges' pieces before the position's
+/// A crowd's places as `crowd::at_scale` gives them, the badges' pieces before the position's
 /// own, shared out again: the first `badges` of them, and the rest.
 pub fn apart<T>(mut all: Vec<T>, badges: usize) -> (Vec<T>, Vec<T>) {
     let rest = all.split_off(badges.min(all.len()));
@@ -52,17 +52,10 @@ pub fn carried(stack: &[PieceOnBoard], kind: &str, color: &str, taken: &[usize])
         .map(|(place, _)| place)
 }
 
-/// A crowd's models (`crowd::groups` of `stack`) without the pieces at `places` of the stack,
-/// each standing on a badge's piece: its model stands for one fewer, and is gone when it
-/// stood for that one alone. The first of a kind are the ones taken (`carried`), so a model
-/// that stays is still named by the last of its pieces.
-pub fn without(mut groups: Vec<Group>, stack: &[PieceOnBoard], places: &[usize]) -> Vec<Group> {
-    for piece in places.iter().filter_map(|place| stack.get(*place)) {
-        if let Some(group) = groups.iter_mut().find(|g| g.piece == *piece) {
-            group.count = group.count.saturating_sub(1);
-        }
-    }
-    groups.retain(|g| g.count > 0);
+/// A crowd's models (`crowd::groups`) without those of the pieces at `places` of the
+/// position's list, each standing on a badge's piece instead.
+pub fn without(mut groups: Vec<Group>, places: &[usize]) -> Vec<Group> {
+    groups.retain(|g| !places.contains(&g.last));
     groups
 }
 
@@ -113,21 +106,25 @@ mod tests {
         let s = |color: &str, piece: &str, count, last| {
             (color.to_string(), piece.to_string(), count, last)
         };
-        // One fewer of its kind, still named by the last of them; the others as they were.
+        // The one on the badge's piece is not of the crowd; the others are as they were.
         assert_eq!(
-            said(&without(groups.clone(), &stack, &[1])),
+            said(&without(groups.clone(), &[1])),
             [
                 s("blue", "guard", 1, 0),
-                s("red", "guard", 2, 4),
+                s("red", "guard", 1, 3),
+                s("red", "guard", 1, 4),
                 s("red", "lord", 1, 2)
             ]
         );
-        // The only one of its kind: no model of it is left in the crowd.
         assert_eq!(
-            said(&without(groups.clone(), &stack, &[2, 0])),
-            [s("red", "guard", 3, 4)]
+            said(&without(groups.clone(), &[2, 0])),
+            [
+                s("red", "guard", 1, 1),
+                s("red", "guard", 1, 3),
+                s("red", "guard", 1, 4)
+            ]
         );
-        assert_eq!(without(groups.clone(), &stack, &[]), groups);
+        assert_eq!(without(groups.clone(), &[]), groups);
     }
 
     #[test]

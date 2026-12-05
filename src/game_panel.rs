@@ -1009,17 +1009,34 @@ fn your_turn(
         None if turn.made.is_empty() => table.state.state.impulse_words(),
         None => None,
     };
-    let hint = hint(turn, said, &drawn);
+    // A game with an action panel sends the move by its *Submit* (`action_panel.rs`).
+    let panel = crate::action_panel::has_panel(appearances, &table.info.id);
+    let play = if panel {
+        crate::action_panel::SUBMIT
+    } else {
+        "Play"
+    };
+    // Pieces glowing on the board, a click on one of which chooses whose they are (`picks.rs`).
+    let picking = appearances
+        .for_game(&table.info.id)
+        .and_then(|l| l.action_panel.as_ref())
+        .is_some_and(|look| !crate::picks::picks(turn, look).is_empty());
+    let hint = if picking && turn.stage == Stage::Choosing {
+        PICK_HINT.to_string()
+    } else {
+        hint(turn, said, &drawn, play)
+    };
     if !hint.is_empty() {
         p.spawn(line(f.regular(14.0), colors::TEXT, &hint));
     }
     let (mut choices, _) = on_panel(turn.panel_choices(), &drawn);
-    // A game with an action panel has its actions there (`action_panel.rs`).
-    if crate::action_panel::has_panel(appearances, &table.info.id) {
+    // A game with an action panel has its actions there, and its *Submit*.
+    if panel {
         choices.retain(|c| c.kind != "action");
     }
+    let can_play = turn.can_play() && !panel;
     let can_go_back = turn.can_go_back();
-    if choices.is_empty() && !can_go_back && !turn.can_play() && turn.stage != Stage::Failed {
+    if choices.is_empty() && !can_go_back && !can_play && turn.stage != Stage::Failed {
         return;
     }
     p.spawn(buttons()).with_children(|row| {
@@ -1035,7 +1052,7 @@ fn your_turn(
                 None => row.spawn(button(f, &label, action)),
             };
         }
-        if turn.can_play() {
+        if can_play {
             row.spawn(button(f, "Play", Action::Submit));
         }
         if can_go_back {
@@ -1046,6 +1063,10 @@ fn your_turn(
         }
     });
 }
+
+/// What the player is told while a click on a glowing piece chooses whose pieces the selection
+/// is against (an enemy's Cultist captured).
+const PICK_HINT: &str = "Click a piece glowing red.";
 
 /// The choices the panel offers as buttons: those the view does not say are drawn on the table
 /// (`drawn`, the start of their values: a patience's cards). And whether any are drawn there.
@@ -1060,12 +1081,12 @@ fn on_panel(choices: Vec<Gesture>, drawn: &[&str]) -> (Vec<Gesture>, bool) {
 /// selection, what the server says they are asked (`said`: for the first, the position's view;
 /// for one after it, the preview's), if it says and the move may not be played as it is; after
 /// that, or without it, how to go on from here. `drawn` is what the view says is chosen on the
-/// table rather than on the panel.
-fn hint(turn: &Turn, said: Option<&str>, drawn: &[&str]) -> String {
+/// table rather than on the panel; `play`, what the button that sends the move is called.
+fn hint(turn: &Turn, said: Option<&str>, drawn: &[&str], play: &str) -> String {
     let (buttons, on_table) = on_panel(turn.panel_choices(), drawn);
     match turn.stage {
         Stage::Asking => String::new(),
-        Stage::Choosing if turn.untouched() && !turn.can_play() && said.is_some() => {
+        Stage::Choosing if turn.untouched() && !turn.can_send() && said.is_some() => {
             said.unwrap_or_default().to_string()
         }
         // Something in hand, to be put where it goes on the table.
@@ -1075,15 +1096,15 @@ fn hint(turn: &Turn, said: Option<&str>, drawn: &[&str]) -> String {
         Stage::Choosing if on_table && buttons.is_empty() => "Click what to move.".into(),
         Stage::Choosing if turn.ending_choice().is_some() => {
             if turn.targets().is_empty() {
-                "Play (Enter) ends the move.".into()
+                format!("{play} (Enter) ends the move.")
             } else if turn.held_at().is_some() {
-                "Click or drag it where it goes on, or Play (Enter) to end the move.".into()
+                format!("Click or drag it where it goes on, or {play} (Enter) to end the move.")
             } else {
-                "Click where to go on, or Play (Enter) to end the move.".into()
+                format!("Click where to go on, or {play} (Enter) to end the move.")
             }
         }
         Stage::Choosing if turn.can_play() => {
-            format!("Play {} as it is (Enter), or go on.", turn.notation())
+            format!("{play} {} as it is (Enter), or go on.", turn.notation())
         }
         // A piece in hand (a stack, or one taken from beside the board too), or pieces to pick
         // up: a click or a drag moves them (`drag.rs`).
@@ -1101,8 +1122,9 @@ fn hint(turn: &Turn, said: Option<&str>, drawn: &[&str]) -> String {
         Stage::Choosing if !buttons.is_empty() => "Choose below.".into(),
         Stage::Choosing => "There is nothing to play.".into(),
         Stage::Ready => format!(
-            "Play {}? Enter plays it; a right-click or Backspace takes it back.",
-            turn.notation()
+            "{play} {}? Enter {}s it; a right-click or Backspace takes it back.",
+            turn.notation(),
+            play.to_lowercase()
         ),
         Stage::Sending => format!("Playing {}…", turn.notation()),
         Stage::Failed => "The server could not say what may be played.".into(),
@@ -1197,7 +1219,7 @@ mod tests {
             path: Vec::new(),
         };
         let mut turn = Turn::new(1);
-        let asking = hint(&turn, Some("Choose a Court."), &[]);
+        let asking = hint(&turn, Some("Choose a Court."), &[], "Play");
         assert_eq!(
             asking, "",
             "nothing while the server is asked what may be played"
@@ -1216,13 +1238,16 @@ mod tests {
             state: None,
         });
         let said = Some("Choose where to lay a tile.");
-        assert_eq!(hint(&turn, said, &[]), "Choose where to lay a tile.");
+        assert_eq!(
+            hint(&turn, said, &[], "Play"),
+            "Choose where to lay a tile."
+        );
         // A game that says nothing gets the generic words.
-        assert_eq!(hint(&turn, None, &[]), "Click where to play.");
+        assert_eq!(hint(&turn, None, &[], "Play"), "Click where to play.");
         // Once the player has chosen something, how to go on from there: the server's words were
         // for the position, not for the half-made move.
         turn.gesture(&Gesture::pos("b3"));
-        assert_eq!(hint(&turn, said, &[]), "Choose below.");
+        assert_eq!(hint(&turn, said, &[], "Play"), "Choose below.");
     }
 
     #[test]
@@ -1245,9 +1270,15 @@ mod tests {
             may_end: false,
             state: None,
         });
-        assert_eq!(hint(&turn, None, &[]), "Click or drag a piece to move it.");
+        assert_eq!(
+            hint(&turn, None, &[], "Play"),
+            "Click or drag a piece to move it."
+        );
         turn.gesture(&Gesture::pos("a1"));
-        assert_eq!(hint(&turn, None, &[]), "Click or drag it where it goes.");
+        assert_eq!(
+            hint(&turn, None, &[], "Play"),
+            "Click or drag it where it goes."
+        );
     }
 
     #[test]
@@ -1296,11 +1327,14 @@ mod tests {
             may_end: false,
             state: None,
         });
-        assert_eq!(hint(&turn, None, &drawn), "Click what to move.");
-        assert_eq!(hint(&turn, Some("Click a card."), &drawn), "Click a card.");
+        assert_eq!(hint(&turn, None, &drawn, "Play"), "Click what to move.");
+        assert_eq!(
+            hint(&turn, Some("Click a card."), &drawn, "Play"),
+            "Click a card."
+        );
         turn.gesture(&act("from-t1-1"));
         assert_eq!(
-            hint(&turn, Some("Click a card."), &drawn),
+            hint(&turn, Some("Click a card."), &drawn, "Play"),
             "Click where it goes; a right-click puts it back."
         );
     }

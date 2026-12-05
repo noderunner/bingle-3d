@@ -59,7 +59,7 @@ use crate::net::api::{
 };
 use crate::outline::Outlines;
 use crate::play::{
-    Choice, Hovering, LineAim, Moved, SideAim, Spot, Stage, TakeToPlace, TakeUp, Turn,
+    Choice, Hovering, LineAim, Moved, PieceAim, SideAim, Spot, Stage, TakeToPlace, TakeUp, Turn,
 };
 use crate::portal::{self, Passage, Portal};
 use crate::props;
@@ -137,6 +137,8 @@ impl Plugin for BoardPlugin {
                         resource_changed::<WatchStatus>.or_eager(resource_changed::<Hovering>),
                     ),
                     show_badges.run_if(resource_changed::<WatchStatus>),
+                    show_picks,
+                    piece_aim,
                     fence_aim,
                     hold_beside,
                     drop_pieces,
@@ -152,6 +154,8 @@ impl Plugin for BoardPlugin {
             .init_resource::<BoardOutline>()
             .init_resource::<SideAim>()
             .init_resource::<LineAim>()
+            .init_resource::<PieceAim>()
+            .init_resource::<crate::cursor::Under>()
             .init_resource::<PanelAim>()
             .init_resource::<ShowLegalMoves>();
     }
@@ -607,6 +611,9 @@ struct PieceAt {
     /// Whether it stands on the piece a badge of its position is drawn as (`badges.rs`), and
     /// not among the crowd: a model of its own, beside the one of its kind and color there.
     on_badge: bool,
+    /// For one of a crowd, which of those of its kind and color at its position it is, in the
+    /// order they stand (`crowd::groups`); 0 for any other piece.
+    nth: u32,
 }
 
 impl PieceAt {
@@ -615,11 +622,15 @@ impl PieceAt {
         self.small as f32 / 1e4
     }
 
-    /// Whether it is the same model as `other` in a crowd, standing elsewhere there, another
-    /// size or for another count: of the same kind and color at the same position, which a
-    /// crowd has one of, and one more where one stands on a badge's piece. It is moved where it now stands, not taken away and put down again.
+    /// Whether it is the same model as `other` in a crowd, standing elsewhere there or another
+    /// size: of the same kind and color at the same position, and the same one of them
+    /// (`nth`), or the one on a badge's piece. It is moved where it now stands, not taken away
+    /// and put down again.
     fn same_of_crowd(&self, other: &PieceAt) -> bool {
-        self.cell == other.cell && self.piece == other.piece && self.on_badge == other.on_badge
+        self.cell == other.cell
+            && self.piece == other.piece
+            && self.on_badge == other.on_badge
+            && self.nth == other.nth
     }
 }
 
@@ -1352,7 +1363,12 @@ impl Kit {
     /// pieces: first among them where they stand side by side, so in the middle with them
     /// round it, as small as they all are; or, where they are a stack, lying on the
     /// position's floor one on another, the stack on them.
-    fn badges_stand(&self, marks: &Marks, cell: &str, stack: &[PieceOnBoard]) -> Vec<BadgeAt> {
+    fn badges_stand(
+        &self,
+        marks: &Marks,
+        (cell, stack): (&str, &[PieceOnBoard]),
+        scale: f32,
+    ) -> Vec<BadgeAt> {
         let drawn = self.badges_at(marks, cell);
         if drawn.is_empty() {
             return Vec::new();
@@ -1362,7 +1378,7 @@ impl Kit {
         let stood = self
             .crowd
             .as_ref()
-            .map(|crowd| self.crowded(crowd, marks, cell, stack));
+            .map(|crowd| self.crowded(crowd, marks, (cell, stack), scale));
         let mut out = Vec::new();
         for (i, (key, piece)) in drawn.into_iter().enumerate() {
             let (aside, small) = match &stood {
@@ -1462,7 +1478,7 @@ impl Kit {
         let (id, color) = (at.piece.piece.as_str(), at.piece.color.as_str());
         let mut rest = if self.crowd.is_some() {
             let aside = Vec3::new(at.aside.0 as f32, 0.0, at.aside.1 as f32) * 1e-6;
-            let by = one_of_crowd(&at.cell, &at.piece);
+            let by = one_of_crowd(&at.cell, &at.piece, at.nth);
             self.stood(id, color, centre + aside, (&by, 0), under, at.shrunk())
         } else {
             self.set_down(id, color, centre, (&at.cell, at.layer), under)
@@ -1486,7 +1502,7 @@ impl Kit {
         color: &str,
         centre: Vec3,
         (cell, stack): (&str, &[PieceOnBoard]),
-        marks: &Marks,
+        (marks, cells): (&Marks, &BTreeMap<String, Vec<PieceOnBoard>>),
     ) -> Transform {
         let floor = self.floor(marks, cell);
         let Some(crowd) = &self.crowd else {
@@ -1500,27 +1516,46 @@ impl Kit {
         let mut with = stack.to_vec();
         with.push(piece.clone());
         let (were, then) = (
-            self.crowded(crowd, marks, cell, stack),
-            self.crowded(crowd, marks, cell, &with),
+            self.crowd_scale(crowd, marks, cells, Some((cell, stack))),
+            self.crowd_scale(crowd, marks, cells, Some((cell, &with))),
+        );
+        let (were, then) = (
+            self.crowded(crowd, marks, (cell, stack), were),
+            self.crowded(crowd, marks, (cell, &with), then),
         );
         let (were, now) = (were.groups, were.crowd);
         let (groups, then) = (then.groups, then.crowd);
-        let place = |of: &PieceOnBoard| {
-            let i = groups.iter().position(|g| g.piece == *of)?;
+        // Each model by its kind, color and which of those it is, as `PieceAt::nth`.
+        let nths = |groups: &[crowd::Group]| -> Vec<u32> {
+            groups
+                .iter()
+                .enumerate()
+                .map(|(i, g)| groups[..i].iter().filter(|o| o.piece == g.piece).count() as u32)
+                .collect()
+        };
+        let (were_nth, then_nth) = (nths(&were), nths(&groups));
+        let place = |of: &PieceOnBoard, nth: u32| {
+            let i = groups
+                .iter()
+                .zip(&then_nth)
+                .position(|(g, n)| g.piece == *of && *n == nth)?;
             Some(then.at[i])
         };
+        // The new one is the last of its kind and color there.
+        let nth = stack.iter().filter(|p| **p == piece).count() as u32;
         // The first of those there now that the whole is moved back by: its own model, or
         // the first in the order they stand in.
         let moved = were
             .iter()
+            .zip(&were_nth)
             .zip(&now.at)
-            .filter_map(|(g, at)| Some((g.piece == piece, place(&g.piece)? - *at)))
+            .filter_map(|((g, n), at)| Some((g.piece == piece, place(&g.piece, *n)? - *at)))
             // The last of the best, so the first of them.
             .rev()
             .max_by_key(|(own, _)| *own)
             .map_or(Vec2::ZERO, |(_, by)| by);
-        let aside = place(&piece).unwrap_or(Vec2::ZERO) - moved;
-        let by = one_of_crowd(cell, &piece);
+        let aside = place(&piece, nth).unwrap_or(Vec2::ZERO) - moved;
+        let by = one_of_crowd(cell, &piece, nth);
         let at = centre + Vec3::new(aside.x, 0.0, aside.y);
         self.stood(id, color, at, (&by, 0), floor, then.scale)
     }
@@ -1534,7 +1569,7 @@ impl Kit {
     }
 
     /// The models that stand for a position's pieces in a crowd (`crowd::groups`), and where
-    /// each stands in the room `cell` has (`crowd::stand`); and where the pieces its badges
+    /// each stands, all drawn `scale` of their full size (`crowd_scale`); and where the pieces its badges
     /// are drawn as stand (`badges_at`), which are of the crowd, the first of it: in its
     /// middle, the position's own pieces round them. A piece of the position that stands on
     /// a badge's piece (`carried_by`) is not among them: the two take the room of the larger.
@@ -1542,9 +1577,55 @@ impl Kit {
         &self,
         crowd: &CrowdKit,
         marks: &Marks,
+        (cell, stack): (&str, &[PieceOnBoard]),
+        scale: f32,
+    ) -> Stood {
+        let (groups, reaches, on) = self.gathered(crowd, marks, cell, stack);
+        let stood = crowd::at_scale(&reaches, scale);
+        let (first, at) = badges::apart(stood.at, on.len());
+        Stood {
+            groups,
+            crowd: crowd::Crowd { at, scale },
+            badges: first.into_iter().zip(on).collect(),
+        }
+    }
+
+    /// How large every piece of a board whose pieces stand side by side is drawn, against its
+    /// full size, with the pieces at each position `cells` gives (and at one more, `also`, in
+    /// place of what `cells` has there): as small as the position with the least room for its
+    /// pieces needs them, so that all fit and each is as large against another as their
+    /// models are; full size while every position's pieces fit; never under the look's least.
+    fn crowd_scale(
+        &self,
+        crowd: &CrowdKit,
+        marks: &Marks,
+        cells: &BTreeMap<String, Vec<PieceOnBoard>>,
+        also: Option<(&str, &[PieceOnBoard])>,
+    ) -> f32 {
+        let fit = |cell: &str, stack: &[PieceOnBoard]| {
+            let (_, reaches, _) = self.gathered(crowd, marks, cell, stack);
+            let room = crowd.rooms.get(cell).copied().unwrap_or(crowd.room);
+            crowd::fit(&reaches, room)
+        };
+        cells
+            .iter()
+            .filter(|(cell, _)| also.is_none_or(|(at, _)| at != cell.as_str()))
+            .map(|(cell, stack)| fit(cell, stack))
+            .chain(also.map(|(cell, stack)| fit(cell, stack)))
+            .fold(1.0, f32::min)
+            .max(crowd.least)
+    }
+
+    /// The models of a position's pieces in a crowd (`crowd::groups`, without those on a
+    /// badge's piece), how far each of the crowd reaches (its badges' pieces first), and the
+    /// place of the piece that stands on each badge's piece, if one does.
+    fn gathered(
+        &self,
+        crowd: &CrowdKit,
+        marks: &Marks,
         cell: &str,
         stack: &[PieceOnBoard],
-    ) -> Stood {
+    ) -> (Vec<crowd::Group>, Vec<f32>, Vec<Option<usize>>) {
         let first = self.badges_at(marks, cell);
         let mut taken: Vec<usize> = Vec::new();
         let on: Vec<Option<usize>> = first
@@ -1556,7 +1637,7 @@ impl Kit {
             })
             .collect();
         let groups = crowd::groups(stack, &crowd.colors, |id| self.reach(id));
-        let groups = badges::without(groups, stack, &taken);
+        let groups = badges::without(groups, &taken);
         let reaches: Vec<f32> = first
             .iter()
             .zip(&on)
@@ -1566,17 +1647,7 @@ impl Kit {
             })
             .chain(groups.iter().map(|g| self.reach(&g.piece.piece)))
             .collect();
-        let room = crowd.rooms.get(cell).copied().unwrap_or(crowd.room);
-        let stood = crowd::stand(&reaches, room, crowd.least);
-        let (first, at) = badges::apart(stood.at, first.len());
-        Stood {
-            groups,
-            crowd: crowd::Crowd {
-                at,
-                scale: stood.scale,
-            },
-            badges: first.into_iter().zip(on).collect(),
-        }
+        (groups, reaches, on)
     }
 
     /// The place in `stack`, the pieces at `cell`, of the one that stands on the piece badge
@@ -2350,8 +2421,8 @@ fn place_pieces(
 /// What one of a crowd is set down by (`stance`), in place of its position and its place in
 /// the position's list: its position, kind and color, so it stands the same way however many
 /// it stands for and wherever the server lists them.
-fn one_of_crowd(cell: &str, piece: &PieceOnBoard) -> String {
-    format!("{cell} {} {}", piece.piece, piece.color)
+fn one_of_crowd(cell: &str, piece: &PieceOnBoard, nth: u32) -> String {
+    format!("{cell} {} {} {nth}", piece.piece, piece.color)
 }
 
 /// The model of a crowd that the one shown as `was` now is, if it is still there and not as
@@ -2632,6 +2703,10 @@ fn wanted_pieces(
         .unwrap_or_default();
     let mover = table.yours().map_or("", |s| s.color.as_str());
     let cells = crowd_after(&table.state.state.cells, &moved, mover);
+    let scale = kit
+        .crowd
+        .as_ref()
+        .map_or(1.0, |crowd| kit.crowd_scale(crowd, &marks, &cells, None));
     for (cell, stack) in &cells {
         let mut under = kit.floor(&marks, cell);
         let alone = |layer: usize, piece: PieceOnBoard, under: f32, showing: u8| PieceAt {
@@ -2644,13 +2719,14 @@ fn wanted_pieces(
             small: 10_000,
             many: 1,
             on_badge: false,
+            nth: 0,
         };
         if let Some(crowd) = &kit.crowd {
             let Stood {
                 groups,
                 crowd: stood,
                 badges: on,
-            } = kit.crowded(crowd, &marks, cell, stack);
+            } = kit.crowded(crowd, &marks, (cell, stack), scale);
             let micro = |at: Vec2| {
                 (
                     (at.x * 1e6_f32).round() as i32,
@@ -2671,17 +2747,18 @@ fn wanted_pieces(
                     });
                 }
             }
-            for (group, at) in groups.into_iter().zip(&stood.at) {
-                // Those drawn as a die show how many they are as a die does, while it can.
-                let showing = u8::try_from(group.count)
-                    .ok()
-                    .filter(|n| kit.piece(&group.piece.piece).die && props::die_side(*n).is_some())
-                    .unwrap_or(0);
+            let nths: Vec<u32> = groups
+                .iter()
+                .enumerate()
+                .map(|(i, g)| groups[..i].iter().filter(|o| o.piece == g.piece).count() as u32)
+                .collect();
+            for ((group, at), nth) in groups.into_iter().zip(&stood.at).zip(nths) {
                 out.push(PieceAt {
                     aside: micro(*at),
                     small,
                     many: group.count as u32,
-                    ..alone(group.last, group.piece, under, showing)
+                    nth,
+                    ..alone(group.last, group.piece, under, 0)
                 });
             }
             continue;
@@ -4395,6 +4472,103 @@ fn line_aim(
     }
 }
 
+/// A piece a click on chooses whose pieces a selection is against (`picks.rs`): the gestures the
+/// click makes, or none where it is of several selections that want different ones (a click on
+/// it is then one on its position).
+#[derive(Component, Debug, Clone, PartialEq, Eq)]
+struct Picked(Option<Vec<Gesture>>);
+
+/// What a click on each piece a click chooses by makes, by its position and its place there
+/// (`picks::by_piece`).
+type PicksByPiece = BTreeMap<(String, usize), Option<Vec<Gesture>>>;
+
+/// How far a picked piece's glow stands off it at its furthest, against the widest it reaches
+/// from its middle.
+const PICK_GLOW: f32 = 0.12;
+
+/// Gives each piece a click on chooses whose pieces the selection being made is against a red
+/// glow (`picks.rs`, `aura.rs`), and marks it with what the click makes (`Picked`); takes both
+/// off one that no longer is. Every frame, since a piece may be drawn again at any time; what
+/// is picked is worked out again only when the turn changes.
+fn show_picks(
+    mut commands: Commands,
+    watch: Res<WatchStatus>,
+    appearances: Res<Appearances>,
+    roots: Query<&Kit, With<BoardRoot>>,
+    pieces: Query<(Entity, &PieceAt, Option<&Picked>)>,
+    mut wanted: Local<PicksByPiece>,
+) {
+    if watch.is_changed() || appearances.is_changed() {
+        *wanted = (|| {
+            let table = watch.table.as_ref()?;
+            let turn = watch.turn.as_ref()?;
+            let look = appearances
+                .for_game(&table.info.id)?
+                .action_panel
+                .as_ref()?;
+            let picks = crate::picks::picks(turn, look);
+            Some(
+                crate::picks::by_piece(&picks, &table.state.state.cells)
+                    .into_iter()
+                    .map(|(at, gestures)| (at, gestures.map(<[Gesture]>::to_vec)))
+                    .collect(),
+            )
+        })()
+        .unwrap_or_default();
+    }
+    let Ok(kit) = roots.single() else {
+        return;
+    };
+    for (entity, at, was) in &pieces {
+        let now = wanted.get(&(at.cell.clone(), at.layer));
+        if now == was.map(|p| &p.0) {
+            continue;
+        }
+        match now {
+            Some(gestures) => {
+                // In the model's own metres, as large as it is.
+                let kind = kit.piece(&at.piece.piece);
+                let across = kind.low.xz().abs().max(kind.high.xz().abs()).max_element();
+                commands.entity(entity).insert((
+                    Picked(gestures.clone()),
+                    crate::aura::Aura {
+                        width: across / kind.size * PICK_GLOW,
+                    },
+                ));
+            }
+            None => {
+                commands
+                    .entity(entity)
+                    .remove::<(Picked, crate::aura::Aura)>();
+            }
+        }
+    }
+}
+
+/// The piece under the pointer that a click on chooses by (`Picked`), for `play::click_at`.
+fn piece_aim(
+    under: Res<crate::cursor::Under>,
+    picked: Query<(&Picked, &Spot)>,
+    mut aim: ResMut<PieceAim>,
+) {
+    let wanted = under
+        .chain
+        .iter()
+        .find_map(|e| picked.get(*e).ok())
+        .and_then(|(p, spot)| Some((spot.0.clone(), p.0.clone()?)));
+    aim.set_if_neq(PieceAim(wanted));
+}
+
+/// What `show_turn` lights by, besides the turn: the position under the pointer, the player's
+/// setting, the line and the panel's icon pointed at, and the game's look.
+type TurnAims<'w> = (
+    Res<'w, Hovering>,
+    Res<'w, ShowLegalMoves>,
+    Res<'w, LineAim>,
+    Res<'w, PanelAim>,
+    Res<'w, Appearances>,
+);
+
 /// Lights the cells a click would be taken on (when the player wants that, always while a piece
 /// is in hand, always towards a selection of an action the game's look lights, and those the
 /// action panel points at), and shows the move being built: each piece it moves, lifted over where it
@@ -4403,12 +4577,7 @@ fn line_aim(
 fn show_turn(
     mut commands: Commands,
     watch: Res<WatchStatus>,
-    (hovering, legal, line, panel): (
-        Res<Hovering>,
-        Res<ShowLegalMoves>,
-        Res<LineAim>,
-        Res<PanelAim>,
-    ),
+    (hovering, legal, line, panel, appearances): TurnAims,
     roots: Query<(Entity, &Kit), With<BoardRoot>>,
     cells: Query<LitCell>,
     mut pieces: Query<TurnPiece>,
@@ -4431,6 +4600,16 @@ fn show_turn(
         .unwrap_or_default();
     // What the action panel points at (an icon under the pointer, or the one chosen).
     always.extend(panel.0.iter().cloned());
+    // Where every click goes on towards a selection a click on a piece makes, the pieces are
+    // lit (`show_picks`), not the position.
+    let only_picked = turn
+        .zip(
+            appearances
+                .for_game(&table.info.id)
+                .and_then(|l| l.action_panel.as_ref()),
+        )
+        .map(|(t, look)| crate::picks::only_picked(t, look))
+        .unwrap_or_default();
     // Where a tile in hand would go is shown by the tile, see-through (`show_tints`), not lit.
     let previewed = hovering
         .0
@@ -4457,6 +4636,7 @@ fn show_turn(
                         .is_some_and(|n| always.contains(n))
             }
         } && previewed != Some(id)
+            && !only_picked.contains(id)
             && (on_tile || !tiled.contains(&id));
         let toned = if wanted && turn.is_some_and(|t| t.takes_at(id)) {
             Tone::Take
@@ -4533,10 +4713,16 @@ fn show_turn(
             .unwrap_or_else(|| (c.from.to_string(), layer));
         let (carry, at) = match c.to.and_then(|to| Some((to, layout.centres.get(to)?))) {
             Some((to, centre)) => {
-                let stack = after.entry(to.to_string()).or_default();
-                let put = kit.put_on(&piece.piece, &piece.color, *centre, (to, stack), &tints);
+                let stack = after.get(to).cloned().unwrap_or_default();
+                let put = kit.put_on(
+                    &piece.piece,
+                    &piece.color,
+                    *centre,
+                    (to, &stack),
+                    (&tints, &after),
+                );
                 origin.insert((to.to_string(), stack.len()), key.clone());
-                stack.push(piece);
+                after.entry(to.to_string()).or_default().push(piece);
                 (Carry::Put(put), to)
             }
             None => {
@@ -4573,9 +4759,15 @@ fn show_turn(
             if let Some(&to) = m.drops.get(k)
                 && let Some(centre) = layout.centres.get(to)
             {
-                let stack = after.entry(to.to_string()).or_default();
-                let put = kit.put_on(&piece.piece, &piece.color, *centre, (to, stack), &tints);
-                stack.push(piece);
+                let stack = after.get(to).cloned().unwrap_or_default();
+                let put = kit.put_on(
+                    &piece.piece,
+                    &piece.color,
+                    *centre,
+                    (to, &stack),
+                    (&tints, &after),
+                );
+                after.entry(to.to_string()).or_default().push(piece);
                 carried.insert(key, (Carry::Put(put), to.to_string()));
                 over = Some((to, 0.0));
                 continue;
@@ -4709,7 +4901,7 @@ fn show_turn(
                 Ghost,
                 Mesh3d(kind.mesh.clone()),
                 MeshMaterial3d(kit.wears_see_through(kind, &moved.color)),
-                kit.put_on(left, &moved.color, *centre, (cell, under), &tints),
+                kit.put_on(left, &moved.color, *centre, (cell, under), (&tints, cells)),
                 ChildOf(root),
             ));
         }
@@ -4817,7 +5009,7 @@ fn show_turn(
             continue;
         }
         let stack = after.get(cell).map_or(&[][..], Vec::as_slice);
-        let at = kit.put_on(id, color, *centre, (cell, stack), &tints);
+        let at = kit.put_on(id, color, *centre, (cell, stack), (&tints, &after));
         let kind = kit.piece(id);
         let word = kit.color_of(id, placing_color(table));
         // Once the move is sent it is shown as played, solid, without waiting for the server.
@@ -5220,7 +5412,7 @@ fn bowl_stones(
             kit.color_of(id, placing),
             *centre,
             (cell, stack),
-            &Marks::of(&table.state.state),
+            (&Marks::of(&table.state.state), cells),
         );
         let placed = FromBowl {
             source: source.clone(),
@@ -5267,7 +5459,13 @@ fn bowl_stones(
         else {
             continue;
         };
-        let to = kit.put_on(left, &moved.color, *centre, (c.from, under), &tints);
+        let to = kit.put_on(
+            left,
+            &moved.color,
+            *centre,
+            (c.from, under),
+            (&tints, cells),
+        );
         let kind = kit.piece(left);
         let material = if taking.contains(c.from) {
             kit.wears_see_through(kind, &moved.color)
@@ -5502,12 +5700,15 @@ fn show_badges(
     }
     let position = &table.state.state;
     let marks = Marks::of(position);
+    let scale = kit.crowd.as_ref().map_or(1.0, |crowd| {
+        kit.crowd_scale(crowd, &marks, &position.cells, None)
+    });
     let wanted: Vec<BadgeAt> = marks
         .badges
         .keys()
         .flat_map(|cell| {
             let stack = position.cells.get(cell).map_or(&[][..], Vec::as_slice);
-            kit.badges_stand(&marks, cell, stack)
+            kit.badges_stand(&marks, (cell, stack), scale)
         })
         .collect();
     let mut have: Vec<BadgeAt> = Vec::new();
@@ -12063,12 +12264,11 @@ tint = [0.7, 0.6, 0.4]
         ];
 
         #[test]
-        fn the_pieces_at_a_position_of_a_crowd_stand_side_by_side_like_ones_as_one_with_their_count()
-         {
+        fn the_pieces_at_a_position_of_a_crowd_stand_side_by_side_each_a_model_of_its_own() {
             let mut app = with_crowd_look("");
             app.world_mut().resource_mut::<WatchStatus>().table = Some(grid_table("t-crowd", NINE));
             app.update();
-            // A model for each kind and color, standing for as many as there are of it.
+            // A model for each piece, none standing for several, none with a number.
             let stood = stood_at(&mut app, "b2");
             let said: Vec<(&str, &str, u32, Option<u32>)> = stood
                 .iter()
@@ -12084,14 +12284,18 @@ tint = [0.7, 0.6, 0.4]
             assert_eq!(
                 said,
                 [
-                    ("black", "pawn", 2, Some(2)),
+                    ("black", "pawn", 1, None),
+                    ("black", "pawn", 1, None),
                     ("black", "rook", 1, None),
-                    ("grey", "pawn", 2, Some(2)),
+                    ("grey", "pawn", 1, None),
+                    ("grey", "pawn", 1, None),
                     ("white", "king", 1, None),
-                    ("white", "pawn", 3, Some(3)),
+                    ("white", "pawn", 1, None),
+                    ("white", "pawn", 1, None),
+                    ("white", "pawn", 1, None),
                 ]
             );
-            // Side by side on the board, none on another, all as small as one another: five
+            // Side by side on the board, none on another, all as small as one another: nine
             // do not fit a cell at their full size, so they are as small as a crowd may be,
             // and reach beyond the cell.
             side_by_side(&stood);
@@ -12107,32 +12311,17 @@ tint = [0.7, 0.6, 0.4]
                 );
             }
             assert!(stood.iter().any(|s| out(s) > 0.5 * PITCH));
-            // One color's stand together, the larger first: each touches the next of its own.
-            let touch = |a: usize, b: usize| {
-                let between = stood[a]
-                    .rest
-                    .translation
-                    .xz()
-                    .distance(stood[b].rest.translation.xz());
-                let apart = chess_reach(&stood[a]).0 + chess_reach(&stood[b]).0 + crowd::GAP;
-                assert!(
-                    (between - apart * crowd::LEAST).abs() < 1e-4,
-                    "{:?} and {:?}: {between}",
-                    stood[a].piece,
-                    stood[b].piece
-                );
-            };
-            touch(3, 4);
-            touch(1, 0);
-            // The number floats over its model's top, clear of it, as large as on any board.
-            for s in stood.iter().filter(|s| s.many > 1) {
-                let (_, low, high) = chess_reach(s);
-                let counted = s.counted.unwrap();
-                let top = (low + (high - low)) * s.rest.scale.x;
-                assert!(counted.rise > top && counted.rise < top + COUNT_SIZE);
-                assert_eq!(counted.size, COUNT_SIZE);
+            // Each touches another: they stand together.
+            for (i, a) in stood.iter().enumerate() {
+                let touches = stood.iter().enumerate().any(|(j, b)| {
+                    let between = a.rest.translation.xz().distance(b.rest.translation.xz());
+                    let apart = chess_reach(a).0 + chess_reach(b).0 + crowd::GAP;
+                    i != j && (between - apart * crowd::LEAST).abs() < 1e-4
+                });
+                assert!(touches, "{:?}", a.piece);
             }
-            // One alone stands in the middle of its cell at its full size, as on any board.
+            // One alone stands in the middle of its cell, as small as every other piece of the
+            // board, so that each is as large against another as their models are.
             let alone = stood_at(&mut app, "a1");
             let [king] = &alone[..] else {
                 panic!("one king")
@@ -12144,7 +12333,8 @@ tint = [0.7, 0.6, 0.4]
                     .distance(drawn_centre(&mut app, "a1"))
                     < 1e-6
             );
-            assert_eq!((king.rest.scale.x, king.many, king.counted), (1.0, 1, None));
+            assert!((king.rest.scale.x - crowd::LEAST).abs() < 1e-4);
+            assert_eq!((king.many, king.counted), (1, None));
 
             // The same pieces listed another way round stand as they did: nothing is moved.
             let mut turned: Vec<(&str, &str)> = NINE[0].1.to_vec();
@@ -12159,15 +12349,31 @@ tint = [0.7, 0.6, 0.4]
                 .state = stacks(2, again);
             app.update();
             let after = stood_at(&mut app, "b2");
-            assert_eq!(after.len(), 5);
+            assert_eq!(after.len(), 9);
             for (was, now) in stood.iter().zip(&after) {
                 assert_eq!((was.entity, was.rest), (now.entity, now.rest));
-                assert_eq!(was.counted, now.counted);
+            }
+
+            // Down to one at b2: every piece of the board fits, at its full size again.
+            let two: &[(&str, &[(&str, &str)])] =
+                &[("b2", &[("king", "white")]), ("a1", &[("king", "black")])];
+            app.world_mut()
+                .resource_mut::<WatchStatus>()
+                .table
+                .as_mut()
+                .unwrap()
+                .state = stacks(3, two);
+            app.update();
+            for s in stood_at(&mut app, "b2")
+                .iter()
+                .chain(&stood_at(&mut app, "a1"))
+            {
+                assert_eq!(s.rest.scale.x, 1.0, "{:?}", s.piece);
             }
         }
 
         #[test]
-        fn like_pieces_drawn_as_a_die_show_their_count_as_a_die_does_while_it_can() {
+        fn like_pieces_drawn_as_a_die_are_each_a_die_of_their_own() {
             let mut app = with_crowd_look("[pieces.token]\nmodel = \"models/die.glb\"\ndie = true");
             let four: &[(&str, &str)] = &[("token", "white"); 4];
             let seven: &[(&str, &str)] = &[("token", "black"); 7];
@@ -12177,15 +12383,8 @@ tint = [0.7, 0.6, 0.4]
                 Some(grid_table("t-crowd", &[("b2", both.as_slice())]));
             app.update();
             let stood = stood_at(&mut app, "b2");
-            // The four are a die showing four, with no number over it; seven are more than
-            // a die shows, and have their number.
-            let [black, white] = &stood[..] else {
-                panic!("two dice")
-            };
-            assert_eq!((white.many, white.counted), (4, None));
-            let up = white.rest.rotation * props::die_side(4).unwrap();
-            assert!(up.distance(Vec3::Y) < 0.03, "{up}");
-            assert_eq!((black.many, black.counted.map(|c| c.count)), (7, Some(7)));
+            assert_eq!(stood.len(), 11);
+            assert!(stood.iter().all(|s| s.many == 1 && s.counted.is_none()));
         }
 
         #[test]
@@ -12260,7 +12459,7 @@ tint = [0.7, 0.6, 0.4]
             app.update();
             let before = stood_at(&mut app, "b2");
             let a1 = stood_at(&mut app, "a1");
-            assert_eq!(before.len(), 3);
+            assert_eq!(before.len(), 6);
             assert!(
                 before.iter().chain(&a1).all(|s| !s.dropping),
                 "built at rest"
@@ -12287,17 +12486,15 @@ tint = [0.7, 0.6, 0.4]
                 .state = stacks(2, cells);
             app.update();
             let after = stood_at(&mut app, "b2");
-            // The same three models, where they stood: only their numbers change. The three
-            // white pawns are two, and the two black ones are one, with no number.
-            assert_eq!(after.len(), 3);
-            for (was, now) in before.iter().zip(&after) {
-                assert_eq!((was.entity, &was.piece), (now.entity, &now.piece));
-                assert_eq!(was.rest, now.rest, "{:?} stays", now.piece);
-                assert!(!now.dropping);
+            // Four of the six models stay, the same ones, going where they now stand: none is
+            // dropped in again, and none stands for more than itself.
+            assert_eq!(after.len(), 4);
+            for now in &after {
+                let was = before.iter().find(|b| b.entity == now.entity);
+                assert_eq!(was.map(|b| &b.piece), Some(&now.piece));
+                assert!(!now.dropping && now.many == 1 && now.counted.is_none());
             }
-            let counts: Vec<Option<u32>> =
-                after.iter().map(|s| s.counted.map(|c| c.count)).collect();
-            assert_eq!(counts, [None, None, Some(2)]);
+            side_by_side(&after);
             // Where the pawn went, the king that stood alone makes room, the same model
             // going aside to where it rests now, and the pawn is dropped in beside it.
             let joined = stood_at(&mut app, "a1");
@@ -12335,11 +12532,15 @@ tint = [0.7, 0.6, 0.4]
                 .state = stacks(3, cells);
             app.update();
             let last = stood_at(&mut app, "b2");
-            assert_eq!(last.len(), 2);
+            assert_eq!(last.len(), 3);
+            // After: the black pawn, the white king, the two white pawns.
             assert_eq!(last[0].entity, after[0].entity);
-            assert_eq!(last[1].entity, after[2].entity);
+            let whites: BTreeSet<Entity> = after[2..].iter().map(|s| s.entity).collect();
+            assert_eq!(
+                last[1..].iter().map(|s| s.entity).collect::<BTreeSet<_>>(),
+                whites
+            );
             assert_ne!(last[0].rest, after[0].rest);
-            assert_eq!(last[1].counted.map(|c| c.count), Some(2));
             assert!(
                 app.world().get_entity(after[1].entity).is_err(),
                 "the king is gone"
@@ -12406,11 +12607,16 @@ tint = [0.7, 0.6, 0.4]
                 (between - (king_reach + pawn_reach + crowd::GAP) * pawn.scale.x).abs() < 1e-4,
                 "{between}"
             );
-            // Over a cell with a pawn of its own color: where that one's model stands, which
-            // will stand for both.
+            // Over a cell with a pawn of its own color: beside it, a model of its own.
             let pawn = ghost(&mut app, "c3");
-            assert!(pawn.translation.xz().distance(drawn_centre(&mut app, "c3")) < 1e-6);
-            assert_eq!(pawn.scale, Vec3::ONE);
+            let there = stood_at(&mut app, "c3").remove(0);
+            let middle = drawn_centre(&mut app, "c3");
+            assert!(there.rest.translation.xz().distance(middle) < 1e-6);
+            let between = pawn.translation.xz().distance(middle);
+            assert!(
+                (between - (2.0 * pawn_reach + crowd::GAP) * pawn.scale.x).abs() < 1e-4,
+                "{between}"
+            );
         }
 
         /// A seat that is this client's, playing white, for a table of `with_crowd_look`.
@@ -12473,34 +12679,32 @@ tint = [0.7, 0.6, 0.4]
                 let mut q = app.world_mut().query_filtered::<(), With<Carry>>();
                 q.iter(app.world()).count()
             };
-            // Picked up: nothing of the crowd is lifted, its three pawns one model still.
+            let pawns = |n: usize| {
+                let mut out = vec![("king".to_string(), 1, None)];
+                out.extend(std::iter::repeat_n(("pawn".to_string(), 1, None), n));
+                out
+            };
+            // Picked up: nothing of the crowd is lifted.
             turn.gesture(&Gesture::pos("c3"));
             turn.gesture(&Gesture::piece("pawn"));
             app.world_mut().resource_mut::<WatchStatus>().turn = Some(turn.clone());
             app.update();
             assert_eq!(carried(&mut app), 0);
-            assert_eq!(
-                many(&mut app, "c3"),
-                [("king".into(), 1, None), ("pawn".into(), 3, Some(3))]
-            );
-            // Put down: one pawn stands where it went, alone and with no number, and the model
-            // it left stands for the two that stay.
+            assert_eq!(many(&mut app, "c3"), pawns(3));
+            // Put down: one pawn stands where it went, and two stay.
             turn.gesture(&Gesture::pos("b2"));
             assert_eq!(turn.made_notations(), ["pawn c3-b2"]);
             app.world_mut().resource_mut::<WatchStatus>().turn = Some(turn);
             app.update();
             app.update();
             assert_eq!(carried(&mut app), 0, "the whole crowd is not carried");
-            assert_eq!(
-                many(&mut app, "c3"),
-                [("king".into(), 1, None), ("pawn".into(), 2, Some(2))]
-            );
+            assert_eq!(many(&mut app, "c3"), pawns(2));
             assert_eq!(many(&mut app, "b2"), [("pawn".into(), 1, None)]);
             // Taken back: as the position has it again.
             app.world_mut().resource_mut::<WatchStatus>().turn = None;
             app.update();
             assert!(many(&mut app, "b2").is_empty());
-            assert_eq!(many(&mut app, "c3")[1], ("pawn".into(), 3, Some(3)));
+            assert_eq!(many(&mut app, "c3"), pawns(3));
         }
 
         #[test]
@@ -12644,17 +12848,18 @@ tint = [0.7, 0.6, 0.4]
                 (farthest, stood[0].rest.scale.x)
             };
             assert!(drawn_centre(&mut app, "hook").distance(on_map(1.0, 1.0)) < 1e-6);
-            // A stone lies loose, a few parts in a hundred larger or smaller than its model.
-            let (out, scale) = round(&mut app, "hook");
-            assert!(out <= 0.02 * 1.03, "inside the hook's room: {out}");
-            assert!(scale < 0.95 && scale > crowd::LEAST * 0.97, "{scale}");
-            let (out, scale) = round(&mut app, "isles");
-            assert!(out > 0.02 && out < 0.1, "{out}");
-            assert!((scale - 1.0).abs() < 0.03, "{scale}");
-            // The position with no area has its round space's room, and is as small as a
-            // crowd may be.
+            // Every stone of the board as small as the position with least room needs: the
+            // one with no area, which has its round space's room, and is as small as a crowd
+            // may be. A stone lies loose, a few parts in a hundred larger or smaller than its
+            // model.
             let (out, scale) = round(&mut app, "shoal");
             assert!(out > 0.3 * PITCH);
+            assert!((scale - crowd::LEAST).abs() < 0.03, "{scale}");
+            let (out, scale) = round(&mut app, "hook");
+            assert!(out <= 0.02 * 1.03, "inside the hook's room: {out}");
+            assert!((scale - crowd::LEAST).abs() < 0.03, "{scale}");
+            let (out, scale) = round(&mut app, "isles");
+            assert!(out < 0.1, "{out}");
             assert!((scale - crowd::LEAST).abs() < 0.03, "{scale}");
         }
 
@@ -12734,12 +12939,12 @@ tint = [0.7, 0.6, 0.4]
             assert_eq!(said, [("b2", "tower-red"), ("c3", "tower-blue")]);
             let (ring, low, _) = reach_of("models/ring.glb");
             let (red, blue) = (towers[0].3, towers[1].3);
-            // Alone on its position, where nothing stands: in the middle, as large as it is
-            // made, on the board, never turned.
+            // Alone on its position, where nothing stands: in the middle, as large as every
+            // piece of the board, on the board, never turned.
             let middle = drawn_centre(&mut app, "c3");
             assert!(blue.translation.xz().distance(middle) < 1e-6);
-            assert!((blue.scale.x - 1.0).abs() < 1e-6);
-            assert!((blue.translation.y + low - SURFACE).abs() < 1e-6);
+            assert!((blue.scale.x - red.scale.x).abs() < 1e-6);
+            assert!((blue.translation.y + low * blue.scale.x - SURFACE).abs() < 1e-6);
             assert_eq!(blue.rotation, Quat::IDENTITY);
             // With pieces: one of their crowd, as small as they are, none of them on it.
             let stood = stood_at(&mut app, "b2");
@@ -12760,9 +12965,9 @@ tint = [0.7, 0.6, 0.4]
                     .iter()
                     .all(|s| out(s.rest.translation) > out(red.translation))
             );
-            // A position without a badge is as it was without the look's badges.
+            // A position without a badge: its piece as large as every other.
             let alone = stood_at(&mut app, "a1");
-            assert!((alone[0].rest.scale.x - 1.0).abs() < 1e-6);
+            assert!((alone[0].rest.scale.x - red.scale.x).abs() < 1e-6);
 
             // Each is its own kind of the one model: its trim in its own paint.
             let trim = |app: &App, tower: Entity| {
@@ -12793,7 +12998,10 @@ tint = [0.7, 0.6, 0.4]
             assert_eq!(now.len(), 2);
             assert_eq!(now[0].2, towers[0].2, "not made again");
             assert_ne!(now[0].3.translation, red.translation, "moved");
-            assert_eq!(now[1].3, blue, "the other is where it was");
+            assert!(
+                now[1].3.translation.xz().distance(blue.translation.xz()) < 1e-6,
+                "the other is where it was"
+            );
 
             // The view marks the position otherwise: the one is gone, the other's is made.
             let mut watch = app.world_mut().resource_mut::<WatchStatus>();
@@ -12855,8 +13063,8 @@ tint = [0.7, 0.6, 0.4]
                 assert!((foot - top).abs() < 1e-6, "{foot} on {top}");
             };
 
-            // One white pawn of the three is on the tower, a model of its own with no
-            // number; the two others are the model beside it, named by the last of them.
+            // One white pawn of the three is on the tower; the two others stand beside it,
+            // each a model of its own.
             let stood = stood_at(&mut app, "b2");
             let said: Vec<(&str, &str, u32, bool, Option<u32>)> = stood
                 .iter()
@@ -12876,11 +13084,12 @@ tint = [0.7, 0.6, 0.4]
                 [
                     ("black", "pawn", 1, false, None),
                     ("white", "king", 1, false, None),
-                    ("white", "pawn", 2, false, Some(2)),
+                    ("white", "pawn", 1, false, None),
+                    ("white", "pawn", 1, false, None),
                     ("white", "pawn", 1, true, None),
                 ]
             );
-            on(&stood[3], tower("b2"));
+            on(&stood[4], tower("b2"));
             let round: Vec<Stood> = stood_at(&mut app, "b2")
                 .into_iter()
                 .filter(|s| !s.on_badge)
@@ -12907,17 +13116,17 @@ tint = [0.7, 0.6, 0.4]
                 all.sort();
                 all
             };
-            assert_eq!(layers(&mut app), [(false, 3), (true, 0)]);
+            assert_eq!(layers(&mut app), [(false, 2), (false, 3), (true, 0)]);
 
-            // The only piece of its position: on the tower, which stands in the middle at
-            // its full size, as a tower alone does.
+            // The only piece of its position: on the tower, which stands in the middle, as
+            // large as every piece of the board.
             let alone = stood_at(&mut app, "a1");
             assert_eq!(alone.len(), 1);
             assert!(alone[0].on_badge);
             on(&alone[0], tower("a1"));
             let middle = drawn_centre(&mut app, "a1");
             assert!(tower("a1").translation.xz().distance(middle) < 1e-6);
-            assert!((tower("a1").scale.x - 1.0).abs() < 1e-6);
+            assert!((tower("a1").scale.x - tower("b2").scale.x).abs() < 1e-6);
             // A position the view names no kind for: its piece stands beside its tower.
             let beside = stood_at(&mut app, "c3");
             assert_eq!(beside.len(), 1);
@@ -12931,29 +13140,32 @@ tint = [0.7, 0.6, 0.4]
                     > ring
             );
 
-            // The view names none at b2 any more: the one on the tower is gone, and the
-            // model beside it, the same one, stands for all three.
-            let pawns = |stood: &[Stood], on_badge: bool| {
+            // The view names none at b2 any more: the one on the tower is gone, and three
+            // stand beside it, the two that stood there the same models.
+            let pawns = |stood: &[Stood], on_badge: bool| -> BTreeSet<Entity> {
                 stood
                     .iter()
-                    .find(|s| s.piece == ("white".into(), "pawn".into()) && s.on_badge == on_badge)
-                    .map(|s| (s.entity, s.many))
+                    .filter(|s| s.piece == ("white".into(), "pawn".into()))
+                    .filter(|s| s.on_badge == on_badge && s.many == 1)
+                    .map(|s| s.entity)
+                    .collect()
             };
-            let (crowd_model, _) = pawns(&stood, false).unwrap();
+            let beside = pawns(&stood, false);
             let mut watch = app.world_mut().resource_mut::<WatchStatus>();
             watch.table.as_mut().unwrap().state.state.ext = view(serde_json::json!({"a1": "king"}));
             app.update();
             let after = stood_at(&mut app, "b2");
-            assert_eq!(pawns(&after, true), None);
-            assert_eq!(pawns(&after, false), Some((crowd_model, 3)));
-            // Named again: one of them is on the tower, the model beside it for two.
+            assert!(pawns(&after, true).is_empty());
+            assert_eq!(pawns(&after, false).len(), 3);
+            assert!(pawns(&after, false).is_superset(&beside));
+            // Named again: one of them is on the tower, two beside it.
             let mut watch = app.world_mut().resource_mut::<WatchStatus>();
             watch.table.as_mut().unwrap().state.state.ext =
                 view(serde_json::json!({"b2": "pawn", "a1": "king"}));
             app.update();
             let again = stood_at(&mut app, "b2");
-            assert_eq!(pawns(&again, false), Some((crowd_model, 2)));
-            assert_eq!(pawns(&again, true).map(|(_, many)| many), Some(1));
+            assert_eq!(pawns(&again, false).len(), 2);
+            assert_eq!(pawns(&again, true).len(), 1);
             // A kind the position has none of, or of another color's alone: none on it.
             let mut watch = app.world_mut().resource_mut::<WatchStatus>();
             watch.table.as_mut().unwrap().state.state.ext =

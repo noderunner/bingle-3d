@@ -2239,8 +2239,37 @@ rises out of a portal that opens where it arrives, while one of its color there 
   the one on a badge's piece there (a gate's keeper), if one of them is. A figure's clip of
   calling holds a hand up for the half second before the portal opens and the second the piece
   takes to rise.
-- **Not done**: a piece that joins one of its kind and color in a crowd is counted, not drawn
-  again, so nothing rises; only one kind has a clip for it so far.
+- **Not done**: only one kind has a clip for it so far. (A piece that joins one of its kind and
+  color in a crowd was counted, not drawn again, so nothing rose: since the next entry, it is a
+  model of its own and rises.)
+
+### Submit in the tray, a choice by a glowing piece, and no counted crowds (2026-12-05)
+
+Three things a player of an action-panel game found slow (look format 20). Nothing here knows
+any game.
+
+- **One Submit** (`appearance::ActionPanelLook::submit`, `Turn::submit`, `action_panel::Press::Submit`):
+  the look may name the choices that end a turn (`done`). Such a choice gets no tile of its own:
+  while the move may be sent, or one of them made, the panel's last tile is **Submit**, which
+  makes it and sends the move (Enter does the same). The game panel then shows no Play button of
+  its own, so a turn ends with one click, always in the same place.
+- **A choice by a piece** (`picks.rs`, `aura.rs`): the look may name choices that say whose
+  pieces an action is against (`[action_panel.picks]`: a choice and the color whose pieces it
+  names) and the kinds each action is against (`[action_panel.against]`). Once the action is
+  chosen, the pieces a click would choose by glow red, breathing (the piece's own mesh drawn
+  again round it, inside out, its light added: `aura.wesl`), and their position is not lit, so
+  the click goes on the piece. A click on one makes all the selection's remaining gestures
+  (`PieceAim`, `play::click_at`). Where two selections want the same piece told apart, the click
+  is one on its position and the panel tells them apart.
+- **No counted crowds** (`crowd::groups`, `Kit::crowd_scale`): in a crowd, each piece is a model of
+  its own, with no number over it. Every piece of the board is drawn at one size: its full size
+  while every position's pieces fit, else as small as the fullest position needs (`crowd::fit`),
+  never under the look's `crowd_least`. The move being built counts (a unit moved into a full area
+  makes the whole board smaller before it is sent), and the board grows back when there is room.
+  Pieces alike at one position are told apart by their order there (`PieceAt::nth`), so one that
+  stays is moved, not dropped in again.
+- **Not done**: a piece the move being built takes away is drawn until the move is sent; the
+  badges' pieces are sized by the position as it is, not as the move being built leaves it.
 
 ### After that
 

@@ -40,10 +40,10 @@
 //!   `outline` (one polygon or several), where its pieces `stand`, the `room` free round there,
 //!   and a `plate` it is drawn as, if the picture does not show it (`AreasLook`, `areas.rs`);
 //! - `board.gather = "crowd"`: the pieces at one position stand side by side round its middle,
-//!   in the room it has, where they are otherwise a stack (the default, `stack`), and those of
-//!   one kind and one color are one model with how many they are floating over it
-//!   (`crowd.rs`, `counts.rs`); `board.crowd_least`: how small they may be drawn to fit, against
-//!   their full size (0.6 without);
+//!   in the room it has, where they are otherwise a stack (the default, `stack`), each a model
+//!   of its own, and every piece of the board as small as the fullest position needs to fit
+//!   (`crowd.rs`); `board.crowd_least`: how small they may be drawn to fit, against their full
+//!   size (0.6 without);
 //! - `bowls`: a bowl of its stones for each seat, beside the board: the bowl's model, the heap of
 //!   stones in it, and the material the bowl is made of;
 //! - `card.pictures.<game id>`: the picture on the game's card in the main screen's list (an
@@ -110,6 +110,13 @@
 //!   take (`action_panel.rs`): each the `actions` it stands for (by a selection's `action`), its
 //!   `picture`, and the piece a choice of it stands for where its selections name none
 //!   (`pieces`); the rest of what may be chosen is a tile with its label.
+//! - `action_panel.submit`: the choices that end a seat's turn (Done), each drawn as the panel's
+//!   *Submit*, which makes it and sends the move once it is whole.
+//! - `action_panel.picks` and `action_panel.against`: the choices that name a color's pieces
+//!   (`picks`: the choice's value and the color), each made by a click on one of those pieces
+//!   where its selection goes, which glows red; and the kinds of piece each action's selections
+//!   are against where they name none (`against`: by a selection's `action`). Without the
+//!   action there, any of the color's pieces.
 //! - `battle`: a battle the view describes, shown while it is fought (`battle.rs`): the
 //!   view's battle (`view`), the card's heading (`title`), the battle's `parts` in order and
 //!   how each is said, the part the dice are rolled in (`roll`), what a die's `faces` mean,
@@ -170,7 +177,9 @@ use crate::net::api::SeatDef;
 /// - 18: `[battle]` (2026-12-05): a client that reads only 17 would refuse the key.
 /// - 19: a piece's `rises`, and the moments `calls` and `rises` (2026-12-05): a client that
 ///   reads only 18 would refuse the key.
-pub const FORMAT: u32 = 19;
+/// - 20: an action panel's `submit`, `picks` and `against` (2026-12-05): a client that reads
+///   only 19 would refuse the keys.
+pub const FORMAT: u32 = 20;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -406,6 +415,20 @@ pub struct ActionPanelLook {
     /// What the view says of each kind of piece a seat has, on the card of a choice that
     /// stands for one.
     pub facts: Option<FactsLook>,
+    /// The choices that end a seat's turn (Done): each drawn as the panel's *Submit*, which
+    /// makes it and sends the move once it is whole.
+    #[serde(default)]
+    pub submit: Vec<String>,
+    /// The choices that name a color's pieces (an enemy captured or fought), by their value:
+    /// each made by a click on one of that color's pieces where its selection goes
+    /// (`targets.rs`).
+    #[serde(default)]
+    pub picks: BTreeMap<String, String>,
+    /// The kinds of piece each action's selections are against, by a selection's `action`,
+    /// where a selection names none (a Cultist captured): which of a color's pieces a click on
+    /// makes a choice of `picks`. Without the action here, any of them.
+    #[serde(default)]
+    pub against: BTreeMap<String, Vec<String>>,
 }
 
 /// What each choice of the panel costs now: the view's map of it (`ext.view.<view>`), a number

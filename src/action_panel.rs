@@ -14,6 +14,10 @@
 //!   picture of the piece it stands for (`ActionIcon::pieces` where its selections name none).
 //! - **Anything else the turn offers as a choice** that no icon stands for (an ability of a card,
 //!   Pass) is a tile with the action's label.
+//! - **Submit**, last, is the one way a move is sent, as Enter is: a tile there whenever the
+//!   move may be sent as it is, or ended by one choice (`Turn::can_play`, *Play*). That choice
+//!   may be one the look says ends the turn (`[action_panel] submit`: Done), which is then no
+//!   tile of its own: *Submit* makes it, and sends the move once the server says it is whole.
 //! - **The pointer over an icon** rims it in the paint of the seat being played and lights, on
 //!   the board, the positions its selections go to next ([`PanelAim`], which `board.rs` lights);
 //!   the card of words beside the pointer says the action's label and what it does (its
@@ -27,8 +31,8 @@
 //! - It makes the sounds of the game's own: a soft tick as the pointer comes onto an icon that
 //!   may be chosen, and a tock as one is (`sounds::Cue`).
 //!
-//! The game's panel then offers no button for an action (`game_panel::your_turn`): pieces,
-//! counts, *Play* and *Back* stay there. [`shown`], what the panel shows of a turn, has no Bevy
+//! The game's panel then offers no button for an action, nor *Play* (`game_panel::your_turn`):
+//! pieces, counts and *Back* stay there. [`shown`], what the panel shows of a turn, has no Bevy
 //! in it.
 
 use std::collections::{BTreeSet, HashMap};
@@ -106,6 +110,8 @@ pub enum Key {
     Icon(usize),
     /// A choice, by its value: one of an icon's, or a tile.
     Choice(String),
+    /// *Submit*.
+    Submit,
 }
 
 /// What a click on an icon or a tile does.
@@ -119,6 +125,8 @@ pub enum Press {
     Open(usize),
     /// The positions its selections start from, lit (or not).
     Aim(usize),
+    /// The move, sent as it is, or ended by the one choice that ends it (*Play*).
+    Submit,
 }
 
 /// An icon or a tile, as the panel shows it.
@@ -307,8 +315,26 @@ pub fn shown(
             note: String::new(),
         });
     }
+    if turn.is_some_and(Turn::can_play) {
+        out.slots.push(Slot {
+            key: Key::Submit,
+            picture: None,
+            label: SUBMIT.into(),
+            hint: SUBMIT_HINT.into(),
+            press: Press::Submit,
+            on: false,
+            aims: BTreeSet::new(),
+            piece: None,
+            cost: None,
+            note: String::new(),
+        });
+    }
     out
 }
+
+/// The tile that sends the move, and what its card says.
+pub const SUBMIT: &str = "Submit";
+const SUBMIT_HINT: &str = "Ends your turn and sends your move (Enter).";
 
 /// Gives each slot shown what its choice costs now (`cost`, by the choice's value: a choice's
 /// own, or the one an icon makes by itself) and its card's note: the cost in `cost_words`
@@ -823,6 +849,10 @@ fn on_press(
             };
             cues.write(Cue::Choose);
         }
+        Press::Submit => {
+            play::submit(&net, &mut watching);
+            cues.write(Cue::Choose);
+        }
         Press::Nothing => {}
     }
 }
@@ -933,6 +963,24 @@ mod tests {
 
     fn set(of: &[&str]) -> BTreeSet<String> {
         of.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn submit_is_last_whenever_the_move_may_be_sent_and_stands_for_the_choice_that_ends_the_turn() {
+        // Nothing may be sent yet: no Submit, and Pass is a tile like any other.
+        let mut turn = turn();
+        let plain = show(Some(&turn), None);
+        assert!(labels(&plain.slots).contains(&"Pass"));
+        assert!(!labels(&plain.slots).contains(&SUBMIT));
+        // The look says Pass ends the turn: it is Submit, last, and no tile of its own.
+        turn.submit = vec!["pass".into()];
+        let ending = show(Some(&turn), None);
+        assert!(!labels(&ending.slots).contains(&"Pass"));
+        let last = ending.slots.last().unwrap();
+        assert_eq!((last.label.as_str(), &last.press), (SUBMIT, &Press::Submit));
+        assert_eq!(last.key, Key::Submit);
+        // Nobody's turn here: no Submit.
+        assert!(!labels(&show(None, None).slots).contains(&SUBMIT));
     }
 
     #[test]
