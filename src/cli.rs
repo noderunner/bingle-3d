@@ -52,6 +52,13 @@ Options:
                      side), degrees above it, metres from what it looks at; that is
                      the table's middle, or the place X metres to its right and Z
                      towards you, H over the table (for pictures)
+  --center-on POSITION[,POSITION...]
+                     on each board, look at these positions (e4, east-africa) or at
+                     a piece standing at one (PIECE@POSITION: the first of that kind
+                     there), from as far as frames them all; with --view, from its
+                     angles, and its distance unless that is 0 (for pictures). F
+                     centres on the position under the pointer at any time
+  --no-panels        hide every panel, for a picture of the table alone
   --showcase         lay every piece's model, some cards and the dice on the table,
                      with nothing else: to look at an asset (with --view, --frames,
                      --screenshot); in front, a piece passes between two portals
@@ -173,6 +180,10 @@ pub struct Options {
     pub no_bloom: bool,
     /// `--no-dof`: the camera starts without depth of field.
     pub no_dof: bool,
+    /// `--center-on`: what the camera looks at on each new board (`aim.rs`).
+    pub center_on: Option<Vec<crate::aim::Target>>,
+    /// `--no-panels`: every panel hidden.
+    pub no_panels: bool,
     /// `--max-fps`: the most frames a second, in place of the config's.
     pub max_fps: Option<u32>,
     /// `--vr-refresh`: the headset's display rate to ask for, in place of the config's.
@@ -270,6 +281,13 @@ impl Options {
                 "--windowed" => opts.fullscreen = Some(false),
                 "--no-bloom" => opts.no_bloom = true,
                 "--no-dof" => opts.no_dof = true,
+                "--no-panels" => opts.no_panels = true,
+                "--center-on" => {
+                    let v = value("POSITION[,POSITION...]")?;
+                    let targets = crate::aim::StartAim::targets(&v)
+                        .map_err(|e| format!("--center-on: {e}"))?;
+                    opts.center_on = Some(targets);
+                }
                 "--legal-moves" => opts.legal_moves = true,
                 "--frame-times" => opts.frame_times = true,
                 "--showcase" => opts.showcase = true,
@@ -394,6 +412,14 @@ impl Options {
         }
         if opts.models.is_some() && opts.vr {
             return Err("--models is for the window: not with --vr".into());
+        }
+        if opts.center_on.is_some()
+            && opts
+                .view
+                .as_deref()
+                .is_some_and(|v| v.split(',').count() > 3)
+        {
+            return Err("--center-on says where to look: --view gives it Y,P,R only".into());
         }
         Ok(opts)
     }
@@ -609,6 +635,18 @@ mod tests {
         assert!(parse(&["--no-dof"]).unwrap().no_dof);
         assert!(!parse(&[]).unwrap().no_dof && !parse(&["--no-bloom"]).unwrap().no_dof);
         assert!(parse(&["--view", "30,20,1.5,0,0,0.1"]).is_ok());
+        let aimed = parse(&[
+            "--center-on",
+            "e4,pawn@d5",
+            "--view",
+            "30,20,0",
+            "--no-panels",
+        ])
+        .unwrap();
+        assert_eq!(aimed.center_on.map(|t| t.len()), Some(2));
+        assert!(aimed.no_panels && !parse(&[]).unwrap().no_panels);
+        assert!(parse(&["--center-on", "pawn@"]).is_err());
+        assert!(parse(&["--center-on", "e4", "--view", "30,20,0,0.1,0"]).is_err());
         assert!(parse(&["--legal-moves"]).unwrap().legal_moves);
         assert!(parse(&["--vr", "--desktop"]).is_err());
         // A headset is looked for unless told, or in a script's run.

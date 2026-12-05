@@ -2271,6 +2271,27 @@ any game.
 - **Not done**: a piece the move being built takes away is drawn until the move is sent; the
   badges' pieces are sized by the position as it is, not as the move being built leaves it.
 
+### Aiming the camera at a place, for pictures (2026-12-05)
+
+A script's picture of a game had to move the camera by sending the window wheel turns and drags,
+which a software renderer at two frames a second takes unreliably (#235). Now a place on the
+board is named instead (`aim.rs`):
+
+- **`--center-on POSITION[,POSITION...]`**: each time a board is put on the table, the camera
+  looks at these positions, or at a piece standing at one (`PIECE@POSITION`, halfway up it),
+  from as far as frames them all with a little of the board round them. `--view Y,P,R` gives
+  the angles, and the distance unless R is 0; its X,Z,H is refused beside it. A piece not yet
+  on the board is waited for, 600 frames at most, then said in the log.
+- **F**: the camera looks at the position under the pointer, keeping its angle and distance.
+- **`--no-panels`**: every panel hidden, for a picture of the table alone.
+- **`board::Places`**: where a position's middle and a piece are on the table, for whatever
+  aims at them.
+
+So one run takes the picture by itself: `--watch ROOM --center-on cultist@east-africa --frames
+160 --screenshot shot.png`. Neither new option is carried on to the program a self-update
+starts. Not done: moving the camera while a run goes on, other than by F (a key a script under
+Xvfb cannot send without a window manager to give the window the keyboard).
+
 ### After that
 
 - The rest of a game: clocks, undo and take-back requests, draw offers, replay by itself and analysis;
