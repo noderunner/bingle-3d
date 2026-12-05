@@ -2318,6 +2318,38 @@ A game of several seats round a map wanted its turn read off the table, not only
 - **Not done**: no hole is cut in the slab, so a base cannot be sunk below its own floor; a
   board with no slab (`on = "table"`) has no emblems; nothing sounds as the light moves on.
 
+### A choice among orders of the seats, made on a wheel (2026-12-05)
+
+A game whose first seat chooses which way round the table play passes wanted that choice made
+on the table's own pieces, not on two buttons (look format 22). Nothing here knows any game.
+
+- **The look says** (`[wheels]`, `wheels.rs`) which of the game's choices are shown as wheels,
+  where the view lists the seats in the order each gives (`order`: `ext.view.<order>.<choice>`),
+  the piece each wheel is and which way round it its order runs (`choices`), each seat's piece
+  by its color word (`seats`), and where and how large those lie on a wheel (`radius`, `size`,
+  the wheel's `rests_at`). What shows the way on a wheel (an arrow) is its model's.
+- **Shown when the choices are all the turn has to say**: every choice offered is one of the
+  look's and no click on the board is. The window is darkened and the wheels stand side by side
+  over it, each seat's piece on each in that choice's order, the first at the top, with the
+  choice's label under it and the view's words for what is asked over them. Two orders that
+  are each other's reverse from the same seat put every seat in the same place on both wheels:
+  only the way round differs.
+- **A click on a wheel makes its choice**, and sends the move where the server says that is
+  the whole of it (`Turn::end_with`); where the impulse goes on, the turn does, and *Back*
+  brings the wheels back. Either way the window is as it was at once. The pointer over one lifts it and lights the ground under it in the paint of
+  the seat being played. *Look at the table first* takes the wheels away for that turn: the
+  choices are still on the panel.
+- **Drawn as the table's pieces are**: `board::show_wheels` lays them of the board's own kit on
+  a stage under the board, on a render layer of their own, so they are dressed as any piece is
+  (parts, toon, a line round them); a camera of `wheels.rs` draws that layer into a see-through
+  picture, lit as the table is (`scene::light_overlay`), which the interface shows over the
+  darkened window. The camera and its sun are there only while wheels are shown.
+- **Not done**: only the seat that chooses sees them (another seat sees the panel's words);
+  the board's seats sit counter-clockwise in seat order (`TAU * i / seats`), as they always
+  have, while a card table's sit clockwise (`card_layout::seat_turn`), so an order a game calls
+  clockwise passes round a board's emblems the other way. Which a board should be is the
+  maintainer's to decide.
+
 ### After that
 
 - The rest of a game: clocks, undo and take-back requests, draw offers, replay by itself and analysis;

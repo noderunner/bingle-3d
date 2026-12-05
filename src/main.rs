@@ -115,6 +115,7 @@ mod vr_keyboard;
 #[cfg_attr(not(feature = "vr"), allow(dead_code))]
 mod vr_panels;
 mod warm;
+mod wheels;
 mod wood_choice;
 #[cfg_attr(not(feature = "vr"), allow(dead_code))]
 mod words_card;
@@ -396,6 +397,7 @@ fn main() -> AppExit {
                     outline::OutlinePlugin,
                     aura::AuraPlugin,
                     emblems::EmblemsPlugin,
+                    wheels::WheelsPlugin,
                 ),
             ),
             sounds::SoundsPlugin {

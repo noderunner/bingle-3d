@@ -333,6 +333,40 @@ pub(crate) fn light_picture(
     focal_distance: f32,
     layer: RenderLayers,
 ) -> Entity {
+    sky_light(commands, camera, env, server);
+    set_effects(
+        commands,
+        camera,
+        &Graphics::default(),
+        focal_distance,
+        f_stops(env),
+    );
+    layer_sun(commands, "Sun of a card's picture", env, layer)
+}
+
+/// Lights a camera that draws pieces of the table over the interface (`wheels.rs`, marked
+/// `Apart`) as the table is lit in this environment: its sky's light and exposure, and
+/// nothing else of a flat camera's but MSAA, since its picture is see-through round what it
+/// draws. And the sun for it, on its own `layer`, with shadows.
+pub(crate) fn light_overlay(
+    commands: &mut Commands,
+    camera: Entity,
+    env: &environment::Environment,
+    server: &AssetServer,
+    layer: RenderLayers,
+) -> Entity {
+    sky_light(commands, camera, env, server);
+    commands.entity(camera).insert(Msaa::Sample4);
+    layer_sun(commands, "Sun of what lies over the interface", env, layer)
+}
+
+/// The sky's light and the exposure of this environment, on a camera apart from the table's.
+fn sky_light(
+    commands: &mut Commands,
+    camera: Entity,
+    env: &environment::Environment,
+    server: &AssetServer,
+) {
     commands.entity(camera).insert((
         EnvironmentMapLight {
             diffuse_map: server.load(assets::path(&env.sky.diffuse)),
@@ -345,16 +379,18 @@ pub(crate) fn light_picture(
             ev100: env.exposure.unwrap_or(ROOM_EXPOSURE),
         },
     ));
-    set_effects(
-        commands,
-        camera,
-        &Graphics::default(),
-        focal_distance,
-        f_stops(env),
-    );
+}
+
+/// This environment's sun for what is on `layer` alone, with shadows.
+fn layer_sun(
+    commands: &mut Commands,
+    name: &'static str,
+    env: &environment::Environment,
+    layer: RenderLayers,
+) -> Entity {
     commands
         .spawn((
-            Name::new("Sun of a card's picture"),
+            Name::new(name),
             DirectionalLight {
                 illuminance: env.sun.illuminance,
                 color: env.sun.color.map_or(Color::WHITE, srgb),

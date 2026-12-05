@@ -104,6 +104,11 @@
 //!   middle of it, both pieces of this file, drawn `size` times as large as they are; while
 //!   it is a seat's impulse, light in its paint rises round its own (`light`: how far out), so
 //!   who is to play is read off the board's edge;
+//! - `wheels`: a choice among orders the seats may play in, shown as a wheel for each
+//!   (`wheels.rs`): `order`, the view's map of the orders, by the choice's value; for each of
+//!   the `choices` its `base`, a piece of this file, and the `way` its order runs round it;
+//!   and each seat's piece by its color word (`seats`), lying on the wheel `radius` from its
+//!   middle, `size` times as large as on the board;
 //! - `panel.counters`: the view's counters of each seat shown under its name in the game's
 //!   panel (a score, tricks taken).
 //! - `play.lit`: the actions whose selections' positions are always lit, whether the player
@@ -188,7 +193,8 @@ use crate::net::api::SeatDef;
 ///   only 19 would refuse the keys.
 /// - 21: `[board] material`, a margin of up to 6, and `[emblems]` (2026-12-05): a client that
 ///   reads only 20 would refuse the keys.
-pub const FORMAT: u32 = 21;
+/// - 22: `[wheels]` (2026-12-05): a client that reads only 21 would refuse the key.
+pub const FORMAT: u32 = 22;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -263,6 +269,8 @@ pub struct Appearance {
     /// A piece set into the board's margin on each seat's side, lit while it is the seat's
     /// impulse (`emblems.rs`).
     pub emblems: Option<EmblemsLook>,
+    /// A choice among orders the seats may play in, shown as a wheel for each (`wheels.rs`).
+    pub wheels: Option<WheelsLook>,
     /// A card of icons for the actions a seat may take (`action_panel.rs`).
     pub action_panel: Option<ActionPanelLook>,
     /// A battle the view describes, shown while it is fought (`battle.rs`).
@@ -485,6 +493,105 @@ impl EmblemsLook {
                         emblem.base
                     ));
                 }
+            }
+        }
+        out
+    }
+}
+
+/// A choice among orders the seats may play in, shown as a wheel for each of them over the
+/// darkened table (`wheels.rs`): a piece of the look, each seat's own piece lying on it in the
+/// order the choice gives, the first at the top, and a click on a wheel makes its choice and
+/// sends the move. Which way round a wheel its order runs is the look's to say, as is whatever
+/// its piece shows of that (an arrow carved in it).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WheelsLook {
+    /// Where the view lists the orders: `ext.view.<order>.<choice>` is the seats in the order
+    /// the choice of that value gives, as their numbers.
+    pub order: String,
+    /// Each choice that is shown as a wheel, by its value.
+    #[serde(default)]
+    pub choices: BTreeMap<String, WheelLook>,
+    /// Each seat's piece on a wheel, by its color word: its id in `pieces`. A seat whose color
+    /// is not named has its place left empty.
+    #[serde(default)]
+    pub seats: BTreeMap<String, String>,
+    /// How far from a wheel's middle the seats' pieces lie, in metres at its model's size, as
+    /// a piece's `rests_at` is said (which says how high on it they lie).
+    pub radius: f32,
+    /// How large the seats' pieces are drawn on a wheel, against what they are drawn at on
+    /// the board (a number in [`WHEEL_SIZES`]; 1 without): a piece that fills the middle of an
+    /// emblem is one of several round a wheel. Read through [`WheelsLook::scale`].
+    pub size: Option<f32>,
+}
+
+/// One choice's wheel (`WheelsLook::choices`).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WheelLook {
+    /// The piece the wheel is: its id in `pieces`.
+    pub base: String,
+    /// Which way round it the seats lie in the choice's order, seen from above.
+    #[serde(default)]
+    pub way: Way,
+}
+
+/// A way round a wheel, seen from above.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Way {
+    #[default]
+    Clockwise,
+    CounterClockwise,
+}
+
+/// The smallest and the largest a look may say the seats' pieces are on a wheel, against what
+/// they are on the board (`WheelsLook::size`).
+pub const WHEEL_SIZES: std::ops::RangeInclusive<f32> = 0.1..=3.0;
+
+/// The most wheels shown side by side (`WheelsLook::choices`).
+pub const MOST_WHEELS: usize = 4;
+
+impl WheelsLook {
+    /// How large the seats' pieces are drawn on a wheel against on the board: the look's
+    /// `size` kept within [`WHEEL_SIZES`], or 1.
+    pub fn scale(&self) -> f32 {
+        match self.size {
+            Some(size) if size.is_finite() => size.clamp(*WHEEL_SIZES.start(), *WHEEL_SIZES.end()),
+            _ => 1.0,
+        }
+    }
+
+    fn problems(&self, pieces: &BTreeMap<String, PieceLook>) -> Vec<String> {
+        let mut out = Vec::new();
+        if self.order.is_empty() {
+            out.push("wheels: order names the view's map of the orders".into());
+        }
+        if !(self.radius.is_finite() && self.radius > 0.0) {
+            out.push("wheels: radius is how far out the seats' pieces lie, above nothing".into());
+        }
+        if self
+            .size
+            .is_some_and(|s| !(s.is_finite() && WHEEL_SIZES.contains(&s)))
+        {
+            out.push(format!(
+                "wheels: a size from {} to {}",
+                WHEEL_SIZES.start(),
+                WHEEL_SIZES.end()
+            ));
+        }
+        if self.choices.is_empty() || self.choices.len() > MOST_WHEELS {
+            out.push(format!("wheels: from 1 to {MOST_WHEELS} choices"));
+        }
+        for (choice, wheel) in &self.choices {
+            if !pieces.contains_key(&wheel.base) {
+                out.push(format!("wheels: no piece {} for {choice}", wheel.base));
+            }
+        }
+        for (word, id) in &self.seats {
+            if !pieces.contains_key(id) {
+                out.push(format!("wheels: no piece {id} for {word}"));
             }
         }
         out
@@ -1804,6 +1911,9 @@ impl Appearance {
         }
         if let Some(emblems) = &self.emblems {
             out.extend(emblems.problems(&self.pieces));
+        }
+        if let Some(wheels) = &self.wheels {
+            out.extend(wheels.problems(&self.pieces));
         }
         out.extend(areas_problems(&self.board, &self.materials));
         match self.board.crowd_least {
@@ -3783,8 +3893,91 @@ mod tests {
         // Emblems for no seat are a mistake too.
         let none = Appearance::parse("games = [\"g\"]\n[emblems]\nsize = 2").unwrap();
         assert_eq!(none.problems(), ["emblems: for no seat"]);
+    }
+
+    #[test]
+    fn a_choice_among_orders_of_the_seats_may_be_shown_as_wheels() {
+        let a = Appearance::parse(
+            r#"
+            format = 22
+            games = ["g"]
+            [pieces.dial]
+            model = "models/ring.glb"
+            rests_at = 0.002
+            [pieces.back]
+            model = "models/ring.glb"
+            [pieces.sign]
+            model = "models/stone.glb"
+            [wheels]
+            order = "ways"
+            radius = 0.012
+            size = 0.4
+            [wheels.seats]
+            green = "sign"
+            blue = "sign"
+            [wheels.choices.left]
+            base = "dial"
+            [wheels.choices.right]
+            base = "back"
+            way = "counter-clockwise"
+            "#,
+        )
+        .unwrap();
+        assert!(a.problems().is_empty(), "{:?}", a.problems());
+        let wheels = a.wheels.as_ref().unwrap();
+        assert_eq!((wheels.order.as_str(), wheels.radius), ("ways", 0.012));
+        assert_eq!(wheels.scale(), 0.4);
+        assert_eq!(wheels.seats["green"], "sign");
+        assert_eq!(wheels.choices["left"].way, Way::Clockwise);
+        assert_eq!(wheels.choices["right"].way, Way::CounterClockwise);
+        assert_eq!(wheels.choices["right"].base, "back");
+        // As large as on the board, without a size.
+        let plain = WheelsLook {
+            size: None,
+            ..wheels.clone()
+        };
+        assert_eq!(plain.scale(), 1.0);
+
+        // No map and no radius, a size out of range, pieces it has not.
+        let wrong = Appearance::parse(
+            r#"
+            games = ["g"]
+            [pieces.dial]
+            model = "models/ring.glb"
+            [wheels]
+            order = ""
+            radius = 0.0
+            size = 0.05
+            [wheels.seats]
+            green = "nothing"
+            [wheels.choices.left]
+            base = "nowhere"
+            "#,
+        )
+        .unwrap();
+        let problems = wrong.problems();
+        for said in [
+            "wheels: order names the view's map of the orders",
+            "wheels: radius is how far out the seats' pieces lie, above nothing",
+            "wheels: a size from 0.1 to 3",
+            "wheels: no piece nowhere for left",
+            "wheels: no piece nothing for green",
+        ] {
+            assert!(problems.iter().any(|p| p == said), "{said}: {problems:?}");
+        }
+        assert_eq!(problems.len(), 5, "{problems:?}");
+        // Wheels for no choice are a mistake too, and a way round that is neither.
+        let none = Appearance::parse("games = [\"g\"]\n[wheels]\norder = \"o\"\nradius = 0.01");
+        assert_eq!(none.unwrap().problems(), ["wheels: from 1 to 4 choices"]);
+        assert!(
+            Appearance::parse(
+                "games = [\"g\"]\n[wheels]\norder = \"o\"\nradius = 0.01\n\
+                 [wheels.choices.a]\nbase = \"b\"\nway = \"widdershins\""
+            )
+            .is_err()
+        );
         // A look written for the last format cannot say any of it.
-        assert!(Appearance::parse("format = 22\ngames = [\"g\"]").is_err());
+        assert!(Appearance::parse("format = 23\ngames = [\"g\"]").is_err());
     }
 
     #[test]

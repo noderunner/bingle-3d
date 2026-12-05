@@ -517,6 +517,17 @@ A game's own rules and its players' words keep their terms.
   `highlight::Beacon` in the seat's paint and takes it off the others: whose turn it is, read
   off the board's edge. `places`, `stand` and `lit_seat` have no Bevy systems in them. They
   only show: nothing of them is `Pickable`.
+- `src/wheels.rs`: a choice among orders the seats may play in, shown as wheels, for a game
+  whose look has `[wheels]` (format 22): while every choice the turn offers is one of the
+  look's and no click on the board is, the window is darkened and a wheel for each stands side
+  by side over it, a piece of the look with each seat's piece lying on it in the order the view
+  lists for that choice (`Position::view_seats`), the first at the top, the way round the look
+  says. A click on one makes its choice, and sends the move where that is the whole of it
+  (`Turn::end_with`); *Look at the table first* takes them away for the turn. The wheels are pieces of the board's kit, laid by
+  `board::show_wheels` on a `Stage` under the board on a render layer of their own (`LAYER`),
+  drawn into a see-through picture by a camera of this module's (`scene::light_overlay`) and
+  shown over the scrim. `read`, `places` and `fit` have no Bevy systems in them. **Which way a
+  wheel runs, and what shows it, is the look's**: nothing here reads a choice's name.
 - `src/board.rs`: the watched game's board and pieces, from the game definition's board kind and
   layout coordinates and the position's cells; names no game. Each kind of piece is its
   appearance's model, or the generic stone: stood by the model's foot, and what is on it in a
