@@ -1230,6 +1230,19 @@ impl Turn {
         outcome
     }
 
+    /// A choice that is the whole of what the player has to say (one of the orders the seats
+    /// may play in, picked on its wheel: `wheels.rs`): made, and the move sent once the server
+    /// says it is whole, as *Play* sends one it ends. If the server does not, nothing is sent
+    /// and the turn goes on as it would have after that choice's button.
+    pub fn end_with(&mut self, choice: &Gesture) -> Outcome {
+        if self.stage != Stage::Choosing || !self.choices().contains(choice) {
+            return Outcome::Ignored;
+        }
+        let outcome = self.enter(choice);
+        self.ends = outcome == Outcome::Ask;
+        outcome
+    }
+
     /// The positions a click on would be taken, for the board to show. With something taken up
     /// that a click puts down, only where it may go.
     pub fn targets(&self) -> BTreeSet<String> {
@@ -1836,6 +1849,19 @@ pub fn gesture(net: &Net, watch: &mut ResMut<WatchStatus>, gesture: &Gesture) ->
         return Outcome::Ignored;
     };
     let outcome = turn.gesture(gesture);
+    if outcome != Outcome::Ignored {
+        watch.set_changed();
+    }
+    follow(net, watch, outcome);
+    outcome
+}
+
+/// A choice made and the move sent with it (`Turn::end_with`). What it did.
+pub fn end_with(net: &Net, watch: &mut ResMut<WatchStatus>, choice: &Gesture) -> Outcome {
+    let Some(turn) = watch.bypass_change_detection().turn.as_mut() else {
+        return Outcome::Ignored;
+    };
+    let outcome = turn.end_with(choice);
     if outcome != Outcome::Ignored {
         watch.set_changed();
     }
@@ -3794,6 +3820,35 @@ mod tests {
         assert_eq!(t.ending_choice(), None);
         // And it carries over a turn begun again.
         assert_eq!(t.afresh().submit, ["done"]);
+    }
+
+    #[test]
+    fn a_choice_that_is_the_whole_move_is_made_and_sent_once_the_server_says_it_is_whole() {
+        let options = || {
+            vec![
+                sel("left", None, &[("action", "left")]),
+                sel("right", None, &[("action", "right")]),
+            ]
+        };
+        let mut t = Turn::new(1);
+        t.answered(answer(1, options()));
+        // A choice the turn does not offer is nobody's.
+        assert_eq!(t.end_with(&g("action", "up")), Outcome::Ignored);
+        assert_eq!(t.end_with(&g("action", "right")), Outcome::Ask);
+        assert_eq!(t.answered(complete(1)), Outcome::Submit);
+        assert_eq!(t.submit(), Some(("right".to_string(), 1)));
+        // Where the server says more is to come, nothing is sent: the turn goes on.
+        let mut t = Turn::new(1);
+        t.answered(answer(1, options()));
+        assert_eq!(t.end_with(&g("action", "left")), Outcome::Ask);
+        let more = vec![sel("a1", Some("a1"), &[("pos", "a1")])];
+        assert_eq!(t.answered(answer(1, more)), Outcome::Changed);
+        assert_eq!(t.stage, Stage::Choosing);
+        // Made by its own button instead, the move waits for the player to play it.
+        let mut t = Turn::new(1);
+        t.answered(answer(1, options()));
+        assert_eq!(t.gesture(&g("action", "left")), Outcome::Ask);
+        assert_eq!(t.answered(complete(1)), Outcome::Changed);
     }
 
     #[test]

@@ -1759,6 +1759,20 @@ impl Position {
             .collect()
     }
 
+    /// The seats in an order the view lists under a name of its own, in a map of them
+    /// (`ext.view.<map>.<key>`: the order the seats would play in after a choice, by the
+    /// choice's value), as their numbers; empty when it has none.
+    pub fn view_seats(&self, map: &str, key: &str) -> Vec<u32> {
+        self.ext["view"][map][key]
+            .as_array()
+            .map(|all| {
+                all.iter()
+                    .filter_map(|n| u32::try_from(n.as_u64()?).ok())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     /// A list of words the view keeps by its name (a patience's suits, each foundation's in
     /// turn); empty when it has none.
     pub fn view_words(&self, name: &str) -> Vec<&str> {
@@ -2496,6 +2510,25 @@ mod tests {
         assert_eq!(p.view_words("suits"), ["hearts", "spades"], "words only");
         assert!(read(r#"{"cells":{}}"#).panel_actions().is_empty());
         assert!(p.view_words("prompt").is_empty());
+    }
+
+    #[test]
+    fn the_view_lists_the_seats_in_an_order_it_names() {
+        let read = |json: &str| -> Position { serde_json::from_str(json).unwrap() };
+        let p = read(
+            r#"{"cells":{},"ext":{"view":{"ways":{"left":[2,3,1],"right":[2,1,"x",3],
+            "odd":7}}}}"#,
+        );
+        assert_eq!(p.view_seats("ways", "left"), [2, 3, 1]);
+        assert_eq!(p.view_seats("ways", "right"), [2, 1, 3], "numbers only");
+        assert!(p.view_seats("ways", "odd").is_empty());
+        assert!(p.view_seats("ways", "absent").is_empty());
+        assert!(p.view_seats("absent", "left").is_empty());
+        assert!(
+            read(r#"{"cells":{}}"#)
+                .view_seats("ways", "left")
+                .is_empty()
+        );
     }
 
     fn read_empty() -> Position {

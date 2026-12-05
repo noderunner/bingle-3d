@@ -36,6 +36,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::f32::consts::{FRAC_PI_2, TAU};
 use std::time::Duration;
 
+use bevy::app::Propagate;
+use bevy::camera::visibility::RenderLayers;
 use bevy::ecs::system::SystemParam;
 use bevy::gltf::GltfAssetLabel;
 use bevy::picking::Pickable;
@@ -136,7 +138,11 @@ impl Plugin for BoardPlugin {
                     show_tints.run_if(
                         resource_changed::<WatchStatus>.or_eager(resource_changed::<Hovering>),
                     ),
-                    show_badges.run_if(resource_changed::<WatchStatus>),
+                    (
+                        show_badges.run_if(resource_changed::<WatchStatus>),
+                        show_wheels,
+                    )
+                        .chain(),
                     show_picks,
                     piece_aim,
                     fence_aim,
@@ -157,6 +163,7 @@ impl Plugin for BoardPlugin {
             .init_resource::<PieceAim>()
             .init_resource::<crate::cursor::Under>()
             .init_resource::<PanelAim>()
+            .init_resource::<crate::wheels::Shown>()
             .init_resource::<ShowLegalMoves>();
     }
 }
@@ -5795,6 +5802,122 @@ fn show_supply(
                     ));
                 }
             }
+        }
+    }
+}
+
+/// How far under the table the wheels are laid to be drawn (`show_wheels`): out of the way of
+/// everything on it.
+const WHEELS_AT: f32 = -5.0;
+
+/// Lays the wheels shown (`wheels.rs`: a choice among orders the seats may play in) on a stage
+/// of their own under the board, on a render layer only the camera that draws them over the
+/// interface sees: for each a piece of the look, and each seat's piece lying on it where the
+/// base says what is on it rests, in the choice's order. Pieces of the board's kit, so they
+/// are dressed as any piece is. Laid again whenever what is shown changes, and when the board
+/// is built again, which takes the stage with it.
+fn show_wheels(
+    mut commands: Commands,
+    shown: Res<crate::wheels::Shown>,
+    appearances: Option<Res<Appearances>>,
+    watch: Res<WatchStatus>,
+    roots: Query<(Entity, &Kit), With<BoardRoot>>,
+    stages: Query<Entity, With<crate::wheels::Stage>>,
+) {
+    use crate::wheels::{self, Model, Stage};
+    if shown.is_changed() {
+        for stage in &stages {
+            commands.entity(stage).despawn();
+        }
+    } else if !stages.is_empty() {
+        return;
+    }
+    if shown.0.is_empty() {
+        return;
+    }
+    let (Some(table), Ok((root, kit))) = (&watch.table, roots.single()) else {
+        return;
+    };
+    let Some(said) = appearances
+        .as_ref()
+        .and_then(|all| all.for_game(&table.info.id)?.wheels.as_ref())
+    else {
+        return;
+    };
+    let layer = RenderLayers::layer(wheels::LAYER);
+    // As large as the pieces are on the board; the camera frames the widest.
+    let radius = shown
+        .0
+        .iter()
+        .filter_map(|w| kit.pieces.get(&w.base))
+        .map(|k| (k.high.x - k.low.x).max(k.high.z - k.low.z) / 2.0 * kit.scale)
+        .fold(0.0, f32::max);
+    if radius <= 0.0 {
+        return;
+    }
+    let count = shown.0.len();
+    let stage = commands
+        .spawn((
+            Name::new("Wheels' stage"),
+            Stage { count, radius },
+            Transform::from_xyz(0.0, WHEELS_AT, 0.0),
+            Visibility::default(),
+            Propagate(layer.clone()),
+            ChildOf(root),
+        ))
+        .id();
+    for (i, wheel) in shown.0.iter().enumerate() {
+        let Some(base) = kit.pieces.get(&wheel.base) else {
+            continue;
+        };
+        let node = commands
+            .spawn((
+                Name::new(format!("Wheel: {}", wheel.label)),
+                Model(i),
+                Transform::from_xyz(wheels::centre(i, count, radius), 0.0, 0.0),
+                Visibility::default(),
+                ChildOf(stage),
+            ))
+            .id();
+        let mut lay = |id: &str, kind: &PieceKit, color: &str, at: Vec3, by: f32| {
+            commands.spawn((
+                Name::new(format!("Wheel's {id}")),
+                Mesh3d(kind.mesh.clone()),
+                MeshMaterial3d(kit.wears(kind, color)),
+                Transform::from_translation(at).with_scale(Vec3::splat(kit.drawn(kind) * by)),
+                OfKind(id.to_string()),
+                // At once, not a frame later when the stage's is handed down.
+                layer.clone(),
+                ChildOf(node),
+            ));
+        };
+        lay(
+            &wheel.base,
+            base,
+            "",
+            Vec3::new(0.0, -base.foot * kit.scale, 0.0),
+            1.0,
+        );
+        // The seats' pieces: what the look says of the base's model is as much larger as the
+        // base is drawn, and they are all as large as the widest leaves room for.
+        let out = said.radius * base.size;
+        let seats = wheel.seats.iter().map(|seated| {
+            let id = seated.piece.as_ref()?;
+            Some((seated, id, kit.pieces.get(id)?))
+        });
+        let widest = seats
+            .clone()
+            .flatten()
+            .map(|(_, _, kind)| kind.high.x - kind.low.x)
+            .fold(0.0, f32::max);
+        let by = said.scale() * wheels::fit(wheel.seats.len(), out, widest * said.scale());
+        let places = wheels::places(wheel.seats.len(), wheel.way, out * kit.scale);
+        for (seat, at) in seats.zip(places) {
+            let Some((seated, id, kind)) = seat else {
+                continue;
+            };
+            let y = (base.rests - kind.foot * by) * kit.scale;
+            lay(id, kind, &seated.color, Vec3::new(at.x, y, at.y), by);
         }
     }
 }
@@ -12073,6 +12196,203 @@ tint = [0.7, 0.6, 0.4]
             assert!(emblems(&mut app).is_empty());
             assert_eq!(slab_paint(&mut app), wood);
             assert_ne!(wood, Color::srgb(0.1, 0.1, 0.12));
+        }
+
+        /// A look whose game's two orders are shown as wheels: a dial for each, what lies on
+        /// it resting 2 mm up, and a piece for two of its colors, four tenths as large as on
+        /// the board.
+        const WHEELS: &str = r#"
+            games = ["t-wheels"]
+            [pieces.dial]
+            model = "models/ring.glb"
+            rests_at = 0.002
+            [pieces.back]
+            model = "models/ring.glb"
+            rests_at = 0.002
+            size = 1.5
+            [pieces.sign]
+            model = "models/stone.glb"
+            size = 0.5
+            [pieces.mark]
+            model = "models/stone.glb"
+            size = 0.5
+            [wheels]
+            order = "ways"
+            radius = 0.008
+            size = 0.4
+            [wheels.seats]
+            green = "sign"
+            red = "mark"
+            [wheels.choices.left]
+            base = "dial"
+            [wheels.choices.right]
+            base = "back"
+            way = "counter-clockwise"
+        "#;
+
+        /// The wheels of `WHEELS` as `wheels::read` would show them for three seats in the
+        /// order 2, 3, 1 and back.
+        fn two_wheels() -> Vec<crate::wheels::Wheel> {
+            use crate::appearance::Way;
+            use crate::wheels::{Seated, Wheel};
+            let seated = |order: [u32; 3]| {
+                order
+                    .iter()
+                    .map(|&seat| {
+                        let color = ["green", "blue", "red"][seat as usize - 1];
+                        Seated {
+                            seat,
+                            color: color.into(),
+                            piece: match color {
+                                "green" => Some("sign".to_string()),
+                                "red" => Some("mark".to_string()),
+                                _ => None,
+                            },
+                        }
+                    })
+                    .collect()
+            };
+            let wheel = |value: &str, base: &str, way, order| Wheel {
+                choice: Gesture {
+                    kind: "action".into(),
+                    value: value.into(),
+                },
+                label: value.into(),
+                hint: String::new(),
+                base: base.into(),
+                way,
+                seats: seated(order),
+            };
+            vec![
+                wheel("left", "dial", Way::Clockwise, [2, 3, 1]),
+                wheel("right", "back", Way::CounterClockwise, [2, 1, 3]),
+            ]
+        }
+
+        /// Each wheel laid, in order: where its node is, and its pieces by kind with where
+        /// each lies and its layers.
+        type LaidWheel = (Transform, Vec<(String, Transform, RenderLayers)>);
+
+        fn wheels_laid(app: &mut App) -> Vec<LaidWheel> {
+            use crate::wheels::Model;
+            let mut q = app.world_mut().query::<(Entity, &Model, &Transform)>();
+            let mut found: Vec<(Entity, usize, Transform)> = q
+                .iter(app.world())
+                .map(|(e, model, at)| (e, model.0, *at))
+                .collect();
+            found.sort_by_key(|(_, i, _)| *i);
+            let mut parts = app
+                .world_mut()
+                .query::<(&ChildOf, &OfKind, &Transform, &RenderLayers)>();
+            found
+                .into_iter()
+                .map(|(entity, _, at)| {
+                    let of = parts
+                        .iter(app.world())
+                        .filter(|(parent, ..)| parent.parent() == entity)
+                        .map(|(_, kind, t, layers)| (kind.0.clone(), *t, layers.clone()))
+                        .collect();
+                    (at, of)
+                })
+                .collect()
+        }
+
+        #[test]
+        fn the_wheels_shown_are_laid_under_the_board_with_each_seats_piece_in_order() {
+            use crate::wheels::{self, Shown, Stage};
+            let look = Appearance::parse(WHEELS).unwrap();
+            assert!(look.problems().is_empty(), "{:?}", look.problems());
+            let mut app = app();
+            app.insert_resource(Appearances(vec![look]));
+            app.world_mut().resource_mut::<WatchStatus>().table = Some(seated("t-wheels", 3));
+            app.update();
+            assert!(
+                wheels_laid(&mut app).is_empty(),
+                "nothing shown, nothing laid"
+            );
+            app.world_mut().resource_mut::<Shown>().0 = two_wheels();
+            app.update();
+            let (root, scale) = {
+                let mut kits = app
+                    .world_mut()
+                    .query_filtered::<(Entity, &Kit), With<BoardRoot>>();
+                let (root, kit) = kits.single(app.world()).unwrap();
+                (root, kit.scale)
+            };
+            // A stage under the board, far under the table, on the wheels' own layer; as
+            // wide as the larger of the two.
+            let (stage, at, of, handed) = {
+                let mut q = app
+                    .world_mut()
+                    .query::<(&Stage, &Transform, &ChildOf, &Propagate<RenderLayers>)>();
+                let (stage, at, of, handed) = q.single(app.world()).unwrap();
+                (*stage, *at, of.parent(), handed.0.clone())
+            };
+            let layer = RenderLayers::layer(wheels::LAYER);
+            assert_eq!((of, handed), (root, layer.clone()));
+            assert!(at.translation.y < -1.0);
+            let (ring_low, _) = assets::model_span("models/ring.glb").unwrap();
+            let (stone_low, _) = assets::model_span("models/stone.glb").unwrap();
+            let ring = {
+                let (low, high) = assets::model_bounds("models/ring.glb").unwrap();
+                (high.x - low.x).max(high.z - low.z)
+            };
+            assert_eq!(stage.count, 2);
+            assert!((stage.radius - ring * 1.5 / 2.0 * scale).abs() < 1e-6);
+            let laid = wheels_laid(&mut app);
+            assert_eq!(laid.len(), 2);
+            // Side by side about the stage's middle.
+            assert!(laid[0].0.translation.x < 0.0);
+            assert!((laid[0].0.translation.x + laid[1].0.translation.x).abs() < 1e-6);
+            for ((node, parts), (size, clockwise)) in laid.iter().zip([(1.0, true), (1.5, false)]) {
+                assert_eq!(
+                    node.translation.x,
+                    wheels::centre(!clockwise as usize, 2, stage.radius)
+                );
+                assert!(parts.iter().all(|(_, _, layers)| *layers == layer));
+                // Its base, as large as on the board, its foot on the stage.
+                let (kind, base, _) = &parts[0];
+                assert_eq!(kind, if clockwise { "dial" } else { "back" });
+                assert_eq!(base.scale, Vec3::splat(scale * size));
+                assert!((base.translation.y + ring_low * size * scale).abs() < 1e-6);
+                // The pieces of the two seats whose color the look names; the first seat's
+                // place, at the top, is left empty. The orders are each other's reverse from
+                // that seat, so on both wheels each seat lies where it sits: the one a third
+                // of the way round clockwise at the lower right.
+                let out = 0.008 * size * scale;
+                let third = std::f32::consts::TAU / 3.0;
+                let lower = |side: f32| Vec2::new(side * third.sin(), -third.cos()) * out;
+                let at = |wanted: &str| {
+                    let mut of = parts[1..].iter().filter(|(kind, ..)| kind == wanted);
+                    let (Some((_, at, _)), None) = (of.next(), of.next()) else {
+                        panic!("one {wanted}: {parts:?}");
+                    };
+                    *at
+                };
+                assert_eq!(parts.len(), 3);
+                let (sign, mark) = (at("sign"), at("mark"));
+                assert!(
+                    mark.translation.xz().distance(lower(1.0)) < 1e-6,
+                    "{mark:?}"
+                );
+                assert!(
+                    sign.translation.xz().distance(lower(-1.0)) < 1e-6,
+                    "{sign:?}"
+                );
+                // Each four tenths of what it is on the board (half its model), lying where
+                // the base says what is on it rests.
+                for piece in [sign, mark] {
+                    assert!((piece.scale.x - scale * 0.5 * 0.4).abs() < 1e-7);
+                    let foot = piece.translation.y + stone_low * 0.5 * 0.4 * scale;
+                    assert!((foot - 0.002 * size * scale).abs() < 1e-6, "{foot}");
+                }
+            }
+            // Nothing shown any more: the stage and all on it are gone.
+            app.world_mut().resource_mut::<Shown>().0.clear();
+            app.update();
+            assert!(wheels_laid(&mut app).is_empty());
+            let mut stages = app.world_mut().query::<&Stage>();
+            assert_eq!(stages.iter(app.world()).count(), 0);
         }
 
         #[test]
