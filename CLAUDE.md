@@ -465,7 +465,7 @@ A game's own rules and its players' words keep their terms.
   one seat's and silver on another's; a part given neither is of the piece's own material;
   `board::dress_parts`), the piece a move of it leaves where it started
   (`leaves`: a disc dropped in a ring that moves on as the ring is picked up, and shown
-  see-through in a ring the pointer is over; the server does not say), a wider margin (`[board] margin`), a chessboard's two
+  see-through in a ring the pointer is over; the server does not say), a wider margin (`[board] margin`, up to `MARGIN_MOST`), what the board itself is made of in place of its wood (`[board] material`: a slab of stone, `board::slab_material`), a chessboard's two
   materials (`[board] squares`), its inlaid
   border (`[board] border`), a material for the cells of a region the board names
   (`[board.regions]`: Fist's keep), and the piece
@@ -508,6 +508,15 @@ A game's own rules and its players' words keep their terms.
   reach for the camera (`reach`) and what one says where (`sheet`) have no Bevy systems and
   no game in them; `spawn` draws them for `board.rs`, which adds them to `BesideBoard`. It
   only shows: nothing of it is `Pickable`.
+- `src/emblems.rs`: a seat's emblem set into the board's margin on its side, for a game whose
+  look has `[emblems]` (format 21): a piece of the look sunk into the board (`base`, `sunk`),
+  the seat's own piece in the middle of it (`piece`, at the base's `rests_at`), both `size`
+  times what they are on the board; `board.rs` lays them (an `Emblem` node that is not scaled,
+  its pieces under it with `OfKind`, so `dress_parts` and the outlines reach them). While it
+  is a seat's impulse and the game is played (`lit_seat`), `light` gives its emblem a
+  `highlight::Beacon` in the seat's paint and takes it off the others: whose turn it is, read
+  off the board's edge. `places`, `stand` and `lit_seat` have no Bevy systems in them. They
+  only show: nothing of them is `Pickable`.
 - `src/board.rs`: the watched game's board and pieces, from the game definition's board kind and
   layout coordinates and the position's cells; names no game. Each kind of piece is its
   appearance's model, or the generic stone: stood by the model's foot, and what is on it in a
@@ -743,6 +752,11 @@ A game's own rules and its players' words keep their terms.
   captures, from the position after it that the server sends (`Turn::leaves_off`, API 1.37). Tuned twice, for a camera that
   blooms and one that does not (`scene::BloomOn`: off in a headset, and with `--no-bloom`). **Another effect is
   another `Effect` and its arm in `light`**, nothing else. The outline's geometry (`walk`, `ring`, `ribbon`) has no Bevy systems in it.
+  A seat's light (`Beacon`: a paint, a radius, a top) is the same shader's, on whatever entity
+  is given one, in that entity's own space (which must not be scaled): a line round the circle
+  spilling outward (`Glow::beacon`, the ring) and tall streaks rising from it (the shader's
+  beam, part 3), its paint made light by hue alone (`Beacon::light`), one pair of materials a
+  paint, drawn by `light_beacons` and taken away by `dim_beacons`.
 - `src/portal.rs`: a portal that opens on a flat surface and closes again (`Portal`: an outline,
   when it opens and how long it stays; this module draws it, by a shader of our own,
   `src/portal/portal.wesl`, the surface inside darkened and a line of light round it, tuned by

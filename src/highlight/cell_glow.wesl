@@ -1,6 +1,7 @@
 // The glow round a position a click would be taken on (`highlight.rs`): a soft line of light
 // traced along its edge (the ring, lying on its top), and thin streaks of light rising from that
-// edge (the ribbon, standing round it), both slowly moving.
+// edge (the ribbon, standing round it), both slowly moving. A seat's light (`Beacon`) is the
+// same in the seat's paint, its streaks taller and each its own height (the beam).
 //
 // Each mesh's first texture coordinates run along the outline, one unit for each streak's place
 // (`u`), and across the ring from the edge inwards or up the ribbon from its foot (`v`, 0 to 1);
@@ -24,7 +25,9 @@ struct Glow {
     ribbon: vec4<f32>,
     // Which part this is: 0 the ring, 1 the ribbon, 2 a jump's arc (`arcs.rs`), whose `u` runs
     // from where the piece left (0) to where it landed (1) and `v` across it; it reads `ring`'s
-    // line, width and halo, and `ring_motion`'s reach, and its light running along it.
+    // line, width and halo, and `ring_motion`'s reach, and its light running along it; 3 a
+    // beacon's beam, a ribbon whose streaks are each their own height: `y` is how much of the
+    // wall the shortest falls short of.
     part: vec4<f32>,
 }
 
@@ -69,6 +72,33 @@ fn ribbon(u: f32, v: f32, t: f32) -> f32 {
     return streak + foot;
 }
 
+// A beacon's beam: streaks of light standing round a circle and rising into the air, each as
+// tall as it likes, two stretches of light running up it one behind the other, and a glow
+// hugging its foot.
+fn beam(u: f32, v: f32, t: f32) -> f32 {
+    let place = floor(u);
+    let across = fract(u) - 0.5;
+    let r = hash(place);
+    let r2 = hash(place + 17.0);
+    let r3 = hash(place + 41.0);
+    let width = glow.ribbon.w * (0.5 + 0.9 * r2);
+    let off = (r - 0.5) * 0.5;
+    let column = smoothstep(width, 0.0, abs(across - off));
+    // How far up the wall this streak reaches, and how far up the streak this is.
+    let reach = 1.0 - glow.part.y * r3;
+    let h = v / reach;
+    let pace = glow.ribbon.z * (0.6 + 0.8 * r);
+    let d1 = h - fract(t * pace + r2);
+    let d2 = h - fract(t * pace + r2 + 0.5);
+    let p1 = select(exp(-pow(d1 * 3.0, 2.0)), exp(-pow(d1 * 8.0, 2.0)), d1 > 0.0);
+    let p2 = select(exp(-pow(d2 * 3.0, 2.0)), exp(-pow(d2 * 8.0, 2.0)), d2 > 0.0);
+    // Thinning out to nothing at its own top, and growing out of the line at its foot.
+    let fade = pow(max(1.0 - h, 0.0), 1.4) * smoothstep(0.0, 0.03, v);
+    let streak = column * (0.3 + 0.7 * max(p1, p2)) * fade * glow.ribbon.x;
+    let foot = exp(-v * 16.0) * glow.ribbon.y;
+    return streak + foot;
+}
+
 // A jump's arc: a line along its middle with a halo fading to nothing at its sides, a stretch of
 // brighter light running along it the way the piece went, and its two ends faded in.
 fn arc(u: f32, v: f32, t: f32) -> f32 {
@@ -91,8 +121,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         light = ring(u, v, in.uv_b.x, t);
     } else if glow.part.x < 1.5 {
         light = ribbon(u, v, t);
-    } else {
+    } else if glow.part.x < 2.5 {
         light = arc(u, v, t);
+    } else {
+        light = beam(u, v, t);
     }
     return vec4<f32>(glow.color.rgb * light * breath(t), 0.0);
 }

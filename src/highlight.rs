@@ -13,6 +13,11 @@
 //! A lit position has a tone (`Tone`), which the board says: plain, or one where a click takes
 //! a piece, whose glow is red.
 //!
+//! A seat's light (`Beacon`) is the same shader's work, in the seat's own paint: a line of
+//! light round a circle, spilling outward, and taller streaks rising from it into the air, each
+//! as tall as it likes. Whatever stands for a seat is given one while it is that seat's
+//! impulse (`emblems.rs`), and it is drawn and taken away here.
+//!
 //! The outline's geometry (`walk`, `ring`, `ribbon`) has no systems in it.
 
 use std::collections::HashMap;
@@ -60,7 +65,7 @@ impl Plugin for HighlightSystems {
             .init_resource::<Effects>()
             .add_systems(
                 PostUpdate,
-                (tune, unlight, light)
+                (tune, unlight, light, dim_beacons, light_beacons)
                     .chain()
                     .before(TransformSystems::Propagate),
             );
@@ -294,9 +299,19 @@ pub(crate) fn strip(n: usize) -> Vec<u32> {
 /// The ring: a band lying on the top just inside the edge, its `v` 0 at the edge and 1 at its
 /// inner side `band` in (`Outline::drawn_in`).
 pub fn ring(outline: &Outline) -> Mesh {
-    let inner = outline.drawn_in();
-    let y = outline.top + RING_LIFT;
-    let walked = walk(&outline.corners, outline.streaks());
+    band(
+        &outline.corners,
+        &outline.drawn_in(),
+        outline.top,
+        outline.streaks(),
+    )
+}
+
+/// A band lying just over `top` from an outline's `corners` (its `v` 0) to `inner`, corner for
+/// corner (its `v` 1), `streaks` streaks' places round it.
+fn band(corners: &[Vec2], inner: &[Vec2], top: f32, streaks: u32) -> Mesh {
+    let y = top + RING_LIFT;
+    let walked = walk(corners, streaks);
     let n = walked.len();
     let rows = walked
         .into_iter()
@@ -316,29 +331,101 @@ pub fn ring(outline: &Outline) -> Mesh {
 /// height over it. Seen from both sides.
 pub fn ribbon(outline: &Outline) -> Mesh {
     let (_, rise) = outline.band_and_rise();
-    let walked = walk(&outline.corners, outline.streaks());
+    wall(&outline.corners, outline.top, rise, outline.streaks())
+}
+
+/// A wall standing on an outline's `corners` from `top` (its `v` 0) to `rise` over it (its
+/// `v` 1), `streaks` streaks' places round it.
+fn wall(corners: &[Vec2], top: f32, rise: f32, streaks: u32) -> Mesh {
+    let walked = walk(corners, streaks);
     let n = walked.len();
     let rows = walked
         .into_iter()
         .flat_map(|(c, u, share)| {
             let out = Vec3::new(c.x, 0.0, c.y).normalize_or_zero();
             [
-                (
-                    Vec3::new(c.x, outline.top, c.y),
-                    out,
-                    [u, 0.0],
-                    [share, 0.0],
-                ),
-                (
-                    Vec3::new(c.x, outline.top + rise, c.y),
-                    out,
-                    [u, 1.0],
-                    [share, 1.0],
-                ),
+                (Vec3::new(c.x, top, c.y), out, [u, 0.0], [share, 0.0]),
+                (Vec3::new(c.x, top + rise, c.y), out, [u, 1.0], [share, 1.0]),
             ]
         })
         .collect();
     mesh(rows, strip(n))
+}
+
+/// A seat's light, round what stands for the seat while it is its impulse: a line of light
+/// round a circle lying on a top, in the seat's paint, spilling outward over what it lies on,
+/// and streaks of the same light rising from it into the air. In its entity's own space,
+/// which is not scaled. Put on and taken off by whoever knows whose impulse it is; drawn and
+/// taken away here.
+#[derive(Component, Debug, Clone, Copy, PartialEq)]
+pub struct Beacon {
+    /// The seat's paint, as the interface shows it (`appearance::seat_paint`): the light is
+    /// that paint as light.
+    pub paint: Color,
+    /// How far out from its entity's middle the circle is, and how high the top it lies on.
+    pub radius: f32,
+    pub top: f32,
+}
+
+/// How many corners a beacon's circle has.
+const BEACON_CORNERS: usize = 72;
+/// How far out its line's light spills over what it lies on, and how high its streaks rise,
+/// against its radius.
+const BEACON_BAND: f32 = 0.22;
+const BEACON_RISE: f32 = 1.5;
+/// About how far apart its streaks are round it, in metres, and the fewest it has.
+const BEACON_SPACING: f32 = 0.0075;
+const BEACON_STREAKS: u32 = 12;
+/// How bright its paint's strongest part is, as light.
+const BEACON_LIGHT: f32 = 1.2;
+
+impl Beacon {
+    /// The paint as light, linear: its strongest part `BEACON_LIGHT`, the others in
+    /// proportion, so a dark paint is as bright a light as a pale one and keeps its hue.
+    pub fn light(&self) -> Vec4 {
+        let c = self.paint.to_linear();
+        let most = c.red.max(c.green).max(c.blue).max(1e-3);
+        (Vec3::new(c.red, c.green, c.blue) / most * BEACON_LIGHT).extend(1.0)
+    }
+
+    /// How high its streaks rise over the top.
+    pub fn rise(&self) -> f32 {
+        self.radius * BEACON_RISE
+    }
+
+    /// How many streaks rise round it.
+    pub fn streaks(&self) -> u32 {
+        ((std::f32::consts::TAU * self.radius / BEACON_SPACING).round() as u32).max(BEACON_STREAKS)
+    }
+
+    /// Its circle's corners, and the outer side of the band its line spills over.
+    fn circles(&self) -> (Vec<Vec2>, Vec<Vec2>) {
+        let round = |r: f32| {
+            (0..BEACON_CORNERS)
+                .map(|i| {
+                    let turn = -(i as f32) * std::f32::consts::TAU / BEACON_CORNERS as f32;
+                    Vec2::from_angle(turn) * r
+                })
+                .collect::<Vec<_>>()
+        };
+        (round(self.radius), round(self.radius * (1.0 + BEACON_BAND)))
+    }
+
+    /// The line round it and the light it spills, lying on the top; and the wall its streaks
+    /// rise on.
+    pub fn meshes(&self) -> [Mesh; 2] {
+        let (circle, outer) = self.circles();
+        [
+            band(&circle, &outer, self.top, self.streaks()),
+            wall(&circle, self.top, self.rise(), self.streaks()),
+        ]
+    }
+
+    /// Its paint by value, for its materials' cache.
+    fn key(&self) -> [u8; 3] {
+        let c = self.paint.to_srgba();
+        [c.red, c.green, c.blue].map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8)
+    }
 }
 
 /// The glow's material: one for the ring and one for the ribbon, tuned for bloom or without it.
@@ -416,6 +503,30 @@ impl Glow {
     }
 }
 
+impl Glow {
+    /// A seat's light (`Beacon`), its line or its streaks, in `light`, where the camera blooms
+    /// or does not, as `tuned`. The line lies at the circle and its halo spills outward; the
+    /// streaks are fewer and taller than a position's, each its own height, two stretches of
+    /// light rising one behind the other.
+    pub fn beacon(streaks: bool, bloom: bool, light: Vec4) -> Self {
+        let (line, halo, reach, rays, foot) = if bloom {
+            (1.5, 0.5, 0.3, 1.9, 0.8)
+        } else {
+            (1.1, 0.75, 0.4, 1.5, 0.8)
+        };
+        Glow {
+            color: light,
+            ring: Vec4::new(line, 0.06, 0.09, halo),
+            // Three brighter stretches go round every 6 s; the whole breathes every 3.
+            ring_motion: Vec4::new(reach, 0.35, 1.0 / 6.0, 1.0 / 3.0),
+            // A stretch of light rises in about 2 s, a streak a sixth of its place wide.
+            ribbon: Vec4::new(rays, foot, 0.5, 0.16),
+            // How much shorter than the wall the shortest streak is.
+            part: Vec4::new(if streaks { 3.0 } else { 0.0 }, 0.65, 0.0, 0.0),
+        }
+    }
+}
+
 impl Material for GlowMaterial {
     fn fragment_shader() -> ShaderRef {
         ShaderRef::Path(crate::assets::path(SHADER).into())
@@ -451,6 +562,8 @@ impl Material for GlowMaterial {
 struct Effects {
     glow: Option<[[[Handle<GlowMaterial>; 2]; 2]; 2]>,
     meshes: HashMap<OutlineKey, [Handle<Mesh>; 2]>,
+    /// Each paint's beacon so far: its light, and its line's material and its streaks'.
+    beacons: HashMap<[u8; 3], (Vec4, [Handle<GlowMaterial>; 2])>,
 }
 
 /// Each kind of outline the glow is tuned for, in the order of `Effects::glow`.
@@ -482,6 +595,13 @@ fn tune(
     let fresh = effects.glow.is_none();
     if !fresh && !bloom.is_changed() {
         return;
+    }
+    for (light, pair) in effects.beacons.values() {
+        for (streaks, handle) in [false, true].into_iter().zip(pair) {
+            if let Some(mut m) = materials.get_mut(handle) {
+                m.glow = Glow::beacon(streaks, bloom.0, *light);
+            }
+        }
     }
     let made = effects.glow.get_or_insert_with(|| {
         TONES.map(|tone| {
@@ -592,6 +712,68 @@ fn light(
                     ));
                 }
             }
+        }
+    }
+}
+
+/// What is drawn of a beacon.
+#[derive(Component)]
+struct BeaconPart;
+
+/// Takes away what was drawn of a beacon that is no more.
+fn dim_beacons(
+    mut commands: Commands,
+    mut gone: RemovedComponents<Beacon>,
+    children: Query<&Children>,
+    parts: Query<(), With<BeaconPart>>,
+) {
+    for entity in gone.read() {
+        for child in children.get(entity).into_iter().flatten() {
+            if parts.contains(*child) {
+                commands.entity(*child).despawn();
+            }
+        }
+    }
+}
+
+/// Draws each beacon newly put somewhere, and again one that has changed.
+fn light_beacons(
+    mut commands: Commands,
+    bloom: Res<BloomOn>,
+    mut effects: ResMut<Effects>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: Option<ResMut<Assets<GlowMaterial>>>,
+    beacons: Query<(Entity, &Beacon, Option<&Children>), Changed<Beacon>>,
+    parts: Query<(), With<BeaconPart>>,
+) {
+    let Some(materials) = materials.as_mut() else {
+        return;
+    };
+    for (entity, beacon, children) in &beacons {
+        for child in children.into_iter().flatten() {
+            if parts.contains(*child) {
+                commands.entity(*child).despawn();
+            }
+        }
+        let light = beacon.light();
+        let (_, pair) = effects.beacons.entry(beacon.key()).or_insert_with(|| {
+            let made = [false, true].map(|streaks| {
+                materials.add(GlowMaterial {
+                    glow: Glow::beacon(streaks, bloom.0, light),
+                })
+            });
+            (light, made)
+        });
+        for (mesh, material) in beacon.meshes().into_iter().zip(pair.iter()) {
+            commands.spawn((
+                Name::new("Beacon"),
+                BeaconPart,
+                Mesh3d(meshes.add(mesh)),
+                MeshMaterial3d(material.clone()),
+                Transform::default(),
+                NotShadowCaster,
+                ChildOf(entity),
+            ));
         }
     }
 }
@@ -791,6 +973,143 @@ mod tests {
         app.world_mut().entity_mut(cell).remove::<(Lit, Tone)>();
         app.update();
         assert_eq!(parts(&mut app), 0);
+    }
+
+    fn beacon() -> Beacon {
+        Beacon {
+            paint: Color::srgb(0.2, 0.6, 0.3),
+            radius: 0.05,
+            top: 0.03,
+        }
+    }
+
+    #[test]
+    fn a_beacons_line_lies_round_its_circle_and_its_streaks_stand_on_it() {
+        let beacon = beacon();
+        let positions = |m: &Mesh| match m.attribute(Mesh::ATTRIBUTE_POSITION) {
+            Some(VertexAttributeValues::Float32x3(p)) => p.clone(),
+            _ => panic!("positions"),
+        };
+        let uvs = |m: &Mesh| match m.attribute(Mesh::ATTRIBUTE_UV_0) {
+            Some(VertexAttributeValues::Float32x2(p)) => p.clone(),
+            _ => panic!("uvs"),
+        };
+        let [line, streaks] = beacon.meshes();
+        // The line: on the top, from the circle (v 0) outward over what it lies on (v 1).
+        for (p, uv) in positions(&line).iter().zip(uvs(&line)) {
+            let out = Vec2::new(p[0], p[2]).length();
+            assert!((p[1] - 0.03 - RING_LIFT).abs() < 1e-7);
+            let wanted = 0.05 * (1.0 + BEACON_BAND * uv[1]);
+            assert!((out - wanted).abs() < 1e-6, "{out} at v {}", uv[1]);
+        }
+        // The streaks: a wall on the circle, from the top to taller than the circle is wide
+        // of its middle, so they rise into the air.
+        let p = positions(&streaks);
+        assert!(
+            p.iter()
+                .all(|p| (Vec2::new(p[0], p[2]).length() - 0.05).abs() < 1e-6)
+        );
+        let (low, high) = p.iter().fold((f32::MAX, f32::MIN), |(lo, hi), p| {
+            (lo.min(p[1]), hi.max(p[1]))
+        });
+        assert_eq!(low, 0.03);
+        assert!((high - 0.03 - beacon.rise()).abs() < 1e-7);
+        assert!(beacon.rise() > beacon.radius);
+        // A streak's place every few millimetres round it, whole places, and never too few.
+        let most = uvs(&streaks).iter().fold(0.0f32, |m, uv| m.max(uv[0]));
+        assert_eq!(most, beacon.streaks() as f32);
+        assert_eq!(beacon.streaks(), 42);
+        let small = Beacon {
+            radius: 0.005,
+            ..beacon
+        };
+        assert_eq!(small.streaks(), BEACON_STREAKS);
+    }
+
+    #[test]
+    fn a_beacons_light_is_its_paint_as_bright_whatever_the_paint() {
+        // A dark paint and a pale one of the same hue give the same light.
+        let dark = Beacon {
+            paint: Color::linear_rgb(0.02, 0.1, 0.04),
+            ..beacon()
+        };
+        let pale = Beacon {
+            paint: Color::linear_rgb(0.2, 1.0, 0.4),
+            ..beacon()
+        };
+        assert!(dark.light().distance(pale.light()) < 1e-5);
+        assert!((pale.light() - Vec4::new(0.24, 1.2, 0.48, 1.0)).length() < 1e-5);
+        // Black is no light, and nothing to divide by.
+        let black = Beacon {
+            paint: Color::BLACK,
+            ..beacon()
+        };
+        assert!(black.light().truncate().length() < 1e-6);
+        // Its streaks are the shader's beam, its line the ring; brighter where a camera blooms.
+        assert_eq!(Glow::beacon(true, true, pale.light()).part.x, 3.0);
+        assert_eq!(Glow::beacon(false, true, pale.light()).part.x, 0.0);
+        assert_eq!(Glow::beacon(true, true, pale.light()).color, pale.light());
+        let line = |bloom| Glow::beacon(false, bloom, pale.light()).ring.x;
+        assert!(line(true) > 1.2 && line(false) <= 1.2);
+    }
+
+    fn beacon_parts(app: &mut App) -> Vec<Handle<GlowMaterial>> {
+        let mut q = app
+            .world_mut()
+            .query_filtered::<&MeshMaterial3d<GlowMaterial>, With<BeaconPart>>();
+        q.iter(app.world()).map(|m| m.0.clone()).collect()
+    }
+
+    #[test]
+    fn a_beacon_is_drawn_in_its_paint_until_it_is_taken_away() {
+        let mut app = app();
+        let seat = app.world_mut().spawn(Transform::default()).id();
+        app.update();
+        assert!(beacon_parts(&mut app).is_empty());
+        app.world_mut().entity_mut(seat).insert(beacon());
+        app.update();
+        let drawn = beacon_parts(&mut app);
+        assert_eq!(drawn.len(), 2, "its line and its streaks");
+        let glows = |app: &App, handles: &[Handle<GlowMaterial>]| -> Vec<Glow> {
+            let materials = app.world().resource::<Assets<GlowMaterial>>();
+            handles
+                .iter()
+                .map(|h| materials.get(h).unwrap().glow)
+                .collect()
+        };
+        let light = beacon().light();
+        let mut kinds: Vec<f32> = glows(&app, &drawn)
+            .iter()
+            .map(|g| {
+                assert_eq!(g.color, light);
+                g.part.x
+            })
+            .collect();
+        kinds.sort_by(f32::total_cmp);
+        assert_eq!(kinds, [0.0, 3.0]);
+        app.update();
+        assert_eq!(beacon_parts(&mut app).len(), 2, "drawn once");
+        // Nothing of a lit position's.
+        assert_eq!(parts(&mut app), 0);
+        // Tuned again with the rest when bloom is turned off.
+        app.world_mut().resource_mut::<BloomOn>().0 = false;
+        app.update();
+        for glow in glows(&app, &drawn) {
+            assert_eq!(glow, Glow::beacon(glow.part.x > 0.5, false, light));
+        }
+        // Another seat's paint, in the same place: drawn again, once.
+        let red = Beacon {
+            paint: Color::srgb(0.7, 0.2, 0.17),
+            ..beacon()
+        };
+        app.world_mut().entity_mut(seat).insert(red);
+        app.update();
+        let again = beacon_parts(&mut app);
+        assert_eq!(again.len(), 2);
+        assert_eq!(glows(&app, &again)[0].color, red.light());
+        app.world_mut().entity_mut(seat).remove::<Beacon>();
+        app.update();
+        assert!(beacon_parts(&mut app).is_empty());
     }
 
     #[test]

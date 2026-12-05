@@ -2892,8 +2892,9 @@ fn build_board(
     let surface = Surface::of(&table.info.board, tools.look);
     let pitch = layout.pitch;
     // One material for the board's whole top, its cells and its margin alike, so the spaces are
-    // the same wood in the same light as the wood round them.
-    let wood = tools.material(&look::board());
+    // the same wood in the same light as the wood round them: the board's wood, or what the
+    // game's look makes its board of (a slab of stone).
+    let wood = tools.material(&slab_material(tools.look));
 
     let root = commands
         .spawn((
@@ -4094,7 +4095,79 @@ fn build_board(
         badges,
         stock,
     };
+    // A seat's emblem set into the board's margin on its side, for a game whose look has them
+    // (`emblems.rs`): on the slab, so nothing beside the board has to keep clear of it.
+    if let Some(said) = tools.look.and_then(|l| l.emblems.as_ref())
+        && !on_table
+    {
+        let seats = &table.info.seats;
+        let places = crate::emblems::places(seats.len(), &kit.edge, pitch * margin);
+        for (seat, place) in seats.iter().zip(places) {
+            let (Some((at, turn)), Some(emblem)) = (place, said.seats.get(&seat.color)) else {
+                continue;
+            };
+            let Some(base) = kit.pieces.get(&emblem.base) else {
+                continue;
+            };
+            let on_it = emblem
+                .piece
+                .as_ref()
+                .and_then(|id| Some((id, kit.pieces.get(id)?)));
+            // How much larger than on the board they are drawn; what the look says of the
+            // base's model is as much larger as the base is drawn.
+            let by = kit.scale * said.scale();
+            let sunk = said.sunk.unwrap_or(0.0) * base.size;
+            let (base_at, piece_at) = crate::emblems::stand(
+                BOARD_HEIGHT,
+                base.foot,
+                on_it.map_or(0.0, |(_, piece)| piece.foot),
+                base.rests,
+                sunk,
+                by,
+            );
+            let radius = said
+                .light
+                .map_or((base.high.x - base.low.x) / 2.0, |light| light * base.size);
+            let node = commands
+                .spawn((
+                    Name::new(format!("Emblem of seat {}", seat.seat)),
+                    crate::emblems::Emblem {
+                        seat: seat.seat,
+                        paint: tools.seat_paint(&seat.color, seat.seat),
+                        radius: radius * by,
+                        top: BOARD_HEIGHT,
+                    },
+                    Transform::from_xyz(at.x, 0.0, at.y).with_rotation(Quat::from_rotation_y(turn)),
+                    Visibility::default(),
+                    ChildOf(root),
+                ))
+                .id();
+            let parts = [(Some((&emblem.base, base)), base_at), (on_it, piece_at)];
+            for (id, kind, y) in parts
+                .into_iter()
+                .filter_map(|(part, y)| part.map(|(id, kind)| (id, kind, y)))
+            {
+                commands.spawn((
+                    Name::new(format!("Emblem's {id}")),
+                    Mesh3d(kind.mesh.clone()),
+                    MeshMaterial3d(kit.wears(kind, &seat.color)),
+                    // Each at its own size in the look, as a piece on the board is.
+                    Transform::from_xyz(0.0, y, 0.0).with_scale(Vec3::splat(by * kind.size)),
+                    OfKind(id.clone()),
+                    ChildOf(node),
+                ));
+            }
+        }
+    }
     (root, kit)
+}
+
+/// What the board itself is made of: the material the game's look gives it (`[board]
+/// material`), or the board's wood.
+fn slab_material(look: Option<&Appearance>) -> MaterialSpec {
+    look.and_then(|l| l.materials.get(l.board.material.as_ref()?))
+        .cloned()
+        .unwrap_or_else(look::board)
 }
 
 /// The box on the table (x, z) that a box of these half sizes covers, its middle at `at`, turned
@@ -11844,6 +11917,162 @@ tint = [0.7, 0.6, 0.4]
                     .collect();
                 assert_eq!(built[0].middle, Vec2::ZERO, "framed as it always was");
             }
+        }
+
+        /// A look with a board of slate, a wide margin, and emblems for two of its colors: a
+        /// dais sunk into the board for each, and a sign on the first's.
+        const EMBLEMS: &str = r#"
+            games = ["t-emblems"]
+            [board]
+            margin = 4.0
+            material = "slate"
+            [materials.slate]
+            tint = [0.1, 0.1, 0.12]
+            [pieces.dais]
+            model = "models/ring.glb"
+            rests_at = 0.003
+            [pieces.sign]
+            model = "models/stone.glb"
+            size = 1.5
+            [emblems]
+            size = 2.0
+            sunk = 0.001
+            light = 0.02
+            [emblems.seats.green]
+            base = "dais"
+            piece = "sign"
+            [emblems.seats.blue]
+            base = "dais"
+            [seats.green]
+            paint = [0.2, 0.6, 0.3]
+        "#;
+
+        /// Each seat's emblem on the board, in seat order: whose it is and its light, where
+        /// it lies, and what is drawn of it, each by its kind with where it stands.
+        type Set = (crate::emblems::Emblem, Transform, Vec<(String, Transform)>);
+
+        fn emblems(app: &mut App) -> Vec<Set> {
+            use crate::emblems::Emblem;
+            let mut q = app.world_mut().query::<(Entity, &Emblem, &Transform)>();
+            let mut found: Vec<(Entity, Emblem, Transform)> = q
+                .iter(app.world())
+                .map(|(e, emblem, at)| (e, *emblem, *at))
+                .collect();
+            found.sort_by_key(|(_, emblem, _)| emblem.seat);
+            let mut parts = app
+                .world_mut()
+                .query::<(&ChildOf, &OfKind, &Transform, &Mesh3d)>();
+            found
+                .into_iter()
+                .map(|(entity, emblem, at)| {
+                    let of = parts
+                        .iter(app.world())
+                        .filter(|(parent, ..)| parent.parent() == entity)
+                        .map(|(_, kind, t, _)| (kind.0.clone(), *t))
+                        .collect();
+                    (emblem, at, of)
+                })
+                .collect()
+        }
+
+        /// What the board's slab is painted, by its top's material.
+        fn slab_paint(app: &mut App) -> Color {
+            let mut q = app
+                .world_mut()
+                .query::<(&Name, &MeshMaterial3d<StandardMaterial>)>();
+            let handle = q
+                .iter(app.world())
+                .find(|(name, _)| name.as_str() == "Board")
+                .map(|(_, material)| material.0.clone())
+                .expect("the slab");
+            let materials = app.world().resource::<Assets<StandardMaterial>>();
+            materials.get(&handle).unwrap().base_color
+        }
+
+        #[test]
+        fn a_game_whose_look_has_emblems_has_one_set_into_the_margin_on_each_seats_side() {
+            let look = Appearance::parse(EMBLEMS).unwrap();
+            assert!(look.problems().is_empty(), "{:?}", look.problems());
+            let mut app = app();
+            app.insert_resource(Appearances(vec![look]));
+            app.world_mut().resource_mut::<WatchStatus>().table = Some(seated("t-emblems", 4));
+            app.update();
+            let sets = emblems(&mut app);
+            // One for each seat whose color the look names, and none for the others.
+            let seats: Vec<u32> = sets.iter().map(|(emblem, ..)| emblem.seat).collect();
+            assert_eq!(seats, [1, 2]);
+            let outline = app.world().resource::<BoardOutline>().0.clone();
+            let (pitch, scale) = {
+                let mut kits = app.world_mut().query_filtered::<&Kit, With<BoardRoot>>();
+                let kit = kits.single(app.world()).unwrap();
+                (kit.layout.pitch, kit.scale)
+            };
+            let by = scale * 2.0;
+            let (ring_low, _) = assets::model_span("models/ring.glb").unwrap();
+            let (stone_low, _) = assets::model_span("models/stone.glb").unwrap();
+            for (i, (emblem, at, parts)) in sets.iter().enumerate() {
+                // On the line from the table's middle to its seat, turned to be read from
+                // there, half way across the margin: two pitches short of the board's edge.
+                let turn = std::f32::consts::TAU * i as f32 / 4.0;
+                let back = Vec2::new(turn.sin(), turn.cos());
+                let out = at.translation.xz().dot(back);
+                assert_eq!(at.translation.y, 0.0);
+                assert_eq!(at.scale, Vec3::ONE, "its light is drawn in metres");
+                assert!((at.translation.xz() - back * out).length() < 1e-5);
+                assert!((at.rotation * Vec3::Z).xz().distance(back) < 1e-5);
+                let reach = outline.iter().fold(0.0f32, |z, p| z.max(p.dot(back)));
+                assert!((reach - out - pitch * 2.0).abs() < 1e-5, "{emblem:?}");
+                // Its light: round its base as the look says, drawn as large, on the board.
+                assert!((emblem.radius - 0.02 * by).abs() < 1e-7);
+                assert_eq!(emblem.top, BOARD_HEIGHT);
+                // Its base, twice the size it is on the board, a millimetre of the model
+                // under the board's top.
+                let (kind, base) = &parts[0];
+                assert_eq!(kind, "dais");
+                assert_eq!(base.scale, Vec3::splat(by));
+                let foot = base.translation.y + ring_low * by;
+                assert!((BOARD_HEIGHT - foot - 0.001 * by).abs() < 1e-6, "{foot}");
+                assert_eq!(base.translation.xz(), Vec2::ZERO);
+                // The first seat's sign in the middle of it, where the base says what is on
+                // it rests; the second's look names none.
+                match (i, &parts[1..]) {
+                    (0, [(kind, sign)]) => {
+                        // Half as large again as its model, as its look says: it may fill
+                        // more of the base than a piece of the base's own scale would.
+                        assert_eq!(kind, "sign");
+                        assert_eq!(sign.scale, Vec3::splat(by * 1.5));
+                        let stands = sign.translation.y + stone_low * 1.5 * by;
+                        assert!((stands - foot - 0.003 * by).abs() < 1e-6, "{stands}");
+                        assert_eq!(sign.translation.xz(), Vec2::ZERO);
+                    }
+                    (1, []) => {}
+                    other => panic!("{other:?}"),
+                }
+            }
+            // In its seat's paint: the look's, or the standard look's.
+            assert_eq!(sets[0].0.paint, Color::srgb(0.2, 0.6, 0.3));
+            assert_eq!(sets[1].0.paint, look::seat_paint("blue", 2));
+            // And the board itself is of the look's material, not the wood.
+            assert_eq!(slab_paint(&mut app), Color::srgb(0.1, 0.1, 0.12));
+        }
+
+        #[test]
+        fn a_game_whose_look_says_nothing_of_them_has_no_emblems_and_a_board_of_wood() {
+            let wood = {
+                let mut app = app();
+                app.world_mut().resource_mut::<WatchStatus>().table = Some(seated("t-emblems", 4));
+                app.update();
+                assert!(emblems(&mut app).is_empty());
+                slab_paint(&mut app)
+            };
+            let mut app = app();
+            let look = Appearance::parse("games = [\"t-emblems\"]\n[board]\nmargin = 4").unwrap();
+            app.insert_resource(Appearances(vec![look]));
+            app.world_mut().resource_mut::<WatchStatus>().table = Some(seated("t-emblems", 4));
+            app.update();
+            assert!(emblems(&mut app).is_empty());
+            assert_eq!(slab_paint(&mut app), wood);
+            assert_ne!(wood, Color::srgb(0.1, 0.1, 0.12));
         }
 
         #[test]

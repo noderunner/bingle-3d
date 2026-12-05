@@ -2292,6 +2292,32 @@ So one run takes the picture by itself: `--watch ROOM --center-on cultist@east-a
 starts. Not done: moving the camera while a run goes on, other than by F (a key a script under
 Xvfb cannot send without a window manager to give the window the keyboard).
 
+### A board of stone, and the seats' emblems that say whose turn it is (2026-12-05)
+
+A game of several seats round a map wanted its turn read off the table, not only off the panel
+(look format 21). Nothing here knows any game.
+
+- **A board of the look's material** (`[board] material`, `board::slab_material`): the slab,
+  its rim, its sides and its round spare spaces are of a material of the look's in place of the
+  board's wood (a slab of stone), mapped in metres as a wood is; the player's choice of wood
+  then changes nothing of it. The margin a look may ask for is up to 6 spacings now
+  (`appearance::MARGIN_MOST`), room for what is set into it.
+- **Emblems** (`[emblems]`, `emblems.rs`): for each seat whose color the look names, a piece of
+  the look set into the board's margin on the seat's side (`base`), on the line from the
+  table's middle to the seat, half way across the margin, turned to be read from the seat;
+  `sunk` of it is under the board's top (nothing is cut out of the slab: its top hides what is
+  under it), and the seat's own piece (`piece`) stands in its middle where the base's
+  `rests_at` says. Both are drawn `size` times what they are on the board, and dressed as any
+  piece is (parts, a line round them). They only show.
+- **The turn's light** (`highlight::Beacon`, `cell_glow.wesl`'s beam): while it is a seat's
+  impulse and the game is played, its emblem has a line of light round it in the seat's paint,
+  spilling outward over the board, and streaks of the same light rising from it into the air,
+  each its own height, two stretches of light running up each one. The paint is made light by
+  its hue alone, so a dark paint is as bright as a pale one. It is the highlight's own shader
+  with one more part, tuned for a camera that blooms and one that does not as the rest is.
+- **Not done**: no hole is cut in the slab, so a base cannot be sunk below its own floor; a
+  board with no slab (`on = "table"`) has no emblems; nothing sounds as the light moves on.
+
 ### After that
 
 - The rest of a game: clocks, undo and take-back requests, draw offers, replay by itself and analysis;
