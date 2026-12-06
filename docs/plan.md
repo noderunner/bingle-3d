@@ -2392,6 +2392,27 @@ game: the look names the view's counters and the piece that stands for each.
   untried; the flame is not seen by ambient occlusion or depth of field's focus (no
   prepass), which at a small piece's size does not show.
 
+### Pieces offered up, kneeling until they are taken (2026-12-05)
+
+A game in which some of a seat's own pieces are chosen, one by one, to be sacrificed and then
+taken all at once by a choice of its own wanted them chosen on the board, not on the panel, and
+the choice seen before it is made (look format 24). Nothing here knows any game: the look names
+the actions (`[action_panel.offer]`).
+
+- **Chosen by a click on the piece** (`choose`, `picks.rs`): a selection of such an action that
+  needs only clicks, at most one on a position and one on a kind, is a pick among the seat's own
+  pieces where it stands (`from`): those glow red, as an enemy's do for a pick against it. The
+  server names the piece's position as `from` and no `to`, so no ghost is drawn.
+- **Each piece chosen kneels** (`board::show_offered`): it plays its `offers` moment once and
+  then its `offered` one round and round (`rig::Holds`), glows no more, and another of its kind
+  there is picked next. Which one kneels is the board's choice among those alike: one not on a
+  badge (what keeps the badge goes last), and the last of them first. *Back* makes it stand again.
+- **Taken by a choice of its own** (`take`): it is never made for the player, even when it is
+  the only one left (`Turn::keep`), so it is a tile on the panel, labelled by the server. Once
+  made, the pieces it took leave the board (`take_offered`) before the server says so.
+- **Not done**: the pieces taken vanish (no fall or fade); the moments are only those of a figure
+  with a skeleton, so a piece without one just stops glowing.
+
 ### After that
 
 - The rest of a game: clocks, undo and take-back requests, draw offers, replay by itself and analysis;

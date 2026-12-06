@@ -1020,7 +1020,10 @@ fn your_turn(
     let picking = appearances
         .for_game(&table.info.id)
         .and_then(|l| l.action_panel.as_ref())
-        .is_some_and(|look| !crate::picks::picks(turn, look).is_empty());
+        .is_some_and(|look| {
+            let mover = table.yours().map_or("", |s| s.color.as_str());
+            !crate::picks::picks(turn, look, mover).is_empty()
+        });
     let hint = if picking && turn.stage == Stage::Choosing {
         PICK_HINT.to_string()
     } else {

@@ -198,6 +198,17 @@ pub struct Turn {
     /// `[action_panel] submit`: Done): *Play* makes one where it is offered as a selection
     /// of its own (`Turn::ending_choice`).
     pub submit: Vec<String>,
+    /// The choices the player makes themselves, by their value, even when nothing else may be
+    /// chosen (a sacrifice's: the game's look's `[action_panel] offer`): never taken for them.
+    pub keep: Vec<String>,
+}
+
+/// A piece of the seat's own the move being built offers up (`Turn::offered`): where it
+/// stands, and its kind where the selection names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Offered<'a> {
+    pub from: &'a str,
+    pub piece: Option<&'a str>,
 }
 
 impl Turn {
@@ -223,6 +234,7 @@ impl Turn {
             stand_in: None,
             prefer: Vec::new(),
             submit: Vec::new(),
+            keep: Vec::new(),
         }
     }
 
@@ -263,6 +275,35 @@ impl Turn {
             .collect();
         out.extend(self.entering());
         out
+    }
+
+    /// The pieces of the seat's own the selections made offer up (those of an action of
+    /// `choose`, each its piece where it stands): first those still offered, then those a later
+    /// selection of `take` (a choice's value) has taken off the board. Nothing is offered by
+    /// gestures towards the next selection.
+    pub fn offered(
+        &self,
+        choose: &[String],
+        take: &[String],
+    ) -> (Vec<Offered<'_>>, Vec<Offered<'_>>) {
+        let mut offered = Vec::new();
+        let mut taken = Vec::new();
+        for s in &self.made {
+            if s.gestures
+                .iter()
+                .any(|g| g.kind == "action" && take.contains(&g.value))
+            {
+                taken.append(&mut offered);
+            } else if choose.contains(&s.action)
+                && let Some(from) = s.from.as_deref()
+            {
+                offered.push(Offered {
+                    from,
+                    piece: s.piece.as_deref(),
+                });
+            }
+        }
+        (offered, taken)
     }
 
     /// The pieces the move being built has put somewhere (`carried`, but not one still in hand),
@@ -981,6 +1022,7 @@ impl Turn {
             auto_take: self.auto_take.clone(),
             clicks_only: self.clicks_only,
             submit: self.submit.clone(),
+            keep: self.keep.clone(),
             ..Turn::new(self.asked_at)
         }
     }
@@ -1659,7 +1701,11 @@ impl Turn {
             let forced = {
                 let mut next = self.matching().map(|o| o.gestures.get(n));
                 match next.next() {
-                    Some(Some(first)) if !first.is_pos() && next.all(|g| g == Some(first)) => {
+                    Some(Some(first))
+                        if !first.is_pos()
+                            && !self.keep.contains(&first.value)
+                            && next.all(|g| g == Some(first)) =>
+                    {
                         first.clone()
                     }
                     _ => return,
@@ -1811,18 +1857,19 @@ pub(crate) fn start_turn(
                 let look = appearances.as_ref().and_then(|a| a.for_game(&t.info.id));
                 crate::card_table::on_table(&t.info, look)
             });
-            // The choices that end the turn, which *Play* makes (the action panel's *Submit*).
-            turn.submit = watch
-                .table
-                .as_ref()
-                .and_then(|t| {
-                    appearances
-                        .as_ref()?
-                        .for_game(&t.info.id)?
-                        .action_panel
-                        .as_ref()
-                })
-                .map(|p| p.submit.clone())
+            // The choices that end the turn, which *Play* makes (the action panel's *Submit*),
+            // and those that take what a sacrifice offers, which the player makes themselves.
+            let panel = watch.table.as_ref().and_then(|t| {
+                appearances
+                    .as_ref()?
+                    .for_game(&t.info.id)?
+                    .action_panel
+                    .as_ref()
+            });
+            turn.submit = panel.map(|p| p.submit.clone()).unwrap_or_default();
+            turn.keep = panel
+                .and_then(|p| p.offer.as_ref())
+                .map(|o| o.take.clone())
                 .unwrap_or_default();
             watch.turn = Some(turn);
             net::ask(&net, &watch);
@@ -3759,6 +3806,65 @@ mod tests {
 
     fn click(t: &mut Turn, cell: &str) {
         assert_eq!(t.gesture(&Gesture::pos(cell)), Outcome::Changed);
+    }
+
+    /// A piece of the seat's own offered up, as the server says it.
+    fn offer(at: &str) -> LegalSelection {
+        LegalSelection {
+            notation: format!("offer:acolyte@{at}"),
+            action: "offer".into(),
+            from: Some(at.into()),
+            piece: Some("acolyte".into()),
+            gestures: vec![g("action", "offer"), g("piece", "acolyte"), g("pos", at)],
+            ..Default::default()
+        }
+    }
+
+    fn burn() -> LegalSelection {
+        LegalSelection {
+            notation: "burn".into(),
+            action: "burn".into(),
+            gestures: vec![g("action", "burn")],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn the_pieces_offered_up_kneel_until_the_choice_kept_for_a_click_takes_them() {
+        let (choose, take) = (vec!["offer".to_string()], vec!["burn".to_string()]);
+        let mut t = Turn::new(1);
+        t.keep = take.clone();
+        t.answered(answer(1, vec![offer("a1")]));
+        // The action and the kind are all one: only the click on the piece's position is left.
+        assert_eq!(t.gestures, [g("action", "offer"), g("piece", "acolyte")]);
+        assert_eq!(t.gesture(&Gesture::pos("a1")), Outcome::Ask);
+        t.answered(answer(1, vec![offer("a1")]));
+        assert_eq!(t.gesture(&Gesture::pos("a1")), Outcome::Ask);
+        let kneeling = Offered {
+            from: "a1",
+            piece: Some("acolyte"),
+        };
+        assert_eq!(t.offered(&choose, &take), (vec![kneeling; 2], vec![]));
+        // Sacrifice is the only choice left, and it waits for its click all the same.
+        t.answered(answer(1, vec![burn()]));
+        assert!(t.gestures.is_empty(), "{:?}", t.gestures);
+        assert_eq!(t.offered(&choose, &take).0.len(), 2);
+        assert_eq!(t.gesture(&g("action", "burn")), Outcome::Ask);
+        assert_eq!(t.offered(&choose, &take), (vec![], vec![kneeling; 2]));
+    }
+
+    #[test]
+    fn a_choice_not_kept_is_taken_when_it_is_the_only_one() {
+        let mut t = Turn::new(1);
+        t.answered(answer(1, vec![burn()]));
+        assert!(t.gestures.is_empty());
+        assert_eq!(
+            t.made
+                .iter()
+                .map(|s| s.notation.as_str())
+                .collect::<Vec<_>>(),
+            ["burn"]
+        );
     }
 
     #[test]

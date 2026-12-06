@@ -52,7 +52,14 @@ pub const TURNS: &str = "turns";
 /// its color where it rises, which calls it up: the one on a badge's piece there, if one is.
 pub const RISES: &str = "rises";
 pub const CALLS: &str = "calls";
-pub const OWN_MOMENTS: [&str; 7] = [STANDS, ARRIVES, MOVES, TAKEN, TURNS, RISES, CALLS];
+/// A piece of the seat's own as the move being built offers it up (`[action_panel] offer`):
+/// `offers` once, as it is (kneeling), and then `offered`, going round, until the move takes it
+/// or goes back.
+pub const OFFERS: &str = "offers";
+pub const OFFERED: &str = "offered";
+pub const OWN_MOMENTS: [&str; 9] = [
+    STANDS, ARRIVES, MOVES, TAKEN, TURNS, RISES, CALLS, OFFERS, OFFERED,
+];
 
 /// How long a piece takes to go from one clip to the next (#176): into a moment, from one into
 /// another, back to standing, and into its rest pose. The old clip fades out as the new one
@@ -223,6 +230,12 @@ pub fn who_stands(pieces: &[Option<f32>], still: bool) -> Vec<bool> {
 /// on each rigged piece of the table (`board::choose_standing`), the showcase on its own.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Stand(pub bool);
+
+/// A moment for a piece to go round in, by the look's name for it, while it has this: in place
+/// of standing or holding still, whatever it is told of those (a piece offered up, kneeling).
+/// A moment given once still plays first.
+#[derive(Component, Debug, Clone, PartialEq, Eq)]
+pub struct Holds(pub String);
 
 /// A moment for a piece to play once, by the look's name for it: taken off when it starts.
 #[derive(Component, Debug, Clone, PartialEq, Eq)]
@@ -541,27 +554,31 @@ fn dress_parts(
     }
 }
 
-/// What a dressed piece should be doing now: a moment it was given, once; else its `stands`
-/// clip, looping, while it is told to stand; else nothing, at its rest pose.
+/// What a dressed piece should be doing now: a moment it was given, once; else the moment it
+/// holds (`Holds`), looping; else its `stands` clip, looping, while it is told to stand; else
+/// nothing, at its rest pose.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Doing {
     Once(String),
+    Holding(String),
     Standing,
     Still,
 }
 
 /// What a piece does next: a moment given starts at once, a moment playing goes on until it is
-/// done, and then it stands or holds still as it is told. A moment its kind has no clip for is
-/// none.
+/// done, and then it goes round in the moment it holds, or stands or holds still as it is told.
+/// A moment its kind has no clip for is none.
 pub fn next(
     given: Option<&str>,
     playing_once: bool,
+    holds: Option<&str>,
     stand: bool,
     has: impl Fn(&str) -> bool,
 ) -> Doing {
     match given {
         Some(moment) if has(moment) && moment != STANDS => Doing::Once(moment.to_string()),
         _ if playing_once => Doing::Once(String::new()),
+        _ if holds.is_some_and(&has) => Doing::Holding(holds.unwrap_or_default().to_string()),
         _ if stand && has(STANDS) => Doing::Standing,
         _ => Doing::Still,
     }
@@ -584,9 +601,10 @@ fn play(
         &mut AnimationTransitions,
         Option<&Stand>,
         Option<&Play>,
+        Option<&Holds>,
     )>,
 ) {
-    for (entity, mut dressed, mut player, mut transitions, stand, given) in &mut pieces {
+    for (entity, mut dressed, mut player, mut transitions, stand, given, holds) in &mut pieces {
         let Some(rig) = rigs.of.get(&dressed.mesh) else {
             continue;
         };
@@ -602,15 +620,26 @@ fn play(
         let stand = stand.is_some_and(|s| s.0);
         // Into a clip, fading from whatever was playing; at once if nothing was.
         let main = transitions.get_main_animation();
-        match next(given.map(|p| p.0.as_str()), once.is_some(), stand, |m| {
-            graph.nodes.contains_key(m)
-        }) {
+        match next(
+            given.map(|p| p.0.as_str()),
+            once.is_some(),
+            holds.map(|h| h.0.as_str()),
+            stand,
+            |m| graph.nodes.contains_key(m),
+        ) {
             Doing::Once(moment) if !moment.is_empty() => {
                 let node = graph.nodes[&moment];
                 transitions.play(&mut player, node, FADE);
                 dressed.once = Some(node);
             }
             Doing::Once(_) => {}
+            Doing::Holding(moment) => {
+                dressed.once = None;
+                let node = graph.nodes[&moment];
+                if main != Some(node) {
+                    transitions.play(&mut player, node, FADE).repeat();
+                }
+            }
             Doing::Standing => {
                 dressed.once = None;
                 let node = graph.nodes[STANDS];
@@ -651,27 +680,55 @@ mod tests {
     fn a_moment_given_plays_once_then_the_piece_stands_or_holds_still_as_told() {
         let all = |m: &str| [STANDS, ARRIVES, "devour"].contains(&m);
         assert_eq!(
-            next(Some(ARRIVES), false, true, all),
+            next(Some(ARRIVES), false, None, true, all),
             Doing::Once(ARRIVES.into())
         );
         assert_eq!(
-            next(Some("devour"), true, false, all),
+            next(Some("devour"), true, None, false, all),
             Doing::Once("devour".into()),
             "a new moment over one playing"
         );
         assert_eq!(
-            next(None, true, true, all),
+            next(None, true, None, true, all),
             Doing::Once(String::new()),
             "goes on"
         );
-        assert_eq!(next(None, false, true, all), Doing::Standing);
-        assert_eq!(next(None, false, false, all), Doing::Still);
+        assert_eq!(next(None, false, None, true, all), Doing::Standing);
+        assert_eq!(next(None, false, None, false, all), Doing::Still);
         // A moment its kind has no clip for is none; nor is standing one.
-        assert_eq!(next(Some(MOVES), false, true, all), Doing::Standing);
-        assert_eq!(next(Some(STANDS), false, false, all), Doing::Still);
+        assert_eq!(next(Some(MOVES), false, None, true, all), Doing::Standing);
+        assert_eq!(next(Some(STANDS), false, None, false, all), Doing::Still);
         // A kind with no `stands` clip holds still between moments.
         let no_idle = |m: &str| m == ARRIVES;
-        assert_eq!(next(None, false, true, no_idle), Doing::Still);
+        assert_eq!(next(None, false, None, true, no_idle), Doing::Still);
+    }
+
+    #[test]
+    fn a_piece_holding_a_moment_goes_round_in_it_after_one_given_once_whatever_it_is_told() {
+        let all = |m: &str| [STANDS, OFFERS, OFFERED].contains(&m);
+        assert_eq!(
+            next(Some(OFFERS), false, Some(OFFERED), true, all),
+            Doing::Once(OFFERS.into()),
+            "kneels first"
+        );
+        assert_eq!(
+            next(None, true, Some(OFFERED), true, all),
+            Doing::Once(String::new()),
+            "and goes on kneeling"
+        );
+        for stand in [true, false] {
+            assert_eq!(
+                next(None, false, Some(OFFERED), stand, all),
+                Doing::Holding(OFFERED.into()),
+                "then holds, told to stand or not"
+            );
+        }
+        // A kind with no clip for it stands as it would.
+        let plain = |m: &str| m == STANDS;
+        assert_eq!(
+            next(None, false, Some(OFFERED), true, plain),
+            Doing::Standing
+        );
     }
 
     #[test]
