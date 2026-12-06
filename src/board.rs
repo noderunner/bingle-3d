@@ -40,6 +40,7 @@ use bevy::app::Propagate;
 use bevy::camera::visibility::RenderLayers;
 use bevy::ecs::system::SystemParam;
 use bevy::gltf::GltfAssetLabel;
+use bevy::light::NotShadowCaster;
 use bevy::picking::Pickable;
 use bevy::picking::mesh_picking::ray_cast::SimplifiedMesh;
 use bevy::prelude::*;
@@ -57,7 +58,7 @@ use crate::highlight::{Lit, Outline, Tone};
 use crate::look::{self, MaterialSpec, seat_paint};
 use crate::net::WatchStatus;
 use crate::net::api::{
-    Board, BoardPosition, GameInfo, Gesture, LegalSelection, PieceOnBoard, Position,
+    Board, BoardPosition, GameInfo, Gesture, LegalSelection, PieceOnBoard, Position, Tablet,
 };
 use crate::outline::Outlines;
 use crate::play::{
@@ -143,6 +144,7 @@ impl Plugin for BoardPlugin {
                         show_badges.run_if(resource_changed::<WatchStatus>),
                         show_spread,
                         show_tallies,
+                        show_slates,
                     )
                         .chain(),
                     (show_offered, show_picks).chain(),
@@ -167,6 +169,8 @@ impl Plugin for BoardPlugin {
             .init_resource::<PanelAim>()
             .init_resource::<crate::wheels::Shown>()
             .init_resource::<crate::tallies::Looked>()
+            .init_resource::<crate::slates::Shown>()
+            .init_resource::<crate::inscriptions::Inscriptions>()
             .init_resource::<ShowLegalMoves>();
     }
 }
@@ -4281,17 +4285,21 @@ fn build_board(
                     ChildOf(node),
                 ));
             }
+            let beside = Beside {
+                emblem: node,
+                seat: seat.seat,
+                at,
+                turn,
+                unit: base.size * by,
+                by,
+                paint: tools.seat_paint(&seat.color, seat.seat),
+            };
+            // A slab of places beside it (`slates.rs`).
+            if let Some(slates) = tools.look.and_then(|l| l.slates.as_ref()) {
+                lay_slate(commands, &kit, slates, &beside, &slab);
+            }
             // What the seat has, counted beside its emblem (`tallies.rs`).
             if let Some(tallies) = tools.look.and_then(|l| l.tallies.as_ref()) {
-                let beside = Beside {
-                    emblem: node,
-                    seat: seat.seat,
-                    at,
-                    turn,
-                    unit: base.size * by,
-                    by,
-                    paint: tools.seat_paint(&seat.color, seat.seat),
-                };
                 let ink = ink.get_or_insert_with(|| {
                     let mut cut = crate::coordinates::engraving(tools.server);
                     // Drawn after a rim under it, which is as far from the eye.
@@ -4420,6 +4428,223 @@ fn lay_tallies(
             Visibility::default(),
             ChildOf(beside.emblem),
         ));
+    }
+}
+
+/// Lays a seat's slab beside its emblem (`slates.rs`), under the emblem's node so it is turned
+/// as the emblem is and read from the seat's side: the slab, which a click looks at, and a
+/// node for each of its places, whose words and tablet `show_slates` keeps as the view says.
+/// The places are in the slab's model's own metres, as the look says them.
+fn lay_slate(
+    commands: &mut Commands,
+    kit: &Kit,
+    said: &appearance::SlatesLook,
+    beside: &Beside,
+    slab: &[Vec2],
+) {
+    use crate::slates::{Place, Slate};
+    let Some(kind) = kit.pieces.get(&said.slate) else {
+        return;
+    };
+    let at = beside.place(said.at, slab);
+    let slate = commands
+        .spawn((
+            Name::new(format!("Slate of seat {}", beside.seat)),
+            Slate { seat: beside.seat },
+            Mesh3d(kind.mesh.clone()),
+            MeshMaterial3d(kit.wears(kind, "")),
+            Transform::from_translation(at - Vec3::Y * kind.foot * beside.by)
+                .with_scale(Vec3::splat(beside.by * kind.size)),
+            OfKind(said.slate.clone()),
+            Pickable::default(),
+            SimplifiedMesh(kind.hit.clone()),
+            ChildOf(beside.emblem),
+        ))
+        .observe(crate::slates::ask(beside.seat))
+        .id();
+    let floor = kind.foot / kind.size + said.floor;
+    for (index, place) in said.places.iter().enumerate() {
+        commands.spawn((
+            Name::new(format!("Place {index} of a slate")),
+            Place {
+                seat: beside.seat,
+                index,
+            },
+            Transform::from_xyz(place[0], floor, place[1]),
+            Visibility::default(),
+            ChildOf(slate),
+        ));
+    }
+}
+
+/// What words are written with on a slab and its tablets (`inscriptions.rs`).
+#[derive(SystemParam)]
+struct Writing<'w> {
+    inscriptions: ResMut<'w, crate::inscriptions::Inscriptions>,
+    images: ResMut<'w, Assets<Image>>,
+    materials: ResMut<'w, Assets<StandardMaterial>>,
+    meshes: ResMut<'w, Assets<Mesh>>,
+}
+
+/// How far over what they are written on a slab's words lie, in metres of its model: clear of
+/// it, and too little to see.
+const WORDS_LIFT: f32 = 0.0002;
+
+/// How many pixels across the words of a place or a tablet are written in: small on the
+/// table, where they are small, and large where they are looked at.
+const WORDS_ON_TABLE: u32 = 256;
+const WORDS_LOOKED_AT: u32 = 768;
+
+impl Writing<'_> {
+    /// Words lying flat on what `parent` is, at height `y` of its model, in the room `room`
+    /// (across, top to bottom), read from +z: an inscription's square.
+    fn write(
+        &mut self,
+        commands: &mut Commands,
+        (title, words): (&str, &str),
+        (room, y): ([f32; 2], f32),
+        (ink, across): (Color, u32),
+        parent: Entity,
+        layer: Option<&RenderLayers>,
+    ) {
+        if title.is_empty() && words.is_empty() {
+            return;
+        }
+        let said = crate::inscriptions::Inscription::new(title, words, room, across, ink);
+        let material = self
+            .inscriptions
+            .material(&said, &mut self.images, &mut self.materials);
+        let mesh = self.meshes.add(crate::slates::words_mesh(Vec2::from(room)));
+        let mut words = commands.spawn((
+            Name::new("Words"),
+            Mesh3d(mesh),
+            MeshMaterial3d(material),
+            Transform::from_xyz(0.0, y + WORDS_LIFT, 0.0),
+            NotShadowCaster,
+            ChildOf(parent),
+        ));
+        if let Some(layer) = layer {
+            words.insert(layer.clone());
+        }
+    }
+
+    /// A tablet standing on `parent`'s origin, its rim in the paint of the color the view
+    /// gives it, its title and words on its face; in its model's metres.
+    fn tablet(
+        &mut self,
+        commands: &mut Commands,
+        kit: &Kit,
+        said: &appearance::SlatesLook,
+        tablet: &Tablet,
+        parent: Entity,
+        (across, layer): (u32, Option<&RenderLayers>),
+    ) {
+        let Some(kind) = kit.pieces.get(&said.tablet) else {
+            return;
+        };
+        let foot = kind.foot / kind.size;
+        let mut made = commands.spawn((
+            Name::new(format!("Tablet: {}", tablet.title)),
+            Mesh3d(kind.mesh.clone()),
+            MeshMaterial3d(kit.wears(kind, &tablet.color)),
+            Transform::from_xyz(0.0, -foot, 0.0),
+            OfKind(said.tablet.clone()),
+            ChildOf(parent),
+        ));
+        if let Some(layer) = layer {
+            made.insert(layer.clone());
+        }
+        let made = made.id();
+        self.write(
+            commands,
+            (&tablet.title, &tablet.words),
+            (said.tablet_words, foot + said.face),
+            (said.ink(), across),
+            made,
+            layer,
+        );
+    }
+
+    /// What a place of a slab holds: the tablet lying in it, or its own words on its floor.
+    fn place(
+        &mut self,
+        commands: &mut Commands,
+        kit: &Kit,
+        said: &appearance::SlatesLook,
+        holds: &crate::slates::Holds,
+        place: Entity,
+        drawn: (u32, Option<&RenderLayers>),
+    ) {
+        match &holds.tablet {
+            Some(tablet) => self.tablet(commands, kit, said, tablet, place, drawn),
+            None => self.write(
+                commands,
+                ("", &holds.words),
+                (said.socket_words, 0.0),
+                (said.ink(), drawn.0),
+                place,
+                drawn.1,
+            ),
+        }
+    }
+}
+
+/// Keeps each place of a seat's slab as the view says (`slates.rs`): the tablet lying in it,
+/// or the place's own words. Laid again only where what it holds has changed.
+fn show_slates(
+    mut commands: Commands,
+    watch: Res<WatchStatus>,
+    appearances: Option<Res<Appearances>>,
+    kits: KitOf,
+    places: Query<(
+        Entity,
+        &crate::slates::Place,
+        Option<&crate::slates::Holds>,
+        Option<&Children>,
+    )>,
+    added: Query<(), Added<crate::slates::Place>>,
+    mut writing: Writing,
+) {
+    if places.is_empty() || (!watch.is_changed() && added.is_empty()) {
+        return;
+    }
+    let Some(table) = &watch.table else {
+        return;
+    };
+    let Some(said) = appearances
+        .as_ref()
+        .and_then(|all| all.for_game(&table.info.id))
+        .and_then(|look| look.slates.as_ref())
+    else {
+        return;
+    };
+    let position = &table.state.state;
+    let mut seats: HashMap<u32, Vec<crate::slates::Holds>> = HashMap::new();
+    for (entity, place, held, children) in &places {
+        let wanted = seats
+            .entry(place.seat)
+            .or_insert_with(|| crate::slates::holds(said, position, place.seat))
+            .get(place.index)
+            .cloned()
+            .unwrap_or_default();
+        if held == Some(&wanted) {
+            continue;
+        }
+        for child in children.into_iter().flatten() {
+            commands.entity(*child).despawn();
+        }
+        let Some(kit) = kits.of(entity) else {
+            continue;
+        };
+        writing.place(
+            &mut commands,
+            kit,
+            said,
+            &wanted,
+            entity,
+            (WORDS_ON_TABLE, None),
+        );
+        commands.entity(entity).insert(wanted);
     }
 }
 
@@ -6170,16 +6395,19 @@ const WHEELS_AT: f32 = -5.0;
 /// choice among orders (`lay_wheels`), or a pile being looked at (`lay_looked`). Pieces of the
 /// board's kit, so they are dressed as any piece is. Laid again whenever what is spread
 /// changes, and when the board is built again, which takes the stage with it.
+#[allow(clippy::too_many_arguments)]
 fn show_spread(
     mut commands: Commands,
     shown: Res<crate::wheels::Shown>,
     looked: Res<crate::tallies::Looked>,
+    slates: Res<crate::slates::Shown>,
     appearances: Option<Res<Appearances>>,
     watch: Res<WatchStatus>,
     roots: Query<(Entity, &Kit), With<BoardRoot>>,
     stages: Query<Entity, With<crate::spread::Stage>>,
+    mut writing: Writing,
 ) {
-    if shown.is_changed() || looked.is_changed() {
+    if shown.is_changed() || looked.is_changed() || slates.is_changed() {
         for stage in &stages {
             commands.entity(stage).despawn();
         }
@@ -6198,15 +6426,138 @@ fn show_spread(
         }
     } else if !looked.0.is_empty() {
         lay_looked(&mut commands, &looked.0, root, kit);
+    } else if *slates != crate::slates::Shown::Nothing {
+        let said = appearances
+            .as_ref()
+            .and_then(|all| all.for_game(&table.info.id)?.slates.as_ref());
+        if let Some(said) = said {
+            let position = &table.state.state;
+            lay_slates(
+                &mut commands,
+                &slates,
+                said,
+                position,
+                root,
+                kit,
+                &mut writing,
+            );
+        }
     }
 }
 
-/// A stage for `count` things reaching `radius` from their middles, under the board.
-fn spread_stage(commands: &mut Commands, root: Entity, count: usize, radius: f32) -> Entity {
+/// Lays what of the slabs is spread over the window (`slates.rs`): a seat's slab looked at,
+/// with what its places hold, or the tablets a choice offers side by side; each turned to face
+/// the player.
+fn lay_slates(
+    commands: &mut Commands,
+    shown: &crate::slates::Shown,
+    said: &appearance::SlatesLook,
+    position: &crate::net::api::Position,
+    root: Entity,
+    kit: &Kit,
+    writing: &mut Writing,
+) {
+    use crate::slates::Shown;
+    use crate::spread::{self, Model};
+    let (id, count) = match shown {
+        Shown::Nothing => return,
+        Shown::Slate(_) => (&said.slate, 1),
+        Shown::Offered(offers) => (&said.tablet, offers.len().min(spread::MOST)),
+    };
+    let Some(kind) = kit.pieces.get(id) else {
+        return;
+    };
+    let radius = (kind.high.x - kind.low.x).max(kind.high.z - kind.low.z) / 2.0 * kit.scale;
+    if radius <= 0.0 || count == 0 {
+        return;
+    }
+    let layer = RenderLayers::layer(spread::LAYER);
+    // A slab is wider than deep: its share of the window is too, so it is drawn larger.
+    let (across, deep) = (kind.high.x - kind.low.x, kind.high.z - kind.low.z);
+    let wide = if deep > 0.0 {
+        (across / deep).max(1.0)
+    } else {
+        1.0
+    };
+    let stage = spread_stage(commands, root, count, radius, wide);
+    for i in 0..count {
+        // Standing to face the player, about its middle; its size as drawn on the board.
+        let middle = (kind.high.y + kind.low.y) / 2.0 * kit.scale;
+        let node = commands
+            .spawn((
+                Name::new(format!("Spread's {id} {i}")),
+                Model(i),
+                Transform::from_xyz(spread::centre(i, count, radius), 0.0, 0.0),
+                Visibility::default(),
+                ChildOf(stage),
+            ))
+            .id();
+        let standing = commands
+            .spawn((
+                Transform::from_rotation(Quat::from_rotation_x(spread::TILT))
+                    * Transform::from_xyz(0.0, -middle, 0.0)
+                        .with_scale(Vec3::splat(kit.drawn(kind))),
+                Visibility::default(),
+                layer.clone(),
+                ChildOf(node),
+            ))
+            .id();
+        let drawn = (WORDS_LOOKED_AT, Some(&layer));
+        match shown {
+            Shown::Slate(seat) => {
+                let foot = kind.foot / kind.size;
+                let slate = commands
+                    .spawn((
+                        Name::new("Slate looked at"),
+                        Mesh3d(kind.mesh.clone()),
+                        MeshMaterial3d(kit.wears(kind, "")),
+                        Transform::from_xyz(0.0, -foot, 0.0),
+                        OfKind(id.clone()),
+                        layer.clone(),
+                        ChildOf(standing),
+                    ))
+                    .id();
+                let holds = crate::slates::holds(said, position, *seat);
+                for (index, place) in said.places.iter().enumerate() {
+                    let node = commands
+                        .spawn((
+                            Name::new(format!("Place {index} looked at")),
+                            Transform::from_xyz(place[0], foot + said.floor, place[1]),
+                            Visibility::default(),
+                            layer.clone(),
+                            ChildOf(slate),
+                        ))
+                        .id();
+                    if let Some(holds) = holds.get(index) {
+                        writing.place(commands, kit, said, holds, node, drawn);
+                    }
+                }
+            }
+            Shown::Offered(offers) => {
+                writing.tablet(commands, kit, said, &offers[i].tablet, standing, drawn);
+            }
+            Shown::Nothing => {}
+        }
+    }
+}
+
+/// A stage for `count` things reaching `radius` from their middles across, each one's share
+/// `wide` times as wide as it is deep, under the board.
+fn spread_stage(
+    commands: &mut Commands,
+    root: Entity,
+    count: usize,
+    radius: f32,
+    wide: f32,
+) -> Entity {
     commands
         .spawn((
             Name::new("Spread's stage"),
-            crate::spread::Stage { count, radius },
+            crate::spread::Stage {
+                count,
+                radius,
+                wide,
+            },
             Transform::from_xyz(0.0, WHEELS_AT, 0.0),
             Visibility::default(),
             Propagate(RenderLayers::layer(crate::spread::LAYER)),
@@ -6228,7 +6579,7 @@ fn lay_looked(commands: &mut Commands, pieces: &[String], root: Entity, kit: &Ki
     if radius <= 0.0 {
         return;
     }
-    let stage = spread_stage(commands, root, pieces.len(), radius);
+    let stage = spread_stage(commands, root, pieces.len(), radius, 1.0);
     let layer = RenderLayers::layer(spread::LAYER);
     for (i, id) in pieces.iter().enumerate() {
         let Some(kind) = kit.pieces.get(id) else {
@@ -6277,7 +6628,7 @@ fn lay_wheels(
         return;
     }
     let count = shown.len();
-    let stage = spread_stage(commands, root, count, radius);
+    let stage = spread_stage(commands, root, count, radius, 1.0);
     for (i, wheel) in shown.iter().enumerate() {
         let Some(base) = kit.pieces.get(&wheel.base) else {
             continue;
@@ -13039,6 +13390,240 @@ tint = [0.7, 0.6, 0.4]
             assert!(stages(&mut app).is_empty());
         }
 
+        /// A look with a slab of three places beside each emblem, and tablets to lie in them.
+        const SLATES: &str = r#"
+            games = ["t-slates"]
+            [board]
+            margin = 4.0
+            [pieces.dais]
+            model = "models/ring.glb"
+            [pieces.slab]
+            model = "models/ring.glb"
+            [pieces.tile]
+            model = "models/stone.glb"
+            [emblems.seats.green]
+            base = "dais"
+            [emblems.seats.blue]
+            base = "dais"
+            [slates]
+            sockets = "places"
+            offered = "tiles"
+            slate = "slab"
+            tablet = "tile"
+            at = [-0.04, 0.0]
+            places = [[-0.01, 0.0], [0.0, 0.0], [0.01, 0.0]]
+            floor = 0.002
+            socket_words = [0.009, 0.006]
+            face = 0.001
+            tablet_words = [0.008, 0.005]
+        "#;
+
+        /// Two seats, the first with a tablet in its second place.
+        fn slated(first: serde_json::Value) -> Table {
+            let mut t = seated("t-slates", 2);
+            t.state.state.ext = serde_json::json!({"view": {"seats": {
+                "1": {"places": [
+                    first,
+                    {"words": "Pay 6.", "done": true,
+                     "tablet": {"title": "Hide", "words": "It hides.", "color": "blue"}},
+                    {"words": "Win."}]},
+                "2": {"places": [{"words": "Wait."}]},
+            }}});
+            t
+        }
+
+        /// What each place of each slab holds as the board laid it: by seat and place, the
+        /// kinds of the pieces in it and how many words are written in it, and its children.
+        /// What a place holds: the kinds of the pieces in it, how many words are written in
+        /// it, and its children.
+        type InPlace = (Vec<String>, usize, Vec<Entity>);
+
+        fn places(app: &mut App) -> BTreeMap<(u32, usize), InPlace> {
+            use crate::slates::Place;
+            let mut q = app
+                .world_mut()
+                .query::<(Entity, &Place, Option<&Children>)>();
+            let found: Vec<(Entity, Place, Vec<Entity>)> = q
+                .iter(app.world())
+                .map(|(e, place, children)| {
+                    (e, *place, children.map(|c| c.to_vec()).unwrap_or_default())
+                })
+                .collect();
+            let mut out = BTreeMap::new();
+            for (_, place, children) in found {
+                let mut kinds = Vec::new();
+                let mut words = 0;
+                let mut all = children.clone();
+                while let Some(e) = all.pop() {
+                    let entity = app.world().entity(e);
+                    if let Some(kind) = entity.get::<OfKind>() {
+                        kinds.push(kind.0.clone());
+                    }
+                    if entity.get::<Name>().is_some_and(|n| n.as_str() == "Words") {
+                        words += 1;
+                    }
+                    if let Some(more) = entity.get::<Children>() {
+                        all.extend(more.iter());
+                    }
+                }
+                out.insert((place.seat, place.index), (kinds, words, children));
+            }
+            out
+        }
+
+        #[test]
+        fn each_seats_slab_lies_beside_its_emblem_its_places_holding_what_the_view_says() {
+            use crate::emblems::Emblem;
+            use crate::slates::{Holds, Slate};
+            let look = Appearance::parse(SLATES).unwrap();
+            assert!(look.problems().is_empty(), "{:?}", look.problems());
+            let mut app = app();
+            app.insert_resource(Appearances(vec![look]));
+            app.world_mut().resource_mut::<WatchStatus>().table =
+                Some(slated(serde_json::json!({"words": "Pay 4."})));
+            app.update();
+            app.update();
+            // A slab under each seat's emblem, to the seat's left, which a click looks at.
+            let mut q = app
+                .world_mut()
+                .query::<(&Slate, &ChildOf, &Transform, Has<Pickable>)>();
+            let mut slates: Vec<(Slate, Entity, Transform, bool)> = q
+                .iter(app.world())
+                .map(|(s, of, at, picks)| (*s, of.parent(), *at, picks))
+                .collect();
+            slates.sort_by_key(|s| s.0.seat);
+            assert_eq!(slates.len(), 2);
+            for (slate, emblem, at, picks) in &slates {
+                assert_eq!(app.world().get::<Emblem>(*emblem).unwrap().seat, slate.seat);
+                assert!(at.translation.x < 0.0 && at.translation.z.abs() < 1e-6);
+                assert!(picks);
+            }
+            let laid = places(&mut app);
+            // Three places for each, whatever the view lists.
+            assert_eq!(laid.len(), 6);
+            // Words in each place the view names, a tablet with its words in the second.
+            assert_eq!(laid[&(1, 0)].0, Vec::<String>::new());
+            assert_eq!(laid[&(1, 0)].1, 1);
+            assert_eq!(laid[&(1, 1)].0, ["tile"]);
+            assert_eq!(laid[&(1, 1)].1, 1);
+            assert_eq!((laid[&(2, 0)].1, laid[&(2, 1)].1), (1, 0));
+            let mut holds = app.world_mut().query::<(&crate::slates::Place, &Holds)>();
+            let second = holds
+                .iter(app.world())
+                .find(|(p, _)| (p.seat, p.index) == (1, 1))
+                .map(|(_, h)| h.clone())
+                .unwrap();
+            assert_eq!(second.tablet.unwrap().color, "blue");
+            // A tablet earned since lies in the first place; the second is left as it was.
+            let before = laid[&(1, 1)].2.clone();
+            app.world_mut().resource_mut::<WatchStatus>().table = Some(slated(serde_json::json!(
+                {"words": "Pay 4.", "done": true, "tablet": {"title": "Grab", "words": "It grabs."}}
+            )));
+            app.update();
+            app.update();
+            let laid = places(&mut app);
+            assert_eq!(laid[&(1, 0)].0, ["tile"]);
+            assert_eq!(laid[&(1, 1)].2, before);
+        }
+
+        #[test]
+        fn a_slab_looked_at_and_the_tablets_offered_are_laid_facing_the_player() {
+            use crate::slates::{Offer, Shown};
+            use crate::spread::{self, Model, Stage};
+            let mut app = app();
+            app.insert_resource(Appearances(vec![Appearance::parse(SLATES).unwrap()]));
+            app.world_mut().resource_mut::<WatchStatus>().table =
+                Some(slated(serde_json::json!({"words": "Pay 4."})));
+            app.update();
+            let stages = |app: &mut App| {
+                let mut q = app.world_mut().query::<&Stage>();
+                q.iter(app.world()).copied().collect::<Vec<_>>()
+            };
+            // Kinds and words under each thing spread, by its place.
+            let spread = |app: &mut App| {
+                let mut q = app.world_mut().query::<(Entity, &Model)>();
+                let mut models: Vec<(usize, Entity)> =
+                    q.iter(app.world()).map(|(e, m)| (m.0, e)).collect();
+                models.sort();
+                models
+                    .into_iter()
+                    .map(|(_, e)| {
+                        let (mut kinds, mut words, mut layered) = (Vec::new(), 0, true);
+                        let mut all = vec![e];
+                        while let Some(e) = all.pop() {
+                            let entity = app.world().entity(e);
+                            if let Some(kind) = entity.get::<OfKind>() {
+                                kinds.push(kind.0.clone());
+                                layered &= entity.get::<RenderLayers>()
+                                    == Some(&RenderLayers::layer(spread::LAYER));
+                            }
+                            if entity.get::<Name>().is_some_and(|n| n.as_str() == "Words") {
+                                words += 1;
+                            }
+                            if let Some(more) = entity.get::<Children>() {
+                                all.extend(more.iter());
+                            }
+                        }
+                        kinds.sort();
+                        (kinds, words, layered)
+                    })
+                    .collect::<Vec<_>>()
+            };
+            app.world_mut().insert_resource(Shown::Slate(1));
+            app.update();
+            assert_eq!(stages(&mut app).len(), 1);
+            assert_eq!(stages(&mut app)[0].count, 1);
+            // The slab, a tablet in its second place, and words in all three.
+            assert_eq!(
+                spread(&mut app),
+                [(vec!["slab".into(), "tile".into()], 3, true)]
+            );
+            let tablet = |title: &str, color: &str| crate::net::api::Tablet {
+                title: title.into(),
+                words: "Does it.".into(),
+                color: color.into(),
+            };
+            let offer = |value: &str, tablet| Offer {
+                choice: Gesture {
+                    kind: "action".into(),
+                    value: value.into(),
+                },
+                tablet,
+            };
+            app.world_mut().insert_resource(Shown::Offered(vec![
+                offer("pick-a", tablet("A", "blue")),
+                offer("pick-b", tablet("B", "")),
+            ]));
+            app.update();
+            let [stage] = stages(&mut app)[..] else {
+                panic!("one stage");
+            };
+            assert_eq!(stage.count, 2);
+            let tile = (vec!["tile".to_string()], 1, true);
+            assert_eq!(spread(&mut app), [tile.clone(), tile]);
+            // Each stands turned to face the camera that draws them.
+            let mut q = app.world_mut().query::<(&ChildOf, &Transform)>();
+            let models: Vec<Entity> = app
+                .world_mut()
+                .query_filtered::<Entity, With<Model>>()
+                .iter(app.world())
+                .collect();
+            let turned = q
+                .iter(app.world())
+                .filter(|(of, _)| models.contains(&of.parent()))
+                .map(|(_, at)| at.rotation)
+                .collect::<Vec<_>>();
+            assert_eq!(turned.len(), 2);
+            for rotation in turned {
+                let up = rotation * Vec3::Y;
+                let towards = Vec3::new(0.0, spread::TILT.cos(), spread::TILT.sin());
+                assert!(up.dot(towards) > 0.9999, "{up}");
+            }
+            app.world_mut().insert_resource(Shown::Nothing);
+            app.update();
+            assert!(stages(&mut app).is_empty());
+        }
+
         /// A look whose game's two orders are shown as wheels: a dial for each, what lies on
         /// it resting 2 mm up, and a piece for two of its colors, four tenths as large as on
         /// the board.
@@ -13128,11 +13713,14 @@ tint = [0.7, 0.6, 0.4]
             found
                 .into_iter()
                 .map(|(entity, _, at)| {
-                    let of = parts
+                    let mut of: Vec<_> = parts
                         .iter(app.world())
                         .filter(|(parent, ..)| parent.parent() == entity)
                         .map(|(_, kind, t, layers)| (kind.0.clone(), *t, layers.clone()))
                         .collect();
+                    // The wheel first, whatever order the query finds them in (a piece
+                    // dressed with parts moves to another archetype).
+                    of.sort_by_key(|(kind, ..)| kind != "dial" && kind != "back");
                     (at, of)
                 })
                 .collect()

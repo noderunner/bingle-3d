@@ -1,0 +1,682 @@
+//! A slab beside each seat's emblem with places cut in it, for a game whose look has
+//! `[slates]` (look format 25) and `[emblems]`. Nothing here names a game or says what a place
+//! is: the look names the view's list of a seat's places and the pieces the slab and a tablet
+//! are (`SlatesLook`); the server says what each place's words are, whether it is done, and
+//! what tablet lies in it.
+//!
+//! - **On the table**: each seat's slab lies beside its emblem, where the look puts it from
+//!   the emblem's middle as the seat sees it, read from the seat's side. In each place its
+//!   words are written on the floor (`inscriptions.rs`), and where the view says a tablet lies
+//!   in it, the tablet does, its rim in the paint of the color the view gives it (nobody's,
+//!   its own material), its title and words written on its face. The board lays them
+//!   (`board.rs`: a [`Slate`] for each slab, a [`Place`] for each place).
+//! - **Looked at by anybody**: a click on a slab shows it large over the darkened window
+//!   (`spread.rs`), turned to face the player; any click puts it back. It only shows.
+//! - **Tablets to choose among**: where the view lists the tablets a choice offers
+//!   (`offered`), by the value of the action each is chosen with, and those are all the turn
+//!   offers (no click on the board beside them), they are shown large side by side, standing
+//!   to face the player; the pointer over one lifts it and lights the ground under it in the
+//!   paint of the seat being played. A click makes its choice, as its button on the panel
+//!   would, and the move is sent as any is (*Submit*). *Look at the table first* takes them
+//!   away for the turn: the choices are still on the panel.
+//!
+//! [`offers`] has no Bevy systems in it.
+
+use bevy::picking::events::PointerClick;
+use bevy::prelude::*;
+
+use crate::appearance::{Appearances, SlatesLook};
+use crate::browser::colors;
+use crate::cursor::{Feel, Sense, TableFeel, Under};
+use crate::net::api::{Gesture, Position, Tablet};
+use crate::net::{Net, WatchStatus};
+use crate::play::{self, Outcome, Turn};
+use crate::sounds::Cue;
+use crate::spread::{self, Item, Open, Spread};
+
+pub struct SlatesPlugin;
+
+impl Plugin for SlatesPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<Asked>()
+            .init_resource::<Shown>()
+            .init_resource::<Dismissed>()
+            .init_resource::<WatchStatus>()
+            .add_systems(
+                Update,
+                (
+                    (heed, offer)
+                        .chain()
+                        .in_set(spread::Waited)
+                        .before(spread::Draw),
+                    look.after(spread::Waited).before(spread::Draw),
+                ),
+            )
+            .add_systems(Update, sense.in_set(Sense));
+    }
+}
+
+/// The name of the spread of tablets to choose among (`spread::Spread::who`).
+pub const OFFERED: &str = "tablets";
+
+/// The name of the spread of a slab looked at.
+pub const LOOKED: &str = "slate";
+
+/// The words of the button that takes the tablets away for this turn.
+const LOOK_FIRST: &str = "Look at the table first";
+
+/// A seat's slab on the table: whose. Its places are under it.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Slate {
+    pub seat: u32,
+}
+
+/// A place of a seat's slab, by its place in the view's list: what is written in it and what
+/// lies in it are its children, which the board keeps as the view says.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Place {
+    pub seat: u32,
+    pub index: usize,
+}
+
+/// What a place shows now, as the board last laid it: its words, and the tablet lying in it.
+#[derive(Component, Debug, Clone, Default, PartialEq, Eq)]
+pub struct Holds {
+    pub words: String,
+    pub tablet: Option<Tablet>,
+}
+
+/// A tablet a choice offers: the choice, and the tablet the view says it is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Offer {
+    pub choice: Gesture,
+    pub tablet: Tablet,
+}
+
+/// The slab the player has asked to look at: whose.
+#[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Asked(pub Option<u32>);
+
+/// What is spread over the window now, as the board lays it on the spread's stage.
+#[derive(Resource, Debug, Default, Clone, PartialEq, Eq)]
+pub enum Shown {
+    #[default]
+    Nothing,
+    /// A seat's slab, looked at.
+    Slate(u32),
+    /// The tablets a choice offers, in the server's order.
+    Offered(Vec<Offer>),
+}
+
+/// The player has taken this turn's tablets away, to look at the table.
+#[derive(Resource, Debug, Default, PartialEq, Eq)]
+struct Dismissed(bool);
+
+/// The tablets this turn is shown as: one for each choice it offers, in the server's order,
+/// when every choice it offers is an action whose value the view lists a tablet for and no
+/// click on the board is offered beside them. None otherwise, and none where the look names no
+/// such list.
+pub fn offers(look: &SlatesLook, position: &Position, turn: &Turn) -> Vec<Offer> {
+    let Some(map) = &look.offered else {
+        return Vec::new();
+    };
+    let choices = turn.choices();
+    if choices.is_empty() || choices.len() > spread::MOST || !turn.targets().is_empty() {
+        return Vec::new();
+    }
+    let tablets = position.view_tablets(map);
+    let mut out = Vec::new();
+    for choice in choices {
+        let Some(tablet) = (choice.kind == "action")
+            .then(|| tablets.get(&choice.value))
+            .flatten()
+        else {
+            return Vec::new();
+        };
+        out.push(Offer {
+            tablet: tablet.clone(),
+            choice,
+        });
+    }
+    out
+}
+
+/// A click on a seat's slab looks at it.
+pub fn ask(seat: u32) -> impl Fn(On<PointerClick>, ResMut<Asked>) {
+    move |click, mut asked| {
+        if click.button == PointerButton::Primary {
+            asked.0 = Some(seat);
+        }
+    }
+}
+
+/// What the player did with the tablets offered: a click on one makes its choice; the button
+/// under them takes them away for this turn.
+fn heed(
+    mut picked: MessageReader<spread::Picked>,
+    mut left: MessageReader<spread::Left>,
+    shown: Res<Shown>,
+    net: Option<Res<Net>>,
+    mut watching: ResMut<WatchStatus>,
+    mut dismissed: ResMut<Dismissed>,
+    mut cues: MessageWriter<Cue>,
+) {
+    for pick in picked.read().filter(|p| p.who == OFFERED) {
+        let (Shown::Offered(offers), Some(net)) = (&*shown, &net) else {
+            continue;
+        };
+        let Some(offer) = offers.get(pick.item) else {
+            continue;
+        };
+        if play::gesture(net, &mut watching, &offer.choice) != Outcome::Ignored {
+            cues.write(Cue::Choose);
+        }
+    }
+    if left.read().any(|l| l.0 == OFFERED) {
+        dismissed.0 = true;
+    }
+}
+
+/// The tablets the turn being played offers, spread over the window for it.
+fn offer(
+    watching: Res<WatchStatus>,
+    appearances: Option<Res<Appearances>>,
+    mut dismissed: ResMut<Dismissed>,
+    mut shown: ResMut<Shown>,
+    mut open: ResMut<Open>,
+) {
+    let table = watching.table.as_ref().filter(|t| t.to_play());
+    let now = (|| {
+        let look = appearances.as_ref()?.for_game(&table?.info.id)?;
+        Some(offers(
+            look.slates.as_ref()?,
+            &table?.state.state,
+            watching.turn.as_ref()?,
+        ))
+    })()
+    .unwrap_or_default();
+    if now.is_empty() && dismissed.0 {
+        dismissed.0 = false;
+    }
+    let now = if dismissed.0 { Vec::new() } else { now };
+    if now.is_empty() {
+        if matches!(*shown, Shown::Offered(_)) {
+            shown.set_if_neq(Shown::Nothing);
+        }
+        if open.0.as_ref().is_some_and(|s| s.who == OFFERED) {
+            open.0 = None;
+        }
+        return;
+    }
+    let paint = table
+        .and_then(|t| {
+            let seat = t.yours()?;
+            Some(
+                appearances
+                    .as_ref()?
+                    .seat_paint(&t.info.id, &seat.color, seat.seat),
+            )
+        })
+        .unwrap_or(colors::TEXT);
+    let wanted = Spread {
+        who: OFFERED,
+        title: table
+            .and_then(|t| t.state.state.impulse_words())
+            .unwrap_or_default()
+            .to_string(),
+        items: now
+            .iter()
+            .map(|offer| Item {
+                label: offer.tablet.title.clone(),
+                hint: offer.tablet.words.clone(),
+                on_it: true,
+            })
+            .collect(),
+        paint,
+        leave: Some(LOOK_FIRST.to_string()),
+        any_click_ends: false,
+    };
+    shown.set_if_neq(Shown::Offered(now));
+    // The turn waits for them: they come before whatever else is spread.
+    if open.0.as_ref() != Some(&wanted) {
+        open.0 = Some(wanted);
+    }
+}
+
+/// Shows the slab asked for over the window, and puts it back when the player has done with
+/// it, or when another spread takes the window.
+fn look(
+    mut left: MessageReader<spread::Left>,
+    watching: Res<WatchStatus>,
+    appearances: Option<Res<Appearances>>,
+    mut asked: ResMut<Asked>,
+    mut shown: ResMut<Shown>,
+    mut open: ResMut<Open>,
+) {
+    if left.read().any(|l| l.0 == LOOKED) || open.0.as_ref().is_some_and(|s| s.who != LOOKED) {
+        asked.set_if_neq(Asked(None));
+    }
+    let now = (|| {
+        let seat = asked.0?;
+        let table = watching.table.as_ref()?;
+        let all = appearances.as_ref()?;
+        all.for_game(&table.info.id)?.slates.as_ref()?;
+        let of = table.info.seats.iter().find(|s| s.seat == seat)?;
+        let spread = Spread {
+            who: LOOKED,
+            title: table.seat_label(seat),
+            items: vec![Item::default()],
+            paint: all.seat_paint(&table.info.id, &of.color, of.seat),
+            leave: None,
+            any_click_ends: true,
+        };
+        Some((seat, spread))
+    })();
+    match now {
+        Some((seat, wanted)) => {
+            shown.set_if_neq(Shown::Slate(seat));
+            if open.0.as_ref() != Some(&wanted) {
+                open.0 = Some(wanted);
+            }
+        }
+        None => {
+            asked.set_if_neq(Asked(None));
+            if matches!(*shown, Shown::Slate(_)) {
+                shown.set_if_neq(Shown::Nothing);
+            }
+            if open.0.as_ref().is_some_and(|s| s.who == LOOKED) {
+                open.0 = None;
+            }
+        }
+    }
+}
+
+/// The pointer over a slab points at it: a click looks at it.
+fn sense(under: Res<Under>, slates: Query<(), With<Slate>>, mut table: ResMut<TableFeel>) {
+    if under.ui {
+        return;
+    }
+    if under.chain.iter().any(|e| slates.contains(*e)) {
+        table.set_if_neq(TableFeel(Feel::Point));
+    }
+}
+
+/// A square lying flat for words to be written on, `size` across and from top to bottom,
+/// facing up, its middle at the origin, the top of its picture away from whoever reads it
+/// (towards -z): the picture's corners where its texture coordinates say.
+pub fn words_mesh(size: Vec2) -> Mesh {
+    use bevy::asset::RenderAssetUsages;
+    use bevy::mesh::{Indices, PrimitiveTopology};
+    let (x, z) = (size.x / 2.0, size.y / 2.0);
+    Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::default(),
+    )
+    .with_inserted_attribute(
+        Mesh::ATTRIBUTE_POSITION,
+        vec![[-x, 0.0, -z], [x, 0.0, -z], [x, 0.0, z], [-x, 0.0, z]],
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 1.0, 0.0]; 4])
+    .with_inserted_attribute(
+        Mesh::ATTRIBUTE_UV_0,
+        vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
+    )
+    .with_inserted_indices(Indices::U32(vec![0, 3, 2, 0, 2, 1]))
+}
+
+/// What a seat's places show, as the view says, in its order.
+pub fn holds(look: &SlatesLook, position: &Position, seat: u32) -> Vec<Holds> {
+    position
+        .view_sockets(seat, &look.sockets)
+        .into_iter()
+        .map(|socket| Holds {
+            words: socket.words,
+            tablet: socket.tablet,
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::appearance::Appearance;
+    use crate::net::api::{GameInfo, LegalSelection, Selections};
+    use crate::spread::tests::shown;
+
+    fn look() -> SlatesLook {
+        SlatesLook {
+            sockets: "places".into(),
+            offered: Some("tiles".into()),
+            slate: "slab".into(),
+            tablet: "tile".into(),
+            at: [-0.05, 0.0],
+            places: vec![[-0.03, 0.0], [0.0, 0.0], [0.03, 0.0]],
+            floor: 0.004,
+            socket_words: [0.029, 0.019],
+            face: 0.0018,
+            tablet_words: [0.026, 0.016],
+            ink: None,
+        }
+    }
+
+    fn position() -> Position {
+        serde_json::from_str(
+            r#"{"cells":{},"ext":{"view":{
+                "seats":{"2":{"places":[
+                    {"words":"Pay 4."},
+                    {"words":"Pay 6.","done":true,"tablet":{"title":"Hide","words":"It hides.","color":"blue"}}
+                ]}},
+                "tiles":{"pick-a":{"title":"A","words":"Does a.","color":"blue"},
+                         "pick-b":{"title":"B","words":"Does b."}}
+            }}}"#,
+        )
+        .unwrap()
+    }
+
+    fn sel(action: &str, gestures: &[(&str, &str)]) -> LegalSelection {
+        LegalSelection {
+            action: action.into(),
+            gestures: gestures
+                .iter()
+                .map(|(kind, value)| Gesture {
+                    kind: kind.to_string(),
+                    value: value.to_string(),
+                })
+                .collect(),
+            notation: action.into(),
+            ..Default::default()
+        }
+    }
+
+    fn turn(options: Vec<LegalSelection>) -> Turn {
+        let mut turn = Turn::new(2);
+        turn.answered(Selections {
+            seat: 2,
+            ply: 1,
+            made: vec![],
+            options,
+            complete: false,
+            may_end: false,
+            state: None,
+        });
+        turn
+    }
+
+    fn both() -> Vec<LegalSelection> {
+        vec![
+            sel("pick", &[("action", "pick-b")]),
+            sel("pick", &[("action", "pick-a")]),
+        ]
+    }
+
+    #[test]
+    fn a_turn_that_offers_only_the_views_tablets_is_a_tablet_for_each_in_its_order() {
+        let offered = offers(&look(), &position(), &turn(both()));
+        let titles: Vec<&str> = offered.iter().map(|o| o.tablet.title.as_str()).collect();
+        assert_eq!(titles, ["B", "A"]);
+        assert_eq!(offered[1].choice.value, "pick-a");
+        assert_eq!(offered[1].tablet.color, "blue");
+        assert_eq!(offered[0].tablet.words, "Does b.");
+    }
+
+    #[test]
+    fn a_turn_that_offers_anything_else_is_not_shown_as_tablets() {
+        let read = |options| offers(&look(), &position(), &turn(options));
+        let mut more = both();
+        more.push(sel("pass", &[("action", "pass")]));
+        assert!(read(more).is_empty(), "a choice with no tablet");
+        let mut more = both();
+        more.push(sel("a1", &[("pos", "a1")]));
+        assert!(read(more).is_empty(), "a click on the board");
+        assert!(read(vec![sel("a1", &[("pos", "a1")])]).is_empty());
+        // A look that names no list of them.
+        let bare = SlatesLook {
+            offered: None,
+            ..look()
+        };
+        assert!(offers(&bare, &position(), &turn(both())).is_empty());
+        // A turn waiting for the server.
+        let mut asking = turn(both());
+        asking.gesture(&Gesture {
+            kind: "action".into(),
+            value: "pick-a".into(),
+        });
+        assert!(offers(&look(), &position(), &asking).is_empty());
+    }
+
+    #[test]
+    fn words_lie_face_up_with_their_tops_away_from_the_reader() {
+        use bevy::mesh::VertexAttributeValues;
+        let mesh = words_mesh(Vec2::new(0.03, 0.02));
+        let Some(VertexAttributeValues::Float32x3(at)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+        else {
+            panic!("no positions");
+        };
+        let Some(VertexAttributeValues::Float32x2(uv)) = mesh.attribute(Mesh::ATTRIBUTE_UV_0)
+        else {
+            panic!("no texture coordinates");
+        };
+        let Some(bevy::mesh::Indices::U32(indices)) = mesh.indices() else {
+            panic!("no indices");
+        };
+        for corner in indices.chunks(3) {
+            let [a, b, c] = [0, 1, 2].map(|k| Vec3::from(at[corner[k] as usize]));
+            // Each triangle faces up, so it is drawn from above.
+            assert!((b - a).cross(c - a).y > 0.0);
+        }
+        // The picture's top (v = 0) is away from the reader (-z), its left (u = 0) at -x.
+        for (p, t) in at.iter().zip(uv) {
+            assert_eq!(p[2] < 0.0, t[1] == 0.0);
+            assert_eq!(p[0] < 0.0, t[0] == 0.0);
+            assert!((p[0].abs() - 0.015).abs() < 1e-6 && (p[2].abs() - 0.01).abs() < 1e-6);
+        }
+    }
+
+    #[test]
+    fn a_seats_places_show_their_words_or_the_tablet_in_them() {
+        let all = holds(&look(), &position(), 2);
+        assert_eq!(all.len(), 2);
+        assert_eq!((all[0].words.as_str(), &all[0].tablet), ("Pay 4.", &None));
+        let hide = all[1].tablet.as_ref().unwrap();
+        assert_eq!(
+            (hide.title.as_str(), hide.words.as_str()),
+            ("Hide", "It hides.")
+        );
+        assert_eq!(hide.color, "blue");
+        assert!(holds(&look(), &position(), 1).is_empty());
+    }
+
+    fn app() -> App {
+        let mut app = crate::spread::tests::app();
+        app.insert_resource(Appearances(vec![
+            Appearance::parse(
+                r#"
+                    games = ["t-slates"]
+                    [pieces.d]
+                    model = "models/ring.glb"
+                    [pieces.slab]
+                    model = "models/ring.glb"
+                    [pieces.tile]
+                    model = "models/ring.glb"
+                    [emblems.seats.green]
+                    base = "d"
+                    [slates]
+                    sockets = "places"
+                    offered = "tiles"
+                    slate = "slab"
+                    tablet = "tile"
+                    at = [-0.05, 0.0]
+                    places = [[-0.03, 0.0], [0.0, 0.0]]
+                    floor = 0.004
+                    socket_words = [0.029, 0.019]
+                    face = 0.0018
+                    tablet_words = [0.026, 0.016]
+                    "#,
+            )
+            .unwrap(),
+        ]))
+        .init_resource::<Under>()
+        .init_resource::<TableFeel>()
+        .add_plugins(SlatesPlugin);
+        app
+    }
+
+    fn info() -> GameInfo {
+        use crate::net::api::{Board, SeatDef};
+        GameInfo {
+            id: "t-slates".into(),
+            name: "A game".into(),
+            seats: ["green", "blue"]
+                .iter()
+                .zip(1..)
+                .map(|(color, seat)| SeatDef {
+                    seat,
+                    color: color.to_string(),
+                    label: format!("Seat of {color}"),
+                    colors: vec![],
+                })
+                .collect(),
+            board: Board {
+                kind: "grid".into(),
+                positions: vec![],
+                boards: vec![],
+                regions: Default::default(),
+            },
+            ..Default::default()
+        }
+    }
+
+    /// The game being played, this client in its second seat, which is on impulse.
+    fn watching(options: Vec<LegalSelection>) -> WatchStatus {
+        use crate::net::api::{Game, GameSeat, GameState};
+        let table = crate::table::Table::new(crate::net::session::Opened {
+            room_code: "AB12CD".into(),
+            info: info(),
+            game: Game {
+                game_def_id: "t-slates".into(),
+                status: "active".into(),
+                invite_url: String::new(),
+                clock: None,
+                impulse_deadline: String::new(),
+                server_time: String::new(),
+                move_time_seconds: None,
+                lobby: false,
+                host_seat: None,
+                reservations: vec![],
+                seats: ["green", "blue"]
+                    .iter()
+                    .zip(1..)
+                    .map(|(color, seat)| GameSeat {
+                        seat,
+                        color: color.to_string(),
+                        name: format!("p{seat}"),
+                        bot: String::new(),
+                        yours: seat == 2,
+                    })
+                    .collect(),
+            },
+            state: GameState {
+                status: "active".into(),
+                impulse_seat: Some(2),
+                state: position(),
+                ..Default::default()
+            },
+            bots: vec![],
+        });
+        let mut watch = WatchStatus::default();
+        watch.table = Some(table);
+        watch.turn = Some(turn(options));
+        watch
+    }
+
+    #[test]
+    fn the_tablets_offered_are_spread_until_one_is_chosen() {
+        let mut app = app();
+        app.update();
+        assert_eq!(shown(&mut app), (Display::None, 0));
+        *app.world_mut().resource_mut::<WatchStatus>() = watching(both());
+        app.update();
+        assert_eq!(shown(&mut app), (Display::Flex, 2));
+        let open = app.world().resource::<Open>().0.clone().unwrap();
+        assert_eq!(open.who, OFFERED);
+        assert_eq!(open.items[0].label, "B");
+        assert_eq!(open.items[0].hint, "Does b.");
+        assert!(matches!(app.world().resource::<Shown>(), Shown::Offered(o) if o.len() == 2));
+        // The choice made: the turn goes on without them.
+        let mut watch = app.world_mut().resource_mut::<WatchStatus>();
+        let choice = Gesture {
+            kind: "action".into(),
+            value: "pick-a".into(),
+        };
+        assert_ne!(
+            watch.turn.as_mut().unwrap().gesture(&choice),
+            Outcome::Ignored
+        );
+        app.update();
+        assert_eq!(shown(&mut app), (Display::None, 0));
+        assert_eq!(*app.world().resource::<Shown>(), Shown::Nothing);
+    }
+
+    #[test]
+    fn the_tablets_may_be_taken_away_to_look_at_the_table_for_this_turn() {
+        let mut app = app();
+        *app.world_mut().resource_mut::<WatchStatus>() = watching(both());
+        app.update();
+        app.world_mut().resource_mut::<Open>().0 = None;
+        app.world_mut().write_message(spread::Left(OFFERED));
+        app.update();
+        assert_eq!(shown(&mut app), (Display::None, 0));
+        app.update();
+        assert_eq!(shown(&mut app).0, Display::None, "for the rest of the turn");
+        app.world_mut().resource_mut::<WatchStatus>().turn = None;
+        app.update();
+        *app.world_mut().resource_mut::<WatchStatus>() = watching(both());
+        app.update();
+        assert_eq!(shown(&mut app), (Display::Flex, 2));
+    }
+
+    #[test]
+    fn a_slab_asked_for_is_shown_to_anybody_until_any_click() {
+        let mut app = app();
+        // Not this client's turn: nothing is offered, but a slab may be looked at.
+        let mut watch = watching(vec![]);
+        watch.turn = None;
+        *app.world_mut().resource_mut::<WatchStatus>() = watch;
+        app.world_mut().resource_mut::<Asked>().0 = Some(1);
+        app.update();
+        assert_eq!(shown(&mut app), (Display::Flex, 1));
+        let open = app.world().resource::<Open>().0.clone().unwrap();
+        assert_eq!((open.who, open.title.as_str()), (LOOKED, "Seat of green"));
+        assert!(open.any_click_ends);
+        assert_eq!(*app.world().resource::<Shown>(), Shown::Slate(1));
+        // Any click puts it back.
+        app.world_mut().resource_mut::<Open>().0 = None;
+        app.world_mut().write_message(spread::Left(LOOKED));
+        app.update();
+        assert_eq!(app.world().resource::<Asked>().0, None);
+        assert_eq!(*app.world().resource::<Shown>(), Shown::Nothing);
+        assert_eq!(shown(&mut app), (Display::None, 0));
+    }
+
+    #[test]
+    fn tablets_offered_take_the_window_from_a_slab_looked_at() {
+        let mut app = app();
+        app.world_mut().resource_mut::<Asked>().0 = Some(1);
+        let mut watch = watching(vec![]);
+        watch.turn = None;
+        *app.world_mut().resource_mut::<WatchStatus>() = watch;
+        app.update();
+        assert_eq!(
+            app.world().resource::<Open>().0.as_ref().unwrap().who,
+            LOOKED
+        );
+        app.world_mut().resource_mut::<WatchStatus>().turn = Some(turn(both()));
+        app.update();
+        assert_eq!(
+            app.world().resource::<Open>().0.as_ref().unwrap().who,
+            OFFERED
+        );
+        assert_eq!(app.world().resource::<Asked>().0, None);
+        assert!(matches!(app.world().resource::<Shown>(), Shown::Offered(_)));
+    }
+}

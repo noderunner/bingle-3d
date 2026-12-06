@@ -1478,6 +1478,37 @@ impl SeatDetail {
     }
 }
 
+/// A place on a seat's slab, as the view says (`Position::view_sockets`): its words, whether it
+/// is done, and the tablet lying in it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Socket {
+    pub words: String,
+    pub done: bool,
+    pub tablet: Option<Tablet>,
+}
+
+/// A tablet, as the view says: its title, its words, and the color word whose paint its rim
+/// is (empty for nobody's).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+pub struct Tablet {
+    pub title: String,
+    pub words: String,
+    pub color: String,
+}
+
+impl Tablet {
+    /// A tablet of the view, if this is one: it has a title or words.
+    fn read(value: &serde_json::Value) -> Option<Tablet> {
+        let text = |key: &str| value[key].as_str().unwrap_or_default().to_string();
+        let tablet = Tablet {
+            title: text("title"),
+            words: text("words"),
+            color: text("color"),
+        };
+        (!tablet.title.is_empty() || !tablet.words.is_empty()).then_some(tablet)
+    }
+}
+
 impl Position {
     /// How many the seat of color word `seat` has in its pool `pool`; 0 when it has none.
     pub fn count(&self, seat: &str, pool: &str) -> u32 {
@@ -1781,6 +1812,37 @@ impl Position {
         self.ext["view"]["seats"][seat.to_string()][list]
             .as_array()
             .map(|all| all.iter().filter_map(serde_json::Value::as_i64).collect())
+            .unwrap_or_default()
+    }
+
+    /// Seat `seat`'s places the view lists under a name of its own
+    /// (`ext.view.seats.<seat>.<list>`), in its order: each one's words, whether it is done,
+    /// and the tablet lying in it. Empty where it lists none.
+    pub fn view_sockets(&self, seat: u32, list: &str) -> Vec<Socket> {
+        self.ext["view"]["seats"][seat.to_string()][list]
+            .as_array()
+            .map(|all| {
+                all.iter()
+                    .map(|place| Socket {
+                        words: place["words"].as_str().unwrap_or_default().to_string(),
+                        done: place["done"].as_bool().unwrap_or(false),
+                        tablet: Tablet::read(&place["tablet"]),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// The tablets the view keeps in a map of its own (`ext.view.<map>`), by the value of the
+    /// choice each is chosen with. Empty where it has none.
+    pub fn view_tablets(&self, map: &str) -> BTreeMap<String, Tablet> {
+        self.ext["view"][map]
+            .as_object()
+            .map(|all| {
+                all.iter()
+                    .filter_map(|(key, tablet)| Some((key.clone(), Tablet::read(tablet)?)))
+                    .collect()
+            })
             .unwrap_or_default()
     }
 
@@ -3281,5 +3343,46 @@ mod tests {
         assert_eq!(p.choice_words("side-3"), None, "blank");
         assert_eq!(p.choice_words("side-4"), None);
         assert!(read(r#"{"cells":{}}"#).card_captions().is_empty());
+    }
+
+    #[test]
+    fn a_seats_places_and_the_tablets_a_choice_offers_are_read_from_the_view() {
+        let p: Position = serde_json::from_str(
+            r#"{"cells":{},"ext":{"view":{
+                "seats":{"2":{"places":[
+                    {"words":"Pay 4."},
+                    {"words":"Pay 6.","done":true,"tablet":{"title":"Hidden","words":"Before\nIt hides.","color":"blue"}},
+                    {"words":"Win.","done":true,"tablet":{}}
+                ]}},
+                "tiles":{"pick-a":{"title":"A","words":"a"},"pick-b":{"words":"b"},"odd":3}
+            }}}"#,
+        )
+        .unwrap();
+        let places = p.view_sockets(2, "places");
+        assert_eq!(places.len(), 3);
+        assert_eq!(
+            places[0],
+            Socket {
+                words: "Pay 4.".into(),
+                done: false,
+                tablet: None
+            }
+        );
+        let hidden = Tablet {
+            title: "Hidden".into(),
+            words: "Before\nIt hides.".into(),
+            color: "blue".into(),
+        };
+        assert!(places[1].done);
+        assert_eq!(places[1].tablet.as_ref(), Some(&hidden));
+        // A tablet with nothing on it is none.
+        assert!(places[2].done && places[2].tablet.is_none());
+        assert!(p.view_sockets(1, "places").is_empty());
+        assert!(p.view_sockets(2, "absent").is_empty());
+        let tiles = p.view_tablets("tiles");
+        assert_eq!(tiles.keys().collect::<Vec<_>>(), ["pick-a", "pick-b"]);
+        assert_eq!(tiles["pick-b"].title, "");
+        assert_eq!(tiles["pick-a"].color, "");
+        assert!(p.view_tablets("absent").is_empty());
     }
 }

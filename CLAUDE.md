@@ -528,14 +528,17 @@ A game's own rules and its players' words keep their terms.
   `places` and `fit` have no Bevy systems in them. **Which way a wheel runs, and what shows
   it, is the look's**: nothing here reads a choice's name.
 - `src/spread.rs`: things of the table shown large over the darkened window, side by side,
-  to be looked at or chosen among: the wheels, a pile of `tallies.rs`. **It knows neither**:
+  to be looked at or chosen among: the wheels, a pile of `tallies.rs`, a slab of `slates.rs`
+  or the tablets a choice offers. **It knows none of them**:
   whoever has something to show says so in `Open` (its words, how many, the paint the one
   pointed at is lit in, a button to leave by or `any_click_ends`), the board lays the things
-  on a `Stage` under itself on a render layer of their own (`LAYER`; a `Model` for each,
+  on a `Stage` under itself on a render layer of their own (`LAYER`; a `Model` for each; the
+  stage's `wide` makes each share wider than deep, for a slab;
   `board::show_spread`), a camera here draws that into a see-through picture
   (`scene::light_overlay`) shown over the scrim, and the pointer over one lifts it and lights
-  the ground under it. What the player did comes back as `Picked` and `Left`, with the
-  opener's name. One at a time: whoever opens one runs in `Waited` or after it, before
+  the ground under it. An item whose label is already on it (`on_it`) has no words under it;
+  the card of words still says them. What the player did comes back as `Picked` and `Left`,
+  with the opener's name. One at a time: whoever opens one runs in `Waited` or after it, before
   `Draw`, and the wheels come first. `centre` and `tile` have no Bevy systems in them.
 - `src/tallies.rs`: what each seat has, counted on the table beside its emblem, for a game
   whose look has `[tallies]` (format 23) and `[emblems]`: a counter of the view
@@ -556,6 +559,25 @@ A game's own rules and its players' words keep their terms.
   holds after them, labelled. The board lays the pieces (`board::lay_tallies`, `show_tallies`, `lay_looked`);
   `figures`, `lies`, `heap`, `worths`, `faces` and `within` have no Bevy systems in them. **Which counters,
   and what stands for them, is the look's**: nothing here reads a counter's name.
+- `src/slates.rs`: a slab beside each seat's emblem with places cut in it, for a game whose
+  look has `[slates]` (format 25) and `[emblems]`: in each place the view's words for it
+  (`Position::view_sockets`), and where the view says, a tablet lying in it, its rim in the
+  paint of the color the view gives it and its title and words on its face. A click on a slab
+  shows it large to anybody (`spread.rs`, any click puts it back). **Tablets a choice offers**
+  (the look's `offered`: `Position::view_tablets`, by the value of the action each is chosen
+  with), while they are all the turn offers and no click on the board is, stand large over the
+  window; a click on one makes its choice as its button would (`play::gesture`: the move is
+  sent by *Submit*), and *Look at the table first* takes them away for the turn. The board
+  lays the slab and its places (`board::lay_slate`, `show_slates`, which lays a place again
+  only when what it holds changes: `Holds`) and what is spread (`lay_slates`, each turned
+  about x by `spread::TILT` to face the camera). `offers` and `words_mesh` have no Bevy
+  systems in them. **What a place or a tablet means is the view's**: nothing here reads one.
+- `src/inscriptions.rs`: words written on things on the table, in the interface's typeface,
+  any length and any letters (the engraved glyphs of `coordinates.rs` are figures and small
+  letters): a camera draws a node of the words into an image for a few frames and goes, a few
+  a frame (`AT_ONCE`), and the image is kept, with the see-through material that shows it, by
+  the inscription (`Inscriptions::material`). `fit` reckons the title's size and the words'
+  from how many characters there are; it has no Bevy systems in it.
 - `src/board.rs`: the watched game's board and pieces, from the game definition's board kind and
   layout coordinates and the position's cells; names no game. Each kind of piece is its
   appearance's model, or the generic stone: stood by the model's foot, and what is on it in a

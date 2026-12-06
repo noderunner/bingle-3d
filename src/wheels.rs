@@ -237,6 +237,7 @@ fn follow(
             .map(|wheel| Item {
                 label: wheel.label.clone(),
                 hint: wheel.hint.clone(),
+                ..default()
             })
             .collect(),
         paint,

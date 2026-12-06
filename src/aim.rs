@@ -200,10 +200,12 @@ pub(crate) fn centre_on_pointer(
 }
 
 /// Hides every panel, each frame (a panel may be made at any time), while `--no-panels` says.
-fn hide_panels(
-    no: Res<NoPanels>,
-    mut panels: Query<&mut Visibility, (With<Node>, Without<ChildOf>)>,
-) {
+/// A node at the top of the window's interface, not one drawn into a picture of its own.
+type Panel = (With<Node>, Without<ChildOf>, Without<UiTargetCamera>);
+
+/// Hides every panel: each node at the top of the window's interface. A node drawn into a
+/// picture of its own (`UiTargetCamera`: words on a tablet, `inscriptions.rs`) is no panel.
+fn hide_panels(no: Res<NoPanels>, mut panels: Query<&mut Visibility, Panel>) {
     if !no.0 {
         return;
     }
@@ -278,11 +280,18 @@ mod tests {
             .spawn((Node::default(), Visibility::Visible, ChildOf(panel)))
             .id();
         let piece = app.world_mut().spawn(Visibility::Visible).id();
+        let camera = app.world_mut().spawn_empty().id();
+        let drawn = app
+            .world_mut()
+            .spawn((Node::default(), Visibility::Visible, UiTargetCamera(camera)))
+            .id();
         app.update();
         let seen = |e: Entity| *app.world().get::<Visibility>(e).unwrap();
         assert_eq!(seen(panel), Visibility::Hidden);
         // What is inside a panel is hidden with it, and keeps its own.
         assert_eq!(seen(inside), Visibility::Visible);
         assert_eq!(seen(piece), Visibility::Visible);
+        // Words drawn into a picture of their own are no panel.
+        assert_eq!(seen(drawn), Visibility::Visible);
     }
 }
