@@ -231,7 +231,8 @@ use crate::net::api::SeatDef;
 /// - 26: `[play] asked` (2026-12-06): a client that reads only 25 would refuse the key.
 /// - 27: `[card] frame` (2026-12-06): a client that reads only 26 would refuse the key.
 /// - 28: `[captives]` (2026-12-06): a client that reads only 27 would refuse the key.
-pub const FORMAT: u32 = 28;
+/// - 29: a tint's `glow` (2026-12-06): a client that reads only 28 would refuse the key.
+pub const FORMAT: u32 = 29;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -1244,13 +1245,16 @@ pub struct PileLook {
 }
 
 /// How a position the view tints with one key is drawn: a piece of the file's laid on it (a
-/// tile, nobody's), or a stamp of a material on it, `size` of the pitch across.
+/// tile, nobody's), or a stamp of a material on it, `size` of the pitch across; and whether the
+/// piece standing there glows, in `glow` (sRGB, as a material's `tint`), as a piece a click
+/// picks glows red (format 29: the piece that leads the others the move carries along).
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TintLook {
     pub piece: Option<String>,
     pub stamp: Option<String>,
     pub size: Option<f32>,
+    pub glow: Option<[f32; 3]>,
 }
 
 /// How a badge the view marks a position with is drawn: a piece of the file's, nobody's (a
@@ -2370,13 +2374,24 @@ impl Appearance {
                 (None, Some(name)) if !self.materials.contains_key(name) => {
                     out.push(format!("tint {key}: no material {name}"));
                 }
-                (Some(_), Some(_)) | (None, None) => {
+                (Some(_), Some(_)) => {
                     out.push(format!("tint {key}: a piece or a stamp"));
+                }
+                (None, None) if tint.glow.is_none() => {
+                    out.push(format!("tint {key}: a piece, a stamp or a glow"));
                 }
                 _ => {}
             }
             if tint.size.is_some_and(|s| !(0.05..=1.0).contains(&s)) {
                 out.push(format!("tint {key}: a size from 0.05 to 1"));
+            }
+            if tint
+                .glow
+                .is_some_and(|g| g.iter().any(|c| !(0.0..=1.0).contains(c)) || g == [0.0; 3])
+            {
+                out.push(format!(
+                    "tint {key}: a glow of three numbers from 0 to 1, not black"
+                ));
             }
         }
         for (key, badge) in &self.badges {
@@ -3947,6 +3962,32 @@ mod tests {
         assert!(
             look("{ material = \"chalk\" }").is_err(),
             "a mark is somewhere"
+        );
+    }
+
+    #[test]
+    fn a_tint_may_glow_on_the_piece_standing_there() {
+        let a = Appearance::parse(
+            "games = [\"t\"]\n[tints.lead]\nstamp = \"wet\"\nglow = [0.2, 0.4, 0.8]\n\
+             [materials.wet]\ntint = [0.5, 0.7, 0.9]\n[tints.alone]\nglow = [1.0, 1.0, 0.0]\n",
+        )
+        .unwrap();
+        assert_eq!(a.tints["lead"].glow, Some([0.2, 0.4, 0.8]));
+        assert!(a.problems().is_empty(), "{:?}", a.problems());
+        for bad in ["[1.2, 0.0, 0.0]", "[0.0, 0.0, 0.0]"] {
+            let b =
+                Appearance::parse(&format!("games = [\"t\"]\n[tints.x]\nglow = {bad}\n")).unwrap();
+            assert!(
+                b.problems().iter().any(|p| p.contains("glow")),
+                "{bad}: {:?}",
+                b.problems()
+            );
+        }
+        let none = Appearance::parse("games = [\"t\"]\n[tints.x]\nsize = 0.5\n").unwrap();
+        assert!(
+            none.problems()
+                .iter()
+                .any(|p| p.contains("a piece, a stamp or a glow"))
         );
     }
 
