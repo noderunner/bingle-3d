@@ -104,6 +104,12 @@
 //!   middle of it, both pieces of this file, drawn `size` times as large as they are; while
 //!   it is a seat's impulse, light in its paint rises round its own (`light`: how far out), so
 //!   who is to play is read off the board's edge;
+//! - `tallies`: what each seat has, counted on the table beside its emblem (`tallies.rs`):
+//!   `counters`, each a counter of the view as a piece with its number beside it (`counter`,
+//!   `piece`, `at`, `number`); `piles`, each a counter as that many of a piece in stacks
+//!   (`counter`, `piece`, `at`, `most` in a stack), which the seat that holds them may look
+//!   at when the view says what each is worth (`values`, and `faces`, the piece for each
+//!   worth); `figures`, how large the numbers are.
 //! - `wheels`: a choice among orders the seats may play in, shown as a wheel for each
 //!   (`wheels.rs`): `order`, the view's map of the orders, by the choice's value; for each of
 //!   the `choices` its `base`, a piece of this file, and the `way` its order runs round it;
@@ -194,7 +200,9 @@ use crate::net::api::SeatDef;
 /// - 21: `[board] material`, a margin of up to 6, and `[emblems]` (2026-12-05): a client that
 ///   reads only 20 would refuse the keys.
 /// - 22: `[wheels]` (2026-12-05): a client that reads only 21 would refuse the key.
-pub const FORMAT: u32 = 22;
+/// - 23: `[tallies]`, and a material's `shading = "flame"` (2026-12-05): a client that reads
+///   only 22 would refuse them.
+pub const FORMAT: u32 = 23;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -271,6 +279,8 @@ pub struct Appearance {
     pub emblems: Option<EmblemsLook>,
     /// A choice among orders the seats may play in, shown as a wheel for each (`wheels.rs`).
     pub wheels: Option<WheelsLook>,
+    /// What each seat has, counted beside its emblem (`tallies.rs`).
+    pub tallies: Option<TalliesLook>,
     /// A card of icons for the actions a seat may take (`action_panel.rs`).
     pub action_panel: Option<ActionPanelLook>,
     /// A battle the view describes, shown while it is fought (`battle.rs`).
@@ -595,6 +605,157 @@ impl WheelsLook {
             }
         }
         out
+    }
+}
+
+/// What each seat has, counted on the table beside its emblem (`tallies.rs`), for a game whose
+/// look has `[emblems]`: counters of the view (`ext.view.seats.<seat>.counters`), each as a
+/// piece of the look with its number beside it, or as that many of a piece in stacks. Where
+/// each lies is said from the emblem's middle as its seat sees it, in metres at the size of
+/// the emblem's base's model (as an emblem's `light` is): how far to the seat's right, and how
+/// far towards the seat. What lies beyond the board's edge lies on the table.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TalliesLook {
+    /// The counters shown as a piece and a number.
+    #[serde(default)]
+    pub counters: Vec<TallyLook>,
+    /// The counters shown as that many of a piece, in stacks.
+    #[serde(default)]
+    pub piles: Vec<StacksLook>,
+    /// How large a number's figures are: the side of a figure's cell (its figures a little
+    /// over half that high), in the same metres. [`FIGURES`] without.
+    pub figures: Option<f32>,
+}
+
+/// A counter shown as a piece and its number (`TalliesLook::counters`).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TallyLook {
+    /// The view's counter of the seat, by its id.
+    pub counter: String,
+    /// The piece that stands for it: its id in `pieces`. Nobody's: it wears its own material.
+    pub piece: String,
+    /// Where the piece stands, from the emblem's middle: to the seat's right, towards the seat.
+    pub at: [f32; 2],
+    /// Where its number is, from the piece, the same way. Just to the piece's right without.
+    pub number: Option<[f32; 2]>,
+}
+
+/// A counter shown as that many of a piece, in stacks side by side (`TalliesLook::piles`).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StacksLook {
+    /// The view's counter of the seat, by its id: how many the seat has.
+    pub counter: String,
+    /// The piece each is, as it lies there: its id in `pieces`.
+    pub piece: String,
+    /// Where the first stack lies, from the emblem's middle: to the seat's right, towards the
+    /// seat. The next is to its right.
+    pub at: [f32; 2],
+    /// The most in one stack ([`STACK`] without; from 1 to [`STACK_MOST`]).
+    pub most: Option<u32>,
+    /// Where the view says what each is worth, for the seat that may know
+    /// (`ext.view.seats.<seat>.<values>`, a list of numbers, one for each): a seat's own are
+    /// then looked at with a click on them, each shown as the piece `faces` gives its worth.
+    pub values: Option<String>,
+    /// The piece one of each worth is shown as when looked at, by the worth: its id in
+    /// `pieces`. One whose worth is not named is shown as it lies.
+    #[serde(default)]
+    pub faces: BTreeMap<String, String>,
+}
+
+/// How large a number of a tally is when its look does not say, and what a look may say
+/// (`TalliesLook::figures`), in metres at the size of the emblem's base's model.
+pub const FIGURES: f32 = 0.012;
+pub const FIGURES_SIZES: std::ops::RangeInclusive<f32> = 0.002..=0.1;
+
+/// The most of a pile in one stack when its look does not say, and the most it may say.
+pub const STACK: u32 = 3;
+pub const STACK_MOST: u32 = 12;
+
+impl TalliesLook {
+    /// How large a number's cell is, in metres at the size of the emblem's base's model.
+    pub fn figures(&self) -> f32 {
+        match self.figures {
+            Some(size) if size.is_finite() => {
+                size.clamp(*FIGURES_SIZES.start(), *FIGURES_SIZES.end())
+            }
+            _ => FIGURES,
+        }
+    }
+
+    fn problems(&self, pieces: &BTreeMap<String, PieceLook>, emblems: bool) -> Vec<String> {
+        let mut out = Vec::new();
+        if !emblems {
+            out.push("tallies: they lie beside the seats' emblems, and there are none".into());
+        }
+        if self.counters.is_empty() && self.piles.is_empty() {
+            out.push("tallies: nothing to count".into());
+        }
+        if self
+            .figures
+            .is_some_and(|s| !(s.is_finite() && FIGURES_SIZES.contains(&s)))
+        {
+            out.push(format!(
+                "tallies: figures from {} to {}",
+                FIGURES_SIZES.start(),
+                FIGURES_SIZES.end()
+            ));
+        }
+        let placed = |at: &[f32; 2]| at.iter().all(|x| x.is_finite() && x.abs() <= 1.0);
+        for tally in &self.counters {
+            let counter = &tally.counter;
+            if counter.is_empty() {
+                out.push("tallies: a counter has no id".into());
+            }
+            if !pieces.contains_key(&tally.piece) {
+                out.push(format!("tallies: no piece {} for {counter}", tally.piece));
+            }
+            if !placed(&tally.at) || tally.number.as_ref().is_some_and(|n| !placed(n)) {
+                out.push(format!("tallies: {counter} is placed within a metre"));
+            }
+        }
+        for pile in &self.piles {
+            let counter = &pile.counter;
+            if counter.is_empty() {
+                out.push("tallies: a pile has no counter".into());
+            }
+            if !pieces.contains_key(&pile.piece) {
+                out.push(format!("tallies: no piece {} for {counter}", pile.piece));
+            }
+            if !placed(&pile.at) {
+                out.push(format!("tallies: {counter} is placed within a metre"));
+            }
+            if pile.most.is_some_and(|m| !(1..=STACK_MOST).contains(&m)) {
+                out.push(format!(
+                    "tallies: from 1 to {STACK_MOST} of {counter} in a stack"
+                ));
+            }
+            if pile.values.as_ref().is_some_and(String::is_empty) {
+                out.push(format!(
+                    "tallies: values names the view's list for {counter}"
+                ));
+            }
+            if pile.values.is_none() && !pile.faces.is_empty() {
+                out.push(format!("tallies: faces for {counter} need values"));
+            }
+            for (worth, id) in &pile.faces {
+                if !pieces.contains_key(id) {
+                    out.push(format!(
+                        "tallies: no piece {id} for {counter} worth {worth}"
+                    ));
+                }
+            }
+        }
+        out
+    }
+}
+
+impl StacksLook {
+    /// The most in one stack.
+    pub fn stack(&self) -> usize {
+        self.most.unwrap_or(STACK).clamp(1, STACK_MOST) as usize
     }
 }
 
@@ -1911,6 +2072,9 @@ impl Appearance {
         }
         if let Some(emblems) = &self.emblems {
             out.extend(emblems.problems(&self.pieces));
+        }
+        if let Some(tallies) = &self.tallies {
+            out.extend(tallies.problems(&self.pieces, self.emblems.is_some()));
         }
         if let Some(wheels) = &self.wheels {
             out.extend(wheels.problems(&self.pieces));
@@ -3976,8 +4140,116 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn what_each_seat_has_may_be_counted_beside_its_emblem() {
+        let a = Appearance::parse(
+            r#"
+            format = 23
+            games = ["g"]
+            [pieces.dais]
+            model = "models/ring.glb"
+            [pieces.lamp]
+            model = "models/stone.glb"
+            [pieces.coin]
+            model = "models/stone.glb"
+            [materials.fire]
+            tint = [0.1, 0.0, 0.2]
+            glow = [0.4, 0.1, 0.9]
+            shading = "flame"
+            [emblems.seats.green]
+            base = "dais"
+            [tallies]
+            figures = 0.01
+            [[tallies.counters]]
+            counter = "gold"
+            piece = "lamp"
+            at = [0.03, -0.01]
+            [[tallies.counters]]
+            counter = "salt"
+            piece = "lamp"
+            at = [0.03, 0.0]
+            number = [0.02, 0.0]
+            [[tallies.piles]]
+            counter = "coins"
+            piece = "coin"
+            at = [0.03, 0.02]
+            most = 2
+            values = "worth"
+            faces = { 2 = "coin" }
+            [[tallies.piles]]
+            counter = "shells"
+            piece = "coin"
+            at = [0.06, 0.02]
+            "#,
+        )
+        .unwrap();
+        assert!(a.problems().is_empty(), "{:?}", a.problems());
+        assert!(a.materials["fire"].burns());
+        let tallies = a.tallies.as_ref().unwrap();
+        assert_eq!(tallies.figures(), 0.01);
+        let counters: Vec<&str> = tallies
+            .counters
+            .iter()
+            .map(|c| c.counter.as_str())
+            .collect();
+        assert_eq!(counters, ["gold", "salt"]);
+        assert_eq!(tallies.counters[0].at, [0.03, -0.01]);
+        assert_eq!(tallies.counters[0].number, None);
+        assert_eq!(tallies.counters[1].number, Some([0.02, 0.0]));
+        let coins = &tallies.piles[0];
+        assert_eq!((coins.stack(), coins.values.as_deref()), (2, Some("worth")));
+        assert_eq!(coins.faces["2"], "coin");
+        // What a look does not say: three to a stack, never looked at, figures of our own.
+        let shells = &tallies.piles[1];
+        assert_eq!(
+            (shells.stack(), shells.values.as_deref()),
+            (STACK as usize, None)
+        );
+        assert_eq!(TalliesLook::default().figures(), FIGURES);
+        // Mistakes: no emblems to lie beside, nothing counted, pieces the file has not,
+        // places a metre off, a stack of none, faces with no list of worths.
+        let wrong = Appearance::parse(
+            r#"
+            games = ["g"]
+            [tallies]
+            figures = 5.0
+            [[tallies.counters]]
+            counter = ""
+            piece = "nothing"
+            at = [3.0, 0.0]
+            [[tallies.piles]]
+            counter = "coins"
+            piece = "nowhere"
+            at = [0.0, 0.0]
+            most = 0
+            faces = { 1 = "absent" }
+            "#,
+        )
+        .unwrap();
+        let problems = wrong.problems();
+        for said in [
+            "tallies: they lie beside the seats' emblems, and there are none",
+            "tallies: figures from 0.002 to 0.1",
+            "tallies: a counter has no id",
+            "tallies: no piece nothing for ",
+            "tallies:  is placed within a metre",
+            "tallies: no piece nowhere for coins",
+            "tallies: from 1 to 12 of coins in a stack",
+            "tallies: faces for coins need values",
+            "tallies: no piece absent for coins worth 1",
+        ] {
+            assert!(problems.iter().any(|p| p == said), "{said}: {problems:?}");
+        }
+        assert_eq!(problems.len(), 9, "{problems:?}");
+        let empty = Appearance::parse(
+            "games = [\"g\"]\n[pieces.d]\nmodel = \"models/ring.glb\"\n\
+             [emblems.seats.green]\nbase = \"d\"\n[tallies]",
+        );
+        assert_eq!(empty.unwrap().problems(), ["tallies: nothing to count"]);
         // A look written for the last format cannot say any of it.
-        assert!(Appearance::parse("format = 23\ngames = [\"g\"]").is_err());
+        assert!(Appearance::parse("format = 24\ngames = [\"g\"]").is_err());
     }
 
     #[test]

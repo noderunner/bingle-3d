@@ -126,7 +126,9 @@ pub struct MaterialSpec {
     /// How light falls on it, when not as on anything else: `toon`, flat as a cel is inked (the
     /// sun's light on it in a few hard bands, its shadows and the room's light still on it, and
     /// no shine: `toon.rs`), or `unlit`, exactly its color whatever the light (and so as if
-    /// pasted on, since no shadow falls on it either).
+    /// pasted on, since no shadow falls on it either), or `flame`, a flame that burns: its
+    /// `tint` the dark body of it and its `glow` the light licking up it, on a mesh made to be
+    /// one (`flame.rs`).
     pub shading: Option<Shading>,
     /// A toon material's bands of light (`toon::BANDS_LEAST` to `BANDS_MOST`; `BANDS` when it
     /// does not say), and how much of the sun's light the darkest has (0 to 1; `SHADE`).
@@ -140,6 +142,7 @@ pub struct MaterialSpec {
 pub enum Shading {
     Toon,
     Unlit,
+    Flame,
 }
 
 impl MaterialSpec {
@@ -200,6 +203,11 @@ impl MaterialSpec {
                 self.shade.unwrap_or(crate::toon::SHADE),
             )
         })
+    }
+
+    /// Whether it is a flame that burns (`flame.rs`).
+    pub fn burns(&self) -> bool {
+        self.shading == Some(Shading::Flame)
     }
 
     /// The same, with `board` for a wood replaced by the board's wood, and `contrast` by the

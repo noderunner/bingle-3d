@@ -82,6 +82,7 @@ mod rig;
 #[cfg_attr(not(feature = "vr"), allow(dead_code))]
 mod ray_pointer;
 // Signing is the release tool's (`tools/release-sign` includes the file): the client only checks.
+mod flame;
 #[allow(dead_code)]
 mod release_signature;
 mod run_limit;
@@ -96,8 +97,10 @@ mod sign_in;
 mod since_marks;
 mod slab;
 mod sounds;
+mod spread;
 mod supply;
 mod table;
+mod tallies;
 mod test_hand;
 mod textures;
 mod tints;
@@ -391,13 +394,15 @@ fn main() -> AppExit {
                 since_marks::SinceMarksPlugin,
                 counts::CountsPlugin,
                 portal::PortalPlugin,
-                toon::ToonPlugin,
+                (toon::ToonPlugin, flame::FlamePlugin),
                 rig::RigPlugin,
                 (
                     outline::OutlinePlugin,
                     aura::AuraPlugin,
                     emblems::EmblemsPlugin,
                     wheels::WheelsPlugin,
+                    spread::SpreadPlugin,
+                    tallies::TalliesPlugin,
                 ),
             ),
             sounds::SoundsPlugin {
