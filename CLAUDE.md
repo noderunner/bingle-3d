@@ -259,8 +259,8 @@ A game's own rules and its players' words keep their terms.
   time while no game is open, from the server's sample (`sample`: a card game's `sample_view`,
   else `preview`, else `start`; none made up), laid as the table lays it
   (`board::lay_picture`, `card_table::lay_picture`: a root that is no `BoardRoot` or
-  `CardRoot`) on a render layer of its own, framed from the player's side (`frame`) into an
-  image; the camera, its sun and the board go once it has settled. A picture drawn is kept on
+  `CardRoot`) on a render layer of its own, framed from the player's side (`frame`: the whole board, or only its
+  pieces where the look says `[card] frame = "pieces"`) into an image; the camera, its sun and the board go once it has settled. A picture drawn is kept on
   disk and shown from there at the next start (`src/kept_pictures.rs`: its key, its file, its
   folder, no Bevy systems). **Whatever a picture comes to depend on goes into
   `kept_pictures::Facts`** (or is in the game's definition), else a kept one is wrong. Two

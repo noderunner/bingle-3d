@@ -52,6 +52,8 @@
 //!   image under `pictures/`), for a game the client does not draw one of (`card_pictures.rs`:
 //!   the server sends nothing to draw it from, or the look is a server's and only its picture
 //!   has been fetched yet); a game with neither has a blank space there;
+//! - `card.frame`: what the picture the client draws frames: the whole `board` (the default),
+//!   or only the sample's `pieces`, close, for a game whose sample is a few pieces to show;
 //! - `tints.<key>`: how a position the view tints with a key of the game's legend is drawn
 //!   (`tints.rs`): a `piece` of this file laid on it (a tile), or a `stamp` of a material
 //!   printed on it. A key without one is not drawn;
@@ -223,7 +225,8 @@ use crate::net::api::SeatDef;
 ///   client that reads only 23 would refuse the key.
 /// - 25: `[slates]` (2026-12-06): a client that reads only 24 would refuse the key.
 /// - 26: `[play] asked` (2026-12-06): a client that reads only 25 would refuse the key.
-pub const FORMAT: u32 = 26;
+/// - 27: `[card] frame` (2026-12-06): a client that reads only 26 would refuse the key.
+pub const FORMAT: u32 = 27;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -1389,6 +1392,18 @@ pub struct CardLook {
     /// none (`card_pictures.rs`).
     #[serde(default)]
     pub pictures: BTreeMap<String, String>,
+    /// What the picture the client draws frames (`board::lay_picture`).
+    #[serde(default)]
+    pub frame: CardFrame,
+}
+
+/// What a game's card picture frames: the whole board, or only the pieces of its sample.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CardFrame {
+    #[default]
+    Board,
+    Pieces,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
@@ -2548,6 +2563,17 @@ impl Plugin for AppearancePlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_card_picture_frames_the_board_unless_the_look_says_its_pieces() {
+        let card = |text: &str| Appearance::parse(text).unwrap().card.frame;
+        assert_eq!(card("games = [\"t\"]"), CardFrame::Board);
+        assert_eq!(
+            card("format = 27\ngames = [\"t\"]\n[card]\nframe = \"pieces\"\n"),
+            CardFrame::Pieces
+        );
+        assert!(Appearance::parse("games = [\"t\"]\n[card]\nframe = \"stones\"\n").is_err());
+    }
 
     #[test]
     fn every_built_in_appearance_reads_and_names_only_what_it_has() {
@@ -4454,8 +4480,8 @@ mod tests {
              [emblems.seats.green]\nbase = \"d\"\n[tallies]",
         );
         assert_eq!(empty.unwrap().problems(), ["tallies: nothing to count"]);
-        // A look written for the last format cannot say any of it.
-        assert!(Appearance::parse("format = 27\ngames = [\"g\"]").is_err());
+        // A look written for a format past this client's is refused.
+        assert!(Appearance::parse(&format!("format = {}\ngames = [\"g\"]", FORMAT + 1)).is_err());
     }
 
     #[test]
