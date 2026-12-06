@@ -84,6 +84,13 @@ const SCRIM: Color = Color::srgba(0.0, 0.0, 0.0, 0.86);
 #[derive(Resource, Debug, Default, PartialEq)]
 pub struct Open(pub Option<Spread>);
 
+impl Open {
+    /// Whether something is spread: the overlay shows.
+    pub fn shown(&self) -> bool {
+        self.0.as_ref().is_some_and(|s| !s.items.is_empty())
+    }
+}
+
 /// A spread: whose it is (a name of the module's own, which [`Picked`] and [`Left`] say
 /// again), the words over it, the things in their order, the paint the one pointed at is lit
 /// in, the words of a button under them that takes them away (none without), and whether any
@@ -148,7 +155,7 @@ pub fn tile(count: usize) -> u32 {
 
 /// The whole overlay: the darkened window and what stands on it.
 #[derive(Component)]
-struct Overlay;
+pub struct Overlay;
 
 /// A thing's button, by its place among those shown.
 #[derive(Component)]

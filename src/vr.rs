@@ -353,9 +353,11 @@ mod headset {
     use crate::play;
     use crate::ray_pointer::{self, RayPointer, RayPointerPlugin};
     use crate::scene::Headset;
+    use crate::spread::Open;
     use crate::vr_keyboard::VrKeyboardPlugin;
     use crate::vr_panels::{
-        EscapePanel, InHeadset, MenuPanel, SitAgain, VrMenu, VrPanelsPlugin, place_in_front,
+        EscapePanel, InHeadset, MenuPanel, SitAgain, SpreadPanel, VrMenu, VrPanelsPlugin,
+        place_in_front,
     };
     use bevy::app::PluginGroupBuilder;
     use bevy::render::pipelined_rendering::PipelinedRenderingPlugin;
@@ -438,7 +440,10 @@ mod headset {
                 )
                     .run_if(openxr_session_running),
             )
-            .add_systems(Update, (report_state, take_seat, place_escape_menu));
+            .add_systems(
+                Update,
+                (report_state, take_seat, place_escape_menu, place_spread),
+            );
         }
     }
 
@@ -823,6 +828,40 @@ mod headset {
         mut panels: EscapePanels,
     ) {
         if !escape.is_changed() || !escape.open {
+            return;
+        }
+        if let (Some(head), Ok(root)) = (head_in_room(eyes.iter()), roots.single()) {
+            let head = root.mul_transform(head);
+            for mut panel in &mut panels {
+                *panel = place_in_front(head);
+            }
+        }
+    }
+
+    type SpreadPanels<'w, 's> = Query<
+        'w,
+        's,
+        &'static mut Transform,
+        (
+            With<SpreadPanel>,
+            Without<XrCamera>,
+            Without<XrTrackingRoot>,
+        ),
+    >;
+
+    /// What is spread opens in front of the player, as the escape menu does: each time
+    /// something is spread where nothing was.
+    fn place_spread(
+        open: Option<Res<Open>>,
+        mut was: Local<bool>,
+        eyes: Query<&Transform, With<XrCamera>>,
+        roots: Query<&Transform, (With<XrTrackingRoot>, Without<XrCamera>)>,
+        mut panels: SpreadPanels,
+    ) {
+        let shown = open.is_some_and(|o| o.shown());
+        let opened = shown && !*was;
+        *was = shown;
+        if !opened {
             return;
         }
         if let (Some(head), Ok(root)) = (head_in_room(eyes.iter()), roots.single()) {
