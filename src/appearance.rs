@@ -136,6 +136,12 @@
 //!   where its selection goes, which glows red; and the kinds of piece each action's selections
 //!   are against where they name none (`against`: by a selection's `action`). Without the
 //!   action there, any of the color's pieces.
+//! - `action_panel.offer`: a sacrifice. The selections that offer up one of the seat's own
+//!   pieces where it stands (`choose`: by a selection's `action`, its piece at its `from`),
+//!   each made by a click on one of them, which glows; a piece offered stays on the board and
+//!   plays its `offers` moment, then goes round in its `offered` one. The choices that take
+//!   every piece offered off the board (`take`), which the player makes even when nothing else
+//!   may be chosen (a tile with the choice's label).
 //! - `battle`: a battle the view describes, shown while it is fought (`battle.rs`): the
 //!   view's battle (`view`), the card's heading (`title`), the battle's `parts` in order and
 //!   how each is said, the part the dice are rolled in (`roll`), what a die's `faces` mean,
@@ -203,7 +209,9 @@ use crate::net::api::SeatDef;
 /// - 22: `[wheels]` (2026-12-05): a client that reads only 21 would refuse the key.
 /// - 23: `[tallies]`, and a material's `shading = "flame"` (2026-12-05): a client that reads
 ///   only 22 would refuse them.
-pub const FORMAT: u32 = 23;
+/// - 24: an action panel's `offer`, and the moments `offers` and `offered` (2026-12-05): a
+///   client that reads only 23 would refuse the key.
+pub const FORMAT: u32 = 24;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -826,6 +834,23 @@ pub struct ActionPanelLook {
     /// makes a choice of `picks`. Without the action here, any of them.
     #[serde(default)]
     pub against: BTreeMap<String, Vec<String>>,
+    /// A sacrifice: the seat's own pieces offered up, then taken off the board together.
+    pub offer: Option<OfferLook>,
+}
+
+/// A sacrifice (`picks.rs`, `play::Turn::offered`): the selections that offer up one of the
+/// seat's own pieces, by a selection's `action` (`choose`: its piece where it stands, its
+/// `from`), and the choices that take every piece offered so far off the board, by their value
+/// (`take`). A piece offered is chosen by a click on it, and stays on the board, playing its
+/// `offers` moment and then its `offered` one, until a choice of `take` is made: the player
+/// makes that choice, never the client for them, even when nothing else may be chosen.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OfferLook {
+    #[serde(default)]
+    pub choose: Vec<String>,
+    #[serde(default)]
+    pub take: Vec<String>,
 }
 
 /// What each choice of the panel costs now: the view's map of it (`ext.view.<view>`), a number
@@ -3279,6 +3304,25 @@ mod tests {
         assert!(Appearance::parse("[action_panel]\nicon = []").is_err());
     }
 
+    #[test]
+    fn an_action_panel_may_say_which_choices_offer_up_pieces_and_which_take_them() {
+        let look = Appearance::parse(
+            r#"format = 24
+            games = ["g"]
+            [action_panel.offer]
+            choose = ["offer"]
+            take = ["burn"]"#,
+        )
+        .unwrap();
+        let offer = look.action_panel.as_ref().unwrap().offer.as_ref().unwrap();
+        assert_eq!(
+            (&offer.choose[..], &offer.take[..]),
+            (&["offer".to_string()][..], &["burn".to_string()][..])
+        );
+        assert!(look.problems().is_empty(), "{:?}", look.problems());
+        assert!(Appearance::parse("[action_panel.offer]\nchosen = []").is_err());
+    }
+
     /// A piece's picture is its color's where the look names one, and its own for any other.
     #[test]
     fn a_pieces_picture_is_its_colors_or_its_own() {
@@ -4293,7 +4337,7 @@ mod tests {
         );
         assert_eq!(empty.unwrap().problems(), ["tallies: nothing to count"]);
         // A look written for the last format cannot say any of it.
-        assert!(Appearance::parse("format = 24\ngames = [\"g\"]").is_err());
+        assert!(Appearance::parse("format = 25\ngames = [\"g\"]").is_err());
     }
 
     #[test]

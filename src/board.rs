@@ -61,7 +61,8 @@ use crate::net::api::{
 };
 use crate::outline::Outlines;
 use crate::play::{
-    Choice, Hovering, LineAim, Moved, PieceAim, SideAim, Spot, Stage, TakeToPlace, TakeUp, Turn,
+    Choice, Hovering, LineAim, Moved, Offered, PieceAim, SideAim, Spot, Stage, TakeToPlace, TakeUp,
+    Turn,
 };
 use crate::portal::{self, Passage, Portal};
 use crate::props;
@@ -144,7 +145,7 @@ impl Plugin for BoardPlugin {
                         show_tallies,
                     )
                         .chain(),
-                    show_picks,
+                    (show_offered, show_picks).chain(),
                     piece_aim,
                     fence_aim,
                     hold_beside,
@@ -887,6 +888,9 @@ struct Kit {
     /// The actions whose selections' positions are always lit, where the game's look says
     /// (`[play] lit`): lit whether the player lights the legal moves or not.
     always_lit: Vec<String>,
+    /// A sacrifice, as the game's look says on its action panel (`OfferLook`): the actions
+    /// that offer up a piece of the seat's own, and the choices that take those offered.
+    offer: crate::appearance::OfferLook,
     /// The piece a choice stands for where its selections name none, by the choice's value, as
     /// the game's look says on its action panel (`ActionIcon::pieces`): what a move of it is
     /// shown putting down.
@@ -2768,7 +2772,12 @@ fn wanted_pieces(
         .map(Turn::moved)
         .unwrap_or_default();
     let mover = table.yours().map_or("", |s| s.color.as_str());
-    let cells = crowd_after(&table.state.state.cells, &moved, mover);
+    let mut cells = crowd_after(&table.state.state.cells, &moved, mover);
+    // What a sacrifice has taken is gone from the board until the move is played or taken back.
+    if let Some(turn) = turn.filter(|t| t.asked_at == table.state.move_seq) {
+        let (_, taken) = turn.offered(&kit.offer.choose, &kit.offer.take);
+        take_offered(&mut cells, &taken, mover);
+    }
     let scale = kit
         .crowd
         .as_ref()
@@ -2887,6 +2896,89 @@ fn crowd_after(
         after.entry(m.to.to_string()).or_default().push(piece);
     }
     after
+}
+
+/// Takes off `cells` each of the seat's own pieces a sacrifice took (`Turn::offered`), as the
+/// game takes it: the last there of its kind and of the seat's `color`.
+fn take_offered(cells: &mut BTreeMap<String, Vec<PieceOnBoard>>, taken: &[Offered], color: &str) {
+    for o in taken {
+        let Some(stack) = cells.get_mut(o.from) else {
+            continue;
+        };
+        if let Some(place) = stack
+            .iter()
+            .rposition(|p| p.color == color && o.piece.is_none_or(|k| p.piece == k))
+        {
+            stack.remove(place);
+        }
+    }
+}
+
+/// Which of the pieces drawn the move being built offers up (`Turn::offered`), each of those it
+/// names, of the seat's own `color`: where several of a kind stand, one not on a badge before
+/// one that is (the badge's keeper is the last to go), and the last of them first. Each piece
+/// is one of `shown`, by its place there.
+fn offered_pieces(shown: &[&PieceAt], offered: &[Offered], color: &str) -> BTreeSet<usize> {
+    let mut out = BTreeSet::new();
+    for o in offered {
+        let best = shown
+            .iter()
+            .enumerate()
+            .filter(|(i, at)| {
+                !out.contains(i)
+                    && at.cell == o.from
+                    && at.piece.color == color
+                    && o.piece.is_none_or(|k| at.piece.piece == k)
+            })
+            .max_by_key(|(_, at)| (!at.on_badge, at.layer, at.nth))
+            .map(|(i, _)| i);
+        out.extend(best);
+    }
+    out
+}
+
+/// A piece the move being built offers up, kneeling (`rig::Holds`), so that a click on it
+/// picks nothing more (`show_picks`).
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+struct Offering;
+
+/// Gives each piece the move being built offers up (`offered_pieces`) its `offers` moment and
+/// then its `offered` one, round and round (`rig::Holds`); takes that off one no longer
+/// offered, which stands again. Every frame, since a piece may be drawn again at any time.
+fn show_offered(
+    mut commands: Commands,
+    watch: Res<WatchStatus>,
+    roots: Query<&Kit, With<BoardRoot>>,
+    pieces: Query<(Entity, &PieceAt, Has<Offering>), Without<Ghost>>,
+) {
+    let (Some(table), Ok(kit)) = (&watch.table, roots.single()) else {
+        return;
+    };
+    let offered = watch
+        .turn
+        .as_ref()
+        .filter(|t| t.asked_at == table.state.move_seq)
+        .map(|t| t.offered(&kit.offer.choose, &kit.offer.take).0)
+        .unwrap_or_default();
+    let mover = table.yours().map_or("", |s| s.color.as_str());
+    let all: Vec<(Entity, &PieceAt, bool)> = pieces.iter().collect();
+    let shown: Vec<&PieceAt> = all.iter().map(|(_, at, _)| *at).collect();
+    let wanted = offered_pieces(&shown, &offered, mover);
+    for (i, (entity, _, was)) in all.iter().enumerate() {
+        match (wanted.contains(&i), *was) {
+            (true, false) => {
+                commands.entity(*entity).insert((
+                    Offering,
+                    rig::Play(rig::OFFERS.into()),
+                    rig::Holds(rig::OFFERED.into()),
+                ));
+            }
+            (false, true) => {
+                commands.entity(*entity).remove::<(Offering, rig::Holds)>();
+            }
+            _ => {}
+        }
+    }
 }
 
 /// How far from the middle of the table the frame of a game with no board reaches, in pitches:
@@ -4082,6 +4174,10 @@ fn build_board(
         surface: surface.height(),
         aimed: tools.look.and_then(|l| l.aimed.clone()),
         always_lit: tools.look.map(|l| l.play.lit.clone()).unwrap_or_default(),
+        offer: tools
+            .look
+            .and_then(|l| l.action_panel.as_ref()?.offer.clone())
+            .unwrap_or_default(),
         choice_pieces: tools
             .look
             .and_then(|l| l.action_panel.as_ref())
@@ -4875,7 +4971,7 @@ fn show_picks(
     watch: Res<WatchStatus>,
     appearances: Res<Appearances>,
     roots: Query<&Kit, With<BoardRoot>>,
-    pieces: Query<(Entity, &PieceAt, Option<&Picked>)>,
+    pieces: Query<(Entity, &PieceAt, Option<&Picked>, Has<Offering>)>,
     mut wanted: Local<PicksByPiece>,
 ) {
     if watch.is_changed() || appearances.is_changed() {
@@ -4886,7 +4982,8 @@ fn show_picks(
                 .for_game(&table.info.id)?
                 .action_panel
                 .as_ref()?;
-            let picks = crate::picks::picks(turn, look);
+            let mover = table.yours().map_or("", |s| s.color.as_str());
+            let picks = crate::picks::picks(turn, look, mover);
             Some(
                 crate::picks::by_piece(&picks, &table.state.state.cells)
                     .into_iter()
@@ -4899,8 +4996,11 @@ fn show_picks(
     let Ok(kit) = roots.single() else {
         return;
     };
-    for (entity, at, was) in &pieces {
-        let now = wanted.get(&(at.cell.clone(), at.layer));
+    for (entity, at, was, offering) in &pieces {
+        // A piece offered up already is chosen: another of its kind there is picked instead.
+        let now = wanted
+            .get(&(at.cell.clone(), at.layer))
+            .filter(|_| !offering);
         if now == was.map(|p| &p.0) {
             continue;
         }
@@ -7526,6 +7626,72 @@ fn warm_boards(
 
 #[cfg(test)]
 mod tests {
+
+    fn kneeler(cell: &str, kind: &str, color: &str, nth: u32, on_badge: bool) -> PieceAt {
+        PieceAt {
+            cell: cell.into(),
+            layer: nth as usize,
+            piece: PieceOnBoard {
+                piece: kind.into(),
+                color: color.into(),
+            },
+            under: 0,
+            showing: 0,
+            aside: (0, 0),
+            small: 10_000,
+            many: 1,
+            on_badge,
+            nth,
+        }
+    }
+
+    #[test]
+    fn the_pieces_offered_up_are_the_seats_own_off_the_badge_and_the_last_first() {
+        let shown = [
+            kneeler("a1", "acolyte", "red", 0, true),
+            kneeler("a1", "acolyte", "red", 1, false),
+            kneeler("a1", "acolyte", "red", 2, false),
+            kneeler("a1", "acolyte", "blue", 3, false),
+            kneeler("a1", "tower", "red", 4, false),
+        ];
+        let shown: Vec<&PieceAt> = shown.iter().collect();
+        let one = Offered {
+            from: "a1",
+            piece: Some("acolyte"),
+        };
+        assert_eq!(offered_pieces(&shown, &[one], "red"), [2].into());
+        assert_eq!(offered_pieces(&shown, &[one, one], "red"), [1, 2].into());
+        // The keeper of the badge goes last, and never one of another seat's.
+        assert_eq!(
+            offered_pieces(&shown, &[one, one, one, one], "red"),
+            [0, 1, 2].into()
+        );
+        assert!(offered_pieces(&shown, &[one], "green").is_empty());
+    }
+
+    #[test]
+    fn the_pieces_taken_by_a_sacrifice_leave_the_board_before_the_server_says_so() {
+        let p = |kind: &str, color: &str| PieceOnBoard {
+            piece: kind.into(),
+            color: color.into(),
+        };
+        let mut cells: BTreeMap<String, Vec<PieceOnBoard>> = [(
+            "a1".to_string(),
+            vec![
+                p("acolyte", "red"),
+                p("acolyte", "blue"),
+                p("acolyte", "red"),
+                p("tower", "red"),
+            ],
+        )]
+        .into();
+        let one = Offered {
+            from: "a1",
+            piece: Some("acolyte"),
+        };
+        take_offered(&mut cells, &[one, one, one], "red");
+        assert_eq!(cells["a1"], [p("acolyte", "blue"), p("tower", "red")]);
+    }
 
     #[test]
     fn a_rigged_piece_stands_on_top_of_the_board_or_in_a_supply_and_nowhere_else() {
