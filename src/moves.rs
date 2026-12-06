@@ -1,7 +1,8 @@
 //! The moves of a game as the server lists them (`GET /games/{code}/moves`) and as its `move`
-//! events say them, and what is read from them: the squares a move touched, and the moves the
-//! other seats played since a player's own last (Bingle's `docs/ui.md`, *The moves since the
-//! player's last turn*, which this follows boundary for boundary).
+//! events say them, and what is read from them: the squares a move touched and where its pieces
+//! started (the last move's marks), and the moves the other seats played since a player's own
+//! last, which *Show again* shows (Bingle's `docs/ui.md`, which this follows boundary for
+//! boundary).
 //!
 //! Plain data with no Bevy in it, so it is tested without a window. The move list's history
 //! (#197) reads the same records; `since` is one reading of them, not the only one.
@@ -119,6 +120,29 @@ impl MoveRecord {
         out
     }
 
+    /// Where its pieces started: each selection's `from`, but for a square a piece only passed
+    /// through (a step that lands where the next starts).
+    pub fn origins(&self) -> Vec<String> {
+        let landed: Vec<&String> = self
+            .parts
+            .iter()
+            .flat_map(|p| {
+                if p.path.is_empty() {
+                    std::slice::from_ref(&p.to)
+                } else {
+                    p.path.as_slice()
+                }
+            })
+            .collect();
+        let mut out: Vec<String> = Vec::new();
+        for p in &self.parts {
+            if !p.from.is_empty() && !landed.contains(&&p.from) && !out.contains(&p.from) {
+                out.push(p.from.clone());
+            }
+        }
+        out
+    }
+
     /// What the move was, in the server's notation; its squares where the server gives none.
     pub fn words(&self) -> String {
         let words: Vec<String> = self
@@ -175,12 +199,9 @@ pub fn push_selection(moves: &mut Vec<MoveRecord>, record: MoveRecord) -> bool {
 /// One move of the other seats since the viewer's last turn.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SinceMove {
-    /// Its number in the order played, from one: the number its mark carries.
-    pub n: usize,
     /// Where it stands in the list: the position after it is `at_ply = index + 1`.
     pub index: usize,
     pub seat: u32,
-    pub squares: Vec<String>,
 }
 
 /// The moves the other seats played after the viewer's last full turn.
@@ -191,10 +212,10 @@ pub struct Since {
     pub list: Vec<SinceMove>,
 }
 
-/// The moves after the last full turn of the seat(s) in `mine`, those of the others, numbered in
-/// the order played. With no turn of the viewer's yet, every move so far. A move of a seat in
-/// `mine` that is no full turn (one made for them, or an answer to a reaction) is not marked and
-/// does not end the run either.
+/// The moves after the last full turn of the seat(s) in `mine`, those of the others, in the order
+/// played. With no turn of the viewer's yet, every move so far. A move of a seat in `mine` that
+/// is no full turn (one made for them, or an answer to a reaction) is not one of them and does
+/// not end the run either.
 pub fn since(moves: &[MoveRecord], mine: &[u32]) -> Since {
     let from = moves
         .iter()
@@ -205,42 +226,12 @@ pub fn since(moves: &[MoveRecord], mine: &[u32]) -> Since {
         let Some(seat) = m.seat.filter(|s| !mine.contains(s)) else {
             continue;
         };
-        list.push(SinceMove {
-            n: list.len() + 1,
-            index,
-            seat,
-            squares: m.squares(),
-        });
+        list.push(SinceMove { index, seat });
     }
     Since { from, list }
 }
 
-/// The marks of one square: the moves that touched it, in order, as (number, seat).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SquareMarks {
-    pub square: String,
-    pub moves: Vec<(usize, u32)>,
-}
-
 impl Since {
-    /// The squares the first `shown` moves touched, each with its moves: what is on the board
-    /// when that many have been shown (all of them, outside *Show again*).
-    pub fn marks(&self, shown: usize) -> Vec<SquareMarks> {
-        let mut out: Vec<SquareMarks> = Vec::new();
-        for m in self.list.iter().take(shown) {
-            for square in &m.squares {
-                match out.iter_mut().find(|s| &s.square == square) {
-                    Some(s) => s.moves.push((m.n, m.seat)),
-                    None => out.push(SquareMarks {
-                        square: square.clone(),
-                        moves: vec![(m.n, m.seat)],
-                    }),
-                }
-            }
-        }
-        out
-    }
-
     /// The position to read for each frame of *Show again*: the one the viewer's turn left, then
     /// the one after each of the moves (`at_ply`).
     pub fn frames(&self) -> Vec<u64> {
@@ -299,7 +290,7 @@ mod tests {
     }
 
     #[test]
-    fn the_moves_since_the_viewers_last_turn_are_numbered_in_the_order_played() {
+    fn the_moves_since_the_viewers_last_turn_are_listed_in_the_order_played() {
         let moves = vec![
             mv(1, 1, "a1", "a2"),
             mv(2, 2, "b1", "b2"),
@@ -311,9 +302,8 @@ mod tests {
         ];
         let s = since(&moves, &[1]);
         assert_eq!(s.from, 4);
-        let seats: Vec<(usize, usize, u32)> =
-            s.list.iter().map(|m| (m.n, m.index, m.seat)).collect();
-        assert_eq!(seats, [(1, 4, 2), (2, 5, 3), (3, 6, 4)]);
+        let seats: Vec<(usize, u32)> = s.list.iter().map(|m| (m.index, m.seat)).collect();
+        assert_eq!(seats, [(4, 2), (5, 3), (6, 4)]);
         assert_eq!(
             s.frames(),
             [4, 5, 6, 7],
@@ -346,11 +336,11 @@ mod tests {
         ];
         let s = since(&moves, &[1]);
         assert_eq!(s.from, 1, "none of the later ones ended it");
-        let numbered: Vec<(usize, u32)> = s.list.iter().map(|m| (m.n, m.seat)).collect();
+        let seats: Vec<u32> = s.list.iter().map(|m| m.seat).collect();
         assert_eq!(
-            numbered,
-            [(1, 2), (2, 3), (3, 2), (4, 3)],
-            "the viewer's own, made for them or not, are never marked"
+            seats,
+            [2, 3, 2, 3],
+            "the viewer's own, made for them or not, are never among them"
         );
         // A turn after the answer ends it for real.
         let mut more = moves.clone();
@@ -361,24 +351,27 @@ mod tests {
     }
 
     #[test]
-    fn a_move_with_no_square_takes_its_number_and_shows_nowhere() {
-        let moves = vec![mv(1, 2, "", ""), mv(2, 3, "c1", "c2"), mv(3, 4, "c2", "c3")];
-        let s = since(&moves, &[1]);
-        let marks = s.marks(3);
-        let squares: Vec<&str> = marks.iter().map(|m| m.square.as_str()).collect();
-        assert_eq!(squares, ["c1", "c2", "c3"]);
-        assert_eq!(marks[0].moves, [(2, 3)], "the pass was the first");
-        assert_eq!(
-            marks[1].moves,
-            [(2, 3), (3, 4)],
-            "a square hit twice lists both"
-        );
-        assert_eq!(
-            s.marks(1).len(),
-            0,
-            "the first frames show only what was played so far"
-        );
-        assert_eq!(s.marks(2).len(), 2);
+    fn a_move_started_where_its_pieces_left_and_not_where_they_only_passed() {
+        let step = |from: &str, to: &str| Part {
+            from: from.into(),
+            to: to.into(),
+            ..Default::default()
+        };
+        // A piece stepping i3-j4, j4-i5, i5-i6, and a stone placed: it started at i3 alone.
+        let mut walk = mv(1, 2, "", "");
+        walk.parts = vec![
+            step("i3", "j4"),
+            step("", "j9"),
+            step("j4", "i5"),
+            step("i5", "i6"),
+        ];
+        assert_eq!(walk.origins(), ["i3"]);
+        assert_eq!(walk.squares(), ["i3", "j4", "j9", "i5", "i6"]);
+        // A jump through a path started where it left; a placement started nowhere.
+        let mut jump = mv(2, 3, "a1", "");
+        jump.parts[0].path = vec!["a3".into(), "a5".into()];
+        assert_eq!(jump.origins(), ["a1"]);
+        assert!(mv(3, 4, "", "c3").origins().is_empty());
     }
 
     #[test]

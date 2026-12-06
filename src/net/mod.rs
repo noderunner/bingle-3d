@@ -2830,9 +2830,9 @@ pub(crate) mod tests {
         assert_eq!(table.moves.as_ref().map(Vec::len), Some(6));
         let since = table.since();
         assert_eq!(since.from, 2);
-        let seen: Vec<(usize, u32)> = since.list.iter().map(|m| (m.n, m.seat)).collect();
-        assert_eq!(seen, [(1, 3), (2, 4), (3, 2)], "her answer is none of them");
-        assert!(!table.marks_last_move());
+        let seen: Vec<u32> = since.list.iter().map(|m| m.seat).collect();
+        assert_eq!(seen, [3, 4, 2], "her answer is none of them");
+        assert!(table.paints_last_move());
         // A failed read marks the last move, and is not asked again.
         let (mut app, requests, replies) = council_app();
         app.update();
@@ -2888,10 +2888,7 @@ pub(crate) mod tests {
         app.update();
         let shown = table_of(&app);
         assert_eq!(shown.state.move_seq, 2, "the position after her turn");
-        assert!(
-            shown.since_marks().is_empty(),
-            "none of the moves since yet"
-        );
+        assert!(shown.last_marks().is_none(), "none of the moves since yet");
         assert!(!shown.to_play());
         assert!(
             matches!(
@@ -3080,7 +3077,11 @@ pub(crate) mod tests {
         assert_eq!(table_of(&app).looked_at(), Some(2));
         assert_eq!(table_of(&app).state.move_seq, 2);
         assert!(!table_of(&app).to_play());
-        assert!(table_of(&app).since_marks().is_empty());
+        assert_eq!(
+            table_of(&app).last_marks().map(|m| m.seat),
+            table_of(&app).moves.as_ref().and_then(|l| l[1].seat),
+            "the last move before the one looked at"
+        );
         // A key and a click do nothing, as *Show again*'s would.
         app.world_mut()
             .resource_mut::<ButtonInput<MouseButton>>()

@@ -205,17 +205,19 @@ A game's own rules and its players' words keep their terms.
   first. Not at a table of one seat, of oneself, or of bots alone. *Settings*' *Move pace*
   (`net::MovePace`, `move_pace` in `config.toml`).
 - `src/moves.rs`: the moves of a game as `GET …/moves` and the `move` events say them
-  (`MoveRecord`: one per impulse, with the squares of each selection), and what is read from
-  them: `since` (the moves the other seats played after the viewer's last full turn: theirs,
-  chosen by them, no `auto`, `auto_play` or `reaction`; numbered in order; none yet is every
-  move so far), `Since::marks` (each square with its moves) and `Since::frames` (the
-  `at_ply` positions *Show again* reads). **The page's boundary, numbering and fallback
-  (Bingle's `docs/ui.md`), kept the same.** No Bevy in it; #197's history reads the same
-  records. `Table::moves` holds them as far as the position shown (`Table::set_moves`,
-  `note_move`; a gap or an undo reads them again: `moves_asked`), `Table::since`,
-  `since_marks`, `marks_last_move` (the last move's own ring only where none are marked).
-  `src/since_marks.rs`: a ring and a numbered plate for each, over the board
-  (`Footing`), the rim in the seat's paint, turned to whoever looks (`counts::turned_to`).
+  (`MoveRecord`: one per impulse, with the squares of each selection, and `origins`, where
+  its pieces started), and what is read from them: `since` (the moves the other seats played
+  after the viewer's last full turn: theirs, chosen by them, no `auto`, `auto_play` or
+  `reaction`; none yet is every move so far) and `Since::frames` (the `at_ply` positions *Show
+  again* reads). **The page's boundary and marks (Bingle's `docs/ui.md`), kept the same.** No
+  Bevy in it; #197's history reads the same records. `Table::moves` holds them as far as the
+  position shown (`Table::set_moves`, `note_move`; a gap or an undo reads them again:
+  `moves_asked`), `Table::since`, `last_marks` (at a table of three or more, `paints_last_move`:
+  the last move played on the board, each square with whether a piece started there; *Show
+  again*'s frame's, the history's), `marks_last_move` (the board's own ring, elsewhere).
+  `src/last_move.rs`: each of those squares tinted in the seat's paint (a ring on a board of
+  points or areas), darker where a piece started and lighter elsewhere (`shade`). Nothing
+  numbers a move.
   `src/net/again.rs`: *Show again* (`AgainRun`): the table keeps the game's own position in
   `Table::again` and draws the frames (`begin_again`, `show_frame`, `end_again`); each frame's
   position is `Request::StateAt`, one ahead; `Run::step` takes the time passed in. A move

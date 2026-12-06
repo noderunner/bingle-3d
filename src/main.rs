@@ -84,6 +84,7 @@ mod rig;
 mod ray_pointer;
 // Signing is the release tool's (`tools/release-sign` includes the file): the client only checks.
 mod flame;
+mod last_move;
 #[allow(dead_code)]
 mod release_signature;
 mod run_limit;
@@ -95,7 +96,6 @@ mod showcase;
 mod side;
 mod sides;
 mod sign_in;
-mod since_marks;
 mod slab;
 mod slates;
 mod sounds;
@@ -393,7 +393,7 @@ fn main() -> AppExit {
                 move_tiles::MoveTilesPlugin,
                 highlight::HighlightPlugin,
                 arcs::ArcsPlugin,
-                since_marks::SinceMarksPlugin,
+                last_move::LastMovePlugin,
                 counts::CountsPlugin,
                 portal::PortalPlugin,
                 (toon::ToonPlugin, flame::FlamePlugin),
