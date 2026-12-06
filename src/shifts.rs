@@ -283,8 +283,8 @@ mod tests {
 
     #[test]
     fn nothing_moves_where_the_preview_has_what_is_shown() {
-        let w = stone("water", "blue");
-        let s = shown(&[("c5", &w)], &[("d5", "water")]);
+        let w = stone("round", "blue");
+        let s = shown(&[("c5", &w)], &[("d5", "round")]);
         let p = preview(&[("c5", &w), ("d5", &w)]);
         assert!(moved(&s, &[], &p, grid).is_empty());
     }
@@ -292,8 +292,8 @@ mod tests {
     #[test]
     fn a_line_of_stones_goes_where_its_head_went_the_nearest_first() {
         // A stone placed on d5 beside c5's; the line then went on to d6 and d7.
-        let w = stone("water", "blue");
-        let s = shown(&[("c5", &w)], &[("d5", "water")]);
+        let w = stone("round", "blue");
+        let s = shown(&[("c5", &w)], &[("d5", "round")]);
         let got = moved(&s, &[], &preview(&[("d6", &w), ("d7", &w)]), grid);
         assert_eq!(
             got,
@@ -305,8 +305,8 @@ mod tests {
 
     #[test]
     fn each_selection_builds_on_what_the_one_before_moved() {
-        let (w, e) = (stone("water", "blue"), stone("earth", "black"));
-        let s = shown(&[("c5", &w)], &[("d5", "water")]);
+        let (w, e) = (stone("round", "blue"), stone("square", "black"));
+        let s = shown(&[("c5", &w)], &[("d5", "round")]);
         // On to d6: the tail goes to the new space.
         let one = moved(&s, &[], &preview(&[("d5", &w), ("d6", &w)]), grid);
         assert_eq!(one, [went(standing("c5"), "d6", 0)]);
@@ -319,7 +319,7 @@ mod tests {
         // A stone placed on d7 that sends what stands there off takes the one placed on d5,
         // which went there, and not c5's, which would be the nearer to d7 as the position
         // stands.
-        let s = shown(&[("c5", &w)], &[("d5", "water"), ("d7", "earth")]);
+        let s = shown(&[("c5", &w)], &[("d5", "round"), ("d7", "square")]);
         let three = moved(&s, &two, &preview(&[("d6", &w), ("d7", &e)]), grid);
         assert_eq!(
             three,
@@ -342,25 +342,25 @@ mod tests {
     fn what_is_taken_off_or_replaced_stays_as_it_is_shown() {
         // A stone placed on another sends that one off: it is gone with nothing like it new,
         // and the one placed stands where it was placed.
-        let (w, e) = (stone("water", "blue"), stone("earth", "black"));
-        let s = shown(&[("e4", &w)], &[("e4", "earth")]);
+        let (w, e) = (stone("round", "blue"), stone("square", "black"));
+        let s = shown(&[("e4", &w)], &[("e4", "square")]);
         assert!(moved(&s, &[], &preview(&[("e4", &e)]), grid).is_empty());
     }
 
     #[test]
     fn only_like_pieces_are_paired() {
-        let (f, w) = (stone("fire", "red"), stone("water", "blue"));
+        let (f, w) = (stone("star", "red"), stone("round", "blue"));
         let s = shown(&[("a1", &f), ("b1", &w)], &[]);
-        // Fire gone from a1 and Water new at c1: not one piece. The Water at b1 is blue as shown,
+        // A star gone from a1 and a round one new at c1: not one piece. The round one at b1 is blue as shown,
         // and red at b2 is another.
-        let red = stone("water", "red");
+        let red = stone("round", "red");
         let got = moved(&s, &[], &preview(&[("c1", &w), ("b2", &red)]), grid);
         assert_eq!(got, [went(standing("b1"), "c1", 0)]);
     }
 
     #[test]
     fn a_stack_gives_up_its_top_first() {
-        let e = stone("earth", "black");
+        let e = stone("square", "black");
         let s = shown(&[("a1", &e), ("a1", &e)], &[]);
         let got = moved(&s, &[], &preview(&[("a1", &e), ("c3", &e)]), grid);
         assert_eq!(got, [went(Id::Standing("a1".into(), 1), "c3", 0)]);

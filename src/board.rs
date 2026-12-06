@@ -5950,8 +5950,8 @@ fn show_turn(
             }
         }
     }
-    // What the server's preview has moved that no selection moves (a River's stones following its
-    // Headwater): put down where the preview has it, as a piece moved is, and solid there
+    // What the server's preview has moved that no selection moves (a line of stones following its
+    // head): put down where the preview has it, as a piece moved is, and solid there
     // (`MovedOn`), unless a selection moved it too; or hidden, where it is taken off there
     // (`SweptOff`).
     let mut keyed: BTreeMap<String, Vec<(PieceOnBoard, PieceKey)>> = after
@@ -6636,7 +6636,7 @@ struct FromBowl {
 struct ShownOn(String);
 
 /// The pieces the server's preview of the move being built has moved that no selection moves
-/// (`shifts.rs`: a River's stones following its Headwater), as `show_turn` last found them. It
+/// (`shifts.rs`: a line of stones following its head), as `show_turn` last found them. It
 /// carries the position's own there; `bowl_stones` those placed from a bowl or a supply; and
 /// what is placed see-through is shown there.
 #[derive(Resource, Debug, Default, Clone, PartialEq)]
