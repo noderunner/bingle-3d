@@ -108,6 +108,14 @@ impl Plugin for BoardPlugin {
                     .before(bevy::transform::TransformSystems::Propagate)
                     .before(rig::RigSystems),
             )
+            // A crowd makes room for what the pointer would put down (`sync_board` does it as the
+            // game changes).
+            .add_systems(
+                Update,
+                make_room
+                    .run_if(resource_changed::<Hovering>)
+                    .after(sync_board),
+            )
             // Who of a table's rigged pieces stands moving, and what plays when a move is shown.
             .add_systems(
                 Update,
@@ -141,7 +149,9 @@ impl Plugin for BoardPlugin {
                         resource_changed::<WatchStatus>.or_eager(resource_changed::<Hovering>),
                     ),
                     (
-                        show_badges.run_if(resource_changed::<WatchStatus>),
+                        show_badges.run_if(
+                            resource_changed::<WatchStatus>.or_eager(resource_changed::<Hovering>),
+                        ),
                         show_spread,
                         show_tallies,
                         show_slates,
@@ -892,6 +902,9 @@ struct Kit {
     /// The actions whose selections' positions are always lit, where the game's look says
     /// (`[play] lit`): lit whether the player lights the legal moves or not.
     always_lit: Vec<String>,
+    /// Whether the positions are lit whenever a click on one is all the turn can go on by, where
+    /// the game's look says (`[play] asked`): lit whether the player lights the legal moves or not.
+    lit_when_asked: bool,
     /// A sacrifice, as the game's look says on its action panel (`OfferLook`): the actions
     /// that offer up a piece of the seat's own, and the choices that take those offered.
     offer: crate::appearance::OfferLook,
@@ -1624,6 +1637,35 @@ impl Kit {
         self.stood(id, color, at, (&by, 0), floor, then.scale)
     }
 
+    /// Where a piece the move being built puts down stands among a crowd: `cells` has it, at
+    /// `place` among those at `cell` (`crowd_cells`); where it will stand once it is there, as
+    /// large as every piece will then be, as the others are drawn while it is shown
+    /// (`wanted_pieces`). Its position's middle is at `centre`.
+    fn crowd_coming(
+        &self,
+        marks: &Marks,
+        cells: &BTreeMap<String, Vec<PieceOnBoard>>,
+        (cell, place): (&str, usize),
+        centre: Vec3,
+    ) -> Option<Transform> {
+        let crowd = self.crowd.as_ref()?;
+        let stack = cells.get(cell)?;
+        let (id, color) = (&stack.get(place)?.piece, &stack.get(place)?.color);
+        let scale = self.crowd_scale(crowd, marks, cells, None);
+        let stood = self.crowded(crowd, marks, (cell, stack), scale);
+        let i = stood.groups.iter().position(|g| g.last == place)?;
+        let piece = &stood.groups[i].piece;
+        let nth = stood.groups[..i]
+            .iter()
+            .filter(|g| g.piece == *piece)
+            .count() as u32;
+        let by = one_of_crowd(cell, piece, nth);
+        let aside = stood.crowd.at[i];
+        let at = centre + Vec3::new(aside.x, 0.0, aside.y);
+        let floor = self.floor(marks, cell);
+        Some(self.stood(id, color, at, (&by, 0), floor, scale))
+    }
+
     /// How far a piece of kind `id` reaches from its middle on this board, in metres: half
     /// its model's box across, as it is drawn.
     fn reach(&self, id: &str) -> f32 {
@@ -2020,7 +2062,11 @@ fn sync_board(
     roots: Query<(Entity, &BoardRoot, &Kit)>,
     (pieces, sent, from_bowls, in_trays): Others,
     mut marks: Query<(&mut Transform, &mut Visibility), With<LastMoveMark>>,
-    (mut built, mut looked): (MessageWriter<BoardBuilt>, Local<Option<u64>>),
+    (mut built, mut looked, hovering): (
+        MessageWriter<BoardBuilt>,
+        Local<Option<u64>>,
+        Res<Hovering>,
+    ),
 ) {
     // A past position, and the game again after one, stand at once, as on a board just built.
     let now_looked = watch.table.as_ref().and_then(Table::looked_at);
@@ -2096,7 +2142,7 @@ fn sync_board(
         });
         // A board just built shows the position as it is, without dropping every piece.
         let root = kit.0;
-        let wanted = wanted_pieces(table, &kit.1, &previews, watch.turn.as_ref());
+        let wanted = wanted_pieces(table, &kit.1, &previews, watch.turn.as_ref(), &[]);
         place_pieces(
             &mut commands,
             root,
@@ -2123,8 +2169,18 @@ fn sync_board(
         .chain(sent.iter().map(|s| s.0.as_str()))
         .chain(from_bowls.iter().filter_map(|f| f.cell.as_deref()))
         .collect();
-    // What left the board and was captured goes to its captor's tray, rather than away.
-    let wanted = wanted_pieces(table, kit, &previews, watch.turn.as_ref());
+    // What left the board and was captured goes to its captor's tray, rather than away. Where
+    // pieces stand as a crowd, they make room for what the move being built puts down.
+    let in_flight: Vec<&str> = from_bowls
+        .iter()
+        .filter_map(|f| f.cell.as_deref())
+        .collect();
+    let coming = watch
+        .turn
+        .as_ref()
+        .map(|t| coming(kit, table, t, hovering.0.as_deref(), &in_flight))
+        .unwrap_or_default();
+    let wanted = wanted_pieces(table, kit, &previews, watch.turn.as_ref(), &coming);
     let gone: Vec<(Entity, &PieceAt)> = shown
         .iter()
         .filter(|(_, at)| {
@@ -2192,7 +2248,7 @@ pub(crate) fn lay_picture(
         woodwork: Vec::new(),
     };
     let (root, kit) = build_board(commands, &mut tools, table, &layout);
-    let wanted = wanted_pieces(table, &kit, &[], None);
+    let wanted = wanted_pieces(table, &kit, &[], None, &[]);
     place_pieces(
         commands,
         root,
@@ -2296,16 +2352,7 @@ fn place_pieces(
         if let Some(now) = stays_in_crowd(kit, at, wanted)
             && let Some(centre) = layout.centres.get(&now.cell)
         {
-            let rest = kit.rest_of(now, *centre);
-            let mut piece = commands.entity(*entity);
-            piece.remove::<Dropping>().insert((Rest(rest), now.clone()));
-            if animate.is_none() {
-                piece.insert(rest);
-            }
-            match kit.counted(now, &rest) {
-                Some(counted) => piece.insert(counted),
-                None => piece.remove::<Counted>(),
-            };
+            stand_elsewhere(commands, kit, (*entity, now), *centre, animate.is_some());
             turned.push(now);
             continue;
         }
@@ -2762,26 +2809,22 @@ fn stance(stands: Stands, cell: &str, layer: usize, facing: f32) -> Stance {
 /// and color there, as the move being built for it (`turn`) leaves them: a crowd has no top to
 /// lift a piece from, so what it moves is drawn where it went, and the model of its kind where
 /// it was stands for one fewer (`crowd_after`).
+///
+/// Where they stand as a crowd, what the move being built puts down (`coming`) is counted
+/// among them, so they stand aside to where they will stand once it is there, and are as small
+/// as they will then be; it is drawn see-through, not here (`show_turn`).
 fn wanted_pieces(
     table: &Table,
     kit: &Kit,
     previews: &[&Position],
     turn: Option<&Turn>,
+    coming: &[(&str, String)],
 ) -> Vec<PieceAt> {
     let mut out = Vec::new();
     let marks = Marks::of(&table.state.state);
-    let moved = turn
-        .filter(|_| kit.crowd.is_some())
-        .filter(|t| t.asked_at == table.state.move_seq)
-        .map(Turn::moved)
-        .unwrap_or_default();
-    let mover = table.yours().map_or("", |s| s.color.as_str());
-    let mut cells = crowd_after(&table.state.state.cells, &moved, mover);
-    // What a sacrifice has taken is gone from the board until the move is played or taken back.
-    if let Some(turn) = turn.filter(|t| t.asked_at == table.state.move_seq) {
-        let (_, taken) = turn.offered(&kit.offer.choose, &kit.offer.take);
-        take_offered(&mut cells, &taken, mover);
-    }
+    let cells = crowd_cells(table, kit, turn, coming);
+    // How many of those at each position the move puts down: the last there.
+    let new_at = |cell: &str| coming.iter().filter(|(c, _)| *c == cell).count();
     let scale = kit
         .crowd
         .as_ref()
@@ -2831,7 +2874,11 @@ fn wanted_pieces(
                 .enumerate()
                 .map(|(i, g)| groups[..i].iter().filter(|o| o.piece == g.piece).count() as u32)
                 .collect();
+            let new = stack.len().saturating_sub(new_at(cell));
             for ((group, at), nth) in groups.into_iter().zip(&stood.at).zip(nths) {
+                if group.last >= new {
+                    continue;
+                }
                 out.push(PieceAt {
                     aside: micro(*at),
                     small,
@@ -2872,6 +2919,102 @@ fn wanted_pieces(
         }
     }
     out
+}
+
+/// One of a crowd that stands elsewhere in it now, another size, or for another count: the same
+/// model, which goes where it now stands by itself (`hand::carry`, to its `Rest`; at once
+/// unless `glide`) with its new number over it.
+fn stand_elsewhere(
+    commands: &mut Commands,
+    kit: &Kit,
+    (entity, now): (Entity, &PieceAt),
+    centre: Vec3,
+    glide: bool,
+) {
+    let rest = kit.rest_of(now, centre);
+    let mut piece = commands.entity(entity);
+    piece.remove::<Dropping>().insert((Rest(rest), now.clone()));
+    if !glide {
+        piece.insert(rest);
+    }
+    match kit.counted(now, &rest) {
+        Some(counted) => piece.insert(counted),
+        None => piece.remove::<Counted>(),
+    };
+}
+
+/// Where pieces stand as a crowd, those of a position the pointer is over where a click would
+/// put one down stand aside to where they will stand once it is there, and every piece is as
+/// small as it will then be (`wanted_pieces`); they go back as the pointer leaves. What the
+/// move puts down is shown there see-through (`show_turn`). The rest of the board's pieces are
+/// `sync_board`'s, which makes room the same way whenever the game changes.
+fn make_room(
+    mut commands: Commands,
+    watch: Res<WatchStatus>,
+    hovering: Res<Hovering>,
+    roots: Query<&Kit, With<BoardRoot>>,
+    pieces: Query<(Entity, &PieceAt)>,
+    in_flight: Query<&FromBowl>,
+) {
+    let (Some(table), Ok(kit)) = (&watch.table, roots.single()) else {
+        return;
+    };
+    if watch.is_changed() || kit.crowd.is_none() || table.looked_at().is_some() {
+        return;
+    }
+    let in_flight: Vec<&str> = in_flight.iter().filter_map(|f| f.cell.as_deref()).collect();
+    let turn = watch.turn.as_ref();
+    let coming = turn
+        .map(|t| coming(kit, table, t, hovering.0.as_deref(), &in_flight))
+        .unwrap_or_default();
+    let previews = turn.map(Turn::previews).unwrap_or_default();
+    let wanted = wanted_pieces(table, kit, &previews, turn, &coming);
+    for (entity, at) in &pieces {
+        if wanted.contains(at) {
+            continue;
+        }
+        if let Some(now) = stays_in_crowd(kit, at, &wanted)
+            && let Some(centre) = kit.layout.centres.get(&now.cell)
+        {
+            stand_elsewhere(&mut commands, kit, (entity, now), *centre, true);
+        }
+    }
+}
+
+/// The pieces at each position as the move being built leaves them: what a sacrifice took gone
+/// until the move is played or taken back (`take_offered`); and where the pieces stand as a
+/// crowd, what it moves where it went (`crowd_after`) and what it puts down (`coming`, of the
+/// mover's color) among those there, each last at its position.
+fn crowd_cells(
+    table: &Table,
+    kit: &Kit,
+    turn: Option<&Turn>,
+    coming: &[(&str, String)],
+) -> BTreeMap<String, Vec<PieceOnBoard>> {
+    let turn = turn.filter(|t| t.asked_at == table.state.move_seq);
+    let mover = table.yours().map_or("", |s| s.color.as_str());
+    let crowded = kit.crowd.is_some();
+    let moved = turn
+        .filter(|_| crowded)
+        .map(Turn::moved)
+        .unwrap_or_default();
+    let mut cells = crowd_after(&table.state.state.cells, &moved, mover);
+    if let Some(turn) = turn {
+        let (_, taken) = turn.offered(&kit.offer.choose, &kit.offer.take);
+        take_offered(&mut cells, &taken, mover);
+    }
+    if crowded {
+        for (cell, id) in coming {
+            cells
+                .entry(cell.to_string())
+                .or_default()
+                .push(PieceOnBoard {
+                    piece: id.clone(),
+                    color: mover.to_string(),
+                });
+        }
+    }
+    cells
 }
 
 /// The pieces at each position after the moves `moved`, for a board whose pieces stand as a
@@ -4178,6 +4321,7 @@ fn build_board(
         surface: surface.height(),
         aimed: tools.look.and_then(|l| l.aimed.clone()),
         always_lit: tools.look.map(|l| l.play.lit.clone()).unwrap_or_default(),
+        lit_when_asked: tools.look.is_some_and(|l| l.play.asked),
         offer: tools
             .look
             .and_then(|l| l.action_panel.as_ref()?.offer.clone())
@@ -5298,7 +5442,10 @@ fn show_turn(
     let targets = turn.map(|t| t.targets()).unwrap_or_default();
     // Like pieces of a store standing in for one a click is taken on are lit with it.
     let standing_in = crate::play::standing_in(&watch);
-    let lit = legal.0 || turn.is_some_and(Turn::holding);
+    // And where the game's look says, whenever a click on a position is all the turn can go on
+    // by (the Gate a summoned god appears at, once the action is chosen).
+    let asked = kit.lit_when_asked && turn.is_some_and(Turn::asks_for_a_position);
+    let lit = legal.0 || asked || turn.is_some_and(Turn::holding);
     // What the look always lights is lit whatever the player's setting, and what stands in for it.
     let mut always = turn
         .map(|t| t.targets_of(&kit.always_lit))
@@ -5585,11 +5732,6 @@ fn show_turn(
     }
 
     let color = table.yours().map_or("", |s| s.color.as_str());
-    // What the move aims is what the game's look says it puts down, shown see-through where
-    // the pointer is (below), never held. The server says only where it aims; without the
-    // look, nothing is put there (Fist's pin captures the piece aimed at where it stands).
-    let aimed = kit.aimed.as_deref();
-
     let Some(turn) = turn else { return };
     // Over a piece a move may start with that leaves another where it stood (a ring, which
     // leaves a disc), what it would leave, see-through in its place.
@@ -5611,9 +5753,82 @@ fn show_turn(
             ));
         }
     }
-    // What the selections made put down, at every stage of the move being built: while the next
-    // selection of the same impulse is chosen too (the second of an opening's two placements),
-    // and while the server cannot be asked what follows, until the move is sent or taken back.
+    // What the move being built puts down, see-through: where a crowd stands, among the others
+    // where it will stand once it is there (`crowd_coming`), as large as it will then be.
+    let in_flight: Vec<&str> = in_flight.iter().filter_map(|f| f.cell.as_deref()).collect();
+    let coming = coming(kit, table, turn, hovering.0.as_deref(), &in_flight);
+    let crowd_cells = kit
+        .crowd
+        .is_some()
+        .then(|| crowd_cells(table, kit, Some(turn), &coming));
+    // Which of those it puts down at each position each is: they are the last there, in order.
+    let mut put_at: HashMap<&str, usize> = HashMap::new();
+    for (cell, id) in &coming {
+        let (cell, id) = (*cell, id.as_str());
+        let k = put_at.entry(cell).or_default();
+        let nth = *k;
+        *k += 1;
+        let Some(centre) = layout.centres.get(cell) else {
+            continue;
+        };
+        let at = match &crowd_cells {
+            Some(with) => {
+                let all = with.get(cell).map_or(0, Vec::len);
+                let new = coming.iter().filter(|(c, _)| *c == cell).count();
+                match kit.crowd_coming(&tints, with, (cell, all - new + nth), *centre) {
+                    Some(at) => at,
+                    None => continue,
+                }
+            }
+            None => {
+                let stack = after.get(cell).map_or(&[][..], Vec::as_slice);
+                kit.put_on(id, color, *centre, (cell, stack), (&tints, &after))
+            }
+        };
+        let kind = kit.piece(id);
+        let word = kit.color_of(id, placing_color(table));
+        // Once the move is sent it is shown as played, solid, without waiting for the server.
+        let sent = turn.stage == Stage::Sending;
+        let material = if sent {
+            kit.wears(kind, word)
+        } else {
+            kit.wears_see_through(kind, word)
+        };
+        let mut ghost = commands.spawn((
+            Name::new(format!("Ghost at {cell}")),
+            Ghost,
+            Mesh3d(kind.mesh.clone()),
+            MeshMaterial3d(material),
+            at,
+            ChildOf(root),
+        ));
+        if sent {
+            ghost.insert(Sent(cell.to_string()));
+        }
+    }
+}
+
+/// What the move being built puts down, shown see-through (`show_turn`): each position and the
+/// kind of piece that would stand there. What the selections made put down, at every stage of
+/// the move being built (while the next selection of the same impulse is chosen too, the second
+/// of an opening's two placements, and while the server cannot be asked what follows, until
+/// the move is sent or taken back); and under the pointer, `hovered`, where a click would put
+/// something. Not what is carried there from a bowl or the stock beside the board (nor what is
+/// on its way from a bowl: `in_flight`), which is shown solid.
+fn coming<'a>(
+    kit: &Kit,
+    table: &Table,
+    turn: &'a Turn,
+    hovered: Option<&'a str>,
+    in_flight: &[&str],
+) -> Vec<(&'a str, String)> {
+    let cells = &table.state.state.cells;
+    let color = table.yours().map_or("", |s| s.color.as_str());
+    let targets = turn.targets();
+    // What the move aims is what the game's look says it puts down, never held. The server says
+    // only where it aims; without the look, nothing is put there (Fist's pin captures the piece
+    // aimed at where it stands).
+    let aimed = kit.aimed.as_deref();
     let mut shown: Vec<&str> = turn.placed().collect();
     // Under the pointer too, where a click would put something (not where it would pick one up).
     // Not before anything is in hand, where what would go there comes from a bowl or the
@@ -5634,7 +5849,7 @@ fn show_turn(
     let acts_on = |cell: &str| {
         turn.unclicked_from().is_some() && cells.get(cell).is_some_and(|s| !s.is_empty())
     };
-    if let Some(cell) = hovering.0.as_deref().filter(|c| targets.contains(*c))
+    if let Some(cell) = hovered.filter(|c| targets.contains(*c))
         && !acts_on(cell)
         && turn.arriving(cell).is_some()
         && (in_hand.is_some()
@@ -5667,14 +5882,10 @@ fn show_turn(
         })
         .unwrap_or_default();
     shown.retain(|cell| {
-        !from_stock.contains(cell)
-            && !from_bowls.contains(cell)
-            && !in_flight.iter().any(|f| f.cell.as_deref() == Some(*cell))
+        !from_stock.contains(cell) && !from_bowls.contains(cell) && !in_flight.contains(cell)
     });
+    let mut out = Vec::new();
     for cell in shown {
-        let Some(centre) = layout.centres.get(cell) else {
-            continue;
-        };
         // The kind of piece that would stand there: the one the selections name, the one that
         // would come from where they say, or what the move aims.
         let coming = turn.arriving(cell).unwrap_or_default();
@@ -5713,29 +5924,9 @@ fn show_turn(
         if id.is_empty() && !kit.pieces.is_empty() {
             continue;
         }
-        let stack = after.get(cell).map_or(&[][..], Vec::as_slice);
-        let at = kit.put_on(id, color, *centre, (cell, stack), (&tints, &after));
-        let kind = kit.piece(id);
-        let word = kit.color_of(id, placing_color(table));
-        // Once the move is sent it is shown as played, solid, without waiting for the server.
-        let sent = turn.stage == Stage::Sending;
-        let material = if sent {
-            kit.wears(kind, word)
-        } else {
-            kit.wears_see_through(kind, word)
-        };
-        let mut ghost = commands.spawn((
-            Name::new(format!("Ghost at {cell}")),
-            Ghost,
-            Mesh3d(kind.mesh.clone()),
-            MeshMaterial3d(material),
-            at,
-            ChildOf(root),
-        ));
-        if sent {
-            ghost.insert(Sent(cell.to_string()));
-        }
+        out.push((cell, id.to_string()));
     }
+    out
 }
 
 /// A piece on the board as a drag holds it: where it is, how the move being built carries it,
@@ -6693,8 +6884,9 @@ fn lay_wheels(
 fn show_badges(
     mut commands: Commands,
     watch: Res<WatchStatus>,
+    hovering: Res<Hovering>,
     roots: Query<(Entity, &Kit), With<BoardRoot>>,
-    drawn: Query<(Entity, &BadgeAt)>,
+    (drawn, in_flight): (Query<(Entity, &BadgeAt)>, Query<&FromBowl>),
 ) {
     let (Some(table), Ok((root, kit))) = (&watch.table, roots.single()) else {
         return;
@@ -6704,14 +6896,22 @@ fn show_badges(
     }
     let position = &table.state.state;
     let marks = Marks::of(position);
-    let scale = kit.crowd.as_ref().map_or(1.0, |crowd| {
-        kit.crowd_scale(crowd, &marks, &position.cells, None)
-    });
+    // Among the pieces as the move being built leaves them, as they are drawn (`wanted_pieces`).
+    let in_flight: Vec<&str> = in_flight.iter().filter_map(|f| f.cell.as_deref()).collect();
+    let turn = watch.turn.as_ref();
+    let coming = turn
+        .map(|t| coming(kit, table, t, hovering.0.as_deref(), &in_flight))
+        .unwrap_or_default();
+    let cells = crowd_cells(table, kit, turn, &coming);
+    let scale = kit
+        .crowd
+        .as_ref()
+        .map_or(1.0, |crowd| kit.crowd_scale(crowd, &marks, &cells, None));
     let wanted: Vec<BadgeAt> = marks
         .badges
         .keys()
         .flat_map(|cell| {
-            let stack = position.cells.get(cell).map_or(&[][..], Vec::as_slice);
+            let stack = cells.get(cell).map_or(&[][..], Vec::as_slice);
             kit.badges_stand(&marks, (cell, stack), scale)
         })
         .collect();
@@ -10099,6 +10299,77 @@ wood = "contrast"
                 app.world_mut().resource_mut::<ShowLegalMoves>().0 = true;
                 app.update();
                 assert_eq!(lit_now(&mut app), ["a1", "b1", "c2"], "{id}, on");
+            }
+        }
+
+        #[test]
+        fn where_a_look_says_positions_asked_for_are_lit_with_the_legal_moves_off() {
+            use crate::net::api::{Gesture, LegalSelection, Selections};
+            use crate::play::Turn;
+
+            let at = |action: &str, gestures: Vec<Gesture>, to: Option<&str>| LegalSelection {
+                notation: format!("{action}{}", to.unwrap_or_default()),
+                action: action.into(),
+                to: to.map(Into::into),
+                gestures,
+                ..Default::default()
+            };
+            let turn = |options: Vec<LegalSelection>| {
+                let mut turn = Turn::new(1);
+                turn.answered(Selections {
+                    seat: 1,
+                    ply: 3,
+                    made: vec![],
+                    options,
+                    complete: false,
+                    may_end: false,
+                    state: None,
+                });
+                turn
+            };
+            // A god's Gate, once the sacrifice is made: a click on one is all the turn asks.
+            let gates = || {
+                turn(vec![
+                    at("awaken", vec![Gesture::pos("a1")], Some("a1")),
+                    at("awaken", vec![Gesture::pos("c2")], Some("c2")),
+                ])
+            };
+            // The start of a turn: a click on a position, or Pass.
+            let open = || {
+                turn(vec![
+                    at("place", vec![Gesture::pos("b1")], Some("b1")),
+                    at(
+                        "pass",
+                        vec![Gesture {
+                            kind: "action".into(),
+                            value: "pass".into(),
+                        }],
+                        None,
+                    ),
+                ])
+            };
+            let look = |asked: bool| {
+                Appearance::parse(&format!(
+                    "format = {}\ngames = [\"asking\"]\n[play]\nasked = {asked}\n",
+                    appearance::FORMAT
+                ))
+                .unwrap()
+            };
+            for (asked, wanted) in [(true, &["a1", "c2"][..]), (false, &[][..])] {
+                let mut app = app();
+                app.insert_resource(Appearances(vec![look(asked)]));
+                app.world_mut().resource_mut::<WatchStatus>().table =
+                    Some(grid_table("asking", &[]));
+                app.update();
+                app.world_mut().resource_mut::<WatchStatus>().turn = Some(gates());
+                app.update();
+                assert_eq!(lit_now(&mut app), wanted, "asked = {asked}");
+                app.world_mut().resource_mut::<WatchStatus>().turn = Some(open());
+                app.update();
+                assert!(
+                    lit_now(&mut app).is_empty(),
+                    "asked = {asked}: Pass is a choice too"
+                );
             }
         }
 
@@ -14629,23 +14900,41 @@ tint = [0.7, 0.6, 0.4]
         }
 
         #[test]
-        fn what_the_move_being_built_puts_on_a_crowd_stands_beside_what_stands_there() {
+        fn what_the_move_being_built_puts_on_a_crowd_stands_where_it_will_once_played() {
             use crate::net::api::{Gesture, LegalSelection, Selections};
             use crate::play::Turn;
 
-            let mut app = with_crowd_look("");
             let cells: &[(&str, &[(&str, &str)])] =
                 &[("b2", &[("king", "white")]), ("c3", &[("pawn", "white")])];
+            // The position once a pawn is played on `cell`.
+            let played = |cell: &str| {
+                let with: Vec<(&str, Vec<(&str, &str)>)> = cells
+                    .iter()
+                    .map(|(at, stack)| {
+                        let mut stack = stack.to_vec();
+                        if *at == cell {
+                            stack.push(("pawn", "white"));
+                        }
+                        (*at, stack)
+                    })
+                    .collect();
+                let with: Vec<(&str, &[(&str, &str)])> =
+                    with.iter().map(|(at, s)| (*at, s.as_slice())).collect();
+                let mut after = with_crowd_look("");
+                let mut table = grid_table("t-crowd", &with);
+                white_is_yours(&mut table);
+                after.world_mut().resource_mut::<WatchStatus>().table = Some(table);
+                after.update();
+                after
+            };
+
+            let mut app = with_crowd_look("");
             let mut table = grid_table("t-crowd", cells);
-            table.game.seats = vec![crate::net::api::GameSeat {
-                seat: 1,
-                color: "white".into(),
-                name: "Ana".into(),
-                bot: String::new(),
-                yours: true,
-            }];
+            white_is_yours(&mut table);
+            let seq = table.state.move_seq;
             app.world_mut().resource_mut::<WatchStatus>().table = Some(table);
             app.update();
+            let alone = stood_at(&mut app, "b2").remove(0).rest;
             let place = |to: &str| LegalSelection {
                 notation: format!("pawn {to}"),
                 action: "place".into(),
@@ -14654,7 +14943,7 @@ tint = [0.7, 0.6, 0.4]
                 gestures: vec![Gesture::pos(to)],
                 ..Default::default()
             };
-            let mut turn = Turn::new(1);
+            let mut turn = Turn::new(seq);
             turn.answered(Selections {
                 seat: 1,
                 ply: 3,
@@ -14673,30 +14962,35 @@ tint = [0.7, 0.6, 0.4]
                 assert_eq!(shown.len(), 1, "over {over}");
                 shown[0]
             };
-            // Over the king's cell: a pawn on the board beside the king, which stays where
-            // it is until the move is played, and not on top of it as on a stack.
-            let pawn = ghost(&mut app, "b2");
-            let (pawn_reach, pawn_low, _) = reach_of("models/chess/pawn.glb");
-            let king_reach = reach_of("models/chess/king.glb").0;
-            assert!((pawn.translation.y + pawn_low * pawn.scale.y - SURFACE).abs() < 1e-6);
-            let king = stood_at(&mut app, "b2").remove(0);
-            let middle = drawn_centre(&mut app, "b2");
-            assert!(king.rest.translation.xz().distance(middle) < 1e-6);
-            let between = pawn.translation.xz().distance(middle);
-            assert!(
-                (between - (king_reach + pawn_reach + crowd::GAP) * pawn.scale.x).abs() < 1e-4,
-                "{between}"
-            );
-            // Over a cell with a pawn of its own color: beside it, a model of its own.
-            let pawn = ghost(&mut app, "c3");
-            let there = stood_at(&mut app, "c3").remove(0);
-            let middle = drawn_centre(&mut app, "c3");
-            assert!(there.rest.translation.xz().distance(middle) < 1e-6);
-            let between = pawn.translation.xz().distance(middle);
-            assert!(
-                (between - (2.0 * pawn_reach + crowd::GAP) * pawn.scale.x).abs() < 1e-4,
-                "{between}"
-            );
+            // As near as a piece's place is kept (to a micrometre, its size to 1e-4).
+            let near = |a: &Transform, b: &Transform| {
+                a.translation.distance(b.translation) < 1e-5 && (a.scale - b.scale).length() < 1e-4
+            };
+            for cell in ["b2", "c3"] {
+                // The pawn see-through where it will stand, and the one there already where it
+                // will then stand, not where it stands now: nothing overlaps.
+                let pawn = ghost(&mut app, cell);
+                let then = stood_at(&mut played(cell), cell);
+                let now = stood_at(&mut app, cell);
+                assert_eq!(now.len(), 1, "{cell}: the one there, the ghost apart");
+                let (theirs, put): (Vec<&Stood>, Vec<&Stood>) = then.iter().partition(|s| {
+                    s.piece == now[0].piece
+                        && s.rest.translation.distance(now[0].rest.translation) < 1e-5
+                });
+                assert_eq!(
+                    theirs.len(),
+                    1,
+                    "{cell}: the one there stands where it will"
+                );
+                assert!(
+                    put.iter().any(|s| near(&s.rest, &pawn)),
+                    "{cell}: the ghost stands where the pawn will"
+                );
+            }
+            // The pointer gone, the king stands alone in its middle again.
+            app.world_mut().resource_mut::<Hovering>().0 = None;
+            app.update();
+            assert!(near(&stood_at(&mut app, "b2")[0].rest, &alone));
         }
 
         /// A seat that is this client's, playing white, for a table of `with_crowd_look`.

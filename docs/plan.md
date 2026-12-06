@@ -486,7 +486,10 @@ The first hand-made look, Hex's, and the pipeline that makes it, so that more ca
   judged not needed, and is gone. A position is lit while the player lights the legal moves (L),
   while something is chosen towards the selection, or, where a game's look names the
   selection's action (`[play] lit`, format 4), always: a removal on a table with no board,
-  where nothing else shows what may be taken. The board only marks what is lit and its outline, so another
+  where nothing else shows what may be taken. Where it says `[play] asked` (format 26), any
+  position is lit whenever a click on one is all the turn can go on by (an area chosen for a
+  piece the move puts down), with no panel icon or piece in hand to light it; it is not the
+  default, since in a game of placing stones that is every turn, and the whole board. The board only marks what is lit and its outline, so another
   effect can take the glow's place. The glow is tuned twice: for the window's camera, which
   blooms (the chosen look), and for where there is no bloom, a headset's eyes; `--no-bloom`
   shows the window as they see it. Fence sides are no longer lit: the see-through fence on the side aimed

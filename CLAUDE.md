@@ -605,8 +605,10 @@ A game's own rules and its players' words keep their terms.
   the last of them, `aside` and `small` where and how large it stands), `Kit::rest_of` is where
   it rests, one that is still there after a change is moved, not made again
   (`stays_in_crowd`), and **whatever the move being built puts on what is at a position goes
-  through `Kit::put_on`**, which stands it on a stack or beside a crowd: never add
-  `stack_height` to a floor yourself. `BoardWood` is its wood, chosen by `src/wood_choice.rs`
+  through `Kit::put_on`**, which stands it on a stack: never add `stack_height` to a floor
+  yourself. On a crowd it stands where it will once the move is played: the position is laid
+  out with it among its pieces (`crowd_cells`, `Kit::crowd_coming`), so those there make room
+  as the pointer comes over it (`make_room`) and nothing moves when the move is sent. `BoardWood` is its wood, chosen by `src/wood_choice.rs`
   (stopgap buttons), and the materials made of it are built again when it changes.
   `src/look.rs`: generic defaults for how things look (a seat's paint in the standard look, the woods, the stone),
   and `MaterialSpec`, a material as data (its `wood` may be `board`, the board's, or `contrast`,
@@ -616,7 +618,8 @@ A game's own rules and its players' words keep their terms.
   (`goal_strips`): the rim there is stained, and the cells shaded, in its color; a goal every
   seat shares (Tak's roads) is nobody's to color, and is not marked. The board also
   marks the positions a click would be taken on `highlight::Lit` (always while a piece is in
-  hand), each with its `Outline`, and shows the
+  hand, and where the look says `[play] asked`, whenever a click on a position is all the turn
+  can go on by: `Turn::asks_for_a_position`), each with its `Outline`, and shows the
   move being built: what it places as see-through pieces (solid once the move is sent), and a
   piece it moves held over its space or carried to where it goes. **Anything in hand is lifted
   over where it came from and bobs there, and the pointer stays a hand; a click never puts

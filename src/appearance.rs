@@ -127,7 +127,9 @@
 //! - `panel.counters`: the view's counters of each seat shown under its name in the game's
 //!   panel (a score, tricks taken).
 //! - `play.lit`: the actions whose selections' positions are always lit, whether the player
-//!   lights the legal moves or not (a ring that may be removed, on a table with no board).
+//!   lights the legal moves or not (a ring that may be removed, on a table with no board); and
+//!   `play.asked`, the positions lit whenever a click on one is all the turn can go on by (an
+//!   area asked for once an action is chosen).
 //! - `action_panel.costs` and `action_panel.facts`: what each choice of the action panel costs
 //!   now (`view`: the view's map of it, by the choice's value), drawn on its icon and said on
 //!   its card (`words`, `{}` the number), and what the view says of each kind of piece the seat
@@ -220,7 +222,8 @@ use crate::net::api::SeatDef;
 /// - 24: an action panel's `offer`, and the moments `offers` and `offered` (2026-12-05): a
 ///   client that reads only 23 would refuse the key.
 /// - 25: `[slates]` (2026-12-06): a client that reads only 24 would refuse the key.
-pub const FORMAT: u32 = 25;
+/// - 26: `[play] asked` (2026-12-06): a client that reads only 25 would refuse the key.
+pub const FORMAT: u32 = 26;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -1094,12 +1097,17 @@ impl ActionPanelLook {
 }
 
 /// How playing a seat is shown: the actions whose selections' positions are always lit (by
-/// the selection's `action`), as they are when the player lights the legal moves (`L`).
+/// the selection's `action`), as they are when the player lights the legal moves (`L`); and
+/// whether the positions are lit whenever a click on one is all the turn can go on by
+/// (`asked`: a game that asks for an area after an action, never one whose every turn is a
+/// click on the board).
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PlayLook {
     #[serde(default)]
     pub lit: Vec<String>,
+    #[serde(default)]
+    pub asked: bool,
 }
 
 /// A card game's table as this file lays it out: its piles, the choices clicks on them make,
@@ -3863,6 +3871,9 @@ mod tests {
         assert!(plain.play.lit.is_empty());
         let a = Appearance::parse("games = [\"t\"]\n[play]\nlit = [\"remove\"]\n").unwrap();
         assert_eq!(a.play.lit, ["remove"]);
+        assert!(!a.play.asked);
+        let asked = Appearance::parse("games = [\"t\"]\n[play]\nasked = true\n").unwrap();
+        assert!(asked.play.asked && asked.play.lit.is_empty());
         assert!(Appearance::parse("games = [\"t\"]\n[play]\nglow = [\"remove\"]\n").is_err());
     }
 
@@ -4444,7 +4455,7 @@ mod tests {
         );
         assert_eq!(empty.unwrap().problems(), ["tallies: nothing to count"]);
         // A look written for the last format cannot say any of it.
-        assert!(Appearance::parse("format = 26\ngames = [\"g\"]").is_err());
+        assert!(Appearance::parse("format = 27\ngames = [\"g\"]").is_err());
     }
 
     #[test]

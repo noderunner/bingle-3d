@@ -1468,6 +1468,13 @@ impl Turn {
         out
     }
 
+    /// Whether a click on a position is all the selection being made can go on by: every
+    /// selection it could still become is next made by one.
+    pub fn asks_for_a_position(&self) -> bool {
+        let next = self.next_gestures();
+        !next.is_empty() && next.iter().all(|(_, g)| g.is_pos())
+    }
+
     /// Each selection the gestures made so far could still become, with the gesture that comes
     /// next towards it, while the player is choosing (the action panel's icons stand for them).
     pub fn next_gestures(&self) -> Vec<(&LegalSelection, &Gesture)> {
@@ -2386,6 +2393,29 @@ mod tests {
             gestures,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn a_turn_asks_for_a_position_when_a_click_on_one_is_all_it_can_go_on_by() {
+        let mut t = Turn::new(1);
+        // An action and a place to put what it calls up, or Pass: not yet.
+        let summon = sel(
+            "summon@a1",
+            Some("a1"),
+            &[("action", "summon"), ("pos", "a1")],
+        );
+        let pass = sel("pass", None, &[("action", "pass")]);
+        t.answered(answer(1, vec![summon.clone(), pass]));
+        assert!(!t.asks_for_a_position());
+        // The action chosen: where to put it.
+        assert_eq!(t.gesture(&g("action", "summon")), Outcome::Changed);
+        assert!(t.asks_for_a_position());
+        // A selection that is only a click on where it goes (a god's Gate, after its sacrifice).
+        let mut gate = Turn::new(1);
+        gate.answered(answer(1, vec![sel("god@b2", Some("b2"), &[("pos", "b2")])]));
+        assert!(gate.asks_for_a_position());
+        // Nothing to choose: nothing asked.
+        assert!(!Turn::new(1).asks_for_a_position());
     }
 
     #[test]
