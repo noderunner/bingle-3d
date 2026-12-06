@@ -93,6 +93,7 @@ mod scene;
 mod seat_boards;
 mod seat_markers;
 mod setup;
+mod shifts;
 mod showcase;
 mod side;
 mod sides;

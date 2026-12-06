@@ -118,6 +118,7 @@ mod tests {
             piece: piece.map(String::from),
             stamp: stamp.map(String::from),
             size,
+            glow: None,
         }
     }
 

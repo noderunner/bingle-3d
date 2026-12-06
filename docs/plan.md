@@ -2481,6 +2481,25 @@ is; the server says what the detail holds.
   and is gone from the board, as the server says); the pieces stand still in it, in their rest
   pose; a seat with no pen in its look's emblems has none.
 
+### What a move carries along, where it goes (2026-12-06)
+
+A selection that leads a line of stones on (a head, the tail after) names only where the head
+goes: the stones that follow were left where they stood, and the server's preview's stamps
+showed the new spaces bare, so a player placing another stone did not see the board they placed
+on. Nothing here knows any game: what moved is found from the preview (look format 29 for the
+glow).
+
+- **Carried where the preview has them** (`shifts.rs`, `Shifted`): each piece gone from where
+  the move being built shows it is paired with the nearest like piece the preview has new, each
+  selection's preview from where the one before left them, so a stone moved on stays that stone:
+  carried there and solid, a stone placed from a bowl carried on with it, and one taken off where
+  it went hidden. Back undoes each as it undoes the selection.
+- **The piece leading them glows** (`[tints.KEY] glow`): a tint of the view's with a glow in the
+  look glows the piece on its position in that paint (`glow_tinted`), wider than a pick's red,
+  while a look's `[play] lit` lights where it may go.
+- **Not done**: the stones jump to their new spaces rather than slide along the line; pairing is
+  by distance, so a game whose pieces cross each other's paths may see two swapped.
+
 ### After that
 
 - The rest of a game: clocks, undo and take-back requests, draw offers, replay by itself and analysis;

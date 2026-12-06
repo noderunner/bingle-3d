@@ -32,7 +32,7 @@
 //! it would land. A game's appearance may lay the cells in two materials by turns, as a
 //! chessboard's (`squares`).
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::f32::consts::{FRAC_PI_2, TAU};
 use std::time::Duration;
 
@@ -70,6 +70,7 @@ use crate::play::{
 use crate::portal::{self, Passage, Portal};
 use crate::props;
 use crate::rig::{self, Rigs};
+use crate::shifts;
 use crate::slab::{self, Rim};
 use crate::sounds::Cue;
 use crate::table::Table;
@@ -144,7 +145,9 @@ impl Plugin for BoardPlugin {
                             .or_eager(resource_changed::<ShowLegalMoves>)
                             .or_eager(resource_changed::<LineAim>),
                     ),
-                    bowl_stones.run_if(resource_changed::<WatchStatus>),
+                    bowl_stones.run_if(
+                        resource_changed::<WatchStatus>.or_eager(resource_changed::<Shifted>),
+                    ),
                     show_supply.run_if(resource_changed::<WatchStatus>),
                     show_fences.run_if(resource_changed::<WatchStatus>),
                     show_tints.run_if(
@@ -160,7 +163,7 @@ impl Plugin for BoardPlugin {
                         show_captives,
                     )
                         .chain(),
-                    (show_offered, show_picks).chain(),
+                    (show_offered, show_picks, glow_tinted).chain(),
                     piece_aim,
                     fence_aim,
                     hold_beside,
@@ -180,6 +183,7 @@ impl Plugin for BoardPlugin {
             .init_resource::<PieceAim>()
             .init_resource::<crate::cursor::Under>()
             .init_resource::<PanelAim>()
+            .init_resource::<Shifted>()
             .init_resource::<crate::wheels::Shown>()
             .init_resource::<crate::tallies::Looked>()
             .init_resource::<crate::slates::Shown>()
@@ -967,6 +971,9 @@ struct Kit {
     far: f32,
     /// How each key of the view's tints is drawn, for a game whose look says (`tints.rs`).
     tints: HashMap<String, TintKit>,
+    /// The keys of the view's tints whose position's piece glows, and the glow's color
+    /// (`glow_tinted`), for a game whose look says.
+    tint_glows: HashMap<String, Vec4>,
     /// How each badge of the view's is drawn, by its key, for a game whose look says
     /// (`badges.rs`).
     badges: HashMap<String, BadgeKit>,
@@ -2055,7 +2062,7 @@ type Shown = (
 type Others<'w, 's> = (
     Query<'w, 's, Shown>,
     Query<'w, 's, &'static Sent>,
-    Query<'w, 's, &'static FromBowl>,
+    Query<'w, 's, (&'static FromBowl, Option<&'static ShownOn>)>,
     Query<'w, 's, (Entity, &'static InTray)>,
 );
 
@@ -2171,13 +2178,18 @@ fn sync_board(
         .filter(|(_, _, carry, _)| matches!(carry, Some(Carry::Put(_))))
         .map(|(.., spot)| spot.0.as_str())
         .chain(sent.iter().map(|s| s.0.as_str()))
-        .chain(from_bowls.iter().filter_map(|f| f.cell.as_deref()))
+        // Where the preview moved it on to, if it did (`ShownOn`).
+        .chain(
+            from_bowls
+                .iter()
+                .filter_map(|(f, on)| on.map(|o| o.0.as_str()).or(f.cell.as_deref())),
+        )
         .collect();
     // What left the board and was captured goes to its captor's tray, rather than away. Where
     // pieces stand as a crowd, they make room for what the move being built puts down.
     let in_flight: Vec<&str> = from_bowls
         .iter()
-        .filter_map(|f| f.cell.as_deref())
+        .filter_map(|(f, _)| f.cell.as_deref())
         .collect();
     let coming = watch
         .turn
@@ -4384,6 +4396,13 @@ fn build_board(
         front,
         far,
         tints: tint_kits,
+        tint_glows: tools
+            .look
+            .map(|l| &l.tints)
+            .into_iter()
+            .flatten()
+            .filter_map(|(key, said)| Some((key.clone(), crate::aura::bright(said.glow?))))
+            .collect(),
         badges,
         stock,
     };
@@ -5400,6 +5419,7 @@ type TurnPiece = (
     &'static PieceAt,
     &'static mut Spot,
     Option<&'static Carry>,
+    (Has<MovedOn>, Has<SweptOff>),
 );
 
 /// A cell as `show_turn` lights it: whether it is lit, whether a tile lies on it, and the tone
@@ -5499,6 +5519,10 @@ type PicksByPiece = BTreeMap<(String, usize), Option<Vec<Gesture>>>;
 /// from its middle.
 const PICK_GLOW: f32 = 0.12;
 
+/// How far a tint's glow stands off its piece (`glow_tinted`), as `PICK_GLOW`: wider, as it
+/// marks the one piece the move goes on with, and may be of the piece's own paint.
+const TINT_GLOW: f32 = 0.3;
+
 /// Gives each piece a click on chooses whose pieces the selection being made is against a red
 /// glow (`picks.rs`, `aura.rs`), and marks it with what the click makes (`Picked`); takes both
 /// off one that no longer is. Every frame, since a piece may be drawn again at any time; what
@@ -5550,6 +5574,7 @@ fn show_picks(
                     Picked(gestures.clone()),
                     crate::aura::Aura {
                         width: across / kind.size * PICK_GLOW,
+                        color: crate::aura::RED,
                     },
                 ));
             }
@@ -5559,6 +5584,86 @@ fn show_picks(
                     .remove::<(Picked, crate::aura::Aura)>();
             }
         }
+    }
+}
+
+/// A glow a tint gave its position's piece (`glow_tinted`), not a click's (`show_picks`).
+#[derive(Component, Debug, Clone, Copy)]
+struct TintGlow;
+
+/// Gives the pieces standing on each position the view tints with a key whose look glows
+/// (`Kit::tint_glows`: the piece that leads those the move carries along) a glow in that paint,
+/// and takes it off a piece that no longer stands on one. While a move is built, by the
+/// preview's tints, as stamps are (`show_tints`), and where the move being built shows each
+/// piece: carried, moved on by the preview (`Shifted`), or placed from a bowl or a supply. A
+/// piece a click picks keeps its own glow (`show_picks`).
+#[expect(
+    clippy::type_complexity,
+    reason = "a Bevy system takes what it reads as parameters"
+)]
+fn glow_tinted(
+    mut commands: Commands,
+    watch: Res<WatchStatus>,
+    roots: Query<&Kit, With<BoardRoot>>,
+    pieces: Query<(
+        Entity,
+        &PieceAt,
+        &Spot,
+        Option<&crate::aura::Aura>,
+        Has<TintGlow>,
+        Has<Picked>,
+    )>,
+    placed: Query<(
+        Entity,
+        &FromBowl,
+        Option<&ShownOn>,
+        Option<&crate::aura::Aura>,
+        Has<TintGlow>,
+    )>,
+) {
+    let (Ok(kit), Some(table)) = (roots.single(), &watch.table) else {
+        return;
+    };
+    if kit.tint_glows.is_empty() {
+        return;
+    }
+    let tints = watch
+        .turn
+        .as_ref()
+        .and_then(Turn::preview)
+        .map_or_else(|| table.state.state.tints(), Position::tints);
+    // In the model's own metres, as large as it is, as a piece a click picks glows.
+    let wanted = |cell: Option<&str>, piece: &str| {
+        let color = *kit.tint_glows.get(tints.get(cell?)?)?;
+        let kind = kit.piece(piece);
+        let across = kind.low.xz().abs().max(kind.high.xz().abs()).max_element();
+        Some(crate::aura::Aura {
+            width: across / kind.size * TINT_GLOW,
+            color,
+        })
+    };
+    let mut set = |entity: Entity, wanted: Option<crate::aura::Aura>, now, ours: bool| match wanted
+    {
+        Some(aura) if now != Some(&aura) => {
+            commands.entity(entity).insert((aura, TintGlow));
+        }
+        None if ours => {
+            commands
+                .entity(entity)
+                .remove::<(crate::aura::Aura, TintGlow)>();
+        }
+        _ => {}
+    };
+    for (entity, at, spot, now, ours, picked) in &pieces {
+        if !picked {
+            set(entity, wanted(Some(&spot.0), &at.piece.piece), now, ours);
+        }
+    }
+    // One placed stands where it was put, or where the preview moved it on to; one in hand on
+    // none.
+    for (entity, from, on, now, ours) in &placed {
+        let cell = on.map(|o| o.0.as_str()).or(from.cell.as_deref());
+        set(entity, wanted(cell, &from.piece), now, ours);
     }
 }
 
@@ -5589,8 +5694,13 @@ type TurnAims<'w> = (
 /// Lights the cells a click would be taken on (when the player wants that, always while a piece
 /// is in hand, always towards a selection of an action the game's look lights, and those the
 /// action panel points at), and shows the move being built: each piece it moves, lifted over where it
-/// stands or put down; and what it puts down new, see-through. What it aims is shown only
-/// see-through where the pointer is, and nothing is held for it.
+/// stands or put down; what the server's preview has moved that no selection moves, put down
+/// where the preview has it (`Shifted`); and what it puts down new, see-through. What it aims
+/// is shown only see-through where the pointer is, and nothing is held for it.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a Bevy system takes what it reads as parameters"
+)]
 fn show_turn(
     mut commands: Commands,
     watch: Res<WatchStatus>,
@@ -5599,6 +5709,7 @@ fn show_turn(
     cells: Query<LitCell>,
     mut pieces: Query<TurnPiece>,
     (ghosts, in_flight): (Query<Entity, With<Ghost>>, Query<&FromBowl>),
+    (mut shifted, mut found): (ResMut<Shifted>, Local<ShiftsFound>),
 ) {
     for ghost in &ghosts {
         commands.entity(ghost).despawn();
@@ -5704,6 +5815,7 @@ fn show_turn(
     };
     // What it is sure to take is off the board already, so a piece arriving where one is taken
     // stands in its place, not on it (`show_taken`).
+    let mut left_off: Vec<(PieceOnBoard, PieceKey)> = Vec::new();
     if let Some(t) = turn {
         let froms: Vec<&str> = t.carried().iter().map(|c| c.from).collect();
         for cell in t.taking() {
@@ -5711,10 +5823,13 @@ fn show_turn(
                 after.remove(cell);
             }
         }
-        // And what the whole move takes off otherwise (`Turn::leaves_off`).
+        // And what the whole move takes off otherwise (`Turn::leaves_off`), unless the preview
+        // has moved it on (kept aside, for `Shifted`).
         for (cell, stays) in t.leaves_off(cells) {
             if let Some(stack) = after.get_mut(&cell) {
-                stack.truncate(stays);
+                for (k, piece) in stack.drain(stays.min(stack.len())..).enumerate() {
+                    left_off.push((piece, (cell.clone(), stays + k)));
+                }
             }
         }
     }
@@ -5835,6 +5950,107 @@ fn show_turn(
             }
         }
     }
+    // What the server's preview has moved that no selection moves (a River's stones following its
+    // Headwater): put down where the preview has it, as a piece moved is, and solid there
+    // (`MovedOn`), unless a selection moved it too; or hidden, where it is taken off there
+    // (`SweptOff`).
+    let mut keyed: BTreeMap<String, Vec<(PieceOnBoard, PieceKey)>> = after
+        .iter()
+        .map(|(cell, stack)| {
+            let keyed = stack.iter().enumerate().map(|(layer, p)| {
+                let at = (cell.clone(), layer);
+                (p.clone(), origin.get(&at).cloned().unwrap_or(at))
+            });
+            (cell.clone(), keyed.collect())
+        })
+        .collect();
+    let mut shown: BTreeMap<String, Vec<shifts::Shown>> = keyed
+        .iter()
+        .map(|(cell, stack)| {
+            let stack = stack
+                .iter()
+                .map(|(p, key)| shifts::Shown::standing(key.clone(), p));
+            (cell.clone(), stack.collect())
+        })
+        .collect();
+    for (piece, key) in &left_off {
+        shown
+            .entry(key.0.clone())
+            .or_default()
+            .push(shifts::Shown::standing(key.clone(), piece));
+    }
+    if let Some(t) = carrying {
+        for (s, nth) in nth_placed(t) {
+            if let (Some(cell), Some(piece)) = (s.to.as_deref(), s.piece.as_deref()) {
+                shown
+                    .entry(cell.to_string())
+                    .or_default()
+                    .push(shifts::Shown::placed(cell, nth, piece));
+            }
+        }
+    }
+    if let Some(moves) = found.find(carrying, table, layout, &shown) {
+        shifted.set_if_neq(Shifted { moves });
+    }
+    let (mut moved_on, mut swept): (HashSet<PieceKey>, HashSet<PieceKey>) = Default::default();
+    let mut landing: Vec<(PieceOnBoard, (String, usize), &str)> = Vec::new();
+    for m in &shifted.moves {
+        let shifts::Id::Standing(cell, layer) = &m.id else {
+            continue;
+        };
+        let key = (cell.clone(), *layer);
+        let Some(piece) = keyed
+            .values_mut()
+            .chain(std::iter::once(&mut left_off))
+            .find_map(|stack| {
+                let i = stack.iter().position(|(_, k)| *k == key)?;
+                Some(stack.remove(i).0)
+            })
+        else {
+            continue;
+        };
+        match &m.to {
+            Some((to, _)) => landing.push((piece, key, to)),
+            None => {
+                carried.remove(&key);
+                swept.insert(key);
+            }
+        }
+    }
+    // Bottom first, as `shifts::moved` orders them.
+    for (piece, key, to) in landing {
+        let Some(centre) = layout.centres.get(to) else {
+            continue;
+        };
+        let below: Vec<PieceOnBoard> = keyed
+            .get(to)
+            .map(|st| st.iter().map(|(p, _)| p.clone()).collect())
+            .unwrap_or_default();
+        let put = kit.put_on(
+            &piece.piece,
+            &piece.color,
+            *centre,
+            (to, &below),
+            (&tints, &after),
+        );
+        if !carried.contains_key(&key) {
+            moved_on.insert(key.clone());
+        }
+        carried.insert(key.clone(), (Carry::Put(put), to.to_string()));
+        keyed.entry(to.to_string()).or_default().push((piece, key));
+    }
+    if !shifted.moves.is_empty() {
+        after.clear();
+        origin.clear();
+        for (cell, stack) in keyed {
+            for (layer, (piece, key)) in stack.into_iter().enumerate() {
+                if key != (cell.clone(), layer) {
+                    origin.insert((cell.clone(), layer), key);
+                }
+                after.entry(cell.clone()).or_default().push(piece);
+            }
+        }
+    }
     // The piece in hand (`Turn::held_at`): one picked up to be moved where its selections do
     // not have it clicked (Courtfall's unit, once activated), lifted over where it stands as a
     // piece clicked is, a click on it a click on its space; or one part-way through a chain,
@@ -5876,8 +6092,27 @@ fn show_turn(
         Some((named, taken)) if cell == named => taken.to_string(),
         _ => cell.to_string(),
     };
-    for (entity, at, mut spot, now) in &mut pieces {
-        match carried.get(&(drawn_as(&at.cell), at.layer)) {
+    for (entity, at, mut spot, now, (was_moved_on, was_swept)) in &mut pieces {
+        let key = (drawn_as(&at.cell), at.layer);
+        match (moved_on.contains(&key), was_moved_on) {
+            (true, false) => {
+                commands.entity(entity).insert(MovedOn);
+            }
+            (false, true) => {
+                commands.entity(entity).remove::<MovedOn>();
+            }
+            _ => {}
+        }
+        match (swept.contains(&key), was_swept) {
+            (true, false) => {
+                commands.entity(entity).insert(SweptOff);
+            }
+            (false, true) => {
+                commands.entity(entity).remove::<SweptOff>();
+            }
+            _ => {}
+        }
+        match carried.get(&key) {
             Some((carry, cell)) => {
                 // Only when it changes: a piece put down is carried there once.
                 if now != Some(carry) {
@@ -5931,8 +6166,17 @@ fn show_turn(
         .then(|| crowd_cells(table, kit, Some(turn), &coming));
     // Which of those it puts down at each position each is: they are the last there, in order.
     let mut put_at: HashMap<&str, usize> = HashMap::new();
+    let mut placed_at: HashMap<&str, usize> = HashMap::new();
     for (cell, id) in &coming {
-        let (cell, id) = (*cell, id.as_str());
+        let id = id.as_str();
+        // Where the preview has moved what a selection placed (`Shifted`), unless it took it off.
+        let n = placed_at.entry(cell).or_default();
+        *n += 1;
+        let cell = match shifts::placed_to(&shifted.moves, cell, *n - 1) {
+            Some(Some(to)) => to,
+            Some(None) => continue,
+            None => *cell,
+        };
         let k = put_at.entry(cell).or_default();
         let nth = *k;
         *k += 1;
@@ -6241,6 +6485,16 @@ struct Taken;
 #[derive(Component)]
 struct Arriving;
 
+/// A piece of the position that no selection moves and the server's preview has moved on
+/// (`Shifted`): carried there and shown solid, as the position the player builds on.
+#[derive(Component)]
+struct MovedOn;
+
+/// A piece of the position the server's preview has moved on and then taken off (`Shifted`):
+/// hidden, as one taken is.
+#[derive(Component)]
+struct SweptOff;
+
 /// A piece the move being built turns over where it stands, shown see-through in the color
 /// word it turns to.
 #[derive(Component, Debug, Clone, PartialEq, Eq)]
@@ -6252,7 +6506,7 @@ struct Turning(String);
 type PreviewedPiece = (
     Entity,
     &'static PieceAt,
-    Option<&'static Carry>,
+    (Option<&'static Carry>, Has<MovedOn>, Has<SweptOff>),
     &'static mut MeshMaterial3d<StandardMaterial>,
     Has<Taken>,
     Has<Arriving>,
@@ -6265,7 +6519,8 @@ type TakenOffBoard = (With<Taken>, Without<PieceAt>);
 /// While a move is being built, what it is sure to take is not drawn, each piece it moves is
 /// see-through where it lands, whether it takes anything there or not, and each it turns over is
 /// see-through in the color it turns to: the player sees the position the move they confirm
-/// leaves. The others as they are.
+/// leaves. The others as they are, and solid where the preview has moved them on (`MovedOn`),
+/// as what the player goes on building on.
 fn show_taken(
     mut commands: Commands,
     watch: Res<WatchStatus>,
@@ -6304,13 +6559,23 @@ fn show_taken(
     };
     // What it turns over (`Turn::turning`), and the color word each turns to.
     let turning = watch.turn.as_ref().map(|t| t.turning()).unwrap_or_default();
-    for (entity, at, carry, mut material, was_taken, was_arriving, was_turning) in &mut pieces {
+    for (
+        entity,
+        at,
+        (carry, moved_on, swept),
+        mut material,
+        was_taken,
+        was_arriving,
+        was_turning,
+    ) in &mut pieces
+    {
         let carried = carry.is_some();
-        let hide = !carried
-            && (taken.contains(&at.cell.as_str())
-                || left_off
-                    .get(&at.cell)
-                    .is_some_and(|stays| at.layer >= *stays));
+        let hide = swept
+            || !carried
+                && (taken.contains(&at.cell.as_str())
+                    || left_off
+                        .get(&at.cell)
+                        .is_some_and(|stays| at.layer >= *stays));
         if hide && !was_taken {
             commands.entity(entity).insert((Taken, Visibility::Hidden));
         } else if !hide && was_taken {
@@ -6319,7 +6584,7 @@ fn show_taken(
                 .insert(Visibility::Inherited)
                 .remove::<Taken>();
         }
-        let arriving = matches!(carry, Some(Carry::Put(_)));
+        let arriving = matches!(carry, Some(Carry::Put(_))) && !moved_on;
         let turning_to = turning
             .get(at.cell.as_str())
             .filter(|to| !carried && !hide && **to != at.piece.color)
@@ -6362,6 +6627,90 @@ struct FromBowl {
     source: String,
     piece: String,
     cell: Option<String>,
+}
+
+/// Where a piece taken from a bowl or a supply stands once the server's preview has moved it
+/// on from where it was placed (`Shifted`): carried on there, and drawn there when the move is
+/// played.
+#[derive(Component, Debug, Clone, PartialEq, Eq)]
+struct ShownOn(String);
+
+/// The pieces the server's preview of the move being built has moved that no selection moves
+/// (`shifts.rs`: a River's stones following its Headwater), as `show_turn` last found them. It
+/// carries the position's own there; `bowl_stones` those placed from a bowl or a supply; and
+/// what is placed see-through is shown there.
+#[derive(Resource, Debug, Default, Clone, PartialEq)]
+pub(crate) struct Shifted {
+    moves: Vec<shifts::Moved>,
+}
+
+/// A piece of the position, by where it stands in it: its position and its layer there.
+type PieceKey = (String, usize);
+
+/// What `show_turn` found the preview of each run of the selections made had moved, by their
+/// notations, for the position it was found for: each preview is compared with the board as the
+/// last left it (`shifts::moved`).
+#[derive(Debug, Default)]
+struct ShiftsFound {
+    seq: u64,
+    by_made: Vec<(Vec<String>, Vec<shifts::Moved>)>,
+}
+
+impl ShiftsFound {
+    /// What the preview of every selection made has moved, from the position as the move being
+    /// built shows it (`shown`: the one played, with what the selections carry, take and place),
+    /// once the server has previewed them all: `None` while it is asked about the last, when
+    /// they stay as they were. With no preview, or no turn to show (`turn`: none where pieces
+    /// stand as a crowd), there are none.
+    fn find(
+        &mut self,
+        turn: Option<&Turn>,
+        table: &Table,
+        layout: &Layout,
+        shown: &BTreeMap<String, Vec<shifts::Shown>>,
+    ) -> Option<Vec<shifts::Moved>> {
+        let Some(turn) = turn.filter(|t| t.asked_at == table.state.move_seq) else {
+            return Some(Vec::new());
+        };
+        if turn.stage == Stage::Asking {
+            return None;
+        }
+        let Some(preview) = turn.preview() else {
+            return Some(Vec::new());
+        };
+        if self.seq != table.state.move_seq {
+            *self = Self {
+                seq: table.state.move_seq,
+                by_made: Vec::new(),
+            };
+        }
+        let made: Vec<String> = turn.made.iter().map(|s| s.notation.clone()).collect();
+        // What came before: what was found for the longest run of these that is not all of them.
+        self.by_made
+            .retain(|(m, _)| m.len() < made.len() && made.starts_with(m));
+        let before = self
+            .by_made
+            .last()
+            .map_or(&[][..], |(_, moves)| moves.as_slice());
+        let apart = |a: &str, b: &str| match (layout.centres.get(a), layout.centres.get(b)) {
+            (Some(a), Some(b)) => a.xz().distance(b.xz()),
+            _ => f32::MAX,
+        };
+        let moves = shifts::moved(shown, before, &preview.cells, apart);
+        self.by_made.push((made, moves.clone()));
+        Some(moves)
+    }
+}
+
+/// Which of the pieces placed on each position each selection placing is, in order: its `nth`
+/// there (`shifts::Id::Placed`).
+fn nth_placed<'t>(turn: &'t Turn) -> impl Iterator<Item = (&'t LegalSelection, usize)> + 't {
+    let mut seen: HashMap<&str, usize> = HashMap::new();
+    turn.placings().map(move |s| {
+        let k = seen.entry(s.to.as_deref().unwrap_or_default()).or_default();
+        *k += 1;
+        (s, *k - 1)
+    })
 }
 
 /// The source of the stone a turn holds by itself in a game with no bowl to take it from.
@@ -6409,14 +6758,20 @@ fn taken_from(turn: Option<&Turn>, kit: &Kit, yours: &str, source: &str) -> usiz
 /// The pieces the move being built takes from bowls or the supply: the one in hand waits over
 /// where it was taken from, lifted and bobbing (another kind of the same pool chosen with the
 /// wheel, it becomes that); each placed is carried from there to its cell and set down, solid.
-/// One in hand that is then placed goes on from where it waits.
+/// One in hand that is then placed goes on from where it waits. One the server's preview has
+/// moved on from where it was placed (`Shifted`) is carried on there.
 fn bowl_stones(
     mut commands: Commands,
     watch: Res<WatchStatus>,
     roots: Query<(Entity, &Kit), With<BoardRoot>>,
-    stones: Query<(Entity, &FromBowl)>,
+    stones: Query<(Entity, &FromBowl, Option<&ShownOn>)>,
+    shifted: Res<Shifted>,
 ) {
-    let mut left: Vec<(Entity, FromBowl)> = stones.iter().map(|(e, f)| (e, f.clone())).collect();
+    let mut left: Vec<(Entity, FromBowl)> = stones.iter().map(|(e, f, _)| (e, f.clone())).collect();
+    let shown_on: HashMap<Entity, &str> = stones
+        .iter()
+        .filter_map(|(e, _, on)| Some((e, on?.0.as_str())))
+        .collect();
     let (Some(table), Some(turn), Ok((root, kit))) =
         (&watch.table, watch.turn.as_ref(), roots.single())
     else {
@@ -6457,27 +6812,44 @@ fn bowl_stones(
         Transform::from_translation(at + Vec3::Y * 0.012 * kit.scale)
             .with_scale(Vec3::splat(kit.drawn(kit.piece(id))))
     };
-    for s in turn.placings() {
+    for (s, nth) in nth_placed(turn) {
         let cell = s.to.as_deref().unwrap_or_default();
-        let Some(centre) = layout.centres.get(cell) else {
-            continue;
-        };
         // From a bowl or the supply.
         let Some((source, id)) = kit.source_of_placing(s, yours) else {
             continue;
         };
         let id = id.as_str();
-        if take(&|f| f.cell.as_deref() == Some(cell)).is_some() {
+        // Where it stands: where it was placed, or where the preview has moved it since; hidden
+        // where the preview has taken it off.
+        let (on, off) = match shifts::placed_to(&shifted.moves, cell, nth) {
+            Some(Some(to)) => (to, false),
+            Some(None) => (cell, true),
+            None => (cell, false),
+        };
+        let Some(centre) = layout.centres.get(on) else {
             continue;
-        }
-        let stack = cells.get(cell).map_or(&[][..], Vec::as_slice);
+        };
+        let stack = cells.get(on).map_or(&[][..], Vec::as_slice);
         let to = kit.put_on(
             id,
             kit.color_of(id, placing),
             *centre,
-            (cell, stack),
+            (on, stack),
             (&Marks::of(&table.state.state), cells),
         );
+        if let Some((entity, _)) = take(&|f| f.cell.as_deref() == Some(cell)) {
+            // Placed already: carried on, if the preview has moved it.
+            let mut e = commands.entity(entity);
+            if shown_on.get(&entity).copied().unwrap_or(cell) != on {
+                e.insert((Carry::Put(to), ShownOn(on.to_string())));
+            }
+            e.insert(if off {
+                Visibility::Hidden
+            } else {
+                Visibility::Inherited
+            });
+            continue;
+        }
         let placed = FromBowl {
             source: source.clone(),
             piece: id.to_string(),
@@ -6491,8 +6863,12 @@ fn bowl_stones(
                     e.insert(looks(id));
                 }
                 // No longer in hand: a click there is on its space.
-                e.remove::<(Source, Pickable, Choice)>()
-                    .insert((placed, Rest(to), Carry::Put(to)));
+                e.remove::<(Source, Pickable, Choice)>().insert((
+                    placed,
+                    Rest(to),
+                    Carry::Put(to),
+                    ShownOn(on.to_string()),
+                ));
             }
             None => {
                 let at = over(&source, id);
@@ -6503,6 +6879,7 @@ fn bowl_stones(
                     at,
                     Rest(at),
                     Carry::Put(to),
+                    ShownOn(on.to_string()),
                     ChildOf(root),
                 ));
             }
@@ -9219,6 +9596,99 @@ mod tests {
             app.update();
             let mut ghosts = app.world_mut().query_filtered::<(), With<Ghost>>();
             assert_eq!(ghosts.iter(app.world()).count(), 0);
+        }
+
+        #[test]
+        fn what_the_preview_moves_and_no_selection_does_is_carried_there_solid() {
+            use crate::net::api::{Gesture, LegalSelection, Selections};
+            use crate::play::Turn;
+
+            // A made-up game: a line of two stones whose head a click leads on, the tail after.
+            let mut app = with_looks();
+            let cells: &[(&str, &[(&str, &str)])] =
+                &[("a1", &[("flat", "white")]), ("b1", &[("flat", "white")])];
+            app.world_mut().resource_mut::<WatchStatus>().table =
+                Some(grid_table("tak-5x5", cells));
+            app.update();
+            let lead = |to: &str| LegalSelection {
+                notation: format!("~{to}"),
+                action: "flow".into(),
+                to: Some(to.into()),
+                from: None,
+                piece: None,
+                aim: None,
+                gestures: vec![Gesture::pos(to)],
+                captures: Vec::new(),
+                converts_to: Default::default(),
+                path: Vec::new(),
+            };
+            let stones = |at: &[&str]| Position {
+                cells: at
+                    .iter()
+                    .map(|c| {
+                        let stone = PieceOnBoard {
+                            piece: "flat".into(),
+                            color: "white".into(),
+                        };
+                        (c.to_string(), vec![stone])
+                    })
+                    .collect(),
+                ..Default::default()
+            };
+            let answer =
+                |made: Vec<LegalSelection>, next: Vec<LegalSelection>, at: &[&str]| Selections {
+                    seat: 1,
+                    ply: 3,
+                    complete: next.is_empty(),
+                    made: made.into_iter().map(|m| m.notation).collect(),
+                    options: next,
+                    may_end: false,
+                    state: Some(stones(at)),
+                };
+            let shown = |app: &mut App| {
+                let mut q =
+                    app.world_mut()
+                        .query::<(&PieceAt, &Spot, Option<&Carry>, Has<MovedOn>, Has<Arriving>)>();
+                let mut out: Vec<(String, String, bool, bool, bool)> = q
+                    .iter(app.world())
+                    .map(|(at, spot, carry, solid, ghost)| {
+                        let put = matches!(carry, Some(Carry::Put(_)));
+                        (at.cell.clone(), spot.0.clone(), put, solid, ghost)
+                    })
+                    .collect();
+                out.sort();
+                out
+            };
+            let mut turn = Turn::new(1);
+            turn.answered(answer(vec![], vec![lead("c1")], &["a1", "b1"]));
+            turn.gesture(&Gesture::pos("c1"));
+            turn.answered(answer(vec![lead("c1")], vec![lead("c2")], &["b1", "c1"]));
+            app.world_mut().resource_mut::<WatchStatus>().turn = Some(turn);
+            app.update();
+            // The tail is put down where the head went, and stands there solid.
+            let s =
+                |a: &str, b: &str, put, solid| (a.to_string(), b.to_string(), put, solid, false);
+            assert_eq!(
+                shown(&mut app),
+                [s("a1", "c1", true, true), s("b1", "b1", false, false)]
+            );
+            // Led on again: from where the last left the line, the tail again.
+            let mut watch = app.world_mut().resource_mut::<WatchStatus>();
+            let turn = watch.turn.as_mut().unwrap();
+            turn.gesture(&Gesture::pos("c2"));
+            turn.answered(answer(vec![lead("c1"), lead("c2")], vec![], &["c1", "c2"]));
+            app.update();
+            assert_eq!(
+                shown(&mut app),
+                [s("a1", "c1", true, true), s("b1", "c2", true, true)]
+            );
+            // Sent back to the start: where they stand.
+            app.world_mut().resource_mut::<WatchStatus>().turn = None;
+            app.update();
+            assert_eq!(
+                shown(&mut app),
+                [s("a1", "a1", false, false), s("b1", "b1", false, false)]
+            );
         }
 
         #[test]

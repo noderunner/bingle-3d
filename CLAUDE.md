@@ -404,6 +404,16 @@ A game's own rules and its players' words keep their terms.
   see-through in place of its light (`board::TileGhost`), and a click on one makes the click and
   the tile's choice that follows it), and it is carried where it goes (`board::FromStock`).
   `Tinted`, `shown`, `stock` and `takes` have no Bevy in them; `board::show_tints` draws them.
+  A tint whose look has a `glow` (format 29) glows the piece standing there in that paint, as
+  a piece a click picks glows red (`board::glow_tinted`, `aura::Aura`'s `color`): the piece the
+  move leads on, such as a line's head.
+- `src/shifts.rs`, no Bevy: what the server's preview of the move being built has moved that no
+  selection moves (a line of stones following its head), by pairing each piece gone with the
+  nearest like piece new, each selection's preview from where the one before left them
+  (`shifts::moved`). `board::show_turn` carries the position's own there, solid
+  (`board::MovedOn`), or hides one taken off where it went (`board::SweptOff`);
+  `board::bowl_stones` carries on one placed from a bowl (`board::ShownOn`). So what the player
+  places next is placed on the board as it now stands.
 - `src/badges.rs`: the badges the view marks positions with, keys of the game's legend
   (`Position::badges`: a structure the rules put on a position, and whose it is), drawn as the
   look's `[badges]` say: a piece of the look, nobody's; a key the look does not name is not

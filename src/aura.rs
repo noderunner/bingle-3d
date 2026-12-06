@@ -7,7 +7,8 @@
 //! blooms. A rigged part's glow shares the part's skin and bends with it (it waits for the
 //! skin, as the line does). It is never picked, casts no shadow and has no depth prepass.
 //!
-//! Taking the `Aura` off takes the glow off every part.
+//! Taking the `Aura` off takes the glow off every part. It is red unless it says otherwise: a
+//! game's look may glow a piece in a paint of its own (`board::glow_tinted`).
 
 use std::collections::HashMap;
 
@@ -30,13 +31,26 @@ use crate::rig::Rigs;
 const SHADER: &str = "shaders/aura.wesl";
 
 /// The glow's color at its brightest, linear: past white in red, so it blooms red.
-const COLOR: Vec4 = Vec4::new(2.4, 0.22, 0.12, 1.0);
+pub const RED: Vec4 = Vec4::new(2.4, 0.22, 0.12, 1.0);
+
+/// How bright the brightest part of a glow of another paint is: as red's.
+const BRIGHTEST: f32 = 2.4;
 
 /// A glow round this entity's model, standing `width` off it at its furthest, in the model's
-/// metres.
+/// metres, in `color` (linear, as bright as it is to bloom: [`RED`], or [`bright`]).
 #[derive(Component, Debug, Clone, Copy, PartialEq)]
 pub struct Aura {
     pub width: f32,
+    pub color: Vec4,
+}
+
+/// A paint (sRGB, as a look gives it) as a glow's color: as bright as red's, so it blooms as
+/// red's does, its hue kept.
+pub fn bright(paint: [f32; 3]) -> Vec4 {
+    let linear = Color::srgb(paint[0], paint[1], paint[2]).to_linear();
+    let most = linear.red.max(linear.green).max(linear.blue).max(1e-4);
+    let k = BRIGHTEST / most;
+    Vec4::new(linear.red * k, linear.green * k, linear.blue * k, 1.0)
 }
 
 /// The copy of a part's mesh its glow is drawn with, a child of the part.
@@ -111,11 +125,11 @@ impl Material for AuraMaterial {
 }
 
 /// What the glow is drawn with: each mesh's shell (none for one that has none), and a material
-/// for each width asked for, in micrometres.
+/// for each width asked for, in micrometres, and each color.
 #[derive(Resource, Default)]
 struct Auras {
     shells: HashMap<AssetId<Mesh>, Option<Handle<Mesh>>>,
-    materials: HashMap<u32, Handle<AuraMaterial>>,
+    materials: HashMap<(u32, [u32; 4]), Handle<AuraMaterial>>,
 }
 
 /// Gives each part of an entity with an `Aura` (itself, and whatever under it draws a mesh) its
@@ -165,11 +179,11 @@ fn dress(
             let micrometres = (aura.width * 1e6).round().max(1.0) as u32;
             let material = auras
                 .materials
-                .entry(micrometres)
+                .entry((micrometres, aura.color.to_array().map(f32::to_bits)))
                 .or_insert_with(|| {
                     materials.add(AuraMaterial {
                         aura: AuraUniform {
-                            color: COLOR,
+                            color: aura.color,
                             width: Vec4::new(micrometres as f32 * 1e-6, 0.0, 0.0, 0.0),
                         },
                     })
