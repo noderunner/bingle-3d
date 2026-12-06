@@ -83,6 +83,7 @@ mod rig;
 #[cfg_attr(not(feature = "vr"), allow(dead_code))]
 mod ray_pointer;
 // Signing is the release tool's (`tools/release-sign` includes the file): the client only checks.
+mod captives;
 mod flame;
 mod last_move;
 #[allow(dead_code)]
@@ -406,6 +407,7 @@ fn main() -> AppExit {
                     spread::SpreadPlugin,
                     tallies::TalliesPlugin,
                     slates::SlatesPlugin,
+                    captives::CaptivesPlugin,
                     inscriptions::InscriptionsPlugin,
                 ),
             ),

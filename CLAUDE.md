@@ -530,7 +530,7 @@ A game's own rules and its players' words keep their terms.
   `places` and `fit` have no Bevy systems in them. **Which way a wheel runs, and what shows
   it, is the look's**: nothing here reads a choice's name.
 - `src/spread.rs`: things of the table shown large over the darkened window, side by side,
-  to be looked at or chosen among: the wheels, a pile of `tallies.rs`, a slab of `slates.rs`
+  to be looked at or chosen among: the wheels, a pile of `tallies.rs`, a slab of `slates.rs`, a pen of `captives.rs`
   or the tablets a choice offers. **It knows none of them**:
   whoever has something to show says so in `Open` (its words, how many, the paint the one
   pointed at is lit in, a button to leave by or `any_click_ends`), the board lays the things
@@ -574,6 +574,16 @@ A game's own rules and its players' words keep their terms.
   only when what it holds changes: `Holds`) and what is spread (`lay_slates`, each turned
   about x by `spread::TILT` to face the camera). `offers` and `words_mesh` have no Bevy
   systems in them. **What a place or a tablet means is the view's**: nothing here reads one.
+- `src/captives.rs`: a pen beside each seat's emblem, for a game whose look has `[captives]`
+  (format 28) and `[emblems]`: the pieces of one of the seat's details of kind `pieces`
+  (`Position::view_detail_pieces`, by its id) stand on its floor, each a model of its own in
+  its color, facing the seat, in rows `lay` places in the look's room (full size while they
+  fit, else all smaller together). A click on a pen, or a piece in it, shows it large to
+  anybody (`spread.rs`, any click puts it back), seen low enough that the pieces show their
+  fronts (`board::PEN_TILT`). The board lays the pen and the node on its floor
+  (`board::lay_pen`), what stands there (`show_captives`, again only when it changes:
+  `Floor`; `stand_captives`) and what is spread (`lay_pen_looked`). `lay` and `held` have no
+  Bevy systems in them.
 - `src/inscriptions.rs`: words written on things on the table, in the interface's typeface,
   any length and any letters (the engraved glyphs of `coordinates.rs` are figures and small
   letters): a camera draws a node of the words into an image for a few frames and goes, a few

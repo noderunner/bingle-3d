@@ -2456,6 +2456,31 @@ view's lists and the pieces.
   place's words on the slab looked at have no card of their own; nothing reads the words aloud
   beyond the spread's labels.
 
+### A pen beside each emblem for what a seat holds (2026-12-06)
+
+A game in which a seat captures the pieces of others and holds them until they go home wanted
+them seen on the table, by the seat that holds them (look format 28). Nothing here knows any
+game: the look names one of a seat's details of kind `pieces` (API 1.49) and the piece the pen
+is; the server says what the detail holds.
+
+- **A pen beside each emblem** (`[captives]`, `captives.rs`): a piece of the look lying where
+  the look puts it from the emblem's middle, as a slab does, with a floor at a height of its
+  model and a room on it the look gives. The detail's pieces stand on the floor, each a model
+  of its own in its own color, facing the seat that holds them: in rows, the far one filled
+  first, each row half a place aside of the one before where there is room, so the far ones are
+  seen between the near ones. As large as on the board while they fit, and further apart where
+  there is room to spare; once they do not fit, all smaller together, as large as the rows
+  that fit them largest allow (`captives::lay`). Laid again only when what the detail holds
+  changes (`Floor`).
+- **Looked at by anybody**: a click on a pen, or on a piece in it, shows it large over the
+  darkened window, with what stands in it; any click puts it back. Seen from further towards
+  the seat than a slab is (`board::PEN_TILT`), so the pieces show their fronts, not their heads.
+- **What marks it is the look's**: the one game that has it draws a pit cut in a slab of stone,
+  an iron chain lying round its lip from ring to ring.
+- **Not done**: a piece captured is not carried from the board to the pen (it appears there,
+  and is gone from the board, as the server says); the pieces stand still in it, in their rest
+  pose; a seat with no pen in its look's emblems has none.
+
 ### After that
 
 - The rest of a game: clocks, undo and take-back requests, draw offers, replay by itself and analysis;
