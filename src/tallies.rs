@@ -5,13 +5,17 @@
 //!
 //! - **A counter as a piece and a number**: the piece stands beside the emblem where the look
 //!   puts it, and the counter's number is engraved in the board beside it, in the cut the
-//!   board's coordinates are engraved with (`coordinates.rs`), read from the seat's side.
+//!   board's coordinates are engraved with (`coordinates.rs`), read from the seat's side;
+//!   where the look says, with a line round it in the seat's paint ([`Rim`]).
 //! - **A counter as a pile**: that many of a piece lying in stacks side by side, each stack
 //!   no more than the look says, the pieces of one a little askew ([`lies`]).
 //! - **A pile whose pieces the seat may look at**: where the view lists what each is worth
 //!   (to the seat that may know: [`worths`]), a click on the pile spreads them over the
 //!   darkened window (`spread.rs`), each as the piece the look gives its worth; the pointer
 //!   over one lifts it, and any click puts them back.
+//! - **Pieces turned face up**: where the view lists what those a seat has shown are worth
+//!   (to everybody), they lie in the pile as their worths' pieces, before those face down
+//!   ([`Heap`]), and anybody's click looks at them.
 //!
 //! Where things lie is said from the emblem's middle as its seat sees it, so every seat's are
 //! laid alike. The board lays the pieces (`board.rs`, which knows them: a [`Tally`] for each
@@ -41,11 +45,18 @@ impl Plugin for TalliesPlugin {
             .init_resource::<WatchStatus>()
             .add_systems(
                 Update,
-                (count, follow.after(spread::Waited).before(spread::Draw)),
+                (
+                    count,
+                    line,
+                    follow.after(spread::Waited).before(spread::Draw),
+                ),
             )
             .add_systems(Update, sense.in_set(Sense));
     }
 }
+
+/// What a piece looked at is labelled where others of its pile lie face up and it does not.
+pub const FACE_DOWN: &str = "Face down";
 
 /// The tallies' name for their spread (`spread::Spread::who`).
 pub const WHO: &str = "tallies";
@@ -71,6 +82,15 @@ pub struct Tally {
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Cut(pub u32);
 
+/// A line round a tally's number, in its seat's paint made light, so that a dark cut reads
+/// on a dark board: a child of the [`Tally`], lying just under its cut, drawn with the same mesh in the
+/// glyphs' rims (`coordinates::rim_image`). The board lays it where the look says `rim`;
+/// `line` gives it its material and `count` its number's mesh.
+#[derive(Component, Debug, Clone, Copy, PartialEq)]
+pub struct Rim {
+    pub paint: Color,
+}
+
 /// A number's figures set as type is, from where they begin: each one's glyph of the
 /// engraving atlas with the offset of its middle from the first one's left side, in cells
 /// (`coordinates::lying` makes them one mesh). A number begins at the same place however
@@ -91,7 +111,8 @@ pub struct Pile {
     pub pile: usize,
 }
 
-/// A piece of a pile, by its place in it, and whether a click on it looks at the pile.
+/// A piece of a pile, by its place among the pile's stacks ([`lies`]), and whether a click on
+/// it looks at the pile.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Token {
     pub index: usize,
@@ -142,8 +163,53 @@ pub fn worths(pile: &StacksLook, position: &Position, seat: u32) -> Vec<i64> {
     }
 }
 
-/// The piece each of a pile's pieces is shown as when looked at, by its worth: the look's
-/// for that worth, or the piece as it lies.
+/// A seat's pile as the position has it: what each piece lying face up is worth (the view's
+/// `shown` list, which everybody is told), how many lie face down (its counter), and what
+/// each of those is worth where this client is told ([`worths`]), else nothing.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Heap {
+    pub up: Vec<i64>,
+    pub down: usize,
+    pub known: Vec<i64>,
+}
+
+/// Seat `seat`'s pile of the look's, as the position has it.
+pub fn heap(pile: &StacksLook, position: &Position, seat: u32) -> Heap {
+    Heap {
+        up: pile
+            .shown
+            .as_ref()
+            .map_or_else(Vec::new, |list| position.view_seat_numbers(seat, list)),
+        down: position
+            .view_counter(seat, &pile.counter)
+            .map_or(0, |n| n as usize),
+        known: worths(pile, position, seat),
+    }
+}
+
+impl Heap {
+    /// Each piece as it lies: its place among the stacks ([`lies`]) and the piece it is. Those
+    /// face up first, each as its worth's piece, then those face down in stacks of their own,
+    /// so that none lies on a face.
+    pub fn laid(&self, pile: &StacksLook) -> Vec<(usize, String)> {
+        let most = pile.stack();
+        let first_down = self.up.len().div_ceil(most) * most;
+        faces(pile, &self.up)
+            .into_iter()
+            .enumerate()
+            .chain((0..self.down).map(|i| (first_down + i, pile.piece.clone())))
+            .collect()
+    }
+
+    /// What a look at it shows: what each piece is worth whose worth this client is told,
+    /// those face up first. Empty where it is told of none: nothing to look at.
+    pub fn seen(&self) -> Vec<i64> {
+        self.up.iter().chain(&self.known).copied().collect()
+    }
+}
+
+/// The piece each of a pile's pieces is shown as when looked at or lying face up, by its
+/// worth: the look's for that worth, or the piece as it lies face down.
 pub fn faces(pile: &StacksLook, worths: &[i64]) -> Vec<String> {
     worths
         .iter()
@@ -179,12 +245,13 @@ fn count(
     watch: Res<WatchStatus>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut made: Local<HashMap<u32, Handle<Mesh>>>,
-    tallies: Query<(Entity, &Tally, Option<&Cut>)>,
+    tallies: Query<(Entity, &Tally, Option<&Cut>, Option<&Children>)>,
+    rims: Query<(), With<Rim>>,
 ) {
     let Some(table) = &watch.table else {
         return;
     };
-    for (entity, tally, cut) in &tallies {
+    for (entity, tally, cut, children) in &tallies {
         let now = table
             .state
             .state
@@ -197,7 +264,44 @@ fn count(
             .entry(now)
             .or_insert_with(|| meshes.add(coordinates::lying(&figures(now))))
             .clone();
+        for rim in children
+            .into_iter()
+            .flatten()
+            .filter(|c| rims.contains(**c))
+        {
+            commands.entity(*rim).insert(Mesh3d(mesh.clone()));
+        }
         commands.entity(entity).insert((Mesh3d(mesh), Cut(now)));
+    }
+}
+
+/// Gives each rim what it is drawn with: the glyphs' rims, made once, in its paint (one
+/// material a paint).
+fn line(
+    mut commands: Commands,
+    mut images: ResMut<Assets<Image>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut atlas: Local<Option<Handle<Image>>>,
+    mut made: Local<Vec<(Color, Handle<StandardMaterial>)>>,
+    rims: Query<(Entity, &Rim), Without<MeshMaterial3d<StandardMaterial>>>,
+) {
+    for (entity, rim) in &rims {
+        if atlas.is_none() {
+            let Some(image) = coordinates::rim_image() else {
+                return;
+            };
+            *atlas = Some(images.add(image));
+        }
+        let Some(image) = atlas.clone() else { return };
+        let material = match made.iter().find(|(paint, _)| *paint == rim.paint) {
+            Some((_, material)) => material.clone(),
+            None => {
+                let material = materials.add(coordinates::rim(image, rim.paint));
+                made.push((rim.paint, material.clone()));
+                material
+            }
+        };
+        commands.entity(entity).insert(MeshMaterial3d(material));
     }
 }
 
@@ -231,7 +335,8 @@ fn follow(
         let look = all.for_game(&table.info.id)?.tallies.as_ref()?;
         let said = look.piles.get(pile)?;
         let position = &table.state.state;
-        let worth = worths(said, position, seat);
+        let heap = heap(said, position, seat);
+        let worth = heap.seen();
         if worth.is_empty() {
             return None;
         }
@@ -243,14 +348,20 @@ fn follow(
         let items = worth
             .iter()
             .zip(&pieces)
-            .map(|(worth, piece)| Item {
-                // One with no face of its own for what it is worth says so in words.
-                label: if *piece == said.piece {
-                    worth.to_string()
-                } else {
-                    String::new()
-                },
-                hint: String::new(),
+            .enumerate()
+            .map(|(i, (worth, piece))| {
+                // One with no face of its own for what it is worth says so in words; and
+                // among pieces turned face up, one the seat still holds face down says that.
+                let said_worth = (*piece == said.piece).then(|| worth.to_string());
+                let down = (!heap.up.is_empty() && i >= heap.up.len()).then(|| FACE_DOWN.into());
+                Item {
+                    label: said_worth
+                        .into_iter()
+                        .chain(down)
+                        .collect::<Vec<_>>()
+                        .join(" · "),
+                    hint: String::new(),
+                }
             })
             .collect();
         Some((
@@ -305,6 +416,7 @@ mod tests {
             at: [0.03, 0.02],
             most: Some(3),
             values: Some("worth".into()),
+            shown: None,
             faces: [("2".to_string(), "coin-two".to_string())].into(),
         }
     }
@@ -363,6 +475,55 @@ mod tests {
     }
 
     #[test]
+    fn pieces_turned_face_up_lie_first_as_their_worths_and_anybody_sees_them() {
+        let pile = StacksLook {
+            shown: Some("open".into()),
+            ..pile()
+        };
+        // The second seat, whose hidden worths this client is not told: two turned up (one
+        // with a face of its own, one without), one still face down.
+        let others = position(
+            r#"{"seats":{"2":{"counters":[{"id":"coins","label":"Coins","value":1}],"open":[2,5]}}}"#,
+        );
+        let theirs = heap(&pile, &others, 2);
+        assert_eq!((theirs.up.as_slice(), theirs.down), (&[2, 5][..], 1));
+        assert!(theirs.known.is_empty());
+        assert_eq!(theirs.seen(), [2, 5], "what anybody may look at");
+        // In stacks of three: the two face up in the first, the one face down starting the
+        // next, so it does not lie on a face.
+        let laid = theirs.laid(&pile);
+        let wanted = [(0, "coin-two"), (1, "coin"), (3, "coin")];
+        assert_eq!(laid.len(), wanted.len());
+        for ((at, piece), (wanted_at, wanted_piece)) in laid.iter().zip(wanted) {
+            assert_eq!((*at, piece.as_str()), (wanted_at, wanted_piece));
+        }
+        // A seat's own, told of both: those face up first, then its own.
+        let own = position(
+            r#"{"seats":{"1":{"counters":[{"id":"coins","label":"Coins","value":2}],
+                "worth":[1,2],"open":[2,2,2]}}}"#,
+        );
+        let mine = heap(&pile, &own, 1);
+        assert_eq!(mine.seen(), [2, 2, 2, 1, 2]);
+        let at: Vec<usize> = mine.laid(&pile).iter().map(|(at, _)| *at).collect();
+        assert_eq!(
+            at,
+            [0, 1, 2, 3, 4],
+            "a full stack face up, the next face down"
+        );
+        // None turned up, or a look that names no such list: as before.
+        let plain = heap(
+            &StacksLook {
+                shown: None,
+                ..pile.clone()
+            },
+            &own,
+            1,
+        );
+        assert!(plain.up.is_empty() && plain.seen() == [1, 2]);
+        assert_eq!(heap(&pile, &Position::default(), 1), Heap::default());
+    }
+
+    #[test]
     fn a_point_is_within_an_outline_or_not() {
         let square = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(Vec2::from);
         assert!(within(&square, Vec2::new(0.2, -0.7)));
@@ -386,6 +547,7 @@ mod tests {
         piece = "coin"
         at = [0.03, 0.02]
         values = "worth"
+        shown = "open"
         faces = { 2 = "coin-two" }
         "#;
 
@@ -396,6 +558,8 @@ mod tests {
         app.insert_resource(Appearances(vec![look]))
             .init_resource::<crate::wheels::Shown>()
             .init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<Image>>()
+            .init_resource::<Assets<StandardMaterial>>()
             .add_plugins((crate::cursor::SensePlugin, TalliesPlugin));
         app
     }
@@ -488,6 +652,39 @@ mod tests {
     }
 
     #[test]
+    fn pieces_turned_face_up_are_spread_for_anybody_and_with_a_seats_own_for_itself() {
+        let mut app = app();
+        let open = r#""counters":[{"id":"coins","label":"Coins","value":1}],"open":[2,5]"#;
+        let view = KNOWN
+            .replace(
+                r#""counters":[{"id":"coins","label":"Coins","value":1}]"#,
+                open,
+            )
+            .replace(r#""worth":[2,1,2]"#, r#""worth":[2,1,2],"open":[2]"#);
+        assert!(view.contains(r#""open":[2,5]"#) && view.contains(r#""open":[2]"#));
+        *app.world_mut().resource_mut::<WatchStatus>() = watching(&view);
+        // Another seat's: the two it has turned up, not the one it still holds.
+        app.world_mut().resource_mut::<Asked>().0 = Some((2, 0));
+        app.update();
+        assert_eq!(spread::tests::shown(&mut app), (Display::Flex, 2));
+        let looked = app.world().resource::<Looked>().0.clone();
+        assert_eq!(looked, ["coin-two", "coin"].map(String::from));
+        let labels = |app: &App| -> Vec<String> {
+            let open = app.world().resource::<Open>().0.clone().unwrap();
+            open.items.into_iter().map(|i| i.label).collect()
+        };
+        assert_eq!(labels(&app), ["", "5"]);
+        // This client's own seat: the one turned up, then its three, said to be face down.
+        app.world_mut().resource_mut::<Asked>().0 = Some((1, 0));
+        app.update();
+        assert_eq!(spread::tests::shown(&mut app), (Display::Flex, 4));
+        assert_eq!(
+            labels(&app),
+            ["", "Face down", "1 · Face down", "Face down"]
+        );
+    }
+
+    #[test]
     fn a_pile_whose_worths_are_not_this_clients_to_know_is_not_spread() {
         let mut app = app();
         *app.world_mut().resource_mut::<WatchStatus>() = watching(KNOWN);
@@ -560,6 +757,60 @@ mod tests {
         app.update();
         assert_eq!(cut(&app, mine), 12);
         assert_eq!(squares(&app, mine), 2);
+    }
+
+    #[test]
+    fn a_numbers_rim_is_its_mesh_again_in_its_seats_paint() {
+        let mut app = app();
+        *app.world_mut().resource_mut::<WatchStatus>() = watching(KNOWN);
+        let (green, blue) = (Color::srgb(0.2, 0.6, 0.3), Color::srgb(0.2, 0.3, 0.8));
+        let numbered = |app: &mut App, seat: u32, paint: Color| {
+            let tally = app
+                .world_mut()
+                .spawn(Tally {
+                    seat,
+                    counter: "coins".into(),
+                })
+                .id();
+            let rim = app.world_mut().spawn((Rim { paint }, ChildOf(tally))).id();
+            (tally, rim)
+        };
+        let (mine, my_rim) = numbered(&mut app, 1, green);
+        let (_, their_rim) = numbered(&mut app, 2, blue);
+        let (_, other_rim) = numbered(&mut app, 2, blue);
+        app.update();
+        app.update();
+        let mesh = |app: &App, e| app.world().get::<Mesh3d>(e).unwrap().0.clone();
+        let material = |app: &App, e| {
+            let handle = &app.world().get::<MeshMaterial3d<StandardMaterial>>(e);
+            handle.unwrap().0.clone()
+        };
+        // The number's own mesh, so it lies round every figure of it.
+        assert_eq!(mesh(&app, my_rim), mesh(&app, mine));
+        assert_ne!(mesh(&app, their_rim), mesh(&app, mine), "another number");
+        // Flat in the seat's paint, through the glyphs' rims; one material a paint.
+        assert_eq!(material(&app, their_rim), material(&app, other_rim));
+        assert_ne!(material(&app, my_rim), material(&app, their_rim));
+        let materials = app.world().resource::<Assets<StandardMaterial>>();
+        let drawn = materials.get(&material(&app, my_rim)).unwrap();
+        assert_eq!(
+            drawn.base_color,
+            coordinates::rim(default(), green).base_color
+        );
+        assert!(drawn.unlit && drawn.alpha_mode == AlphaMode::Blend);
+        let images = app.world().resource::<Assets<Image>>();
+        assert_eq!(images.len(), 1, "the rims are made once");
+        assert!(
+            images
+                .get(drawn.base_color_texture.as_ref().unwrap())
+                .is_some()
+        );
+        // The number changes: its rim is cut again with it.
+        *app.world_mut().resource_mut::<WatchStatus>() =
+            watching(&KNOWN.replace("\"value\":3", "\"value\":12"));
+        app.update();
+        app.update();
+        assert_eq!(mesh(&app, my_rim), mesh(&app, mine));
     }
 
     #[test]

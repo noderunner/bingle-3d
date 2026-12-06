@@ -2362,7 +2362,10 @@ game: the look names the view's counters and the piece that stands for each.
   in the cut the board's coordinates are made with. That cut is cut wood's, so a look may
   tint it (`cut`: on a board of stone, the dark of the stone's joints). First it floated on
   `counts.rs`'s plate, turned to whoever looks; the maintainer wanted it stamped into the
-  stone (2026-12-05), which also keeps it still while the camera turns.
+  stone (2026-12-05), which also keeps it still while the camera turns. A dark cut on dark
+  stone was then hard to read, so a look may ask for a line round each number in its seat's
+  paint (`rim`): the atlas's glyphs grown all round, made from the atlas itself at run time
+  (no new file of the pipeline's), drawn flat under the cut in the paint made light.
 - **A counter is a pile** (`[[tallies.piles]]`): that many of a piece in stacks of at most
   `most` (three unless said), each piece a little aside of and turned from the one under it,
   further stacks to the seat's right. What is past the board's edge lies on the table.
@@ -2372,6 +2375,11 @@ game: the look names the view's counters and the piece that stands for each.
   darkens and the pieces are shown one by one, each as the piece the look gives its worth
   (`faces`), the one under the pointer lifted and lit; any click puts them back. Nothing is
   sent: it only shows. A seat with no such list has a pile that only shows.
+- **Pieces turned face up** (`shown`, 2026-12-05): where the view lists what those a seat
+  has shown are worth, to everybody, they lie in the pile as their worths' pieces, before
+  those face down and in stacks of their own, and anybody's click looks at them. The seat's
+  own look shows them with those it still holds, which are labelled face down. A look at a
+  pile shows twelve at the most (`spread::MOST`): a longer one is cut short.
 - **One overlay for both** (`spread.rs`): the wheels' darkened window, row, camera and hover
   became a module that knows neither wheels nor piles; each says what it shows in `Open` and
   the board lays the pieces on its stage. The wheels behave as they did.

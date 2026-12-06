@@ -109,7 +109,8 @@
 //!   `piece`, `at`, `number`); `piles`, each a counter as that many of a piece in stacks
 //!   (`counter`, `piece`, `at`, `most` in a stack), which the seat that holds them may look
 //!   at when the view says what each is worth (`values`, and `faces`, the piece for each
-//!   worth); `figures`, how large the numbers are, and `cut`, a paint their cut is tinted with.
+//!   worth), and those it has turned face up, which anybody may look at (`shown`); `figures`, how large the numbers are, `cut`, a paint their cut is tinted with, and
+//!   `rim`, a line round each in its seat's paint.
 //! - `wheels`: a choice among orders the seats may play in, shown as a wheel for each
 //!   (`wheels.rs`): `order`, the view's map of the orders, by the choice's value; for each of
 //!   the `choices` its `base`, a piece of this file, and the `way` its order runs round it;
@@ -630,6 +631,10 @@ pub struct TalliesLook {
     /// dark bottom, brown walls), and this is multiplied into it, so a board of stone may have
     /// a cut of stone. As it is without.
     pub cut: Option<[f32; 3]>,
+    /// Whether each number has a line round it in its seat's paint, so that a dark cut reads
+    /// on a dark board and says whose it is. None without.
+    #[serde(default)]
+    pub rim: bool,
 }
 
 /// A counter shown as a piece and its number (`TalliesLook::counters`).
@@ -652,7 +657,9 @@ pub struct TallyLook {
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StacksLook {
-    /// The view's counter of the seat, by its id: how many the seat has.
+    /// The view's counter of the seat, by its id: how many the seat has lying as `piece`
+    /// (face down, where they have faces). May be left out where `shown` is said: then none do.
+    #[serde(default)]
     pub counter: String,
     /// The piece each is, as it lies there: its id in `pieces`.
     pub piece: String,
@@ -665,8 +672,13 @@ pub struct StacksLook {
     /// (`ext.view.seats.<seat>.<values>`, a list of numbers, one for each): a seat's own are
     /// then looked at with a click on them, each shown as the piece `faces` gives its worth.
     pub values: Option<String>,
-    /// The piece one of each worth is shown as when looked at, by the worth: its id in
-    /// `pieces`. One whose worth is not named is shown as it lies.
+    /// Where the view says what each of those the seat has turned face up is worth
+    /// (`ext.view.seats.<seat>.<shown>`, a list of numbers, which everybody is told): they are
+    /// besides the counter's, lie first in stacks of their own, each as the piece `faces`
+    /// gives its worth, and anybody looks at them with a click.
+    pub shown: Option<String>,
+    /// The piece one of each worth is shown as when looked at or lying face up, by the worth:
+    /// its id in `pieces`. One whose worth is not named is shown as it lies face down.
     #[serde(default)]
     pub faces: BTreeMap<String, String>,
 }
@@ -730,8 +742,13 @@ impl TalliesLook {
         }
         for pile in &self.piles {
             let counter = &pile.counter;
-            if counter.is_empty() {
+            if counter.is_empty() && pile.shown.is_none() {
                 out.push("tallies: a pile has no counter".into());
+            }
+            if pile.shown.as_ref().is_some_and(String::is_empty) {
+                out.push(format!(
+                    "tallies: shown names the view's list for {counter}"
+                ));
             }
             if !pieces.contains_key(&pile.piece) {
                 out.push(format!("tallies: no piece {} for {counter}", pile.piece));
@@ -749,7 +766,7 @@ impl TalliesLook {
                     "tallies: values names the view's list for {counter}"
                 ));
             }
-            if pile.values.is_none() && !pile.faces.is_empty() {
+            if pile.values.is_none() && pile.shown.is_none() && !pile.faces.is_empty() {
                 out.push(format!("tallies: faces for {counter} need values"));
             }
             for (worth, id) in &pile.faces {
@@ -4175,6 +4192,7 @@ mod tests {
             [tallies]
             figures = 0.01
             cut = [0.3, 0.4, 0.7]
+            rim = true
             [[tallies.counters]]
             counter = "gold"
             piece = "lamp"
@@ -4190,7 +4208,13 @@ mod tests {
             at = [0.03, 0.02]
             most = 2
             values = "worth"
+            shown = "open"
             faces = { 2 = "coin" }
+            [[tallies.piles]]
+            shown = "open"
+            piece = "coin"
+            at = [0.09, 0.02]
+            faces = { 1 = "coin" }
             [[tallies.piles]]
             counter = "shells"
             piece = "coin"
@@ -4203,6 +4227,7 @@ mod tests {
         let tallies = a.tallies.as_ref().unwrap();
         assert_eq!(tallies.figures(), 0.01);
         assert_eq!(tallies.cut, Some([0.3, 0.4, 0.7]));
+        assert!(tallies.rim && !TalliesLook::default().rim);
         let counters: Vec<&str> = tallies
             .counters
             .iter()
@@ -4214,9 +4239,12 @@ mod tests {
         assert_eq!(tallies.counters[1].number, Some([0.02, 0.0]));
         let coins = &tallies.piles[0];
         assert_eq!((coins.stack(), coins.values.as_deref()), (2, Some("worth")));
+        assert_eq!(coins.shown.as_deref(), Some("open"));
+        // A pile of those face up alone counts nothing face down.
+        assert_eq!(tallies.piles[1].counter, "");
         assert_eq!(coins.faces["2"], "coin");
         // What a look does not say: three to a stack, never looked at, figures of our own.
-        let shells = &tallies.piles[1];
+        let shells = &tallies.piles[2];
         assert_eq!(
             (shells.stack(), shells.values.as_deref()),
             (STACK as usize, None)

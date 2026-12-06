@@ -541,15 +541,20 @@ A game's own rules and its players' words keep their terms.
   whose look has `[tallies]` (format 23) and `[emblems]`: a counter of the view
   (`Position::view_count`) as a piece and its number engraved in the board beside it (the
   coordinates' cut, `coordinates::lying`, tinted by the look's `cut`; `figures` sets a number
-  from where it begins, and `count` cuts it again as it changes: `Cut`), or as a pile, that many of a piece in stacks side by side, each piece a
+  from where it begins, and `count` cuts it again as it changes: `Cut`; with the look's
+  `rim`, a line round it in the seat's paint made light, the same mesh drawn under the cut
+  in the glyphs' rims: `Rim`, `coordinates::rim_image`), or as a pile, that many of a piece in stacks side by side, each piece a
   little askew (`lies`). Where they lie is said from the emblem's middle as its seat sees it
   (`board::Beside`), on the board or, past its edge, on the table. **A pile whose pieces the
   view says the worth of** (`[[tallies.piles]] values`: `Position::view_seat_numbers`, which
   a server lists only for the seat that may know) is looked at with a click on it: its
   pieces spread over the darkened window (`spread.rs`), each the piece the look gives its
   worth (`faces`, else the pile's own with the number under it), and any click puts them
-  back. The board lays the pieces (`board::lay_tallies`, `show_tallies`, `lay_looked`);
-  `figures`, `lies`, `worths`, `faces` and `within` have no Bevy systems in them. **Which counters,
+  back. **Pieces a seat has turned face up** (`shown`: a list the view gives everybody) lie
+  in the pile as their worths' pieces, first and in stacks of their own (`Heap`, `heap`,
+  `Heap::laid`), and anybody's click looks at them; a seat's own look has those it still
+  holds after them, labelled. The board lays the pieces (`board::lay_tallies`, `show_tallies`, `lay_looked`);
+  `figures`, `lies`, `heap`, `worths`, `faces` and `within` have no Bevy systems in them. **Which counters,
   and what stands for them, is the look's**: nothing here reads a counter's name.
 - `src/board.rs`: the watched game's board and pieces, from the game definition's board kind and
   layout coordinates and the position's cells; names no game. Each kind of piece is its
@@ -771,7 +776,9 @@ A game's own rules and its players' words keep their terms.
   the table: `upright` (a number, its glyphs a fixed step apart) and `words` with `lying` (a
   line set as type is, each glyph as wide as its ink, `WIDTHS`, which a test measures from
   the atlas: **make the atlas again and that test says which widths to change**). Small
-  letters and figures only: what it lacks is left out.
+  letters and figures only: what it lacks is left out. `rim_image` is the atlas again with
+  each glyph grown all round (`grown`), white, made from the atlas's own cover when it is
+  first wanted: drawn in a paint under a cut, a line of that paint round it (`rim`).
 - `src/highlight.rs`: how a lit position looks, which the board does not know: today a glow
   (`Effect::Glow`), a line of light traced round the outline and short streaks rising from it,
   drawn by a shader of our own (`src/highlight/cell_glow.wesl`, compiled in as

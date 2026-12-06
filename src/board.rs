@@ -4194,9 +4194,12 @@ fn build_board(
                     turn,
                     unit: base.size * by,
                     by,
+                    paint: tools.seat_paint(&seat.color, seat.seat),
                 };
                 let ink = ink.get_or_insert_with(|| {
                     let mut cut = crate::coordinates::engraving(tools.server);
+                    // Drawn after a rim under it, which is as far from the eye.
+                    cut.depth_bias = 0.01;
                     if let Some([r, g, b]) = tallies.cut {
                         cut.base_color = Color::srgb(r, g, b);
                     }
@@ -4220,6 +4223,8 @@ struct Beside {
     turn: f32,
     unit: f32,
     by: f32,
+    /// The seat's paint.
+    paint: Color,
 }
 
 impl Beside {
@@ -4278,19 +4283,35 @@ fn lay_tallies(
             },
             |number| Vec2::from(number) * beside.unit,
         );
-        commands.spawn((
-            Name::new(format!("Tally of {}", tally.counter)),
-            Tally {
-                seat: beside.seat,
-                counter: tally.counter.clone(),
-            },
-            // Just over the board, which it darkens and shapes, as its coordinates do.
-            MeshMaterial3d(ink.clone()),
-            Transform::from_translation(at + Vec3::new(from_piece.x, 0.0001, from_piece.y))
+        let number = commands
+            .spawn((
+                Name::new(format!("Tally of {}", tally.counter)),
+                Tally {
+                    seat: beside.seat,
+                    counter: tally.counter.clone(),
+                },
+                // Just over the board, which it darkens and shapes, as its coordinates do.
+                MeshMaterial3d(ink.clone()),
+                Transform::from_translation(
+                    at + Vec3::new(from_piece.x, NUMBER_OVER, from_piece.y),
+                )
                 .with_scale(Vec3::splat(figures)),
-            Visibility::default(),
-            ChildOf(beside.emblem),
-        ));
+                Visibility::default(),
+                ChildOf(beside.emblem),
+            ))
+            .id();
+        // A line round it in the seat's paint, between the board and the cut.
+        if said.rim {
+            commands.spawn((
+                Name::new("Tally's rim"),
+                crate::tallies::Rim {
+                    paint: beside.paint,
+                },
+                Transform::from_xyz(0.0, -NUMBER_OVER / 2.0 / figures, 0.0),
+                Visibility::default(),
+                ChildOf(number),
+            ));
+        }
     }
     for (pile, of) in said.piles.iter().enumerate() {
         commands.spawn((
@@ -4311,21 +4332,24 @@ fn lay_tallies(
 /// their cells) are level with it: both against a figure's cell.
 const NUMBER_CLEAR: f32 = 0.3;
 const NUMBER_DOWN: f32 = 0.05;
+/// How far over the board a tally's number lies, in metres: its rim half way between.
+const NUMBER_OVER: f32 = 0.0002;
 
 /// The most pieces of one pile that are drawn (`show_tallies`): more than any game's seat
 /// holds of anything it keeps in stacks.
 const PILE_MOST: usize = 36;
 
 /// Keeps each pile beside a seat's emblem as the position drawn has it (`tallies.rs`): that
-/// many of its piece, in stacks. Where the view says what each is worth (a seat's own, to this
-/// client), a click on one looks at the pile.
+/// many of its piece, in stacks, those the seat has turned face up first, each as its worth's
+/// piece. Where the view says what any is worth (a seat's own, to this client; those face up,
+/// to everybody), a click on one looks at the pile.
 fn show_tallies(
     mut commands: Commands,
     watch: Res<WatchStatus>,
     appearances: Option<Res<Appearances>>,
     kits: KitOf,
     piles: Query<(Entity, &crate::tallies::Pile, Option<&Children>)>,
-    tokens: Query<&crate::tallies::Token>,
+    tokens: Query<(&crate::tallies::Token, &OfKind)>,
 ) {
     use crate::tallies::{self, Token};
     if piles.is_empty() {
@@ -4349,27 +4373,37 @@ fn show_tallies(
         let Some(kind) = kit.pieces.get(&of.piece) else {
             continue;
         };
-        let count = position
-            .view_counter(pile.seat, &of.counter)
-            .map_or(0, |n| (n as usize).min(PILE_MOST));
-        let looks = !tallies::worths(of, position, pile.seat).is_empty();
-        let mut have = vec![false; count];
+        // What lies there: those turned face up as their worths' pieces, then those face
+        // down; a click looks at it where this client is told what any of them is worth.
+        let heap = tallies::heap(of, position, pile.seat);
+        let looks = !heap.seen().is_empty();
+        let mut laid = heap.laid(of);
+        laid.truncate(PILE_MOST);
+        let mut have = vec![false; laid.len()];
         for child in children.into_iter().flatten() {
-            let Ok(token) = tokens.get(*child) else {
+            let Ok((token, OfKind(id))) = tokens.get(*child) else {
                 continue;
             };
-            if token.index < count && token.looks == looks {
-                have[token.index] = true;
-            } else {
-                commands.entity(*child).despawn();
+            let same = laid
+                .iter()
+                .position(|(index, piece)| *index == token.index && piece == id);
+            match same {
+                Some(i) if token.looks == looks => have[i] = true,
+                _ => commands.entity(*child).despawn(),
             }
         }
         let by = kit.scale * emblems.scale();
         let width = (kind.high.x - kind.low.x).max(kind.high.z - kind.low.z) * by;
-        for index in (0..count).filter(|i| !have[*i]) {
+        for (index, id) in laid
+            .into_iter()
+            .zip(have)
+            .filter_map(|(l, has)| (!has).then_some(l))
+        {
             let (at, turn) = tallies::lies(index, of.stack(), width, kind.height * by);
+            // A piece face up is a model of its own, as large and as thick as the pile's.
+            let kind = kit.pieces.get(&id).unwrap_or(kind);
             let mut token = commands.spawn((
-                Name::new(format!("{} of a pile", of.piece)),
+                Name::new(format!("{id} of a pile")),
                 Token { index, looks },
                 Mesh3d(kind.mesh.clone()),
                 MeshMaterial3d(kit.wears(kind, "")),
@@ -4378,7 +4412,7 @@ fn show_tallies(
                     rotation: Quat::from_rotation_y(turn),
                     scale: Vec3::splat(by * kind.size),
                 },
-                OfKind(of.piece.clone()),
+                OfKind(id),
                 ChildOf(entity),
             ));
             if looks {
@@ -12494,6 +12528,7 @@ tint = [0.7, 0.6, 0.4]
             [tallies]
             figures = 0.01
             cut = [0.3, 0.4, 0.7]
+            rim = true
             [[tallies.counters]]
             counter = "gold"
             piece = "lamp"
@@ -12504,6 +12539,7 @@ tint = [0.7, 0.6, 0.4]
             at = [0.03, 0.02]
             most = 2
             values = "worth"
+            shown = "open"
             faces = { 2 = "coin-two" }
             [[tallies.piles]]
             counter = "coins"
@@ -12627,7 +12663,22 @@ tint = [0.7, 0.6, 0.4]
                 assert!(at.translation.x > lamp_right, "{at:?}");
                 assert!(at.translation.x < lamp_right + 0.01 * by);
                 assert!((at.translation.z + 0.01 * by).abs() < 0.001 * by);
-                assert!((at.translation.y - BOARD_HEIGHT - 0.0001).abs() < 1e-6);
+                assert!((at.translation.y - BOARD_HEIGHT - 0.0002).abs() < 1e-6);
+                // A line round it in its seat's paint, under the cut and over the board.
+                let mut rims = app
+                    .world_mut()
+                    .query::<(&crate::tallies::Rim, &ChildOf, &Transform)>();
+                let (rim, _, under) = rims
+                    .iter(app.world())
+                    .find(|(_, of, _)| of.parent() == *entity)
+                    .expect("its rim");
+                let paint = match tally.seat {
+                    1 => Color::srgb(0.2, 0.6, 0.3),
+                    _ => look::seat_paint("blue", 2),
+                };
+                assert_eq!(rim.paint, paint);
+                let lies = under.translation.y * at.scale.y;
+                assert!(lies < 0.0 && lies > -0.0002, "{lies}");
             }
             // Its piece, nobody's, standing on the board where the look puts it from the
             // emblem's middle: to the seat's right, and towards the board.
@@ -12694,6 +12745,76 @@ tint = [0.7, 0.6, 0.4]
             let found = piles(&mut app);
             assert_eq!(found[&(1, 0)].len(), 2);
             assert_eq!(found[&(2, 0)].len(), 1);
+        }
+
+        #[test]
+        fn pieces_a_seat_has_turned_face_up_lie_as_their_worths_and_anybody_may_look() {
+            use crate::tallies::{Pile, Token};
+            let mut app = app();
+            app.insert_resource(Appearances(vec![tallies_look()]));
+            // The second seat, not this client's to know the hidden worths of, has turned
+            // three coins face up (two with a face of their own) and holds one more.
+            let mut table = tallied(&[]);
+            table.state.state.ext["view"]["seats"]["2"]["open"] = serde_json::json!([2, 7, 2]);
+            app.world_mut().resource_mut::<WatchStatus>().table = Some(table.clone());
+            app.update();
+            let theirs = |app: &mut App| {
+                let pile = app
+                    .world_mut()
+                    .query::<(Entity, &Pile)>()
+                    .iter(app.world())
+                    .find(|(_, p)| (p.seat, p.pile) == (2, 0))
+                    .map(|(e, _)| e)
+                    .unwrap();
+                let mut q = app
+                    .world_mut()
+                    .query::<(&Token, &ChildOf, &OfKind, Has<Pickable>, &Transform)>();
+                let mut found: Vec<(usize, String, bool, bool, Transform)> = q
+                    .iter(app.world())
+                    .filter(|(_, of, ..)| of.parent() == pile)
+                    .map(|(t, _, kind, picked, at)| (t.index, kind.0.clone(), t.looks, picked, *at))
+                    .collect();
+                found.sort_by_key(|t| t.0);
+                found
+            };
+            let found = theirs(&mut app);
+            // In stacks of two: the three face up, each as its worth's piece (or as it lies,
+            // where the look has none for it), then the one face down in a stack of its own.
+            let kinds: Vec<(usize, &str)> = found.iter().map(|t| (t.0, t.1.as_str())).collect();
+            assert_eq!(
+                kinds,
+                [(0, "coin-two"), (1, "coin"), (2, "coin-two"), (4, "coin")]
+            );
+            // Anybody may look: every piece of the pile takes the click.
+            assert!(
+                found
+                    .iter()
+                    .all(|(_, _, looks, picked, _)| *looks && *picked)
+            );
+            let (first, down) = (found[0].4, found[3].4);
+            assert!(
+                (down.translation.y - first.translation.y).abs() < 1e-6,
+                "on the board"
+            );
+            assert!(down.translation.x > found[2].4.translation.x + 0.005);
+            // One more turned up: the pile is laid again as the position has it.
+            table.state.state.ext["view"]["seats"]["2"]["open"] = serde_json::json!([2, 7, 2, 2]);
+            table.state.state.ext["view"]["seats"]["2"]["counters"][1]["value"] = 0.into();
+            app.world_mut().resource_mut::<WatchStatus>().table = Some(table);
+            app.update();
+            app.update();
+            let kinds: Vec<(usize, String)> =
+                theirs(&mut app).into_iter().map(|t| (t.0, t.1)).collect();
+            let wanted = [
+                (0, "coin-two"),
+                (1, "coin"),
+                (2, "coin-two"),
+                (3, "coin-two"),
+            ];
+            assert_eq!(kinds.len(), wanted.len());
+            for ((at, kind), wanted) in kinds.iter().zip(wanted) {
+                assert_eq!((*at, kind.as_str()), wanted);
+            }
         }
 
         #[test]
