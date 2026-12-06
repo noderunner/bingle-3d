@@ -105,11 +105,11 @@
 //!   it is a seat's impulse, light in its paint rises round its own (`light`: how far out), so
 //!   who is to play is read off the board's edge;
 //! - `tallies`: what each seat has, counted on the table beside its emblem (`tallies.rs`):
-//!   `counters`, each a counter of the view as a piece with its number beside it (`counter`,
+//!   `counters`, each a counter of the view as a piece with its number engraved beside it (`counter`,
 //!   `piece`, `at`, `number`); `piles`, each a counter as that many of a piece in stacks
 //!   (`counter`, `piece`, `at`, `most` in a stack), which the seat that holds them may look
 //!   at when the view says what each is worth (`values`, and `faces`, the piece for each
-//!   worth); `figures`, how large the numbers are.
+//!   worth); `figures`, how large the numbers are, and `cut`, a paint their cut is tinted with.
 //! - `wheels`: a choice among orders the seats may play in, shown as a wheel for each
 //!   (`wheels.rs`): `order`, the view's map of the orders, by the choice's value; for each of
 //!   the `choices` its `base`, a piece of this file, and the `way` its order runs round it;
@@ -623,9 +623,13 @@ pub struct TalliesLook {
     /// The counters shown as that many of a piece, in stacks.
     #[serde(default)]
     pub piles: Vec<StacksLook>,
-    /// How large a number's figures are: the side of a figure's cell (its figures a little
-    /// over half that high), in the same metres. [`FIGURES`] without.
+    /// How large a number's figures are: the side of a figure's cell (a figure about four
+    /// tenths of that high and three tenths wide), in the same metres. [`FIGURES`] without.
     pub figures: Option<f32>,
+    /// The paint the numbers' cut is tinted with, sRGB: the engraving's own is cut wood's (a
+    /// dark bottom, brown walls), and this is multiplied into it, so a board of stone may have
+    /// a cut of stone. As it is without.
+    pub cut: Option<[f32; 3]>,
 }
 
 /// A counter shown as a piece and its number (`TalliesLook::counters`).
@@ -638,7 +642,9 @@ pub struct TallyLook {
     pub piece: String,
     /// Where the piece stands, from the emblem's middle: to the seat's right, towards the seat.
     pub at: [f32; 2],
-    /// Where its number is, from the piece, the same way. Just to the piece's right without.
+    /// Where its number begins, from the piece, the same way: the left side of its first
+    /// figure, and the middle of its figures' cells. Just clear of the piece's right side
+    /// without.
     pub number: Option<[f32; 2]>,
 }
 
@@ -667,7 +673,7 @@ pub struct StacksLook {
 
 /// How large a number of a tally is when its look does not say, and what a look may say
 /// (`TalliesLook::figures`), in metres at the size of the emblem's base's model.
-pub const FIGURES: f32 = 0.012;
+pub const FIGURES: f32 = 0.02;
 pub const FIGURES_SIZES: std::ops::RangeInclusive<f32> = 0.002..=0.1;
 
 /// The most of a pile in one stack when its look does not say, and the most it may say.
@@ -702,6 +708,12 @@ impl TalliesLook {
                 FIGURES_SIZES.start(),
                 FIGURES_SIZES.end()
             ));
+        }
+        if self
+            .cut
+            .is_some_and(|c| !c.iter().all(|x| (0.0..=1.0).contains(x)))
+        {
+            out.push("tallies: cut is an sRGB paint, each part from 0 to 1".into());
         }
         let placed = |at: &[f32; 2]| at.iter().all(|x| x.is_finite() && x.abs() <= 1.0);
         for tally in &self.counters {
@@ -4162,6 +4174,7 @@ mod tests {
             base = "dais"
             [tallies]
             figures = 0.01
+            cut = [0.3, 0.4, 0.7]
             [[tallies.counters]]
             counter = "gold"
             piece = "lamp"
@@ -4189,6 +4202,7 @@ mod tests {
         assert!(a.materials["fire"].burns());
         let tallies = a.tallies.as_ref().unwrap();
         assert_eq!(tallies.figures(), 0.01);
+        assert_eq!(tallies.cut, Some([0.3, 0.4, 0.7]));
         let counters: Vec<&str> = tallies
             .counters
             .iter()
@@ -4215,6 +4229,7 @@ mod tests {
             games = ["g"]
             [tallies]
             figures = 5.0
+            cut = [0.5, 1.5, 0.0]
             [[tallies.counters]]
             counter = ""
             piece = "nothing"
@@ -4232,6 +4247,7 @@ mod tests {
         for said in [
             "tallies: they lie beside the seats' emblems, and there are none",
             "tallies: figures from 0.002 to 0.1",
+            "tallies: cut is an sRGB paint, each part from 0 to 1",
             "tallies: a counter has no id",
             "tallies: no piece nothing for ",
             "tallies:  is placed within a metre",
@@ -4242,7 +4258,7 @@ mod tests {
         ] {
             assert!(problems.iter().any(|p| p == said), "{said}: {problems:?}");
         }
-        assert_eq!(problems.len(), 9, "{problems:?}");
+        assert_eq!(problems.len(), 10, "{problems:?}");
         let empty = Appearance::parse(
             "games = [\"g\"]\n[pieces.d]\nmodel = \"models/ring.glb\"\n\
              [emblems.seats.green]\nbase = \"d\"\n[tallies]",

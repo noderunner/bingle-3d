@@ -4128,6 +4128,8 @@ fn build_board(
             .into_iter()
             .map(|(point, _)| point)
             .collect();
+        // The cut the tallies' numbers are engraved with, made when the first is laid.
+        let mut ink: Option<Handle<StandardMaterial>> = None;
         for (seat, place) in seats.iter().zip(places) {
             let (Some((at, turn)), Some(emblem)) = (place, said.seats.get(&seat.color)) else {
                 continue;
@@ -4193,7 +4195,14 @@ fn build_board(
                     unit: base.size * by,
                     by,
                 };
-                lay_tallies(commands, &kit, tallies, &beside, &slab, &table.state.state);
+                let ink = ink.get_or_insert_with(|| {
+                    let mut cut = crate::coordinates::engraving(tools.server);
+                    if let Some([r, g, b]) = tallies.cut {
+                        cut.base_color = Color::srgb(r, g, b);
+                    }
+                    tools.materials.add(cut)
+                });
+                lay_tallies(commands, &kit, tallies, &beside, &slab, ink);
             }
         }
     }
@@ -4231,15 +4240,16 @@ impl Beside {
 }
 
 /// Lays what a seat has beside its emblem (`tallies.rs`), under the emblem's node so it is
-/// turned as the emblem is: each counter's piece with its number beside it, and a place for
-/// each pile, whose pieces `show_tallies` keeps as the position has them.
+/// turned as the emblem is: each counter's piece and, beside it, where its number is engraved
+/// (in `ink`, the cut; `tallies::count` cuts the number), and a place for each pile, whose
+/// pieces `show_tallies` keeps as the position has them.
 fn lay_tallies(
     commands: &mut Commands,
     kit: &Kit,
     said: &appearance::TalliesLook,
     beside: &Beside,
     slab: &[Vec2],
-    position: &Position,
+    ink: &Handle<StandardMaterial>,
 ) {
     use crate::tallies::{Pile, Tally};
     let figures = said.figures() * beside.unit;
@@ -4257,12 +4267,13 @@ fn lay_tallies(
             OfKind(tally.piece.clone()),
             ChildOf(beside.emblem),
         ));
-        // Its number: where the look says from the piece, or just to its right.
+        // Its number begins where the look says from the piece, or just clear of its right
+        // side, its figures level with the piece's middle.
         let from_piece = tally.number.map_or_else(
             || {
                 Vec2::new(
-                    (kind.high.x - kind.low.x) / 2.0 * beside.by + figures * 0.6,
-                    0.0,
+                    (kind.high.x - kind.low.x) / 2.0 * beside.by + figures * NUMBER_CLEAR,
+                    figures * NUMBER_DOWN,
                 )
             },
             |number| Vec2::from(number) * beside.unit,
@@ -4273,15 +4284,11 @@ fn lay_tallies(
                 seat: beside.seat,
                 counter: tally.counter.clone(),
             },
-            Counted {
-                count: position
-                    .view_count(beside.seat, &tally.counter)
-                    .map_or(0, |(_, n)| n.clamp(0, u32::MAX as i64) as u32),
-                rise: figures * (crate::counts::PLATE + 0.12),
-                size: figures,
-            },
-            crate::counts::Always,
-            Transform::from_translation(at + Vec3::new(from_piece.x, 0.0, from_piece.y)),
+            // Just over the board, which it darkens and shapes, as its coordinates do.
+            MeshMaterial3d(ink.clone()),
+            Transform::from_translation(at + Vec3::new(from_piece.x, 0.0001, from_piece.y))
+                .with_scale(Vec3::splat(figures)),
+            Visibility::default(),
             ChildOf(beside.emblem),
         ));
     }
@@ -4298,6 +4305,12 @@ fn lay_tallies(
         ));
     }
 }
+
+/// How far clear of its piece's side a tally's number begins, and how far towards the seat
+/// its cells' middle is from the piece's, so that its figures (which stand over the middle of
+/// their cells) are level with it: both against a figure's cell.
+const NUMBER_CLEAR: f32 = 0.3;
+const NUMBER_DOWN: f32 = 0.05;
 
 /// The most pieces of one pile that are drawn (`show_tallies`): more than any game's seat
 /// holds of anything it keeps in stacks.
@@ -12480,6 +12493,7 @@ tint = [0.7, 0.6, 0.4]
             model = "models/ring.glb"
             [tallies]
             figures = 0.01
+            cut = [0.3, 0.4, 0.7]
             [[tallies.counters]]
             counter = "gold"
             piece = "lamp"
@@ -12555,7 +12569,6 @@ tint = [0.7, 0.6, 0.4]
 
         #[test]
         fn what_each_seat_has_is_counted_beside_its_emblem_as_its_look_says() {
-            use crate::counts::{Always, Counted};
             use crate::tallies::Tally;
             let mut app = app();
             app.insert_resource(Appearances(vec![tallies_look()]));
@@ -12576,24 +12589,45 @@ tint = [0.7, 0.6, 0.4]
                     .unwrap()
                     .seat
             };
-            // Each seat's gold: its number, shown whatever it is, under the seat's emblem.
-            let mut numbers: Vec<(Entity, Tally, Counted, Transform, bool)> = app
+            // Each seat's gold: where its number is engraved in the board, under the seat's
+            // emblem, every seat's in the one cut the board's coordinates are made with
+            // (`tallies::count` cuts the number itself: its own test).
+            type Number = (Entity, Tally, Transform, Handle<StandardMaterial>);
+            let mut numbers: Vec<Number> = app
                 .world_mut()
-                .query::<(Entity, &Tally, &Counted, &Transform, Has<Always>)>()
+                .query::<(
+                    Entity,
+                    &Tally,
+                    &Transform,
+                    &MeshMaterial3d<StandardMaterial>,
+                )>()
                 .iter(app.world())
-                .map(|(e, tally, counted, at, always)| (e, tally.clone(), *counted, *at, always))
+                .map(|(e, tally, at, ink)| (e, tally.clone(), *at, ink.0.clone()))
                 .collect();
             numbers.sort_by_key(|n| n.1.seat);
             assert_eq!(numbers.len(), 2);
-            for ((entity, tally, counted, at, always), gold) in numbers.iter().zip([7, 0]) {
+            assert_eq!(numbers[0].3, numbers[1].3);
+            {
+                let materials = app.world().resource::<Assets<StandardMaterial>>();
+                let ink = materials.get(&numbers[0].3).unwrap();
+                assert!(ink.normal_map_texture.is_some(), "a cut, not a print");
+                assert_eq!(ink.base_color, Color::srgb(0.3, 0.4, 0.7), "tinted as said");
+                assert_eq!(ink.alpha_mode, AlphaMode::Blend);
+            }
+            let (stone_lo, stone_hi) = assets::model_bounds("models/stone.glb").unwrap();
+            let lamp_right = 0.03 * by + (stone_hi.x - stone_lo.x) / 2.0 * 0.5 * by;
+            for (entity, tally, at, _) in &numbers {
                 assert_eq!(emblem_of(&app, *entity), tally.seat);
-                assert_eq!((tally.counter.as_str(), counted.count), ("gold", gold));
-                assert!(*always);
-                assert!((counted.size - 0.01 * by).abs() < 1e-7);
-                // To the right of its piece, towards the board as the piece is, on the board.
-                assert!(at.translation.x > 0.03 * by, "{at:?}");
-                assert!((at.translation.z + 0.01 * by).abs() < 1e-6);
-                assert_eq!(at.translation.y, BOARD_HEIGHT);
+                assert_eq!(tally.counter, "gold");
+                // A figure's cell as large as the look says, lying flat, read from the seat.
+                assert!((at.scale.x - 0.01 * by).abs() < 1e-7, "{at:?}");
+                assert_eq!(at.rotation, Quat::IDENTITY);
+                // It begins just clear of its piece's right side, level with the piece, and
+                // lies on the board, a hair over it.
+                assert!(at.translation.x > lamp_right, "{at:?}");
+                assert!(at.translation.x < lamp_right + 0.01 * by);
+                assert!((at.translation.z + 0.01 * by).abs() < 0.001 * by);
+                assert!((at.translation.y - BOARD_HEIGHT - 0.0001).abs() < 1e-6);
             }
             // Its piece, nobody's, standing on the board where the look puts it from the
             // emblem's middle: to the seat's right, and towards the board.
@@ -12653,8 +12687,7 @@ tint = [0.7, 0.6, 0.4]
             };
             assert_eq!(pile_at(&mut app, 1, 0).translation.y, BOARD_HEIGHT);
             assert_eq!(pile_at(&mut app, 1, 1).translation.y, 0.0);
-            // One spent: the pile is as the position has it, and the gold's number too once
-            // `tallies.rs` reads it (not this test's).
+            // One spent: the pile is as the position has it.
             app.world_mut().resource_mut::<WatchStatus>().table = Some(tallied(&[1, 2]));
             app.update();
             app.update();

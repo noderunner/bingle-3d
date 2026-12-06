@@ -2358,8 +2358,11 @@ game: the look names the view's counters and the piece that stands for each.
 
 - **A counter is a piece and a number** (`[[tallies.counters]]`, `tallies.rs`): the piece
   stands where the look puts it from the emblem's middle, as the seat sees it (to its right,
-  towards it), and the number is `counts.rs`'s plate, turned to whoever looks, shown for
-  nought and one as well (`counts::Always`).
+  towards it), and the number is engraved in the board beside it, read from the seat's side,
+  in the cut the board's coordinates are made with. That cut is cut wood's, so a look may
+  tint it (`cut`: on a board of stone, the dark of the stone's joints). First it floated on
+  `counts.rs`'s plate, turned to whoever looks; the maintainer wanted it stamped into the
+  stone (2026-12-05), which also keeps it still while the camera turns.
 - **A counter is a pile** (`[[tallies.piles]]`): that many of a piece in stacks of at most
   `most` (three unless said), each piece a little aside of and turned from the one under it,
   further stacks to the seat's right. What is past the board's edge lies on the table.

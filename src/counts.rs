@@ -42,11 +42,6 @@ pub struct Counted {
     pub size: f32,
 }
 
-/// Its number is shown whatever it is, none and one too: a counter, where a model that stands
-/// for several needs a number only when it does (`tallies.rs`).
-#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Always;
-
 /// The number over something `Counted`: whose it is, and what it shows.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Count {
@@ -122,7 +117,7 @@ pub(crate) fn flat(paint: Color) -> StandardMaterial {
 fn show(
     mut commands: Commands,
     mut numbers: ResMut<Numbers>,
-    counted: Query<(Entity, &Counted, Option<&ChildOf>, Has<Always>)>,
+    counted: Query<(Entity, &Counted, Option<&ChildOf>)>,
     shown: Query<(Entity, &Count)>,
     server: Res<AssetServer>,
     (mut meshes, mut materials): (ResMut<Assets<Mesh>>, ResMut<Assets<StandardMaterial>>),
@@ -131,15 +126,15 @@ fn show(
     for (entity, count) in &shown {
         let wanted = counted
             .get(count.of)
-            .is_ok_and(|(_, c, _, always)| c.count == count.shows && (c.count > 1 || always));
+            .is_ok_and(|(_, c, _)| c.count == count.shows && c.count > 1);
         if wanted {
             has.insert(count.of, count.shows);
         } else {
             commands.entity(entity).despawn();
         }
     }
-    for (entity, counted, parent, always) in &counted {
-        if (counted.count < 2 && !always) || has.contains_key(&entity) {
+    for (entity, counted, parent) in &counted {
+        if counted.count < 2 || has.contains_key(&entity) {
             continue;
         }
         let Numbers {
@@ -379,28 +374,6 @@ mod tests {
         app.world_mut().entity_mut(three).despawn();
         app.update();
         assert!(numbers(&mut app).is_empty());
-    }
-
-    #[test]
-    fn a_counter_has_its_number_whatever_it_is() {
-        let mut app = app();
-        let root = app.world_mut().spawn(Transform::default()).id();
-        let counter = app
-            .world_mut()
-            .spawn((counted(0), Always, Transform::default(), ChildOf(root)))
-            .id();
-        app.update();
-        let shows =
-            |app: &mut App| -> Vec<u32> { numbers(app).iter().map(|(_, c, _)| c.shows).collect() };
-        assert_eq!(shows(&mut app), [0]);
-        app.world_mut().get_mut::<Counted>(counter).unwrap().count = 1;
-        app.update();
-        app.update();
-        assert_eq!(shows(&mut app), [1]);
-        app.world_mut().get_mut::<Counted>(counter).unwrap().count = 12;
-        app.update();
-        app.update();
-        assert_eq!(shows(&mut app), [12]);
     }
 
     #[test]

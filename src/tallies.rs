@@ -4,8 +4,8 @@
 //! piece that stands for each, and the server says how many.
 //!
 //! - **A counter as a piece and a number**: the piece stands beside the emblem where the look
-//!   puts it, and the counter's number floats beside it (`counts.rs`, shown whatever it is),
-//!   turned to whoever looks.
+//!   puts it, and the counter's number is engraved in the board beside it, in the cut the
+//!   board's coordinates are engraved with (`coordinates.rs`), read from the seat's side.
 //! - **A counter as a pile**: that many of a piece lying in stacks side by side, each stack
 //!   no more than the look says, the pieces of one a little askew ([`lies`]).
 //! - **A pile whose pieces the seat may look at**: where the view lists what each is worth
@@ -15,17 +15,18 @@
 //!
 //! Where things lie is said from the emblem's middle as its seat sees it, so every seat's are
 //! laid alike. The board lays the pieces (`board.rs`, which knows them: a [`Tally`] for each
-//! number, a [`Pile`] for each pile, a [`Token`] for each piece of one); [`lies`], [`worths`],
-//! [`faces`] and [`within`] have no Bevy systems in them. A seat's own pile only
+//! number, a [`Pile`] for each pile, a [`Token`] for each piece of one); [`figures`], [`lies`],
+//! [`worths`], [`faces`] and [`within`] have no Bevy systems in them. A seat's own pile only
 //! takes a click; the rest only show.
 
+use std::collections::HashMap;
 use std::f32::consts::TAU;
 
 use bevy::picking::events::PointerClick;
 use bevy::prelude::*;
 
 use crate::appearance::{Appearances, StacksLook};
-use crate::counts::Counted;
+use crate::coordinates;
 use crate::cursor::{Feel, Sense, TableFeel, Under};
 use crate::net::WatchStatus;
 use crate::net::api::Position;
@@ -57,12 +58,29 @@ pub const APART: f32 = 1.3;
 const ASKEW: f32 = 0.11;
 const TURNED: f32 = 0.38;
 
-/// A counter's number beside its piece: whose, and which counter of the view. The board puts
-/// it on what `counts.rs` shows a number for.
+/// A counter's number engraved beside its piece: whose, and which counter of the view. The
+/// board puts it where the figures begin, lying on what they are cut into, as large as a
+/// figure's cell and with the cut they are engraved with; `count` gives it its number's mesh.
 #[derive(Component, Debug, Clone, PartialEq, Eq)]
 pub struct Tally {
     pub seat: u32,
     pub counter: String,
+}
+
+/// The number a tally is engraved with now.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Cut(pub u32);
+
+/// A number's figures set as type is, from where they begin: each one's glyph of the
+/// engraving atlas with the offset of its middle from the first one's left side, in cells
+/// (`coordinates::lying` makes them one mesh). A number begins at the same place however
+/// many figures it has.
+pub fn figures(number: u32) -> Vec<(usize, f32)> {
+    let (glyphs, width) = coordinates::words(&number.to_string());
+    glyphs
+        .into_iter()
+        .map(|(glyph, at)| (glyph, at + width / 2.0))
+        .collect()
 }
 
 /// A pile's place beside a seat's emblem: whose, and which of the look's piles. Its pieces
@@ -154,20 +172,32 @@ pub fn within(outline: &[Vec2], point: Vec2) -> bool {
     inside
 }
 
-/// Keeps each counter's number as the position drawn has it.
-fn count(watch: Res<WatchStatus>, mut tallies: Query<(&Tally, &mut Counted)>) {
+/// Keeps each counter's number engraved as the position drawn has it: nought where the view
+/// has no such counter.
+fn count(
+    mut commands: Commands,
+    watch: Res<WatchStatus>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut made: Local<HashMap<u32, Handle<Mesh>>>,
+    tallies: Query<(Entity, &Tally, Option<&Cut>)>,
+) {
     let Some(table) = &watch.table else {
         return;
     };
-    for (tally, mut counted) in &mut tallies {
+    for (entity, tally, cut) in &tallies {
         let now = table
             .state
             .state
             .view_count(tally.seat, &tally.counter)
             .map_or(0, |(_, n)| n.clamp(0, u32::MAX as i64) as u32);
-        if counted.count != now {
-            counted.count = now;
+        if cut.is_some_and(|cut| cut.0 == now) {
+            continue;
         }
+        let mesh = made
+            .entry(now)
+            .or_insert_with(|| meshes.add(coordinates::lying(&figures(now))))
+            .clone();
+        commands.entity(entity).insert((Mesh3d(mesh), Cut(now)));
     }
 }
 
@@ -365,6 +395,7 @@ mod tests {
         let mut app = spread::tests::app();
         app.insert_resource(Appearances(vec![look]))
             .init_resource::<crate::wheels::Shown>()
+            .init_resource::<Assets<Mesh>>()
             .add_plugins((crate::cursor::SensePlugin, TalliesPlugin));
         app
     }
@@ -502,24 +533,47 @@ mod tests {
     fn a_counters_number_follows_the_position() {
         let mut app = app();
         *app.world_mut().resource_mut::<WatchStatus>() = watching(KNOWN);
-        let number = |seat: u32, counter: &str| {
-            (
-                Tally {
-                    seat,
-                    counter: counter.into(),
-                },
-                Counted {
-                    count: 0,
-                    rise: 0.0,
-                    size: 0.01,
-                },
-            )
+        let number = |seat: u32, counter: &str| Tally {
+            seat,
+            counter: counter.into(),
         };
         let mine = app.world_mut().spawn(number(1, "coins")).id();
         let none = app.world_mut().spawn(number(2, "absent")).id();
         app.update();
-        let count = |app: &App, e| app.world().get::<Counted>(e).unwrap().count;
-        assert_eq!((count(&app, mine), count(&app, none)), (3, 0));
+        let cut = |app: &App, e| app.world().get::<Cut>(e).unwrap().0;
+        let mesh = |app: &App, e| app.world().get::<Mesh3d>(e).unwrap().0.clone();
+        assert_eq!((cut(&app, mine), cut(&app, none)), (3, 0));
+        // Engraved with its figures: a square for each, and the same mesh for the same number.
+        let squares = |app: &App, e| {
+            let meshes = app.world().resource::<Assets<Mesh>>();
+            meshes.get(&mesh(app, e)).unwrap().count_vertices() / 4
+        };
+        assert_eq!((squares(&app, mine), squares(&app, none)), (1, 1));
+        let other = app.world_mut().spawn(number(2, "absent")).id();
+        let was = mesh(&app, mine);
+        app.update();
+        assert_eq!(mesh(&app, other), mesh(&app, none));
+        assert_eq!(mesh(&app, mine), was, "cut once");
+        // One more coin than the view counted: the number is cut again.
+        *app.world_mut().resource_mut::<WatchStatus>() =
+            watching(&KNOWN.replace("\"value\":3", "\"value\":12"));
+        app.update();
+        assert_eq!(cut(&app, mine), 12);
+        assert_eq!(squares(&app, mine), 2);
+    }
+
+    #[test]
+    fn a_numbers_figures_begin_at_the_same_place_however_many_they_are() {
+        let one = figures(7);
+        let two = figures(71);
+        assert_eq!((one.len(), two.len()), (1, 2));
+        // The first figure's left side is where the number begins: its middle half its own
+        // ink's width on, the same alone or followed by another.
+        assert_eq!(one[0], two[0]);
+        assert!(one[0].1 > 0.0 && one[0].1 < 0.2, "{one:?}");
+        assert!(two[1].1 > two[0].1 + 0.2, "{two:?}");
+        assert_eq!(one[0].0, coordinates::glyph('7').unwrap());
+        assert_eq!(two[1].0, coordinates::glyph('1').unwrap());
     }
 
     #[test]

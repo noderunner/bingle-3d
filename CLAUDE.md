@@ -499,8 +499,7 @@ A game's own rules and its players' words keep their terms.
   `src/counts.rs`: a number floating over something that stands for several (`Counted`, which
   the board puts on such a model): a plate and figures of the engraving atlas
   (`coordinates::upright`), kept over it wherever it is carried, turned to the camera that
-  draws it (by render layer; a headset's eye first), unlit, never picked. None for one or
-  fewer, unless it is `Always` (a counter, whose number is the point). It knows nothing
+  draws it (by render layer; a headset's eye first), unlit, never picked. It knows nothing
   of boards.
 - `src/seat_boards.rs`: a board of words lying before each seat (a player board), for a game
   whose look has `[seat_boards]`: a band in the seat's paint, the seat's label (the server's)
@@ -540,8 +539,9 @@ A game's own rules and its players' words keep their terms.
   `Draw`, and the wheels come first. `centre` and `tile` have no Bevy systems in them.
 - `src/tallies.rs`: what each seat has, counted on the table beside its emblem, for a game
   whose look has `[tallies]` (format 23) and `[emblems]`: a counter of the view
-  (`Position::view_count`) as a piece and its number beside it (`counts.rs`, with
-  `counts::Always`), or as a pile, that many of a piece in stacks side by side, each piece a
+  (`Position::view_count`) as a piece and its number engraved in the board beside it (the
+  coordinates' cut, `coordinates::lying`, tinted by the look's `cut`; `figures` sets a number
+  from where it begins, and `count` cuts it again as it changes: `Cut`), or as a pile, that many of a piece in stacks side by side, each piece a
   little askew (`lies`). Where they lie is said from the emblem's middle as its seat sees it
   (`board::Beside`), on the board or, past its edge, on the table. **A pile whose pieces the
   view says the worth of** (`[[tallies.piles]] values`: `Position::view_seat_numbers`, which
@@ -549,7 +549,7 @@ A game's own rules and its players' words keep their terms.
   pieces spread over the darkened window (`spread.rs`), each the piece the look gives its
   worth (`faces`, else the pile's own with the number under it), and any click puts them
   back. The board lays the pieces (`board::lay_tallies`, `show_tallies`, `lay_looked`);
-  `lies`, `worths`, `faces` and `within` have no Bevy systems in them. **Which counters,
+  `figures`, `lies`, `worths`, `faces` and `within` have no Bevy systems in them. **Which counters,
   and what stands for them, is the look's**: nothing here reads a counter's name.
 - `src/board.rs`: the watched game's board and pieces, from the game definition's board kind and
   layout coordinates and the position's cells; names no game. Each kind of piece is its
