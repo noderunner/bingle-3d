@@ -2574,8 +2574,17 @@ Steps:
    (README). It is far too slow to play for now: the Frame's graphics are a phone's, and the
    scene was tuned on a desktop card. Next: a lighter standalone preset (each eye's
    resolution, shadows, MSAA, a lighter garden), measured on the device.
-7. Sitting at the seat played; comfort and settings; the window showing what the headset sees.
-8. Hand tracking, and picking a piece up.
+7. **What is spread, and the game's panel where the player wants it** (2026-12-06; not yet
+   tried in a headset): what `spread.rs` lays over the darkened window (the wheels, a pile
+   looked at, a slab, the tablets a choice offers) went to the screen across the table, which
+   is hidden during a game, so it was never seen. It has a panel of its own now, opened in front
+   of the player each time something is spread, as the escape menu is. The game's panel has a
+   bar over its top edge and a corner at its top right (`src/panel_grip.rs`): a pull of the
+   trigger on the bar carries the panel along the beam, turned to the hand, and on the corner
+   sizes it (half to two and a half times) about the middle of its top edge; neither is a
+   click. It stays where it was put for the run; keeping it in `config.toml` is for later.
+8. Sitting at the seat played; comfort and settings; the window showing what the headset sees.
+9. Hand tracking, and picking a piece up.
 
 Open: the headset sets the room's floor aside (the head is put at a sitter's eye point, so any
 chair does); whether the floor should count where the player really kneels. CI does not build

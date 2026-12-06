@@ -946,8 +946,12 @@ A game's own rules and its players' words keep their terms.
   the world (compiled and tested without the feature). `src/world_panel.rs` hangs one: a
   camera drawing UI into an image, and the quad showing it. `src/vr_panels.rs`: the headset's
   menu, opened by `vr.rs` in front of the player; the game's panel, given to a panel beside
-  the table while a session runs (`InHeadset`); and every other UI root of the window's,
-  given to a screen across the table then; the escape menu has a panel of its own. **A new window UI root goes to that screen in a
+  the table while a session runs (`InHeadset`), with a bar over its top edge that carries it
+  and a corner that sizes it (`src/panel_grip.rs`: each a `ray_pointer::Grip`, held while the
+  trigger is down and never a click; `carry` and `size` have no Bevy systems in them); and
+  every other UI root of the window's, given to a screen across the table then; the escape
+  menu has a panel of its own, and so has what is spread (`spread::Overlay`), opened in front
+  of the player while it shows (`Open::shown`). **A new window UI root goes to that screen in a
   headset by itself**; one with a `UiTargetCamera` of its own does not. `src/vr_keyboard.rs`:
   a keyboard in the world while a field that takes typing has the focus, sending
   `KeyboardInput` as the real one does. **Run `cargo clippy --all-targets

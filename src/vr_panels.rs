@@ -8,8 +8,13 @@
 //! - **The game's panel** (`game_panel.rs`) stands beside the table, at the player's front
 //!   left, while a headset's session runs (`InHeadset`): the same panel as the window's,
 //!   drawn into the world instead of the window, and back in the window when the session ends.
+//!   A bar over its top edge carries it with the beam and a corner beside the bar sizes it
+//!   (`panel_grip.rs`): it stays where it was put for the run.
 //! - **The escape menu** (`escape_menu.rs`) opens in front of the player (`vr.rs` places it),
 //!   from a controller or Esc: the window's own, hung in the world, with nothing dimmed.
+//! - **What is spread** (`spread.rs`: the wheels, a pile looked at, a slab, the tablets a choice
+//!   offers) opens on a panel of its own in front of the player (`vr.rs` places it) while it is
+//!   open: the window's own overlay, darkened as there.
 //! - **The screen**: everything else the window shows (the login screen, the main screen, the
 //!   friends panel) is drawn on a screen as big as the window across the table, shown while no
 //!   game is being watched. Each of the window's UI roots is given to it while a session runs.
@@ -27,19 +32,28 @@ use crate::escape_menu::{self, EscapeMenu, MenuOverlay};
 use crate::fonts::UiFonts;
 use crate::game_panel::{self, GamePanel};
 use crate::net::{Net, Request, ServerStatus, WatchStatus, reconnect, stop_watching};
+use crate::panel_grip::{self, PanelGripPlugin};
 use crate::play;
+use crate::spread::{self, Open};
 use crate::world_panel::{self, Hung, Look};
 
 pub struct VrPanelsPlugin;
 
 impl Plugin for VrPanelsPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<VrMenu>()
+        app.add_plugins(PanelGripPlugin)
+            .init_resource::<VrMenu>()
             .init_resource::<SitAgain>()
             .init_resource::<InHeadset>()
             .add_systems(
                 Startup,
-                (spawn_menu, hang_game_panel, hang_screen, hang_escape_menu),
+                (
+                    spawn_menu,
+                    hang_game_panel,
+                    hang_screen,
+                    hang_escape_menu,
+                    hang_spread,
+                ),
             )
             .add_systems(
                 Update,
@@ -51,6 +65,8 @@ impl Plugin for VrPanelsPlugin {
                     (move_to_screen, show_screen).chain(),
                     move_escape_menu.run_if(resource_changed::<InHeadset>),
                     show_escape_menu,
+                    move_spread.run_if(resource_changed::<InHeadset>),
+                    show_spread,
                 ),
             );
     }
@@ -131,6 +147,23 @@ const ESCAPE: Look = Look {
 /// The panel the escape menu is shown on, for `vr.rs` to place in front of the player.
 #[derive(Component)]
 pub struct EscapePanel;
+
+/// What is spread: as the window shows it, a millimetre to two of its pixels, so 0.64 by 0.36
+/// metres, opened half a metre ahead; drawn half as fine again.
+const SPREAD: Look = Look {
+    size: UVec2::new(1280, 720),
+    scale: 1.5,
+    metres: 0.0005,
+    background: BACKGROUND,
+};
+
+/// The panel what is spread is shown on, for `vr.rs` to place in front of the player.
+#[derive(Component)]
+pub struct SpreadPanel;
+
+/// The spread's panel hung in the world.
+#[derive(Resource)]
+struct SpreadInWorld(Hung);
 
 /// The escape menu hung in the world.
 #[derive(Resource)]
@@ -275,7 +308,62 @@ fn hang_game_panel(
         GAME,
     );
     commands.entity(hung.quad).insert(beside_table());
+    panel_grip::add_grips(
+        &mut commands,
+        &mut meshes,
+        &mut materials,
+        hung.quad,
+        GAME.in_world(),
+    );
     commands.insert_resource(GamePanelInWorld(hung));
+}
+
+fn hang_spread(
+    mut commands: Commands,
+    mut images: ResMut<Assets<Image>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    let hung = world_panel::hang(
+        &mut commands,
+        &mut images,
+        &mut meshes,
+        &mut materials,
+        SPREAD,
+    );
+    commands.entity(hung.quad).insert(SpreadPanel);
+    commands.insert_resource(SpreadInWorld(hung));
+}
+
+/// Gives the spread's overlay to its panel while a headset's session runs, and back to the
+/// window when it ends.
+fn move_spread(
+    mut commands: Commands,
+    in_headset: Res<InHeadset>,
+    hung: Res<SpreadInWorld>,
+    overlays: Query<Entity, With<spread::Overlay>>,
+) {
+    for overlay in &overlays {
+        if in_headset.0 {
+            commands
+                .entity(overlay)
+                .insert(UiTargetCamera(hung.0.camera));
+        } else {
+            commands.entity(overlay).remove::<UiTargetCamera>();
+        }
+    }
+}
+
+/// Shows the spread's panel while something is spread there.
+fn show_spread(
+    in_headset: Res<InHeadset>,
+    open: Option<Res<Open>>,
+    hung: Res<SpreadInWorld>,
+    mut cameras: Query<&mut Camera>,
+    mut visibilities: Query<&mut Visibility>,
+) {
+    let shown = in_headset.0 && open.is_some_and(|o| o.shown());
+    world_panel::show(hung.0, shown, &mut cameras, &mut visibilities);
 }
 
 fn heading(f: &UiFonts, text: &str, size: f32) -> impl Bundle {
@@ -461,13 +549,14 @@ fn show_escape_menu(
 }
 
 /// The window's UI roots that are not given anywhere yet: all but the game's panel, the
-/// escape menu and what is already in the world.
+/// escape menu, what is spread and what is already in the world.
 type WindowRoots = (
     With<Node>,
     Without<ChildOf>,
     Without<UiTargetCamera>,
     Without<GamePanel>,
     Without<MenuOverlay>,
+    Without<spread::Overlay>,
 );
 
 /// Gives the window's UI to the screen while a headset's session runs (a root made later
@@ -595,6 +684,7 @@ mod tests {
         let inner = world.spawn((Node::default(), ChildOf(login))).id();
         let game = world.spawn((Node::default(), GamePanel)).id();
         let escape = world.spawn((Node::default(), MenuOverlay)).id();
+        let spread = world.spawn((Node::default(), spread::Overlay)).id();
         let elsewhere = world.spawn_empty().id();
         let menu = world
             .spawn((Node::default(), UiTargetCamera(elsewhere)))
@@ -609,6 +699,7 @@ mod tests {
         assert_eq!(target(&app, inner), None, "only roots");
         assert_eq!(target(&app, game), None, "the game's panel has its own");
         assert_eq!(target(&app, escape), None, "and so has the escape menu");
+        assert_eq!(target(&app, spread), None, "and what is spread");
         assert_eq!(target(&app, menu), Some(elsewhere));
         // A root made later goes there too.
         let later = app.world_mut().spawn(Node::default()).id();
@@ -620,6 +711,94 @@ mod tests {
         assert_eq!(target(&app, login), None);
         assert_eq!(target(&app, later), None);
         assert_eq!(target(&app, menu), Some(elsewhere));
+    }
+
+    #[test]
+    fn what_is_spread_has_its_own_panel_in_a_headset_shown_while_it_is_open() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<InHeadset>()
+            .init_resource::<Open>()
+            .add_systems(
+                Update,
+                (
+                    move_spread.run_if(resource_changed::<InHeadset>),
+                    show_spread,
+                ),
+            );
+        let camera = app.world_mut().spawn(Camera::default()).id();
+        let quad = app.world_mut().spawn(Visibility::Hidden).id();
+        app.insert_resource(SpreadInWorld(Hung { camera, quad }));
+        let overlay = app
+            .world_mut()
+            .spawn((Node::default(), spread::Overlay))
+            .id();
+        let shown = |app: &App| {
+            (
+                app.world().get::<Camera>(camera).unwrap().is_active,
+                *app.world().get::<Visibility>(quad).unwrap(),
+            )
+        };
+        app.update();
+        assert!(app.world().get::<UiTargetCamera>(overlay).is_none());
+
+        app.world_mut().resource_mut::<InHeadset>().0 = true;
+        app.update();
+        assert_eq!(
+            app.world().get::<UiTargetCamera>(overlay).map(|t| t.0),
+            Some(camera)
+        );
+        assert_eq!(
+            shown(&app),
+            (false, Visibility::Hidden),
+            "nothing is spread"
+        );
+        app.world_mut().resource_mut::<Open>().0 = Some(spread::Spread {
+            who: "test",
+            title: String::new(),
+            items: vec![spread::Item::default()],
+            paint: Color::WHITE,
+            leave: None,
+            any_click_ends: true,
+        });
+        app.update();
+        assert_eq!(shown(&app), (true, Visibility::Visible));
+        app.world_mut().resource_mut::<Open>().0 = None;
+        app.update();
+        assert_eq!(shown(&app), (false, Visibility::Hidden));
+
+        app.world_mut().resource_mut::<InHeadset>().0 = false;
+        app.update();
+        assert!(app.world().get::<UiTargetCamera>(overlay).is_none());
+    }
+
+    #[test]
+    fn the_game_panel_has_a_bar_to_carry_it_and_a_corner_to_size_it() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Image>()
+            .init_asset::<Mesh>()
+            .init_asset::<StandardMaterial>()
+            .add_systems(Startup, hang_game_panel);
+        app.update();
+        let quad = app.world().resource::<GamePanelInWorld>().0.quad;
+        let mut grips: Vec<_> = app
+            .world_mut()
+            .query::<(&panel_grip::Does, &ChildOf, &Transform)>()
+            .iter(app.world())
+            .filter(|(_, of, _)| of.parent() == quad)
+            .map(|(does, _, at)| (*does, at.translation))
+            .collect();
+        grips.sort_by(|a, b| a.1.x.total_cmp(&b.1.x));
+        let top = GAME.in_world().y / 2.0;
+        assert_eq!(grips.len(), 2);
+        assert_eq!(grips[0].0, panel_grip::Does::Carry);
+        assert!(
+            grips[0].1.x.abs() < 1e-6 && grips[0].1.y > top,
+            "over the middle of its top edge"
+        );
+        assert_eq!(grips[1].0, panel_grip::Does::Size);
+        assert!((grips[1].1.x - GAME.in_world().x / 2.0).abs() < 1e-6 && grips[1].1.y > top);
     }
 
     #[test]

@@ -9,6 +9,10 @@
 //! It also points at a `Panel`: a flat interface hung in the world, drawn by a UI camera into
 //! an image (`world_panel.rs`). Over one, the pointer is told it is at that pixel of the image, and
 //! Bevy's UI picking does the rest: buttons there are pressed as the mouse presses them.
+//!
+//! And at a `Grip`: a handle a panel is moved or sized by (`panel_grip.rs`). A pull of the
+//! trigger on one takes hold of it (`RayPointer::holding`) until it is let go, and is no click:
+//! Bevy's picking is told nothing of it.
 
 use bevy::asset::uuid::Uuid;
 use bevy::camera::{ImageRenderTarget, NormalizedRenderTarget};
@@ -54,6 +58,9 @@ pub struct RayPointer {
     pub hit: Option<f32>,
     /// Where on a panel's image it points, if a panel is the nearest thing.
     on_panel: Option<Location>,
+    /// The grip it points at, if one is the nearest thing, and the one it holds.
+    on_grip: Option<Entity>,
+    holding: Option<Entity>,
     /// Lines to scroll what it points at by, not yet told.
     scrolling: f32,
 }
@@ -67,6 +74,13 @@ pub struct Panel {
     pub pixels: UVec2,
     pub scale: f32,
     pub image: Handle<Image>,
+}
+
+/// A handle a pointer takes hold of (`panel_grip.rs`): a rectangle `size` metres, centred on
+/// its origin and facing its +z, as a panel is. It is pointed at only while it is shown.
+#[derive(Component, Clone, Copy, Debug)]
+pub struct Grip {
+    pub size: Vec2,
 }
 
 /// Where a ray meets a panel from its front: how far along the ray, and which pixel of its
@@ -111,6 +125,23 @@ impl RayPointer {
     /// Whether it points at a panel.
     pub fn on_panel(&self) -> bool {
         self.on_panel.is_some()
+    }
+
+    /// The grip it points at.
+    pub fn on_grip(&self) -> Option<Entity> {
+        self.on_grip
+    }
+
+    /// The grip it holds, its trigger down since it was pulled on it.
+    pub fn holding(&self) -> Option<Entity> {
+        self.holding
+    }
+
+    /// Holding `grip`, taken `distance` along the ray, as a pull on it would have it.
+    #[cfg(test)]
+    pub fn hold_for_test(&mut self, grip: Entity, distance: f32) {
+        self.holding = Some(grip);
+        self.hit = Some(distance);
     }
 
     /// Scrolls what it points at on a panel by this many lines (up is more than 0), as a
@@ -158,6 +189,15 @@ fn feed(
             ));
         }
         let down = pointer.pressed && pointer.tracked;
+        // A pull on a grip holds it, and is no press: nothing is clicked.
+        if !down {
+            pointer.holding = None;
+        } else if !pointer.told && pointer.holding.is_none() {
+            pointer.holding = pointer.on_grip;
+        }
+        if pointer.holding.is_some() {
+            continue;
+        }
         // One lost with its trigger down lets go only once it points at nothing, a frame
         // later: letting go over what it pointed at would be a click.
         let still_over = !pointer.tracked && pointer.hit.is_some();
@@ -192,6 +232,7 @@ fn cast(
     settings: Option<Res<MeshPickingSettings>>,
     mut pointers: Query<(Entity, &PointerId, &GlobalTransform, &mut RayPointer)>,
     panels: Query<(&Panel, &GlobalTransform, &InheritedVisibility)>,
+    grips: Query<(Entity, &Grip, &GlobalTransform, &InheritedVisibility)>,
     pickables: Query<&Pickable>,
     mut ray_cast: MeshRayCast,
     mut hits: MessageWriter<PointerHits>,
@@ -199,8 +240,16 @@ fn cast(
     let visibility = settings.map_or(RayCastVisibility::VisibleInView, |s| s.ray_cast_visibility);
     for (entity, id, place, mut pointer) in &mut pointers {
         if !pointer.tracked {
-            if pointer.hit.is_some() || pointer.on_panel.is_some() {
+            if pointer.hit.is_some() || pointer.on_panel.is_some() || pointer.on_grip.is_some() {
                 pointer.hit = None;
+                pointer.on_panel = None;
+                pointer.on_grip = None;
+            }
+            continue;
+        }
+        // What holds a grip points at nothing else: `panel_grip.rs` says how far it reaches.
+        if pointer.holding.is_some() {
+            if pointer.on_panel.is_some() {
                 pointer.on_panel = None;
             }
             continue;
@@ -245,13 +294,30 @@ fn cast(
             }
             _ => (nearest, None),
         };
+        // And so does a grip.
+        let grip = grips
+            .iter()
+            .filter(|(_, _, _, shown)| shown.get())
+            .filter_map(|(grip, of, at, _)| {
+                panel_hit(ray, at, of.size, UVec2::ONE).map(|(distance, _)| (distance, grip))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        let (nearest, on_panel, on_grip) = match grip {
+            Some((distance, grip)) if nearest.is_none_or(|n| distance < n) => {
+                (Some(distance), None, Some(grip))
+            }
+            _ => (nearest, on_panel, None),
+        };
+        if pointer.on_grip != on_grip {
+            pointer.on_grip = on_grip;
+        }
         if pointer.hit != nearest {
             pointer.hit = nearest;
         }
         if pointer.on_panel != on_panel {
             pointer.on_panel = on_panel;
         }
-        if pointer.on_panel.is_none() && !picks.is_empty() {
+        if pointer.on_panel.is_none() && pointer.on_grip.is_none() && !picks.is_empty() {
             hits.write(PointerHits::new(*id, picks, 0.0));
         }
     }
@@ -496,6 +562,56 @@ mod tests {
         settle(&mut app);
         assert_eq!(app.world().resource::<Seen>().over, vec![square]);
         assert!(pointer(&mut app, hand).on_panel.is_none());
+    }
+
+    #[test]
+    fn a_pull_on_a_grip_holds_it_until_let_go_and_clicks_nothing() {
+        let (mut app, square, hand) = app();
+        let grip = app
+            .world_mut()
+            .spawn((
+                Grip {
+                    size: Vec2::splat(0.1),
+                },
+                Transform::from_xyz(0.0, 0.0, -0.6),
+                InheritedVisibility::VISIBLE,
+            ))
+            .id();
+        app.update();
+        pointer(&mut app, hand).tracked = true;
+        settle(&mut app);
+        assert!(
+            app.world().resource::<Seen>().over.is_empty(),
+            "it hides the square"
+        );
+        let p = pointer(&mut app, hand);
+        assert_eq!(p.on_grip(), Some(grip));
+        assert!((p.hit.unwrap() - 0.6).abs() < 1e-4);
+        assert_eq!(p.holding(), None);
+
+        pointer(&mut app, hand).squeeze(1.0);
+        settle(&mut app);
+        assert_eq!(pointer(&mut app, hand).holding(), Some(grip));
+        // Held, it stays held wherever the pointer goes.
+        *app.world_mut().get_mut::<Transform>(hand).unwrap() =
+            Transform::from_rotation(Quat::from_rotation_y(0.4));
+        settle(&mut app);
+        assert_eq!(pointer(&mut app, hand).holding(), Some(grip));
+        pointer(&mut app, hand).squeeze(0.0);
+        settle(&mut app);
+        assert_eq!(pointer(&mut app, hand).holding(), None);
+        assert!(app.world().resource::<Seen>().clicks.is_empty());
+
+        // A trigger already down when it comes onto a grip holds nothing.
+        *app.world_mut().get_mut::<Transform>(hand).unwrap() =
+            Transform::from_rotation(Quat::from_rotation_y(1.2));
+        settle(&mut app);
+        pointer(&mut app, hand).squeeze(1.0);
+        settle(&mut app);
+        *app.world_mut().get_mut::<Transform>(hand).unwrap() = Transform::IDENTITY;
+        settle(&mut app);
+        assert_eq!(pointer(&mut app, hand).holding(), None);
+        let _ = square;
     }
 
     #[test]
