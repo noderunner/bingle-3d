@@ -270,6 +270,111 @@ pub fn engraving(server: &AssetServer) -> StandardMaterial {
     }
 }
 
+/// How far a rim reaches beyond a glyph's cut all round, in cells (`rim_image`): a line wide
+/// enough to be seen round a figure a centimetre tall from across the table, and far less
+/// than the room a glyph has in its cell.
+pub const RIM: f32 = 0.055;
+
+/// The atlas's glyphs again, each grown by `RIM` all round, white: drawn in any paint under
+/// a glyph's cut (the same mesh, the same texture coordinates), it is a line of that paint
+/// round the cut (`rim`). Made from the atlas's own cover, so it follows whatever the
+/// pipeline cuts, with its smaller levels (`textures::mip_chain`). None where the atlas is
+/// not there to read.
+pub fn rim_image() -> Option<Image> {
+    use bevy::asset::RenderAssetUsages;
+    use bevy::image::{
+        CompressedImageFormats, ImageFilterMode, ImageSampler, ImageSamplerDescriptor, ImageType,
+    };
+    use bevy::render::render_resource::TextureFormat;
+    let file = "textures/engraving/glyphs_albedo.png";
+    let (_, bytes) = crate::assets::all().find(|(name, _)| *name == file)?;
+    let mut image = Image::from_buffer(
+        bytes,
+        ImageType::Extension("png"),
+        CompressedImageFormats::NONE,
+        true,
+        ImageSampler::linear(),
+        RenderAssetUsages::default(),
+    )
+    .ok()?;
+    let size = image.texture_descriptor.size;
+    let (width, height) = (size.width as usize, size.height as usize);
+    if image.texture_descriptor.format != TextureFormat::Rgba8UnormSrgb {
+        return None;
+    }
+    let cover: Vec<u8> = image
+        .data
+        .as_deref()?
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|p| p[3])
+        .collect();
+    let reach = (RIM * width as f32 / COLUMNS as f32).round() as usize;
+    let rgba: Vec<u8> = grown(&cover, width, height, reach)
+        .into_iter()
+        .flat_map(|cover| [255, 255, 255, cover])
+        .collect();
+    let (data, levels) = textures::mip_chain(&rgba, size.width, size.height, true);
+    image.data = Some(data);
+    image.texture_descriptor.mip_level_count = levels;
+    image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+        mag_filter: ImageFilterMode::Linear,
+        min_filter: ImageFilterMode::Linear,
+        mipmap_filter: ImageFilterMode::Linear,
+        anisotropy_clamp: 16,
+        ..default()
+    });
+    Some(image)
+}
+
+/// A picture's cover (one value a point, row by row) with everything in it grown by `reach`
+/// points all round: each point as covered as the most covered within that distance of it,
+/// so a soft edge stays as soft, further out.
+pub fn grown(cover: &[u8], width: usize, height: usize, reach: usize) -> Vec<u8> {
+    let mut out = cover.to_vec();
+    let r = reach as isize;
+    // How far along a row the disc reaches, a row `dy` off.
+    let spans: Vec<isize> = (0..=r)
+        .map(|dy| ((r * r - dy * dy) as f32).sqrt().floor() as isize)
+        .collect();
+    for (at, &value) in cover.iter().enumerate() {
+        if value == 0 {
+            continue;
+        }
+        let (x, y) = ((at % width) as isize, (at / width) as isize);
+        for dy in -r..=r {
+            let row = y + dy;
+            if row < 0 || row >= height as isize {
+                continue;
+            }
+            let span = spans[dy.unsigned_abs()];
+            let from = (x - span).max(0) as usize;
+            let to = (x + span).min(width as isize - 1) as usize;
+            let row = row as usize * width;
+            for grown in &mut out[row + from..=row + to] {
+                *grown = (*grown).max(value);
+            }
+        }
+    }
+    out
+}
+
+/// What a rim is drawn with (`rim_image`): flat, whatever light falls there, in `paint` made
+/// as light as its hue goes (its strongest part full, the others in proportion, as a seat's
+/// light is: `highlight::Beacon::light`), so a dark paint's line reads as well as a pale one's.
+pub fn rim(image: Handle<Image>, paint: Color) -> StandardMaterial {
+    let c = paint.to_linear();
+    let most = c.red.max(c.green).max(c.blue).max(1e-3);
+    StandardMaterial {
+        base_color: Color::linear_rgb(c.red / most, c.green / most, c.blue / most),
+        base_color_texture: Some(image),
+        alpha_mode: AlphaMode::Blend,
+        unlit: true,
+        ..default()
+    }
+}
+
 /// The engraved coordinates of the board being shown.
 #[derive(Component)]
 struct Labels {
@@ -390,6 +495,62 @@ mod tests {
             }
         }
         out
+    }
+
+    #[test]
+    fn a_cover_is_grown_all_round_and_keeps_its_soft_edge() {
+        // One covered point and a half-covered one beside it, in a field of nine by five.
+        let (w, h) = (9, 5);
+        let mut cover = vec![0u8; w * h];
+        cover[2 * w + 4] = 255;
+        cover[2 * w + 5] = 100;
+        let out = grown(&cover, w, h, 2);
+        let at = |x: usize, y: usize| out[y * w + x];
+        // Two points out along a row and a column, one on the slant: a disc, not a square.
+        assert_eq!(
+            (at(2, 2), at(6, 2), at(4, 0), at(4, 4)),
+            (255, 255, 255, 255)
+        );
+        assert_eq!((at(3, 1), at(5, 3)), (255, 255));
+        assert_eq!(at(2, 0), 0, "the corner of the square is outside the disc");
+        // Beyond the covered point's reach, the half-covered one's: the edge is as soft.
+        assert_eq!((at(7, 2), at(8, 2), at(1, 2)), (100, 0, 0));
+        // Nothing grows past the picture's sides, and none grown is as it was.
+        assert_eq!(grown(&cover, w, h, 0), cover);
+        assert_eq!(grown(&[255], 1, 1, 3), [255]);
+    }
+
+    #[test]
+    fn the_rims_are_the_atlas_grown_white_with_its_smaller_levels() {
+        let image = rim_image().expect("the atlas is compiled in");
+        let size = image.texture_descriptor.size;
+        assert_eq!(size.width as usize % COLUMNS, 0);
+        assert!(image.texture_descriptor.mip_level_count > 1);
+        let data = image.data.as_deref().unwrap();
+        let (w, h) = (size.width as usize, size.height as usize);
+        let top = &data[..w * h * 4];
+        let points = top.as_chunks::<4>().0;
+        assert!(points.iter().all(|p| p[..3] == [255, 255, 255]));
+        // More of it is covered than of the cut, and still far from all: a line round each
+        // glyph, none reaching its cell's side.
+        let covered = points.iter().filter(|p| p[3] > 127).count() as f32 / (w * h) as f32;
+        assert!(covered > 0.05 && covered < 0.3, "{covered}");
+        let cell = w / COLUMNS;
+        for column in 0..COLUMNS {
+            for y in 0..h {
+                assert_eq!(
+                    top[(y * w + column * cell) * 4 + 3],
+                    0,
+                    "column {column}, row {y}"
+                );
+            }
+        }
+        // Drawn flat, whatever light falls there, in the paint's hue at its lightest.
+        let drawn = rim(Handle::default(), Color::linear_rgb(0.1, 0.4, 0.2));
+        assert!(drawn.unlit);
+        let light = drawn.base_color.to_linear();
+        assert!((light.green - 1.0).abs() < 1e-6, "{light:?}");
+        assert!((light.red - 0.25).abs() < 1e-6 && (light.blue - 0.5).abs() < 1e-6);
     }
 
     #[test]

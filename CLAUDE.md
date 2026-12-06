@@ -523,11 +523,39 @@ A game's own rules and its players' words keep their terms.
   by side over it, a piece of the look with each seat's piece lying on it in the order the view
   lists for that choice (`Position::view_seats`), the first at the top, the way round the look
   says. A click on one makes its choice, and sends the move where that is the whole of it
-  (`Turn::end_with`); *Look at the table first* takes them away for the turn. The wheels are pieces of the board's kit, laid by
-  `board::show_wheels` on a `Stage` under the board on a render layer of their own (`LAYER`),
-  drawn into a see-through picture by a camera of this module's (`scene::light_overlay`) and
-  shown over the scrim. `read`, `places` and `fit` have no Bevy systems in them. **Which way a
-  wheel runs, and what shows it, is the look's**: nothing here reads a choice's name.
+  (`Turn::end_with`); *Look at the table first* takes them away for the turn. The wheels are
+  pieces of the board's kit, laid by `board::show_spread`, and shown by `spread.rs`. `read`,
+  `places` and `fit` have no Bevy systems in them. **Which way a wheel runs, and what shows
+  it, is the look's**: nothing here reads a choice's name.
+- `src/spread.rs`: things of the table shown large over the darkened window, side by side,
+  to be looked at or chosen among: the wheels, a pile of `tallies.rs`. **It knows neither**:
+  whoever has something to show says so in `Open` (its words, how many, the paint the one
+  pointed at is lit in, a button to leave by or `any_click_ends`), the board lays the things
+  on a `Stage` under itself on a render layer of their own (`LAYER`; a `Model` for each,
+  `board::show_spread`), a camera here draws that into a see-through picture
+  (`scene::light_overlay`) shown over the scrim, and the pointer over one lifts it and lights
+  the ground under it. What the player did comes back as `Picked` and `Left`, with the
+  opener's name. One at a time: whoever opens one runs in `Waited` or after it, before
+  `Draw`, and the wheels come first. `centre` and `tile` have no Bevy systems in them.
+- `src/tallies.rs`: what each seat has, counted on the table beside its emblem, for a game
+  whose look has `[tallies]` (format 23) and `[emblems]`: a counter of the view
+  (`Position::view_count`) as a piece and its number engraved in the board beside it (the
+  coordinates' cut, `coordinates::lying`, tinted by the look's `cut`; `figures` sets a number
+  from where it begins, and `count` cuts it again as it changes: `Cut`; with the look's
+  `rim`, a line round it in the seat's paint made light, the same mesh drawn under the cut
+  in the glyphs' rims: `Rim`, `coordinates::rim_image`), or as a pile, that many of a piece in stacks side by side, each piece a
+  little askew (`lies`). Where they lie is said from the emblem's middle as its seat sees it
+  (`board::Beside`), on the board or, past its edge, on the table. **A pile whose pieces the
+  view says the worth of** (`[[tallies.piles]] values`: `Position::view_seat_numbers`, which
+  a server lists only for the seat that may know) is looked at with a click on it: its
+  pieces spread over the darkened window (`spread.rs`), each the piece the look gives its
+  worth (`faces`, else the pile's own with the number under it), and any click puts them
+  back. **Pieces a seat has turned face up** (`shown`: a list the view gives everybody) lie
+  in the pile as their worths' pieces, first and in stacks of their own (`Heap`, `heap`,
+  `Heap::laid`), and anybody's click looks at them; a seat's own look has those it still
+  holds after them, labelled. The board lays the pieces (`board::lay_tallies`, `show_tallies`, `lay_looked`);
+  `figures`, `lies`, `heap`, `worths`, `faces` and `within` have no Bevy systems in them. **Which counters,
+  and what stands for them, is the look's**: nothing here reads a counter's name.
 - `src/board.rs`: the watched game's board and pieces, from the game definition's board kind and
   layout coordinates and the position's cells; names no game. Each kind of piece is its
   appearance's model, or the generic stone: stood by the model's foot, and what is on it in a
@@ -560,7 +588,7 @@ A game's own rules and its players' words keep their terms.
   (stopgap buttons), and the materials made of it are built again when it changes.
   `src/look.rs`: generic defaults for how things look (a seat's paint in the standard look, the woods, the stone),
   and `MaterialSpec`, a material as data (its `wood` may be `board`, the board's, or `contrast`,
-  one that stands out against it: an inlay; `metallic` makes it a metal; `shading` draws it toon or unlit, `toon.rs`); a wooden mesh needs texture coordinates in metres
+  one that stands out against it: an inlay; `metallic` makes it a metal; `shading` draws it toon, unlit, or as a flame, `toon.rs` and `flame.rs`); a wooden mesh needs texture coordinates in metres
   (`world_uvs`). Do not read `shape`, `style` or other fields ADR 0124 moves to `web.yaml`: they
   are leaving the API. Each seat's `connect` goals are found along their regions' outer sides
   (`goal_strips`): the rim there is stained, and the cells shaded, in its color; a goal every
@@ -748,7 +776,9 @@ A game's own rules and its players' words keep their terms.
   the table: `upright` (a number, its glyphs a fixed step apart) and `words` with `lying` (a
   line set as type is, each glyph as wide as its ink, `WIDTHS`, which a test measures from
   the atlas: **make the atlas again and that test says which widths to change**). Small
-  letters and figures only: what it lacks is left out.
+  letters and figures only: what it lacks is left out. `rim_image` is the atlas again with
+  each glyph grown all round (`grown`), white, made from the atlas's own cover when it is
+  first wanted: drawn in a paint under a cut, a line of that paint round it (`rim`).
 - `src/highlight.rs`: how a lit position looks, which the board does not know: today a glow
   (`Effect::Glow`), a line of light traced round the outline and short streaks rising from it,
   drawn by a shader of our own (`src/highlight/cell_glow.wesl`, compiled in as
@@ -786,6 +816,17 @@ A game's own rules and its players' words keep their terms.
   (`Toons::add`; the board's `Tools::material` does it), its twin is made and kept the same, and
   in the render world each mesh in it is pointed at the twin (`point_at_toons`). Build a look's
   material through `Toons::add` wherever toon should reach; a see-through copy is not toon.
+  **Every material drawn by a shader of ours goes through that registry** (`Kind`): a look's
+  material that burns has a `flame::FlameMaterial` for its twin instead.
+- `src/flame.rs`: a material that burns (`shading = "flame"`, format 23), by a shader of our
+  own (`src/flame/flame.wesl`): a flame's mesh in the look's two paints, its `tint` the dark
+  body and its `glow` the light licking up it and along its outline, cut into flat paints as
+  a cel is, and **moved in the vertex shader** every frame, each tongue at a pace of its own.
+  The mesh says where on the flame a vertex is in its texture coordinates (the first: how
+  high, and the way round; the second, where it has them: which tongue, and how far up it);
+  one with neither is drawn still. No light falls on it, it casts no shadow, has no depth
+  prepass, and no line is drawn round it (`PartKit::burns`: an outline's shell would not
+  move with it).
 - `src/rig.rs`: a piece with a skeleton (`clips` in a look; the model's contract is
   `assets-src/README.md`, *A rigged piece*). **Built by hand, not by spawning the file's
   scene**: a kind is registered by its mesh (`Rigs::register`, in `board::Tools::piece_kit`),

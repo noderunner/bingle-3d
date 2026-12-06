@@ -1773,6 +1773,17 @@ impl Position {
             .unwrap_or_default()
     }
 
+    /// The numbers the view lists of seat `seat` under a name of its own
+    /// (`ext.view.seats.<seat>.<list>`: what each thing the seat holds is worth), in the
+    /// view's order; empty where it lists none, as of a seat whose own they are not this
+    /// client's to know.
+    pub fn view_seat_numbers(&self, seat: u32, list: &str) -> Vec<i64> {
+        self.ext["view"]["seats"][seat.to_string()][list]
+            .as_array()
+            .map(|all| all.iter().filter_map(serde_json::Value::as_i64).collect())
+            .unwrap_or_default()
+    }
+
     /// A list of words the view keeps by its name (a patience's suits, each foundation's in
     /// turn); empty when it has none.
     pub fn view_words(&self, name: &str) -> Vec<&str> {
@@ -2529,6 +2540,21 @@ mod tests {
                 .view_seats("ways", "left")
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn the_view_lists_numbers_of_a_seat_only_where_it_says_them() {
+        let p: Position = serde_json::from_str(
+            r#"{"cells":{},"ext":{"view":{"seats":{
+                "1":{"worth":[2,1,"x",3],"odd":7},
+                "2":{"counters":[]}}}}}"#,
+        )
+        .unwrap();
+        assert_eq!(p.view_seat_numbers(1, "worth"), [2, 1, 3], "numbers only");
+        assert!(p.view_seat_numbers(1, "odd").is_empty());
+        assert!(p.view_seat_numbers(2, "worth").is_empty(), "not told");
+        assert!(p.view_seat_numbers(3, "worth").is_empty());
+        assert!(read_empty().view_seat_numbers(1, "worth").is_empty());
     }
 
     fn read_empty() -> Position {

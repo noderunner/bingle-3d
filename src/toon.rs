@@ -12,11 +12,15 @@
 //! material its render world holds for it, by an id of any type, and specializes it by that
 //! material, so nothing else is needed. A copy of a toon material (a see-through ghost) is a new
 //! `StandardMaterial`, not registered: it is drawn as any other.
+//!
+//! **Every material drawn by a shader of ours is kept here**: one that burns (`shading =
+//! "flame"`, `flame.rs`) is registered by the same `Toons::add`, has a twin of its own kind
+//! (a `FlameMaterial`), and is pointed at by the same system.
 
 use std::collections::HashMap;
 
-use bevy::asset::AssetEventSystems;
 use bevy::asset::io::embedded::EmbeddedAssetRegistry;
+use bevy::asset::{AssetEventSystems, UntypedAssetId};
 use bevy::pbr::{
     ExtendedMaterial, MaterialExtension, MaterialExtractionSystems, RenderMaterialInstance,
     RenderMaterialInstances,
@@ -28,6 +32,7 @@ use bevy::render::sync_world::MainEntity;
 use bevy::render::{Extract, ExtractSchedule, RenderApp};
 use bevy::shader::ShaderRef;
 
+use crate::flame::{Flame, FlameMaterial};
 use crate::look::MaterialSpec;
 
 /// Where the shader is loaded from: compiled in, as every file the scene uses is.
@@ -98,23 +103,33 @@ impl Plugin for ToonSystems {
     fn build(&self, app: &mut App) {
         app.init_resource::<Toons>()
             .init_asset::<ToonMaterial>()
+            .init_asset::<FlameMaterial>()
             .add_systems(PostUpdate, make_toons.after(AssetEventSystems));
     }
 }
 
-/// The `StandardMaterial`s drawn toon, by id: each one's bands, and its twin once made.
+/// The `StandardMaterial`s drawn by a shader of ours, by id: how each is drawn, and its twin
+/// once made.
 #[derive(Resource, Default)]
 pub struct Toons {
     of: HashMap<AssetId<StandardMaterial>, Twin>,
 }
 
 struct Twin {
-    toon: Toon,
-    made: Option<Handle<ToonMaterial>>,
+    kind: Kind,
+    made: Option<UntypedHandle>,
+}
+
+/// How a registered material is drawn: toon, in its bands, or as a flame.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Kind {
+    Toon(Toon),
+    Flame,
 }
 
 impl Toons {
-    /// Builds a material and adds it, registered to be drawn toon if its look says so.
+    /// Builds a material and adds it, registered to be drawn toon, or as a flame, if its look
+    /// says so.
     pub fn add(
         &mut self,
         materials: &mut Assets<StandardMaterial>,
@@ -126,23 +141,39 @@ impl Toons {
         handle
     }
 
-    /// Registers a material made from a look to be drawn toon, if the look says so.
+    /// Registers a material made from a look to be drawn toon, or as a flame, if the look
+    /// says so.
     fn register(&mut self, handle: &Handle<StandardMaterial>, spec: &MaterialSpec) {
-        if let Some(toon) = spec.toon() {
-            self.of.insert(handle.id(), Twin { toon, made: None });
-        }
+        let kind = match spec.toon() {
+            Some(toon) => Kind::Toon(toon),
+            None if spec.burns() => Kind::Flame,
+            None => return,
+        };
+        self.of.insert(handle.id(), Twin { kind, made: None });
     }
 
     /// Whether a material is drawn toon.
     #[cfg(test)]
     pub fn draws_toon(&self, of: AssetId<StandardMaterial>) -> bool {
-        self.of.contains_key(&of)
+        matches!(
+            self.of.get(&of),
+            Some(Twin {
+                kind: Kind::Toon(_),
+                ..
+            })
+        )
     }
 
-    /// The twin a material is drawn in, once it has been made.
+    /// The toon twin a material is drawn in, once it has been made.
     #[cfg(test)]
-    pub fn twin(&self, of: AssetId<StandardMaterial>) -> Option<&Handle<ToonMaterial>> {
-        self.of.get(&of)?.made.as_ref()
+    pub fn twin(&self, of: AssetId<StandardMaterial>) -> Option<Handle<ToonMaterial>> {
+        self.of.get(&of)?.made.clone()?.try_typed().ok()
+    }
+
+    /// The flame a material is drawn as, once it has been made.
+    #[cfg(test)]
+    pub fn flame(&self, of: AssetId<StandardMaterial>) -> Option<Handle<FlameMaterial>> {
+        self.of.get(&of)?.made.clone()?.try_typed().ok()
     }
 }
 
@@ -153,6 +184,7 @@ fn make_toons(
     mut events: MessageReader<AssetEvent<StandardMaterial>>,
     materials: Res<Assets<StandardMaterial>>,
     mut twins: ResMut<Assets<ToonMaterial>>,
+    mut flames: ResMut<Assets<FlameMaterial>>,
 ) {
     let mut changed: Vec<AssetId<StandardMaterial>> = Vec::new();
     for event in events.read() {
@@ -182,19 +214,39 @@ fn make_toons(
             .of
             .get_mut(&id)
             .expect("listed above");
-        let made = ToonMaterial {
-            base: base.clone(),
-            extension: twin.toon,
-        };
-        match &twin.made {
-            Some(handle) => {
-                if let Some(mut m) = twins.get_mut(handle) {
-                    *m = made;
+        match (twin.kind, &twin.made) {
+            (Kind::Toon(toon), made) => {
+                let twin_now = ToonMaterial {
+                    base: base.clone(),
+                    extension: toon,
+                };
+                match made {
+                    Some(handle) => {
+                        if let Some(mut m) = twins.get_mut(handle.id().typed::<ToonMaterial>()) {
+                            *m = twin_now;
+                        }
+                    }
+                    None => {
+                        twin.made = Some(twins.add(twin_now).untyped());
+                        toons.set_changed();
+                    }
                 }
             }
-            None => {
-                twin.made = Some(twins.add(made));
-                toons.set_changed();
+            (Kind::Flame, made) => {
+                let flame = FlameMaterial {
+                    flame: Flame::of(base),
+                };
+                match made {
+                    Some(handle) => {
+                        if let Some(mut m) = flames.get_mut(handle.id().typed::<FlameMaterial>()) {
+                            *m = flame;
+                        }
+                    }
+                    None => {
+                        twin.made = Some(flames.add(flame).untyped());
+                        toons.set_changed();
+                    }
+                }
             }
         }
     }
@@ -202,7 +254,7 @@ fn make_toons(
 
 /// In the render world: the twin of each registered material that has one, by id.
 #[derive(Resource, Default)]
-struct ToonIds(HashMap<AssetId<StandardMaterial>, AssetId<ToonMaterial>>);
+struct ToonIds(HashMap<AssetId<StandardMaterial>, UntypedAssetId>);
 
 /// Copies the twins' ids into the render world when they have changed, and says whether they
 /// have, for `point_at_toons`.
@@ -264,7 +316,7 @@ fn point_at_toons(
         instances.instances.insert(
             entity,
             RenderMaterialInstance {
-                asset_id: twin.untyped(),
+                asset_id: *twin,
                 last_change_tick: tick,
             },
         );
@@ -332,7 +384,7 @@ mod tests {
             "unlit is the standard one's own"
         );
         let twins = app.world().resource::<Assets<ToonMaterial>>();
-        let made = twins.get(twin).unwrap();
+        let made = twins.get(&twin).unwrap();
         assert_eq!(made.extension, Toon::new(4, SHADE));
         let standard = app.world().resource::<Assets<StandardMaterial>>();
         assert_eq!(
@@ -347,7 +399,7 @@ mod tests {
         let mut app = app();
         let flat = add(&mut app, &toon(None));
         app.update();
-        let twin = app.world().resource::<Toons>().twin(flat.id()).cloned();
+        let twin = app.world().resource::<Toons>().twin(flat.id());
         app.world_mut()
             .resource_mut::<Assets<StandardMaterial>>()
             .get_mut(&flat)
@@ -355,11 +407,7 @@ mod tests {
             .base_color = Color::srgb(0.1, 0.5, 0.2);
         app.update();
         let toons = app.world().resource::<Toons>();
-        assert_eq!(
-            toons.twin(flat.id()).cloned(),
-            twin,
-            "the same twin, changed"
-        );
+        assert_eq!(toons.twin(flat.id()), twin, "the same twin, changed");
         let twins = app.world().resource::<Assets<ToonMaterial>>();
         let made = twins.get(twin.as_ref().unwrap()).unwrap();
         assert_eq!(made.base.base_color, Color::srgb(0.1, 0.5, 0.2));
@@ -378,5 +426,43 @@ mod tests {
         }
         assert!(app.world().resource::<Toons>().of.is_empty(), "{id:?}");
         assert_eq!(app.world().resource::<Assets<ToonMaterial>>().len(), 0);
+    }
+
+    #[test]
+    fn a_material_that_burns_has_a_flame_for_its_twin_in_its_own_paints() {
+        let mut app = app();
+        let fire = add(
+            &mut app,
+            &MaterialSpec {
+                tint: Some([0.1, 0.0, 0.2]),
+                glow: Some([0.5, 0.1, 1.2]),
+                shading: Some(Shading::Flame),
+                ..default()
+            },
+        );
+        app.update();
+        let toons = app.world().resource::<Toons>();
+        assert!(!toons.draws_toon(fire.id()));
+        assert!(toons.twin(fire.id()).is_none(), "not a toon twin");
+        let flame = toons.flame(fire.id()).expect("a flame");
+        let flames = app.world().resource::<Assets<FlameMaterial>>();
+        assert_eq!(
+            flames.get(&flame).unwrap().flame.hot,
+            Vec4::new(0.5, 0.1, 1.2, 1.0)
+        );
+        // Its twin follows it, the same asset.
+        app.world_mut()
+            .resource_mut::<Assets<StandardMaterial>>()
+            .get_mut(&fire)
+            .unwrap()
+            .emissive = LinearRgba::rgb(0.0, 1.0, 0.0);
+        app.update();
+        let toons = app.world().resource::<Toons>();
+        assert_eq!(toons.flame(fire.id()), Some(flame.clone()));
+        let flames = app.world().resource::<Assets<FlameMaterial>>();
+        assert_eq!(
+            flames.get(&flame).unwrap().flame.hot,
+            Vec4::new(0.0, 1.0, 0.0, 1.0)
+        );
     }
 }

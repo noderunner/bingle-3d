@@ -140,7 +140,8 @@ impl Plugin for BoardPlugin {
                     ),
                     (
                         show_badges.run_if(resource_changed::<WatchStatus>),
-                        show_wheels,
+                        show_spread,
+                        show_tallies,
                     )
                         .chain(),
                     show_picks,
@@ -164,6 +165,7 @@ impl Plugin for BoardPlugin {
             .init_resource::<crate::cursor::Under>()
             .init_resource::<PanelAim>()
             .init_resource::<crate::wheels::Shown>()
+            .init_resource::<crate::tallies::Looked>()
             .init_resource::<ShowLegalMoves>();
     }
 }
@@ -788,6 +790,8 @@ struct PartKit {
     mesh: Handle<Mesh>,
     own: Option<PartMaterial>,
     seats: HashMap<String, PartMaterial>,
+    /// Its own material is a flame (`flame.rs`): it moves, so no line is drawn round it.
+    burns: bool,
 }
 
 /// What a part is made of, and the same see-through.
@@ -1845,10 +1849,18 @@ impl Tools<'_> {
                 .collect();
             self.rigs
                 .register(self.server, &look.model, &kit.mesh, &parts, &look.clips);
-            // With a line round it, if its look asks for one.
+            // With a line round it, if its look asks for one: round every part but one that
+            // burns, which moves as its mesh does not.
             if let Some(line) = &look.outline {
-                let all: Vec<Handle<Mesh>> =
-                    std::iter::once(kit.mesh.clone()).chain(parts).collect();
+                let all: Vec<Handle<Mesh>> = std::iter::once(kit.mesh.clone())
+                    .chain(
+                        kit.parts
+                            .iter()
+                            .filter(|p| !p.burns)
+                            .map(|p| p.mesh.clone()),
+                    )
+                    .chain(kit.sides.as_ref().map(|s| s.under.clone()))
+                    .collect();
                 self.outlines.register(&all, line);
             }
         }
@@ -1912,8 +1924,9 @@ impl Tools<'_> {
                 .parts
                 .get(part)
                 .and_then(|name| self.look?.materials.get(name))
-                .cloned()
-                .map(|spec| self.part_material(&spec));
+                .cloned();
+            let burns = own.as_ref().is_some_and(MaterialSpec::burns);
+            let own = own.map(|spec| self.part_material(&spec));
             let theirs: Vec<(String, MaterialSpec)> = self
                 .look
                 .into_iter()
@@ -1936,6 +1949,7 @@ impl Tools<'_> {
                     .into_iter()
                     .map(|(word, spec)| (word, self.part_material(&spec)))
                     .collect(),
+                burns,
             });
         }
         out
@@ -4109,6 +4123,13 @@ fn build_board(
     {
         let seats = &table.info.seats;
         let places = crate::emblems::places(seats.len(), &kit.edge, pitch * margin);
+        // The board's own outline: what lies beside an emblem within it lies on the board.
+        let slab: Vec<Vec2> = slab::grown(&kit.edge, pitch * margin, 6)
+            .into_iter()
+            .map(|(point, _)| point)
+            .collect();
+        // The cut the tallies' numbers are engraved with, made when the first is laid.
+        let mut ink: Option<Handle<StandardMaterial>> = None;
         for (seat, place) in seats.iter().zip(places) {
             let (Some((at, turn)), Some(emblem)) = (place, said.seats.get(&seat.color)) else {
                 continue;
@@ -4164,9 +4185,243 @@ fn build_board(
                     ChildOf(node),
                 ));
             }
+            // What the seat has, counted beside its emblem (`tallies.rs`).
+            if let Some(tallies) = tools.look.and_then(|l| l.tallies.as_ref()) {
+                let beside = Beside {
+                    emblem: node,
+                    seat: seat.seat,
+                    at,
+                    turn,
+                    unit: base.size * by,
+                    by,
+                    paint: tools.seat_paint(&seat.color, seat.seat),
+                };
+                let ink = ink.get_or_insert_with(|| {
+                    let mut cut = crate::coordinates::engraving(tools.server);
+                    // Drawn after a rim under it, which is as far from the eye.
+                    cut.depth_bias = 0.01;
+                    if let Some([r, g, b]) = tallies.cut {
+                        cut.base_color = Color::srgb(r, g, b);
+                    }
+                    tools.materials.add(cut)
+                });
+                lay_tallies(commands, &kit, tallies, &beside, &slab, ink);
+            }
         }
     }
     (root, kit)
+}
+
+/// A seat's emblem as what lies beside it is laid: its node, whose it is, where it is on the
+/// table and how it is turned, how many metres on the table one of the look's is (`unit`: the
+/// look says them at the size of the emblem's base's model), and how much larger than at the
+/// board's full pitch its pieces are drawn (`by`).
+struct Beside {
+    emblem: Entity,
+    seat: u32,
+    at: Vec2,
+    turn: f32,
+    unit: f32,
+    by: f32,
+    /// The seat's paint.
+    paint: Color,
+}
+
+impl Beside {
+    /// Where something the look puts `at` from the emblem's middle (to the seat's right,
+    /// towards the seat) lies in the emblem's own space, on the board's top or, beyond the
+    /// board's edge, on the table.
+    fn place(&self, at: [f32; 2], slab: &[Vec2]) -> Vec3 {
+        let local = Vec2::from(at) * self.unit;
+        let (sin, cos) = self.turn.sin_cos();
+        let on_table = self.at + Vec2::new(cos, -sin) * local.x + Vec2::new(sin, cos) * local.y;
+        let top = if crate::tallies::within(slab, on_table) {
+            BOARD_HEIGHT
+        } else {
+            0.0
+        };
+        Vec3::new(local.x, top, local.y)
+    }
+}
+
+/// Lays what a seat has beside its emblem (`tallies.rs`), under the emblem's node so it is
+/// turned as the emblem is: each counter's piece and, beside it, where its number is engraved
+/// (in `ink`, the cut; `tallies::count` cuts the number), and a place for each pile, whose
+/// pieces `show_tallies` keeps as the position has them.
+fn lay_tallies(
+    commands: &mut Commands,
+    kit: &Kit,
+    said: &appearance::TalliesLook,
+    beside: &Beside,
+    slab: &[Vec2],
+    ink: &Handle<StandardMaterial>,
+) {
+    use crate::tallies::{Pile, Tally};
+    let figures = said.figures() * beside.unit;
+    for tally in &said.counters {
+        let Some(kind) = kit.pieces.get(&tally.piece) else {
+            continue;
+        };
+        let at = beside.place(tally.at, slab);
+        commands.spawn((
+            Name::new(format!("Tally's {}", tally.piece)),
+            Mesh3d(kind.mesh.clone()),
+            MeshMaterial3d(kit.wears(kind, "")),
+            Transform::from_translation(at - Vec3::Y * kind.foot * beside.by)
+                .with_scale(Vec3::splat(beside.by * kind.size)),
+            OfKind(tally.piece.clone()),
+            ChildOf(beside.emblem),
+        ));
+        // Its number begins where the look says from the piece, or just clear of its right
+        // side, its figures level with the piece's middle.
+        let from_piece = tally.number.map_or_else(
+            || {
+                Vec2::new(
+                    (kind.high.x - kind.low.x) / 2.0 * beside.by + figures * NUMBER_CLEAR,
+                    figures * NUMBER_DOWN,
+                )
+            },
+            |number| Vec2::from(number) * beside.unit,
+        );
+        let number = commands
+            .spawn((
+                Name::new(format!("Tally of {}", tally.counter)),
+                Tally {
+                    seat: beside.seat,
+                    counter: tally.counter.clone(),
+                },
+                // Just over the board, which it darkens and shapes, as its coordinates do.
+                MeshMaterial3d(ink.clone()),
+                Transform::from_translation(
+                    at + Vec3::new(from_piece.x, NUMBER_OVER, from_piece.y),
+                )
+                .with_scale(Vec3::splat(figures)),
+                Visibility::default(),
+                ChildOf(beside.emblem),
+            ))
+            .id();
+        // A line round it in the seat's paint, between the board and the cut.
+        if said.rim {
+            commands.spawn((
+                Name::new("Tally's rim"),
+                crate::tallies::Rim {
+                    paint: beside.paint,
+                },
+                Transform::from_xyz(0.0, -NUMBER_OVER / 2.0 / figures, 0.0),
+                Visibility::default(),
+                ChildOf(number),
+            ));
+        }
+    }
+    for (pile, of) in said.piles.iter().enumerate() {
+        commands.spawn((
+            Name::new(format!("Pile of {}", of.counter)),
+            Pile {
+                seat: beside.seat,
+                pile,
+            },
+            Transform::from_translation(beside.place(of.at, slab)),
+            Visibility::default(),
+            ChildOf(beside.emblem),
+        ));
+    }
+}
+
+/// How far clear of its piece's side a tally's number begins, and how far towards the seat
+/// its cells' middle is from the piece's, so that its figures (which stand over the middle of
+/// their cells) are level with it: both against a figure's cell.
+const NUMBER_CLEAR: f32 = 0.3;
+const NUMBER_DOWN: f32 = 0.05;
+/// How far over the board a tally's number lies, in metres: its rim half way between.
+const NUMBER_OVER: f32 = 0.0002;
+
+/// The most pieces of one pile that are drawn (`show_tallies`): more than any game's seat
+/// holds of anything it keeps in stacks.
+const PILE_MOST: usize = 36;
+
+/// Keeps each pile beside a seat's emblem as the position drawn has it (`tallies.rs`): that
+/// many of its piece, in stacks, those the seat has turned face up first, each as its worth's
+/// piece. Where the view says what any is worth (a seat's own, to this client; those face up,
+/// to everybody), a click on one looks at the pile.
+fn show_tallies(
+    mut commands: Commands,
+    watch: Res<WatchStatus>,
+    appearances: Option<Res<Appearances>>,
+    kits: KitOf,
+    piles: Query<(Entity, &crate::tallies::Pile, Option<&Children>)>,
+    tokens: Query<(&crate::tallies::Token, &OfKind)>,
+) {
+    use crate::tallies::{self, Token};
+    if piles.is_empty() {
+        return;
+    }
+    let Some(table) = &watch.table else {
+        return;
+    };
+    let Some((said, emblems)) = appearances
+        .as_ref()
+        .and_then(|all| all.for_game(&table.info.id))
+        .and_then(|look| Some((look.tallies.as_ref()?, look.emblems.as_ref()?)))
+    else {
+        return;
+    };
+    let position = &table.state.state;
+    for (entity, pile, children) in &piles {
+        let (Some(of), Some(kit)) = (said.piles.get(pile.pile), kits.of(entity)) else {
+            continue;
+        };
+        let Some(kind) = kit.pieces.get(&of.piece) else {
+            continue;
+        };
+        // What lies there: those turned face up as their worths' pieces, then those face
+        // down; a click looks at it where this client is told what any of them is worth.
+        let heap = tallies::heap(of, position, pile.seat);
+        let looks = !heap.seen().is_empty();
+        let mut laid = heap.laid(of);
+        laid.truncate(PILE_MOST);
+        let mut have = vec![false; laid.len()];
+        for child in children.into_iter().flatten() {
+            let Ok((token, OfKind(id))) = tokens.get(*child) else {
+                continue;
+            };
+            let same = laid
+                .iter()
+                .position(|(index, piece)| *index == token.index && piece == id);
+            match same {
+                Some(i) if token.looks == looks => have[i] = true,
+                _ => commands.entity(*child).despawn(),
+            }
+        }
+        let by = kit.scale * emblems.scale();
+        let width = (kind.high.x - kind.low.x).max(kind.high.z - kind.low.z) * by;
+        for (index, id) in laid
+            .into_iter()
+            .zip(have)
+            .filter_map(|(l, has)| (!has).then_some(l))
+        {
+            let (at, turn) = tallies::lies(index, of.stack(), width, kind.height * by);
+            // A piece face up is a model of its own, as large and as thick as the pile's.
+            let kind = kit.pieces.get(&id).unwrap_or(kind);
+            let mut token = commands.spawn((
+                Name::new(format!("{id} of a pile")),
+                Token { index, looks },
+                Mesh3d(kind.mesh.clone()),
+                MeshMaterial3d(kit.wears(kind, "")),
+                Transform {
+                    translation: at - Vec3::Y * kind.foot * by,
+                    rotation: Quat::from_rotation_y(turn),
+                    scale: Vec3::splat(by * kind.size),
+                },
+                OfKind(id),
+                ChildOf(entity),
+            ));
+            if looks {
+                token
+                    .insert((Pickable::default(), SimplifiedMesh(kind.hit.clone())))
+                    .observe(tallies::ask(pile.seat, pile.pile));
+            }
+        }
+    }
 }
 
 /// What the board itself is made of: the material the game's look gives it (`[board]
@@ -5806,48 +6061,114 @@ fn show_supply(
     }
 }
 
-/// How far under the table the wheels are laid to be drawn (`show_wheels`): out of the way of
+/// How far under the table what is spread is laid to be drawn (`show_spread`): out of the way of
 /// everything on it.
 const WHEELS_AT: f32 = -5.0;
 
-/// Lays the wheels shown (`wheels.rs`: a choice among orders the seats may play in) on a stage
-/// of their own under the board, on a render layer only the camera that draws them over the
-/// interface sees: for each a piece of the look, and each seat's piece lying on it where the
-/// base says what is on it rests, in the choice's order. Pieces of the board's kit, so they
-/// are dressed as any piece is. Laid again whenever what is shown changes, and when the board
-/// is built again, which takes the stage with it.
-fn show_wheels(
+/// Lays what is spread over the window (`spread.rs`) on a stage of its own under the board,
+/// on a render layer only the camera that draws it over the interface sees: the wheels of a
+/// choice among orders (`lay_wheels`), or a pile being looked at (`lay_looked`). Pieces of the
+/// board's kit, so they are dressed as any piece is. Laid again whenever what is spread
+/// changes, and when the board is built again, which takes the stage with it.
+fn show_spread(
     mut commands: Commands,
     shown: Res<crate::wheels::Shown>,
+    looked: Res<crate::tallies::Looked>,
     appearances: Option<Res<Appearances>>,
     watch: Res<WatchStatus>,
     roots: Query<(Entity, &Kit), With<BoardRoot>>,
-    stages: Query<Entity, With<crate::wheels::Stage>>,
+    stages: Query<Entity, With<crate::spread::Stage>>,
 ) {
-    use crate::wheels::{self, Model, Stage};
-    if shown.is_changed() {
+    if shown.is_changed() || looked.is_changed() {
         for stage in &stages {
             commands.entity(stage).despawn();
         }
     } else if !stages.is_empty() {
         return;
     }
-    if shown.0.is_empty() {
-        return;
-    }
     let (Some(table), Ok((root, kit))) = (&watch.table, roots.single()) else {
         return;
     };
-    let Some(said) = appearances
-        .as_ref()
-        .and_then(|all| all.for_game(&table.info.id)?.wheels.as_ref())
-    else {
+    if !shown.0.is_empty() {
+        let said = appearances
+            .as_ref()
+            .and_then(|all| all.for_game(&table.info.id)?.wheels.as_ref());
+        if let Some(said) = said {
+            lay_wheels(&mut commands, &shown.0, said, root, kit);
+        }
+    } else if !looked.0.is_empty() {
+        lay_looked(&mut commands, &looked.0, root, kit);
+    }
+}
+
+/// A stage for `count` things reaching `radius` from their middles, under the board.
+fn spread_stage(commands: &mut Commands, root: Entity, count: usize, radius: f32) -> Entity {
+    commands
+        .spawn((
+            Name::new("Spread's stage"),
+            crate::spread::Stage { count, radius },
+            Transform::from_xyz(0.0, WHEELS_AT, 0.0),
+            Visibility::default(),
+            Propagate(RenderLayers::layer(crate::spread::LAYER)),
+            ChildOf(root),
+        ))
+        .id()
+}
+
+/// Lays a pile being looked at (`tallies.rs`): each of its pieces by itself, side by side, as
+/// the piece its worth is shown as.
+fn lay_looked(commands: &mut Commands, pieces: &[String], root: Entity, kit: &Kit) {
+    use crate::spread::{self, Model};
+    let pieces = &pieces[..pieces.len().min(spread::MOST)];
+    let radius = pieces
+        .iter()
+        .filter_map(|id| kit.pieces.get(id))
+        .map(|k| (k.high.x - k.low.x).max(k.high.z - k.low.z) / 2.0 * kit.scale)
+        .fold(0.0, f32::max);
+    if radius <= 0.0 {
         return;
-    };
-    let layer = RenderLayers::layer(wheels::LAYER);
+    }
+    let stage = spread_stage(commands, root, pieces.len(), radius);
+    let layer = RenderLayers::layer(spread::LAYER);
+    for (i, id) in pieces.iter().enumerate() {
+        let Some(kind) = kit.pieces.get(id) else {
+            continue;
+        };
+        commands.spawn((
+            Name::new(format!("Looked at: {id}")),
+            Model(i),
+            Transform::from_xyz(spread::centre(i, pieces.len(), radius), 0.0, 0.0),
+            Visibility::default(),
+            ChildOf(stage),
+            children![(
+                Name::new(format!("Looked at's {id}")),
+                Mesh3d(kind.mesh.clone()),
+                MeshMaterial3d(kit.wears(kind, "")),
+                Transform::from_xyz(0.0, -kind.foot * kit.scale, 0.0)
+                    .with_scale(Vec3::splat(kit.drawn(kind))),
+                OfKind(id.clone()),
+                // At once, not a frame later when the stage's is handed down.
+                layer.clone(),
+            )],
+        ));
+    }
+}
+
+/// Lays the wheels shown (`wheels.rs`: a choice among orders the seats may play in): for each
+/// a piece of the look, and each seat's piece lying on it where the base says what is on it
+/// rests, in the choice's order.
+fn lay_wheels(
+    commands: &mut Commands,
+    shown: &[crate::wheels::Wheel],
+    said: &appearance::WheelsLook,
+    root: Entity,
+    kit: &Kit,
+) {
+    use crate::spread::Model;
+    use crate::wheels;
+    let layer = RenderLayers::layer(crate::spread::LAYER);
     // As large as the pieces are on the board; the camera frames the widest.
     let radius = shown
-        .0
         .iter()
         .filter_map(|w| kit.pieces.get(&w.base))
         .map(|k| (k.high.x - k.low.x).max(k.high.z - k.low.z) / 2.0 * kit.scale)
@@ -5855,18 +6176,9 @@ fn show_wheels(
     if radius <= 0.0 {
         return;
     }
-    let count = shown.0.len();
-    let stage = commands
-        .spawn((
-            Name::new("Wheels' stage"),
-            Stage { count, radius },
-            Transform::from_xyz(0.0, WHEELS_AT, 0.0),
-            Visibility::default(),
-            Propagate(layer.clone()),
-            ChildOf(root),
-        ))
-        .id();
-    for (i, wheel) in shown.0.iter().enumerate() {
+    let count = shown.len();
+    let stage = spread_stage(commands, root, count, radius);
+    for (i, wheel) in shown.iter().enumerate() {
         let Some(base) = kit.pieces.get(&wheel.base) else {
             continue;
         };
@@ -5874,7 +6186,7 @@ fn show_wheels(
             .spawn((
                 Name::new(format!("Wheel: {}", wheel.label)),
                 Model(i),
-                Transform::from_xyz(wheels::centre(i, count, radius), 0.0, 0.0),
+                Transform::from_xyz(crate::spread::centre(i, count, radius), 0.0, 0.0),
                 Visibility::default(),
                 ChildOf(stage),
             ))
@@ -12198,6 +12510,369 @@ tint = [0.7, 0.6, 0.4]
             assert_ne!(wood, Color::srgb(0.1, 0.1, 0.12));
         }
 
+        /// The emblems' look with what each seat has beside its emblem: a lamp and a number
+        /// for its gold, and its coins in stacks of two, which a seat that is told what each
+        /// is worth may look at.
+        fn tallies_look() -> Appearance {
+            let said = format!(
+                "{}{}",
+                EMBLEMS.replace("t-emblems", "t-tallies"),
+                r#"
+            [pieces.lamp]
+            model = "models/stone.glb"
+            size = 0.5
+            [pieces.coin]
+            model = "models/ring.glb"
+            [pieces.coin-two]
+            model = "models/ring.glb"
+            [tallies]
+            figures = 0.01
+            cut = [0.3, 0.4, 0.7]
+            rim = true
+            [[tallies.counters]]
+            counter = "gold"
+            piece = "lamp"
+            at = [0.03, -0.01]
+            [[tallies.piles]]
+            counter = "coins"
+            piece = "coin"
+            at = [0.03, 0.02]
+            most = 2
+            values = "worth"
+            shown = "open"
+            faces = { 2 = "coin-two" }
+            [[tallies.piles]]
+            counter = "coins"
+            piece = "coin"
+            at = [0.0, 0.2]
+            "#
+            );
+            let look = Appearance::parse(&said).unwrap();
+            assert!(look.problems().is_empty(), "{:?}", look.problems());
+            look
+        }
+
+        /// The game of `tallies_look` for two seats, the first's coins known to this client.
+        fn tallied(coins: &[i64]) -> Table {
+            let mut t = seated("t-tallies", 2);
+            t.state.state.ext = serde_json::json!({"view": {"seats": {
+                "1": {"counters": [
+                    {"id": "gold", "label": "Gold", "value": 7},
+                    {"id": "coins", "label": "Coins", "value": coins.len()}],
+                    "worth": coins},
+                "2": {"counters": [
+                    {"id": "gold", "label": "Gold", "value": 0},
+                    {"id": "coins", "label": "Coins", "value": 1}]},
+            }}});
+            t
+        }
+
+        /// What `piles` finds.
+        type Piles = BTreeMap<(u32, usize), Vec<(usize, bool, bool, Transform)>>;
+
+        /// Each pile's pieces, by the pile's seat and which of the look's it is: each one's
+        /// place in the pile, whether a click looks at it and takes one, and where it lies.
+        fn piles(app: &mut App) -> Piles {
+            use crate::tallies::{Pile, Token};
+            let mut found: Piles = app
+                .world_mut()
+                .query::<&Pile>()
+                .iter(app.world())
+                .map(|pile| ((pile.seat, pile.pile), Vec::new()))
+                .collect();
+            let mut q = app
+                .world_mut()
+                .query::<(&Token, &ChildOf, &Transform, Has<Pickable>, &OfKind)>();
+            let tokens: Vec<_> = q
+                .iter(app.world())
+                .map(|(token, of, at, picked, kind)| {
+                    assert_eq!(kind.0, "coin");
+                    (*token, of.parent(), *at, picked)
+                })
+                .collect();
+            for (token, parent, at, picked) in tokens {
+                let pile = *app.world().get::<Pile>(parent).expect("a pile's own");
+                found.get_mut(&(pile.seat, pile.pile)).unwrap().push((
+                    token.index,
+                    token.looks,
+                    picked,
+                    at,
+                ));
+            }
+            found.values_mut().for_each(|all| all.sort_by_key(|t| t.0));
+            found
+        }
+
+        #[test]
+        fn what_each_seat_has_is_counted_beside_its_emblem_as_its_look_says() {
+            use crate::tallies::Tally;
+            let mut app = app();
+            app.insert_resource(Appearances(vec![tallies_look()]));
+            app.world_mut().resource_mut::<WatchStatus>().table = Some(tallied(&[2, 1, 2]));
+            app.update();
+            let scale = {
+                let mut kits = app.world_mut().query_filtered::<&Kit, With<BoardRoot>>();
+                kits.single(app.world()).unwrap().scale
+            };
+            // As much larger than on the board as the emblems are, and a metre of the look
+            // that much on the table (the base's model at its own size).
+            let by = scale * 2.0;
+            let (stone_low, stone_high) = assets::model_span("models/stone.glb").unwrap();
+            let emblem_of = |app: &App, entity: Entity| {
+                let parent = app.world().get::<ChildOf>(entity).unwrap().parent();
+                app.world()
+                    .get::<crate::emblems::Emblem>(parent)
+                    .unwrap()
+                    .seat
+            };
+            // Each seat's gold: where its number is engraved in the board, under the seat's
+            // emblem, every seat's in the one cut the board's coordinates are made with
+            // (`tallies::count` cuts the number itself: its own test).
+            type Number = (Entity, Tally, Transform, Handle<StandardMaterial>);
+            let mut numbers: Vec<Number> = app
+                .world_mut()
+                .query::<(
+                    Entity,
+                    &Tally,
+                    &Transform,
+                    &MeshMaterial3d<StandardMaterial>,
+                )>()
+                .iter(app.world())
+                .map(|(e, tally, at, ink)| (e, tally.clone(), *at, ink.0.clone()))
+                .collect();
+            numbers.sort_by_key(|n| n.1.seat);
+            assert_eq!(numbers.len(), 2);
+            assert_eq!(numbers[0].3, numbers[1].3);
+            {
+                let materials = app.world().resource::<Assets<StandardMaterial>>();
+                let ink = materials.get(&numbers[0].3).unwrap();
+                assert!(ink.normal_map_texture.is_some(), "a cut, not a print");
+                assert_eq!(ink.base_color, Color::srgb(0.3, 0.4, 0.7), "tinted as said");
+                assert_eq!(ink.alpha_mode, AlphaMode::Blend);
+            }
+            let (stone_lo, stone_hi) = assets::model_bounds("models/stone.glb").unwrap();
+            let lamp_right = 0.03 * by + (stone_hi.x - stone_lo.x) / 2.0 * 0.5 * by;
+            for (entity, tally, at, _) in &numbers {
+                assert_eq!(emblem_of(&app, *entity), tally.seat);
+                assert_eq!(tally.counter, "gold");
+                // A figure's cell as large as the look says, lying flat, read from the seat.
+                assert!((at.scale.x - 0.01 * by).abs() < 1e-7, "{at:?}");
+                assert_eq!(at.rotation, Quat::IDENTITY);
+                // It begins just clear of its piece's right side, level with the piece, and
+                // lies on the board, a hair over it.
+                assert!(at.translation.x > lamp_right, "{at:?}");
+                assert!(at.translation.x < lamp_right + 0.01 * by);
+                assert!((at.translation.z + 0.01 * by).abs() < 0.001 * by);
+                assert!((at.translation.y - BOARD_HEIGHT - 0.0002).abs() < 1e-6);
+                // A line round it in its seat's paint, under the cut and over the board.
+                let mut rims = app
+                    .world_mut()
+                    .query::<(&crate::tallies::Rim, &ChildOf, &Transform)>();
+                let (rim, _, under) = rims
+                    .iter(app.world())
+                    .find(|(_, of, _)| of.parent() == *entity)
+                    .expect("its rim");
+                let paint = match tally.seat {
+                    1 => Color::srgb(0.2, 0.6, 0.3),
+                    _ => look::seat_paint("blue", 2),
+                };
+                assert_eq!(rim.paint, paint);
+                let lies = under.translation.y * at.scale.y;
+                assert!(lies < 0.0 && lies > -0.0002, "{lies}");
+            }
+            // Its piece, nobody's, standing on the board where the look puts it from the
+            // emblem's middle: to the seat's right, and towards the board.
+            let mut lamps = app
+                .world_mut()
+                .query::<(Entity, &OfKind, &Transform)>()
+                .iter(app.world())
+                .filter(|(_, kind, _)| kind.0 == "lamp")
+                .map(|(e, _, at)| (e, *at))
+                .collect::<Vec<_>>();
+            lamps.sort_by_key(|(e, _)| emblem_of(&app, *e));
+            assert_eq!(lamps.len(), 2);
+            for (_, at) in &lamps {
+                assert!(at.translation.xz().distance(Vec2::new(0.03, -0.01) * by) < 1e-6);
+                assert_eq!(at.scale, Vec3::splat(by * 0.5));
+                let foot = at.translation.y + stone_low * 0.5 * by;
+                assert!((foot - BOARD_HEIGHT).abs() < 1e-6, "{foot}");
+            }
+            assert!(stone_high > stone_low);
+            // The first seat's three coins, in stacks of two: two on one another, the third
+            // beside them; this client is told what each is worth, so a click looks at them.
+            let found = piles(&mut app);
+            let (ring_low, ring_high) = assets::model_span("models/ring.glb").unwrap();
+            let thick = (ring_high - ring_low) * by;
+            let mine = &found[&(1, 0)];
+            assert_eq!(mine.len(), 3);
+            for (index, looks, picked, _) in mine {
+                assert!(*looks && *picked, "coin {index}");
+            }
+            let (first, second, third) = (mine[0].3, mine[1].3, mine[2].3);
+            assert!(
+                (first.translation.y + ring_low * by).abs() < 1e-6,
+                "on the board"
+            );
+            assert!((second.translation.y - first.translation.y - thick).abs() < 1e-6);
+            assert!(second.translation.xz().distance(first.translation.xz()) > 0.0);
+            assert_ne!(second.rotation, first.rotation);
+            assert!((third.translation.y - first.translation.y).abs() < 1e-6);
+            assert!(third.translation.x > first.translation.x + 0.01 * by);
+            assert_eq!(first.scale, Vec3::splat(by));
+            // The second seat's one coin only shows: nobody here knows what it is worth.
+            assert_eq!(found[&(2, 0)].len(), 1);
+            assert!(!found[&(2, 0)][0].1 && !found[&(2, 0)][0].2);
+            // A pile the look puts beyond the board's edge lies on the table, and one that
+            // names no list of worths is never looked at.
+            let far = &found[&(1, 1)];
+            assert_eq!(far.len(), 3);
+            assert!(far.iter().all(|(_, looks, picked, _)| !looks && !picked));
+            let pile_at = |app: &mut App, seat: u32, pile: usize| {
+                let mut q = app
+                    .world_mut()
+                    .query::<(&crate::tallies::Pile, &Transform)>();
+                q.iter(app.world())
+                    .find(|(p, _)| (p.seat, p.pile) == (seat, pile))
+                    .map(|(_, at)| *at)
+                    .unwrap()
+            };
+            assert_eq!(pile_at(&mut app, 1, 0).translation.y, BOARD_HEIGHT);
+            assert_eq!(pile_at(&mut app, 1, 1).translation.y, 0.0);
+            // One spent: the pile is as the position has it.
+            app.world_mut().resource_mut::<WatchStatus>().table = Some(tallied(&[1, 2]));
+            app.update();
+            app.update();
+            let found = piles(&mut app);
+            assert_eq!(found[&(1, 0)].len(), 2);
+            assert_eq!(found[&(2, 0)].len(), 1);
+        }
+
+        #[test]
+        fn pieces_a_seat_has_turned_face_up_lie_as_their_worths_and_anybody_may_look() {
+            use crate::tallies::{Pile, Token};
+            let mut app = app();
+            app.insert_resource(Appearances(vec![tallies_look()]));
+            // The second seat, not this client's to know the hidden worths of, has turned
+            // three coins face up (two with a face of their own) and holds one more.
+            let mut table = tallied(&[]);
+            table.state.state.ext["view"]["seats"]["2"]["open"] = serde_json::json!([2, 7, 2]);
+            app.world_mut().resource_mut::<WatchStatus>().table = Some(table.clone());
+            app.update();
+            let theirs = |app: &mut App| {
+                let pile = app
+                    .world_mut()
+                    .query::<(Entity, &Pile)>()
+                    .iter(app.world())
+                    .find(|(_, p)| (p.seat, p.pile) == (2, 0))
+                    .map(|(e, _)| e)
+                    .unwrap();
+                let mut q = app
+                    .world_mut()
+                    .query::<(&Token, &ChildOf, &OfKind, Has<Pickable>, &Transform)>();
+                let mut found: Vec<(usize, String, bool, bool, Transform)> = q
+                    .iter(app.world())
+                    .filter(|(_, of, ..)| of.parent() == pile)
+                    .map(|(t, _, kind, picked, at)| (t.index, kind.0.clone(), t.looks, picked, *at))
+                    .collect();
+                found.sort_by_key(|t| t.0);
+                found
+            };
+            let found = theirs(&mut app);
+            // In stacks of two: the three face up, each as its worth's piece (or as it lies,
+            // where the look has none for it), then the one face down in a stack of its own.
+            let kinds: Vec<(usize, &str)> = found.iter().map(|t| (t.0, t.1.as_str())).collect();
+            assert_eq!(
+                kinds,
+                [(0, "coin-two"), (1, "coin"), (2, "coin-two"), (4, "coin")]
+            );
+            // Anybody may look: every piece of the pile takes the click.
+            assert!(
+                found
+                    .iter()
+                    .all(|(_, _, looks, picked, _)| *looks && *picked)
+            );
+            let (first, down) = (found[0].4, found[3].4);
+            assert!(
+                (down.translation.y - first.translation.y).abs() < 1e-6,
+                "on the board"
+            );
+            assert!(down.translation.x > found[2].4.translation.x + 0.005);
+            // One more turned up: the pile is laid again as the position has it.
+            table.state.state.ext["view"]["seats"]["2"]["open"] = serde_json::json!([2, 7, 2, 2]);
+            table.state.state.ext["view"]["seats"]["2"]["counters"][1]["value"] = 0.into();
+            app.world_mut().resource_mut::<WatchStatus>().table = Some(table);
+            app.update();
+            app.update();
+            let kinds: Vec<(usize, String)> =
+                theirs(&mut app).into_iter().map(|t| (t.0, t.1)).collect();
+            let wanted = [
+                (0, "coin-two"),
+                (1, "coin"),
+                (2, "coin-two"),
+                (3, "coin-two"),
+            ];
+            assert_eq!(kinds.len(), wanted.len());
+            for ((at, kind), wanted) in kinds.iter().zip(wanted) {
+                assert_eq!((*at, kind.as_str()), wanted);
+            }
+        }
+
+        #[test]
+        fn a_pile_looked_at_is_laid_piece_by_piece_on_the_spreads_stage() {
+            use crate::spread::{self, Model, Stage};
+            let mut app = app();
+            app.insert_resource(Appearances(vec![tallies_look()]));
+            app.world_mut().resource_mut::<WatchStatus>().table = Some(tallied(&[2, 1]));
+            app.update();
+            let stages = |app: &mut App| {
+                let mut q = app.world_mut().query::<&Stage>();
+                q.iter(app.world()).copied().collect::<Vec<_>>()
+            };
+            assert!(stages(&mut app).is_empty());
+            app.world_mut().resource_mut::<crate::tallies::Looked>().0 =
+                vec!["coin-two".into(), "coin".into()];
+            app.update();
+            let scale = {
+                let mut kits = app.world_mut().query_filtered::<&Kit, With<BoardRoot>>();
+                kits.single(app.world()).unwrap().scale
+            };
+            let [stage] = stages(&mut app)[..] else {
+                panic!("one stage");
+            };
+            assert_eq!(stage.count, 2);
+            let (lo, hi) = assets::model_bounds("models/ring.glb").unwrap();
+            assert!((stage.radius - (hi.x - lo.x).max(hi.z - lo.z) / 2.0 * scale).abs() < 1e-6);
+            // Each by itself under its own node, side by side, on the spread's layer.
+            let mut models: Vec<(usize, Entity, Transform)> = app
+                .world_mut()
+                .query::<(&Model, Entity, &Transform)>()
+                .iter(app.world())
+                .map(|(model, e, at)| (model.0, e, *at))
+                .collect();
+            models.sort_by_key(|m| m.0);
+            assert_eq!(models.len(), 2);
+            let mut q = app
+                .world_mut()
+                .query::<(&OfKind, &ChildOf, &RenderLayers, &Transform)>();
+            for ((i, node, at), wanted) in models.iter().zip(["coin-two", "coin"]) {
+                assert!((at.translation.x - spread::centre(*i, 2, stage.radius)).abs() < 1e-6);
+                let (kind, _, layers, piece) = q
+                    .iter(app.world())
+                    .find(|(_, of, ..)| of.parent() == *node)
+                    .expect("its piece");
+                assert_eq!(kind.0, wanted);
+                assert_eq!(*layers, RenderLayers::layer(spread::LAYER));
+                assert_eq!(piece.scale, Vec3::splat(scale));
+            }
+            // Put back: the stage goes.
+            app.world_mut()
+                .resource_mut::<crate::tallies::Looked>()
+                .0
+                .clear();
+            app.update();
+            assert!(stages(&mut app).is_empty());
+        }
+
         /// A look whose game's two orders are shown as wheels: a dial for each, what lies on
         /// it resting 2 mm up, and a piece for two of its colors, four tenths as large as on
         /// the board.
@@ -12274,7 +12949,7 @@ tint = [0.7, 0.6, 0.4]
         type LaidWheel = (Transform, Vec<(String, Transform, RenderLayers)>);
 
         fn wheels_laid(app: &mut App) -> Vec<LaidWheel> {
-            use crate::wheels::Model;
+            use crate::spread::Model;
             let mut q = app.world_mut().query::<(Entity, &Model, &Transform)>();
             let mut found: Vec<(Entity, usize, Transform)> = q
                 .iter(app.world())
@@ -12299,7 +12974,8 @@ tint = [0.7, 0.6, 0.4]
 
         #[test]
         fn the_wheels_shown_are_laid_under_the_board_with_each_seats_piece_in_order() {
-            use crate::wheels::{self, Shown, Stage};
+            use crate::spread::{self, Stage};
+            use crate::wheels::Shown;
             let look = Appearance::parse(WHEELS).unwrap();
             assert!(look.problems().is_empty(), "{:?}", look.problems());
             let mut app = app();
@@ -12328,7 +13004,7 @@ tint = [0.7, 0.6, 0.4]
                 let (stage, at, of, handed) = q.single(app.world()).unwrap();
                 (*stage, *at, of.parent(), handed.0.clone())
             };
-            let layer = RenderLayers::layer(wheels::LAYER);
+            let layer = RenderLayers::layer(spread::LAYER);
             assert_eq!((of, handed), (root, layer.clone()));
             assert!(at.translation.y < -1.0);
             let (ring_low, _) = assets::model_span("models/ring.glb").unwrap();
@@ -12347,7 +13023,7 @@ tint = [0.7, 0.6, 0.4]
             for ((node, parts), (size, clockwise)) in laid.iter().zip([(1.0, true), (1.5, false)]) {
                 assert_eq!(
                     node.translation.x,
-                    wheels::centre(!clockwise as usize, 2, stage.radius)
+                    spread::centre(!clockwise as usize, 2, stage.radius)
                 );
                 assert!(parts.iter().all(|(_, _, layers)| *layers == layer));
                 // Its base, as large as on the board, its foot on the stage.

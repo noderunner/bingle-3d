@@ -1,0 +1,751 @@
+//! Things of the table shown large over the darkened window, side by side, to be looked at or
+//! chosen among: the wheels of a choice among orders (`wheels.rs`), what a seat holds face
+//! down, turned up for its own eyes (`tallies.rs`). This module knows neither: whoever has
+//! something to show says so in [`Open`] (its words, how many things, the paint the one
+//! pointed at is lit in, and how it is left), lays the things themselves on a [`Stage`]
+//! (`board.rs`, which knows the pieces: a [`Model`] for each, on a render layer of their own),
+//! and hears what the player did ([`Picked`], [`Left`]).
+//!
+//! The window is darkened, the things stand in a row over it with their words, and the
+//! pointer over one lifts it a little and lights the ground under it. A camera of this
+//! module's draws the stage into a see-through picture, lit as the table is, and the interface
+//! shows that picture over the scrim. One spread is open at a time.
+
+use bevy::asset::RenderAssetUsages;
+use bevy::camera::visibility::RenderLayers;
+use bevy::camera::{ClearColorConfig, ImageRenderTarget, RenderTarget, ScalingMode};
+use bevy::picking::Pickable;
+use bevy::picking::events::PointerClick;
+use bevy::picking::hover::Hovered;
+use bevy::prelude::*;
+use bevy::render::render_resource::TextureFormat;
+use bevy::ui_widgets::{Activate, Button, observe};
+
+use crate::browser::colors;
+use crate::environment::{Chosen, Environments};
+use crate::fonts::UiFonts;
+use crate::sounds::Cue;
+use crate::words_card::{Say, Saying, Words};
+
+pub struct SpreadPlugin;
+
+impl Plugin for SpreadPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<Open>()
+            .init_resource::<Pointed>()
+            .add_message::<Picked>()
+            .add_message::<Left>()
+            .add_systems(Startup, spawn_overlay)
+            .add_systems(
+                Update,
+                (rebuild, (film, place, point, lean)).chain().in_set(Draw),
+            )
+            .add_systems(Update, explain.in_set(Say));
+    }
+}
+
+/// Where the spread is drawn each frame: whoever opens one does so before this.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Draw;
+
+/// Where a spread the turn waits for is opened (the wheels of a choice): before any that is
+/// only looked at, which gives way to it.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Waited;
+
+/// The render layer a spread's things are drawn on, which only this module's camera sees.
+pub const LAYER: usize = 8;
+
+/// The most things shown side by side.
+pub const MOST: usize = 12;
+
+/// A thing's share of the picture, against its own width: the room round it.
+const SPREAD: f32 = 1.24;
+
+/// How far from straight above the things are looked at, towards the player.
+const TILT: f32 = 0.38;
+
+/// The side of a thing's share of the picture, in pixels, and the most the picture is wide.
+const TILE: u32 = 768;
+const PICTURE_MOST: u32 = 4096;
+
+/// How much larger the thing pointed at is drawn, and how fast it gets there (a second).
+const LIFTED: f32 = 1.06;
+const LIFT_RATE: f32 = 12.0;
+
+/// The most of the window's width the things take together, and of its height each.
+const WIDE: f32 = 0.9;
+const HIGH: f32 = 0.52;
+
+/// The window darkened behind them.
+const SCRIM: Color = Color::srgba(0.0, 0.0, 0.0, 0.86);
+
+/// What is spread over the window now, if anything.
+#[derive(Resource, Debug, Default, PartialEq)]
+pub struct Open(pub Option<Spread>);
+
+/// A spread: whose it is (a name of the module's own, which [`Picked`] and [`Left`] say
+/// again), the words over it, the things in their order, the paint the one pointed at is lit
+/// in, the words of a button under them that takes them away (none without), and whether any
+/// click anywhere takes them away.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Spread {
+    pub who: &'static str,
+    pub title: String,
+    pub items: Vec<Item>,
+    pub paint: Color,
+    pub leave: Option<String>,
+    pub any_click_ends: bool,
+}
+
+/// One thing of a spread: the words under it (none where empty), and what the card of words
+/// says of it while the pointer is over it (nothing where empty).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Item {
+    pub label: String,
+    pub hint: String,
+}
+
+/// The player clicked a thing of a spread: whose, and which.
+#[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Picked {
+    pub who: &'static str,
+    pub item: usize,
+}
+
+/// The player took a spread away (its button, or a click where any click does): whose.
+#[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Left(pub &'static str);
+
+/// Where a spread's things are laid to be drawn, which `board.rs` spawns under the board:
+/// how many, and how far out from its middle the largest reaches.
+#[derive(Component, Debug, Clone, Copy, PartialEq)]
+pub struct Stage {
+    pub count: usize,
+    pub radius: f32,
+}
+
+/// A thing on the stage, by its place among those shown: the node its pieces are under.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Model(pub usize);
+
+/// Where thing `i` of `count` stands on the stage, along x: side by side about its middle,
+/// each with its share of room.
+pub fn centre(i: usize, count: usize, radius: f32) -> f32 {
+    (i as f32 - (count as f32 - 1.0) / 2.0) * 2.0 * radius * SPREAD
+}
+
+/// The side of one thing's share of the picture of `count` of them, in pixels: no more than
+/// reads well, and less where many would make the picture too wide.
+pub fn tile(count: usize) -> u32 {
+    (PICTURE_MOST / count.clamp(1, MOST) as u32).min(TILE)
+}
+
+/// The whole overlay: the darkened window and what stands on it.
+#[derive(Component)]
+struct Overlay;
+
+/// A thing's button, by its place among those shown.
+#[derive(Component)]
+struct ItemButton(usize);
+
+/// The square a thing is shown in, sized to the window.
+#[derive(Component)]
+struct Tile;
+
+/// The ground under a thing, lit while it is pointed at.
+#[derive(Component)]
+struct Ground {
+    item: usize,
+    paint: Color,
+}
+
+/// The picture of the things, over their buttons.
+#[derive(Component)]
+struct Picture;
+
+/// The button that takes the spread away.
+#[derive(Component)]
+struct Leave;
+
+/// The thing the pointer is over.
+#[derive(Resource, Debug, Default, PartialEq, Eq)]
+struct Pointed(Option<usize>);
+
+fn spawn_overlay(mut commands: Commands) {
+    commands.spawn((
+        Name::new("Spread"),
+        Overlay,
+        crate::login::MainOnly,
+        Node {
+            display: Display::None,
+            position_type: PositionType::Absolute,
+            left: px(0),
+            right: px(0),
+            top: px(0),
+            bottom: px(0),
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::Center,
+            justify_content: JustifyContent::Center,
+            row_gap: px(18),
+            ..default()
+        },
+        BackgroundColor(SCRIM),
+        // Over the panels, under the card of words, the escape menu and the pointer.
+        GlobalZIndex(30),
+        observe(on_click),
+    ));
+}
+
+/// Builds the overlay again when what is spread changes.
+fn rebuild(
+    mut commands: Commands,
+    open: Res<Open>,
+    fonts: Option<Res<UiFonts>>,
+    overlay: Single<(Entity, &mut Node), With<Overlay>>,
+    mut pointed: ResMut<Pointed>,
+) {
+    if !open.is_changed() {
+        return;
+    }
+    let (root, mut node) = overlay.into_inner();
+    commands.entity(root).despawn_related::<Children>();
+    pointed.set_if_neq(Pointed(None));
+    let (Some(fonts), Some(spread)) = (fonts, open.0.as_ref().filter(|s| !s.items.is_empty()))
+    else {
+        node.display = Display::None;
+        return;
+    };
+    node.display = Display::Flex;
+    let paint = spread.paint;
+    commands.entity(root).with_children(|all| {
+        if !spread.title.is_empty() {
+            all.spawn((
+                Text::new(spread.title.clone()),
+                fonts.semibold(22.0),
+                TextColor(colors::TEXT),
+                Pickable::IGNORE,
+            ));
+        }
+        all.spawn((
+            Name::new("Spread's row"),
+            Node {
+                position_type: PositionType::Relative,
+                ..default()
+            },
+            Pickable::IGNORE,
+        ))
+        .with_children(|row| {
+            row.spawn((
+                Node {
+                    flex_direction: FlexDirection::Row,
+                    ..default()
+                },
+                Pickable::IGNORE,
+            ))
+            .with_children(|tiles| {
+                for (i, item) in spread.items.iter().take(MOST).enumerate() {
+                    tiles
+                        .spawn((
+                            Name::new(format!("Spread's thing {i}: {}", item.label)),
+                            ItemButton(i),
+                            Button,
+                            Hovered::default(),
+                            Node {
+                                flex_direction: FlexDirection::Column,
+                                align_items: AlignItems::Center,
+                                row_gap: px(6),
+                                ..default()
+                            },
+                            observe(on_press),
+                        ))
+                        .with_children(|tile| {
+                            tile.spawn((
+                                Tile,
+                                Node {
+                                    justify_content: JustifyContent::Center,
+                                    align_items: AlignItems::Center,
+                                    ..default()
+                                },
+                                Pickable::IGNORE,
+                                children![(
+                                    Ground { item: i, paint },
+                                    Node {
+                                        width: percent(100.0 / SPREAD),
+                                        height: percent(100.0 / SPREAD * TILT.cos()),
+                                        border_radius: BorderRadius::all(percent(50)),
+                                        ..default()
+                                    },
+                                    BackgroundColor(Color::NONE),
+                                    BoxShadow::new(Color::NONE, px(0), px(0), px(2), px(28)),
+                                    Pickable::IGNORE,
+                                )],
+                            ));
+                            if !item.label.is_empty() {
+                                tile.spawn((
+                                    Text::new(item.label.clone()),
+                                    fonts.semibold(20.0),
+                                    TextColor(colors::TEXT),
+                                    Pickable::IGNORE,
+                                ));
+                            }
+                        });
+                }
+            });
+            row.spawn((
+                Name::new("Spread's picture"),
+                Picture,
+                ImageNode::default(),
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: px(0),
+                    top: px(0),
+                    ..default()
+                },
+                Visibility::Hidden,
+                Pickable::IGNORE,
+            ));
+        });
+        if let Some(words) = &spread.leave {
+            all.spawn((
+                Name::new("Spread's leave"),
+                Leave,
+                Button,
+                Hovered::default(),
+                Node {
+                    padding: UiRect::axes(px(14), px(6)),
+                    border: UiRect::all(px(1)),
+                    border_radius: BorderRadius::all(px(8)),
+                    ..default()
+                },
+                BorderColor::all(colors::BORDER_HOVER),
+                BackgroundColor(colors::BLANK),
+                observe(on_leave),
+                children![(
+                    Text::new(words.clone()),
+                    fonts.regular(14.0),
+                    TextColor(colors::MUTED),
+                    Pickable::IGNORE,
+                )],
+            ));
+        }
+    });
+}
+
+/// Gives a stage just laid its camera and its sun, and the overlay their picture.
+fn film(
+    mut commands: Commands,
+    stages: Query<(Entity, &Stage), Added<Stage>>,
+    mut images: ResMut<Assets<Image>>,
+    (environments, chosen): (Option<Res<Environments>>, Option<Res<Chosen>>),
+    server: Res<AssetServer>,
+    mut pictures: Query<(&mut ImageNode, &mut Visibility), With<Picture>>,
+) {
+    for (stage, of) in &stages {
+        let count = of.count.clamp(1, MOST) as u32;
+        let tile = tile(of.count);
+        let mut image =
+            Image::new_target_texture(count * tile, tile, TextureFormat::Rgba8UnormSrgb, None);
+        image.asset_usage = RenderAssetUsages::RENDER_WORLD;
+        let image = images.add(image);
+        let layer = RenderLayers::layer(LAYER);
+        let side = 2.0 * of.radius * SPREAD;
+        // From over the player's side of them, so the far rim is a little higher.
+        let from = Vec3::new(0.0, TILT.cos(), TILT.sin()) * (of.radius * 40.0);
+        let camera = commands
+            .spawn((
+                Name::new("Camera of the spread"),
+                Camera3d::default(),
+                Camera {
+                    // Drawn before the window's cameras, whose interface shows it.
+                    order: -4,
+                    clear_color: ClearColorConfig::Custom(Color::NONE),
+                    ..default()
+                },
+                RenderTarget::Image(ImageRenderTarget {
+                    handle: image.clone(),
+                    scale_factor: 1.0,
+                }),
+                Projection::Orthographic(OrthographicProjection {
+                    scaling_mode: ScalingMode::Fixed {
+                        width: side * count as f32,
+                        height: side,
+                    },
+                    ..OrthographicProjection::default_3d()
+                }),
+                Transform::from_translation(from).looking_at(Vec3::ZERO, Vec3::Y),
+                crate::scene::Apart,
+                layer.clone(),
+                ChildOf(stage),
+            ))
+            .id();
+        if let (Some(environments), Some(chosen)) = (&environments, &chosen)
+            && let Some(env) = environments.chosen(chosen)
+        {
+            let sun = crate::scene::light_overlay(&mut commands, camera, env, &server, layer);
+            commands.entity(sun).insert(ChildOf(stage));
+        }
+        for (mut picture, mut seen) in &mut pictures {
+            picture.image = image.clone();
+            *seen = Visibility::Inherited;
+        }
+    }
+}
+
+/// Sizes the things to the window: side by side across most of its width, no taller than
+/// leaves room for the words over and under them.
+fn place(
+    open: Res<Open>,
+    overlay: Single<&ComputedNode, With<Overlay>>,
+    mut tiles: Query<&mut Node, (With<Tile>, Without<Picture>)>,
+    mut pictures: Query<&mut Node, With<Picture>>,
+) {
+    let count = open.0.as_ref().map_or(0, |s| s.items.len().min(MOST));
+    let room = overlay.size() * overlay.inverse_scale_factor();
+    if count == 0 || room.x <= 0.0 {
+        return;
+    }
+    let side = (room.x * WIDE / count as f32).min(room.y * HIGH).round();
+    let (wide, high) = (px(side), px(side));
+    for mut tile in &mut tiles {
+        if tile.width != wide {
+            tile.width = wide;
+            tile.height = high;
+        }
+    }
+    let all = px(side * count as f32);
+    for mut picture in &mut pictures {
+        if picture.width != all || picture.height != high {
+            picture.width = all;
+            picture.height = high;
+        }
+    }
+}
+
+/// The button that takes the spread away, apart from a thing's ground.
+type LeaveButton = (With<Leave>, Without<Ground>);
+
+/// Which thing the pointer is over: its ground lit, a soft sound as the pointer comes onto it.
+fn point(
+    buttons: Query<(&ItemButton, &Hovered)>,
+    mut grounds: Query<(&Ground, &mut BackgroundColor, &mut BoxShadow)>,
+    mut leaves: Query<(&Hovered, &mut BackgroundColor), LeaveButton>,
+    mut pointed: ResMut<Pointed>,
+    mut cues: MessageWriter<Cue>,
+) {
+    let now = buttons.iter().find(|(_, h)| h.get()).map(|(b, _)| b.0);
+    for (hovered, mut ground) in &mut leaves {
+        let wanted = if hovered.get() {
+            colors::BORDER
+        } else {
+            colors::BLANK
+        };
+        if ground.0 != wanted {
+            ground.0 = wanted;
+        }
+    }
+    if pointed.0 == now {
+        return;
+    }
+    pointed.0 = now;
+    if now.is_some() {
+        cues.write(Cue::Point);
+    }
+    for (ground, mut background, mut shadow) in &mut grounds {
+        let lit = now == Some(ground.item);
+        background.0 = if lit {
+            ground.paint.with_alpha(0.16)
+        } else {
+            Color::NONE
+        };
+        let glow = if lit {
+            ground.paint.with_alpha(0.75)
+        } else {
+            Color::NONE
+        };
+        *shadow = BoxShadow::new(glow, px(0), px(0), px(2), px(28));
+    }
+}
+
+/// Lifts the thing pointed at towards the eye, and lets the others down.
+fn lean(time: Res<Time>, pointed: Res<Pointed>, mut models: Query<(&Model, &mut Transform)>) {
+    let step = (time.delta_secs() * LIFT_RATE).min(1.0);
+    for (model, mut at) in &mut models {
+        let wanted = if pointed.0 == Some(model.0) {
+            LIFTED
+        } else {
+            1.0
+        };
+        let now = at.scale.x;
+        if (now - wanted).abs() > 1e-4 {
+            at.scale = Vec3::splat(now + (wanted - now) * step);
+        }
+    }
+}
+
+/// The card of words for the thing under the pointer, where it has any.
+fn explain(pointed: Res<Pointed>, open: Res<Open>, mut saying: ResMut<Saying>) {
+    let item = pointed
+        .0
+        .and_then(|i| open.0.as_ref()?.items.get(i))
+        .filter(|item| !item.hint.is_empty());
+    if let Some(item) = item {
+        saying.0 = Some(Words::plain(item.label.clone(), item.hint.clone()));
+    }
+}
+
+/// Takes the spread away and says so.
+fn leave(open: &mut Open, left: &mut MessageWriter<Left>) {
+    if let Some(spread) = open.0.take() {
+        left.write(Left(spread.who));
+    }
+}
+
+/// A click on a thing: its owner is told, and where any click ends the spread, it ends.
+fn on_press(
+    activate: On<Activate>,
+    buttons: Query<&ItemButton>,
+    mut open: ResMut<Open>,
+    mut picked: MessageWriter<Picked>,
+    mut left: MessageWriter<Left>,
+) {
+    let (Ok(button), Some(spread)) = (buttons.get(activate.entity), open.0.as_ref()) else {
+        return;
+    };
+    picked.write(Picked {
+        who: spread.who,
+        item: button.0,
+    });
+    if spread.any_click_ends {
+        leave(&mut open, &mut left);
+    }
+}
+
+/// The button under the things: the spread is taken away.
+fn on_leave(_: On<Activate>, mut open: ResMut<Open>, mut left: MessageWriter<Left>) {
+    leave(&mut open, &mut left);
+}
+
+/// A click anywhere on the darkened window, where any click ends the spread.
+fn on_click(_: On<PointerClick>, mut open: ResMut<Open>, mut left: MessageWriter<Left>) {
+    if open.0.as_ref().is_some_and(|s| s.any_click_ends) {
+        leave(&mut open, &mut left);
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+
+    pub(crate) fn app() -> App {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Image>()
+            .add_message::<Cue>()
+            .init_resource::<Saying>()
+            .insert_resource(UiFonts::for_test())
+            .add_plugins(SpreadPlugin);
+        app
+    }
+
+    /// Whether the window is darkened, and how many things stand on it.
+    pub(crate) fn shown(app: &mut App) -> (Display, usize) {
+        let world = app.world_mut();
+        let display = world
+            .query_filtered::<&Node, With<Overlay>>()
+            .single(world)
+            .unwrap()
+            .display;
+        let buttons = world.query::<&ItemButton>().iter(world).count();
+        (display, buttons)
+    }
+
+    fn spread(things: usize, any_click_ends: bool) -> Spread {
+        Spread {
+            who: "test",
+            title: "Which?".into(),
+            items: (0..things)
+                .map(|i| Item {
+                    label: format!("thing {i}"),
+                    hint: String::new(),
+                })
+                .collect(),
+            paint: Color::WHITE,
+            leave: (!any_click_ends).then(|| "Not now".to_string()),
+            any_click_ends,
+        }
+    }
+
+    fn messages<M: Message + Clone>(app: &mut App) -> Vec<M> {
+        app.world_mut()
+            .resource_mut::<Messages<M>>()
+            .drain()
+            .collect()
+    }
+
+    #[test]
+    fn the_window_is_darkened_with_a_button_for_each_thing_while_a_spread_is_open() {
+        let mut app = app();
+        app.update();
+        assert_eq!(shown(&mut app), (Display::None, 0));
+        app.world_mut().resource_mut::<Open>().0 = Some(spread(3, false));
+        app.update();
+        assert_eq!(shown(&mut app), (Display::Flex, 3));
+        let leaves = |app: &mut App| {
+            let world = app.world_mut();
+            world.query::<&Leave>().iter(world).count()
+        };
+        assert_eq!(leaves(&mut app), 1);
+        // One any click ends has no button to leave it by.
+        app.world_mut().resource_mut::<Open>().0 = Some(spread(2, true));
+        app.update();
+        assert_eq!(shown(&mut app), (Display::Flex, 2));
+        assert_eq!(leaves(&mut app), 0);
+        app.world_mut().resource_mut::<Open>().0 = None;
+        app.update();
+        assert_eq!(shown(&mut app), (Display::None, 0));
+    }
+
+    #[test]
+    fn a_click_on_a_thing_tells_its_owner_and_ends_only_a_spread_any_click_ends() {
+        let mut app = app();
+        app.world_mut().resource_mut::<Open>().0 = Some(spread(2, false));
+        app.update();
+        let button = |app: &mut App, i: usize| {
+            let world = app.world_mut();
+            world
+                .query::<(Entity, &ItemButton)>()
+                .iter(world)
+                .find(|(_, b)| b.0 == i)
+                .unwrap()
+                .0
+        };
+        let second = button(&mut app, 1);
+        app.world_mut().trigger(Activate { entity: second });
+        app.update();
+        assert_eq!(
+            messages::<Picked>(&mut app),
+            [Picked {
+                who: "test",
+                item: 1
+            }]
+        );
+        assert!(messages::<Left>(&mut app).is_empty());
+        assert_eq!(shown(&mut app), (Display::Flex, 2));
+        // Where any click ends it, it is gone and its owner told of both.
+        app.world_mut().resource_mut::<Open>().0 = Some(spread(2, true));
+        app.update();
+        let first = button(&mut app, 0);
+        app.world_mut().trigger(Activate { entity: first });
+        app.update();
+        assert_eq!(messages::<Picked>(&mut app).len(), 1);
+        assert_eq!(messages::<Left>(&mut app), [Left("test")]);
+        assert_eq!(shown(&mut app), (Display::None, 0));
+    }
+
+    #[test]
+    fn the_button_under_the_things_takes_them_away() {
+        let mut app = app();
+        app.world_mut().resource_mut::<Open>().0 = Some(spread(2, false));
+        app.update();
+        let world = app.world_mut();
+        let button = world
+            .query_filtered::<Entity, With<Leave>>()
+            .single(world)
+            .unwrap();
+        world.trigger(Activate { entity: button });
+        app.update();
+        assert_eq!(messages::<Left>(&mut app), [Left("test")]);
+        assert_eq!(shown(&mut app), (Display::None, 0));
+    }
+
+    #[test]
+    fn a_stage_laid_gets_a_camera_on_the_spreads_layer_and_the_overlay_its_picture() {
+        let mut app = app();
+        app.world_mut().resource_mut::<Open>().0 = Some(spread(2, false));
+        app.update();
+        let stage = app
+            .world_mut()
+            .spawn((
+                Stage {
+                    count: 2,
+                    radius: 0.02,
+                },
+                Transform::default(),
+            ))
+            .id();
+        app.update();
+        let world = app.world_mut();
+        let (camera, layers, of, projection) = world
+            .query::<(&Camera, &RenderLayers, &ChildOf, &Projection)>()
+            .single(world)
+            .unwrap();
+        assert_eq!(of.parent(), stage);
+        assert_eq!(*layers, RenderLayers::layer(LAYER));
+        assert!(matches!(camera.clear_color, ClearColorConfig::Custom(c) if c == Color::NONE));
+        let Projection::Orthographic(ortho) = projection else {
+            panic!("the things are drawn without perspective");
+        };
+        let ScalingMode::Fixed { width, height } = ortho.scaling_mode else {
+            panic!("a fixed view");
+        };
+        assert!(
+            (width - 2.0 * height).abs() < 1e-6,
+            "two things side by side"
+        );
+        assert!(height > 2.0 * 0.02, "room round a thing");
+        let (picture, seen) = world
+            .query_filtered::<(&ImageNode, &Visibility), With<Picture>>()
+            .single(world)
+            .unwrap();
+        assert_eq!(*seen, Visibility::Inherited);
+        let image = world
+            .resource::<Assets<Image>>()
+            .get(&picture.image)
+            .unwrap();
+        assert_eq!((image.width(), image.height()), (2 * TILE, TILE));
+    }
+
+    #[test]
+    fn many_things_share_a_picture_no_wider_than_a_card_draws() {
+        assert_eq!(tile(1), TILE);
+        assert_eq!(tile(4), TILE);
+        for count in 1..=MOST + 3 {
+            assert!(tile(count) * count.min(MOST) as u32 <= PICTURE_MOST);
+            assert!(tile(count) >= 256, "still read: {count}");
+        }
+    }
+
+    #[test]
+    fn things_stand_side_by_side_about_the_stages_middle() {
+        assert_eq!(centre(0, 1, 0.02), 0.0);
+        let (a, b) = (centre(0, 2, 0.02), centre(1, 2, 0.02));
+        assert!(
+            (a + b).abs() < 1e-6 && b > 0.02,
+            "apart, neither touching: {a} {b}"
+        );
+        assert!((b - a - 2.0 * 0.02 * SPREAD).abs() < 1e-6);
+    }
+
+    #[test]
+    fn the_thing_pointed_at_is_lifted_and_the_others_let_down() {
+        let mut app = app();
+        app.update();
+        let a = app.world_mut().spawn((Model(0), Transform::default())).id();
+        let b = app
+            .world_mut()
+            .spawn((Model(1), Transform::from_scale(Vec3::splat(LIFTED))))
+            .id();
+        // The pointer over the first one's button.
+        app.world_mut().spawn((ItemButton(0), Hovered(true)));
+        app.world_mut().spawn((ItemButton(1), Hovered(false)));
+        for _ in 0..200 {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            app.update();
+        }
+        let scale = |app: &App, e| app.world().get::<Transform>(e).unwrap().scale.x;
+        assert!((scale(&app, a) - LIFTED).abs() < 0.01, "{}", scale(&app, a));
+        assert!((scale(&app, b) - 1.0).abs() < 0.01, "{}", scale(&app, b));
+        assert_eq!(app.world().resource::<Pointed>().0, Some(0));
+    }
+}

@@ -2344,11 +2344,53 @@ on the table's own pieces, not on two buttons (look format 22). Nothing here kno
   (parts, toon, a line round them); a camera of `wheels.rs` draws that layer into a see-through
   picture, lit as the table is (`scene::light_overlay`), which the interface shows over the
   darkened window. The camera and its sun are there only while wheels are shown.
-- **Not done**: only the seat that chooses sees them (another seat sees the panel's words);
-  the board's seats sit counter-clockwise in seat order (`TAU * i / seats`), as they always
-  have, while a card table's sit clockwise (`card_layout::seat_turn`), so an order a game calls
-  clockwise passes round a board's emblems the other way. Which a board should be is the
-  maintainer's to decide.
+- **Not done**: only the seat that chooses sees them (another seat sees the panel's words).
+- **Decided (2026-12-05, the maintainer): a board's seats stay where they are**,
+  counter-clockwise in seat order (`TAU * i / seats`), though a card table's sit clockwise
+  (`card_layout::seat_turn`) and an order a game calls clockwise so passes round a board's
+  emblems the other way.
+
+### What each seat has, counted beside its emblem, and a flame (2026-12-05)
+
+A game that keeps two numbers and a pile of hidden tokens for each seat wanted them on the
+table, by the seat's emblem, not only in the panel (look format 23). Nothing here knows any
+game: the look names the view's counters and the piece that stands for each.
+
+- **A counter is a piece and a number** (`[[tallies.counters]]`, `tallies.rs`): the piece
+  stands where the look puts it from the emblem's middle, as the seat sees it (to its right,
+  towards it), and the number is engraved in the board beside it, read from the seat's side,
+  in the cut the board's coordinates are made with. That cut is cut wood's, so a look may
+  tint it (`cut`: on a board of stone, the dark of the stone's joints). First it floated on
+  `counts.rs`'s plate, turned to whoever looks; the maintainer wanted it stamped into the
+  stone (2026-12-05), which also keeps it still while the camera turns. A dark cut on dark
+  stone was then hard to read, so a look may ask for a line round each number in its seat's
+  paint (`rim`): the atlas's glyphs grown all round, made from the atlas itself at run time
+  (no new file of the pipeline's), drawn flat under the cut in the paint made light.
+- **A counter is a pile** (`[[tallies.piles]]`): that many of a piece in stacks of at most
+  `most` (three unless said), each piece a little aside of and turned from the one under it,
+  further stacks to the seat's right. What is past the board's edge lies on the table.
+- **A seat looks at its own pile**: where the look names the view's list of what each piece
+  is worth (`values`) and the view has one of the right length for a seat, which a server
+  that keeps it secret lists for the viewer's seat only, that pile takes a click. The window
+  darkens and the pieces are shown one by one, each as the piece the look gives its worth
+  (`faces`), the one under the pointer lifted and lit; any click puts them back. Nothing is
+  sent: it only shows. A seat with no such list has a pile that only shows.
+- **Pieces turned face up** (`shown`, 2026-12-05): where the view lists what those a seat
+  has shown are worth, to everybody, they lie in the pile as their worths' pieces, before
+  those face down and in stacks of their own, and anybody's click looks at them. The seat's
+  own look shows them with those it still holds, which are labelled face down. A look at a
+  pile shows twelve at the most (`spread::MOST`): a longer one is cut short.
+- **One overlay for both** (`spread.rs`): the wheels' darkened window, row, camera and hover
+  became a module that knows neither wheels nor piles; each says what it shows in `Open` and
+  the board lays the pieces on its stage. The wheels behave as they did.
+- **A material that burns** (`shading = "flame"`, `flame.rs`): a shader of our own that moves
+  a flame's mesh in the vertex shader by what the mesh's texture coordinates say of it and
+  draws it in the look's two paints, as flat as a cel. It rides the toon registry, so every
+  place a look's material is built reaches it; it has no depth prepass and no line round it.
+- **Not done**: a pile's pieces are not carried to and from it as the count changes (they
+  appear and go); a headset shows the spread on its window screen as it does the wheels,
+  untried; the flame is not seen by ambient occlusion or depth of field's focus (no
+  prepass), which at a small piece's size does not show.
 
 ### After that
 
