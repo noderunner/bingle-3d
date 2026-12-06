@@ -63,7 +63,7 @@ pub const MOST: usize = 12;
 const SPREAD: f32 = 1.24;
 
 /// How far from straight above the things are looked at, towards the player.
-const TILT: f32 = 0.38;
+pub const TILT: f32 = 0.38;
 
 /// The side of a thing's share of the picture, in pixels, and the most the picture is wide.
 const TILE: u32 = 768;
@@ -98,12 +98,14 @@ pub struct Spread {
     pub any_click_ends: bool,
 }
 
-/// One thing of a spread: the words under it (none where empty), and what the card of words
-/// says of it while the pointer is over it (nothing where empty).
+/// One thing of a spread: the words under it (none where empty), what the card of words says
+/// of it while the pointer is over it (nothing where empty), and whether its words are already
+/// on it (a tablet's title), when they are not written under it again but the card says them.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Item {
     pub label: String,
     pub hint: String,
+    pub on_it: bool,
 }
 
 /// The player clicked a thing of a spread: whose, and which.
@@ -118,11 +120,14 @@ pub struct Picked {
 pub struct Left(pub &'static str);
 
 /// Where a spread's things are laid to be drawn, which `board.rs` spawns under the board:
-/// how many, and how far out from its middle the largest reaches.
+/// how many, how far out from its middle the largest reaches across, and how many times wider
+/// than deep each one's share is (1 for round things; more for a slab, which then fills more
+/// of the window).
 #[derive(Component, Debug, Clone, Copy, PartialEq)]
 pub struct Stage {
     pub count: usize,
     pub radius: f32,
+    pub wide: f32,
 }
 
 /// A thing on the stage, by its place among those shown: the node its pieces are under.
@@ -281,7 +286,7 @@ fn rebuild(
                                     Pickable::IGNORE,
                                 )],
                             ));
-                            if !item.label.is_empty() {
+                            if !item.label.is_empty() && !item.on_it {
                                 tile.spawn((
                                     Text::new(item.label.clone()),
                                     fonts.semibold(20.0),
@@ -343,9 +348,11 @@ fn film(
 ) {
     for (stage, of) in &stages {
         let count = of.count.clamp(1, MOST) as u32;
+        let wide = of.wide.max(1.0);
         let tile = tile(of.count);
+        let high = (tile as f32 / wide).round().max(1.0) as u32;
         let mut image =
-            Image::new_target_texture(count * tile, tile, TextureFormat::Rgba8UnormSrgb, None);
+            Image::new_target_texture(count * tile, high, TextureFormat::Rgba8UnormSrgb, None);
         image.asset_usage = RenderAssetUsages::RENDER_WORLD;
         let image = images.add(image);
         let layer = RenderLayers::layer(LAYER);
@@ -369,7 +376,7 @@ fn film(
                 Projection::Orthographic(OrthographicProjection {
                     scaling_mode: ScalingMode::Fixed {
                         width: side * count as f32,
-                        height: side,
+                        height: side / wide,
                     },
                     ..OrthographicProjection::default_3d()
                 }),
@@ -396,6 +403,7 @@ fn film(
 /// leaves room for the words over and under them.
 fn place(
     open: Res<Open>,
+    stages: Query<&Stage>,
     overlay: Single<&ComputedNode, With<Overlay>>,
     mut tiles: Query<&mut Node, (With<Tile>, Without<Picture>)>,
     mut pictures: Query<&mut Node, With<Picture>>,
@@ -405,8 +413,11 @@ fn place(
     if count == 0 || room.x <= 0.0 {
         return;
     }
-    let side = (room.x * WIDE / count as f32).min(room.y * HIGH).round();
-    let (wide, high) = (px(side), px(side));
+    let aspect = stages.iter().next().map_or(1.0, |s| s.wide.max(1.0));
+    let side = (room.x * WIDE / count as f32)
+        .min(room.y * HIGH * aspect)
+        .round();
+    let (wide, high) = (px(side), px((side / aspect).round()));
     for mut tile in &mut tiles {
         if tile.width != wide {
             tile.width = wide;
@@ -567,7 +578,7 @@ pub(crate) mod tests {
             items: (0..things)
                 .map(|i| Item {
                     label: format!("thing {i}"),
-                    hint: String::new(),
+                    ..default()
                 })
                 .collect(),
             paint: Color::WHITE,
@@ -604,6 +615,33 @@ pub(crate) mod tests {
         app.world_mut().resource_mut::<Open>().0 = None;
         app.update();
         assert_eq!(shown(&mut app), (Display::None, 0));
+    }
+
+    #[test]
+    fn words_already_on_a_thing_are_not_written_under_it_but_the_card_says_them() {
+        let mut app = app();
+        let mut tablets = spread(2, false);
+        tablets.items[1].on_it = true;
+        tablets.items[1].hint = "What it does.".into();
+        app.world_mut().resource_mut::<Open>().0 = Some(tablets);
+        app.update();
+        let under = |app: &mut App| {
+            let world = app.world_mut();
+            let mut said: Vec<String> = world
+                .query::<&Text>()
+                .iter(world)
+                .map(|t| t.0.clone())
+                .collect();
+            said.sort();
+            said
+        };
+        assert_eq!(under(&mut app), ["Not now", "Which?", "thing 0"]);
+        app.world_mut().resource_mut::<Pointed>().0 = Some(1);
+        app.update();
+        assert_eq!(
+            app.world().resource::<Saying>().0,
+            Some(Words::plain("thing 1".into(), "What it does.".into()))
+        );
     }
 
     #[test]
@@ -670,6 +708,7 @@ pub(crate) mod tests {
                 Stage {
                     count: 2,
                     radius: 0.02,
+                    wide: 1.0,
                 },
                 Transform::default(),
             ))
@@ -704,6 +743,36 @@ pub(crate) mod tests {
             .get(&picture.image)
             .unwrap();
         assert_eq!((image.width(), image.height()), (2 * TILE, TILE));
+        // A slab twice as wide as deep has a share half as high, drawn and in the window.
+        app.world_mut().entity_mut(stage).despawn();
+        app.world_mut().resource_mut::<Open>().0 = Some(spread(1, true));
+        app.update();
+        app.world_mut().spawn((
+            Stage {
+                count: 1,
+                radius: 0.05,
+                wide: 2.0,
+            },
+            Transform::default(),
+        ));
+        app.update();
+        let world = app.world_mut();
+        let Projection::Orthographic(ortho) = world.query::<&Projection>().single(world).unwrap()
+        else {
+            panic!("the things are drawn without perspective");
+        };
+        let ScalingMode::Fixed { width, height } = ortho.scaling_mode else {
+            panic!("a fixed view");
+        };
+        assert!((width - 2.0 * height).abs() < 1e-6, "a wide share");
+        let picture = world
+            .query_filtered::<&ImageNode, With<Picture>>()
+            .single(world)
+            .unwrap()
+            .image
+            .clone();
+        let image = world.resource::<Assets<Image>>().get(&picture).unwrap();
+        assert_eq!((image.width(), image.height()), (TILE, TILE / 2));
     }
 
     #[test]

@@ -360,7 +360,7 @@ fn follow(
                         .chain(down)
                         .collect::<Vec<_>>()
                         .join(" · "),
-                    hint: String::new(),
+                    ..default()
                 }
             })
             .collect();

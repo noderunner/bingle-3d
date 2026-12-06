@@ -111,6 +111,14 @@
 //!   at when the view says what each is worth (`values`, and `faces`, the piece for each
 //!   worth), and those it has turned face up, which anybody may look at (`shown`); `figures`, how large the numbers are, `cut`, a paint their cut is tinted with, and
 //!   `rim`, a line round each in its seat's paint.
+//! - `slates`: a slab beside each seat's emblem with places cut in it (`slates.rs`), each
+//!   with the view's words written in it and, where the view says, a tablet lying in it with
+//!   words of its own: the view's list of a seat's places (`sockets`), the pieces the slab and
+//!   a tablet are (`slate`, `tablet`), where the slab lies (`at`), where each place is on the
+//!   slab's model (`places`, `floor`) and the room words have in a place and on a tablet's
+//!   face (`socket_words`, `face`, `tablet_words`), the words' `ink`; and the view's tablets
+//!   a choice offers, by the action each is chosen with (`offered`), which are then shown
+//!   large to be chosen among. A click on a slab shows it large to anybody.
 //! - `wheels`: a choice among orders the seats may play in, shown as a wheel for each
 //!   (`wheels.rs`): `order`, the view's map of the orders, by the choice's value; for each of
 //!   the `choices` its `base`, a piece of this file, and the `way` its order runs round it;
@@ -211,7 +219,8 @@ use crate::net::api::SeatDef;
 ///   only 22 would refuse them.
 /// - 24: an action panel's `offer`, and the moments `offers` and `offered` (2026-12-05): a
 ///   client that reads only 23 would refuse the key.
-pub const FORMAT: u32 = 24;
+/// - 25: `[slates]` (2026-12-06): a client that reads only 24 would refuse the key.
+pub const FORMAT: u32 = 25;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -290,6 +299,9 @@ pub struct Appearance {
     pub wheels: Option<WheelsLook>,
     /// What each seat has, counted beside its emblem (`tallies.rs`).
     pub tallies: Option<TalliesLook>,
+    /// A slab beside each seat's emblem with places cut in it, and tablets lying in them
+    /// (`slates.rs`).
+    pub slates: Option<SlatesLook>,
     /// A card of icons for the actions a seat may take (`action_panel.rs`).
     pub action_panel: Option<ActionPanelLook>,
     /// A battle the view describes, shown while it is fought (`battle.rs`).
@@ -784,6 +796,98 @@ impl TalliesLook {
                     ));
                 }
             }
+        }
+        out
+    }
+}
+
+/// A slab beside each seat's emblem with places cut in it (`slates.rs`), for a game whose look
+/// has `[emblems]`: in each place the view's words for it, and where the view says, a tablet
+/// lying there with words of its own. Where the slab lies is said from the emblem's middle as
+/// its seat sees it, as a tally's is; where its places are, in metres of the slab's model, as
+/// it lies (to its right, towards whoever reads it), and how high, from its foot.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SlatesLook {
+    /// The view's list of a seat's places (`ext.view.seats.<seat>.<sockets>`): each one's
+    /// `words`, whether it is `done`, and the `tablet` lying in it (its `title`, its `words`,
+    /// and the color word whose paint its rim is).
+    pub sockets: String,
+    /// The view's tablets a choice offers (`ext.view.<offered>`), by the value of the action
+    /// each is chosen with: while they are all the turn offers, they are shown large to be
+    /// chosen among. None without.
+    pub offered: Option<String>,
+    /// The slab: its id in `pieces`. Nobody's: it wears its own material.
+    pub slate: String,
+    /// A tablet: its id in `pieces`, worn as the color word's its rim is, drawn in a place as
+    /// large as the slab is drawn.
+    pub tablet: String,
+    /// Where the slab's middle lies, from the emblem's middle: to the seat's right, towards
+    /// the seat.
+    pub at: [f32; 2],
+    /// Each place's middle on the slab's model, in the view's order: to the right of the
+    /// model's middle, and towards whoever reads it.
+    pub places: Vec<[f32; 2]>,
+    /// How high the places' floors are on the slab's model, from its foot.
+    pub floor: f32,
+    /// The room words have on a place's floor: across, and from top to bottom.
+    pub socket_words: [f32; 2],
+    /// How high a tablet's face is on its model, from its foot.
+    pub face: f32,
+    /// The room words have on a tablet's face: across, and from top to bottom.
+    pub tablet_words: [f32; 2],
+    /// The paint the words are written in, sRGB. Nearly black without.
+    pub ink: Option<[f32; 3]>,
+}
+
+/// The most places a slab may have.
+pub const MOST_PLACES: usize = 12;
+
+/// The words' paint when a slab's look does not say.
+pub const INK: [f32; 3] = [0.06, 0.055, 0.05];
+
+impl SlatesLook {
+    /// The paint the words are written in.
+    pub fn ink(&self) -> Color {
+        let [r, g, b] = self.ink.unwrap_or(INK);
+        Color::srgb(r, g, b)
+    }
+
+    fn problems(&self, pieces: &BTreeMap<String, PieceLook>, emblems: bool) -> Vec<String> {
+        let mut out = Vec::new();
+        if !emblems {
+            out.push("slates: they lie beside the seats' emblems, and there are none".into());
+        }
+        if self.sockets.is_empty() {
+            out.push("slates: sockets names the view's list of places".into());
+        }
+        if self.offered.as_ref().is_some_and(String::is_empty) {
+            out.push("slates: offered names the view's map of tablets".into());
+        }
+        for id in [&self.slate, &self.tablet] {
+            if !pieces.contains_key(id) {
+                out.push(format!("slates: no piece {id}"));
+            }
+        }
+        let near = |x: &f32| x.is_finite() && x.abs() <= 1.0;
+        if !self.at.iter().all(near) {
+            out.push("slates: the slab is placed within a metre".into());
+        }
+        if self.places.is_empty() || self.places.len() > MOST_PLACES {
+            out.push(format!("slates: from 1 to {MOST_PLACES} places"));
+        }
+        if !self.places.iter().flatten().all(near) || ![self.floor, self.face].iter().all(near) {
+            out.push("slates: places and heights within a metre".into());
+        }
+        let room = |r: &[f32; 2]| r.iter().all(|x| x.is_finite() && *x > 0.0 && *x <= 1.0);
+        if !room(&self.socket_words) || !room(&self.tablet_words) {
+            out.push("slates: room for words is more than nothing, within a metre".into());
+        }
+        if self
+            .ink
+            .is_some_and(|c| !c.iter().all(|x| (0.0..=1.0).contains(x)))
+        {
+            out.push("slates: ink is an sRGB paint, each part from 0 to 1".into());
         }
         out
     }
@@ -2132,6 +2236,9 @@ impl Appearance {
         }
         if let Some(wheels) = &self.wheels {
             out.extend(wheels.problems(&self.pieces));
+        }
+        if let Some(slates) = &self.slates {
+            out.extend(slates.problems(&self.pieces, self.emblems.is_some()));
         }
         out.extend(areas_problems(&self.board, &self.materials));
         match self.board.crowd_least {
@@ -4337,7 +4444,87 @@ mod tests {
         );
         assert_eq!(empty.unwrap().problems(), ["tallies: nothing to count"]);
         // A look written for the last format cannot say any of it.
-        assert!(Appearance::parse("format = 25\ngames = [\"g\"]").is_err());
+        assert!(Appearance::parse("format = 26\ngames = [\"g\"]").is_err());
+    }
+
+    #[test]
+    fn a_look_may_lay_a_slab_of_places_beside_each_emblem_with_tablets_in_them() {
+        let look = Appearance::parse(
+            r#"format = 25
+            games = ["g"]
+            [pieces.d]
+            model = "models/ring.glb"
+            [pieces.slab]
+            model = "models/ring.glb"
+            [pieces.tile]
+            model = "models/ring.glb"
+            [emblems.seats.green]
+            base = "d"
+            [slates]
+            sockets = "places"
+            offered = "tiles"
+            slate = "slab"
+            tablet = "tile"
+            at = [-0.05, 0.0]
+            places = [[-0.03, -0.01], [0.0, -0.01], [0.03, -0.01]]
+            floor = 0.004
+            socket_words = [0.029, 0.019]
+            face = 0.0018
+            tablet_words = [0.026, 0.016]
+            ink = [0.1, 0.1, 0.12]"#,
+        )
+        .unwrap();
+        assert!(look.problems().is_empty(), "{:?}", look.problems());
+        let slates = look.slates.as_ref().unwrap();
+        assert_eq!(
+            (slates.sockets.as_str(), slates.offered.as_deref()),
+            ("places", Some("tiles"))
+        );
+        assert_eq!(
+            (slates.slate.as_str(), slates.tablet.as_str()),
+            ("slab", "tile")
+        );
+        assert_eq!(slates.places.len(), 3);
+        assert_eq!(slates.places[2], [0.03, -0.01]);
+        assert_eq!((slates.floor, slates.face), (0.004, 0.0018));
+        assert_eq!(slates.socket_words, [0.029, 0.019]);
+        assert_eq!(slates.ink(), Color::srgb(0.1, 0.1, 0.12));
+        assert_eq!(SlatesLook::default().ink(), {
+            let [r, g, b] = INK;
+            Color::srgb(r, g, b)
+        });
+        // What is wrong with one is said.
+        let wrong = Appearance::parse(
+            r#"games = ["g"]
+            [slates]
+            sockets = ""
+            offered = ""
+            slate = "slab"
+            tablet = "tile"
+            at = [2.0, 0.0]
+            places = []
+            floor = 0.0
+            socket_words = [0.0, 0.01]
+            face = 0.0
+            tablet_words = [0.01, 0.01]
+            ink = [2.0, 0.0, 0.0]"#,
+        )
+        .unwrap();
+        let problems = wrong.problems();
+        for said in [
+            "slates: they lie beside the seats' emblems, and there are none",
+            "slates: sockets names the view's list of places",
+            "slates: offered names the view's map of tablets",
+            "slates: no piece slab",
+            "slates: no piece tile",
+            "slates: the slab is placed within a metre",
+            "slates: from 1 to 12 places",
+            "slates: room for words is more than nothing, within a metre",
+            "slates: ink is an sRGB paint, each part from 0 to 1",
+        ] {
+            assert!(problems.iter().any(|p| p == said), "{said}: {problems:?}");
+        }
+        assert!(Appearance::parse("[slates]\nslab = \"x\"").is_err());
     }
 
     #[test]

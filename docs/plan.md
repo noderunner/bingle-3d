@@ -2413,6 +2413,39 @@ the actions (`[action_panel.offer]`).
 - **Not done**: the pieces taken vanish (no fall or fade); the moments are only those of a figure
   with a skeleton, so a piece without one just stops glowing.
 
+### A slab of places beside each emblem, and tablets chosen among (2026-12-06)
+
+A game in which each seat earns tablets of rules, each by meeting one of its own requirements,
+wanted the requirements and the tablets earned read off the table, and the choice of a tablet
+made on the tablets themselves (look format 25). Nothing here knows any game: the look names the
+view's lists and the pieces.
+
+- **A slab beside each emblem** (`[slates]`, `slates.rs`): a piece of the look lying where the
+  look puts it from the emblem's middle, as the tallies do, with places cut in it at points of
+  its model the look gives. Each place has the view's words written on its floor
+  (`ext.view.seats.<seat>.<sockets>`: `words`, `done`, `tablet`); where the view says a tablet
+  lies there, a tablet of the look lies in it, its rim the part a seat's look paints, worn as
+  the color the view gives it, and the tablet's title and words on its face.
+- **Words on stone** (`inscriptions.rs`): a game's words, any length and any letters, which the
+  engraved glyphs cannot be, are set in the interface's typeface into a picture of their own by
+  a camera that draws once and goes; the picture lies on the face, see-through but for its
+  words, lit as the stone is. Small on the table (256 pixels across), large where looked at
+  (768). A picture of words has no smaller levels, so on the table, far off, it shimmers a
+  little; there it is too small to read anyway.
+- **Looked at by anybody**: a click on a slab shows it large over the darkened window (the
+  spread's), standing to face the player; any click puts it back. Public, at any time. A
+  spread's stage says how much wider than deep each thing's share is (`Stage::wide`), so a
+  slab fills the window's width rather than a square.
+- **Tablets to choose among**: where the view lists the tablets a choice offers
+  (`ext.view.<offered>`, by the value of the action each is chosen with) and they are all the
+  turn offers, they stand large side by side over the window, the one pointed at lifted and lit
+  as a wheel is; a click makes its choice as its button would, and *Submit* sends the move. The
+  tablet then lies in its place once the server says so. A tablet's title is on it, so it is
+  not written under it again (`Item::on_it`); the card of words says the title and the rule.
+- **Not done**: a tablet is not carried from the choice to its place (it appears there); a
+  place's words on the slab looked at have no card of their own; nothing reads the words aloud
+  beyond the spread's labels.
+
 ### After that
 
 - The rest of a game: clocks, undo and take-back requests, draw offers, replay by itself and analysis;

@@ -54,6 +54,7 @@ mod hand_strip;
 mod highlight;
 mod history;
 mod hud;
+mod inscriptions;
 mod kept_pictures;
 mod link;
 mod link_channel;
@@ -96,6 +97,7 @@ mod sides;
 mod sign_in;
 mod since_marks;
 mod slab;
+mod slates;
 mod sounds;
 mod spread;
 mod supply;
@@ -403,6 +405,8 @@ fn main() -> AppExit {
                     wheels::WheelsPlugin,
                     spread::SpreadPlugin,
                     tallies::TalliesPlugin,
+                    slates::SlatesPlugin,
+                    inscriptions::InscriptionsPlugin,
                 ),
             ),
             sounds::SoundsPlugin {
