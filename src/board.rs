@@ -46,7 +46,9 @@ use bevy::picking::mesh_picking::ray_cast::SimplifiedMesh;
 use bevy::prelude::*;
 
 use crate::action_panel::PanelAim;
-use crate::appearance::{self, Appearance, Appearances, Mark, PieceLook, PlayOn, Stands};
+use crate::appearance::{
+    self, Appearance, Appearances, CardFrame, Mark, PieceLook, PlayOn, Stands,
+};
 use crate::areas::{self, Canvas};
 use crate::assets;
 use crate::badges;
@@ -2220,7 +2222,7 @@ fn sync_board(
 /// is, with the position's pieces at rest, under a root of its own that is no `BoardRoot`, so
 /// nothing that follows the watched game finds it. The root, and the points its picture is
 /// framed by: the slab's outline at the board's surface, and again as high as its tallest
-/// piece stands.
+/// piece stands; or, where the look frames the pieces (`[card] frame`), each piece's space.
 pub(crate) fn lay_picture(
     commands: &mut Commands,
     (server, meshes, materials, toons, rigs, outlines): (
@@ -2265,9 +2267,19 @@ pub(crate) fn lay_picture(
         .map(|at| at.under as f32 * 1e-6 + kit.piece(&at.piece.piece).height)
         .fold(0.0_f32, f32::max)
         * kit.scale;
+    let spaces: Vec<Vec3> = wanted
+        .iter()
+        .filter_map(|at| layout.centres.get(&at.cell).copied())
+        .collect();
+    let pieces = look.is_some_and(|l| l.card.frame == CardFrame::Pieces) && !spaces.is_empty();
+    let outline: Vec<Vec2> = if pieces {
+        around(&spaces, layout.pitch)
+    } else {
+        kit.outline.clone()
+    };
     let frame = [kit.surface, kit.surface + tallest]
         .iter()
-        .flat_map(|y| kit.outline.iter().map(|p| Vec3::new(p.x, *y, p.y)))
+        .flat_map(|y| outline.iter().map(|p| Vec3::new(p.x, *y, p.y)))
         .collect();
     let footing = kit.footing(layout.pitch);
     commands.entity(root).remove::<BoardRoot>().insert((
@@ -2276,6 +2288,19 @@ pub(crate) fn lay_picture(
         Name::new(format!("Picture of {}", table.info.name)),
     ));
     (root, frame)
+}
+
+/// The corners of the spaces round these middles, half a pitch from each: what a picture that
+/// frames the pieces frames.
+fn around(centres: &[Vec3], pitch: f32) -> Vec<Vec2> {
+    let half = pitch / 2.0;
+    centres
+        .iter()
+        .flat_map(|c| {
+            [(-1.0, -1.0), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)]
+                .map(|(x, z)| Vec2::new(c.x + x * half, c.z + z * half))
+        })
+        .collect()
 }
 
 /// Where an unseen cell of a game with no board is: on the table, or on the top of what stands
@@ -8310,6 +8335,18 @@ mod tests {
     }
     use super::*;
     use crate::net::api::{BoardPart, Goal};
+
+    #[test]
+    fn a_picture_of_the_pieces_frames_their_spaces_alone() {
+        let corners = around(&[Vec3::new(0.1, 0.0, 0.2), Vec3::new(0.14, 0.0, 0.2)], 0.04);
+        assert_eq!(corners.len(), 8);
+        let (least, most) = corners.iter().fold(
+            (Vec2::splat(f32::MAX), Vec2::splat(f32::MIN)),
+            |(l, m), p| (l.min(*p), m.max(*p)),
+        );
+        assert!((least - Vec2::new(0.08, 0.18)).length() < 1e-6, "{least}");
+        assert!((most - Vec2::new(0.16, 0.22)).length() < 1e-6, "{most}");
+    }
 
     fn pos(id: &str, x: f32, y: f32) -> BoardPosition {
         BoardPosition {
