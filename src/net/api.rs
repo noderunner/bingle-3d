@@ -1552,6 +1552,19 @@ impl Position {
             .unwrap_or_default()
     }
 
+    /// The pieces of seat `seat`'s detail `id` in the view, if it is of kind `pieces` (API
+    /// 1.49): each kind in its color, with how many. None where it has none, or is missing.
+    pub fn view_detail_pieces(&self, seat: u32, id: &str) -> Vec<DetailPieces> {
+        self.ext["view"]["seats"][seat.to_string()]["details"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|d| d["id"] == id && d["kind"] == "pieces")
+            .flat_map(|d| d["pieces"].as_array().cloned().unwrap_or_default())
+            .filter_map(|p| DetailPieces::read(&p))
+            .collect()
+    }
+
     /// A number the view gives something by name, in a map of its own (`ext.view.<map>`): what
     /// a choice costs now, by its value.
     pub fn view_number(&self, map: &str, key: &str) -> Option<i64> {
