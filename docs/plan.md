@@ -1345,6 +1345,13 @@ look of its own:
 - **The moves since the player's last turn** (#146, Bingle's #449 and `docs/ui.md`, API 1.46's
   `reaction`): at a table of three or more seats a seated player sees every move the others
   played since their own last full turn, in the order played, and can have them shown again.
+  *Since 2026-12-06 (Bingle's #550, the maintainer's call: the numbers were distracting) the
+  marks below are gone: only the last move played on the board is marked, at a table of three
+  or more in the paint of the seat that played it, a square tinted darker where a piece started
+  and lighter on every other square it touched (a ring on a board of points or areas) (`last_move.rs`, `Table::last_marks`), for a
+  spectator too; a pass, a card or an answer to a reaction leaves the move before it marked.
+  *Show again* stays, and marks each frame's move the same way. What follows is how they
+  were built.*
   The boundary, the numbering and the fallback are the web page's, as built: a move is the
   player's turn when it is theirs, they chose it, and it answered no reaction (`auto`,
   `auto_play`, and the server's `reaction` say otherwise, so an answer to a reaction does not

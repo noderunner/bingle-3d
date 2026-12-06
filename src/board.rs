@@ -199,7 +199,7 @@ const CELL_HEIGHT: f32 = 0.0003;
 /// The top of the cells, where pieces stand.
 pub const SURFACE: f32 = BOARD_HEIGHT + CELL_HEIGHT;
 /// How much of a cell is left between the lines.
-const CELL_SCALE: f32 = 0.955;
+pub(crate) const CELL_SCALE: f32 = 0.955;
 /// The darkened cells under the cells, against the pitch. Between two cells the line is both
 /// cells' margins; round the outside it would be one cell's alone, half as thick, so each is
 /// grown by a margin more (they overlap between cells, unseen).
@@ -578,7 +578,7 @@ impl CellShape {
     }
 
     /// A cell's shape `size` across, flat on y = 0 and facing up.
-    fn flat(self, size: f32) -> Mesh {
+    pub(crate) fn flat(self, size: f32) -> Mesh {
         match self {
             CellShape::Hexagon => RegularPolygon::new(size / 3f32.sqrt(), 6).mesh().build(),
             CellShape::Square => Rectangle::new(size, size).mesh().build(),
