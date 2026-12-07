@@ -2530,6 +2530,27 @@ floating in a row along the window's bottom, over the table. Nothing here knows 
 - **Not done**: the stones in the sockets only show what the bag holds; a click on them does
   nothing.
 
+### Units moved by a click on them (2026-12-06)
+
+A move of several units, each from an area to another, was a click on the area, the unit's name
+among the panel's buttons, then where it went; what it moved stood solid where it went, as if
+played. A look's `[action_panel] moves` (format 32) names the selections that move one of the
+seat's own pieces.
+
+- **They glow, and a click picks one up**: once the panel's icon for them is chosen, and again
+  after each one while nothing is chosen towards the next, each piece one may move glows in the
+  seat's paint (`picks.rs`, `Pick::moves`), its area not lit. A click on it makes the click on its
+  area and on its kind (`Turn::enter_picked`, the start of a selection); where it may go is lit,
+  and the pointer there shows it there see-through. Where one of the kind there would leave a post
+  of its own by a gesture of another name, a click moves one that does not.
+- **Moved, see-through until sent**: where pieces stand as a crowd, each a move has taken to
+  another position is drawn there see-through (`crowd_moved`), as a carried piece is where it
+  lands on any other board.
+- ***Submit* says what it makes**: where it is a choice the look says ends the turn, it is called
+  as the game calls that choice (Done).
+- **Not done**: the one on a post is moved by a click on it only where it is the last of its kind
+  there; else by a click on its area and its name on the panel, as before.
+
 ### After that
 
 - The rest of a game: clocks, undo and take-back requests, draw offers, replay by itself and analysis;

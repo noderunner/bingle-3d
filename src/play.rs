@@ -1118,12 +1118,25 @@ impl Turn {
     /// gestures made: a play the player put together in an order of their own (a set of pins
     /// chosen, then the ball), sent in the server's. Nothing is taken for the player on the way.
     pub fn enter_all(&mut self, gestures: &[Gesture]) -> Outcome {
+        self.enter_gestures(gestures, false)
+    }
+
+    /// The gestures a click on a piece makes (`picks.rs`): a whole selection's, as
+    /// [`Turn::enter_all`], or the first of one's, a piece picked up where it stands that the
+    /// next click puts where it goes.
+    pub fn enter_picked(&mut self, gestures: &[Gesture]) -> Outcome {
+        self.enter_gestures(gestures, true)
+    }
+
+    fn enter_gestures(&mut self, gestures: &[Gesture], begun: bool) -> Outcome {
         if self.stage != Stage::Choosing || gestures.is_empty() {
             return Outcome::Ignored;
         }
         let mut after = self.gestures.clone();
         after.extend_from_slice(gestures);
-        if !self.options.iter().any(|o| o.gestures == after) {
+        let fits =
+            |o: &LegalSelection| o.gestures == after || begun && o.gestures.starts_with(&after);
+        if !self.options.iter().any(fits) {
             return Outcome::Ignored;
         }
         self.taken = None;
@@ -1925,10 +1938,23 @@ pub fn end_with(net: &Net, watch: &mut ResMut<WatchStatus>, choice: &Gesture) ->
 
 /// A whole selection's gestures at once (`Turn::enter_all`). What it did.
 pub fn enter_all(net: &Net, watch: &mut ResMut<WatchStatus>, gestures: &[Gesture]) -> Outcome {
+    entered(net, watch, |turn| turn.enter_all(gestures))
+}
+
+/// `Turn::enter_picked`, and what follows.
+fn enter_picked(net: &Net, watch: &mut ResMut<WatchStatus>, gestures: &[Gesture]) -> Outcome {
+    entered(net, watch, |turn| turn.enter_picked(gestures))
+}
+
+fn entered(
+    net: &Net,
+    watch: &mut ResMut<WatchStatus>,
+    enter: impl FnOnce(&mut Turn) -> Outcome,
+) -> Outcome {
     let Some(turn) = watch.bypass_change_detection().turn.as_mut() else {
         return Outcome::Ignored;
     };
-    let outcome = turn.enter_all(gestures);
+    let outcome = enter(turn);
     if outcome != Outcome::Ignored {
         watch.set_changed();
     }
@@ -1950,7 +1976,7 @@ pub fn click_at(
     if let Some((cell, gestures)) = &piece.0
         && cell == at
     {
-        let outcome = enter_all(net, watch, gestures);
+        let outcome = enter_picked(net, watch, gestures);
         if outcome != Outcome::Ignored {
             return outcome;
         }
@@ -2765,6 +2791,17 @@ mod tests {
             t.enter_all(&play[..2]),
             Outcome::Ignored,
             "not a whole selection"
+        );
+        let mut picked = t.clone();
+        assert_eq!(
+            picked.enter_picked(&play[..2]),
+            Outcome::Changed,
+            "a piece picked up, its selection begun"
+        );
+        assert_eq!(picked.gestures, play[..2]);
+        assert_eq!(
+            picked.enter_picked(&[g("action", "ball-9")]),
+            Outcome::Ignored
         );
         assert_eq!(t.enter_all(&play), Outcome::Ask);
         assert_eq!(t.made.len(), 1);

@@ -16,6 +16,14 @@
 //! picked the same way, among the seat's own pieces (`mine`, the color being played): what it
 //! still needs is clicks on the board, at most one on a position and one on a kind of piece, and
 //! the piece is of that kind where the selection clicks, or else where it stands (`from`).
+//!
+//! A piece the seat moves (`[action_panel] moves`: a selection of an action it moves by) is
+//! picked up the same way, among the seat's own pieces, while the player is moving: once the
+//! panel's icon for those selections is chosen (`Turn::prefer`), or with nothing chosen yet
+//! after one is made ([`moving`]). What its selection still needs is a click on where it stands,
+//! one on its kind and one on where it goes; a click on it makes the first two, and where it
+//! may go is lit. Where one of its kind there moves by a gesture of another name (the one that
+//! holds a post there, which leaves it), a click moves one by the gesture of its own name.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -31,40 +39,88 @@ pub struct Pick {
     pub color: String,
     pub kinds: Vec<String>,
     pub gestures: Vec<Gesture>,
+    /// Whether it picks up a piece the seat moves (`[action_panel] moves`), not one an action
+    /// is against or offers up: it glows in the seat's paint.
+    pub moves: bool,
 }
 
 /// What a click on a piece would choose towards the selection being made: one for each selection
 /// it may become that a click on a piece chooses (`look.picks`), none while something is taken up.
 pub fn picks(turn: &Turn, look: &ActionPanelLook, mine: &str) -> Vec<Pick> {
-    if (look.picks.is_empty() && look.offer.is_none()) || turn.taken().is_some() {
+    if !picks_any(look) || turn.taken().is_some() {
         return Vec::new();
     }
     let n = turn.gestures.len();
+    let moving = moving(turn, look);
     let mut out: Vec<Pick> = Vec::new();
     for pick in turn
         .next_gestures()
         .into_iter()
-        .filter_map(|(o, _)| pick_of(o, n, look, mine))
+        .filter_map(|(o, _)| pick_of(o, n, look, mine, moving))
     {
         if !out.contains(&pick) {
             out.push(pick);
         }
     }
+    // A piece moved by the gesture of its own kind's name, where another of them may move by
+    // another's (one that holds a post there, which leaves it).
+    let own = |p: &Pick| {
+        p.gestures
+            .get(1)
+            .is_some_and(|g| p.kinds.contains(&g.value))
+    };
+    let all = out.clone();
+    out.retain(|p| {
+        !p.moves
+            || own(p)
+            || !all
+                .iter()
+                .any(|q| q.moves && own(q) && (&q.cell, &q.kinds) == (&p.cell, &p.kinds))
+    });
     out
+}
+
+/// Whether the look names any choice a click on a piece makes.
+fn picks_any(look: &ActionPanelLook) -> bool {
+    !look.picks.is_empty() || look.offer.is_some() || !look.moves.is_empty()
+}
+
+/// Whether the player is moving pieces by the look's `moves`: its icon chosen on the panel
+/// (`Turn::prefer`), or nothing chosen yet after the last selection made, one of them.
+pub fn moving(turn: &Turn, look: &ActionPanelLook) -> bool {
+    let of = |action: &String| look.moves.contains(action);
+    turn.prefer.iter().any(of)
+        || turn.gestures.is_empty() && turn.made.last().is_some_and(|s| of(&s.action))
+}
+
+/// Whether the pieces the move picks of `picks` at `cell` choose by include `piece`, which then
+/// glows in the seat's paint: every pick of it picks it up to move it.
+pub fn moves_piece(picks: &[Pick], cell: &str, piece: &PieceOnBoard) -> bool {
+    let mut of = picks.iter().filter(|p| {
+        p.cell == cell
+            && p.color == piece.color
+            && (p.kinds.is_empty() || p.kinds.contains(&piece.piece))
+    });
+    of.next().is_some_and(|first| first.moves) && of.all(|p| p.moves)
 }
 
 /// The positions whose clicks go on only towards selections a click on a piece chooses: lit on
 /// those pieces, not on the position.
 pub fn only_picked(turn: &Turn, look: &ActionPanelLook) -> BTreeSet<String> {
-    if (look.picks.is_empty() && look.offer.is_none()) || turn.taken().is_some() {
+    if !picks_any(look) || turn.taken().is_some() {
         return BTreeSet::new();
     }
     let n = turn.gestures.len();
+    let moving = moving(turn, look);
     let mut picked = BTreeSet::new();
     let mut other = BTreeSet::new();
     for (o, _) in turn.next_gestures() {
+        // An action chosen on the panel: the others' clicks wait.
+        if !turn.prefer.is_empty() && !turn.prefer.contains(&o.action) {
+            continue;
+        }
         // Whose pieces does not change where they are.
-        let pick = pick_of(o, n, look, "");
+        let pick = pick_of(o, n, look, "", moving);
         let clicks = o.gestures[n..].iter().filter(|g| g.is_pos());
         match &pick {
             Some(p) => {
@@ -77,9 +133,19 @@ pub fn only_picked(turn: &Turn, look: &ActionPanelLook) -> BTreeSet<String> {
 }
 
 /// What a click on a piece would choose towards `o`, after the `n` gestures made: none where it
-/// is not chosen by one. A sacrifice's is of `mine`, the color being played.
-fn pick_of(o: &LegalSelection, n: usize, look: &ActionPanelLook, mine: &str) -> Option<Pick> {
+/// is not chosen by one. A sacrifice's is of `mine`, the color being played, and so is a move's,
+/// while the player is `moving`.
+fn pick_of(
+    o: &LegalSelection,
+    n: usize,
+    look: &ActionPanelLook,
+    mine: &str,
+    moving: bool,
+) -> Option<Pick> {
     let rest = o.gestures.get(n..)?;
+    if look.moves.contains(&o.action) {
+        return moving.then(|| moved(o, rest, mine)).flatten();
+    }
     if look
         .offer
         .as_ref()
@@ -111,6 +177,27 @@ fn pick_of(o: &LegalSelection, n: usize, look: &ActionPanelLook, mine: &str) -> 
         color: color.clone(),
         kinds,
         gestures: rest.to_vec(),
+        moves: false,
+    })
+}
+
+/// What a click on one of the seat's own pieces picks up towards `o`, a move's selection whose
+/// gestures still to make are `rest`: a click on where it stands, one on its kind, and one on
+/// where it goes, which is left to the player. Of the kind the selection names, else the one
+/// clicked.
+fn moved(o: &LegalSelection, rest: &[Gesture], mine: &str) -> Option<Pick> {
+    let [from, kind, to] = rest else {
+        return None;
+    };
+    if !from.is_pos() || kind.kind != "piece" || !to.is_pos() {
+        return None;
+    }
+    Some(Pick {
+        cell: from.value.clone(),
+        color: mine.to_string(),
+        kinds: vec![o.piece.clone().unwrap_or_else(|| kind.value.clone())],
+        gestures: rest[..2].to_vec(),
+        moves: true,
     })
 }
 
@@ -141,6 +228,7 @@ fn offered(o: &LegalSelection, rest: &[Gesture], mine: &str) -> Option<Pick> {
         color: mine.to_string(),
         kinds,
         gestures: rest.to_vec(),
+        moves: false,
     })
 }
 
@@ -432,6 +520,71 @@ mod tests {
             only_picked(&t, &offer),
             ["a1", "b2"].map(String::from).into()
         );
+    }
+
+    #[test]
+    fn a_piece_the_seat_moves_is_picked_up_where_it_stands_while_the_player_is_moving() {
+        let step = |action: &str, kind: &str, by: &str, from: &str, to: &str| LegalSelection {
+            notation: format!("{action}:{kind}@{from}>{to}"),
+            action: action.into(),
+            from: Some(from.into()),
+            to: Some(to.into()),
+            piece: Some(kind.into()),
+            gestures: vec![g("pos", from), g("piece", by), g("pos", to)],
+            ..Default::default()
+        };
+        let moves = ActionPanelLook {
+            moves: vec!["step".into(), "leave".into()],
+            ..Default::default()
+        };
+        let options = vec![
+            step("step", "acolyte", "acolyte", "a1", "b2"),
+            step("step", "acolyte", "acolyte", "a1", "c3"),
+            // The one on a post leaves it, by a gesture of another name.
+            step("leave", "acolyte", "gate:acolyte", "a1", "b2"),
+            step("step", "beast", "beast", "d4", "b2"),
+            // Another action whose click is on a1: lit there, until the moves are chosen.
+            sel(
+                "call",
+                "a1",
+                None,
+                vec![g("action", "call"), g("pos", "a1")],
+            ),
+        ];
+        // Nothing chosen: nothing glows, and the positions are lit as ever.
+        let mut t = turn(options.clone());
+        assert!(picks(&t, &moves, "red").is_empty());
+        assert!(only_picked(&t, &moves).is_empty());
+        // Its icon chosen: each piece that may move, by its own kind's gesture.
+        t.prefer = vec!["step".into(), "leave".into()];
+        let all = picks(&t, &moves, "red");
+        assert_eq!(all.len(), 2, "{all:?}");
+        assert_eq!(
+            on_piece(&all, "a1", &piece("acolyte", "red")),
+            Some(Some(&[g("pos", "a1"), g("piece", "acolyte")][..])),
+            "where it goes is left to the player"
+        );
+        assert!(moves_piece(&all, "a1", &piece("acolyte", "red")));
+        assert!(moves_piece(&all, "d4", &piece("beast", "red")));
+        assert_eq!(on_piece(&all, "a1", &piece("acolyte", "blue")), None);
+        assert_eq!(
+            only_picked(&t, &moves),
+            ["a1", "d4"].map(String::from).into()
+        );
+        // The one on a post alone: it leaves it.
+        let mut alone = turn(vec![step("leave", "acolyte", "gate:acolyte", "a1", "b2")]);
+        alone.prefer = vec!["step".into()];
+        assert_eq!(
+            picks(&alone, &moves, "red")[0].gestures,
+            [g("pos", "a1"), g("piece", "gate:acolyte")]
+        );
+        // After a move is made, while nothing is chosen towards the next: still moving.
+        let mut on = turn(options);
+        on.made = vec![step("step", "beast", "beast", "d4", "b2")];
+        assert!(moving(&on, &moves));
+        assert_eq!(picks(&on, &moves, "red").len(), 2);
+        on.made = vec![capture("africa", "vs-cc")];
+        assert!(!moving(&on, &moves));
     }
 
     #[test]

@@ -3031,6 +3031,32 @@ fn crowd_cells(
     turn: Option<&Turn>,
     coming: &[(&str, String)],
 ) -> BTreeMap<String, Vec<PieceOnBoard>> {
+    unmarked(crowd_cells_marked(table, kit, turn, coming))
+}
+
+/// The places among `crowd_cells` (`turn` with nothing put down) of the pieces the move being
+/// built has moved to another position, where the pieces stand as a crowd: drawn see-through
+/// there until the move is played, as a piece carried is where it lands (`show_taken`).
+fn crowd_moved(table: &Table, kit: &Kit, turn: Option<&Turn>) -> BTreeSet<(String, usize)> {
+    let mut out = BTreeSet::new();
+    for (cell, stack) in crowd_cells_marked(table, kit, turn, &[]) {
+        for (place, (_, moved)) in stack.iter().enumerate() {
+            if *moved {
+                out.insert((cell.clone(), place));
+            }
+        }
+    }
+    out
+}
+
+/// `crowd_cells`, each piece marked with whether the move being built moved it to another
+/// position.
+fn crowd_cells_marked(
+    table: &Table,
+    kit: &Kit,
+    turn: Option<&Turn>,
+    coming: &[(&str, String)],
+) -> BTreeMap<String, Vec<(PieceOnBoard, bool)>> {
     let turn = turn.filter(|t| t.asked_at == table.state.move_seq);
     let mover = table.yours().map_or("", |s| s.color.as_str());
     let crowded = kit.crowd.is_some();
@@ -3038,23 +3064,33 @@ fn crowd_cells(
         .filter(|_| crowded)
         .map(Turn::moved)
         .unwrap_or_default();
-    let mut cells = crowd_after(&table.state.state.cells, &moved, mover);
+    let mut cells = crowd_after_marked(&table.state.state.cells, &moved, mover);
     if let Some(turn) = turn {
         let (_, taken) = turn.offered(&kit.offer.choose, &kit.offer.take);
         take_offered(&mut cells, &taken, mover);
     }
     if crowded {
         for (cell, id) in coming {
-            cells
-                .entry(cell.to_string())
-                .or_default()
-                .push(PieceOnBoard {
+            cells.entry(cell.to_string()).or_default().push((
+                PieceOnBoard {
                     piece: id.clone(),
                     color: mover.to_string(),
-                });
+                },
+                false,
+            ));
         }
     }
     cells
+}
+
+/// The pieces of `marked`, without their marks.
+fn unmarked(
+    marked: BTreeMap<String, Vec<(PieceOnBoard, bool)>>,
+) -> BTreeMap<String, Vec<PieceOnBoard>> {
+    marked
+        .into_iter()
+        .map(|(cell, stack)| (cell, stack.into_iter().map(|(p, _)| p).collect()))
+        .collect()
 }
 
 /// The pieces at each position after the moves `moved`, for a board whose pieces stand as a
@@ -3066,7 +3102,25 @@ fn crowd_after(
     moved: &[Moved],
     color: &str,
 ) -> BTreeMap<String, Vec<PieceOnBoard>> {
-    let mut after = cells.clone();
+    unmarked(crowd_after_marked(cells, moved, color))
+}
+
+/// `crowd_after`, each piece marked with whether a move put it at another position than it
+/// stood (one that steps off where it stands is not).
+fn crowd_after_marked(
+    cells: &BTreeMap<String, Vec<PieceOnBoard>>,
+    moved: &[Moved],
+    color: &str,
+) -> BTreeMap<String, Vec<(PieceOnBoard, bool)>> {
+    let mut after: BTreeMap<String, Vec<(PieceOnBoard, bool)>> = cells
+        .iter()
+        .map(|(cell, stack)| {
+            (
+                cell.clone(),
+                stack.iter().map(|p| (p.clone(), false)).collect(),
+            )
+        })
+        .collect();
     for m in moved {
         let Some(stack) = after.get_mut(m.from) else {
             continue;
@@ -3074,27 +3128,35 @@ fn crowd_after(
         let kind = |p: &PieceOnBoard| m.piece.is_none_or(|k| p.piece == k);
         let place = stack
             .iter()
-            .rposition(|p| kind(p) && p.color == color)
-            .or_else(|| stack.iter().rposition(kind));
+            .rposition(|(p, _)| kind(p) && p.color == color)
+            .or_else(|| stack.iter().rposition(|(p, _)| kind(p)));
         let Some(place) = place else {
             continue;
         };
-        let piece = stack.remove(place);
-        after.entry(m.to.to_string()).or_default().push(piece);
+        let (piece, was) = stack.remove(place);
+        let moved = was || m.from != m.to;
+        after
+            .entry(m.to.to_string())
+            .or_default()
+            .push((piece, moved));
     }
     after
 }
 
 /// Takes off `cells` each of the seat's own pieces a sacrifice took (`Turn::offered`), as the
 /// game takes it: the last there of its kind and of the seat's `color`.
-fn take_offered(cells: &mut BTreeMap<String, Vec<PieceOnBoard>>, taken: &[Offered], color: &str) {
+fn take_offered(
+    cells: &mut BTreeMap<String, Vec<(PieceOnBoard, bool)>>,
+    taken: &[Offered],
+    color: &str,
+) {
     for o in taken {
         let Some(stack) = cells.get_mut(o.from) else {
             continue;
         };
         if let Some(place) = stack
             .iter()
-            .rposition(|p| p.color == color && o.piece.is_none_or(|k| p.piece == k))
+            .rposition(|(p, _)| p.color == color && o.piece.is_none_or(|k| p.piece == k))
         {
             stack.remove(place);
         }
@@ -5598,12 +5660,13 @@ fn line_aim(
 /// A piece a click on chooses whose pieces a selection is against (`picks.rs`): the gestures the
 /// click makes, or none where it is of several selections that want different ones (a click on
 /// it is then one on its position).
+/// And whether the click picks up a piece the seat moves (`picks::Pick::moves`).
 #[derive(Component, Debug, Clone, PartialEq, Eq)]
-struct Picked(Option<Vec<Gesture>>);
+struct Picked(Option<Vec<Gesture>>, bool);
 
 /// What a click on each piece a click chooses by makes, by its position and its place there
-/// (`picks::by_piece`).
-type PicksByPiece = BTreeMap<(String, usize), Option<Vec<Gesture>>>;
+/// (`picks::by_piece`), and whether it picks it up to move it (`picks::moves_piece`).
+type PicksByPiece = BTreeMap<(String, usize), (Option<Vec<Gesture>>, bool)>;
 
 /// How far a picked piece's glow stands off it at its furthest, against the widest it reaches
 /// from its middle.
@@ -5614,9 +5677,14 @@ const PICK_GLOW: f32 = 0.12;
 const TINT_GLOW: f32 = 0.3;
 
 /// Gives each piece a click on chooses whose pieces the selection being made is against a red
-/// glow (`picks.rs`, `aura.rs`), and marks it with what the click makes (`Picked`); takes both
-/// off one that no longer is. Every frame, since a piece may be drawn again at any time; what
-/// is picked is worked out again only when the turn changes.
+/// glow (`picks.rs`, `aura.rs`), or one the seat moves a glow in its paint, and marks it with
+/// what the click makes (`Picked`); takes both off one that no longer is. Every frame, since a
+/// piece may be drawn again at any time; what is picked is worked out again only when the turn
+/// changes, or the action chosen on the panel (`Turn::prefer`).
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a Bevy system takes what it reads as parameters"
+)]
 fn show_picks(
     mut commands: Commands,
     watch: Res<WatchStatus>,
@@ -5624,8 +5692,15 @@ fn show_picks(
     roots: Query<&Kit, With<BoardRoot>>,
     pieces: Query<(Entity, &PieceAt, Option<&Picked>, Has<Offering>)>,
     mut wanted: Local<PicksByPiece>,
+    mut preferred: Local<Vec<String>>,
+    mut paint: Local<Vec4>,
 ) {
-    if watch.is_changed() || appearances.is_changed() {
+    let Ok(kit) = roots.single() else {
+        return;
+    };
+    let prefer = watch.turn.as_ref().map(|t| &t.prefer);
+    if watch.is_changed() || appearances.is_changed() || prefer != Some(&*preferred) {
+        *preferred = prefer.cloned().unwrap_or_default();
         *wanted = (|| {
             let table = watch.table.as_ref()?;
             let turn = watch.turn.as_ref()?;
@@ -5633,38 +5708,51 @@ fn show_picks(
                 .for_game(&table.info.id)?
                 .action_panel
                 .as_ref()?;
-            let mover = table.yours().map_or("", |s| s.color.as_str());
+            let seat = table.yours();
+            let mover = seat.map_or("", |s| s.color.as_str());
+            if let Some(seat) = seat {
+                let [r, g, b, _] = appearances
+                    .seat_paint(&table.info.id, &seat.color, seat.seat)
+                    .to_srgba()
+                    .to_f32_array();
+                *paint = crate::aura::bright([r, g, b]);
+            }
             let picks = crate::picks::picks(turn, look, mover);
+            // The pieces as they are drawn, each by its place there (`wanted_pieces`).
+            let cells = crowd_cells(table, kit, Some(turn), &[]);
             Some(
-                crate::picks::by_piece(&picks, &table.state.state.cells)
+                crate::picks::by_piece(&picks, &cells)
                     .into_iter()
-                    .map(|(at, gestures)| (at, gestures.map(<[Gesture]>::to_vec)))
+                    .map(|((cell, place), gestures)| {
+                        let moves = cells
+                            .get(&cell)
+                            .and_then(|s| s.get(place))
+                            .is_some_and(|piece| crate::picks::moves_piece(&picks, &cell, piece));
+                        ((cell, place), (gestures.map(<[Gesture]>::to_vec), moves))
+                    })
                     .collect(),
             )
         })()
         .unwrap_or_default();
     }
-    let Ok(kit) = roots.single() else {
-        return;
-    };
     for (entity, at, was, offering) in &pieces {
         // A piece offered up already is chosen: another of its kind there is picked instead.
         let now = wanted
             .get(&(at.cell.clone(), at.layer))
             .filter(|_| !offering);
-        if now == was.map(|p| &p.0) {
+        if now.map(|(g, m)| (g, *m)) == was.map(|p| (&p.0, p.1)) {
             continue;
         }
         match now {
-            Some(gestures) => {
+            Some((gestures, moves)) => {
                 // In the model's own metres, as large as it is.
                 let kind = kit.piece(&at.piece.piece);
                 let across = kind.low.xz().abs().max(kind.high.xz().abs()).max_element();
                 commands.entity(entity).insert((
-                    Picked(gestures.clone()),
+                    Picked(gestures.clone(), *moves),
                     crate::aura::Aura {
                         width: across / kind.size * PICK_GLOW,
-                        color: crate::aura::RED,
+                        color: if *moves { *paint } else { crate::aura::RED },
                         inlays: true,
                     },
                 ));
@@ -6612,13 +6700,15 @@ type TakenOffBoard = (With<Taken>, Without<PieceAt>);
 /// see-through where it lands, whether it takes anything there or not, and each it turns over is
 /// see-through in the color it turns to: the player sees the position the move they confirm
 /// leaves. The others as they are, and solid where the preview has moved them on (`MovedOn`),
-/// as what the player goes on building on.
+/// as what the player goes on building on. Where pieces stand as a crowd, each the move has
+/// moved is drawn where it went already, and see-through there (`crowd_moved`).
 fn show_taken(
     mut commands: Commands,
     watch: Res<WatchStatus>,
-    kits: Query<&Kit, With<BoardRoot>>,
+    kits: Query<Ref<Kit>, With<BoardRoot>>,
     mut pieces: Query<PreviewedPiece>,
     left: Query<Entity, TakenOffBoard>,
+    mut moved_here: Local<BTreeSet<(String, usize)>>,
 ) {
     // Hidden, then carried to a tray as the move is played: seen again on its way.
     for entity in &left {
@@ -6627,9 +6717,15 @@ fn show_taken(
             .insert(Visibility::Inherited)
             .remove::<Taken>();
     }
-    let (Some(_), Ok(kit)) = (&watch.table, kits.single()) else {
+    let (Some(table), Ok(kit)) = (&watch.table, kits.single()) else {
         return;
     };
+    if watch.is_changed() || kit.is_changed() {
+        *moved_here = match &kit.crowd {
+            Some(_) => crowd_moved(table, &kit, watch.turn.as_ref()),
+            None => BTreeSet::new(),
+        };
+    }
     // What the server says the move takes (`Turn::taking`), but not where a piece the move
     // carries away stood (what is taken there is what it left behind: `bowl_stones`).
     let taken: Vec<&str> = watch
@@ -6676,7 +6772,8 @@ fn show_taken(
                 .insert(Visibility::Inherited)
                 .remove::<Taken>();
         }
-        let arriving = matches!(carry, Some(Carry::Put(_))) && !moved_on;
+        let arriving = matches!(carry, Some(Carry::Put(_))) && !moved_on
+            || moved_here.contains(&(at.cell.clone(), at.layer));
         let turning_to = turning
             .get(at.cell.as_str())
             .filter(|to| !carried && !hide && **to != at.piece.color)
@@ -9081,13 +9178,13 @@ mod tests {
             piece: kind.into(),
             color: color.into(),
         };
-        let mut cells: BTreeMap<String, Vec<PieceOnBoard>> = [(
+        let mut cells: BTreeMap<String, Vec<(PieceOnBoard, bool)>> = [(
             "a1".to_string(),
             vec![
-                p("acolyte", "red"),
-                p("acolyte", "blue"),
-                p("acolyte", "red"),
-                p("tower", "red"),
+                (p("acolyte", "red"), false),
+                (p("acolyte", "blue"), false),
+                (p("acolyte", "red"), true),
+                (p("tower", "red"), false),
             ],
         )]
         .into();
@@ -9096,7 +9193,10 @@ mod tests {
             piece: Some("acolyte"),
         };
         take_offered(&mut cells, &[one, one, one], "red");
-        assert_eq!(cells["a1"], [p("acolyte", "blue"), p("tower", "red")]);
+        assert_eq!(
+            cells["a1"],
+            [(p("acolyte", "blue"), false), (p("tower", "red"), false)]
+        );
     }
 
     #[test]
@@ -16362,6 +16462,38 @@ tint = [0.7, 0.6, 0.4]
                 [p("king", "white")]
             );
             assert_eq!(crowd_after(&cells, &moved(Some("rook")), "white"), cells);
+        }
+
+        #[test]
+        fn a_crowds_piece_a_move_takes_elsewhere_is_marked_moved_where_it_went() {
+            let p = |piece: &str| PieceOnBoard {
+                piece: piece.into(),
+                color: "white".into(),
+            };
+            let cells = BTreeMap::from([
+                ("a".to_string(), vec![p("pawn"), p("pawn"), p("king")]),
+                ("b".to_string(), vec![p("pawn")]),
+            ]);
+            let step = |from: &'static str, to: &'static str, piece: &'static str| Moved {
+                from,
+                to,
+                piece: Some(piece),
+            };
+            // A pawn to b, the king stepping off where it stands, and the pawn on from b to c.
+            let after = crowd_after_marked(
+                &cells,
+                &[step("a", "b", "pawn"), step("a", "a", "king")],
+                "white",
+            );
+            assert_eq!(after["a"], [(p("pawn"), false), (p("king"), false)]);
+            assert_eq!(after["b"], [(p("pawn"), false), (p("pawn"), true)]);
+            let on = crowd_after_marked(
+                &cells,
+                &[step("a", "b", "pawn"), step("b", "c", "pawn")],
+                "white",
+            );
+            assert_eq!(on["b"], [(p("pawn"), false)]);
+            assert_eq!(on["c"], [(p("pawn"), true)]);
         }
 
         #[test]
