@@ -233,7 +233,8 @@ use crate::net::api::SeatDef;
 /// - 28: `[captives]` (2026-12-06): a client that reads only 27 would refuse the key.
 /// - 29: a tint's `glow` (2026-12-06): a client that reads only 28 would refuse the key.
 /// - 30: `[action_tray]` (2026-12-06): a client that reads only 29 would refuse the key.
-pub const FORMAT: u32 = 30;
+/// - 31: `[bag.tray]` (2026-12-06): a client that reads only 30 would refuse the key.
+pub const FORMAT: u32 = 31;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -1474,6 +1475,76 @@ pub struct BagLook {
     pub material: String,
     pub cord: String,
     pub hold: Option<u32>,
+    /// A tray the bag stands on, smaller than the board (`bag_tray.rs`).
+    pub tray: Option<BagTrayLook>,
+}
+
+/// A tray the bag stands in the middle of, beside the board where the bag would stand alone
+/// (`bag_tray.rs`): a model of the look's own (sockets cut in it, and whatever else is carved
+/// there), what each of its parts is made of, in their order (materials of this file's), how
+/// large the bag is on it against its own size, and a socket for each kind of piece the bag
+/// holds. Where each is, is said in the model's own metres: `x` across, `z` towards the first
+/// seat.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BagTrayLook {
+    pub model: String,
+    pub parts: Vec<String>,
+    #[serde(default = "BagTrayLook::bag_size")]
+    pub bag_size: f32,
+    /// How high a socket's floor is over the tray's foot, which a piece in it lies on.
+    pub floor: f32,
+    /// How tall the figures of a count are, and what they are cut in (the engraving's dark,
+    /// where not said).
+    #[serde(default = "BagTrayLook::figures")]
+    pub figures: f32,
+    pub cut: Option<[f32; 3]>,
+    pub sockets: Vec<SocketLook>,
+}
+
+/// A socket of a tray: the kind of piece lying in it, where its middle is, and where the
+/// middle of the count of that kind the bag holds is engraved.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SocketLook {
+    pub piece: String,
+    pub at: [f32; 2],
+    pub count: [f32; 2],
+}
+
+impl BagTrayLook {
+    fn bag_size() -> f32 {
+        0.5
+    }
+
+    fn figures() -> f32 {
+        0.012
+    }
+
+    fn problems(&self, materials: &BTreeMap<String, MaterialSpec>) -> Vec<String> {
+        let mut out = vec![];
+        if !assets::exists(&self.model) {
+            out.push(format!("bag.tray: no model {}", self.model));
+        }
+        if self.parts.is_empty() {
+            out.push("bag.tray: no parts".into());
+        }
+        for name in &self.parts {
+            if !materials.contains_key(name) {
+                out.push(format!("bag.tray: no material {name}"));
+            }
+        }
+        if !(0.2..=1.0).contains(&self.bag_size) {
+            out.push("bag.tray: a bag_size from 0.2 to 1".into());
+        }
+        if !(0.003..=0.05).contains(&self.figures) {
+            out.push("bag.tray: figures from 0.003 to 0.05 tall".into());
+        }
+        if self.sockets.is_empty() {
+            out.push("bag.tray: no sockets".into());
+        }
+        out
+    }
 }
 
 impl BagLook {
@@ -2147,6 +2218,9 @@ impl Appearance {
         }
         if let Some(b) = &mut self.bag {
             out.push(&mut b.model);
+            if let Some(t) = &mut b.tray {
+                out.push(&mut t.model);
+            }
         }
         let s = &mut self.sounds;
         out.extend(
@@ -2326,6 +2400,9 @@ impl Appearance {
             }
             if !(1..=8).contains(&b.hold()) {
                 out.push("bag: a seat holds from 1 to 8 of a kind".into());
+            }
+            if let Some(t) = &b.tray {
+                out.extend(t.problems(&self.materials));
             }
         }
         if let Some(name) = &self.trays.material
@@ -3397,6 +3474,41 @@ mod tests {
     }
 
     #[test]
+    fn a_bag_may_stand_on_a_tray_with_a_socket_for_each_kind() {
+        let look = |tray: &str| {
+            Appearance::parse(&format!(
+                "games = [\"g\"]\n[bag]\nmaterial = \"cloth\"\ncord = \"cloth\"\n[bag.tray]\n{tray}\n[materials.cloth]\ntint = [0.7, 0.6, 0.4]\n"
+            ))
+        };
+        let said = look(
+            "model = \"models/bag.glb\"\nparts = [\"cloth\"]\nfloor = 0.004\n\
+             sockets = [{ piece = \"ember\", at = [0.0, -0.05], count = [0.0, -0.075] }]",
+        )
+        .unwrap();
+        let tray = said.bag.as_ref().unwrap().tray.as_ref().unwrap();
+        assert_eq!((tray.bag_size, tray.figures, tray.cut), (0.5, 0.012, None));
+        assert_eq!(tray.sockets[0].piece, "ember");
+        assert_eq!(tray.sockets[0].count, [0.0, -0.075]);
+        assert!(said.problems().is_empty(), "{:?}", said.problems());
+        let wrong = look(
+            "model = \"models/tray.glb\"\nparts = [\"wood\"]\nfloor = 0.0\nbag_size = 2.0\n\
+             figures = 0.5\nsockets = []",
+        )
+        .unwrap();
+        let problems = wrong.problems().join("; ");
+        for wanted in [
+            "no model models/tray.glb",
+            "no material wood",
+            "bag_size from 0.2 to 1",
+            "figures from",
+            "no sockets",
+        ] {
+            assert!(problems.contains(wanted), "{problems}");
+        }
+        assert!(look("model = \"m\"\nparts = []\nfloor = 0.0\nsockets = []\nsize = 1").is_err());
+    }
+
+    #[test]
     fn every_file_a_look_names_is_among_its_files() {
         let mut look = Appearance::parse(
             r#"games = ["g"]
@@ -3420,6 +3532,11 @@ mod tests {
             model = "t"
             material = "m"
             cord = "m"
+            [bag.tray]
+            model = "x"
+            parts = ["m"]
+            floor = 0.0
+            sockets = []
             [sounds]
             lift = "h"
             put = "i"
@@ -3447,7 +3564,10 @@ mod tests {
         .unwrap();
         let mut names: Vec<String> = look.files_mut().into_iter().map(|f| f.clone()).collect();
         names.sort();
-        let all: Vec<String> = "abcdefghijklnopqrstuvw".chars().map(String::from).collect();
+        let all: Vec<String> = "abcdefghijklnopqrstuvwx"
+            .chars()
+            .map(String::from)
+            .collect();
         assert_eq!(names, all);
     }
 

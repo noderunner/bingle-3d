@@ -13,6 +13,7 @@ mod areas;
 mod assets;
 mod aura;
 mod badges;
+mod bag_tray;
 mod battle;
 mod board;
 mod bowls;
@@ -410,6 +411,7 @@ fn main() -> AppExit {
                     spread::SpreadPlugin,
                     action_tray::ActionTrayPlugin,
                     tallies::TalliesPlugin,
+                    bag_tray::BagTrayPlugin,
                     slates::SlatesPlugin,
                     captives::CaptivesPlugin,
                     inscriptions::InscriptionsPlugin,

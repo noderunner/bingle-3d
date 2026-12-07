@@ -1609,6 +1609,16 @@ impl Position {
             .unwrap_or_default()
     }
 
+    /// How many of a kind of piece the view says the game's supply holds (`ext.view.supply`,
+    /// by the row's `piece`): none where it does not say.
+    pub fn view_supply_of(&self, piece: &str) -> u32 {
+        self.ext["view"]["supply"]
+            .as_array()
+            .and_then(|rows| rows.iter().find(|row| row["piece"].as_str() == Some(piece)))
+            .and_then(|row| row["count"].as_u64())
+            .map_or(0, |n| n.min(u32::MAX as u64) as u32)
+    }
+
     /// What the view calls a choice that has no label of its own in the game's definition (a
     /// team to pick, by its members' names), by the choice's value.
     pub fn choice_words(&self, value: &str) -> Option<&str> {

@@ -2515,6 +2515,21 @@ floating in a row along the window's bottom, over the table. Nothing here knows 
   its inlaid marks, whose glow would veil the face), and a little larger.
 - **Not done**: the pieces do not fly to where they go once chosen, and the tray has no keys.
 
+### A tray the bag stands on (2026-12-06)
+
+- **What**: a look's `[bag]` may have a `tray` (format 31, `src/bag_tray.rs`): a model of the
+  look's own, smaller than the board, standing beside it where the bag would stand alone, with the
+  bag in its middle at `bag_size` (half, where not said). In each socket the look names lies a piece of
+  its kind, and beside it how many of that kind the bag holds is engraved, from the view's
+  `supply` (`Position::view_supply_of`), cut again as it changes. What else the model carves
+  (arrows between the sockets, a game's own) is the model's: the client names no kind and
+  draws nothing between them.
+- **Why a model**: the sockets and what is engraved round them are one piece of wood, made by
+  the pipeline as any carving is; the client knows only where the sockets are and where each
+  count goes, in the model's own metres.
+- **Not done**: the stones in the sockets only show what the bag holds; a click on them does
+  nothing.
+
 ### After that
 
 - The rest of a game: clocks, undo and take-back requests, draw offers, replay by itself and analysis;
