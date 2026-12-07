@@ -15,7 +15,8 @@
 //!
 //! **Every material drawn by a shader of ours is kept here**: one that burns (`shading =
 //! "flame"`, `flame.rs`) is registered by the same `Toons::add`, has a twin of its own kind
-//! (a `FlameMaterial`), and is pointed at by the same system.
+//! (a `FlameMaterial`), and is pointed at by the same system; and so is one whose water moves
+//! near its shore (`waves`, `waves.rs`: a `WavesMaterial`).
 
 use std::collections::HashMap;
 
@@ -34,6 +35,7 @@ use bevy::shader::ShaderRef;
 
 use crate::flame::{Flame, FlameMaterial};
 use crate::look::MaterialSpec;
+use crate::waves::{Waves, WavesMaterial};
 
 /// Where the shader is loaded from: compiled in, as every file the scene uses is.
 const SHADER: &str = "shaders/toon.wesl";
@@ -104,6 +106,7 @@ impl Plugin for ToonSystems {
         app.init_resource::<Toons>()
             .init_asset::<ToonMaterial>()
             .init_asset::<FlameMaterial>()
+            .init_asset::<WavesMaterial>()
             .add_systems(PostUpdate, make_toons.after(AssetEventSystems));
     }
 }
@@ -120,11 +123,13 @@ struct Twin {
     made: Option<UntypedHandle>,
 }
 
-/// How a registered material is drawn: toon, in its bands, or as a flame.
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// How a registered material is drawn: toon, in its bands, as a flame, or with water that moves
+/// where its field says.
+#[derive(Debug, Clone, PartialEq)]
 enum Kind {
     Toon(Toon),
     Flame,
+    Waves(Handle<Image>),
 }
 
 impl Toons {
@@ -137,17 +142,25 @@ impl Toons {
         spec: &MaterialSpec,
     ) -> Handle<StandardMaterial> {
         let handle = materials.add(spec.build(server));
-        self.register(&handle, spec);
+        self.register(&handle, spec, server);
         handle
     }
 
-    /// Registers a material made from a look to be drawn toon, or as a flame, if the look
-    /// says so.
-    fn register(&mut self, handle: &Handle<StandardMaterial>, spec: &MaterialSpec) {
+    /// Registers a material made from a look to be drawn toon, as a flame, or with water that
+    /// moves, if the look says so.
+    fn register(
+        &mut self,
+        handle: &Handle<StandardMaterial>,
+        spec: &MaterialSpec,
+        server: &AssetServer,
+    ) {
         let kind = match spec.toon() {
             Some(toon) => Kind::Toon(toon),
             None if spec.burns() => Kind::Flame,
-            None => return,
+            None => match &spec.waves {
+                Some(file) => Kind::Waves(crate::textures::load(server, file)),
+                None => return,
+            },
         };
         self.of.insert(handle.id(), Twin { kind, made: None });
     }
@@ -170,6 +183,12 @@ impl Toons {
         self.of.get(&of)?.made.clone()?.try_typed().ok()
     }
 
+    /// The twin with moving water a material is drawn in, once it has been made.
+    #[cfg(test)]
+    pub fn waves(&self, of: AssetId<StandardMaterial>) -> Option<Handle<WavesMaterial>> {
+        self.of.get(&of)?.made.clone()?.try_typed().ok()
+    }
+
     /// The flame a material is drawn as, once it has been made.
     #[cfg(test)]
     pub fn flame(&self, of: AssetId<StandardMaterial>) -> Option<Handle<FlameMaterial>> {
@@ -185,6 +204,7 @@ fn make_toons(
     materials: Res<Assets<StandardMaterial>>,
     mut twins: ResMut<Assets<ToonMaterial>>,
     mut flames: ResMut<Assets<FlameMaterial>>,
+    mut waters: ResMut<Assets<WavesMaterial>>,
 ) {
     let mut changed: Vec<AssetId<StandardMaterial>> = Vec::new();
     for event in events.read() {
@@ -214,7 +234,7 @@ fn make_toons(
             .of
             .get_mut(&id)
             .expect("listed above");
-        match (twin.kind, &twin.made) {
+        match (twin.kind.clone(), &twin.made) {
             (Kind::Toon(toon), made) => {
                 let twin_now = ToonMaterial {
                     base: base.clone(),
@@ -244,6 +264,23 @@ fn make_toons(
                     }
                     None => {
                         twin.made = Some(flames.add(flame).untyped());
+                        toons.set_changed();
+                    }
+                }
+            }
+            (Kind::Waves(field), made) => {
+                let water = WavesMaterial {
+                    base: base.clone(),
+                    extension: Waves { field },
+                };
+                match made {
+                    Some(handle) => {
+                        if let Some(mut m) = waters.get_mut(handle.id().typed::<WavesMaterial>()) {
+                            *m = water;
+                        }
+                    }
+                    None => {
+                        twin.made = Some(waters.add(water).untyped());
                         toons.set_changed();
                     }
                 }
@@ -426,6 +463,46 @@ mod tests {
         }
         assert!(app.world().resource::<Toons>().of.is_empty(), "{id:?}");
         assert_eq!(app.world().resource::<Assets<ToonMaterial>>().len(), 0);
+    }
+
+    #[test]
+    fn a_material_whose_water_moves_has_a_twin_with_its_field_that_follows_it() {
+        let mut app = app();
+        let sea = add(
+            &mut app,
+            &MaterialSpec {
+                tint: Some([0.2, 0.3, 0.6]),
+                waves: Some("textures/sea_waves.png".into()),
+                ..default()
+            },
+        );
+        app.update();
+        let toons = app.world().resource::<Toons>();
+        assert!(!toons.draws_toon(sea.id()));
+        let twin = toons.waves(sea.id()).expect("a twin with moving water");
+        let waters = app.world().resource::<Assets<WavesMaterial>>();
+        let made = waters.get(&twin).unwrap();
+        assert!(
+            made.extension
+                .field
+                .path()
+                .is_some_and(|p| p.to_string().ends_with("textures/sea_waves.png")),
+            "its field"
+        );
+        // Lit as the standard one is, and changed with it.
+        app.world_mut()
+            .resource_mut::<Assets<StandardMaterial>>()
+            .get_mut(&sea)
+            .unwrap()
+            .base_color = Color::srgb(0.1, 0.5, 0.2);
+        app.update();
+        let toons = app.world().resource::<Toons>();
+        assert_eq!(toons.waves(sea.id()), Some(twin.clone()));
+        let waters = app.world().resource::<Assets<WavesMaterial>>();
+        assert_eq!(
+            waters.get(&twin).unwrap().base.base_color,
+            Color::srgb(0.1, 0.5, 0.2)
+        );
     }
 
     #[test]

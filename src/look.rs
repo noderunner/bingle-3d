@@ -134,6 +134,11 @@ pub struct MaterialSpec {
     /// does not say), and how much of the sun's light the darkest has (0 to 1; `SHADE`).
     pub bands: Option<u32>,
     pub shade: Option<f32>,
+    /// Water that moves near its shore: a picture (by its path under `assets/`, over the mesh's
+    /// own texture coordinates, as its color texture lies) of where, white at the shore fading
+    /// to black as far out as the waves reach, and black wherever there are none. Pale crests
+    /// come in slowly towards the shore there (`waves.rs`). Not with `shading`.
+    pub waves: Option<String>,
 }
 
 /// How light falls on a material (`MaterialSpec::shading`).
@@ -149,7 +154,7 @@ impl MaterialSpec {
     /// What is wrong with it, if anything: a texture or wood the client does not have.
     pub fn problems(&self) -> Vec<String> {
         let mut out = Vec::new();
-        for file in [&self.albedo, &self.normal, &self.arm]
+        for file in [&self.albedo, &self.normal, &self.arm, &self.waves]
             .into_iter()
             .flatten()
         {
@@ -188,6 +193,9 @@ impl MaterialSpec {
             } else if !(0.0..=1.0).contains(&shade) {
                 out.push(format!("shade {shade}: from 0 to 1"));
             }
+        }
+        if self.waves.is_some() && (self.shading.is_some() || self.opacity.is_some()) {
+            out.push("waves, and shading or opacity: moving water is drawn as it is lit".into());
         }
         if self.shading.is_some() && self.opacity.is_some() {
             out.push("shading and opacity: a see-through material is drawn as any other".into());
@@ -711,6 +719,30 @@ mod tests {
             ..default()
         };
         assert_eq!(spec.problems().len(), 2, "{:?}", spec.problems());
+    }
+
+    #[test]
+    fn moving_water_needs_its_field_and_is_lit_as_it_is() {
+        let spec = |shading, opacity| MaterialSpec {
+            waves: Some("textures/none_waves.png".into()),
+            shading,
+            opacity,
+            ..default()
+        };
+        assert_eq!(
+            spec(None, None).problems(),
+            ["no texture textures/none_waves.png"]
+        );
+        for wrong in [spec(Some(Shading::Toon), None), spec(None, Some(0.5))] {
+            assert!(
+                wrong
+                    .problems()
+                    .iter()
+                    .any(|p| p.starts_with("waves, and shading")),
+                "{:?}",
+                wrong.problems()
+            );
+        }
     }
 
     #[test]

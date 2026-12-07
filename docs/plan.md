@@ -2564,6 +2564,16 @@ emblems, tallies and seat boards on the margin. Every picture board may say it, 
   in `last_move.rs`) stands at the picture's height, so on a position beside a sunk picture it is
   under the top. No look has such a position yet.
 
+### Water that moves near its shore (2026-12-06)
+
+A map's seas were still. A material's `waves` (format 34) names a grayscale picture over the
+mesh's own texture coordinates: white at a shore, fading to black as far out as the waves reach.
+Its twin (`waves::WavesMaterial`, registered by `Toons::add` as the toon and flame ones are) is
+the `StandardMaterial` lit as any other, its color lightened towards a pale foam along narrow
+crests, 2.5 across the reach, each taking four seconds to come in as far as the next, faintest
+far out; a slow swell along the shore keeps them from being copies of the coast. The game's own
+script makes the picture, as it makes the map's: the client knows nothing of seas.
+
 ### After that
 
 - The rest of a game: clocks, undo and take-back requests, draw offers, replay by itself and analysis;
