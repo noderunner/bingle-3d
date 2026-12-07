@@ -1,13 +1,14 @@
 //! The last move at a table of three or more seats, marked on the board in the paint of the seat
 //! that played it (Bingle's `docs/ui.md`, *The last move in a seat's paint*, which this follows):
 //! each square it touched tinted, a darker shade where a piece started and a lighter one where it
-//! passed, went or was placed, so it shows round what stands there. A board of points or areas
-//! has a ring there instead, in the same shades. Nothing numbers it. The table decides which move and
+//! passed, went or was placed, so it shows round what stands there. A board of points has a ring
+//! there instead, in the same shades; a picture's areas have no mark. Nothing numbers it. The table decides which move and
 //! which squares (`Table::last_marks`: the last played on the board, from what the moves say,
 //! not from comparing positions); this draws them.
 //!
 //! Where the table does not paint it (a table of two, or moves not read), the board's own ring
-//! marks the last move, as it always did (`Table::marks_last_move`). It is never picked.
+//! marks the last move, as it always did (`Table::marks_last_move`), but on a picture's areas.
+//! It is never picked.
 
 use std::collections::HashMap;
 
@@ -119,8 +120,11 @@ fn show(
     let look = appearances.for_game(&table.info.id);
     let layout = Layout::of(&table.info.board, look);
     let paint = paint_of(table, &appearances, marks.seat);
-    // A square or a hexagon is tinted whole; a point or an area has a ring.
+    // A square or a hexagon is tinted whole; a point or a cell of another shape has a ring. A
+    // picture's areas have nothing: a ring round where units came from and went to says nothing
+    // their places do not.
     let (mark, tinted) = match Surface::of(&table.info.board, look) {
+        Surface::Areas => return,
         Surface::Cells(shape @ (CellShape::Square | CellShape::Hexagon))
         | Surface::Table(shape @ (CellShape::Square | CellShape::Hexagon)) => {
             (meshes.add(shape.flat(footing.pitch * CELL_SCALE)), true)

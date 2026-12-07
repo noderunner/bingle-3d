@@ -2560,9 +2560,9 @@ board's material. The picture, its areas and the pieces on them are as much lowe
 a position the look gives no area stays on the top beside it (`Kit::raised`), and so do the
 emblems, tallies and seat boards on the margin. Every picture board may say it, of any size.
 
-- **Not done**: what is drawn from `Footing` alone (arrows, a battle's dice, the last move's ring
-  in `last_move.rs`) stands at the picture's height, so on a position beside a sunk picture it is
-  under the top. No look has such a position yet.
+- **Not done**: what is drawn from `Footing` alone (arrows, a battle's dice) stands at the
+  picture's height, so on a position beside a sunk picture it is under the top. No look has such
+  a position yet.
 
 ### Water that moves near its shore (2026-12-06)
 
@@ -2573,6 +2573,17 @@ the `StandardMaterial` lit as any other, its color lightened towards a pale foam
 crests, 2.5 across the reach, each taking four seconds to come in as far as the next, faintest
 far out; a slow swell along the shore keeps them from being copies of the coast. The game's own
 script makes the picture, as it makes the map's: the client knows nothing of seas.
+
+### No ring for the last move on a map, and every action on the panel (2026-12-07)
+
+- **A picture's areas have no last-move mark**: neither the board's own ring nor the rings in the
+  seat's paint (`last_move.rs`). Round where units came from and went to, in a picture's middle,
+  a ring said nothing their places did not and looked out of place. Boards of cells and points
+  keep theirs.
+- **Every action open that no icon stands for is a tile on the action panel**, even where a click
+  on the board would make it (`Turn::choices` leaves those out of the game's panel, as a button
+  that repeats a click): an ability whose places nothing else goes to was on neither, and could
+  be found only by clicking the place. Not the choice *Submit* makes.
 
 ### After that
 

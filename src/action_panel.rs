@@ -12,8 +12,8 @@
 //!   selections open it is faint, and a click does nothing.
 //! - **An icon with no picture** is the choices themselves, side by side on the panel, each the
 //!   picture of the piece it stands for (`ActionIcon::pieces` where its selections name none).
-//! - **Anything else the turn offers as a choice** that no icon stands for (an ability of a card,
-//!   Pass) is a tile with the action's label.
+//! - **Any other choice open** that no icon stands for (an ability of a card, Pass) is a tile with
+//!   the action's label, even where a click on the board would make it for the player.
 //! - **Submit**, last, is the one way a move is sent, as Enter is: a tile there whenever the
 //!   move may be sent as it is, or ended by one choice (`Turn::can_play`, *Play*). That choice
 //!   may be one the look says ends the turn (`[action_panel] submit`: Done), which is then no
@@ -293,11 +293,14 @@ pub fn shown(
             note: String::new(),
         });
     }
-    let offered = turn.map(Turn::panel_choices).unwrap_or_default();
+    // Every action open that no icon stands for, even where a click on the board would make it
+    // (an ability whose places are all its own): what may be done is on the panel. Not the one
+    // *Submit* makes.
+    let ending = turn.and_then(Turn::ending_choice);
     let tiles = distinct(
         rest.iter()
             .map(|(_, g)| *g)
-            .filter(|g| g.kind == "action" && offered.contains(g)),
+            .filter(|g| g.kind == "action" && Some(*g) != ending.as_ref()),
     );
     for g in tiles {
         let (label, hint) = said(info, &g.value, || {
@@ -1091,6 +1094,40 @@ mod tests {
         assert_eq!(s[6].press, Press::Make(act("pass")));
         assert!(shown.row.is_empty());
         assert!(s.iter().all(|s| !s.on));
+    }
+
+    #[test]
+    fn an_ability_whose_places_a_click_would_choose_is_still_a_tile() {
+        // A storm may fall only where nothing else goes: a click there would make it, so the
+        // game's panel offers no button for it, but the action panel shows it.
+        let pos = Gesture::pos;
+        let mut turn = Turn::new(1);
+        turn.answered(Selections {
+            seat: 1,
+            ply: 4,
+            made: vec![],
+            options: vec![
+                sel(
+                    "go",
+                    Some("worker"),
+                    vec![pos("a"), Gesture::piece("worker"), pos("b")],
+                ),
+                sel("storm", None, vec![act("storm"), pos("e")]),
+                sel("storm", None, vec![act("storm"), pos("f")]),
+            ],
+            complete: false,
+            may_end: false,
+            state: None,
+        });
+        assert!(!turn.panel_choices().contains(&act("storm")));
+        let shown = show(Some(&turn), None);
+        let storm = shown
+            .slots
+            .iter()
+            .find(|s| s.key == Key::Choice("storm".into()))
+            .expect("a tile for the storm");
+        assert_eq!(storm.press, Press::Make(act("storm")));
+        assert_eq!(storm.aims, set(&["e", "f"]));
     }
 
     #[test]

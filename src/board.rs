@@ -3756,20 +3756,24 @@ fn build_board(
         shade_goals(commands, tools, root, table, layout, shape, &strips);
     }
 
-    let mark = tools.materials.add(StandardMaterial {
-        base_color: Color::srgb(0.98, 0.84, 0.30),
-        emissive: LinearRgba::rgb(0.6, 0.45, 0.1),
-        ..default()
-    });
-    commands.spawn((
-        Name::new("Last move"),
-        LastMoveMark,
-        Mesh3d(tools.meshes.add(Torus::new(pitch * 0.40, pitch * 0.47))),
-        MeshMaterial3d(mark),
-        Transform::default(),
-        Visibility::Hidden,
-        ChildOf(root),
-    ));
+    // The last move's ring, but on a picture's areas: there a ring round where units came from
+    // and went to says nothing their places do not.
+    if surface != Surface::Areas {
+        let mark = tools.materials.add(StandardMaterial {
+            base_color: Color::srgb(0.98, 0.84, 0.30),
+            emissive: LinearRgba::rgb(0.6, 0.45, 0.1),
+            ..default()
+        });
+        commands.spawn((
+            Name::new("Last move"),
+            LastMoveMark,
+            Mesh3d(tools.meshes.add(Torus::new(pitch * 0.40, pitch * 0.47))),
+            MeshMaterial3d(mark),
+            Transform::default(),
+            Visibility::Hidden,
+            ChildOf(root),
+        ));
+    }
 
     // Each kind of piece the game's appearance gives a model is drawn as that; any other as the
     // generic stone.
@@ -15704,6 +15708,32 @@ tint = [0.7, 0.6, 0.4]
                     > crate::camera::OrbitCamera::radius_to_frame(Vec2::splat(MAX_SIZE)),
                 "framed from farther back than any board of cells"
             );
+        }
+
+        #[test]
+        fn a_pictures_areas_have_no_ring_for_the_last_move_and_a_board_of_points_has() {
+            let cells: &[(&str, &[(&str, &str)])] = &[("hook", &[("stone", "white")])];
+            let mut table = map_table(&["hook", "isles"], cells);
+            table.last_move = Some("hook".into());
+            let mut pictured = with_map_look();
+            pictured.world_mut().resource_mut::<WatchStatus>().table = Some(table.clone());
+            pictured.update();
+            assert!(named(&mut pictured, "Last move").is_empty());
+            // The same board without the look's picture: its points, the last one ringed.
+            let mut plain = app();
+            plain.world_mut().resource_mut::<WatchStatus>().table = Some(table);
+            plain.update();
+            // Built, then shown.
+            plain
+                .world_mut()
+                .resource_mut::<WatchStatus>()
+                .set_changed();
+            plain.update();
+            let mut rings = plain
+                .world_mut()
+                .query_filtered::<&Visibility, With<LastMoveMark>>();
+            let shown: Vec<&Visibility> = rings.iter(plain.world()).collect();
+            assert_eq!(shown, [&Visibility::Inherited]);
         }
 
         #[test]
