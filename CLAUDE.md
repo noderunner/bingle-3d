@@ -443,6 +443,14 @@ A game's own rules and its players' words keep their terms.
   (`play::Choice`), those that may be chosen glow, the one chosen is lifted, and they travel
   over the board as the cards change hands. `dealt`, `reach`, `stamps`, `grid`, `places` and
   `reaches` (what the camera frames, `board.rs`) have no Bevy in them; no card is named.
+- `src/bag_tray.rs`: a tray the bag stands on, for a game whose look's `[bag]` has a `tray`
+  (format 31): a model of the look's own beside the board where the bag would stand alone, the
+  bag in its middle at the look's `bag_size`, a piece of each kind the bag holds lying in its
+  socket (the look's `sockets`, in the model's metres), and how many of it the bag holds
+  engraved beside it (`Position::view_supply_of`, the view's `supply`; `TrayCount`, cut again
+  as it changes). `board.rs` lays it (`lay_tray`, `Kit::bag` the bag's mouth on it); `centred`
+  has no Bevy systems in it. Which kinds, where, and what is carved between them, are the
+  look's.
 - `src/trays.rs`: a tray in front of each seat for a game that counts what each captures
   (`GameInfo.counters` with a `max`: a square for each capture wanted; the counts are the
   position's `reserves`). `grid`, `places` and `fill` have no Bevy in them: `fill` says which

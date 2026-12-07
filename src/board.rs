@@ -4022,14 +4022,22 @@ fn build_board(
     }
     // The bag the pieces are drawn from, just off the board's side to the first seat's left,
     // where the supply there leaves room, or beyond it: the bow of its drawstring towards the
-    // first seat.
+    // first seat. Where the look has a tray for it (`bag_tray.rs`), the tray stands there and
+    // the bag in its middle, smaller.
+    let mut tray_node = None;
     let bag = bag_look.map(|said| {
         let scale = pitch / PITCH;
         let (low, high) = assets::model_bounds(&said.model).unwrap_or((
             Vec3::new(-0.058, 0.0, -0.058),
             Vec3::new(0.058, 0.099, 0.058),
         ));
-        let radius = low.xz().abs().max(high.xz().abs()).max_element() * scale;
+        let tray = said.tray.as_ref().map(|t| {
+            let bounds = assets::model_bounds(&t.model)
+                .unwrap_or((Vec3::new(-0.08, 0.0, -0.08), Vec3::new(0.08, 0.01, 0.08)));
+            (t, bounds)
+        });
+        let (out_low, out_high) = tray.map_or((low, high), |(_, bounds)| bounds);
+        let radius = out_low.xz().abs().max(out_high.xz().abs()).max_element() * scale;
         let side = edge
             .iter()
             .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), p| {
@@ -4040,7 +4048,7 @@ fn build_board(
         left = left.max(-at.x + radius);
         along_left.push((at.y - radius, at.y + radius));
         taken.push(Rect::from_center_half_size(at, Vec2::splat(radius)));
-        let mut part = |index: usize, name: &str| {
+        let mut part = |model: &str, index: usize, name: &str| {
             let spec = tools
                 .look
                 .and_then(|l| l.materials.get(name))
@@ -4051,19 +4059,49 @@ fn build_board(
                     mesh: 0,
                     primitive: index,
                 }
-                .from_asset(assets::path(&said.model)),
+                .from_asset(assets::path(model)),
             );
             (Mesh3d(mesh), MeshMaterial3d(tools.material(&spec)))
         };
-        let (cloth, cord) = (part(0, &said.material), part(1, &said.cord));
+        // The tray: a node on the table where it stands, its parts the model's, at the board's
+        // scale, its foot on the table.
+        let (on, size) = match tray {
+            Some((t, (tray_low, tray_high))) => {
+                let node = commands
+                    .spawn((
+                        Name::new("Bag's tray"),
+                        Transform::from_xyz(at.x, 0.0, at.y),
+                        Visibility::default(),
+                        ChildOf(root),
+                    ))
+                    .id();
+                for (index, name) in t.parts.iter().enumerate() {
+                    commands.spawn((
+                        Name::new(format!("Bag's tray: {name}")),
+                        part(&t.model, index, name),
+                        Transform::from_xyz(0.0, -tray_low.y * scale, 0.0)
+                            .with_scale(Vec3::splat(scale)),
+                        ChildOf(node),
+                    ));
+                }
+                tray_node = Some((node, t, (tray_high.y - tray_low.y) * scale));
+                ((tray_high.y - tray_low.y) * scale, t.bag_size)
+            }
+            None => (0.0, 1.0),
+        };
+        let (cloth, cord) = (
+            part(&said.model, 0, &said.material),
+            part(&said.model, 1, &said.cord),
+        );
+        let by = scale * size;
         commands.spawn((
             Name::new("Bag"),
             cloth,
-            Transform::from_xyz(at.x, -low.y * scale, at.y).with_scale(Vec3::splat(scale)),
+            Transform::from_xyz(at.x, on - low.y * by, at.y).with_scale(Vec3::splat(by)),
             ChildOf(root),
             children![cord],
         ));
-        Vec3::new(at.x, (high.y - low.y) * scale, at.y)
+        Vec3::new(at.x, on + (high.y - low.y) * by, at.y)
     });
     // The bowl of fences both seats take from, at the first seat's left hand, for a game whose
     // look has fences.
@@ -4508,7 +4546,58 @@ fn build_board(
             }
         }
     }
+    // A piece of each kind lying in its socket on the bag's tray, and how many of it the bag
+    // holds engraved beside it (`bag_tray.rs`).
+    if let Some((node, said, top)) = tray_node {
+        let mut cut = crate::coordinates::engraving(tools.server);
+        if let Some([r, g, b]) = said.cut {
+            cut.base_color = Color::srgb(r, g, b);
+        }
+        let ink = tools.materials.add(cut);
+        lay_tray(commands, &kit, said, node, top, &ink);
+    }
     (root, kit)
+}
+
+/// Lays what is on the bag's tray, under its node: a piece of each socket's kind lying on the
+/// socket's floor, and where how many of that kind the bag holds is engraved (in `ink`, just
+/// over the tray's top at `top`; `bag_tray::count` cuts it). Places are the tray model's own
+/// metres, at the board's scale.
+fn lay_tray(
+    commands: &mut Commands,
+    kit: &Kit,
+    said: &appearance::BagTrayLook,
+    node: Entity,
+    top: f32,
+    ink: &Handle<StandardMaterial>,
+) {
+    let scale = kit.scale;
+    for socket in &said.sockets {
+        let [x, z] = socket.at;
+        if let Some(kind) = kit.pieces.get(&socket.piece) {
+            commands.spawn((
+                Name::new(format!("Tray's {}", socket.piece)),
+                Mesh3d(kind.mesh.clone()),
+                MeshMaterial3d(kit.wears(kind, "")),
+                Transform::from_xyz(x * scale, (said.floor - kind.foot) * scale, z * scale)
+                    .with_scale(Vec3::splat(kit.drawn(kind))),
+                OfKind(socket.piece.clone()),
+                ChildOf(node),
+            ));
+        }
+        let [x, z] = socket.count;
+        commands.spawn((
+            Name::new(format!("Tray's count of {}", socket.piece)),
+            crate::bag_tray::TrayCount {
+                piece: socket.piece.clone(),
+            },
+            MeshMaterial3d(ink.clone()),
+            Transform::from_xyz(x * scale, top + NUMBER_OVER, z * scale)
+                .with_scale(Vec3::splat(said.figures * scale)),
+            Visibility::default(),
+            ChildOf(node),
+        ));
+    }
 }
 
 /// A seat's emblem as what lies beside it is laid: its node, whose it is, where it is on the
@@ -13609,6 +13698,90 @@ tint = [0.1, 0.2, 0.6]
             assert!(look.problems().is_empty(), "{:?}", look.problems());
             app.insert_resource(Appearances(vec![look]));
             app
+        }
+
+        #[test]
+        fn a_bag_on_its_tray_stands_in_the_middle_with_each_kind_in_a_socket_and_counted() {
+            use crate::net::api::PieceDef;
+            let mut app = app();
+            app.add_plugins(crate::bag_tray::BagTrayPlugin);
+            let look = Appearance::parse(
+                r#"
+games = ["t-bag"]
+
+[pieces.ember]
+model = "models/disc_large.glb"
+
+[bag]
+material = "cloth"
+cord = "cloth"
+
+[bag.tray]
+model = "models/bowl.glb"
+parts = ["cloth"]
+floor = 0.003
+sockets = [{ piece = "ember", at = [0.05, 0.0], count = [0.08, 0.0] }]
+
+[materials.cloth]
+tint = [0.7, 0.6, 0.4]
+"#,
+            )
+            .unwrap();
+            assert!(look.problems().is_empty(), "{:?}", look.problems());
+            app.insert_resource(Appearances(vec![look]));
+            let mut table = grid_table("t-bag", &[]);
+            table.info.pieces = vec![PieceDef {
+                id: "ember".into(),
+                pool: "ember".into(),
+                ..Default::default()
+            }];
+            table.info.reserves = [("ember".to_string(), 0)].into();
+            table.state.state.ext = serde_json::json!({ "view": { "supply": [{ "piece": "ember", "color": "red", "count": 17 }] } });
+            app.world_mut().resource_mut::<WatchStatus>().table = Some(table);
+            app.update();
+            app.update();
+            let named = |app: &mut App, name: &str| {
+                let mut q = app.world_mut().query::<(&Name, &Transform)>();
+                q.iter(app.world())
+                    .find(|(n, _)| n.as_str() == name)
+                    .map(|(_, t)| *t)
+                    .unwrap_or_else(|| panic!("no {name}"))
+            };
+            let tray = named(&mut app, "Bag's tray");
+            let bag = named(&mut app, "Bag");
+            assert!(tray.translation.x < -0.04, "beside the board: {tray:?}");
+            // The bag in its middle, on its top, half its size.
+            assert!(bag.translation.xz().distance(tray.translation.xz()) < 1e-5);
+            assert!(bag.translation.y > 0.0);
+            let scale = named(&mut app, "Bag's tray: cloth").scale.x;
+            assert!((bag.scale.x - scale * 0.5).abs() < 1e-5, "{bag:?}");
+            // The ember in its socket (the tray's children are placed from its middle), and its
+            // count beside it, cut with what the bag holds.
+            let ember = named(&mut app, "Tray's ember");
+            assert!(
+                ember
+                    .translation
+                    .xz()
+                    .distance(Vec2::new(0.05 * scale, 0.0))
+                    < 1e-5,
+                "{ember:?}"
+            );
+            let count = named(&mut app, "Tray's count of ember");
+            assert!(
+                count
+                    .translation
+                    .xz()
+                    .distance(Vec2::new(0.08 * scale, 0.0))
+                    < 1e-5
+            );
+            let mut counts = app
+                .world_mut()
+                .query::<(&crate::bag_tray::TrayCount, &crate::bag_tray::Cut)>();
+            let cut: Vec<_> = counts
+                .iter(app.world())
+                .map(|(c, n)| (c.piece.clone(), n.0))
+                .collect();
+            assert_eq!(cut, [("ember".to_string(), 17)]);
         }
 
         #[test]
