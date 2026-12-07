@@ -17,7 +17,8 @@
 //! - **Submit**, last, is the one way a move is sent, as Enter is: a tile there whenever the
 //!   move may be sent as it is, or ended by one choice (`Turn::can_play`, *Play*). That choice
 //!   may be one the look says ends the turn (`[action_panel] submit`: Done), which is then no
-//!   tile of its own: *Submit* makes it, and sends the move once the server says it is whole.
+//!   tile of its own: *Submit* makes it, called as the game calls it, and sends the move once
+//!   the server says it is whole.
 //! - **The pointer over an icon** rims it in the paint of the seat being played and lights, on
 //!   the board, the positions its selections go to next ([`PanelAim`], which `board.rs` lights);
 //!   the card of words beside the pointer says the action's label and what it does (its
@@ -315,12 +316,18 @@ pub fn shown(
             note: String::new(),
         });
     }
-    if turn.is_some_and(Turn::can_play) {
+    if let Some(turn) = turn.filter(|t| t.can_play()) {
+        // Called what it makes where that is a choice that ends the turn (Done).
+        let (label, hint) = turn
+            .ending_choice()
+            .filter(|g| !turn.can_send() && turn.submit.contains(&g.value))
+            .map(|g| said(info, &g.value, || capital(&g.value)))
+            .unwrap_or_else(|| (SUBMIT.into(), SUBMIT_HINT.into()));
         out.slots.push(Slot {
             key: Key::Submit,
             picture: None,
-            label: SUBMIT.into(),
-            hint: SUBMIT_HINT.into(),
+            label,
+            hint,
             press: Press::Submit,
             on: false,
             aims: BTreeSet::new(),
@@ -488,19 +495,26 @@ fn forget(watching: Res<WatchStatus>, mut opened: ResMut<Opened>) {
 
 /// Tells the turn which actions the icon opened stands for, so that a click on the board that
 /// could begin several selections begins one of theirs (move chosen, a click on an area where a
-/// tower could also be built moves from it).
-fn prefer(mut watching: ResMut<WatchStatus>, opened: Res<Opened>, appearances: Res<Appearances>) {
+/// tower could also be built moves from it). The board lights again by it (`PanelAim`): with
+/// moves chosen, the pieces they move glow in place of where they stand (`picks.rs`).
+fn prefer(
+    mut watching: ResMut<WatchStatus>,
+    opened: Res<Opened>,
+    appearances: Res<Appearances>,
+    mut lit: ResMut<PanelAim>,
+) {
     let wanted = (|| {
         let table = watching.table.as_ref()?;
         let look = panel_of(&appearances, &table.info.id)?;
         Some(look.icons.get(opened.icon?)?.actions.clone())
     })()
     .unwrap_or_default();
-    // The turn reads it on the next click: nothing to draw again.
+    // The turn reads it on the next click; the board, by what it lights.
     if let Some(turn) = watching.bypass_change_detection().turn.as_mut()
         && turn.prefer != wanted
     {
         turn.prefer = wanted;
+        lit.set_changed();
     }
 }
 
@@ -972,12 +986,18 @@ mod tests {
         let plain = show(Some(&turn), None);
         assert!(labels(&plain.slots).contains(&"Pass"));
         assert!(!labels(&plain.slots).contains(&SUBMIT));
-        // The look says Pass ends the turn: it is Submit, last, and no tile of its own.
+        // The look says Pass ends the turn: it is Submit, last, called Pass, and no tile of
+        // its own.
         turn.submit = vec!["pass".into()];
         let ending = show(Some(&turn), None);
-        assert!(!labels(&ending.slots).contains(&"Pass"));
+        let named = labels(&ending.slots);
+        assert_eq!(
+            named.iter().filter(|l| **l == "Pass").count(),
+            1,
+            "{named:?}"
+        );
         let last = ending.slots.last().unwrap();
-        assert_eq!((last.label.as_str(), &last.press), (SUBMIT, &Press::Submit));
+        assert_eq!((last.label.as_str(), &last.press), ("Pass", &Press::Submit));
         assert_eq!(last.key, Key::Submit);
         // Nobody's turn here: no Submit.
         assert!(!labels(&show(None, None).slots).contains(&SUBMIT));

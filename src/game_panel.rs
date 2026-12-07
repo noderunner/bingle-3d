@@ -1016,13 +1016,16 @@ fn your_turn(
     } else {
         "Play"
     };
-    // Pieces glowing on the board, a click on one of which chooses whose they are (`picks.rs`).
+    // Pieces glowing red on the board, a click on one of which chooses whose they are
+    // (`picks.rs`). The seat's own glowing to be moved say nothing more than the game does.
     let picking = appearances
         .for_game(&table.info.id)
         .and_then(|l| l.action_panel.as_ref())
         .is_some_and(|look| {
             let mover = table.yours().map_or("", |s| s.color.as_str());
-            !crate::picks::picks(turn, look, mover).is_empty()
+            crate::picks::picks(turn, look, mover)
+                .iter()
+                .any(|p| !p.moves)
         });
     let hint = if picking && turn.stage == Stage::Choosing {
         PICK_HINT.to_string()

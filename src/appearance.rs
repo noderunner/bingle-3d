@@ -152,6 +152,10 @@
 //!   where its selection goes, which glows red; and the kinds of piece each action's selections
 //!   are against where they name none (`against`: by a selection's `action`). Without the
 //!   action there, any of the color's pieces.
+//! - `action_panel.moves`: the selections that move one of the seat's own pieces (by a
+//!   selection's `action`). Once the panel's icon for them is chosen, or while the move goes
+//!   on after one, each piece one may move glows in the seat's paint, in place of the positions
+//!   it moves from, and a click on it picks it up: where it may go is lit.
 //! - `action_panel.offer`: a sacrifice. The selections that offer up one of the seat's own
 //!   pieces where it stands (`choose`: by a selection's `action`, its piece at its `from`),
 //!   each made by a click on one of them, which glows; a piece offered stays on the board and
@@ -234,7 +238,8 @@ use crate::net::api::SeatDef;
 /// - 29: a tint's `glow` (2026-12-06): a client that reads only 28 would refuse the key.
 /// - 30: `[action_tray]` (2026-12-06): a client that reads only 29 would refuse the key.
 /// - 31: `[bag.tray]` (2026-12-06): a client that reads only 30 would refuse the key.
-pub const FORMAT: u32 = 31;
+/// - 32: an action panel's `moves` (2026-12-06): a client that reads only 31 would refuse the key.
+pub const FORMAT: u32 = 32;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -1076,6 +1081,12 @@ pub struct ActionPanelLook {
     pub against: BTreeMap<String, Vec<String>>,
     /// A sacrifice: the seat's own pieces offered up, then taken off the board together.
     pub offer: Option<OfferLook>,
+    /// The selections that move one of the seat's own pieces from where it stands to another
+    /// position, by a selection's `action`: once the panel's icon for them is chosen, or while
+    /// the move goes on after one, each piece one may move glows, and a click on it picks it up
+    /// (`picks.rs`).
+    #[serde(default)]
+    pub moves: Vec<String>,
 }
 
 /// A sacrifice (`picks.rs`, `play::Turn::offered`): the selections that offer up one of the
@@ -3731,6 +3742,20 @@ mod tests {
         );
         assert!(look.problems().is_empty(), "{:?}", look.problems());
         assert!(Appearance::parse("[action_panel.offer]\nchosen = []").is_err());
+    }
+
+    #[test]
+    fn an_action_panel_may_say_which_selections_move_a_piece() {
+        let look = Appearance::parse(
+            r#"format = 32
+            games = ["g"]
+            [action_panel]
+            moves = ["step", "hop"]"#,
+        )
+        .unwrap();
+        let panel = look.action_panel.as_ref().unwrap();
+        assert_eq!(panel.moves, ["step", "hop"]);
+        assert!(look.problems().is_empty(), "{:?}", look.problems());
     }
 
     /// A piece's picture is its color's where the look names one, and its own for any other.
