@@ -615,6 +615,17 @@ A game's own rules and its players' words keep their terms.
   (`board::lay_pen`), what stands there (`show_captives`, again only when it changes:
   `Floor`; `stand_captives`) and what is spread (`lay_pen_looked`). `lay` and `held` have no
   Bevy systems in them.
+- `src/track.rs`: a track cut into the board's margin, for a game whose look has `[track]`
+  (format 35): a round space sunk into the slab for each number of a view's list
+  (`Position::view_numbers`), the number engraved on its floor (with a rim, `tallies::Rim`),
+  and one more past them with the look's `end` piece lying in it. `row` finds where: along a
+  side of the margin, in the longest stretch what lies round the seats' emblems leaves free
+  (as far along its side as `[emblems] reach` says, else the base), the far side first, the
+  first space at the left as the player's side sees it, smaller where it must be. The board
+  lays it (`board::lay_track`) last, then the slab's top, cut round its spaces and the
+  picture's hollow (`slab::top_with_holes`, ear clipping); `mark` puts the marker, a dark
+  `highlight::Beacon` in the look's paint, on the `Space` the view says. Nothing of it is
+  `Pickable`; `row` has no Bevy systems in it.
 - `src/inscriptions.rs`: words written on things on the table, in the interface's typeface,
   any length and any letters (the engraved glyphs of `coordinates.rs` are figures and small
   letters): a camera draws a node of the words into an image for a few frames and goes, a few
@@ -631,7 +642,7 @@ A game's own rules and its players' words keep their terms.
   reading of it): **every number `PieceKit` keeps is the piece's as drawn, its size in it, and
   whatever puts a piece somewhere scales it by `Kit::drawn`**; never read a model's own
   numbers for a piece, or scale by `Kit::scale` alone. The board is one slab
-  (`src/slab.rs`: its outline, rounded rim, a hollow cut into its top (`top_around`, `hollow`), grid lines, and the shading of a goal's cells,
+  (`src/slab.rs`: its outline, rounded rim, a hollow cut into its top (`top_around`, `hollow`; several, `top_with_holes`), grid lines, and the shading of a goal's cells,
   geometry with no systems) with the cells cut into it (a slab for each board of a game on
   several side by side, the API's `boards`: Alice chess's two, set apart by `Layout::of`, all
   else keeping clear of the whole), or, for a game whose appearance says
@@ -865,7 +876,9 @@ A game's own rules and its players' words keep their terms.
   is given one, in that entity's own space (which must not be scaled): a line round the circle
   spilling outward (`Glow::beacon`, the ring) and tall streaks rising from it (the shader's
   beam, part 3), its paint made light by hue alone (`Beacon::light`), one pair of materials a
-  paint, drawn by `light_beacons` and taken away by `dim_beacons`.
+  paint, drawn by `light_beacons` and taken away by `dim_beacons`. A dark one (`Beacon::dark`)
+  is the same shapes as a shadow (`Glow::shadow`, the uniform's `part.z`): `AlphaMode::Multiply`,
+  what is behind it darkened towards its paint, which may then be black (a track's marker).
 - `src/portal.rs`: a portal that opens on a flat surface and closes again (`Portal`: an outline,
   when it opens and how long it stays; this module draws it, by a shader of our own,
   `src/portal/portal.wesl`, the surface inside darkened and a line of light round it, tuned by

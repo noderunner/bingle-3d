@@ -113,6 +113,7 @@ mod textures;
 mod tints;
 mod toggles;
 mod toon;
+mod track;
 mod trays;
 mod update;
 mod version;
@@ -416,6 +417,7 @@ fn main() -> AppExit {
                     slates::SlatesPlugin,
                     captives::CaptivesPlugin,
                     inscriptions::InscriptionsPlugin,
+                    track::TrackPlugin,
                 ),
             ),
             sounds::SoundsPlugin {

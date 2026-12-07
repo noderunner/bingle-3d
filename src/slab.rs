@@ -1,5 +1,6 @@
 //! The board as one piece of wood, as geometry: its outline round the cells, the slab with a
-//! rounded top edge (and a hollow cut into its top, for a picture that lies sunk in it), flat
+//! rounded top edge (and hollows cut into its top, for a picture that lies sunk in it and a row
+//! of round ones), flat
 //! cell shapes, and the shading laid over a cell along a goal's edge. No systems here;
 //! `board.rs` puts the meshes on the table and says what each is made of.
 //!
@@ -222,6 +223,166 @@ pub fn top_around(outline: &[(Vec2, Vec2)], rim: &Rim, hole: &[Vec2]) -> Mesh {
         }
     }
     b.mesh()
+}
+
+/// The slab's flat top, inside its rounded edge, round any number of holes cut in it (`holes`,
+/// outlines either way round, inside the top and apart from each other): a picture's hollow and
+/// a row of round ones (`track.rs`) together.
+pub fn top_with_holes(outline: &[(Vec2, Vec2)], rim: &Rim, holes: &[Vec<Vec2>]) -> Mesh {
+    let inner: Vec<Vec2> = outline.iter().map(|(p, n)| *p - *n * rim.radius).collect();
+    let (points, triangles) = triangulate(&inner, holes);
+    let mut b = Builder::default();
+    let at: Vec<u32> = points
+        .iter()
+        .map(|p| b.vertex(Vec3::new(p.x, rim.height, p.y), Vec3::Y))
+        .collect();
+    for [i, j, k] in triangles {
+        b.triangle(at[i], at[j], at[k]);
+    }
+    b.mesh()
+}
+
+/// A circle of `corners` corners round `centre`, counter-clockwise.
+pub fn circle(centre: Vec2, radius: f32, corners: usize) -> Vec<Vec2> {
+    (0..corners)
+        .map(|i| centre + Vec2::from_angle(i as f32 * TAU / corners as f32) * radius)
+        .collect()
+}
+
+/// Twice the area an outline closes, more than nothing where it runs counter-clockwise.
+fn twice_area(points: &[Vec2]) -> f32 {
+    (0..points.len())
+        .map(|i| points[i].perp_dot(points[(i + 1) % points.len()]))
+        .sum()
+}
+
+/// Triangles that cover `outer` but for `holes` (each outline either way round; the holes
+/// inside it and apart): the points, and each triangle as three of them. Each hole is joined to
+/// what is round it by a cut to its nearest point that crosses nothing, so the whole is one
+/// outline that runs round the holes too, whose ears are taken off one by one.
+pub fn triangulate(outer: &[Vec2], holes: &[Vec<Vec2>]) -> (Vec<Vec2>, Vec<[usize; 3]>) {
+    let mut points: Vec<Vec2> = Vec::new();
+    let mut take = |outline: &[Vec2], ccw: bool| -> Vec<usize> {
+        let first = points.len();
+        let mut ids: Vec<usize> = (first..first + outline.len()).collect();
+        points.extend_from_slice(outline);
+        if (twice_area(outline) > 0.0) != ccw {
+            ids.reverse();
+        }
+        ids
+    };
+    let mut ring = take(outer, true);
+    let mut rest: Vec<Vec<usize>> = holes
+        .iter()
+        .filter(|h| h.len() >= 3)
+        .map(|h| take(h, false))
+        .collect();
+    // The holes farthest along x first, each joined to the outline as it then is.
+    rest.sort_by(|a, b| {
+        let most = |h: &[usize]| h.iter().map(|&i| points[i].x).fold(f32::MIN, f32::max);
+        most(b).total_cmp(&most(a))
+    });
+    for n in 0..rest.len() {
+        let hole = rest[n].clone();
+        let m = (0..hole.len())
+            .max_by(|&a, &b| points[hole[a]].x.total_cmp(&points[hole[b]].x))
+            .unwrap_or(0);
+        let from = points[hole[m]];
+        // Every edge the cut must not cross: the outline's, this hole's and those still apart.
+        let edges: Vec<(Vec2, Vec2)> = std::iter::once(&ring)
+            .chain(rest[n..].iter())
+            .flat_map(|r| (0..r.len()).map(move |i| (r[i], r[(i + 1) % r.len()])))
+            .map(|(a, b)| (points[a], points[b]))
+            .collect();
+        let mut nearest: Vec<usize> = (0..ring.len()).collect();
+        nearest.sort_by(|&a, &b| {
+            points[ring[a]]
+                .distance_squared(from)
+                .total_cmp(&points[ring[b]].distance_squared(from))
+        });
+        let at = nearest.into_iter().find(|&k| {
+            let to = points[ring[k]];
+            let (before, after) = (
+                points[ring[(k + ring.len() - 1) % ring.len()]],
+                points[ring[(k + 1) % ring.len()]],
+            );
+            within_corner(before, to, after, from)
+                && !edges.iter().any(|&(a, b)| crosses(from, to, a, b))
+        });
+        let Some(k) = at else {
+            continue;
+        };
+        let back = ring[k];
+        let round: Vec<usize> = (0..=hole.len())
+            .map(|i| hole[(m + i) % hole.len()])
+            .collect();
+        ring.splice(k + 1..k + 1, round.into_iter().chain(std::iter::once(back)));
+    }
+    let triangles = clip_ears(&points, ring);
+    (points, triangles)
+}
+
+/// Whether `p` lies inside the corner at `at` of an outline running counter-clockwise from
+/// `before` to `after`: in the part of the plane the outline's inside takes at that corner.
+fn within_corner(before: Vec2, at: Vec2, after: Vec2, p: Vec2) -> bool {
+    let (a, b, d) = (before - at, after - at, p - at);
+    if b.perp_dot(a) >= 0.0 {
+        // A corner that turns left: between its two edges.
+        b.perp_dot(d) >= 0.0 && d.perp_dot(a) >= 0.0
+    } else {
+        // One that turns right: anywhere but between them on the outside.
+        !(a.perp_dot(d) > 0.0 && d.perp_dot(b) > 0.0)
+    }
+}
+
+/// Whether the segments `p`–`q` and `a`–`b` cross at a point inside both (meeting at an end is
+/// no crossing).
+fn crosses(p: Vec2, q: Vec2, a: Vec2, b: Vec2) -> bool {
+    let side = |o: Vec2, x: Vec2, y: Vec2| (x - o).perp_dot(y - o);
+    let (d1, d2) = (side(a, b, p), side(a, b, q));
+    let (d3, d4) = (side(p, q, a), side(p, q, b));
+    const EPS: f32 = 1e-12;
+    d1 * d2 < -EPS && d3 * d4 < -EPS
+}
+
+/// The triangles of an outline running counter-clockwise (its points by index, a point
+/// perhaps twice where a cut runs to a hole and back), taken off as ears: a corner turning left
+/// whose triangle holds no other point of it.
+fn clip_ears(points: &[Vec2], mut ring: Vec<usize>) -> Vec<[usize; 3]> {
+    let mut out = Vec::new();
+    let mut misses = 0;
+    let mut i = 0;
+    while ring.len() > 3 && misses < ring.len() {
+        let n = ring.len();
+        let (a, b, c) = (ring[(i + n - 1) % n], ring[i % n], ring[(i + 1) % n]);
+        let (pa, pb, pc) = (points[a], points[b], points[c]);
+        let left = (pb - pa).perp_dot(pc - pb) > 0.0;
+        let clear = left
+            && !ring.iter().any(|&o| {
+                let p = points[o];
+                p != pa && p != pb && p != pc && in_triangle(pa, pb, pc, p)
+            });
+        if clear {
+            out.push([a, b, c]);
+            ring.remove(i % n);
+            misses = 0;
+        } else {
+            i += 1;
+            misses += 1;
+        }
+        i %= ring.len();
+    }
+    if ring.len() == 3 {
+        out.push([ring[0], ring[1], ring[2]]);
+    }
+    out
+}
+
+/// Whether `p` lies in the triangle `a`, `b`, `c` (counter-clockwise), its edges included.
+fn in_triangle(a: Vec2, b: Vec2, c: Vec2, p: Vec2) -> bool {
+    (b - a).perp_dot(p - a) >= 0.0
+        && (c - b).perp_dot(p - b) >= 0.0
+        && (a - c).perp_dot(p - c) >= 0.0
 }
 
 /// The hollow cut into the slab's top along `hole` (either way round): its walls from `top`
@@ -530,6 +691,65 @@ mod tests {
                 ((b - a).perp_dot(c - a) / 2.0).abs()
             })
             .sum()
+    }
+
+    #[test]
+    fn a_top_round_many_holes_covers_all_of_it_but_them_and_nothing_twice() {
+        // A wide slab, a picture's hollow in its middle and a row of round holes in its margin,
+        // each either way round.
+        let outer: Vec<Vec2> = [(-0.6, -0.35), (0.6, -0.35), (0.6, 0.35), (-0.6, 0.35)]
+            .map(|(x, z)| Vec2::new(x, z))
+            .to_vec();
+        let mut holes: Vec<Vec<Vec2>> = vec![
+            [(-0.45, -0.22), (0.45, -0.22), (0.45, 0.22), (-0.45, 0.22)]
+                .map(|(x, z)| Vec2::new(x, z))
+                .to_vec(),
+        ];
+        for i in 0..9 {
+            let mut round = circle(Vec2::new(-0.4 + i as f32 * 0.036, -0.29), 0.015, 24);
+            if i % 2 == 1 {
+                round.reverse();
+            }
+            holes.push(round);
+        }
+        let (points, triangles) = triangulate(&outer, &holes);
+        let area = |t: &[usize; 3]| {
+            let [a, b, c] = t.map(|i| points[i]);
+            (b - a).perp_dot(c - a) / 2.0
+        };
+        let left: f32 = twice_area(&outer).abs() / 2.0
+            - holes.iter().map(|h| twice_area(h).abs() / 2.0).sum::<f32>();
+        let covered: f32 = triangles.iter().map(area).sum();
+        assert!(
+            triangles.iter().all(|t| area(t) > -1e-9),
+            "each counter-clockwise"
+        );
+        assert!((covered - left).abs() < 1e-5, "{covered} of {left}");
+        // None lies in a hole: each one's middle is outside every hole.
+        let inside = |h: &[Vec2], p: Vec2| {
+            let mut odd = false;
+            for i in 0..h.len() {
+                let (a, b) = (h[i], h[(i + 1) % h.len()]);
+                if (a.y > p.y) != (b.y > p.y) && p.x < a.x + (p.y - a.y) / (b.y - a.y) * (b.x - a.x)
+                {
+                    odd = !odd;
+                }
+            }
+            odd
+        };
+        for t in &triangles {
+            let middle = t.iter().map(|&i| points[i]).sum::<Vec2>() / 3.0;
+            assert!(holes.iter().all(|h| !inside(h, middle)), "{middle}");
+        }
+        // The mesh lies flat at the top's height.
+        let rim = Rim {
+            height: 0.03,
+            radius: 0.0,
+            steps: 1,
+        };
+        let outline: Vec<(Vec2, Vec2)> = outer.iter().map(|p| (*p, p.normalize())).collect();
+        let mesh = top_with_holes(&outline, &rim, &holes);
+        assert!(positions(&mesh).iter().all(|p| p.y == 0.03));
     }
 
     #[test]

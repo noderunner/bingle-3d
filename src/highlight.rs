@@ -16,7 +16,9 @@
 //! A seat's light (`Beacon`) is the same shader's work, in the seat's own paint: a line of
 //! light round a circle, spilling outward, and taller streaks rising from it into the air, each
 //! as tall as it likes. Whatever stands for a seat is given one while it is that seat's
-//! impulse (`emblems.rs`), and it is drawn and taken away here.
+//! impulse (`emblems.rs`), and it is drawn and taken away here. A dark one (`Beacon::dark`) is
+//! the same shapes as a shadow: what is behind them darkened towards its paint (a track's
+//! marker in black, `track.rs`), where light added would not show.
 //!
 //! The outline's geometry (`walk`, `ring`, `ribbon`) has no systems in it.
 
@@ -365,6 +367,9 @@ pub struct Beacon {
     /// How far out from its entity's middle the circle is, and how high the top it lies on.
     pub radius: f32,
     pub top: f32,
+    /// A shadow in place of light: what is behind it is darkened towards its paint, which may
+    /// then be black.
+    pub dark: bool,
 }
 
 /// How many corners a beacon's circle has.
@@ -381,9 +386,13 @@ const BEACON_LIGHT: f32 = 1.2;
 
 impl Beacon {
     /// The paint as light, linear: its strongest part `BEACON_LIGHT`, the others in
-    /// proportion, so a dark paint is as bright a light as a pale one and keeps its hue.
+    /// proportion, so a dark paint is as bright a light as a pale one and keeps its hue. A
+    /// dark beacon's is its paint as it is, what it darkens towards.
     pub fn light(&self) -> Vec4 {
         let c = self.paint.to_linear();
+        if self.dark {
+            return Vec4::new(c.red, c.green, c.blue, 1.0);
+        }
         let most = c.red.max(c.green).max(c.blue).max(1e-3);
         (Vec3::new(c.red, c.green, c.blue) / most * BEACON_LIGHT).extend(1.0)
     }
@@ -421,10 +430,13 @@ impl Beacon {
         ]
     }
 
-    /// Its paint by value, for its materials' cache.
-    fn key(&self) -> [u8; 3] {
+    /// Its paint by value, and whether it is dark, for its materials' cache.
+    fn key(&self) -> ([u8; 3], bool) {
         let c = self.paint.to_srgba();
-        [c.red, c.green, c.blue].map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8)
+        (
+            [c.red, c.green, c.blue].map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8),
+            self.dark,
+        )
     }
 }
 
@@ -525,6 +537,25 @@ impl Glow {
             part: Vec4::new(if streaks { 3.0 } else { 0.0 }, 0.65, 0.0, 0.0),
         }
     }
+
+    /// A dark beacon's line or streaks: a beacon's shapes as a shadow, darkening what is
+    /// behind them towards `paint` (linear) where a beacon's would light it.
+    pub fn shadow(streaks: bool, bloom: bool, paint: Vec4) -> Self {
+        let mut glow = Self::beacon(streaks, bloom, paint);
+        // Its line wider and its halo deeper: dark lines as thin as a light one's are lost on
+        // stone, where no bloom spreads them.
+        glow.ring = Vec4::new(1.4, 0.1, 0.24, 0.9);
+        glow.ring_motion.x = 0.5;
+        // Its streaks darker and twice as wide, and the dark round their foot deeper.
+        glow.ribbon = Vec4::new(glow.ribbon.x * 1.6, 1.3, glow.ribbon.z, 0.32);
+        glow.part.z = 1.0;
+        glow
+    }
+
+    /// Whether it darkens what is behind it (`shadow`) rather than lighting it.
+    pub fn darkens(&self) -> bool {
+        self.part.z > 0.5
+    }
 }
 
 impl Material for GlowMaterial {
@@ -533,7 +564,11 @@ impl Material for GlowMaterial {
     }
 
     fn alpha_mode(&self) -> AlphaMode {
-        AlphaMode::Add
+        if self.glow.darkens() {
+            AlphaMode::Multiply
+        } else {
+            AlphaMode::Add
+        }
     }
 
     fn enable_prepass() -> bool {
@@ -562,9 +597,13 @@ impl Material for GlowMaterial {
 struct Effects {
     glow: Option<[[[Handle<GlowMaterial>; 2]; 2]; 2]>,
     meshes: HashMap<OutlineKey, [Handle<Mesh>; 2]>,
-    /// Each paint's beacon so far: its light, and its line's material and its streaks'.
-    beacons: HashMap<[u8; 3], (Vec4, [Handle<GlowMaterial>; 2])>,
+    /// Each paint's beacon so far, light or dark: its light, and its line's material and its
+    /// streaks'.
+    beacons: HashMap<([u8; 3], bool), BeaconMaterials>,
 }
+
+/// A beacon's light, and its line's material and its streaks'.
+type BeaconMaterials = (Vec4, [Handle<GlowMaterial>; 2]);
 
 /// Each kind of outline the glow is tuned for, in the order of `Effects::glow`.
 const TRACES: [Trace; 2] = [Trace::Space, Trace::Point];
@@ -596,10 +635,10 @@ fn tune(
     if !fresh && !bloom.is_changed() {
         return;
     }
-    for (light, pair) in effects.beacons.values() {
+    for ((_, dark), (light, pair)) in &effects.beacons {
         for (streaks, handle) in [false, true].into_iter().zip(pair) {
             if let Some(mut m) = materials.get_mut(handle) {
-                m.glow = Glow::beacon(streaks, bloom.0, *light);
+                m.glow = beacon_glow(streaks, bloom.0, *light, *dark);
             }
         }
     }
@@ -720,6 +759,15 @@ fn light(
 #[derive(Component)]
 struct BeaconPart;
 
+/// A beacon's line or streaks, light or dark.
+fn beacon_glow(streaks: bool, bloom: bool, light: Vec4, dark: bool) -> Glow {
+    if dark {
+        Glow::shadow(streaks, bloom, light)
+    } else {
+        Glow::beacon(streaks, bloom, light)
+    }
+}
+
 /// Takes away what was drawn of a beacon that is no more.
 fn dim_beacons(
     mut commands: Commands,
@@ -759,7 +807,7 @@ fn light_beacons(
         let (_, pair) = effects.beacons.entry(beacon.key()).or_insert_with(|| {
             let made = [false, true].map(|streaks| {
                 materials.add(GlowMaterial {
-                    glow: Glow::beacon(streaks, bloom.0, light),
+                    glow: beacon_glow(streaks, bloom.0, light, beacon.dark),
                 })
             });
             (light, made)
@@ -980,6 +1028,7 @@ mod tests {
             paint: Color::srgb(0.2, 0.6, 0.3),
             radius: 0.05,
             top: 0.03,
+            dark: false,
         }
     }
 
@@ -1107,6 +1156,24 @@ mod tests {
         let again = beacon_parts(&mut app);
         assert_eq!(again.len(), 2);
         assert_eq!(glows(&app, &again)[0].color, red.light());
+        // A dark one, black: a shadow of the same shapes, darkening towards black what is
+        // behind it, apart from any light one.
+        let black = Beacon {
+            paint: Color::BLACK,
+            dark: true,
+            ..beacon()
+        };
+        app.world_mut().entity_mut(seat).insert(black);
+        app.update();
+        let shadow = beacon_parts(&mut app);
+        let materials = app.world().resource::<Assets<GlowMaterial>>();
+        for handle in &shadow {
+            let m = materials.get(handle).unwrap();
+            assert!(m.glow.darkens());
+            assert_eq!(m.alpha_mode(), AlphaMode::Multiply);
+            assert_eq!(m.glow.color, Vec4::new(0.0, 0.0, 0.0, 1.0));
+        }
+        assert!(materials.get(&again[0]).unwrap().alpha_mode() == AlphaMode::Add);
         app.world_mut().entity_mut(seat).remove::<Beacon>();
         app.update();
         assert!(beacon_parts(&mut app).is_empty());

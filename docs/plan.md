@@ -2585,6 +2585,21 @@ script makes the picture, as it makes the map's: the client knows nothing of sea
   that repeats a click): an ability whose places nothing else goes to was on neither, and could
   be found only by clicking the place. Not the choice *Submit* makes.
 
+### A track cut into the margin (2026-12-07)
+
+A game's track of steps (what each costs, and a marker on the one reached) was only words in the
+panel. A look's `[track]` (format 35) cuts it into the slab: a round space for each number of a
+list in the view, the number engraved on its floor with a line round it, and one more past them
+with a piece of the look lying in it (the end). Where it goes is the client's (`track::row`):
+along a side of the margin, in the longest stretch left free by what lies round the seats'
+emblems (`[emblems] reach`, how far along its side), the far side first, smaller where the
+stretch or the margin is; the slab's top is then cut round the spaces and the picture's hollow
+together (`slab::top_with_holes`, a small ear clipping: no crate). The marker is a seat's light
+in the look's paint made a shadow (`Beacon::dark`, multiplied), so it may be black.
+
+- **Not done**: a track on a board of several slabs, or with no free stretch (it is then not
+  laid); the marker moving from one space to the next (it is there at once).
+
 ### After that
 
 - The rest of a game: clocks, undo and take-back requests, draw offers, replay by itself and analysis;

@@ -1571,6 +1571,15 @@ impl Position {
         self.ext["view"][map][key].as_i64()
     }
 
+    /// The numbers the view lists under a name in a map of its own (`ext.view.<map>.<key>`: what
+    /// each step of a track costs), in its order; empty where it lists none.
+    pub fn view_numbers(&self, map: &str, key: &str) -> Vec<i64> {
+        self.ext["view"][map][key]
+            .as_array()
+            .map(|all| all.iter().filter_map(serde_json::Value::as_i64).collect())
+            .unwrap_or_default()
+    }
+
     /// What the view says of seat `seat`'s kind of piece `piece`, in a list of its own
     /// (`ext.view.seats.<seat>.<list>`, each entry by its `id`): its field `field`, in words (a
     /// number written out). None where it does not say.
