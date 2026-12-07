@@ -1,6 +1,6 @@
 //! The board as one piece of wood, as geometry: its outline round the cells, the slab with a
-//! rounded top edge (and hollows cut into its top, for a picture that lies sunk in it and a row
-//! of round ones), flat
+//! rounded top edge (and hollows cut into its top, for a picture that lies sunk in it, its lip
+//! and corners rounded where a look asks, and a row of round ones), flat
 //! cell shapes, and the shading laid over a cell along a goal's edge. No systems here;
 //! `board.rs` puts the meshes on the table and says what each is made of.
 //!
@@ -415,6 +415,121 @@ pub fn hollow(hole: &[Vec2], top: f32, floor: f32) -> Mesh {
     b.mesh()
 }
 
+/// A hollow like [`hollow`] with its edges rounded: its outline (`hole`, convex, either way
+/// round) with each corner turned on a radius of `corner` in plan, and its lip, where the top
+/// meets its walls, rounded over `round` (no more than how deep it is), its walls down to
+/// `floor`, then its floor. With the outline the slab's top is to be cut round: the hollow's,
+/// grown by the lip. Each ring of the lip is the same few points of a core (the outline drawn
+/// in by `corner`) grown by as much, so all have their points and normals alike.
+pub fn rounded_hollow(
+    hole: &[Vec2],
+    corner: f32,
+    round: f32,
+    (top, floor): (f32, f32),
+    steps: usize,
+) -> (Mesh, Vec<Vec2>) {
+    let hull = hull(hole);
+    let core = drawn_in(&hull, corner);
+    let round = round.clamp(0.0, top - floor);
+    let steps = steps.max(1);
+    let mut b = Builder::default();
+    let mut rings: Vec<Vec<u32>> = Vec::new();
+    // Down the lip from the top, a quarter round, then the foot of the wall.
+    let mut cut = Vec::new();
+    for k in 0..=steps + 1 {
+        let (out, y, up, along) = if k <= steps {
+            let t = k as f32 / steps as f32 * FRAC_PI_2;
+            (
+                corner + round * (1.0 - t.sin()),
+                top - round * (1.0 - t.cos()),
+                t.cos(),
+                t.sin(),
+            )
+        } else {
+            (corner, floor, 0.0, 1.0)
+        };
+        let ring = around(&core, out, steps);
+        if k == 0 {
+            cut = ring.iter().map(|(p, _)| *p).collect();
+        }
+        rings.push(
+            ring.iter()
+                .map(|(p, n)| {
+                    // Facing up at the top, and into the hollow down the walls.
+                    let normal = Vec3::new(-n.x * along, up, -n.y * along);
+                    b.vertex(Vec3::new(p.x, y, p.y), normal)
+                })
+                .collect(),
+        );
+    }
+    for pair in rings.windows(2) {
+        let (upper, lower) = (&pair[0], &pair[1]);
+        let n = upper.len();
+        for i in 0..n {
+            let j = (i + 1) % n;
+            b.triangle(upper[i], upper[j], lower[j]);
+            b.triangle(upper[i], lower[j], lower[i]);
+        }
+    }
+    // The floor, under the walls' foot.
+    let foot = around(&core, corner, steps);
+    let middle = foot.iter().map(|(p, _)| *p).sum::<Vec2>() / foot.len().max(1) as f32;
+    let centre = b.vertex(Vec3::new(middle.x, floor, middle.y), Vec3::Y);
+    let ring: Vec<u32> = foot
+        .iter()
+        .map(|(p, _)| b.vertex(Vec3::new(p.x, floor, p.y), Vec3::Y))
+        .collect();
+    for i in 0..ring.len() {
+        b.triangle(centre, ring[i], ring[(i + 1) % ring.len()]);
+    }
+    (b.mesh(), cut)
+}
+
+/// A convex outline (counter-clockwise, as [`hull`] gives it) drawn in by `by` on every side:
+/// each side moved in, and each corner where two moved sides meet. No more than a little short
+/// of its middle.
+pub fn drawn_in(hull: &[Vec2], by: f32) -> Vec<Vec2> {
+    let n = hull.len();
+    if n < 3 || by <= 0.0 {
+        return hull.to_vec();
+    }
+    let middle = hull.iter().sum::<Vec2>() / n as f32;
+    let least = (0..n)
+        .map(|i| (middle - hull[i]).dot(-outward(hull[i], hull[(i + 1) % n])))
+        .fold(f32::INFINITY, f32::min);
+    let by = by.min(least * 0.9);
+    (0..n)
+        .map(|i| {
+            let (prev, here, next) = (hull[(i + n - 1) % n], hull[i], hull[(i + 1) % n]);
+            let (a, c) = (outward(prev, here), outward(here, next));
+            // Where the two sides, each moved in by `by`, cross.
+            let bisector = (a + c).normalize_or_zero();
+            here - bisector * by / bisector.dot(a).max(1e-3)
+        })
+        .collect()
+}
+
+/// A convex outline grown by `margin`, as [`grown`], but `steps` segments round every corner
+/// whatever the margin, none dropped: so that outlines grown by different margins have their
+/// points alike, each with its outward normal.
+fn around(hull: &[Vec2], margin: f32, steps: usize) -> Vec<(Vec2, Vec2)> {
+    let n = hull.len();
+    let mut out = Vec::with_capacity(n * (steps + 1));
+    for i in 0..n {
+        let (prev, here, next) = (hull[(i + n - 1) % n], hull[i], hull[(i + 1) % n]);
+        let from = outward(prev, here).to_angle();
+        let mut to = outward(here, next).to_angle();
+        while to < from {
+            to += TAU;
+        }
+        for k in 0..=steps {
+            let normal = Vec2::from_angle(from + (to - from) * k as f32 / steps as f32);
+            out.push((here + normal * margin, normal));
+        }
+    }
+    out
+}
+
 /// The side and the rounded edge along these edges of the outline (edge i runs from point i to
 /// point i + 1), as one mesh.
 pub fn side(outline: &[(Vec2, Vec2)], rim: &Rim, edges: &[usize]) -> Mesh {
@@ -807,6 +922,73 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_rounded_hollow_has_its_lip_rounded_over_its_corners_turned_and_its_top_cut_wider() {
+        // The picture's corners, either way round.
+        let hole = [
+            Vec2::new(0.0, 0.0),
+            Vec2::new(0.0, 1.0),
+            Vec2::new(2.0, 1.0),
+            Vec2::new(2.0, 0.0),
+        ];
+        let (round, corner) = (0.01, 0.1);
+        for corner in [0.0, corner] {
+            let (cut, top) = rounded_hollow(&hole, corner, round, (0.03, 0.005), 4);
+            faces_its_normals(&cut);
+            let p = positions(&cut);
+            assert!(
+                p.iter()
+                    .all(|p| (0.005 - 1e-6..=0.03 + 1e-6).contains(&p.y))
+            );
+            // The top is cut round it a lip wider than its walls, at its corners turned on
+            // the corner and the lip together.
+            let rect = |q: Vec2| {
+                let out = (q - Vec2::new(1.0, 0.5)).abs() - Vec2::new(1.0 - corner, 0.5 - corner);
+                out.max(Vec2::ZERO).length() + out.max_element().min(0.0) - corner
+            };
+            for q in &top {
+                assert!((rect(*q) - round).abs() < 1e-5, "{q} is {}", rect(*q));
+            }
+            // Its walls straight down from the foot of the lip, their faces in.
+            let Some(bevy::mesh::VertexAttributeValues::Float32x3(n)) =
+                cut.attribute(Mesh::ATTRIBUTE_NORMAL)
+            else {
+                panic!("normals");
+            };
+            for (q, n) in p.iter().zip(n) {
+                let n = Vec3::from_array(*n);
+                if q.y < 0.03 - round + 1e-6 && n.y.abs() < 1e-6 {
+                    assert!(rect(q.xz()).abs() < 1e-5, "{q} off the wall");
+                    assert!(
+                        n.xz().dot(Vec2::new(1.0, 0.5) - q.xz()) > 0.0,
+                        "{q} faces {n}"
+                    );
+                }
+                // The top of the lip faces up.
+                if (q.y - 0.03).abs() < 1e-6 {
+                    assert!(n.y > 0.999, "{q} faces {n}");
+                }
+            }
+            // Its floor the picture's size, less what its turned corners leave out.
+            let Some(Indices::U32(idx)) = cut.indices() else {
+                panic!("indices");
+            };
+            let floor: f32 = idx
+                .chunks(3)
+                .filter(|t| t.iter().all(|i| (p[*i as usize].y - 0.005).abs() < 1e-6))
+                .map(|t| {
+                    let [a, b, c] = [0, 1, 2].map(|k| p[t[k] as usize].xz());
+                    ((b - a).perp_dot(c - a) / 2.0).abs()
+                })
+                .sum();
+            let less = (4.0 - std::f32::consts::PI) * corner * corner;
+            assert!((floor - (2.0 - less)).abs() < 2e-3, "floor {floor}");
+        }
+        // A lip no rounder than the hollow is deep.
+        let (deep, _) = rounded_hollow(&hole, 0.0, 0.1, (0.03, 0.005), 4);
+        assert!(positions(&deep).iter().all(|p| p.y >= 0.005 - 1e-6));
     }
 
     #[test]

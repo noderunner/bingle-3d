@@ -3363,8 +3363,22 @@ fn build_board(
     };
     let rim = Rim {
         height: BOARD_HEIGHT,
-        radius: RIM_RADIUS,
+        radius: tools.look.and_then(|l| l.board.round).unwrap_or(RIM_RADIUS),
         steps: 5,
+    };
+    // The picture's hollow, its lip as round as the slab's edge, and the outline the top is cut
+    // round to meet it.
+    let (sunk_mesh, cut) = if hollow.len() >= 3 {
+        let (mesh, cut) = slab::rounded_hollow(
+            &hollow,
+            0.0,
+            rim.radius,
+            (BOARD_HEIGHT, BOARD_HEIGHT - sunk),
+            rim.steps,
+        );
+        (Some(mesh), cut)
+    } else {
+        (None, Vec::new())
     };
     // A goal's edge is found along its cells' outer sides, which a picture's areas have none of.
     let strips = match surface {
@@ -3399,20 +3413,17 @@ fn build_board(
             commands.spawn((
                 Name::new("Board"),
                 Mesh3d(tools.meshes.add(look::world_uvs(
-                    slab::top_around(outline, &rim, &hollow),
+                    slab::top_around(outline, &rim, &cut),
                     Vec3::ZERO,
                 ))),
                 MeshMaterial3d(wood.clone()),
                 ChildOf(root),
             ));
         }
-        if hollow.len() >= 3 {
+        if let Some(mesh) = &sunk_mesh {
             commands.spawn((
                 Name::new("Board's hollow"),
-                Mesh3d(tools.meshes.add(look::world_uvs(
-                    slab::hollow(&hollow, BOARD_HEIGHT, BOARD_HEIGHT - sunk),
-                    Vec3::ZERO,
-                ))),
+                Mesh3d(tools.meshes.add(look::world_uvs(mesh.clone(), Vec3::ZERO))),
                 MeshMaterial3d(wood.clone()),
                 ChildOf(root),
             ));
@@ -4709,13 +4720,13 @@ fn build_board(
             &wood,
         );
         let mesh = if holes.is_empty() {
-            slab::top_around(outline, &rim, &hollow)
+            slab::top_around(outline, &rim, &cut)
         } else {
-            let mut cut = holes;
-            if hollow.len() >= 3 {
-                cut.push(hollow.clone());
+            let mut holes = holes;
+            if cut.len() >= 3 {
+                holes.push(cut.clone());
             }
-            slab::top_with_holes(outline, &rim, &cut)
+            slab::top_with_holes(outline, &rim, &holes)
         };
         commands.spawn((
             Name::new("Board"),
@@ -4733,6 +4744,8 @@ const TRACK_CORNERS: usize = 32;
 /// in the last fills across.
 const TRACK_FIGURES: f32 = 0.85;
 const TRACK_END_FILLS: f32 = 0.78;
+/// The most a track's space's lip is rounded, against the space's width.
+const TRACK_LIP: f32 = 0.12;
 
 /// Lays a track in the board's margin (`track.rs`), `margin` wide round the board, where what
 /// lies round the seats' emblems (`taken`) leaves room: under `root`, each space's walls and
@@ -4788,19 +4801,27 @@ fn lay_track(
         .end
         .as_ref()
         .and_then(|id| Some((id, kit.pieces.get(id)?)));
+    // Each space's lip rounded as the slab's edges are, no more than its size allows.
+    let lip = tools
+        .look
+        .and_then(|l| l.board.round)
+        .unwrap_or(0.0)
+        .min(size * TRACK_LIP);
     let mut holes = Vec::new();
     for (k, centre) in centres.into_iter().enumerate() {
         let round = slab::circle(centre, size / 2.0, TRACK_CORNERS);
+        let (mesh, cut) = if lip > 0.0 {
+            slab::rounded_hollow(&round, 0.0, lip, (BOARD_HEIGHT, floor), 3)
+        } else {
+            (slab::hollow(&round, BOARD_HEIGHT, floor), round)
+        };
         commands.spawn((
             Name::new(format!("Track's space {k}")),
-            Mesh3d(tools.meshes.add(look::world_uvs(
-                slab::hollow(&round, BOARD_HEIGHT, floor),
-                Vec3::ZERO,
-            ))),
+            Mesh3d(tools.meshes.add(look::world_uvs(mesh, Vec3::ZERO))),
             MeshMaterial3d(wood.clone()),
             ChildOf(root),
         ));
-        holes.push(round);
+        holes.push(cut);
         commands.spawn((
             Name::new(format!("Track's marker place {k}")),
             Space(k),
@@ -4952,7 +4973,7 @@ fn lay_tallies(
             continue;
         };
         let at = beside.place(tally.at, slab);
-        commands.spawn((
+        let mut piece = commands.spawn((
             Name::new(format!("Tally's {}", tally.piece)),
             Mesh3d(kind.mesh.clone()),
             MeshMaterial3d(kit.wears(kind, "")),
@@ -4961,6 +4982,14 @@ fn lay_tallies(
             OfKind(tally.piece.clone()),
             ChildOf(beside.emblem),
         ));
+        // A flame of its burning as strong as the count, where the look says.
+        if let Some(full) = tally.burns {
+            piece.insert(crate::tallies::Burns {
+                seat: beside.seat,
+                counter: tally.counter.clone(),
+                full,
+            });
+        }
         // Its number begins where the look says from the piece, or just clear of its right
         // side, its figures level with the piece's middle.
         let from_piece = tally.number.map_or_else(
@@ -16060,8 +16089,11 @@ tint = [0.7, 0.6, 0.4]
             let (top_lo, top_hi) = span(top);
             assert_eq!((top_lo.y, top_hi.y), (BOARD_HEIGHT, BOARD_HEIGHT));
             let (hollow_lo, hollow_hi) = span(hollow);
-            assert!(hollow_lo.distance(Vec3::new(-0.4, floor, -0.4)) < 1e-6);
-            assert!(hollow_hi.distance(Vec3::new(0.4, BOARD_HEIGHT, 0.4)) < 1e-6);
+            // Its walls round the picture, and its lip rounded over as the slab's edge is, out
+            // to where the top is cut round it.
+            let lip = RIM_RADIUS;
+            assert!(hollow_lo.distance(Vec3::new(-0.4 - lip, floor, -0.4 - lip)) < 1e-6);
+            assert!(hollow_hi.distance(Vec3::new(0.4 + lip, BOARD_HEIGHT, 0.4 + lip)) < 1e-6);
             // An area's pieces stand in the hollow, as much lower; the position beside the
             // picture keeps the top.
             let stone = assets::model_span(look::PIECE_MODEL).unwrap();

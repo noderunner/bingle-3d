@@ -7,6 +7,10 @@
 // Its second, where it has them, say which tongue a vertex is of (`x`, each its own number
 // from 0 to 1) and how far up that tongue it is (`y`). A mesh with neither is drawn still.
 //
+// How strong it burns is the mesh's tag (`flame.rs`, `Burning`): none burns full, 1 is only a
+// wisp of smoke, grey, thin and broken into puffs as it rises, and from 2 up a flame as strong
+// as the tag is over 2, in thousandths, the weaker the dimmer.
+//
 // It moves in the vertex shader: each tongue leans one way and another at a pace of its own,
 // more the higher up it, its tip stretching and sinking, and a ripple running up its skin. All
 // of it in proportion to how high the vertex stands over the model's foot, so a flame drawn at
@@ -14,7 +18,7 @@
 
 import bevy_pbr::render::{
     mesh_functions,
-    forward_io::{Vertex, VertexOutput, decompress_vertex},
+    forward_io::{Vertex, decompress_vertex},
     view_transformations::position_world_to_clip,
     mesh_view_bindings::{globals, view},
 };
@@ -31,11 +35,40 @@ struct Flame {
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> flame: Flame;
 
 const TAU: f32 = 6.28318530718;
+// Smoke's two greys, linear: its body, and its edge where light catches it.
+const SMOKE_BODY: vec3<f32> = vec3<f32>(0.09, 0.088, 0.1);
+const SMOKE_LIGHT: vec3<f32> = vec3<f32>(0.34, 0.33, 0.37);
+
+// What the vertex shader hands on: Bevy's own, less what a flame does not use, and how it burns.
+struct Burnt {
+    @builtin(position) position: vec4<f32>,
+    @location(0) world_position: vec4<f32>,
+    // Nothing (all nought) where the mesh has no normals.
+    @location(1) world_normal: vec3<f32>,
+    @location(2) uv: vec2<f32>,
+    @location(3) uv_b: vec2<f32>,
+    // How strong it burns (x, 0 to 1), and whether it is smoke (y, 0 or 1).
+    @location(4) @interpolate(flat) burns: vec2<f32>,
+}
+
+// How strong a mesh burns, and whether it is smoke, by its tag.
+fn burning(instance_index: u32) -> vec2<f32> {
+    let tag = mesh_functions::get_tag(instance_index);
+    if tag == 0u {
+        return vec2<f32>(1.0, 0.0);
+    }
+    if tag == 1u {
+        return vec2<f32>(0.0, 1.0);
+    }
+    return vec2<f32>(min(f32(tag - 2u) / 1000.0, 1.0), 0.0);
+}
 
 @vertex
-fn vertex(vertex_in: Vertex) -> VertexOutput {
-    var out: VertexOutput;
+fn vertex(vertex_in: Vertex) -> Burnt {
+    var out: Burnt;
     var vertex = decompress_vertex(vertex_in, vertex_in.instance_index);
+    let burns = burning(vertex_in.instance_index);
+    let smoke = burns.y;
 
     // How high on the flame, which tongue, and how far up it.
     var high = 0.0;
@@ -50,11 +83,15 @@ fn vertex(vertex_in: Vertex) -> VertexOutput {
 @if(VERTEX_UVS_B)
     up = clamp(vertex.uv_b.y, 0.0, 1.0);
 
-    let t = globals.time * flame.motion.x;
+    // Smoke drifts slower than a flame flickers, and sways wider, being drawn thinner.
+    let t = globals.time * flame.motion.x * mix(1.0, 0.35, smoke);
     let phase = who * 41.0;
     // As much as the vertex stands over the model's foot, so it is the same at any size.
-    let reach = max(vertex.position.y, 0.0) * flame.motion.y;
+    let reach = max(vertex.position.y, 0.0) * flame.motion.y * mix(1.0, 2.6, smoke);
     let lean = up * up;
+    // Smoke curls as it rises.
+    vertex.position.x += sin(high * 7.0 - t * 1.6 + phase) * high * reach * 0.12 * smoke;
+    vertex.position.z += cos(high * 5.0 - t * 1.3 + phase) * high * reach * 0.12 * smoke;
     let sway = vec2<f32>(
         sin(t * 3.1 + phase) * 0.62 + sin(t * 5.7 + phase * 1.7 + high * 5.0) * 0.38,
         cos(t * 2.6 + phase * 1.3) * 0.62 + sin(t * 4.9 + phase * 2.1 + high * 4.0) * 0.38,
@@ -70,6 +107,7 @@ fn vertex(vertex_in: Vertex) -> VertexOutput {
         * smoothstep(0.03, 0.35, up) * (1.0 - up * 0.6) * reach * 0.045;
 
     let world_from_local = mesh_functions::get_world_from_local(vertex_in.instance_index);
+    out.world_normal = vec3<f32>(0.0);
 @if(VERTEX_NORMALS)
     out.world_normal = mesh_functions::mesh_normal_local_to_world(
         vertex.normal,
@@ -80,12 +118,13 @@ fn vertex(vertex_in: Vertex) -> VertexOutput {
         vec4<f32>(vertex.position, 1.0)
     );
     out.position = position_world_to_clip(out.world_position.xyz);
+    out.uv = vec2<f32>(0.0, 0.5);
 @if(VERTEX_UVS_A)
     out.uv = vertex.uv;
+    out.uv_b = vec2<f32>(0.0);
 @if(VERTEX_UVS_B)
     out.uv_b = vertex.uv_b;
-@if(VERTEX_OUTPUT_INSTANCE_INDEX)
-    out.instance_index = vertex_in.instance_index;
+    out.burns = burns;
     return out;
 }
 
@@ -96,33 +135,42 @@ fn inked(x: f32, edge: f32) -> f32 {
 }
 
 @fragment
-fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
-    let t = globals.time * flame.motion.x;
-    var high = 0.5;
-    var round = 0.0;
-@if(VERTEX_UVS_A)
-    high = clamp(in.uv.y, 0.0, 1.0);
-@if(VERTEX_UVS_A)
-    round = in.uv.x;
-    var who = 0.0;
-@if(VERTEX_UVS_B)
-    who = in.uv_b.x;
+fn fragment(in: Burnt) -> @location(0) vec4<f32> {
+    let strength = in.burns.x;
+    let smoke = in.burns.y;
+    let t = globals.time * flame.motion.x * mix(1.0, 0.35, smoke);
+    let high = clamp(in.uv.y, 0.0, 1.0);
+    let round = in.uv.x;
+    let who = in.uv_b.x;
+
+    // Smoke in puffs, rising, fewer and smaller the higher up, and gone at its top.
+    if smoke > 0.5 {
+        let puff = sin(high * 13.0 - t * 2.4 + who * 9.0 + round * 2.0) * 0.5 + 0.5;
+        if puff < high * 1.1 - 0.1 {
+            discard;
+        }
+    }
 
     // How edge-on this is seen: a flame is lightest along its outline.
     var rim = 0.0;
-@if(VERTEX_NORMALS)
-    rim = 1.0 - abs(dot(normalize(in.world_normal), normalize(view.world_position - in.world_position.xyz)));
+    if dot(in.world_normal, in.world_normal) > 0.0 {
+        rim = 1.0 - abs(dot(normalize(in.world_normal), normalize(view.world_position - in.world_position.xyz)));
+    }
 
     // Licks of light climbing it, slanting one way and the other, each tongue's its own.
     let a = round * TAU + who * 17.0;
     let licks = sin(a * 3.0 + high * 11.0 - t * 5.0) * 0.55
         + sin(a * 5.0 - high * 17.0 + t * 3.4 + 1.3) * 0.45;
-    // Hottest at its edge and where a lick is, cooler up the middle of it.
-    let heat = rim * 1.25 + licks * 0.3 + (1.0 - high) * 0.1;
+    // Hottest at its edge and where a lick is, cooler up the middle of it; a weak flame has
+    // less light in it, and that less bright.
+    let heat = rim * 1.25 + licks * 0.3 + (1.0 - high) * 0.1 - (1.0 - strength) * 0.3;
+    let hot = flame.hot.rgb * mix(0.45, 1.0, strength);
 
-    // Three paints: the body, the body half way to its light, and the light.
-    let ember = mix(flame.body.rgb, flame.hot.rgb, 0.3);
-    var color = mix(flame.body.rgb, ember, inked(heat, 0.5));
-    color = mix(color, flame.hot.rgb, inked(heat, 0.92));
+    // Three paints: the body, the body half way to its light, and the light; smoke's in greys.
+    let body = mix(flame.body.rgb, SMOKE_BODY, smoke);
+    let light = mix(hot, SMOKE_LIGHT, smoke);
+    let ember = mix(body, light, 0.3);
+    var color = mix(body, ember, inked(heat, 0.5));
+    color = mix(color, light, inked(heat, 0.92));
     return vec4<f32>(color, 1.0);
 }

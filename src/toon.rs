@@ -189,6 +189,13 @@ impl Toons {
         self.of.get(&of)?.made.clone()?.try_typed().ok()
     }
 
+    /// Whether a material is drawn as a flame (`flame.rs`).
+    pub fn burns(&self, of: AssetId<StandardMaterial>) -> bool {
+        self.of
+            .get(&of)
+            .is_some_and(|twin| matches!(twin.kind, Kind::Flame))
+    }
+
     /// The flame a material is drawn as, once it has been made.
     #[cfg(test)]
     pub fn flame(&self, of: AssetId<StandardMaterial>) -> Option<Handle<FlameMaterial>> {

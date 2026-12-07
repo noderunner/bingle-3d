@@ -26,15 +26,19 @@
 use std::collections::HashMap;
 use std::f32::consts::TAU;
 
+use bevy::camera::primitives::Aabb;
+use bevy::mesh::MeshTag;
 use bevy::picking::events::PointerClick;
 use bevy::prelude::*;
 
 use crate::appearance::{Appearances, StacksLook};
 use crate::coordinates;
 use crate::cursor::{Feel, Sense, TableFeel, Under};
+use crate::flame::Burning;
 use crate::net::WatchStatus;
 use crate::net::api::Position;
 use crate::spread::{self, Item, Open, Spread};
+use crate::toon::Toons;
 
 pub struct TalliesPlugin;
 
@@ -47,6 +51,7 @@ impl Plugin for TalliesPlugin {
                 Update,
                 (
                     count,
+                    burn,
                     line,
                     follow.after(spread::Waited).before(spread::Draw),
                 ),
@@ -236,6 +241,57 @@ pub fn within(outline: &[Vec2], point: Vec2) -> bool {
         }
     }
     inside
+}
+
+/// A counter's piece whose part that burns (`flame.rs`) burns as strong as the seat's count,
+/// its fullest at `full` (the look's `burns`): the board puts it on the piece, and `burn`
+/// keeps that part's size and tag as the position drawn has it.
+#[derive(Component, Debug, Clone, PartialEq, Eq)]
+pub struct Burns {
+    pub seat: u32,
+    pub counter: String,
+    pub full: u32,
+}
+
+/// How strong a part's flame was last made (`burn`), so it is made again only on a change.
+#[derive(Component, Debug, Clone, Copy, PartialEq)]
+struct Burnt(Burning);
+
+/// Gives each part that burns of a counter's piece ([`Burns`]) its flame's strength: its tag,
+/// which the shader reads, and its size, about its model's root (the bottom of its bounds).
+fn burn(
+    mut commands: Commands,
+    watch: Res<WatchStatus>,
+    toons: Option<Res<Toons>>,
+    pieces: Query<(&Burns, &Children)>,
+    parts: Query<(&MeshMaterial3d<StandardMaterial>, &Aabb, Option<&Burnt>)>,
+) {
+    let Some(table) = &watch.table else {
+        return;
+    };
+    for (burns, children) in &pieces {
+        let count = table
+            .state
+            .state
+            .view_count(burns.seat, &burns.counter)
+            .map_or(0, |(_, n)| n.clamp(0, u32::MAX as i64) as u32);
+        let burning = Burning::of(count, burns.full);
+        for child in children {
+            let Ok((material, bounds, burnt)) = parts.get(*child) else {
+                continue;
+            };
+            if !toons.as_ref().is_some_and(|t| t.burns(material.id()))
+                || burnt.is_some_and(|b| b.0 == burning)
+            {
+                continue;
+            }
+            commands.entity(*child).try_insert((
+                MeshTag::with_type::<Burns>(burning.tag),
+                burning.transform(bounds.min().y),
+                Burnt(burning),
+            ));
+        }
+    }
 }
 
 /// Keeps each counter's number engraved as the position drawn has it: nought where the view
@@ -759,6 +815,70 @@ mod tests {
         app.update();
         assert_eq!(cut(&app, mine), 12);
         assert_eq!(squares(&app, mine), 2);
+    }
+
+    #[test]
+    fn a_counters_flame_burns_as_strong_as_its_count_and_smokes_with_none() {
+        use crate::flame::{Burning, SMOKE};
+        use crate::look::{MaterialSpec, Shading};
+        let mut app = app();
+        app.init_resource::<Toons>();
+        *app.world_mut().resource_mut::<WatchStatus>() = watching(KNOWN);
+        let (fire, stone) = app
+            .world_mut()
+            .resource_scope(|world, mut toons: Mut<Toons>| {
+                let server = world.resource::<AssetServer>().clone();
+                let mut materials = world.resource_mut::<Assets<StandardMaterial>>();
+                let fire = MaterialSpec {
+                    shading: Some(Shading::Flame),
+                    ..default()
+                };
+                (
+                    toons.add(&mut materials, &server, &fire),
+                    toons.add(&mut materials, &server, &MaterialSpec::default()),
+                )
+            });
+        // A brazier, its flame rising from 4 cm up, and its bowl.
+        let brazier = |app: &mut App, seat: u32, counter: &str| {
+            let piece = app
+                .world_mut()
+                .spawn(Burns {
+                    seat,
+                    counter: counter.into(),
+                    full: 6,
+                })
+                .id();
+            let part = |app: &mut App, material: &Handle<StandardMaterial>| {
+                app.world_mut()
+                    .spawn((
+                        MeshMaterial3d(material.clone()),
+                        Aabb::from_min_max(Vec3::new(-0.01, 0.04, -0.01), Vec3::splat(0.08)),
+                        Transform::default(),
+                        ChildOf(piece),
+                    ))
+                    .id()
+            };
+            (part(app, &fire), part(app, &stone))
+        };
+        let (flame, bowl) = brazier(&mut app, 1, "coins");
+        let (smoke, _) = brazier(&mut app, 2, "absent");
+        app.update();
+        app.update();
+        let tag = |app: &App, e| app.world().get::<MeshTag>(e).map(|t| t.value);
+        let at = |app: &App, e| *app.world().get::<Transform>(e).unwrap();
+        // Three coins of six: half as strong, rising from where it did.
+        assert_eq!(tag(&app, flame), Some(Burning::of(3, 6).tag));
+        assert_eq!(at(&app, flame), Burning::of(3, 6).transform(0.04));
+        assert_eq!(tag(&app, smoke), Some(SMOKE));
+        // What does not burn is left as it is.
+        assert_eq!(tag(&app, bowl), None);
+        assert_eq!(at(&app, bowl), Transform::default());
+        // More than its fullest burns no fuller than it.
+        *app.world_mut().resource_mut::<WatchStatus>() =
+            watching(&KNOWN.replace("\"value\":3", "\"value\":12"));
+        app.update();
+        assert_eq!(tag(&app, flame), Some(Burning::of(6, 6).tag));
+        assert_eq!(at(&app, flame).scale, Vec3::ONE);
     }
 
     #[test]

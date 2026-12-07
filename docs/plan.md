@@ -2600,6 +2600,17 @@ in the look's paint made a shadow (`Beacon::dark`, multiplied), so it may be bla
 - **Not done**: a track on a board of several slabs, or with no free stretch (it is then not
   laid); the marker moving from one space to the next (it is there at once).
 
+### A flame as strong as its count, and rounder stone (2026-12-07)
+
+A tally's brazier burned the same whatever the count beside it. A look's `burns` on a tally
+(format 36) says the count at which its piece's flame burns fullest: with less it is smaller
+(scaled about the flame's root, so it still rises from the coals) and dimmer, with more no
+fuller, and with none it is a thin wisp of grey smoke, broken into rising puffs. One material
+serves every brazier, so the strength is each mesh's own: Bevy's `MeshTag`, which the flame
+shader reads (`flame::Burning`). A slab's top edges were sharp at the 5 mm the client rounds
+them: a look's `[board] round` rounds them more, and a sunk picture's hollow and a track's
+spaces now have their lips rounded too (`slab::rounded_hollow`).
+
 ### After that
 
 - The rest of a game: clocks, undo and take-back requests, draw offers, replay by itself and analysis;

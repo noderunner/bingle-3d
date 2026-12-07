@@ -251,7 +251,9 @@ use crate::net::api::SeatDef;
 /// - 34: a material's `waves` (2026-12-06): a client that reads only 33 would refuse the key.
 /// - 35: `[track]` and `[emblems] reach` (2026-12-07): a client that reads only 34 would refuse
 ///   the keys.
-pub const FORMAT: u32 = 35;
+/// - 36: a tally's `burns` and a board's `round` (2026-12-07): a client that reads only 35 would
+///   refuse the keys.
+pub const FORMAT: u32 = 36;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -773,6 +775,9 @@ pub struct TalliesLook {
     pub rim: bool,
 }
 
+/// The most a tally's `burns` may be (`TallyLook::burns`).
+pub const BURNS_MOST: u32 = 1000;
+
 /// A counter shown as a piece and its number (`TalliesLook::counters`).
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -787,6 +792,10 @@ pub struct TallyLook {
     /// figure, and the middle of its figures' cells. Just clear of the piece's right side
     /// without.
     pub number: Option<[f32; 2]>,
+    /// The count at which a part of its piece that burns (`flame.rs`) burns its fullest: with
+    /// less it is smaller and dimmer, with none a wisp of smoke, and with more no fuller. It
+    /// burns as its model has it without. From 1 to [`BURNS_MOST`].
+    pub burns: Option<u32>,
 }
 
 /// A counter shown as that many of a piece, in stacks side by side (`TalliesLook::piles`).
@@ -868,6 +877,9 @@ impl TalliesLook {
             let counter = &tally.counter;
             if counter.is_empty() {
                 out.push("tallies: a counter has no id".into());
+            }
+            if tally.burns.is_some_and(|n| !(1..=BURNS_MOST).contains(&n)) {
+                out.push(format!("tallies: {counter}'s burns from 1 to {BURNS_MOST}"));
             }
             if !pieces.contains_key(&tally.piece) {
                 out.push(format!("tallies: no piece {} for {counter}", tally.piece));
@@ -1743,6 +1755,9 @@ pub struct BoardLook {
     /// positions, when it is wider than the usual (room for a score kept on it, or for the
     /// seats' emblems): from 0.5 to [`MARGIN_MOST`].
     pub margin: Option<f32>,
+    /// How round the slab's top edges are, in metres: its outer edge, and the lip of the
+    /// hollow a sunk picture lies in. A few millimetres without; from that to [`ROUND_MOST`].
+    pub round: Option<f32>,
     /// What the board itself is made of, its top, its rim and its sides: a material of this
     /// file's, mapped in metres as a wood is (give it `metres` if it has textures), in place
     /// of the board's wood, which the player's choice of wood then does not change. A slab of
@@ -1766,6 +1781,10 @@ pub struct BoardLook {
 /// The widest margin a look may give its board, in the spacing of its positions
 /// (`BoardLook::margin`).
 pub const MARGIN_MOST: f32 = 6.0;
+
+/// The roundest a look may make its board's top edges, in metres (`BoardLook::round`): no
+/// more than half the slab's height.
+pub const ROUND_MOST: f32 = 0.015;
 
 /// How several pieces at one position are drawn (`BoardLook::gather`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
@@ -2585,6 +2604,13 @@ impl Appearance {
             .is_some_and(|m| !(0.5..=MARGIN_MOST).contains(&m))
         {
             out.push(format!("board: a margin from 0.5 to {MARGIN_MOST}"));
+        }
+        if self
+            .board
+            .round
+            .is_some_and(|r| !(0.0..=ROUND_MOST).contains(&r))
+        {
+            out.push(format!("board: round from 0 to {ROUND_MOST}"));
         }
         if let Some(emblems) = &self.emblems {
             out.extend(emblems.problems(&self.pieces));
@@ -4681,6 +4707,47 @@ mod tests {
         )
         .unwrap();
         assert_eq!(wrong.problems().len(), 4, "{:?}", wrong.problems());
+    }
+
+    #[test]
+    fn a_board_may_be_rounder_and_a_tallys_flame_burn_to_a_count_within_bounds() {
+        let look = |board: &str, burns: &str| {
+            Appearance::parse(&format!(
+                "games = [\"g\"]\n[board]\n{board}\n[pieces.brazier]\nmodel = \"models/stone.glb\"\n\
+                 [tallies]\n[[tallies.counters]]\ncounter = \"power\"\npiece = \"brazier\"\n\
+                 at = [0.0, 0.0]\n{burns}"
+            ))
+            .unwrap()
+        };
+        let fine = look("round = 0.009", "burns = 20");
+        assert_eq!(fine.board.round, Some(0.009));
+        assert_eq!(fine.tallies.as_ref().unwrap().counters[0].burns, Some(20));
+        let said = |a: &Appearance, what: &str| a.problems().iter().any(|p| p.contains(what));
+        assert!(
+            !said(&fine, "round") && !said(&fine, "burns"),
+            "{:?}",
+            fine.problems()
+        );
+        let plain = look("", "");
+        assert_eq!(
+            (plain.board.round, plain.tallies.unwrap().counters[0].burns),
+            (None, None)
+        );
+        for wrong in [
+            look("round = 0.02", "burns = 0"),
+            look("round = -0.001", "burns = 1001"),
+        ] {
+            assert!(
+                said(&wrong, "board: round from 0 to"),
+                "{:?}",
+                wrong.problems()
+            );
+            assert!(
+                said(&wrong, "power's burns from 1 to"),
+                "{:?}",
+                wrong.problems()
+            );
+        }
     }
 
     #[test]

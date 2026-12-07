@@ -642,7 +642,7 @@ A game's own rules and its players' words keep their terms.
   reading of it): **every number `PieceKit` keeps is the piece's as drawn, its size in it, and
   whatever puts a piece somewhere scales it by `Kit::drawn`**; never read a model's own
   numbers for a piece, or scale by `Kit::scale` alone. The board is one slab
-  (`src/slab.rs`: its outline, rounded rim, a hollow cut into its top (`top_around`, `hollow`; several, `top_with_holes`), grid lines, and the shading of a goal's cells,
+  (`src/slab.rs`: its outline, rounded rim, a hollow cut into its top (`top_around`, `hollow`; its lip rounded, `rounded_hollow`, as round as the rim, which a look's `[board] round` sets (format 36); several, `top_with_holes`), grid lines, and the shading of a goal's cells,
   geometry with no systems) with the cells cut into it (a slab for each board of a game on
   several side by side, the API's `boards`: Alice chess's two, set apart by `Layout::of`, all
   else keeping clear of the whole), or, for a game whose appearance says
@@ -908,7 +908,11 @@ A game's own rules and its players' words keep their terms.
   high, and the way round; the second, where it has them: which tongue, and how far up it);
   one with neither is drawn still. No light falls on it, it casts no shadow, has no depth
   prepass, and no line is drawn round it (`PartKit::burns`: an outline's shell would not
-  move with it).
+  move with it). **How strong it burns is each mesh's own** (`MeshTag`, read by the shader;
+  `Burning`): untagged it burns full; a tally whose look says `burns` (format 36) has
+  `tallies::burn` tag its piece's burning parts by the count against that fullest and
+  scale them about their root (smaller and dimmer with less, and with none a thin grey wisp
+  of smoke that breaks into puffs, discarded in the fragment shader).
 - `src/waves.rs`: water that moves near its shore (a material's `waves`, format 34: a
   grayscale picture over the mesh's own texture coordinates, white at the shore fading to
   black as far out as the waves reach). A `StandardMaterial` lit as any other, extended by a
