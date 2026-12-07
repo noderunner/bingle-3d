@@ -109,6 +109,7 @@ fn light(
                     paint: emblem.paint,
                     radius: emblem.radius,
                     top: emblem.top,
+                    dark: false,
                 });
             }
             (false, true) => {

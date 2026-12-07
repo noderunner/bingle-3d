@@ -126,6 +126,13 @@
 //!   (`captives.rs`): the detail (`detail`, by its id), the piece the pen is (`pen`), where it
 //!   lies (`at`), and its floor on the pen's model (`floor`, and `room`, where they stand on
 //!   it). A click on a pen shows it large to anybody.
+//! - `track`: a row of round spaces cut into the board's margin, where its sides leave room
+//!   (`track.rs`): one for each number of a list in the view (`view`, `spaces`), the number
+//!   engraved on its floor in `ink` with a line round it in `rim`, and one more past them with
+//!   a piece lying in it (`end`);
+//!   a marker, a dark beacon in its `marker` paint rising round the space the view says
+//!   (`at`); each space `size` across, `gap` apart and `sunk` deep. What lies beside each seat's
+//!   emblem keeps it clear as far along its side as `[emblems] reach` says.
 //! - `wheels`: a choice among orders the seats may play in, shown as a wheel for each
 //!   (`wheels.rs`): `order`, the view's map of the orders, by the choice's value; for each of
 //!   the `choices` its `base`, a piece of this file, and the `way` its order runs round it;
@@ -242,7 +249,9 @@ use crate::net::api::SeatDef;
 /// - 32: an action panel's `moves` (2026-12-06): a client that reads only 31 would refuse the key.
 /// - 33: a picture board's `sunk` (2026-12-06): a client that reads only 32 would refuse the key.
 /// - 34: a material's `waves` (2026-12-06): a client that reads only 33 would refuse the key.
-pub const FORMAT: u32 = 34;
+/// - 35: `[track]` and `[emblems] reach` (2026-12-07): a client that reads only 34 would refuse
+///   the keys.
+pub const FORMAT: u32 = 35;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -328,6 +337,8 @@ pub struct Appearance {
     pub slates: Option<SlatesLook>,
     /// A pen beside each seat's emblem where the pieces it holds stand (`captives.rs`).
     pub captives: Option<CaptivesLook>,
+    /// A row of round spaces cut into the board's margin, and a marker in one (`track.rs`).
+    pub track: Option<TrackLook>,
     /// A card of icons for the actions a seat may take (`action_panel.rs`).
     pub action_panel: Option<ActionPanelLook>,
     /// A battle the view describes, shown while it is fought (`battle.rs`).
@@ -490,6 +501,10 @@ pub struct EmblemsLook {
     /// How far out from a base's middle its light rises, in metres at its model's size: its
     /// rim. Half its model's width without.
     pub light: Option<f32>,
+    /// How far along its side what lies beside an emblem reaches, to its seat's left and to
+    /// its right of its middle, as what lies beside it is placed (`at`): what else the margin
+    /// holds (`[track]`) keeps clear of that. The base alone without.
+    pub reach: Option<[f32; 2]>,
 }
 
 /// One seat's emblem (`EmblemsLook::seats`).
@@ -528,6 +543,12 @@ impl EmblemsLook {
         }
         if self.light.is_some_and(|l| !(l.is_finite() && l > 0.0)) {
             out.push("emblems: light is how far out it rises, above nothing".into());
+        }
+        if self.reach.is_some_and(|[left, right]| {
+            !(left.is_finite() && right.is_finite() && (-1.0..=0.0).contains(&left))
+                || !(0.0..=1.0).contains(&right)
+        }) {
+            out.push("emblems: reach is to the left (no more than 0) and the right (no less), within a metre".into());
         }
         if self.seats.is_empty() {
             out.push("emblems: for no seat".into());
@@ -982,6 +1003,82 @@ impl CaptivesLook {
             .all(|x| x.is_finite() && *x > 0.0 && *x <= 1.0)
         {
             out.push("captives: the room is more than nothing, within a metre".into());
+        }
+        out
+    }
+}
+
+/// A row of round spaces cut into the board's margin (`track.rs`), where its sides leave room:
+/// one for each number of a list the view keeps, the number engraved on the space's floor, and
+/// one more past the last with a piece lying in it; a marker rising round the space the view
+/// says. Sizes are metres at the board's full pitch.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TrackLook {
+    /// The view's map the track is read from (`ext.view.<view>`).
+    pub view: String,
+    /// Its list of numbers, a space for each, in order.
+    pub spaces: String,
+    /// Its number saying which space the marker stands in, from 0; as many as there are
+    /// numbers is the space past them.
+    pub at: String,
+    /// The piece lying in the space past the last number: its id in `pieces`. Bare without.
+    pub end: Option<String>,
+    /// How wide a space is, how far apart two are, and how deep each is cut.
+    pub size: f32,
+    pub gap: f32,
+    pub sunk: f32,
+    /// The paint the numbers are cut in. The engraving's own without.
+    pub ink: Option<[f32; 3]>,
+    /// A line round each number in this paint, so that a dark cut reads on a dark floor (as a
+    /// tally's `rim`). None without.
+    pub rim: Option<[f32; 3]>,
+    /// The marker's paint: a shadow of a seat's light in it (a dark `highlight::Beacon`), round
+    /// the space and rising from it.
+    pub marker: [f32; 3],
+}
+
+/// The largest a track's space may be, and the deepest.
+pub const TRACK_SIZE_MOST: f32 = 0.1;
+pub const TRACK_SUNK_MOST: f32 = 0.02;
+const _: () = assert!(TRACK_SUNK_MOST < crate::board::BOARD_HEIGHT);
+
+impl TrackLook {
+    fn problems(&self, pieces: &BTreeMap<String, PieceLook>) -> Vec<String> {
+        let mut out = Vec::new();
+        for (key, said) in [
+            ("view", &self.view),
+            ("spaces", &self.spaces),
+            ("at", &self.at),
+        ] {
+            if said.is_empty() {
+                out.push(format!("track: {key} names a part of the view"));
+            }
+        }
+        if let Some(end) = &self.end
+            && !pieces.contains_key(end)
+        {
+            out.push(format!("track: no piece {end}"));
+        }
+        if !(self.size > 0.0 && self.size <= TRACK_SIZE_MOST) {
+            out.push(format!(
+                "track: a size above nothing, at most {TRACK_SIZE_MOST}"
+            ));
+        }
+        if !(self.gap >= 0.0 && self.gap <= TRACK_SIZE_MOST) {
+            out.push(format!("track: a gap from nothing to {TRACK_SIZE_MOST}"));
+        }
+        if !(self.sunk > 0.0 && self.sunk <= TRACK_SUNK_MOST) {
+            out.push(format!(
+                "track: sunk above nothing, at most {TRACK_SUNK_MOST}"
+            ));
+        }
+        let paint = |p: &[f32; 3]| p.iter().all(|v| (0.0..=1.0).contains(v));
+        if !paint(&self.marker)
+            || !self.ink.as_ref().is_none_or(paint)
+            || !self.rim.as_ref().is_none_or(paint)
+        {
+            out.push("track: a paint's parts from 0 to 1".into());
         }
         out
     }
@@ -2506,6 +2603,9 @@ impl Appearance {
         }
         if let Some(captives) = &self.captives {
             out.extend(captives.problems(&self.pieces, self.emblems.is_some()));
+        }
+        if let Some(track) = &self.track {
+            out.extend(track.problems(&self.pieces));
         }
         out.extend(areas_problems(&self.board, &self.materials));
         match self.board.crowd_least {
@@ -5002,6 +5102,88 @@ mod tests {
             assert!(problems.iter().any(|p| p == said), "{said}: {problems:?}");
         }
         assert!(Appearance::parse("[captives]\ncage = \"x\"").is_err());
+    }
+
+    #[test]
+    fn a_look_may_cut_a_track_into_the_margin_and_say_how_far_an_emblems_things_reach() {
+        let look = Appearance::parse(
+            r#"
+            games = ["g"]
+            [pieces.dais]
+            model = "models/ring.glb"
+            [pieces.end]
+            model = "models/ring.glb"
+            [emblems]
+            reach = [-0.078, 0.066]
+            [emblems.seats.green]
+            base = "dais"
+            [track]
+            view = "steps"
+            spaces = "costs"
+            at = "marker"
+            end = "end"
+            size = 0.033
+            gap = 0.006
+            sunk = 0.005
+            ink = [0.2, 0.24, 0.42]
+            rim = [0.8, 0.77, 0.68]
+            marker = [0.0, 0.0, 0.0]
+            "#,
+        )
+        .unwrap();
+        assert!(look.problems().is_empty(), "{:?}", look.problems());
+        assert_eq!(look.emblems.as_ref().unwrap().reach, Some([-0.078, 0.066]));
+        let track = look.track.as_ref().unwrap();
+        assert_eq!(
+            (
+                track.view.as_str(),
+                track.spaces.as_str(),
+                track.at.as_str()
+            ),
+            ("steps", "costs", "marker")
+        );
+        assert_eq!((track.size, track.gap, track.sunk), (0.033, 0.006, 0.005));
+        assert_eq!(track.end.as_deref(), Some("end"));
+        let wrong = Appearance::parse(
+            r#"
+            games = ["g"]
+            [pieces.dais]
+            model = "models/ring.glb"
+            [emblems]
+            reach = [0.1, 0.066]
+            [emblems.seats.green]
+            base = "dais"
+            [track]
+            view = ""
+            spaces = "costs"
+            at = "marker"
+            end = "crown"
+            size = 0.0
+            gap = -0.01
+            sunk = 0.5
+            marker = [2.0, 0.0, 0.0]
+            "#,
+        )
+        .unwrap();
+        let problems = wrong.problems();
+        for said in [
+            "emblems: reach is to the left (no more than 0) and the right (no less), within a metre",
+            "track: view names a part of the view",
+            "track: no piece crown",
+            "track: a size above nothing, at most 0.1",
+            "track: a gap from nothing to 0.1",
+            "track: sunk above nothing, at most 0.02",
+            "track: a paint's parts from 0 to 1",
+        ] {
+            assert!(problems.iter().any(|p| p == said), "{said}: {problems:?}");
+        }
+        assert!(
+            Appearance::parse(
+                "[track]
+lane = \"x\""
+            )
+            .is_err()
+        );
     }
 
     #[test]

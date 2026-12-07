@@ -27,13 +27,17 @@ struct Glow {
     // from where the piece left (0) to where it landed (1) and `v` across it; it reads `ring`'s
     // line, width and halo, and `ring_motion`'s reach, and its light running along it; 3 a
     // beacon's beam, a ribbon whose streaks are each their own height: `y` is how much of the
-    // wall the shortest falls short of.
+    // wall the shortest falls short of. `z` 1 for a shadow: what is behind it darkened towards
+    // `color` (multiplied, `AlphaMode::Multiply`), where any other adds its light.
     part: vec4<f32>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> glow: Glow;
 
 const TAU: f32 = 6.28318530718;
+// How much a shadow darkens for each part of light, and the most it darkens.
+const SHADOW: f32 = 0.9;
+const DARKEST: f32 = 0.92;
 
 fn hash(n: f32) -> f32 {
     return fract(sin(n * 127.1 + 311.7) * 43758.5453);
@@ -126,5 +130,11 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     } else {
         light = beam(u, v, t);
     }
-    return vec4<f32>(glow.color.rgb * light * breath(t), 0.0);
+    let amount = light * breath(t);
+    if glow.part.z > 0.5 {
+        // As dark as the light would be bright, never quite all of it.
+        let dark = clamp(amount * SHADOW, 0.0, DARKEST);
+        return vec4<f32>(mix(vec3<f32>(1.0), glow.color.rgb, dark), 1.0);
+    }
+    return vec4<f32>(glow.color.rgb * amount, 0.0);
 }

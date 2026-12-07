@@ -3380,16 +3380,32 @@ fn build_board(
             .map(|b| slab::grown(&playing_of(b), pitch * margin, 6))
             .collect(),
     };
+    // A track cut into the margin of a board of one slab, for a game whose look has one
+    // (`track.rs`): its numbers, as the view lists them. Its top is cut round the track's spaces
+    // once what lies in the margin is laid, below.
+    let track = tools
+        .look
+        .and_then(|l| l.track.as_ref())
+        .filter(|_| slabs.len() == 1 && !on_table)
+        .map(|said| {
+            (
+                said,
+                table.state.state.view_numbers(&said.view, &said.spaces),
+            )
+        })
+        .filter(|(_, numbers)| !numbers.is_empty());
     for outline in slabs.iter().filter(|o| o.len() >= 3 && !on_table) {
-        commands.spawn((
-            Name::new("Board"),
-            Mesh3d(tools.meshes.add(look::world_uvs(
-                slab::top_around(outline, &rim, &hollow),
-                Vec3::ZERO,
-            ))),
-            MeshMaterial3d(wood.clone()),
-            ChildOf(root),
-        ));
+        if track.is_none() {
+            commands.spawn((
+                Name::new("Board"),
+                Mesh3d(tools.meshes.add(look::world_uvs(
+                    slab::top_around(outline, &rim, &hollow),
+                    Vec3::ZERO,
+                ))),
+                MeshMaterial3d(wood.clone()),
+                ChildOf(root),
+            ));
+        }
         if hollow.len() >= 3 {
             commands.spawn((
                 Name::new("Board's hollow"),
@@ -4555,6 +4571,9 @@ fn build_board(
         badges,
         stock,
     };
+    // What lies in the margin round each seat's emblem, from one end to the other along its
+    // side: what a track there keeps clear of.
+    let mut in_margin: Vec<(Vec2, Vec2)> = Vec::new();
     // A seat's emblem set into the board's margin on its side, for a game whose look has them
     // (`emblems.rs`): on the slab, so nothing beside the board has to keep clear of it.
     if let Some(said) = tools.look.and_then(|l| l.emblems.as_ref())
@@ -4633,6 +4652,16 @@ fn build_board(
                 by,
                 paint: tools.seat_paint(&seat.color, seat.seat),
             };
+            // As far to either side as the look says what lies beside it reaches, or the base.
+            let half = (base.high.x - base.low.x) / 2.0 * by;
+            let [left, right] = said
+                .reach
+                .map_or([-half, half], |r| r.map(|x| x * beside.unit));
+            let right_hand = Vec2::new(turn.cos(), -turn.sin());
+            in_margin.push((
+                at + right_hand * left.min(-half),
+                at + right_hand * right.max(half),
+            ));
             // A slab of places beside it (`slates.rs`).
             if let Some(slates) = tools.look.and_then(|l| l.slates.as_ref()) {
                 lay_slate(commands, &kit, slates, &beside, &slab);
@@ -4666,7 +4695,169 @@ fn build_board(
         let ink = tools.materials.add(cut);
         lay_tray(commands, &kit, said, node, top, &ink);
     }
+    // The track, where the margin has room for it, and the slab's top cut round its spaces and
+    // the picture's hollow.
+    if let (Some((said, numbers)), Some(outline)) = (track, slabs.first()) {
+        let holes = lay_track(
+            commands,
+            tools,
+            root,
+            &kit,
+            (said, &numbers),
+            pitch * margin,
+            &in_margin,
+            &wood,
+        );
+        let mesh = if holes.is_empty() {
+            slab::top_around(outline, &rim, &hollow)
+        } else {
+            let mut cut = holes;
+            if hollow.len() >= 3 {
+                cut.push(hollow.clone());
+            }
+            slab::top_with_holes(outline, &rim, &cut)
+        };
+        commands.spawn((
+            Name::new("Board"),
+            Mesh3d(tools.meshes.add(look::world_uvs(mesh, Vec3::ZERO))),
+            MeshMaterial3d(wood.clone()),
+            ChildOf(root),
+        ));
+    }
     (root, kit)
+}
+
+/// How many corners a track's space has round it.
+const TRACK_CORNERS: usize = 32;
+/// How tall a track's figures are against its space, and how much of a space the piece lying
+/// in the last fills across.
+const TRACK_FIGURES: f32 = 0.85;
+const TRACK_END_FILLS: f32 = 0.78;
+
+/// Lays a track in the board's margin (`track.rs`), `margin` wide round the board, where what
+/// lies round the seats' emblems (`taken`) leaves room: under `root`, each space's walls and
+/// floor cut into the slab of `wood`, a [`track::Space`] for each under the track's node, which
+/// its marker is put on, a number on each floor of `numbers` (in the look's ink, cut as a
+/// tally's is, and its rim), and the end piece lying in the last. The holes the spaces make in the slab's
+/// top; none where there is no room.
+#[allow(clippy::too_many_arguments)]
+fn lay_track(
+    commands: &mut Commands,
+    tools: &mut Tools,
+    root: Entity,
+    kit: &Kit,
+    (said, numbers): (&appearance::TrackLook, &[i64]),
+    margin: f32,
+    taken: &[(Vec2, Vec2)],
+    wood: &Handle<StandardMaterial>,
+) -> Vec<Vec<Vec2>> {
+    use crate::track::{Row, Space, Track};
+    let Some(Row { centres, size }) = crate::track::row(
+        &kit.edge,
+        margin,
+        taken,
+        numbers.len() + 1,
+        said.size * kit.scale,
+        said.gap * kit.scale,
+    ) else {
+        return Vec::new();
+    };
+    let floor = BOARD_HEIGHT - (said.sunk * kit.scale).min(BOARD_HEIGHT * 0.9);
+    let [r, g, b] = said.marker;
+    let node = commands
+        .spawn((
+            Name::new("Track"),
+            Track {
+                view: said.view.clone(),
+                at: said.at.clone(),
+                marker: Color::srgb(r, g, b),
+                radius: size / 2.0,
+                top: BOARD_HEIGHT,
+            },
+            Transform::default(),
+            Visibility::default(),
+            ChildOf(root),
+        ))
+        .id();
+    let mut cut = crate::coordinates::engraving(tools.server);
+    if let Some([r, g, b]) = said.ink {
+        cut.base_color = Color::srgb(r, g, b);
+    }
+    let ink = tools.materials.add(cut);
+    let end = said
+        .end
+        .as_ref()
+        .and_then(|id| Some((id, kit.pieces.get(id)?)));
+    let mut holes = Vec::new();
+    for (k, centre) in centres.into_iter().enumerate() {
+        let round = slab::circle(centre, size / 2.0, TRACK_CORNERS);
+        commands.spawn((
+            Name::new(format!("Track's space {k}")),
+            Mesh3d(tools.meshes.add(look::world_uvs(
+                slab::hollow(&round, BOARD_HEIGHT, floor),
+                Vec3::ZERO,
+            ))),
+            MeshMaterial3d(wood.clone()),
+            ChildOf(root),
+        ));
+        holes.push(round);
+        commands.spawn((
+            Name::new(format!("Track's marker place {k}")),
+            Space(k),
+            Transform::from_xyz(centre.x, 0.0, centre.y),
+            Visibility::default(),
+            ChildOf(node),
+        ));
+        match numbers.get(k) {
+            Some(n) => {
+                let (glyphs, _) = crate::coordinates::words(&n.to_string());
+                let figures = size * TRACK_FIGURES;
+                let mesh = tools.meshes.add(crate::coordinates::lying(&glyphs));
+                let number = commands
+                    .spawn((
+                        Name::new(format!("Track's number {n}")),
+                        Mesh3d(mesh.clone()),
+                        MeshMaterial3d(ink.clone()),
+                        Transform::from_xyz(centre.x, floor + NUMBER_OVER, centre.y)
+                            .with_scale(Vec3::splat(figures)),
+                        ChildOf(root),
+                    ))
+                    .id();
+                // A line round it in the look's paint, between the floor and the cut, as a
+                // tally's (`tallies::line` gives it its material).
+                if let Some([r, g, b]) = said.rim {
+                    commands.spawn((
+                        Name::new("Track's rim"),
+                        crate::tallies::Rim {
+                            paint: Color::srgb(r, g, b),
+                        },
+                        Mesh3d(mesh),
+                        Transform::from_xyz(0.0, -NUMBER_OVER / 2.0 / figures, 0.0),
+                        Visibility::default(),
+                        ChildOf(number),
+                    ));
+                }
+            }
+            None => {
+                // The end: its piece lying on the floor, as large as fits across it.
+                let Some((id, kind)) = end else {
+                    continue;
+                };
+                let wide = (kind.high.x - kind.low.x).max(kind.high.z - kind.low.z);
+                let by = kit.scale.min(size * TRACK_END_FILLS / wide.max(1e-6));
+                commands.spawn((
+                    Name::new(format!("Track's {id}")),
+                    Mesh3d(kind.mesh.clone()),
+                    MeshMaterial3d(kit.wears(kind, "")),
+                    Transform::from_xyz(centre.x, floor - kind.foot * by, centre.y)
+                        .with_scale(Vec3::splat(by * kind.size)),
+                    OfKind(id.clone()),
+                    ChildOf(root),
+                ));
+            }
+        }
+    }
+    holes
 }
 
 /// Lays what is on the bag's tray, under its node: a piece of each socket's kind lying on the
@@ -15734,6 +15925,86 @@ tint = [0.7, 0.6, 0.4]
                 .query_filtered::<&Visibility, With<LastMoveMark>>();
             let shown: Vec<&Visibility> = rings.iter(plain.world()).collect();
             assert_eq!(shown, [&Visibility::Inherited]);
+        }
+
+        #[test]
+        fn a_track_is_cut_into_the_margin_a_number_in_each_space_and_its_end_piece_past_them() {
+            use bevy::mesh::VertexAttributeValues;
+            let mut app = app();
+            let look = Appearance::parse(&format!(
+                "{}\n[pieces.mark]\nmodel = \"{}\"\n\n[track]\nview = \"steps\"\n\
+                 spaces = \"costs\"\nat = \"marker\"\nend = \"mark\"\nsize = 0.03\n\
+                 gap = 0.005\nsunk = 0.004\nrim = [0.8, 0.8, 0.7]\nmarker = [0.0, 0.0, 0.0]\n",
+                areas::MADE_UP.replace("on = \"areas\"", "on = \"areas\"\nmargin = 3"),
+                look::PIECE_MODEL
+            ))
+            .unwrap();
+            assert!(look.problems().is_empty(), "{:?}", look.problems());
+            app.insert_resource(Appearances(vec![look]));
+            let cells: &[(&str, &[(&str, &str)])] = &[("hook", &[("stone", "white")])];
+            let mut table = map_table(&["hook", "isles"], cells);
+            table.state.state.ext = serde_json::json!({
+                "view": {"steps": {"costs": [5, 6, 7], "marker": 1}}
+            });
+            app.world_mut().resource_mut::<WatchStatus>().table = Some(table);
+            app.update();
+            // In a margin wide enough for them: four spaces, the last for the end piece, each
+            // with its walls and floor.
+            for k in 0..4 {
+                assert_eq!(named(&mut app, &format!("Track's space {k}")).len(), 1);
+            }
+            assert!(named(&mut app, "Track's space 4").is_empty());
+            for n in [5, 6, 7] {
+                assert_eq!(named(&mut app, &format!("Track's number {n}")).len(), 1);
+            }
+            assert_eq!(named(&mut app, "Track's mark").len(), 1);
+            let mut rims = app
+                .world_mut()
+                .query_filtered::<(), With<crate::tallies::Rim>>();
+            assert_eq!(rims.iter(app.world()).count(), 3);
+            // The marker's place in each, and the track that knows where the view says it is.
+            let mut places = app
+                .world_mut()
+                .query::<(&crate::track::Space, &Transform)>();
+            let mut at: Vec<(usize, Vec3)> = places
+                .iter(app.world())
+                .map(|(s, t)| (s.0, t.translation))
+                .collect();
+            at.sort_by_key(|(k, _)| *k);
+            assert_eq!(at.len(), 4);
+            // Along the far side's margin, left to right, 35 mm apart.
+            for pair in at.windows(2) {
+                assert!((pair[1].1.x - pair[0].1.x - 0.035).abs() < 1e-5, "{at:?}");
+                assert!((pair[1].1.z - pair[0].1.z).abs() < 1e-6);
+            }
+            assert!(at[0].1.z < -0.4);
+            // The slab's top has none of its surface over a space.
+            let [(top, _)] = &named(&mut app, "Board")[..] else {
+                panic!("one top");
+            };
+            let meshes = app.world().resource::<Assets<Mesh>>();
+            let mesh = meshes.get(top).unwrap();
+            let Some(VertexAttributeValues::Float32x3(p)) =
+                mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+            else {
+                panic!("positions");
+            };
+            let Some(bevy::mesh::Indices::U32(indices)) = mesh.indices() else {
+                panic!("indices");
+            };
+            for t in indices.chunks(3) {
+                let middle = t
+                    .iter()
+                    .map(|&i| Vec2::new(p[i as usize][0], p[i as usize][2]))
+                    .sum::<Vec2>()
+                    / 3.0;
+                for (_, c) in &at {
+                    assert!(
+                        middle.distance(c.xz()) > 0.015 * 0.9,
+                        "{middle} over a space"
+                    );
+                }
+            }
         }
 
         #[test]
