@@ -84,6 +84,8 @@ Options:
                      with the vr feature, which does so by itself when SteamVR is
                      already running). Home sits you at the table again
   --desktop          stay in the window, even with SteamVR running
+  --hud              show the headset's HUD in the window too, carried with the
+                     camera, to look at it (its grips are the headset's)
   --fullscreen       cover the screen, for this run (the default, unless
                      config.toml's fullscreen says; a run limited by --frames or
                      --screenshot is in a window unless this says)
@@ -172,6 +174,8 @@ pub struct Options {
     pub vr: bool,
     /// Stay in the window, even with a headset waiting.
     pub desktop: bool,
+    /// `--hud`: the headset's HUD shown in the window too.
+    pub hud: bool,
     /// `--fullscreen` (true) or `--windowed` (false), in place of the config's.
     pub fullscreen: Option<bool>,
     /// `--legal-moves`: the positions a click would be taken on start lit.
@@ -274,6 +278,7 @@ impl Options {
                 "--voice" => opts.voice = true,
                 "--vr" => opts.vr = true,
                 "--desktop" => opts.desktop = true,
+                "--hud" => opts.hud = true,
                 "--fullscreen" | "--windowed" if opts.fullscreen.is_some() => {
                     return Err("only one of --fullscreen and --windowed, once".into());
                 }
@@ -630,6 +635,7 @@ mod tests {
         assert!(parse(&["--vr"]).unwrap().vr);
         assert!(!parse(&[]).unwrap().vr);
         assert!(parse(&["--desktop"]).unwrap().desktop);
+        assert!(parse(&["--hud"]).unwrap().hud && !parse(&[]).unwrap().hud);
         assert!(parse(&["--no-bloom"]).unwrap().no_bloom);
         assert!(!parse(&[]).unwrap().no_bloom);
         assert!(parse(&["--no-dof"]).unwrap().no_dof);

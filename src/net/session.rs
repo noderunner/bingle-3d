@@ -363,6 +363,12 @@ impl Session {
         }
     }
 
+    pub fn remember_hud(&mut self, shown: bool, reach: crate::vr_hud::HudReach) {
+        if let Err(e) = self.store.remember_hud(shown, reach) {
+            bevy::log::warn!("could not save the config: {e}");
+        }
+    }
+
     pub fn remember_move_pace(&mut self, pace: &str) {
         if let Err(e) = self.store.remember_move_pace(pace) {
             bevy::log::warn!("could not save the config: {e}");

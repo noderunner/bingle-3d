@@ -13,6 +13,9 @@
 //!   (`Turn::end_with`); where the impulse goes on, the turn does. The game's panel offers no
 //!   button for a choice the tray shows (`game_panel::your_turn`).
 //!
+//! In a headset with its HUD shown (`vr_hud.rs`, [`InHud`]), the HUD's gadget below the middle
+//! of the view shows the same choices instead, and nothing is spread.
+//!
 //! The pieces are drawn as the table's are: this module says what is spread (`spread.rs`, whose
 //! tray style lays them along the bottom), and `board.rs` lays them on its stage
 //! (`board::lay_action_tray`). [`read`], which decides what is shown, has no Bevy in it.
@@ -90,8 +93,28 @@ pub fn shows(look: Option<&ActionTrayLook>, choice: &Gesture) -> bool {
 #[derive(Resource, Debug, Default, PartialEq)]
 pub struct Shown(pub Vec<Choice>);
 
-/// What the player did with the tray: a click on a choice makes it, and sends the move with it
-/// where that is the whole of it.
+/// Whether the headset's HUD shows the tray's choices (`vr_hud.rs`), so nothing is spread.
+#[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct InHud(pub bool);
+
+/// Makes the choice shown `item`th, and sends the move with it where that is the whole of it: a
+/// click on it, in the tray or in the HUD.
+pub fn choose(
+    item: usize,
+    shown: &Shown,
+    net: &Net,
+    watching: &mut ResMut<WatchStatus>,
+    cues: &mut MessageWriter<Cue>,
+) {
+    let Some(choice) = shown.0.get(item) else {
+        return;
+    };
+    if play::end_with(net, watching, &choice.choice) != Outcome::Ignored {
+        cues.write(Cue::Choose);
+    }
+}
+
+/// What the player did with the tray: a click on a choice makes it.
 fn heed(
     mut picked: MessageReader<spread::Picked>,
     shown: Res<Shown>,
@@ -100,21 +123,25 @@ fn heed(
     mut cues: MessageWriter<Cue>,
 ) {
     for pick in picked.read().filter(|p| p.who == WHO) {
-        let (Some(choice), Some(net)) = (shown.0.get(pick.item), &net) else {
-            continue;
-        };
-        if play::end_with(net, &mut watching, &choice.choice) != Outcome::Ignored {
-            cues.write(Cue::Choose);
+        if let Some(net) = &net {
+            choose(pick.item, &shown, net, &mut watching, &mut cues);
         }
     }
 }
 
+/// Whether the tray is spread: with choices to show, no other spread open, and the HUD not
+/// showing them.
+fn spreads(choices: bool, others: bool, in_hud: bool) -> bool {
+    choices && !others && !in_hud
+}
+
 /// What the turn being played offers of the tray's choices, and the spread they are shown by.
 /// Another spread open (a choice the turn waits for on wheels, something looked at) comes first:
-/// the tray is back once it is gone.
+/// the tray is back once it is gone. Nothing is spread while the HUD shows them.
 fn follow(
     watching: Res<WatchStatus>,
     appearances: Option<Res<Appearances>>,
+    in_hud: Option<Res<InHud>>,
     mut shown: ResMut<Shown>,
     mut open: ResMut<Open>,
 ) {
@@ -136,7 +163,7 @@ fn follow(
     if shown.0 != now {
         shown.0 = now;
     }
-    if shown.0.is_empty() || others {
+    if !spreads(!shown.0.is_empty(), others, in_hud.is_some_and(|h| h.0)) {
         if ours {
             open.0 = None;
         }
@@ -237,6 +264,14 @@ mod tests {
             }],
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn the_tray_is_spread_unless_another_is_or_the_hud_shows_it() {
+        assert!(spreads(true, false, false));
+        assert!(!spreads(false, false, false), "nothing to show");
+        assert!(!spreads(true, true, false), "another spread first");
+        assert!(!spreads(true, false, true), "the headset's HUD shows it");
     }
 
     #[test]

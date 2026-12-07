@@ -361,6 +361,13 @@ On the Steam Frame, the client asks SteamVR for the Frame's own controllers (Val
 the left *View* button the menu; A and B play the move and go back, as the D-pad's bottom and
 top do.
 
+**The HUD** (a trial) is carried with your head, round the edge of your view: the action tray's
+choices below the middle (pull the trigger on one to make it), the phase and the round above, and
+placeholder panels left and right. The Steam Frame's right Y button shows and hides it (the left
+grip on other controllers). *Settings* › *Adjust HUD* shows it with a grip beside each gadget:
+pull the trigger on a grip and move the beam to bring that gadget in or take it out, and *Done*
+keeps it. `--hud` shows it in the window too, to look at it.
+
 ### On the Steam Frame
 
 The Frame runs Linux on arm64, and a build for it is made on an x86-64 Linux machine against
