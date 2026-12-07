@@ -8,13 +8,17 @@
 //!   interface (the words, centred, as large as fill the room: [`fit`]) into an image for a
 //!   few frames, and then goes with its node: the image keeps what was drawn, and costs
 //!   nothing more. A few are written each frame ([`AT_ONCE`]), so a table that asks for many
-//!   at once does not stall.
+//!   at once does not stall. Those begun in the run's first seconds are drawn until
+//!   [`WARM_UP`] after the first: the first time words are drawn into a picture, the drawing of
+//!   them is made ready over some frames, and a camera gone by then would leave its picture
+//!   blank.
 //! - **Kept**: an inscription asked for again (the same words, as large) is the same picture
 //!   and the same material, for as long as the client runs; a game has few of them.
 //!
 //! [`fit`] has no Bevy systems in it.
 
 use std::collections::{HashMap, VecDeque};
+use std::time::Duration;
 
 use bevy::camera::{ClearColorConfig, ImageRenderTarget, RenderTarget};
 use bevy::prelude::*;
@@ -38,6 +42,11 @@ pub const AT_ONCE: usize = 6;
 /// How many frames an inscription's camera draws before it goes: the words are laid out in
 /// the first, and drawn in those after.
 const FRAMES: u8 = 3;
+
+/// How long after the run's first inscription began to be written its cameras, and those begun
+/// meanwhile, go on drawing: long enough for the drawing of words into a picture to be made
+/// ready (its shaders compiled) on a slow machine.
+pub const WARM_UP: Duration = Duration::from_secs(4);
 
 /// How much nearer than they are words are drawn: the stone under them, a breath away, would
 /// show through them in patches where it is looked at from far off.
@@ -83,10 +92,24 @@ impl Inscription {
 
 /// The inscriptions asked for: each one's picture and the material that shows it, and those
 /// still to be written.
-#[derive(Resource, Default)]
+#[derive(Resource)]
 pub struct Inscriptions {
     written: HashMap<Inscription, Handle<StandardMaterial>>,
     waiting: VecDeque<(Inscription, Handle<Image>)>,
+    /// When the run's first inscription began to be written, and how long its cameras draw.
+    first: Option<Duration>,
+    warm_up: Duration,
+}
+
+impl Default for Inscriptions {
+    fn default() -> Self {
+        Self {
+            written: HashMap::new(),
+            waiting: VecDeque::new(),
+            first: None,
+            warm_up: WARM_UP,
+        }
+    }
 }
 
 impl Inscriptions {
@@ -175,6 +198,8 @@ pub fn fit(title: &str, words: &str, pixels: UVec2) -> (f32, f32) {
 struct Writer {
     node: Entity,
     left: u8,
+    /// Not before this, in the run's real time: the warm-up's end.
+    until: Duration,
 }
 
 /// Begins to write the inscriptions waiting, a few a frame: a camera drawing a node of their
@@ -183,10 +208,16 @@ fn write(
     mut commands: Commands,
     mut inscriptions: ResMut<Inscriptions>,
     fonts: Option<Res<UiFonts>>,
+    time: Res<Time<Real>>,
 ) {
     let Some(fonts) = fonts else {
         return;
     };
+    if inscriptions.waiting.is_empty() {
+        return;
+    }
+    let now = time.elapsed();
+    let until = *inscriptions.first.get_or_insert(now) + inscriptions.warm_up;
     for _ in 0..AT_ONCE {
         let Some((inscription, image)) = inscriptions.waiting.pop_front() else {
             break;
@@ -248,20 +279,26 @@ fn write(
                 }
             })
             .id();
-        commands
-            .entity(camera)
-            .insert(Writer { node, left: FRAMES });
+        commands.entity(camera).insert(Writer {
+            node,
+            left: FRAMES,
+            until,
+        });
     }
 }
 
 /// Takes away each camera that has drawn its inscription for long enough, with its node.
-fn finish(mut commands: Commands, mut writers: Query<(Entity, &mut Writer)>) {
+fn finish(
+    mut commands: Commands,
+    mut writers: Query<(Entity, &mut Writer)>,
+    time: Res<Time<Real>>,
+) {
     for (camera, mut writer) in &mut writers {
-        if writer.left == 0 {
+        if writer.left == 0 && time.elapsed() >= writer.until {
             commands.entity(writer.node).despawn();
             commands.entity(camera).despawn();
         } else {
-            writer.left -= 1;
+            writer.left = writer.left.saturating_sub(1);
         }
     }
 }
@@ -277,6 +314,7 @@ mod tests {
             .init_asset::<StandardMaterial>()
             .insert_resource(UiFonts::for_test())
             .add_plugins(InscriptionsPlugin);
+        app.world_mut().resource_mut::<Inscriptions>().warm_up = Duration::ZERO;
         app
     }
 
@@ -343,6 +381,37 @@ mod tests {
             app.world_mut().query::<&Text>().iter(app.world()).count(),
             0
         );
+    }
+
+    #[test]
+    fn in_the_first_seconds_of_a_run_an_inscription_is_drawn_until_the_warm_up_is_over() {
+        let mut app = app();
+        app.world_mut().resource_mut::<Inscriptions>().warm_up = Duration::from_secs(1);
+        app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+            Duration::from_millis(100),
+        ));
+        app.update();
+        ask(
+            &mut app,
+            &Inscription::new("", "Early", [1.0, 1.0], 64, Color::BLACK),
+        );
+        for _ in 0..(FRAMES + 3) {
+            app.update();
+        }
+        assert_eq!(writers(&mut app), 1, "drawn for its frames, and on");
+        for _ in 0..10 {
+            app.update();
+        }
+        assert_eq!(writers(&mut app), 0, "gone once the warm-up is over");
+        // One begun after it draws only its frames.
+        ask(
+            &mut app,
+            &Inscription::new("", "Later", [1.0, 1.0], 64, Color::BLACK),
+        );
+        for _ in 0..(FRAMES + 3) {
+            app.update();
+        }
+        assert_eq!(writers(&mut app), 0);
     }
 
     #[test]

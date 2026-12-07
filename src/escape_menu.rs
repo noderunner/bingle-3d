@@ -1,7 +1,7 @@
 //! The menu Esc opens over a game or the main screen: *Resume*, *Main Menu* (back to the main
 //! screen from a game; the game goes on at the server, as the game panel's *Back* leaves it),
 //! *Settings* (a page of its own: fullscreen or a window, and the resolution, `display.rs`, and
-//! a page of the effects drawn, `graphics.rs`),
+//! a page of the effects drawn, `graphics.rs`; in a headset, *Adjust HUD*, `vr_hud.rs`),
 //! *Game Options* and *Profile* (not built yet, shown greyed), *Logout* (back to the login
 //! screen, the account's session ended, auto-login off) and *Quit* (to the desktop). On the main
 //! screen *Main Menu* and *Game Options* are greyed too. Not on the login screen.
@@ -34,6 +34,7 @@ use crate::net::{
 };
 use crate::sign_in::Signing;
 use crate::version::version_line;
+use crate::vr_hud::HudAdjust;
 
 pub struct EscapeMenuPlugin;
 
@@ -112,6 +113,9 @@ pub enum MenuAction {
     MovePace,
     /// Whether game links open this program (`link_open.rs`).
     OpenLinks,
+    /// In a headset: show the HUD with its grips, to set how far out its gadgets stand
+    /// (`vr_hud.rs`).
+    AdjustHud,
 }
 
 /// The menu's items, in order: a name, and what it does (`None`: greyed). In a game, or on the
@@ -284,6 +288,7 @@ fn on_item(
     display: Option<ResMut<DisplaySettings>>,
     graphics: Option<ResMut<Graphics>>,
     (frame_time, held_off, clock, links, pace): Rows,
+    hud: Option<ResMut<HudAdjust>>,
 ) {
     let Ok(Action::Menu(action)) = actions.get(activate.entity) else {
         return;
@@ -380,6 +385,12 @@ fn on_item(
         }
         MenuAction::Quit => {
             exit.write(AppExit::Success);
+        }
+        // The menu is closed, and the HUD shown to be adjusted.
+        MenuAction::AdjustHud => {
+            if let Some(mut hud) = hud {
+                hud.0 = true;
+            }
         }
     }
 }
@@ -636,11 +647,13 @@ fn settings(
             item_node(),
         ));
     }
-    // A headset's cameras are its own, and none of the page means anything there.
+    // A headset's cameras are its own, and none of the page means anything there; the HUD is
+    // the headset's alone.
     if flat {
         list.spawn(item(f, "Graphics", MenuAction::Graphics));
     } else {
         list.spawn(greyed(f, "Graphics"));
+        list.spawn(item(f, "Adjust HUD", MenuAction::AdjustHud));
     }
 }
 

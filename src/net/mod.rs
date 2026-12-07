@@ -163,6 +163,10 @@ impl Plugin for NetPlugin {
         }
         app.insert_resource(crate::graphics::Kept(graphics))
             .insert_resource(crate::chess_clock::Kept(store.config.chess_clock))
+            .insert_resource(crate::vr_hud::Kept {
+                shown: store.config.hud,
+                reach: store.config.hud_reach,
+            })
             .insert_resource(MovePace(Pace::from_word(store.config.move_pace.as_deref())));
         // The games the private folder has a look for are shown, though the server marks them
         // private (`appearance.rs` reads the folder before this).
@@ -350,6 +354,12 @@ pub enum Request {
     RememberChessClock(bool),
     /// How fast moves that arrive together are shown (`pace.rs`), kept in the config.
     RememberMovePace(&'static str),
+    /// Whether a headset's HUD is shown, and where its gadgets stand (`vr_hud.rs`), kept in
+    /// the config.
+    RememberHud {
+        shown: bool,
+        reach: crate::vr_hud::HudReach,
+    },
     /// Read the account's friends list.
     Friends,
     /// Change the friends list, or answer an invitation.
@@ -1209,6 +1219,10 @@ fn handle(
         }
         Request::RememberMovePace(pace) => {
             session.remember_move_pace(pace);
+            None
+        }
+        Request::RememberHud { shown, reach } => {
+            session.remember_hud(shown, reach);
             None
         }
         Request::Trust(fp) => Some(connected(session.trust(fp))),

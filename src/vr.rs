@@ -17,6 +17,10 @@
 //! button of which controller each is, is suggested per kind of controller (`BINDINGS`) and
 //! is the runtime's to decide: SteamVR maps a controller it knows onto one of these, and lets
 //! the player change it.
+//!
+//! **The HUD** (`vr_hud.rs`) is carried with the head: this module tells it where the head is
+//! each frame, after the headset's eyes are placed, and turns it on and off from a button (the
+//! Steam Frame's right Y; the left grip of controllers with no button to spare).
 
 #[cfg(any(feature = "vr", test))]
 use bevy::prelude::*;
@@ -230,6 +234,8 @@ enum Input {
     Menu,
     /// Open the escape menu, and close it, as Esc does.
     Escape,
+    /// Show the HUD, or hide it (`vr_hud.rs`).
+    Hud,
 }
 
 /// What is suggested for each kind of controller OpenXR's core knows that has a trigger: the
@@ -237,7 +243,8 @@ enum Input {
 /// menu. Where there are sticks, the left one walks the player and slides them sideways, the
 /// right one turns them and lifts or lowers them (or, with its beam on a panel, scrolls the
 /// panel); pressing the left one sits them at the table again, and pressing the right one
-/// opens the escape menu.
+/// opens the escape menu. A button left over shows and hides the HUD: the Steam Frame's right
+/// Y, and elsewhere the left grip.
 ///
 /// The Steam Frame's controllers reach the client as one of these (SteamVR translates them):
 /// its left *View* button is the left menu button here. Its right *Menu* button is in none of
@@ -264,6 +271,7 @@ const BINDINGS: &[(&str, &[(Input, &str)])] = &[
             (Input::Escape, "/user/hand/right/input/thumbstick/click"),
             (Input::Escape, "/user/hand/right/input/menu/click"),
             (Input::Menu, "/user/hand/left/input/view/click"),
+            (Input::Hud, "/user/hand/right/input/y/click"),
         ],
     ),
     (
@@ -282,6 +290,7 @@ const BINDINGS: &[(&str, &[(Input, &str)])] = &[
             (Input::Sit, "/user/hand/left/input/thumbstick/click"),
             (Input::Escape, "/user/hand/right/input/thumbstick/click"),
             (Input::Menu, "/user/hand/left/input/menu/click"),
+            (Input::Hud, "/user/hand/left/input/squeeze/value"),
         ],
     ),
     (
@@ -299,6 +308,7 @@ const BINDINGS: &[(&str, &[(Input, &str)])] = &[
             (Input::Turn, "/user/hand/right/input/thumbstick"),
             (Input::Escape, "/user/hand/right/input/thumbstick/click"),
             (Input::Menu, "/user/hand/left/input/thumbstick/click"),
+            (Input::Hud, "/user/hand/left/input/squeeze/value"),
         ],
     ),
     (
@@ -313,6 +323,7 @@ const BINDINGS: &[(&str, &[(Input, &str)])] = &[
             (Input::Back, "/user/hand/right/input/squeeze/click"),
             (Input::Escape, "/user/hand/right/input/menu/click"),
             (Input::Menu, "/user/hand/left/input/menu/click"),
+            (Input::Hud, "/user/hand/left/input/squeeze/click"),
         ],
     ),
     (
@@ -354,12 +365,14 @@ mod headset {
     use crate::ray_pointer::{self, RayPointer, RayPointerPlugin};
     use crate::scene::Headset;
     use crate::spread::Open;
+    use crate::vr_hud::{self, HudHead, HudReach, HudShown, HudSystems, VrHudPlugin};
     use crate::vr_keyboard::VrKeyboardPlugin;
     use crate::vr_panels::{
         EscapePanel, InHeadset, MenuPanel, SitAgain, SpreadPanel, VrMenu, VrPanelsPlugin,
         place_in_front,
     };
     use bevy::app::PluginGroupBuilder;
+    use bevy::camera::visibility::RenderLayers;
     use bevy::render::pipelined_rendering::PipelinedRenderingPlugin;
     use bevy::window::{PresentMode, PrimaryWindow};
     use bevy::winit::{UpdateMode, WinitSettings};
@@ -422,7 +435,12 @@ mod headset {
                 focused_mode: UpdateMode::Continuous,
                 unfocused_mode: UpdateMode::Continuous,
             })
-            .add_plugins((RayPointerPlugin, VrPanelsPlugin, VrKeyboardPlugin))
+            .add_plugins((
+                RayPointerPlugin,
+                VrPanelsPlugin,
+                VrKeyboardPlugin,
+                VrHudPlugin { preview: false },
+            ))
             .add_observer(mark_eye)
             .add_systems(
                 Startup,
@@ -435,7 +453,13 @@ mod headset {
                 PreUpdate,
                 (
                     ask_for_actions.before(OxrActionSetSyncSet),
-                    (read_hands, move_about, open_menu, open_escape_menu)
+                    (
+                        read_hands,
+                        move_about,
+                        open_menu,
+                        open_escape_menu,
+                        toggle_hud,
+                    )
                         .after(OxrActionSetSyncSet),
                 )
                     .run_if(openxr_session_running),
@@ -443,6 +467,12 @@ mod headset {
             .add_systems(
                 Update,
                 (report_state, take_seat, place_escape_menu, place_spread),
+            )
+            .add_systems(
+                PostUpdate,
+                follow_head
+                    .after(bevy_mod_openxr::render::update_views)
+                    .before(HudSystems),
             );
         }
     }
@@ -460,6 +490,7 @@ mod headset {
         sit: openxr::Action<bool>,
         menu: openxr::Action<bool>,
         escape: openxr::Action<bool>,
+        hud: openxr::Action<bool>,
         hands: [openxr::Path; 2],
     }
 
@@ -480,6 +511,7 @@ mod headset {
                 menu: set.create_action("menu", "Open the menu", &[])?,
                 escape: set.create_action("escape", "Open the escape menu", &[])?,
                 sit: set.create_action("sit", "Sit at the table again", &[])?,
+                hud: set.create_action("hud", "Show or hide the HUD", &[])?,
                 set,
                 hands,
             })
@@ -496,6 +528,7 @@ mod headset {
                 Input::Sit => self.sit.as_raw(),
                 Input::Menu => self.menu.as_raw(),
                 Input::Escape => self.escape.as_raw(),
+                Input::Hud => self.hud.as_raw(),
             }
         }
     }
@@ -669,9 +702,47 @@ mod headset {
         }
     }
 
-    /// The plugin's cameras are eyes: the scene lights them as such.
+    /// The plugin's cameras are eyes: the scene lights them as such, and they draw the HUD.
     fn mark_eye(eye: On<Add<XrCamera>>, mut commands: Commands) {
-        commands.entity(eye.entity).insert(Headset);
+        commands
+            .entity(eye.entity)
+            .insert((Headset, RenderLayers::from_layers(&[0, vr_hud::LAYER])));
+    }
+
+    /// Tells the HUD where the head is, just after the headset's eyes have been placed for the
+    /// frame, so that it moves with them.
+    fn follow_head(
+        eyes: Query<&Transform, With<XrCamera>>,
+        roots: Query<&Transform, (With<XrTrackingRoot>, Without<XrCamera>)>,
+        mut head: ResMut<HudHead>,
+    ) {
+        // Until the runtime has located them, the eyes are both at the room's origin.
+        let tracked = eyes.iter().any(|eye| eye.translation != Vec3::ZERO);
+        let now = head_in_room(eyes.iter())
+            .filter(|_| tracked)
+            .zip(roots.single().ok())
+            .map(|(head, root)| root.mul_transform(head));
+        if head.0 != now {
+            head.0 = now;
+        }
+    }
+
+    /// The HUD's button shows it or hides it, and the choice is kept.
+    fn toggle_hud(
+        actions: Option<Res<Actions>>,
+        session: Res<OxrSession>,
+        mut shown: ResMut<HudShown>,
+        reach: Res<HudReach>,
+        net: Option<Res<Net>>,
+    ) {
+        if !actions.is_some_and(|a| pressed(&a.hud, &session)) {
+            return;
+        }
+        vr_hud::toggle(&mut shown, *reach, net.as_deref());
+        info!(
+            "headset: the HUD's button: {}",
+            if shown.0 { "shown" } else { "hidden" }
+        );
     }
 
     /// Says how the headset's session stands, in the log and to the panels: the game's panel
@@ -1049,6 +1120,21 @@ mod tests {
         assert!(frame.contains(&(Input::Escape, "/user/hand/right/input/menu/click")));
         assert!(frame.contains(&(Input::Menu, "/user/hand/left/input/view/click")));
         assert_eq!(FRAME_EXTENSION.last(), Some(&0));
+    }
+
+    #[test]
+    fn the_steam_frame_s_right_y_button_shows_and_hides_the_hud() {
+        let (_, frame) = BINDINGS.iter().find(|(p, _)| *p == FRAME_PROFILE).unwrap();
+        assert!(frame.contains(&(Input::Hud, "/user/hand/right/input/y/click")));
+        // And every kind of controller with a grip has a button for it.
+        for (profile, bindings) in BINDINGS {
+            if !profile.ends_with("simple_controller") {
+                assert!(
+                    bindings.iter().any(|(input, _)| *input == Input::Hud),
+                    "{profile}"
+                );
+            }
+        }
     }
 
     #[test]

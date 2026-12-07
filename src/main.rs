@@ -120,6 +120,7 @@ mod version;
 mod voice;
 mod voice_chat;
 mod vr;
+mod vr_hud;
 // These are used only by the headset so far.
 #[cfg_attr(not(feature = "vr"), allow(dead_code))]
 mod vr_keyboard;
@@ -447,6 +448,10 @@ fn main() -> AppExit {
     // controllers' rays.
     if !in_headset {
         app.add_plugins(cursor::CursorPlugin);
+    }
+    // The headset's HUD in the window, to look at it there (`--hud`); a headset has its own.
+    if opts.hud && !in_headset {
+        app.add_plugins(vr_hud::VrHudPlugin { preview: true });
     }
     app.add_plugins(link_open::LinkOpenPlugin {
         limited: opts.last_frame().is_some(),

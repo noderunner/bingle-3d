@@ -87,6 +87,13 @@ pub struct Config {
     /// client choose; the runtime's own when there is none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub vr_refresh_rate: Option<u32>,
+    /// Whether a headset's HUD is shown (`vr_hud.rs`); true when there is none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hud: Option<bool>,
+    /// How far from the middle of a headset's view each of the HUD's gadgets stands, in
+    /// degrees (`vr_hud.rs`, *Adjust HUD*); its defaults when there is none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hud_reach: Option<crate::vr_hud::HudReach>,
     /// The private folder of games' looks this client may not ship (`assets::read_private`):
     /// a game the server marks private is shown only when the folder has its look.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -292,6 +299,16 @@ impl Store {
             return Ok(());
         }
         self.config.chess_clock = Some(on);
+        self.save_config()
+    }
+
+    /// Remembers whether a headset's HUD is shown, and where its gadgets stand.
+    pub fn remember_hud(&mut self, shown: bool, reach: crate::vr_hud::HudReach) -> io::Result<()> {
+        if self.config.hud == Some(shown) && self.config.hud_reach == Some(reach) {
+            return Ok(());
+        }
+        self.config.hud = Some(shown);
+        self.config.hud_reach = Some(reach);
         self.save_config()
     }
 
@@ -671,6 +688,33 @@ mod tests {
             Store::load(Some(tmp.0.clone())).config.chess_clock,
             Some(false)
         );
+    }
+
+    #[test]
+    fn whether_the_hud_is_shown_and_where_its_gadgets_stand_are_kept() {
+        let tmp = TempDir::new("hud");
+        let mut store = Store::load(Some(tmp.0.clone()));
+        assert_eq!((store.config.hud, store.config.hud_reach), (None, None));
+        let reach = crate::vr_hud::HudReach {
+            top: 12.0,
+            bottom: 25.5,
+            left: 33.0,
+            right: 28.0,
+        };
+        store.remember_hud(false, reach).unwrap();
+        let text = std::fs::read_to_string(tmp.0.join("config.toml")).unwrap();
+        assert!(text.contains("hud = false"), "{text}");
+        assert!(
+            text.contains("[hud_reach]") && text.contains("bottom = 25.5"),
+            "{text}"
+        );
+        let again = Store::load(Some(tmp.0.clone())).config;
+        assert_eq!((again.hud, again.hud_reach), (Some(false), Some(reach)));
+        // A reach written by hand with a slot left out keeps that slot's default.
+        std::fs::write(tmp.0.join("config.toml"), "[hud_reach]\ntop = 10.0\n").unwrap();
+        let partial = Store::load(Some(tmp.0.clone())).config.hud_reach.unwrap();
+        assert_eq!(partial.top, 10.0);
+        assert_eq!(partial.left, crate::vr_hud::HudReach::default().left);
     }
 
     #[test]

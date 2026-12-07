@@ -2438,8 +2438,10 @@ view's lists and the pieces.
   the color the view gives it, and the tablet's title and words on its face.
 - **Words on stone** (`inscriptions.rs`): a game's words, any length and any letters, which the
   engraved glyphs cannot be, are set in the interface's typeface into a picture of their own by
-  a camera that draws once and goes; the picture lies on the face, see-through but for its
-  words, lit as the stone is. Small on the table (256 pixels across), large where looked at
+  a camera that draws once and goes (in the run's first seconds it stays until four seconds
+  after the first began: the first drawing of words into a picture is made ready over some
+  frames, and one drawn before then came out blank); the picture lies on the face, see-through
+  but for its words, lit as the stone is. Small on the table (256 pixels across), large where looked at
   (768). A picture of words has no smaller levels, so on the table, far off, it shimmers a
   little; there it is too small to read anyway.
 - **Looked at by anybody**: a click on a slab shows it large over the darkened window (the
@@ -2694,8 +2696,25 @@ Steps:
    trigger on the bar carries the panel along the beam, turned to the hand, and on the corner
    sizes it (half to two and a half times) about the middle of its top edge; neither is a
    click. It stays where it was put for the run; keeping it in `config.toml` is for later.
-8. Sitting at the seat played; comfort and settings; the window showing what the headset sees.
-9. Hand tracking, and picking a piece up.
+8. **A HUD, as a trial** (2026-12-07; not yet tried in a headset): panels standing still in
+   the world, pictures of the window's UI, proved hard to use in a headset. So what is not a
+   thing of the table may be a gadget at the edge of the player's view instead, carried with
+   the head as a helmet's display is (`src/vr_hud.rs`). First the action tray (below the
+   middle: a button for each choice, its label and its count as dots, the beam's trigger on
+   one making it; nothing is spread for the tray meanwhile), the phase and the round (above:
+   the game's view's `phase` and `round`, else the ply or the move), and placeholders left and
+   right. Flat shapes and words only, unlit, at 0.7 m, drawn over everything on a render layer
+   only the eyes draw; a button or a grip takes the beam before anything nearer
+   (`ray_pointer::Target`, `OnTop`). Hidden under a menu or a spread, and outside a game. The
+   Steam Frame's right Y shows and hides it (`config.toml`'s `hud`); *Settings* › *Adjust
+   HUD* shows a grip beside each gadget, which the beam carries in or out (6° to 50° from the
+   middle; `hud_reach`). `--hud` shows it in the window, with the window's camera. Open: whether
+   it reads better than the panels; whether it should follow the head with a little lag rather
+   than at once (it is placed from the frame's head pose, which the runtime refines once more
+   before drawing, so it may swim a little on a quick turn); and what goes in the placeholders.
+   There is no phase or round in Bingle's API: the view's own are read, as identifiers.
+9. Sitting at the seat played; comfort and settings; the window showing what the headset sees.
+10. Hand tracking, and picking a piece up.
 
 Open: the headset sets the room's floor aside (the head is put at a sitter's eye point, so any
 chair does); whether the floor should count where the player really kneels. CI does not build

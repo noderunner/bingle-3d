@@ -349,6 +349,7 @@ const CARRIED_FLAGS: &[&str] = &[
     "--fullscreen",
     "--windowed",
     "--desktop",
+    "--hud",
     "--no-bloom",
     "--no-dof",
     "--legal-moves",

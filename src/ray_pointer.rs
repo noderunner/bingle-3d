@@ -13,6 +13,11 @@
 //! And at a `Grip`: a handle a panel is moved or sized by (`panel_grip.rs`). A pull of the
 //! trigger on one takes hold of it (`RayPointer::holding`) until it is let go, and is no click:
 //! Bevy's picking is told nothing of it.
+//!
+//! And at a `Target`: a button of the headset's HUD (`vr_hud.rs`), clicked as the table is,
+//! through Bevy's picking. A target, and a grip marked `OnTop`, are drawn over everything, so
+//! the beam takes them before whatever is nearer: the HUD may lie behind the table, and is
+//! still what the player sees there.
 
 use bevy::asset::uuid::Uuid;
 use bevy::camera::{ImageRenderTarget, NormalizedRenderTarget};
@@ -82,6 +87,19 @@ pub struct Panel {
 pub struct Grip {
     pub size: Vec2,
 }
+
+/// A button the beam clicks through Bevy's picking (`vr_hud.rs`): a rectangle `size` metres,
+/// centred on its origin and facing its +z, as a panel is. It is drawn over everything, so the
+/// beam takes it before anything nearer; it is pointed at only while it is shown.
+#[derive(Component, Clone, Copy, Debug)]
+pub struct Target {
+    pub size: Vec2,
+}
+
+/// On a `Grip`: drawn over everything (`vr_hud.rs`), so the beam takes it before anything
+/// nearer, as it takes a `Target`.
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub struct OnTop;
 
 /// Where a ray meets a panel from its front: how far along the ray, and which pixel of its
 /// image, from the top left.
@@ -226,13 +244,25 @@ fn feed(
     }
 }
 
-/// What each pointer points at: a panel, if one is nearest; else everything pickable along
-/// its ray, nearest first, up to the first thing that hides what is behind it.
+/// What each pointer points at: a target or a grip drawn over everything, if it meets one; else
+/// a panel, if one is nearest; else everything pickable along its ray, nearest first, up to the
+/// first thing that hides what is behind it.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a Bevy system takes what it reads as parameters"
+)]
 fn cast(
     settings: Option<Res<MeshPickingSettings>>,
     mut pointers: Query<(Entity, &PointerId, &GlobalTransform, &mut RayPointer)>,
     panels: Query<(&Panel, &GlobalTransform, &InheritedVisibility)>,
-    grips: Query<(Entity, &Grip, &GlobalTransform, &InheritedVisibility)>,
+    grips: Query<(
+        Entity,
+        &Grip,
+        &GlobalTransform,
+        &InheritedVisibility,
+        Has<OnTop>,
+    )>,
+    targets: Query<(Entity, &Target, &GlobalTransform, &InheritedVisibility)>,
     pickables: Query<&Pickable>,
     mut ray_cast: MeshRayCast,
     mut hits: MessageWriter<PointerHits>,
@@ -255,6 +285,27 @@ fn cast(
             continue;
         }
         let ray = Ray3d::new(place.translation(), place.forward());
+        if let Some((distance, what)) = on_top(ray, &grips, &targets) {
+            let (grip, target) = match what {
+                OnTopHit::Grip(grip) => (Some(grip), None),
+                OnTopHit::Target(target) => (None, Some(target)),
+            };
+            if pointer.hit != Some(distance) {
+                pointer.hit = Some(distance);
+            }
+            if pointer.on_panel.is_some() {
+                pointer.on_panel = None;
+            }
+            if pointer.on_grip != grip {
+                pointer.on_grip = grip;
+            }
+            if let Some(target) = target {
+                let point = ray.get_point(distance);
+                let hit = HitData::new(entity, distance, Some(point), Some(-*ray.direction));
+                hits.write(PointerHits::new(*id, vec![(target, hit)], 0.0));
+            }
+            continue;
+        }
         let panel = panels
             .iter()
             .filter(|(_, _, shown)| shown.get())
@@ -297,8 +348,8 @@ fn cast(
         // And so does a grip.
         let grip = grips
             .iter()
-            .filter(|(_, _, _, shown)| shown.get())
-            .filter_map(|(grip, of, at, _)| {
+            .filter(|(_, _, _, shown, on_top)| shown.get() && !on_top)
+            .filter_map(|(grip, of, at, _, _)| {
                 panel_hit(ray, at, of.size, UVec2::ONE).map(|(distance, _)| (distance, grip))
             })
             .min_by(|a, b| a.0.total_cmp(&b.0));
@@ -321,6 +372,40 @@ fn cast(
             hits.write(PointerHits::new(*id, picks, 0.0));
         }
     }
+}
+
+/// What is drawn over everything that a pointer may be on.
+enum OnTopHit {
+    Grip(Entity),
+    Target(Entity),
+}
+
+/// The nearest shown target, or grip drawn over everything, that `ray` meets, and how far
+/// along it: drawn over everything, it is taken however near anything else is.
+fn on_top(
+    ray: Ray3d,
+    grips: &Query<(
+        Entity,
+        &Grip,
+        &GlobalTransform,
+        &InheritedVisibility,
+        Has<OnTop>,
+    )>,
+    targets: &Query<(Entity, &Target, &GlobalTransform, &InheritedVisibility)>,
+) -> Option<(f32, OnTopHit)> {
+    let grips = grips
+        .iter()
+        .filter(|(_, _, _, shown, on_top)| shown.get() && *on_top)
+        .filter_map(|(grip, of, at, _, _)| {
+            panel_hit(ray, at, of.size, UVec2::ONE).map(|(d, _)| (d, OnTopHit::Grip(grip)))
+        });
+    let targets = targets
+        .iter()
+        .filter(|(_, _, _, shown)| shown.get())
+        .filter_map(|(target, of, at, _)| {
+            panel_hit(ray, at, of.size, UVec2::ONE).map(|(d, _)| (d, OnTopHit::Target(target)))
+        });
+    grips.chain(targets).min_by(|a, b| a.0.total_cmp(&b.0))
 }
 
 /// The line drawn along a pointer's ray, as its child.
@@ -562,6 +647,79 @@ mod tests {
         settle(&mut app);
         assert_eq!(app.world().resource::<Seen>().over, vec![square]);
         assert!(pointer(&mut app, hand).on_panel.is_none());
+    }
+
+    #[test]
+    fn what_is_drawn_over_everything_takes_the_beam_though_it_is_further_off() {
+        let (mut app, square, hand) = app();
+        // A panel nearer than the square, and behind both a target and a grip drawn over
+        // everything: the beam takes the target, and the click is its.
+        app.world_mut().spawn((
+            Panel {
+                size: Vec2::splat(0.3),
+                pixels: UVec2::splat(300),
+                scale: 1.0,
+                image: Handle::default(),
+            },
+            Transform::from_xyz(0.0, 0.0, -0.7),
+            InheritedVisibility::VISIBLE,
+        ));
+        let target = app
+            .world_mut()
+            .spawn((
+                Target {
+                    size: Vec2::splat(0.1),
+                },
+                Transform::from_xyz(0.0, 0.0, -1.5),
+                InheritedVisibility::VISIBLE,
+            ))
+            .id();
+        app.update();
+        pointer(&mut app, hand).tracked = true;
+        settle(&mut app);
+        assert_eq!(app.world().resource::<Seen>().over, vec![target]);
+        let p = pointer(&mut app, hand);
+        assert!((p.hit.unwrap() - 1.5).abs() < 1e-4);
+        assert!(!p.on_panel() && p.on_grip().is_none());
+        pointer(&mut app, hand).squeeze(1.0);
+        settle(&mut app);
+        pointer(&mut app, hand).squeeze(0.0);
+        settle(&mut app);
+        assert_eq!(app.world().resource::<Seen>().clicks, vec![target]);
+
+        // A grip drawn over everything, beside the target: held, and no click.
+        let grip = app
+            .world_mut()
+            .spawn((
+                Grip {
+                    size: Vec2::splat(0.1),
+                },
+                OnTop,
+                Transform::from_xyz(0.3, 0.0, -1.5),
+                InheritedVisibility::VISIBLE,
+            ))
+            .id();
+        *app.world_mut().get_mut::<Transform>(hand).unwrap() =
+            Transform::default().looking_at(Vec3::new(0.3, 0.0, -1.5), Vec3::Y);
+        settle(&mut app);
+        assert_eq!(pointer(&mut app, hand).on_grip(), Some(grip));
+        pointer(&mut app, hand).squeeze(1.0);
+        settle(&mut app);
+        assert_eq!(pointer(&mut app, hand).holding(), Some(grip));
+        pointer(&mut app, hand).squeeze(0.0);
+        settle(&mut app);
+        assert_eq!(app.world().resource::<Seen>().clicks, vec![target]);
+
+        // Hidden, they are not there: the panel in front of the square is pointed at again.
+        for hidden in [target, grip] {
+            app.world_mut()
+                .entity_mut(hidden)
+                .insert(InheritedVisibility::HIDDEN);
+        }
+        *app.world_mut().get_mut::<Transform>(hand).unwrap() = Transform::IDENTITY;
+        settle(&mut app);
+        assert!(pointer(&mut app, hand).on_panel());
+        let _ = square;
     }
 
     #[test]
