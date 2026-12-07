@@ -760,6 +760,7 @@ mod tests {
             paint: Color::WHITE,
             leave: None,
             any_click_ends: true,
+            tray: false,
         });
         app.update();
         assert_eq!(shown(&app), (true, Visibility::Visible));

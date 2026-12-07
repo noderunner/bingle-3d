@@ -10,6 +10,12 @@
 //! pointer over one lifts it a little and lights the ground under it. A camera of this
 //! module's draws the stage into a see-through picture, lit as the table is, and the interface
 //! shows that picture over the scrim. One spread is open at a time.
+//!
+//! A tray (`Spread::tray`: the action tray's choices, `action_tray.rs`) is the same row, smaller,
+//! along the window's bottom over the table, which is not darkened: only the things take the
+//! pointer, so the table is looked around and clicked beside them as ever. The one pointed at
+//! glows in the paint (`aura.rs`, round each thing that says how far: [`Glow`]) and is drawn a
+//! little larger.
 
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::visibility::RenderLayers;
@@ -21,6 +27,7 @@ use bevy::prelude::*;
 use bevy::render::render_resource::TextureFormat;
 use bevy::ui_widgets::{Activate, Button, observe};
 
+use crate::aura::Aura;
 use crate::browser::colors;
 use crate::environment::{Chosen, Environments};
 use crate::fonts::UiFonts;
@@ -80,6 +87,18 @@ const HIGH: f32 = 0.52;
 /// The window darkened behind them.
 const SCRIM: Color = Color::srgba(0.0, 0.0, 0.0, 0.86);
 
+/// A tray's: how much larger the thing pointed at is drawn, the most of the width between the
+/// sides it keeps from (`TRAY_ASIDE`) the things take together and of the window's height each,
+/// and how far over the window's bottom they float.
+const TRAY_LIFTED: f32 = 1.14;
+const TRAY_WIDE: f32 = 1.0;
+const TRAY_HIGH: f32 = 0.17;
+const TRAY_ABOVE: f32 = 40.0;
+
+/// How far a tray keeps from each side of the window: in the middle, clear of the game's panel
+/// on the left and the table's settings on the right, as wide as it.
+const TRAY_ASIDE: f32 = crate::game_panel::WIDTH + 2.0 * crate::game_panel::MARGIN;
+
 /// What is spread over the window now, if anything.
 #[derive(Resource, Debug, Default, PartialEq)]
 pub struct Open(pub Option<Spread>);
@@ -103,6 +122,9 @@ pub struct Spread {
     pub paint: Color,
     pub leave: Option<String>,
     pub any_click_ends: bool,
+    /// Whether it is a tray: along the window's bottom over the table, not darkened, and
+    /// the one pointed at glowing.
+    pub tray: bool,
 }
 
 /// One thing of a spread: the words under it (none where empty), what the card of words says
@@ -140,6 +162,11 @@ pub struct Stage {
 /// A thing on the stage, by its place among those shown: the node its pieces are under.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Model(pub usize);
+
+/// How far a thing's glow stands off its pieces in a tray, in their models' metres
+/// (`aura::Aura::width`), where it is laid with one.
+#[derive(Component, Debug, Clone, Copy, PartialEq)]
+pub struct Glow(pub f32);
 
 /// Where thing `i` of `count` stands on the stage, along x: side by side about its middle,
 /// each with its share of room.
@@ -229,6 +256,29 @@ fn rebuild(
         return;
     };
     node.display = Display::Flex;
+    // A tray floats along the bottom beside the game's panel, over the table it lets be
+    // clicked; any other spread is in the middle of the darkened window, which takes the pointer.
+    let tray = spread.tray;
+    node.justify_content = if tray {
+        JustifyContent::FlexEnd
+    } else {
+        JustifyContent::Center
+    };
+    node.padding = if tray {
+        UiRect {
+            left: px(TRAY_ASIDE),
+            right: px(TRAY_ASIDE),
+            bottom: px(crate::hud::BOTTOM_LINE_AT + TRAY_ABOVE),
+            ..default()
+        }
+    } else {
+        UiRect::ZERO
+    };
+    commands.entity(root).insert(if tray {
+        (BackgroundColor(Color::NONE), Pickable::IGNORE)
+    } else {
+        (BackgroundColor(SCRIM), Pickable::default())
+    });
     let paint = spread.paint;
     commands.entity(root).with_children(|all| {
         if !spread.title.is_empty() {
@@ -272,6 +322,10 @@ fn rebuild(
                             observe(on_press),
                         ))
                         .with_children(|tile| {
+                            if tray {
+                                tile.spawn((Tile, Node::default(), Pickable::IGNORE));
+                                return;
+                            }
                             tile.spawn((
                                 Tile,
                                 Node {
@@ -416,13 +470,22 @@ fn place(
     mut pictures: Query<&mut Node, With<Picture>>,
 ) {
     let count = open.0.as_ref().map_or(0, |s| s.items.len().min(MOST));
-    let room = overlay.size() * overlay.inverse_scale_factor();
+    let tray = open.0.as_ref().is_some_and(|s| s.tray);
+    let mut room = overlay.size() * overlay.inverse_scale_factor();
+    if tray {
+        room.x -= 2.0 * TRAY_ASIDE;
+    }
     if count == 0 || room.x <= 0.0 {
         return;
     }
     let aspect = stages.iter().next().map_or(1.0, |s| s.wide.max(1.0));
-    let side = (room.x * WIDE / count as f32)
-        .min(room.y * HIGH * aspect)
+    let (wide, high) = if tray {
+        (TRAY_WIDE, TRAY_HIGH)
+    } else {
+        (WIDE, HIGH)
+    };
+    let side = (room.x * wide / count as f32)
+        .min(room.y * high * aspect)
         .round();
     let (wide, high) = (px(side), px((side / aspect).round()));
     for mut tile in &mut tiles {
@@ -485,14 +548,37 @@ fn point(
     }
 }
 
-/// Lifts the thing pointed at towards the eye, and lets the others down.
-fn lean(time: Res<Time>, pointed: Res<Pointed>, mut models: Query<(&Model, &mut Transform)>) {
+/// Lifts the thing pointed at towards the eye, and lets the others down; in a tray, glows it in
+/// the spread's paint.
+#[allow(clippy::type_complexity)]
+fn lean(
+    mut commands: Commands,
+    time: Res<Time>,
+    (pointed, open): (Res<Pointed>, Res<Open>),
+    mut models: Query<(Entity, &Model, &mut Transform, Option<&Glow>, Has<Aura>)>,
+) {
     let step = (time.delta_secs() * LIFT_RATE).min(1.0);
-    for (model, mut at) in &mut models {
-        let wanted = if pointed.0 == Some(model.0) {
-            LIFTED
-        } else {
-            1.0
+    let tray = open.0.as_ref().filter(|s| s.tray);
+    for (entity, model, mut at, glow, glowing) in &mut models {
+        let on = pointed.0 == Some(model.0);
+        match (tray, glow) {
+            (Some(spread), Some(glow)) if on && !glowing => {
+                let [r, g, b, _] = spread.paint.to_srgba().to_f32_array();
+                commands.entity(entity).insert(Aura {
+                    width: glow.0,
+                    color: crate::aura::bright([r, g, b]),
+                    inlays: false,
+                });
+            }
+            _ if glowing && !(on && tray.is_some()) => {
+                commands.entity(entity).remove::<Aura>();
+            }
+            _ => {}
+        }
+        let wanted = match (on, tray) {
+            (true, Some(_)) => TRAY_LIFTED,
+            (true, None) => LIFTED,
+            _ => 1.0,
         };
         let now = at.scale.x;
         if (now - wanted).abs() > 1e-4 {
@@ -591,6 +677,7 @@ pub(crate) mod tests {
             paint: Color::WHITE,
             leave: (!any_click_ends).then(|| "Not now".to_string()),
             any_click_ends,
+            tray: false,
         }
     }
 
@@ -686,6 +773,74 @@ pub(crate) mod tests {
         assert_eq!(messages::<Picked>(&mut app).len(), 1);
         assert_eq!(messages::<Left>(&mut app), [Left("test")]);
         assert_eq!(shown(&mut app), (Display::None, 0));
+    }
+
+    #[test]
+    fn a_tray_leaves_the_table_to_be_clicked_and_glows_the_thing_pointed_at() {
+        let mut app = app();
+        let mut tray = spread(2, false);
+        tray.tray = true;
+        tray.title = String::new();
+        tray.leave = None;
+        for item in &mut tray.items {
+            item.on_it = true;
+        }
+        app.world_mut().resource_mut::<Open>().0 = Some(tray);
+        let models: Vec<Entity> = (0..2)
+            .map(|i| {
+                app.world_mut()
+                    .spawn((Model(i), Glow(0.002), Transform::default()))
+                    .id()
+            })
+            .collect();
+        app.update();
+        assert_eq!(shown(&mut app), (Display::Flex, 2));
+        // Not darkened, and no target itself: only its things are.
+        let world = app.world_mut();
+        let (background, pickable) = world
+            .query_filtered::<(&BackgroundColor, &Pickable), With<Overlay>>()
+            .single(world)
+            .unwrap();
+        assert_eq!(background.0, Color::NONE);
+        assert_eq!(*pickable, Pickable::IGNORE);
+        assert_eq!(world.query::<&Ground>().iter(world).count(), 0);
+        assert_eq!(world.query::<&Text>().iter(world).count(), 0, "no words");
+        // The one pointed at glows round its body, and grows; the other does neither.
+        let hover = |app: &mut App, on: bool| {
+            let world = app.world_mut();
+            let buttons: Vec<(Entity, usize)> = world
+                .query::<(Entity, &ItemButton)>()
+                .iter(world)
+                .map(|(e, b)| (e, b.0))
+                .collect();
+            for (button, i) in buttons {
+                world.entity_mut(button).insert(Hovered(on && i == 1));
+            }
+        };
+        hover(&mut app, true);
+        app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+            std::time::Duration::from_millis(50),
+        ));
+        for _ in 0..30 {
+            app.update();
+        }
+        let glow = |app: &mut App, e: Entity| app.world().get::<Aura>(e).copied();
+        let scale = |app: &mut App, e: Entity| app.world().get::<Transform>(e).unwrap().scale.x;
+        let aura = glow(&mut app, models[1]).expect("a glow");
+        assert_eq!((aura.width, aura.inlays), (0.002, false));
+        assert!(glow(&mut app, models[0]).is_none());
+        assert!(
+            scale(&mut app, models[1]) > 1.05,
+            "{}",
+            scale(&mut app, models[1])
+        );
+        assert_eq!(scale(&mut app, models[0]), 1.0);
+        hover(&mut app, false);
+        for _ in 0..30 {
+            app.update();
+        }
+        assert!(glow(&mut app, models[1]).is_none());
+        assert!(scale(&mut app, models[1]) < 1.01);
     }
 
     #[test]

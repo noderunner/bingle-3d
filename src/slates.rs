@@ -235,6 +235,7 @@ fn offer(
         paint,
         leave: Some(LOOK_FIRST.to_string()),
         any_click_ends: false,
+        tray: false,
     };
     shown.set_if_neq(Shown::Offered(now));
     // The turn waits for them: they come before whatever else is spread.
@@ -269,6 +270,7 @@ fn look(
             paint: all.seat_paint(&table.info.id, &of.color, of.seat),
             leave: None,
             any_click_ends: true,
+            tray: false,
         };
         Some((seat, spread))
     })();

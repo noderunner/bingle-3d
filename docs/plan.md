@@ -2500,6 +2500,21 @@ glow).
 - **Not done**: the stones jump to their new spaces rather than slide along the line; pairing is
   by distance, so a game whose pieces cross each other's paths may see two swapped.
 
+### Choices as pieces along the bottom (2026-12-06)
+
+A choice of how many of something to take was a row of buttons in the game's panel, read and
+not seen. A look's `[action_tray]` (format 30) shows such choices as the pieces they are about,
+floating in a row along the window's bottom, over the table. Nothing here knows any game.
+
+- **What shows each is the look's**: `[[action_tray.choices]]`, left to right, each an action's
+  value, the piece it is shown as and how many (1 to 4: side by side, a triangle, a square), in
+  the seat's color. The game's panel offers no button for one the tray shows.
+- **The table stays free**: not darkened, and only the pieces take the pointer, so the camera
+  turns and pans and the board is clicked as ever while the tray is up.
+- **Pointed at, it glows and grows**: an aura in the seat's paint round each piece's body (not
+  its inlaid marks, whose glow would veil the face), and a little larger.
+- **Not done**: the pieces do not fly to where they go once chosen, and the tray has no keys.
+
 ### After that
 
 - The rest of a game: clocks, undo and take-back requests, draw offers, replay by itself and analysis;

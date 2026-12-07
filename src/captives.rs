@@ -177,6 +177,7 @@ fn look(
             paint: all.seat_paint(&table.info.id, &of.color, of.seat),
             leave: None,
             any_click_ends: true,
+            tray: false,
         };
         Some((seat, spread))
     })();
