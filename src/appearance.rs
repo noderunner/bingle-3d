@@ -41,6 +41,7 @@
 //!   it lies at, the `canvas` its outlines are measured on, and `at.<position id>`, each area's
 //!   `outline` (one polygon or several), where its pieces `stand`, the `room` free round there,
 //!   and a `plate` it is drawn as, if the picture does not show it (`AreasLook`, `areas.rs`);
+//!   and how far the picture lies `sunk` below the board's top, in a hollow cut as deep;
 //! - `board.gather = "crowd"`: the pieces at one position stand side by side round its middle,
 //!   in the room it has, where they are otherwise a stack (the default, `stack`), each a model
 //!   of its own, and every piece of the board as small as the fullest position needs to fit
@@ -239,7 +240,8 @@ use crate::net::api::SeatDef;
 /// - 30: `[action_tray]` (2026-12-06): a client that reads only 29 would refuse the key.
 /// - 31: `[bag.tray]` (2026-12-06): a client that reads only 30 would refuse the key.
 /// - 32: an action panel's `moves` (2026-12-06): a client that reads only 31 would refuse the key.
-pub const FORMAT: u32 = 32;
+/// - 33: a picture board's `sunk` (2026-12-06): a client that reads only 32 would refuse the key.
+pub const FORMAT: u32 = 33;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -1702,10 +1704,20 @@ pub struct AreasLook {
     /// have is not drawn; a position with no area is a round space beyond the picture.
     #[serde(default)]
     pub at: BTreeMap<String, AreaLook>,
+    /// How far below the board's top the picture lies, in metres ([`SUNK_MOST`] at the most):
+    /// in a hollow of its size cut into the slab, its walls of the board's material, and the
+    /// pieces on it as much lower. A position with no area stays on the top beside it.
+    #[serde(default)]
+    pub sunk: f32,
 }
 
 /// The least and the most a picture board may measure either way on the table, in metres.
 pub const AREA_SIZES: std::ops::RangeInclusive<f32> = 0.05..=1.5;
+
+/// The deepest a picture may lie below the board's top, in metres: a floor of the slab is left
+/// under it (`board::BOARD_HEIGHT`).
+pub const SUNK_MOST: f32 = 0.026;
+const _: () = assert!(SUNK_MOST < crate::board::BOARD_HEIGHT);
 
 /// One position's area on a picture board, in the picture's units (`AreasLook::canvas`).
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
@@ -2053,6 +2065,11 @@ fn areas_problems(board: &BoardLook, materials: &BTreeMap<String, MaterialSpec>)
             "board: a picture from {} to {} metres each way",
             AREA_SIZES.start(),
             AREA_SIZES.end()
+        ));
+    }
+    if !(0.0..=SUNK_MOST).contains(&areas.sunk) {
+        out.push(format!(
+            "board: a picture sunk from 0 to {SUNK_MOST} metres"
         ));
     }
     let measured = areas.measured();
@@ -3034,6 +3051,30 @@ mod tests {
         );
         // A key the line has not is refused, as anywhere in the file.
         assert!(look("outline = { width = 0.0004, color = [0, 0, 0], glow = 1 }").is_err());
+    }
+
+    #[test]
+    fn a_picture_may_lie_sunk_below_the_boards_top_as_far_as_leaves_a_floor() {
+        let flat = Appearance::parse(crate::areas::MADE_UP).unwrap();
+        assert_eq!(flat.board.areas().unwrap().sunk, 0.0);
+        let sunk = |depth: &str| {
+            Appearance::parse(&crate::areas::MADE_UP.replace(
+                "canvas = [8, 8]",
+                &format!("canvas = [8, 8]\nsunk = {depth}"),
+            ))
+            .unwrap()
+        };
+        let inch = sunk("0.025");
+        assert_eq!(inch.board.areas().unwrap().sunk, 0.025);
+        assert!(inch.problems().is_empty(), "{:?}", inch.problems());
+        for wrong in ["0.03", "-0.001"] {
+            assert_eq!(
+                sunk(wrong).problems(),
+                [format!(
+                    "board: a picture sunk from 0 to {SUNK_MOST} metres"
+                )]
+            );
+        }
     }
 
     #[test]

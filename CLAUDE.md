@@ -492,7 +492,9 @@ A game's own rules and its players' words keep their terms.
   what a move aims is shown as while it is built (`aimed`: the server does not say; without it nothing is shown where a move aims), the
   actions whose selections' positions are always lit, whatever the player's setting (`[play] lit`),
   and a mark of `[board.marks]` with a material and a thin ring of its own; and a board that is a picture with an
-  area for each position (`[board] on = "areas"`, `[board.areas]`, format 7; `areas.rs`); and the pieces at one
+  area for each position (`[board] on = "areas"`, `[board.areas]`, format 7; `areas.rs`), lying sunk in a hollow of
+  the slab where the look says (`[board.areas] sunk`, format 33: the picture, its areas and their pieces lower, a
+  position with no area still on the top, `Kit::raised`); and the pieces at one
   position side by side in place of a stack (`[board] gather = "crowd"`, `crowd_least`, format 8;
   `BoardLook::crowd`, `crowd.rs`); and a board of words before each seat (`[seat_boards]`,
   format 9; `seat_boards.rs`). A file is for the games that mean the same by a piece's id.
@@ -629,7 +631,7 @@ A game's own rules and its players' words keep their terms.
   reading of it): **every number `PieceKit` keeps is the piece's as drawn, its size in it, and
   whatever puts a piece somewhere scales it by `Kit::drawn`**; never read a model's own
   numbers for a piece, or scale by `Kit::scale` alone. The board is one slab
-  (`src/slab.rs`: its outline, rounded rim, grid lines, and the shading of a goal's cells,
+  (`src/slab.rs`: its outline, rounded rim, a hollow cut into its top (`top_around`, `hollow`), grid lines, and the shading of a goal's cells,
   geometry with no systems) with the cells cut into it (a slab for each board of a game on
   several side by side, the API's `boards`: Alice chess's two, set apart by `Layout::of`, all
   else keeping clear of the whole), or, for a game whose appearance says

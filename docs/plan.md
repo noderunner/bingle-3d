@@ -2551,6 +2551,19 @@ seat's own pieces.
 - **Not done**: the one on a post is moved by a click on it only where it is the last of its kind
   there; else by a click on its area and its name on the panel, as before.
 
+### A picture sunk in the slab (2026-12-06)
+
+A map lay on the slab's top, flush with the stone round it. A look's `[board.areas] sunk` (format
+33, at most `SUNK_MOST`) lays it that far below the top, in a hollow cut to the picture's size:
+the top round it (`slab::top_around`), the hollow's walls and floor (`slab::hollow`), all of the
+board's material. The picture, its areas and the pieces on them are as much lower (`Kit::surface`);
+a position the look gives no area stays on the top beside it (`Kit::raised`), and so do the
+emblems, tallies and seat boards on the margin. Every picture board may say it, of any size.
+
+- **Not done**: what is drawn from `Footing` alone (arrows, a battle's dice, the last move's ring
+  in `last_move.rs`) stands at the picture's height, so on a position beside a sunk picture it is
+  under the top. No look has such a position yet.
+
 ### After that
 
 - The rest of a game: clocks, undo and take-back requests, draw offers, replay by itself and analysis;
