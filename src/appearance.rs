@@ -241,7 +241,8 @@ use crate::net::api::SeatDef;
 /// - 31: `[bag.tray]` (2026-12-06): a client that reads only 30 would refuse the key.
 /// - 32: an action panel's `moves` (2026-12-06): a client that reads only 31 would refuse the key.
 /// - 33: a picture board's `sunk` (2026-12-06): a client that reads only 32 would refuse the key.
-pub const FORMAT: u32 = 33;
+/// - 34: a material's `waves` (2026-12-06): a client that reads only 33 would refuse the key.
+pub const FORMAT: u32 = 34;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;

@@ -655,7 +655,7 @@ A game's own rules and its players' words keep their terms.
   (stopgap buttons), and the materials made of it are built again when it changes.
   `src/look.rs`: generic defaults for how things look (a seat's paint in the standard look, the woods, the stone),
   and `MaterialSpec`, a material as data (its `wood` may be `board`, the board's, or `contrast`,
-  one that stands out against it: an inlay; `metallic` makes it a metal; `shading` draws it toon, unlit, or as a flame, `toon.rs` and `flame.rs`); a wooden mesh needs texture coordinates in metres
+  one that stands out against it: an inlay; `metallic` makes it a metal; `shading` draws it toon, unlit, or as a flame, `toon.rs` and `flame.rs`; `waves` moves its water near the shore, `waves.rs`); a wooden mesh needs texture coordinates in metres
   (`world_uvs`). Do not read `shape`, `style` or other fields ADR 0124 moves to `web.yaml`: they
   are leaving the API. Each seat's `connect` goals are found along their regions' outer sides
   (`goal_strips`): the rim there is stained, and the cells shaded, in its color; a goal every
@@ -885,7 +885,8 @@ A game's own rules and its players' words keep their terms.
   in the render world each mesh in it is pointed at the twin (`point_at_toons`). Build a look's
   material through `Toons::add` wherever toon should reach; a see-through copy is not toon.
   **Every material drawn by a shader of ours goes through that registry** (`Kind`): a look's
-  material that burns has a `flame::FlameMaterial` for its twin instead.
+  material that burns has a `flame::FlameMaterial` for its twin instead, and one whose water
+  moves a `waves::WavesMaterial`.
 - `src/flame.rs`: a material that burns (`shading = "flame"`, format 23), by a shader of our
   own (`src/flame/flame.wesl`): a flame's mesh in the look's two paints, its `tint` the dark
   body and its `glow` the light licking up it and along its outline, cut into flat paints as
@@ -895,6 +896,11 @@ A game's own rules and its players' words keep their terms.
   one with neither is drawn still. No light falls on it, it casts no shadow, has no depth
   prepass, and no line is drawn round it (`PartKit::burns`: an outline's shell would not
   move with it).
+- `src/waves.rs`: water that moves near its shore (a material's `waves`, format 34: a
+  grayscale picture over the mesh's own texture coordinates, white at the shore fading to
+  black as far out as the waves reach). A `StandardMaterial` lit as any other, extended by a
+  shader of our own (`src/waves/waves.wesl`) that lightens it towards a pale foam along slow,
+  narrow crests coming in towards the shore. Not with `shading` or `opacity`.
 - `src/rig.rs`: a piece with a skeleton (`clips` in a look; the model's contract is
   `assets-src/README.md`, *A rigged piece*). **Built by hand, not by spawning the file's
   scene**: a kind is registered by its mesh (`Rigs::register`, in `board::Tools::piece_kit`),

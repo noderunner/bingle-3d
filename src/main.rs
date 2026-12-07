@@ -125,6 +125,7 @@ mod vr_keyboard;
 #[cfg_attr(not(feature = "vr"), allow(dead_code))]
 mod vr_panels;
 mod warm;
+mod waves;
 mod wheels;
 mod wood_choice;
 #[cfg_attr(not(feature = "vr"), allow(dead_code))]
@@ -401,7 +402,7 @@ fn main() -> AppExit {
                 last_move::LastMovePlugin,
                 counts::CountsPlugin,
                 portal::PortalPlugin,
-                (toon::ToonPlugin, flame::FlamePlugin),
+                (toon::ToonPlugin, flame::FlamePlugin, waves::WavesPlugin),
                 rig::RigPlugin,
                 (
                     outline::OutlinePlugin,
