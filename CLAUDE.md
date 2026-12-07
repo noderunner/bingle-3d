@@ -216,8 +216,8 @@ A game's own rules and its players' words keep their terms.
   the last move played on the board, each square with whether a piece started there; *Show
   again*'s frame's, the history's), `marks_last_move` (the board's own ring, elsewhere).
   `src/last_move.rs`: each of those squares tinted in the seat's paint (a ring on a board of
-  points or areas), darker where a piece started and lighter elsewhere (`shade`). Nothing
-  numbers a move.
+  points), darker where a piece started and lighter elsewhere (`shade`). Nothing numbers a
+  move, and a picture's areas (`Surface::Areas`) have no mark of either kind.
   `src/net/again.rs`: *Show again* (`AgainRun`): the table keeps the game's own position in
   `Table::again` and draws the frames (`begin_again`, `show_frame`, `end_again`); each frame's
   position is `Request::StateAt`, one ahead; `Run::step` takes the time passed in. A move
