@@ -42,6 +42,11 @@ const BRIGHTEST: f32 = 2.4;
 pub struct Aura {
     pub width: f32,
     pub color: Vec4,
+    /// Whether a part of the model drawn on another of its meshes (a mark inlaid in a stone,
+    /// which a piece's look dresses on its first part) glows too: where it stands out of the
+    /// piece (a tentacle) it must; where it lies within it, its glow would stand over the piece
+    /// and veil it, so a glow round the whole piece is only its body's.
+    pub inlays: bool,
 }
 
 /// A paint (sRGB, as a look gives it) as a glow's color: as bright as red's, so it blooms as
@@ -146,7 +151,7 @@ fn dress(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<AuraMaterial>>,
     roots: Query<(Entity, &Aura)>,
-    children: Query<&Children>,
+    (children, parents, meshed): (Query<&Children>, Query<&ChildOf>, Query<(), With<Mesh3d>>),
     parts: Query<
         (&Mesh3d, Option<&SkinnedMesh>),
         (Without<Glowing>, Without<AuraShell>, Without<Shell>),
@@ -157,6 +162,11 @@ fn dress(
             let Ok((mesh, skinned)) = parts.get(part) else {
                 continue;
             };
+            let inlaid =
+                part != root && parents.get(part).is_ok_and(|p| meshed.contains(p.parent()));
+            if inlaid && !aura.inlays {
+                continue;
+            }
             if skinned.is_none() && rigs.as_ref().is_some_and(|r| r.is_skinned(mesh.id())) {
                 continue;
             }

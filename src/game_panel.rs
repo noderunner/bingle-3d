@@ -1033,10 +1033,15 @@ fn your_turn(
         p.spawn(line(f.regular(14.0), colors::TEXT, &hint));
     }
     let (mut choices, _) = on_panel(turn.panel_choices(), &drawn);
-    // A game with an action panel has its actions there, and its *Submit*.
+    // A game with an action panel has its actions there, and its *Submit*; the choices an
+    // action tray shows are there.
     if panel {
         choices.retain(|c| c.kind != "action");
     }
+    let tray = appearances
+        .for_game(&table.info.id)
+        .and_then(|l| l.action_tray.as_ref());
+    choices.retain(|c| !crate::action_tray::shows(tray, c));
     let can_play = turn.can_play() && !panel;
     let can_go_back = turn.can_go_back();
     if choices.is_empty() && !can_go_back && !can_play && turn.stage != Stage::Failed {

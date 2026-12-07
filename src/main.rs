@@ -4,6 +4,7 @@
 //! a game can be watched or played, from the API alone (docs/plan.md).
 
 mod action_panel;
+mod action_tray;
 mod aim;
 mod alike;
 mod appearance;
@@ -407,6 +408,7 @@ fn main() -> AppExit {
                     emblems::EmblemsPlugin,
                     wheels::WheelsPlugin,
                     spread::SpreadPlugin,
+                    action_tray::ActionTrayPlugin,
                     tallies::TalliesPlugin,
                     slates::SlatesPlugin,
                     captives::CaptivesPlugin,

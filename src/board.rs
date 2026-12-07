@@ -188,6 +188,7 @@ impl Plugin for BoardPlugin {
             .init_resource::<crate::tallies::Looked>()
             .init_resource::<crate::slates::Shown>()
             .init_resource::<crate::captives::Shown>()
+            .init_resource::<crate::action_tray::Shown>()
             .init_resource::<crate::inscriptions::Inscriptions>()
             .init_resource::<ShowLegalMoves>();
     }
@@ -5575,6 +5576,7 @@ fn show_picks(
                     crate::aura::Aura {
                         width: across / kind.size * PICK_GLOW,
                         color: crate::aura::RED,
+                        inlays: true,
                     },
                 ));
             }
@@ -5640,6 +5642,7 @@ fn glow_tinted(
         Some(crate::aura::Aura {
             width: across / kind.size * TINT_GLOW,
             color,
+            inlays: false,
         })
     };
     let mut set = |entity: Entity, wanted: Option<crate::aura::Aura>, now, ours: bool| match wanted
@@ -7137,14 +7140,19 @@ fn show_spread(
     shown: Res<crate::wheels::Shown>,
     looked: Res<crate::tallies::Looked>,
     slates: Res<crate::slates::Shown>,
-    pens: Res<crate::captives::Shown>,
+    (pens, tray): (Res<crate::captives::Shown>, Res<crate::action_tray::Shown>),
     appearances: Option<Res<Appearances>>,
     watch: Res<WatchStatus>,
     roots: Query<(Entity, &Kit), With<BoardRoot>>,
     stages: Query<Entity, With<crate::spread::Stage>>,
     mut writing: Writing,
 ) {
-    if shown.is_changed() || looked.is_changed() || slates.is_changed() || pens.is_changed() {
+    if shown.is_changed()
+        || looked.is_changed()
+        || slates.is_changed()
+        || pens.is_changed()
+        || tray.is_changed()
+    {
         for stage in &stages {
             commands.entity(stage).despawn();
         }
@@ -7188,6 +7196,126 @@ fn show_spread(
         {
             let holds = crate::captives::held(said, &table.state.state, seat);
             lay_pen_looked(&mut commands, said, (&holds, emblems.scale()), root, kit);
+        }
+    } else if !tray.0.is_empty() {
+        lay_action_tray(&mut commands, &tray.0, root, kit);
+    }
+}
+
+/// Where each of `count` pieces of a choice in the action tray lies in its group, in their
+/// radii, about the group's middle: side by side, then a triangle, then a square.
+fn tray_group(count: usize) -> Vec<Vec2> {
+    const APART: f32 = 1.08;
+    match count {
+        0 | 1 => vec![Vec2::ZERO],
+        2 => vec![Vec2::new(-APART, 0.0), Vec2::new(APART, 0.0)],
+        3 => {
+            let h = APART * 3f32.sqrt();
+            vec![
+                Vec2::new(-APART, h / 3.0),
+                Vec2::new(APART, h / 3.0),
+                Vec2::new(0.0, -2.0 * h / 3.0),
+            ]
+        }
+        _ => [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)]
+            .map(|(x, y)| Vec2::new(x, y) * APART)
+            .to_vec(),
+    }
+}
+
+/// How far a choice in the action tray is tipped towards the eye from lying flat, against the
+/// spread's camera: flat pieces (stones) show their tops and a little of their edges; a piece
+/// that stands (a pawn) is seen from its side.
+const TRAY_TIP: f32 = 0.55;
+
+/// Lays the action tray's choices (`action_tray.rs`): each that many of its piece in the seat's
+/// color, grouped and tipped towards the eye, a piece taller than wide standing; all of a kind as
+/// large, and one alone of a kind as large as the largest group.
+fn lay_action_tray(
+    commands: &mut Commands,
+    shown: &[crate::action_tray::Choice],
+    root: Entity,
+    kit: &Kit,
+) {
+    use crate::spread::{self, Glow, Model};
+    let layer = RenderLayers::layer(spread::LAYER);
+    let half_across = |k: &PieceKit| (k.high.x - k.low.x).max(k.high.z - k.low.z) / 2.0 * kit.scale;
+    let standing = |k: &PieceKit| k.high.y - k.low.y > (k.high.x - k.low.x) * 1.2;
+    // As wide as the largest group of flat pieces; a piece that stands as tall.
+    let radius = shown
+        .iter()
+        .filter_map(|c| Some((c, kit.pieces.get(&c.piece)?)))
+        .filter(|(_, k)| !standing(k))
+        .map(|(c, k)| {
+            let reach = tray_group(c.count)
+                .iter()
+                .map(|p| p.length())
+                .fold(0.0, f32::max);
+            (reach + 1.0) * half_across(k)
+        })
+        .fold(0.0, f32::max);
+    let radius = if radius > 0.0 {
+        radius
+    } else {
+        shown
+            .iter()
+            .filter_map(|c| kit.pieces.get(&c.piece))
+            .map(|k| (k.high.y - k.low.y) / 2.0 * kit.scale)
+            .fold(0.0, f32::max)
+    };
+    if radius <= 0.0 {
+        return;
+    }
+    let count = shown.len();
+    let stage = spread_stage(commands, root, count, radius, 1.0);
+    for (i, choice) in shown.iter().enumerate() {
+        let Some(kind) = kit.pieces.get(&choice.piece) else {
+            continue;
+        };
+        let across = kind.low.xz().abs().max(kind.high.xz().abs()).max_element();
+        let node = commands
+            .spawn((
+                Name::new(format!("Action tray: {}", choice.label)),
+                Model(i),
+                Glow(across / kind.size * TINT_GLOW),
+                Transform::from_xyz(spread::centre(i, count, radius), 0.0, 0.0),
+                Visibility::default(),
+                ChildOf(stage),
+            ))
+            .id();
+        let (tip, by, places) = if standing(kind) {
+            // Seen from its side, as tall as the stage is wide.
+            let tall = (kind.high.y - kind.low.y) * kit.scale;
+            (
+                -(std::f32::consts::FRAC_PI_2 - spread::TILT),
+                1.7 * radius / tall,
+                vec![Vec2::ZERO],
+            )
+        } else {
+            (spread::TILT - TRAY_TIP, 1.0, tray_group(choice.count))
+        };
+        let group = commands
+            .spawn((
+                Transform::from_rotation(Quat::from_rotation_x(tip)),
+                Visibility::default(),
+                layer.clone(),
+                ChildOf(node),
+            ))
+            .id();
+        let middle = (kind.high.y + kind.low.y) / 2.0 * kit.scale * by;
+        let r = half_across(kind) * by;
+        for at in places {
+            commands.spawn((
+                Name::new(format!("Action tray's {}", choice.piece)),
+                Mesh3d(kind.mesh.clone()),
+                MeshMaterial3d(kit.wears(kind, &choice.color)),
+                Transform::from_xyz(at.x * r, -middle, at.y * r)
+                    .with_scale(Vec3::splat(kit.drawn(kind) * by)),
+                OfKind(choice.piece.clone()),
+                // At once, not a frame later when the stage's is handed down.
+                layer.clone(),
+                ChildOf(group),
+            ));
         }
     }
 }
@@ -13931,11 +14059,13 @@ tint = [0.7, 0.6, 0.4]
             found
                 .into_iter()
                 .map(|(entity, emblem, at)| {
-                    let of = parts
+                    // The base (the tests' looks' `dais`) first, whatever order the query has.
+                    let mut of: Vec<(String, Transform)> = parts
                         .iter(app.world())
                         .filter(|(parent, ..)| parent.parent() == entity)
                         .map(|(_, kind, t, _)| (kind.0.clone(), *t))
                         .collect();
+                    of.sort_by_key(|(kind, _)| kind != "dais");
                     (emblem, at, of)
                 })
                 .collect()

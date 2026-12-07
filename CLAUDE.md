@@ -539,9 +539,20 @@ A game's own rules and its players' words keep their terms.
   pieces of the board's kit, laid by `board::show_spread`, and shown by `spread.rs`. `read`,
   `places` and `fit` have no Bevy systems in them. **Which way a wheel runs, and what shows
   it, is the look's**: nothing here reads a choice's name.
+- `src/action_tray.rs`: choices shown as pieces floating in a row along the window's bottom,
+  for a game whose look has `[action_tray]` (format 30): each of the look's choices the turn
+  offers, left to right in the look's order, as `count` of its `piece` in the seat's color,
+  grouped (side by side, a triangle, a square: `board::tray_group`). The table is not darkened
+  and stays free to turn, pan and click: only the pieces take the pointer. The one pointed at
+  glows in the seat's paint (round its body: `aura::Aura`'s `inlays`) and grows; a click makes
+  its choice and sends the move where that is the whole of it (`Turn::end_with`). The game's
+  panel offers no button for a choice the tray shows (`shows`). A spread of `spread.rs` in its
+  tray style (`Spread::tray`), laid by `board::lay_action_tray`; `read` has no Bevy in it.
+  **What a choice means is the server's, and what shows it the look's**: nothing here reads one.
 - `src/spread.rs`: things of the table shown large over the darkened window, side by side,
-  to be looked at or chosen among: the wheels, a pile of `tallies.rs`, a slab of `slates.rs`, a pen of `captives.rs`
-  or the tablets a choice offers. **It knows none of them**:
+  to be looked at or chosen among: the wheels, a pile of `tallies.rs`, a slab of `slates.rs`, a pen of `captives.rs`,
+  the tablets a choice offers, or the action tray (`tray`: along the bottom, not darkened, the
+  root letting the pointer through to the table, the one pointed at glowing: `Glow`). **It knows none of them**:
   whoever has something to show says so in `Open` (its words, how many, the paint the one
   pointed at is lit in, a button to leave by or `any_click_ends`), the board lays the things
   on a `Stage` under itself on a render layer of their own (`LAYER`; a `Model` for each; the

@@ -243,6 +243,7 @@ fn follow(
         paint,
         leave: Some(LOOK_FIRST.to_string()),
         any_click_ends: false,
+        tray: false,
     };
     // The wheels come before whatever else is spread: the turn waits for them.
     if open.0.as_ref() != Some(&wanted) {

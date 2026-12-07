@@ -176,7 +176,7 @@
 //! a look for it. A look a server offers is read here too, once it is fetched and checked
 //! (`Appearance::downloaded`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use bevy::prelude::*;
 use serde::Deserialize;
@@ -232,7 +232,8 @@ use crate::net::api::SeatDef;
 /// - 27: `[card] frame` (2026-12-06): a client that reads only 26 would refuse the key.
 /// - 28: `[captives]` (2026-12-06): a client that reads only 27 would refuse the key.
 /// - 29: a tint's `glow` (2026-12-06): a client that reads only 28 would refuse the key.
-pub const FORMAT: u32 = 29;
+/// - 30: `[action_tray]` (2026-12-06): a client that reads only 29 would refuse the key.
+pub const FORMAT: u32 = 30;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -309,6 +310,8 @@ pub struct Appearance {
     pub emblems: Option<EmblemsLook>,
     /// A choice among orders the seats may play in, shown as a wheel for each (`wheels.rs`).
     pub wheels: Option<WheelsLook>,
+    /// Choices shown as pieces in a row along the window's bottom (`action_tray.rs`).
+    pub action_tray: Option<ActionTrayLook>,
     /// What each seat has, counted beside its emblem (`tallies.rs`).
     pub tallies: Option<TalliesLook>,
     /// A slab beside each seat's emblem with places cut in it, and tablets lying in them
@@ -637,6 +640,75 @@ impl WheelsLook {
         for (word, id) in &self.seats {
             if !pieces.contains_key(id) {
                 out.push(format!("wheels: no piece {id} for {word}"));
+            }
+        }
+        out
+    }
+}
+
+/// Choices shown as pieces of the look floating in a row along the window's bottom, over the
+/// table, while the turn offers any of them (`action_tray.rs`): a choice of how many to draw as that
+/// many stones. Each is that many of a piece, in the seat's own color, grouped; the pointer over
+/// one glows it in the seat's paint, and a click makes its choice. The table may be looked
+/// around and clicked as ever beside them.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ActionTrayLook {
+    /// The choices shown, left to right.
+    #[serde(default)]
+    pub choices: Vec<ActionTrayChoice>,
+}
+
+/// One choice in the tray (`ActionTrayLook::choices`): its value (an action's id), the piece it is
+/// shown as (its id in `pieces`), and how many of it (1 without).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ActionTrayChoice {
+    pub choice: String,
+    pub piece: String,
+    pub count: Option<usize>,
+}
+
+/// The most choices in a tray, and the most pieces one is shown as.
+pub const MOST_IN_TRAY: usize = 8;
+pub const MOST_IN_TRAY_CHOICE: usize = 4;
+
+impl ActionTrayChoice {
+    /// How many of its piece it is shown as: the look's `count`, or 1.
+    pub fn count(&self) -> usize {
+        self.count.unwrap_or(1).clamp(1, MOST_IN_TRAY_CHOICE)
+    }
+}
+
+impl ActionTrayLook {
+    /// The choice of this value, if the tray shows it.
+    pub fn choice(&self, value: &str) -> Option<&ActionTrayChoice> {
+        self.choices.iter().find(|c| c.choice == value)
+    }
+
+    fn problems(&self, pieces: &BTreeMap<String, PieceLook>) -> Vec<String> {
+        let mut out = Vec::new();
+        if self.choices.is_empty() || self.choices.len() > MOST_IN_TRAY {
+            out.push(format!("action_tray: from 1 to {MOST_IN_TRAY} choices"));
+        }
+        let mut seen = BTreeSet::new();
+        for c in &self.choices {
+            if !seen.insert(&c.choice) {
+                out.push(format!("action_tray: {} twice", c.choice));
+            }
+            if !pieces.contains_key(&c.piece) {
+                out.push(format!(
+                    "action_tray: no piece {} for {}",
+                    c.piece, c.choice
+                ));
+            }
+            if c.count
+                .is_some_and(|n| !(1..=MOST_IN_TRAY_CHOICE).contains(&n))
+            {
+                out.push(format!(
+                    "action_tray: {}: a count from 1 to {MOST_IN_TRAY_CHOICE}",
+                    c.choice
+                ));
             }
         }
         out
@@ -2320,6 +2392,9 @@ impl Appearance {
         if let Some(wheels) = &self.wheels {
             out.extend(wheels.problems(&self.pieces));
         }
+        if let Some(tray) = &self.action_tray {
+            out.extend(tray.problems(&self.pieces));
+        }
         if let Some(slates) = &self.slates {
             out.extend(slates.problems(&self.pieces, self.emblems.is_some()));
         }
@@ -3963,6 +4038,31 @@ mod tests {
             look("{ material = \"chalk\" }").is_err(),
             "a mark is somewhere"
         );
+    }
+
+    #[test]
+    fn an_action_tray_shows_choices_as_that_many_of_a_piece() {
+        let a = Appearance::parse(
+            "games = [\"t\"]\n[pieces.round]\nmodel = \"models/stone.glb\"\n\
+             [pieces.pawn]\nmodel = \"models/chess/pawn.glb\"\n\
+             [[action_tray.choices]]\nchoice = \"take0\"\npiece = \"pawn\"\n\
+             [[action_tray.choices]]\nchoice = \"take3\"\npiece = \"round\"\ncount = 3\n",
+        )
+        .unwrap();
+        let tray = a.action_tray.as_ref().unwrap();
+        assert_eq!(tray.choice("take0").map(ActionTrayChoice::count), Some(1));
+        assert_eq!(tray.choice("take3").map(ActionTrayChoice::count), Some(3));
+        assert!(tray.choice("take1").is_none());
+        assert!(a.problems().is_empty(), "{:?}", a.problems());
+        let b = Appearance::parse(
+            "games = [\"t\"]\n[[action_tray.choices]]\nchoice = \"x\"\npiece = \"none\"\n\
+             count = 9\n[[action_tray.choices]]\nchoice = \"x\"\npiece = \"none\"\n",
+        )
+        .unwrap();
+        let p = b.problems();
+        for want in ["no piece none for x", "a count from 1 to 4", "x twice"] {
+            assert!(p.iter().any(|p| p.contains(want)), "{want}: {p:?}");
+        }
     }
 
     #[test]

@@ -373,6 +373,7 @@ fn follow(
                 paint: all.seat_paint(&table.info.id, &of.color, of.seat),
                 leave: None,
                 any_click_ends: true,
+                tray: false,
             },
         ))
     })();
@@ -718,6 +719,7 @@ mod tests {
             paint: Color::WHITE,
             leave: None,
             any_click_ends: false,
+            tray: false,
         };
         app.world_mut().resource_mut::<Open>().0 = Some(other.clone());
         app.update();
