@@ -1,6 +1,7 @@
 //! The board as one piece of wood, as geometry: its outline round the cells, the slab with a
-//! rounded top edge, flat cell shapes, and the shading laid over a cell along a goal's edge. No
-//! systems here; `board.rs` puts the meshes on the table and says what each is made of.
+//! rounded top edge (and a hollow cut into its top, for a picture that lies sunk in it), flat
+//! cell shapes, and the shading laid over a cell along a goal's edge. No systems here;
+//! `board.rs` puts the meshes on the table and says what each is made of.
 //!
 //! Points on the table are `Vec2`s of (x, z). Outlines run counter-clockwise in those axes, so
 //! an edge's outward normal is its direction turned clockwise.
@@ -177,6 +178,78 @@ pub fn top(outline: &[(Vec2, Vec2)], rim: &Rim) -> Mesh {
     let ring: Vec<u32> = inner.iter().map(|v| b.vertex(at(*v), Vec3::Y)).collect();
     for i in 0..ring.len() {
         b.triangle(centre, ring[i], ring[(i + 1) % ring.len()]);
+    }
+    b.mesh()
+}
+
+/// The slab's flat top, inside its rounded edge, round a hole cut in it (`hole`, an outline
+/// either way round inside the top, which every straight line from its middle leaves once): the
+/// two rings joined by triangles taken in turn round the hole's middle. Without a hole, `top`.
+pub fn top_around(outline: &[(Vec2, Vec2)], rim: &Rim, hole: &[Vec2]) -> Mesh {
+    if hole.len() < 3 {
+        return top(outline, rim);
+    }
+    let mut b = Builder::default();
+    let inner: Vec<Vec2> = outline.iter().map(|(p, n)| *p - *n * rim.radius).collect();
+    let middle = hole.iter().sum::<Vec2>() / hole.len() as f32;
+    // Each ring's points by their angle round the hole's middle, the least first.
+    let ring = |b: &mut Builder, points: &[Vec2]| -> Vec<(f32, u32)> {
+        let mut out: Vec<(f32, u32)> = points
+            .iter()
+            .map(|p| {
+                let d = *p - middle;
+                let v = b.vertex(Vec3::new(p.x, rim.height, p.y), Vec3::Y);
+                (d.y.atan2(d.x), v)
+            })
+            .collect();
+        out.sort_by(|a, c| a.0.total_cmp(&c.0));
+        out
+    };
+    let outer = ring(&mut b, &inner);
+    let inside = ring(&mut b, hole);
+    // The angle of a ring's k-th point, once round counted on past the first.
+    let angle = |r: &[(f32, u32)], k: usize| r[k % r.len()].0 + TAU * (k / r.len()) as f32;
+    let (n, m) = (outer.len(), inside.len());
+    let (mut i, mut j) = (0, 0);
+    while i < n || j < m {
+        let (a, c) = (outer[i % n].1, inside[j % m].1);
+        if j >= m || i < n && angle(&outer, i + 1) <= angle(&inside, j + 1) {
+            b.triangle(a, c, outer[(i + 1) % n].1);
+            i += 1;
+        } else {
+            b.triangle(a, c, inside[(j + 1) % m].1);
+            j += 1;
+        }
+    }
+    b.mesh()
+}
+
+/// The hollow cut into the slab's top along `hole` (either way round): its walls from `top`
+/// down to `floor`, each facing into it, and its flat floor.
+pub fn hollow(hole: &[Vec2], top: f32, floor: f32) -> Mesh {
+    let mut b = Builder::default();
+    let n = hole.len();
+    let middle = hole.iter().sum::<Vec2>() / n.max(1) as f32;
+    for i in 0..n {
+        let (p, q) = (hole[i], hole[(i + 1) % n]);
+        let d = (q - p).normalize_or_zero();
+        let mut inward = Vec2::new(-d.y, d.x);
+        if inward.dot(middle - (p + q) / 2.0) < 0.0 {
+            inward = -inward;
+        }
+        let normal = Vec3::new(inward.x, 0.0, inward.y);
+        let mut v = |x: Vec2, y: f32| b.vertex(Vec3::new(x.x, y, x.y), normal);
+        let (pt, qt, qf, pf) = (v(p, top), v(q, top), v(q, floor), v(p, floor));
+        b.triangle(pt, qt, qf);
+        b.triangle(pt, qf, pf);
+    }
+    let centre = b.vertex(Vec3::new(middle.x, floor, middle.y), Vec3::Y);
+    let ring: Vec<u32> = hole
+        .iter()
+        .map(|p| b.vertex(Vec3::new(p.x, floor, p.y), Vec3::Y))
+        .collect();
+    for i in 0..n {
+        b.triangle(centre, ring[i], ring[(i + 1) % n]);
     }
     b.mesh()
 }
@@ -443,6 +516,77 @@ mod tests {
             side(&o, &rim, &all[..3]).count_vertices() < round.count_vertices(),
             "a part of the edge is a part of the mesh"
         );
+    }
+
+    /// How much of the table a mesh's triangles cover, seen from above.
+    fn area_from_above(mesh: &Mesh) -> f32 {
+        let p = positions(mesh);
+        let Some(Indices::U32(idx)) = mesh.indices() else {
+            panic!("indices");
+        };
+        idx.chunks(3)
+            .map(|t| {
+                let [a, b, c] = [0, 1, 2].map(|k| p[t[k] as usize].xz());
+                ((b - a).perp_dot(c - a) / 2.0).abs()
+            })
+            .sum()
+    }
+
+    #[test]
+    fn a_hollow_cut_into_the_slab_leaves_its_top_round_it_and_has_walls_and_a_floor() {
+        let h = hull(&[
+            Vec2::new(0.0, 0.0),
+            Vec2::new(2.0, 0.0),
+            Vec2::new(2.0, 1.0),
+            Vec2::new(0.0, 1.0),
+        ]);
+        let o = grown(&h, 0.1, 4);
+        let rim = Rim {
+            height: 0.03,
+            radius: 0.005,
+            steps: 4,
+        };
+        // The picture's corners, the other way round from the slab's outline.
+        let hole = [
+            Vec2::new(0.0, 0.0),
+            Vec2::new(0.0, 1.0),
+            Vec2::new(2.0, 1.0),
+            Vec2::new(2.0, 0.0),
+        ];
+        let around = top_around(&o, &rim, &hole);
+        faces_its_normals(&around);
+        assert!(positions(&around).iter().all(|p| (p.y - 0.03).abs() < 1e-6));
+        let whole = area_from_above(&top(&o, &rim));
+        let left = area_from_above(&around);
+        assert!((whole - left - 2.0).abs() < 1e-4, "{whole} - {left}");
+        // No hole: the whole top.
+        assert_eq!(
+            top_around(&o, &rim, &[]).count_vertices(),
+            top(&o, &rim).count_vertices()
+        );
+        let cut = hollow(&hole, 0.03, 0.005);
+        faces_its_normals(&cut);
+        let ys: Vec<f32> = positions(&cut).iter().map(|p| p.y).collect();
+        assert!(
+            ys.iter()
+                .all(|y| (*y - 0.03).abs() < 1e-6 || (*y - 0.005).abs() < 1e-6)
+        );
+        assert!((area_from_above(&cut) - 2.0).abs() < 1e-4, "its floor");
+        // Its walls face into it.
+        let Some(bevy::mesh::VertexAttributeValues::Float32x3(n)) =
+            cut.attribute(Mesh::ATTRIBUTE_NORMAL)
+        else {
+            panic!("normals");
+        };
+        for (p, n) in positions(&cut).iter().zip(n) {
+            let n = Vec3::from_array(*n);
+            if n.y.abs() < 1e-6 {
+                assert!(
+                    n.xz().dot(Vec2::new(1.0, 0.5) - p.xz()) > 0.0,
+                    "{p} faces {n}"
+                );
+            }
+        }
     }
 
     #[test]

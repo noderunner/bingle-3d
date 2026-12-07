@@ -906,6 +906,9 @@ struct Kit {
     woodwork: Vec<(Handle<StandardMaterial>, MaterialSpec)>,
     /// The height pieces stand on.
     surface: f32,
+    /// How much higher than `surface` a position's pieces stand, at the full pitch, where they
+    /// do: one beside a picture that lies sunk below the board's top (`AreasLook::sunk`).
+    raised: HashMap<String, f32>,
     /// The kind of piece what a move aims is shown as, if the game's look says.
     aimed: Option<String>,
     /// The actions whose selections' positions are always lit, where the game's look says
@@ -1431,13 +1434,19 @@ impl Kit {
             .sum::<f32>()
     }
 
+    /// How much higher than the surface a position's pieces stand, at the full pitch.
+    fn raised(&self, cell: &str) -> f32 {
+        self.raised.get(cell).copied().unwrap_or(0.0)
+    }
+
     /// How high the piece a tint lays on a position (a tile) raises what is on it, at the
     /// full pitch; nothing where it lays none.
     fn tile(&self, marks: &Marks, cell: &str) -> f32 {
-        match marks.tints.get(cell).and_then(|key| self.tints.get(key)) {
-            Some(TintKit::Laid { piece, .. }) => self.piece(piece).rests,
-            _ => 0.0,
-        }
+        self.raised(cell)
+            + match marks.tints.get(cell).and_then(|key| self.tints.get(key)) {
+                Some(TintKit::Laid { piece, .. }) => self.piece(piece).rests,
+                _ => 0.0,
+            }
     }
 
     /// The badges on `cell` that the look draws as a piece, in the view's order, each key
@@ -2222,10 +2231,11 @@ fn sync_board(
             .last_move
             .as_ref()
             .filter(|_| table.marks_last_move())
-            .and_then(|c| layout.centres.get(c))
+            .and_then(|c| Some((c, layout.centres.get(c)?)))
         {
-            Some(centre) => {
-                t.translation = *centre + Vec3::Y * (kit.surface + 0.0005);
+            Some((cell, centre)) => {
+                let top = kit.surface + kit.raised(cell) * kit.scale;
+                t.translation = *centre + Vec3::Y * (top + 0.0005);
                 *vis = Visibility::Inherited;
             }
             None => *vis = Visibility::Hidden,
@@ -3294,6 +3304,13 @@ fn build_board(
             spare
         })
         .unwrap_or_default();
+    // How far below the board's top the picture lies, in a hollow of its outline cut into the
+    // slab: the positions beside it stay on the top.
+    let sunk = pictured.map_or(0.0, |areas| areas.sunk);
+    let hollow: Vec<Vec2> = match pictured {
+        Some(areas) if sunk > 0.0 => Canvas::of(areas).corners().to_vec(),
+        _ => Vec::new(),
+    };
     let spot_corners = slab::cell_corners(CellShape::Spot, pitch);
     // Where play is on a board of these positions' cells or points.
     let playing_of = |centres: &[Vec2]| match (surface, pictured) {
@@ -3366,14 +3383,24 @@ fn build_board(
     for outline in slabs.iter().filter(|o| o.len() >= 3 && !on_table) {
         commands.spawn((
             Name::new("Board"),
-            Mesh3d(
-                tools
-                    .meshes
-                    .add(look::world_uvs(slab::top(outline, &rim), Vec3::ZERO)),
-            ),
+            Mesh3d(tools.meshes.add(look::world_uvs(
+                slab::top_around(outline, &rim, &hollow),
+                Vec3::ZERO,
+            ))),
             MeshMaterial3d(wood.clone()),
             ChildOf(root),
         ));
+        if hollow.len() >= 3 {
+            commands.spawn((
+                Name::new("Board's hollow"),
+                Mesh3d(tools.meshes.add(look::world_uvs(
+                    slab::hollow(&hollow, BOARD_HEIGHT, BOARD_HEIGHT - sunk),
+                    Vec3::ZERO,
+                ))),
+                MeshMaterial3d(wood.clone()),
+                ChildOf(root),
+            ));
+        }
         // Its sides, each stretch in the wood of the goal it runs along, if any.
         let mut by_owner: BTreeMap<Option<Option<u32>>, Vec<usize>> = BTreeMap::new();
         for i in 0..outline.len() {
@@ -3542,7 +3569,7 @@ fn build_board(
                     Mesh3d(
                         tools
                             .meshes
-                            .add(areas::picture(&canvas, BOARD_HEIGHT + PICTURE_LIFT)),
+                            .add(areas::picture(&canvas, BOARD_HEIGHT - sunk + PICTURE_LIFT)),
                     ),
                     MeshMaterial3d(material),
                     ChildOf(root),
@@ -3558,7 +3585,7 @@ fn build_board(
                 unlit: true,
                 ..default()
             });
-            let at = Vec3::Y * BOARD_HEIGHT;
+            let at = Vec3::Y * (BOARD_HEIGHT - sunk);
             for (id, area) in &areas.at {
                 if !layout.centres.contains_key(id) {
                     continue;
@@ -3665,9 +3692,20 @@ fn build_board(
         .look
         .map(|l| l.board.marks(&table.info.id))
         .unwrap_or_default();
-    let (dots, rings) = mark_groups(marks, |id| {
-        layout.centres.get(id).map(|c| Vec2::new(c.x, c.z))
-    });
+    // On a sunk picture, each at the height of its position: in the hollow, or beside it on the
+    // board's top.
+    let beside: HashSet<&str> = spare.iter().map(|(id, _)| id.as_str()).collect();
+    let marks_at = |on_top: bool| {
+        mark_groups(marks, |id| {
+            (sunk == 0.0 || beside.contains(id) == on_top)
+                .then(|| layout.centres.get(id).map(|c| Vec2::new(c.x, c.z)))
+                .flatten()
+        })
+    };
+    let mut groups = vec![(surface.height() - sunk, marks_at(false))];
+    if sunk > 0.0 {
+        groups.push((surface.height(), marks_at(true)));
+    }
     // A round spot's corners are 0.3 of its size from its middle.
     let dot = slab::cell_corners(CellShape::Spot, pitch * MARK_SIZE / 0.6);
     let own = tools.look;
@@ -3676,38 +3714,39 @@ fn build_board(
             .cloned()
             .unwrap_or_else(look::groove)
     };
-    for (name, at) in dots {
-        let ink = tools.material(&spec(name.as_ref()));
-        commands.spawn((
-            Name::new(match &name {
-                Some(n) => format!("Marks of {n}"),
-                None => "Marks".into(),
-            }),
-            Mesh3d(tools.meshes.add(look::world_uvs(
-                slab::flat_cells(&at, &dot, surface.height() + 0.00015),
-                Vec3::ZERO,
-            ))),
-            MeshMaterial3d(ink),
-            ChildOf(root),
-        ));
-    }
-    if !rings.is_empty() {
-        // Thinner than the last move's ring, and unlit: inlaid, half of it under the surface.
-        let ring = tools.meshes.add(Torus::new(
-            pitch * (MARK_RING - MARK_RING_HALF),
-            pitch * (MARK_RING + MARK_RING_HALF),
-        ));
-        for (name, at) in rings {
-            let metal = tools.material(&spec(Some(&name)));
-            for c in at {
-                commands.spawn((
-                    Name::new(format!("Mark's ring of {name}")),
-                    Mesh3d(ring.clone()),
-                    MeshMaterial3d(metal.clone()),
-                    Transform::from_xyz(c.x, surface.height(), c.y)
-                        .with_scale(Vec3::new(1.0, 0.5, 1.0)),
-                    ChildOf(root),
-                ));
+    for (height, (dots, rings)) in groups {
+        for (name, at) in dots {
+            let ink = tools.material(&spec(name.as_ref()));
+            commands.spawn((
+                Name::new(match &name {
+                    Some(n) => format!("Marks of {n}"),
+                    None => "Marks".into(),
+                }),
+                Mesh3d(tools.meshes.add(look::world_uvs(
+                    slab::flat_cells(&at, &dot, height + 0.00015),
+                    Vec3::ZERO,
+                ))),
+                MeshMaterial3d(ink),
+                ChildOf(root),
+            ));
+        }
+        if !rings.is_empty() {
+            // Thinner than the last move's ring, and unlit: inlaid, half of it under the surface.
+            let ring = tools.meshes.add(Torus::new(
+                pitch * (MARK_RING - MARK_RING_HALF),
+                pitch * (MARK_RING + MARK_RING_HALF),
+            ));
+            for (name, at) in rings {
+                let metal = tools.material(&spec(Some(&name)));
+                for c in at {
+                    commands.spawn((
+                        Name::new(format!("Mark's ring of {name}")),
+                        Mesh3d(ring.clone()),
+                        MeshMaterial3d(metal.clone()),
+                        Transform::from_xyz(c.x, height, c.y).with_scale(Vec3::new(1.0, 0.5, 1.0)),
+                        ChildOf(root),
+                    ));
+                }
             }
         }
     }
@@ -4458,7 +4497,12 @@ fn build_board(
         facing: facings(&table.info),
         ghost,
         woodwork: std::mem::take(&mut tools.woodwork),
-        surface: surface.height(),
+        surface: surface.height() - sunk,
+        raised: spare
+            .iter()
+            .filter(|_| sunk > 0.0)
+            .map(|(id, _)| ((*id).clone(), sunk * PITCH / pitch))
+            .collect(),
         aimed: tools.look.and_then(|l| l.aimed.clone()),
         always_lit: tools.look.map(|l| l.play.lit.clone()).unwrap_or_default(),
         lit_when_asked: tools.look.is_some_and(|l| l.play.asked),
@@ -7989,7 +8033,7 @@ fn show_tints(
                     name,
                     Mesh3d(kind.mesh.clone()),
                     MeshMaterial3d(rest),
-                    kit.set_down(piece, "", *centre, (&at.cell, 0), 0.0),
+                    kit.set_down(piece, "", *centre, (&at.cell, 0), kit.raised(&at.cell)),
                     Cell {
                         id: at.cell.clone(),
                     },
@@ -15660,6 +15704,83 @@ tint = [0.7, 0.6, 0.4]
                     > crate::camera::OrbitCamera::radius_to_frame(Vec2::splat(MAX_SIZE)),
                 "framed from farther back than any board of cells"
             );
+        }
+
+        #[test]
+        fn a_sunk_picture_lies_in_a_hollow_with_its_pieces_and_the_rest_stay_on_the_top() {
+            use bevy::mesh::VertexAttributeValues;
+            const SUNK: f32 = 0.025;
+            let mut app = app();
+            let look = Appearance::parse(&areas::MADE_UP.replace(
+                "canvas = [8, 8]",
+                &format!("canvas = [8, 8]\nsunk = {SUNK}"),
+            ))
+            .unwrap();
+            app.insert_resource(Appearances(vec![look]));
+            let cells: &[(&str, &[(&str, &str)])] = &[
+                ("hook", &[("stone", "white")]),
+                ("isles", &[("stone", "black")]),
+                ("shoal", &[("stone", "white")]),
+            ];
+            app.world_mut().resource_mut::<WatchStatus>().table =
+                Some(map_table(&["hook", "isles", "shoal"], cells));
+            app.update();
+            let floor = BOARD_HEIGHT - SUNK;
+            let [(picture, _)] = &named(&mut app, "Picture")[..] else {
+                panic!("one picture");
+            };
+            // The top round it, the hollow's walls up to it and its floor under the picture,
+            // all of the board's material.
+            let [(top, wood)] = &named(&mut app, "Board")[..] else {
+                panic!("one slab");
+            };
+            let [(hollow, walls)] = &named(&mut app, "Board's hollow")[..] else {
+                panic!("one hollow");
+            };
+            let meshes = app.world().resource::<Assets<Mesh>>();
+            let span = |mesh: &Handle<Mesh>| {
+                let Some(VertexAttributeValues::Float32x3(positions)) = meshes
+                    .get(mesh)
+                    .unwrap()
+                    .attribute(Mesh::ATTRIBUTE_POSITION)
+                else {
+                    panic!("positions");
+                };
+                positions.iter().fold(
+                    (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY)),
+                    |(lo, hi), p| (lo.min(Vec3::from_array(*p)), hi.max(Vec3::from_array(*p))),
+                )
+            };
+            // The picture as large as before, on the hollow's floor.
+            let (lo, hi) = span(picture);
+            assert!(lo.distance(Vec3::new(-0.4, floor + PICTURE_LIFT, -0.4)) < 1e-6);
+            assert!(hi.distance(Vec3::new(0.4, floor + PICTURE_LIFT, 0.4)) < 1e-6);
+            assert_eq!(walls, wood);
+            let (top_lo, top_hi) = span(top);
+            assert_eq!((top_lo.y, top_hi.y), (BOARD_HEIGHT, BOARD_HEIGHT));
+            let (hollow_lo, hollow_hi) = span(hollow);
+            assert!(hollow_lo.distance(Vec3::new(-0.4, floor, -0.4)) < 1e-6);
+            assert!(hollow_hi.distance(Vec3::new(0.4, BOARD_HEIGHT, 0.4)) < 1e-6);
+            // An area's pieces stand in the hollow, as much lower; the position beside the
+            // picture keeps the top.
+            let stone = assets::model_span(look::PIECE_MODEL).unwrap();
+            let shown = drawn(&mut app);
+            let foot = |cell: &str| {
+                let at = shown[&(cell.to_string(), 0)].1;
+                at.translation.y + stone.0 * at.scale.y
+            };
+            for cell in ["hook", "isles"] {
+                assert!((foot(cell) - (SURFACE - SUNK)).abs() < 1e-6, "{cell}");
+            }
+            assert!((foot("shoal") - SURFACE).abs() < 1e-6);
+            // A click on an area lands on it down there.
+            let mut areas = app.world_mut().query::<(&Cell, &Transform)>();
+            let hook = areas
+                .iter(app.world())
+                .find(|(c, _)| c.id == "hook")
+                .unwrap()
+                .1;
+            assert_eq!(hook.translation.y, floor);
         }
 
         #[test]
