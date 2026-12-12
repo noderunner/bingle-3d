@@ -21,6 +21,12 @@
 //! part's material is named for one in the environment's file. So a texture is loaded once
 //! through `textures.rs`, which gives it mipmaps, and a look is changed by editing data.
 //!
+//! A place may have lamps beside its sun (`environment::Lamp`): a spot over the table that the
+//! board lies in the pool of, flames round the room. They cast shadows as the sun does, when the
+//! lamp asks for them and the player's *Graphics* has them, and a flame wavers (`flicker`),
+//! with the glow of the materials its file names (`flames`). What lies apart from the table is
+//! lit by the strongest light on it (`Environment::key_light`).
+//!
 //! One unit is one metre and the table top is at y = 0, so a board is the size of a real one.
 
 use std::collections::{HashMap, HashSet};
@@ -77,6 +83,7 @@ impl Plugin for ScenePlugin {
                 spawn_model,
                 lay_seats,
                 drift,
+                flicker,
             )
                 .chain(),
         );
@@ -120,6 +127,16 @@ struct Part;
 #[derive(Component)]
 struct SeatCushion;
 
+/// A lamp of the environment: its power, how much it wavers and in its own way (`seed`), and
+/// whether it casts shadows when the player's *Graphics* has them.
+#[derive(Component, Debug, Clone, Copy, PartialEq)]
+struct LampLight {
+    lumens: f32,
+    flicker: f32,
+    seed: f32,
+    shadows: bool,
+}
+
 /// The environment a camera has been given the light of, by id.
 #[derive(Component)]
 struct LitFor(String);
@@ -144,6 +161,10 @@ struct Built {
     seats: Option<usize>,
     /// The materials whose texture moves, and how far a second.
     drifting: Vec<(Handle<StandardMaterial>, Vec2)>,
+    /// The materials whose glow wavers with the flames, and their glow when still.
+    flames: Vec<(Handle<StandardMaterial>, LinearRgba)>,
+    /// How much the lamps waver, on average: the flames' materials waver that much.
+    flicker: f32,
 }
 
 /// The exposure a room is seen at: Bevy's own.
@@ -217,6 +238,12 @@ fn build_environment(
         .build(),
         Transform::from_translation(env.sun_from()).looking_at(Vec3::ZERO, Vec3::Y),
     ));
+    let shadows = graphics.shadows.map_size().is_some();
+    for (i, lamp) in env.lamps.iter().enumerate() {
+        spawn_lamp(&mut commands, i, lamp, shadows, graphics.contact_shadows);
+    }
+    let wavering: Vec<f32> = env.lamps.iter().map(|l| l.flicker).collect();
+    built.flicker = wavering.iter().sum::<f32>() / wavering.len().max(1) as f32;
 
     if let Some(ground) = &env.ground
         && let Some(spec) = env.materials.get(&ground.material)
@@ -235,6 +262,63 @@ fn build_environment(
             Mesh3d(meshes.add(mesh)),
             MeshMaterial3d(materials.add(spec.build(&server))),
         ));
+    }
+}
+
+/// A lamp of the environment, where it stands: a point of light, or a spot aimed.
+fn spawn_lamp(
+    commands: &mut Commands,
+    i: usize,
+    lamp: &environment::Lamp,
+    shadows: bool,
+    contact_shadows: bool,
+) {
+    let at = Vec3::from_array(lamp.at);
+    let color = lamp.color.map_or(Color::WHITE, srgb);
+    let casts = lamp.shadows && shadows;
+    let mut entity = commands.spawn((
+        Name::new(format!("Lamp {}", i + 1)),
+        Part,
+        LampLight {
+            lumens: lamp.lumens,
+            flicker: lamp.flicker,
+            seed: i as f32 * 1.618,
+            shadows: lamp.shadows,
+        },
+    ));
+    match (lamp.aim, lamp.cone) {
+        (Some(aim), Some([inner, outer])) => {
+            entity.insert((
+                SpotLight {
+                    color,
+                    intensity: lamp.lumens,
+                    range: lamp.range,
+                    radius: lamp.radius,
+                    shadow_maps_enabled: casts,
+                    contact_shadows_enabled: casts && contact_shadows,
+                    // At table scale, as the sun's: a piece's shadow is a few millimetres.
+                    shadow_depth_bias: 0.004,
+                    inner_angle: inner.to_radians(),
+                    outer_angle: outer.to_radians(),
+                    ..default()
+                },
+                Transform::from_translation(at).looking_at(Vec3::from_array(aim), Vec3::Z),
+            ));
+        }
+        _ => {
+            entity.insert((
+                PointLight {
+                    color,
+                    intensity: lamp.lumens,
+                    range: lamp.range,
+                    radius: lamp.radius,
+                    shadow_maps_enabled: casts,
+                    contact_shadows_enabled: casts && contact_shadows,
+                    ..default()
+                },
+                Transform::from_translation(at),
+            ));
+        }
     }
 }
 
@@ -381,19 +465,22 @@ fn sky_light(
     ));
 }
 
-/// This environment's sun for what is on `layer` alone, with shadows.
+/// This environment's light on the table (`Environment::key_light`) for what is on `layer`
+/// alone, as a sun, with shadows.
 fn layer_sun(
     commands: &mut Commands,
     name: &'static str,
     env: &environment::Environment,
     layer: RenderLayers,
 ) -> Entity {
+    let key = env.key_light();
+    let from = Vec3::from_array(key.from).normalize_or(Vec3::Y);
     commands
         .spawn((
             Name::new(name),
             DirectionalLight {
-                illuminance: env.sun.illuminance,
-                color: env.sun.color.map_or(Color::WHITE, srgb),
+                illuminance: key.illuminance,
+                color: key.color.map_or(Color::WHITE, srgb),
                 shadow_maps_enabled: true,
                 shadow_depth_bias: 0.002,
                 ..default()
@@ -405,7 +492,7 @@ fn layer_sun(
                 ..default()
             }
             .build(),
-            Transform::from_translation(env.sun_from()).looking_at(Vec3::ZERO, Vec3::Y),
+            Transform::from_translation(from).looking_at(Vec3::ZERO, Vec3::Y),
             layer,
         ))
         .id()
@@ -524,12 +611,27 @@ fn retune(
     }
 }
 
-/// Gives the sun the shadows chosen: none, or a shadow map of a size, and contact shadows.
+/// Gives the sun the shadows chosen: none, or a shadow map of a size, and contact shadows; and
+/// the lamps that cast shadows the same.
 fn tune_sun(
     graphics: Res<Graphics>,
     mut map: ResMut<DirectionalLightShadowMap>,
     mut suns: Query<&mut DirectionalLight, With<Part>>,
+    mut lamps: Query<(&LampLight, Option<&mut PointLight>, Option<&mut SpotLight>)>,
 ) {
+    let shadows = graphics.shadows.map_size().is_some();
+    for (lamp, point, spot) in &mut lamps {
+        let casts = lamp.shadows && shadows;
+        let contact = casts && graphics.contact_shadows;
+        if let Some(mut point) = point {
+            point.shadow_maps_enabled = casts;
+            point.contact_shadows_enabled = contact;
+        }
+        if let Some(mut spot) = spot {
+            spot.shadow_maps_enabled = casts;
+            spot.contact_shadows_enabled = contact;
+        }
+    }
     if let Some(size) = graphics.shadows.map_size()
         && map.size != size
     {
@@ -663,6 +765,15 @@ fn spawn_model(
         .iter()
         .filter_map(|(name, by)| Some((made.get(name)?.clone(), Vec2::from_array(*by))))
         .collect();
+    built.flames = env
+        .flames
+        .iter()
+        .filter_map(|name| {
+            let handle = made.get(name)?;
+            let still = models.materials.get(handle)?.emissive;
+            Some((handle.clone(), still))
+        })
+        .collect();
     built.cushion = cushion;
     built.seats = None;
 }
@@ -733,6 +844,36 @@ fn drift(time: Res<Time>, built: Res<Built>, mut materials: ResMut<Assets<Standa
             let moved = material.uv_transform.translation + *by * time.delta_secs();
             // Kept small: a texture repeats, and a large number loses the fraction.
             material.uv_transform.translation = moved.fract_gl();
+        }
+    }
+}
+
+/// Makes the lamps that are flames waver, and the glow of the materials that are theirs.
+fn flicker(
+    time: Res<Time>,
+    built: Res<Built>,
+    mut lamps: Query<(&LampLight, Option<&mut PointLight>, Option<&mut SpotLight>)>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    let t = time.elapsed_secs();
+    for (lamp, point, spot) in &mut lamps {
+        if lamp.flicker <= 0.0 {
+            continue;
+        }
+        let lumens = lamp.lumens * (1.0 + lamp.flicker * environment::flicker(t, lamp.seed));
+        if let Some(mut point) = point {
+            point.intensity = lumens;
+        }
+        if let Some(mut spot) = spot {
+            spot.intensity = lumens;
+        }
+    }
+    if built.flicker > 0.0 {
+        let by = 1.0 + built.flicker * environment::flicker(t, 0.5);
+        for (handle, still) in &built.flames {
+            if let Some(mut material) = materials.get_mut(handle) {
+                material.emissive = *still * by;
+            }
         }
     }
 }
@@ -1116,6 +1257,75 @@ mod tests {
         app.world_mut().resource_mut::<Chosen>().0 = "garden".into();
         settle(&mut app);
         assert_eq!(sun(&mut app), (false, false));
+    }
+
+    #[test]
+    fn a_place_s_lamps_are_lit_and_cast_shadows_as_chosen_and_go_with_it() {
+        let mut app = app("sanctum");
+        settle(&mut app);
+        let sanctum = Environments::built_in().get("sanctum").unwrap().clone();
+        let spots = sanctum.lamps.iter().filter(|l| l.aim.is_some()).count();
+        assert_eq!(count::<SpotLight>(&mut app), spots);
+        assert_eq!(count::<PointLight>(&mut app), sanctum.lamps.len() - spots);
+        let casting = |app: &mut App| {
+            app.world_mut()
+                .query::<&SpotLight>()
+                .iter(app.world())
+                .filter(|s| s.shadow_maps_enabled)
+                .count()
+        };
+        assert_eq!(casting(&mut app), 1, "the spot over the table");
+        app.world_mut().resource_mut::<Graphics>().shadows = Shadows::Off;
+        settle(&mut app);
+        assert_eq!(casting(&mut app), 0, "no shadows chosen, none cast");
+        app.world_mut().resource_mut::<Graphics>().shadows = Shadows::High;
+        settle(&mut app);
+        assert_eq!(casting(&mut app), 1);
+
+        app.world_mut().resource_mut::<Chosen>().0 = environment::DEFAULT.into();
+        settle(&mut app);
+        assert_eq!(count::<SpotLight>(&mut app), 0);
+        assert_eq!(count::<PointLight>(&mut app), 0, "the plain table has none");
+    }
+
+    #[test]
+    fn a_flame_wavers_and_the_spot_over_the_table_hardly_does() {
+        let mut app = app("sanctum");
+        app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+            std::time::Duration::from_millis(37),
+        ));
+        settle(&mut app);
+        let lamps = Environments::built_in()
+            .get("sanctum")
+            .unwrap()
+            .lamps
+            .clone();
+        let mut seen: Vec<(f32, f32)> = Vec::new();
+        for _ in 0..30 {
+            app.update();
+            let mut lights = app
+                .world_mut()
+                .query::<(&LampLight, Option<&PointLight>, Option<&SpotLight>)>();
+            for (lamp, point, spot) in lights.iter(app.world()) {
+                let now = point
+                    .map(|p| p.intensity)
+                    .or(spot.map(|s| s.intensity))
+                    .unwrap();
+                let wavers = (now / lamp.lumens - 1.0).abs();
+                assert!(wavers <= lamp.flicker + 1e-4, "{now} of {}", lamp.lumens);
+                seen.push((lamp.flicker, wavers));
+            }
+        }
+        let most = seen
+            .iter()
+            .filter(|(f, _)| *f >= 0.1)
+            .map(|(_, w)| *w)
+            .fold(0.0, f32::max);
+        assert!(most > 0.02, "a flame wavers: {most}");
+        assert!(
+            lamps.iter().any(|l| l.flicker > 0.0 && l.flicker < 0.05),
+            "the spot, barely"
+        );
     }
 
     #[test]

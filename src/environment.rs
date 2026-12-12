@@ -13,7 +13,13 @@
 //! - `camera`: how far back the orbit camera may go there;
 //! - `seating`: the node of the model that is a cushion, laid out once for each seat of the game;
 //! - `shadows.none`: materials whose parts cast no shadow; `drift`: materials whose texture
-//!   moves, as water's does.
+//!   moves, as water's does;
+//! - `lamps`: lights beside the sun, each where it stands: a flame's, or a spot's pool of light
+//!   (`aim`, `cone`), which may cast shadows and waver as a flame does (`flicker`); `flames`:
+//!   materials whose glow wavers with them.
+//!
+//! A game's look may suggest one (`[environment] suggests`): the table stands there while the
+//! game is watched by a player who has never chosen a place (`Own`), and nowhere else.
 //!
 //! `scene.rs` builds the one chosen. Whatever the environment, **the table top is at y = 0 with
 //! its middle at the origin**, and a unit is a metre: boards and pieces never know where they are.
@@ -59,8 +65,95 @@ pub struct Environment {
     /// How far a material's texture moves a second, in its texture coordinates.
     #[serde(default)]
     pub drift: BTreeMap<String, [f32; 2]>,
+    /// Lights beside the sun.
+    #[serde(default)]
+    pub lamps: Vec<Lamp>,
+    /// Materials whose glow wavers as the lamps' flames do.
+    #[serde(default)]
+    pub flames: Vec<String>,
     #[serde(default)]
     pub materials: BTreeMap<String, MaterialSpec>,
+}
+
+/// A light beside the sun, where it stands: a flame, or with `aim` a spot that lights a pool.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Lamp {
+    /// Where it is: x to the right, y up, z towards the player.
+    pub at: [f32; 3],
+    /// What a spot points at, and how far from that line it is lit: in degrees, where its light
+    /// starts to fade and where it is gone.
+    pub aim: Option<[f32; 3]>,
+    pub cone: Option<[f32; 2]>,
+    /// Its power, as Bevy counts a light's (a spot's as if it shone all round).
+    pub lumens: f32,
+    /// sRGB; white when not given.
+    pub color: Option<[f32; 3]>,
+    /// How far its light reaches, in metres, and how big the light is.
+    pub range: f32,
+    #[serde(default)]
+    pub radius: f32,
+    /// Whether it casts shadows (when the player's *Graphics* has them).
+    #[serde(default)]
+    pub shadows: bool,
+    /// How much it wavers, as a flame does: 0, steady, to 1.
+    #[serde(default)]
+    pub flicker: f32,
+}
+
+impl Lamp {
+    /// What is wrong with it.
+    pub fn problems(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        let sound = self.lumens >= 0.0 && self.range > 0.0 && self.radius >= 0.0;
+        if !sound {
+            out.push("its lumens, range and radius are none below 0, and its range above".into());
+        }
+        if !(0.0..=1.0).contains(&self.flicker) {
+            out.push(format!("a flicker of {} is not from 0 to 1", self.flicker));
+        }
+        match (self.aim, self.cone) {
+            (Some(aim), Some([inner, outer])) => {
+                if !(0.0 <= inner && inner <= outer && outer < 90.0) {
+                    out.push(format!("a cone of {inner}° to {outer}° is not one"));
+                }
+                if Vec3::from_array(aim).distance(Vec3::from_array(self.at)) < 1e-3 {
+                    out.push("a spot aimed at itself".into());
+                }
+            }
+            (None, None) => {}
+            _ => out.push("a spot needs both an aim and a cone".into()),
+        }
+        out
+    }
+
+    /// How much of its light reaches a point in its way: all within a spot's cone, none
+    /// beyond it or out of range, and between the two edges of the cone fading.
+    pub fn reaches(&self, point: Vec3) -> f32 {
+        let at = Vec3::from_array(self.at);
+        let to = point - at;
+        if to.length() > self.range {
+            return 0.0;
+        }
+        let (Some(aim), Some([inner, outer])) = (self.aim, self.cone) else {
+            return 1.0;
+        };
+        let angle = (Vec3::from_array(aim) - at).angle_between(to).to_degrees();
+        if angle <= inner {
+            1.0
+        } else if angle >= outer {
+            0.0
+        } else {
+            (outer - angle) / (outer - inner)
+        }
+    }
+}
+
+/// How a flame wavers at a time, in seconds: from -1 to 1, smooth, never the same twice in a
+/// while, and each lamp (`seed`) its own way. Three waves of incommensurate frequencies.
+pub fn flicker(t: f32, seed: f32) -> f32 {
+    let wave = |hz: f32, part: f32| (TAU * hz * t + seed * part).sin();
+    0.5 * wave(1.3, 1.0) + 0.3 * wave(3.7, 2.3) + 0.2 * wave(8.9, 3.1)
 }
 
 /// A flat top at the table's height, `size` metres square.
@@ -178,6 +271,7 @@ impl Environment {
             seating: None,
             shadows: Shadows::default(),
             drift: BTreeMap::new(),
+            flames: Vec::new(),
             materials: BTreeMap::new(),
             ..self.clone()
         }
@@ -216,7 +310,13 @@ impl Environment {
         {
             out.push(format!("the ground: no material {}", ground.material));
         }
-        for name in self.shadows.none.iter().chain(self.drift.keys()) {
+        for name in self
+            .shadows
+            .none
+            .iter()
+            .chain(self.drift.keys())
+            .chain(&self.flames)
+        {
             if !self.materials.contains_key(name) {
                 out.push(format!("no material {name}"));
             }
@@ -230,7 +330,45 @@ impl Environment {
         if Vec3::from_array(self.sun.from).length() < 1e-3 {
             out.push("the sun shines from nowhere".into());
         }
+        for (i, lamp) in self.lamps.iter().enumerate() {
+            out.extend(
+                lamp.problems()
+                    .into_iter()
+                    .map(|p| format!("lamp {}: {p}", i + 1)),
+            );
+        }
         out
+    }
+
+    /// The light the table's middle has most of, as a sun: the sun itself, or a lamp over the
+    /// table when it gives the table more, from where it hangs and as strong as it is there.
+    /// What lies apart from the table is lit by it (a card's picture, pieces drawn over the
+    /// interface: `scene::light_picture`), so it is lit as what lies on the table is.
+    pub fn key_light(&self) -> Sun {
+        let on_table = self.sun.illuminance * self.sun_from().y.max(0.0);
+        let mut best = (on_table, self.sun.clone());
+        for lamp in &self.lamps {
+            let at = Vec3::from_array(lamp.at);
+            let far = at.length();
+            if far < 1e-3 || at.y <= 0.0 {
+                continue;
+            }
+            // Across its light, and on the table, which it lights at a slant.
+            let across = lamp.lumens / (2.0 * TAU * far * far) * lamp.reaches(Vec3::ZERO);
+            let on_table = across * at.y / far;
+            if on_table > best.0 {
+                best = (
+                    on_table,
+                    Sun {
+                        from: lamp.at,
+                        illuminance: across,
+                        color: lamp.color,
+                        shadows_to: self.sun.shadows_to,
+                    },
+                );
+            }
+        }
+        best.1
     }
 
     /// Where the sun shines from, as a direction.
@@ -323,6 +461,29 @@ impl Default for Chosen {
 #[derive(Resource, Debug, Clone, Default, PartialEq, Eq)]
 pub struct Kept(pub Option<String>);
 
+/// The place the player has chosen: for this run (`--environment`), kept from an earlier one, or
+/// by a button since. None while they never have, when a game's look may suggest one.
+#[derive(Resource, Debug, Clone, Default, PartialEq, Eq)]
+pub struct Own(pub Option<String>);
+
+impl Own {
+    /// The player chooses a place: it is theirs from now on.
+    pub fn choose(&mut self, chosen: &mut Chosen, id: &str) {
+        self.0 = Some(id.to_string());
+        if chosen.0 != id {
+            chosen.0 = id.to_string();
+        }
+    }
+}
+
+/// Where the table stands: the player's own choice, else what the watched game's look suggests
+/// when this client has it, else the plain table.
+pub fn place_for(own: Option<&str>, suggested: Option<&str>, all: &Environments) -> String {
+    own.or(suggested.filter(|id| all.get(id).is_some()))
+        .unwrap_or(DEFAULT)
+        .to_string()
+}
+
 pub struct EnvironmentPlugin {
     /// One for this run (`--environment`), in place of the one remembered.
     pub chosen: Option<String>,
@@ -333,15 +494,18 @@ impl Plugin for EnvironmentPlugin {
         let all = Environments::built_in();
         let kept = app.world().get_resource::<Kept>().and_then(|k| k.0.clone());
         let wanted = self.chosen.clone().or(kept);
-        let chosen = match wanted {
-            Some(id) if all.get(&id).is_some() => Chosen(id),
+        let own = match wanted {
+            Some(id) if all.get(&id).is_some() => Some(id),
             Some(id) => {
                 warn!("no environment {id:?}: the table it is");
-                Chosen::default()
+                None
             }
-            None => Chosen::default(),
+            None => None,
         };
-        app.insert_resource(all).insert_resource(chosen);
+        let chosen = Chosen(own.clone().unwrap_or_else(|| DEFAULT.into()));
+        app.insert_resource(all)
+            .insert_resource(chosen)
+            .insert_resource(Own(own));
     }
 }
 
@@ -413,6 +577,111 @@ mod tests {
         assert!((r * Vec3::Y).distance(Vec3::Y) < 1e-5, "up stays up");
         // A sky made for its sun is not turned.
         assert_eq!(all.get("garden").unwrap().sky_rotation(), Quat::IDENTITY);
+    }
+
+    #[test]
+    fn the_sanctum_lights_its_table_with_a_spot_and_its_room_with_flames() {
+        let all = Environments::built_in();
+        let sanctum = all.get("sanctum").expect("the sanctum is built in");
+        let spots: Vec<&Lamp> = sanctum.lamps.iter().filter(|l| l.aim.is_some()).collect();
+        assert_eq!(spots.len(), 1, "one pool of light, over the table");
+        assert!(spots[0].shadows, "the board's pieces cast shadows in it");
+        assert!(
+            sanctum
+                .lamps
+                .iter()
+                .filter(|l| l.aim.is_none())
+                .all(|l| !l.shadows && l.flicker > 0.0),
+            "the flames round the room waver, and cast no shadows: they cost too much"
+        );
+        // What lies apart from the table is lit as the board is: by the spot, not the moon.
+        let key = sanctum.key_light();
+        assert_eq!(key.from, spots[0].at);
+        assert!(key.illuminance > sanctum.sun.illuminance);
+        // The plain table and the garden have no lamps: their sun is their key light.
+        for id in [DEFAULT, "garden"] {
+            let e = all.get(id).unwrap();
+            assert!(e.lamps.is_empty());
+            assert_eq!(e.key_light(), e.sun);
+        }
+    }
+
+    #[test]
+    fn a_spot_lights_within_its_cone_and_range() {
+        let spot = Lamp {
+            at: [0.0, 2.0, 0.0],
+            aim: Some([0.0, 0.0, 0.0]),
+            cone: Some([20.0, 40.0]),
+            lumens: 1000.0,
+            range: 5.0,
+            ..default()
+        };
+        assert!(spot.problems().is_empty(), "{:?}", spot.problems());
+        assert_eq!(spot.reaches(Vec3::ZERO), 1.0);
+        // 30° off its aim: half way between the cone's edges.
+        let half = Vec3::new(2.0 * 30f32.to_radians().tan(), 0.0, 0.0);
+        assert!((spot.reaches(half) - 0.5).abs() < 1e-3);
+        assert_eq!(
+            spot.reaches(Vec3::new(3.0, 0.0, 0.0)),
+            0.0,
+            "beyond the cone"
+        );
+        let point = Lamp {
+            aim: None,
+            cone: None,
+            ..spot.clone()
+        };
+        assert_eq!(point.reaches(Vec3::new(3.0, 0.0, 0.0)), 1.0, "all round");
+        assert_eq!(point.reaches(Vec3::new(9.0, 0.0, 0.0)), 0.0, "out of range");
+
+        let wrong = Lamp {
+            cone: Some([50.0, 30.0]),
+            flicker: 2.0,
+            range: 0.0,
+            ..spot.clone()
+        };
+        assert_eq!(wrong.problems().len(), 3, "{:?}", wrong.problems());
+        let half_a_spot = Lamp { cone: None, ..spot };
+        assert_eq!(half_a_spot.problems().len(), 1);
+    }
+
+    #[test]
+    fn a_flame_wavers_within_bounds_and_each_its_own_way() {
+        let mut moved = 0;
+        for i in 0..2000 {
+            let t = i as f32 * 0.013;
+            let f = flicker(t, 0.0);
+            assert!((-1.0..=1.0).contains(&f));
+            if (f - flicker(t, 1.618)).abs() > 0.05 {
+                moved += 1;
+            }
+        }
+        assert!(moved > 1000, "two lamps waver apart");
+        assert!(
+            (flicker(0.5, 0.0) - flicker(0.51, 0.0)).abs() < 0.2,
+            "smoothly"
+        );
+    }
+
+    #[test]
+    fn a_looks_suggestion_is_taken_only_while_the_player_has_not_chosen() {
+        let all = Environments::built_in();
+        assert_eq!(place_for(None, Some("sanctum"), &all), "sanctum");
+        assert_eq!(place_for(Some("garden"), Some("sanctum"), &all), "garden");
+        assert_eq!(place_for(Some(DEFAULT), Some("sanctum"), &all), DEFAULT);
+        assert_eq!(
+            place_for(None, Some("the moon"), &all),
+            DEFAULT,
+            "one we lack"
+        );
+        assert_eq!(place_for(None, None, &all), DEFAULT);
+
+        let (mut own, mut chosen) = (Own::default(), Chosen("sanctum".into()));
+        own.choose(&mut chosen, "garden");
+        assert_eq!(
+            (own.0.as_deref(), chosen.0.as_str()),
+            (Some("garden"), "garden")
+        );
     }
 
     #[test]

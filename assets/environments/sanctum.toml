@@ -1,0 +1,253 @@
+# A place to play in: a vaulted stone sanctum at night. A round table under a ring of candles hung
+# from the vault, which pour their light on the board; round it a floor of old flagstones, low
+# mist, tall shelves of books, candlesticks and braziers, and moonlight through a high window.
+#
+# An environment is this client's own choice, as a board's wood is: the server knows nothing of
+# it, and each player may sit somewhere else. Data only. The model is made by the asset pipeline
+# (`assets-src/blender/sanctum.py`), which reads this file too, so its light is made by the same
+# lamps as the client's.
+
+name = "Sanctum"
+
+model = "environments/sanctum.glb"
+
+# A room's exposure: the board is lit as brightly as the plain table's, and the rest is dim.
+exposure = 9.7
+
+# Nothing is seen beyond the walls.
+background = [0.0, 0.0, 0.0]
+
+# Materials whose glow wavers as the lamps' flames do.
+flames = ["flame", "coals"]
+
+# The moon, through the high window in the west wall: cold, and high enough that its light
+# falls on the floor beside the table, not on the board. The walls and the vault shade the rest.
+[sun]
+from = [-0.52, 0.84, -0.14]
+illuminance = 4500.0
+color = [0.62, 0.74, 1.0]
+shadows_to = 14.0
+
+# The room's light, made by the pipeline from the sanctum itself, seen from the table
+# (`sanctum_light.py`): `intensity` is cd/m² for a value of 1 in it.
+[sky]
+diffuse = "environment/sanctum_diffuse.ktx2"
+specular = "environment/sanctum_specular.ktx2"
+intensity = 1000.0
+
+# The dark of the vault, far off.
+[fog]
+color = [0.012, 0.012, 0.016]
+start = 5.0
+end = 30.0
+
+[camera]
+# The ring of candles hangs above where the camera may go.
+max_radius = 3.0
+f_stops = 9.0
+
+# A stool for each seat of the game, round the table on the dais.
+[seating]
+node = "Stool"
+distance = 1.25
+floor = -0.76
+
+# Lights beside the sun, where they stand (x to the right, y up, z towards the player), in
+# lumens, as Bevy counts a light's power. One with `aim` is a spot, lit within `cone` (where it
+# starts to fade and where it is gone, in degrees from its aim). `flicker` is how much a flame
+# wavers (0 to 1).
+#
+# The ring of candles over the table: the pool of light the board lies in, and its shadows.
+[[lamps]]
+at = [0.0, 3.4, 0.0]
+aim = [0.0, 0.0, 0.0]
+cone = [15.0, 30.0]
+lumens = 870000.0
+color = [1.0, 0.88, 0.72]
+range = 8.0
+radius = 0.5
+shadows = true
+flicker = 0.015
+
+# Four candlesticks round the dais.
+[[lamps]]
+at = [2.3, 0.72, 2.3]
+lumens = 20000.0
+color = [1.0, 0.62, 0.30]
+range = 4.5
+radius = 0.05
+flicker = 0.12
+
+[[lamps]]
+at = [-2.3, 0.72, 2.3]
+lumens = 20000.0
+color = [1.0, 0.62, 0.30]
+range = 4.5
+radius = 0.05
+flicker = 0.12
+
+[[lamps]]
+at = [2.3, 0.72, -2.3]
+lumens = 20000.0
+color = [1.0, 0.62, 0.30]
+range = 4.5
+radius = 0.05
+flicker = 0.12
+
+[[lamps]]
+at = [-2.3, 0.72, -2.3]
+lumens = 20000.0
+color = [1.0, 0.62, 0.30]
+range = 4.5
+radius = 0.05
+flicker = 0.12
+
+# Two braziers by the shelves at the far wall.
+[[lamps]]
+at = [2.6, 0.25, -3.6]
+lumens = 45000.0
+color = [1.0, 0.45, 0.16]
+range = 5.0
+radius = 0.2
+flicker = 0.2
+
+[[lamps]]
+at = [-2.6, 0.25, -3.6]
+lumens = 45000.0
+color = [1.0, 0.45, 0.16]
+range = 5.0
+radius = 0.2
+flicker = 0.2
+
+# Parts that cast no shadow, by material: what light passes through, and what gives it.
+[shadows]
+none = ["glass", "mist_low", "mist_high", "moonbeam", "flame", "coals"]
+
+# The mist creeps over the floor.
+[drift]
+mist_low = [0.006, 0.0025]
+mist_high = [-0.004, 0.005]
+
+# The materials (`look::MaterialSpec`). `metres` is the size one copy of the textures covers, on
+# a mesh mapped in metres.
+[materials.floor]
+albedo = "textures/sanctum/floor_albedo.jpg"
+normal = "textures/sanctum/floor_normal.jpg"
+arm = "textures/sanctum/floor_arm.jpg"
+metres = 1.8
+tint = [0.72, 0.70, 0.70]
+reflectance = 0.4
+
+# The dais the table stands on: the same stone, laid finer and worn smoother.
+[materials.dais]
+albedo = "textures/sanctum/floor_albedo.jpg"
+normal = "textures/sanctum/floor_normal.jpg"
+arm = "textures/sanctum/floor_arm.jpg"
+metres = 1.2
+tint = [0.62, 0.60, 0.62]
+roughness = 0.8
+reflectance = 0.45
+
+# Ashlar: the walls, the columns, the vault and its ribs.
+[materials.wall]
+albedo = "textures/sanctum/wall_albedo.jpg"
+normal = "textures/sanctum/wall_normal.jpg"
+arm = "textures/sanctum/wall_arm.jpg"
+metres = 2.0
+tint = [0.62, 0.62, 0.66]
+
+[materials.vault]
+albedo = "textures/sanctum/wall_albedo.jpg"
+normal = "textures/sanctum/wall_normal.jpg"
+arm = "textures/sanctum/wall_arm.jpg"
+metres = 1.4
+tint = [0.50, 0.50, 0.54]
+
+[materials.rib]
+albedo = "textures/sanctum/wall_albedo.jpg"
+normal = "textures/sanctum/wall_normal.jpg"
+arm = "textures/sanctum/wall_arm.jpg"
+metres = 1.0
+tint = [0.74, 0.72, 0.72]
+
+# The round table and the stools: dark, oiled oak (walnut, darkened).
+[materials.table]
+wood = "walnut"
+tint = [0.52, 0.42, 0.37]
+roughness = 1.1
+reflectance = 0.4
+
+[materials.timber]
+wood = "walnut"
+tint = [0.40, 0.33, 0.30]
+roughness = 1.2
+
+# Wrought iron: the ring of candles, the candlesticks, the braziers, the door's straps.
+[materials.iron]
+tint = [0.20, 0.19, 0.18]
+metallic = 1.0
+roughness = 0.62
+
+[materials.wax]
+tint = [0.92, 0.86, 0.72]
+roughness = 0.45
+translucency = 0.4
+
+[materials.flame]
+tint = [1.0, 0.72, 0.36]
+glow = [7.0, 3.6, 1.1]
+shading = "unlit"
+
+[materials.coals]
+tint = [0.10, 0.05, 0.03]
+glow = [0.9, 0.22, 0.04]
+roughness = 0.9
+
+# The books' spines and their pages, on one picture.
+[materials.books]
+albedo = "textures/sanctum/books_albedo.jpg"
+roughness = 0.7
+reflectance = 0.35
+
+# The window's leading, and the glass between it: the night outside.
+[materials.lattice]
+albedo = "textures/sanctum/lattice_albedo.png"
+cutout = 0.5
+tint = [0.12, 0.12, 0.13]
+metallic = 0.6
+roughness = 0.5
+
+[materials.glass]
+tint = [0.05, 0.07, 0.11]
+glow = [0.10, 0.15, 0.30]
+opacity = 0.75
+roughness = 0.1
+
+# The moonlight seen in the air under the window: black, so that no lamp lights it, and only
+# its glow seen, as faint as its picture's alpha.
+[materials.moonbeam]
+albedo = "textures/sanctum/beam_albedo.png"
+tint = [0.0, 0.0, 0.0]
+glow = [0.10, 0.14, 0.24]
+roughness = 1.0
+opacity = 0.5
+
+# Mist in two layers, which drift apart: a little of the moon's light held in it, so it is seen
+# in the dark as well as where the lamps fall on it.
+[materials.mist_low]
+albedo = "textures/sanctum/mist_albedo.png"
+metres = 3.0
+tint = [0.55, 0.58, 0.66]
+glow = [0.07, 0.08, 0.11]
+opacity = 0.55
+roughness = 1.0
+reflectance = 0.0
+
+[materials.mist_high]
+albedo = "textures/sanctum/mist_albedo.png"
+metres = 4.5
+tint = [0.55, 0.58, 0.66]
+glow = [0.04, 0.045, 0.06]
+opacity = 0.35
+roughness = 1.0
+reflectance = 0.0

@@ -104,7 +104,9 @@ impl Plugin for ModelViewPlugin {
             .map(environment::Environment::bare);
         if let Some(bare) = lit {
             all.0.push(bare);
-            app.insert_resource(Chosen(environment::BARE.into()));
+            // The player's for this run, so no game's look takes the table elsewhere.
+            app.insert_resource(Chosen(environment::BARE.into()))
+                .insert_resource(environment::Own(Some(environment::BARE.into())));
         }
         let boxes: Vec<(Vec3, Vec3)> = shown.iter().map(bounds).collect();
         let (spots, size) = row(&boxes);

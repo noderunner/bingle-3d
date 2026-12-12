@@ -1034,6 +1034,27 @@ nothing of (decision 9). First draft, for the maintainer's eye.
   the fence and a gap for a gate; settings for the hardware (the shadows' distance), which wait
   for more environments to measure (the effects are in *Settings, Graphics* now: decision 16);
   a light in the lantern after dark.
+- **The sanctum** (2026-12-12), for games of horror, war and mystery: a vaulted stone room at
+  night, a round table on a dais under a ring of candles hung from the vault, whose spot of light
+  the board lies in, as bright as on the plain table; stools for the seats, old flagstones, two
+  sheets of mist drifting apart over the floor, tall cases of books, a tomb, a door, four
+  candlesticks and two braziers whose flames waver (`flicker`, `flames`: the light and the
+  flame's glow together), and cold moonlight through a high window, falling on the floor beside
+  the table and seen in the air under it. Made as the garden is (`sanctum.py`,
+  `sanctum_surfaces.py`, `sanctum_light.py`): scanned CC0 flagstones and ashlar, the books, the
+  window's leading, the mist and the moonbeam drawn in code, and its light from Cycles under the
+  same lamps as the client's (`[[lamps]]`, new in an environment's file: a point or a spot, its
+  shadows as *Graphics* chooses). A card's picture is lit by its strongest lamp
+  (`Environment::key_light`), as the board is.
+- **A game's look may suggest it** (`[environment] suggests`, look format 37; decision 9's
+  amendment): until the player chooses a place, a game whose look suggests one is watched there,
+  and the plain table comes back when it is left.
+- Cost, on the maintainer's GPU (an RTX 2080 Ti, 1280×720 under gamescope, every effect on,
+  a game of four seats on a picture board): about 32,500 triangles in 51 meshes, 1.9 MB of
+  textures and 2.5 MB of light, seven lamps of which the candles' ring alone casts shadows. The
+  GPU's work a frame was about 2.0 to 2.4 ms against the plain table's 1.5 and the garden's
+  2.2, in the noise of other work on the card: the lamps' clustering and the spot's shadow map
+  are most of the difference, the mist's two see-through sheets 0.1 ms. The client grew by 6 MB.
 - **Next**: the maintainer's eye on it; then what it says.
 
 ### Patience: cards on the table (2026-11-22)
@@ -2780,6 +2801,13 @@ Settled 2026-11-20, with the maintainer:
    it, so two players at one table may be in different places. An environment is data and a
    model made by the pipeline (decision 8), never code, and whatever it is the table top is at
    y = 0 with its middle at the origin. The first is a Japanese garden.
+   *Amended 2026-12-12*: a game's look may **suggest** a place (`[environment] suggests`,
+   look format 37), where the table stands while that game is watched by a player who has
+   **never chosen one** (`environment::Own`: no `environment` in `config.toml`, no
+   `--environment`, no click on *Place* yet), and the plain table again when the game is left.
+   It never overrides a choice: the first click on *Place*, the suggested place's included,
+   makes the place the player's own from then on, and `--environment` wins for its run. The
+   server still knows nothing of it; a look suggests, as it suggests a wood.
 10. **VR starts now, beside the desktop client, behind a feature.** Decision 6 kept it until the
     desktop client worked; with environments built, the interface, the cameras' effects and
     gestures are better shaped knowing what a headset needs. It is OpenXR through

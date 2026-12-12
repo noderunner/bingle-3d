@@ -253,7 +253,8 @@ use crate::net::api::SeatDef;
 ///   the keys.
 /// - 36: a tally's `burns` and a board's `round` (2026-12-07): a client that reads only 35 would
 ///   refuse the keys.
-pub const FORMAT: u32 = 36;
+/// - 37: `[environment] suggests` (2026-12-12): a client that reads only 36 would refuse the key.
+pub const FORMAT: u32 = 37;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -351,6 +352,9 @@ pub struct Appearance {
     /// How playing a seat is shown.
     #[serde(default)]
     pub play: PlayLook,
+    /// Where the table may stand while the game is watched.
+    #[serde(default)]
+    pub environment: EnvironmentLook,
     /// Read from the private folder (`assets::read_private`): its games are shown when the
     /// server marks them private.
     #[serde(skip)]
@@ -1350,6 +1354,16 @@ impl ActionPanelLook {
         }
         out
     }
+}
+
+/// Where the table may stand while the game is watched (`environment_choice.rs`).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EnvironmentLook {
+    /// A place, by the id of its file (`assets/environments/`): the table stands there while the
+    /// game is watched, for a player who has never chosen one (`environment::Own`). Never in place
+    /// of the player's own choice; one this client does not have is passed over.
+    pub suggests: Option<String>,
 }
 
 /// How playing a seat is shown: the actions whose selections' positions are always lit (by
