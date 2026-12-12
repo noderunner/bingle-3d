@@ -1032,6 +1032,7 @@ fn your_turn(
     let told = Told {
         named: move_words(&table.info, &table.state.state, &turn.made),
         chosen: chosen_asks(&table.info, turn).map(String::from),
+        opened: opened_asks(&table.info, turn).map(String::from),
     };
     let hint = if picking && turn.stage == Stage::Choosing {
         PICK_HINT.to_string()
@@ -1103,6 +1104,9 @@ struct Told {
     named: String,
     /// What the action just chosen asks next ("Choose an area to battle in.").
     chosen: Option<String>,
+    /// What the actions opened on the action panel ask, before anything is clicked
+    /// (`opened_asks`).
+    opened: Option<String>,
 }
 
 /// The move made so far in the words of the game's definition and view, for the panel's
@@ -1186,6 +1190,35 @@ fn capitalised(id: &str) -> String {
     }
 }
 
+/// What the actions the player has opened on the action panel (`Turn::prefer`) ask, while
+/// nothing is chosen towards the selection: where every selection of theirs moves a piece from
+/// where a click picks it, to move one; else the question the definition gives one of them
+/// (`impulse`).
+fn opened_asks<'a>(info: &'a GameInfo, turn: &Turn) -> Option<&'a str> {
+    if turn.stage != Stage::Choosing || turn.prefer.is_empty() || !turn.untouched() {
+        return None;
+    }
+    let mut theirs = turn
+        .options
+        .iter()
+        .filter(|o| turn.prefer.contains(&o.action))
+        .peekable();
+    theirs.peek()?;
+    if theirs.all(|o| {
+        o.from.is_some() && o.to.is_some() && o.gestures.first().is_some_and(Gesture::is_pos)
+    }) {
+        return Some(MOVE_HINT);
+    }
+    info.actions
+        .iter()
+        .filter(|a| turn.prefer.contains(&a.id))
+        .map(|a| a.impulse.trim())
+        .find(|w| !w.is_empty())
+}
+
+/// What the player is told where a click picks up a piece to move.
+const MOVE_HINT: &str = "Click or drag a piece to move it.";
+
 /// What the action the player has just chosen asks next, where the definition says (its
 /// `impulse`): while the selection being made waits on more, the last gesture made towards it
 /// being that action.
@@ -1216,6 +1249,8 @@ fn hint(turn: &Turn, said: Option<&str>, drawn: &[&str], play: &str, told: &Told
     };
     match turn.stage {
         Stage::Asking => String::new(),
+        // Actions opened on the action panel, before anything is clicked.
+        Stage::Choosing if told.opened.is_some() => told.opened.clone().unwrap_or_default(),
         Stage::Choosing if turn.untouched() && !turn.can_send() && said.is_some() => {
             said.unwrap_or_default().to_string()
         }
@@ -1256,7 +1291,7 @@ fn hint(turn: &Turn, said: Option<&str>, drawn: &[&str], play: &str, told: &Told
             }
         }
         Stage::Choosing if turn.unclicked_from().is_some() || !turn.moves_only().is_empty() => {
-            "Click or drag a piece to move it.".into()
+            MOVE_HINT.into()
         }
         Stage::Choosing if !turn.targets().is_empty() => "Click where to play.".into(),
         Stage::Choosing if !buttons.is_empty() => "Choose below.".into(),
@@ -1270,14 +1305,25 @@ fn hint(turn: &Turn, said: Option<&str>, drawn: &[&str], play: &str, told: &Told
     }
 }
 
-/// What a button for a choice says: an action by the label the rules give it, anything else by
-/// its value.
+/// What a button for a choice says: an action, or a kind of piece, by the label the rules give
+/// it, anything else by its value.
 pub fn choice_label(info: &GameInfo, choice: &Gesture) -> String {
-    let named = (choice.kind == "action")
-        .then(|| info.actions.iter().find(|a| a.id == choice.value))
-        .flatten();
+    let named = match choice.kind.as_str() {
+        "action" => info
+            .actions
+            .iter()
+            .find(|a| a.id == choice.value)
+            .map(|a| a.label.as_str()),
+        "piece" => info
+            .pieces
+            .iter()
+            .find(|p| p.id == choice.value)
+            .map(|p| p.label.as_str()),
+        _ => None,
+    }
+    .filter(|l| !l.trim().is_empty());
     match named {
-        Some(action) => action.label.clone(),
+        Some(label) => label.to_string(),
         None => {
             let mut c = choice.value.chars();
             match c.next() {
@@ -1335,6 +1381,17 @@ mod tests {
         assert_eq!(choice_label(&info, &g("action", "swap")), "Swap sides");
         assert_eq!(choice_label(&info, &g("action", "pass")), "Pass");
         assert_eq!(choice_label(&info, &g("piece", "stone")), "Stone");
+        // A kind of piece the definition labels, by its label.
+        let info = GameInfo {
+            pieces: vec![
+                serde_json::from_value(
+                    serde_json::json!({"type": "dark-tree", "label": "Dark Tree"}),
+                )
+                .unwrap(),
+            ],
+            ..info
+        };
+        assert_eq!(choice_label(&info, &g("piece", "dark-tree")), "Dark Tree");
         assert_eq!(choice_label(&info, &g("count", "3")), "3");
     }
 
@@ -1501,6 +1558,7 @@ mod tests {
         let told = Told {
             named: String::new(),
             chosen: chosen_asks(&info, &turn).map(String::from),
+            opened: None,
         };
         assert_eq!(told.chosen.as_deref(), Some("Choose a vale to raid."));
         assert_eq!(
@@ -1527,6 +1585,7 @@ mod tests {
         let told = Told {
             named: move_words(&info, &Position::default(), &turn.made),
             chosen: chosen_asks(&info, &turn).map(String::from),
+            opened: None,
         };
         assert_eq!(
             hint(&turn, None, &[], "Submit", &told),
@@ -1537,6 +1596,59 @@ mod tests {
             "Submit raid@south-vale? Enter submits it; a right-click or Backspace takes it back.",
             "the notation where there are no words"
         );
+    }
+
+    #[test]
+    fn actions_opened_on_the_action_panel_are_said_before_anything_is_clicked() {
+        let info = worded();
+        let march = |from: &str, to: &str| LegalSelection {
+            notation: format!("march:{from}>{to}"),
+            action: "march".into(),
+            from: Some(from.into()),
+            to: Some(to.into()),
+            piece: Some("soldier".into()),
+            gestures: vec![
+                Gesture::pos(from),
+                Gesture::piece("soldier"),
+                Gesture::pos(to),
+            ],
+            ..Default::default()
+        };
+        let raid = LegalSelection {
+            notation: "raid@north-vale".into(),
+            action: "raid".into(),
+            to: Some("north-vale".into()),
+            gestures: vec![Gesture::pos("north-vale")],
+            ..Default::default()
+        };
+        let mut turn = Turn::new(1);
+        turn.answered(Selections {
+            seat: 1,
+            ply: 0,
+            made: vec![],
+            options: vec![march("north-vale", "south-vale"), raid],
+            complete: false,
+            may_end: false,
+            state: None,
+        });
+        assert_eq!(opened_asks(&info, &turn), None, "nothing opened");
+        // Moves opened: a click picks a piece up.
+        turn.prefer = vec!["march".into()];
+        assert_eq!(opened_asks(&info, &turn), Some(MOVE_HINT));
+        let told = Told {
+            opened: opened_asks(&info, &turn).map(String::from),
+            ..Told::default()
+        };
+        assert_eq!(
+            hint(&turn, Some("Choose an action."), &[], "Submit", &told),
+            MOVE_HINT
+        );
+        // An action the definition asks a question for: its question.
+        turn.prefer = vec!["raid".into()];
+        assert_eq!(opened_asks(&info, &turn), Some("Choose a vale to raid."));
+        // Once something is clicked, not any more.
+        turn.gesture(&Gesture::pos("north-vale"));
+        assert_eq!(opened_asks(&info, &turn), None);
     }
 
     #[test]
