@@ -15,6 +15,9 @@
 //! - **What is spread** (`spread.rs`: the wheels, a pile looked at, a slab, the tablets a choice
 //!   offers) opens on a panel of its own in front of the player (`vr.rs` places it) while it is
 //!   open: the window's own overlay, darkened as there.
+//! - **A banner** (`banners.rs`: the turn passing, the phase changing) hangs over the far side
+//!   of the table, above where the screen stands, on a panel of its own shown while it shows:
+//!   the screen is not shown during a game.
 //! - **The screen**: everything else the window shows (the login screen, the main screen, the
 //!   friends panel) is drawn on a screen as big as the window across the table, shown while no
 //!   game is being watched. Each of the window's UI roots is given to it while a session runs.
@@ -24,6 +27,7 @@ use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::ui_widgets::{Activate, Button, observe};
 
+use crate::banners::{self, BannerRoot, BannerShowing};
 use crate::board::ShowLegalMoves;
 use crate::browser::colors;
 use crate::coordinates::ShowCoordinates;
@@ -53,6 +57,7 @@ impl Plugin for VrPanelsPlugin {
                     hang_screen,
                     hang_escape_menu,
                     hang_spread,
+                    hang_banner,
                 ),
             )
             .add_systems(
@@ -67,6 +72,8 @@ impl Plugin for VrPanelsPlugin {
                     show_escape_menu,
                     move_spread.run_if(resource_changed::<InHeadset>),
                     show_spread,
+                    move_banner.run_if(resource_changed::<InHeadset>),
+                    show_banner,
                 ),
             );
     }
@@ -157,6 +164,20 @@ const SPREAD: Look = Look {
     background: BACKGROUND,
 };
 
+/// A banner's panel: as wide as a long one, 0.72 by 0.16 metres; nothing where it is not.
+const BANNER: Look = Look {
+    size: UVec2::new(720, 160),
+    scale: 2.0,
+    metres: 0.001,
+    background: Color::NONE,
+};
+
+/// Where a banner hangs: over the far side of the table, above the board, where the player
+/// looks across it.
+fn over_table() -> Transform {
+    Transform::from_xyz(0.0, 0.42, -0.55)
+}
+
 /// The panel what is spread is shown on, for `vr.rs` to place in front of the player.
 #[derive(Component)]
 pub struct SpreadPanel;
@@ -172,6 +193,10 @@ struct EscapeInWorld(Hung);
 /// The screen hung in the world.
 #[derive(Resource)]
 struct ScreenInWorld(Hung);
+
+/// The banners' panel hung in the world.
+#[derive(Resource)]
+struct BannerInWorld(Hung);
 
 /// A UI root of the window's, given to the screen.
 #[derive(Component)]
@@ -352,6 +377,54 @@ fn move_spread(
             commands.entity(overlay).remove::<UiTargetCamera>();
         }
     }
+}
+
+fn hang_banner(
+    mut commands: Commands,
+    mut images: ResMut<Assets<Image>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    let hung = world_panel::hang(
+        &mut commands,
+        &mut images,
+        &mut meshes,
+        &mut materials,
+        BANNER,
+    );
+    commands.entity(hung.quad).insert(over_table());
+    commands.insert_resource(BannerInWorld(hung));
+}
+
+/// Gives the banners to their panel while a headset's session runs, in its middle, and back to
+/// the window's top when it ends.
+fn move_banner(
+    mut commands: Commands,
+    in_headset: Res<InHeadset>,
+    hung: Res<BannerInWorld>,
+    mut roots: Query<(Entity, &mut Node), With<BannerRoot>>,
+) {
+    for (root, mut node) in &mut roots {
+        if in_headset.0 {
+            commands.entity(root).insert(UiTargetCamera(hung.0.camera));
+            (node.top, node.bottom) = (px(0), px(0));
+        } else {
+            commands.entity(root).remove::<UiTargetCamera>();
+            (node.top, node.bottom) = (px(banners::TOP), Val::Auto);
+        }
+    }
+}
+
+/// Shows the banners' panel while one shows, in a headset.
+fn show_banner(
+    in_headset: Res<InHeadset>,
+    showing: Res<BannerShowing>,
+    hung: Res<BannerInWorld>,
+    mut cameras: Query<&mut Camera>,
+    mut visibilities: Query<&mut Visibility>,
+) {
+    let shown = in_headset.0 && showing.0;
+    world_panel::show(hung.0, shown, &mut cameras, &mut visibilities);
 }
 
 /// Shows the spread's panel while something is spread there.
@@ -559,6 +632,7 @@ type WindowRoots = (
     Without<GamePanel>,
     Without<MenuOverlay>,
     Without<spread::Overlay>,
+    Without<BannerRoot>,
 );
 
 /// Gives the window's UI to the screen while a headset's session runs (a root made later
@@ -773,6 +847,56 @@ mod tests {
         app.world_mut().resource_mut::<InHeadset>().0 = false;
         app.update();
         assert!(app.world().get::<UiTargetCamera>(overlay).is_none());
+    }
+
+    #[test]
+    fn a_banner_has_its_own_panel_over_the_table_in_a_headset_shown_while_it_shows() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<InHeadset>()
+            .init_resource::<BannerShowing>()
+            .add_systems(
+                Update,
+                (
+                    move_banner.run_if(resource_changed::<InHeadset>),
+                    show_banner,
+                    move_to_screen,
+                )
+                    .chain(),
+            );
+        let camera = app.world_mut().spawn(Camera::default()).id();
+        let quad = app.world_mut().spawn(Visibility::Hidden).id();
+        let screen = app.world_mut().spawn(Camera::default()).id();
+        let screen_quad = app.world_mut().spawn(Visibility::Hidden).id();
+        app.insert_resource(BannerInWorld(Hung { camera, quad }))
+            .insert_resource(ScreenInWorld(Hung {
+                camera: screen,
+                quad: screen_quad,
+            }));
+        let root = app.world_mut().spawn((Node::default(), BannerRoot)).id();
+        let shown = |app: &App| *app.world().get::<Visibility>(quad).unwrap();
+        app.update();
+        assert!(app.world().get::<UiTargetCamera>(root).is_none());
+
+        app.world_mut().resource_mut::<InHeadset>().0 = true;
+        app.update();
+        assert_eq!(
+            app.world().get::<UiTargetCamera>(root).map(|t| t.0),
+            Some(camera),
+            "its own panel, not the screen, which a game hides"
+        );
+        assert_eq!(shown(&app), Visibility::Hidden, "none shows");
+        app.world_mut().resource_mut::<BannerShowing>().0 = true;
+        app.update();
+        assert_eq!(shown(&app), Visibility::Visible);
+        app.world_mut().resource_mut::<BannerShowing>().0 = false;
+        app.update();
+        assert_eq!(shown(&app), Visibility::Hidden);
+
+        app.world_mut().resource_mut::<InHeadset>().0 = false;
+        app.update();
+        assert!(app.world().get::<UiTargetCamera>(root).is_none());
+        assert_eq!(app.world().get::<Node>(root).unwrap().top, px(banners::TOP));
     }
 
     #[test]

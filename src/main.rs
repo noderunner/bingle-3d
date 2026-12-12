@@ -15,6 +15,7 @@ mod assets;
 mod aura;
 mod badges;
 mod bag_tray;
+mod banners;
 mod battle;
 mod board;
 mod bowls;
@@ -482,6 +483,9 @@ fn main() -> AppExit {
         in_headset,
     });
     app.add_plugins(chess_clock::ChessClockPlugin {
+        limited: opts.last_frame().is_some(),
+    });
+    app.add_plugins(banners::BannersPlugin {
         limited: opts.last_frame().is_some(),
     });
     app.add_plugins(frame_pace::FramePacePlugin {

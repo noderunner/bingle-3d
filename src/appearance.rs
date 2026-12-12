@@ -134,6 +134,9 @@
 //!   (`at`); each space `size` across, `gap` apart and `sunk` deep. What lies beside each seat's
 //!   emblem keeps it clear as far along its side as `[emblems] reach` says. With `corner`, the
 //!   row turns one of the margin's corners in an arc, where one is free.
+//! - `banner`: a banner over the table as the round's phase changes (`banners.rs`): the view's
+//!   key that says the phase (`phase`), and the one that counts the rounds (`round`), and the
+//!   words for each phase, by its value (`phases`); a phase with no words has no banner.
 //! - `wheels`: a choice among orders the seats may play in, shown as a wheel for each
 //!   (`wheels.rs`): `order`, the view's map of the orders, by the choice's value; for each of
 //!   the `choices` its `base`, a piece of this file, and the `way` its order runs round it;
@@ -258,7 +261,8 @@ use crate::net::api::SeatDef;
 /// - 38: `[sounds] roll`, `rise` and `taken` (2026-12-12): a client that reads only 37 would
 ///   refuse the keys.
 /// - 39: `[track] corner` (2026-12-12): a client that reads only 38 would refuse the key.
-pub const FORMAT: u32 = 39;
+/// - 40: `[banner]` (2026-12-12): a client that reads only 39 would refuse the key.
+pub const FORMAT: u32 = 40;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -348,6 +352,8 @@ pub struct Appearance {
     pub track: Option<TrackLook>,
     /// A card of icons for the actions a seat may take (`action_panel.rs`).
     pub action_panel: Option<ActionPanelLook>,
+    /// A banner over the table as the round's phase changes (`banners.rs`).
+    pub banner: Option<BannerLook>,
     /// A battle the view describes, shown while it is fought (`battle.rs`).
     pub battle: Option<BattleLook>,
     /// What the game's panel shows of each seat.
@@ -1362,6 +1368,51 @@ impl ActionPanelLook {
             }
         }
         out
+    }
+}
+
+/// A banner over the table as the round's phase changes (`banners.rs`): where the view says
+/// the phase and counts the rounds, and what each phase is called.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BannerLook {
+    /// The view's key whose value is the phase (`ext.view.<phase>`): a word, or a number.
+    pub phase: String,
+    /// The view's key whose value is the round, a number, where the game counts them: the
+    /// banner says it over the phase's words.
+    pub round: Option<String>,
+    /// What each phase is called, by its value in the view ("Second phase"). A phase with no
+    /// words has no banner (a game's end, which the panel says).
+    #[serde(default)]
+    pub phases: BTreeMap<String, String>,
+}
+
+impl BannerLook {
+    fn problems(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        if self.phase.trim().is_empty() {
+            out.push("banner: no view key for the phase".into());
+        }
+        if self.round.as_deref().is_some_and(|r| r.trim().is_empty()) {
+            out.push("banner: an empty view key for the round".into());
+        }
+        if self.phases.is_empty() {
+            out.push("banner: no words for any phase".into());
+        }
+        for (phase, words) in &self.phases {
+            if words.trim().is_empty() {
+                out.push(format!("banner: no words for the phase {phase}"));
+            }
+        }
+        out
+    }
+
+    /// The words for a phase, if the look has any.
+    pub fn words(&self, phase: &str) -> Option<&str> {
+        self.phases
+            .get(phase)
+            .map(|w| w.trim())
+            .filter(|w| !w.is_empty())
     }
 }
 
@@ -2439,6 +2490,9 @@ impl Appearance {
         }
         if let Some(battle) = &self.battle {
             out.extend(battle.problems());
+        }
+        if let Some(banner) = &self.banner {
+            out.extend(banner.problems());
         }
         if let Some(supply) = &self.supply
             && supply.counter.is_some() != supply.take.is_some()
@@ -5414,5 +5468,60 @@ lane = \"x\""
         // A game for one seat's look is not laid round a table.
         let alone = Appearance::parse("games = [\"g\"]\n[cards.piles.a]\nat = [0.0, 0.0]").unwrap();
         assert!(!alone.cards.unwrap().seated());
+    }
+
+    #[test]
+    fn a_banner_names_the_view_s_phase_and_round_and_words_for_each_phase() {
+        let look = Appearance::parse(
+            r#"
+            games = ["g"]
+            [banner]
+            phase = "step"
+            round = "turn"
+            [banner.phases]
+            sow = "Sowing"
+            reap = "  Reaping "
+            "#,
+        )
+        .unwrap();
+        assert!(look.problems().is_empty(), "{:?}", look.problems());
+        let banner = look.banner.as_ref().unwrap();
+        assert_eq!(
+            (banner.phase.as_str(), banner.round.as_deref()),
+            ("step", Some("turn"))
+        );
+        assert_eq!(banner.words("reap"), Some("Reaping"));
+        assert_eq!(
+            banner.words("over"),
+            None,
+            "a phase with no words has no banner"
+        );
+        let wrong = Appearance::parse(
+            r#"
+            games = ["g"]
+            [banner]
+            phase = " "
+            round = ""
+            [banner.phases]
+            sow = ""
+            "#,
+        )
+        .unwrap();
+        let problems = wrong.problems();
+        for said in [
+            "banner: no view key for the phase",
+            "banner: an empty view key for the round",
+            "banner: no words for the phase sow",
+        ] {
+            assert!(problems.iter().any(|p| p == said), "{said}: {problems:?}");
+        }
+        let none = Appearance::parse("games = [\"g\"]\n[banner]\nphase = \"step\"").unwrap();
+        assert!(
+            none.problems()
+                .iter()
+                .any(|p| p == "banner: no words for any phase"),
+            "{:?}",
+            none.problems()
+        );
     }
 }
