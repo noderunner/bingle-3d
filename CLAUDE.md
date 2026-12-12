@@ -954,7 +954,12 @@ A game's own rules and its players' words keep their terms.
   board chooses: `choose_standing` (the nearest `MOST_STANDING` on top of
   their stacks; none with *Still pieces*; **among a table's pieces only**, those on the board or
   in a supply, so the showcase's keep the `Stand` it gave them), `play_moments` (a move's `Table::played`, through
-  `rig::moments`), `taken_moments`.
+  `rig::moments`: a placement's `arrives` on the piece it put down, the last of those alike
+  there), `taken_moments` (one carried to a tray). **A piece taken off the table whose look
+  has `taken` plays it where it stood and then shrinks away** (`board::Leaving`, no longer a
+  `PieceAt`, `leave_pieces`): one that only moved, passed or stands elsewhere in its crowd is
+  not taken (`fewer_on_table`). The pieces where a battle's dice are thrown play `fights`
+  (`fight_moments`, from `battle::Follow`), both sides'.
 - `src/outline.rs`: a dark line round a piece (`outline` in a look, `outline/outline.wesl`): the
   piece's mesh drawn again by a child (`Shell`), a copy whose normals are averaged where faces
   meet (`shell_of`), pushed out along them in the vertex shader (skinned as Bevy's own

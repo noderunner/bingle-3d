@@ -123,7 +123,15 @@ impl Plugin for BoardPlugin {
             // Who of a table's rigged pieces stands moving, and what plays when a move is shown.
             .add_systems(
                 Update,
-                (play_moments, call_moments, taken_moments, choose_standing).after(rise_pieces),
+                (
+                    play_moments,
+                    call_moments,
+                    taken_moments,
+                    fight_moments,
+                    leave_pieces,
+                    choose_standing,
+                )
+                    .after(rise_pieces),
             )
             .add_systems(
                 Update,
@@ -803,6 +811,9 @@ struct PieceKit {
     die: bool,
     /// The actions that put it on the board by a portal (`PieceLook::rises`).
     rises: Vec<String>,
+    /// Whether its look gives it a clip for being taken (`rig::TAKEN`): taken off the table, it
+    /// plays it where it stood before it goes (`Leaving`).
+    falls: bool,
     /// Whether its model has the second set of texture coordinates a wood reads its relief from.
     second_uvs: bool,
 }
@@ -1907,6 +1918,7 @@ impl Tools<'_> {
             material: own.map(|spec| self.material(&spec)),
             die: look.is_some_and(|l| l.die),
             rises: look.map(|l| l.rises.clone()).unwrap_or_default(),
+            falls: look.is_some_and(|l| l.clips.contains_key(rig::TAKEN)),
             second_uvs: assets::model_has_second_uvs(model),
         };
         // With a skeleton, if its model has one and its look gives it clips. A piece of two
@@ -2393,6 +2405,15 @@ fn place_pieces(
         .filter(|(entity, at)| !wanted.contains(at) && !kept.contains(entity))
         .map(|(_, at)| (at.cell.as_str(), at.piece.color.as_str()))
         .collect();
+    // How many of each kind and color the table has fewer of than it shows: those taken off it,
+    // which fall where they stood before they go, if their look says how (`Leaving`).
+    let mut fewer = fewer_on_table(
+        shown
+            .iter()
+            .filter(|(entity, _)| !kept.contains(entity))
+            .map(|(_, at)| *at),
+        wanted,
+    );
     for (entity, at) in shown {
         if wanted.contains(at) || kept.contains(entity) {
             continue;
@@ -2438,7 +2459,30 @@ fn place_pieces(
                     ));
                 turned.push(now);
             }
-            _ => commands.entity(*entity).despawn(),
+            _ => {
+                // Taken off the table, rather than moved elsewhere on it.
+                let off = match fewer.get_mut(&(at.piece.piece.as_str(), at.piece.color.as_str())) {
+                    Some(n) if *n > 0 => {
+                        *n -= 1;
+                        true
+                    }
+                    _ => false,
+                };
+                let falls = off && animate.is_some() && kit.piece(&at.piece.piece).falls;
+                if falls {
+                    commands
+                        .entity(*entity)
+                        // Where it is, carried nowhere any longer: it falls there.
+                        .remove::<(PieceAt, Spot, Dropping, Rest, Carry)>()
+                        .insert((
+                            Name::new(format!("{} leaving {}", at.piece.piece, at.cell)),
+                            Pickable::IGNORE,
+                            Leaving::default(),
+                        ));
+                } else {
+                    commands.entity(*entity).despawn();
+                }
+            }
         }
     }
     for at in wanted.iter().cloned() {
@@ -2586,6 +2630,137 @@ fn place_pieces(
         }
         if let Some(counted) = counted {
             piece.insert(counted);
+        }
+    }
+}
+
+/// How many of each kind and color of piece fewer the table has (`wanted`) than are shown: as
+/// many as were taken off it. A piece that moved, passed to another board or stands elsewhere
+/// in its crowd is still on it; one that turned over is another color.
+fn fewer_on_table<'a>(
+    shown: impl IntoIterator<Item = &'a PieceAt>,
+    wanted: &'a [PieceAt],
+) -> HashMap<(&'a str, &'a str), u32> {
+    let mut out: HashMap<(&str, &str), i64> = HashMap::new();
+    for at in shown {
+        *out.entry((at.piece.piece.as_str(), at.piece.color.as_str()))
+            .or_default() += i64::from(at.many);
+    }
+    for at in wanted {
+        *out.entry((at.piece.piece.as_str(), at.piece.color.as_str()))
+            .or_default() -= i64::from(at.many);
+    }
+    out.into_iter()
+        .filter(|(_, n)| *n > 0)
+        .map(|(k, n)| (k, u32::try_from(n).unwrap_or(u32::MAX)))
+        .collect()
+}
+
+/// A piece taken off the table whose look says how it falls (`rig::TAKEN`): it plays that
+/// where it stood, nothing of the game's any longer (no `PieceAt`, never picked), and then
+/// shrinks away (`GOING`) and is gone (`leave_pieces`). With *Still pieces*, it only shrinks.
+#[derive(Component, Debug, Default)]
+struct Leaving {
+    secs: f32,
+    /// Its size as it began to go, once seen.
+    scale: Option<Vec3>,
+    /// Whether its clip has been asked for.
+    started: bool,
+}
+
+/// How long a piece taken off the table takes to shrink away once its clip is done, and the
+/// longest its clip may hold it there.
+const GOING: f32 = 0.3;
+const FALLING_MOST: f32 = 3.0;
+
+/// Plays each leaving piece's `taken`, then shrinks it away and takes it off the table.
+#[allow(clippy::type_complexity)]
+fn leave_pieces(
+    mut commands: Commands,
+    time: Res<Time>,
+    rigs: Res<Rigs>,
+    // None in an app with no animation (a test's).
+    clips: Option<Res<Assets<AnimationClip>>>,
+    graphics: Option<Res<crate::graphics::Graphics>>,
+    mut pieces: Query<(Entity, &mut Leaving, &mut Transform, Option<&Mesh3d>)>,
+) {
+    let still = graphics.is_some_and(|g| g.still_pieces);
+    for (entity, mut leaving, mut t, mesh) in &mut pieces {
+        let scale = *leaving.scale.get_or_insert(t.scale);
+        let rigged = !still && mesh.is_some_and(|m| rigs.has_moment(m.id(), rig::TAKEN));
+        if rigged && !leaving.started {
+            leaving.started = true;
+            commands.entity(entity).insert(rig::Play(rig::TAKEN.into()));
+        }
+        leaving.secs += time.delta_secs();
+        let falling = if rigged {
+            mesh.zip(clips.as_deref())
+                .and_then(|(m, clips)| rigs.length(m.id(), rig::TAKEN, clips))
+                .unwrap_or(0.0)
+                .min(FALLING_MOST)
+        } else {
+            0.0
+        };
+        match going(leaving.secs, falling) {
+            None => commands.entity(entity).despawn(),
+            Some(size) => t.scale = scale * size,
+        }
+    }
+}
+
+/// How large a piece leaving the table is drawn, `secs` after it began to, against its size
+/// then, when its fall takes `falling`: whole while it falls, then less and less over `GOING`;
+/// none once it is gone. Never quite nothing while drawn: a skin scaled to nothing has no
+/// normals.
+fn going(secs: f32, falling: f32) -> Option<f32> {
+    let t = (secs - falling) / GOING;
+    if t >= 1.0 {
+        return None;
+    }
+    let t = t.clamp(0.0, 1.0);
+    Some((1.0 - t * t * (3.0 - 2.0 * t)).max(0.01))
+}
+
+/// The pieces where a battle is fought play `fights` as its dice are thrown (`battle::Follow`),
+/// each that has a clip for it, whoever's: a throw seen as the game is opened, at rest, is not
+/// thrown, and a reroll is thrown again.
+#[allow(clippy::type_complexity)]
+fn fight_moments(
+    mut commands: Commands,
+    followed: Option<Res<crate::battle::Follow>>,
+    rigs: Res<Rigs>,
+    graphics: Option<Res<crate::graphics::Graphics>>,
+    mut seen: Local<Option<(String, u64)>>,
+    pieces: Query<
+        (Entity, &PieceAt, &Mesh3d),
+        (
+            With<rig::Dressed>,
+            Without<Ghost>,
+            Without<Taken>,
+            Without<Rising>,
+        ),
+    >,
+) {
+    let thrown = followed.as_ref().and_then(|f| {
+        let battle = f.battle.as_ref().filter(|_| f.visible)?;
+        let (_, at) = f.thrown.as_ref().filter(|(_, at)| at.is_finite())?;
+        Some((battle.area.clone(), at.to_bits()))
+    });
+    if *seen == thrown {
+        return;
+    }
+    seen.clone_from(&thrown);
+    let Some((area, _)) = thrown else {
+        return;
+    };
+    if graphics.is_some_and(|g| g.still_pieces) {
+        return;
+    }
+    for (entity, at, mesh) in &pieces {
+        if at.cell == area && rigs.has_moment(mesh.id(), rig::FIGHTS) {
+            commands
+                .entity(entity)
+                .insert(rig::Play(rig::FIGHTS.into()));
         }
     }
 }
@@ -8948,6 +9123,7 @@ fn play_moments(
     rigs: Res<Rigs>,
     appearances: Res<Appearances>,
     graphics: Option<Res<crate::graphics::Graphics>>,
+    kits: Query<&Kit, With<BoardRoot>>,
     (mut seen, mut pending, mut checked): (
         Local<Option<(String, u64)>>,
         Local<Option<(crate::net::api::Played, f32)>>,
@@ -8993,10 +9169,19 @@ fn play_moments(
             cell: &at.cell,
             kind: &at.piece.piece,
             color: &at.piece.color,
+            layer: at.layer,
         })
         .collect();
+    // A piece that rose out of a portal by the action played its `rises` as it did.
+    let rose = |i: usize| {
+        kits.single().is_ok_and(|kit| {
+            kit.piece(&found[i].1.piece.piece)
+                .rises
+                .contains(&played.action)
+        })
+    };
     let chosen = rig::moments(played, &on_board, |i, m| {
-        rigs.has_moment(found[i].2.id(), m)
+        rigs.has_moment(found[i].2.id(), m) && !((m == rig::ARRIVES || m == rig::MOVES) && rose(i))
     });
     if chosen.is_empty() {
         *left -= time.delta_secs();
@@ -14091,6 +14276,170 @@ rises = ["call"]
                 .world_mut()
                 .query_filtered::<(), With<crate::portal::Portal>>();
             assert_eq!(q.iter(app.world()).count(), 0, "closed and gone");
+        }
+
+        /// A rigged app whose pawns fall (`taken`) and fight (`fights`), with a clock that moves
+        /// 50 ms a frame.
+        fn with_falling_pawns(id: &str, cells: &[(&str, &[(&str, &str)])]) -> App {
+            let mut app = app();
+            app.init_asset::<AnimationClip>()
+                .init_asset::<AnimationGraph>()
+                .init_asset::<bevy::mesh::skinning::SkinnedMeshInverseBindposes>()
+                .add_plugins(rig::RigPlugin)
+                .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+                    Duration::from_millis(50),
+                ));
+            let look = Appearance::parse(&format!(
+                r#"
+games = ["{id}"]
+
+[pieces.pawn]
+model = "models/rigged_pawn.glb"
+clips = {{ stands = "idle", taken = "arrive", fights = "spin" }}
+"#
+            ))
+            .unwrap();
+            assert!(look.problems().is_empty(), "{:?}", look.problems());
+            app.insert_resource(Appearances(vec![look]));
+            app.world_mut().resource_mut::<WatchStatus>().table = Some(grid_table(id, cells));
+            for _ in 0..3 {
+                app.update();
+            }
+            app
+        }
+
+        fn pieces_at(app: &mut App) -> HashMap<(String, String), Entity> {
+            let mut q = app.world_mut().query::<(Entity, &PieceAt)>();
+            q.iter(app.world())
+                .map(|(e, at)| ((at.cell.clone(), at.piece.color.clone()), e))
+                .collect()
+        }
+
+        fn main_clip(app: &App, e: Entity) -> Option<AnimationNodeIndex> {
+            app.world()
+                .get::<AnimationTransitions>(e)
+                .and_then(AnimationTransitions::get_main_animation)
+        }
+
+        fn clip_node(app: &App, e: Entity, moment: &str) -> Option<AnimationNodeIndex> {
+            let mesh = app.world().get::<Mesh3d>(e).unwrap().id();
+            app.world().resource::<Rigs>().node(mesh, moment)
+        }
+
+        /// A piece taken off the table plays its `taken` where it stood, nothing of the game's
+        /// any longer, then shrinks away and is gone; one that only moved is not taken.
+        #[test]
+        fn a_piece_taken_off_the_table_falls_where_it_stood_and_then_goes() {
+            let cells: &[(&str, &[(&str, &str)])] = &[
+                ("a1", &[("pawn", "white")]),
+                ("b1", &[("pawn", "white")]),
+                ("c1", &[("pawn", "black")]),
+            ];
+            let mut app = with_falling_pawns("t-falls", cells);
+            let found = pieces_at(&mut app);
+            let (mover, victim) = (
+                found[&("b1".to_string(), "white".to_string())],
+                found[&("c1".to_string(), "black".to_string())],
+            );
+            let rest = *app.world().get::<Transform>(victim).unwrap();
+
+            // White takes c1 from b1.
+            let mut watch = app.world_mut().resource_mut::<WatchStatus>();
+            watch.table.as_mut().unwrap().apply(&Event::Move {
+                by: None,
+                impulse: 0,
+                made_for: false,
+                played: Default::default(),
+                seq: 2,
+                state: stacks(
+                    2,
+                    &[("a1", &[("pawn", "white")]), ("c1", &[("pawn", "white")])],
+                ),
+            });
+            app.update();
+            app.update();
+            assert!(
+                app.world().get_entity(mover).is_err(),
+                "the piece that moved is not taken off: it is drawn where it went"
+            );
+            assert!(app.world().get::<Leaving>(victim).is_some(), "falling");
+            assert!(app.world().get::<PieceAt>(victim).is_none());
+            assert_eq!(app.world().get::<Pickable>(victim), Some(&Pickable::IGNORE));
+            assert_eq!(main_clip(&app, victim), clip_node(&app, victim, rig::TAKEN));
+            assert_eq!(pieces_at(&mut app).len(), 2);
+            let mut shrank = false;
+            for _ in 0..120 {
+                app.update();
+                if app.world().get_entity(victim).is_err() {
+                    break;
+                }
+                let t = app.world().get::<Transform>(victim).unwrap();
+                shrank |= t.scale.x < rest.scale.x * 0.9;
+            }
+            assert!(shrank, "it shrinks away");
+            assert!(app.world().get_entity(victim).is_err(), "and is gone");
+        }
+
+        #[test]
+        fn a_piece_leaving_is_whole_while_it_falls_then_shrinks_and_goes() {
+            assert_eq!(going(0.0, 1.0), Some(1.0));
+            assert_eq!(going(1.0, 1.0), Some(1.0));
+            let half = going(1.0 + GOING / 2.0, 1.0).unwrap();
+            assert!((half - 0.5).abs() < 1e-4, "{half}");
+            assert!(going(1.0 + GOING * 0.999, 1.0).unwrap() >= 0.01);
+            assert_eq!(going(1.0 + GOING * 1.01, 1.0), None);
+            assert_eq!(
+                going(GOING * 1.01, 0.0),
+                None,
+                "with no fall, it only shrinks"
+            );
+        }
+
+        /// The pieces where a battle's dice are thrown fight, both sides', and nobody elsewhere;
+        /// a throw seen at rest (a game opened mid-battle) is not thrown.
+        #[test]
+        fn the_pieces_where_a_battles_dice_are_thrown_fight() {
+            let cells: &[(&str, &[(&str, &str)])] = &[
+                ("a1", &[("pawn", "white"), ("pawn", "black")]),
+                ("b1", &[("pawn", "white")]),
+            ];
+            let mut app = with_falling_pawns("t-fights", cells);
+            let found = pieces_at(&mut app);
+            let (white, black, away) = (
+                found[&("a1".to_string(), "white".to_string())],
+                found[&("a1".to_string(), "black".to_string())],
+                found[&("b1".to_string(), "white".to_string())],
+            );
+            let battle = crate::battle::Battle {
+                area: "a1".into(),
+                area_name: "a1".into(),
+                part: Some("dice".into()),
+                resolved: false,
+                sides: Vec::new(),
+                abilities: Vec::new(),
+            };
+            let mut follow = crate::battle::Follow::default();
+            follow.battle = Some(battle);
+            follow.visible = true;
+            follow.thrown = Some((vec![vec![6]], f64::NEG_INFINITY));
+            app.insert_resource(follow.clone());
+            app.update();
+            app.update();
+            for e in [white, black, away] {
+                assert_ne!(
+                    main_clip(&app, e),
+                    clip_node(&app, e, rig::FIGHTS),
+                    "at rest"
+                );
+            }
+            follow.thrown = Some((vec![vec![6], vec![2]], 1.5));
+            app.insert_resource(follow);
+            app.update();
+            app.update();
+            for e in [white, black] {
+                assert_eq!(main_clip(&app, e), clip_node(&app, e, rig::FIGHTS));
+            }
+            assert_ne!(main_clip(&app, away), clip_node(&app, away, rig::FIGHTS));
         }
 
         /// A game with no board (`board.on = "table"`) whose pieces have a part of their own:

@@ -172,10 +172,14 @@ A piece may have a skeleton, whose animations the client plays as it stands, arr
   over where it should turn.
 
 The moments are `stands` (looped while it stands), `arrives` (once, when it is put on the
-board), `moves` (once, when it moves), `taken` (once, as it is carried off), `turns` (once, as a
-piece of two sides lands turned over), or the id of an action of the game (once, on the piece
-that does it, or on each of the acting seat's pieces that has the clip when the action names
-none: a Devour).
+board), `moves` (once, when it moves), `taken` (once, as it is carried off to a tray, or as it
+is taken off the table, where it stood: the client then shrinks it away, so a clip that ends
+with the figure gone into its base reads as its end), `turns` (once, as a piece of two sides
+lands turned over), `rises` (once, as it rises out of a portal), `calls` (once, as one of its
+color rises where it stands), `fights` (once, on every piece where a battle's dice are thrown),
+or the id of an action of the game (once, on the piece that does it, or on each of the acting
+seat's pieces that has the clip when the action names none: a Devour). **A moment is short**:
+under a second and a half, faded into and out of (`rig::FADE`).
 
 **A piece of two sides may have a skeleton** (#177): both its halves (its model's first two
 parts) bound to the one skin, one set of clips for the kind whichever side is up. It never lies

@@ -1887,7 +1887,7 @@ arrives, moves, is taken and acts (look format 11). Nothing here knows any game.
 
 - **The key** (`appearance::PieceLook::clips`): a moment to the name of one of the model's
   animations. The client's own moments are `stands`, `arrives`, `moves` and `taken` (and,
-  later, `turns`, `rises` and `calls`); **any
+  later, `turns`, `rises`, `calls`, `offers`, `offered` and `fights`); **any
   other is the id of an action of the game** (`devour`, `submerge`), played once when a move
   does it, so a faction's ability needs nothing new of the server: the `move` event's `action`,
   `piece`, `color`, `from` and `to` (`api::Played`, kept as `Table::played`). The look's
@@ -1967,6 +1967,26 @@ arrives, moves, is taken and acts (look format 11). Nothing here knows any game.
   (`props::die_side`), its model's up any of six ways, so a clip made upright would play on its
   side on five of them; and a die counts a stack, it does not act. A wobble before it settles
   would be its motion's, not a skeleton's. `clip_problems` says so.
+- **A piece taken off the table falls before it goes** (2026-12-12): `taken` played only on a
+  piece carried to a tray, so in a game with none a killed figure simply vanished. Now a piece
+  the position no longer has, of a kind and color the table has fewer of (`fewer_on_table`: not
+  one that moved, passed by portal, or stands elsewhere in its crowd), whose look has a `taken`
+  clip, stays where it stood as a `Leaving` (no `PieceAt`, never picked), plays the clip, and
+  then shrinks away over `GOING` (0.3 s) and is gone; with *Still pieces* it only shrinks. A
+  clip is held there at most `FALLING_MOST` (3 s). **Decided: the client takes the base away,
+  not the clip**: a model's root does not move (assets-src/README), so a clip ends with its
+  figure gone into its base and the client shrinks what is left. Where the move being built
+  shows the position after it (a crowd), it falls as the move is built, and comes back if the
+  move is taken back.
+- **A placement's `arrives` plays on the piece it put down** (2026-12-12): of several alike
+  where it went (a crowd of three alike), the last in the position's list, not all of them;
+  so with `moves`. A piece that rose out of a portal by the action plays its `rises`, not
+  `arrives` as well.
+- **A battle's pieces fight as its dice are thrown** (2026-12-12): a client moment of its own,
+  `fights`, played on every piece at the battle's position (`[battle]`, `battle::Follow`) that
+  has a clip for it, both sides', as the dice are thrown and again at a reroll; not for a throw
+  seen at rest (a game opened mid-battle). **Decided: no `[battle]` key**: a moment the look's
+  `clips` names says which clip, as for every other moment.
 - Not yet looked at in a headset.
 
 ### A line round a piece (2026-12-02, #174)
