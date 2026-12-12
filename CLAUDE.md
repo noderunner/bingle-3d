@@ -278,6 +278,16 @@ A game's own rules and its players' words keep their terms.
   Under each seat, after its counters, its details of the kinds the client knows
   (`Position::view_details`, Bingle's ADR 0172): a `seat` detail as "Target: ● South"; a detail
   of any other kind is left out whole, so a new kind breaks nothing.
+- `src/banners.rs`: a banner that fades in at the top of the window as the turn passes to
+  another seat (its label beside its paint, "Your turn" for the player's), and a larger one as
+  the round's phase changes, for a game whose look names the view's phase (`[banner]`: its key,
+  the round's, the words for each phase), before the turn's. Only a change the table shows: after
+  the pace releases it (`Paced`: a catch-up's turn banner waits for its last move), never while
+  an earlier position is shown, nor when the table was read rather than told by a move
+  (`Table::played`); no turn banners at a table of one seat or of several of this client's. A new
+  one replaces one showing. `Watcher`, `Fade`, `alpha` and `glance` have no Bevy systems in them.
+  `BannersOn` (*Settings*' row, `banners` in `config.toml`; on in a scripted run). In a headset,
+  a panel of its own over the table (`vr_panels.rs`).
 - `src/escape_menu.rs`: the menu Esc opens over a game or the main screen (resume, back to the
   main screen, settings, logout to the login screen, quit; game options and profile greyed). While it is open, play's keys and the camera
   stand aside (`escape_menu::closed`). Its *Settings* page (`Page::Settings`) sets the display and the chess clock, and leads to *Graphics*

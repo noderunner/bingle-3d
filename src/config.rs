@@ -80,6 +80,10 @@ pub struct Config {
     /// true when there is none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub chess_clock: Option<bool>,
+    /// Whether a banner fades in over the table as the turn passes to another seat, or the
+    /// round's phase changes (`banners.rs`); true when there is none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub banners: Option<bool>,
     /// How fast moves that arrive together are shown: `off`, `fast`, `normal` or `slow`
     /// (`pace.rs`); `normal` when there is none.
     pub move_pace: Option<String>,
@@ -303,6 +307,15 @@ impl Store {
             return Ok(());
         }
         self.config.chess_clock = Some(on);
+        self.save_config()
+    }
+
+    /// Remembers whether banners fade in over the table as the turn and the phase change.
+    pub fn remember_banners(&mut self, on: bool) -> io::Result<()> {
+        if self.config.banners == Some(on) {
+            return Ok(());
+        }
+        self.config.banners = Some(on);
         self.save_config()
     }
 
@@ -701,6 +714,17 @@ mod tests {
             Store::load(Some(tmp.0.clone())).config.chess_clock,
             Some(false)
         );
+    }
+
+    #[test]
+    fn whether_banners_are_shown_is_kept() {
+        let tmp = TempDir::new("banners");
+        let mut store = Store::load(Some(tmp.0.clone()));
+        assert_eq!(store.config.banners, None, "on, when nothing is kept");
+        store.remember_banners(false).unwrap();
+        let text = std::fs::read_to_string(tmp.0.join("config.toml")).unwrap();
+        assert!(text.contains("banners = false"), "{text}");
+        assert_eq!(Store::load(Some(tmp.0.clone())).config.banners, Some(false));
     }
 
     #[test]

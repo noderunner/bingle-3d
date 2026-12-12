@@ -19,6 +19,7 @@ use bevy::ui_widgets::{Activate, Button, observe};
 use bevy::window::{Monitor, OnMonitor, PrimaryMonitor, PrimaryWindow};
 
 use crate::ambience::Ambience;
+use crate::banners::BannersOn;
 use crate::browser::{Action, colors};
 use crate::chess_clock::ChessClockOn;
 use crate::display::{self, DisplaySettings};
@@ -54,6 +55,7 @@ impl Plugin for EscapeMenuPlugin {
                             .or_eager(resource_exists_and_changed::<DisplaySettings>)
                             .or_eager(resource_exists_and_changed::<Graphics>)
                             .or_eager(resource_exists_and_changed::<ChessClockOn>)
+                            .or_eager(resource_exists_and_changed::<BannersOn>)
                             .or_eager(resource_exists_and_changed::<MovePace>)
                             .or_eager(resource_exists_and_changed::<Ambience>)
                             .or_eager(resource_exists_and_changed::<LinkSetting>)
@@ -111,6 +113,8 @@ pub enum MenuAction {
     FrameLimit,
     /// The chess clock on the table, or none.
     ChessClock,
+    /// Banners over the table as the turn and the phase change, or none (`banners.rs`).
+    Banners,
     /// How fast moves that arrive together are shown, to its next pace (`pace.rs`).
     MovePace,
     /// How loud the place's ambience is, to its next level (`ambience.rs`).
@@ -259,21 +263,23 @@ fn greyed_in(f: &UiFonts, label: &str, node: Node) -> impl Bundle {
 }
 
 /// What the settings' other rows change: the frame limit, what the run holds off, the chess
-/// clock, game links, the move pace and the ambience.
+/// clock, banners, game links, the move pace and the ambience.
 type Rows<'w> = (
     Option<ResMut<'w, FrameTime>>,
     Option<ResMut<'w, HeldOff>>,
     Option<ResMut<'w, ChessClockOn>>,
+    Option<ResMut<'w, BannersOn>>,
     Option<ResMut<'w, LinkSetting>>,
     Option<ResMut<'w, MovePace>>,
     Option<ResMut<'w, Ambience>>,
 );
 
-/// What the settings' rows show: the frame limit, the chess clock, game links, the move pace and
-/// the ambience.
+/// What the settings' rows show: the frame limit, the chess clock, banners, game links, the move
+/// pace and the ambience.
 type ShownRows<'w> = (
     Option<Res<'w, FrameTime>>,
     Option<Res<'w, ChessClockOn>>,
+    Option<Res<'w, BannersOn>>,
     Option<Res<'w, LinkSetting>>,
     Option<Res<'w, MovePace>>,
     Option<Res<'w, Ambience>>,
@@ -294,7 +300,7 @@ fn on_item(
     (mut screen, mut login, mut signing): (ResMut<Screen>, ResMut<LoginScreen>, ResMut<Signing>),
     display: Option<ResMut<DisplaySettings>>,
     graphics: Option<ResMut<Graphics>>,
-    (frame_time, held_off, clock, links, pace, ambience): Rows,
+    (frame_time, held_off, clock, banners, links, pace, ambience): Rows,
     hud: Option<ResMut<HudAdjust>>,
 ) {
     let Ok(Action::Menu(action)) = actions.get(activate.entity) else {
@@ -342,6 +348,12 @@ fn on_item(
                 net.send(Request::RememberChessClock(clock.0));
             }
         }
+        MenuAction::Banners => {
+            if let Some(mut banners) = banners {
+                banners.0 = !banners.0;
+                net.send(Request::RememberBanners(banners.0));
+            }
+        }
         MenuAction::MovePace => {
             if let Some(mut pace) = pace {
                 pace.0 = pace.0.next();
@@ -374,6 +386,7 @@ fn on_item(
         | MenuAction::Effect(_)
         | MenuAction::FrameLimit
         | MenuAction::ChessClock
+        | MenuAction::Banners
         | MenuAction::MovePace
         | MenuAction::Ambience
         | MenuAction::OpenLinks => {}
@@ -469,7 +482,7 @@ fn show(
     fonts: Res<UiFonts>,
     display: Option<Res<DisplaySettings>>,
     graphics: Option<Res<Graphics>>,
-    (frame_time, clock, links, pace, ambience): ShownRows,
+    (frame_time, clock, banners, links, pace, ambience): ShownRows,
     headset: Option<Res<HeadsetRun>>,
     window: Query<Option<&OnMonitor>, With<PrimaryWindow>>,
     monitors: Query<(&Monitor, Has<PrimaryMonitor>)>,
@@ -521,6 +534,7 @@ fn show(
             .with_children(|list| {
                 title(list, "Settings");
                 let clock = clock.as_deref().is_none_or(|c| c.0);
+                let banners = banners.as_deref().is_none_or(|b| b.0);
                 let links = links.as_deref().filter(|l| l.shown).map(|l| l.on);
                 let pace = pace
                     .as_deref()
@@ -531,7 +545,7 @@ fn show(
                     f,
                     display,
                     monitor,
-                    (clock, links, pace, ambience),
+                    (clock, banners, links, pace, ambience),
                     headset.is_none(),
                 );
                 list.spawn(item(f, "Back", MenuAction::Back));
@@ -564,7 +578,8 @@ fn settings(
     f: &UiFonts,
     display: DisplaySettings,
     monitor: Option<((u32, u32), Vec<bevy::window::VideoMode>)>,
-    (clock, links, pace, ambience): (
+    (clock, banners, links, pace, ambience): (
+        bool,
         bool,
         Option<bool>,
         crate::pace::Pace,
@@ -644,6 +659,17 @@ fn settings(
         },
         MenuAction::ChessClock,
         clock,
+        item_node(),
+    ));
+    list.spawn(choice(
+        f,
+        if banners {
+            "Turn and phase banners: On"
+        } else {
+            "Turn and phase banners: Off"
+        },
+        MenuAction::Banners,
+        banners,
         item_node(),
     ));
     list.spawn(choice(
@@ -1138,6 +1164,28 @@ mod tests {
                 [
                     Request::RememberChessClock(false),
                     Request::RememberChessClock(true)
+                ]
+            ),
+            "{asked:?}"
+        );
+    }
+
+    #[test]
+    fn banners_are_turned_off_and_on_and_kept() {
+        let (mut app, requests) = app();
+        app.insert_resource(BannersOn(true));
+        requests.try_iter().count();
+        choose(&mut app, MenuAction::Banners);
+        assert!(!app.world().resource::<BannersOn>().0);
+        choose(&mut app, MenuAction::Banners);
+        assert!(app.world().resource::<BannersOn>().0);
+        let asked: Vec<Request> = requests.try_iter().collect();
+        assert!(
+            matches!(
+                asked[..],
+                [
+                    Request::RememberBanners(false),
+                    Request::RememberBanners(true)
                 ]
             ),
             "{asked:?}"

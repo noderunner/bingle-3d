@@ -2801,6 +2801,34 @@ edge of a neighbour's lip, since whether two edges crossed was measured as a pro
 
 - **Not done**: a row round more than one corner; numbers turned to follow the row.
 
+### Banners as the turn and the phase change (2026-12-12)
+
+The turn passing to another seat was told only by the panel's bold line and, where a look has
+emblems, a light on the board's edge; a round's phase changing, by nothing outside the panel. A
+banner now fades in at the top of the window (a quarter of a second), holds (a second and a
+half; two for a phase) and fades out (half a second): the seat's label with its dots beside it,
+and under it who sits there, or "Your turn" with the seat's label under it (`banners.rs`). A
+game whose look says `[banner]` (format 40: the view's key that says the phase, the one that
+counts the rounds, and the words for each phase) has a larger one as the phase changes, "Round 3"
+over the phase's words, shown before the turn's when both change in one move, never at once. A
+phase the look gives no words for (a game's end) has none.
+
+- **Only a change the table shows.** What `net::release_moves` lets through at the move pace,
+  not what arrives; while moves wait, the turn's banner waits for the last of them, so a
+  catch-up shows one, for the seat it ends on. Nothing while *Show again* or the history shows
+  an earlier position, nor for a table opened, read again or changed otherwise than by a move
+  (`Table::played` is the move event the position was told by).
+- **Not at every move.** A table of one seat, or one where this client holds several, has no
+  turn banners (its phases' still show).
+- A new banner replaces the one showing from as far as it had faded in, so it does not flicker.
+  Only words, at the top between the game's panel and the column on the right; the wheel and
+  clicks pass through. *Settings*' *Turn and phase banners* (`banners` in `config.toml`, on by
+  default and in a run a script limits).
+- **In a headset** the window's UI roots go to the screen across the table, which is hidden
+  while a game is watched; the banner hangs on a panel of its own over the far side of the table
+  instead, shown only while one shows (`vr_panels.rs`).
+- **Not done**: a sound with the banner; words of the client's own for a phase (the look's only).
+
 ### After that
 
 - The rest of a game: clocks, undo and take-back requests, draw offers, replay by itself and analysis;
