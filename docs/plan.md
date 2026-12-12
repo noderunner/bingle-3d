@@ -2244,12 +2244,12 @@ word of the dice or of the battle (`src/battle.rs`, appearance format 18):
   its seat's paint, tumbling down to the face rolled, with a ring under each in the card's color
   of what it means. Once the battle is over the card and the dice stay for that position and go
   with the next move; one over before the client saw it is not shown.
-- **Later**, found in the same play-through: the panel's question before *Play* is the move's
-  notation, and after an action that is a click on a position (not a move) is chosen it says
-  "Click or drag it where it goes"; a unit that must fall back is not marked on the board, and
-  where it may go is not lit (its selection names a piece and where it goes, not where it is, so
-  a click on the unit does nothing, though one on a place it may go does); a unit the move
-  removes stays on the board until the move is played.
+- **Later**, found in the same play-through, and since done (*A move in words, and a battle
+  played by clicks*, below): the panel's question before *Play* was the move's notation, and
+  after an action that is a click on a position (not a move) was chosen it said "Click or drag
+  it where it goes"; a unit that must fall back was not marked on the board (its selection
+  named a piece and where it goes, not where it is); a unit the move removes stayed on the
+  board until the move was played.
 
 ### A piece called up through a portal (2026-12-05)
 
@@ -2299,8 +2299,9 @@ any game.
   makes the whole board smaller before it is sent), and the board grows back when there is room.
   Pieces alike at one position are told apart by their order there (`PieceAt::nth`), so one that
   stays is moved, not dropped in again.
-- **Not done**: a piece the move being built takes away is drawn until the move is sent; the
-  badges' pieces are sized by the position as it is, not as the move being built leaves it.
+- **Not done** then: a piece the move being built takes away was drawn until the move was sent
+  (done since, below); the badges' pieces were sized by the position as it is (done since: a
+  preview stands where the piece will, 2026-12-06).
 
 ### Aiming the camera at a place, for pictures (2026-12-05)
 
@@ -2633,6 +2634,43 @@ serves every brazier, so the strength is each mesh's own: Bevy's `MeshTag`, whic
 shader reads (`flame::Burning`). A slab's top edges were sharp at the 5 mm the client rounds
 them: a look's `[board] round` rounds them more, and a sunk picture's hollow and a track's
 spaces now have their lips rounded too (`slab::rounded_hollow`).
+
+### A move in words, and a battle played by clicks (2026-12-12)
+
+A game of several seats round a map was played through in the client, every seat clicked
+(Xvfb), through its setup, a piece placed, a move of several units, a piece called up, a
+structure built, a battle with a kill, a pain and a retreat, a reward chosen, and the phase
+that ends the round. Nothing here knows any game.
+
+- **The move in words**: the question before *Play* (or *Submit*) says the selections made in
+  the definition's words (`game_panel::selection_words`: an action's label, a piece's, the
+  positions' names, API `PositionDTO.name`), the notation only where a game gives none. An
+  action chosen asks what its definition says it asks (`ActionDef.impulse`), else "Click where
+  to play." where nothing is in hand. **Actions opened on the action panel** say what they ask
+  before anything is clicked (`opened_asks`: a piece to move, or the definition's question). A
+  choice of a kind of piece is labelled by the piece's label (`choice_label`).
+- **A piece that must fall back** (every selection moves it from a position it does not have
+  clicked, as a retreat's does once its server says where from) glows as one being moved does,
+  and a click on it picks it up (`picks::falls_back`); where it may go is lit as before. An
+  area's ring is wider, to be seen on a bright map seen whole.
+- **What the move being built takes off a crowd** (a unit a battle kills, whose selection names
+  a kind and no position) is drawn no more once the server's preview of the selections made
+  has it gone (`board::take_previewed`, `Turn::preview_of`), and sizes the board and the
+  badges' pieces as the move leaves them, until the move is played or taken back. A crowd no
+  longer reads `Turn::leaves_off` (pieces above those that stay: a crowd has no top).
+- **What the turn asks, of the move being built**: the tablets a choice offers and the wheels
+  are headed by the preview's question, as the panel is (a reward earned, not "Choose an
+  action."); the action panel's costs and words read the preview too (a choice priced by a
+  phase the move begins shows its cost on its tile).
+- **Not done**, found in the play-through: the battle's card lights the part of the game's
+  position, not of the move being built (a kill assigned, it still lights *Kills* while the
+  panel asks for the pain); a kill or a pain is assigned by the panel's buttons, not by a click
+  on the unit (its selection names no position: the battle's area would have to be its `from`,
+  as a retreat's now is); the wheels over the window reach under the game's panel, and their
+  *Look at the table first* over the action tray, which shows the same choices again behind
+  them; the choices of a group with no question of its own (which piece to call up) keep the
+  position's question; ending a phase with nothing done is two clicks (*Finish*, then
+  *Submit*) where the look does not name its choice among those that end a turn.
 
 ### After that
 

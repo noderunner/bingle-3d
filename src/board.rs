@@ -65,7 +65,7 @@ use crate::net::api::{
 use crate::outline::Outlines;
 use crate::play::{
     Choice, Hovering, LineAim, Moved, Offered, PieceAim, SideAim, Spot, Stage, TakeToPlace, TakeUp,
-    Turn,
+    Turn, moves_of,
 };
 use crate::portal::{self, Passage, Portal};
 use crate::props;
@@ -3078,6 +3078,11 @@ fn crowd_cells_marked(
     if let Some(turn) = turn {
         let (_, taken) = turn.offered(&kit.offer.choose, &kit.offer.take);
         take_offered(&mut cells, &taken, mover);
+        if crowded && let Some((preview, made)) = turn.preview_of() {
+            let mut known = crowd_after_marked(&table.state.state.cells, &moves_of(made), mover);
+            take_offered(&mut known, &taken, mover);
+            take_previewed(&mut cells, &unmarked(known), &preview.cells);
+        }
     }
     if crowded {
         for (cell, id) in coming {
@@ -3169,6 +3174,47 @@ fn take_offered(
             .rposition(|(p, _)| p.color == color && o.piece.is_none_or(|k| p.piece == k))
         {
             stack.remove(place);
+        }
+    }
+}
+
+/// Takes off `cells` what the server's preview of the selections made has taken off the board
+/// (a unit a battle kills), for a board whose pieces stand as a crowd: at each position, of
+/// each kind and color, as many as `known` (the position after the moves of those selections,
+/// as `crowd_after` makes them) has there more than `preview`; one not moved there before one
+/// that was, the last first. Never more at a position than it has fewer pieces in all, so a
+/// piece the client moved where the server moved another of the position's is not taken too.
+fn take_previewed(
+    cells: &mut BTreeMap<String, Vec<(PieceOnBoard, bool)>>,
+    known: &BTreeMap<String, Vec<PieceOnBoard>>,
+    preview: &BTreeMap<String, Vec<PieceOnBoard>>,
+) {
+    let none: &[PieceOnBoard] = &[];
+    for (cell, was) in known {
+        let after = preview.get(cell).map_or(none, Vec::as_slice);
+        let mut fewer = was.len().saturating_sub(after.len());
+        let Some(stack) = cells.get_mut(cell) else {
+            continue;
+        };
+        let mut kinds: Vec<&PieceOnBoard> = Vec::new();
+        for p in was {
+            if !kinds.contains(&p) {
+                kinds.push(p);
+            }
+        }
+        for kind in kinds {
+            let count = |s: &[PieceOnBoard]| s.iter().filter(|p| *p == kind).count();
+            let gone = count(was).saturating_sub(count(after)).min(fewer);
+            for _ in 0..gone {
+                let place = stack
+                    .iter()
+                    .rposition(|(p, moved)| p == kind && !moved)
+                    .or_else(|| stack.iter().rposition(|(p, _)| p == kind));
+                if let Some(place) = place {
+                    stack.remove(place);
+                    fewer -= 1;
+                }
+            }
         }
     }
 }
@@ -6272,8 +6318,13 @@ fn show_turn(
             }
         }
         // And what the whole move takes off otherwise (`Turn::leaves_off`), unless the preview
-        // has moved it on (kept aside, for `Shifted`).
-        for (cell, stays) in t.leaves_off(cells) {
+        // has moved it on (kept aside, for `Shifted`). A crowd is drawn without it already.
+        let left = if crowded {
+            BTreeMap::new()
+        } else {
+            t.leaves_off(cells)
+        };
+        for (cell, stays) in left {
             if let Some(stack) = after.get_mut(&cell) {
                 for (k, piece) in stack.drain(stays.min(stack.len())..).enumerate() {
                     left_off.push((piece, (cell.clone(), stays + k)));
@@ -7008,9 +7059,9 @@ fn show_taken(
         })
         .unwrap_or_default();
     // What the whole move takes off that no selection captures (`Turn::leaves_off`): the pieces
-    // above those that stay.
+    // above those that stay. A crowd has no top: it is drawn without them (`take_previewed`).
     let left_off = match (&watch.turn, &watch.table) {
-        (Some(t), Some(table)) => t.leaves_off(&table.state.state.cells),
+        (Some(t), Some(table)) if kit.crowd.is_none() => t.leaves_off(&table.state.state.cells),
         _ => Default::default(),
     };
     // What it turns over (`Turn::turning`), and the color word each turns to.
@@ -9551,6 +9602,7 @@ mod tests {
             id: id.into(),
             x,
             y,
+            name: String::new(),
         }
     }
 
@@ -16876,6 +16928,129 @@ tint = [0.7, 0.6, 0.4]
             app.update();
             assert!(many(&mut app, "b2").is_empty());
             assert_eq!(many(&mut app, "c3"), pawns(3));
+        }
+
+        #[test]
+        fn one_of_a_crowd_the_server_previews_taken_off_is_drawn_no_more_until_taken_back() {
+            use crate::net::api::{Gesture, LegalSelection, Position, Selections};
+            use crate::play::Turn;
+
+            let mut app = with_crowd_look("");
+            let cells: &[(&str, &[(&str, &str)])] = &[(
+                "c3",
+                &[
+                    ("pawn", "white"),
+                    ("king", "white"),
+                    ("pawn", "black"),
+                    ("rook", "black"),
+                ],
+            )];
+            let mut table = grid_table("t-crowd", cells);
+            white_is_yours(&mut table);
+            let seq = table.state.move_seq;
+            let now = table.state.state.cells.clone();
+            app.world_mut().resource_mut::<WatchStatus>().table = Some(table);
+            app.update();
+            // A choice that names a kind and no position (which of one's own a battle kills).
+            let lose = |piece: &str| LegalSelection {
+                notation: format!("lose {piece}"),
+                action: "lose".into(),
+                piece: Some(piece.into()),
+                gestures: vec![Gesture::piece(piece)],
+                ..Default::default()
+            };
+            let mut turn = Turn::new(seq);
+            turn.answered(Selections {
+                seat: 1,
+                ply: 3,
+                made: vec![],
+                options: vec![lose("pawn"), lose("king")],
+                complete: false,
+                may_end: false,
+                state: None,
+            });
+            let at = |app: &mut App| -> Vec<(String, String)> {
+                stood_at(app, "c3").into_iter().map(|s| s.piece).collect()
+            };
+            let all = at(&mut app);
+            assert_eq!(all.len(), 4);
+            // Chosen, and the server asked: nothing is known to go yet.
+            turn.gesture(&Gesture::piece("pawn"));
+            assert_eq!(turn.made_notations(), ["lose pawn"]);
+            app.world_mut().resource_mut::<WatchStatus>().turn = Some(turn.clone());
+            app.update();
+            assert_eq!(at(&mut app), all);
+            // The server's preview has the white pawn gone: it is drawn no more.
+            let mut after = now.clone();
+            after.get_mut("c3").unwrap().remove(0);
+            turn.answered(Selections {
+                seat: 1,
+                ply: 3,
+                made: vec!["lose pawn".into()],
+                options: vec![lose("king"), lose("pawn")],
+                complete: false,
+                may_end: false,
+                state: Some(Position {
+                    cells: after,
+                    ..Position::default()
+                }),
+            });
+            app.world_mut().resource_mut::<WatchStatus>().turn = Some(turn.clone());
+            app.update();
+            app.update();
+            let pair = |c: &str, k: &str| (c.to_string(), k.to_string());
+            assert_eq!(
+                at(&mut app),
+                [
+                    pair("black", "pawn"),
+                    pair("black", "rook"),
+                    pair("white", "king")
+                ]
+            );
+            // Taken back: as the position has it again.
+            assert!(turn.back());
+            app.world_mut().resource_mut::<WatchStatus>().turn = Some(turn);
+            app.update();
+            app.update();
+            assert_eq!(at(&mut app), all);
+        }
+
+        #[test]
+        fn take_previewed_takes_no_more_at_a_position_than_it_has_fewer() {
+            let p = |piece: &str, color: &str| PieceOnBoard {
+                piece: piece.into(),
+                color: color.into(),
+            };
+            let marked = |s: &[PieceOnBoard]| s.iter().map(|p| (p.clone(), false)).collect();
+            // The client moved a white pawn off "a" where the server moved the king: alike in
+            // number, so nothing is taken.
+            let known = BTreeMap::from([("a".to_string(), vec![p("king", "white")])]);
+            let preview = BTreeMap::from([("a".to_string(), vec![p("pawn", "white")])]);
+            let mut cells = BTreeMap::from([("a".to_string(), marked(&known["a"]))]);
+            take_previewed(&mut cells, &known, &preview);
+            assert_eq!(cells["a"].len(), 1);
+            // One gone of two alike: the one not moved there, the last first.
+            let known = BTreeMap::from([(
+                "a".to_string(),
+                vec![p("pawn", "white"), p("king", "white"), p("pawn", "white")],
+            )]);
+            let preview = BTreeMap::from([(
+                "a".to_string(),
+                vec![p("pawn", "white"), p("king", "white")],
+            )]);
+            let mut cells = BTreeMap::from([(
+                "a".to_string(),
+                vec![
+                    (p("pawn", "white"), false),
+                    (p("king", "white"), false),
+                    (p("pawn", "white"), true),
+                ],
+            )]);
+            take_previewed(&mut cells, &known, &preview);
+            assert_eq!(
+                cells["a"],
+                [(p("king", "white"), false), (p("pawn", "white"), true)]
+            );
         }
 
         #[test]

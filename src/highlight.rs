@@ -138,10 +138,11 @@ const POINT_RISE: f32 = 1.6;
 /// About how far apart the streaks are round an outline, in metres; a point has a few.
 const STREAK_SPACING: f32 = 0.006;
 const POINT_STREAKS: u32 = 4;
-/// How wide an area's ring is and how high its streaks rise, in metres: those of a space of the
-/// full pitch, since an area has no one width to take a share of.
-const AREA_BAND: f32 = 0.0045;
-const AREA_RISE: f32 = 0.008;
+/// How wide an area's ring is and how high its streaks rise, in metres: twice a space's of the
+/// full pitch (an area has no one width to take a share of), so that the areas a click may
+/// choose stand out on a bright map seen whole.
+const AREA_BAND: f32 = 0.009;
+const AREA_RISE: f32 = 0.012;
 /// How far over the top the ring lies, so it is not lost in it.
 const RING_LIFT: f32 = 0.00015;
 
@@ -909,9 +910,10 @@ mod tests {
             .collect();
         let outline = Outline::area(hook.clone(), 0.0003);
         let (band, rise) = outline.band_and_rise();
-        // As a full cell's, however large the area is.
+        // Twice as wide as a full cell's, and rising half as high again, however large the
+        // area is.
         let cell = Outline::space(square(0.0134), 0.0).band_and_rise();
-        assert!((band - cell.0).abs() < 5e-4 && (rise - cell.1).abs() < 5e-4);
+        assert!((band - 2.0 * cell.0).abs() < 5e-4 && (rise - 1.5 * cell.1).abs() < 5e-4);
         assert_eq!(outline.streaks(), (0.4 / STREAK_SPACING).round() as u32);
         let positions = |m: &Mesh| match m.attribute(Mesh::ATTRIBUTE_POSITION) {
             Some(VertexAttributeValues::Float32x3(p)) => p.clone(),

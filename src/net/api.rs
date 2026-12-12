@@ -887,6 +887,10 @@ pub struct ActionDef {
     /// What it does, in a few sentences, for a card shown while it is pointed at.
     #[serde(default)]
     pub hint: String,
+    /// What the player is asked next once they have chosen it ("Choose an area to battle in."),
+    /// where the game says.
+    #[serde(default)]
+    pub impulse: String,
 }
 
 /// A seat of a game definition.
@@ -941,6 +945,9 @@ pub struct BoardPosition {
     pub id: String,
     pub x: f32,
     pub y: f32,
+    /// What players call it ("North Atlantic"), where the game names it: else its id.
+    #[serde(default)]
+    pub name: String,
 }
 
 /// One entry of `GET /api/bots`: a built-in bot.

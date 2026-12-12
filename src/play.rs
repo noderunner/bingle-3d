@@ -115,6 +115,20 @@ pub struct Moved<'a> {
     pub piece: Option<&'a str>,
 }
 
+/// The pieces `made` moves from one position to another (`Turn::moved`), but a stack's.
+pub fn moves_of(made: &[LegalSelection]) -> Vec<Moved<'_>> {
+    made.iter()
+        .filter(|s| StackMove::of(&s.gestures).is_none())
+        .filter_map(|s| {
+            Some(Moved {
+                from: s.from.as_deref()?,
+                to: s.to.as_deref()?,
+                piece: s.piece.as_deref(),
+            })
+        })
+        .collect()
+}
+
 /// A stack picked up to move (Tak's): where from, how many of its top pieces, and where each
 /// has been dropped so far, bottom first. Its gestures are the position, the count, then a
 /// position for each piece dropped.
@@ -310,18 +324,7 @@ impl Turn {
     /// each with its kind where the selections name it: for a board whose pieces have no top to
     /// be taken from (a crowd), which must know which of those at a position moved.
     pub fn moved(&self) -> Vec<Moved<'_>> {
-        let mut out: Vec<Moved> = self
-            .made
-            .iter()
-            .filter(|s| StackMove::of(&s.gestures).is_none())
-            .filter_map(|s| {
-                Some(Moved {
-                    from: s.from.as_deref()?,
-                    to: s.to.as_deref()?,
-                    piece: s.piece.as_deref(),
-                })
-            })
-            .collect();
+        let mut out = moves_of(&self.made);
         if let Some(Carried { from, to: Some(to) }) = self.entering() {
             let mut kinds = self.matching().map(|s| s.piece.as_deref());
             let first = kinds.next().flatten();
@@ -923,6 +926,17 @@ impl Turn {
         self.after
             .as_ref()
             .filter(|_| building && !self.made.is_empty())
+    }
+
+    /// The server's preview while the move is built (`preview`), and the selections it is the
+    /// position after: all those made, or all but the last while the server is asked about it.
+    pub fn preview_of(&self) -> Option<(&Position, &[LegalSelection])> {
+        let preview = self.preview()?;
+        let known = match self.stage {
+            Stage::Asking => self.made.len() - 1,
+            _ => self.made.len(),
+        };
+        Some((preview, &self.made[..known]))
     }
 
     /// The server's previews while the move is built, the latest first: after the selections
