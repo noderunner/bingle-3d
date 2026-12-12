@@ -10,6 +10,7 @@
 use std::f32::consts::{FRAC_PI_2, TAU};
 
 use bevy::asset::RenderAssetUsages;
+use bevy::math::DVec2;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 
@@ -259,7 +260,9 @@ fn twice_area(points: &[Vec2]) -> f32 {
 /// Triangles that cover `outer` but for `holes` (each outline either way round; the holes
 /// inside it and apart): the points, and each triangle as three of them. Each hole is joined to
 /// what is round it by a cut to its nearest point that crosses nothing, so the whole is one
-/// outline that runs round the holes too, whose ears are taken off one by one.
+/// outline that runs round the holes too, whose ears are taken off one by one. Reckoned in
+/// double precision: a short edge half a metre from the table's middle (a rounded lip's) is
+/// too small for single precision to say which side of it a point is on.
 pub fn triangulate(outer: &[Vec2], holes: &[Vec<Vec2>]) -> (Vec<Vec2>, Vec<[usize; 3]>) {
     let mut points: Vec<Vec2> = Vec::new();
     let mut take = |outline: &[Vec2], ccw: bool| -> Vec<usize> {
@@ -277,34 +280,35 @@ pub fn triangulate(outer: &[Vec2], holes: &[Vec<Vec2>]) -> (Vec<Vec2>, Vec<[usiz
         .filter(|h| h.len() >= 3)
         .map(|h| take(h, false))
         .collect();
+    let exact: Vec<DVec2> = points.iter().map(|p| p.as_dvec2()).collect();
     // The holes farthest along x first, each joined to the outline as it then is.
     rest.sort_by(|a, b| {
-        let most = |h: &[usize]| h.iter().map(|&i| points[i].x).fold(f32::MIN, f32::max);
+        let most = |h: &[usize]| h.iter().map(|&i| exact[i].x).fold(f64::MIN, f64::max);
         most(b).total_cmp(&most(a))
     });
     for n in 0..rest.len() {
         let hole = rest[n].clone();
         let m = (0..hole.len())
-            .max_by(|&a, &b| points[hole[a]].x.total_cmp(&points[hole[b]].x))
+            .max_by(|&a, &b| exact[hole[a]].x.total_cmp(&exact[hole[b]].x))
             .unwrap_or(0);
-        let from = points[hole[m]];
+        let from = exact[hole[m]];
         // Every edge the cut must not cross: the outline's, this hole's and those still apart.
-        let edges: Vec<(Vec2, Vec2)> = std::iter::once(&ring)
+        let edges: Vec<(DVec2, DVec2)> = std::iter::once(&ring)
             .chain(rest[n..].iter())
             .flat_map(|r| (0..r.len()).map(move |i| (r[i], r[(i + 1) % r.len()])))
-            .map(|(a, b)| (points[a], points[b]))
+            .map(|(a, b)| (exact[a], exact[b]))
             .collect();
         let mut nearest: Vec<usize> = (0..ring.len()).collect();
         nearest.sort_by(|&a, &b| {
-            points[ring[a]]
+            exact[ring[a]]
                 .distance_squared(from)
-                .total_cmp(&points[ring[b]].distance_squared(from))
+                .total_cmp(&exact[ring[b]].distance_squared(from))
         });
         let at = nearest.into_iter().find(|&k| {
-            let to = points[ring[k]];
+            let to = exact[ring[k]];
             let (before, after) = (
-                points[ring[(k + ring.len() - 1) % ring.len()]],
-                points[ring[(k + 1) % ring.len()]],
+                exact[ring[(k + ring.len() - 1) % ring.len()]],
+                exact[ring[(k + 1) % ring.len()]],
             );
             within_corner(before, to, after, from)
                 && !edges.iter().any(|&(a, b)| crosses(from, to, a, b))
@@ -318,13 +322,13 @@ pub fn triangulate(outer: &[Vec2], holes: &[Vec<Vec2>]) -> (Vec<Vec2>, Vec<[usiz
             .collect();
         ring.splice(k + 1..k + 1, round.into_iter().chain(std::iter::once(back)));
     }
-    let triangles = clip_ears(&points, ring);
+    let triangles = clip_ears(&exact, ring);
     (points, triangles)
 }
 
 /// Whether `p` lies inside the corner at `at` of an outline running counter-clockwise from
 /// `before` to `after`: in the part of the plane the outline's inside takes at that corner.
-fn within_corner(before: Vec2, at: Vec2, after: Vec2, p: Vec2) -> bool {
+fn within_corner(before: DVec2, at: DVec2, after: DVec2, p: DVec2) -> bool {
     let (a, b, d) = (before - at, after - at, p - at);
     if b.perp_dot(a) >= 0.0 {
         // A corner that turns left: between its two edges.
@@ -336,19 +340,32 @@ fn within_corner(before: Vec2, at: Vec2, after: Vec2, p: Vec2) -> bool {
 }
 
 /// Whether the segments `p`–`q` and `a`–`b` cross at a point inside both (meeting at an end is
-/// no crossing).
-fn crosses(p: Vec2, q: Vec2, a: Vec2, b: Vec2) -> bool {
-    let side = |o: Vec2, x: Vec2, y: Vec2| (x - o).perp_dot(y - o);
-    let (d1, d2) = (side(a, b, p), side(a, b, q));
-    let (d3, d4) = (side(p, q, a), side(p, q, b));
-    const EPS: f32 = 1e-12;
-    d1 * d2 < -EPS && d3 * d4 < -EPS
+/// no crossing), or an end of `a`–`b` lies on `p`–`q` short of its ends (where a cut through a
+/// point of an outline, or along one of its edges, would touch it there). Measured as
+/// distances, a tenth of a micron telling, so that a short edge (a few of a rounded lip's)
+/// counts as much as a long one does.
+fn crosses(p: DVec2, q: DVec2, a: DVec2, b: DVec2) -> bool {
+    const NEAR: f64 = 1e-7;
+    let (ab, pq) = ((b - a).length(), (q - p).length());
+    if ab <= 0.0 || pq <= 0.0 {
+        return false;
+    }
+    // How far `x` lies to the left of the line from `o` through `to`, `long` from it.
+    let side = |o: DVec2, to: DVec2, long: f64, x: DVec2| (to - o).perp_dot(x - o) / long;
+    let (d1, d2) = (side(a, b, ab, p), side(a, b, ab, q));
+    let (d3, d4) = (side(p, q, pq, a), side(p, q, pq, b));
+    let along = (q - p) / pq;
+    let on = |x: DVec2, off: f64| {
+        let t = (x - p).dot(along);
+        off.abs() <= NEAR && t > NEAR && t < pq - NEAR
+    };
+    (d1 * d2 < -NEAR * NEAR && d3 * d4 < -NEAR * NEAR) || on(a, d3) || on(b, d4)
 }
 
 /// The triangles of an outline running counter-clockwise (its points by index, a point
 /// perhaps twice where a cut runs to a hole and back), taken off as ears: a corner turning left
 /// whose triangle holds no other point of it.
-fn clip_ears(points: &[Vec2], mut ring: Vec<usize>) -> Vec<[usize; 3]> {
+fn clip_ears(points: &[DVec2], mut ring: Vec<usize>) -> Vec<[usize; 3]> {
     let mut out = Vec::new();
     let mut misses = 0;
     let mut i = 0;
@@ -379,7 +396,7 @@ fn clip_ears(points: &[Vec2], mut ring: Vec<usize>) -> Vec<[usize; 3]> {
 }
 
 /// Whether `p` lies in the triangle `a`, `b`, `c` (counter-clockwise), its edges included.
-fn in_triangle(a: Vec2, b: Vec2, c: Vec2, p: Vec2) -> bool {
+fn in_triangle(a: DVec2, b: DVec2, c: DVec2, p: DVec2) -> bool {
     (b - a).perp_dot(p - a) >= 0.0
         && (c - b).perp_dot(p - b) >= 0.0
         && (a - c).perp_dot(p - c) >= 0.0
@@ -806,6 +823,28 @@ mod tests {
                 ((b - a).perp_dot(c - a) / 2.0).abs()
             })
             .sum()
+    }
+
+    #[test]
+    fn a_cut_crosses_an_edge_it_passes_through_or_runs_along_but_not_one_it_ends_on() {
+        let v = |x: f64, y: f64| DVec2::new(x, y);
+        let (p, q) = (v(0.0, 0.0), v(0.0, 0.03));
+        // Across it, even an edge a tenth of a millimetre long half a metre out.
+        let far = v(-0.47, -0.16);
+        assert!(crosses(
+            far,
+            far + v(0.0, 0.03),
+            far + v(-5e-5, 0.01),
+            far + v(5e-5, 0.01)
+        ));
+        assert!(crosses(p, q, v(-0.01, 0.01), v(0.01, 0.02)));
+        // Through one of its ends, or along it.
+        assert!(crosses(p, q, v(-0.01, 0.01), v(0.0, 0.01)));
+        assert!(crosses(p, q, v(0.0, 0.01), v(0.0, 0.0101)));
+        // Ending where it does, or beside it.
+        assert!(!crosses(p, q, v(-0.01, 0.03), v(0.0, 0.03)));
+        assert!(!crosses(p, q, v(0.0, 0.0), v(0.01, -0.01)));
+        assert!(!crosses(p, q, v(0.001, 0.01), v(0.001, 0.02)));
     }
 
     #[test]
