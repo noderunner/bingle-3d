@@ -311,6 +311,7 @@ mod tests {
                 label: "Leftwards".into(),
                 kind: String::new(),
                 hint: "Play passes to the left.".into(),
+                impulse: String::new(),
             }],
             ..Default::default()
         }

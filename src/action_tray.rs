@@ -261,6 +261,7 @@ mod tests {
                 label: "Take two".into(),
                 kind: String::new(),
                 hint: "Two from the pile.".into(),
+                impulse: String::new(),
             }],
             ..Default::default()
         }

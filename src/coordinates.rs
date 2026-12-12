@@ -481,6 +481,7 @@ mod tests {
             id: id.into(),
             x,
             y,
+            name: String::new(),
         }
     }
 

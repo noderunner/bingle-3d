@@ -959,6 +959,7 @@ mod tests {
             label: label.into(),
             kind: "ruleset".into(),
             hint: hint.into(),
+            impulse: String::new(),
         };
         info.actions = vec![
             def("build", "Build a Tower", "Put up a tower."),

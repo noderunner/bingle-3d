@@ -31,7 +31,9 @@ use crate::fonts::UiFonts;
 use crate::history::{self, Steps};
 use crate::hud::{BOTTOM_LINE_AT, BottomLine};
 use crate::lobby;
-use crate::net::api::{DetailPieces, DetailRow, GameInfo, Gesture, SeatDetail};
+use crate::net::api::{
+    DetailPieces, DetailRow, GameInfo, Gesture, LegalSelection, Position, SeatDetail,
+};
 use crate::net::{Connection, Net, Resign, ServerStatus, Target, WatchStatus, watch};
 use crate::play::{Stage, Turn};
 use crate::table::{Said, Table};
@@ -1027,10 +1029,14 @@ fn your_turn(
                 .iter()
                 .any(|p| !p.moves)
         });
+    let told = Told {
+        named: move_words(&table.info, &table.state.state, &turn.made),
+        chosen: chosen_asks(&table.info, turn).map(String::from),
+    };
     let hint = if picking && turn.stage == Stage::Choosing {
         PICK_HINT.to_string()
     } else {
-        hint(turn, said, &drawn, play)
+        hint(turn, said, &drawn, play, &told)
     };
     if !hint.is_empty() {
         p.spawn(line(f.regular(14.0), colors::TEXT, &hint));
@@ -1088,18 +1094,133 @@ fn on_panel(choices: Vec<Gesture>, drawn: &[&str]) -> (Vec<Gesture>, bool) {
     (buttons, !on_table.is_empty())
 }
 
+/// What the panel says of the move being built in the game's own words, beside what the server
+/// asks of the position: the selections made (`move_words`), and what the action just chosen
+/// asks next (`chosen_asks`), where the game says.
+#[derive(Debug, Default)]
+struct Told {
+    /// The selections made, in words; their notation where this is empty.
+    named: String,
+    /// What the action just chosen asks next ("Choose an area to battle in.").
+    chosen: Option<String>,
+}
+
+/// The move made so far in the words of the game's definition and view, for the panel's
+/// question before it is sent: each selection's (`selection_words`), joined as the notation
+/// joins them.
+fn move_words(info: &GameInfo, position: &Position, made: &[LegalSelection]) -> String {
+    made.iter()
+        .map(|s| selection_words(info, position, s))
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+/// One selection in words: what it does, by its first choice of action that the definition (or
+/// the view) labels, else by its action's label ("Call Imp", "Move"); then the piece it
+/// moves or places where that label does not end with the piece's own last word; where it goes
+/// from and to, by the positions' names; and its other choices by their labels ("Yellow Sign").
+/// The rules' notation is never shown: an id the game gives no words is said as it is.
+fn selection_words(info: &GameInfo, position: &Position, s: &LegalSelection) -> String {
+    let labelled = |id: &str| {
+        info.actions
+            .iter()
+            .find(|a| a.id == id)
+            .map(|a| a.label.as_str())
+            .or_else(|| position.choice_words(id))
+            .filter(|l| !l.trim().is_empty())
+    };
+    let mut choices = s
+        .gestures
+        .iter()
+        .filter(|g| g.kind == "action")
+        .filter_map(|g| labelled(&g.value))
+        .peekable();
+    let head = match choices.peek() {
+        Some(_) => choices.next().map(String::from),
+        None => labelled(&s.action).map(String::from),
+    }
+    .unwrap_or_else(|| capitalised(&s.action));
+    let place = |id: &str| {
+        info.board
+            .positions
+            .iter()
+            .find(|p| p.id == id && !p.name.trim().is_empty())
+            .map_or_else(|| id.to_string(), |p| p.name.clone())
+    };
+    let last_word = |w: &str| w.split_whitespace().last().map(str::to_lowercase);
+    let piece = s
+        .piece
+        .as_deref()
+        .map(|id| {
+            info.pieces
+                .iter()
+                .find(|p| p.id == id && !p.label.trim().is_empty())
+                .map_or_else(|| id.to_string(), |p| p.label.clone())
+        })
+        .filter(|label| s.from.is_some() || last_word(label) != last_word(&head));
+    let places = match (s.from.as_deref(), s.to.as_deref()) {
+        (Some(from), Some(to)) if from != to => Some(format!("{} → {}", place(from), place(to))),
+        (Some(at), _) | (None, Some(at)) => Some(place(at)),
+        (None, None) => None,
+    };
+    let parts: Vec<String> = piece
+        .into_iter()
+        .chain(places)
+        .chain(s.aim.as_deref().map(place))
+        .chain(choices.map(String::from))
+        .collect();
+    if parts.is_empty() {
+        head
+    } else {
+        format!("{head}: {}", parts.join(", "))
+    }
+}
+
+/// An id as words: its first letter capital, its dashes spaces.
+fn capitalised(id: &str) -> String {
+    let words = id.replace(['-', '_'], " ");
+    let mut c = words.chars();
+    match c.next() {
+        Some(first) => first.to_uppercase().chain(c).collect(),
+        None => String::new(),
+    }
+}
+
+/// What the action the player has just chosen asks next, where the definition says (its
+/// `impulse`): while the selection being made waits on more, the last gesture made towards it
+/// being that action.
+fn chosen_asks<'a>(info: &'a GameInfo, turn: &Turn) -> Option<&'a str> {
+    if turn.stage != Stage::Choosing || turn.untouched() || turn.next_gestures().is_empty() {
+        return None;
+    }
+    let last = turn.gestures.last().filter(|g| g.kind == "action")?;
+    info.actions
+        .iter()
+        .find(|a| a.id == last.value)
+        .map(|a| a.impulse.trim())
+        .filter(|w| !w.is_empty())
+}
+
 /// What the player is told of their move: before they have chosen anything towards a
 /// selection, what the server says they are asked (`said`: for the first, the position's view;
 /// for one after it, the preview's), if it says and the move may not be played as it is; after
-/// that, or without it, how to go on from here. `drawn` is what the view says is chosen on the
-/// table rather than on the panel; `play`, what the button that sends the move is called.
-fn hint(turn: &Turn, said: Option<&str>, drawn: &[&str], play: &str) -> String {
+/// that, or without it, how to go on from here, in the game's words where `told` has them.
+/// `drawn` is what the view says is chosen on the table rather than on the panel; `play`, what
+/// the button that sends the move is called.
+fn hint(turn: &Turn, said: Option<&str>, drawn: &[&str], play: &str, told: &Told) -> String {
     let (buttons, on_table) = on_panel(turn.panel_choices(), drawn);
+    let named = if told.named.is_empty() {
+        turn.notation()
+    } else {
+        told.named.clone()
+    };
     match turn.stage {
         Stage::Asking => String::new(),
         Stage::Choosing if turn.untouched() && !turn.can_send() && said.is_some() => {
             said.unwrap_or_default().to_string()
         }
+        // An action just chosen, in what it asks next.
+        Stage::Choosing if told.chosen.is_some() => told.chosen.clone().unwrap_or_default(),
         // Something in hand, to be put where it goes on the table.
         Stage::Choosing if on_table && turn.can_go_back() => {
             "Click where it goes; a right-click puts it back.".into()
@@ -1115,16 +1236,24 @@ fn hint(turn: &Turn, said: Option<&str>, drawn: &[&str], play: &str) -> String {
             }
         }
         Stage::Choosing if turn.can_play() => {
-            format!("{play} {} as it is (Enter), or go on.", turn.notation())
+            format!("{play} {named} as it is (Enter), or go on.")
         }
         // A piece in hand (a stack, or one taken from beside the board too), or pieces to pick
-        // up: a click or a drag moves them (`drag.rs`).
+        // up: a click or a drag moves them (`drag.rs`). An action chosen that places no piece
+        // (a battle, where) has nothing in hand: only a click on where.
         Stage::Choosing
             if turn.in_hand_at().is_some()
                 || turn.in_hand().is_some()
                 || turn.taken().is_some() =>
         {
-            "Click or drag it where it goes.".into()
+            let places_nothing = turn.in_hand_at().is_none()
+                && turn.taken().is_none()
+                && turn.next_gestures().iter().all(|(o, _)| o.piece.is_none());
+            if places_nothing {
+                "Click where to play.".into()
+            } else {
+                "Click or drag it where it goes.".into()
+            }
         }
         Stage::Choosing if turn.unclicked_from().is_some() || !turn.moves_only().is_empty() => {
             "Click or drag a piece to move it.".into()
@@ -1133,11 +1262,10 @@ fn hint(turn: &Turn, said: Option<&str>, drawn: &[&str], play: &str) -> String {
         Stage::Choosing if !buttons.is_empty() => "Choose below.".into(),
         Stage::Choosing => "There is nothing to play.".into(),
         Stage::Ready => format!(
-            "{play} {}? Enter {}s it; a right-click or Backspace takes it back.",
-            turn.notation(),
+            "{play} {named}? Enter {}s it; a right-click or Backspace takes it back.",
             play.to_lowercase()
         ),
-        Stage::Sending => format!("Playing {}…", turn.notation()),
+        Stage::Sending => format!("Playing {named}…"),
         Stage::Failed => "The server could not say what may be played.".into(),
     }
 }
@@ -1184,6 +1312,7 @@ mod tests {
                 label: "Swap sides".into(),
                 kind: "swap".into(),
                 hint: String::new(),
+                impulse: String::new(),
             }],
             goals: vec![],
             pieces: vec![],
@@ -1209,6 +1338,207 @@ mod tests {
         assert_eq!(choice_label(&info, &g("count", "3")), "3");
     }
 
+    /// A made-up game with named positions, labelled actions and pieces, for words.
+    fn worded() -> GameInfo {
+        let json = serde_json::json!({
+            "id": "made-up", "name": "A made-up game", "seats": [],
+            "board": {"kind": "explicit", "positions": [
+                {"id": "north-vale", "x": 0, "y": 0, "name": "North Vale"},
+                {"id": "south-vale", "x": 1, "y": 0, "name": "South Vale"},
+                {"id": "c3", "x": 2, "y": 0}
+            ]},
+            "actions": [
+                {"id": "march", "type": "ruleset", "label": "Move"},
+                {"id": "call", "type": "ruleset", "label": "Call Monster"},
+                {"id": "call-imp", "type": "ruleset", "label": "Call Imp"},
+                {"id": "raise", "type": "ruleset", "label": "Raise Soldier"},
+                {"id": "raid", "type": "ruleset", "label": "Raid",
+                 "impulse": "Choose a vale to raid."},
+                {"id": "vs-red", "type": "ruleset", "label": "The Red"}
+            ],
+            "pieces": [
+                {"type": "soldier", "label": "Foot Soldier"},
+                {"type": "imp", "label": "Imp"}
+            ]
+        });
+        serde_json::from_value(json).expect("a game's definition")
+    }
+
+    #[test]
+    fn a_move_is_said_in_the_games_words_not_its_notation() {
+        let info = worded();
+        let g = |kind: &str, value: &str| Gesture {
+            kind: kind.into(),
+            value: value.into(),
+        };
+        let sel = |action: &str,
+                   piece: Option<&str>,
+                   from: Option<&str>,
+                   to: Option<&str>,
+                   gestures: Vec<Gesture>| LegalSelection {
+            notation: "never shown".into(),
+            action: action.into(),
+            piece: piece.map(Into::into),
+            from: from.map(Into::into),
+            to: to.map(Into::into),
+            gestures,
+            ..Default::default()
+        };
+        let position = Position::default();
+        let said = |s: &LegalSelection| selection_words(&info, &position, s);
+        // A piece moved: the action's label, the piece, from and to by their names.
+        let moved = sel(
+            "march",
+            Some("soldier"),
+            Some("north-vale"),
+            Some("south-vale"),
+            vec![
+                g("pos", "north-vale"),
+                g("piece", "soldier"),
+                g("pos", "south-vale"),
+            ],
+        );
+        assert_eq!(said(&moved), "Move: Foot Soldier, North Vale → South Vale");
+        // Placed by an action whose label names it already: the choice's label, not the action's.
+        let called = sel(
+            "call",
+            Some("imp"),
+            None,
+            Some("south-vale"),
+            vec![g("action", "call-imp"), g("pos", "south-vale")],
+        );
+        assert_eq!(said(&called), "Call Imp: South Vale");
+        let raised = sel(
+            "raise",
+            Some("soldier"),
+            None,
+            Some("c3"),
+            vec![g("action", "raise"), g("pos", "c3")],
+        );
+        assert_eq!(
+            said(&raised),
+            "Raise Soldier: c3",
+            "a position with no name by its id"
+        );
+        // Another choice by its label, after where.
+        let raid = sel(
+            "raid",
+            None,
+            None,
+            Some("north-vale"),
+            vec![
+                g("action", "raid"),
+                g("pos", "north-vale"),
+                g("action", "vs-red"),
+            ],
+        );
+        assert_eq!(said(&raid), "Raid: North Vale, The Red");
+        // An action the definition does not label, by its id; a piece that stays where it is.
+        let stays = sel(
+            "step-off",
+            Some("soldier"),
+            Some("north-vale"),
+            Some("north-vale"),
+            vec![g("pos", "north-vale")],
+        );
+        assert_eq!(said(&stays), "Step off: Foot Soldier, North Vale");
+        let done = sel("done", None, None, None, vec![g("action", "done")]);
+        assert_eq!(said(&done), "Done");
+        // A choice the view labels.
+        let viewed = Position {
+            ext: serde_json::json!({"view": {"labels": {"team-2": "Ann and Bo"}}}),
+            ..Position::default()
+        };
+        let team = sel("team", None, None, None, vec![g("action", "team-2")]);
+        assert_eq!(selection_words(&info, &viewed, &team), "Ann and Bo");
+        assert_eq!(
+            move_words(&info, &position, &[moved, done]),
+            "Move: Foot Soldier, North Vale → South Vale; Done"
+        );
+    }
+
+    #[test]
+    fn the_move_before_it_is_sent_and_an_action_chosen_are_said_in_words() {
+        let info = worded();
+        let raid = |at: &str| LegalSelection {
+            notation: format!("raid@{at}"),
+            action: "raid".into(),
+            to: Some(at.into()),
+            gestures: vec![
+                Gesture {
+                    kind: "action".into(),
+                    value: "raid".into(),
+                },
+                Gesture::pos(at),
+            ],
+            ..Default::default()
+        };
+        let pass = LegalSelection {
+            notation: "pass".into(),
+            action: "pass".into(),
+            gestures: vec![Gesture {
+                kind: "action".into(),
+                value: "pass".into(),
+            }],
+            ..Default::default()
+        };
+        let mut turn = Turn::new(1);
+        turn.answered(Selections {
+            seat: 1,
+            ply: 0,
+            made: vec![],
+            options: vec![raid("north-vale"), raid("south-vale"), pass],
+            complete: false,
+            may_end: false,
+            state: None,
+        });
+        assert_eq!(chosen_asks(&info, &turn), None, "nothing chosen yet");
+        turn.gesture(&Gesture {
+            kind: "action".into(),
+            value: "raid".into(),
+        });
+        // The action's own question once it is chosen, not a word of anything in hand.
+        let told = Told {
+            named: String::new(),
+            chosen: chosen_asks(&info, &turn).map(String::from),
+        };
+        assert_eq!(told.chosen.as_deref(), Some("Choose a vale to raid."));
+        assert_eq!(
+            hint(&turn, Some("Choose an action."), &[], "Submit", &told),
+            "Choose a vale to raid."
+        );
+        // Without its words, where to click: nothing is in hand.
+        assert_eq!(
+            hint(&turn, None, &[], "Submit", &Told::default()),
+            "Click where to play."
+        );
+        // The move whole: asked about in words.
+        turn.gesture(&Gesture::pos("south-vale"));
+        turn.answered(Selections {
+            seat: 1,
+            ply: 0,
+            made: vec!["raid@south-vale".into()],
+            options: vec![],
+            complete: true,
+            may_end: false,
+            state: None,
+        });
+        assert_eq!(turn.stage, Stage::Ready);
+        let told = Told {
+            named: move_words(&info, &Position::default(), &turn.made),
+            chosen: chosen_asks(&info, &turn).map(String::from),
+        };
+        assert_eq!(
+            hint(&turn, None, &[], "Submit", &told),
+            "Submit Raid: South Vale? Enter submits it; a right-click or Backspace takes it back."
+        );
+        assert_eq!(
+            hint(&turn, None, &[], "Submit", &Told::default()),
+            "Submit raid@south-vale? Enter submits it; a right-click or Backspace takes it back.",
+            "the notation where there are no words"
+        );
+    }
+
     #[test]
     fn the_player_is_told_what_the_server_asks_until_they_choose_something() {
         let option = |hex: &str, tile: &str| LegalSelection {
@@ -1230,7 +1560,13 @@ mod tests {
             path: Vec::new(),
         };
         let mut turn = Turn::new(1);
-        let asking = hint(&turn, Some("Choose a Court."), &[], "Play");
+        let asking = hint(
+            &turn,
+            Some("Choose a Court."),
+            &[],
+            "Play",
+            &Told::default(),
+        );
         assert_eq!(
             asking, "",
             "nothing while the server is asked what may be played"
@@ -1250,15 +1586,21 @@ mod tests {
         });
         let said = Some("Choose where to lay a tile.");
         assert_eq!(
-            hint(&turn, said, &[], "Play"),
+            hint(&turn, said, &[], "Play", &Told::default()),
             "Choose where to lay a tile."
         );
         // A game that says nothing gets the generic words.
-        assert_eq!(hint(&turn, None, &[], "Play"), "Click where to play.");
+        assert_eq!(
+            hint(&turn, None, &[], "Play", &Told::default()),
+            "Click where to play."
+        );
         // Once the player has chosen something, how to go on from there: the server's words were
         // for the position, not for the half-made move.
         turn.gesture(&Gesture::pos("b3"));
-        assert_eq!(hint(&turn, said, &[], "Play"), "Choose below.");
+        assert_eq!(
+            hint(&turn, said, &[], "Play", &Told::default()),
+            "Choose below."
+        );
     }
 
     #[test]
@@ -1282,12 +1624,12 @@ mod tests {
             state: None,
         });
         assert_eq!(
-            hint(&turn, None, &[], "Play"),
+            hint(&turn, None, &[], "Play", &Told::default()),
             "Click or drag a piece to move it."
         );
         turn.gesture(&Gesture::pos("a1"));
         assert_eq!(
-            hint(&turn, None, &[], "Play"),
+            hint(&turn, None, &[], "Play", &Told::default()),
             "Click or drag it where it goes."
         );
     }
@@ -1338,14 +1680,29 @@ mod tests {
             may_end: false,
             state: None,
         });
-        assert_eq!(hint(&turn, None, &drawn, "Play"), "Click what to move.");
         assert_eq!(
-            hint(&turn, Some("Click a card."), &drawn, "Play"),
+            hint(&turn, None, &drawn, "Play", &Told::default()),
+            "Click what to move."
+        );
+        assert_eq!(
+            hint(
+                &turn,
+                Some("Click a card."),
+                &drawn,
+                "Play",
+                &Told::default()
+            ),
             "Click a card."
         );
         turn.gesture(&act("from-t1-1"));
         assert_eq!(
-            hint(&turn, Some("Click a card."), &drawn, "Play"),
+            hint(
+                &turn,
+                Some("Click a card."),
+                &drawn,
+                "Play",
+                &Told::default()
+            ),
             "Click where it goes; a right-click puts it back."
         );
     }
