@@ -632,7 +632,7 @@ struct BoardRoot {
 
 /// A piece on the board, by what it is and where.
 #[derive(Component, Debug, Clone, PartialEq, Eq)]
-struct PieceAt {
+pub(crate) struct PieceAt {
     cell: String,
     layer: usize,
     piece: PieceOnBoard,
@@ -2531,6 +2531,7 @@ fn place_pieces(
                 Visibility::default(),
                 Spot(at.cell.clone()),
                 Pickable::default(),
+                SimplifiedMesh(kind.hit.clone()),
                 at,
                 ChildOf(root),
                 Passing {
@@ -2579,6 +2580,7 @@ fn place_pieces(
                 Visibility::Hidden,
                 Spot(at.cell.clone()),
                 Pickable::default(),
+                SimplifiedMesh(kind.hit.clone()),
                 at,
                 ChildOf(root),
                 Rising {
@@ -2614,9 +2616,12 @@ fn place_pieces(
             Mesh3d(kind.mesh.clone()),
             MeshMaterial3d(material),
             rest,
-            // A click on a piece is a click on where it stands.
+            // A click on a piece is a click on where it stands, found on a box of its model's
+            // size (`PieceKit::hit`): a thin figure is clicked on its wings and its arms, not
+            // only where its body is thick enough for the ray cast to meet.
             Spot(at.cell.clone()),
             Pickable::default(),
+            SimplifiedMesh(kind.hit.clone()),
             at,
             ChildOf(root),
         ));
@@ -5710,6 +5715,37 @@ fn show_tallies(
     }
 }
 
+/// The materials a look makes its board's own meshes of, apart from its pieces and its
+/// picture: the slab (`[board] material`), its cells' (`squares`, `regions`), its border, its
+/// marks and their rings, and its areas' plates. Each once, in no order that matters.
+fn board_materials(look: &Appearance) -> Vec<MaterialSpec> {
+    let board = &look.board;
+    let names = board
+        .material
+        .iter()
+        .chain(board.squares.iter().flatten())
+        .chain(&board.border)
+        .chain(board.regions.values())
+        .chain(
+            board
+                .marks
+                .values()
+                .flatten()
+                .flat_map(|m| m.material.iter().chain(&m.ring)),
+        )
+        .chain(
+            board
+                .areas()
+                .into_iter()
+                .flat_map(|a| a.at.values().filter_map(|area| area.plate.as_ref())),
+        );
+    let mut seen = HashSet::new();
+    names
+        .filter(|name| seen.insert(name.as_str()))
+        .filter_map(|name| look.materials.get(name).cloned())
+        .collect()
+}
+
 /// What the board itself is made of: the material the game's look gives it (`[board]
 /// material`), or the board's wood.
 fn slab_material(look: Option<&Appearance>) -> MaterialSpec {
@@ -7940,7 +7976,7 @@ fn lay_action_tray(
         return;
     }
     let count = shown.len();
-    let stage = spread_stage(commands, root, count, radius, 1.0);
+    let (stage, laid) = spread_stage(commands, root, count, (radius, 1.0), true);
     for (i, choice) in shown.iter().enumerate() {
         let Some(kind) = kit.pieces.get(&choice.piece) else {
             continue;
@@ -7951,7 +7987,7 @@ fn lay_action_tray(
                 Name::new(format!("Action tray: {}", choice.label)),
                 Model(i),
                 Glow(across / kind.size * TINT_GLOW),
-                Transform::from_xyz(spread::centre(i, count, radius), 0.0, 0.0),
+                Transform::from_translation(laid.at(i)),
                 Visibility::default(),
                 ChildOf(stage),
             ))
@@ -8024,13 +8060,13 @@ fn lay_pen_looked(
     } else {
         1.0
     };
-    let stage = spread_stage(commands, root, 1, radius, wide);
+    let (stage, laid) = spread_stage(commands, root, 1, (radius, wide), false);
     let middle = (kind.high.y + kind.low.y) / 2.0 * kit.scale;
     let node = commands
         .spawn((
             Name::new("Spread's pen"),
             Model(0),
-            Transform::from_xyz(spread::centre(0, 1, radius), 0.0, 0.0),
+            Transform::from_translation(laid.at(0)),
             Visibility::default(),
             ChildOf(stage),
         ))
@@ -8109,7 +8145,7 @@ fn lay_slates(
     } else {
         1.0
     };
-    let stage = spread_stage(commands, root, count, radius, wide);
+    let (stage, laid) = spread_stage(commands, root, count, (radius, wide), false);
     for i in 0..count {
         // Standing to face the player, about its middle; its size as drawn on the board.
         let middle = (kind.high.y + kind.low.y) / 2.0 * kit.scale;
@@ -8117,7 +8153,7 @@ fn lay_slates(
             .spawn((
                 Name::new(format!("Spread's {id} {i}")),
                 Model(i),
-                Transform::from_xyz(spread::centre(i, count, radius), 0.0, 0.0),
+                Transform::from_translation(laid.at(i)),
                 Visibility::default(),
                 ChildOf(stage),
             ))
@@ -8172,28 +8208,32 @@ fn lay_slates(
 }
 
 /// A stage for `count` things reaching `radius` from their middles across, each one's share
-/// `wide` times as wide as it is deep, under the board.
+/// `wide` times as wide as it is deep, under the board: in one row for a tray, else in as many
+/// as `spread::rows` says. With where each thing stands on it (`Stage::at`).
 fn spread_stage(
     commands: &mut Commands,
     root: Entity,
     count: usize,
-    radius: f32,
-    wide: f32,
-) -> Entity {
-    commands
+    (radius, wide): (f32, f32),
+    tray: bool,
+) -> (Entity, crate::spread::Stage) {
+    let stage = crate::spread::Stage {
+        count,
+        rows: crate::spread::rows(count, tray),
+        radius,
+        wide,
+    };
+    let entity = commands
         .spawn((
             Name::new("Spread's stage"),
-            crate::spread::Stage {
-                count,
-                radius,
-                wide,
-            },
+            stage,
             Transform::from_xyz(0.0, WHEELS_AT, 0.0),
             Visibility::default(),
             Propagate(RenderLayers::layer(crate::spread::LAYER)),
             ChildOf(root),
         ))
-        .id()
+        .id();
+    (entity, stage)
 }
 
 /// Lays a pile being looked at (`tallies.rs`): each of its pieces by itself, side by side, as
@@ -8209,7 +8249,7 @@ fn lay_looked(commands: &mut Commands, pieces: &[String], root: Entity, kit: &Ki
     if radius <= 0.0 {
         return;
     }
-    let stage = spread_stage(commands, root, pieces.len(), radius, 1.0);
+    let (stage, laid) = spread_stage(commands, root, pieces.len(), (radius, 1.0), false);
     let layer = RenderLayers::layer(spread::LAYER);
     for (i, id) in pieces.iter().enumerate() {
         let Some(kind) = kit.pieces.get(id) else {
@@ -8218,7 +8258,7 @@ fn lay_looked(commands: &mut Commands, pieces: &[String], root: Entity, kit: &Ki
         commands.spawn((
             Name::new(format!("Looked at: {id}")),
             Model(i),
-            Transform::from_xyz(spread::centre(i, pieces.len(), radius), 0.0, 0.0),
+            Transform::from_translation(laid.at(i)),
             Visibility::default(),
             ChildOf(stage),
             children![(
@@ -8258,7 +8298,7 @@ fn lay_wheels(
         return;
     }
     let count = shown.len();
-    let stage = spread_stage(commands, root, count, radius, 1.0);
+    let (stage, laid) = spread_stage(commands, root, count, (radius, 1.0), false);
     for (i, wheel) in shown.iter().enumerate() {
         let Some(base) = kit.pieces.get(&wheel.base) else {
             continue;
@@ -8267,7 +8307,7 @@ fn lay_wheels(
             .spawn((
                 Name::new(format!("Wheel: {}", wheel.label)),
                 Model(i),
-                Transform::from_xyz(crate::spread::centre(i, count, radius), 0.0, 0.0),
+                Transform::from_translation(laid.at(i)),
                 Visibility::default(),
                 ChildOf(stage),
             ))
@@ -9500,8 +9540,10 @@ impl Plugin for WarmBoardsPlugin {
 }
 
 /// Puts a warm board in the scene, if none is yet, once the client is between games: a board's
-/// wood, and each kind of piece of every look and of the standard one, made as a board makes
-/// them (`Tools`), each model's parts in each material a seat's pieces of it are. Not while a
+/// wood, what each look makes its board of (`board_materials`: a slab of stone, its cells, and
+/// its picture on the picture's mesh), and each kind of piece of every look and of the
+/// standard one, made as a board makes them (`Tools`), each model's parts in each material a
+/// seat's pieces of it are. Not while a
 /// game is open or about to be at start-up, whose own pipelines would wait behind these; it is
 /// done when the player leaves it. Nor before the sky's light has loaded, which every pipeline
 /// is made again for. See-through pieces and the highlight are left to be made when first
@@ -9537,6 +9579,15 @@ fn warm_boards(
         ..
     } = &mut drawing;
     let mut drawn: Vec<(Handle<Mesh>, Handle<StandardMaterial>)> = Vec::new();
+    // The board: its top, sides, cells and lines are all on meshes alike, whatever they are
+    // made of.
+    let outline = slab::grown(&slab::hull(&[Vec2::ZERO, Vec2::X, Vec2::Y]), 0.1, 6);
+    let rim = Rim {
+        height: BOARD_HEIGHT,
+        radius: RIM_RADIUS,
+        steps: 5,
+    };
+    let top = meshes.add(look::world_uvs(slab::top(&outline, &rim), Vec3::ZERO));
     for look in std::iter::once(None).chain(appearances.0.iter().map(Some)) {
         let mut tools = Tools {
             server,
@@ -9550,15 +9601,20 @@ fn warm_boards(
             woodwork: Vec::new(),
         };
         if look.is_none() {
-            // The board: its top, sides and lines are all of one wood, on meshes alike.
-            let outline = slab::grown(&slab::hull(&[Vec2::ZERO, Vec2::X, Vec2::Y]), 0.1, 6);
-            let rim = Rim {
-                height: BOARD_HEIGHT,
-                radius: RIM_RADIUS,
-                steps: 5,
-            };
-            let top = look::world_uvs(slab::top(&outline, &rim), Vec3::ZERO);
-            drawn.push((tools.meshes.add(top), tools.material(&look::board())));
+            drawn.push((top.clone(), tools.material(&look::board())));
+        }
+        // What the look makes the board of: a slab of stone, its cells, a picture.
+        if let Some(look) = look {
+            for spec in board_materials(look) {
+                drawn.push((top.clone(), tools.material(&spec)));
+            }
+            let picture = look.board.areas().and_then(|areas| {
+                let spec = look.materials.get(&areas.picture)?;
+                Some((areas::picture(&Canvas::of(areas), 0.0), spec.clone()))
+            });
+            if let Some((mesh, spec)) = picture {
+                drawn.push((tools.meshes.add(mesh), tools.material(&spec)));
+            }
         }
         let seats: Vec<Handle<StandardMaterial>> = std::iter::once("")
             .chain(
@@ -10179,6 +10235,27 @@ mod tests {
                 count: 1,
             });
             app.update();
+        }
+
+        /// A piece on the board is clicked on a box of its model's size: Bevy's ray cast misses
+        /// a model's smallest triangles, so a thin figure would be clicked only where its body
+        /// is thick.
+        #[test]
+        fn a_piece_on_the_board_is_clicked_on_a_box_of_its_models_size() {
+            use bevy::camera::primitives::MeshAabb;
+            let mut app = app();
+            app.world_mut().resource_mut::<WatchStatus>().table = Some(table());
+            app.update();
+            let mut q = app
+                .world_mut()
+                .query_filtered::<&SimplifiedMesh, (With<PieceAt>, With<Pickable>)>();
+            let found: Vec<Handle<Mesh>> = q.iter(app.world()).map(|hit| hit.0.clone()).collect();
+            assert_eq!(found.len(), 1, "the one piece, with its box");
+            let (lo, hi) = assets::model_bounds(look::PIECE_MODEL).unwrap();
+            let meshes = app.world().resource::<Assets<Mesh>>();
+            let aabb = meshes.get(&found[0]).unwrap().get_aabb().unwrap();
+            assert!((Vec3::from(aabb.min()) - lo).length() < 1e-6);
+            assert!((Vec3::from(aabb.max()) - hi).length() < 1e-6);
         }
 
         #[test]
@@ -15454,7 +15531,7 @@ tint = [0.7, 0.6, 0.4]
                 .world_mut()
                 .query::<(&OfKind, &ChildOf, &RenderLayers, &Transform)>();
             for ((i, node, at), wanted) in models.iter().zip(["coin-two", "coin"]) {
-                assert!((at.translation.x - spread::centre(*i, 2, stage.radius)).abs() < 1e-6);
+                assert!((at.translation - stage.at(*i)).length() < 1e-6);
                 let (kind, _, layers, piece) = q
                     .iter(app.world())
                     .find(|(_, of, ..)| of.parent() == *node)
@@ -16054,10 +16131,7 @@ tint = [0.7, 0.6, 0.4]
             assert!(laid[0].0.translation.x < 0.0);
             assert!((laid[0].0.translation.x + laid[1].0.translation.x).abs() < 1e-6);
             for ((node, parts), (size, clockwise)) in laid.iter().zip([(1.0, true), (1.5, false)]) {
-                assert_eq!(
-                    node.translation.x,
-                    spread::centre(!clockwise as usize, 2, stage.radius)
-                );
+                assert_eq!(node.translation, stage.at(!clockwise as usize));
                 assert!(parts.iter().all(|(_, _, layers)| *layers == layer));
                 // Its base, as large as on the board, its foot on the stage.
                 let (kind, base, _) = &parts[0];
@@ -19176,5 +19250,81 @@ mod warm_tests {
         app.world_mut().resource_mut::<WatchStatus>().target = None;
         app.update();
         assert_eq!(warm(&mut app).len(), before);
+    }
+    /// A look's board of its own (a slab of stone, a picture) is warmed with
+    /// the meshes it is drawn on: else it is black the moment the game opens, pieces and all
+    /// over it, as long as the pipelines take.
+    #[test]
+    fn a_warm_board_is_made_of_what_each_look_makes_its_board_of() {
+        let look = areas::MADE_UP.replace("on = \"areas\"", "on = \"areas\"\nmaterial = \"stone\"")
+            + "\n[materials.stone]\ntint = [0.31, 0.32, 0.33]\n";
+        let mut app = app();
+        app.insert_resource(Appearances(vec![
+            crate::appearance::Appearance::parse(&look).unwrap(),
+        ]));
+        sky(&mut app);
+        app.update();
+        app.update();
+        let found = warm(&mut app);
+        let meshes = app.world().resource::<Assets<Mesh>>();
+        let tinted = |rgb: [f32; 3]| {
+            let paint = Color::srgb(rgb[0], rgb[1], rgb[2]);
+            found.iter().any(|(mesh, m)| {
+                m.base_color == paint
+                    && meshes
+                        .get(mesh)
+                        .is_some_and(|mesh| mesh.attribute(Mesh::ATTRIBUTE_UV_1).is_some())
+            })
+        };
+        assert!(
+            tinted([0.31, 0.32, 0.33]),
+            "the slab of stone, on the slab's mesh"
+        );
+        // The picture, on the picture's own mesh: one quad, no second coordinates.
+        assert!(found.iter().any(|(mesh, m)| {
+            m.base_color_texture.is_some()
+                && meshes.get(mesh).is_some_and(|mesh| {
+                    mesh.count_vertices() == 4 && mesh.attribute(Mesh::ATTRIBUTE_UV_1).is_none()
+                })
+        }));
+    }
+
+    #[test]
+    fn a_looks_board_materials_are_each_named_once() {
+        let look = crate::appearance::Appearance::parse(
+            r#"
+format = 7
+games = ["g"]
+[board]
+material = "stone"
+squares = ["stone", "dark"]
+border = "trim"
+[board.regions]
+keep = "dark"
+[materials.stone]
+tint = [0.3, 0.3, 0.3]
+[materials.dark]
+tint = [0.1, 0.1, 0.1]
+[materials.trim]
+tint = [0.9, 0.8, 0.2]
+"#,
+        )
+        .unwrap();
+        let tints: Vec<_> = board_materials(&look).iter().map(|m| m.tint).collect();
+        assert_eq!(
+            tints,
+            [
+                Some([0.3, 0.3, 0.3]),
+                Some([0.1, 0.1, 0.1]),
+                Some([0.9, 0.8, 0.2])
+            ]
+        );
+        assert!(
+            board_materials(&crate::appearance::Appearance::parse("games = [\"g\"]").unwrap())
+                .is_empty()
+        );
+        let pictured = crate::appearance::Appearance::parse(areas::MADE_UP).unwrap();
+        let plates: Vec<_> = board_materials(&pictured).iter().map(|m| m.tint).collect();
+        assert_eq!(plates, [Some([0.2, 0.2, 0.25])], "an area's plate");
     }
 }

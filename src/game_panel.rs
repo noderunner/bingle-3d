@@ -316,7 +316,8 @@ fn rebuild(
                             .or_insert_with(|| server.load(crate::assets::path(file)))
                             .clone()
                     };
-                    game(p, f, table, &appearances, &cards, &mut picture);
+                    let shown = watching.shown().unwrap_or(&table.state.state);
+                    game(p, f, (table, shown), &appearances, &cards, &mut picture);
                     history::draw_steps(p, f, &steps);
                     show_again(p, f, table);
                     score_sheet(p, f, table, &appearances);
@@ -410,7 +411,7 @@ fn show_again(p: &mut ChildSpawnerCommands, f: &UiFonts, table: &Table) {
 fn game(
     p: &mut ChildSpawnerCommands,
     f: &UiFonts,
-    table: &Table,
+    (table, shown): (&Table, &Position),
     appearances: &Appearances,
     cards: &SeatCards,
     picture: &mut dyn FnMut(&str) -> Handle<Image>,
@@ -464,9 +465,10 @@ fn game(
                 ));
             }
         });
-        // What the look has the panel count for each seat, as the view counts it, and the
+        // What the look has the panel count for each seat, as the view counts it (after the
+        // selections made towards the move being built, as the board shows them), and the
         // button that opens the seat's card, if it has one.
-        let counted = counts(table, appearances, seat.seat);
+        let counted = counts(&table.info.id, shown, appearances, seat.seat);
         let card = card_details(table, seat.seat);
         let open = cards.is_open(&table.room_code, seat.seat);
         if !counted.is_empty() || !card.is_empty() {
@@ -575,16 +577,18 @@ fn choice_paint(table: &Table, appearances: &Appearances, choice: &Gesture) -> O
     Some(appearances.seat_paint(&table.info.id, &choice.value, seat.seat))
 }
 
-/// A seat's counters of the view that the game's look has the panel show (`[panel]
-/// counters`), each with the view's label, in the look's order: "Points 12  ·  Tricks 3".
-fn counts(table: &Table, appearances: &Appearances, seat: u32) -> String {
-    let Some(look) = appearances.for_game(&table.info.id) else {
+/// A seat's counters in the view of `position` that the look of game `game` has the panel show
+/// (`[panel] counters`), each with the view's label, in the look's order: "Points 12  ·
+/// Tricks 3". The position is the one the table shows (`WatchStatus::shown`): while a move is
+/// built, the server's preview of it, so what its selections spend is counted as they are made.
+fn counts(game: &str, position: &Position, appearances: &Appearances, seat: u32) -> String {
+    let Some(look) = appearances.for_game(game) else {
         return String::new();
     };
     look.panel
         .counters
         .iter()
-        .filter_map(|id| table.state.state.view_count(seat, id))
+        .filter_map(|id| position.view_count(seat, id))
         .map(|(label, value)| format!("{label} {value}"))
         .collect::<Vec<_>>()
         .join("  ·  ")
@@ -1910,14 +1914,56 @@ mod tests {
             .unwrap(),
             bots: vec![],
         });
-        assert_eq!(counts(&table, &appearances, 2), "Tricks 2  ·  Points -6");
+        let shown = |table: &crate::table::Table, seat: u32| {
+            counts(&table.info.id, &table.state.state, &appearances, seat)
+        };
+        assert_eq!(shown(&table, 2), "Tricks 2  ·  Points -6");
+        assert_eq!(shown(&table, 1), "", "a seat the view counts nothing for");
+        // While a move is built, what its selections so far leave, as the server previews it.
+        let mut watch = WatchStatus::default();
+        watch.table = Some(table.clone());
+        let spend = LegalSelection {
+            notation: "spend".into(),
+            action: "spend".into(),
+            gestures: vec![Gesture {
+                kind: "action".into(),
+                value: "spend".into(),
+            }],
+            ..Default::default()
+        };
+        let mut turn = Turn::new(1);
+        turn.answered(Selections {
+            seat: 2,
+            ply: 0,
+            made: vec![],
+            options: vec![spend.clone()],
+            complete: false,
+            may_end: false,
+            state: None,
+        });
+        turn.gesture(&spend.gestures[0]);
+        turn.answered(Selections {
+            seat: 2,
+            ply: 0,
+            made: vec!["spend".into()],
+            options: vec![spend],
+            complete: false,
+            may_end: false,
+            state: serde_json::from_str(
+                r#"{"cells":{},"ext":{"view":{"seats":{"2":{"counters":[
+                    {"id":"score","label":"Points","value":-9},
+                    {"id":"tricks","label":"Tricks","value":2}]}}}}}"#,
+            )
+            .unwrap(),
+        });
+        watch.turn = Some(turn);
+        let previewed = watch.shown().expect("a table");
         assert_eq!(
-            counts(&table, &appearances, 1),
-            "",
-            "a seat the view counts nothing for"
+            counts("g", previewed, &appearances, 2),
+            "Tricks 2  ·  Points -9"
         );
         table.info.id = "other".into();
-        assert_eq!(counts(&table, &appearances, 2), "", "a game with no look");
+        assert_eq!(shown(&table, 2), "", "a game with no look");
     }
 
     /// A detail of kind `seat` reads as its label, the seat's dots and the seat's label; one of a
