@@ -69,11 +69,21 @@ zstandard (KTX2) and tomllib. Nothing is installed into it.
 | `piece_previews` | `target/asset-previews/{chess,checkers,tak,blooms,fendo,cards-dice,discs,rigged,…}.png`, not shipped | Cycles, each piece made as its step makes it, in the materials its appearance file gives it (the card, the die and the disc in their generic look, `src/look.rs`, with two of the usual deck's faces); `rigged`, a sheet of the rigged pawn bound to its skeleton: at rest, then each animation at its start, its middle and its peak (the key furthest from rest), each labelled with its animation and frame; `PIECE_VIEWS=chess,tak` renders only those |
 | `garden_previews` | `target/asset-previews/garden-*.png`, not shipped | Cycles, the garden from the client's camera at a few places, and from high above (`GARDEN_VIEWS=garden-seat,garden-plan` renders only those) |
 
-The sounds (`sounds/{tick,thump,key,tock,cheer,groan}.ogg`) are not Blender's: `python3
+The sounds (`sounds/{tick,thump,key,tock,cheer,groan,roll,rise,taken}.ogg`) are not Blender's: `python3
 assets-src/sounds/sounds.py`, on the host, synthesises them (wood's modes, decaying sine waves
-over a burst of noise; a crowd as a score of voices, each a buzz through a vowel's formants, with
+over a burst of noise; a breath of air as noise through a filter that opens and closes; a crowd
+as a score of voices, each a buzz through a vowel's formants, with
 applause and a little of a hall; with Python's standard library) and encodes them as Ogg Vorbis with
 ffmpeg, bit-exactly, so the same script makes the same files.
+
+The places' ambience (`sounds/ambience/{garden,sanctum}.ogg`) is recorded, not synthesised:
+`python3 assets-src/sounds/ambience.py`, on the host, fetches the CC0 recordings that
+`sources.toml` lists under `sounds/` (Freesound's own Ogg of each, checked by SHA-256), cuts a
+stretch of each, filters it with ffmpeg (farther off, its loudest moments held down), mixes them
+at their levels and crossfades the mix's last seconds into its first, so it loops with no seam.
+Mono Ogg Vorbis at 32 kHz, a few hundred kilobytes each. Its levels and its seam are printed, and
+`ambience::tests` checks them as the client decodes it; nobody but a person can say how it
+sounds.
 
 How the client reads them:
 

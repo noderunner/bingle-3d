@@ -354,7 +354,8 @@ A game's own rules and its players' words keep their terms.
 - `src/environment.rs`: where the table stands, as data (`assets/environments/<id>.toml`): the
   plain table in a dim room (`room`), and places modelled by the pipeline (`garden`, `sanctum`).
   Its sun, its sky's light, mist, exposure, the camera's reach, cushions, lamps beside the sun
-  (`Lamp`: a flame, or a spot whose pool the board lies in, `flicker` and `flames`), and the
+  (`Lamp`: a flame, or a spot whose pool the board lies in, `flicker` and `flames`), its
+  `ambience` (a loop of the place's sound, `src/ambience.rs`), and the
   materials its model's parts are named for. The place the table is in (`Chosen`), and the
   player's own choice (`Own`; stopgap buttons in `src/environment_choice.rs`, kept as
   `environment` in `config.toml`), which the server knows nothing of. Until the player chooses,
@@ -792,11 +793,21 @@ A game's own rules and its players' words keep their terms.
   picked by its members: `choices`, `click`, no Bevy in them; those chosen so far are
   `Picked`, kept by the client).
 - `src/sounds.rs`: the sounds a seat makes as it plays (a piece picked up, set down or
-  captured, the move sent, the game won or lost), the same for every game (`Cue::default_file`) unless its
-  appearance gives others (`[sounds]`). `cues` and `ended`
-  read them from the turn's and the table's changes, with no Bevy in them; a carried piece sounds as it lands (`hand.rs`). The files are synthesised
+  captured, the move sent, the game won or lost) and the game's big moments (a piece taken off
+  the board where no tray keeps it, a battle's die landing, a piece rising out of a portal), the
+  same for every game (`Cue::default_file`) unless its
+  appearance gives others (`[sounds]`). `cues`, `taken` and `ended`
+  read them from the turn's and the table's changes, with no Bevy in them; a carried piece sounds as it lands (`hand.rs`), a die as it lands (`battle.rs`), a piece as it starts up out of a portal (`board::rise_pieces`). The files are synthesised
   by `assets-src/sounds/sounds.py` (Python's standard library and ffmpeg, on the host), never
   recorded. `--no-audio-devices` leaves Bevy's audio out, so no speaker is opened.
+- `src/ambience.rs`: a place's ambience, the environment's `ambience`: a quiet loop played
+  for as long as the table stands there, crossfaded as the place changes (`step`, `FADE`), at
+  the player's level (*Settings*' *Ambience*, `Level`: off, quiet, on; `ambience` in
+  `config.toml`, quiet by default). The loops are cut by `assets-src/sounds/ambience.py` from
+  CC0 recordings listed in `assets-src/sources.toml` (fetched and checked by SHA-256 as the
+  scanned textures are), each crossfaded into its own start so it has no seam, about -35 dBFS
+  RMS with its peaks under -20: well under the effects. A test decodes each as the client does
+  and checks its seam and its level. **An agent cannot listen: measure, and ask for a listen.**
 - `src/props.rs`: a playing card, a die, and a two-sided disc and its ring, as the pipeline
   makes them: a model's parts by name (a card's `face`, `back` and `edge`; a disc's `light` and
   `dark`; a ring's `piece` and `trim`), a card turned over, a die turned to show a number, a disc showing either side,

@@ -424,3 +424,39 @@ sha256 = "50b7486187a39cf92bdd27f2723b45d048458dae8eca20723f447bbfe7057b8c"
 asset = "Medieval Blocks 03"
 page = "https://polyhaven.com/a/medieval_blocks_03"
 by = "Rob Tuytel"
+
+# Recordings, from Freesound, all CC0: the places' ambience (`assets-src/sounds/ambience.py`).
+# Each is the site's own encoding of the recording to listen to (its high-quality preview, Ogg
+# Vorbis), which it serves without signing in; good enough for a loop played quietly.
+
+[[source]]
+file = "sounds/campfire_01.ogg"
+url = "https://cdn.freesound.org/previews/729/729395_12863902-hq.ogg"
+sha256 = "1b63617e3e545e3683a96ba770a5a13ef4445e07e5dcae31a53cce46d361ad28"
+asset = "Campfire 01"
+page = "https://freesound.org/people/HECKFRICKER/sounds/729395/"
+by = "HECKFRICKER"
+
+[[source]]
+file = "sounds/low_wind_indoor.ogg"
+url = "https://cdn.freesound.org/previews/815/815100_2247456-hq.ogg"
+sha256 = "f23ab04a9290ec316ba61220f5cb51e03a0e922422b836c88cfcc93b279a0e24"
+asset = "Low Wind Howling Indoor"
+page = "https://freesound.org/people/Kinoton/sounds/815100/"
+by = "Kinoton"
+
+[[source]]
+file = "sounds/quiet_forest_single_bird.ogg"
+url = "https://cdn.freesound.org/previews/730/730301_12863902-hq.ogg"
+sha256 = "08437378dd72ae7a43d46d54aa7338b8b0730cd310d8c2b2074005cff6c307d7"
+asset = "Quiet Forest, Single Bird"
+page = "https://freesound.org/people/HECKFRICKER/sounds/730301/"
+by = "HECKFRICKER"
+
+[[source]]
+file = "sounds/water_stream_small_trickle.ogg"
+url = "https://cdn.freesound.org/previews/637/637977_612689-hq.ogg"
+sha256 = "e4624089dfc0c39778a77d61c59cb5c2a696b7cc2d4ce8591b02f3f2b8f1c7c1"
+asset = "water stream small trickle"
+page = "https://freesound.org/people/kyles/sounds/637977/"
+by = "kyles"

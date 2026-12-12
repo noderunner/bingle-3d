@@ -83,6 +83,10 @@ pub struct Config {
     /// How fast moves that arrive together are shown: `off`, `fast`, `normal` or `slow`
     /// (`pace.rs`); `normal` when there is none.
     pub move_pace: Option<String>,
+    /// How loud the place's ambience is: `off`, `quiet` or `on` (`ambience.rs`); `quiet` when
+    /// there is none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ambience: Option<String>,
     /// The display rate to ask a headset for, in Hz (72, 90, 120…), where its runtime lets the
     /// client choose; the runtime's own when there is none.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -318,6 +322,15 @@ impl Store {
             return Ok(());
         }
         self.config.move_pace = Some(pace.to_string());
+        self.save_config()
+    }
+
+    /// Remembers how loud the place's ambience is (`ambience.rs`).
+    pub fn remember_ambience(&mut self, level: &str) -> io::Result<()> {
+        if self.config.ambience.as_deref() == Some(level) {
+            return Ok(());
+        }
+        self.config.ambience = Some(level.to_string());
         self.save_config()
     }
 

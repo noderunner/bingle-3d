@@ -105,7 +105,9 @@ shoots). In a game where each turn is one stone placed (Go, Hex and the like), a
 over your bowl, and a click carries it where you play. Whatever you take up waits over where
 it came from, and the pointer stays a hand. Picking up,
 setting down and playing each make a sound, in every game, and a crowd cheers when
-you win and groans when you lose (none with `--no-audio-devices`). A choice that is not a cell, such as
+you win and groans when you lose (none with `--no-audio-devices`); so do a piece taken off the
+board, each of a battle's dice as it lands, and a piece rising out of a portal, softly, and a
+game's look may give any of them a sound of its own. A choice that is not a cell, such as
 swapping sides in Hex, is a button on the panel. The client only offers what the server lists as legal, and sends
 the move by its notation. *Watch* on a game of your own in the list (one you left) takes your seat
 again.
@@ -225,6 +227,12 @@ rocks on moss, a pond and a maple in autumn, with a cushion for each seat of the
 and moonlight through a high window. The choice is kept (`environment` in `config.toml`);
 `--environment garden` chooses for one run. Until you choose, a game's look may suggest a place,
 where that game is shown.
+
+A place sounds like itself, quietly, under the game: the garden's still air with a bird now and
+then and its thread of water, the sanctum's brazier and the wind in its vault; the plain table is
+silent. Each is a loop cut from CC0 recordings, crossfaded as the place changes. *Settings,
+Ambience* goes round *Quiet* (the default), *On* and *Off* (`ambience` in `config.toml`: `off`,
+`quiet` or `on`).
 
 ```sh
 cargo run -- --environment garden --play-bot go-9x9

@@ -21,6 +21,7 @@ use bevy::prelude::*;
 
 use crate::board::CellShape;
 use crate::look;
+use crate::net::api::{Counter, GameInfo};
 use crate::slab::{self, Rim};
 
 /// How high a tray stands, the space between it and the board, the wood round its squares (of
@@ -35,6 +36,18 @@ const ONE_ROW: usize = 10;
 pub const SIZE: f32 = 0.75;
 /// The most squares a tray is made with: a count wanted beyond it is not shown as a tray.
 pub const MOST: u32 = 100;
+
+/// The number a tray counts, in a game that counts what each seat captures up to a number a
+/// tray can show.
+pub fn counter(info: &GameInfo) -> Option<&Counter> {
+    info.counters.iter().find(|c| c.max > 0 && c.max <= MOST)
+}
+
+/// Whether pieces taken off the board are carried to a seat's tray (and sound as they land
+/// there): where a tray counts them, or the game's look keeps a score with them (`score`).
+pub fn kept(info: &GameInfo, score: bool) -> bool {
+    score || counter(info).is_some()
+}
 
 /// How many squares across and how many rows a tray of `n` has: wide and shallow, one row of
 /// up to ten, and two rows for more, the second one short when `n` is odd (15 is 8 by 2, 20 is

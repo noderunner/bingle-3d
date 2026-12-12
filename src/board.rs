@@ -103,6 +103,7 @@ impl Plugin for BoardPlugin {
                 ),
             )
             .add_message::<BoardBuilt>()
+            .add_message::<crate::sounds::Cue>()
             // After everything that makes or changes a piece, and before where its parts are
             // drawn is worked out, so a piece is never seen undressed.
             .add_systems(
@@ -3946,12 +3947,7 @@ fn build_board(
     // capture its win wants; or, for a game whose look keeps a score with the seats' own pieces,
     // a dot for each point on the margin at each seat's right hand.
     let score = tools.look.and_then(|l| l.score.as_ref());
-    let counter = table
-        .info
-        .counters
-        .iter()
-        .find(|c| c.max > 0 && c.max <= trays::MOST)
-        .filter(|_| score.is_none());
+    let counter = trays::counter(&table.info).filter(|_| score.is_none());
     let tray_size = match score {
         Some(_) => 1.0,
         None => tools.look.and_then(|l| l.trays.size).unwrap_or(trays::SIZE),
@@ -9197,8 +9193,9 @@ fn pass_pieces(
 }
 
 /// Raises each piece rising out of a portal (`Rising`) as its emergence says, playing its
-/// `rises` as it starts up, and lays it where it lies once it is done, or at once when another
-/// move has been played since it began.
+/// `rises` as it starts up, with its sound (`Cue::Rise`), and lays it where it lies once it is
+/// done, or at once when another move has been played since it began.
+#[allow(clippy::type_complexity)]
 fn rise_pieces(
     mut commands: Commands,
     time: Res<Time>,
@@ -9212,6 +9209,7 @@ fn rise_pieces(
         &mut Visibility,
         &Mesh3d,
     )>,
+    mut cues: MessageWriter<crate::sounds::Cue>,
 ) {
     let seq = watch.table.as_ref().map(|t| t.state.move_seq);
     let still = graphics.is_some_and(|g| g.still_pieces);
@@ -9233,6 +9231,7 @@ fn rise_pieces(
         }
         if matches!(stage, portal::Stage::Rising(_)) && !rising.started {
             rising.started = true;
+            cues.write(crate::sounds::Cue::Rise);
             if !still && rigs.has_moment(mesh.id(), rig::RISES) {
                 commands.entity(entity).insert(rig::Play(rig::RISES.into()));
             }
