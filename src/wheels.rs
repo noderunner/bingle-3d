@@ -227,8 +227,11 @@ fn follow(
         .unwrap_or(colors::TEXT);
     let wanted = Spread {
         who: WHO,
+        // What the turn asks, of the move being built once something is chosen (the game
+        // panel's words).
         title: table
-            .and_then(|t| t.state.state.impulse_words())
+            .and(watching.shown())
+            .and_then(|p| p.impulse_words())
             .unwrap_or_default()
             .to_string(),
         items: shown

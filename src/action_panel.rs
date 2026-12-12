@@ -48,7 +48,7 @@ use crate::browser::colors;
 use crate::fonts::UiFonts;
 use crate::game_panel::{self, choice_label};
 use crate::hud::{BOTTOM_LINE_AT, BottomLine, BottomRight};
-use crate::net::api::{ActionDef, GameInfo, Gesture, LegalSelection};
+use crate::net::api::{ActionDef, GameInfo, Gesture, LegalSelection, Position};
 use crate::net::{Net, WatchStatus};
 use crate::play::{self, Outcome, Stage, Turn};
 use crate::sounds::Cue;
@@ -346,6 +346,12 @@ pub fn shown(
 pub const SUBMIT: &str = "Submit";
 const SUBMIT_HINT: &str = "Ends your turn and sends your move (Enter).";
 
+/// The position the panel reads its choices' words and costs from: the server's preview of the
+/// move being built once something is chosen (a cost paid, a phase begun), else the game's.
+fn read_from<'a>(game: &'a Position, turn: Option<&'a Turn>) -> &'a Position {
+    turn.and_then(Turn::preview).unwrap_or(game)
+}
+
 /// Gives each slot shown what its choice costs now (`cost`, by the choice's value: a choice's
 /// own, or the one an icon makes by itself) and its card's note: the cost in `cost_words`
 /// (`{}` the number), then what the view says of the piece it stands for (`facts`), each a
@@ -553,9 +559,9 @@ fn rebuild(
                 .piece_picture(game, piece, &color)
                 .map(str::to_string)
         };
-        let words = |value: &str| table.state.state.choice_words(value).map(str::to_string);
+        let position = read_from(&table.state.state, turn);
+        let words = |value: &str| position.choice_words(value).map(str::to_string);
         let mut shown = shown(look, &table.info, turn, opened.icon, &picture, &words);
-        let position = &table.state.state;
         let cost = |value: &str| {
             let map = &look.costs.as_ref()?.view;
             position.view_number(map, value)
@@ -1005,6 +1011,43 @@ mod tests {
         assert_eq!(last.key, Key::Submit);
         // Nobody's turn here: no Submit.
         assert!(!labels(&show(None, None).slots).contains(&SUBMIT));
+    }
+
+    #[test]
+    fn the_panel_reads_the_position_the_move_being_built_leaves_once_something_is_chosen() {
+        let game: Position =
+            serde_json::from_value(serde_json::json!({"ext": {"view": {"costs": {"x": 1}}}}))
+                .unwrap();
+        let preview: Position =
+            serde_json::from_value(serde_json::json!({"ext": {"view": {"costs": {"x": 9}}}}))
+                .unwrap();
+        let mut turn = Turn::new(1);
+        turn.answered(Selections {
+            seat: 1,
+            ply: 0,
+            made: vec![],
+            options: vec![
+                sel("pay", None, vec![act("pay")]),
+                sel("pass", None, vec![act("pass")]),
+            ],
+            complete: false,
+            may_end: false,
+            state: None,
+        });
+        assert!(std::ptr::eq(read_from(&game, Some(&turn)), &game));
+        assert!(std::ptr::eq(read_from(&game, None), &game));
+        turn.gesture(&act("pay"));
+        turn.answered(Selections {
+            seat: 1,
+            ply: 0,
+            made: vec!["pay".into()],
+            options: vec![sel("x", None, vec![act("x")])],
+            complete: false,
+            may_end: false,
+            state: Some(preview),
+        });
+        let read = read_from(&game, Some(&turn));
+        assert_eq!(read.view_number("costs", "x"), Some(9));
     }
 
     #[test]

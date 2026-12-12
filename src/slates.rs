@@ -220,8 +220,11 @@ fn offer(
         .unwrap_or(colors::TEXT);
     let wanted = Spread {
         who: OFFERED,
+        // What the turn asks, of the move being built once something is chosen (the game
+        // panel's words).
         title: table
-            .and_then(|t| t.state.state.impulse_words())
+            .and(watching.shown())
+            .and_then(|p| p.impulse_words())
             .unwrap_or_default()
             .to_string(),
         items: now
@@ -617,6 +620,37 @@ mod tests {
         app.update();
         assert_eq!(shown(&mut app), (Display::None, 0));
         assert_eq!(*app.world().resource::<Shown>(), Shown::Nothing);
+    }
+
+    #[test]
+    fn the_tablets_offered_once_something_is_chosen_are_headed_by_what_the_preview_asks() {
+        let mut app = app();
+        let mut watch = watching(both());
+        let mut turn = turn(vec![sel("pay", &[("action", "pay")])]);
+        let pay = Gesture {
+            kind: "action".into(),
+            value: "pay".into(),
+        };
+        // The one choice is made for the player, or by this click.
+        turn.gesture(&pay);
+        assert_eq!(turn.stage, crate::play::Stage::Asking);
+        let mut preview = position();
+        preview.ext["view"]["impulse"] = "Choose a tablet.".into();
+        turn.answered(Selections {
+            seat: 2,
+            ply: 1,
+            made: vec!["pay".into()],
+            options: both(),
+            complete: false,
+            may_end: false,
+            state: Some(preview),
+        });
+        watch.turn = Some(turn);
+        *app.world_mut().resource_mut::<WatchStatus>() = watch;
+        app.update();
+        let open = app.world().resource::<Open>().0.clone().unwrap();
+        assert_eq!(open.who, OFFERED);
+        assert_eq!(open.title, "Choose a tablet.");
     }
 
     #[test]
