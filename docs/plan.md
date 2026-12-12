@@ -2748,6 +2748,27 @@ round, and on to the end through the API. Nothing here knows any game.
   clicked on its base or body, not its wings (Bevy's ray cast, as the supply's was); the
   game's panel counts the position's numbers, not the preview's.
 
+### A track round a corner (2026-12-12)
+
+A track along one side read as a ruler laid by the board. A look's `[track] corner` (format 39)
+turns it round one of the slab's corners: some spaces up one side, on round the corner in an arc
+about it (half the margin out, as the slab's own edge is rounded there), and the rest along the
+next side, each space the same distance from the last as the crow flies, so the arc is spaced as
+the straights are
+(`track::round_corner`). The corner is the one with the most room either side that what lies
+round the emblems leaves free up to it, the far one first, then the left; the row is centred on
+the corner's middle, pushed along where one side is too short, smaller where the whole is, and
+each space keeps its gap from what lies in the margin there, which neither side sees. With no
+free corner it lies along a side as before. The numbers still read from the player's side.
+
+The slab's top round the spaces had gaps in it: two things wrong in what cuts it. The spaces'
+rounded lips could meet where the stone between them was thin (the lip is now at most four
+tenths of it, `track::lip`), and the cut joining a hole to the outline was let through a short
+edge of a neighbour's lip, since whether two edges crossed was measured as a product of areas
+(`slab::crosses` now measures distances), which left the ear clipping stuck short of the end.
+
+- **Not done**: a row round more than one corner; numbers turned to follow the row.
+
 ### After that
 
 - The rest of a game: clocks, undo and take-back requests, draw offers, replay by itself and analysis;

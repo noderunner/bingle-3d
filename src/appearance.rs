@@ -132,7 +132,8 @@
 //!   a piece lying in it (`end`);
 //!   a marker, a dark beacon in its `marker` paint rising round the space the view says
 //!   (`at`); each space `size` across, `gap` apart and `sunk` deep. What lies beside each seat's
-//!   emblem keeps it clear as far along its side as `[emblems] reach` says.
+//!   emblem keeps it clear as far along its side as `[emblems] reach` says. With `corner`, the
+//!   row turns one of the margin's corners in an arc, where one is free.
 //! - `wheels`: a choice among orders the seats may play in, shown as a wheel for each
 //!   (`wheels.rs`): `order`, the view's map of the orders, by the choice's value; for each of
 //!   the `choices` its `base`, a piece of this file, and the `way` its order runs round it;
@@ -256,7 +257,8 @@ use crate::net::api::SeatDef;
 /// - 37: `[environment] suggests` (2026-12-12): a client that reads only 36 would refuse the key.
 /// - 38: `[sounds] roll`, `rise` and `taken` (2026-12-12): a client that reads only 37 would
 ///   refuse the keys.
-pub const FORMAT: u32 = 38;
+/// - 39: `[track] corner` (2026-12-12): a client that reads only 38 would refuse the key.
+pub const FORMAT: u32 = 39;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -1054,6 +1056,11 @@ pub struct TrackLook {
     /// The marker's paint: a shadow of a seat's light in it (a dark `highlight::Beacon`), round
     /// the space and rising from it.
     pub marker: [f32; 3],
+    /// Whether the row turns one of the margin's corners (format 39): some spaces along one
+    /// side, on round the corner in an arc, the rest along the next, where a corner is free;
+    /// along one side where none is, as without.
+    #[serde(default)]
+    pub corner: bool,
 }
 
 /// The largest a track's space may be, and the deepest.
@@ -5228,10 +5235,12 @@ mod tests {
             ink = [0.2, 0.24, 0.42]
             rim = [0.8, 0.77, 0.68]
             marker = [0.0, 0.0, 0.0]
+            corner = true
             "#,
         )
         .unwrap();
         assert!(look.problems().is_empty(), "{:?}", look.problems());
+        assert!(look.track.as_ref().unwrap().corner);
         assert_eq!(look.emblems.as_ref().unwrap().reach, Some([-0.078, 0.066]));
         let track = look.track.as_ref().unwrap();
         assert_eq!(
@@ -5265,6 +5274,8 @@ mod tests {
             "#,
         )
         .unwrap();
+        // Along one side unless the look says.
+        assert!(!wrong.track.as_ref().unwrap().corner);
         let problems = wrong.problems();
         for said in [
             "emblems: reach is to the left (no more than 0) and the right (no less), within a metre",

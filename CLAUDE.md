@@ -628,7 +628,9 @@ A game's own rules and its players' words keep their terms.
   and one more past them with the look's `end` piece lying in it. `row` finds where: along a
   side of the margin, in the longest stretch what lies round the seats' emblems leaves free
   (as far along its side as `[emblems] reach` says, else the base), the far side first, the
-  first space at the left as the player's side sees it, smaller where it must be. The board
+  first space at the left as the player's side sees it, smaller where it must be; with the
+  look's `corner` (format 39), round the corner with the most room, in an arc about it, each
+  space as far from the last (`round_corner`), along a side where no corner is free. The board
   lays it (`board::lay_track`) last, then the slab's top, cut round its spaces and the
   picture's hollow (`slab::top_with_holes`, ear clipping); `mark` puts the marker, a dark
   `highlight::Beacon` in the look's paint, on the `Space` the view says. Nothing of it is

@@ -4961,8 +4961,6 @@ const TRACK_CORNERS: usize = 32;
 /// in the last fills across.
 const TRACK_FIGURES: f32 = 0.85;
 const TRACK_END_FILLS: f32 = 0.78;
-/// The most a track's space's lip is rounded, against the space's width.
-const TRACK_LIP: f32 = 0.12;
 
 /// Lays a track in the board's margin (`track.rs`), `margin` wide round the board, where what
 /// lies round the seats' emblems (`taken`) leaves room: under `root`, each space's walls and
@@ -4982,16 +4980,21 @@ fn lay_track(
     wood: &Handle<StandardMaterial>,
 ) -> Vec<Vec<Vec2>> {
     use crate::track::{Row, Space, Track};
-    let Some(Row { centres, size }) = crate::track::row(
+    let Some(row) = crate::track::row(
         &kit.edge,
         margin,
         taken,
         numbers.len() + 1,
         said.size * kit.scale,
         said.gap * kit.scale,
+        said.corner,
     ) else {
         return Vec::new();
     };
+    // Each space's lip rounded as the slab's edges are, no more than its size and the stone
+    // between two allow.
+    let lip = crate::track::lip(&row, tools.look.and_then(|l| l.board.round).unwrap_or(0.0));
+    let Row { centres, size } = row;
     let floor = BOARD_HEIGHT - (said.sunk * kit.scale).min(BOARD_HEIGHT * 0.9);
     let [r, g, b] = said.marker;
     let node = commands
@@ -5018,12 +5021,6 @@ fn lay_track(
         .end
         .as_ref()
         .and_then(|id| Some((id, kit.pieces.get(id)?)));
-    // Each space's lip rounded as the slab's edges are, no more than its size allows.
-    let lip = tools
-        .look
-        .and_then(|l| l.board.round)
-        .unwrap_or(0.0)
-        .min(size * TRACK_LIP);
     let mut holes = Vec::new();
     for (k, centre) in centres.into_iter().enumerate() {
         let round = slab::circle(centre, size / 2.0, TRACK_CORNERS);
