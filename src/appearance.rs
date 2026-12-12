@@ -2039,10 +2039,11 @@ pub struct PieceLook {
     /// For a piece whose model has a skeleton (`rig.rs`): which of its model's animations plays
     /// at which moment, by the animation's name in the file. The client's own moments are
     /// `stands` (goes round while it stands), `arrives` (once, when it is put on the board),
-    /// `moves` (once, when it moves), `taken` (once, as it is carried off), `rises` (once, as
-    /// it rises out of a portal: `rises` below) and `calls` (once, when a piece of its color
-    /// rises out of a portal where it stands); any other is an action of the game, by its id,
-    /// played once when a move does it (a "devour").
+    /// `moves` (once, when it moves), `taken` (once, as it is carried off, or taken off the
+    /// table, before it goes), `rises` (once, as it rises out of a portal: `rises` below),
+    /// `calls` (once, when a piece of its color rises out of a portal where it stands) and
+    /// `fights` (once, where a battle's dice are thrown, `[battle]`); any other is an action of
+    /// the game, by its id, played once when a move does it (a "devour").
     #[serde(default)]
     pub clips: BTreeMap<String, String>,
     /// The actions, by id, that put this piece on the board by a portal (`board::Rising`): a

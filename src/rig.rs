@@ -57,8 +57,11 @@ pub const CALLS: &str = "calls";
 /// or goes back.
 pub const OFFERS: &str = "offers";
 pub const OFFERED: &str = "offered";
-pub const OWN_MOMENTS: [&str; 9] = [
-    STANDS, ARRIVES, MOVES, TAKEN, TURNS, RISES, CALLS, OFFERS, OFFERED,
+/// A piece where a battle is fought (`[battle]`, `battle.rs`), as its dice are thrown: every
+/// piece there that has a clip for it, whoever's.
+pub const FIGHTS: &str = "fights";
+pub const OWN_MOMENTS: [&str; 10] = [
+    STANDS, ARRIVES, MOVES, TAKEN, TURNS, RISES, CALLS, OFFERS, OFFERED, FIGHTS,
 ];
 
 /// How long a piece takes to go from one clip to the next (#176): into a moment, from one into
@@ -142,12 +145,15 @@ pub fn clip_problems(model: &str, clips: &BTreeMap<String, String>, die: bool) -
     out
 }
 
-/// A piece on the board as moments are chosen among: where it is, its kind and its color.
+/// A piece on the board as moments are chosen among: where it is, its kind and its color, and
+/// its place in its position's list (`board::PieceAt::layer`: in a crowd, the last of those it
+/// stands for).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OnBoard<'a> {
     pub cell: &'a str,
     pub kind: &'a str,
     pub color: &'a str,
+    pub layer: usize,
 }
 
 /// Which pieces play which moment for a selection played (`Played`), by their places in
@@ -157,7 +163,8 @@ pub struct OnBoard<'a> {
 ///   names, where it went (`to`, or `from` when it went nowhere); if none there has it (an action
 ///   that names no piece, as Devour), on each of the acting seat's pieces that has it.
 /// - Otherwise the piece where the selection went plays `moves`, if it came from somewhere
-///   else, or `arrives`, if it came from nowhere (a placement).
+///   else, or `arrives`, if it came from nowhere (a placement): the one it put there, the last
+///   of its kind and color there, not those that stood there already.
 pub fn moments(
     played: &Played,
     pieces: &[OnBoard],
@@ -205,7 +212,9 @@ pub fn moments(
             let p = &pieces[i];
             p.cell == played.to && kind_ok(p) && color_ok(p) && has(i, moment)
         })
+        .max_by_key(|&i| pieces[i].layer)
         .map(|i| (i, moment.to_string()))
+        .into_iter()
         .collect()
 }
 
@@ -371,6 +380,17 @@ impl Rigs {
         self.of
             .get(&mesh)
             .is_some_and(|rig| rig.clips.iter().any(|(m, _)| m == moment))
+    }
+
+    /// How long a rigged kind's clip for a moment is, in seconds, once it is read: none for a
+    /// kind with no clip for it, or before.
+    pub fn length(
+        &self,
+        mesh: AssetId<Mesh>,
+        moment: &str,
+        clips: &Assets<AnimationClip>,
+    ) -> Option<f32> {
+        self.of.get(&mesh)?.length(moment, clips)
     }
 }
 
@@ -738,26 +758,50 @@ mod tests {
                 cell: "ocean",
                 kind: "cthulhu",
                 color: "green",
+                layer: 0,
             },
             OnBoard {
                 cell: "ocean",
                 kind: "cultist",
                 color: "green",
+                layer: 1,
             },
             OnBoard {
                 cell: "arctic",
                 kind: "cultist",
                 color: "green",
+                layer: 0,
             },
             OnBoard {
                 cell: "arctic",
                 kind: "cultist",
                 color: "red",
+                layer: 1,
             },
             OnBoard {
                 cell: "europe",
                 kind: "cthulhu",
                 color: "red",
+                layer: 0,
+            },
+            // A crowd: three alike, the last put there the last in the position's list.
+            OnBoard {
+                cell: "field",
+                kind: "pawn",
+                color: "red",
+                layer: 2,
+            },
+            OnBoard {
+                cell: "field",
+                kind: "pawn",
+                color: "red",
+                layer: 0,
+            },
+            OnBoard {
+                cell: "field",
+                kind: "pawn",
+                color: "red",
+                layer: 1,
             },
         ];
         // Every kind has the client's own moments; Cthulhu has a `devour` as well.
@@ -782,6 +826,15 @@ mod tests {
         assert_eq!(
             m(&played("place", "cultist", "red", "", "arctic")),
             [(3, ARRIVES.to_string())]
+        );
+        // Of several alike where it went, only the one it put there: the last.
+        assert_eq!(
+            m(&played("place", "pawn", "red", "", "field")),
+            [(5, ARRIVES.to_string())]
+        );
+        assert_eq!(
+            m(&played("move", "pawn", "red", "arctic", "field")),
+            [(5, MOVES.to_string())]
         );
         // An action a look names, on the piece it names...
         assert_eq!(
