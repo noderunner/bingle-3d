@@ -17,6 +17,9 @@
 //!   a row of its own, in its seat's paint, each tumbling down to show the face it rolled,
 //!   with a ring under it in the card's color of what the face means; each sounds as it lands
 //!   (`sounds::Cue::Roll`).
+//! - **It reads the move being built**: once this client's seat has chosen something towards
+//!   its move (a hit assigned), the server's preview of it (`Turn::preview`), as the move after
+//!   the game's ([`source`]), so the card is on to what the panel then asks for.
 //! - **Once the battle is over** the card and the dice stay for the position it ended in and
 //!   are gone with the next move. A battle over before this client saw it is not shown.
 //!
@@ -36,6 +39,8 @@ use crate::fonts::UiFonts;
 use crate::game_panel;
 use crate::look;
 use crate::net::WatchStatus;
+use crate::net::api::Position;
+use crate::play::Turn;
 use crate::props;
 use crate::sounds::Cue;
 use crate::table::{Said, Table};
@@ -310,6 +315,17 @@ fn dice_of(battle: &Battle) -> Vec<Vec<u8>> {
     battle.sides.iter().map(|s| s.dice.clone()).collect()
 }
 
+/// The position the battle is read from, and the move it stands after: the server's preview of
+/// the move being built for this client's seat, once something is chosen (a kill assigned: the
+/// battle is on to the pains), as the move after the game's; else the game's own. Never while an
+/// earlier position is looked at.
+fn source<'a>(table: &'a Table, turn: Option<&'a Turn>) -> (&'a Position, u64) {
+    let seq = table.state.move_seq;
+    turn.filter(|t| t.asked_at == seq && table.looked_at().is_none())
+        .and_then(Turn::preview)
+        .map_or((&table.state.state, seq), |after| (after, seq + 1))
+}
+
 /// The battle look of the game watched.
 fn look_of<'a>(appearances: &'a Appearances, table: &Table) -> Option<&'a BattleLook> {
     appearances.for_game(&table.info.id)?.battle.as_ref()
@@ -330,11 +346,12 @@ fn follow(
     let Some(look) = look_of(&appearances, table) else {
         return;
     };
-    let battle = read(&table.state.state.ext, look);
+    let (position, seq) = source(table, watching.turn.as_ref());
+    let battle = read(&position.ext, look);
     // Its clock moves every frame; only what is shown changing is a change.
     let changed = followed.bypass_change_detection().update(
         &table.room_code,
-        table.state.move_seq,
+        seq,
         battle,
         look,
         time.elapsed_secs_f64(),
@@ -975,6 +992,115 @@ mod tests {
         assert_eq!(f.shown, 3, "one part");
         f.update("R", 3, Some(over), &look, 60.0 + 2.0 * STEP);
         assert_eq!(f.shown, 4);
+    }
+
+    /// A game whose position is `ext`, at move 5.
+    fn table(ext: serde_json::Value) -> Table {
+        let info = json!({
+            "id": "made-up", "name": "A game of fights",
+            "seats": [{"seat": 1, "color": "red", "label": "Red"},
+                      {"seat": 2, "color": "blue", "label": "Blue"}],
+            "board": {"kind": "grid", "positions": [{"id": "hill", "x": 0, "y": 0}]}
+        });
+        let state = json!({
+            "state": {"cells": {}, "ext": ext},
+            "status": "active", "move_seq": 5, "impulse_seat": 2
+        });
+        let game = json!({"game_def_id": "made-up", "status": "active", "seats": []});
+        Table::new(crate::net::session::Opened {
+            room_code: "R".into(),
+            info: serde_json::from_value(info).unwrap(),
+            game: serde_json::from_value(game).unwrap(),
+            state: serde_json::from_value(state).unwrap(),
+            bots: vec![],
+        })
+    }
+
+    /// Once a hit is assigned in the move being built, the card is on to what the server's
+    /// preview says the battle is at, and stays with it when the move is played.
+    #[test]
+    fn the_card_follows_the_move_being_built() {
+        use crate::net::api::{Gesture, LegalSelection, Selections};
+        let look = look();
+        let game = table(ext("hits", false, [&[6], &[4]]));
+        let mut turn = Turn::new(5);
+        let hit = LegalSelection {
+            notation: "hit:man".into(),
+            action: "hit".into(),
+            piece: Some("man".into()),
+            gestures: vec![Gesture {
+                kind: "piece".into(),
+                value: "man".into(),
+            }],
+            ..Default::default()
+        };
+        turn.answered(Selections {
+            seat: 2,
+            ply: 5,
+            made: vec![],
+            options: vec![hit.clone()],
+            complete: false,
+            may_end: false,
+            state: None,
+        });
+        // Nothing chosen: the game's own position.
+        let (position, seq) = source(&game, Some(&turn));
+        assert_eq!(
+            (read(&position.ext, &look).unwrap().part, seq),
+            (Some("hits".into()), 5)
+        );
+        let mut f = Follow::default();
+        f.update("R", seq, read(&position.ext, &look), &look, 0.0);
+        assert_eq!(f.shown, 2);
+        // The hit assigned: the preview's battle, as the move after this one.
+        turn.gesture(&hit.gestures[0]);
+        let after = ext("away", false, [&[6], &[4]]);
+        turn.answered(Selections {
+            seat: 2,
+            ply: 5,
+            made: vec!["hit:man".into()],
+            options: vec![],
+            complete: true,
+            may_end: false,
+            state: Some(serde_json::from_value(json!({"cells": {}, "ext": after})).unwrap()),
+        });
+        let (position, seq) = source(&game, Some(&turn));
+        assert_eq!(seq, 6);
+        let previewed = read(&position.ext, &look);
+        assert_eq!(previewed.as_ref().unwrap().part.as_deref(), Some("away"));
+        f.update("R", seq, previewed.clone(), &look, 1.0);
+        f.update("R", seq, previewed.clone(), &look, 1.0 + STEP);
+        f.update("R", seq, previewed.clone(), &look, 1.0 + 2.0 * STEP);
+        assert_eq!(
+            f.shown, 4,
+            "on to the part the preview is at, one at a time"
+        );
+        assert!(f.visible);
+        // A turn for an earlier move is not read.
+        let mut stale = turn.clone();
+        stale.asked_at = 4;
+        assert_eq!(source(&game, Some(&stale)).1, 5);
+        // The move played: the game's position is the preview's, and nothing starts again.
+        f.update("R", 6, previewed, &look, 5.0);
+        assert_eq!((f.shown, f.visible), (4, true));
+    }
+
+    /// A battle the move being built ends stays for the position it ends in, once played.
+    #[test]
+    fn a_battle_the_preview_ends_stays_for_the_move_it_ends_in() {
+        let look = look();
+        let mut f = Follow::default();
+        let on = read(&ext("away", false, [&[6], &[4]]), &look);
+        f.update("R", 5, on, &look, 0.0);
+        // Previewed over, as the move after the game's.
+        let over = read(&ext("", true, [&[6], &[4]]), &look);
+        f.update("R", 6, over.clone(), &look, 1.0);
+        assert!(f.visible);
+        // Played: the game's own position is at that move.
+        f.update("R", 6, over.clone(), &look, 2.0);
+        assert!(f.visible, "shown for the move it ended in");
+        f.update("R", 7, over, &look, 3.0);
+        assert!(!f.visible, "gone with the next");
     }
 
     #[test]

@@ -17,6 +17,11 @@
 //! still needs is clicks on the board, at most one on a position and one on a kind of piece, and
 //! the piece is of that kind where the selection clicks, or else where it stands (`from`).
 //!
+//! A piece of the seat's own that a selection names by its kind and where it stands (`from`),
+//! with no click on a position of its own (a hit a battle's side takes, assigned to a unit),
+//! is chosen by a click on one of that kind there ([`named_from`]), and glows in the seat's
+//! paint.
+//!
 //! A piece the seat moves (`[action_panel] moves`: a selection of an action it moves by) is
 //! picked up the same way, among the seat's own pieces, while the player is moving: once the
 //! panel's icon for those selections is chosen (`Turn::prefer`), or with nothing chosen yet
@@ -39,8 +44,9 @@ pub struct Pick {
     pub color: String,
     pub kinds: Vec<String>,
     pub gestures: Vec<Gesture>,
-    /// Whether it picks up a piece the seat moves (`[action_panel] moves`), not one an action
-    /// is against or offers up: it glows in the seat's paint.
+    /// Whether it is a piece of the seat's own the move goes on with (one it moves by
+    /// `[action_panel] moves`, one that must fall back, one a hit is assigned to), not one an
+    /// action is against or offers up: it glows in the seat's paint.
     pub moves: bool,
 }
 
@@ -56,7 +62,7 @@ pub fn picks(turn: &Turn, look: &ActionPanelLook, mine: &str) -> Vec<Pick> {
     for pick in turn
         .next_gestures()
         .into_iter()
-        .filter_map(|(o, _)| pick_of(o, n, look, mine, moving))
+        .filter_map(|(o, _)| pick_of(o, n, look, mine, moving).or_else(|| named_from(o, n, mine)))
     {
         if !out.contains(&pick) {
             out.push(pick);
@@ -100,6 +106,30 @@ fn falls_back(turn: &Turn, mine: &str) -> Option<Pick> {
         color: mine.to_string(),
         kinds: vec![kind.to_string()],
         gestures: vec![Gesture::pos(from)],
+        moves: true,
+    })
+}
+
+/// What a click on one of the seat's own pieces chooses towards `o`, a selection that names a
+/// kind of piece and where it stands (`from`) but has no click on a position of its own (a hit
+/// a battle's side takes, assigned to one of its units there): a click on one of that kind
+/// there makes the gestures still to make, whose choice of a piece is of that kind. It glows as
+/// one the seat moves does.
+fn named_from(o: &LegalSelection, n: usize, mine: &str) -> Option<Pick> {
+    let rest = o.gestures.get(n..)?;
+    let (from, kind) = (o.from.as_ref()?, o.piece.as_ref()?);
+    let mut pieces = rest.iter().filter(|g| g.kind == "piece");
+    let (Some(named), None) = (pieces.next(), pieces.next()) else {
+        return None;
+    };
+    if named.value != *kind || rest.iter().any(Gesture::is_pos) {
+        return None;
+    }
+    Some(Pick {
+        cell: from.clone(),
+        color: mine.to_string(),
+        kinds: vec![kind.clone()],
+        gestures: rest.to_vec(),
         moves: true,
     })
 }
@@ -667,6 +697,64 @@ mod tests {
         assert_eq!(picks(&on, &moves, "red").len(), 2);
         on.made = vec![capture("africa", "vs-cc")];
         assert!(!moving(&on, &moves));
+    }
+
+    #[test]
+    fn a_hit_assigned_to_a_kind_where_it_stands_is_picked_by_a_click_on_one_of_them() {
+        // Each selection names a kind and where it stands, and has no click on a position: the
+        // kind is chosen on the panel, or by a click on one of them there.
+        let hit = |kind: &str, value: &str, from: Option<&str>| LegalSelection {
+            notation: format!("hit:{value}"),
+            action: "hit".into(),
+            from: from.map(String::from),
+            piece: Some(kind.into()),
+            gestures: vec![g("piece", value)],
+            ..Default::default()
+        };
+        let look = ActionPanelLook {
+            moves: vec!["walk".into()],
+            ..Default::default()
+        };
+        let mut t = turn(vec![
+            hit("imp", "imp", Some("hill")),
+            hit("ogre", "ogre", Some("hill")),
+        ]);
+        let all = picks(&t, &look, "teal");
+        assert_eq!(
+            all,
+            ["imp", "ogre"].map(|kind| Pick {
+                cell: "hill".into(),
+                color: "teal".into(),
+                kinds: vec![kind.into()],
+                gestures: vec![g("piece", kind)],
+                moves: true,
+            })
+        );
+        // Only the seat's own, of that kind, there; each glows in the seat's paint.
+        assert_eq!(
+            on_piece(&all, "hill", &piece("ogre", "teal")),
+            Some(Some(&[g("piece", "ogre")][..]))
+        );
+        assert_eq!(on_piece(&all, "hill", &piece("ogre", "red")), None);
+        assert_eq!(on_piece(&all, "dale", &piece("ogre", "teal")), None);
+        assert!(moves_piece(&all, "hill", &piece("imp", "teal")));
+        // The click makes the choice.
+        assert_eq!(t.enter_picked(&[g("piece", "imp")]), Outcome::Ask);
+        // Not where the selection does not say where they stand, nor where its choice names
+        // another piece than its kind (another seat's), nor where it has a click of its own.
+        let nowhere = turn(vec![hit("imp", "imp", None)]);
+        assert_eq!(picks(&nowhere, &look, "teal"), []);
+        let theirs = turn(vec![hit("imp", "imp@red", Some("hill"))]);
+        assert_eq!(picks(&theirs, &look, "teal"), []);
+        let clicked = turn(vec![LegalSelection {
+            gestures: vec![g("piece", "imp"), g("pos", "dale")],
+            ..hit("imp", "imp", Some("hill"))
+        }]);
+        assert!(
+            !picks(&clicked, &look, "teal")
+                .iter()
+                .any(|p| p.gestures.first() == Some(&g("piece", "imp")))
+        );
     }
 
     #[test]

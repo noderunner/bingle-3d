@@ -2172,7 +2172,7 @@ fn sense(
         Query<&TakeUp>,
         Query<&TakeToPlace>,
     ),
-    (watch, aim): (Res<WatchStatus>, Res<SideAim>),
+    (watch, aim, piece): (Res<WatchStatus>, Res<SideAim>, Res<PieceAim>),
     mut table: ResMut<TableFeel>,
 ) {
     // A like piece standing in for one a click is taken on feels as that one (`alike.rs`).
@@ -2193,11 +2193,15 @@ fn sense(
         }
     });
     if let Some(what) = what {
-        table.set_if_neq(TableFeel(feel(
-            watch.turn.as_ref(),
-            what,
-            aim.choice.is_some(),
-        )));
+        let turn = watch.turn.as_ref();
+        // A piece a click chooses by (`picks.rs`), where its position is no click of its own.
+        let picked = matches!(what, Clickable::Spot(at)
+            if piece.0.as_ref().is_some_and(|(cell, _)| cell == at));
+        let feel = match feel(turn, what, aim.choice.is_some()) {
+            Feel::Open if picked && turn.is_some_and(|t| t.stage == Stage::Choosing) => Feel::Point,
+            feel => feel,
+        };
+        table.set_if_neq(TableFeel(feel));
     }
 }
 

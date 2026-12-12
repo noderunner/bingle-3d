@@ -52,6 +52,7 @@ use crate::net::api::{ActionDef, GameInfo, Gesture, LegalSelection, Position};
 use crate::net::{Net, WatchStatus};
 use crate::play::{self, Outcome, Stage, Turn};
 use crate::sounds::Cue;
+use crate::spread;
 use crate::words_card::{Say, Saying, Words};
 
 pub struct ActionPanelPlugin;
@@ -62,6 +63,7 @@ impl Plugin for ActionPanelPlugin {
             .init_resource::<Opened>()
             .init_resource::<Pictures>()
             .init_resource::<Saying>()
+            .init_resource::<spread::Open>()
             .add_message::<Cue>()
             .add_systems(Startup, spawn_bar)
             .add_systems(
@@ -539,12 +541,15 @@ fn rebuild(
     fonts: Res<UiFonts>,
     server: Res<AssetServer>,
     mut pictures: ResMut<Pictures>,
+    spread: Res<spread::Open>,
     bar: Single<(Entity, &mut Node), With<ActionBar>>,
     mut before: Local<Option<(Shown, Color)>>,
 ) {
     let (bar, mut node) = bar.into_inner();
     let now = (|| {
-        if !watching.is_watching() {
+        // What is spread over the darkened window (the wheels of a choice) is the choice:
+        // the same again here, behind it, would only be in its way.
+        if !watching.is_watching() || spread.darkens() {
             return None;
         }
         let table = watching.table.as_ref()?;

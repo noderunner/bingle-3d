@@ -49,19 +49,13 @@ impl Plugin for GamePanelPlugin {
         app.insert_resource(WatchOnStart(self.on_start.clone()))
             .init_resource::<SeatCards>()
             .init_resource::<PiecePictures>()
+            .init_resource::<crate::action_panel::PanelAim>()
             .add_systems(Startup, spawn_panel)
             .add_systems(
                 Update,
                 (
                     watch_on_start.run_if(resource_changed::<ServerStatus>),
-                    rebuild.run_if(
-                        resource_changed::<WatchStatus>
-                            .or_eager(resource_changed::<VoiceChat>)
-                            .or_eager(resource_changed::<ChatButton>)
-                            .or_eager(resource_changed::<Steps>)
-                            .or_eager(resource_changed::<Downloads>)
-                            .or_eager(resource_changed::<SeatCards>),
-                    ),
+                    rebuild.run_if(redraw),
                     tick_clocks,
                     color_toggles,
                     fit_panel,
@@ -69,6 +63,23 @@ impl Plugin for GamePanelPlugin {
                     .chain(),
             );
     }
+}
+
+/// Whether the panel is drawn again: what it shows changed, or an icon of the action panel was
+/// opened or closed, which changes what the player is asked (`opened_asks`: `Turn::prefer`,
+/// which `WatchStatus` does not see change).
+fn redraw(
+    (watching, voice, chat): (Res<WatchStatus>, Res<VoiceChat>, Res<ChatButton>),
+    (steps, downloads, cards): (Res<Steps>, Res<Downloads>, Res<SeatCards>),
+    aim: Res<crate::action_panel::PanelAim>,
+) -> bool {
+    watching.is_changed()
+        || voice.is_changed()
+        || chat.is_changed()
+        || steps.is_changed()
+        || downloads.is_changed()
+        || cards.is_changed()
+        || aim.is_changed()
 }
 
 /// Whose card is open on the panel, and in which room: one seat's at a time, so that the panel
@@ -1152,14 +1163,16 @@ fn selection_words(info: &GameInfo, position: &Position, s: &LegalSelection) -> 
             .map_or_else(|| id.to_string(), |p| p.name.clone())
     };
     let last_word = |w: &str| w.split_whitespace().last().map(str::to_lowercase);
+    // An id the game names no piece by, that the head already says in words, is not said
+    // again ("Second Wind", not "Second Wind: second-wind").
+    let said = |id: &str| capitalised(id).to_lowercase() == head.to_lowercase();
     let piece = s
         .piece
         .as_deref()
-        .map(|id| {
-            info.pieces
-                .iter()
-                .find(|p| p.id == id && !p.label.trim().is_empty())
-                .map_or_else(|| id.to_string(), |p| p.label.clone())
+        .and_then(|id| match info.pieces.iter().find(|p| p.id == id) {
+            Some(p) if !p.label.trim().is_empty() => Some(p.label.clone()),
+            None if said(id) => None,
+            _ => Some(id.to_string()),
         })
         .filter(|label| s.from.is_some() || last_word(label) != last_word(&head));
     let places = match (s.from.as_deref(), s.to.as_deref()) {
@@ -1411,7 +1424,8 @@ mod tests {
                 {"id": "raise", "type": "ruleset", "label": "Raise Soldier"},
                 {"id": "raid", "type": "ruleset", "label": "Raid",
                  "impulse": "Choose a vale to raid."},
-                {"id": "vs-red", "type": "ruleset", "label": "The Red"}
+                {"id": "vs-red", "type": "ruleset", "label": "The Red"},
+                {"id": "learn-second-wind", "type": "ruleset", "label": "Second Wind"}
             ],
             "pieces": [
                 {"type": "soldier", "label": "Foot Soldier"},
@@ -1501,6 +1515,15 @@ mod tests {
         assert_eq!(said(&stays), "Step off: Foot Soldier, North Vale");
         let done = sel("done", None, None, None, vec![g("action", "done")]);
         assert_eq!(said(&done), "Done");
+        // A "piece" that is no piece of the game, and that the choice's label says already.
+        let learned = sel(
+            "learn",
+            Some("second-wind"),
+            None,
+            None,
+            vec![g("action", "learn-second-wind")],
+        );
+        assert_eq!(said(&learned), "Second Wind");
         // A choice the view labels.
         let viewed = Position {
             ext: serde_json::json!({"view": {"labels": {"team-2": "Ann and Bo"}}}),
@@ -1994,6 +2017,36 @@ mod tests {
             .collect();
         assert_eq!(counts, [("n", 0, Some(4)), ("s", 1, None)]);
         assert!(card_details(&table, 2).is_empty(), "a seat with no card");
+    }
+
+    /// The panel is drawn again when an icon of the action panel is opened, which changes what
+    /// the player is asked without changing the game watched.
+    #[test]
+    fn the_panel_is_drawn_again_when_an_icon_is_opened() {
+        #[derive(Resource, Default)]
+        struct Drawn(u32);
+        let mut app = App::new();
+        app.init_resource::<WatchStatus>()
+            .init_resource::<VoiceChat>()
+            .init_resource::<ChatButton>()
+            .init_resource::<Steps>()
+            .init_resource::<Downloads>()
+            .init_resource::<SeatCards>()
+            .init_resource::<crate::action_panel::PanelAim>()
+            .init_resource::<Drawn>()
+            .add_systems(Update, (|mut d: ResMut<Drawn>| d.0 += 1).run_if(redraw));
+        app.update();
+        app.update();
+        assert_eq!(
+            app.world().resource::<Drawn>().0,
+            1,
+            "once, then only on a change"
+        );
+        app.world_mut()
+            .resource_mut::<crate::action_panel::PanelAim>()
+            .set_changed();
+        app.update();
+        assert_eq!(app.world().resource::<Drawn>().0, 2);
     }
 
     /// One seat's card is open at a time: opening another closes it, its button again closes
