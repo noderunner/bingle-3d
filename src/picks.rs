@@ -52,7 +52,7 @@ pub fn picks(turn: &Turn, look: &ActionPanelLook, mine: &str) -> Vec<Pick> {
     }
     let n = turn.gestures.len();
     let moving = moving(turn, look);
-    let mut out: Vec<Pick> = Vec::new();
+    let mut out: Vec<Pick> = falls_back(turn, mine).into_iter().collect();
     for pick in turn
         .next_gestures()
         .into_iter()
@@ -78,6 +78,30 @@ pub fn picks(turn: &Turn, look: &ActionPanelLook, mine: &str) -> Vec<Pick> {
                 .any(|q| q.moves && own(q) && (&q.cell, &q.kinds) == (&p.cell, &p.kinds))
     });
     out
+}
+
+/// The piece every click moves where the selections do not have it clicked
+/// (`Turn::unclicked_from`: a unit that must fall back, where it may go), of the one kind they
+/// name: it glows as one the seat moves, and a click on it picks it up. None where they name no
+/// kind, or several.
+fn falls_back(turn: &Turn, mine: &str) -> Option<Pick> {
+    let from = turn.unclicked_from()?;
+    let mut kinds: Vec<&str> = turn
+        .next_gestures()
+        .iter()
+        .map(|(o, _)| o.piece.as_deref())
+        .collect::<Option<Vec<&str>>>()?;
+    kinds.dedup();
+    let [kind] = kinds[..] else {
+        return None;
+    };
+    Some(Pick {
+        cell: from.to_string(),
+        color: mine.to_string(),
+        kinds: vec![kind.to_string()],
+        gestures: vec![Gesture::pos(from)],
+        moves: true,
+    })
 }
 
 /// Whether the look names any choice a click on a piece makes.
@@ -337,6 +361,64 @@ mod tests {
             None,
             vec![g("action", "capture"), g("pos", to), g("action", enemy)],
         )
+    }
+
+    #[test]
+    fn a_piece_that_must_fall_back_where_it_may_go_glows_and_a_click_picks_it_up() {
+        // Each selection names the piece and where it goes, and where it stands without a click
+        // there: the kind is the only other choice, taken for the player.
+        let back = |kind: &str, to: &str, from: Option<&str>| LegalSelection {
+            from: from.map(String::from),
+            ..sel(
+                "fall-back",
+                to,
+                Some(kind),
+                vec![g("piece", kind), g("pos", to)],
+            )
+        };
+        let mut t = turn(vec![
+            back("imp", "north", Some("middle")),
+            back("imp", "south", Some("middle")),
+        ]);
+        let look = ActionPanelLook::default();
+        assert_eq!(
+            picks(&t, &look, "teal"),
+            [],
+            "only for a look that picks by pieces"
+        );
+        let look = ActionPanelLook {
+            moves: vec!["walk".into()],
+            ..Default::default()
+        };
+        let all = picks(&t, &look, "teal");
+        assert_eq!(
+            all,
+            [Pick {
+                cell: "middle".into(),
+                color: "teal".into(),
+                kinds: vec!["imp".into()],
+                gestures: vec![Gesture::pos("middle")],
+                moves: true,
+            }]
+        );
+        assert!(moves_piece(&all, "middle", &piece("imp", "teal")));
+        assert!(!moves_piece(&all, "middle", &piece("ogre", "teal")));
+        // A click on it picks it up, and one where it may go takes it there.
+        assert_eq!(t.gesture(&Gesture::pos("middle")), Outcome::Changed);
+        assert_eq!(t.lifted(), Some("middle"));
+        assert_eq!(t.gesture(&Gesture::pos("south")), Outcome::Ask);
+        // Not where the selections do not say where it stands, nor where they name two kinds.
+        let unknown = turn(vec![back("imp", "north", None), back("imp", "south", None)]);
+        assert_eq!(picks(&unknown, &look, "teal"), []);
+        let two = turn(vec![
+            back("imp", "north", Some("middle")),
+            back("ogre", "south", Some("middle")),
+        ]);
+        assert!(
+            picks(&two, &look, "teal")
+                .iter()
+                .all(|p| p.kinds.is_empty() || p.cell != "middle")
+        );
     }
 
     #[test]
