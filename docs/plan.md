@@ -2693,6 +2693,41 @@ that ends the round. Nothing here knows any game.
   field, the brazier to one side); a different loop by night or day; the win and loss crowd,
   still the synthesised placeholders.
 
+### The battle card follows the move, and a hit is assigned by a click (2026-12-12)
+
+The rest of what the play-through before found, and a second one: a game of five seats round
+a map, every seat clicked, through setup, things called up, a reward and its tablets, an
+action of a seat's own, two battles with a kill, pains and retreats, the phase that ends the
+round, and on to the end through the API. Nothing here knows any game.
+
+- **The battle's card reads the move being built** (`battle::source`): while a turn for the
+  game's position is being built and nothing older is looked at, the card is the server's
+  preview of the selections made, one move on, so a kill assigned lights the next part at
+  once; a battle the preview ends stays for the move it ends in. Its steps and dice are still
+  keyed to the move they are of.
+- **A hit assigned to a kind of piece where it stands** (a selection that names a piece and
+  its `from`, and no position of its own: one gesture of that kind left) makes those pieces
+  glow as ones being moved do, and a click on one makes it (`picks::named_from`); the hand
+  points over them (`play::sense`, `PieceAim`).
+- **A spread keeps clear of the game's panel**: in a window, what darkens it stands to the
+  panel's right and above the bottom line (`spread::padding`), and the action panel is hidden
+  while it shows (`Open::darkens`), so *Look at the table first* is not over the same choices
+  again. A headset's overlay keeps its whole picture.
+- **The game's panel is drawn again when an icon of the action panel is opened**
+  (`game_panel::redraw`, `PanelAim`): before, an icon's question waited for the next change of
+  the position.
+- **Ending a phase with nothing done is one click** where the look names the choice among
+  those that end a turn (`[action_panel] submit`): the private looks now do, and their server
+  says the turn is over with it.
+- **A selection's words** leave out a "piece" the game names no piece by that the choice's
+  label already says (a reward taken: "Second Wind", not "Second Wind: second-wind").
+- **Not done**: a single legal place is still clicked (an action with one place it may go is
+  two clicks, the action and the place); tablets offered stand in one row, small where there
+  are six (their words are on the card the pointer brings); a tablet chosen still waits for
+  *Submit* (decided 2026-12-06, the wheels send theirs: for the maintainer); a thin model is
+  clicked on its base or body, not its wings (Bevy's ray cast, as the supply's was); the
+  game's panel counts the position's numbers, not the preview's.
+
 ### After that
 
 - The rest of a game: clocks, undo and take-back requests, draw offers, replay by itself and analysis;

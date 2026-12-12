@@ -108,6 +108,12 @@ impl Open {
     pub fn shown(&self) -> bool {
         self.0.as_ref().is_some_and(|s| !s.items.is_empty())
     }
+
+    /// Whether what is spread darkens the window (anything but a tray): what lies under it
+    /// to be chosen gives way to it.
+    pub fn darkens(&self) -> bool {
+        self.shown() && self.0.as_ref().is_some_and(|s| !s.tray)
+    }
 }
 
 /// A spread: whose it is (a name of the module's own, which [`Picked`] and [`Left`] say
@@ -263,16 +269,6 @@ fn rebuild(
         JustifyContent::FlexEnd
     } else {
         JustifyContent::Center
-    };
-    node.padding = if tray {
-        UiRect {
-            left: px(TRAY_ASIDE),
-            right: px(TRAY_ASIDE),
-            bottom: px(crate::hud::BOTTOM_LINE_AT + TRAY_ABOVE),
-            ..default()
-        }
-    } else {
-        UiRect::ZERO
     };
     commands.entity(root).insert(if tray {
         (BackgroundColor(Color::NONE), Pickable::IGNORE)
@@ -460,20 +456,55 @@ fn film(
     }
 }
 
-/// Sizes the things to the window: side by side across most of its width, no taller than
-/// leaves room for the words over and under them.
+/// The room an overlay keeps clear round what it spreads, in logical pixels: a tray keeps clear
+/// of the game's panel and the table's settings, over the line along the window's bottom; any
+/// other spread, in a window, of the game's panel on the left and that line (the panel of
+/// actions, which would show the same choices again, gives way to it: `darkens`). Over a
+/// panel of its own (a headset's), none.
+pub fn padding(tray: bool, in_window: bool) -> UiRect {
+    let line = crate::hud::BOTTOM_LINE_AT + TRAY_ABOVE;
+    match (tray, in_window) {
+        (true, _) => UiRect {
+            left: px(TRAY_ASIDE),
+            right: px(TRAY_ASIDE),
+            bottom: px(line),
+            ..default()
+        },
+        (false, true) => UiRect {
+            left: px(TRAY_ASIDE),
+            right: px(crate::game_panel::MARGIN),
+            top: px(crate::game_panel::MARGIN),
+            bottom: px(line),
+        },
+        (false, false) => UiRect::ZERO,
+    }
+}
+
+/// Sizes the things to the window: side by side across most of the room the overlay leaves
+/// them (`padding`), no taller than leaves room for the words over and under them.
+/// The tiles' nodes, apart from the pictures' and the overlay's.
+type TileNodes = (With<Tile>, Without<Picture>, Without<Overlay>);
+
 fn place(
     open: Res<Open>,
     stages: Query<&Stage>,
-    overlay: Single<&ComputedNode, With<Overlay>>,
-    mut tiles: Query<&mut Node, (With<Tile>, Without<Picture>)>,
-    mut pictures: Query<&mut Node, With<Picture>>,
+    overlay: Single<(&ComputedNode, &mut Node, Has<UiTargetCamera>), With<Overlay>>,
+    mut tiles: Query<&mut Node, TileNodes>,
+    mut pictures: Query<&mut Node, (With<Picture>, Without<Overlay>)>,
 ) {
     let count = open.0.as_ref().map_or(0, |s| s.items.len().min(MOST));
     let tray = open.0.as_ref().is_some_and(|s| s.tray);
+    let (overlay, mut node, elsewhere) = overlay.into_inner();
+    let padding = padding(tray, !elsewhere);
+    if node.padding != padding {
+        node.padding = padding;
+    }
     let mut room = overlay.size() * overlay.inverse_scale_factor();
     if tray {
         room.x -= 2.0 * TRAY_ASIDE;
+    } else {
+        room.x -= padding_px(padding.left) + padding_px(padding.right);
+        room.y -= padding_px(padding.top) + padding_px(padding.bottom);
     }
     if count == 0 || room.x <= 0.0 {
         return;
@@ -500,6 +531,14 @@ fn place(
             picture.width = all;
             picture.height = high;
         }
+    }
+}
+
+/// A length `padding` gives, in logical pixels.
+fn padding_px(v: Val) -> f32 {
+    match v {
+        Val::Px(n) => n,
+        _ => 0.0,
     }
 }
 
@@ -709,6 +748,50 @@ pub(crate) mod tests {
         app.world_mut().resource_mut::<Open>().0 = None;
         app.update();
         assert_eq!(shown(&mut app), (Display::None, 0));
+    }
+
+    /// In a window, what darkens it stands clear of the game's panel and the line along the
+    /// window's bottom, where the panel of actions gives way to it; over a headset's panel of
+    /// its own it takes all the room.
+    #[test]
+    fn a_spread_keeps_clear_of_the_games_panel_in_a_window() {
+        let mut app = app();
+        app.world_mut().resource_mut::<Open>().0 = Some(spread(2, false));
+        app.update();
+        let padding = |app: &mut App| {
+            let world = app.world_mut();
+            world
+                .query_filtered::<&Node, With<Overlay>>()
+                .single(world)
+                .unwrap()
+                .padding
+        };
+        let clear = padding(&mut app);
+        assert_eq!(clear.left, px(TRAY_ASIDE), "clear of the game's panel");
+        assert!(matches!(clear.bottom, Val::Px(n) if n > crate::hud::BOTTOM_LINE_AT));
+        assert!(app.world().resource::<Open>().darkens());
+        // A tray darkens nothing, and keeps to the middle as it did.
+        let mut tray = spread(2, false);
+        tray.tray = true;
+        app.world_mut().resource_mut::<Open>().0 = Some(tray);
+        app.update();
+        assert!(!app.world().resource::<Open>().darkens());
+        assert_eq!(padding(&mut app), super::padding(true, true));
+        assert_eq!(padding(&mut app).right, px(TRAY_ASIDE));
+        // A headset's panel of its own.
+        let camera = app.world_mut().spawn_empty().id();
+        let world = app.world_mut();
+        let overlay = world
+            .query_filtered::<Entity, With<Overlay>>()
+            .single(world)
+            .unwrap();
+        world.entity_mut(overlay).insert(UiTargetCamera(camera));
+        world.resource_mut::<Open>().0 = Some(spread(2, false));
+        app.update();
+        assert_eq!(padding(&mut app), UiRect::ZERO);
+        // Nothing spread darkens nothing.
+        app.world_mut().resource_mut::<Open>().0 = None;
+        assert!(!app.world().resource::<Open>().darkens());
     }
 
     #[test]
