@@ -219,9 +219,12 @@ server offers, or one in the private folder.
 
 Where the table stands is yours to choose, and nobody else's business: the server knows nothing
 of it, and each player at a table may be sitting somewhere else. *Place*, at the bottom right,
-chooses between the plain *Table* and the *Garden*: a platform of tatami among raked gravel,
-rocks on moss, a pond and a maple in autumn, with a cushion for each seat of the game. The
-choice is kept (`environment` in `config.toml`); `--environment garden` chooses for one run.
+chooses between the plain *Table*, the *Garden*: a platform of tatami among raked gravel,
+rocks on moss, a pond and a maple in autumn, with a cushion for each seat of the game, and the
+*Sanctum*: a vaulted stone room at night, the board under a ring of candles, mist on the floor
+and moonlight through a high window. The choice is kept (`environment` in `config.toml`);
+`--environment garden` chooses for one run. Until you choose, a game's look may suggest a place,
+where that game is shown.
 
 ```sh
 cargo run -- --environment garden --play-bot go-9x9

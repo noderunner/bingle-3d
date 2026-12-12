@@ -27,7 +27,7 @@ use bevy::ui_widgets::{Activate, Button, observe};
 use crate::board::ShowLegalMoves;
 use crate::browser::colors;
 use crate::coordinates::ShowCoordinates;
-use crate::environment::{Chosen, Environments};
+use crate::environment::{Chosen, Environments, Own};
 use crate::escape_menu::{self, EscapeMenu, MenuOverlay};
 use crate::fonts::UiFonts;
 use crate::game_panel::{self, GamePanel};
@@ -414,6 +414,7 @@ struct Settings<'w> {
     legal_moves: ResMut<'w, ShowLegalMoves>,
     coordinates: ResMut<'w, ShowCoordinates>,
     chosen: ResMut<'w, Chosen>,
+    own: ResMut<'w, Own>,
 }
 
 impl Settings<'_> {
@@ -465,8 +466,9 @@ fn on_item(
         Item::LegalMoves => settings.legal_moves.0 = !settings.legal_moves.0,
         Item::Coordinates => settings.coordinates.0 = !settings.coordinates.0,
         Item::Place(id) => {
-            if settings.chosen.0 != *id {
-                settings.chosen.0 = id.clone();
+            if settings.own.0.as_ref() != Some(id) {
+                let Settings { own, chosen, .. } = &mut settings;
+                own.choose(chosen, id);
                 if let Some(net) = &net {
                     net.send(Request::RememberEnvironment(id.clone()));
                 }
@@ -827,6 +829,7 @@ mod tests {
             .init_resource::<ShowLegalMoves>()
             .init_resource::<ShowCoordinates>()
             .insert_resource(Chosen("room".into()))
+            .init_resource::<Own>()
             .insert_resource(VrMenu { open: true })
             .init_resource::<SitAgain>()
             .add_message::<AppExit>();
@@ -848,6 +851,11 @@ mod tests {
         assert!(app.world().resource::<ShowCoordinates>().0);
         choose(&mut app, Item::Place("garden".into()));
         assert_eq!(app.world().resource::<Chosen>().0, "garden");
+        assert_eq!(
+            app.world().resource::<Own>().0.as_deref(),
+            Some("garden"),
+            "the player's own from now on"
+        );
         assert!(matches!(
             requests.try_recv(),
             Ok(Request::RememberEnvironment(id)) if id == "garden"

@@ -352,17 +352,23 @@ A game's own rules and its players' words keep their terms.
 - `src/fonts.rs`: Fira Sans, compiled in. Use `UiFonts` for every text; Bevy's built-in font is
   ASCII only.
 - `src/environment.rs`: where the table stands, as data (`assets/environments/<id>.toml`): the
-  plain table in a dim room (`room`), and places modelled by the pipeline (`garden`). Its sun,
-  its sky's light, mist, exposure, the camera's reach, cushions, and the materials its model's
-  parts are named for. The player's choice (`Chosen`; stopgap buttons in
-  `src/environment_choice.rs`, kept as `environment` in `config.toml`), which the server knows
-  nothing of. No Bevy systems in it.
+  plain table in a dim room (`room`), and places modelled by the pipeline (`garden`, `sanctum`).
+  Its sun, its sky's light, mist, exposure, the camera's reach, cushions, lamps beside the sun
+  (`Lamp`: a flame, or a spot whose pool the board lies in, `flicker` and `flames`), and the
+  materials its model's parts are named for. The place the table is in (`Chosen`), and the
+  player's own choice (`Own`; stopgap buttons in `src/environment_choice.rs`, kept as
+  `environment` in `config.toml`), which the server knows nothing of. Until the player chooses,
+  the watched game's look may suggest a place (`[environment] suggests`, `place_for`,
+  `environment_choice::follow_look`). No Bevy systems in it.
 - `src/scene.rs`: builds the environment chosen and takes the last one down: a sun for shadows
   and the sky's light (`EnvironmentMapLight`), and on every 3D camera SSAO, TAA (both need
   `Msaa::Off`), bloom on highlights only (`BloomOn`), depth of field focused by the orbit
   camera, and fog.
   A model is drawn node by node from a glTF file with no materials: **a part's material is a
-  name the environment's file gives a look**, so textures go through `textures.rs`. A cushion is
+  name the environment's file gives a look**, so textures go through `textures.rs`. Its lamps
+  are point and spot lights, their shadows as *Graphics* chooses (`tune_sun`), a flame's
+  wavering (`flicker`); what lies apart from the table is lit by the strongest light on it
+  (`Environment::key_light`), so a card's picture is lit as the board is. A cushion is
   laid for each seat of the game. In the room the key light (and the room's window, turned to
   it) is beyond the board: what faces the player reflects the dim room, so dark polish stays
   dark. **One unit is one metre, and the table top is at y = 0 with its middle at the origin,

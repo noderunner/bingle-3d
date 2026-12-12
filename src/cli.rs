@@ -45,8 +45,8 @@ Options:
                      ($BINGLE3D_PRIVATE_DIR, config.toml's private_dir, or a
                      folder named private beside the program): a game the
                      server marks private is shown only when it has its look
-  --environment NAME where the table stands, for this run: room (a plain table) or
-                     garden
+  --environment NAME where the table stands, for this run: room (a plain table),
+                     garden or sanctum, whatever a game's look suggests
   --view Y,P,R[,X,Z[,H]]
                      where the camera starts: degrees round the table (0 is your
                      side), degrees above it, metres from what it looks at; that is

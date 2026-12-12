@@ -40,10 +40,13 @@ STEPS = [
     "bags",
     "garden",
     "garden_light",
+    "sanctum_surfaces",
+    "sanctum",
+    "sanctum_light",
 ]
 
 # Not steps of the build: pictures to look at, in `target/asset-previews/`.
-LOOKS = ["previews", "piece_previews", "garden_previews"]
+LOOKS = ["previews", "piece_previews", "garden_previews", "sanctum_previews"]
 
 
 def main():
@@ -62,8 +65,8 @@ def main():
         if step == "fetch":
             continue
         print(f"== {step}")
-        if step == "garden_previews":
-            __import__("garden_light").run_previews()
+        if step in ("garden_previews", "sanctum_previews"):
+            __import__(step.replace("_previews", "_light")).run_previews()
             continue
         module = __import__(step)
         module.run()

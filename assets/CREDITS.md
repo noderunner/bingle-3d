@@ -22,9 +22,14 @@ And the garden's:
 - **Rock Moss Set 01** (the rocks, scanned): Kless Gyzen
 - **Kloofendal 28d Misty (Pure Sky)** (the sky): Greg Zaal, Jenelle van Heerden
 
+And the sanctum's:
+
+- **Monastery Stone Floor** (the floor and the dais): Amal Kumar
+- **Medieval Blocks 03** (the walls, the vault, the columns): Rob Tuytel
+
 The stone's model and the stones' colors are made by the pipeline's own scripts, as are the
 bowls, the chessmen, the checkers, Tak's pieces, the playing card, its back and the faces of the
 usual deck (their ranks lettered in Fira Sans), the die, the bag pieces are drawn from, and
 everything in the garden but its rocks: the table, the cushions, the platform, the
 maple, the bamboo, the shrubs, the lantern, the basin, the pond, the fence, the leaves, the trees
-beyond the fence and the hills.
+beyond the fence and the hills; and all of the sanctum but its floor's and its walls' stone.

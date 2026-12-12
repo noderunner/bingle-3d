@@ -374,3 +374,53 @@ sha256 = "a05a8bd9f2563cf55b738484b894671df7b2391aa02d66451366c5ad38077cd2"
 asset = "Rock Moss Set 01"
 page = "https://polyhaven.com/a/rock_moss_set_01"
 by = "Kless Gyzen"
+
+# The sanctum (assets-src/blender/sanctum.py): its floor and its walls.
+
+[[source]]
+file = "monastery_stone_floor_diff_2k.jpg"
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/monastery_stone_floor/monastery_stone_floor_diff_2k.jpg"
+sha256 = "aa12137fff1728bbbfe98b30480e33a34cba3b5c096575702c1d66939214e14a"
+asset = "Monastery Stone Floor"
+page = "https://polyhaven.com/a/monastery_stone_floor"
+by = "Amal Kumar"
+
+[[source]]
+file = "monastery_stone_floor_nor_gl_2k.jpg"
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/monastery_stone_floor/monastery_stone_floor_nor_gl_2k.jpg"
+sha256 = "8f3e131a9d6d9c3a95c872173393830f7c1de389cd60d4878b2211058d706d2c"
+asset = "Monastery Stone Floor"
+page = "https://polyhaven.com/a/monastery_stone_floor"
+by = "Amal Kumar"
+
+[[source]]
+file = "monastery_stone_floor_arm_2k.jpg"
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/monastery_stone_floor/monastery_stone_floor_arm_2k.jpg"
+sha256 = "05b540e571d2c7250bce9763f7ea0b03120d726fdc6e48f1a16fd7f922a5f891"
+asset = "Monastery Stone Floor"
+page = "https://polyhaven.com/a/monastery_stone_floor"
+by = "Amal Kumar"
+
+[[source]]
+file = "medieval_blocks_03_diff_2k.jpg"
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/medieval_blocks_03/medieval_blocks_03_diff_2k.jpg"
+sha256 = "63cc2220ed9e72c8dda620474c10fc26657552c5309c77c114b5ac725edfb902"
+asset = "Medieval Blocks 03"
+page = "https://polyhaven.com/a/medieval_blocks_03"
+by = "Rob Tuytel"
+
+[[source]]
+file = "medieval_blocks_03_nor_gl_2k.jpg"
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/medieval_blocks_03/medieval_blocks_03_nor_gl_2k.jpg"
+sha256 = "16c8a4e4828752992725a57b2b69d32021f15dbc3548bced3f786a03e40cf5fe"
+asset = "Medieval Blocks 03"
+page = "https://polyhaven.com/a/medieval_blocks_03"
+by = "Rob Tuytel"
+
+[[source]]
+file = "medieval_blocks_03_arm_2k.jpg"
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/medieval_blocks_03/medieval_blocks_03_arm_2k.jpg"
+sha256 = "50b7486187a39cf92bdd27f2723b45d048458dae8eca20723f447bbfe7057b8c"
+asset = "Medieval Blocks 03"
+page = "https://polyhaven.com/a/medieval_blocks_03"
+by = "Rob Tuytel"
