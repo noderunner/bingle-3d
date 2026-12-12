@@ -109,6 +109,61 @@ def tock():
     return normalised(out, -15.0)
 
 
+def roll():
+    """A die thrown, landing on the table: a small, light knock on felt, softer and shorter than
+    a piece set down, and a quicker second touch as it settles. A battle's dice land a few at a
+    time, each its own sound, so it is quieter still."""
+    out = silence(0.11)
+    strike(out, 0.0, 0.006, 1.0, 0.14)
+    ring(out, 0.0, [(380, 0.010, 0.6), (910, 0.005, 0.25), (1900, 0.002, 0.08)])
+    # Settling: a hop, then the faintest rock onto its face.
+    strike(out, 0.034, 0.004, 0.3, 0.14)
+    ring(out, 0.034, [(420, 0.006, 0.18)])
+    strike(out, 0.056, 0.003, 0.1, 0.12)
+    return normalised(out, -17.0)
+
+
+def swell(out, at, seconds, amp, peak_at, low, high, shape=2.0):
+    """A breath of air: noise through a low-pass that opens from `low` to `high` Hz and closes
+    again, swelling to `amp` at `peak_at` (0 to 1 through it) and dying away; nothing rings."""
+    start = int(RATE * at)
+    n = min(int(RATE * seconds), len(out) - start)
+    a = b = 0.0
+    for i in range(n):
+        f = i / n
+        rise = min(1.0, f / peak_at)
+        fall = max(0.0, (1 - f) / (1 - peak_at)) if f > peak_at else 1.0
+        level = math.sin(rise * math.pi / 2) ** shape * fall ** shape
+        cutoff = low + (high - low) * level
+        k = 1 - math.exp(-math.tau * cutoff / RATE)
+        # Two poles, so the top is soft.
+        a += k * (random.uniform(-1, 1) - a)
+        b += k * (a - b)
+        out[start + i] += amp * level * b
+
+
+def rise():
+    """A piece rising out of a portal: a soft breath of air drawn up through it, swelling and
+    brightening as it comes, then gone. Noise only: nothing in it rings."""
+    out = silence(0.85)
+    swell(out, 0.0, 0.85, 1.0, 0.62, 180, 2200)
+    # A little of the hollow under it, lower and later.
+    swell(out, 0.12, 0.7, 0.5, 0.55, 90, 420)
+    return normalised(out, -17.0)
+
+
+def taken():
+    """A piece taken off the board: lifted from where it stood and set aside, a soft dull touch
+    and the faint brush of it drawn away. Quieter than a piece set down: it comes with the move
+    that took it, whose piece lands as well."""
+    out = silence(0.17)
+    strike(out, 0.0, 0.008, 0.8, 0.09)
+    ring(out, 0.0, [(230, 0.013, 0.6), (540, 0.006, 0.2)])
+    # The brush: a breath of noise, a little brighter, drawn away.
+    swell(out, 0.03, 0.12, 0.16, 0.25, 600, 2600)
+    return normalised(out, -16.0)
+
+
 class Resonator:
     """A two-pole band-pass filter: a formant of a voice, at `freq` Hz, `width` Hz wide."""
 
@@ -254,7 +309,7 @@ def write(name, samples):
 if __name__ == "__main__":
     for name, make in [
         ("tick", tick), ("thump", thump), ("key", key), ("tock", tock),
-        ("cheer", cheer), ("groan", groan),
+        ("cheer", cheer), ("groan", groan), ("roll", roll), ("rise", rise), ("taken", taken),
     ]:
         # Each its own noise, the same every time.
         random.seed(name)

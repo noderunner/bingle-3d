@@ -18,6 +18,7 @@ use bevy::ui_widgets::{Activate, Button, observe};
 
 use bevy::window::{Monitor, OnMonitor, PrimaryMonitor, PrimaryWindow};
 
+use crate::ambience::Ambience;
 use crate::browser::{Action, colors};
 use crate::chess_clock::ChessClockOn;
 use crate::display::{self, DisplaySettings};
@@ -54,6 +55,7 @@ impl Plugin for EscapeMenuPlugin {
                             .or_eager(resource_exists_and_changed::<Graphics>)
                             .or_eager(resource_exists_and_changed::<ChessClockOn>)
                             .or_eager(resource_exists_and_changed::<MovePace>)
+                            .or_eager(resource_exists_and_changed::<Ambience>)
                             .or_eager(resource_exists_and_changed::<LinkSetting>)
                             .or_eager(resource_exists_and_changed::<FrameTime>),
                     ),
@@ -111,6 +113,8 @@ pub enum MenuAction {
     ChessClock,
     /// How fast moves that arrive together are shown, to its next pace (`pace.rs`).
     MovePace,
+    /// How loud the place's ambience is, to its next level (`ambience.rs`).
+    Ambience,
     /// Whether game links open this program (`link_open.rs`).
     OpenLinks,
     /// In a headset: show the HUD with its grips, to set how far out its gadgets stand
@@ -254,22 +258,25 @@ fn greyed_in(f: &UiFonts, label: &str, node: Node) -> impl Bundle {
     )
 }
 
-/// What the settings' other rows change: the frame limit, what the run holds off, and the
-/// chess clock.
+/// What the settings' other rows change: the frame limit, what the run holds off, the chess
+/// clock, game links, the move pace and the ambience.
 type Rows<'w> = (
     Option<ResMut<'w, FrameTime>>,
     Option<ResMut<'w, HeldOff>>,
     Option<ResMut<'w, ChessClockOn>>,
     Option<ResMut<'w, LinkSetting>>,
     Option<ResMut<'w, MovePace>>,
+    Option<ResMut<'w, Ambience>>,
 );
 
-/// What the settings' rows show: the frame limit, the chess clock, and game links.
+/// What the settings' rows show: the frame limit, the chess clock, game links, the move pace and
+/// the ambience.
 type ShownRows<'w> = (
     Option<Res<'w, FrameTime>>,
     Option<Res<'w, ChessClockOn>>,
     Option<Res<'w, LinkSetting>>,
     Option<Res<'w, MovePace>>,
+    Option<Res<'w, Ambience>>,
 );
 
 #[expect(
@@ -287,7 +294,7 @@ fn on_item(
     (mut screen, mut login, mut signing): (ResMut<Screen>, ResMut<LoginScreen>, ResMut<Signing>),
     display: Option<ResMut<DisplaySettings>>,
     graphics: Option<ResMut<Graphics>>,
-    (frame_time, held_off, clock, links, pace): Rows,
+    (frame_time, held_off, clock, links, pace, ambience): Rows,
     hud: Option<ResMut<HudAdjust>>,
 ) {
     let Ok(Action::Menu(action)) = actions.get(activate.entity) else {
@@ -341,6 +348,12 @@ fn on_item(
                 net.send(Request::RememberMovePace(pace.0.word()));
             }
         }
+        MenuAction::Ambience => {
+            if let Some(mut ambience) = ambience {
+                ambience.0 = ambience.0.next();
+                net.send(Request::RememberAmbience(ambience.0.word()));
+            }
+        }
         MenuAction::OpenLinks => {
             if let Some(mut links) = links {
                 let on = !links.on;
@@ -362,6 +375,7 @@ fn on_item(
         | MenuAction::FrameLimit
         | MenuAction::ChessClock
         | MenuAction::MovePace
+        | MenuAction::Ambience
         | MenuAction::OpenLinks => {}
         MenuAction::MainMenu => {
             // As the game panel's Back: stop watching, and read the server's lists again.
@@ -455,7 +469,7 @@ fn show(
     fonts: Res<UiFonts>,
     display: Option<Res<DisplaySettings>>,
     graphics: Option<Res<Graphics>>,
-    (frame_time, clock, links, pace): ShownRows,
+    (frame_time, clock, links, pace, ambience): ShownRows,
     headset: Option<Res<HeadsetRun>>,
     window: Query<Option<&OnMonitor>, With<PrimaryWindow>>,
     monitors: Query<(&Monitor, Has<PrimaryMonitor>)>,
@@ -511,12 +525,13 @@ fn show(
                 let pace = pace
                     .as_deref()
                     .map_or(crate::pace::Pace::default(), |p| p.0);
+                let ambience = ambience.as_deref().map_or_else(Default::default, |a| a.0);
                 settings(
                     list,
                     f,
                     display,
                     monitor,
-                    (clock, links, pace),
+                    (clock, links, pace, ambience),
                     headset.is_none(),
                 );
                 list.spawn(item(f, "Back", MenuAction::Back));
@@ -549,7 +564,12 @@ fn settings(
     f: &UiFonts,
     display: DisplaySettings,
     monitor: Option<((u32, u32), Vec<bevy::window::VideoMode>)>,
-    (clock, links, pace): (bool, Option<bool>, crate::pace::Pace),
+    (clock, links, pace, ambience): (
+        bool,
+        Option<bool>,
+        crate::pace::Pace,
+        crate::ambience::Level,
+    ),
     flat: bool,
 ) {
     list.spawn(choice(
@@ -631,6 +651,13 @@ fn settings(
         &format!("Move pace: {}", pace.label()),
         MenuAction::MovePace,
         pace != crate::pace::Pace::Off,
+        item_node(),
+    ));
+    list.spawn(choice(
+        f,
+        &format!("Ambience: {}", ambience.label()),
+        MenuAction::Ambience,
+        ambience != crate::ambience::Level::Off,
         item_node(),
     ));
     // Only where links can be opened here, and the run may change it.

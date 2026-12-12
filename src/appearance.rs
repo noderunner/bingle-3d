@@ -254,7 +254,9 @@ use crate::net::api::SeatDef;
 /// - 36: a tally's `burns` and a board's `round` (2026-12-07): a client that reads only 35 would
 ///   refuse the keys.
 /// - 37: `[environment] suggests` (2026-12-12): a client that reads only 36 would refuse the key.
-pub const FORMAT: u32 = 37;
+/// - 38: `[sounds] roll`, `rise` and `taken` (2026-12-12): a client that reads only 37 would
+///   refuse the keys.
+pub const FORMAT: u32 = 38;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -1534,6 +1536,12 @@ pub struct SoundLook {
     pub lose: Option<String>,
     /// A piece captured, set down in its captor's tray.
     pub capture: Option<String>,
+    /// A die thrown, landing (a battle's): several land together.
+    pub roll: Option<String>,
+    /// A piece starting up out of a portal (a piece's `rises`).
+    pub rise: Option<String>,
+    /// A piece taken off the board by a move shown, where no tray keeps it.
+    pub taken: Option<String>,
 }
 
 /// The bowls the seats keep their stones in (`bowls.rs`).
@@ -2390,6 +2398,9 @@ impl Appearance {
                 &mut s.win,
                 &mut s.lose,
                 &mut s.capture,
+                &mut s.roll,
+                &mut s.rise,
+                &mut s.taken,
             ]
             .into_iter()
             .flatten(),
@@ -2580,6 +2591,9 @@ impl Appearance {
             &sounds.win,
             &sounds.lose,
             &sounds.capture,
+            &sounds.roll,
+            &sounds.rise,
+            &sounds.taken,
         ]
         .into_iter()
         .flatten()
@@ -3737,6 +3751,9 @@ mod tests {
             win = "k"
             lose = "l"
             capture = "n"
+            roll = "z1"
+            rise = "z2"
+            taken = "z3"
             [grid]
             view = "v"
             choice = "c"
@@ -3757,10 +3774,11 @@ mod tests {
         .unwrap();
         let mut names: Vec<String> = look.files_mut().into_iter().map(|f| f.clone()).collect();
         names.sort();
-        let all: Vec<String> = "abcdefghijklnopqrstuvwx"
+        let mut all: Vec<String> = "abcdefghijklnopqrstuvwx"
             .chars()
             .map(String::from)
             .collect();
+        all.extend(["z1", "z2", "z3"].map(String::from));
         assert_eq!(names, all);
     }
 

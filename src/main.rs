@@ -7,6 +7,7 @@ mod action_panel;
 mod action_tray;
 mod aim;
 mod alike;
+mod ambience;
 mod appearance;
 mod arcs;
 mod areas;
@@ -421,9 +422,14 @@ fn main() -> AppExit {
                     track::TrackPlugin,
                 ),
             ),
-            sounds::SoundsPlugin {
-                on: !opts.no_audio_devices,
-            },
+            (
+                sounds::SoundsPlugin {
+                    on: !opts.no_audio_devices,
+                },
+                ambience::AmbiencePlugin {
+                    on: !opts.no_audio_devices,
+                },
+            ),
             escape_menu::EscapeMenuPlugin,
             (
                 play::PlayPlugin,

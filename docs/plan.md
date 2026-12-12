@@ -1029,7 +1029,7 @@ nothing of (decision 9). First draft, for the maintainer's eye.
 - Cost, on the maintainer's GPU: about 117,000 triangles in 77 meshes, 8 MB of textures, and the
   same GPU load as the plain table within what could be measured (the post-processing is most of
   both). The client grew by 17 MB.
-- Not built: sound (water, wind, a bird); anything that moves but the water's ripples (leaves
+- Not built: anything that moves but the water's ripples (leaves
   falling, the carp, a deer-scarer); a tea house to close the south side, where there is only
   the fence and a gap for a gate; settings for the hardware (the shadows' distance), which wait
   for more environments to measure (the effects are in *Settings, Graphics* now: decision 16);
@@ -2671,6 +2671,27 @@ that ends the round. Nothing here knows any game.
   them; the choices of a group with no question of its own (which piece to call up) keep the
   position's question; ending a phase with nothing done is two clicks (*Finish*, then
   *Submit*) where the look does not name its choice among those that end a turn.
+
+### A place that sounds like itself, and the big moments heard (2026-12-12)
+
+- **Ambience**: an environment may name a loop of its own sound (`ambience`), played quietly
+  under the game for as long as the table stands there and crossfaded over 2.5 s as the place
+  changes (`ambience.rs`). The garden has still air among trees with a bird now and then and a
+  thread of water; the sanctum a brazier a little way off and a low wind in its vault; the plain
+  table none. *Settings, Ambience*: *Quiet* (the default, half as loud), *On*, *Off*
+  (`ambience` in `config.toml`). **Recorded, not synthesised**: cut from CC0 recordings on
+  Freesound, fetched by URL and checked by SHA-256 as the scanned textures are
+  (`assets-src/sounds/ambience.py`), each a loop crossfaded into its own start, mono Ogg, about
+  -35 dBFS RMS with peaks under -20: well under the effects. Freesound serves its own Ogg of a
+  recording without signing in, and only that, so the pipeline fetches that.
+- **The big moments**, whoever plays them, with soft defaults for every game a look may replace
+  (`[sounds] roll`, `rise`, `taken`, look format 38): each of a battle's dice as it lands
+  (`battle.rs`, varied in pitch as captures are), a piece as it starts up out of a portal
+  (`board::rise_pieces`), and a piece taken off the board by a move shown, where no tray keeps
+  it (`sounds::taken`: fewer of a color than before, or fewer in all where pieces turn over).
+- **Not done**: nobody has listened yet (an agent cannot); sound placed in the room (a stereo
+  field, the brazier to one side); a different loop by night or day; the win and loss crowd,
+  still the synthesised placeholders.
 
 ### After that
 

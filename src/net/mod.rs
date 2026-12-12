@@ -167,7 +167,10 @@ impl Plugin for NetPlugin {
                 shown: store.config.hud,
                 reach: store.config.hud_reach,
             })
-            .insert_resource(MovePace(Pace::from_word(store.config.move_pace.as_deref())));
+            .insert_resource(MovePace(Pace::from_word(store.config.move_pace.as_deref())))
+            .insert_resource(crate::ambience::Ambience(
+                crate::ambience::Level::from_word(store.config.ambience.as_deref()),
+            ));
         // The games the private folder has a look for are shown, though the server marks them
         // private (`appearance.rs` reads the folder before this).
         let private_looks = app
@@ -354,6 +357,8 @@ pub enum Request {
     RememberChessClock(bool),
     /// How fast moves that arrive together are shown (`pace.rs`), kept in the config.
     RememberMovePace(&'static str),
+    /// How loud the place's ambience is (`ambience.rs`), kept in the config.
+    RememberAmbience(&'static str),
     /// Whether a headset's HUD is shown, and where its gadgets stand (`vr_hud.rs`), kept in
     /// the config.
     RememberHud {
@@ -1219,6 +1224,10 @@ fn handle(
         }
         Request::RememberMovePace(pace) => {
             session.remember_move_pace(pace);
+            None
+        }
+        Request::RememberAmbience(level) => {
+            session.remember_ambience(level);
             None
         }
         Request::RememberHud { shown, reach } => {

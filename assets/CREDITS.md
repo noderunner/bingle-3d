@@ -2,8 +2,8 @@
 
 The fonts are Fira Sans, under the SIL Open Font License (`fonts/OFL.txt`).
 
-Everything else here is made by the asset pipeline (`assets-src/`). The sounds are synthesised
-there (`assets-src/sounds/sounds.py`), from nothing recorded. The scanned material it
+Everything else here is made by the asset pipeline (`assets-src/`). The sounds of play are
+synthesised there (`assets-src/sounds/sounds.py`), from nothing recorded. The scanned material it
 starts from is CC0 (public domain), from [Poly Haven](https://polyhaven.com); credit is not
 required, and is given gladly:
 
@@ -33,3 +33,11 @@ usual deck (their ranks lettered in Fira Sans), the die, the bag pieces are draw
 everything in the garden but its rocks: the table, the cushions, the platform, the
 maple, the bamboo, the shrubs, the lantern, the basin, the pond, the fence, the leaves, the trees
 beyond the fence and the hills; and all of the sanctum but its floor's and its walls' stone.
+
+The places' ambience (`sounds/ambience/`) is cut from recordings that are CC0 too, from
+[Freesound](https://freesound.org) (`assets-src/sounds/ambience.py`):
+
+- the sanctum's: **Campfire 01** (the brazier), HECKFRICKER; **Low Wind Howling Indoor** (the
+  vault), Kinoton
+- the garden's: **Quiet Forest, Single Bird** (the air and the bird), HECKFRICKER; **water stream
+  small trickle** (the spout), kyles

@@ -16,7 +16,9 @@
 //!   moves, as water's does;
 //! - `lamps`: lights beside the sun, each where it stands: a flame's, or a spot's pool of light
 //!   (`aim`, `cone`), which may cast shadows and waver as a flame does (`flicker`); `flames`:
-//!   materials whose glow wavers with them.
+//!   materials whose glow wavers with them;
+//! - `ambience`: a quiet loop of the place's own sound (an Ogg file of `assets/sounds/`), played
+//!   under the game's own as long as the table stands there (`ambience.rs`). None, no sound.
 //!
 //! A game's look may suggest one (`[environment] suggests`): the table stands there while the
 //! game is watched by a player who has never chosen a place (`Own`), and nowhere else.
@@ -71,6 +73,8 @@ pub struct Environment {
     /// Materials whose glow wavers as the lamps' flames do.
     #[serde(default)]
     pub flames: Vec<String>,
+    /// A quiet loop of the place's own sound, under the game's (`ambience.rs`).
+    pub ambience: Option<String>,
     #[serde(default)]
     pub materials: BTreeMap<String, MaterialSpec>,
 }
@@ -291,6 +295,7 @@ impl Environment {
             Some(&self.sky.diffuse),
             Some(&self.sky.specular),
             self.sky.backdrop.as_ref(),
+            self.ambience.as_ref(),
         ];
         for file in files.into_iter().flatten() {
             if !assets::exists(file) {

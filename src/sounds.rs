@@ -1,14 +1,17 @@
 //! The sounds playing a seat makes: a piece picked up, a piece set down where it goes (or one
-//! placed), the move sent, and the game won or lost. Every game makes the same by default
-//! ([`Cue::default_file`]); a game's appearance may give any of them another (`[sounds]`).
-//! Nothing here names a game.
+//! placed), the move sent, and the game won or lost; and the game's big moments, whoever plays
+//! them: a piece taken off the board, a battle's dice landing, a piece rising out of a portal.
+//! Every game makes the same by default ([`Cue::default_file`]); a game's appearance may give
+//! any of them another (`[sounds]`). Nothing here names a game.
 //!
-//! Most cues are read from the turn as it changes ([`cues`], with no Bevy in it); a piece
-//! carried to where it goes sounds when it touches the board (`hand.rs` says so). With
+//! Most cues are read from the turn as it changes ([`cues`], with no Bevy in it), and a piece
+//! taken off from the position as a move is shown ([`taken`]); a piece carried to where it goes
+//! sounds when it touches the board (`hand.rs` says so), a die as it lands (`battle.rs`) and a
+//! piece as it starts up out of a portal (`board.rs`). With
 //! `--no-audio-devices` the plugin plays nothing, and Bevy's own audio is not added, so no
 //! speaker is opened.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use bevy::prelude::*;
 
@@ -38,16 +41,25 @@ pub enum Cue {
     Point,
     /// Something chosen that is not a piece (an icon of the action panel).
     Choose,
+    /// A die thrown landing (a battle's, `battle.rs`): several land together, so each is soft.
+    Roll,
+    /// A piece starting up out of a portal (a look's `rises`, `board.rs`).
+    Rise,
+    /// A piece taken off the board by a move shown, where no tray keeps it ([`taken`]).
+    Taken,
 }
 
 impl Cue {
-    const ALL: [Cue; 8] = [
+    const ALL: [Cue; 11] = [
         Cue::Lift,
         Cue::Put,
         Cue::Play,
         Cue::Win,
         Cue::Lose,
         Cue::Capture,
+        Cue::Roll,
+        Cue::Rise,
+        Cue::Taken,
         Cue::Point,
         Cue::Choose,
     ];
@@ -64,6 +76,9 @@ impl Cue {
             Cue::Capture => "sounds/tock.ogg",
             Cue::Point => "sounds/tick.ogg",
             Cue::Choose => "sounds/tock.ogg",
+            Cue::Roll => "sounds/roll.ogg",
+            Cue::Rise => "sounds/rise.ogg",
+            Cue::Taken => "sounds/taken.ogg",
         }
     }
 
@@ -82,6 +97,9 @@ impl Cue {
             Cue::Win => sounds.win.as_deref(),
             Cue::Lose => sounds.lose.as_deref(),
             Cue::Capture => sounds.capture.as_deref(),
+            Cue::Roll => sounds.roll.as_deref(),
+            Cue::Rise => sounds.rise.as_deref(),
+            Cue::Taken => sounds.taken.as_deref(),
             Cue::Point | Cue::Choose => None,
         }
     }
@@ -162,6 +180,62 @@ impl Standing {
     }
 }
 
+/// The pieces on the board as a move is shown, for the sound of one taken off: which room, the
+/// selection whose event it was (none when the position was read rather than told: opened,
+/// reloaded, an earlier one shown), and how many pieces of each color stand there.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Shown {
+    room: String,
+    told: Option<u64>,
+    pieces: BTreeMap<String, usize>,
+    /// Pieces turn over to another color where they stand (a look's two-sided pieces): a color
+    /// fewer is not one taken off, so only fewer in all is.
+    flips: bool,
+    /// Where pieces taken off are carried to a tray, which sounds as they land (`hand.rs`).
+    trays: bool,
+}
+
+impl Shown {
+    pub fn of(table: Option<&Table>, flips: bool, trays: bool) -> Self {
+        let Some(t) = table else {
+            return Shown::default();
+        };
+        let mut pieces = BTreeMap::new();
+        for piece in t.state.state.cells.values().flatten() {
+            *pieces.entry(piece.color.clone()).or_default() += 1;
+        }
+        Shown {
+            room: t.room_code.clone(),
+            // Nothing is told while an earlier position is shown (*Show again*, the history).
+            told: t
+                .played
+                .as_ref()
+                .filter(|_| t.again.is_none())
+                .map(|(seq, _)| *seq),
+            pieces,
+            flips,
+            trays,
+        }
+    }
+}
+
+/// Whether a move shown took a piece off the board: told by an event of the table watched, with
+/// fewer of some color on it than before (fewer in all, where pieces turn over), and nothing
+/// carried to a tray. A move that puts a piece of a color on the board as it takes one of that
+/// color off is not heard.
+pub fn taken(before: &Shown, now: &Shown) -> bool {
+    let told = now.told.is_some() && now.told != before.told && now.room == before.room;
+    let fewer = if now.flips {
+        now.pieces.values().sum::<usize>() < before.pieces.values().sum::<usize>()
+    } else {
+        before
+            .pieces
+            .iter()
+            .any(|(color, n)| now.pieces.get(color).copied().unwrap_or(0) < *n)
+    };
+    told && fewer && !now.trays
+}
+
 /// How a game ended for the seat `mine`, as a sound: won, lost (to another seat, or with every
 /// seat), or nothing (a draw, no seat, not over).
 pub fn result(
@@ -225,22 +299,32 @@ struct Loaded(HashMap<String, Handle<AudioSource>>);
 fn listen(
     watch: Res<WatchStatus>,
     appearances: Res<Appearances>,
-    mut before: Local<(Moment, Standing)>,
+    mut before: Local<(Moment, Standing, Shown)>,
     mut cues_out: MessageWriter<Cue>,
 ) {
+    let look = watch
+        .table
+        .as_ref()
+        .and_then(|t| appearances.for_game(&t.info.id));
     // A piece placed from a bowl or a seat's supply is carried there, and sounds as it lands.
     let bowls = watch.table.as_ref().is_some_and(|t| {
-        appearances
-            .for_game(&t.info.id)
-            .is_some_and(|look| look.bowls.is_some())
-            || !crate::supply::pools(&t.info).is_empty()
+        look.is_some_and(|look| look.bowls.is_some()) || !crate::supply::pools(&t.info).is_empty()
     });
+    let flips = look.is_some_and(|l| l.pieces.values().any(|p| !p.sides.is_empty()));
+    let trays = watch
+        .table
+        .as_ref()
+        .is_some_and(|t| crate::trays::kept(&t.info, look.is_some_and(|l| l.score.is_some())));
     let now = (
         Moment::of(watch.turn.as_ref(), bowls),
         Standing::of(watch.table.as_ref()),
+        Shown::of(watch.table.as_ref(), flips, trays),
     );
     for cue in cues(&before.0, &now.0) {
         cues_out.write(cue);
+    }
+    if taken(&before.2, &now.2) {
+        cues_out.write(Cue::Taken);
     }
     if let Some(cue) = ended(&before.1, &now.1) {
         cues_out.write(cue);
@@ -274,12 +358,14 @@ fn load(
     }
 }
 
-/// How fast the `n`th sound of `cue` is played: a capture a little higher or lower each time,
-/// so several in a row are not one sound repeated; the others as they are.
+/// How fast the `n`th sound of `cue` is played: a capture or a die a little higher or lower each
+/// time, so several in a row are not one sound repeated; the others as they are.
 pub fn speed(cue: Cue, n: u32) -> f32 {
     const CAPTURES: [f32; 5] = [1.0, 1.05, 0.96, 1.03, 0.98];
+    const DICE: [f32; 7] = [1.0, 1.08, 0.93, 1.04, 0.97, 1.11, 0.9];
     match cue {
         Cue::Capture => CAPTURES[n as usize % CAPTURES.len()],
+        Cue::Roll => DICE[n as usize % DICE.len()],
         // Higher than a piece picked up, so the two are not mistaken.
         Cue::Point => 1.6,
         _ => 1.0,
@@ -423,7 +509,7 @@ mod tests {
         }
         // Each cue of the game its own sound, and every default one the client has. The action
         // panel's two are sounds of those, played otherwise (`speed`, `loudness`).
-        let game = &Cue::ALL[..6];
+        let game = &Cue::ALL[..9];
         let files: std::collections::HashSet<_> = game.iter().map(|c| c.default_file()).collect();
         assert_eq!(files.len(), game.len());
         assert!(Cue::ALL.iter().all(|c| assets::exists(c.default_file())));
@@ -438,9 +524,70 @@ mod tests {
             assert!((0.9..=1.1).contains(a), "only a little: {a}");
             assert!(five[i + 1..].iter().all(|b| b != a), "{five:?}");
         }
-        for cue in [Cue::Lift, Cue::Put, Cue::Play, Cue::Win, Cue::Lose] {
+        for cue in [
+            Cue::Lift,
+            Cue::Put,
+            Cue::Play,
+            Cue::Win,
+            Cue::Lose,
+            Cue::Taken,
+        ] {
             assert_eq!(speed(cue, 3), 1.0);
         }
+        // A battle's dice, a dozen at once: no two in a row alike.
+        let dice: Vec<f32> = (0..12).map(|n| speed(Cue::Roll, n)).collect();
+        assert!(dice.windows(2).all(|w| w[0] != w[1]), "{dice:?}");
+        assert!(dice.iter().all(|s| (0.85..=1.15).contains(s)), "{dice:?}");
+    }
+
+    fn shown(room: &str, told: Option<u64>, pieces: &[(&str, usize)]) -> Shown {
+        Shown {
+            room: room.into(),
+            told,
+            pieces: pieces.iter().map(|(c, n)| (c.to_string(), *n)).collect(),
+            flips: false,
+            trays: false,
+        }
+    }
+
+    #[test]
+    fn a_piece_taken_off_by_a_move_shown_sounds_once_and_nothing_else_does() {
+        let before = shown("AB12", Some(7), &[("white", 16), ("black", 16)]);
+        let took = shown("AB12", Some(8), &[("white", 16), ("black", 15)]);
+        assert!(taken(&before, &took));
+        assert!(!taken(&took, &took), "once");
+        // A move that took nothing, and one that put one on as another went (Go's capture of
+        // one stone, counted by color, is heard).
+        assert!(!taken(
+            &before,
+            &shown("AB12", Some(8), &[("white", 16), ("black", 16)])
+        ));
+        let go = shown("AB12", Some(8), &[("white", 17), ("black", 15)]);
+        assert!(taken(&before, &go));
+        // Read rather than told (opened, reloaded, an earlier position shown), or another table.
+        assert!(!taken(
+            &before,
+            &shown("AB12", None, &[("white", 16), ("black", 15)])
+        ));
+        assert!(!taken(&Shown::default(), &took));
+        assert!(!taken(
+            &shown("ZZ99", Some(7), &[("white", 16), ("black", 16)]),
+            &took
+        ));
+        // Where pieces turn over, a color fewer is not one taken: only fewer in all is.
+        let flips = |s: Shown| Shown { flips: true, ..s };
+        let turned = flips(shown("AB12", Some(8), &[("white", 20), ("black", 13)]));
+        assert!(!taken(&flips(before.clone()), &turned));
+        let off = flips(shown("AB12", Some(9), &[("white", 18), ("black", 13)]));
+        assert!(taken(&turned, &off));
+        // Where a tray keeps what is taken, it sounds there as it lands.
+        assert!(!taken(
+            &before,
+            &Shown {
+                trays: true,
+                ..took
+            }
+        ));
     }
 
     #[test]
@@ -454,6 +601,9 @@ mod tests {
             (Cue::Win, 2.0),
             (Cue::Lose, 2.0),
             (Cue::Capture, 0.2),
+            (Cue::Roll, 0.2),
+            (Cue::Rise, 1.0),
+            (Cue::Taken, 0.25),
         ] {
             let file = cue.default_file();
             let source = AudioSource {

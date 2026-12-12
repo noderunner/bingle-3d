@@ -15,7 +15,8 @@
 //! - **The dice are thrown** onto the battle's position as the card comes to the part they are
 //!   rolled in (`BattleLook::roll`), and again if they change there (a reroll): each side's in
 //!   a row of its own, in its seat's paint, each tumbling down to show the face it rolled,
-//!   with a ring under it in the card's color of what the face means.
+//!   with a ring under it in the card's color of what the face means; each sounds as it lands
+//!   (`sounds::Cue::Roll`).
 //! - **Once the battle is over** the card and the dice stay for the position it ended in and
 //!   are gone with the next move. A battle over before this client saw it is not shown.
 //!
@@ -36,6 +37,7 @@ use crate::game_panel;
 use crate::look;
 use crate::net::WatchStatus;
 use crate::props;
+use crate::sounds::Cue;
 use crate::table::{Said, Table};
 
 pub struct BattlePlugin;
@@ -44,6 +46,7 @@ impl Plugin for BattlePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Follow>()
             .init_resource::<Drawn>()
+            .add_message::<Cue>()
             .add_systems(Startup, spawn_card)
             .add_systems(Update, (follow, card, dice, tumble).chain());
     }
@@ -804,13 +807,28 @@ fn flight(thrown: &Thrown, t: f64) -> (Vec3, Quat) {
     (at, Quat::from_axis_angle(thrown.axis, spin) * thrown.lies)
 }
 
+/// When a die thrown first touches the table, in seconds after it was (`flight`).
+const LANDS: f64 = 0.7 * THROW;
+
+/// Whether a die thrown at `at` lands between `before` and `now`: once, as it first touches the
+/// table. One laid at rest (thrown at minus infinity) never does.
+fn lands(at: f64, before: f64, now: f64) -> bool {
+    let t = at + LANDS;
+    before < t && t <= now
+}
+
 fn tumble(
     time: Res<Time>,
     mut dice: Query<(&Thrown, &mut Transform)>,
     mut rings: Query<(&Landed, &mut Visibility)>,
+    mut cues: MessageWriter<Cue>,
 ) {
     let now = time.elapsed_secs_f64();
+    let before = now - time.delta_secs_f64();
     for (thrown, mut transform) in &mut dice {
+        if lands(thrown.at, before, now) {
+            cues.write(Cue::Roll);
+        }
         let (at, lies) = flight(thrown, now - thrown.at);
         if transform.translation != at || transform.rotation != lies {
             transform.translation = at;

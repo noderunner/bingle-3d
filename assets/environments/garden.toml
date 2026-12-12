@@ -15,6 +15,11 @@ model = "environments/garden.glb"
 # Daylight: the camera's exposure (EV100), where a room's is 9.7.
 exposure = 11.8
 
+# What is heard there, quietly, under the game's own sounds: still air among the trees with a
+# bird now and then, far off, and the thread of water into the basin (`assets-src/sounds/ambience.py`,
+# from recordings).
+ambience = "sounds/ambience/garden.ogg"
+
 # The sun: where it shines from (x to the right, y up, z towards the player), its strength in
 # lux and its color. Low and warm, through the mist.
 [sun]

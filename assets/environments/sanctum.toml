@@ -20,6 +20,10 @@ background = [0.0, 0.0, 0.0]
 # Materials whose glow wavers as the lamps' flames do.
 flames = ["flame", "coals"]
 
+# What is heard there, quietly, under the game's own sounds: a brazier's fire a little way off,
+# and a low wind in the vault (`assets-src/sounds/ambience.py`, from recordings).
+ambience = "sounds/ambience/sanctum.ogg"
+
 # The moon, through the high window in the west wall: cold, and high enough that its light
 # falls on the floor beside the table, not on the board. The walls and the vault shade the rest.
 [sun]
