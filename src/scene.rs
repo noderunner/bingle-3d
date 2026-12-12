@@ -67,9 +67,11 @@ impl Plugin for ScenePlugin {
         .init_resource::<BloomOn>()
         .init_resource::<Graphics>()
         .init_resource::<DirectionalLightShadowMap>()
+        .init_resource::<Skies>()
         .add_systems(
             Update,
             (
+                keep_skies.run_if(resource_changed::<Environments>),
                 build_environment.run_if(resource_changed::<Chosen>),
                 light_cameras,
                 (
@@ -88,6 +90,23 @@ impl Plugin for ScenePlugin {
                 .chain(),
         );
     }
+}
+
+/// The sky's light of every place the table may stand, loaded from the start and kept: a camera
+/// moved to another place (the one a game's look suggests, as the game opens) has its light at
+/// once. A pipeline is made for a view with the sky's light or without it, so a camera whose
+/// new light is still loading has everything on the table made again without it, and drawn
+/// black meanwhile (`warm.rs`), only to go back to those made before once it has loaded.
+#[derive(Resource, Default)]
+struct Skies(Vec<Handle<Image>>);
+
+fn keep_skies(all: Res<Environments>, server: Res<AssetServer>, mut skies: ResMut<Skies>) {
+    skies.0 = all
+        .0
+        .iter()
+        .flat_map(|env| [&env.sky.diffuse, &env.sky.specular])
+        .map(|file| server.load(assets::path(file)))
+        .collect();
 }
 
 /// Whether the flat cameras bloom (not with `--no-bloom`). A headset's eyes never do; in a headset
@@ -992,6 +1011,27 @@ mod tests {
             .single(app.world())
             .unwrap();
         assert_eq!(sun.illuminance, garden.sun.illuminance);
+    }
+
+    #[test]
+    fn every_places_sky_is_loaded_before_the_table_stands_there() {
+        let mut app = app(environment::DEFAULT);
+        app.update();
+        let kept = &app.world().resource::<Skies>().0;
+        let server = app.world().resource::<AssetServer>();
+        for env in Environments::built_in().0 {
+            for file in [&env.sky.diffuse, &env.sky.specular] {
+                let id = server
+                    .get_handle::<Image>(assets::path(file))
+                    .map(|h| h.id());
+                assert!(
+                    id.is_some_and(|id| kept.iter().any(|k| k.id() == id)),
+                    "{} of {} is kept",
+                    file,
+                    env.id
+                );
+            }
+        }
     }
 
     #[test]

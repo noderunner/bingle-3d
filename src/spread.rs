@@ -6,8 +6,9 @@
 //! (`board.rs`, which knows the pieces: a [`Model`] for each, on a render layer of their own),
 //! and hears what the player did ([`Picked`], [`Left`]).
 //!
-//! The window is darkened, the things stand in a row over it with their words, and the
-//! pointer over one lifts it a little and lights the ground under it. A camera of this
+//! The window is darkened, the things stand in a row over it with their words (two rows, the
+//! first the longer, where there are more than [`ROW_MOST`]), and the pointer over one lifts it
+//! a little and lights the ground under it. A camera of this
 //! module's draws the stage into a see-through picture, lit as the table is, and the interface
 //! shows that picture over the scrim. One spread is open at a time.
 //!
@@ -63,8 +64,12 @@ pub struct Waited;
 /// The render layer a spread's things are drawn on, which only this module's camera sees.
 pub const LAYER: usize = 8;
 
-/// The most things shown side by side.
+/// The most things shown.
 pub const MOST: usize = 12;
+
+/// The most things in one row over the darkened window: more are laid in two, each thing
+/// larger (six tablets in a row are too small to read).
+pub const ROW_MOST: usize = 4;
 
 /// A thing's share of the picture, against its own width: the room round it.
 const SPREAD: f32 = 1.24;
@@ -80,9 +85,11 @@ const PICTURE_MOST: u32 = 4096;
 const LIFTED: f32 = 1.06;
 const LIFT_RATE: f32 = 12.0;
 
-/// The most of the window's width the things take together, and of its height each.
+/// The most of the window's width the things take together, and of its height each: in one
+/// row, and in each of two.
 const WIDE: f32 = 0.9;
 const HIGH: f32 = 0.52;
+const HIGH_IN_TWO: f32 = 0.4;
 
 /// The window darkened behind them.
 const SCRIM: Color = Color::srgba(0.0, 0.0, 0.0, 0.86);
@@ -155,14 +162,59 @@ pub struct Picked {
 pub struct Left(pub &'static str);
 
 /// Where a spread's things are laid to be drawn, which `board.rs` spawns under the board:
-/// how many, how far out from its middle the largest reaches across, and how many times wider
-/// than deep each one's share is (1 for round things; more for a slab, which then fills more
-/// of the window).
+/// how many, in how many rows ([`rows`]), how far out from its middle the largest reaches
+/// across, and how many times wider than deep each one's share is (1 for round things; more
+/// for a slab, which then fills more of the window).
 #[derive(Component, Debug, Clone, Copy, PartialEq)]
 pub struct Stage {
     pub count: usize,
+    pub rows: usize,
     pub radius: f32,
     pub wide: f32,
+}
+
+impl Stage {
+    /// How many things the longest row has.
+    pub fn columns(&self) -> usize {
+        columns(self.count, self.rows)
+    }
+
+    /// Where thing `i` stands on the stage, about its middle: side by side in its row, each
+    /// with its share of room, the rows one over another as the camera sees them, the first
+    /// at the top, a shorter last row in the middle under the others.
+    pub fn at(&self, i: usize) -> Vec3 {
+        let count = self.count.clamp(1, MOST);
+        let rows = self.rows.max(1);
+        let columns = columns(count, rows);
+        let (row, column) = (i / columns, i % columns);
+        let in_row = if row + 1 < rows {
+            columns
+        } else {
+            count - columns * (rows - 1)
+        };
+        let side = 2.0 * self.radius * SPREAD;
+        let x = (column as f32 - (in_row as f32 - 1.0) / 2.0) * side;
+        // Up the picture: square to the camera's eye, so the rows are as far apart in the
+        // picture as each share is high.
+        let up = Vec3::new(0.0, TILT.sin(), -TILT.cos());
+        let over = ((rows as f32 - 1.0) / 2.0 - row as f32) * side / self.wide.max(1.0);
+        Vec3::X * x + up * over
+    }
+}
+
+/// How many rows `count` things are laid in: one in a tray, which floats along the window's
+/// bottom; else one up to [`ROW_MOST`], and two beyond.
+pub fn rows(count: usize, tray: bool) -> usize {
+    if tray || count.min(MOST) <= ROW_MOST {
+        1
+    } else {
+        2
+    }
+}
+
+/// How many things the longest of `rows` rows of `count` has: the first rows, each full.
+fn columns(count: usize, rows: usize) -> usize {
+    count.clamp(1, MOST).div_ceil(rows.max(1))
 }
 
 /// A thing on the stage, by its place among those shown: the node its pieces are under.
@@ -174,16 +226,10 @@ pub struct Model(pub usize);
 #[derive(Component, Debug, Clone, Copy, PartialEq)]
 pub struct Glow(pub f32);
 
-/// Where thing `i` of `count` stands on the stage, along x: side by side about its middle,
-/// each with its share of room.
-pub fn centre(i: usize, count: usize, radius: f32) -> f32 {
-    (i as f32 - (count as f32 - 1.0) / 2.0) * 2.0 * radius * SPREAD
-}
-
-/// The side of one thing's share of the picture of `count` of them, in pixels: no more than
+/// The side of one thing's share of a picture `columns` of them wide, in pixels: no more than
 /// reads well, and less where many would make the picture too wide.
-pub fn tile(count: usize) -> u32 {
-    (PICTURE_MOST / count.clamp(1, MOST) as u32).min(TILE)
+pub fn tile(columns: usize) -> u32 {
+    (PICTURE_MOST / columns.clamp(1, MOST) as u32).min(TILE)
 }
 
 /// The whole overlay: the darkened window and what stands on it.
@@ -294,62 +340,95 @@ fn rebuild(
             Pickable::IGNORE,
         ))
         .with_children(|row| {
+            let items: Vec<&Item> = spread.items.iter().take(MOST).collect();
+            let rows = rows(items.len(), tray);
+            let columns = columns(items.len(), rows);
+            // In two rows, a thing's words lie over the foot of its share, so the rows stand
+            // as close as the picture has them.
+            let words_over = rows > 1;
             row.spawn((
                 Node {
-                    flex_direction: FlexDirection::Row,
+                    flex_direction: FlexDirection::Column,
+                    align_items: AlignItems::Center,
                     ..default()
                 },
                 Pickable::IGNORE,
             ))
-            .with_children(|tiles| {
-                for (i, item) in spread.items.iter().take(MOST).enumerate() {
-                    tiles
+            .with_children(|lines| {
+                for (r, line) in items.chunks(columns).enumerate() {
+                    lines
                         .spawn((
-                            Name::new(format!("Spread's thing {i}: {}", item.label)),
-                            ItemButton(i),
-                            Button,
-                            Hovered::default(),
                             Node {
-                                flex_direction: FlexDirection::Column,
-                                align_items: AlignItems::Center,
-                                row_gap: px(6),
+                                flex_direction: FlexDirection::Row,
                                 ..default()
                             },
-                            observe(on_press),
+                            Pickable::IGNORE,
                         ))
-                        .with_children(|tile| {
-                            if tray {
-                                tile.spawn((Tile, Node::default(), Pickable::IGNORE));
-                                return;
-                            }
-                            tile.spawn((
-                                Tile,
-                                Node {
-                                    justify_content: JustifyContent::Center,
-                                    align_items: AlignItems::Center,
-                                    ..default()
-                                },
-                                Pickable::IGNORE,
-                                children![(
-                                    Ground { item: i, paint },
-                                    Node {
-                                        width: percent(100.0 / SPREAD),
-                                        height: percent(100.0 / SPREAD * TILT.cos()),
-                                        border_radius: BorderRadius::all(percent(50)),
-                                        ..default()
-                                    },
-                                    BackgroundColor(Color::NONE),
-                                    BoxShadow::new(Color::NONE, px(0), px(0), px(2), px(28)),
-                                    Pickable::IGNORE,
-                                )],
-                            ));
-                            if !item.label.is_empty() && !item.on_it {
-                                tile.spawn((
-                                    Text::new(item.label.clone()),
-                                    fonts.semibold(20.0),
-                                    TextColor(colors::TEXT),
-                                    Pickable::IGNORE,
-                                ));
+                        .with_children(|tiles| {
+                            for (j, item) in line.iter().enumerate() {
+                                let i = r * columns + j;
+                                tiles
+                                    .spawn((
+                                        Name::new(format!("Spread's thing {i}: {}", item.label)),
+                                        ItemButton(i),
+                                        Button,
+                                        Hovered::default(),
+                                        Node {
+                                            flex_direction: FlexDirection::Column,
+                                            align_items: AlignItems::Center,
+                                            row_gap: px(6),
+                                            ..default()
+                                        },
+                                        observe(on_press),
+                                    ))
+                                    .with_children(|tile| {
+                                        if tray {
+                                            tile.spawn((Tile, Node::default(), Pickable::IGNORE));
+                                            return;
+                                        }
+                                        tile.spawn((
+                                            Tile,
+                                            Node {
+                                                justify_content: JustifyContent::Center,
+                                                align_items: AlignItems::Center,
+                                                ..default()
+                                            },
+                                            Pickable::IGNORE,
+                                            children![(
+                                                Ground { item: i, paint },
+                                                Node {
+                                                    width: percent(100.0 / SPREAD),
+                                                    height: percent(100.0 / SPREAD * TILT.cos()),
+                                                    border_radius: BorderRadius::all(percent(50)),
+                                                    ..default()
+                                                },
+                                                BackgroundColor(Color::NONE),
+                                                BoxShadow::new(
+                                                    Color::NONE,
+                                                    px(0),
+                                                    px(0),
+                                                    px(2),
+                                                    px(28)
+                                                ),
+                                                Pickable::IGNORE,
+                                            )],
+                                        ));
+                                        if !item.label.is_empty() && !item.on_it {
+                                            let mut words = tile.spawn((
+                                                Text::new(item.label.clone()),
+                                                fonts.semibold(20.0),
+                                                TextColor(colors::TEXT),
+                                                Pickable::IGNORE,
+                                            ));
+                                            if words_over {
+                                                words.insert(Node {
+                                                    position_type: PositionType::Absolute,
+                                                    bottom: px(4),
+                                                    ..default()
+                                                });
+                                            }
+                                        }
+                                    });
                             }
                         });
                 }
@@ -404,12 +483,16 @@ fn film(
     mut pictures: Query<(&mut ImageNode, &mut Visibility), With<Picture>>,
 ) {
     for (stage, of) in &stages {
-        let count = of.count.clamp(1, MOST) as u32;
+        let (columns, rows) = (of.columns() as u32, of.rows.max(1) as u32);
         let wide = of.wide.max(1.0);
-        let tile = tile(of.count);
+        let tile = tile(of.columns());
         let high = (tile as f32 / wide).round().max(1.0) as u32;
-        let mut image =
-            Image::new_target_texture(count * tile, high, TextureFormat::Rgba8UnormSrgb, None);
+        let mut image = Image::new_target_texture(
+            columns * tile,
+            rows * high,
+            TextureFormat::Rgba8UnormSrgb,
+            None,
+        );
         image.asset_usage = RenderAssetUsages::RENDER_WORLD;
         let image = images.add(image);
         let layer = RenderLayers::layer(LAYER);
@@ -432,8 +515,8 @@ fn film(
                 }),
                 Projection::Orthographic(OrthographicProjection {
                     scaling_mode: ScalingMode::Fixed {
-                        width: side * count as f32,
-                        height: side / wide,
+                        width: side * columns as f32,
+                        height: side / wide * rows as f32,
                     },
                     ..OrthographicProjection::default_3d()
                 }),
@@ -494,6 +577,8 @@ fn place(
 ) {
     let count = open.0.as_ref().map_or(0, |s| s.items.len().min(MOST));
     let tray = open.0.as_ref().is_some_and(|s| s.tray);
+    let rows = rows(count, tray);
+    let columns = columns(count, rows);
     let (overlay, mut node, elsewhere) = overlay.into_inner();
     let padding = padding(tray, !elsewhere);
     if node.padding != padding {
@@ -510,14 +595,7 @@ fn place(
         return;
     }
     let aspect = stages.iter().next().map_or(1.0, |s| s.wide.max(1.0));
-    let (wide, high) = if tray {
-        (TRAY_WIDE, TRAY_HIGH)
-    } else {
-        (WIDE, HIGH)
-    };
-    let side = (room.x * wide / count as f32)
-        .min(room.y * high * aspect)
-        .round();
+    let side = share(room, count, tray, aspect);
     let (wide, high) = (px(side), px((side / aspect).round()));
     for mut tile in &mut tiles {
         if tile.width != wide {
@@ -525,13 +603,31 @@ fn place(
             tile.height = high;
         }
     }
-    let all = px(side * count as f32);
+    let (all, tall) = (
+        px(side * columns as f32),
+        px((side / aspect).round() * rows as f32),
+    );
     for mut picture in &mut pictures {
-        if picture.width != all || picture.height != high {
+        if picture.width != all || picture.height != tall {
             picture.width = all;
-            picture.height = high;
+            picture.height = tall;
         }
     }
+}
+
+/// How wide each thing's share of the window is, in logical pixels, of `count` things in this
+/// much room, each share `aspect` times as wide as it is high: their rows across most of the
+/// room's width, no taller together than leaves room for the words over and under them.
+fn share(room: Vec2, count: usize, tray: bool, aspect: f32) -> f32 {
+    let rows = rows(count, tray);
+    let (wide, high) = match (tray, rows) {
+        (true, _) => (TRAY_WIDE, TRAY_HIGH),
+        (false, 1) => (WIDE, HIGH),
+        _ => (WIDE, HIGH_IN_TWO),
+    };
+    (room.x * wide / columns(count, rows) as f32)
+        .min(room.y * high * aspect)
+        .round()
 }
 
 /// A length `padding` gives, in logical pixels.
@@ -952,6 +1048,7 @@ pub(crate) mod tests {
             .spawn((
                 Stage {
                     count: 2,
+                    rows: 1,
                     radius: 0.02,
                     wide: 1.0,
                 },
@@ -995,6 +1092,7 @@ pub(crate) mod tests {
         app.world_mut().spawn((
             Stage {
                 count: 1,
+                rows: 1,
                 radius: 0.05,
                 wide: 2.0,
             },
@@ -1030,15 +1128,61 @@ pub(crate) mod tests {
         }
     }
 
+    fn stage(count: usize, wide: f32) -> Stage {
+        Stage {
+            count,
+            rows: rows(count, false),
+            radius: 0.02,
+            wide,
+        }
+    }
+
     #[test]
     fn things_stand_side_by_side_about_the_stages_middle() {
-        assert_eq!(centre(0, 1, 0.02), 0.0);
-        let (a, b) = (centre(0, 2, 0.02), centre(1, 2, 0.02));
+        assert_eq!(stage(1, 1.0).at(0), Vec3::ZERO);
+        let (a, b) = (stage(2, 1.0).at(0), stage(2, 1.0).at(1));
         assert!(
-            (a + b).abs() < 1e-6 && b > 0.02,
+            (a.x + b.x).abs() < 1e-6 && b.x > 0.02,
             "apart, neither touching: {a} {b}"
         );
-        assert!((b - a - 2.0 * 0.02 * SPREAD).abs() < 1e-6);
+        assert!((b.x - a.x - 2.0 * 0.02 * SPREAD).abs() < 1e-6);
+        assert_eq!((a.y, a.z, b.y, b.z), (0.0, 0.0, 0.0, 0.0), "in one row");
+    }
+
+    /// Six tablets in one row were too small to read: more than four are two rows, the first
+    /// the longer, each as far from the next as a share is high in the picture, a shorter
+    /// second row in the middle under the first.
+    #[test]
+    fn more_than_four_things_stand_in_two_rows_the_shorter_under_the_middle() {
+        assert_eq!(rows(4, false), 1);
+        assert_eq!(rows(5, false), 2);
+        assert_eq!(rows(MOST + 3, false), 2);
+        assert_eq!(rows(8, true), 1, "a tray is one row along the bottom");
+        let five = stage(5, 2.0);
+        assert_eq!(five.columns(), 3);
+        let at: Vec<Vec3> = (0..5).map(|i| five.at(i)).collect();
+        let side = 2.0 * 0.02 * SPREAD;
+        // The first row's three about the middle, over the second's two.
+        assert!((at[0].x + side).abs() < 1e-6 && at[1].x.abs() < 1e-6);
+        assert!((at[3].x + side / 2.0).abs() < 1e-6 && (at[4].x - side / 2.0).abs() < 1e-6);
+        let up = Vec3::new(0.0, TILT.sin(), -TILT.cos());
+        let apart = (at[0] - at[3]).dot(up);
+        assert!(
+            (apart - side / 2.0).abs() < 1e-6,
+            "a share's height: {apart}"
+        );
+        assert!((at[0] - at[3]).reject_from(up).y.abs() < 1e-6);
+        assert!(
+            (at[0].dot(up) + at[3].dot(up)).abs() < 1e-6,
+            "about the middle"
+        );
+        // Each larger than in one row, and both rows within the room.
+        let room = Vec2::new(912.0, 634.0);
+        let one_row = (room.x * WIDE / 6.0).min(room.y * HIGH * 1.5).round();
+        let two = share(room, 6, false, 1.5);
+        assert!(two > 1.6 * one_row, "{two} against {one_row}");
+        assert!(2.0 * two / 1.5 < room.y * 0.85);
+        assert_eq!(share(room, 4, false, 1.5), (room.x * WIDE / 4.0).round());
     }
 
     #[test]

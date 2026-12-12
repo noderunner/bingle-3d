@@ -2746,7 +2746,39 @@ round, and on to the end through the API. Nothing here knows any game.
   are six (their words are on the card the pointer brings); a tablet chosen still waits for
   *Submit* (decided 2026-12-06, the wheels send theirs: for the maintainer); a thin model is
   clicked on its base or body, not its wings (Bevy's ray cast, as the supply's was); the
-  game's panel counts the position's numbers, not the preview's.
+  game's panel counts the position's numbers, not the preview's. (The tablets, the thin
+  model and the panel's numbers: done in the section after.)
+
+### A game opened draws at once, and what the last play-through left (2026-12-12)
+
+Found playing a map game of five seats, every seat clicked; nothing here knows any game.
+
+- **Nothing on the table is black as a game opens.** The warm board (`warm.rs`) compiled the
+  board's wood and the pieces, but not what a look makes its board of: a slab of stone, its
+  cells, a picture (`board_materials`, and the picture on its own mesh), so for a second the
+  slab and the map were black, the prepass's depth over the clear color. And a look that
+  suggests another place moved the camera to a sky still loading: a pipeline is made for a
+  view with the sky's light or without, so everything was made again without it and drawn
+  black for two to three seconds more (on the maintainer's GPU, under gamescope). Every
+  place's sky is now loaded from the start and kept (`scene::Skies`; three pairs, 6 MB of
+  files). Measured opening a game from the main screen, pictures every half second: black
+  for about three seconds before, none after.
+- **A piece on the board is clicked on a box of its model's size** (`SimplifiedMesh`, as the
+  supply's pieces are), so a thin figure is clicked on its wings and arms, not only its body.
+  A crowd's pieces stand apart by their boxes already, so one box does not cover another.
+- **A battle's dice land clear of what stands there** (`battle::clear_ahead`): the rows go
+  just in front of the nearest piece they would land on, among the battle's crowd or beside
+  it, and no further than twice the reach they had.
+- **The game's panel counts the preview's numbers** while a move is built
+  (`WatchStatus::shown`, as the board does): a cost is counted as the selection that spends it
+  is made.
+- **More than four things spread over the window stand in two rows** (`spread::ROW_MOST`,
+  `Stage::at`, `spread::rows`), the first the longer, the second in the middle under it, each
+  larger: five tablets in a 1280 x 720 window are 274 px wide in place of 137, and their words
+  read. Their words under them, where they have any, lie over the foot of their share. A
+  tray stays one row along the bottom.
+- **Still for the maintainer**: whether a tablet chosen sends the move without *Submit*, and
+  whether an action with one legal place takes it by itself.
 
 ### A track round a corner (2026-12-12)
 

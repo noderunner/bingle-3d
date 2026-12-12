@@ -27,13 +27,15 @@
 
 use std::f32::consts::{PI, TAU};
 
+use bevy::camera::primitives::MeshAabb;
 use bevy::color::Luminance;
 use bevy::light::NotShadowCaster;
 use bevy::picking::Pickable;
+use bevy::picking::mesh_picking::ray_cast::SimplifiedMesh;
 use bevy::prelude::*;
 
 use crate::appearance::{Appearances, BattleLook};
-use crate::board::{Footing, Layout};
+use crate::board::{Footing, Layout, PieceAt};
 use crate::browser::{self, colors};
 use crate::fonts::UiFonts;
 use crate::game_panel;
@@ -654,6 +656,44 @@ pub fn landings(centre: Vec3, counts: &[usize], apart: f32, ahead: f32) -> Vec<V
         .collect()
 }
 
+/// How far ahead of `centre` (x, z: towards the near edge) the dice's rows lie, clear of what
+/// stands on the table there: the rows reach `across` (left, right) from its middle and
+/// `half_deep` before and behind. The least of `from` and the places just past each box in
+/// `standing` the rows would meet, that meets none of them; `most` where none is clear sooner,
+/// so the dice stay by the battle.
+pub fn clear_ahead(
+    centre: Vec2,
+    (left, right): (f32, f32),
+    half_deep: f32,
+    (from, most): (f32, f32),
+    standing: &[Rect],
+) -> f32 {
+    let row = |ahead: f32| {
+        Rect::new(
+            centre.x - left,
+            centre.y + ahead - half_deep,
+            centre.x + right,
+            centre.y + ahead + half_deep,
+        )
+    };
+    let meets = |ahead: f32| {
+        let row = row(ahead);
+        standing.iter().any(|b| !b.intersect(row).is_empty())
+    };
+    // Just past a box's near side, with a little room.
+    let gap = half_deep * 0.25;
+    let mut places: Vec<f32> = std::iter::once(from)
+        .chain(
+            standing
+                .iter()
+                .map(|b| b.max.y - centre.y + half_deep + gap),
+        )
+        .filter(|a| *a >= from && *a <= most)
+        .collect();
+    places.sort_by(f32::total_cmp);
+    places.into_iter().find(|a| !meets(*a)).unwrap_or(most)
+}
+
 /// A number from 0 to 1, the same for the same seed.
 fn scatter(seed: u32) -> f32 {
     let mut x = seed.wrapping_mul(0x9E37_79B9) ^ 0x85EB_CA6B;
@@ -670,6 +710,7 @@ fn dice(
     watching: Res<WatchStatus>,
     appearances: Res<Appearances>,
     roots: Query<(Entity, &Footing)>,
+    pieces: Query<(&Transform, &SimplifiedMesh, &ChildOf), With<PieceAt>>,
     server: Res<AssetServer>,
     mut drawn: ResMut<Drawn>,
     (mut meshes, mut materials): (ResMut<Assets<Mesh>>, ResMut<Assets<StandardMaterial>>),
@@ -684,6 +725,24 @@ fn dice(
     let key = wanted
         .map(|(root, _, battle, dice, at)| (root, battle.area.clone(), dice.clone(), at.to_bits()));
     if drawn.key == key {
+        return;
+    }
+    // Where the board's pieces stand, by the boxes a click finds them on, once they are laid:
+    // the dice keep clear of them, so they wait for that.
+    let standing: Option<Vec<Rect>> = wanted.and_then(|(root, ..)| {
+        let under = pieces.iter().filter(|(.., parent)| parent.parent() == root);
+        let all: Option<Vec<Rect>> = under
+            .map(|(at, hit, _)| {
+                let aabb = meshes.get(&hit.0)?.get_aabb()?;
+                let half = Vec3::from(aabb.half_extents) * at.scale;
+                let wide = half.x.max(half.z);
+                let middle = at.translation + at.rotation * (Vec3::from(aabb.center) * at.scale);
+                Some(Rect::from_center_half_size(middle.xz(), Vec2::splat(wide)))
+            })
+            .collect();
+        all.filter(|all| !all.is_empty())
+    });
+    if wanted.is_some() && standing.is_none() {
         return;
     }
     for thing in drawn.things.drain(..) {
@@ -716,8 +775,21 @@ fn dice(
             Some(room * areas.size[0] / areas.canvas[0])
         })
         .filter(|r| r.is_finite() && *r > 0.0);
-    let ahead = room.map_or(footing.pitch * 0.8, |r| (r * 0.65).max(footing.pitch * 0.8));
-    let rows = landings(*centre, &counts, side_len * 1.5, ahead);
+    let reach = room.map_or(footing.pitch * 0.8, |r| (r * 0.65).max(footing.pitch * 0.8));
+    // Clear of what stands there (a crowd fills its room), and of anything else on the table
+    // they would land on: just in front of it, and no further than twice that from the middle.
+    let apart = side_len * 1.5;
+    let out = |n: usize| apart * (n.max(1) as f32 - 0.25) + side_len;
+    let across = (out(counts[0]), out(counts.get(1).copied().unwrap_or(0)));
+    let standing = standing.unwrap_or_default();
+    let ahead = clear_ahead(
+        centre.xz(),
+        across,
+        side_len * 0.8,
+        (side_len, reach * 2.0),
+        &standing,
+    );
+    let rows = landings(*centre, &counts, apart, ahead);
     let pips_dark = materials.add(look::pips().build(&server));
     let pips_light = materials.add(StandardMaterial {
         base_color: Color::srgb(0.95, 0.94, 0.9),
@@ -1170,6 +1242,37 @@ mod tests {
                 assert!(a.distance(*b) >= 1.0);
             }
         }
+    }
+
+    #[test]
+    fn the_dice_land_just_in_front_of_what_stands_there_and_never_far() {
+        let row = ((2.0, 2.0), 0.5);
+        // Nothing there: where they start.
+        assert_eq!(clear_ahead(Vec2::ZERO, row.0, row.1, (1.0, 10.0), &[]), 1.0);
+        // A crowd in the middle reaching 3 towards the near edge: just past it.
+        let crowd = Rect::new(-1.0, -2.0, 1.0, 3.0);
+        let ahead = clear_ahead(Vec2::ZERO, row.0, row.1, (1.0, 10.0), &[crowd]);
+        assert!(ahead > 3.0 + row.1 && ahead < 3.0 + 2.0 * row.1, "{ahead}");
+        // Past what stands in front of it too, but not what stands beside the rows.
+        let beside = Rect::new(5.0, 3.0, 6.0, 8.0);
+        let before = Rect::new(-0.5, 3.6, 0.5, 4.0);
+        let ahead = clear_ahead(
+            Vec2::ZERO,
+            row.0,
+            row.1,
+            (1.0, 10.0),
+            &[crowd, beside, before],
+        );
+        assert!(ahead > 4.0 + row.1 && ahead < 4.0 + 2.0 * row.1, "{ahead}");
+        // Never further than the most, clear or not.
+        let wall = Rect::new(-9.0, 0.0, 9.0, 20.0);
+        assert_eq!(
+            clear_ahead(Vec2::ZERO, row.0, row.1, (1.0, 10.0), &[wall]),
+            10.0
+        );
+        // From where the battle is, not the table's middle.
+        let there = clear_ahead(Vec2::new(4.0, 4.0), row.0, row.1, (1.0, 10.0), &[crowd]);
+        assert_eq!(there, 1.0, "the crowd is behind it");
     }
 
     #[test]
