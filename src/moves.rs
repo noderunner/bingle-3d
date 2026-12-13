@@ -196,6 +196,61 @@ pub fn push_selection(moves: &mut Vec<MoveRecord>, record: MoveRecord) -> bool {
     }
 }
 
+/// What the selections after the `after`th up to the `to`th did, in the game's own words, as
+/// the position after them keeps it (Bingle's `docs/api.md`): its event log (`ext.log`, whose
+/// entries count the selections as the socket does), or where it keeps none, what its last
+/// selection narrated (`ext.events`). With no `after`, the `to`th alone. None for a game that
+/// does not narrate.
+pub fn told(ext: &Value, after: Option<u64>, to: u64) -> Vec<String> {
+    let from = after.filter(|a| *a < to).map_or(to, |a| a + 1);
+    match ext["log"].as_array() {
+        Some(log) => log
+            .iter()
+            .filter(|e| e["ply"].as_u64().is_some_and(|p| (from..=to).contains(&p)))
+            .flat_map(|e| texts(&e["lines"]))
+            .filter(|l| !l.trim().is_empty())
+            .collect(),
+        None => texts(&ext["events"])
+            .into_iter()
+            .filter(|l| !l.trim().is_empty())
+            .collect(),
+    }
+}
+
+/// What the other seats did since `viewer`'s last selection, in the game's own words, oldest
+/// first, as the position's event log keeps it (`ext.log`, which a game that keeps one trims to
+/// what every seat has still to read): each seat with its lines, the lines of one seat's
+/// selections in a row together. With none of the viewer's in the log, all of it. None for a
+/// game that keeps no log.
+pub fn told_since(ext: &Value, viewer: u32) -> Vec<(u32, Vec<String>)> {
+    let Some(log) = ext["log"].as_array() else {
+        return Vec::new();
+    };
+    let seat = |e: &Value| e["seat"].as_u64().and_then(|s| u32::try_from(s).ok());
+    let from = log
+        .iter()
+        .rposition(|e| seat(e) == Some(viewer))
+        .map_or(0, |i| i + 1);
+    let mut out: Vec<(u32, Vec<String>)> = Vec::new();
+    for e in &log[from..] {
+        let Some(by) = seat(e).filter(|s| *s != viewer) else {
+            continue;
+        };
+        let lines: Vec<String> = texts(&e["lines"])
+            .into_iter()
+            .filter(|l| !l.trim().is_empty())
+            .collect();
+        if lines.is_empty() {
+            continue;
+        }
+        match out.last_mut() {
+            Some((last, said)) if *last == by => said.extend(lines),
+            _ => out.push((by, lines)),
+        }
+    }
+    out
+}
+
 /// One move of the other seats since the viewer's last turn.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SinceMove {
@@ -245,6 +300,75 @@ impl Since {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn what_the_others_did_since_the_viewers_last_is_read_from_the_log() {
+        let ext = json!({"log": [
+            {"ply": 1, "seat": 2, "lines": ["Two, before."]},
+            {"ply": 2, "seat": 1, "lines": ["One moves."]},
+            {"ply": 3, "seat": 1, "lines": null},
+            {"ply": 4, "seat": 2, "lines": ["Two gathers."]},
+            {"ply": 5, "seat": 2, "lines": ["Two moves."]},
+            {"ply": 6, "seat": 3, "lines": []},
+            {"ply": 7, "seat": 4, "lines": ["Four fights."]},
+            {"ply": 8, "seat": 2, "lines": ["Two again."]},
+        ]});
+        assert_eq!(
+            told_since(&ext, 1),
+            vec![
+                (
+                    2,
+                    vec!["Two gathers.".to_string(), "Two moves.".to_string()]
+                ),
+                (4, vec!["Four fights.".to_string()]),
+                (2, vec!["Two again.".to_string()]),
+            ]
+        );
+        assert_eq!(
+            told_since(&ext, 4),
+            vec![(2, vec!["Two again.".to_string()])]
+        );
+        assert_eq!(
+            told_since(&ext, 9).len(),
+            5,
+            "no move of its own yet: all of it"
+        );
+        assert!(told_since(&json!({"events": ["x"]}), 1).is_empty());
+    }
+
+    #[test]
+    fn a_selection_is_told_in_the_games_words_from_its_log_or_its_events() {
+        let ext = json!({"log": [
+            {"ply": 3, "seat": 1, "lines": ["One moves."]},
+            {"ply": 4, "seat": 2, "lines": ["Two gathers.", ""]},
+            {"ply": 5, "seat": 2, "lines": null},
+            {"ply": 6, "seat": 2, "lines": ["Two moves.", "Two takes the gate."]},
+        ], "events": ["not read where there is a log"]});
+        assert_eq!(told(&ext, None, 6), ["Two moves.", "Two takes the gate."]);
+        assert_eq!(
+            told(&ext, Some(3), 6),
+            ["Two gathers.", "Two moves.", "Two takes the gate."],
+            "every selection shown since the last told"
+        );
+        assert!(
+            told(&ext, None, 5).is_empty(),
+            "a selection that says nothing"
+        );
+        assert_eq!(
+            told(&ext, Some(9), 6),
+            told(&ext, None, 6),
+            "an earlier one alone"
+        );
+        assert_eq!(
+            told(&json!({"events": ["Three draws."]}), Some(1), 4),
+            ["Three draws."],
+            "no log: what the last narrated"
+        );
+        assert!(
+            told(&json!({}), None, 4).is_empty(),
+            "a game that does not narrate"
+        );
+    }
 
     fn mv(ply: u64, seat: u32, from: &str, to: &str) -> MoveRecord {
         MoveRecord {

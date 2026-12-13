@@ -2108,6 +2108,12 @@ pub struct Played {
     pub reaction: bool,
     /// The server's notation of the selection.
     pub notation: String,
+    /// Who played it, and the move (impulse) it is part of, as the event says beside it: put
+    /// here by the table (`Table::apply`), which keeps them together.
+    pub seat: Option<u32>,
+    pub impulse: u64,
+    /// The server made it for its seat (a reaction declined, Auto-Play).
+    pub made_for: bool,
 }
 
 impl Played {
@@ -2123,6 +2129,7 @@ impl Played {
             aim: text("aim"),
             reaction: data["reaction"].as_bool().unwrap_or(false),
             notation: text("notation"),
+            ..Default::default()
         }
     }
 }

@@ -113,6 +113,8 @@ impl Plugin for BoardPlugin {
                     .before(bevy::transform::TransformSystems::Propagate)
                     .before(rig::RigSystems),
             )
+            // Another seat's piece moved is carried across (`travel.rs`).
+            .add_systems(Update, carry_moved.after(sync_board))
             // A crowd makes room for what the pointer would put down (`sync_board` does it as the
             // game changes).
             .add_systems(
@@ -2642,6 +2644,109 @@ fn place_pieces(
             piece.insert(counted);
         }
     }
+}
+
+/// Another seat's piece moved across the board is carried there as its move is shown
+/// (`travel.rs`): a copy of the model it joined, from where it stood; a model new there waits
+/// unseen until it lands. Not on a board whose pieces pass by portal, nor while an earlier
+/// position is shown. The model is looked for once `sync_board` has laid the position, which
+/// may be a frame after the move is shown (`net::release_moves` is not ordered with it): until
+/// one of its kind and color is new or changed where it went, or the next move.
+#[allow(clippy::type_complexity)]
+fn carry_moved(
+    mut commands: Commands,
+    watch: Res<WatchStatus>,
+    roots: Query<(Entity, &Kit), With<BoardRoot>>,
+    pieces: Query<(
+        Entity,
+        Ref<PieceAt>,
+        &Transform,
+        Option<&Rest>,
+        Option<&Dropping>,
+        Has<Passing>,
+        Has<Rising>,
+    )>,
+    mut seen: Local<Option<((String, u64), bool)>>,
+) {
+    let Some(table) = watch.table.as_ref() else {
+        return;
+    };
+    let Some((seq, played)) = table.played.as_ref() else {
+        return;
+    };
+    let key = (table.room_code.clone(), *seq);
+    match seen.as_mut() {
+        Some((was, waiting)) if *was == key => {
+            if !*waiting {
+                return;
+            }
+        }
+        _ => *seen = Some((key, true)),
+    }
+    // Whatever comes of it, this move is done with unless its model is still to be laid.
+    let Some((_, waiting)) = seen.as_mut() else {
+        return;
+    };
+    *waiting = false;
+    let mine: Vec<u32> = table
+        .game
+        .seats
+        .iter()
+        .filter(|s| s.yours)
+        .map(|s| s.seat)
+        .collect();
+    let (Some(carried), Ok((root, kit))) = (crate::travel::carried(played, &mine), roots.single())
+    else {
+        return;
+    };
+    let centre = |cell: &str| kit.layout.centres.get(cell).copied();
+    let (Some(from), Some(to), Some(kind)) = (
+        centre(carried.from),
+        centre(carried.to),
+        kit.pieces.get(carried.piece),
+    ) else {
+        return;
+    };
+    if table.again.is_some() || kit.portal.is_some() {
+        return;
+    }
+    // The model it joined: of its kind and color where it went, laid or changed since this
+    // last looked, the last of them.
+    let Some((entity, at, t, rest, dropping, ..)) = pieces
+        .iter()
+        .filter(|(_, at, .., passing, rising)| {
+            !passing
+                && !rising
+                && at.is_changed()
+                && at.cell == carried.to
+                && at.piece.piece == carried.piece
+                && at.piece.color == carried.color
+        })
+        .max_by_key(|(_, at, ..)| at.layer)
+    else {
+        *waiting = true;
+        return;
+    };
+    let mut land = rest.map_or(*t, |r| r.0);
+    if let Some(dropping) = dropping {
+        land.translation.y = dropping.to;
+    }
+    let mut start = land;
+    start.translation += from - to;
+    let new = at.is_added();
+    if new {
+        commands.entity(entity).insert(Visibility::Hidden);
+    }
+    commands.spawn((
+        Name::new(format!("{} carried to {}", carried.piece, carried.to)),
+        Mesh3d(kind.mesh.clone()),
+        MeshMaterial3d(kit.wears(kind, carried.color)),
+        start,
+        OfKind(carried.piece.to_string()),
+        Pickable::IGNORE,
+        ChildOf(root),
+        crate::travel::Traveller::new(start, land, kit.scale, new.then_some(entity)),
+    ));
 }
 
 /// How many of each kind and color of piece fewer the table has (`wanted`) than are shown: as

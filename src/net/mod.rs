@@ -37,7 +37,7 @@ use bevy::input_focus::InputFocus;
 use bevy::prelude::*;
 
 use crate::config::Store;
-use crate::pace::{CAP, Pace, Pacer, TIMED_CAP};
+use crate::pace::{CAP, Cap, Pace, Pacer, TIMED_CAP};
 use crate::play::{Outcome, Turn};
 use crate::table::{Step, Table};
 use api::{
@@ -1626,6 +1626,16 @@ impl Paced {
     pub fn waiting(&self) -> usize {
         self.pacer.waiting()
     }
+
+    /// What the table shows of the move shown last (a battle's parts, a piece carried, the
+    /// words its banner says) wants `secs` more, at the player's pace (`Pace::dwell`, which
+    /// the caller has reckoned with): the next waits for it, within `pace::MOST_HOLD`.
+    pub fn hold(&mut self, secs: f32) {
+        if secs > 0.0 {
+            self.pacer
+                .hold(Instant::now() + Duration::from_secs_f32(secs.min(60.0)));
+        }
+    }
 }
 
 /// The pace's gaps at this table, or none where each move is shown as it comes (Bingle's
@@ -1650,9 +1660,14 @@ pub fn hold_gap(table: &Table, pace: Pace) -> Option<Duration> {
     gaps_at(table, pace).map(|(impulse, _)| impulse)
 }
 
-/// The longest a catch-up lasts at this table.
-fn cap_at(table: &Table) -> Duration {
-    if table.timed_game() { TIMED_CAP } else { CAP }
+/// How long a catch-up may last at this table: all of it, where the clock does not wait for
+/// the board (ADR 0178); else each seat's turn, so that a round of several is seen turn by turn.
+fn cap_at(table: &Table) -> Cap {
+    if table.timed_game() {
+        Cap::Whole(TIMED_CAP)
+    } else {
+        Cap::Each(CAP)
+    }
 }
 
 /// Shows events: the table takes each, in order, and is read again where one was missed.
@@ -1752,7 +1767,8 @@ fn release_moves(
 }
 
 /// While moves wait, a click or a key shows them all. While they wait, the seat on impulse in
-/// the position shown is another's, so the board offers nothing a click would choose.
+/// the position shown is another's, so the board offers nothing a click would choose. Turning
+/// or sliding the camera to watch them (the right and middle buttons, `camera::KEYS`) does not.
 fn show_the_rest(
     net: Res<Net>,
     mut watch: ResMut<WatchStatus>,
@@ -1764,10 +1780,13 @@ fn show_the_rest(
     if paced.waiting() == 0 {
         return;
     }
-    let clicked = mouse.is_some_and(|m| m.get_just_pressed().next().is_some());
-    // Not a key typed in a field.
+    let clicked = mouse.is_some_and(|m| m.just_pressed(MouseButton::Left));
+    // Not a key typed in a field, nor one that moves the camera.
     let pressed = focus.is_none_or(|f| f.get().is_none())
-        && keys.is_some_and(|k| k.get_just_pressed().next().is_some());
+        && keys.is_some_and(|k| {
+            k.get_just_pressed()
+                .any(|key| !crate::camera::KEYS.contains(key))
+        });
     if !clicked && !pressed {
         return;
     }
@@ -3699,6 +3718,15 @@ pub(crate) mod tests {
         assert_eq!(table.timed_seq, 4, "the clock is the server's latest");
         assert_eq!(table.running, Some(1), "and runs for Ana, whose turn it is");
 
+        // Turning the camera to watch them does not hurry them.
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Right);
+        app.update();
+        assert_eq!(waiting(&app), 3);
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .clear();
         // A click shows them all.
         app.world_mut()
             .resource_mut::<ButtonInput<MouseButton>>()

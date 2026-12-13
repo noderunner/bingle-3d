@@ -310,6 +310,17 @@ pub fn ring(outline: &Outline) -> Mesh {
     )
 }
 
+/// A band `width` wide lying on an area's top just inside its edge (`areas::inset`): a mark
+/// round it of a width of its own, as the last move's (`last_move.rs`).
+pub fn area_band(outline: &Outline, width: f32) -> Mesh {
+    band(
+        &outline.corners,
+        &crate::areas::inset(&outline.corners, width),
+        outline.top,
+        outline.streaks(),
+    )
+}
+
 /// A band lying just over `top` from an outline's `corners` (its `v` 0) to `inner`, corner for
 /// corner (its `v` 1), `streaks` streaks' places round it.
 fn band(corners: &[Vec2], inner: &[Vec2], top: f32, streaks: u32) -> Mesh {

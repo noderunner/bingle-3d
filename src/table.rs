@@ -201,7 +201,15 @@ impl Table {
                 self.note_move(*by, *made_for, *impulse, played);
                 self.arrived(*seq, state);
                 self.last_move = arrived(&self.state, state);
-                self.played = Some((*seq, played.clone()));
+                self.played = Some((
+                    *seq,
+                    Played {
+                        seat: *by,
+                        impulse: *impulse,
+                        made_for: *made_for,
+                        ..played.clone()
+                    },
+                ));
                 self.state = state.clone();
                 Step::Changed
             }

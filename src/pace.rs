@@ -1,8 +1,16 @@
 //! How fast moves that arrive together are shown (Bingle's ADR 0178). The server sends each
 //! selection as it is played, and bots answer at once, so several often arrive together; they
 //! are held back here and shown one at a time, at the pace the player chose (*Move pace* in
-//! *Settings*), with the same values as Bingle's page (its `docs/ui.md`, *How fast moves are
+//! *Settings*), with the same gaps as Bingle's page (its `docs/ui.md`, *How fast moves are
 //! shown*).
+//!
+//! Each other seat's turn is given its time: what the table is still showing of the move shown
+//! last (a battle's parts stepped through, a piece carried across, the words its banner says)
+//! holds the next back (`Pacer::hold`), at most `MOST_HOLD`, scaled by the pace (`Pace::dwell`).
+//! In a game whose clock does not wait for the board (timed, or real time) the whole catch-up is
+//! held to a few seconds, as ADR 0178 says (`Cap::Whole`); in one whose clock waits, each turn is
+//! (`Cap::Each`), so that a round of several bots' turns is seen turn by turn rather than
+//! squeezed into the time of one. A click or a key still shows it all at once.
 //!
 //! The queue is plain data, with the time passed in, so that it is tested without a clock:
 //! `net::poll_network` hands it the moves, and `net::release_moves` asks it each frame what is due.
@@ -30,6 +38,17 @@ impl Pace {
             Pace::Fast => Some((ms(400), ms(250))),
             Pace::Normal => Some((ms(800), ms(300))),
             Pace::Slow => Some((ms(1500), ms(500))),
+        }
+    }
+
+    /// How much longer than at *Normal* what a move shows holds the next back (`Pacer::hold`):
+    /// nothing at *At once*.
+    pub fn dwell(self) -> f32 {
+        match self {
+            Pace::Off => 0.0,
+            Pace::Fast => 0.6,
+            Pace::Normal => 1.0,
+            Pace::Slow => 1.6,
         }
     }
 
@@ -72,12 +91,26 @@ impl Pace {
     }
 }
 
-/// The longest a catch-up lasts, from the first move that waits until none does.
+/// The longest a seat's turn takes to show, from the first of its moves that waits, in a game
+/// whose clock waits for the board.
 pub const CAP: Duration = Duration::from_millis(5000);
-/// The same in a game whose clock does not wait for the board (timed, or real time).
+/// The longest a whole catch-up lasts in a game whose clock does not wait for the board (timed,
+/// or real time).
 pub const TIMED_CAP: Duration = Duration::from_millis(3000);
 /// A share of the cap shorter than this shows the rest at once.
 pub const LEAST_SHARE: Duration = Duration::from_millis(100);
+/// The longest what a move shows holds the next back (`Pacer::hold`).
+pub const MOST_HOLD: Duration = Duration::from_millis(7000);
+
+/// How long a catch-up may last.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cap {
+    /// All of it, from the first move that waits until none does.
+    Whole(Duration),
+    /// Each impulse of it, from the first of its moves that waits: the gap before an impulse,
+    /// and what holds it back, are not shared with the others.
+    Each(Duration),
+}
 
 /// The moves waiting to be shown, each with the impulse it is part of.
 #[derive(Debug)]
@@ -85,8 +118,11 @@ pub struct Pacer<T> {
     waiting: VecDeque<(T, u64)>,
     /// When the last was shown, and its impulse.
     last: Option<(Instant, u64)>,
-    /// When the catch-up began: the first move that had to wait.
+    /// When the catch-up began: the first move that had to wait (of the impulse shown, with
+    /// `Cap::Each`).
     start: Option<Instant>,
+    /// Until when what the table shows of the last move holds the next back.
+    held: Option<Instant>,
 }
 
 impl<T> Default for Pacer<T> {
@@ -95,6 +131,7 @@ impl<T> Default for Pacer<T> {
             waiting: VecDeque::new(),
             last: None,
             start: None,
+            held: None,
         }
     }
 }
@@ -110,7 +147,7 @@ impl<T> Pacer<T> {
         at: Instant,
         now: bool,
         gaps: Option<(Duration, Duration)>,
-        cap: Duration,
+        cap: Cap,
     ) -> Vec<T> {
         self.waiting.push_back((item, impulse));
         if now || gaps.is_none() {
@@ -121,13 +158,9 @@ impl<T> Pacer<T> {
 
     /// What is due at `at`: each move one gap after the one before it was shown, the impulse gap
     /// when it starts another impulse and the selection gap when it goes on with the one shown,
-    /// within the cap, shared among those that wait.
-    pub fn due(
-        &mut self,
-        at: Instant,
-        gaps: Option<(Duration, Duration)>,
-        cap: Duration,
-    ) -> Vec<T> {
+    /// or later while what the table shows of the last holds it (`hold`), within the cap, shared
+    /// among those that wait.
+    pub fn due(&mut self, at: Instant, gaps: Option<(Duration, Duration)>, cap: Cap) -> Vec<T> {
         let Some((impulse_gap, selection_gap)) = gaps else {
             return self.flush_at(at);
         };
@@ -137,17 +170,40 @@ impl<T> Pacer<T> {
                 out.push(self.show(at));
                 continue;
             };
-            let mut gap = if *impulse == shown_impulse {
-                selection_gap
-            } else {
-                impulse_gap
+            let same = *impulse == shown_impulse;
+            let mut gap = if same { selection_gap } else { impulse_gap };
+            if let Some(held) = self.held {
+                gap = gap.max(held.saturating_duration_since(shown_at).min(MOST_HOLD));
+            }
+            // The cap, and how many share what is left of it.
+            let limit = match cap {
+                Cap::Whole(limit) => Some((limit, self.waiting.len())),
+                Cap::Each(limit) if same => Some((
+                    limit,
+                    self.waiting
+                        .iter()
+                        .take_while(|(_, i)| *i == shown_impulse)
+                        .count(),
+                )),
+                // Another impulse: its gap is its own.
+                Cap::Each(_) => None,
             };
-            if let Some(start) = self.start {
-                let left = (start + cap).saturating_duration_since(shown_at);
-                let share = left / self.waiting.len() as u32;
+            if let (Some(start), Some((limit, sharing))) = (self.start, limit) {
+                let left = (start + limit).saturating_duration_since(shown_at);
+                let share = left / sharing as u32;
                 if share < LEAST_SHARE {
-                    out.extend(self.flush_at(at));
-                    return out;
+                    match cap {
+                        Cap::Whole(_) => {
+                            out.extend(self.flush_at(at));
+                            return out;
+                        }
+                        Cap::Each(_) => {
+                            for _ in 0..sharing {
+                                out.push(self.show(at));
+                            }
+                            continue;
+                        }
+                    }
                 }
                 gap = gap.min(share);
             }
@@ -155,9 +211,21 @@ impl<T> Pacer<T> {
                 self.start.get_or_insert(at);
                 return out;
             }
+            if !same && matches!(cap, Cap::Each(_)) {
+                // A new impulse: its own time from here.
+                self.start = None;
+            }
             out.push(self.show(at));
         }
         out
+    }
+
+    /// What the table shows of the move shown last holds the next back until `until` (at most
+    /// `MOST_HOLD` after it was shown): a battle's parts, a piece carried, words to read.
+    pub fn hold(&mut self, until: Instant) {
+        if self.held.is_none_or(|h| h < until) {
+            self.held = Some(until);
+        }
     }
 
     /// Everything waiting, to show now: a click, a reload, a state event.
@@ -197,6 +265,9 @@ mod tests {
     const SLOW: Option<(Duration, Duration)> =
         Some((Duration::from_millis(1500), Duration::from_millis(500)));
 
+    const WHOLE: Cap = Cap::Whole(CAP);
+    const EACH: Cap = Cap::Each(CAP);
+
     fn ms(n: u64) -> Duration {
         Duration::from_millis(n)
     }
@@ -205,60 +276,64 @@ mod tests {
     fn one_alone_is_shown_at_once_and_the_rest_in_order_at_their_gaps() {
         let t0 = Instant::now();
         let mut p = Pacer::default();
-        assert_eq!(p.push(1, 1, t0, false, NORMAL, CAP), [1], "alone: at once");
-        assert!(p.push(2, 2, t0, false, NORMAL, CAP).is_empty());
-        assert!(p.push(3, 2, t0, false, NORMAL, CAP).is_empty());
-        assert!(p.push(4, 3, t0, false, NORMAL, CAP).is_empty());
-        assert!(p.due(t0 + ms(799), NORMAL, CAP).is_empty());
         assert_eq!(
-            p.due(t0 + ms(800), NORMAL, CAP),
+            p.push(1, 1, t0, false, NORMAL, WHOLE),
+            [1],
+            "alone: at once"
+        );
+        assert!(p.push(2, 2, t0, false, NORMAL, WHOLE).is_empty());
+        assert!(p.push(3, 2, t0, false, NORMAL, WHOLE).is_empty());
+        assert!(p.push(4, 3, t0, false, NORMAL, WHOLE).is_empty());
+        assert!(p.due(t0 + ms(799), NORMAL, WHOLE).is_empty());
+        assert_eq!(
+            p.due(t0 + ms(800), NORMAL, WHOLE),
             [2],
             "another impulse: 800 ms"
         );
-        assert!(p.due(t0 + ms(1099), NORMAL, CAP).is_empty());
+        assert!(p.due(t0 + ms(1099), NORMAL, WHOLE).is_empty());
         assert_eq!(
-            p.due(t0 + ms(1100), NORMAL, CAP),
+            p.due(t0 + ms(1100), NORMAL, WHOLE),
             [3],
             "the same impulse: 300 ms"
         );
-        assert_eq!(p.due(t0 + ms(1900), NORMAL, CAP), [4]);
+        assert_eq!(p.due(t0 + ms(1900), NORMAL, WHOLE), [4]);
         assert_eq!(p.waiting(), 0);
         // Later than a gap: at once.
-        assert_eq!(p.push(5, 4, t0 + ms(9000), false, NORMAL, CAP), [5]);
+        assert_eq!(p.push(5, 4, t0 + ms(9000), false, NORMAL, WHOLE), [5]);
     }
 
     #[test]
     fn the_players_own_move_is_shown_at_once_with_what_waits_ahead_of_it() {
         let t0 = Instant::now();
         let mut p = Pacer::default();
-        p.push(1, 1, t0, false, NORMAL, CAP);
-        assert!(p.push(2, 2, t0, false, NORMAL, CAP).is_empty());
-        assert_eq!(p.push(3, 3, t0, true, NORMAL, CAP), [2, 3]);
+        p.push(1, 1, t0, false, NORMAL, WHOLE);
+        assert!(p.push(2, 2, t0, false, NORMAL, WHOLE).is_empty());
+        assert_eq!(p.push(3, 3, t0, true, NORMAL, WHOLE), [2, 3]);
     }
 
     #[test]
     fn a_catch_up_is_held_to_the_cap_and_tiny_shares_show_the_rest() {
         let t0 = Instant::now();
         let mut p = Pacer::default();
-        p.push(0, 0, t0, false, SLOW, TIMED_CAP);
+        p.push(0, 0, t0, false, SLOW, Cap::Whole(TIMED_CAP));
         for i in 1..=6 {
-            p.push(i, i, t0, false, SLOW, TIMED_CAP);
+            p.push(i, i, t0, false, SLOW, Cap::Whole(TIMED_CAP));
         }
         // Six at 1500 ms would take 9 s: within 3 s, all are shown.
         let mut shown = vec![0];
         let mut at = t0;
         while at <= t0 + TIMED_CAP {
-            shown.extend(p.due(at, SLOW, TIMED_CAP));
+            shown.extend(p.due(at, SLOW, Cap::Whole(TIMED_CAP)));
             at += ms(10);
         }
         assert_eq!(shown, [0, 1, 2, 3, 4, 5, 6]);
 
         // Shares under 100 ms: the rest at once.
         let mut p = Pacer::default();
-        p.push(0, 0, t0, false, SLOW, ms(250));
+        p.push(0, 0, t0, false, SLOW, Cap::Whole(ms(250)));
         let mut out = Vec::new();
         for i in 1..=3 {
-            out.extend(p.push(i, i, t0, false, SLOW, ms(250)));
+            out.extend(p.push(i, i, t0, false, SLOW, Cap::Whole(ms(250))));
         }
         assert_eq!(
             out,
@@ -271,14 +346,94 @@ mod tests {
     fn a_flush_empties_it_and_no_pace_shows_each_as_it_comes() {
         let t0 = Instant::now();
         let mut p = Pacer::default();
-        p.push(1, 1, t0, false, NORMAL, CAP);
-        p.push(2, 2, t0, false, NORMAL, CAP);
-        p.push(3, 3, t0, false, NORMAL, CAP);
+        p.push(1, 1, t0, false, NORMAL, WHOLE);
+        p.push(2, 2, t0, false, NORMAL, WHOLE);
+        p.push(3, 3, t0, false, NORMAL, WHOLE);
         assert_eq!(p.flush(t0), [2, 3], "a click, a reload, a state event");
         assert_eq!(p.waiting(), 0);
         let mut off = Pacer::default();
-        assert_eq!(off.push(1, 1, t0, false, None, CAP), [1]);
-        assert_eq!(off.push(2, 2, t0, false, None, CAP), [2]);
+        assert_eq!(off.push(1, 1, t0, false, None, WHOLE), [1]);
+        assert_eq!(off.push(2, 2, t0, false, None, WHOLE), [2]);
+    }
+
+    #[test]
+    fn each_turn_has_its_own_time_where_the_clock_waits() {
+        let t0 = Instant::now();
+        // Seven turns of a selection each, at Slow: 1.5 s apart, far past one cap in all.
+        let mut p = Pacer::default();
+        let mut shown = p.push(0, 0, t0, false, SLOW, EACH);
+        for i in 1..=6 {
+            shown.extend(p.push(i, i, t0, false, SLOW, EACH));
+        }
+        let mut at = t0;
+        let mut when = vec![];
+        while p.waiting() > 0 {
+            at += ms(10);
+            for item in p.due(at, SLOW, EACH) {
+                when.push((item, (at - t0).as_millis()));
+            }
+        }
+        assert_eq!(shown, [0]);
+        assert_eq!(
+            when,
+            (1..=6).map(|i| (i, 1500 * i as u128)).collect::<Vec<_>>(),
+            "every turn its whole gap"
+        );
+
+        // The selections of one turn share the cap: twenty at 500 ms would take 10 s.
+        let mut p = Pacer::default();
+        p.push(0, 0, t0, false, SLOW, EACH);
+        for i in 1..=20 {
+            p.push(i, 1, t0, false, SLOW, EACH);
+        }
+        p.push(21, 2, t0, false, SLOW, EACH);
+        let mut at = t0;
+        let mut first_of_next = None;
+        while p.waiting() > 0 {
+            at += ms(10);
+            if p.due(at, SLOW, EACH).contains(&21) {
+                first_of_next = Some(at - t0);
+            }
+        }
+        let next = first_of_next.unwrap();
+        assert!(
+            next > CAP && next <= ms(1500) + CAP + ms(1500) + ms(30),
+            "the turn's gap, its selections within its cap, then the next turn's gap: {next:?}"
+        );
+    }
+
+    #[test]
+    fn what_the_table_shows_holds_the_next_move_back_within_bounds() {
+        let t0 = Instant::now();
+        let mut p = Pacer::default();
+        assert_eq!(p.push(1, 1, t0, false, NORMAL, EACH), [1]);
+        // A battle's parts to step through: 3 s.
+        p.hold(t0 + ms(3000));
+        assert!(p.push(2, 2, t0 + ms(100), false, NORMAL, EACH).is_empty());
+        assert!(p.due(t0 + ms(2999), NORMAL, EACH).is_empty());
+        assert_eq!(p.due(t0 + ms(3000), NORMAL, EACH), [2]);
+        // A hold before the move shown last has no say over the next.
+        assert!(p.push(3, 3, t0 + ms(3000), false, NORMAL, EACH).is_empty());
+        assert_eq!(p.due(t0 + ms(3800), NORMAL, EACH), [3]);
+        // Never longer than the most.
+        p.hold(t0 + ms(60_000));
+        p.push(4, 4, t0 + ms(3800), false, NORMAL, EACH);
+        assert!(
+            p.due(t0 + ms(3800) + MOST_HOLD - ms(1), NORMAL, EACH)
+                .is_empty()
+        );
+        assert_eq!(p.due(t0 + ms(3800) + MOST_HOLD, NORMAL, EACH), [4]);
+        // Where the clock does not wait, the whole cap still bounds it.
+        let mut p = Pacer::default();
+        p.push(1, 1, t0, false, NORMAL, Cap::Whole(TIMED_CAP));
+        p.hold(t0 + ms(6000));
+        p.push(2, 2, t0, false, NORMAL, Cap::Whole(TIMED_CAP));
+        assert_eq!(p.due(t0 + TIMED_CAP, NORMAL, Cap::Whole(TIMED_CAP)), [2]);
+        // A player's own move waits for nothing.
+        let mut p = Pacer::default();
+        p.push(1, 1, t0, false, NORMAL, EACH);
+        p.hold(t0 + ms(5000));
+        assert_eq!(p.push(2, 2, t0, true, NORMAL, EACH), [2]);
     }
 
     #[test]
@@ -289,5 +444,8 @@ mod tests {
         assert_eq!(Pace::from_word(None), Pace::Normal);
         assert_eq!(Pace::from_word(Some("warp")), Pace::Normal);
         assert_eq!(Pace::Slow.next(), Pace::Off);
+        assert_eq!(Pace::Off.dwell(), 0.0, "at once holds nothing back");
+        assert!(Pace::Fast.dwell() < Pace::Normal.dwell());
+        assert!(Pace::Normal.dwell() < Pace::Slow.dwell());
     }
 }
