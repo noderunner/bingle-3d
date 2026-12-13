@@ -196,6 +196,7 @@ impl Plugin for BoardPlugin {
             .init_resource::<crate::wheels::Shown>()
             .init_resource::<crate::tallies::Looked>()
             .init_resource::<crate::slates::Shown>()
+            .add_message::<crate::slates::Clicked>()
             .init_resource::<crate::captives::Shown>()
             .init_resource::<crate::action_tray::Shown>()
             .init_resource::<crate::inscriptions::Inscriptions>()
@@ -5307,8 +5308,50 @@ fn lay_slate(
             Visibility::default(),
             ChildOf(slate),
         ));
+        // Its light and where a click finds it, beside it: what the place holds is laid
+        // again as it changes, and its light with it would go.
+        commands.spawn((
+            Name::new(format!("Light of place {index} of a slate")),
+            crate::slates::Lamp {
+                seat: beside.seat,
+                index,
+                looked: false,
+            },
+            place_outline(kit, said),
+            Transform::from_xyz(place[0], floor, place[1]),
+            Visibility::default(),
+            ChildOf(slate),
+        ));
     }
 }
+
+/// A place of a slab as its light traces it and a click finds it (`slates::Lamp`), in the slab's
+/// model's metres about the place's middle: round the tablet that lies in it, or its words where
+/// that is larger, a little clear of them, its light at the tablet's top.
+fn place_outline(kit: &Kit, said: &appearance::SlatesLook) -> Outline {
+    let tablet = kit.pieces.get(&said.tablet).map(|k| {
+        let size = k.size.max(1e-6);
+        ((k.high - k.low) / size, k.height / size)
+    });
+    let (across, top) = tablet.unwrap_or((Vec3::ZERO, said.face));
+    let half = Vec2::new(
+        across.x.max(said.socket_words[0]),
+        across.z.max(said.socket_words[1]),
+    ) / 2.0
+        * PLACE_CLEAR;
+    Outline::space(
+        vec![
+            Vec2::new(-half.x, -half.y),
+            Vec2::new(-half.x, half.y),
+            Vec2::new(half.x, half.y),
+            Vec2::new(half.x, -half.y),
+        ],
+        top,
+    )
+}
+
+/// How much larger than what lies in it a place's light is traced (`place_outline`).
+const PLACE_CLEAR: f32 = 1.08;
 
 /// Lays a seat's pen beside its emblem (`captives.rs`), under the emblem's node so it is turned
 /// as the emblem is and read from the seat's side: the pen, which a click looks at, and the
@@ -8188,6 +8231,12 @@ fn lay_slates(
                     let node = commands
                         .spawn((
                             Name::new(format!("Place {index} looked at")),
+                            crate::slates::Lamp {
+                                seat: *seat,
+                                index,
+                                looked: true,
+                            },
+                            place_outline(kit, said),
                             Transform::from_xyz(place[0], foot + said.floor, place[1]),
                             Visibility::default(),
                             layer.clone(),
