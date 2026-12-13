@@ -2473,7 +2473,7 @@ impl Appearance {
         }
         for m in self.materials.values_mut() {
             out.extend(
-                [&mut m.albedo, &mut m.normal, &mut m.arm]
+                [&mut m.albedo, &mut m.normal, &mut m.arm, &mut m.waves]
                     .into_iter()
                     .flatten(),
             );
@@ -3826,6 +3826,7 @@ mod tests {
             albedo = "q"
             normal = "r"
             arm = "s"
+            waves = "z4"
             [[action_panel.icons]]
             actions = ["x"]
             picture = "w"
@@ -3840,7 +3841,7 @@ mod tests {
             .chars()
             .map(String::from)
             .collect();
-        all.extend(["z1", "z2", "z3"].map(String::from));
+        all.extend(["z1", "z2", "z3", "z4"].map(String::from));
         assert_eq!(names, all);
     }
 
