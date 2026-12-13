@@ -2901,6 +2901,51 @@ only a prefix the player could not choose differently, and it never makes a sele
 them. Only where a look asks: in a game of one action a turn (a stone placed, a pass when
 nothing else is legal), the old way saves a click and hides no choice that matters.
 
+### Following the other seats' turns (2026-12-13)
+
+The maintainer, after playing against three bots: the banners help a little, but several bot
+turns in a row are still hard to follow, battles included, and the banners do not show for
+every bot turn. They did not: while moves waited to be shown, the turn's banner waited for the
+last of them, so a round of bots showed one banner, for the seat it ended on, and a seat that
+took several turns in a row (the others out of power) showed none. And a whole round was held
+to five seconds (ADR 0178's cap), its battle stepping through its parts while the next move
+already replaced it. Now:
+
+- **Every turn of another seat is told, with what it did.** A move's banner says the seat and,
+  where the game narrates, what each selection did in its own words, as the position after it
+  keeps them (`moves::told`: Bingle's `ext.log`, else `ext.events`); the turn's banner takes
+  them as the seat's first selection shows, and a seat that moves again has a banner of its
+  own. A phase's or a turn's banner follows the one showing; only a new move replaces it.
+- **The next move waits for what the table shows of the last** (`pace::Pacer::hold`,
+  `net::Paced::hold`): a banner until it has been read (a moment, more for each line, at most
+  four seconds), a piece being carried, a battle's parts and dice, and two seconds to read how
+  it ended. At most seven seconds a move, scaled by *Move pace* (`Pace::dwell`); nothing at
+  *At once*.
+- **Each turn has its own cap where the clock waits for the board** (`pace::Cap::Each`): five
+  seconds for one seat's selections, the gap before each turn its own, so that a round of
+  three bots is seen turn by turn rather than in five seconds altogether. A timed or real-time
+  game keeps ADR 0178's cap on the whole catch-up (`Cap::Whole`). This departs from ADR 0178's
+  second limit for untimed games, and is for the maintainer to confirm there (a note to amend
+  it is with this change's pull request). A click or a key still shows everything at once, but
+  no longer one that turns or slides the camera (`camera::KEYS`, the right and middle buttons):
+  watching the moves from elsewhere does not hurry them.
+- **A piece another seat moves is carried across** (`travel.rs`, `board::carry_moved`): a copy
+  of the model it joined lifted where it stood, carried over and set down, the model new there
+  unseen until it lands. Read from the `move` event (`Played`), never by comparing positions;
+  the player's own moves are their hand's.
+- **The last move is marked on a picture's areas too**: a band drawn in from each area's outline
+  in the seat's paint, darker where its pieces left and lighter where they went
+  (`highlight::area_band`); a crowded map read at a glance.
+- **A battle's banner stands under its card**, not over it.
+- *Settings*' row, now *Banners (turns, moves, phases)*, turns them all off, and nothing then
+  waits for them; *Move pace* scales every wait, and *At once* has none.
+- **Since your move**: while it is the player's turn, the game's panel lists what the others did
+  since their last move, in the game's words, each seat's turn on a line with its dots, the
+  latest three (`moves::told_since`, from the position's event log).
+- **Not done**: the camera easing towards a move far off screen (the whole map is in view at
+  the start; a player who zoomed in has touched the camera, and it would fight them); a sound
+  as a carried piece lands.
+
 ### After that
 
 - The rest of a game: clocks, undo and take-back requests, draw offers, replay by itself and analysis;

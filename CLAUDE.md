@@ -215,9 +215,15 @@ A game's own rules and its players' words keep their terms.
   `moves_asked`), `Table::since`, `last_marks` (at a table of three or more, `paints_last_move`:
   the last move played on the board, each square with whether a piece started there; *Show
   again*'s frame's, the history's), `marks_last_move` (the board's own ring, elsewhere).
+  `moves::told` is what selections did in the game's own words, from the position
+  (`ext.log`, whose entries count selections, else `ext.events`), and `moves::told_since` what
+  the others did since the viewer's last (the game panel's *Since your move*).
   `src/last_move.rs`: each of those squares tinted in the seat's paint (a ring on a board of
-  points), darker where a piece started and lighter elsewhere (`shade`). Nothing numbers a
-  move, and a picture's areas (`Surface::Areas`) have no mark of either kind.
+  points, a band round an area's outline on a picture's areas: `highlight::area_band`), darker
+  where a piece started and lighter elsewhere (`shade`). Nothing numbers a move.
+  `src/travel.rs`: another seat's piece moved, carried across from where it stood
+  (`carried`, from the event's `Played`, which the table gives its seat and impulse;
+  `board::carry_moved` lays the copy, `Traveller`), the model it joined unseen until it lands.
   `src/net/again.rs`: *Show again* (`AgainRun`): the table keeps the game's own position in
   `Table::again` and draws the frames (`begin_again`, `show_frame`, `end_again`); each frame's
   position is `Request::StateAt`, one ahead; `Run::step` takes the time passed in. A move
@@ -281,11 +287,15 @@ A game's own rules and its players' words keep their terms.
 - `src/banners.rs`: a banner that fades in at the top of the window as the turn passes to
   another seat (its label beside its paint, "Your turn" for the player's), and a larger one as
   the round's phase changes, for a game whose look names the view's phase (`[banner]`: its key,
-  the round's, the words for each phase), before the turn's. Only a change the table shows: after
-  the pace releases it (`Paced`: a catch-up's turn banner waits for its last move), never while
-  an earlier position is shown, nor when the table was read rather than told by a move
-  (`Table::played`); no turn banners at a table of one seat or of several of this client's. A new
-  one replaces one showing. `Watcher`, `Fade`, `alpha` and `glance` have no Bevy systems in them.
+  the round's, the words for each phase), before the turn's. **Every move of another seat is
+  told**: its banner says what each selection did in the game's words (`moves::told`), the
+  turn's banner taking them as the seat's first selection shows, and the next move waits until
+  it is read (`Paced::hold`). Only a change the table shows: after the pace releases it, never
+  while an earlier position is shown, nor when the table was read rather than told by a move
+  (`Table::played`); no turn or move banners at a table of one seat or of several of this
+  client's. A move's banner replaces one showing; a turn's or a phase's follows it; under a
+  battle's card while it shows. `Watcher`, `Fade`, `alpha`, `glance` and `dwell` have no Bevy
+  systems in them.
   `BannersOn` (*Settings*' row, `banners` in `config.toml`; on in a scripted run). In a headset,
   a panel of its own over the table (`vr_panels.rs`).
 - `src/escape_menu.rs`: the menu Esc opens over a game or the main screen (resume, back to the

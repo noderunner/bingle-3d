@@ -664,9 +664,9 @@ fn settings(
     list.spawn(choice(
         f,
         if banners {
-            "Turn and phase banners: On"
+            "Banners (turns, moves, phases): On"
         } else {
-            "Turn and phase banners: Off"
+            "Banners (turns, moves, phases): Off"
         },
         MenuAction::Banners,
         banners,

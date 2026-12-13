@@ -325,6 +325,7 @@ fn rebuild(
                         your_turn(p, f, table, turn, &appearances);
                     }
                     waiting_for_players(p, f, table);
+                    since_yours(p, f, table, &appearances);
                     lobby::draw(p, f, table, &appearances, watching.lobby_problem.as_ref());
                     resigning(p, f, table, &watching.resign);
                     voice_chat::draw(p, f, &voice, table);
@@ -405,6 +406,70 @@ fn show_again(p: &mut ChildSpawnerCommands, f: &UiFonts, table: &Table) {
     .with_children(|row| {
         row.spawn(button(f, label, Action::ShowAgain));
         row.spawn(line(f.regular(13.0), colors::MUTED, &said));
+    });
+}
+
+/// The most turns of the others' told under *Since your move*, the latest, and the longest
+/// each is said in.
+const SINCE_MOST: usize = 3;
+const SINCE_LONGEST: usize = 110;
+
+/// What the other seats did since the player's last move, in the game's own words, while it is
+/// the player's turn (`moves::told_since`: a game that keeps an event log): each seat's turn on
+/// a line with its dots, the latest few. The banners told it as it was played; this keeps it
+/// for a player who looked away, or hurried the moves on: under what the turn asks, above the
+/// panel's other buttons. The server's words, through `chat::cut`.
+fn since_yours(
+    p: &mut ChildSpawnerCommands,
+    f: &UiFonts,
+    table: &Table,
+    appearances: &Appearances,
+) {
+    let Some(me) = table.yours().map(|s| s.seat).filter(|_| table.to_play()) else {
+        return;
+    };
+    let told = crate::moves::told_since(&table.state.state.ext, me);
+    if told.is_empty() {
+        return;
+    }
+    let skipped = told.len().saturating_sub(SINCE_MOST);
+    p.spawn(Node {
+        flex_direction: FlexDirection::Column,
+        row_gap: px(3),
+        ..default()
+    })
+    .with_children(|list| {
+        let head = if skipped > 0 {
+            format!("Since your move (the last {SINCE_MOST}):")
+        } else {
+            "Since your move:".to_string()
+        };
+        list.spawn(line(f.regular(13.0), colors::MUTED, &head));
+        for (seat, lines) in &told[skipped..] {
+            let paints = table
+                .info
+                .seats
+                .iter()
+                .find(|d| d.seat == *seat)
+                .map(|d| appearances.seat_paints(&table.info.id, d))
+                .unwrap_or_default();
+            let said = crate::chat::cut(&lines.join(" "), SINCE_LONGEST);
+            list.spawn(Node {
+                column_gap: px(6),
+                align_items: AlignItems::Start,
+                ..default()
+            })
+            .with_children(|row| {
+                row.spawn((
+                    Node {
+                        margin: UiRect::top(px(4)),
+                        ..default()
+                    },
+                    children![seat_dots(paints, 8.0)],
+                ));
+                row.spawn(line(f.regular(13.0), colors::TEXT, &said));
+            });
+        }
     });
 }
 

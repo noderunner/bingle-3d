@@ -23,6 +23,9 @@
 //!   the game's ([`source`]), so the card is on to what the panel then asks for.
 //! - **Once the battle is over** the card and the dice stay for the position it ended in and
 //!   are gone with the next move. A battle over before this client saw it is not shown.
+//! - **It is not hurried.** While the card steps through the parts, the dice tumble, and for a
+//!   moment once it is over, the next move waits (`net::Paced::hold`, `Follow::busy`): a bot's
+//!   battle is seen part by part, its dice landing and what each side took, before play goes on.
 //!
 //! [`read`] and [`Follow`], which decide what is shown, have no Bevy in them.
 
@@ -41,8 +44,9 @@ use crate::browser::{self, colors};
 use crate::fonts::UiFonts;
 use crate::game_panel;
 use crate::look;
-use crate::net::WatchStatus;
 use crate::net::api::Position;
+use crate::net::{MovePace, Paced, WatchStatus};
+use crate::pace::Pace;
 use crate::play::Turn;
 use crate::props;
 use crate::sounds::Cue;
@@ -64,6 +68,9 @@ impl Plugin for BattlePlugin {
 
 /// How long the card lights each part the battle passed, in seconds.
 pub const STEP: f64 = 0.9;
+/// How long the next move waits once the card has caught up with a battle just over, at
+/// *Normal*: to read what each side took.
+pub const OVER_READ: f64 = 2.0;
 /// How long a die takes to come to rest, in seconds, and how much later than the one before
 /// it the next of its row is thrown.
 const THROW: f64 = 0.9;
@@ -307,6 +314,32 @@ impl Follow {
         self.battle = Some(battle);
     }
 
+    /// How long what is shown of the battle still takes at `now`, in seconds: the parts the
+    /// card has still to light, and the dice still to come to rest. None shown, none.
+    pub fn busy(&self, look: &BattleLook, now: f64) -> f64 {
+        let Some(battle) = self.battle.as_ref().filter(|_| self.visible) else {
+            return 0.0;
+        };
+        let steps = battle
+            .reached(look)
+            .map_or(0, |t| t.saturating_sub(self.shown)) as f64;
+        let stepping = (steps * STEP - (now - self.stepped_at)).max(0.0);
+        let rolling = self
+            .thrown
+            .as_ref()
+            .filter(|(_, at)| at.is_finite())
+            .map_or(0.0, |(dice, at)| {
+                let most = dice.iter().map(Vec::len).max().unwrap_or(0);
+                at + THROW + STAGGER * most.saturating_sub(1) as f64 - now
+            });
+        stepping.max(rolling).max(0.0)
+    }
+
+    /// Whether the battle shown is over, in the position it ended in.
+    pub fn over(&self) -> bool {
+        self.visible && self.battle.as_ref().is_some_and(|b| b.resolved)
+    }
+
     /// Whether the card has caught up with the battle.
     fn caught_up(&self, look: &BattleLook) -> bool {
         self.battle
@@ -341,6 +374,7 @@ fn follow(
     appearances: Res<Appearances>,
     time: Res<Time>,
     mut followed: ResMut<Follow>,
+    (paced, pace): (Option<ResMut<Paced>>, Option<Res<MovePace>>),
 ) {
     let Some(table) = watching.table.as_ref() else {
         if followed.room.is_some() {
@@ -363,14 +397,24 @@ fn follow(
     );
     if changed {
         followed.set_changed();
+        // The next move waits until it has been seen: the parts, the dice, and how it ended.
+        let now = time.elapsed_secs_f64();
+        let mut busy = followed.busy(look, now);
+        if followed.over() {
+            busy += OVER_READ * f64::from(pace.map_or(Pace::Normal, |p| p.0).dwell());
+        }
+        if let Some(mut paced) = paced.filter(|_| busy > 0.0) {
+            paced.hold(busy as f32);
+        }
     }
 }
 
 // ---- the card --------------------------------------------------------------------------------
 
-/// The strip along the window's top the card is centred in.
+/// The strip along the window's top the card is centred in (the banners stand under it while
+/// it shows: `banners.rs`).
 #[derive(Component)]
-struct CardStrip;
+pub struct CardStrip;
 
 fn spawn_card(mut commands: Commands) {
     commands.spawn((
@@ -1191,6 +1235,34 @@ mod tests {
         f.update("R", 9, Some(next), &look, 40.0);
         assert!(f.visible);
         assert_eq!((f.shown, f.thrown.is_none()), (0, true));
+    }
+
+    #[test]
+    fn the_next_move_waits_while_the_card_and_the_dice_are_still_going() {
+        let look = look();
+        let mut f = Follow::default();
+        f.update("R", 4, None, &look, 0.0);
+        assert_eq!(f.busy(&look, 0.0), 0.0, "no battle");
+        // Declared, and on to the hits in one move: two parts still to light.
+        let b = read(&ext("hits", false, [&[6, 2], &[4]]), &look).unwrap();
+        f.update("R", 5, Some(b.clone()), &look, 1.0);
+        assert!((f.busy(&look, 1.0) - 2.0 * STEP).abs() < 1e-9);
+        // The dice thrown as the card comes to the roll: their rest is the longer.
+        f.update("R", 5, Some(b.clone()), &look, 1.0 + STEP);
+        let rest = THROW + STAGGER;
+        assert!((f.busy(&look, 1.0 + STEP) - rest.max(STEP)).abs() < 1e-9);
+        f.update("R", 5, Some(b.clone()), &look, 10.0);
+        assert_eq!(f.busy(&look, 10.0), 0.0, "caught up, the dice at rest");
+        assert!(!f.over());
+        // A frame later, still where the battle is.
+        f.update("R", 5, Some(b.clone()), &look, 10.0);
+        let over = read(&ext("", true, [&[6, 2], &[4]]), &look).unwrap();
+        f.update("R", 6, Some(over.clone()), &look, 10.0);
+        assert!(f.over(), "over, in the position it ended in");
+        assert!(f.busy(&look, 10.0) > 0.0, "its last parts to light");
+        f.update("R", 7, Some(over), &look, 31.0);
+        assert!(!f.over());
+        assert_eq!(f.busy(&look, 31.0), 0.0, "gone with the next move");
     }
 
     /// A battle that waited on a choice and then went through several parts in one move passes

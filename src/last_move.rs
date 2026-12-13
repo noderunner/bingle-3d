@@ -2,9 +2,11 @@
 //! that played it (Bingle's `docs/ui.md`, *The last move in a seat's paint*, which this follows):
 //! each square it touched tinted, a darker shade where a piece started and a lighter one where it
 //! passed, went or was placed, so it shows round what stands there. A board of points has a ring
-//! there instead, in the same shades; a picture's areas have no mark. Nothing numbers it. The table decides which move and
-//! which squares (`Table::last_marks`: the last played on the board, from what the moves say,
-//! not from comparing positions); this draws them.
+//! there instead, in the same shades, and a picture's areas a band drawn in from each one's
+//! outline (`highlight::area_band`): where a seat's units left and where they went, seen at a
+//! glance across a crowded map. Nothing numbers it. The table decides which move and which
+//! squares (`Table::last_marks`: the last played on the board, from what the moves say, not from
+//! comparing positions); this draws them.
 //!
 //! Where the table does not paint it (a table of two, or moves not read), the board's own ring
 //! marks the last move, as it always did (`Table::marks_last_move`), but on a picture's areas.
@@ -19,8 +21,10 @@ use bevy::prelude::*;
 use crate::appearance::Appearances;
 use crate::board::{CELL_SCALE, CellShape, Footing, Layout, Surface};
 use crate::counts;
+use crate::highlight::{self, Outline, Trace};
 use crate::look;
 use crate::net::WatchStatus;
+use crate::play::Spot;
 use crate::table::{LastMarks, Table};
 
 pub struct LastMovePlugin;
@@ -39,6 +43,11 @@ const LIGHTER: f32 = 0.35;
 
 /// How much of a square's own wood shows through its tint.
 const SEEN: f32 = 0.72;
+
+/// How wide the band round an area of the last move is, in metres, and how far over the area's
+/// top it lies (over its light's ring, `highlight.rs`).
+const AREA_BAND: f32 = 0.012;
+const AREA_LIFT: f32 = 0.0004;
 
 /// A tint or ring on a square of the last move.
 #[derive(Component)]
@@ -93,6 +102,7 @@ fn show(
     watch: Res<WatchStatus>,
     appearances: Option<Res<Appearances>>,
     roots: Query<(Entity, &Footing)>,
+    areas: Query<(Entity, &Spot, &Outline)>,
     mut drawn: ResMut<Drawn>,
     mut made: ResMut<Made>,
     (mut meshes, mut materials): (ResMut<Assets<Mesh>>, ResMut<Assets<StandardMaterial>>),
@@ -120,11 +130,51 @@ fn show(
     let look = appearances.for_game(&table.info.id);
     let layout = Layout::of(&table.info.board, look);
     let paint = paint_of(table, &appearances, marks.seat);
-    // A square or a hexagon is tinted whole; a point or a cell of another shape has a ring. A
-    // picture's areas have nothing: a ring round where units came from and went to says nothing
-    // their places do not.
+    // A square or a hexagon is tinted whole; a point or a cell of another shape has a ring; an
+    // area a band round its edge, each of its parts (an island) its own.
     let (mark, tinted) = match Surface::of(&table.info.board, look) {
-        Surface::Areas => return,
+        Surface::Areas => {
+            for (area, spot, outline) in &areas {
+                let Some((_, started)) = marks.squares.iter().find(|(s, _)| *s == spot.0) else {
+                    continue;
+                };
+                if outline.trace != Trace::Area {
+                    continue;
+                }
+                let c = shade(paint, *started).to_srgba();
+                let material = made
+                    .paints
+                    .entry((
+                        [c.red.to_bits(), c.green.to_bits(), c.blue.to_bits()],
+                        false,
+                    ))
+                    .or_insert_with(|| {
+                        // Seen from either side: the band's winding is the light's.
+                        materials.add(StandardMaterial {
+                            cull_mode: None,
+                            double_sided: true,
+                            ..counts::flat(Color::Srgba(c))
+                        })
+                    })
+                    .clone();
+                drawn.things.push(
+                    commands
+                        .spawn((
+                            Name::new(format!("Last move {}", spot.0)),
+                            Ring,
+                            Mesh3d(meshes.add(highlight::area_band(outline, AREA_BAND))),
+                            MeshMaterial3d(material),
+                            Transform::from_xyz(0.0, AREA_LIFT, 0.0),
+                            NotShadowCaster,
+                            NotShadowReceiver,
+                            Pickable::IGNORE,
+                            ChildOf(area),
+                        ))
+                        .id(),
+                );
+            }
+            return;
+        }
         Surface::Cells(shape @ (CellShape::Square | CellShape::Hexagon))
         | Surface::Table(shape @ (CellShape::Square | CellShape::Hexagon)) => {
             (meshes.add(shape.flat(footing.pitch * CELL_SCALE)), true)

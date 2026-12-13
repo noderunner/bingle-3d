@@ -84,6 +84,24 @@ pub fn clean(text: &str, most: usize) -> String {
         .collect()
 }
 
+/// Words that are not the player's, cleaned (`clean`) and, where longer than `most` characters,
+/// cut at a word's end before it with an ellipsis after: a line of a game's narration.
+pub fn cut(text: &str, most: usize) -> String {
+    let all = clean(text.trim(), usize::MAX);
+    if all.chars().count() <= most {
+        return all;
+    }
+    let kept: String = all.chars().take(most.saturating_sub(1)).collect();
+    let kept = match kept.rfind(char::is_whitespace) {
+        Some(end) if end > 0 => &kept[..end],
+        _ => kept.as_str(),
+    };
+    format!(
+        "{}…",
+        kept.trim_end_matches(|c: char| c.is_whitespace() || ",;:.".contains(c))
+    )
+}
+
 /// A chat's lines, oldest first, and how far they have been read.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Log {
@@ -874,6 +892,14 @@ mod tests {
 
     fn none(_: &ChatLine) -> bool {
         false
+    }
+
+    #[test]
+    fn narration_too_long_is_cut_at_a_word_with_an_ellipsis() {
+        assert_eq!(cut("  A short line. ", 40), "A short line.");
+        assert_eq!(cut("One two three, four five", 16), "One two three…");
+        assert_eq!(cut("Unbroken", 5), "Unbr…");
+        assert_eq!(cut("a\u{202e}b", 10), "ab");
     }
 
     #[test]

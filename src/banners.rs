@@ -3,23 +3,30 @@
 //! holds, and fades out; and as the round's phase changes, a larger one says the phase in the
 //! look's words, and the round, before the turn's when both change at once.
 //!
+//! **Every move of another seat is told.** As each of its selections is shown, the seat's
+//! banner says what it did in the game's own words, where the game narrates (`moves::told`:
+//! `ext.log`, or `ext.events`): the turn's banner takes them as the seat's first selection
+//! shows, and a seat that has several moves in a row has a banner for each. While a banner is
+//! read, the next move waits for it (`net::Paced::hold`, at the player's *Move pace*): one
+//! banner for each turn of a round of bots, never several flashing by at once.
+//!
 //! A banner tells of a change the table *shows*: what `net::release_moves` lets through at the
 //! move pace (`pace.rs`), not what arrives; never while an earlier position is shown (*Show
 //! again*, the history), and never when the table was read rather than told by a move (opened,
-//! read again, changed otherwise). While moves wait to be shown, the turn's banner waits for the
-//! last of them: a catch-up shows one banner, for the seat it ends on. A table of one seat, or
-//! one where this client holds several, has no turn banners (the turn would change at every
-//! move), but its phase's.
+//! read again, changed otherwise). A table of one seat, or one where this client holds several,
+//! has no turn or move banners (the turn would change at every move), but its phase's. The
+//! player's own moves have none: they made them.
 //!
 //! The phase is the look's to name (`[banner]`: the view's key that says it, the one that counts
 //! the rounds, and the words for each phase); a game whose look names none has turn banners only.
 //!
-//! A new banner replaces one still showing, from as far as that one had faded in. *Settings*
-//! turns them off (`BannersOn`, `banners` in `config.toml`; on in a run a script limits). Only
-//! words: the wheel and clicks pass through to the table. In a headset the banner hangs over the
-//! far side of the table on a panel of its own (`vr_panels.rs`).
+//! A new move's banner replaces one still showing, from as far as that one had faded in; a
+//! phase's or a turn's follows the one showing. *Settings* turns them off (`BannersOn`,
+//! `banners` in `config.toml`; on in a run a script limits). Only words: the wheel and clicks
+//! pass through to the table. In a headset the banner hangs over the far side of the table on a
+//! panel of its own (`vr_panels.rs`).
 //!
-//! [`Watcher`], [`Fade`], [`alpha`] and [`glance`] have no Bevy systems in them.
+//! [`Watcher`], [`Fade`], [`alpha`], [`glance`] and [`dwell`] have no Bevy systems in them.
 
 use std::collections::VecDeque;
 
@@ -29,7 +36,8 @@ use bevy::prelude::*;
 use crate::appearance::{Appearances, BannerLook};
 use crate::browser::{colors, seat_dot};
 use crate::fonts::UiFonts;
-use crate::net::{Paced, WatchStatus};
+use crate::net::{MovePace, Paced, WatchStatus};
+use crate::pace::Pace;
 use crate::table::Table;
 
 /// How long a banner takes to fade in, in seconds.
@@ -40,9 +48,22 @@ pub const HOLD: f32 = 1.5;
 pub const PHASE_HOLD: f32 = 2.0;
 /// How long a banner takes to fade out.
 pub const FADE_OUT: f32 = 0.5;
+/// How far under a battle's card a banner stands while the card shows, in pixels.
+const UNDER_CARD: f32 = 8.0;
 /// How far below the window's top a banner stands, in pixels: clear of the game's panel on the
 /// left and of the column on the right, and of the board's middle.
 pub const TOP: f32 = 18.0;
+/// How long the next move waits once a turn's banner has faded in, at *Normal*: the seat is
+/// seen before it plays.
+pub const TURN_DWELL: f32 = 0.7;
+/// How long a move's banner holds at *Normal*: a moment, and a little more for each line of
+/// its words, up to the most; the next move waits for it.
+pub const MOVE_HOLD: f32 = 1.0;
+pub const LINE_HOLD: f32 = 0.55;
+pub const MOVE_HOLD_MOST: f32 = 4.0;
+/// The most lines of the game's words a banner says (the latest), and the longest line.
+pub const LINES_MOST: usize = 4;
+pub const LINE_LONGEST: usize = 160;
 
 pub struct BannersPlugin {
     /// A run a script limits (`--frames`, `--screenshot`): banners show, whatever is kept.
@@ -93,6 +114,22 @@ pub enum Says {
     Turn(u32),
     /// The round's phase changed: the look's words for it, and the round, if counted.
     Phase { words: String, round: Option<i64> },
+    /// Another seat played a selection of its move (`impulse`): what it did, in the game's
+    /// words, where it says.
+    Move {
+        seat: u32,
+        impulse: u64,
+        lines: Vec<String>,
+    },
+}
+
+/// A selection shown that another seat played: who, the move it is part of, and what it did in
+/// the game's words.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Moved {
+    pub seat: u32,
+    pub impulse: u64,
+    pub lines: Vec<String>,
 }
 
 /// The phase as the view says it: its value, the round, and the look's words for it.
@@ -129,10 +166,10 @@ pub struct Sight {
     pub glance: Glance,
     /// Nothing is told now: an earlier position is shown, or the game is not being played.
     pub quiet: bool,
-    /// Whether the table has turn banners at all.
+    /// Whether the table has turn and move banners at all.
     pub turns: bool,
-    /// Moves wait to be shown (`pace.rs`): the turn's banner waits for the last.
-    pub waiting: bool,
+    /// The selection the position was told by, where another seat played it.
+    pub moved: Option<Moved>,
 }
 
 /// What the table last showed, to tell a change seen from one read: the watch, the move event
@@ -146,9 +183,9 @@ pub struct Watcher {
 }
 
 impl Watcher {
-    /// Looks at the table, and says what changed that a banner tells of, the phase first. Only a
-    /// change the table was told by a move: a watch begun, a table read again, or the first sight
-    /// after a quiet time, is taken as it is.
+    /// Looks at the table, and says what changed that a banner tells of: the move shown first,
+    /// then the phase, then the turn. Only a change the table was told by a move: a watch begun,
+    /// a table read again, or the first sight after a quiet time, is taken as it is.
     pub fn look(&mut self, sight: Sight) -> Vec<Says> {
         if sight.quiet {
             self.watch = None;
@@ -167,8 +204,16 @@ impl Watcher {
             self.phase = glance.phase;
             return Vec::new();
         }
+        let new_move = sight.told != self.told;
         self.told = sight.told;
         let mut out = Vec::new();
+        if let Some(moved) = sight.moved.filter(|_| new_move && sight.turns) {
+            out.push(Says::Move {
+                seat: moved.seat,
+                impulse: moved.impulse,
+                lines: moved.lines,
+            });
+        }
         if glance.phase != self.phase {
             if let Some(Phase {
                 words: Some(words),
@@ -185,7 +230,6 @@ impl Watcher {
         }
         if let Some(seat) = glance.seat
             && self.seat != Some(seat)
-            && !(sight.turns && sight.waiting)
         {
             if sight.turns {
                 out.push(Says::Turn(seat));
@@ -195,10 +239,36 @@ impl Watcher {
         out
     }
 
+    /// The move event the table was last seen told by: the words told since are those of the
+    /// selections after it.
+    pub fn told(&self) -> Option<u64> {
+        self.told
+    }
+
     /// Forgets the table: the next is taken as it is.
     pub fn forget(&mut self) {
         self.watch = None;
     }
+}
+
+/// The selection the table shows was told by, where another seat played it: who, the move it
+/// is part of, and the game's words for the selections shown since `after` (the last told).
+/// None where it was this client's own, or nobody's.
+pub fn moved(table: &Table, after: Option<u64>) -> Option<Moved> {
+    let (seq, played) = table.played.as_ref()?;
+    let seat = played.seat?;
+    let own = table.game.seats.iter().any(|s| s.seat == seat && s.yours);
+    if own && !played.made_for {
+        return None;
+    }
+    Some(Moved {
+        seat,
+        impulse: played.impulse,
+        lines: crate::moves::told(&table.state.state.ext, after, *seq)
+            .iter()
+            .map(|l| crate::chat::cut(l, LINE_LONGEST))
+            .collect(),
+    })
 }
 
 /// What the table shows that a banner tells of, with the game's look (`[banner]`).
@@ -290,6 +360,60 @@ impl<T> Fade<T> {
         self.begun += 1;
     }
 
+    /// Shows these after whatever shows or waits; at once where nothing does.
+    pub fn then(&mut self, banners: Vec<(T, f32)>) {
+        if self.now.is_none() {
+            return self.show(banners);
+        }
+        self.queue.extend(banners);
+    }
+
+    /// The last banner to show, waiting or showing, and how long it holds.
+    pub fn last_mut(&mut self) -> Option<(&mut T, &mut f32)> {
+        match self.queue.back_mut() {
+            Some((b, hold)) => Some((b, hold)),
+            None => self.now.as_mut().map(|(b, _, hold)| (b, hold)),
+        }
+    }
+
+    /// The last banner changed (`last_mut`): drawn again, and where it is the one showing,
+    /// holding anew from now, faded in again from as far as it had faded out.
+    pub fn renew(&mut self) {
+        if !self.queue.is_empty() {
+            return;
+        }
+        if let Some((_, t, hold)) = &mut self.now {
+            let shown = alpha(*t, *hold).unwrap_or(0.0);
+            *t = if *t < FADE_IN {
+                *t
+            } else {
+                FADE_IN * uneased(shown)
+            };
+            self.begun += 1;
+        }
+    }
+
+    /// How long until the last banner has been read: those before it shown and faded out, and
+    /// it faded in and shown for `dwell` of it.
+    pub fn left(&self, dwell: impl Fn(&T, f32) -> f32) -> f32 {
+        let Some((now, t, hold)) = &self.now else {
+            return 0.0;
+        };
+        let whole = |hold: f32| FADE_IN + hold + FADE_OUT;
+        match self.queue.back() {
+            None => (FADE_IN + dwell(now, *hold) - t).max(0.0),
+            Some((last, last_hold)) => {
+                let before: f32 = self
+                    .queue
+                    .iter()
+                    .take(self.queue.len() - 1)
+                    .map(|(_, h)| whole(*h))
+                    .sum();
+                (whole(*hold) - t).max(0.0) + before + FADE_IN + dwell(last, *last_hold)
+            }
+        }
+    }
+
     /// Takes away whatever shows or waits.
     pub fn clear(&mut self) {
         self.now = None;
@@ -322,20 +446,41 @@ impl<T> Fade<T> {
 }
 
 /// A banner as it is drawn: a line over its words (the round), its words, a line under them
-/// (who sits at the seat), the paints beside the words, and whether it is a phase's, larger.
+/// (who sits at the seat), the game's words for what the seat did, the paints beside the words,
+/// and whether it is a phase's, larger. A seat's says which, and the move it tells of once it
+/// tells of one.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Banner {
     pub over: Option<String>,
     pub words: String,
     pub under: Option<String>,
+    pub lines: Vec<String>,
     pub paints: Vec<Color>,
     pub large: bool,
+    pub seat: Option<u32>,
+    pub impulse: Option<u64>,
+}
+
+impl Banner {
+    /// Whether a selection of `seat`'s move `impulse` is told on this banner: its turn's, or
+    /// this move's.
+    pub fn takes(&self, seat: u32, impulse: u64) -> bool {
+        !self.large && self.seat == Some(seat) && self.impulse.is_none_or(|i| i == impulse)
+    }
+
+    /// The selection's words join those said, the latest kept.
+    pub fn tell(&mut self, impulse: u64, lines: &[String]) {
+        self.impulse = Some(impulse);
+        self.lines.extend(lines.iter().cloned());
+        let over = self.lines.len().saturating_sub(LINES_MOST);
+        self.lines.drain(..over);
+    }
 }
 
 /// What a banner says, in words and paints, at this table.
 pub fn banner(says: &Says, table: &Table, appearances: Option<&Appearances>) -> Banner {
     match says {
-        Says::Turn(seat) => {
+        Says::Turn(seat) | Says::Move { seat, .. } => {
             let yours = table.game.seats.iter().any(|s| s.seat == *seat && s.yours);
             let label = table.seat_label(*seat);
             let paints = table
@@ -347,35 +492,101 @@ pub fn banner(says: &Says, table: &Table, appearances: Option<&Appearances>) -> 
                 .map(|(d, a)| a.seat_paints(&table.info.id, d))
                 .unwrap_or_default();
             let player = table.player(*seat);
-            let (words, under) = if yours {
+            let (words, under) = if yours && matches!(says, Says::Turn(_)) {
                 ("Your turn".to_string(), Some(label))
             } else {
                 let under = (player != label).then_some(player);
                 (label, under)
             };
-            Banner {
+            let mut banner = Banner {
                 over: None,
                 words,
                 under,
+                lines: Vec::new(),
                 paints,
                 large: false,
+                seat: Some(*seat),
+                impulse: None,
+            };
+            if let Says::Move { impulse, lines, .. } = says {
+                banner.tell(*impulse, lines);
             }
+            banner
         }
         Says::Phase { words, round } => Banner {
             over: round.map(|r| format!("Round {r}")),
             words: words.clone(),
             under: None,
+            lines: Vec::new(),
             paints: Vec::new(),
             large: true,
+            seat: None,
+            impulse: None,
         },
     }
 }
 
-/// How long a banner of this kind holds.
-fn hold(says: &Says) -> f32 {
+/// How long a banner of this kind holds, at the player's pace (`scale`, `pace_scale`).
+fn hold(banner: &Banner, scale: f32) -> f32 {
+    match (banner.large, banner.impulse) {
+        (true, _) => PHASE_HOLD * scale,
+        (false, None) => HOLD * scale,
+        (false, Some(_)) => move_hold(banner.lines.len()) * scale,
+    }
+}
+
+/// How long a move's banner holds at *Normal*, with this many lines of the game's words.
+pub fn move_hold(lines: usize) -> f32 {
+    (MOVE_HOLD + LINE_HOLD * lines as f32).min(MOVE_HOLD_MOST)
+}
+
+/// How long the next move waits once a banner has faded in, holding `hold`: a turn's, a moment
+/// to see the seat; any other, as long as it holds, to read it.
+pub fn dwell(banner: &Banner, hold: f32, scale: f32) -> f32 {
+    if !banner.large && banner.impulse.is_none() {
+        (TURN_DWELL * scale).min(hold)
+    } else {
+        hold
+    }
+}
+
+/// How much longer than at *Normal* banners hold at this pace: at *At once*, as at *Normal*,
+/// since nothing waits for them.
+pub fn pace_scale(pace: Pace) -> f32 {
+    match pace {
+        Pace::Off => 1.0,
+        other => other.dwell(),
+    }
+}
+
+/// Tells of a change on the banners: a move on its turn's banner, or that of its move, where
+/// that is the last to show; else on one of its own, in place of what shows. A phase or a turn
+/// follows what shows.
+fn tell(
+    fade: &mut Fade<Banner>,
+    says: &Says,
+    table: &Table,
+    appearances: Option<&Appearances>,
+    scale: f32,
+) {
+    if let Says::Move {
+        seat,
+        impulse,
+        lines,
+    } = says
+        && let Some((last, held)) = fade.last_mut()
+        && last.takes(*seat, *impulse)
+    {
+        last.tell(*impulse, lines);
+        *held = hold(last, scale);
+        fade.renew();
+        return;
+    }
+    let banner = banner(says, table, appearances);
+    let held = hold(&banner, scale);
     match says {
-        Says::Turn(_) => HOLD,
-        Says::Phase { .. } => PHASE_HOLD,
+        Says::Move { .. } => fade.show(vec![(banner, held)]),
+        Says::Turn(_) | Says::Phase { .. } => fade.then(vec![(banner, held)]),
     }
 }
 
@@ -385,6 +596,9 @@ struct Shown {
     fade: Fade<Banner>,
     drawn: u64,
 }
+
+/// A battle's card along the window's top (`battle.rs`), which a banner stands under.
+type BattleCard = (With<crate::battle::CardStrip>, Without<BannerRoot>);
 
 /// The colors something was made with: its background, its text's and its border's.
 type Made = (Option<Color>, Option<Color>, Option<BorderColor>);
@@ -421,11 +635,14 @@ fn spawn_root(mut commands: Commands) {
     ));
 }
 
-/// Looks at the table, and shows a banner for what changed.
+/// Looks at the table, and shows a banner for what changed. While banners are read, the next
+/// move waits for them.
+#[allow(clippy::too_many_arguments)]
 fn notice(
     watch: Res<WatchStatus>,
     appearances: Option<Res<Appearances>>,
-    paced: Option<Res<Paced>>,
+    pace: Option<Res<MovePace>>,
+    paced: Option<ResMut<Paced>>,
     on: Res<BannersOn>,
     mut watcher: ResMut<Watcher>,
     mut shown: ResMut<Shown>,
@@ -439,24 +656,30 @@ fn notice(
     let look = appearances
         .and_then(|a| a.for_game(&table.info.id))
         .and_then(|a| a.banner.as_ref());
+    let told = table.played.as_ref().map(|(seq, _)| *seq);
+    let before = watcher.told();
     let says = watcher.look(Sight {
         watch: watch.id(),
-        told: table.played.as_ref().map(|(seq, _)| *seq),
+        told,
         glance: glance(table, look),
         quiet: table.again.is_some() || table.state.status != "active",
         turns: turns_at(table),
-        waiting: paced.is_some_and(|p| p.waiting() > 0),
+        moved: (told != before).then(|| moved(table, before)).flatten(),
     });
-    if on.0 && !says.is_empty() {
-        shown.fade.show(
-            says.iter()
-                .map(|s| (banner(s, table, appearances), hold(s)))
-                .collect(),
-        );
+    if !on.0 || says.is_empty() {
+        return;
+    }
+    let scale = pace_scale(pace.map_or(Pace::Normal, |p| p.0));
+    for s in &says {
+        tell(&mut shown.fade, s, table, appearances, scale);
+    }
+    if let Some(mut paced) = paced {
+        paced.hold(shown.fade.left(|b, h| dwell(b, h, scale)));
     }
 }
 
 /// Draws the banner showing, made again when a new one begins.
+#[allow(clippy::too_many_arguments)]
 fn draw(
     mut commands: Commands,
     time: Res<Time>,
@@ -464,12 +687,27 @@ fn draw(
     on: Res<BannersOn>,
     mut shown: ResMut<Shown>,
     mut showing: ResMut<BannerShowing>,
-    root: Single<(Entity, &mut Node), With<BannerRoot>>,
+    root: Single<(Entity, &mut Node, Has<UiTargetCamera>), With<BannerRoot>>,
+    card: Query<(&Node, &ComputedNode), BattleCard>,
 ) {
     if !on.0 {
         shown.fade.clear();
     }
-    let (root, mut node) = root.into_inner();
+    let (root, mut node, hung) = root.into_inner();
+    // Under a battle's card while one shows, so that neither covers the other; in a headset
+    // the banner has a panel of its own.
+    if !hung {
+        let top = card
+            .iter()
+            .find(|(n, _)| n.display != Display::None)
+            .map_or(TOP, |(_, c)| {
+                let height = c.size().y * c.inverse_scale_factor();
+                TOP.max(crate::game_panel::MARGIN + height + UNDER_CARD)
+            });
+        if node.top != px(top) {
+            node.top = px(top);
+        }
+    }
     let now = shown.fade.step(time.delta_secs()).map(|(b, _)| b.clone());
     let display = if now.is_some() {
         Display::Flex
@@ -552,8 +790,37 @@ fn plate(root: &mut ChildSpawnerCommands, f: &UiFonts, banner: &Banner) {
         if let Some(under) = &banner.under {
             words(plate, under, f.regular(15.0), colors::MUTED);
         }
+        if !banner.lines.is_empty() {
+            plate
+                .spawn((
+                    Node {
+                        flex_direction: FlexDirection::Column,
+                        align_items: AlignItems::Center,
+                        row_gap: px(2),
+                        margin: UiRect::top(px(5)),
+                        max_width: px(LINES_WIDTH),
+                        ..default()
+                    },
+                    Pickable::IGNORE,
+                ))
+                .with_children(|told| {
+                    for line in &banner.lines {
+                        told.spawn((
+                            Text::new(line),
+                            f.regular(17.0),
+                            TextColor(colors::TEXT),
+                            TextLayout::justify(Justify::Center),
+                            Faded::default(),
+                            Pickable::IGNORE,
+                        ));
+                    }
+                });
+        }
     });
 }
+
+/// How wide the game's words on a banner may be, in pixels, before they wrap.
+const LINES_WIDTH: f32 = 620.0;
 
 /// Fades what the banner showing is made of.
 fn fade(mut shown: ResMut<Shown>, mut parts: Query<FadedParts>) {
@@ -646,19 +913,47 @@ mod tests {
     }
 
     #[test]
-    fn a_catch_up_tells_the_seat_it_ends_on_once() {
+    fn every_turn_and_every_move_of_another_seat_is_told_as_it_shows() {
         let mut w = Watcher::default();
         w.look(sight(None, 1, None));
-        let waiting = |told, seat| Sight {
-            waiting: true,
+        let by = |told, seat, moved: u32, impulse, lines: &[&str]| Sight {
+            moved: Some(Moved {
+                seat: moved,
+                impulse,
+                lines: lines.iter().map(|l| l.to_string()).collect(),
+            }),
             ..sight(Some(told), seat, None)
         };
-        assert!(w.look(waiting(2, 2)).is_empty());
-        assert!(w.look(waiting(3, 3)).is_empty());
-        assert_eq!(w.look(sight(Some(4), 4, None)), vec![Says::Turn(4)]);
-        // A catch-up that ends where it began tells nothing.
-        assert!(w.look(waiting(5, 1)).is_empty());
-        assert!(w.look(sight(Some(6), 4, None)).is_empty());
+        let says_move = |seat, impulse, lines: &[&str]| Says::Move {
+            seat,
+            impulse,
+            lines: lines.iter().map(|l| l.to_string()).collect(),
+        };
+        // Each seat of a round in turn, however quickly they came: none waits for the last.
+        assert_eq!(w.look(sight(Some(2), 2, None)), vec![Says::Turn(2)]);
+        assert_eq!(
+            w.look(by(3, 3, 2, 3, &["Two moves."])),
+            vec![says_move(2, 3, &["Two moves."]), Says::Turn(3)],
+            "the move, then the turn it passes the turn on to"
+        );
+        assert!(
+            w.look(by(3, 3, 2, 3, &["Two moves."])).is_empty(),
+            "told once"
+        );
+        // A seat that moves again, its turn not passing: a move of its own.
+        assert_eq!(w.look(by(4, 3, 3, 4, &[])), vec![says_move(3, 4, &[])]);
+        assert_eq!(
+            w.look(by(5, 3, 3, 5, &["Three again."])),
+            vec![says_move(3, 5, &["Three again."])]
+        );
+        // The player's own moves are not told (`moved` says none), only the turn.
+        assert_eq!(w.look(sight(Some(6), 1, None)), vec![Says::Turn(1)]);
+        // A table of no turn banners tells no moves either.
+        let alone = Sight {
+            turns: false,
+            ..by(7, 2, 1, 7, &["One."])
+        };
+        assert!(w.look(alone).is_empty());
     }
 
     #[test]
@@ -740,6 +1035,78 @@ mod tests {
         assert!(fade.step(FADE_IN + HOLD + FADE_OUT).is_none());
     }
 
+    #[test]
+    fn a_turn_follows_what_shows_and_a_move_renews_its_turn_s_banner() {
+        let mut fade = Fade::default();
+        fade.show(vec![("move", 2.0)]);
+        fade.step(FADE_IN + 0.5);
+        fade.then(vec![("turn", HOLD)]);
+        assert_eq!(fade.step(0.0).map(|(b, _)| *b), Some("move"), "it waits");
+        // Read once the move is done and the turn has faded in and been seen.
+        let dwell = |b: &&str, h: f32| if *b == "turn" { TURN_DWELL } else { h };
+        let left = fade.left(dwell);
+        assert!(
+            (left - (1.5 + FADE_OUT + FADE_IN + TURN_DWELL)).abs() < 1e-4,
+            "{left}"
+        );
+        // The turn's seat moves: its banner takes it, held anew.
+        let (last, hold) = fade.last_mut().unwrap();
+        assert_eq!(*last, "turn");
+        *last = "turn, told";
+        *hold = 3.0;
+        fade.renew();
+        let (b, _) = fade.step(1.5 + FADE_OUT).unwrap();
+        assert_eq!(*b, "turn, told");
+        // Showing, it is held anew from where it is, and drawn again.
+        fade.step(FADE_IN + 2.9);
+        let begun = fade.begun();
+        if let Some((_, hold)) = fade.last_mut() {
+            *hold = 3.0;
+        }
+        fade.renew();
+        assert_eq!(fade.begun(), begun + 1);
+        let (_, a) = fade.step(0.0).unwrap();
+        assert!((a - 1.0).abs() < 1e-3, "{a}");
+        assert!((fade.left(dwell) - 3.0).abs() < 1e-3);
+        // Fading out, it comes back from as far as it had gone.
+        fade.step(3.0 + FADE_OUT / 2.0);
+        let (_, before) = fade.step(0.0).unwrap();
+        fade.renew();
+        let (_, after) = fade.step(0.0).unwrap();
+        assert!((before - after).abs() < 1e-3, "{before} {after}");
+        assert!(fade.step(FADE_IN + 3.0 + FADE_OUT).is_none());
+        assert_eq!(fade.left(dwell), 0.0);
+    }
+
+    #[test]
+    fn a_move_s_banner_holds_longer_for_more_words_within_bounds() {
+        assert!(move_hold(0) < move_hold(1));
+        assert!(move_hold(1) < move_hold(2));
+        assert_eq!(move_hold(40), MOVE_HOLD_MOST);
+        assert!(pace_scale(Pace::Fast) < pace_scale(Pace::Normal));
+        assert_eq!(pace_scale(Pace::Off), 1.0);
+        let mut b = Banner {
+            over: None,
+            words: "Seat 2".into(),
+            under: None,
+            lines: vec![],
+            paints: vec![],
+            large: false,
+            seat: Some(2),
+            impulse: None,
+        };
+        assert!(b.takes(2, 7), "its turn's banner");
+        assert!(!b.takes(3, 7));
+        b.tell(7, &(0..6).map(|i| format!("line {i}")).collect::<Vec<_>>());
+        assert_eq!(b.lines.len(), LINES_MOST, "the latest kept");
+        assert_eq!(b.lines.last().unwrap(), "line 5");
+        assert!(b.takes(2, 7), "its move's");
+        assert!(!b.takes(2, 8), "another move of the same seat has its own");
+        assert_eq!(dwell(&b, 2.5, 1.0), 2.5, "a move is read whole");
+        b.impulse = None;
+        assert_eq!(dwell(&b, HOLD, 1.0), TURN_DWELL, "a turn is seen, not read");
+    }
+
     /// A table of four seats, the first this client's, with the turn at seat 1.
     fn table() -> Table {
         let mut o = opened();
@@ -756,15 +1123,22 @@ mod tests {
     }
 
     fn moved(table: &mut Table, seq: u64, seat: u32) {
-        let state = GameState {
+        moved_by(table, seq, seat, None, &[]);
+    }
+
+    /// A move event: the turn passes to `seat`, the selection played by `by`, which the game
+    /// tells in `lines`.
+    fn moved_by(table: &mut Table, seq: u64, seat: u32, by: Option<u32>, lines: &[&str]) {
+        let mut state = GameState {
             impulse_seat: Some(seat),
             move_seq: table.state.move_seq + 1,
             ..table.state.clone()
         };
+        state.state.ext = serde_json::json!({"log": [{"ply": seq, "seat": by, "lines": lines}]});
         table.apply(&Event::Move {
             seq,
             state,
-            by: None,
+            by,
             impulse: seq,
             made_for: false,
             played: Played::default(),
@@ -805,6 +1179,13 @@ mod tests {
         app.update();
         assert_eq!(
             words(&mut app),
+            vec!["Seat 2".to_string()],
+            "the turn follows the banner showing"
+        );
+        app.world_mut().resource_mut::<Shown>().fade.step(30.0);
+        app.update();
+        assert_eq!(
+            words(&mut app),
             vec!["Seat 1".to_string(), "Your turn".to_string()]
         );
         let mut pickable = app.world_mut().query::<(&Node, Option<&Pickable>)>();
@@ -814,9 +1195,25 @@ mod tests {
                 .all(|(_, p)| p.is_some_and(|p| !p.should_block_lower && !p.is_hoverable)),
             "only words: the wheel and clicks go through"
         );
+        // Another seat's move: its banner says what it did, in the game's words.
+        moved_by(
+            watch(&mut app).table.as_mut().unwrap(),
+            5,
+            3,
+            Some(2),
+            &["Seat 2 moves a stone from a1 to a2."],
+        );
+        app.update();
+        assert_eq!(
+            words(&mut app),
+            vec![
+                "Seat 2".to_string(),
+                "Seat 2 moves a stone from a1 to a2.".to_string()
+            ]
+        );
         // Turned off, it goes at once, and none shows.
         app.world_mut().resource_mut::<BannersOn>().0 = false;
-        moved(watch(&mut app).table.as_mut().unwrap(), 5, 3);
+        moved(watch(&mut app).table.as_mut().unwrap(), 6, 3);
         app.update();
         assert!(!app.world().resource::<BannerShowing>().0);
     }

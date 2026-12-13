@@ -32,6 +32,21 @@ impl Plugin for OrbitCameraPlugin {
     }
 }
 
+/// The keys that move the camera: round the table, and across it. Pressing one does nothing
+/// else (moves waiting to be shown keep their pace: `net::show_the_rest`).
+pub const KEYS: [KeyCode; 10] = [
+    KeyCode::ArrowLeft,
+    KeyCode::ArrowRight,
+    KeyCode::ArrowUp,
+    KeyCode::ArrowDown,
+    KeyCode::KeyW,
+    KeyCode::KeyA,
+    KeyCode::KeyS,
+    KeyCode::KeyD,
+    KeyCode::ShiftLeft,
+    KeyCode::ShiftRight,
+];
+
 /// How far from what it looks at the camera may go, in metres: the environment's
 /// (`environment.rs`), since a place may have boughs or a roof above the table.
 #[derive(Resource, Debug, Clone, Copy, PartialEq)]
