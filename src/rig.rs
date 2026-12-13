@@ -80,14 +80,50 @@ pub struct RigPlugin;
 
 impl Plugin for RigPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Rigs>().add_systems(
-            PostUpdate,
-            (make_graphs, dress, dress_parts, play)
-                .chain()
-                .in_set(RigSystems)
-                .before(bevy::app::AnimationSystems)
-                .before(bevy::transform::TransformSystems::Propagate),
-        );
+        app.init_resource::<Rigs>()
+            .add_systems(
+                PostUpdate,
+                (make_graphs, dress, dress_parts, play)
+                    .chain()
+                    .in_set(RigSystems)
+                    .before(bevy::app::AnimationSystems)
+                    .before(bevy::transform::TransformSystems::Propagate),
+            )
+            .add_systems(PostUpdate, rebind.after(bevy::asset::AssetEventSystems));
+    }
+}
+
+/// Marks changed every skin whose binding matrices changed this frame (Bevy says they changed,
+/// many times over, while the models load), so that whatever draws it is
+/// sent to the graphics card again with its joints' new place.
+///
+/// **Bevy does not, by itself**: a skin whose `SkinnedMeshInverseBindposes` changed is given a
+/// new place in the buffer of joints, but the mesh drawn with it is sent again only when the
+/// mesh changes (it moves, shows or hides, or its `SkinnedMesh` changes), so a mesh that stands
+/// still is drawn with the joints at its old place. Those are anybody's once another skin is
+/// given that place (a glow or a line round a piece, spawned as a battle lights its units):
+/// its vertices go wherever the other skin's joints put them, long black streaks across the
+/// table. Marking the `SkinnedMesh` changed in the same frame sends the mesh with its skin.
+fn rebind(
+    mut changed: MessageReader<AssetEvent<SkinnedMeshInverseBindposes>>,
+    mut skins: Query<&mut SkinnedMesh>,
+) {
+    let ids: Vec<AssetId<SkinnedMeshInverseBindposes>> = changed
+        .read()
+        .filter_map(|event| match event {
+            AssetEvent::Added { id }
+            | AssetEvent::Modified { id }
+            | AssetEvent::LoadedWithDependencies { id } => Some(*id),
+            _ => None,
+        })
+        .collect();
+    if ids.is_empty() {
+        return;
+    }
+    for mut skin in &mut skins {
+        if ids.contains(&skin.inverse_bindposes.id()) {
+            skin.set_changed();
+        }
     }
 }
 
@@ -1191,5 +1227,73 @@ mod tests {
             assert_eq!(curves.len(), 3, "its translation, rotation and scale");
         }
         assert_eq!(clip.curves().len(), skin.joints.len());
+    }
+
+    /// The skins drawn changed in a frame, as the renderer's extraction sees them.
+    #[derive(Resource, Default)]
+    struct SeenChanged(Vec<Entity>);
+
+    fn see_changed(mut seen: ResMut<SeenChanged>, skins: Query<Entity, Changed<SkinnedMesh>>) {
+        seen.0 = skins.iter().collect();
+    }
+
+    /// A skin whose binding matrices change (as Bevy says they do, many times over, while the
+    /// models load) is marked changed in the same frame, so the mesh drawn with it is
+    /// sent to the graphics card again with its joints' new place: Bevy moves the skin's joints
+    /// then, but sends a mesh standing still only when its `SkinnedMesh` changes, and it was
+    /// drawn with another skin's joints, long streaks across the table. Another model's skin
+    /// is left alone.
+    #[test]
+    fn a_skin_whose_binding_matrices_change_is_sent_again_with_its_mesh() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Mesh>()
+            .init_asset::<AnimationClip>()
+            .init_asset::<AnimationGraph>()
+            .init_asset::<SkinnedMeshInverseBindposes>()
+            .add_plugins(RigPlugin)
+            .init_resource::<SeenChanged>()
+            .add_systems(Last, see_changed);
+        let (binds, others) = {
+            let mut all = app
+                .world_mut()
+                .resource_mut::<Assets<SkinnedMeshInverseBindposes>>();
+            (
+                all.add(SkinnedMeshInverseBindposes::from(vec![Mat4::IDENTITY])),
+                all.add(SkinnedMeshInverseBindposes::from(vec![Mat4::IDENTITY])),
+            )
+        };
+        let joint = app.world_mut().spawn(Transform::default()).id();
+        let skin = |binds: &Handle<SkinnedMeshInverseBindposes>| SkinnedMesh {
+            inverse_bindposes: binds.clone(),
+            joints: vec![joint],
+        };
+        let piece = app.world_mut().spawn(skin(&binds)).id();
+        // A line round it, sharing its skin, and a piece of another model.
+        let shell = app.world_mut().spawn(skin(&binds)).id();
+        let other = app.world_mut().spawn(skin(&others)).id();
+        app.update();
+        app.update();
+        assert!(
+            app.world().resource::<SeenChanged>().0.is_empty(),
+            "nothing changes while nothing is loaded"
+        );
+        // The asset is replaced, as Bevy replaces it while the models load.
+        if let Some(mut again) = app
+            .world_mut()
+            .resource_mut::<Assets<SkinnedMeshInverseBindposes>>()
+            .get_mut(&binds)
+        {
+            *again = SkinnedMeshInverseBindposes::from(vec![Mat4::IDENTITY]);
+        }
+        app.update();
+        let mut seen = app.world().resource::<SeenChanged>().0.clone();
+        seen.sort();
+        let mut both = vec![piece, shell];
+        both.sort();
+        assert_eq!(seen, both, "every skin bound by it, and no other");
+        assert!(!seen.contains(&other));
+        app.update();
+        assert!(app.world().resource::<SeenChanged>().0.is_empty());
     }
 }
