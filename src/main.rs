@@ -97,6 +97,7 @@ mod run_limit;
 mod scene;
 mod seat_boards;
 mod seat_markers;
+mod seating;
 mod setup;
 mod shifts;
 mod showcase;

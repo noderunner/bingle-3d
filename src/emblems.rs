@@ -38,8 +38,9 @@ pub struct Emblem {
 }
 
 /// Where each of `seats` seats' emblem lies on the table (x, z), and how it is turned to be
-/// read from its seat: on the line from the table's middle to the seat (the seats sit round
-/// the table as `seat_boards::places` has them, the first on the player's side), half way
+/// read from its seat, in the order the seats sit (`seating.rs`): on the line from the table's
+/// middle to the seat (the seats sit round the table as `seat_boards::places` has them, the
+/// first on the player's side), half way
 /// across the board's margin, which is `margin` wide round its playing area (`playing`, a
 /// convex outline about the table's middle). A seat whose line meets no margin has none.
 pub fn places(seats: usize, playing: &[Vec2], margin: f32) -> Vec<Option<(Vec2, f32)>> {

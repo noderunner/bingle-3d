@@ -70,6 +70,7 @@ use crate::play::{
 use crate::portal::{self, Passage, Portal};
 use crate::props;
 use crate::rig::{self, Rigs};
+use crate::seating::Seating;
 use crate::shifts;
 use crate::slab::{self, Rim};
 use crate::sounds::Cue;
@@ -624,10 +625,12 @@ impl CellShape {
     }
 }
 
-/// What the scene shows, so the board is built again only when the game changes.
+/// What the scene shows, so the board is built again only when the game changes, or the seat
+/// that sits in front of it (`seating.rs`).
 #[derive(Component)]
 struct BoardRoot {
     room_code: String,
+    front: usize,
 }
 
 /// A piece on the board, by what it is and where.
@@ -2123,9 +2126,10 @@ fn sync_board(
         }
         return;
     }
+    let front = Seating::of(table, drawing.appearances.for_game(&table.info.id)).front;
     let current = roots
         .iter()
-        .find(|(_, shown, _)| shown.room_code == table.room_code);
+        .find(|(_, shown, _)| shown.room_code == table.room_code && shown.front == front);
     let Some((root, _, kit)) = current else {
         for (old, ..) in &roots {
             commands.entity(old).despawn();
@@ -3494,12 +3498,17 @@ fn build_board(
     // the same wood in the same light as the wood round them: the board's wood, or what the
     // game's look makes its board of (a slab of stone).
     let wood = tools.material(&slab_material(tools.look));
+    // Who sits where round it: whatever is laid for each seat is laid at its place, and the
+    // seats in the order they sit, from the one in front, are `sat`.
+    let seating = Seating::of(table, tools.look);
+    let sat = seating.sat(&table.info.seats);
 
     let root = commands
         .spawn((
             Name::new(format!("Board of {}", table.info.name)),
             BoardRoot {
                 room_code: table.room_code.clone(),
+                front: seating.front,
             },
             Transform::default(),
             Visibility::default(),
@@ -4089,9 +4098,7 @@ fn build_board(
         && let Some(spec) = tools.look.and_then(|l| l.materials.get(&bowls.material))
     {
         let bowl = tools.material(&spec.clone());
-        let seats: Vec<Vec<crate::bowls::Filled>> = table
-            .info
-            .seats
+        let seats: Vec<Vec<crate::bowls::Filled>> = sat
             .iter()
             .map(|s| {
                 let words = if s.colors.is_empty() {
@@ -4138,7 +4145,7 @@ fn build_board(
         .and_then(|s| table.state.state.view_counter_max(1, &s.counter))
         .filter(|n| (1..=trays::MOST).contains(n));
     if let Some(n) = points {
-        let seats = &table.info.seats;
+        let seats = &sat;
         let at = trays::marks(
             seats.len(),
             &playing,
@@ -4190,7 +4197,7 @@ fn build_board(
         let wood = (tools.material(&spec), tools.material(&lines));
         let (n, side) = (counter.max as usize, pitch * tray_size);
         let depth = trays::half_size(n, side).y;
-        let seats = &table.info.seats;
+        let seats = &sat;
         for (i, place) in trays::places(seats.len(), &edge, depth)
             .into_iter()
             .enumerate()
@@ -4329,7 +4336,7 @@ fn build_board(
                 }
             })
             .collect();
-        let seats = &table.info.seats;
+        let seats = &sat;
         for (i, seat) in seats.iter().enumerate() {
             let places = crate::supply::places(i, seats.len(), &edge, &stances);
             for (((kind, counter, take), slots), (stance, _)) in
@@ -4638,7 +4645,7 @@ fn build_board(
     // A board of words before each seat, for a game whose look has them (`seat_boards.rs`):
     // beyond the board and whatever lies between it and its seat, and framed with them.
     if let Some(said) = tools.look.and_then(|l| l.seat_boards.as_ref()) {
-        let seats = &table.info.seats;
+        let seats = &sat;
         let size = said.size();
         let places = crate::seat_boards::places(seats.len(), &edge, &taken, size);
         let spec = tools
@@ -4747,7 +4754,7 @@ fn build_board(
         pieces,
         scale: pitch / PITCH,
         materials,
-        facing: facings(&table.info),
+        facing: facings(&table.info, seating),
         ghost,
         woodwork: std::mem::take(&mut tools.woodwork),
         surface: surface.height() - sunk,
@@ -4812,7 +4819,7 @@ fn build_board(
     if let Some(said) = tools.look.and_then(|l| l.emblems.as_ref())
         && !on_table
     {
-        let seats = &table.info.seats;
+        let seats = &sat;
         let places = crate::emblems::places(seats.len(), &kit.edge, pitch * margin);
         // The board's own outline: what lies beside an emblem within it lies on the board.
         let slab: Vec<Vec2> = slab::grown(&kit.edge, pitch * margin, 6)
@@ -6070,15 +6077,14 @@ fn piece_materials(table: &Table, tools: &mut Tools) -> HashMap<String, Handle<S
         .collect()
 }
 
-/// The way each seat looks across the board, by its color word: the first from the player's
-/// side to the far side, the others from their places round the table
-/// (`environment::seat_places`).
-fn facings(info: &GameInfo) -> HashMap<String, f32> {
-    let seats = info.seats.len().max(1) as f32;
+/// The way each seat looks across the board, by its color word: the one in front from the
+/// player's side to the far side, the others from their places round the table
+/// (`seating.rs`).
+fn facings(info: &GameInfo, seating: Seating) -> HashMap<String, f32> {
     info.seats
         .iter()
         .enumerate()
-        .map(|(i, s)| (s.color.clone(), TAU * i as f32 / seats))
+        .map(|(i, s)| (s.color.clone(), seating.turn(i)))
         .collect()
 }
 
@@ -9995,13 +10001,25 @@ mod tests {
             colors: vec![],
         };
         info.seats = vec![seat(1, "white"), seat(2, "black")];
-        let two = facings(&info);
+        let two = facings(&info, Seating::first(2));
         assert_eq!(two["white"], 0.0, "the first, from the player's side");
         assert!((two["black"] - TAU / 2.0).abs() < 1e-6, "the second, back");
         info.seats.extend([seat(3, "red"), seat(4, "blue")]);
-        assert!((facings(&info)["black"] - TAU / 4.0).abs() < 1e-6, "four");
+        assert!(
+            (facings(&info, Seating::first(4))["black"] - TAU / 4.0).abs() < 1e-6,
+            "four"
+        );
+        // The third in front: it looks from the player's side, and the first from the place
+        // after the fourth's.
+        let third = facings(&info, Seating { front: 2, seats: 4 });
+        assert!(third["red"].abs() < 1e-6, "in front");
+        assert!(
+            (third["blue"] - TAU / 4.0).abs() < 1e-6,
+            "next in the order of play"
+        );
+        assert!((third["white"] - TAU / 2.0).abs() < 1e-6, "across");
         info.seats.clear();
-        assert!(facings(&info).is_empty());
+        assert!(facings(&info, Seating::first(0)).is_empty());
     }
 
     #[test]

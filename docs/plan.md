@@ -2829,6 +2829,33 @@ phase the look gives no words for (a game's end) has none.
   instead, shown only while one shows (`vr_panels.rs`).
 - **Not done**: a sound with the banner; words of the client's own for a phase (the look's only).
 
+### The player's seat in front of the board (2026-12-13)
+
+Every seat's things were laid round the board from the first seat's place, on the player's side:
+whoever else played saw their own emblem, counters and pen off to one side or across the table.
+A look's `[board] front = "viewer"` (format 41) now puts the seat this client plays in front,
+below the board, and the others round the table from it in the order of play (`seating.rs`).
+**The board itself does not turn**: a map stays the right way up for everybody, and only the
+seats' places turn round it. Everything laid for a seat goes by its place, not its index among
+the game's seats: emblems and what lies beside them (tallies, slates, pens), boards of words,
+bowls, supplies, trays and score dots, move tiles, the chess clock's ends, and the way a seat's
+pieces face across the board. The places themselves are the same whoever sits where, so a track
+in the margin and the camera's framing are unchanged; what is said of "the first seat's side"
+(the bag, the fences, the stock) is now said of the seat in front. The board is built again
+when the seat in front changes (a spectator sits down).
+
+- **Only where a look asks.** A board whose own orientation is a seat's keeps the first seat in
+  front: a chessboard's first rank is white's, so turning the seats round it would put a seat's
+  tray on one side and its pieces on the other, and the right answer there is the camera going
+  round to the player's side, which is not built. Nothing a client can read tells the two kinds
+  of board apart, so the look says it (decision 19).
+- **Of several seats this client plays** (a game against oneself), the first in the game's
+  order sits in front for the whole game: the table does not turn as the impulse passes between
+  them, which would build the board again at every move. A spectator sees the first seat in
+  front, as before.
+- A card game's table already sat round the viewer (`card_layout::seat_turn`), and is unchanged.
+- **Not done**: a chessboard seen from the player's side (the camera's start turned).
+
 ### After that
 
 - The rest of a game: clocks, undo and take-back requests, draw offers, replay by itself and analysis;
@@ -3154,3 +3181,10 @@ Settled 2026-11-30, with the maintainer (issue #150, the third of the three):
     what a stopped update left. The new program is started with the options that say how the
     client runs and `--updated-from`, which every later version must go on reading.
     `src/update/`; [docs/releases.md](releases.md), *Updating in place*.
+19. **Where a board is nobody's side's, a look may seat the player in front of it.** The
+    first seat sits on the player's side unless the game's look says `[board] front = "viewer"`;
+    then the seat this client plays does (of several, the first; a spectator's, the first seat),
+    and the others round the table from it in the order of play, while the board stays as it
+    is. Not for every game: a board whose orientation is a seat's (a chessboard) would have its
+    seats' things on one side and their pieces on the other. Which seat sits at which place is
+    `seating.rs`'s alone; whatever lays something for a seat asks it for the seat's place.

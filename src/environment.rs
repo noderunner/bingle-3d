@@ -393,8 +393,8 @@ impl Environment {
 }
 
 /// Where each seat's cushion lies, and which way it is turned (about the vertical): the first
-/// seat on the player's side of the table (+z), the others evenly round it, so two face each
-/// other and four have a side each.
+/// place on the player's side of the table (+z), the others evenly round it, so two face each
+/// other and four have a side each. Which seat sits at each place is `seating.rs`'s.
 pub fn seat_places(seats: usize, distance: f32) -> Vec<(Vec2, f32)> {
     (0..seats)
         .map(|i| {

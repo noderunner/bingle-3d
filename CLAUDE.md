@@ -547,6 +547,13 @@ A game's own rules and its players' words keep their terms.
   reach for the camera (`reach`) and what one says where (`sheet`) have no Bevy systems and
   no game in them; `spawn` draws them for `board.rs`, which adds them to `BesideBoard`. It
   only shows: nothing of it is `Pickable`.
+- `src/seating.rs`: who sits where round a board (`Seating`, no Bevy): the first seat in
+  front, on the player's side, or, where the look says `[board] front = "viewer"` (format 41),
+  the seat this client plays (of several, the first; a spectator's, the first seat), the others
+  round the table from it in the order of play; the board itself does not turn. **Whatever lays
+  something for a seat lays it at the seat's place** (`Seating::place`, `sat`: the seats as they
+  sit), never at its index among the game's seats; the board is built again when the seat in
+  front changes.
 - `src/emblems.rs`: a seat's emblem set into the board's margin on its side, for a game whose
   look has `[emblems]` (format 21): a piece of the look sunk into the board (`base`, `sunk`),
   the seat's own piece in the middle of it (`piece`, at the base's `rests_at`), both `size`
