@@ -24,8 +24,10 @@ use std::path::Path;
 use crate::net::api::ClientBuild;
 use crate::release_signature;
 
-/// The largest archive the client will download for itself (a release's are about 60 MB).
-pub const MAX_SIZE: u64 = 256 << 20;
+/// The largest archive the client will download for itself. A release's are about 150 MB, and
+/// several hundred where a server bundles a private folder's looks with it: 256 MiB turned down
+/// the first of those without a word, and a copy that refuses one stays behind for good.
+pub const MAX_SIZE: u64 = 1 << 30;
 
 /// The platform this build is, as release archives are named, where it is installed by
 /// unpacking; None elsewhere (the Steam Frame's build is uploaded with its own tool).
@@ -141,37 +143,49 @@ pub enum Offer {
 const SIGNATURE_CHARS: usize = release_signature::SIGNATURE_FILE_LEN - 1;
 
 /// What `builds` (a server's `GET /api/client`) offers this copy, `here`, checked with `keys`.
+#[cfg(test)]
 pub fn decide(here: &Here, builds: &[ClientBuild], keys: &[[u8; 32]]) -> Offer {
+    weigh(here, builds, keys).unwrap_or(Offer::Nothing)
+}
+
+/// [`decide`], with why nothing is offered: for the log, since the player is told nothing then.
+pub fn weigh(here: &Here, builds: &[ClientBuild], keys: &[[u8; 32]]) -> Result<Offer, String> {
     let Some(own) = Version::parse(&here.version) else {
-        return Offer::Nothing;
+        return Err(format!("{} is not a release", here.version));
     };
     let Some(platform) = here.platform.as_deref() else {
-        return Offer::Nothing;
+        return Err("this platform updates otherwise".into());
     };
     if !here.release
         || here.program.as_deref() != Some(PROGRAM)
         || !here.own_server
         || !here.player_start
     {
-        return Offer::Nothing;
+        return Err("this copy is not one that updates itself".into());
     }
     let Some(build) = builds.iter().find(|b| b.platform == platform) else {
-        return Offer::Nothing;
+        return Err(format!("no build for {platform}"));
     };
     if Version::parse(&build.version).is_none_or(|v| v <= own) {
-        return Offer::Nothing;
+        return Err(format!("{} is not newer", build.version));
     }
-    if build.file != archive_name(platform) || build.size == 0 || build.size > MAX_SIZE {
-        return Offer::Nothing;
+    if build.file != archive_name(platform) {
+        return Err(format!("{} is not a release's archive", build.file));
+    }
+    if build.size == 0 || build.size > MAX_SIZE {
+        return Err(format!(
+            "{} is {} bytes, past the {MAX_SIZE} a build may have",
+            build.version, build.size
+        ));
     }
     if !signature_checks(build, platform, keys) {
-        return Offer::Nothing;
+        return Err(format!("{}'s signature does not check", build.version));
     }
-    if here.writable {
+    Ok(if here.writable {
         Offer::Install(build.clone())
     } else {
         Offer::Elsewhere(build.clone())
-    }
+    })
 }
 
 /// Whether `build`'s signature is the project's, over its version, `platform` (the client's
@@ -291,6 +305,26 @@ pub(crate) mod tests {
             decide(&here(), &[other, b.clone()], &[public]),
             Offer::Install(b)
         );
+    }
+
+    #[test]
+    fn a_large_build_is_offered_and_one_past_the_cap_says_why() {
+        let (private, public) = throwaway();
+        // 0.0.98's Linux archive, with a private folder's looks in it: once turned down.
+        let large = ClientBuild {
+            size: 373_417_871,
+            ..build(&private, "0.0.20")
+        };
+        assert_eq!(
+            decide(&here(), std::slice::from_ref(&large), &[public]),
+            Offer::Install(large.clone())
+        );
+        let past = ClientBuild {
+            size: MAX_SIZE + 1,
+            ..large
+        };
+        let why = weigh(&here(), &[past], &[public]).unwrap_err();
+        assert!(why.contains("past the"), "{why}");
     }
 
     #[test]

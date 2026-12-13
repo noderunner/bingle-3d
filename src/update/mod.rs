@@ -76,7 +76,13 @@ impl Updater {
         let here = offer::Here::now(session.own_server(), true);
         let offer = match session.client_builds() {
             Ok(listing) => {
-                offer::decide(&here, &listing.builds, &release_signature::accepted_keys())
+                match offer::weigh(&here, &listing.builds, &release_signature::accepted_keys()) {
+                    Ok(offer) => offer,
+                    Err(why) => {
+                        bevy::log::info!("the update: nothing on offer ({why})");
+                        offer::Offer::Nothing
+                    }
+                }
             }
             Err(problem) => {
                 bevy::log::info!("the update: nothing on offer ({})", problem.message());

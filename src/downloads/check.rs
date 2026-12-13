@@ -11,9 +11,10 @@ use crate::assets;
 use crate::net::api::ClientFile;
 
 /// The most files of one game's look the client takes.
-pub const MAX_FILES: usize = 1024;
-/// The most bytes of one game's look, all its files together.
-pub const MAX_BYTES: u64 = 256 << 20;
+pub const MAX_FILES: usize = 4096;
+/// The most bytes of one game's look, all its files together: a game with a figure for each of
+/// its units runs to several hundred MiB.
+pub const MAX_BYTES: u64 = 1 << 30;
 /// The longest path in a look's folder, in bytes.
 pub const MAX_PATH: usize = 200;
 /// The widest and tallest picture, in pixels: a texture, or one inside a model.
@@ -477,11 +478,12 @@ pub(crate) mod tests {
             .collect();
         let (taken, problems) = index(&many);
         assert_eq!((taken.len(), problems.len()), (MAX_FILES, 2));
-        let heavy: Vec<ClientFile> = (0..10)
+        let fit = (MAX_BYTES / (30 << 20)) as usize;
+        let heavy: Vec<ClientFile> = (0..fit + 2)
             .map(|i| file(&format!("models/m{i}.glb"), 30 << 20))
             .collect();
         let (taken, problems) = index(&heavy);
-        assert_eq!((taken.len(), problems.len()), (8, 2));
+        assert_eq!((taken.len(), problems.len()), (fit, 2));
     }
 
     #[test]
