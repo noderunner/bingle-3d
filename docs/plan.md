@@ -2856,6 +2856,24 @@ when the seat in front changes (a spectator sits down).
 - A card game's table already sat round the viewer (`card_layout::seat_turn`), and is unchanged.
 - **Not done**: a chessboard seen from the player's side (the camera's start turned).
 
+### A battle's dice with pictures on their sides (2026-12-13)
+
+A playtest asked for a game's combat dice to show what each side means, not pips: a picture
+where a face gives something, blank where it gives nothing, while any other roll stays a plain
+die. A look's `[battle] pictures` (format 42) gives a picture by a side's number; its battle's
+dice are then the pipeline's blank die (`models/die_blank.glb`, the die with no pips) with each
+picture laid on its side's flat (`props::die_picture`, `DIE_FLAT` across), its top to the far
+side once that side is up, drawn in the die's ink (its colors times the pips' paint, its alpha
+the cover: dark on a light die, light on a dark one) and the sides it does not name blank.
+
+- **Only a battle's dice.** The key is the battle's, so a die drawn for anything else keeps its
+  pips. Today no other roll is drawn at all: a game's other rolls reach the client only as the
+  server's words.
+- **The face still matches the roll**: a picture lies on the side whose number it is given, and
+  `die_showing` turns that side up as before; the ring under it and the card still say what the
+  face means from `faces`.
+- A server's look names the pictures among its files, so they are fetched with it.
+
 ### After that
 
 - The rest of a game: clocks, undo and take-back requests, draw offers, replay by itself and analysis;

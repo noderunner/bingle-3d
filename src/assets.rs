@@ -70,6 +70,7 @@ files![
     "models/chess/queen.glb",
     "models/chess/rook.glb",
     "models/die.glb",
+    "models/die_blank.glb",
     "models/disc.glb",
     "models/disc_large.glb",
     "models/fence.glb",
