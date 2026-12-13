@@ -21,12 +21,13 @@ use std::fs;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
-/// The most entries (files and folders) an archive may hold.
-pub const MAX_ENTRIES: usize = 256;
+/// The most entries (files and folders) an archive may hold: a release with a private folder's
+/// looks in it has several hundred.
+pub const MAX_ENTRIES: usize = 4096;
 /// The largest file an archive may hold, unpacked.
 pub const MAX_FILE: u64 = 512 << 20;
 /// The most an archive may unpack to, all its files together.
-pub const MAX_TOTAL: u64 = 1 << 30;
+pub const MAX_TOTAL: u64 = 2 << 30;
 /// The longest path an entry may have, top folder included.
 const MAX_PATH: usize = 255;
 
@@ -1249,6 +1250,28 @@ pub(crate) mod tests {
         assert_eq!(got.files, ["bingle-3d", "LICENSE"]);
         assert_eq!(fs::read(s.dest().join("bingle-3d")).unwrap(), [42u8; 5000]);
         assert_eq!(fs::read(s.dest().join("LICENSE")).unwrap(), b"MIT\n");
+    }
+
+    #[test]
+    fn a_release_with_a_private_folder_unpacks() {
+        // 0.0.98's archives held 592 entries, a private folder's looks among them: once refused.
+        let s = Scratch::new("tar-many-looks");
+        let mut items = good_tar();
+        items.push(folder(&format!("{TOP}/private/")));
+        for i in 0..600 {
+            items.push(file(&format!("{TOP}/private/m{i}.glb"), b"glTF"));
+        }
+        let got = unpack_bytes(gz(&tar(&items)), Format::TarGz, &s.dest()).unwrap();
+        assert_eq!(got.files.len(), 603);
+
+        let s = Scratch::new("zip-many-looks");
+        let mut items = good_zip();
+        items.push(zfolder(&format!("{TOP}/private/")));
+        for i in 0..600 {
+            items.push(zfile(&format!("{TOP}/private/m{i}.glb"), b"glTF"));
+        }
+        let got = unpack_bytes(zip(&items), Format::Zip, &s.dest()).unwrap();
+        assert_eq!(got.files.len(), 602);
     }
 
     #[test]

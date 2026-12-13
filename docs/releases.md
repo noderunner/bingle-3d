@@ -118,14 +118,20 @@ build (`<server>/client`), and installs nothing.
 (uploaded with its own tool); the old program kept (below), or a copy renamed; a server the client
 was pointed at by a link or by `--server` for one run, rather than the one `config.toml` names; a
 script's run (`--frames`, `--watch`…) or a second copy; and any build that is not newer (compared
-as numbers), not this platform's release archive, over 256 MiB, or **not signed by a key the
+as numbers), not this platform's release archive, over 1 GiB, or **not signed by a key the
 client accepts**, for this client's own platform. A server that offers no builds says nothing.
+The player is told nothing then, and the log says why (`the update: nothing on offer (…)`).
+
+**The limits are the installed copy's.** A copy refuses a build by the limits it was built with,
+so a release past an older copy's can only reach it by hand. Copies before 0.0.99 refused an
+archive over 256 MiB or of over 256 entries, which a release with a private folder's looks in it
+is (0.0.98: 373 MB, 592 entries): those copies are updated by hand once.
 
 **What is checked, and when.** The signature, before the question is asked. After the download
 (kept in the client's cache folder, `update/<sha256>.part`): the length, the SHA-256 and the
 signature again, through the one open handle the archive is then unpacked from. The archive is
 read strictly (`src/update/archive.rs`): only files and folders under the one top folder, with
-names any system can make, within a size; anything else refuses it whole. The new program is
+names any system can make, at most 4,096 of them and 2 GiB in all; anything else refuses it whole. The new program is
 run once with `--version` and the options it will be started with, and must answer with its
 version. A build that fails any of these is deleted, and the player told it could not be checked
 or installed.

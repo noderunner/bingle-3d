@@ -1249,7 +1249,7 @@ for Bingle's own Draughts fixture.
   - each file matches its hash when it is fetched and each time it is read;
   - only appearance files, binary glTF, PNG, JPEG, KTX2 and Ogg Vorbis are taken; nothing else
     is fetched. A look is data and never code: no shader, no script;
-  - at most 1,024 files and 256 MiB a look, 32 MiB a model or picture, 8 MiB a sound and 1 MiB an
+  - at most 4,096 files and 1 GiB a look, 32 MiB a model or picture, 8 MiB a sound and 1 MiB an
     appearance file;
   - what a decoder is given: pictures at most 4,096 pixels a side (a model's own too), a model's
     meshes at most 500,000 vertices, no list in it over 4 million, and no buffer or picture it
