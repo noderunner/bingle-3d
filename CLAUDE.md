@@ -620,11 +620,20 @@ A game's own rules and its players' words keep their terms.
   look has `[slates]` (format 25) and `[emblems]`: in each place the view's words for it
   (`Position::view_sockets`), and where the view says, a tablet lying in it, its rim in the
   paint of the color the view gives it and its title and words on its face. A click on a slab
-  shows it large to anybody (`spread.rs`, any click puts it back). **Tablets a choice offers**
+  shows it large to anybody (`spread.rs`, any click puts it back). **A place that makes a
+  choice**: where the view names the choices a place stands for (`Socket::choices`: a
+  requirement taken as an action, the ability of the tablet lying in it) and the turn offers
+  one next (`choosable`), the place of the player's own slab is lit (`Lamp`, `highlight::Lit`,
+  on the table and on the slab looked at), and a click within it (`within` its outline; on the
+  slab looked at, through `spread::ray`) makes that choice, or offers several as tablets
+  (`Among`); anywhere else on a slab it looks. **A tablet clicked sends the move once it is
+  whole** (`Turn::send_with`): at once where its choice is all of it, else once the player has
+  made the rest (where, whom); and a place's choices are never taken for the player because
+  they are all the turn offers (the turn's `keep`, `slates::choices`). **Tablets a choice offers**
   (the look's `offered`: `Position::view_tablets`, by the value of the action each is chosen
   with), while they are all the turn offers and no click on the board is, stand large over the
-  window; a click on one makes its choice as its button would (`play::gesture`: the move is
-  sent by *Submit*), and *Look at the table first* takes them away for the turn. The board
+  window; a click on one makes its choice and sends the move once it is whole
+  (`play::send_with`), and *Look at the table first* takes them away for the turn. The board
   lays the slab and its places (`board::lay_slate`, `show_slates`, which lays a place again
   only when what it holds changes: `Holds`) and what is spread (`lay_slates`, each turned
   about x by `spread::TILT` to face the camera). `offers` and `words_mesh` have no Bevy

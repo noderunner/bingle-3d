@@ -150,11 +150,14 @@ pub struct Item {
     pub on_it: bool,
 }
 
-/// The player clicked a thing of a spread: whose, and which.
-#[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]
+/// The player clicked a thing of a spread: whose, which, and where on the picture of the things
+/// (`at`: across and down it, 0 to 1 from its top left corner; none where the pointer is not
+/// the window's), which [`ray`] turns into where on the stage the click looked.
+#[derive(Message, Debug, Clone, Copy, PartialEq)]
 pub struct Picked {
     pub who: &'static str,
     pub item: usize,
+    pub at: Option<Vec2>,
 }
 
 /// The player took a spread away (its button, or a click where any click does): whose.
@@ -215,6 +218,24 @@ pub fn rows(count: usize, tray: bool) -> usize {
 /// How many things the longest of `rows` rows of `count` has: the first rows, each full.
 fn columns(count: usize, rows: usize) -> usize {
     count.clamp(1, MOST).div_ceil(rows.max(1))
+}
+
+/// The camera that draws a stage into the picture shown over the window.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Lens;
+
+/// The ray a point of the picture of the things is drawn along, in the world: `at` across and
+/// down the picture (as [`Picked`] says it), through the camera that draws it.
+pub fn ray(lens: &GlobalTransform, projection: &Projection, at: Vec2) -> Option<Ray3d> {
+    let Projection::Orthographic(o) = projection else {
+        return None;
+    };
+    let x = o.area.min.x + at.x * o.area.width();
+    let y = o.area.max.y - at.y * o.area.height();
+    Some(Ray3d::new(
+        lens.transform_point(Vec3::new(x, y, 0.0)),
+        lens.forward(),
+    ))
 }
 
 /// A thing on the stage, by its place among those shown: the node its pieces are under.
@@ -521,6 +542,7 @@ fn film(
                     ..OrthographicProjection::default_3d()
                 }),
                 Transform::from_translation(from).looking_at(Vec3::ZERO, Vec3::Y),
+                Lens,
                 crate::scene::Apart,
                 layer.clone(),
                 ChildOf(stage),
@@ -740,23 +762,38 @@ fn leave(open: &mut Open, left: &mut MessageWriter<Left>) {
     }
 }
 
-/// A click on a thing: its owner is told, and where any click ends the spread, it ends.
+/// A click on a thing: its owner is told, with where on the picture it was made, and where any
+/// click ends the spread, it ends.
 fn on_press(
     activate: On<Activate>,
     buttons: Query<&ItemButton>,
+    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
+    picture: Query<(&ComputedNode, &UiGlobalTransform), With<Picture>>,
+    overlay: Query<(), (With<Overlay>, Without<UiTargetCamera>)>,
     mut open: ResMut<Open>,
-    mut picked: MessageWriter<Picked>,
-    mut left: MessageWriter<Left>,
+    mut told: (MessageWriter<Picked>, MessageWriter<Left>),
 ) {
+    let (picked, left) = (&mut told.0, &mut told.1);
     let (Ok(button), Some(spread)) = (buttons.get(activate.entity), open.0.as_ref()) else {
         return;
     };
+    // Where the window's pointer is on the picture, where the overlay is the window's (not a
+    // headset's panel).
+    let at = (|| {
+        overlay.single().ok()?;
+        let window = windows.single().ok()?;
+        let pointer = window.cursor_position()? * window.scale_factor();
+        let (node, transform) = picture.single().ok()?;
+        node.normalize_point(*transform, pointer)
+            .map(|n| n + Vec2::splat(0.5))
+    })();
     picked.write(Picked {
         who: spread.who,
         item: button.0,
+        at,
     });
     if spread.any_click_ends {
-        leave(&mut open, &mut left);
+        leave(&mut open, left);
     }
 }
 
@@ -938,7 +975,8 @@ pub(crate) mod tests {
             messages::<Picked>(&mut app),
             [Picked {
                 who: "test",
-                item: 1
+                item: 1,
+                at: None,
             }]
         );
         assert!(messages::<Left>(&mut app).is_empty());
@@ -1205,5 +1243,22 @@ pub(crate) mod tests {
         assert!((scale(&app, a) - LIFTED).abs() < 0.01, "{}", scale(&app, a));
         assert!((scale(&app, b) - 1.0).abs() < 0.01, "{}", scale(&app, b));
         assert_eq!(app.world().resource::<Pointed>().0, Some(0));
+    }
+
+    #[test]
+    fn a_point_of_the_picture_is_a_ray_through_the_camera_that_draws_it() {
+        let eye = Transform::from_xyz(0.0, 10.0, 0.0).looking_at(Vec3::ZERO, Vec3::NEG_Z);
+        let mut lens = OrthographicProjection::default_3d();
+        lens.area = Rect::new(-1.0, -0.5, 1.0, 0.5);
+        let projection = Projection::Orthographic(lens);
+        let ray = |at| ray(&GlobalTransform::from(eye), &projection, at).unwrap();
+        let middle = ray(Vec2::splat(0.5));
+        assert!(middle.origin.abs_diff_eq(Vec3::new(0.0, 10.0, 0.0), 1e-5));
+        assert!(middle.direction.abs_diff_eq(Vec3::NEG_Y, 1e-5));
+        // The picture's top left corner: left and up the picture, which is away (-z) here.
+        let corner = ray(Vec2::ZERO);
+        assert!(corner.origin.abs_diff_eq(Vec3::new(-1.0, 10.0, -0.5), 1e-5));
+        let perspective = Projection::Perspective(PerspectiveProjection::default());
+        assert!(super::ray(&GlobalTransform::from(eye), &perspective, Vec2::ZERO).is_none());
     }
 }

@@ -11,16 +11,27 @@
 //!   its own material), its title and words written on its face. The board lays them
 //!   (`board.rs`: a [`Slate`] for each slab, a [`Place`] for each place).
 //! - **Looked at by anybody**: a click on a slab shows it large over the darkened window
-//!   (`spread.rs`), turned to face the player; any click puts it back. It only shows.
+//!   (`spread.rs`), turned to face the player; any click puts it back.
+//! - **A place that makes a choice**: where the view says what choices a place stands for
+//!   (a requirement taken as an action, the ability of the tablet lying in it: `Socket::choices`)
+//!   and the turn being played offers one of them next, the place is lit on the player's own
+//!   slab ([`Lamp`], `highlight::Lit`), on the table and on the slab looked at, and a click on
+//!   it there makes that choice, instead of looking at the slab, and sends the move once it is
+//!   whole (`Turn::send_with`): at once where the choice is all of it (a requirement paid),
+//!   else once the player has made the rest (where it falls). Where it offers several of them
+//!   (an enemy to give to), they are tablets to choose among, as those a choice offers are.
+//!   Nothing a place stands for is ever chosen for the player, even where it is all the turn
+//!   offers (`choices`: the turn's `keep`).
 //! - **Tablets to choose among**: where the view lists the tablets a choice offers
 //!   (`offered`), by the value of the action each is chosen with, and those are all the turn
 //!   offers (no click on the board beside them), they are shown large side by side, standing
 //!   to face the player; the pointer over one lifts it and lights the ground under it in the
 //!   paint of the seat being played. A click makes its choice, as its button on the panel
-//!   would, and the move is sent as any is (*Submit*). *Look at the table first* takes them
+//!   would, and the move is sent once it is whole (`Turn::send_with`): at once where the choice
+//!   is all of it, else once the player has made the rest. *Look at the table first* takes them
 //!   away for the turn: the choices are still on the panel.
 //!
-//! [`offers`] has no Bevy systems in it.
+//! [`offers`], [`choosable`] and [`within`] have no Bevy systems in it.
 
 use bevy::picking::events::PointerClick;
 use bevy::prelude::*;
@@ -28,7 +39,8 @@ use bevy::prelude::*;
 use crate::appearance::{Appearances, SlatesLook};
 use crate::browser::colors;
 use crate::cursor::{Feel, Sense, TableFeel, Under};
-use crate::net::api::{Gesture, Position, Tablet};
+use crate::highlight::{Lit, Outline};
+use crate::net::api::{GameInfo, Gesture, Position, Tablet};
 use crate::net::{Net, WatchStatus};
 use crate::play::{self, Outcome, Turn};
 use crate::sounds::Cue;
@@ -41,15 +53,21 @@ impl Plugin for SlatesPlugin {
         app.init_resource::<Asked>()
             .init_resource::<Shown>()
             .init_resource::<Dismissed>()
+            .init_resource::<Among>()
             .init_resource::<WatchStatus>()
+            .add_message::<Clicked>()
+            .add_message::<spread::Picked>()
+            .add_message::<spread::Left>()
+            .add_message::<Cue>()
             .add_systems(
                 Update,
                 (
-                    (heed, offer)
+                    (choose, heed, offer)
                         .chain()
                         .in_set(spread::Waited)
                         .before(spread::Draw),
                     look.after(spread::Waited).before(spread::Draw),
+                    light,
                 ),
             )
             .add_systems(Update, sense.in_set(Sense));
@@ -78,6 +96,29 @@ pub struct Place {
     pub seat: u32,
     pub index: usize,
 }
+
+/// Where a place of a seat's slab is lit and found by a click: whose, which, and whether it is
+/// of the slab looked at over the window (`looked`) or of the one on the table. Its `Outline`,
+/// in its own space, is the place's, which a click within makes its choice.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Lamp {
+    pub seat: u32,
+    pub index: usize,
+    pub looked: bool,
+}
+
+/// A click on a seat's slab on the table: whose, and where it was made in the world (none
+/// where the picking did not say).
+#[derive(Message, Debug, Clone, Copy, PartialEq)]
+pub struct Clicked {
+    pub seat: u32,
+    pub at: Option<Vec3>,
+}
+
+/// Choices a click on a place stands for, several of them, shown as tablets to choose among
+/// until one is chosen or the turn moves on.
+#[derive(Resource, Debug, Default, Clone, PartialEq, Eq)]
+pub struct Among(pub Vec<Offer>);
 
 /// What a place shows now, as the board last laid it: its words, and the tablet lying in it.
 #[derive(Component, Debug, Clone, Default, PartialEq, Eq)]
@@ -141,11 +182,216 @@ pub fn offers(look: &SlatesLook, position: &Position, turn: &Turn) -> Vec<Offer>
     out
 }
 
-/// A click on a seat's slab looks at it.
-pub fn ask(seat: u32) -> impl Fn(On<PointerClick>, ResMut<Asked>) {
-    move |click, mut asked| {
+/// The choices the turn being played offers next that each place of the slab stands for, place
+/// by place, as the view lists them (`Position::view_sockets`): the actions any selection still
+/// open is made by next, in the order the turn offers them. A place that stands for none, or a
+/// turn that offers none of them (waiting for the server, or nothing chosen by an action), has
+/// none.
+pub fn choosable(
+    look: &SlatesLook,
+    position: &Position,
+    turn: &Turn,
+    seat: u32,
+) -> Vec<Vec<Gesture>> {
+    let next = turn.next_gestures();
+    position
+        .view_sockets(seat, &look.sockets)
+        .into_iter()
+        .map(|socket| {
+            let mut out: Vec<Gesture> = Vec::new();
+            for (_, g) in &next {
+                if g.kind == "action" && socket.choices.contains(&g.value) && !out.contains(g) {
+                    out.push((*g).clone());
+                }
+            }
+            out
+        })
+        .collect()
+}
+
+/// Every choice the places of `seat`'s slab stand for, as the view lists them: the player makes
+/// each themselves, even where it is all the turn offers (the turn's `keep`).
+pub fn choices(look: &SlatesLook, position: &Position, seat: u32) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for socket in position.view_sockets(seat, &look.sockets) {
+        for c in socket.choices {
+            if !out.contains(&c) {
+                out.push(c);
+            }
+        }
+    }
+    out
+}
+
+/// Whether a point in a place's own space lies within its outline, seen from above: within the
+/// box round its corners.
+pub fn within(outline: &Outline, at: Vec3) -> bool {
+    let (low, high) = outline
+        .corners
+        .iter()
+        .fold((Vec2::MAX, Vec2::MIN), |(l, h), c| (l.min(*c), h.max(*c)));
+    low.x <= at.x && at.x <= high.x && low.y <= at.z && at.z <= high.y
+}
+
+/// Tablets for choices a place stands for, to choose among: each the choice's label and what it
+/// does (the definition's words), its rim in the paint of `color`.
+pub fn among(info: &GameInfo, choices: &[Gesture], color: &str) -> Vec<Offer> {
+    choices
+        .iter()
+        .map(|choice| Offer {
+            tablet: Tablet {
+                title: crate::game_panel::choice_label(info, choice),
+                words: info
+                    .actions
+                    .iter()
+                    .find(|a| a.id == choice.value)
+                    .map(|a| a.hint.clone())
+                    .unwrap_or_default(),
+                color: color.to_string(),
+            },
+            choice: choice.clone(),
+        })
+        .collect()
+}
+
+/// A click on a seat's slab on the table: a place's choice where it makes one, else a look at
+/// the slab (`choose`).
+pub fn ask(seat: u32) -> impl Fn(On<PointerClick>, MessageWriter<Clicked>) {
+    move |click, mut clicked| {
         if click.button == PointerButton::Primary {
-            asked.0 = Some(seat);
+            clicked.write(Clicked {
+                seat,
+                at: click.hit.position,
+            });
+        }
+    }
+}
+
+/// The seat being played and the choices each place of its slab makes now, where this client
+/// plays the turn and the game's look has slates.
+fn playing(
+    watching: &WatchStatus,
+    appearances: Option<&Appearances>,
+) -> Option<(u32, Vec<Vec<Gesture>>)> {
+    let table = watching.table.as_ref().filter(|t| t.to_play())?;
+    let look = appearances?.for_game(&table.info.id)?.slates.as_ref()?;
+    let seat = table.yours()?.seat;
+    let turn = watching.turn.as_ref()?;
+    Some((seat, choosable(look, &table.state.state, turn, seat)))
+}
+
+/// Lights the places of the player's own slab that make a choice the turn offers, on the table
+/// and on the slab looked at.
+fn light(
+    mut commands: Commands,
+    watching: Res<WatchStatus>,
+    appearances: Option<Res<Appearances>>,
+    lamps: Query<(Entity, &Lamp, Has<Lit>)>,
+) {
+    if lamps.is_empty() {
+        return;
+    }
+    let now = playing(&watching, appearances.as_deref());
+    for (entity, lamp, lit) in &lamps {
+        let wanted = now.as_ref().is_some_and(|(seat, places)| {
+            *seat == lamp.seat && places.get(lamp.index).is_some_and(|c| !c.is_empty())
+        });
+        if wanted && !lit {
+            commands.entity(entity).insert(Lit);
+        } else if !wanted && lit {
+            commands.entity(entity).remove::<Lit>();
+        }
+    }
+}
+
+/// A click on a place of the player's own slab, on the table or on it looked at: its choice
+/// made, or several of them offered as tablets. A click on the table anywhere else on a slab
+/// looks at it.
+#[allow(clippy::too_many_arguments)]
+fn choose(
+    mut clicked: MessageReader<Clicked>,
+    mut picked: MessageReader<spread::Picked>,
+    lamps: Query<(&Lamp, &Outline, &GlobalTransform)>,
+    lens: Query<(&GlobalTransform, &Projection), With<spread::Lens>>,
+    appearances: Option<Res<Appearances>>,
+    net: Option<Res<Net>>,
+    mut watching: ResMut<WatchStatus>,
+    (mut asked, mut among): (ResMut<Asked>, ResMut<Among>),
+    mut cues: MessageWriter<Cue>,
+) {
+    // Where each click landed: the seat's slab, whether it was looked at, and the place.
+    let mut clicks: Vec<(u32, Option<usize>, bool)> = Vec::new();
+    for click in clicked.read() {
+        let place = click.at.and_then(|at| {
+            lamps
+                .iter()
+                .find(|(lamp, outline, place)| {
+                    lamp.seat == click.seat
+                        && !lamp.looked
+                        && within(outline, place.affine().inverse().transform_point3(at))
+                })
+                .map(|(lamp, _, _)| lamp.index)
+        });
+        clicks.push((click.seat, place, false));
+    }
+    for pick in picked.read().filter(|p| p.who == LOOKED) {
+        let ray = pick.at.and_then(|at| {
+            let (eye, projection) = lens.iter().next()?;
+            spread::ray(eye, projection, at)
+        });
+        let place = ray.and_then(|ray| {
+            lamps.iter().find_map(|(lamp, outline, place)| {
+                if !lamp.looked {
+                    return None;
+                }
+                let inverse = place.affine().inverse();
+                let (from, way) = (
+                    inverse.transform_point3(ray.origin),
+                    inverse.transform_vector3(*ray.direction),
+                );
+                if way.y.abs() < 1e-6 {
+                    return None;
+                }
+                let hit = from - way * (from.y / way.y);
+                within(outline, hit).then_some((lamp.seat, lamp.index))
+            })
+        });
+        if let Some((seat, index)) = place {
+            clicks.push((seat, Some(index), true));
+        }
+    }
+    let now = playing(&watching, appearances.as_deref());
+    for (seat, place, looked) in clicks {
+        let choices = now
+            .as_ref()
+            .filter(|(mine, _)| *mine == seat)
+            .and_then(|(_, places)| places.get(place?))
+            .cloned()
+            .unwrap_or_default();
+        match (choices.as_slice(), &net) {
+            ([], _) | (_, None) => {
+                if !looked {
+                    asked.0 = Some(seat);
+                }
+            }
+            ([one], Some(net)) => {
+                if play::send_with(net, &mut watching, one) != Outcome::Ignored {
+                    cues.write(Cue::Choose);
+                }
+            }
+            (several, Some(_)) => {
+                let Some(table) = watching.table.as_ref() else {
+                    continue;
+                };
+                let color = table
+                    .info
+                    .seats
+                    .iter()
+                    .find(|s| s.seat == seat)
+                    .map_or("", |s| s.color.as_str());
+                among.0 = self::among(&table.info, several, color);
+                cues.write(Cue::Choose);
+            }
         }
     }
 }
@@ -158,7 +404,7 @@ fn heed(
     shown: Res<Shown>,
     net: Option<Res<Net>>,
     mut watching: ResMut<WatchStatus>,
-    mut dismissed: ResMut<Dismissed>,
+    (mut dismissed, mut among): (ResMut<Dismissed>, ResMut<Among>),
     mut cues: MessageWriter<Cue>,
 ) {
     for pick in picked.read().filter(|p| p.who == OFFERED) {
@@ -168,33 +414,57 @@ fn heed(
         let Some(offer) = offers.get(pick.item) else {
             continue;
         };
-        if play::gesture(net, &mut watching, &offer.choice) != Outcome::Ignored {
+        if play::send_with(net, &mut watching, &offer.choice) != Outcome::Ignored {
             cues.write(Cue::Choose);
         }
     }
     if left.read().any(|l| l.0 == OFFERED) {
-        dismissed.0 = true;
+        // Several choices of a place taken away: only they go.
+        if among.0.is_empty() {
+            dismissed.0 = true;
+        }
+        among.0.clear();
     }
 }
 
-/// The tablets the turn being played offers, spread over the window for it.
+/// The tablets the turn being played offers, spread over the window for it: those of a place
+/// clicked, while the turn still offers them all, else those the view lists for its choices.
 fn offer(
     watching: Res<WatchStatus>,
     appearances: Option<Res<Appearances>>,
-    mut dismissed: ResMut<Dismissed>,
+    (mut dismissed, mut among): (ResMut<Dismissed>, ResMut<Among>),
     mut shown: ResMut<Shown>,
     mut open: ResMut<Open>,
 ) {
     let table = watching.table.as_ref().filter(|t| t.to_play());
-    let now = (|| {
-        let look = appearances.as_ref()?.for_game(&table?.info.id)?;
-        Some(offers(
-            look.slates.as_ref()?,
-            &table?.state.state,
-            watching.turn.as_ref()?,
-        ))
-    })()
-    .unwrap_or_default();
+    if !among.0.is_empty() {
+        let next = watching
+            .turn
+            .as_ref()
+            .filter(|_| table.is_some())
+            .map(|t| t.next_gestures())
+            .unwrap_or_default();
+        if !among
+            .0
+            .iter()
+            .all(|o| next.iter().any(|(_, g)| **g == o.choice))
+        {
+            among.0.clear();
+        }
+    }
+    let now = if among.0.is_empty() {
+        (|| {
+            let look = appearances.as_ref()?.for_game(&table?.info.id)?;
+            Some(offers(
+                look.slates.as_ref()?,
+                &table?.state.state,
+                watching.turn.as_ref()?,
+            ))
+        })()
+        .unwrap_or_default()
+    } else {
+        among.0.clone()
+    };
     if now.is_empty() && dismissed.0 {
         dismissed.0 = false;
     }
@@ -368,9 +638,11 @@ mod tests {
         serde_json::from_str(
             r#"{"cells":{},"ext":{"view":{
                 "seats":{"2":{"places":[
-                    {"words":"Pay 4."},
-                    {"words":"Pay 6.","done":true,"tablet":{"title":"Hide","words":"It hides.","color":"blue"}}
-                ]}},
+                    {"words":"Pay 4.","choices":["pay"]},
+                    {"words":"Pay 6.","done":true,"tablet":{"title":"Hide","words":"It hides.","color":"blue"},
+                     "choices":["hide","give-green"]}
+                ]},
+                "1":{"places":[{"words":"Win.","choices":["pay"]}]}},
                 "tiles":{"pick-a":{"title":"A","words":"Does a.","color":"blue"},
                          "pick-b":{"title":"B","words":"Does b."}}
             }}}"#,
@@ -488,7 +760,7 @@ mod tests {
             ("Hide", "It hides.")
         );
         assert_eq!(hide.color, "blue");
-        assert!(holds(&look(), &position(), 1).is_empty());
+        assert!(holds(&look(), &position(), 3).is_empty());
     }
 
     fn app() -> App {
@@ -714,5 +986,242 @@ mod tests {
         );
         assert_eq!(app.world().resource::<Asked>().0, None);
         assert!(matches!(app.world().resource::<Shown>(), Shown::Offered(_)));
+    }
+
+    /// What the turn offers: a requirement taken as an action, a tablet's ability, an enemy to
+    /// give to, and a click on the board.
+    fn places_offered() -> Vec<LegalSelection> {
+        vec![
+            sel("pay", &[("action", "pay")]),
+            sel("move", &[("pos", "a1"), ("pos", "a2")]),
+            sel("hide", &[("action", "hide"), ("pos", "a1")]),
+            sel("give", &[("action", "give-green")]),
+        ]
+    }
+
+    #[test]
+    fn a_place_stands_for_the_choices_the_view_names_that_the_turn_offers_next() {
+        let offered = turn(places_offered());
+        let action = |v: &str| Gesture {
+            kind: "action".into(),
+            value: v.into(),
+        };
+        assert_eq!(
+            choosable(&look(), &position(), &offered, 2),
+            [
+                vec![action("pay")],
+                vec![action("hide"), action("give-green")]
+            ]
+        );
+        // Another seat's places stand for its own choices, which this turn is not.
+        assert_eq!(
+            choosable(&look(), &position(), &offered, 1),
+            [vec![action("pay")]]
+        );
+        // Once a choice is made, the turn waits for the server: nothing is offered.
+        let mut asking = turn(places_offered());
+        asking.gesture(&action("pay"));
+        assert!(
+            choosable(&look(), &position(), &asking, 2)
+                .iter()
+                .all(Vec::is_empty)
+        );
+        // A turn that offers none of them.
+        let other = turn(vec![sel("pass", &[("action", "pass")])]);
+        assert!(
+            choosable(&look(), &position(), &other, 2)
+                .iter()
+                .all(Vec::is_empty)
+        );
+    }
+
+    #[test]
+    fn a_point_is_within_a_place_where_it_lies_inside_its_outline_seen_from_above() {
+        let outline = Outline::space(
+            vec![
+                Vec2::new(-0.02, -0.01),
+                Vec2::new(-0.02, 0.01),
+                Vec2::new(0.02, 0.01),
+                Vec2::new(0.02, -0.01),
+            ],
+            0.004,
+        );
+        assert!(within(&outline, Vec3::new(0.019, 0.3, -0.009)));
+        assert!(!within(&outline, Vec3::new(0.021, 0.0, 0.0)));
+        assert!(!within(&outline, Vec3::new(0.0, 0.0, 0.011)));
+    }
+
+    /// A place's light at `x` along the table, as the board lays one.
+    fn lamp(app: &mut App, seat: u32, index: usize, x: f32, looked: bool) -> Entity {
+        let at = Transform::from_xyz(x, 0.0, 0.0);
+        let half = 0.01;
+        app.world_mut()
+            .spawn((
+                Lamp {
+                    seat,
+                    index,
+                    looked,
+                },
+                Outline::space(
+                    vec![
+                        Vec2::new(-half, -half),
+                        Vec2::new(-half, half),
+                        Vec2::new(half, half),
+                        Vec2::new(half, -half),
+                    ],
+                    0.0,
+                ),
+                at,
+                GlobalTransform::from(at),
+            ))
+            .id()
+    }
+
+    fn lit(app: &mut App) -> Vec<(u32, usize)> {
+        let world = app.world_mut();
+        let mut all: Vec<(u32, usize)> = world
+            .query_filtered::<&Lamp, With<Lit>>()
+            .iter(world)
+            .map(|l| (l.seat, l.index))
+            .collect();
+        all.sort();
+        all
+    }
+
+    /// What the player has chosen so far: the selections made, then the gestures towards the
+    /// next.
+    fn gestures(app: &App) -> Vec<String> {
+        let turn = app.world().resource::<WatchStatus>().turn.clone().unwrap();
+        let made = turn.made.iter().flat_map(|m| m.gestures.iter());
+        made.chain(&turn.gestures)
+            .map(|g| g.value.clone())
+            .collect()
+    }
+
+    #[test]
+    fn the_players_places_that_make_a_choice_are_lit_and_a_click_on_one_makes_it() {
+        let mut app = app();
+        app.insert_resource(crate::net::Net::for_test().0);
+        for (seat, index, x) in [(2, 0, 0.0), (2, 1, 0.1), (1, 0, 0.2)] {
+            lamp(&mut app, seat, index, x, false);
+        }
+        *app.world_mut().resource_mut::<WatchStatus>() = watching(places_offered());
+        app.update();
+        // The other seat's place is not lit: this client does not play it.
+        assert_eq!(lit(&mut app), [(2, 0), (2, 1)]);
+        // A click within the first place makes its one choice, as its button would.
+        app.world_mut().write_message(Clicked {
+            seat: 2,
+            at: Some(Vec3::new(0.004, 0.002, -0.006)),
+        });
+        app.update();
+        assert_eq!(gestures(&app), ["pay"]);
+        assert_eq!(app.world().resource::<Asked>().0, None, "not looked at");
+        // Sent once the server says the move is whole, with no *Submit*.
+        let whole = Selections {
+            seat: 2,
+            ply: 1,
+            made: vec!["pay".into()],
+            options: vec![],
+            complete: true,
+            may_end: false,
+            state: None,
+        };
+        let mut watch = app.world_mut().resource_mut::<WatchStatus>();
+        let turn = watch.turn.as_mut().unwrap();
+        assert_eq!(turn.answered(whole), Outcome::Submit);
+        app.update();
+        assert!(
+            lit(&mut app).is_empty(),
+            "nothing to choose while the server answers"
+        );
+    }
+
+    #[test]
+    fn a_place_of_several_choices_offers_them_as_tablets_and_elsewhere_a_click_looks() {
+        let mut app = app();
+        app.insert_resource(crate::net::Net::for_test().0);
+        lamp(&mut app, 2, 1, 0.1, false);
+        lamp(&mut app, 1, 0, 0.2, false);
+        *app.world_mut().resource_mut::<WatchStatus>() = watching(places_offered());
+        app.update();
+        app.world_mut().write_message(Clicked {
+            seat: 2,
+            at: Some(Vec3::new(0.1, 0.0, 0.0)),
+        });
+        app.update();
+        assert!(gestures(&app).is_empty());
+        let open = app.world().resource::<Open>().0.clone().unwrap();
+        assert_eq!(open.who, OFFERED);
+        let titles: Vec<&str> = open.items.iter().map(|i| i.label.as_str()).collect();
+        assert_eq!(titles, ["Hide", "Give-green"]);
+        let Shown::Offered(offers) = app.world().resource::<Shown>().clone() else {
+            panic!("not offered");
+        };
+        assert_eq!(offers[1].choice.value, "give-green");
+        assert_eq!(
+            offers[1].tablet.color, "blue",
+            "the paint of the seat played"
+        );
+        // One chosen: the turn goes on, and they go.
+        app.world_mut().write_message(spread::Picked {
+            who: OFFERED,
+            item: 1,
+            at: None,
+        });
+        app.update();
+        assert_eq!(gestures(&app), ["give-green"]);
+        app.update();
+        assert!(app.world().resource::<Among>().0.is_empty());
+        assert_ne!(
+            app.world().resource::<Open>().0.as_ref().map(|o| o.who),
+            Some(OFFERED)
+        );
+        // A click on a slab where no place makes a choice looks at it: between places, or
+        // on another seat's.
+        for (seat, x) in [(2, 0.5), (1, 0.2)] {
+            app.world_mut().resource_mut::<Asked>().0 = None;
+            app.world_mut().write_message(Clicked {
+                seat,
+                at: Some(Vec3::new(x, 0.0, 0.0)),
+            });
+            app.update();
+            assert_eq!(app.world().resource::<Asked>().0, Some(seat));
+        }
+    }
+
+    #[test]
+    fn a_click_on_a_place_of_the_slab_looked_at_makes_its_choice() {
+        let mut app = app();
+        app.insert_resource(crate::net::Net::for_test().0);
+        lamp(&mut app, 2, 0, 0.0, true);
+        // The camera of the spread, straight down over it, its picture two metres across.
+        let eye = Transform::from_xyz(0.0, 10.0, 0.0).looking_at(Vec3::ZERO, Vec3::NEG_Z);
+        let mut lens = OrthographicProjection::default_3d();
+        lens.area = Rect::new(-1.0, -1.0, 1.0, 1.0);
+        app.world_mut().spawn((
+            spread::Lens,
+            Projection::Orthographic(lens),
+            eye,
+            GlobalTransform::from(eye),
+        ));
+        *app.world_mut().resource_mut::<WatchStatus>() = watching(places_offered());
+        app.update();
+        // Beside the place: nothing is chosen.
+        app.world_mut().write_message(spread::Picked {
+            who: LOOKED,
+            item: 0,
+            at: Some(Vec2::new(0.2, 0.5)),
+        });
+        app.update();
+        assert!(gestures(&app).is_empty());
+        // In its middle.
+        app.world_mut().write_message(spread::Picked {
+            who: LOOKED,
+            item: 0,
+            at: Some(Vec2::new(0.502, 0.498)),
+        });
+        app.update();
+        assert_eq!(gestures(&app), ["pay"]);
     }
 }

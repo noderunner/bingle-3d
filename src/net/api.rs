@@ -1486,12 +1486,14 @@ impl SeatDetail {
 }
 
 /// A place on a seat's slab, as the view says (`Position::view_sockets`): its words, whether it
-/// is done, and the tablet lying in it.
+/// is done, the tablet lying in it, and the choices (actions' values) a click on it may make:
+/// whichever of them the turn offers.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Socket {
     pub words: String,
     pub done: bool,
     pub tablet: Option<Tablet>,
+    pub choices: Vec<String>,
 }
 
 /// A tablet, as the view says: its title, its words, and the color word whose paint its rim
@@ -1856,7 +1858,7 @@ impl Position {
 
     /// Seat `seat`'s places the view lists under a name of its own
     /// (`ext.view.seats.<seat>.<list>`), in its order: each one's words, whether it is done,
-    /// and the tablet lying in it. Empty where it lists none.
+    /// the tablet lying in it, and the choices it stands for. Empty where it lists none.
     pub fn view_sockets(&self, seat: u32, list: &str) -> Vec<Socket> {
         self.ext["view"]["seats"][seat.to_string()][list]
             .as_array()
@@ -1866,6 +1868,14 @@ impl Position {
                         words: place["words"].as_str().unwrap_or_default().to_string(),
                         done: place["done"].as_bool().unwrap_or(false),
                         tablet: Tablet::read(&place["tablet"]),
+                        choices: place["choices"]
+                            .as_array()
+                            .map(|all| {
+                                all.iter()
+                                    .filter_map(|c| Some(c.as_str()?.to_string()))
+                                    .collect()
+                            })
+                            .unwrap_or_default(),
                     })
                     .collect()
             })
@@ -3389,8 +3399,8 @@ mod tests {
         let p: Position = serde_json::from_str(
             r#"{"cells":{},"ext":{"view":{
                 "seats":{"2":{"places":[
-                    {"words":"Pay 4."},
-                    {"words":"Pay 6.","done":true,"tablet":{"title":"Hidden","words":"Before\nIt hides.","color":"blue"}},
+                    {"words":"Pay 4.","choices":["pay-4",7]},
+                    {"words":"Pay 6.","done":true,"tablet":{"title":"Hidden","words":"Before\nIt hides.","color":"blue"},"choices":["hide"]},
                     {"words":"Win.","done":true,"tablet":{}}
                 ]}},
                 "tiles":{"pick-a":{"title":"A","words":"a"},"pick-b":{"words":"b"},"odd":3}
@@ -3404,7 +3414,9 @@ mod tests {
             Socket {
                 words: "Pay 4.".into(),
                 done: false,
-                tablet: None
+                tablet: None,
+                // What is not a word is left out.
+                choices: vec!["pay-4".into()],
             }
         );
         let hidden = Tablet {
@@ -3414,6 +3426,8 @@ mod tests {
         };
         assert!(places[1].done);
         assert_eq!(places[1].tablet.as_ref(), Some(&hidden));
+        assert_eq!(places[1].choices, ["hide"]);
+        assert!(places[2].choices.is_empty());
         // A tablet with nothing on it is none.
         assert!(places[2].done && places[2].tablet.is_none());
         assert!(p.view_sockets(1, "places").is_empty());
