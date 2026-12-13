@@ -829,7 +829,9 @@ A game's own rules and its players' words keep their terms.
   and checks its seam and its level. **An agent cannot listen: measure, and ask for a listen.**
 - `src/props.rs`: a playing card, a die, and a two-sided disc and its ring, as the pipeline
   makes them: a model's parts by name (a card's `face`, `back` and `edge`; a disc's `light` and
-  `dark`; a ring's `piece` and `trim`), a card turned over, a die turned to show a number, a disc showing either side,
+  `dark`; a ring's `piece` and `trim`), a card turned over, a die turned to show a number (and
+  the blank die, `DIE_BLANK`, where a battle's look pictures its sides: `die_picture`, the
+  picture of a side on its flat, `[battle] pictures` drawn by `battle.rs`), a disc showing either side,
   and the picture on the face of a card of the usual deck, found by its suit's symbol and its
   rank's label (`standard_face`; the usual 52, and `1`, `11`, `12` and `13` for a deck
   numbered to thirteen, are the pipeline's, `card_faces.py`).

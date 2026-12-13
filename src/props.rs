@@ -44,6 +44,12 @@ pub fn standard_face(suit: &str, rank: &str) -> Option<String> {
 pub const DIE: &str = "models/die.glb";
 /// Across, in metres.
 pub const DIE_SIDE: f32 = 0.016;
+/// The same die with no pips, its sides flat, for a look's pictures of them (`die_picture`).
+/// Its one part is `body`.
+pub const DIE_BLANK: &str = "models/die_blank.glb";
+/// How much of a side is flat, inside its rounded edges, in metres: a picture on it is this
+/// across.
+pub const DIE_FLAT: f32 = 0.0122;
 
 /// A disc light on one side and dark on the other, lying light side up about its middle. Its
 /// parts are `light` and `dark`, each a face and the half of the edge beside it.
@@ -110,6 +116,20 @@ pub fn die_showing(number: u8) -> Quat {
         Some(side) => Quat::from_rotation_arc(side, Vec3::Y),
         None => Quat::IDENTITY,
     }
+}
+
+/// Where a picture of a side of the blank die lies on it, for a flat square (`Plane3d`, its
+/// picture's top towards -z) about the die's middle: just off the side with this number, its top
+/// to the far side once the die is turned to show it (`die_showing`), so it reads from the
+/// player's side. None for a number a die does not have.
+pub fn die_picture(number: u8) -> Option<Transform> {
+    let side = die_side(number)?;
+    // Just off the side, so the body does not show through it.
+    let lift = DIE_SIDE * 0.004;
+    Some(
+        Transform::from_translation(side * (DIE_SIDE / 2.0 + lift))
+            .with_rotation(die_showing(number).inverse()),
+    )
 }
 
 /// A model of several parts, each given its material by its name (the name of the part's
@@ -232,8 +252,15 @@ mod tests {
             "a card's thickness"
         );
         assert!((high + low).abs() < 1e-6, "about its middle");
-        let (low, high) = assets::model_span(DIE).unwrap();
-        assert!((high - low - DIE_SIDE).abs() < 1e-5, "{}", high - low);
+        for die in [DIE, DIE_BLANK] {
+            let (low, high) = assets::model_span(die).unwrap();
+            assert!(
+                (high - low - DIE_SIDE).abs() < 1e-5,
+                "{die}: {}",
+                high - low
+            );
+        }
+        assert_eq!(assets::model_parts(DIE_BLANK), ["body"]);
         let (low, high) = assets::model_span(DISC).unwrap();
         assert!((high - low - DISC_SIZE.y).abs() < 1e-5, "{}", high - low);
         assert!((high + low).abs() < 1e-5, "about its middle");
@@ -268,6 +295,33 @@ mod tests {
         assert!(one.cross(two).dot(three) > 0.0);
         assert_eq!(die_side(0), None);
         assert_eq!(die_showing(9), Quat::IDENTITY);
+    }
+
+    #[test]
+    fn a_picture_of_a_side_lies_on_it_and_reads_from_the_player_once_it_is_up() {
+        for number in 1..=6 {
+            let at = die_picture(number).unwrap();
+            let side = die_side(number).unwrap();
+            // On its side, facing out of it, just off it.
+            let out = at.translation.dot(side);
+            assert!(
+                out > DIE_SIDE / 2.0 && out < DIE_SIDE / 2.0 * 1.02,
+                "{number}: {out}"
+            );
+            assert!(at.translation.reject_from(side).length() < 1e-6, "{number}");
+            assert!((at.rotation * Vec3::Y).distance(side) < 1e-5, "{number}");
+            // Turned up, it faces up with its top to the far side.
+            let shown = die_showing(number);
+            assert!(
+                (shown * at.rotation * Vec3::Y).distance(Vec3::Y) < 1e-5,
+                "{number}"
+            );
+            assert!(
+                (shown * at.rotation * Vec3::NEG_Z).distance(Vec3::NEG_Z) < 1e-5,
+                "{number}"
+            );
+        }
+        assert_eq!(die_picture(7), None);
     }
 
     #[test]

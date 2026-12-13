@@ -3,7 +3,8 @@ of it.
 
 `models/die.glb`: 16 mm across, about the origin. Its mesh is two parts, each named for the
 material the client gives it: `body` and `pips`. It is mapped in metres from every side, as the
-client maps a wood.
+client maps a wood. `models/die_blank.glb`: the same die with no pips, its one part `body`, on
+which the client lays a look's pictures of its sides.
 
 As a die is made, opposite sides add to seven, and 1, 2 and 3 go anticlockwise round the corner
 they share. As it lies here: 1 is up (+z), 6 down; 2 faces the player (-y), 5 the far side; 3 is
@@ -81,8 +82,23 @@ def die():
     return meshkit.box_uv(obj, 1.0, detail=True, offset=(0.31, 0.57, 0.0))
 
 
+def blank():
+    """The die with no pips: its sides flat."""
+    obj = body()
+    meshkit.triangulate(obj)
+    for poly in obj.data.polygons:
+        poly.use_smooth = True
+    obj.data.set_sharp_from_angle(angle=0.5)
+    meshkit.flat_faces_stay_flat(obj)
+    return meshkit.box_uv(obj, 1.0, detail=True, offset=(0.31, 0.57, 0.0))
+
+
 def run():
     bpy.ops.wm.read_factory_settings(use_empty=True)
     path = common.output("models", "die.glb")
     meshkit.export_glb(die(), path, materials=True)
     meshkit.check_parts(path, PARTS)
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    path = common.output("models", "die_blank.glb")
+    meshkit.export_glb(blank(), path, materials=True)
+    meshkit.check_parts(path, ["body"])

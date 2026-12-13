@@ -16,7 +16,8 @@
 //!   rolled in (`BattleLook::roll`), and again if they change there (a reroll): each side's in
 //!   a row of its own, in its seat's paint, each tumbling down to show the face it rolled,
 //!   with a ring under it in the card's color of what the face means; each sounds as it lands
-//!   (`sounds::Cue::Roll`).
+//!   (`sounds::Cue::Roll`). Where the look pictures the dice's sides (`BattleLook::pictures`)
+//!   they are blank dice with those pictures on them in place of pips, the rest blank.
 //! - **It reads the move being built**: once this client's seat has chosen something towards
 //!   its move (a hit assigned), the server's preview of it (`Turn::preview`), as the move after
 //!   the game's ([`source`]), so the card is on to what the panel then asks for.
@@ -46,6 +47,8 @@ use crate::play::Turn;
 use crate::props;
 use crate::sounds::Cue;
 use crate::table::{Said, Table};
+use crate::textures;
+use crate::warm::{self, Warm};
 
 pub struct BattlePlugin;
 
@@ -55,7 +58,7 @@ impl Plugin for BattlePlugin {
             .init_resource::<Drawn>()
             .add_message::<Cue>()
             .add_systems(Startup, spawn_card)
-            .add_systems(Update, (follow, card, dice, tumble).chain());
+            .add_systems(Update, (warm_dice, follow, card, dice, tumble).chain());
     }
 }
 
@@ -790,12 +793,27 @@ fn dice(
         &standing,
     );
     let rows = landings(*centre, &counts, apart, ahead);
-    let pips_dark = materials.add(look::pips().build(&server));
-    let pips_light = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.95, 0.94, 0.9),
-        perceptual_roughness: 0.5,
-        ..default()
-    });
+    let pips_dark = materials.add(ink(&server, true));
+    let pips_light = materials.add(ink(&server, false));
+    // A blank die where the look pictures the sides, each picture in either ink.
+    let pictured: Vec<(u8, &str)> = look.picture_numbers().collect();
+    let model = if pictured.is_empty() {
+        props::DIE
+    } else {
+        props::DIE_BLANK
+    };
+    let side_mesh = meshes.add(side_mesh());
+    let mut sides = |dark: bool| -> Vec<(Transform, Handle<StandardMaterial>)> {
+        pictured
+            .iter()
+            .filter_map(|&(number, file)| {
+                let at = props::die_picture(number)?;
+                Some((at, materials.add(picture(&server, file, dark))))
+            })
+            .collect()
+    };
+    let sides_dark = sides(true);
+    let sides_light = sides(false);
     let ring = meshes.add(Torus::new(side_len * 0.62, side_len * 0.78));
     for (s, (faces, spots)) in dice.iter().zip(&rows).enumerate() {
         let seat = battle.sides.get(s).map_or(0, |side| side.seat);
@@ -814,11 +832,13 @@ fn dice(
         let mut body = look::die().build(&server);
         body.base_color = paint;
         let body = materials.add(body);
-        let pips = if paint.luminance() > 0.35 {
+        let dark = paint.luminance() > 0.35;
+        let pips = if dark {
             pips_dark.clone()
         } else {
             pips_light.clone()
         };
+        let pictures = if dark { &sides_dark } else { &sides_light };
         for (i, (&face, &to)) in faces.iter().zip(spots).enumerate() {
             let seed = (s as u32) * 31 + i as u32 + face as u32 * 7;
             let to = to + Vec3::Y * rest_y;
@@ -832,7 +852,7 @@ fn dice(
             let whole = props::spawn(
                 &mut commands,
                 &server,
-                props::DIE,
+                model,
                 &[("body", body.clone()), ("pips", pips.clone())],
                 Transform::from_translation(to)
                     .with_rotation(lies)
@@ -849,6 +869,16 @@ fn dice(
                 },
                 ChildOf(root),
             ));
+            for (at, material) in pictures {
+                commands.spawn((
+                    Mesh3d(side_mesh.clone()),
+                    MeshMaterial3d(material.clone()),
+                    *at,
+                    NotShadowCaster,
+                    Pickable::IGNORE,
+                    ChildOf(whole),
+                ));
+            }
             drawn.things.push(whole);
             if let Some(paint) = face_paint(look.face(face).map(|(n, _)| n)) {
                 let mark = commands
@@ -872,6 +902,83 @@ fn dice(
                 drawn.things.push(mark);
             }
         }
+    }
+}
+
+/// The pips, or the ink of the pictures on a die's sides where the look gives them: dark on a
+/// light die and light on a dark one.
+fn ink(server: &AssetServer, dark: bool) -> StandardMaterial {
+    if dark {
+        look::pips().build(server)
+    } else {
+        StandardMaterial {
+            base_color: Color::srgb(0.95, 0.94, 0.9),
+            perceptual_roughness: 0.5,
+            ..default()
+        }
+    }
+}
+
+/// A picture on a die's side (`BattleLook::pictures`), in its ink.
+fn picture(server: &AssetServer, file: &str, dark: bool) -> StandardMaterial {
+    StandardMaterial {
+        base_color_texture: Some(textures::load(server, file)),
+        alpha_mode: AlphaMode::Blend,
+        ..ink(server, dark)
+    }
+}
+
+/// The flat square a picture of a side is drawn on (`props::die_picture`).
+fn side_mesh() -> Mesh {
+    Plane3d::default()
+        .mesh()
+        .size(props::DIE_FLAT, props::DIE_FLAT)
+        .build()
+}
+
+/// Puts a warm die (`warm.rs`) in the scene once a look pictures its battle's dice's sides: the
+/// blank die and a picture on it, so its pipelines are compiled, and its picture read, before
+/// the first battle's dice are thrown, which would else land blank, or with no body round
+/// their pictures, for the frames that takes.
+fn warm_dice(
+    mut commands: Commands,
+    server: Res<AssetServer>,
+    (mut meshes, mut materials): (ResMut<Assets<Mesh>>, ResMut<Assets<StandardMaterial>>),
+    appearances: Res<Appearances>,
+    warm: Query<&Warm>,
+) {
+    if warm::has(&warm, Warm::Dice) {
+        return;
+    }
+    let Some(file) = appearances
+        .0
+        .iter()
+        .filter_map(|a| a.battle.as_ref())
+        .find_map(|b| b.picture_numbers().next())
+        .map(|(_, file)| file)
+    else {
+        return;
+    };
+    let whole = warm::whole(&mut commands, Warm::Dice);
+    let body = materials.add(look::die().build(&server));
+    let die = props::spawn(
+        &mut commands,
+        &server,
+        props::DIE_BLANK,
+        &[("body", body)],
+        Transform::default(),
+    );
+    commands.entity(die).insert(ChildOf(whole));
+    let side = meshes.add(side_mesh());
+    for dark in [true, false] {
+        commands.spawn((
+            Mesh3d(side.clone()),
+            MeshMaterial3d(materials.add(picture(&server, file, dark))),
+            props::die_picture(1).unwrap_or_default(),
+            NotShadowCaster,
+            Pickable::IGNORE,
+            ChildOf(die),
+        ));
     }
 }
 
@@ -940,6 +1047,51 @@ mod tests {
 
     use super::*;
 
+    /// A look that pictures its dice's sides has a warm die in the scene, once, with a picture
+    /// on it in each ink; a look that does not, none.
+    #[test]
+    fn a_die_with_pictures_is_warmed_once() {
+        let made_up = |pictures: &str| {
+            crate::appearance::Appearance::parse(&format!(
+                r#"games = ["g"]
+                [battle]
+                view = "fight"
+                title = "Fight at {{}}"
+                parts = [["throw", "Throw"]]
+                roll = "throw"
+                {pictures}"#
+            ))
+            .unwrap()
+        };
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Mesh>()
+            .init_asset::<StandardMaterial>()
+            .init_asset::<Image>()
+            .insert_resource(Appearances(vec![made_up("")]))
+            .add_systems(Update, warm_dice);
+        app.update();
+        let mut wholes = app.world_mut().query::<&Warm>();
+        assert_eq!(wholes.iter(app.world()).count(), 0);
+
+        app.insert_resource(Appearances(vec![made_up(
+            r#"pictures = { 6 = "textures/stamp/square_albedo.png" }"#,
+        )]));
+        app.update();
+        app.update();
+        let found: Vec<&Warm> = wholes.iter(app.world()).collect();
+        assert_eq!(found, [&Warm::Dice]);
+        let world = app.world_mut();
+        let mut parts = world.query::<&MeshMaterial3d<StandardMaterial>>();
+        let materials = world.resource::<Assets<StandardMaterial>>();
+        let pictured = parts
+            .iter(world)
+            .filter_map(|m| materials.get(&m.0))
+            .filter(|m| m.base_color_texture.is_some() && m.alpha_mode == AlphaMode::Blend)
+            .count();
+        assert_eq!(pictured, 2, "a picture in each ink");
+    }
+
     fn look() -> BattleLook {
         BattleLook {
             view: "fight".into(),
@@ -953,6 +1105,7 @@ mod tests {
                 ("hits".into(), "Hits: {}".into()),
                 ("grazes".into(), "Grazes: {}".into()),
             ],
+            pictures: Default::default(),
         }
     }
 

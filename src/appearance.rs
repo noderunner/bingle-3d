@@ -180,7 +180,8 @@
 //! - `battle`: a battle the view describes, shown while it is fought (`battle.rs`): the
 //!   view's battle (`view`), the card's heading (`title`), the battle's `parts` in order and
 //!   how each is said, the part the dice are rolled in (`roll`), what a die's `faces` mean,
-//!   and how what each side takes is said (`results`).
+//!   how what each side takes is said (`results`), and the pictures on its dice's sides in
+//!   place of pips (`pictures`).
 //!
 //! - `format`: the format of appearance file it is written in ([`FORMAT`]), which a look a
 //!   server offers must say (`downloads.rs`): one written for a later format is left out.
@@ -266,7 +267,8 @@ use crate::net::api::SeatDef;
 /// - 39: `[track] corner` (2026-12-12): a client that reads only 38 would refuse the key.
 /// - 40: `[banner]` (2026-12-12): a client that reads only 39 would refuse the key.
 /// - 41: `[board] front` (2026-12-13): a client that reads only 40 would refuse the key.
-pub const FORMAT: u32 = 41;
+/// - 42: `[battle] pictures` (2026-12-13): a client that reads only 41 would refuse the key.
+pub const FORMAT: u32 = 42;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -1288,6 +1290,12 @@ pub struct BattleLook {
     /// where `{}` stands for the number ("Hits: {}"). One of none is left out.
     #[serde(default)]
     pub results: Vec<(String, String)>,
+    /// The battle's dice drawn with pictures on their sides in place of pips: a picture (PNG)
+    /// by the number of its side, `"1"` to `"6"`, square, its colors times the ink's paint (the
+    /// pips', dark on a light die and light on a dark one) and its alpha the ink's cover. A side
+    /// with none is blank. Only a battle's dice: any other die the client draws keeps its pips.
+    #[serde(default)]
+    pub pictures: BTreeMap<String, String>,
 }
 
 impl BattleLook {
@@ -1308,7 +1316,23 @@ impl BattleLook {
                 out.push(format!("battle: {field}: no {{}} in \"{words}\""));
             }
         }
+        for (side, file) in &self.pictures {
+            if !matches!(side.parse::<u8>(), Ok(1..=6)) {
+                out.push(format!("battle: a picture of side {side}, not 1 to 6"));
+            }
+            if !assets::exists(file) {
+                out.push(format!("battle: no picture {file}"));
+            }
+        }
         out
+    }
+
+    /// The pictures on the dice's sides, by the side's number (`pictures`).
+    pub fn picture_numbers(&self) -> impl Iterator<Item = (u8, &str)> {
+        self.pictures.iter().filter_map(|(side, file)| {
+            let n: u8 = side.parse().ok()?;
+            (1..=6).contains(&n).then_some((n, file.as_str()))
+        })
     }
 
     /// How a die's face is said, and its place among the faces (the best is 0); none for a
@@ -2493,6 +2517,9 @@ impl Appearance {
         }
         if let Some(p) = &mut self.action_panel {
             out.extend(p.icons.iter_mut().filter_map(|i| i.picture.as_mut()));
+        }
+        if let Some(b) = &mut self.battle {
+            out.extend(b.pictures.values_mut());
         }
         for m in self.materials.values_mut() {
             out.extend(
@@ -3914,6 +3941,48 @@ mod tests {
         );
     }
 
+    /// A battle's dice may have pictures on their sides, by number; a side with none is blank.
+    #[test]
+    fn a_battles_dice_may_have_pictures_on_their_sides() {
+        let look = |pictures: &str| {
+            Appearance::parse(&format!(
+                r#"games = ["g"]
+                [battle]
+                view = "fight"
+                title = "Fight at {{}}"
+                parts = [["throw", "Throw"]]
+                roll = "throw"
+                pictures = {{ {pictures} }}"#
+            ))
+            .unwrap()
+        };
+        let good = look(
+            r#"4 = "textures/stamp/square_albedo.png", "6" = "textures/stamp/square_albedo.png""#,
+        );
+        assert!(good.problems().is_empty(), "{:?}", good.problems());
+        let battle = good.battle.as_ref().unwrap();
+        assert_eq!(
+            battle.picture_numbers().collect::<Vec<_>>(),
+            [
+                (4, "textures/stamp/square_albedo.png"),
+                (6, "textures/stamp/square_albedo.png")
+            ]
+        );
+        // A server's look names the files it sends.
+        let mut good = good;
+        assert_eq!(good.files_mut().len(), 2);
+
+        let bad = look(r#"7 = "textures/stamp/square_albedo.png", 1 = "textures/no-such.png""#);
+        assert_eq!(
+            bad.problems(),
+            [
+                "battle: no picture textures/no-such.png",
+                "battle: a picture of side 7, not 1 to 6"
+            ]
+        );
+        assert_eq!(bad.battle.unwrap().picture_numbers().count(), 1);
+    }
+
     /// A battle's look: its parts, what its dice's faces mean, and what is wrong with one.
     #[test]
     fn a_battle_says_its_parts_its_dice_and_what_each_side_takes() {
@@ -3935,6 +4004,8 @@ mod tests {
         assert_eq!(battle.face(4), Some((1, "Graze")));
         assert_eq!(battle.face(2), None);
         assert!(look.problems().is_empty(), "{:?}", look.problems());
+        // Its dice have pips.
+        assert_eq!(battle.picture_numbers().count(), 0);
 
         let bad = Appearance::parse(
             r#"games = ["g"]
