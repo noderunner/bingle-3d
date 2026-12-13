@@ -992,7 +992,11 @@ A game's own rules and its players' words keep their terms.
   it. **Any entity drawing a skinned model's part is skinned** (a loose part, as
   a warm board or `props::spawn` lays them, gets a rest skeleton of its own, and a model with a
   skin is registered even with no clips): Bevy draws a mesh with joints in its skinned pipeline,
-  and one drawn without a `SkinnedMesh` fails the GPU's validation and quits the client. The
+  and one drawn without a `SkinnedMesh` fails the GPU's validation and quits the client. **A skin
+  whose binding matrices change is marked changed** (`rebind`: Bevy says they changed many times over
+  while the models load): Bevy moves its joints in the GPU's buffer then but sends a still
+  mesh again only when its `SkinnedMesh` changes, and drew it with another skin's joints (long
+  black streaks). The
   board chooses: `choose_standing` (the nearest `MOST_STANDING` on top of
   their stacks; none with *Still pieces*; **among a table's pieces only**, those on the board or
   in a supply, so the showcase's keep the `Stand` it gave them), `play_moments` (a move's `Table::played`, through
