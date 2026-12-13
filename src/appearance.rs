@@ -35,7 +35,10 @@
 //!   thin ring round it of another (where a count that wins is reached). `board.margin`: a wider margin of wood
 //!   round the positions, in their spacing (room for a score kept on it, or for the seats'
 //!   emblems); `board.material`: what the board itself is made of, a material of this file's
-//!   (a slab of stone), in place of the wood the player chose;
+//!   (a slab of stone), in place of the wood the player chose; `board.front = "viewer"`: the
+//!   seat this client plays sits in front of the board, the others round it in the order of
+//!   play, for a board that is nobody's side's (a map), where the first seat does without
+//!   (`seating.rs`);
 //! - `board.on = "areas"` and `board.areas`: a board that is a picture, with an area of any
 //!   outline for each position (a map): the `picture` (a material of this file's), the `size`
 //!   it lies at, the `canvas` its outlines are measured on, and `at.<position id>`, each area's
@@ -262,7 +265,8 @@ use crate::net::api::SeatDef;
 ///   refuse the keys.
 /// - 39: `[track] corner` (2026-12-12): a client that reads only 38 would refuse the key.
 /// - 40: `[banner]` (2026-12-12): a client that reads only 39 would refuse the key.
-pub const FORMAT: u32 = 40;
+/// - 41: `[board] front` (2026-12-13): a client that reads only 40 would refuse the key.
+pub const FORMAT: u32 = 41;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -1856,6 +1860,10 @@ pub struct BoardLook {
     /// their full size ([`crate::crowd::LEASTS`]; `crowd::LEAST` without). Only with
     /// `gather = "crowd"`. Read through [`BoardLook::crowd`].
     pub crowd_least: Option<f32>,
+    /// Which seat sits in front of the board, on the player's side: the first (the default),
+    /// or the one this client plays (`seating.rs`).
+    #[serde(default)]
+    pub front: Front,
 }
 
 /// The widest margin a look may give its board, in the spacing of its positions
@@ -1975,6 +1983,21 @@ impl AreasLook {
         let stand = self.at.get(id)?.stand;
         stand.iter().all(|v| v.is_finite()).then_some(stand)
     }
+}
+
+/// Which seat sits in front of the board, on the player's side, the others round the table
+/// from it in the order of play (`BoardLook::front`, `seating.rs`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Front {
+    /// The first seat, whoever plays: a board whose own orientation is a seat's (a
+    /// chessboard's first rank is the first seat's).
+    #[default]
+    First,
+    /// The seat this client plays (of several, the first; a spectator's, the first seat): a
+    /// board that is nobody's side's (a map that stays the right way up), the seats' places
+    /// turning round it so each player sits in front.
+    Viewer,
 }
 
 /// How a piece passes from one of a game's boards to another (`BoardLook::passage`).

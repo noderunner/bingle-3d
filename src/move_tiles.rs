@@ -32,6 +32,7 @@ use crate::look::{self, MaterialSpec};
 use crate::net::WatchStatus;
 use crate::net::api::Gesture;
 use crate::play::{Choice, Outcome, Stage, Turn};
+use crate::seating::Seating;
 use crate::table::Table;
 
 pub struct MoveTilesPlugin;
@@ -191,9 +192,10 @@ pub fn grid(reach: i32) -> Vec<(Vec2, Vec2)> {
 }
 
 /// A seat's way of facing the board: towards it from its side (`back`, from the board to the
-/// seat) and its right hand, for the seat `i` of `seats`, as trays and bowls place them.
-fn frame(i: usize, seats: usize) -> (f32, Vec2, Vec2) {
-    let turn = TAU * i as f32 / seats.max(1) as f32;
+/// seat) and its right hand, for the seat at `place` round a table of `seats`, as trays and
+/// bowls place them.
+fn frame(place: usize, seats: usize) -> (f32, Vec2, Vec2) {
+    let turn = TAU * place as f32 / seats.max(1) as f32;
     (
         turn,
         Vec2::new(turn.sin(), turn.cos()),
@@ -203,13 +205,19 @@ fn frame(i: usize, seats: usize) -> (f32, Vec2, Vec2) {
 
 /// Where each tile lies (x, z) and how it is turned about the up axis, reading from its holder:
 /// each seat's in a row in front of it, beyond the board's `outline`, and the side's at the
-/// right hand of seat `side_to`, which takes it next. In the order of `Dealt::all`.
-pub fn places(dealt: &Dealt, outline: &[Vec2], side_to: usize) -> Vec<(Vec2, f32)> {
+/// right hand of seat `side_to`, which takes it next, the seats sitting as `seating` says. In
+/// the order of `Dealt::all`.
+pub fn places(
+    dealt: &Dealt,
+    outline: &[Vec2],
+    side_to: usize,
+    seating: Seating,
+) -> Vec<(Vec2, f32)> {
     let seats = dealt.hands.len();
     let reach = |dir: Vec2| outline.iter().fold(0.0f32, |far, p| far.max(p.dot(dir)));
     let mut out = Vec::new();
     for (i, hand) in dealt.hands.iter().enumerate() {
-        let (turn, back, right) = frame(i, seats);
+        let (turn, back, right) = frame(seating.place(i), seats);
         let front = back * (reach(back) + GAP + DEPTH / 2.0);
         let middle = (hand.len() as f32 - 1.0) / 2.0;
         for k in 0..hand.len() {
@@ -218,7 +226,7 @@ pub fn places(dealt: &Dealt, outline: &[Vec2], side_to: usize) -> Vec<(Vec2, f32
         }
     }
     if dealt.side.is_some() {
-        let (turn, _, right) = frame(side_to.min(seats.saturating_sub(1)), seats);
+        let (turn, _, right) = frame(seating.place(side_to.min(seats.saturating_sub(1))), seats);
         out.push((right * (reach(right) + GAP + WIDTH / 2.0), turn));
     }
     out
@@ -338,7 +346,8 @@ fn sync_tiles(
     let lifted = turn.and_then(|t| chosen(t, &tiles_look.choice));
     let mut kit = None;
     let mut seen = Vec::new();
-    for (card, (at, yaw)) in dealt.all().zip(places(&dealt, &edge.0, side_to)) {
+    let seating = Seating::of(table, Some(look));
+    for (card, (at, yaw)) in dealt.all().zip(places(&dealt, &edge.0, side_to, seating)) {
         seen.push(card.id.clone());
         let rest = Transform::from_xyz(at.x, lie, at.y).with_rotation(Quat::from_rotation_y(yaw));
         let up = lifted == Some(card.id.as_str());
@@ -761,7 +770,7 @@ mod tests {
             Vec2::new(half, half),
             Vec2::new(-half, half),
         ];
-        let at = places(&dealt, &outline, 1);
+        let at = places(&dealt, &outline, 1, Seating::first(2));
         assert_eq!(at.len(), 5);
         // The first seat's, on its side (+z), side by side, reading from it.
         let front = half + GAP + DEPTH / 2.0;
@@ -777,7 +786,13 @@ mod tests {
         assert!(at[4].0.x <= -(half + GAP + WIDTH / 2.0) + 1e-6);
         assert!((at[4].1 - TAU / 2.0).abs() < 1e-6);
         // At the first seat's right when it is on impulse.
-        assert!(places(&dealt, &outline, 0)[4].0.x > half);
+        assert!(places(&dealt, &outline, 0, Seating::first(2))[4].0.x > half);
+        // With the second seat in front, its tiles are on the player's side and the first's
+        // across, the side at the second's right when it is on impulse.
+        let second = places(&dealt, &outline, 1, Seating { front: 1, seats: 2 });
+        assert!((second[2].0.y - front).abs() < 1e-6 && second[2].1.abs() < 1e-6);
+        assert!((second[0].0.y + front).abs() < 1e-6);
+        assert!(second[4].0.x > half);
         // The camera frames them all.
         let (front, beside) = reaches(&outline);
         assert!(at.iter().all(|(p, _)| p.y + DEPTH / 2.0 <= front + 1e-6));

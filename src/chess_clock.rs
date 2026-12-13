@@ -28,12 +28,14 @@ use bevy::light::NotShadowCaster;
 use bevy::picking::Pickable;
 use bevy::prelude::*;
 
+use crate::appearance::Appearances;
 use crate::assets;
 use crate::board::{BesideBoard, BoardOutline, BoardWood, Footing};
 use crate::look::{self, MaterialSpec};
 use crate::net::WatchStatus;
 use crate::net::api::{Clock, SeatDef};
 use crate::scene::BloomOn;
+use crate::seating::Seating;
 use crate::table::Table;
 
 pub const MODEL: &str = "models/chess_clock.glb";
@@ -156,12 +158,12 @@ pub fn reach(at: Vec2) -> f32 {
 }
 
 /// How the clock is turned on the table: its front (the model's +z) to the board, so its right
-/// end (+x) is towards the first seat (+z).
+/// end (+x) is towards the seat in front (+z: `seating.rs`).
 pub fn turn() -> Quat {
     Quat::from_rotation_y(-FRAC_PI_2)
 }
 
-/// One end of the clock, as seen from its front: the right is the first seat's.
+/// One end of the clock, as seen from its front: the right is the seat in front's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum End {
     Left,
@@ -176,9 +178,10 @@ impl End {
         }
     }
 
-    /// The end of the seat at this place in the game's order.
-    pub fn of_seat(index: usize) -> End {
-        if index == 0 { End::Right } else { End::Left }
+    /// The end of the seat at this place round the table (`seating::Seating::place`): the one
+    /// in front's at the right.
+    pub fn of_seat(place: usize) -> End {
+        if place == 0 { End::Right } else { End::Left }
     }
 }
 
@@ -452,8 +455,8 @@ fn sync_clock(
 }
 
 /// The end whose time runs in the watched game: the clock's running seat's, while the game is
-/// being played.
-fn running(table: &Table) -> Option<End> {
+/// being played; the seats sit as `seating` says.
+fn running(table: &Table, seating: Seating) -> Option<End> {
     let active = table.state.status == "active" && table.state.impulse_seat.is_some();
     let seat = table
         .timing
@@ -463,27 +466,35 @@ fn running(table: &Table) -> Option<End> {
         .running
         .filter(|_| active)?;
     let index = table.info.seats.iter().position(|s| s.seat == seat)?;
-    Some(End::of_seat(index))
+    Some(End::of_seat(seating.place(index)))
 }
 
-/// The watched game's times, on its clock.
-fn read_table(watch: Res<WatchStatus>, mut clocks: Query<&mut Showing, With<Watched>>) {
+/// The watched game's times, on its clock: each end's the seat's that sits at it.
+fn read_table(
+    watch: Res<WatchStatus>,
+    appearances: Option<Res<Appearances>>,
+    mut clocks: Query<&mut Showing, With<Watched>>,
+) {
     let Some(table) = &watch.table else {
         return;
     };
+    let look = appearances
+        .as_deref()
+        .and_then(|a| a.for_game(&table.info.id));
+    let seating = Seating::of(table, look);
     let now = Instant::now();
-    let left = |index: usize| {
+    let left = |place: usize| {
         table
             .info
             .seats
-            .get(index)
+            .get(seating.index(place))
             .and_then(|s| table.time_left(s.seat, now))
             .unwrap_or(0.0)
     };
     let showing = Showing {
         right: left(0),
         left: left(1),
-        running: running(table),
+        running: running(table, seating),
     };
     for mut shown in &mut clocks {
         shown.set_if_neq(showing);

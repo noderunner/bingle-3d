@@ -40,7 +40,8 @@ pub fn width_at(outline: &[Vec2], z: f32) -> f32 {
 
 /// Where each seat's bowls stand on the table, and how each is turned: beside a board of this
 /// `outline` (on the table, x and z), for seats sitting round the table as
-/// `environment::seat_places` puts them, the first on the player's side (+z). `seats` is how many
+/// `environment::seat_places` puts them, the first place on the player's side (+z), in the order
+/// they sit (which seat sits at each place is `seating.rs`'s). `seats` is how many
 /// bowls each seat has (one at its right hand, or two, at its left and right), each `radius`
 /// across. Each stands by the board's edge on its seat's side, as close beside the board as its
 /// outline lets it there, so a hexagonal board's narrowing near side brings them in.
