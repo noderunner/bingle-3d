@@ -859,7 +859,9 @@ A game's own rules and its players' words keep their terms.
   piece dropped; a stack clicked is taken whole; `lifted` the piece every click moves, where
   its selections do not have it clicked (Courtfall's activated unit), picked up by a click on
   it and lifted over its hex; `clicks_only` a turn where nothing is chosen for the player
-  and a whole move plays itself, a card game's; `enter_all` a whole selection's gestures at
+  and a whole move plays itself, a card game's; `choose_alone` (a look's `[play]
+  choose_alone`) a turn where a selection that is the only one is still the player's to make,
+  only a prefix they choose after being taken for them (`take_forced`, `start_selection`); `enter_all` a whole selection's gestures at
   once, put together by the player in an order of their own; `preview` the position after the
   selections made, as the server's answer has it (`Selections.state`): what its view asks next
   is the panel's words, what it stamps is stamped, and a piece of two sides it turns over is

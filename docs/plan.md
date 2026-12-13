@@ -2887,6 +2887,20 @@ has only the lit line, on the marker's number. The dark marker stays.
 
 - **Not done**: the marker or the lit line moving from one space to the next.
 
+### Nothing chosen for the player where the look says so (2026-12-13)
+
+The client took for the player any choice that every legal selection made (`Turn::take_forced`),
+and so made a selection by itself where there was only one: a lone *Done*, the one enemy an
+ability may name. The move still waited for *Submit*, but the choice itself was never shown.
+The maintainer's rule is that an action is never taken for the player, even where it is the
+only option. A look's `[play] choose_alone = true` (format 44) leaves such a selection for the
+player at the start of each selection: its first choice is a tile on the panel, or *Play* where
+it ends the turn, and the click makes the rest. **What every selection begins with, after which
+the player still chooses**, is taken as before: a click on where, or which of several. It is
+only a prefix the player could not choose differently, and it never makes a selection without
+them. Only where a look asks: in a game of one action a turn (a stone placed, a pass when
+nothing else is legal), the old way saves a click and hides no choice that matters.
+
 ### After that
 
 - The rest of a game: clocks, undo and take-back requests, draw offers, replay by itself and analysis;
