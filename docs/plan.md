@@ -2874,6 +2874,19 @@ the cover: dark on a light die, light on a dark one) and the sides it does not n
   face means from `faces`.
 - A server's look names the pictures among its files, so they are fetched with it.
 
+### The track's next cost lit (2026-12-13)
+
+The marker on a look's track is a shadow round its space, which reads on pale stone and hardly
+on dark: the number in it, what the next step costs, was lined as every other. A look's
+`[track] lit` (format 43) is a paint for that number's line: each number has a second line in
+it, a little brighter than its paint made light (`track::LIT`, `tallies::Rim::bright`: an unlit
+line, so it glows only where the camera blooms), shown in place of its own while the marker
+stands there (`track::mark`, by visibility alone: each line's material is made once; a first
+try that took a line's material off to have it made again in the lit paint drew the old one). A look with no `rim`
+has only the lit line, on the marker's number. The dark marker stays.
+
+- **Not done**: the marker or the lit line moving from one space to the next.
+
 ### After that
 
 - The rest of a game: clocks, undo and take-back requests, draw offers, replay by itself and analysis;

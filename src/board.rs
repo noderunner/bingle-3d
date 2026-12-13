@@ -4992,7 +4992,7 @@ fn lay_track(
     taken: &[(Vec2, Vec2)],
     wood: &Handle<StandardMaterial>,
 ) -> Vec<Vec<Vec2>> {
-    use crate::track::{Row, Space, Track};
+    use crate::track::{LIT, Lit, Number, Row, Space, Track};
     let Some(row) = crate::track::row(
         &kit.edge,
         margin,
@@ -5009,14 +5009,14 @@ fn lay_track(
     let lip = crate::track::lip(&row, tools.look.and_then(|l| l.board.round).unwrap_or(0.0));
     let Row { centres, size } = row;
     let floor = BOARD_HEIGHT - (said.sunk * kit.scale).min(BOARD_HEIGHT * 0.9);
-    let [r, g, b] = said.marker;
+    let srgb = |[r, g, b]: [f32; 3]| Color::srgb(r, g, b);
     let node = commands
         .spawn((
             Name::new("Track"),
             Track {
                 view: said.view.clone(),
                 at: said.at.clone(),
-                marker: Color::srgb(r, g, b),
+                marker: srgb(said.marker),
                 radius: size / 2.0,
                 top: BOARD_HEIGHT,
             },
@@ -5064,26 +5064,38 @@ fn lay_track(
                 let number = commands
                     .spawn((
                         Name::new(format!("Track's number {n}")),
+                        Number(k),
                         Mesh3d(mesh.clone()),
                         MeshMaterial3d(ink.clone()),
                         Transform::from_xyz(centre.x, floor + NUMBER_OVER, centre.y)
                             .with_scale(Vec3::splat(figures)),
-                        ChildOf(root),
+                        ChildOf(node),
                     ))
                     .id();
                 // A line round it in the look's paint, between the floor and the cut, as a
-                // tally's (`tallies::line` gives it its material).
-                if let Some([r, g, b]) = said.rim {
-                    commands.spawn((
+                // tally's (`tallies::line` gives it its material), and one in the paint it is
+                // lit in, brighter, which `track::mark` shows in its place while the marker
+                // stands there.
+                let lines = [
+                    said.rim.map(|p| (srgb(p), 1.0, false)),
+                    said.lit.map(|p| (srgb(p), LIT, true)),
+                ];
+                for (paint, bright, lit) in lines.into_iter().flatten() {
+                    let mut line = commands.spawn((
                         Name::new("Track's rim"),
-                        crate::tallies::Rim {
-                            paint: Color::srgb(r, g, b),
-                        },
-                        Mesh3d(mesh),
+                        crate::tallies::Rim { paint, bright },
+                        Mesh3d(mesh.clone()),
                         Transform::from_xyz(0.0, -NUMBER_OVER / 2.0 / figures, 0.0),
-                        Visibility::default(),
+                        if lit {
+                            Visibility::Hidden
+                        } else {
+                            Visibility::Inherited
+                        },
                         ChildOf(number),
                     ));
+                    if lit {
+                        line.insert(Lit);
+                    }
                 }
             }
             None => {
@@ -5251,6 +5263,7 @@ fn lay_tallies(
                 Name::new("Tally's rim"),
                 crate::tallies::Rim {
                     paint: beside.paint,
+                    bright: 1.0,
                 },
                 Transform::from_xyz(0.0, -NUMBER_OVER / 2.0 / figures, 0.0),
                 Visibility::default(),
@@ -16501,7 +16514,8 @@ tint = [0.7, 0.6, 0.4]
             let look = Appearance::parse(&format!(
                 "{}\n[pieces.mark]\nmodel = \"{}\"\n\n[track]\nview = \"steps\"\n\
                  spaces = \"costs\"\nat = \"marker\"\nend = \"mark\"\nsize = 0.03\n\
-                 gap = 0.005\nsunk = 0.004\nrim = [0.8, 0.8, 0.7]\nmarker = [0.0, 0.0, 0.0]\n",
+                 gap = 0.005\nsunk = 0.004\nrim = [0.8, 0.8, 0.7]\nmarker = [0.0, 0.0, 0.0]\n\
+                 lit = [1.0, 0.7, 0.2]\n",
                 areas::MADE_UP.replace("on = \"areas\"", "on = \"areas\"\nmargin = 3"),
                 look::PIECE_MODEL
             ))
@@ -16527,8 +16541,38 @@ tint = [0.7, 0.6, 0.4]
             assert_eq!(named(&mut app, "Track's mark").len(), 1);
             let mut rims = app
                 .world_mut()
-                .query_filtered::<(), With<crate::tallies::Rim>>();
+                .query_filtered::<(), (With<crate::tallies::Rim>, Without<crate::track::Lit>)>();
             assert_eq!(rims.iter(app.world()).count(), 3);
+            // Each number the track's, by its space, with its own line and its lit one (in the
+            // look's paint, brighter, hidden until the marker stands there: `track::mark`).
+            let mut numbers = app
+                .world_mut()
+                .query::<(&crate::track::Number, &ChildOf, &Children)>();
+            let mut spaces: Vec<usize> = Vec::new();
+            for (number, parent, children) in numbers.iter(app.world()) {
+                assert!(app.world().get::<crate::track::Track>(parent.0).is_some());
+                let lines: Vec<(crate::tallies::Rim, bool)> = children
+                    .iter()
+                    .filter_map(|c| {
+                        let rim = app.world().get::<crate::tallies::Rim>(c)?;
+                        Some((*rim, app.world().get::<crate::track::Lit>(c).is_some()))
+                    })
+                    .collect();
+                let rim = |r: f32, g: f32, b: f32, bright: f32| crate::tallies::Rim {
+                    paint: Color::srgb(r, g, b),
+                    bright,
+                };
+                assert_eq!(
+                    lines,
+                    [
+                        (rim(0.8, 0.8, 0.7, 1.0), false),
+                        (rim(1.0, 0.7, 0.2, crate::track::LIT), true)
+                    ]
+                );
+                spaces.push(number.0);
+            }
+            spaces.sort();
+            assert_eq!(spaces, [0, 1, 2]);
             // The marker's place in each, and the track that knows where the view says it is.
             let mut places = app
                 .world_mut()

@@ -136,7 +136,8 @@
 //!   a marker, a dark beacon in its `marker` paint rising round the space the view says
 //!   (`at`); each space `size` across, `gap` apart and `sunk` deep. What lies beside each seat's
 //!   emblem keeps it clear as far along its side as `[emblems] reach` says. With `corner`, the
-//!   row turns one of the margin's corners in an arc, where one is free.
+//!   row turns one of the margin's corners in an arc, where one is free. With `lit`, the
+//!   number of the space the marker stands in has its line in that paint, made bright.
 //! - `banner`: a banner over the table as the round's phase changes (`banners.rs`): the view's
 //!   key that says the phase (`phase`), and the one that counts the rounds (`round`), and the
 //!   words for each phase, by its value (`phases`); a phase with no words has no banner.
@@ -268,7 +269,8 @@ use crate::net::api::SeatDef;
 /// - 40: `[banner]` (2026-12-12): a client that reads only 39 would refuse the key.
 /// - 41: `[board] front` (2026-12-13): a client that reads only 40 would refuse the key.
 /// - 42: `[battle] pictures` (2026-12-13): a client that reads only 41 would refuse the key.
-pub const FORMAT: u32 = 42;
+/// - 43: `[track] lit` (2026-12-13): a client that reads only 42 would refuse the key.
+pub const FORMAT: u32 = 43;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -1073,6 +1075,10 @@ pub struct TrackLook {
     /// along one side where none is, as without.
     #[serde(default)]
     pub corner: bool,
+    /// The paint the number of the space the marker stands in is lit in (format 43): its line
+    /// (as `rim`'s, there with or without `rim`) in this paint, brighter than the others', so
+    /// what the next step costs stands out. As the others without.
+    pub lit: Option<[f32; 3]>,
 }
 
 /// The largest a track's space may be, and the deepest.
@@ -1114,6 +1120,7 @@ impl TrackLook {
         if !paint(&self.marker)
             || !self.ink.as_ref().is_none_or(paint)
             || !self.rim.as_ref().is_none_or(paint)
+            || !self.lit.as_ref().is_none_or(paint)
         {
             out.push("track: a paint's parts from 0 to 1".into());
         }
@@ -5385,6 +5392,7 @@ mod tests {
             rim = [0.8, 0.77, 0.68]
             marker = [0.0, 0.0, 0.0]
             corner = true
+            lit = [1.0, 0.7, 0.2]
             "#,
         )
         .unwrap();
@@ -5402,6 +5410,7 @@ mod tests {
         );
         assert_eq!((track.size, track.gap, track.sunk), (0.033, 0.006, 0.005));
         assert_eq!(track.end.as_deref(), Some("end"));
+        assert_eq!(track.lit, Some([1.0, 0.7, 0.2]));
         let wrong = Appearance::parse(
             r#"
             games = ["g"]
@@ -5419,11 +5428,12 @@ mod tests {
             size = 0.0
             gap = -0.01
             sunk = 0.5
-            marker = [2.0, 0.0, 0.0]
+            marker = [0.0, 0.0, 0.0]
+            lit = [1.0, 1.5, 0.0]
             "#,
         )
         .unwrap();
-        // Along one side unless the look says.
+        // Along one side unless the look says. The paint that is wrong is the lit number's.
         assert!(!wrong.track.as_ref().unwrap().corner);
         let problems = wrong.problems();
         for said in [

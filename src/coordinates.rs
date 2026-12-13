@@ -362,10 +362,11 @@ pub fn grown(cover: &[u8], width: usize, height: usize, reach: usize) -> Vec<u8>
 
 /// What a rim is drawn with (`rim_image`): flat, whatever light falls there, in `paint` made
 /// as light as its hue goes (its strongest part full, the others in proportion, as a seat's
-/// light is: `highlight::Beacon::light`), so a dark paint's line reads as well as a pale one's.
-pub fn rim(image: Handle<Image>, paint: Color) -> StandardMaterial {
+/// light is: `highlight::Beacon::light`), so a dark paint's line reads as well as a pale one's;
+/// `bright` times that, where more than 1 glows on a camera that blooms.
+pub fn rim(image: Handle<Image>, paint: Color, bright: f32) -> StandardMaterial {
     let c = paint.to_linear();
-    let most = c.red.max(c.green).max(c.blue).max(1e-3);
+    let most = c.red.max(c.green).max(c.blue).max(1e-3) / bright;
     StandardMaterial {
         base_color: Color::linear_rgb(c.red / most, c.green / most, c.blue / most),
         base_color_texture: Some(image),
@@ -547,11 +548,15 @@ mod tests {
             }
         }
         // Drawn flat, whatever light falls there, in the paint's hue at its lightest.
-        let drawn = rim(Handle::default(), Color::linear_rgb(0.1, 0.4, 0.2));
+        let drawn = rim(Handle::default(), Color::linear_rgb(0.1, 0.4, 0.2), 1.0);
         assert!(drawn.unlit);
         let light = drawn.base_color.to_linear();
         assert!((light.green - 1.0).abs() < 1e-6, "{light:?}");
         assert!((light.red - 0.25).abs() < 1e-6 && (light.blue - 0.5).abs() < 1e-6);
+        // Brighter by as much as it is asked, its hue the same.
+        let bright = rim(Handle::default(), Color::linear_rgb(0.1, 0.4, 0.2), 2.0);
+        let light = bright.base_color.to_linear();
+        assert!((light.green - 2.0).abs() < 1e-6 && (light.red - 0.5).abs() < 1e-6);
     }
 
     #[test]
