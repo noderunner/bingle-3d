@@ -90,10 +90,14 @@ pub struct Cut(pub u32);
 /// A line round a tally's number, in its seat's paint made light, so that a dark cut reads
 /// on a dark board: a child of the [`Tally`], lying just under its cut, drawn with the same mesh in the
 /// glyphs' rims (`coordinates::rim_image`). The board lays it where the look says `rim`;
-/// `line` gives it its material and `count` its number's mesh.
+/// `line` gives it its material and `count` its number's mesh. A track's lit number has one
+/// too (`track.rs`), brighter.
 #[derive(Component, Debug, Clone, Copy, PartialEq)]
 pub struct Rim {
     pub paint: Color,
+    /// How bright it is against its paint made light (`coordinates::rim`): 1 for a line as
+    /// every number's, more for one that glows where the camera blooms.
+    pub bright: f32,
 }
 
 /// A number's figures set as type is, from where they begin: each one's glyph of the
@@ -338,7 +342,7 @@ fn line(
     mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut atlas: Local<Option<Handle<Image>>>,
-    mut made: Local<Vec<(Color, Handle<StandardMaterial>)>>,
+    mut made: Local<Vec<(Rim, Handle<StandardMaterial>)>>,
     rims: Query<(Entity, &Rim), Without<MeshMaterial3d<StandardMaterial>>>,
 ) {
     for (entity, rim) in &rims {
@@ -349,11 +353,11 @@ fn line(
             *atlas = Some(images.add(image));
         }
         let Some(image) = atlas.clone() else { return };
-        let material = match made.iter().find(|(paint, _)| *paint == rim.paint) {
+        let material = match made.iter().find(|(made, _)| made == rim) {
             Some((_, material)) => material.clone(),
             None => {
-                let material = materials.add(coordinates::rim(image, rim.paint));
-                made.push((rim.paint, material.clone()));
+                let material = materials.add(coordinates::rim(image, rim.paint, rim.bright));
+                made.push((*rim, material.clone()));
                 material
             }
         };
@@ -894,7 +898,10 @@ mod tests {
                     counter: "coins".into(),
                 })
                 .id();
-            let rim = app.world_mut().spawn((Rim { paint }, ChildOf(tally))).id();
+            let rim = app
+                .world_mut()
+                .spawn((Rim { paint, bright: 1.0 }, ChildOf(tally)))
+                .id();
             (tally, rim)
         };
         let (mine, my_rim) = numbered(&mut app, 1, green);
@@ -917,7 +924,7 @@ mod tests {
         let drawn = materials.get(&material(&app, my_rim)).unwrap();
         assert_eq!(
             drawn.base_color,
-            coordinates::rim(default(), green).base_color
+            coordinates::rim(default(), green, 1.0).base_color
         );
         assert!(drawn.unlit && drawn.alpha_mode == AlphaMode::Blend);
         let images = app.world().resource::<Assets<Image>>();

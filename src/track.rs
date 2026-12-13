@@ -3,7 +3,8 @@
 //! step costs), the number engraved on the space's floor, and one more past the last with a
 //! piece lying in it (the end). A marker stands in the space the view says: a shadow of a
 //! seat's light in the look's paint (`highlight::Beacon`, dark), round the space and rising from
-//! it. Nothing of it takes a click.
+//! it, and where the look says `lit`, the number there has a line in that paint, bright, in
+//! place of its own: what the next step costs. Nothing of it takes a click.
 //!
 //! Where the row lies (`row`) is plain arithmetic with no game in it: along a side of the
 //! margin, in the longest stretch the seats' emblems and what lies beside them leave free
@@ -17,6 +18,7 @@ use bevy::prelude::*;
 
 use crate::highlight::Beacon;
 use crate::net::WatchStatus;
+use crate::tallies::Rim;
 
 pub struct TrackPlugin;
 
@@ -42,6 +44,22 @@ pub struct Track {
 /// its middle on the table.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Space(pub usize);
+
+/// The number engraved in one of a track's spaces, by the space's place in the row: a child of
+/// its [`Track`], with the lines round it ([`Rim`]) as its children where the look has them:
+/// its own, and one [`Lit`], shown in its place while the marker stands there.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Number(pub usize);
+
+/// The line round a track's number that is shown only while the marker stands in its space, in
+/// the look's `lit` paint, brighter than the others ([`LIT`]).
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Lit;
+
+/// How much brighter a lit number's line is than the paint it is in made light
+/// (`coordinates::rim`): enough to glow a little where the camera blooms.
+pub const LIT: f32 = 1.6;
+const _: () = assert!(LIT > 1.0, "brighter than the others");
 
 /// Where a track's spaces lie: each one's middle on the table, in order, and how wide each is.
 #[derive(Debug, Clone, PartialEq)]
@@ -496,6 +514,8 @@ fn mark(
     watch: Res<WatchStatus>,
     tracks: Query<(&Track, &Children)>,
     spaces: Query<(Entity, &Space, Has<Beacon>)>,
+    numbers: Query<(&Number, &Children)>,
+    mut rims: Query<(Has<Lit>, &mut Visibility), With<Rim>>,
 ) {
     let Some(table) = watch.table.as_ref() else {
         return;
@@ -520,6 +540,21 @@ fn mark(
                     commands.entity(entity).remove::<Beacon>();
                 }
                 _ => {}
+            }
+        }
+        // Each number's lit line shown in place of its own while the marker stands there.
+        for (number, lines) in children.iter().filter_map(|c| numbers.get(c).ok()) {
+            let here = at == Some(number.0);
+            let lit_here = here && lines.iter().any(|l| rims.get(l).is_ok_and(|(lit, _)| lit));
+            for line in lines.iter() {
+                if let Ok((lit, mut shown)) = rims.get_mut(line) {
+                    let show = if lit { here } else { !lit_here };
+                    shown.set_if_neq(if show {
+                        Visibility::Inherited
+                    } else {
+                        Visibility::Hidden
+                    });
+                }
             }
         }
     }
@@ -750,15 +785,17 @@ mod tests {
         }
     }
 
+    /// A table whose position's view is `view`.
+    fn table(view: serde_json::Value) -> crate::table::Table {
+        let mut opened = crate::net::tests::opened();
+        opened.state.state =
+            serde_json::from_value(serde_json::json!({"cells": {}, "ext": {"view": view}}))
+                .unwrap();
+        crate::table::Table::new(opened)
+    }
+
     #[test]
     fn the_marker_stands_in_the_space_the_view_says_and_moves_with_it() {
-        let table_with_view = |view: serde_json::Value| {
-            let mut opened = crate::net::tests::opened();
-            opened.state.state =
-                serde_json::from_value(serde_json::json!({"cells": {}, "ext": {"view": view}}))
-                    .unwrap();
-            crate::table::Table::new(opened)
-        };
         let mut app = App::new();
         app.add_plugins(TrackPlugin);
         let track = app
@@ -775,7 +812,7 @@ mod tests {
             .map(|k| app.world_mut().spawn((Space(k), ChildOf(track))).id())
             .collect();
         let at = |app: &mut App, n: i64| {
-            app.world_mut().resource_mut::<WatchStatus>().table = Some(table_with_view(
+            app.world_mut().resource_mut::<WatchStatus>().table = Some(table(
                 serde_json::json!({"steps": {"track": [5, 6, 7], "marker": n}}),
             ));
             app.update();
@@ -793,5 +830,83 @@ mod tests {
         assert!(shown[..3].iter().all(Option::is_none) && shown[3].is_some());
         // Past the row: none.
         assert!(at(&mut app, 7).iter().all(Option::is_none));
+    }
+
+    #[test]
+    fn the_number_in_the_markers_space_has_its_lit_line_shown_in_place_of_its_own() {
+        let mut app = App::new();
+        app.add_plugins(TrackPlugin);
+        let rim = |lit: bool| Rim {
+            paint: Color::WHITE,
+            bright: if lit { LIT } else { 1.0 },
+        };
+        // Three numbers, each with the lines `lines` says (lit or not), and the space past
+        // them, which has none.
+        let track = |app: &mut App, lines: &[bool]| {
+            let track = app
+                .world_mut()
+                .spawn(Track {
+                    view: "steps".into(),
+                    at: "marker".into(),
+                    marker: Color::BLACK,
+                    radius: 0.015,
+                    top: 0.03,
+                })
+                .id();
+            (0..3)
+                .map(|k| {
+                    let number = app.world_mut().spawn((Number(k), ChildOf(track))).id();
+                    lines
+                        .iter()
+                        .map(|&lit| {
+                            let mut line = app.world_mut().spawn((
+                                rim(lit),
+                                Visibility::Inherited,
+                                ChildOf(number),
+                            ));
+                            if lit {
+                                line.insert(Lit);
+                            }
+                            line.id()
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .collect::<Vec<_>>()
+        };
+        let both = track(&mut app, &[false, true]);
+        let lit_only = track(&mut app, &[true]);
+        let own_only = track(&mut app, &[false]);
+        let at = |app: &mut App, n: i64| {
+            app.world_mut().resource_mut::<WatchStatus>().table = Some(table(
+                serde_json::json!({"steps": {"track": [5, 6, 7], "marker": n}}),
+            ));
+            app.update();
+            let world = app.world();
+            let shown = |numbers: &[Vec<Entity>]| {
+                numbers
+                    .iter()
+                    .map(|lines| {
+                        lines
+                            .iter()
+                            .map(|l| world.get::<Visibility>(*l) != Some(&Visibility::Hidden))
+                            .collect::<Vec<_>>()
+                    })
+                    .collect::<Vec<_>>()
+            };
+            (shown(&both), shown(&lit_only), shown(&own_only))
+        };
+        // The marker on the second: its lit line in place of its own; with no line of their
+        // own, the others have none; with no lit line, each keeps its own.
+        let (b, l, o) = at(&mut app, 1);
+        assert_eq!(b, [[true, false], [false, true], [true, false]]);
+        assert_eq!(l, [[false], [true], [false]]);
+        assert_eq!(o, [[true], [true], [true]]);
+        // On past the numbers: none lit.
+        let (b, l, _) = at(&mut app, 3);
+        assert_eq!(b, [[true, false]; 3]);
+        assert_eq!(l, [[false]; 3]);
+        // Back to the first.
+        let (b, _, _) = at(&mut app, 0);
+        assert_eq!(b, [[false, true], [true, false], [true, false]]);
     }
 }
