@@ -270,7 +270,8 @@ use crate::net::api::SeatDef;
 /// - 41: `[board] front` (2026-12-13): a client that reads only 40 would refuse the key.
 /// - 42: `[battle] pictures` (2026-12-13): a client that reads only 41 would refuse the key.
 /// - 43: `[track] lit` (2026-12-13): a client that reads only 42 would refuse the key.
-pub const FORMAT: u32 = 43;
+/// - 44: `[play] choose_alone` (2026-12-13): a client that reads only 43 would refuse the key.
+pub const FORMAT: u32 = 44;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -1465,7 +1466,8 @@ pub struct EnvironmentLook {
 /// the selection's `action`), as they are when the player lights the legal moves (`L`); and
 /// whether the positions are lit whenever a click on one is all the turn can go on by
 /// (`asked`: a game that asks for an area after an action, never one whose every turn is a
-/// click on the board).
+/// click on the board); and whether every selection is the player's to make, even where it is
+/// the only one (`choose_alone`, format 44: `Turn::choose_alone`).
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PlayLook {
@@ -1473,6 +1475,8 @@ pub struct PlayLook {
     pub lit: Vec<String>,
     #[serde(default)]
     pub asked: bool,
+    #[serde(default)]
+    pub choose_alone: bool,
 }
 
 /// A card game's table as this file lays it out: its piles, the choices clicks on them make,
@@ -4608,6 +4612,8 @@ mod tests {
         assert_eq!(a.play.lit, ["remove"]);
         assert!(!a.play.asked);
         let asked = Appearance::parse("games = [\"t\"]\n[play]\nasked = true\n").unwrap();
+        let alone = Appearance::parse("games = [\"t\"]\n[play]\nchoose_alone = true\n").unwrap();
+        assert!(alone.play.choose_alone && !asked.play.choose_alone);
         assert!(asked.play.asked && asked.play.lit.is_empty());
         assert!(Appearance::parse("games = [\"t\"]\n[play]\nglow = [\"remove\"]\n").is_err());
     }
