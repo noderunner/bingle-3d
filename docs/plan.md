@@ -2991,8 +2991,9 @@ game whose look has none.
   until the game's board's near corners lie between the game's panel and the column
   (`camera::Room`, `OrbitCamera::framing`), so nothing at the board's edges (a seat's emblem,
   what lies by it, a track) is under either; it follows the room while the player has not
-  moved the camera. A battle's card along the window's top keeps to the same room. Without a
-  status board, framing is as it was.
+  moved the camera. A battle's card along the window's top, and what is spread over the window
+  (a choice's wheels, a pile looked at), keep to the same room. Without a status board, all is
+  as it was.
 - **A plaque for each seat** in the order they sit (`Seating`): the seat's emblem in a medallion
   whose glow is in its paint, its label, its player (a bot's name too; "YOU" on the player's
   own), the view's counters the look names as figures, slots or a meter, the first player's

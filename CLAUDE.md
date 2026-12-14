@@ -325,7 +325,8 @@ A game's own rules and its players' words keep their terms.
   share a line, `figures_spacing`; the heading's type smaller where its words would reach its
   plate's ends, `heading_type`); its pictures are made at twice that. While it shows, the
   camera frames the game's board in the room between the game's panel and the column, and a
-  battle's card keeps to that room (`camera::Room`, which only it sets: `leave_room`).
+  battle's card and what is spread over the window keep to that room (`camera::Room`, which
+  only it sets: `leave_room`).
   `sheet`, `Watcher`, `fit`, `plaque_height`, `board_height`, `player_shown`, `shortened`,
   `figures_spacing`, `heading_type`, `pop`, `rise` and `slide` have no Bevy systems in them.
 - `src/escape_menu.rs`: the menu Esc opens over a game or the main screen (resume, back to the
