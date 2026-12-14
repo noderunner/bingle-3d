@@ -18,8 +18,8 @@ use bevy::light::{NotShadowCaster, NotShadowReceiver};
 use bevy::picking::Pickable;
 use bevy::prelude::*;
 
-use crate::appearance::Appearances;
-use crate::board::{CELL_SCALE, CellShape, Footing, Layout, Surface};
+use crate::appearance::{Appearances, AreasLook};
+use crate::board::{CELL_SCALE, CellShape, Footing, Layout, PICTURE_LIFT, Surface};
 use crate::counts;
 use crate::highlight::{self, Outline, Trace};
 use crate::look;
@@ -37,17 +37,48 @@ impl Plugin for LastMovePlugin {
     }
 }
 
-/// How far a started square's ring goes towards black, and every other towards white.
+/// How far a started square's ring goes towards black, and every other towards white. A line on
+/// a picture's areas as thin as its ink (`bands`) goes half as far towards black: as dark as a
+/// band is, so thin a line would read as the ink itself, not as the seat's paint.
 const DARKER: f32 = 0.4;
+const LINE_DARKER: f32 = 0.2;
 const LIGHTER: f32 = 0.35;
 
 /// How much of a square's own wood shows through its tint.
 const SEEN: f32 = 0.72;
 
-/// How wide the band round an area of the last move is, in metres, and how far over the area's
-/// top it lies (over its light's ring, `highlight.rs`).
+/// How wide the band round an area of the last move is, in metres, where the look does not say
+/// how wide its picture's lines between areas are (`AreasLook::line`), and how far over the
+/// area's light's ring it lies (`highlight.rs`).
 const AREA_BAND: f32 = 0.012;
 const AREA_LIFT: f32 = 0.0004;
+
+/// Where the look says how wide the picture's line between two areas is, the band is as wide
+/// and lies on that line, the line taking the seat's paint: in two halves, its outer one beyond
+/// the area's outline, its inner one within it. It lies `LINE_LIFT` over what the area shows
+/// (the picture, or a plate of its own), under the area's top: raised as far as a band of its
+/// own width is, it would be seen beside the line from any angle but straight down. An inner
+/// half lies `AREA_STEP` over an outer one, and an end's over a start's: where two areas of the
+/// move share a side, each one's inner half covers the other's outer half, so the line is split
+/// down its middle between their shades; and no two halves in different shades ever lie at one
+/// height, where they would flicker as they fought.
+const LINE_LIFT: f32 = 0.00005;
+const AREA_STEP: f32 = 0.00002;
+
+/// The bands round an area of the last move whose `top` is that high over its entity, and what
+/// it shows (the picture, or a plate of its own) `shown` high: each from how far in from its
+/// outline to how far (out, where less than nothing), and how high over its entity. One of its
+/// own width drawn in from its edge, over its top and its light's ring; or, where the picture's
+/// line is `line` wide, two halves of one as wide lying on the line (`LINE_LIFT`, `AREA_STEP`).
+fn bands(line: Option<f32>, started: bool, top: f32, shown: f32) -> Vec<(f32, f32, f32)> {
+    let on = |inner: bool| {
+        shown + LINE_LIFT + AREA_STEP * f32::from(2 * u8::from(inner) + u8::from(!started))
+    };
+    match line {
+        None => vec![(0.0, AREA_BAND, top + highlight::RING_LIFT + AREA_LIFT)],
+        Some(width) => vec![(-width / 2.0, 0.0, on(false)), (0.0, width / 2.0, on(true))],
+    }
+}
 
 /// A tint or ring on a square of the last move.
 #[derive(Component)]
@@ -69,10 +100,15 @@ struct Made {
 
 /// A seat's paint in the shade of a square: darker where a piece started, lighter elsewhere.
 pub fn shade(paint: Color, started: bool) -> Color {
+    shade_by(paint, started, DARKER)
+}
+
+/// The same, `darker` of the way towards black where a piece started.
+fn shade_by(paint: Color, started: bool, darker: f32) -> Color {
     let c = paint.to_srgba();
     let towards = |v: f32| {
         if started {
-            v * (1.0 - DARKER)
+            v * (1.0 - darker)
         } else {
             v + (1.0 - v) * LIGHTER
         }
@@ -134,6 +170,8 @@ fn show(
     // area a band round its edge, each of its parts (an island) its own.
     let (mark, tinted) = match Surface::of(&table.info.board, look) {
         Surface::Areas => {
+            let pictured = look.and_then(|l| l.board.areas());
+            let line = pictured.and_then(AreasLook::line_width);
             for (area, spot, outline) in &areas {
                 let Some((_, started)) = marks.squares.iter().find(|(s, _)| *s == spot.0) else {
                     continue;
@@ -141,7 +179,8 @@ fn show(
                 if outline.trace != Trace::Area {
                     continue;
                 }
-                let c = shade(paint, *started).to_srgba();
+                let darker = if line.is_some() { LINE_DARKER } else { DARKER };
+                let c = shade_by(paint, *started, darker).to_srgba();
                 let material = made
                     .paints
                     .entry((
@@ -157,21 +196,29 @@ fn show(
                         })
                     })
                     .clone();
-                drawn.things.push(
-                    commands
-                        .spawn((
-                            Name::new(format!("Last move {}", spot.0)),
-                            Ring,
-                            Mesh3d(meshes.add(highlight::area_band(outline, AREA_BAND))),
-                            MeshMaterial3d(material),
-                            Transform::from_xyz(0.0, AREA_LIFT, 0.0),
-                            NotShadowCaster,
-                            NotShadowReceiver,
-                            Pickable::IGNORE,
-                            ChildOf(area),
-                        ))
-                        .id(),
-                );
+                // What the area shows: the picture, a little over its entity, or a plate of
+                // its own at its top (`board.rs`).
+                let plate = pictured
+                    .and_then(|p| p.at.get(&spot.0))
+                    .is_some_and(|a| a.plate.is_some());
+                let shown = if plate { outline.top } else { PICTURE_LIFT };
+                for (from, to, y) in bands(line, *started, outline.top, shown) {
+                    drawn.things.push(
+                        commands
+                            .spawn((
+                                Name::new(format!("Last move {}", spot.0)),
+                                Ring,
+                                Mesh3d(meshes.add(highlight::area_band(outline, from, to, y))),
+                                MeshMaterial3d(material.clone()),
+                                Transform::default(),
+                                NotShadowCaster,
+                                NotShadowReceiver,
+                                Pickable::IGNORE,
+                                ChildOf(area),
+                            ))
+                            .id(),
+                    );
+                }
             }
             return;
         }
@@ -243,5 +290,72 @@ mod tests {
         }
         // The same hue: blue stays the largest part of either.
         assert!(dark.blue > dark.red && light.blue > light.red);
+        // A line as thin as a picture's ink is darker where a piece started, but less dark.
+        let line = shade_by(purple, true, LINE_DARKER).to_srgba();
+        assert!(dark.blue < line.blue && line.blue < p.blue);
+        assert_eq!(shade_by(purple, false, LINE_DARKER), shade(purple, false));
+    }
+
+    #[test]
+    fn an_areas_band_lies_on_the_pictures_line_as_wide_as_the_look_says_it_is() {
+        use crate::appearance::Appearance;
+        let line_of = |text: &str| {
+            Appearance::parse(text)
+                .unwrap()
+                .board
+                .areas()
+                .and_then(AreasLook::line_width)
+        };
+        // An area's top, and the picture under it.
+        let (top, shown) = (0.0003, 0.0001);
+        // Without the line's width, one band of its own, drawn in from the area's edge over its
+        // top and its light's ring, as it always was.
+        let unsaid = line_of(crate::areas::MADE_UP);
+        for started in [true, false] {
+            assert_eq!(
+                bands(unsaid, started, top, shown),
+                [(0.0, AREA_BAND, top + highlight::RING_LIFT + AREA_LIFT)]
+            );
+        }
+        // With it (0.015 of the made-up canvas's units, 1.5 mm on the table), as wide as the
+        // line and centred on the outline, where the picture draws it.
+        let line = line_of(
+            &crate::areas::MADE_UP.replace("canvas = [8, 8]", "canvas = [8, 8]\nline = 0.015"),
+        );
+        let width = line.unwrap();
+        assert!((width - 0.0015).abs() < 1e-7);
+        let (start, end) = (
+            bands(line, true, top, shown),
+            bands(line, false, top, shown),
+        );
+        for halves in [&start, &end] {
+            let [outer, inner] = halves[..] else {
+                panic!("two halves: {halves:?}");
+            };
+            assert_eq!(
+                (outer.0, outer.1, inner.0, inner.1),
+                (-width / 2.0, 0.0, 0.0, width / 2.0)
+            );
+        }
+        // On the picture, under the area's top: seen from the camera's usual height (41 degrees
+        // off straight down), beside the line by less than a tenth of its width.
+        let heights: Vec<f32> = start.iter().chain(&end).map(|b| b.2).collect();
+        for (i, a) in heights.iter().enumerate() {
+            assert!(*a > shown && *a < top, "{heights:?}");
+            assert!((a - shown) * 41f32.to_radians().tan() < width / 10.0);
+            // No two halves at one height.
+            for b in &heights[i + 1..] {
+                assert!((a - b).abs() >= AREA_STEP * 0.99, "{heights:?}");
+            }
+        }
+        // Where a start and an end share a side, each one's inner half lies over the other's
+        // outer half.
+        assert!(start[1].2 > end[0].2 && end[1].2 > start[0].2);
+        // An area drawn as a plate of its own has its band on the plate.
+        assert!(
+            bands(line, true, top, top)
+                .iter()
+                .all(|b| b.2 > top && b.2 < top + highlight::RING_LIFT)
+        );
     }
 }

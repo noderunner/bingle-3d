@@ -257,7 +257,7 @@ const POINT_RAISE: f32 = 0.0003;
 const AREAS_MARGIN: f32 = 0.45;
 /// How far over the slab a picture board's picture lies: under its areas, which are where a
 /// cell's top would be.
-const PICTURE_LIFT: f32 = 0.0001;
+pub(crate) const PICTURE_LIFT: f32 = 0.0001;
 /// A portal opening on a point: a disc this far out from it, in pitches, as wide as a stone.
 const PORTAL_ON_POINT: f32 = 0.4;
 

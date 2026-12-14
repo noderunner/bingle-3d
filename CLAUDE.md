@@ -219,8 +219,10 @@ A game's own rules and its players' words keep their terms.
   (`ext.log`, whose entries count selections, else `ext.events`), and `moves::told_since` what
   the others did since the viewer's last (the game panel's *Since your move*).
   `src/last_move.rs`: each of those squares tinted in the seat's paint (a ring on a board of
-  points, a band round an area's outline on a picture's areas: `highlight::area_band`), darker
-  where a piece started and lighter elsewhere (`shade`). Nothing numbers a move.
+  points, a band round an area's outline on a picture's areas: `highlight::area_band`; where
+  the look says how wide the picture's line between areas is, as wide and lying on that line,
+  just over the picture, so it is not seen beside it: `bands`), darker where a piece started
+  (such a line half as dark) and lighter elsewhere (`shade`). Nothing numbers a move.
   `src/travel.rs`: another seat's piece moved, carried across from where it stood
   (`carried`, from the event's `Played`, which the table gives its seat and impulse;
   `board::carry_moved` lays the copy, `Traveller`), the model it joined unseen until it lands.
@@ -521,7 +523,9 @@ A game's own rules and its players' words keep their terms.
   and a mark of `[board.marks]` with a material and a thin ring of its own; and a board that is a picture with an
   area for each position (`[board] on = "areas"`, `[board.areas]`, format 7; `areas.rs`), lying sunk in a hollow of
   the slab where the look says (`[board.areas] sunk`, format 33: the picture, its areas and their pieces lower, a
-  position with no area still on the top, `Kit::raised`); and the pieces at one
+  position with no area still on the top, `Kit::raised`), and how wide the picture's line between
+  two areas is (`[board.areas] line`, format 45, in the canvas's units: the last move's band lies
+  on it, as wide); and the pieces at one
   position side by side in place of a stack (`[board] gather = "crowd"`, `crowd_least`, format 8;
   `BoardLook::crowd`, `crowd.rs`); and a board of words before each seat (`[seat_boards]`,
   format 9; `seat_boards.rs`). A file is for the games that mean the same by a piece's id.

@@ -2946,6 +2946,33 @@ already replaced it. Now:
   the start; a player who zoomed in has touched the camera, and it would fight them); a sound
   as a carried piece lands.
 
+### The last move's band as thin as the map's ink (2026-12-13)
+
+The maintainer, after playing again: the bands round the areas of the last move should be no
+thicker than the map's black lines between areas. They were 12 mm wide, drawn in from each
+area's outline. The client cannot know how wide a picture's lines are, so a look says it:
+`[board.areas] line` (format 45), the width of the line the picture draws between two areas, in
+the canvas's units, as its outlines are. Where it says, the band is that wide and lies on that
+line, the line taking the seat's paint, darker round where pieces left and lighter round where
+they went (`last_move::bands`). Without it the band is as it was.
+
+- **On the line, not beside it**: the band lies 0.05 mm over the picture (or over a plate an
+  area is drawn as), under the area's top. Raised over the top and its light's ring, as the wide
+  band was, it floated almost a millimetre over the picture and was seen beside the line, by
+  about its own width, from the camera's usual angle.
+- **Two areas of the move that share a side split the line between them**: the band is in two
+  halves either side of the outline, each inner half over the outer halves, an end's over a
+  start's, so each area's shade shows on its own side and no two halves in different shades lie
+  at one height to flicker.
+- **A line where pieces left is half as dark** (20% towards black, not 40%): so thin a line in
+  the wide band's darker shade read as the ink itself from the camera's usual distance, not as
+  the seat's paint; the lighter shade, where they went, is as it was.
+- **Chosen with pictures over a band beside the line**, inside the area: that one left the black
+  line between two lines of paint, as thick again as the ink altogether. On a coast, whose ink is
+  thicker, the band lies in the middle of it, black on either side.
+- **Not done**: a width for coasts of their own (the band is the line between areas' width
+  everywhere, so never thicker than the ink).
+
 ### After that
 
 - The rest of a game: clocks, undo and take-back requests, draw offers, replay by itself and analysis;
