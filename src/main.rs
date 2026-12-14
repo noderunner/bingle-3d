@@ -60,6 +60,7 @@ mod history;
 mod hud;
 mod inscriptions;
 mod kept_pictures;
+mod key_bindings;
 mod link;
 mod link_channel;
 mod link_handler;
@@ -319,7 +320,6 @@ fn main() -> AppExit {
             },
             textures::TexturesPlugin,
             appearance::AppearancePlugin,
-            wood_choice::WoodChoicePlugin,
             coordinates::CoordinatesPlugin,
             toggles::TogglesPlugin,
             // The screen before the main one.
@@ -371,9 +371,7 @@ fn main() -> AppExit {
                 global_chat::GlobalChatPlugin {
                     open: opts.global_chat,
                 },
-                friends::FriendsPlugin {
-                    open: opts.friends || opts.talk.is_some() || opts.call.is_some(),
-                },
+                friends::FriendsPlugin,
                 direct_messages::DirectMessagesPlugin {
                     talk: opts.talk.clone(),
                 },
@@ -435,7 +433,12 @@ fn main() -> AppExit {
                     on: !opts.no_audio_devices,
                 },
             ),
-            escape_menu::EscapeMenuPlugin,
+            escape_menu::EscapeMenuPlugin {
+                start:
+                    opts.menu
+                        .or((opts.friends || opts.talk.is_some())
+                            .then_some(escape_menu::Page::Friends)),
+            },
             (
                 play::PlayPlugin,
                 drag::DragPlugin,

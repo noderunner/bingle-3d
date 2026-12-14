@@ -1,46 +1,34 @@
-//! Buttons and keys that turn parts of the table on and off, at the bottom right above the woods:
-//! a stopgap until the interface has a place for settings like these.
+//! What turns parts of the table on and off: a key each, and a row each of the escape menu's
+//! *Game Options* (`escape_menu.rs`). Neither is kept for the next run.
 //!
 //! - Coordinates (C): the board's coordinates, engraved along its edges (`coordinates.rs`).
 //! - Legal moves (L): lighting every position a click would be taken on (`board.rs`). Off by
 //!   default: at the start of a game every position is one, and the whole board lights up.
 
 use bevy::input_focus::InputFocus;
-use bevy::picking::Pickable;
-use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
-use bevy::ui_widgets::{Activate, Button, observe};
 
 use crate::board::ShowLegalMoves;
-use crate::browser::colors;
 use crate::coordinates::ShowCoordinates;
-use crate::fonts::UiFonts;
 
 pub struct TogglesPlugin;
 
 impl Plugin for TogglesPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, spawn_buttons)
-            .add_systems(Update, (toggle_with_keys, color_buttons).chain());
+        app.add_systems(Update, toggle_with_keys);
     }
 }
 
-/// What a button or key turns on and off.
-#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
-enum Toggle {
+/// What a key or a row turns on and off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Toggle {
     Coordinates,
     LegalMoves,
 }
 
 impl Toggle {
-    const ALL: [Toggle; 2] = [Toggle::LegalMoves, Toggle::Coordinates];
-
-    fn label(self) -> &'static str {
-        match self {
-            Toggle::Coordinates => "Coordinates",
-            Toggle::LegalMoves => "Legal moves",
-        }
-    }
+    /// In the order the menu shows them.
+    pub const ALL: [Toggle; 2] = [Toggle::Coordinates, Toggle::LegalMoves];
 
     fn key(self) -> KeyCode {
         match self {
@@ -48,104 +36,78 @@ impl Toggle {
             Toggle::LegalMoves => KeyCode::KeyL,
         }
     }
+
+    /// The menu's row, with its key and whether it is on: "Coordinates (C): On".
+    pub fn row(self, on: bool) -> String {
+        let (name, key) = match self {
+            Toggle::Coordinates => ("Coordinates", "C"),
+            Toggle::LegalMoves => ("Legal moves", "L"),
+        };
+        format!("{name} ({key}): {}", if on { "On" } else { "Off" })
+    }
 }
 
 /// The settings the toggles turn on and off, as one system parameter.
 #[derive(bevy::ecs::system::SystemParam)]
-struct Settings<'w> {
+pub struct Toggles<'w> {
     coordinates: ResMut<'w, ShowCoordinates>,
     legal_moves: ResMut<'w, ShowLegalMoves>,
 }
 
-impl Settings<'_> {
-    fn is_on(&self, toggle: Toggle) -> bool {
-        match toggle {
-            Toggle::Coordinates => self.coordinates.0,
-            Toggle::LegalMoves => self.legal_moves.0,
-        }
-    }
-
-    fn flip(&mut self, toggle: Toggle) {
-        match toggle {
-            Toggle::Coordinates => self.coordinates.0 = !self.coordinates.0,
-            Toggle::LegalMoves => self.legal_moves.0 = !self.legal_moves.0,
-        }
+impl Toggles<'_> {
+    pub fn flip(&mut self, toggle: Toggle) {
+        flip(
+            toggle,
+            Some(&mut *self.coordinates),
+            Some(&mut *self.legal_moves),
+        );
     }
 }
 
-fn spawn_buttons(mut commands: Commands, fonts: Res<UiFonts>) {
-    commands
-        .spawn((
-            crate::login::MainOnly,
-            crate::hud::BottomRight,
-            Node {
-                position_type: PositionType::Absolute,
-                right: px(12),
-                bottom: px(66),
-                column_gap: px(6),
-                ..default()
-            },
-        ))
-        .with_children(|row| {
-            for toggle in Toggle::ALL {
-                row.spawn((
-                    Button,
-                    toggle,
-                    Hovered::default(),
-                    Node {
-                        padding: UiRect::axes(px(10), px(4)),
-                        border_radius: BorderRadius::all(px(6)),
-                        ..default()
-                    },
-                    BackgroundColor(colors::BUTTON),
-                    observe(
-                        |activate: On<Activate>,
-                         toggles: Query<&Toggle>,
-                         mut settings: Settings| {
-                            if let Ok(toggle) = toggles.get(activate.entity) {
-                                settings.flip(*toggle);
-                            }
-                        },
-                    ),
-                    children![(
-                        Text::new(toggle.label()),
-                        fonts.semibold(13.0),
-                        TextColor(colors::TEXT),
-                        Pickable::IGNORE,
-                    )],
-                ));
+/// Turns a toggle over, where there is something to turn.
+pub fn flip(
+    toggle: Toggle,
+    coordinates: Option<&mut ShowCoordinates>,
+    legal_moves: Option<&mut ShowLegalMoves>,
+) {
+    match toggle {
+        Toggle::Coordinates => {
+            if let Some(c) = coordinates {
+                c.0 = !c.0;
             }
-        });
+        }
+        Toggle::LegalMoves => {
+            if let Some(l) = legal_moves {
+                l.0 = !l.0;
+            }
+        }
+    }
 }
 
+/// Whether a toggle is on, as the menu shows it: off where there is nothing to turn on.
+pub fn is_on(
+    toggle: Toggle,
+    coordinates: Option<&ShowCoordinates>,
+    legal_moves: Option<&ShowLegalMoves>,
+) -> bool {
+    match toggle {
+        Toggle::Coordinates => coordinates.is_some_and(|c| c.0),
+        Toggle::LegalMoves => legal_moves.is_some_and(|l| l.0),
+    }
+}
+
+/// C and L, whatever shows: not while a field has the keyboard.
 fn toggle_with_keys(
     keys: Res<ButtonInput<KeyCode>>,
     focus: Option<Res<InputFocus>>,
-    mut settings: Settings,
+    mut toggles: Toggles,
 ) {
     if focus.is_some_and(|f| f.get().is_some()) {
         return;
     }
     for toggle in Toggle::ALL {
         if keys.just_pressed(toggle.key()) {
-            settings.flip(toggle);
-        }
-    }
-}
-
-fn color_buttons(
-    settings: Settings,
-    mut buttons: Query<(&Toggle, &Hovered, &mut BackgroundColor)>,
-) {
-    for (toggle, hovered, mut background) in &mut buttons {
-        let color = match (settings.is_on(*toggle), hovered.0) {
-            (true, false) => colors::CHOSEN,
-            (true, true) => colors::CHOSEN_HOVER,
-            (false, false) => colors::BUTTON,
-            (false, true) => colors::BUTTON_HOVER,
-        };
-        if background.0 != color {
-            background.0 = color;
+            toggles.flip(toggle);
         }
     }
 }
@@ -194,5 +156,22 @@ mod tests {
         assert!(app.world().resource::<ShowCoordinates>().0);
         press(&mut app, KeyCode::KeyC);
         assert!(!app.world().resource::<ShowCoordinates>().0);
+    }
+
+    #[test]
+    fn not_while_a_field_has_the_keyboard() {
+        let mut app = app();
+        let field = app.world_mut().spawn_empty().id();
+        app.insert_resource(InputFocus::from_entity(field));
+        press(&mut app, KeyCode::KeyC);
+        assert!(!app.world().resource::<ShowCoordinates>().0);
+    }
+
+    #[test]
+    fn a_row_says_its_key_and_whether_it_is_on() {
+        assert_eq!(Toggle::Coordinates.row(true), "Coordinates (C): On");
+        assert_eq!(Toggle::LegalMoves.row(false), "Legal moves (L): Off");
+        assert!(!is_on(Toggle::Coordinates, None, None));
+        assert!(is_on(Toggle::LegalMoves, None, Some(&ShowLegalMoves(true))));
     }
 }

@@ -512,8 +512,8 @@ pub fn tone(bright: f32, cold: f32, alpha: f32) -> Color {
 // ---------------------------------------------------------------------------------------------
 // The bar in the window.
 
-/// The room the bar has across, between the game's panel and the rows at the bottom right, and
-/// the window's height (`action_panel::place`).
+/// The room the bar has across, between the game's panel and the column on the right, and the
+/// window's height (`action_panel::place`).
 #[derive(Resource, Debug, Default, Clone, Copy, PartialEq)]
 pub struct Room {
     pub width: f32,
@@ -646,7 +646,7 @@ pub(super) fn spawn_root(mut commands: Commands) {
             position_type: PositionType::Absolute,
             left: px(super::LEFT),
             right: px(crate::game_panel::MARGIN),
-            bottom: px(crate::hud::BOTTOM_LINE_AT + 30.0),
+            bottom: px(super::BOTTOM),
             flex_direction: FlexDirection::Column,
             align_items: AlignItems::Center,
             row_gap: px(OVER_BAR),

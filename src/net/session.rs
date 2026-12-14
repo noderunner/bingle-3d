@@ -333,8 +333,9 @@ impl Session {
         }
     }
 
-    /// Remembers where the table stands (an environment's id).
-    pub fn remember_environment(&mut self, id: &str) {
+    /// Remembers where the table stands (an environment's id), or that it follows the game's
+    /// look (`None`).
+    pub fn remember_environment(&mut self, id: Option<&str>) {
         if let Err(e) = self.store.remember_environment(id) {
             bevy::log::warn!("could not save the config: {e}");
         }

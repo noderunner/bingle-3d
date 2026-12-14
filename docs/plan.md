@@ -281,8 +281,10 @@ Friends, direct messages and calls need a signed-in account (ADR 0105); a guest 
   the server forgets it after two and a half; signing out says it has gone. Whether a friend is
   online is never pushed, only worked out when the list is read, so while the panel is open the
   list is read every 10 s, as Bingle's page does every 8.
-- The friends panel stands on the right while signed in, during a game too. Closed, it is one
-  button that counts what waits (requests in, invitations not answered). Open: invitations
+- The friends panel stands on the right while signed in, during a game too (since 2026-12-14 a
+  page of the escape menu instead, with notices for a call and what waits: *The escape menu*,
+  below). Closed, it is one button that counts what waits (requests in, invitations not
+  answered). Open: invitations
   (*Join* accepts and joins the game, as *Join* on the list does; *Decline*; *Dismiss* for news
   of one answered), requests in (*Accept*, *Decline*), friends with a dot for online (*Remove*,
   asked twice; *Invite* while this client has a seat in a game that has not started), requests
@@ -360,7 +362,8 @@ a browser puts in each message and what the page expects of the other end.
   answers starts only once the server has taken its answer, since a signal before both have
   joined is refused. *Hang up* is `join` false, heard at the other end as a `dm-call` end (with
   `dropped` when they joined another call). The call shows above the friends panel, open or
-  closed: *X is calling* with *Answer* and *Decline*, *Calling X…*, *Connecting to X…*, *In a call
+  closed (since 2026-12-14 in a notice at the window's top right, and at the head of the friends'
+  page): *X is calling* with *Answer* and *Decline*, *Calling X…*, *Connecting to X…*, *In a call
   with X* (and *speaking*), with *Mute* and *Hang up*. A `retry` from the other end is answered
   with a new offer; the client does not retry by itself, as the page does not.
 - Two things the server does not do, worked around here: declining tells the caller nothing
@@ -459,7 +462,8 @@ The first hand-made look, Hex's, and the pipeline that makes it, so that more ca
 - Every board is one slab of wood with a rounded rim, its cells cut into it and darkened lines
   between them; the grain is mapped by position, so it runs on across cells, with the grain's
   relief three times finer than its color. The player chooses the wood: teak, walnut or cherry,
-  each with the color of an oil finish (stopgap buttons at the bottom right). Every
+  each with the color of an oil finish (stopgap buttons at the bottom right; since 2026-12-14 the
+  escape menu's *Game Options*). Every
   piece is a lens-shaped stone modelled in Blender, each turned, sized and leaning a little
   differently. These are the generic defaults (`look.rs`), for every game.
 - Each goal's edge: the slab's rim along it is stained, and its cells shaded with a soft gradient
@@ -985,6 +989,26 @@ The first hand-made look, Hex's, and the pipeline that makes it, so that more ca
   any game, the account's session ended, auto-login turned off, back to the login screen with
   the username filled in. *Sign in* on the main screen goes to the login screen too; its old
   form on the list panel is gone.
+- The escape menu is the home of what stood on the screen beside the table (2026-12-14, the
+  maintainer's asks): nothing stands along the window's bottom now but the game's own (the panel
+  of actions, a hand of cards), which keeps clear of the column on the right.
+  - *Game Options* (on the main screen too, as the rows were: the place stands behind it): *Place*,
+    with *As the game suggests*, which leaves it to the game's look again; *Board*, the woods;
+    *Coordinates* and *Legal moves*, whose keys C and L still work.
+  - *Settings*, *Key Bindings*: every key and gesture the client reads and what it does, grouped,
+    in place of the line of hints along the bottom; in a headset, the controllers' too. A test
+    keeps it to what the code reads. In two columns where the window has room, so the whole page
+    shows in a 1280×720 window; where it has not, one, scrolled. Every page's *Back* stays in
+    sight under what scrolls.
+  - *Profile*: who plays, an account or a guest; for an account, *Friends*, a page of its own with
+    the friends panel and a conversation (`--friends` opens it), greyed for a guest with a word
+    why. On the screen only small notices stand for them, at the top right, left of the column:
+    a ringing call (*Answer*, *Decline*, then the call's own controls), over the menu too, and one
+    quiet button saying what waits (invitations, friend requests, messages) that opens the page
+    (not while the menu is open: its *Profile* says it).
+  - *Resign*, in a game this client plays while it is played, asks first (as the game panel's,
+    which stays); the menu closes once the game has ended. In a game the menu is headed by its
+    name and room code, with *Copy* (Bevy's clipboard).
 
 ### Environments: where the table stands
 
@@ -997,9 +1021,10 @@ nothing of (decision 9). First draft, for the maintainer's eye.
   (`room.toml`) is one too: what `scene.rs` had as constants is now its data. `scene.rs` builds
   whichever is chosen and takes the last one down. The table top stays at y = 0 with its middle
   at the origin, so boards, pieces and the camera know nothing of where they are.
-- *Place* (stopgap buttons, with the woods) chooses; `environment` in `config.toml` keeps the
-  choice, `--environment` chooses for a run, and `--view` puts the camera somewhere for a
-  picture.
+- *Place* (stopgap buttons, with the woods; since 2026-12-14 the escape menu's *Game Options*,
+  where *As the game suggests* leaves it to the game's look again) chooses; `environment` in
+  `config.toml` keeps the choice, `--environment` chooses for a run, and `--view` puts the camera
+  somewhere for a picture.
 - **The garden**: a low walnut table on four and a half tatami mats, on a platform of hinoki over
   raked gravel; rocks on islands of moss with the furrows going round them; a maple in autumn
   between the table and a low sun, so its shade falls across the board; a stone lantern; a pond

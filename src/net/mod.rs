@@ -337,8 +337,9 @@ pub enum Request {
     RestoreGuest,
     /// Remember the server used (if `server`) and whether to log in by itself next time.
     Remember { server: bool, auto_login: bool },
-    /// Keep where the table stands (an environment's id) for the next run.
-    RememberEnvironment(String),
+    /// Keep where the table stands (an environment's id) for the next run, or that it follows
+    /// the game's look (`None`).
+    RememberEnvironment(Option<String>),
     /// Remember how the window stands (`display.rs`).
     RememberDisplay {
         fullscreen: bool,
@@ -1199,7 +1200,7 @@ fn handle(
             None
         }
         Request::RememberEnvironment(id) => {
-            session.remember_environment(&id);
+            session.remember_environment(id.as_deref());
             None
         }
         Request::RememberDisplay {

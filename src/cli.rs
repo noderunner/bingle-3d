@@ -17,8 +17,10 @@ Options:
                      has none)
   --new-game GAME    open the form that sets up a new game of GAME
   --sign-in          start on the login screen, even with auto-login on
-  --friends          open the friends panel (signed in)
-  --talk HANDLE      open the conversation with this friend (signed in)
+  --menu PAGE        open the escape menu at PAGE once connected: menu, settings,
+                     graphics, keys, options, profile or friends
+  --friends          open the menu at Profile, Friends (signed in)
+  --talk HANDLE      open the conversation with this friend there (signed in)
   --chat             open the chat of the game watched or played
   --at-ply N         open the moves of the game watched or played, at the position after N of them
   --global-chat      open the main screen's Global Chat tab
@@ -131,8 +133,10 @@ pub struct Options {
     pub chat: bool,
     /// Show the main screen's Global Chat tab.
     pub global_chat: bool,
-    /// Open the friends panel at start.
+    /// Open the escape menu at the friends' page at start.
     pub friends: bool,
+    /// Open the escape menu at this page at start.
+    pub menu: Option<crate::escape_menu::Page>,
     /// Open the conversation with this friend at start.
     pub talk: Option<String>,
     /// Ring this friend at start.
@@ -262,6 +266,19 @@ impl Options {
                 "--updated-from" => opts.updated_from = Some(value("a version")?),
                 "--sign-in" => opts.sign_in = true,
                 "--friends" => opts.friends = true,
+                "--menu" => {
+                    let name = value("a page of the menu")?;
+                    opts.menu = Some(crate::escape_menu::Page::named(&name).ok_or_else(|| {
+                        let names: Vec<&str> = crate::escape_menu::Page::NAMED
+                            .iter()
+                            .map(|(n, _)| *n)
+                            .collect();
+                        format!(
+                            "--menu: no page {name:?}; the pages are {}",
+                            names.join(", ")
+                        )
+                    })?);
+                }
                 "--chat" => opts.chat = true,
                 "--at-ply" => {
                     let v = value("a number of moves")?;
@@ -612,6 +629,11 @@ mod tests {
         assert!(parse(&["--sign-in"]).unwrap().sign_in);
         assert!(!parse(&[]).unwrap().sign_in);
         assert!(parse(&["--friends"]).unwrap().friends);
+        assert_eq!(
+            parse(&["--menu", "keys"]).unwrap().menu,
+            Some(crate::escape_menu::Page::KeyBindings)
+        );
+        assert!(parse(&["--menu", "nowhere"]).is_err());
         assert!(parse(&["--chat"]).unwrap().chat);
         assert_eq!(parse(&["--at-ply", "12"]).unwrap().at_ply, Some(12));
         assert!(parse(&["--at-ply", "x"]).is_err());

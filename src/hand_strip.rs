@@ -6,10 +6,9 @@
 //! a little up out of the strip, and the card under the pointer stands further, over its
 //! neighbours, so it can be read.
 //!
-//! The strip lies between the game's panel and the rows of buttons at the bottom right
-//! (`hud::BottomRight`), above the line of words along the bottom (`hud::BottomLine`); a long hand overlaps as far as
-//! it must to fit there (`place`). A window too narrow for that has it above those rows. Only
-//! the cards take the pointer: beside a short hand, the table behind is clicked.
+//! The strip lies between the game's panel and the column on the right (`side::clear_of`), a
+//! margin above the window's bottom; a long hand overlaps as far as it must to fit there
+//! (`place`). Only the cards take the pointer: beside a short hand, the table behind is clicked.
 
 use bevy::picking::Pickable;
 use bevy::picking::hover::Hovered;
@@ -18,7 +17,6 @@ use bevy::ui_widgets::{Activate, Button, observe};
 use bevy::window::PrimaryWindow;
 
 use crate::game_panel;
-use crate::hud::{BOTTOM_LINE_AT, BottomLine, BottomRight};
 use crate::net::api::Gesture;
 use crate::net::{Net, WatchStatus};
 use crate::props::CARD_SIZE;
@@ -62,7 +60,7 @@ pub const CARD_WIDE: f32 = CARD_HIGH * CARD_SIZE.x / CARD_SIZE.y;
 const SPACE: f32 = 6.0;
 /// The least of a card that shows beside the next, however long the hand.
 const LEAST_STEP: f32 = 8.0;
-/// Between the strip and what it keeps clear of; from the window's edge.
+/// Between the strip and the game's panel; from the window's bottom.
 const GAP: f32 = 16.0;
 const EDGE: f32 = 12.0;
 /// How far a card that may be played stands up, while not all may; and the one under the
@@ -73,11 +71,9 @@ pub const POINTED_RAISE: f32 = 30.0;
 const PAPER: Color = Color::srgb(0.95, 0.94, 0.90);
 const RIM: Color = Color::srgba(0.0, 0.0, 0.0, 0.55);
 
-/// Where the strip lies in a window `width` wide (logical pixels), given how far above the
-/// window's bottom the line of words there reaches (`line`) and the rows at the bottom right
-/// (each its width and how far above the window's bottom its top is), for `cards` cards: from
-/// the left and the right of the window, above its bottom, and how far each card is from the
-/// one before it.
+/// Where the strip lies in a window `width` wide (logical pixels), keeping `right` from its
+/// right edge, for `cards` cards: from the left and the right of the window, above its bottom,
+/// and how far each card is from the one before it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Placing {
     pub left: f32,
@@ -86,17 +82,9 @@ pub struct Placing {
     pub step: f32,
 }
 
-pub fn place(width: f32, line: f32, rows: &[(f32, f32)], cards: usize) -> Placing {
+pub fn place(width: f32, right: f32, cards: usize) -> Placing {
     let left = game_panel::MARGIN + game_panel::WIDTH + GAP;
-    let widest = rows.iter().map(|r| r.0).fold(0.0, f32::max);
-    let beside = EDGE + widest + GAP;
-    let (right, bottom) = if width - left - beside >= 2.0 * CARD_WIDE {
-        (beside, line + GAP / 2.0)
-    } else {
-        // Too narrow beside them: above them.
-        let top = rows.iter().map(|r| r.1).fold(line, f32::max);
-        (EDGE, top + GAP / 2.0)
-    };
+    let bottom = EDGE;
     let room = width - left - right;
     let step = if cards > 1 {
         ((room - CARD_WIDE) / (cards - 1) as f32).clamp(LEAST_STEP, CARD_WIDE + SPACE)
@@ -216,39 +204,20 @@ fn rebuild(
     }
 }
 
-/// The rows at the bottom right, which the strip keeps clear of.
-type Rows = (With<BottomRight>, Without<Strip>, Without<Slot>);
-
-/// Lays the strip between the game's panel and the rows at the bottom right, each card as far
-/// from the one before it as there is room for.
+/// Lays the strip between the game's panel and the column on the right, each card as far from
+/// the one before it as there is room for.
 fn lay_out(
     windows: Query<&Window, With<PrimaryWindow>>,
-    lines: Query<&ComputedNode, With<BottomLine>>,
-    rows: Query<(&Node, &ComputedNode), Rows>,
+    column: Query<&ComputedNode, With<crate::side::SideColumn>>,
     mut strips: Query<&mut Node, (With<Strip>, Without<Slot>)>,
     mut slots: Query<(&Slot, &mut Node), Without<Strip>>,
 ) {
     let Ok(window) = windows.single() else {
         return;
     };
-    let rows: Vec<(f32, f32)> = rows
-        .iter()
-        .filter(|(node, _)| node.display != Display::None)
-        .map(|(node, computed)| {
-            let size = computed.size() * computed.inverse_scale_factor();
-            let bottom = match node.bottom {
-                Val::Px(b) => b,
-                _ => 0.0,
-            };
-            (size.x, bottom + size.y)
-        })
-        .collect();
-    let line = lines
-        .iter()
-        .map(|c| BOTTOM_LINE_AT + c.size().y * c.inverse_scale_factor())
-        .fold(BOTTOM_LINE_AT, f32::max);
     let count = slots.iter().count();
-    let at = place(window.width(), line, &rows, count);
+    let right = crate::side::clear_of(column.single().ok());
+    let at = place(window.width(), right, count);
     for mut node in &mut strips {
         let wanted = (px(at.left), px(at.right), px(at.bottom));
         if (node.left, node.right, node.bottom) != wanted {
@@ -324,19 +293,15 @@ mod tests {
     use crate::play::{Stage, Turn};
 
     #[test]
-    fn a_long_hand_overlaps_as_far_as_it_must_between_the_panel_and_the_buttons() {
-        let rows = [(380.0, 60.0), (300.0, 92.0), (240.0, 126.0)];
-        let short = place(1280.0, 30.0, &rows, 5);
+    fn a_long_hand_overlaps_as_far_as_it_must_between_the_panel_and_the_column() {
+        let column = crate::side::clear_of(None);
+        let short = place(1280.0, column, 5);
         let left = game_panel::MARGIN + game_panel::WIDTH;
         assert!(short.left > left, "clear of the game's panel");
-        assert!(short.right > 380.0 + EDGE, "clear of the buttons");
-        assert!(short.bottom > 30.0, "above the line of words");
-        assert!(
-            place(1280.0, 50.0, &rows, 5).bottom > 50.0,
-            "however many lines it wraps to"
-        );
+        assert_eq!(short.right, column, "clear of the column");
+        assert_eq!(short.bottom, EDGE, "a margin above the bottom");
         assert!(short.step > CARD_WIDE, "a short hand side by side");
-        let long = place(1280.0, 30.0, &rows, 13);
+        let long = place(1280.0, column, 13);
         let room = 1280.0 - long.left - long.right;
         assert!(long.step < CARD_WIDE, "overlapping");
         assert!(
@@ -344,12 +309,8 @@ mod tests {
             "as wide as the room there is"
         );
         // Each card's corner still shows, however long the hand.
-        assert_eq!(place(1280.0, 30.0, &rows, 80).step, LEAST_STEP);
-        // Too narrow beside the buttons: above them, the whole width beyond the panel.
-        let narrow = place(800.0, 30.0, &rows, 13);
-        assert_eq!(narrow.right, EDGE);
-        assert!(narrow.bottom > 126.0);
-        assert_eq!(place(1280.0, 30.0, &rows, 1).step, 0.0);
+        assert_eq!(place(1280.0, column, 80).step, LEAST_STEP);
+        assert_eq!(place(1280.0, column, 1).step, 0.0);
     }
 
     #[test]
