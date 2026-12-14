@@ -2356,8 +2356,9 @@ A game of several seats round a map wanted its turn read off the table, not only
   (`appearance::MARGIN_MOST`), room for what is set into it.
 - **Emblems** (`[emblems]`, `emblems.rs`): for each seat whose color the look names, a piece of
   the look set into the board's margin on the seat's side (`base`), on the line from the
-  table's middle to the seat, half way across the margin, turned to be read from the seat;
-  `sunk` of it is under the board's top (nothing is cut out of the slab: its top hides what is
+  table's middle to the seat, half way across the margin, turned to be read from the seat
+  (since 2026-12-14 square to a side of the margin instead, with what lies beside it: *Each
+  seat's things square to a side of the slab*); `sunk` of it is under the board's top (nothing is cut out of the slab: its top hides what is
   under it), and the seat's own piece (`piece`) stands in its middle where the base's
   `rests_at` says. Both are drawn `size` times what they are on the board, and dressed as any
   piece is (parts, a line round them). They only show.
