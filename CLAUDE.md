@@ -348,12 +348,13 @@ A game's own rules and its players' words keep their terms.
   it may be; something plain stands in for a picture the look leaves out. The bar rises on the
   player's turn and settles while another plays (`BarMotion`). **A tile is kept by its key and
   changed in place** (`Tile`, `order`), so its motion goes on: it arrives and leaves, staggered,
-  the bar opening and closing up; it lights as it may be chosen, lifts and glows under the
-  pointer, sinks pressed, pops chosen and has the light running round it while it is
+  the bar opening and closing up for one among others (a bar or row new as a whole is laid out
+  at once: `Motion::in_place`; `room_margins`); it lights as it may be chosen, lifts and glows
+  under the pointer, sinks pressed, pops chosen and has the light running round it while it is
   (`Motion`, `step`, `drawn`, `tone`). Nothing waits on a motion. Its sizes are at a window 1080
   pixels tall and follow the window's height as the status board's, smaller where its tiles
   would not fit in one line (`fit`). `width`, `fit`, `order`, `step`, `drawn`, `tone`,
-  `ledge_left` and `seal_type` have no Bevy systems in them.
+  `ledge_left`, `seal_type` and `room_margins` have no Bevy systems in them.
 - `src/panel_art.rs`: what the status board and the action bar draw alike: a picture cut in
   nine over a node's border box (`sliced`), a seat's paint made light, the lettering's bone,
   gold and ink, and a light running round something in a seat's paint (`RunningLight`,

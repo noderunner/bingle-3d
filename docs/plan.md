@@ -3027,10 +3027,11 @@ does is as before (`action_panel.rs`), and a look that wants a bar names its pic
   look's (`[action_panel.pictures]`), or a mark beside its words (`[action_panel.marks]`).
 - **It moves, and never in the way**: it rises on the player's turn and settles, dimmer, while
   another seat plays; tiles arrive and leave one after another, the bar opening and closing up
-  for them; under the pointer a tile lifts and glows in the paint made light, pressed it sinks,
-  chosen it pops and the status board's running light goes round it. A tile is kept by its key
-  and changed in place, so a motion goes on through a change. Hover and press take under 150 ms,
-  and a click is never delayed.
+  for one among others (a bar or a row new as a whole is laid out at once, its tiles fading in
+  their places); under the pointer a tile lifts and glows in the paint made light, pressed it
+  sinks, chosen it pops and the status board's running light goes round it. A tile is kept by
+  its key and changed in place, so a motion goes on through a change. Hover and press take under
+  150 ms, and a click is never delayed.
 - **What the status board and the bar share is in `panel_art.rs`**: the picture cut in nine,
   the paint made light, the lettering's colors, the running light.
 - **A tile that may not be chosen is darkened and cooled, not greyed**: an image's color can only

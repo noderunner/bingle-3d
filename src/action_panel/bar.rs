@@ -11,7 +11,9 @@
 //!   going, frame by frame.
 //! - **A tile is a thing of its own** ([`Tile`], by its `Key`), kept while it shows and changed
 //!   in place, so its motion goes on: a new one fades and slides in, several one after another,
-//!   the bar making room for it; one that goes fades and the bar closes up after it. [`Motion`]
+//!   the bar making room for one that comes among others (a bar or a row new as a whole is laid
+//!   out at once, its tiles coming in their places); one that goes fades and the bar closes up
+//!   after it, the first of a line within it ([`room_margins`]). [`Motion`]
 //!   is where it is in each, [`step`] moves it on and [`drawn`] says how it is drawn: may be
 //!   chosen (bright), may not (dim and cold, no paint), pointed at (lifted and glowing in the
 //!   seat's paint made light), chosen (popping once, then a light running round it:
@@ -25,7 +27,8 @@
 //!   right in one line.
 //!
 //! Every picture of the look's may be left out: something plain stands in its place.
-//! [`fit`], [`width`], [`order`], [`step`], [`drawn`] and [`tone`] have no Bevy systems in them.
+//! [`fit`], [`width`], [`order`], [`step`], [`drawn`], [`tone`] and [`room_margins`] have no
+//! Bevy systems in them.
 
 use std::collections::{BTreeMap, HashMap};
 use std::f32::consts::{PI, TAU};
@@ -324,10 +327,14 @@ pub struct Motion {
     /// flashes.
     pub pop: Option<f32>,
     pub flash: Option<f32>,
+    /// Whether its line opens for it as it arrives: it came among tiles standing. One of a line
+    /// new as a whole (the bar shown, a row opened) arrives in its place.
+    pub opens: bool,
 }
 
 impl Motion {
-    /// A tile new to the bar, which begins to arrive after `wait` seconds.
+    /// A tile new to the bar, which begins to arrive after `wait` seconds, its line opening
+    /// for it.
     pub fn arriving(wait: f32, state: State) -> Self {
         Motion {
             shown: 0.0,
@@ -339,6 +346,15 @@ impl Motion {
             on: if state.on { 1.0 } else { 0.0 },
             pop: None,
             flash: None,
+            opens: true,
+        }
+    }
+
+    /// The same, arriving in its place: its line is new.
+    pub fn in_place(self) -> Self {
+        Motion {
+            opens: false,
+            ..self
         }
     }
 }
@@ -419,8 +435,13 @@ pub fn pop(t: f32) -> f32 {
 /// breathes) while it may be pressed.
 pub fn drawn(m: &Motion, kind: Kind, raised: f32, breath: f32) -> Drawn {
     let shown = ease_out(m.shown);
-    // Its room in the row eases both ways, so the tiles beside it move smoothly.
-    let room = m.shown * m.shown * (3.0 - 2.0 * m.shown);
+    // Its room in the row eases both ways, so the tiles beside it move smoothly; one arriving
+    // in its place has it all from the start.
+    let room = if m.opens || m.leaving {
+        m.shown * m.shown * (3.0 - 2.0 * m.shown)
+    } else {
+        1.0
+    };
     let flash = m.flash.map_or(0.0, |t| 1.0 - t / FLASH);
     let resting = 0.78 + 0.22 * raised;
     let mut d = Drawn {
@@ -443,6 +464,19 @@ pub fn drawn(m: &Motion, kind: Kind, raised: f32, breath: f32) -> Drawn {
         d.light = 0.0;
     }
     d
+}
+
+/// The margins (left, right) that give a tile `wide` across only `room` of its share of its
+/// line (itself and the `gap` after it, and `before` it): the line closes up over it. The first
+/// of its line gives up its room on its right, so that it never stands out past the line's
+/// start; any other on its left, over the one before it.
+pub fn room_margins(room: f32, wide: f32, gap: f32, before: f32, first: bool) -> (f32, f32) {
+    let short = (1.0 - room.clamp(0.0, 1.0)) * (wide + gap + before);
+    if first {
+        (before, -short)
+    } else {
+        (before - short, 0.0)
+    }
 }
 
 /// The cold a tile that may not be chosen is drawn in: blue-grey.
@@ -740,11 +774,19 @@ pub(super) fn build(
         commands.entity(root).despawn_related::<Children>();
         let (frame, ledge, crest) = skeleton(&mut commands, root, &mut making);
         let mut n = 0;
+        let stood_in = |row: bool| was.keys().any(|(r, _)| *r == row);
+        let (bar_stood, row_stood) = (stood_in(false), stood_in(true));
         let mut motion_of = |row: bool, slot: &Slot| match was.get(&(row, slot.key.clone())) {
             Some(m) => m.clone(),
             None => {
                 n += 1;
-                Motion::arriving(STAGGER * (n - 1) as f32, state_of(slot))
+                let m = Motion::arriving(STAGGER * (n - 1) as f32, state_of(slot));
+                // A line new as a whole arrives in its place, the frame or ledge at full width.
+                if (row && row_stood) || (!row && bar_stood) {
+                    m
+                } else {
+                    m.in_place()
+                }
             }
         };
         let mut bar = Vec::new();
@@ -798,6 +840,8 @@ pub(super) fn build(
         let keys_now: Vec<Key> = wanted.iter().map(|s| s.key.clone()).collect();
         let mut entities: HashMap<Key, Entity> = HashMap::new();
         let mut waking = 0;
+        // A line new as a whole (a row opening) has its tiles arrive in their places.
+        let new_line = stood.is_empty();
         for slot in wanted.iter() {
             let found = stood
                 .iter()
@@ -805,6 +849,7 @@ pub(super) fn build(
                 .find(|e| tiles.get(*e).is_ok_and(|(t, ..)| t.key == slot.key));
             let Some(e) = found else {
                 let m = Motion::arriving(STAGGER * arriving as f32, state_of(slot));
+                let m = if new_line { m.in_place() } else { m };
                 arriving += 1;
                 let e = spawn_tile(&mut commands, &mut making, slot, row, m);
                 entities.insert(slot.key.clone(), e);
@@ -1512,7 +1557,8 @@ fn on_seal(activate: On<Activate>, mut tiles: Query<(&mut Motion, &SlotOf)>) {
 }
 
 /// Moves the bar: risen on the player's turn and settled while another plays, the crest's eye
-/// open or shut, the ledge up while the row of choices shows.
+/// open or shut, the ledge up while the row of choices shows. The halo round the eye waits for
+/// the crest's picture, so that it never glows alone while the pictures load.
 #[expect(
     clippy::too_many_arguments,
     clippy::type_complexity,
@@ -1522,9 +1568,10 @@ pub(super) fn move_bar(
     time: Res<Time>,
     now: Res<Now>,
     built: Res<Built>,
+    images: Option<Res<Assets<Image>>>,
     mut bar: ResMut<BarMotion>,
     mut root: Query<&mut UiTransform, (With<BarRoot>, Without<Eye>, Without<Ledge>)>,
-    mut dims: Query<&mut ImageNode, (With<Dims>, Without<Eye>, Without<Ledge>)>,
+    mut dims: Query<(&mut ImageNode, Has<Crest>), (With<Dims>, Without<Eye>, Without<Ledge>)>,
     mut halos: Query<&mut BoxShadow, With<Halo>>,
     mut eyes: Query<(&mut UiTransform, &mut ImageNode, &mut Visibility), With<Eye>>,
     mut ledges: Query<
@@ -1563,11 +1610,16 @@ pub(super) fn move_bar(
         }
     }
     let shade = 0.72 + 0.28 * raised;
-    for mut image in &mut dims {
+    let mut crest_drawn = false;
+    for (mut image, crest) in &mut dims {
         let want = Color::linear_rgb(shade, shade, shade);
         if image.color != want {
             image.color = want;
         }
+        crest_drawn |= crest
+            && images
+                .as_ref()
+                .is_some_and(|i| i.contains(image.image.id()));
     }
     // The eye opens about its middle, from a slit, and lights.
     let open = ease_out(bar.eye);
@@ -1586,8 +1638,9 @@ pub(super) fn move_bar(
             Visibility::Hidden
         });
     }
+    let halo_strength = if crest_drawn { 0.55 * open } else { 0.0 };
     for mut halo in &mut halos {
-        let want = made_light_color(showing.paint).with_alpha(0.55 * open);
+        let want = made_light_color(showing.paint).with_alpha(halo_strength);
         if let Some(first) = halo.0.first_mut()
             && first.color != want
         {
@@ -1677,11 +1730,20 @@ pub(super) fn move_tiles(
     time: Res<Time>,
     bar: Res<BarMotion>,
     built: Res<Built>,
+    lines: Query<&Children>,
+    is_tile: Query<(), With<Tile>>,
     mut tiles: Query<TileMoving>,
 ) {
     let dt = time.delta_secs();
     let s = built.scale.max(0.1);
     let breath = (time.elapsed_secs() / BREATH).fract();
+    // The first tile of the bar's line and of the row's (the ledge and crest are not in them).
+    let firsts: Vec<Entity> = [built.frame, built.ledge]
+        .into_iter()
+        .flatten()
+        .filter_map(|line| lines.get(line).ok())
+        .filter_map(|children| children.iter().find(|c| is_tile.contains(*c)))
+        .collect();
     for (
         e,
         tile,
@@ -1729,9 +1791,13 @@ pub(super) fn move_tiles(
         } else {
             0.0
         };
-        let margin = px(before - (1.0 - d.room) * (wide + GAP * s + before));
-        if node.margin.left != margin {
-            node.margin.left = margin;
+        let (left, right) = room_margins(d.room, wide, GAP * s, before, firsts.contains(&e));
+        let (left, right) = (px(left), px(right));
+        if node.margin.left != left {
+            node.margin.left = left;
+        }
+        if node.margin.right != right {
+            node.margin.right = right;
         }
         let want = UiTransform {
             translation: Val2::px(0.0, -d.lift * s),
@@ -1977,6 +2043,41 @@ mod tests {
         );
         assert_eq!(room_of(Kind::Seal, "Done", false), SEAL + SEAL_GAP - GAP);
         assert_eq!(room_of(Kind::Icon, "Go", false), TILE);
+    }
+
+    /// A tile arriving among others opens its line as it comes; one of a line new as a whole
+    /// stands in its place from the start, only showing as it comes; both close up leaving.
+    #[test]
+    fn a_new_line_arrives_in_place() {
+        let mut among = Motion::arriving(0.0, State::default());
+        let mut alone = Motion::arriving(0.0, State::default()).in_place();
+        step(&mut among, State::default(), ARRIVE / 2.0);
+        step(&mut alone, State::default(), ARRIVE / 2.0);
+        let (a, b) = (
+            drawn(&among, Kind::Icon, 1.0, 0.0),
+            drawn(&alone, Kind::Icon, 1.0, 0.0),
+        );
+        assert!(a.room > 0.2 && a.room < 0.8, "{}", a.room);
+        assert_eq!(b.room, 1.0);
+        assert_eq!(a.alpha, b.alpha, "both show alike");
+        alone.leaving = true;
+        step(&mut alone, State::default(), LEAVE / 2.0);
+        assert!(
+            drawn(&alone, Kind::Icon, 1.0, 0.0).room < 1.0,
+            "it closes up as it leaves"
+        );
+    }
+
+    /// A tile with no room takes none of its line, the line's first never standing out past
+    /// its start.
+    #[test]
+    fn a_tile_gives_up_its_room_within_its_line() {
+        assert_eq!(room_margins(1.0, 76.0, 10.0, 0.0, false), (0.0, 0.0));
+        assert_eq!(room_margins(1.0, 88.0, 10.0, 6.0, false), (6.0, 0.0));
+        assert_eq!(room_margins(0.0, 76.0, 10.0, 0.0, false), (-86.0, 0.0));
+        assert_eq!(room_margins(0.0, 76.0, 10.0, 0.0, true), (0.0, -86.0));
+        let (left, right) = room_margins(0.5, 76.0, 10.0, 0.0, true);
+        assert_eq!((left, right), (0.0, -43.0));
     }
 
     /// The seal is last, quiet while nothing may be sent, and has one word in every state.
