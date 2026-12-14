@@ -24,6 +24,9 @@ impl Plugin for SidePlugin {
 #[derive(Component)]
 pub struct SideColumn;
 
+/// How wide the column is, but while a status board wider than it heads it (`status_board.rs`).
+pub const WIDTH: f32 = 300.0;
+
 fn spawn_column(mut commands: Commands) {
     commands.spawn((
         SideColumn,
@@ -37,7 +40,7 @@ fn spawn_column(mut commands: Commands) {
             top: px(40),
             // Above the rows of buttons at the bottom right.
             bottom: px(130),
-            width: px(300),
+            width: px(WIDTH),
             flex_direction: FlexDirection::Column,
             row_gap: px(8),
             ..default()

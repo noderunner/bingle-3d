@@ -108,6 +108,7 @@ mod slab;
 mod slates;
 mod sounds;
 mod spread;
+mod status_board;
 mod supply;
 mod table;
 mod tallies;
@@ -490,6 +491,7 @@ fn main() -> AppExit {
     app.add_plugins(banners::BannersPlugin {
         limited: opts.last_frame().is_some(),
     });
+    app.add_plugins(status_board::StatusBoardPlugin);
     app.add_plugins(frame_pace::FramePacePlugin {
         max_fps: opts.max_fps,
         vr_refresh_rate: opts.vr_refresh_rate,

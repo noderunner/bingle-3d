@@ -531,7 +531,8 @@ CI builds and tests on Linux and Windows, and on Linux also opens the window und
 
 ## License
 
-MIT, as Bingle is: see [LICENSE](LICENSE). The interface's typeface is Fira Sans, under the SIL
-Open Font License ([assets/fonts/OFL.txt](assets/fonts/OFL.txt)). The games are independent implementations of
+MIT, as Bingle is: see [LICENSE](LICENSE). The interface's typefaces are Fira Sans and Noto Serif
+Condensed Bold, under the SIL Open Font License ([assets/fonts/OFL.txt](assets/fonts/OFL.txt),
+[assets/fonts/NotoSerif-OFL.txt](assets/fonts/NotoSerif-OFL.txt)). The games are independent implementations of
 published rules; their names and designs belong to their designers and publishers, who are
 credited in each game's information on the server.

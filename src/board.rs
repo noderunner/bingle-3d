@@ -374,6 +374,10 @@ pub struct BoardBuilt {
     pub size: Vec2,
     /// The middle of that on the table (x, z): the board's, or a little nearer the player.
     pub middle: Vec2,
+    /// All it has laid on the table, its slab's margin and what lies beside it too, as a box
+    /// (x, z): what a camera framing it between panels keeps in view (`camera::Room`). None:
+    /// `size` round `middle`.
+    pub extent: Option<Rect>,
 }
 
 /// Where every position of a board is on the table.
@@ -2177,9 +2181,21 @@ fn sync_board(
         }
         let size = kit.1.size;
         let (near, far) = (front.max(size.y / 2.0), kit.1.far.max(size.y / 2.0));
+        let (size, middle) = (
+            Vec2::new(size.x.max(2.0 * beside), near + far),
+            Vec2::Y * (near - far) / 2.0,
+        );
+        let extent = kit.1.outline.iter().fold(
+            kit.1
+                .taken
+                .iter()
+                .fold(Rect::from_center_size(middle, size), |all, r| all.union(*r)),
+            |all, point| all.union_point(*point),
+        );
         built.write(BoardBuilt {
-            size: Vec2::new(size.x.max(2.0 * beside), near + far),
-            middle: Vec2::Y * (near - far) / 2.0,
+            size,
+            middle,
+            extent: Some(extent),
         });
         // A board just built shows the position as it is, without dropping every piece.
         let root = kit.0;

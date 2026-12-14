@@ -150,6 +150,17 @@
 //!   middle, `size` times as large as on the board;
 //! - `panel.counters`: the view's counters of each seat shown under its name in the game's
 //!   panel (a score, tricks taken).
+//! - `status`: a board of the seats at the table and what each has, in a panel of its own
+//!   (`status_board.rs`), in place of the seats' lines in the game's panel: its pictures (the
+//!   `frame` round it and each seat's `plaque`, cut in nine by `frame_cut` and `plaque_cut`, and
+//!   the plaque's `plaque_paint`, drawn in the seat's paint; the `medallion` the seat's emblem
+//!   sits in and its `medallion_glow`; a `divider` under its heading; the `first_mark`), the
+//!   typeface of its headings and figures (`face`), each seat's emblem by its color word
+//!   (`emblems`), the view's key that names the first player (`first`), numbers of the view's
+//!   own maps in its heading (`globals`), each seat's counters of the view in order (`values`,
+//!   each with its `icon`, shown as a figure, a slot for each up to its most, or a meter towards
+//!   it: `show`), and the pieces of a seat's detail shown as their portraits, lit while some
+//!   are out of it (`portraits`).
 //! - `play.lit`: the actions whose selections' positions are always lit, whether the player
 //!   lights the legal moves or not (a ring that may be removed, on a table with no board); and
 //!   `play.asked`, the positions lit whenever a click on one is all the turn can go on by (an
@@ -274,7 +285,8 @@ use crate::net::api::SeatDef;
 /// - 43: `[track] lit` (2026-12-13): a client that reads only 42 would refuse the key.
 /// - 44: `[play] choose_alone` (2026-12-13): a client that reads only 43 would refuse the key.
 /// - 45: a picture board's `line` (2026-12-13): a client that reads only 44 would refuse the key.
-pub const FORMAT: u32 = 45;
+/// - 46: `[status]` (2026-12-13): a client that reads only 45 would refuse the key.
+pub const FORMAT: u32 = 46;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -366,6 +378,9 @@ pub struct Appearance {
     pub action_panel: Option<ActionPanelLook>,
     /// A banner over the table as the round's phase changes (`banners.rs`).
     pub banner: Option<BannerLook>,
+    /// A board of the seats at the table and what each has, in a panel of its own
+    /// (`status_board.rs`).
+    pub status: Option<StatusLook>,
     /// A battle the view describes, shown while it is fought (`battle.rs`).
     pub battle: Option<BattleLook>,
     /// What the game's panel shows of each seat.
@@ -1452,6 +1467,271 @@ impl BannerLook {
             .get(phase)
             .map(|w| w.trim())
             .filter(|w| !w.is_empty())
+    }
+}
+
+/// A board of the seats at the table and what each has, in a panel of its own beside the table
+/// (`status_board.rs`): the look says which of the view's numbers it shows and with which
+/// pictures, and the client how they are laid out and how they move (Bingle's ADR 0124). Every
+/// picture may be left out, and something plain is drawn in its place.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StatusLook {
+    /// The typeface of its headings, seat labels and figures (`Face`).
+    #[serde(default)]
+    pub face: Face,
+    /// The frame round the whole board: a picture cut in nine (`frame_cut`), its corners kept
+    /// and its sides and middle stretched.
+    pub frame: Option<String>,
+    /// How far in from the picture's sides each cut of a picture cut in nine lies, in its
+    /// pixels: left, top, right, bottom. Its corners are drawn at half their pixels: the
+    /// pictures are made at twice the size they are drawn at in a window 1080 pixels tall.
+    #[serde(default)]
+    pub frame_cut: [f32; 4],
+    /// A picture over the middle of the frame's top edge, standing out above it: a crest.
+    pub crest: Option<String>,
+    /// A plate behind the heading's line, cut in nine (`heading_cut`).
+    pub heading: Option<String>,
+    #[serde(default)]
+    pub heading_cut: [f32; 4],
+    /// A picture under the heading, as wide as the plaques and as tall as its shape says.
+    pub divider: Option<String>,
+    /// Each seat's plaque, cut in nine (`plaque_cut`).
+    pub plaque: Option<String>,
+    /// The plaque's paint: a picture of the same size and cut, white or grey where the seat's
+    /// paint shows, drawn over the plaque in that paint.
+    pub plaque_paint: Option<String>,
+    #[serde(default)]
+    pub plaque_cut: [f32; 4],
+    /// The medallion a seat's emblem sits in, square.
+    pub medallion: Option<String>,
+    /// The light behind the medallion, white or grey, drawn in the seat's paint: it breathes
+    /// while the seat is on impulse.
+    pub medallion_glow: Option<String>,
+    /// The view's key whose value is the first player's seat, or a list of seats whose first
+    /// it is (`ext.view.<first>`): that seat's plaque has the `first_mark`.
+    pub first: Option<String>,
+    pub first_mark: Option<String>,
+    /// Each seat's emblem in its medallion, by the seat's color word: a picture, drawn as it is.
+    #[serde(default)]
+    pub emblems: BTreeMap<String, String>,
+    /// Numbers of the view's own maps the heading shows beside the round and the phase (which
+    /// are `[banner]`'s).
+    #[serde(default)]
+    pub globals: Vec<StatusGlobal>,
+    /// Each seat's counters of the view the board shows, in this order.
+    #[serde(default)]
+    pub values: Vec<StatusValue>,
+    /// The pieces of a seat shown as their portraits.
+    pub portraits: Option<StatusPortraits>,
+    /// A ring over each portrait, square and a little larger than it, open in the middle.
+    pub portrait_ring: Option<String>,
+}
+
+/// The typeface of a status board's headings, seat labels and figures: both are the client's
+/// own, compiled in (`fonts.rs`); every other word is Fira Sans.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Face {
+    /// Fira Sans SemiBold, the interface's own.
+    #[default]
+    Sans,
+    /// Noto Serif Condensed Bold: lettering, as a map's names are.
+    Serif,
+}
+
+/// A number of one of the view's own maps (`ext.view.<map>.<key>`: what the next of something
+/// costs), shown in a status board's heading with its icon, and said with the look's words.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StatusGlobal {
+    pub map: String,
+    pub key: String,
+    pub label: String,
+    pub icon: Option<String>,
+}
+
+/// One of a seat's counters of the view (`ext.view.seats.<seat>.counters`, by its id) on its
+/// plaque: its icon, and how it shows.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StatusValue {
+    pub counter: String,
+    /// A picture, square; the counter's label stands in its place without one.
+    pub icon: Option<String>,
+    #[serde(default)]
+    pub show: Shows,
+    /// With `show = "slots"`: an empty slot and a full one, each a picture.
+    pub slot: Option<String>,
+    pub slot_full: Option<String>,
+    /// With `show = "meter"`: the meter's trough, a picture cut in nine (`meter_cut`).
+    pub meter: Option<String>,
+    /// And what fills it, white or grey, cut the same, drawn in the seat's paint made light as
+    /// far along as the value says.
+    pub meter_fill: Option<String>,
+    #[serde(default)]
+    pub meter_cut: [f32; 4],
+}
+
+/// How a counter shows on a seat's plaque. One with no most in the view shows its figure,
+/// whatever the look says.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Shows {
+    /// Its icon and its figure.
+    #[default]
+    Number,
+    /// A slot for each up to its most, the first so many full.
+    Slots,
+    /// A meter towards its most, with its figure.
+    Meter,
+}
+
+/// The pieces of a seat's detail of kind `pieces` (`detail`, by its id: a pool) shown as their
+/// portraits (`PieceLook::picture`), those of these kinds: each lit while fewer than all of it
+/// are in the detail (some are on the table), dim while all are.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StatusPortraits {
+    pub detail: String,
+    pub pieces: Vec<String>,
+}
+
+/// The most slots a counter shows as slots: past it, its figure.
+pub const MOST_SLOTS: u32 = 12;
+
+impl StatusLook {
+    fn problems(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut picture = |what: &str, file: &Option<String>| {
+            if let Some(file) = file
+                && !assets::exists(file)
+            {
+                out.push(format!("status: no picture {file} for its {what}"));
+            }
+        };
+        picture("frame", &self.frame);
+        picture("crest", &self.crest);
+        picture("heading", &self.heading);
+        picture("divider", &self.divider);
+        picture("plaque", &self.plaque);
+        picture("plaque's paint", &self.plaque_paint);
+        picture("medallion", &self.medallion);
+        picture("medallion's glow", &self.medallion_glow);
+        picture("first player's mark", &self.first_mark);
+        picture("portraits' ring", &self.portrait_ring);
+        for (color, file) in &self.emblems {
+            picture(&format!("emblem of {color}"), &Some(file.clone()));
+        }
+        for global in &self.globals {
+            picture(&format!("{}'s icon", global.label), &global.icon);
+        }
+        for value in &self.values {
+            let counter = &value.counter;
+            picture(&format!("{counter}'s icon"), &value.icon);
+            picture(&format!("{counter}'s empty slot"), &value.slot);
+            picture(&format!("{counter}'s full slot"), &value.slot_full);
+            picture(&format!("{counter}'s meter"), &value.meter);
+            picture(&format!("{counter}'s meter's fill"), &value.meter_fill);
+        }
+        for (what, cut) in [
+            ("frame_cut", self.frame_cut),
+            ("heading_cut", self.heading_cut),
+            ("plaque_cut", self.plaque_cut),
+        ]
+        .into_iter()
+        .chain(self.values.iter().map(|v| ("meter_cut", v.meter_cut)))
+        {
+            if cut.iter().any(|c| !c.is_finite() || *c < 0.0) {
+                out.push(format!("status: a {what} below nothing"));
+            }
+        }
+        if self.plaque_paint.is_some() && self.plaque.is_none() {
+            out.push("status: a plaque's paint with no plaque".into());
+        }
+        if self.first_mark.is_some() != self.first.is_some() {
+            out.push("status: the first player's key and mark, or neither".into());
+        }
+        if self.first.as_deref().is_some_and(|f| f.trim().is_empty()) {
+            out.push("status: an empty view key for the first player".into());
+        }
+        for global in &self.globals {
+            if global.map.trim().is_empty() || global.key.trim().is_empty() {
+                out.push("status: a global value with no map or key of the view".into());
+            }
+            if global.label.trim().is_empty() {
+                out.push(format!(
+                    "status: no words for the global value {}.{}",
+                    global.map, global.key
+                ));
+            }
+        }
+        let mut seen = BTreeSet::new();
+        for value in &self.values {
+            let counter = &value.counter;
+            if counter.trim().is_empty() {
+                out.push("status: a value with no counter".into());
+            } else if !seen.insert(counter.as_str()) {
+                out.push(format!("status: the counter {counter} twice"));
+            }
+            if value.show != Shows::Slots && (value.slot.is_some() || value.slot_full.is_some()) {
+                out.push(format!("status: {counter}'s slots, but it shows no slots"));
+            }
+            if value.show != Shows::Meter && (value.meter.is_some() || value.meter_fill.is_some()) {
+                out.push(format!("status: {counter}'s meter, but it shows no meter"));
+            }
+        }
+        if let Some(portraits) = &self.portraits {
+            if portraits.detail.trim().is_empty() {
+                out.push("status: portraits of no detail".into());
+            }
+            if portraits.pieces.is_empty() {
+                out.push("status: portraits of no pieces".into());
+            }
+        }
+        out
+    }
+
+    /// Every file it names: its pictures.
+    fn files_mut(&mut self) -> Vec<&mut String> {
+        let mut out: Vec<&mut String> = Vec::new();
+        out.extend(
+            [
+                &mut self.frame,
+                &mut self.crest,
+                &mut self.heading,
+                &mut self.divider,
+                &mut self.plaque,
+                &mut self.plaque_paint,
+                &mut self.medallion,
+                &mut self.medallion_glow,
+                &mut self.first_mark,
+                &mut self.portrait_ring,
+            ]
+            .into_iter()
+            .flatten(),
+        );
+        out.extend(self.emblems.values_mut());
+        out.extend(self.globals.iter_mut().filter_map(|g| g.icon.as_mut()));
+        for value in &mut self.values {
+            out.extend(
+                [
+                    &mut value.icon,
+                    &mut value.slot,
+                    &mut value.slot_full,
+                    &mut value.meter,
+                    &mut value.meter_fill,
+                ]
+                .into_iter()
+                .flatten(),
+            );
+        }
+        out
+    }
+
+    /// The look of a counter on the plaques, if it shows one.
+    pub fn value(&self, counter: &str) -> Option<&StatusValue> {
+        self.values.iter().find(|v| v.counter == counter)
     }
 }
 
@@ -2557,6 +2837,9 @@ impl Appearance {
         if let Some(b) = &mut self.battle {
             out.extend(b.pictures.values_mut());
         }
+        if let Some(s) = &mut self.status {
+            out.extend(s.files_mut());
+        }
         for m in self.materials.values_mut() {
             out.extend(
                 [&mut m.albedo, &mut m.normal, &mut m.arm, &mut m.waves]
@@ -2579,6 +2862,9 @@ impl Appearance {
         }
         if let Some(banner) = &self.banner {
             out.extend(banner.problems());
+        }
+        if let Some(status) = &self.status {
+            out.extend(status.problems());
         }
         if let Some(supply) = &self.supply
             && supply.counter.is_some() != supply.take.is_some()
@@ -5693,6 +5979,169 @@ lane = \"x\""
                 .any(|p| p == "banner: no words for any phase"),
             "{:?}",
             none.problems()
+        );
+    }
+
+    /// A status board's keys as written, every picture one of the look's files, and what is
+    /// wrong with one.
+    #[test]
+    fn a_status_board_names_the_views_values_and_its_pictures() {
+        let mut look = Appearance::parse(
+            r#"
+            format = 46
+            games = ["g"]
+            [status]
+            face = "serif"
+            frame = "a"
+            frame_cut = [8, 8, 8, 8]
+            divider = "b"
+            plaque = "c"
+            plaque_paint = "d"
+            plaque_cut = [4, 5, 6, 7]
+            medallion = "e"
+            medallion_glow = "f"
+            first = "lead"
+            first_mark = "g"
+            crest = "n"
+            heading = "o"
+            heading_cut = [2, 2, 2, 2]
+            portrait_ring = "p"
+            [status.emblems]
+            red = "h"
+            [[status.globals]]
+            map = "market"
+            key = "price"
+            label = "Price"
+            icon = "i"
+            [[status.values]]
+            counter = "score"
+            icon = "j"
+            [[status.values]]
+            counter = "tomes"
+            show = "slots"
+            slot = "k"
+            slot_full = "l"
+            [[status.values]]
+            counter = "wounds"
+            show = "meter"
+            meter = "m"
+            meter_fill = "q"
+            meter_cut = [1, 1, 1, 1]
+            [status.portraits]
+            detail = "pool"
+            pieces = ["king"]
+            "#,
+        )
+        .unwrap();
+        let status = look.status.as_ref().unwrap();
+        assert_eq!(status.face, Face::Serif);
+        assert_eq!(status.plaque_cut, [4.0, 5.0, 6.0, 7.0]);
+        assert_eq!(status.first.as_deref(), Some("lead"));
+        assert_eq!(status.emblems["red"], "h");
+        let shows: Vec<(&str, Shows)> = status
+            .values
+            .iter()
+            .map(|v| (v.counter.as_str(), v.show))
+            .collect();
+        assert_eq!(
+            shows,
+            [
+                ("score", Shows::Number),
+                ("tomes", Shows::Slots),
+                ("wounds", Shows::Meter)
+            ]
+        );
+        assert_eq!(status.value("wounds").unwrap().meter_cut, [1.0; 4]);
+        assert!(status.value("ghost").is_none());
+        assert_eq!(
+            status.portraits,
+            Some(StatusPortraits {
+                detail: "pool".into(),
+                pieces: vec!["king".into()],
+            })
+        );
+        // Only pictures the client has: here, none.
+        let problems = look.problems();
+        assert!(
+            problems
+                .iter()
+                .any(|p| p == "status: no picture a for its frame"),
+            "{problems:?}"
+        );
+        assert!(
+            problems
+                .iter()
+                .any(|p| p == "status: no picture l for its tomes's full slot"),
+            "{problems:?}"
+        );
+        let mut names: Vec<String> = look.files_mut().into_iter().map(|f| f.clone()).collect();
+        names.sort();
+        let all: Vec<String> = "abcdefghijklmnopq".chars().map(String::from).collect();
+        assert_eq!(names, all, "every picture is a file of the look's");
+
+        let wrong = Appearance::parse(
+            r#"
+            games = ["g"]
+            [status]
+            plaque_paint = "x"
+            first = " "
+            frame_cut = [-1, 0, 0, 0]
+            [[status.globals]]
+            map = ""
+            key = "k"
+            label = " "
+            [[status.values]]
+            counter = "a"
+            slot = "s"
+            [[status.values]]
+            counter = "a"
+            [[status.values]]
+            counter = "b"
+            show = "slots"
+            meter = "m"
+            [[status.values]]
+            counter = "c"
+            meter_fill = "f"
+            [[status.values]]
+            counter = " "
+            [status.portraits]
+            detail = ""
+            pieces = []
+            "#,
+        )
+        .unwrap();
+        let problems = wrong.problems();
+        for said in [
+            "status: a plaque's paint with no plaque",
+            "status: the first player's key and mark, or neither",
+            "status: an empty view key for the first player",
+            "status: a frame_cut below nothing",
+            "status: a global value with no map or key of the view",
+            "status: no words for the global value .k",
+            "status: a's slots, but it shows no slots",
+            "status: the counter a twice",
+            "status: b's meter, but it shows no meter",
+            "status: c's meter, but it shows no meter",
+            "status: a value with no counter",
+            "status: portraits of no detail",
+            "status: portraits of no pieces",
+        ] {
+            assert!(problems.iter().any(|p| p == said), "{said}: {problems:?}");
+        }
+        // A key it does not know, or a way of showing it does not, is refused.
+        assert!(Appearance::parse("games = [\"g\"]\n[status]\nframes = \"a\"").is_err());
+        assert!(
+            Appearance::parse(
+                "games = [\"g\"]\n[[status.values]]\ncounter = \"a\"\nshow = \"dial\""
+            )
+            .is_err()
+        );
+        // Without one, nothing.
+        assert!(
+            Appearance::parse("games = [\"g\"]")
+                .unwrap()
+                .status
+                .is_none()
         );
     }
 }

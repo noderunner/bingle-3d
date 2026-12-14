@@ -1656,6 +1656,27 @@ impl Position {
             .map(|n| n.min(u32::MAX as u64) as u32)
     }
 
+    /// What the view says of seat `seat`'s counter `id`, in words, if it says (what it is made
+    /// of): for a card of words, never for the counter's figure.
+    pub fn view_counter_note(&self, seat: u32, id: &str) -> Option<&str> {
+        self.ext["view"]["seats"][seat.to_string()]["counters"]
+            .as_array()?
+            .iter()
+            .find(|c| c["id"] == id)?["note"]
+            .as_str()
+            .map(str::trim)
+            .filter(|note| !note.is_empty())
+    }
+
+    /// The label of seat `seat`'s detail `id` in the view, if it has one ("Pool").
+    pub fn view_detail_label(&self, seat: u32, id: &str) -> Option<&str> {
+        self.ext["view"]["seats"][seat.to_string()]["details"]
+            .as_array()?
+            .iter()
+            .find(|d| d["id"] == id)?["label"]
+            .as_str()
+    }
+
     /// What the view says the seat on impulse is asked to choose, in words ("Choose a Court."):
     /// its `impulse`, else its `prompt` (the same, with the seat's name), as Bingle's page shows
     /// it. Any game whose rules are written in Go may say; others do not.

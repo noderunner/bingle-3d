@@ -713,6 +713,7 @@ fn lay_out(
     built.write(BoardBuilt {
         size: Vec2::new(widest.max(count as f32 * step), behind + front),
         middle: Vec2::ZERO,
+        extent: None,
     });
 }
 

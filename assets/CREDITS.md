@@ -1,6 +1,7 @@
 # Credits
 
-The fonts are Fira Sans, under the SIL Open Font License (`fonts/OFL.txt`).
+The fonts are Fira Sans (`fonts/OFL.txt`) and Noto Serif Condensed Bold
+(`fonts/NotoSerif-OFL.txt`), each under the SIL Open Font License.
 
 Everything else here is made by the asset pipeline (`assets-src/`). The sounds of play are
 synthesised there (`assets-src/sounds/sounds.py`), from nothing recorded. The scanned material it

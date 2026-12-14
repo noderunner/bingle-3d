@@ -68,7 +68,7 @@ being changed:
 | Config | `config.toml` in the platform's config directory (server, trusted fingerprints) and `keys.toml` beside it (a guest key per server, owner-only on Linux) | Same places on Linux (XDG) and Windows (`%APPDATA%`); the config can be shared without giving a guest away; a file that cannot be read is reported and never overwritten |
 | API types | checked against the JSON Schema Bingle publishes (`schema/bingle-api-1.49.0.schema.json`): a test builds the smallest and the fullest message the schema allows and reads both | Catches a field that is renamed, required or retyped when the schema is updated |
 | Voice | `rtc` (webrtc-rs's sans-I/O stack, on *ring*) and `rusty-opus`, on a thread of its own; devices through `cpal`; echo cancellation through `sonora` | Speaks what browsers speak with no async runtime and no aws-lc-rs; sound must leave every 20 ms, which the network thread's blocking calls cannot promise (decision 7) |
-| Text | Fira Sans (SIL OFL), compiled into the binary | Bevy's built-in font is ASCII only, and game names are not ("Hex (11×11)") |
+| Text | Fira Sans (SIL OFL), compiled into the binary; Noto Serif Condensed Bold (SIL OFL) for a status board's lettering | Bevy's built-in font is ASCII only, and game names are not ("Hex (11×11)"); a look cannot carry a font, since a server sends none |
 | Assets | Made by Blender 5.3, run headless from Python scripts (`assets-src/`), from CC0 sources listed with their hashes; the results committed in `assets/` and compiled into the binary | Scripts can be read, reviewed and run again by a person or an agent; a `.blend` file cannot. CC0 ships with no conditions (decision 8) |
 | Textures | JPEG, given mipmaps by the client when they load (`src/textures.rs`); the room's light as prefiltered KTX2 cubemaps | Bevy 0.20 makes no mipmaps, and lossless KTX2 with them is ten times the size; Bevy's runtime-filtered environment light filters every frame |
 | Appearance | TOML files in `assets/appearance/`, one per game (or family of variants), by game id, each saying the format it is written in (`format`, `appearance::FORMAT`) | Data, never code; `toml` is already a dependency. Replaces "RON or YAML" in the plan before. The format lets a look from a server say what it was written for |
@@ -2972,6 +2972,42 @@ they went (`last_move::bands`). Without it the band is as it was.
   thicker, the band lies in the middle of it, black on either side.
 - **Not done**: a width for coasts of their own (the band is the line between areas' width
   everywhere, so never thicker than the ink).
+
+### A status board of the seats (2026-12-13)
+
+The maintainer asked for a themed panel of the seats at the table and what each has to track, in
+place of the game panel's plain lines, and nothing else in it (no voice, history or way back).
+It is generic: a game's look says what it shows and with which pictures (`[status]`, format 46),
+and the client how it is laid out and how it moves (`status_board.rs`). Nothing changes for a
+game whose look has none.
+
+- **Where**: at the head of the column on the right, above the friends', chat's and moves'
+  panels, which it pushes down (`side.rs`). The game's panel keeps the left (what the seat on
+  impulse is asked, its buttons, voice, history), and the board is not in the way of either.
+  Sized for a window 1080 pixels tall and scaled with its height (0.85 to 1.5); where the seats
+  do not fit (five at 720 pixels), its plaques are compact (`Lines`, `COMPACT`: shorter lines,
+  a smaller medallion), then smaller, down to 0.7.
+- **The table is framed between the panels**: while the board shows, the camera stands back
+  until the game's board's near corners lie between the game's panel and the column
+  (`camera::Room`, `OrbitCamera::framing`), so nothing at the board's edges (a seat's emblem,
+  what lies by it, a track) is under either; it follows the room while the player has not
+  moved the camera. A battle's card along the window's top keeps to the same room. Without a
+  status board, framing is as it was.
+- **A plaque for each seat** in the order they sit (`Seating`): the seat's emblem in a medallion
+  whose glow is in its paint, its label, its player (a bot's name too; "YOU" on the player's
+  own), the view's counters the look names as figures, slots or a meter, the first player's
+  mark, portraits of pieces lit while some are on the table, and the view's words that name
+  another seat. The heading has the round and the phase (`[banner]`'s keys) and numbers of the
+  view's own maps (`globals`).
+- **It moves with the game, at the table's pace** (`WatchStatus::shown`): a light runs round
+  the plaque of the seat on impulse (a `UiMaterial` of ours, `light.wesl`) and its medallion
+  breathes, the others a touch dimmer; a figure that changes pops and what it gained rises off
+  it; a meter slides; the winner's plaque is crowned with light.
+- **Its lettering is a serif compiled in** (Noto Serif Condensed Bold, about 750 KB), which the
+  look chooses (`face`). A look cannot carry a font: a server sends none of the kinds it would
+  be (the text of an issue for Bingle is with this change's pull request).
+- **Not done**: a look's own font; the board in a headset other than as one more panel on the
+  screen across the table; anything a player clicks on it but a seat's card.
 
 ### After that
 

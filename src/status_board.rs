@@ -1,0 +1,3706 @@
+//! The status board: the seats at the table and what each has, in a panel of its own, for a game
+//! whose look has `[status]` (appearance format 46). It stands at the top of the column on the
+//! right (`side.rs`), the chat, the moves and the friends opening under it, and the game's panel
+//! on the left then leaves its seats' lines out (`shows`): it keeps what the turn asks, the
+//! choices and the buttons. The board has none: a click on a plaque opens the seat's card beside
+//! it (`game_panel::seat_card`), and the pointer over a value says it on the card of words.
+//!
+//! **The server says what things are and the look how they look; the client decides how they
+//! are laid out and how they move** (Bingle's ADR 0124). The view's counters by the ids the look
+//! names (`[[status.values]]`: a figure, a slot for each up to its most, or a meter towards it),
+//! numbers of its own maps in the heading (`globals`), the round and the phase as `[banner]`
+//! names them, the seat the view names first (`first`), and the pieces of a seat's detail as
+//! their portraits, lit while some are out of it (`portraits`). Each picture of the look may be
+//! left out, and something plain stands in its place: a dark card, a dot in the seat's paint, a
+//! counter's label for its icon.
+//!
+//! **Life**: the plaque of the seat on impulse has a light running round its edge in the seat's
+//! paint (`light.wesl`, a `UiMaterial` of ours) and its medallion's glow breathes; a figure that
+//! changes grows and flashes in the paint, and what it gained or lost rises off it and fades
+//! (`Watcher`, `pop`, `rise`); a meter slides to its new value (`slide`); the winner's plaque is
+//! crowned with light. All from the position the table shows (`WatchStatus::shown`), so a bot's
+//! move plays out on the board as the banners tell it, never ahead of them.
+//!
+//! **Its size follows the window's height** (`fit`): every size here is at a window 1080 pixels
+//! tall, times a scale, and where the seats do not fit in the room the column leaves (less while
+//! a panel is open under it), the board compacts itself, then grows smaller. The look's pictures
+//! are made at twice their size here, so a picture cut in nine has its corners drawn at half
+//! their pixels times the scale.
+//!
+//! In a headset the column, and the board in it, goes to the screen across the table with the
+//! window's other roots (`vr_panels.rs`).
+//!
+//! [`sheet`], [`Watcher`], [`fit`], [`plaque_height`], [`board_height`], [`pop`], [`rise`] and
+//! [`slide`] have no Bevy systems in them.
+
+use std::collections::HashMap;
+use std::f32::consts::PI;
+use std::time::Instant;
+
+use bevy::picking::Pickable;
+use bevy::picking::hover::Hovered;
+use bevy::prelude::*;
+use bevy::render::render_resource::{
+    AsBindGroup, BlendComponent, BlendFactor, BlendOperation, BlendState, RenderPipelineDescriptor,
+    ShaderType,
+};
+use bevy::shader::ShaderRef;
+use bevy::ui::InteractionDisabled;
+use bevy::ui_render::prelude::{MaterialNode, UiMaterial, UiMaterialKey, UiMaterialPlugin};
+use bevy::ui_widgets::{Activate, Button, observe};
+use bevy::window::PrimaryWindow;
+
+use crate::appearance::{Appearance, Appearances, Face, MOST_SLOTS, Shows, StatusLook};
+use crate::browser::colors;
+use crate::fonts::UiFonts;
+use crate::game_panel::SeatCards;
+use crate::net::WatchStatus;
+use crate::net::api::{Position, SeatDetail};
+use crate::seating::Seating;
+use crate::side::SideColumn;
+use crate::table::{Said, Table};
+use crate::words_card::{Run, Saying, Words};
+
+pub struct StatusBoardPlugin;
+
+/// Where the light's shader is loaded from: compiled in, as every file the client uses is.
+const SHADER: &str = "shaders/status_light.wesl";
+
+impl Plugin for StatusBoardPlugin {
+    fn build(&self, app: &mut App) {
+        app.world_mut()
+            .resource_mut::<bevy::asset::io::embedded::EmbeddedAssetRegistry>()
+            .insert_asset(
+                std::path::PathBuf::new(),
+                std::path::Path::new(SHADER),
+                include_bytes!("status_board/light.wesl").as_slice(),
+            );
+        app.add_plugins(UiMaterialPlugin::<RunningLight>::default())
+            .add_plugins(StatusBoardSystems);
+    }
+}
+
+/// The systems alone, without the light's shader and its renderer: what a test with no window
+/// adds.
+pub struct StatusBoardSystems;
+
+impl Plugin for StatusBoardSystems {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<Board>()
+            .init_resource::<Watcher>()
+            .init_resource::<Pictures>()
+            .add_systems(Startup, spawn_board)
+            .add_systems(
+                Update,
+                (
+                    read,
+                    build,
+                    update,
+                    widen_column,
+                    leave_room,
+                    (pop_figures, rise_deltas, slide_meters, breathe, light, dim),
+                    place_card,
+                    tick_clocks,
+                )
+                    .chain(),
+            )
+            .add_systems(Update, say.in_set(crate::words_card::Say));
+    }
+}
+
+/// Whether the game's panel leaves its seats' lines out for this game: its look has a status
+/// board, which shows them.
+pub fn shows(appearances: &Appearances, game: &str) -> bool {
+    appearances
+        .for_game(game)
+        .is_some_and(|look| look.status.is_some())
+}
+
+// ---------------------------------------------------------------------------------------------
+// What the board shows: no Bevy systems.
+
+/// What the board shows: its heading, and a plaque for each seat in the order they sit round
+/// the table (`Seating`), which holds for the whole game.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Sheet {
+    pub heading: Heading,
+    pub plaques: Vec<Plaque>,
+}
+
+/// The board's heading: the round and the phase as the look's `[banner]` names them, and the
+/// numbers of the view's own maps the look names (`globals`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Heading {
+    pub round: Option<i64>,
+    pub phase: Option<String>,
+    pub globals: Vec<Global>,
+}
+
+impl Heading {
+    /// Whether it has anything to say.
+    pub fn any(&self) -> bool {
+        self.round.is_some() || self.phase.is_some() || !self.globals.is_empty()
+    }
+
+    /// The round and the phase in words, capitals as lettering is: "ROUND 3 · ACTION PHASE".
+    pub fn title(&self) -> String {
+        let round = self.round.map(|r| format!("Round {r}"));
+        [round, self.phase.clone()]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" · ")
+            .to_uppercase()
+    }
+}
+
+/// A number of one of the view's own maps in the heading, with the look's words and icon.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Global {
+    pub label: String,
+    pub value: i64,
+    pub icon: Option<String>,
+}
+
+/// What the board shows of one seat.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Plaque {
+    pub seat: u32,
+    /// The color word its emblem is chosen by: the first it plays.
+    pub color: String,
+    /// Its paint (the first color's), which its plaque, its glow and its light are drawn in.
+    pub paint: Color,
+    pub label: String,
+    /// Who sits there, person or bot; none while it is open.
+    pub player: Option<String>,
+    /// The seat this client plays (one of them, where it plays several).
+    pub yours: bool,
+    /// It has a card (the view's details too large for a line): a click on its plaque opens it.
+    pub card: bool,
+    /// The game waits for it.
+    pub on_impulse: bool,
+    pub won: bool,
+    /// The view names it first (`[status] first`).
+    pub first: bool,
+    /// Its counters the look names, in the look's order, those the view gives it.
+    pub values: Vec<Value>,
+    /// Its pieces shown as portraits, in the view's order.
+    pub portraits: Vec<Portrait>,
+    /// What the view says of it that names another seat ("Target: ● South").
+    pub details: Vec<Vec<Said>>,
+    /// The game is timed: its clock shows.
+    pub timed: bool,
+}
+
+/// One of a seat's counters on its plaque, as the view counts it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Value {
+    pub counter: String,
+    /// The view's label for it ("Score").
+    pub label: String,
+    pub value: i64,
+    /// The most it may reach, where the view says.
+    pub most: Option<u32>,
+    /// What the view says of it (what it is made of), where it says.
+    pub note: Option<String>,
+    /// How it shows: the look's, where the view gives a most it can show it with; else its
+    /// figure.
+    pub shows: Shows,
+    pub icon: Option<String>,
+}
+
+impl Value {
+    /// How it reads on the card of words: "Score 12 of 30", "Gold 8".
+    pub fn words(&self) -> String {
+        match self.most {
+            Some(most) => format!("{} {} of {most}", self.label, self.value),
+            None => format!("{} {}", self.label, self.value),
+        }
+    }
+}
+
+/// A piece of a seat shown as its portrait: lit while some of it are out of the detail it is
+/// counted in (on the table), dim while all are in it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Portrait {
+    pub piece: String,
+    /// The piece's label in the game's definition.
+    pub label: String,
+    pub picture: String,
+    pub lit: bool,
+    /// How many are in the detail, of how many, and the detail's label: what the card of words
+    /// says.
+    pub count: u32,
+    pub of: Option<u32>,
+    pub detail: String,
+}
+
+/// What the board shows of the game at this table, from `shown` (the position the table shows:
+/// `WatchStatus::shown`), as the game's look `look` (whose `status` it is) says.
+pub fn sheet(
+    table: &Table,
+    shown: &Position,
+    look: &Appearance,
+    status: &StatusLook,
+    appearances: &Appearances,
+) -> Sheet {
+    let view = &shown.ext["view"];
+    let (round, phase) = match &look.banner {
+        Some(banner) => {
+            let value = match &view[banner.phase.as_str()] {
+                serde_json::Value::String(s) => Some(s.trim().to_string()),
+                serde_json::Value::Number(n) => Some(n.to_string()),
+                _ => None,
+            };
+            let round = banner.round.as_deref().and_then(|key| view[key].as_i64());
+            let phase = value.and_then(|v| banner.words(&v).map(str::to_string));
+            (round, phase)
+        }
+        None => (None, None),
+    };
+    let globals = status
+        .globals
+        .iter()
+        .filter_map(|g| {
+            Some(Global {
+                label: g.label.clone(),
+                value: shown.view_number(&g.map, &g.key)?,
+                icon: g.icon.clone(),
+            })
+        })
+        .collect();
+    let game = &table.info.id;
+    let finished = table.finished();
+    let first = status
+        .first
+        .as_deref()
+        .and_then(|key| first_seat(shown, key));
+    let seating = Seating::of(table, Some(look));
+    let plaques = seating
+        .sat(&table.info.seats)
+        .iter()
+        .map(|def| {
+            let seat = def.seat;
+            let color = def.played().next().unwrap_or(&def.color).to_string();
+            let values = status
+                .values
+                .iter()
+                .filter_map(|v| {
+                    let (label, value) = shown.view_count(seat, &v.counter)?;
+                    let most = shown.view_counter_max(seat, &v.counter);
+                    let shows = match (v.show, most) {
+                        (Shows::Slots, Some(m)) if (1..=MOST_SLOTS).contains(&m) => Shows::Slots,
+                        (Shows::Meter, Some(m)) if m >= 1 => Shows::Meter,
+                        _ => Shows::Number,
+                    };
+                    Some(Value {
+                        counter: v.counter.clone(),
+                        label: label.to_string(),
+                        value,
+                        most,
+                        note: shown
+                            .view_counter_note(seat, &v.counter)
+                            .map(str::to_string),
+                        shows,
+                        icon: v.icon.clone(),
+                    })
+                })
+                .collect();
+            let portraits = status
+                .portraits
+                .iter()
+                .flat_map(|p| {
+                    let label = shown
+                        .view_detail_label(seat, &p.detail)
+                        .unwrap_or(&p.detail)
+                        .to_string();
+                    shown
+                        .view_detail_pieces(seat, &p.detail)
+                        .into_iter()
+                        .filter(|kind| p.pieces.contains(&kind.piece))
+                        .filter_map(|kind| {
+                            let picture =
+                                appearances.piece_picture(game, &kind.piece, &kind.color)?;
+                            Some(Portrait {
+                                label: table
+                                    .info
+                                    .pieces
+                                    .iter()
+                                    .find(|d| d.id == kind.piece)
+                                    .map_or_else(|| kind.piece.clone(), |d| d.label.clone()),
+                                picture: picture.to_string(),
+                                lit: kind.of.is_some_and(|of| kind.count < of),
+                                count: kind.count,
+                                of: kind.of,
+                                detail: label.clone(),
+                                piece: kind.piece,
+                            })
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .collect();
+            Plaque {
+                seat,
+                paint: appearances.seat_paint(game, &color, seat),
+                color,
+                label: def.label.clone(),
+                player: sitting(table, seat),
+                yours: table.game.seats.iter().any(|s| s.seat == seat && s.yours),
+                card: !crate::game_panel::card_details(table, seat).is_empty(),
+                on_impulse: !finished
+                    && table.state.status == "active"
+                    && table.state.impulse_seat == Some(seat),
+                won: table.state.winner_seat == Some(seat),
+                first: first == Some(seat),
+                values,
+                portraits,
+                details: seat_details(table, shown, seat),
+                timed: table.timed_game(),
+            }
+        })
+        .collect();
+    Sheet {
+        heading: Heading {
+            round,
+            phase,
+            globals,
+        },
+        plaques,
+    }
+}
+
+/// Who sits at seat `seat`: a person's name, or a bot's (its label where the server named it
+/// none); none while it is open.
+pub fn sitting(table: &Table, seat: u32) -> Option<String> {
+    let at = table.game.seats.iter().find(|s| s.seat == seat)?;
+    if !at.name.trim().is_empty() {
+        return Some(at.name.clone());
+    }
+    if at.bot.is_empty() {
+        return None;
+    }
+    Some(
+        table
+            .bots
+            .iter()
+            .find(|b| b.id == at.bot)
+            .map_or_else(|| "Bot".to_string(), |b| b.label.clone()),
+    )
+}
+
+/// The seat the view names under `key`: a seat's number, or a list of seats whose first it is.
+pub fn first_seat(position: &Position, key: &str) -> Option<u32> {
+    let value = &position.ext["view"][key];
+    let first = match value.as_array() {
+        Some(list) => list.first()?,
+        None => value,
+    };
+    first.as_u64().and_then(|n| u32::try_from(n).ok())
+}
+
+/// Seat `seat`'s details in the view that name another seat, each a line as it reads, as the
+/// game's panel says them.
+fn seat_details(table: &Table, shown: &Position, seat: u32) -> Vec<Vec<Said>> {
+    shown
+        .view_details(seat)
+        .into_iter()
+        .filter_map(|detail| match detail {
+            SeatDetail::Seat { label, seat } => {
+                let named = table.info.seats.iter().find(|d| d.seat == seat)?;
+                Some(vec![
+                    Said::words(format!("{label}:")),
+                    Said::Seat(seat),
+                    Said::words(named.label.clone()),
+                ])
+            }
+            SeatDetail::Pieces { .. } | SeatDetail::Rows { .. } => None,
+        })
+        .collect()
+}
+
+/// What changed of a seat's value between two looks at the board: a figure to pop, and what it
+/// gained or lost.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Change {
+    pub seat: u32,
+    pub counter: String,
+    pub from: i64,
+    pub to: i64,
+}
+
+/// What the board last showed of each seat's values, to tell what changed from one look to the
+/// next. A watch begun is taken as it is: only a change seen while the same game is watched
+/// pops.
+#[derive(Resource, Debug, Default)]
+pub struct Watcher {
+    watch: Option<u64>,
+    values: HashMap<(u32, String), i64>,
+}
+
+impl Watcher {
+    /// Looks at the board of watch `watch`, and says which of its values changed since the
+    /// last look. A value new to a seat (a counter the view gives it from now on) does not pop.
+    pub fn look(&mut self, watch: u64, sheet: &Sheet) -> Vec<Change> {
+        let fresh = self.watch != Some(watch);
+        self.watch = Some(watch);
+        let now: HashMap<(u32, String), i64> = sheet
+            .plaques
+            .iter()
+            .flat_map(|p| {
+                p.values
+                    .iter()
+                    .map(|v| ((p.seat, v.counter.clone()), v.value))
+            })
+            .collect();
+        let mut out = Vec::new();
+        if !fresh {
+            for plaque in &sheet.plaques {
+                for value in &plaque.values {
+                    let key = (plaque.seat, value.counter.clone());
+                    if let Some(&from) = self.values.get(&key)
+                        && from != value.value
+                    {
+                        out.push(Change {
+                            seat: plaque.seat,
+                            counter: value.counter.clone(),
+                            from,
+                            to: value.value,
+                        });
+                    }
+                }
+            }
+        }
+        self.values = now;
+        out
+    }
+
+    /// Forgets what it saw: the next look is taken as it is.
+    pub fn forget(&mut self) {
+        self.watch = None;
+        self.values.clear();
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Sizes, at a window 1080 pixels tall: no Bevy systems.
+
+/// How wide the board is.
+pub const WIDTH: f32 = 348.0;
+/// How far in from the frame's edge everything lies.
+pub const PAD: f32 = 18.0;
+/// The heading's line, and the space under it (with the divider, where the look has one).
+pub const HEADING: f32 = 34.0;
+pub const UNDER_HEADING: f32 = 10.0;
+/// The space between two plaques.
+pub const GAP: f32 = 6.0;
+/// How far in from a plaque's edge its content lies, across, and between the medallion and
+/// the lines beside it.
+pub const PLAQUE_PAD_X: f32 = 12.0;
+pub const MEDALLION_GAP: f32 = 10.0;
+/// The glow round the medallion, and the emblem in it, against the medallion.
+pub const GLOW: f32 = 104.0 / 68.0;
+pub const EMBLEM: f32 = 44.0 / 68.0;
+/// A line of the view's words under a plaque's lines.
+pub const DETAIL_LINE: f32 = 17.0;
+/// How far in from a heading's plate's ends its words lie (status-art's plate keeps its gems
+/// within the first 11 pixels).
+pub const HEADING_IN: f32 = 26.0;
+/// The crest over the frame's top edge: how tall, and how far it stands out above it.
+pub const CREST: f32 = 36.0;
+pub const CREST_OUT: f32 = 14.0;
+
+/// A plaque's lines at scale 1: how far in from its top and bottom they lie, the medallion
+/// beside them, the label's, the player's, the figures' and the low line's of meters and
+/// slots, and the space between two.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Lines {
+    pub pad: f32,
+    pub medallion: f32,
+    pub label: f32,
+    pub player: f32,
+    pub figures: f32,
+    pub low: f32,
+    pub gap: f32,
+}
+
+/// A plaque's lines, and those of a compact one, which is smaller everywhere but its type.
+pub const FULL: Lines = Lines {
+    pad: 9.0,
+    medallion: 68.0,
+    label: 24.0,
+    player: 20.0,
+    figures: 28.0,
+    low: 20.0,
+    gap: 4.0,
+};
+pub const COMPACT: Lines = Lines {
+    pad: 6.0,
+    medallion: 56.0,
+    label: 20.0,
+    player: 15.0,
+    figures: 24.0,
+    low: 18.0,
+    gap: 2.0,
+};
+
+impl Lines {
+    pub fn of(compact: bool) -> Lines {
+        if compact { COMPACT } else { FULL }
+    }
+}
+/// Type sizes: the seat's label, the player's name, a figure, the heading, a meter's figure.
+pub const LABEL_TYPE: f32 = 19.0;
+pub const PLAYER_TYPE: f32 = 14.0;
+pub const FIGURE_TYPE: f32 = 22.0;
+pub const METER_TYPE: f32 = 17.0;
+pub const HEADING_TYPE: f32 = 16.0;
+pub const SMALL_TYPE: f32 = 13.0;
+/// A slot, a portrait (and the ring round it), the first player's mark, "YOU"; an icon is as
+/// tall as its line.
+pub const SLOT: Vec2 = Vec2::new(12.0, 18.0);
+pub const PORTRAIT: f32 = 26.0;
+pub const RING: f32 = 30.0 / 26.0;
+pub const FIRST: f32 = 26.0;
+pub const YOU: f32 = 34.0;
+/// The interface's type's mean width, against its size: what a name is cut short by; and a
+/// figure's in the board's face.
+pub const MEAN_WIDTH: f32 = 0.5;
+pub const FIGURE_WIDTH: f32 = 0.55;
+/// Between a value's icon and its figure, and between two values, where they fit and least.
+pub const ICON_GAP: f32 = 3.0;
+pub const VALUES_GAP: f32 = 12.0;
+pub const VALUES_GAP_LEAST: f32 = 6.0;
+/// The heading's words: how wide its capitals and figures are against its type's size, its
+/// spaces and points, and how far apart its letters are set; and a global's icon there.
+pub const CAPITAL_WIDTH: f32 = 0.7;
+pub const SPACE_WIDTH: f32 = 0.3;
+pub const HEADING_SPACING: f32 = 0.8;
+pub const HEADING_ICON: f32 = 24.0;
+pub const HEADING_FIGURE: f32 = 18.0;
+/// How high a meter's bar is, and how far in from its trough's edge the fill lies (where the
+/// look's trough is a picture, its rim).
+pub const BAR: f32 = 14.0;
+pub const BAR_IN: f32 = 2.0;
+pub const BAR_IN_PICTURE: f32 = 3.5;
+/// How far the light round the plaque of the seat on impulse spills past its edge.
+pub const LIGHT_OUT: f32 = 12.0;
+/// The scale at a window 1080 pixels tall is 1; it follows the window's height between these.
+pub const SMALLEST: f32 = 0.85;
+pub const LARGEST: f32 = 1.5;
+/// How small the board may grow where it does not fit even compact.
+pub const TIGHTEST: f32 = 0.7;
+/// Where the column it heads stands (`side.rs`): from the top, the bottom and the right.
+pub const COLUMN_TOP: f32 = 40.0;
+pub const COLUMN_BOTTOM: f32 = 130.0;
+pub const COLUMN_RIGHT: f32 = 16.0;
+/// The share of the column the board may take while a panel is open under it.
+pub const WITH_PANEL: f32 = 0.62;
+
+/// What a plaque holds, for its height.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub struct Rows {
+    /// A line of figures beside the medallion.
+    pub figures: bool,
+    /// A line under the medallion of meters and slots.
+    pub low: bool,
+    /// Portraits at the end of the player's line.
+    pub portraits: bool,
+    /// Lines of the view's words that name another seat.
+    pub details: usize,
+}
+
+impl Rows {
+    pub fn of(plaque: &Plaque) -> Self {
+        Rows {
+            figures: plaque.values.iter().any(|v| v.shows == Shows::Number),
+            low: plaque.values.iter().any(|v| v.shows != Shows::Number),
+            portraits: !plaque.portraits.is_empty(),
+            details: plaque.details.len(),
+        }
+    }
+}
+
+/// How tall a plaque is at scale 1, holding this: the medallion's height, or the lines beside
+/// it (the label's, the player's, the figures') where they are taller, and the low line and
+/// the details under it; compact, with the compact lines.
+pub fn plaque_height(rows: Rows, compact: bool) -> f32 {
+    let l = Lines::of(compact);
+    let mut beside = l.label + l.gap + l.player;
+    if rows.figures {
+        beside += l.gap + l.figures;
+    }
+    let mut h = 2.0 * l.pad + beside.max(l.medallion);
+    if rows.low {
+        h += l.gap + l.low;
+    }
+    h + rows.details as f32 * (l.gap + DETAIL_LINE)
+}
+
+/// How tall the whole board is at scale 1: its heading (if it has one), its plaques and the
+/// frame round them.
+pub fn board_height(rows: &[Rows], heading: bool, compact: bool) -> f32 {
+    let plaques: f32 = rows.iter().map(|r| plaque_height(*r, compact)).sum();
+    let gaps = GAP * rows.len().saturating_sub(1) as f32;
+    let head = if heading {
+        HEADING + UNDER_HEADING
+    } else {
+        0.0
+    };
+    2.0 * PAD + head + plaques + gaps
+}
+
+/// How the board is drawn in the room it has: its scale, and whether it is compact.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Fit {
+    pub scale: f32,
+    pub compact: bool,
+}
+
+impl Default for Fit {
+    fn default() -> Self {
+        Fit {
+            scale: 1.0,
+            compact: false,
+        }
+    }
+}
+
+/// How the board fits a window `height` tall where it has `room` (the column's height, less
+/// whatever is open under it), being `full` tall at scale 1 and `compact` tall compact: at the
+/// window's own scale if it fits, compact if that fits, else compact and smaller, down to
+/// `TIGHTEST`. Scales go in steps of a fortieth, so the board is not built again for every
+/// pixel a window is dragged.
+pub fn fit(height: f32, room: f32, full: f32, compact: f32) -> Fit {
+    let step = |s: f32| (s * 40.0).floor() / 40.0;
+    let scale = step((height / 1080.0).clamp(SMALLEST, LARGEST));
+    if full * scale <= room {
+        return Fit {
+            scale,
+            compact: false,
+        };
+    }
+    let squeezed = if compact * scale <= room {
+        scale
+    } else {
+        step(room / compact).clamp(TIGHTEST, scale)
+    };
+    Fit {
+        scale: squeezed,
+        compact: true,
+    }
+}
+
+/// The room the board has in a window this tall: the column's height, or its share of it while
+/// a panel is open under it.
+pub fn room(height: f32, panel_under: bool) -> f32 {
+    let column = (height - COLUMN_TOP - COLUMN_BOTTOM).max(0.0);
+    if panel_under {
+        column * WITH_PANEL
+    } else {
+        column
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Motion: no Bevy systems.
+
+/// How long a figure's pop lasts, and how much it grows at most.
+pub const POP: f32 = 0.7;
+pub const POP_GROW: f32 = 0.45;
+/// How long what a figure gained or lost takes to rise and fade, and how far it rises: out of
+/// its line, fading as it reaches the one over it.
+pub const RISE: f32 = 1.6;
+pub const RISE_BY: f32 = 20.0;
+/// How quickly a meter slides to its new value: the share of the way left it goes in a second,
+/// as a rate.
+pub const SLIDE_RATE: f32 = 5.0;
+/// How long the glow of the seat on impulse takes to breathe once, in seconds.
+pub const BREATH: f32 = 2.4;
+
+fn ease_out(x: f32) -> f32 {
+    let x = x.clamp(0.0, 1.0);
+    1.0 - (1.0 - x) * (1.0 - x)
+}
+
+/// A figure's pop `t` seconds after it changed: how large it is drawn (1 is its size) and how
+/// much of the seat's paint is in its color (0 to 1); none once it is over. It grows quickly,
+/// a little past its most, and settles back.
+pub fn pop(t: f32) -> Option<(f32, f32)> {
+    if !(0.0..POP).contains(&t) {
+        return None;
+    }
+    let x = t / POP;
+    let up = 0.22;
+    let grown = if x < up {
+        ease_out(x / up)
+    } else {
+        let back = (x - up) / (1.0 - up);
+        // Back down with a small swing past its size.
+        (1.0 - back) * (1.0 - back) * (1.0 + 0.6 * (back * PI).sin())
+    };
+    let flash = (1.0 - x).powf(0.8);
+    Some((1.0 + POP_GROW * grown, flash))
+}
+
+/// What a figure gained or lost, `t` seconds after: how far it has risen (in pixels, at scale 1)
+/// and how shown it is (0 to 1); none once it has faded.
+pub fn rise(t: f32) -> Option<(f32, f32)> {
+    if !(0.0..RISE).contains(&t) {
+        return None;
+    }
+    let x = t / RISE;
+    let shown = if x < 0.08 {
+        x / 0.08
+    } else if x < 0.55 {
+        1.0
+    } else {
+        1.0 - (x - 0.55) / 0.45
+    };
+    Some((RISE_BY * ease_out(x), shown.clamp(0.0, 1.0)))
+}
+
+/// A meter at `now` (its share full), `dt` seconds on towards `to`: most of the way quickly, the
+/// rest slower, at it once it is within a thousandth.
+pub fn slide(now: f32, to: f32, dt: f32) -> f32 {
+    let next = to + (now - to) * (-SLIDE_RATE * dt.max(0.0)).exp();
+    if (next - to).abs() < 0.001 { to } else { next }
+}
+
+/// How what a figure gained or lost reads: "+2", "−1".
+pub fn delta_words(change: i64) -> String {
+    if change >= 0 {
+        format!("+{change}")
+    } else {
+        format!("\u{2212}{}", change.unsigned_abs())
+    }
+}
+
+/// The seat's paint made light, for a light drawn in it: as bright as it can be at its own hue,
+/// and a little towards white.
+pub fn made_light(paint: Color) -> LinearRgba {
+    let c = paint.to_linear();
+    let top = c.red.max(c.green).max(c.blue).max(0.001);
+    let lift = |v: f32| (v / top) * 0.8 + 0.2;
+    LinearRgba::new(lift(c.red), lift(c.green), lift(c.blue), 1.0)
+}
+
+// ---------------------------------------------------------------------------------------------
+// The light round a plaque.
+
+/// The light round a seat's plaque: running round it while the seat is on impulse, a crown of
+/// light round the winner's (`light.wesl`).
+#[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
+pub struct RunningLight {
+    #[uniform(0)]
+    pub light: LightUniform,
+}
+
+/// What the shader is told (`light.wesl` says what each part means).
+#[derive(ShaderType, Debug, Clone, Copy, PartialEq)]
+pub struct LightUniform {
+    pub color: Vec4,
+    pub edge: Vec4,
+    pub motion: Vec4,
+}
+
+impl UiMaterial for RunningLight {
+    fn fragment_shader() -> ShaderRef {
+        ShaderRef::Path(crate::assets::path(SHADER).into())
+    }
+
+    /// Its light is added to what is under it.
+    fn specialize(descriptor: &mut RenderPipelineDescriptor, _key: UiMaterialKey<Self>) {
+        if let Some(fragment) = descriptor.fragment.as_mut() {
+            for target in fragment.targets.iter_mut().flatten() {
+                target.blend = Some(BlendState {
+                    color: BlendComponent {
+                        src_factor: BlendFactor::One,
+                        dst_factor: BlendFactor::One,
+                        operation: BlendOperation::Add,
+                    },
+                    alpha: BlendComponent::OVER,
+                });
+            }
+        }
+    }
+}
+
+/// The light's uniform for a seat's paint, at a scale, running (`crown` false) or crowning,
+/// this strong.
+pub fn light_uniform(paint: Color, scale: f32, crown: bool, strength: f32) -> LightUniform {
+    let light = if crown {
+        // The winner's: its paint, warmed towards gold.
+        let p = made_light(paint);
+        LinearRgba::new(
+            p.red * 0.5 + 0.5,
+            p.green * 0.5 + 0.42,
+            p.blue * 0.5 + 0.18,
+            1.0,
+        )
+    } else {
+        made_light(paint)
+    };
+    LightUniform {
+        color: Vec4::new(light.red, light.green, light.blue, 1.0),
+        edge: Vec4::new(LIGHT_OUT * scale, 10.0 * scale, 1.6 * scale, 5.0 * scale),
+        // Once round in five seconds, its tails a fifth of the way round.
+        motion: Vec4::new(0.2, 0.2, if crown { 1.0 } else { 0.0 }, strength),
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The board in the window.
+
+/// What the board shows now, and what it was built for.
+#[derive(Resource, Debug, Default)]
+pub struct Board {
+    /// The sheet, while a game whose look has a board is watched.
+    sheet: Option<Sheet>,
+    /// The look's, while it shows.
+    look: Option<StatusLook>,
+    /// The game's id and the watch's number.
+    game: Option<(String, u64)>,
+    /// How it fits the window.
+    fit: Fit,
+    /// What it was last built for: it is built again when this changes.
+    built: Option<Shape>,
+    /// What changed since the last look, to pop.
+    changes: Vec<Change>,
+}
+
+/// What a seat's plaque's nodes depend on: its seat, its color, its values (counter, how each
+/// shows, its most), its portraits' pieces and how many details it has.
+type SeatShape = (
+    u32,
+    String,
+    Vec<(String, Shows, Option<u32>)>,
+    Vec<String>,
+    usize,
+);
+
+/// What the board's nodes depend on: anything else is changed in place.
+#[derive(Debug, Clone, PartialEq)]
+struct Shape {
+    watch: u64,
+    game: String,
+    seats: Vec<SeatShape>,
+    globals: Vec<String>,
+    heading: bool,
+    timed: bool,
+    fit: (u32, bool),
+}
+
+impl Shape {
+    fn of(watch: u64, game: &str, sheet: &Sheet, fit: Fit) -> Self {
+        Shape {
+            watch,
+            game: game.to_string(),
+            seats: sheet
+                .plaques
+                .iter()
+                .map(|p| {
+                    (
+                        p.seat,
+                        p.color.clone(),
+                        p.values
+                            .iter()
+                            .map(|v| (v.counter.clone(), v.shows, v.most))
+                            .collect(),
+                        p.portraits.iter().map(|p| p.piece.clone()).collect(),
+                        p.details.len(),
+                    )
+                })
+                .collect(),
+            globals: sheet
+                .heading
+                .globals
+                .iter()
+                .map(|g| g.label.clone())
+                .collect(),
+            heading: sheet.heading.any(),
+            timed: sheet.plaques.iter().any(|p| p.timed),
+            fit: ((fit.scale * 1000.0).round() as u32, fit.compact),
+        }
+    }
+}
+
+/// The board's root: the first of the column's panels.
+#[derive(Component)]
+pub struct StatusBoard;
+
+/// A seat's card, opened from its plaque, beside the board.
+#[derive(Component)]
+struct CardSpot;
+
+/// The pictures of the board, by file, each loaded once.
+#[derive(Resource, Debug, Default)]
+struct Pictures(HashMap<String, Handle<Image>>);
+
+impl Pictures {
+    /// The picture of file `file`; none to draw where nothing loads pictures (a test).
+    fn get(&mut self, server: Option<&AssetServer>, file: &str) -> Handle<Image> {
+        let Some(server) = server else {
+            return Handle::default();
+        };
+        self.0
+            .entry(file.to_string())
+            .or_insert_with(|| server.load(crate::assets::path(file)))
+            .clone()
+    }
+}
+
+/// A seat's plaque: a click on it opens the seat's card.
+#[derive(Component, Debug, Clone, Copy)]
+struct PlaqueOf(u32);
+
+/// A part of a plaque that is drawn in the seat's paint: its paint layer.
+#[derive(Component)]
+struct PaintLayer(u32);
+
+/// The light over a seat's plaque.
+#[derive(Component)]
+struct LightOf(u32);
+
+/// The glow behind a seat's medallion, and how shown it is now.
+#[derive(Component)]
+struct GlowOf(u32);
+
+/// A seat's figure for one of its counters.
+#[derive(Component, Debug, Clone, PartialEq)]
+struct Figure {
+    seat: u32,
+    counter: String,
+}
+
+/// After a meter's figure, the most it may come to.
+#[derive(Component, Debug, Clone, PartialEq)]
+struct MostOf {
+    seat: u32,
+    counter: String,
+}
+
+/// A counter's place on a plaque, which the pointer may rest on: the figure, its icon, its slots
+/// or its meter.
+#[derive(Component, Debug, Clone, PartialEq)]
+struct ValueSpot {
+    seat: u32,
+    counter: String,
+}
+
+/// One of a counter's slots, the `n`th.
+#[derive(Component, Debug, Clone, PartialEq)]
+struct Slot {
+    seat: u32,
+    counter: String,
+    n: u32,
+}
+
+/// A counter's meter's fill, and how full it is drawn now (it slides to the value).
+#[derive(Component, Debug, Clone, PartialEq)]
+struct MeterFill {
+    seat: u32,
+    counter: String,
+    now: f32,
+}
+
+/// A seat's portrait of a kind of piece.
+#[derive(Component, Debug, Clone, PartialEq)]
+struct PortraitOf {
+    seat: u32,
+    piece: String,
+}
+
+/// The heading's words, and a global's figure.
+#[derive(Component)]
+struct Title;
+
+#[derive(Component)]
+struct GlobalFigure(usize);
+
+#[derive(Component)]
+struct GlobalSpot(usize);
+
+/// A seat's first player's mark, its player's line and its clock.
+#[derive(Component)]
+struct FirstMark(u32);
+
+#[derive(Component)]
+struct PlayerLine(u32);
+
+#[derive(Component)]
+struct Clock(u32);
+
+/// A figure popping: since when, and the paint it flashes in.
+#[derive(Component, Debug, Clone, Copy)]
+struct Popping {
+    t: f32,
+    paint: Color,
+    rest: Color,
+}
+
+/// What a figure gained or lost, rising off it.
+#[derive(Component, Debug, Clone, Copy)]
+struct Rising {
+    t: f32,
+    scale: f32,
+    color: Color,
+}
+
+/// The color a figure rests in, and the board's other words.
+/// The board's lettering: figures and labels in bone, the heading in tarnished gold, the
+/// players' names quieter, each with a shadow of ink.
+const FIGURE: Color = Color::srgb(0.925, 0.886, 0.784);
+const LABEL: Color = Color::srgb(0.925, 0.886, 0.784);
+const TITLE: Color = Color::srgb(0.886, 0.745, 0.431);
+const PLAYER: Color = Color::srgb(0.698, 0.667, 0.596);
+const QUIET: Color = Color::srgb(0.60, 0.58, 0.54);
+const INK: Color = Color::srgba(0.04, 0.035, 0.055, 0.9);
+/// A plain plaque's ground and edge, where the look has no picture.
+const PLAIN_PLAQUE: Color = Color::srgba(0.10, 0.11, 0.13, 0.96);
+const PLAIN_EDGE: Color = Color::srgba(1.0, 1.0, 1.0, 0.10);
+/// How faint a portrait not in play is, and a medallion's glow while the seat waits.
+const DIM: f32 = 0.32;
+const GLOW_RESTING: f32 = 0.4;
+/// How bright the plaques of the seats the game is not waiting for are, and their paint, while
+/// it waits for another: a touch dimmer, so that one stands out.
+const RESTING: f32 = 0.85;
+const RESTING_PAINT: f32 = 0.7;
+
+fn spawn_board(mut commands: Commands, column: Option<Single<Entity, With<SideColumn>>>) {
+    let board = commands
+        .spawn((
+            Name::new("Status board"),
+            StatusBoard,
+            Node {
+                display: Display::None,
+                flex_direction: FlexDirection::Column,
+                flex_shrink: 0.0,
+                width: px(WIDTH),
+                padding: UiRect::all(px(PAD)),
+                ..default()
+            },
+        ))
+        .id();
+    if let Some(column) = column {
+        commands.entity(*column).insert_children(0, &[board]);
+    }
+    commands.spawn((
+        Name::new("Seat card beside the status board"),
+        CardSpot,
+        crate::login::MainOnly,
+        Node {
+            display: Display::None,
+            position_type: PositionType::Absolute,
+            width: px(300),
+            flex_direction: FlexDirection::Column,
+            padding: UiRect::all(px(12)),
+            row_gap: px(6),
+            border_radius: BorderRadius::all(px(10)),
+            overflow: Overflow::scroll_y(),
+            ..default()
+        },
+        bevy::ui_widgets::ScrollArea,
+        BackgroundColor(colors::PANEL),
+        GlobalZIndex(30),
+    ));
+}
+
+/// Whether a panel is open under the board in the column: the friends', the chat's or the
+/// moves'.
+fn panel_under(
+    friends: Option<Res<crate::friends::Friends>>,
+    chat: Option<Res<crate::chat::GameChat>>,
+    moves: Option<Res<crate::net::LookBack>>,
+) -> bool {
+    friends.is_some_and(|f| f.open) || chat.is_some_and(|c| c.open) || moves.is_some_and(|m| m.open)
+}
+
+/// The panels of the column under the board, whose being open makes it compact.
+type Under<'w> = (
+    Option<Res<'w, crate::friends::Friends>>,
+    Option<Res<'w, crate::chat::GameChat>>,
+    Option<Res<'w, crate::net::LookBack>>,
+);
+
+/// Reads what the board shows from the table, and how it fits the window.
+#[allow(clippy::too_many_arguments)]
+fn read(
+    watch: Res<WatchStatus>,
+    appearances: Option<Res<Appearances>>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    under: Under,
+    mut board: ResMut<Board>,
+    mut watcher: ResMut<Watcher>,
+    mut last: Local<Option<(f32, bool)>>,
+) {
+    let height = windows.single().map_or(1080.0, |w| w.height());
+    let open = panel_under(under.0, under.1, under.2);
+    let window_changed = *last != Some((height, open));
+    *last = Some((height, open));
+    let looks_changed = appearances.as_ref().is_some_and(|a| a.is_changed());
+    if !watch.is_changed() && !looks_changed && !window_changed {
+        return;
+    }
+    let found = watch
+        .table
+        .as_ref()
+        .zip(appearances.as_deref())
+        .and_then(|(table, a)| {
+            let look = a.for_game(&table.info.id)?;
+            let status = look.status.as_ref()?;
+            let shown = watch.shown()?;
+            Some((
+                table.info.id.clone(),
+                status.clone(),
+                sheet(table, shown, look, status, a),
+            ))
+        });
+    let Some((game, look, sheet)) = found else {
+        if board.sheet.is_some() {
+            board.sheet = None;
+            board.look = None;
+            board.game = None;
+        }
+        watcher.forget();
+        return;
+    };
+    let rows: Vec<Rows> = sheet.plaques.iter().map(Rows::of).collect();
+    let heading = sheet.heading.any();
+    let fitted = fit(
+        height,
+        room(height, open),
+        board_height(&rows, heading, false),
+        board_height(&rows, heading, true),
+    );
+    let changes = watcher.look(watch.id(), &sheet);
+    board.changes.extend(changes);
+    board.fit = fitted;
+    board.look = Some(look);
+    board.game = Some((game, watch.id()));
+    board.sheet = Some(sheet);
+}
+
+/// Builds the board again when what its nodes depend on changed; shows it, or hides it.
+#[allow(clippy::too_many_arguments)]
+fn build(
+    mut commands: Commands,
+    mut board: ResMut<Board>,
+    fonts: Option<Res<UiFonts>>,
+    server: Option<Res<AssetServer>>,
+    mut pictures: ResMut<Pictures>,
+    mut lights: Option<ResMut<Assets<RunningLight>>>,
+    root: Option<Single<(Entity, &mut Node), With<StatusBoard>>>,
+) {
+    if !board.is_changed() {
+        return;
+    }
+    let Some(root) = root else {
+        return;
+    };
+    let (root, mut node) = root.into_inner();
+    let (Some(sheet), Some(look), Some((game, watch))) = (
+        board.sheet.as_ref(),
+        board.look.as_ref(),
+        board.game.as_ref(),
+    ) else {
+        if node.display != Display::None {
+            node.display = Display::None;
+            commands.entity(root).despawn_related::<Children>();
+        }
+        board.bypass_change_detection().built = None;
+        return;
+    };
+    let shape = Shape::of(*watch, game, sheet, board.fit);
+    if board.built.as_ref() == Some(&shape) {
+        return;
+    }
+    let Some(fonts) = fonts else {
+        return;
+    };
+    let server = server.as_deref();
+    let fit = board.fit;
+    let s = fit.scale;
+    node.display = Display::Flex;
+    node.width = px(WIDTH * s);
+    node.padding = UiRect::all(px(PAD * s));
+    let mut picture = |file: &str| pictures.get(server, file);
+    let frame = look.frame.as_deref().map(&mut picture);
+    let mut root_cmd = commands.entity(root);
+    root_cmd.despawn_related::<Children>();
+    match frame {
+        Some(image) => {
+            root_cmd.insert((
+                sliced(image, look.frame_cut, s, Color::WHITE),
+                BackgroundColor(Color::NONE),
+            ));
+        }
+        None => {
+            root_cmd.insert(BackgroundColor(colors::PANEL));
+            root_cmd.remove::<ImageNode>();
+            node.border_radius = BorderRadius::all(px(12.0 * s));
+        }
+    }
+    let face = |px: f32| match look.face {
+        Face::Serif => fonts.serif(px * s),
+        Face::Sans => fonts.semibold(px * s),
+    };
+    let sans = |px: f32| fonts.regular(px * s);
+    let divider = look.divider.as_deref().map(&mut picture);
+    let crest = look.crest.as_deref().map(&mut picture);
+    let plate = look.heading.as_deref().map(&mut picture);
+    let ring = look.portrait_ring.as_deref().map(&mut picture);
+    let first_mark = look.first_mark.as_deref().map(&mut picture);
+    let plaque = look.plaque.as_deref().map(&mut picture);
+    let plaque_paint = look.plaque_paint.as_deref().map(&mut picture);
+    let medallion = look.medallion.as_deref().map(&mut picture);
+    let medallion_glow = look.medallion_glow.as_deref().map(&mut picture);
+    let mut icons: HashMap<String, Handle<Image>> = HashMap::new();
+    for file in look
+        .values
+        .iter()
+        .flat_map(|v| [&v.icon, &v.slot, &v.slot_full, &v.meter, &v.meter_fill])
+        .chain(look.globals.iter().map(|g| &g.icon))
+        .flatten()
+        .chain(look.emblems.values())
+        .chain(
+            sheet
+                .plaques
+                .iter()
+                .flat_map(|p| p.portraits.iter().map(|q| &q.picture)),
+        )
+    {
+        icons.insert(file.clone(), picture(file));
+    }
+    let icon = |file: &Option<String>| file.as_ref().and_then(|f| icons.get(f).cloned());
+    let paints: HashMap<u32, Color> = sheet.plaques.iter().map(|p| (p.seat, p.paint)).collect();
+    let dots = |seat: u32| paints.get(&seat).copied().into_iter().collect::<Vec<_>>();
+    commands.entity(root).with_children(|b| {
+        // The crest over the middle of the frame's top edge, under all else.
+        if let Some(crest) = &crest {
+            b.spawn((
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: px(0),
+                    right: px(0),
+                    top: px(-CREST_OUT * s),
+                    height: px(CREST * s),
+                    justify_content: JustifyContent::Center,
+                    ..default()
+                },
+                Pickable::IGNORE,
+                children![(
+                    Node {
+                        height: px(CREST * s),
+                        ..default()
+                    },
+                    ImageNode::new(crest.clone()),
+                    Pickable::IGNORE,
+                )],
+            ));
+        }
+        if sheet.heading.any() {
+            let plate = plate.clone().map(|image| (image, look.heading_cut));
+            heading(b, sheet, s, plate, &face, &icon);
+            b.spawn((
+                Node {
+                    width: percent(100),
+                    height: px(UNDER_HEADING * s),
+                    align_items: AlignItems::Center,
+                    justify_content: JustifyContent::Center,
+                    flex_shrink: 0.0,
+                    ..default()
+                },
+                Pickable::IGNORE,
+            ))
+            .with_children(|d| match &divider {
+                Some(image) => {
+                    d.spawn((
+                        Node {
+                            width: percent(100),
+                            height: px(UNDER_HEADING * s),
+                            ..default()
+                        },
+                        ImageNode::new(image.clone()).with_mode(NodeImageMode::Stretch),
+                        Pickable::IGNORE,
+                    ));
+                }
+                None => {
+                    d.spawn((
+                        Node {
+                            width: percent(100),
+                            height: px(1),
+                            ..default()
+                        },
+                        BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.12)),
+                        Pickable::IGNORE,
+                    ));
+                }
+            });
+        }
+        b.spawn(Node {
+            flex_direction: FlexDirection::Column,
+            row_gap: px(GAP * s),
+            ..default()
+        })
+        .with_children(|list| {
+            for p in &sheet.plaques {
+                let parts = PlaqueParts {
+                    ring: ring.clone(),
+                    plaque: plaque.clone(),
+                    plaque_paint: plaque_paint.clone(),
+                    medallion: medallion.clone(),
+                    medallion_glow: medallion_glow.clone(),
+                    first_mark: first_mark.clone(),
+                    emblem: look
+                        .emblems
+                        .get(&p.color)
+                        .and_then(|f| icons.get(f).cloned()),
+                };
+                let light = lights.as_mut().map(|l| {
+                    l.add(RunningLight {
+                        light: light_uniform(p.paint, s, false, 0.0),
+                    })
+                });
+                let lettering = Lettering {
+                    face: &face,
+                    sans: &sans,
+                    icon: &icon,
+                    dots: &dots,
+                };
+                plaque_node(list, p, look, &parts, fit, light, &lettering);
+            }
+        });
+    });
+    board.bypass_change_detection().built = Some(shape);
+}
+
+/// A picture cut in nine, drawn at this scale over the whole of its node, padding too (Bevy
+/// draws a picture in the box inside the padding unless told): its corners at half their
+/// pixels.
+fn sliced(image: Handle<Image>, cut: [f32; 4], scale: f32, color: Color) -> ImageNode {
+    ImageNode::new(image)
+        .with_visual_box(bevy::ui::VisualBox::BorderBox)
+        .with_mode(NodeImageMode::Sliced(TextureSlicer {
+            border: BorderRect {
+                min_inset: Vec2::new(cut[0], cut[1]),
+                max_inset: Vec2::new(cut[2], cut[3]),
+            },
+            center_scale_mode: SliceScaleMode::Stretch,
+            sides_scale_mode: SliceScaleMode::Stretch,
+            max_corner_scale: 0.5 * scale,
+        }))
+        .with_color(color)
+}
+
+/// The board's heading: the round and the phase, and the look's globals at its right, on the
+/// look's plate where it has one.
+fn heading(
+    b: &mut ChildSpawnerCommands,
+    sheet: &Sheet,
+    s: f32,
+    plate: Option<(Handle<Image>, [f32; 4])>,
+    face: &dyn Fn(f32) -> TextFont,
+    icon: &dyn Fn(&Option<String>) -> Option<Handle<Image>>,
+) {
+    let inset = if plate.is_some() { HEADING_IN } else { 0.0 };
+    let mut row = b.spawn(Node {
+        height: px(HEADING * s),
+        flex_shrink: 0.0,
+        align_items: AlignItems::Center,
+        justify_content: JustifyContent::SpaceBetween,
+        column_gap: px(8.0 * s),
+        padding: UiRect::horizontal(px(inset * s)),
+        ..default()
+    });
+    if let Some((image, cut)) = plate {
+        row.insert(sliced(image, cut, s, Color::WHITE));
+    }
+    let size = heading_type(&sheet.heading.title(), sheet.heading.globals.len());
+    row.with_children(|row| {
+        row.spawn((
+            Title,
+            Text::new(sheet.heading.title()),
+            face(size),
+            TextColor(TITLE),
+            TextLayout::no_wrap(),
+            bevy::text::LetterSpacing::Px(HEADING_SPACING * s),
+            TextShadow {
+                offset: Vec2::splat(1.5 * s),
+                color: INK,
+            },
+            Pickable::IGNORE,
+        ));
+        row.spawn(Node {
+            column_gap: px(10.0 * s),
+            align_items: AlignItems::Center,
+            ..default()
+        })
+        .with_children(|globals| {
+            for (i, g) in sheet.heading.globals.iter().enumerate() {
+                globals
+                    .spawn((
+                        GlobalSpot(i),
+                        Hovered::default(),
+                        Node {
+                            column_gap: px(4.0 * s),
+                            align_items: AlignItems::Center,
+                            ..default()
+                        },
+                    ))
+                    .with_children(|spot| {
+                        if let Some(image) = icon(&g.icon) {
+                            spot.spawn((
+                                Node {
+                                    width: px(HEADING_ICON * s),
+                                    height: px(HEADING_ICON * s),
+                                    ..default()
+                                },
+                                ImageNode::new(image),
+                                Pickable::IGNORE,
+                            ));
+                        }
+                        spot.spawn((
+                            GlobalFigure(i),
+                            Text::new(g.value.to_string()),
+                            face(HEADING_FIGURE),
+                            TextColor(FIGURE),
+                            TextShadow {
+                                offset: Vec2::splat(1.5 * s),
+                                color: INK,
+                            },
+                            Pickable::IGNORE,
+                        ));
+                    });
+            }
+        });
+    });
+}
+
+/// The pictures a plaque is drawn with.
+struct PlaqueParts {
+    ring: Option<Handle<Image>>,
+    plaque: Option<Handle<Image>>,
+    plaque_paint: Option<Handle<Image>>,
+    medallion: Option<Handle<Image>>,
+    medallion_glow: Option<Handle<Image>>,
+    first_mark: Option<Handle<Image>>,
+    emblem: Option<Handle<Image>>,
+}
+
+/// What a plaque is lettered and pictured with: the look's face and the interface's, the
+/// pictures by file, and the dots of the seats a detail names.
+struct Lettering<'a> {
+    face: &'a dyn Fn(f32) -> TextFont,
+    sans: &'a dyn Fn(f32) -> TextFont,
+    icon: &'a dyn Fn(&Option<String>) -> Option<Handle<Image>>,
+    dots: &'a dyn Fn(u32) -> Vec<Color>,
+}
+
+/// A seat's plaque: its medallion, its label, its player and its figures beside it, its meters
+/// and slots under it; the light round it and the first player's mark over it.
+fn plaque_node(
+    list: &mut ChildSpawnerCommands,
+    p: &Plaque,
+    look: &StatusLook,
+    parts: &PlaqueParts,
+    fit: Fit,
+    light: Option<Handle<RunningLight>>,
+    lettering: &Lettering,
+) {
+    let Lettering {
+        face,
+        sans,
+        icon,
+        dots,
+    } = *lettering;
+    let s = fit.scale;
+    let l = Lines::of(fit.compact);
+    let seat = p.seat;
+    let shadow = TextShadow {
+        offset: Vec2::splat(1.5 * s),
+        color: INK,
+    };
+    let mut plaque = list.spawn((
+        PlaqueOf(seat),
+        Button,
+        Hovered::default(),
+        Node {
+            flex_direction: FlexDirection::Column,
+            padding: UiRect::axes(px(PLAQUE_PAD_X * s), px(l.pad * s)),
+            row_gap: px(l.gap * s),
+            height: px(plaque_height(Rows::of(p), fit.compact) * s),
+            flex_shrink: 0.0,
+            ..default()
+        },
+        observe(open_card),
+    ));
+    match &parts.plaque {
+        Some(image) => {
+            plaque.insert(sliced(image.clone(), look.plaque_cut, s, Color::WHITE));
+        }
+        None => {
+            plaque.insert((BackgroundColor(PLAIN_PLAQUE), BorderColor::all(PLAIN_EDGE)));
+            plaque.entry::<Node>().and_modify(move |mut n| {
+                n.border = UiRect::all(px(1));
+                n.border_radius = BorderRadius::all(px(8.0 * s));
+            });
+        }
+    }
+    plaque.with_children(|pl| {
+        // The paint: the look's layer, or a band down the plaque's left edge.
+        match (&parts.plaque_paint, &parts.plaque) {
+            (Some(image), _) => {
+                pl.spawn((
+                    PaintLayer(seat),
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: px(0),
+                        right: px(0),
+                        top: px(0),
+                        bottom: px(0),
+                        ..default()
+                    },
+                    sliced(image.clone(), look.plaque_cut, s, p.paint),
+                    Pickable::IGNORE,
+                ));
+            }
+            (None, None) => {
+                pl.spawn((
+                    PaintLayer(seat),
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: px(0),
+                        top: px(0),
+                        bottom: px(0),
+                        width: px(4.0 * s),
+                        border_radius: BorderRadius::left(px(8.0 * s)),
+                        ..default()
+                    },
+                    BackgroundColor(p.paint),
+                    Pickable::IGNORE,
+                ));
+            }
+            (None, Some(_)) => {}
+        }
+        // The light, over the plaque and under its words.
+        if let Some(light) = light {
+            pl.spawn((
+                LightOf(seat),
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: px(-LIGHT_OUT * s),
+                    right: px(-LIGHT_OUT * s),
+                    top: px(-LIGHT_OUT * s),
+                    bottom: px(-LIGHT_OUT * s),
+                    ..default()
+                },
+                MaterialNode(light),
+                Visibility::Hidden,
+                Pickable::IGNORE,
+            ));
+        }
+        pl.spawn(Node {
+            column_gap: px(MEDALLION_GAP * s),
+            align_items: AlignItems::Center,
+            ..default()
+        })
+        .with_children(|top| {
+            medallion_node(top, p, parts, l.medallion * s, s);
+            top.spawn(Node {
+                flex_direction: FlexDirection::Column,
+                flex_grow: 1.0,
+                min_width: px(0),
+                row_gap: px(l.gap * s),
+                ..default()
+            })
+            .with_children(|beside| {
+                // The label, and the clock at the right.
+                beside
+                    .spawn(Node {
+                        height: px(l.label * s),
+                        align_items: AlignItems::Center,
+                        column_gap: px(6.0 * s),
+                        overflow: Overflow::clip(),
+                        ..default()
+                    })
+                    .with_children(|line| {
+                        line.spawn((
+                            Text::new(p.label.to_uppercase()),
+                            face(LABEL_TYPE),
+                            TextColor(LABEL),
+                            TextLayout::no_wrap(),
+                            bevy::text::LetterSpacing::Px(0.6 * s),
+                            shadow,
+                            Pickable::IGNORE,
+                        ));
+                        if p.timed {
+                            line.spawn((
+                                Node {
+                                    margin: UiRect::left(Val::Auto),
+                                    ..default()
+                                },
+                                Clock(seat),
+                                Text::new(""),
+                                face(SMALL_TYPE + 2.0),
+                                TextColor(FIGURE),
+                                shadow,
+                                Pickable::IGNORE,
+                            ));
+                        }
+                    });
+                // The player, and the portraits at the right.
+                beside
+                    .spawn(Node {
+                        height: px(l.player * s),
+                        align_items: AlignItems::Center,
+                        column_gap: px(6.0 * s),
+                        ..default()
+                    })
+                    .with_children(|line| {
+                        player_words(line, p, fit, sans);
+                        portraits(line, p, fit, icon, parts.ring.as_ref());
+                    });
+                let numbers: Vec<&Value> = p
+                    .values
+                    .iter()
+                    .filter(|v| v.shows == Shows::Number)
+                    .collect();
+                if !numbers.is_empty() {
+                    let (size, gap) = figures_spacing(numbers.len(), fit.compact);
+                    // Where they are close, what room their figures leave goes between them.
+                    // Nothing clips the line: what a figure gained or lost rises off it.
+                    let spread = if gap < VALUES_GAP {
+                        JustifyContent::SpaceBetween
+                    } else {
+                        JustifyContent::Start
+                    };
+                    beside
+                        .spawn(Node {
+                            height: px(l.figures * s),
+                            align_items: AlignItems::Center,
+                            justify_content: spread,
+                            column_gap: px(gap * s),
+                            ..default()
+                        })
+                        .with_children(|line| {
+                            for v in numbers {
+                                number(line, seat, v, (s, size), face, icon, shadow);
+                            }
+                        });
+                }
+            });
+        });
+        // Meters and slots under the medallion, the length of the plaque.
+        if p.values.iter().any(|v| v.shows != Shows::Number) {
+            pl.spawn(Node {
+                height: px(l.low * s),
+                align_items: AlignItems::Center,
+                column_gap: px(12.0 * s),
+                ..default()
+            })
+            .with_children(|line| {
+                for v in p.values.iter().filter(|v| v.shows == Shows::Meter) {
+                    meter(line, p, v, look, (s, l.low), face, icon, shadow);
+                }
+                for v in p.values.iter().filter(|v| v.shows == Shows::Slots) {
+                    slots(line, p, v, look, (s, l.low), icon);
+                }
+            });
+        }
+        for detail in &p.details {
+            pl.spawn((
+                Node {
+                    height: px(DETAIL_LINE * s),
+                    ..default()
+                },
+                Pickable::IGNORE,
+                children![crate::browser::said(
+                    sans(SMALL_TYPE),
+                    QUIET,
+                    detail,
+                    dots,
+                    9.0 * s
+                )],
+            ));
+        }
+        // The first player's mark, pinned to the plaque's top right corner.
+        if let Some(mark) = &parts.first_mark {
+            pl.spawn((
+                FirstMark(seat),
+                Node {
+                    position_type: PositionType::Absolute,
+                    right: px(-4.0 * s),
+                    top: px(-6.0 * s),
+                    width: px(FIRST * s),
+                    height: px(FIRST * s),
+                    ..default()
+                },
+                ImageNode::new(mark.clone()),
+                if p.first {
+                    Visibility::Inherited
+                } else {
+                    Visibility::Hidden
+                },
+                Pickable::IGNORE,
+            ));
+        }
+    });
+}
+
+/// The player's name at a seat, "open" while nobody sits there, and "YOU" on the viewer's own.
+fn player_words(
+    line: &mut ChildSpawnerCommands,
+    p: &Plaque,
+    fit: Fit,
+    sans: &dyn Fn(f32) -> TextFont,
+) {
+    let s = fit.scale;
+    line.spawn((
+        PlayerLine(p.seat),
+        Text::new(player_shown(p, fit.compact)),
+        sans(PLAYER_TYPE),
+        TextColor(if p.player.is_some() { PLAYER } else { QUIET }),
+        TextLayout::no_wrap(),
+        TextShadow {
+            offset: Vec2::splat(1.0 * s),
+            color: INK,
+        },
+        Node {
+            flex_shrink: 1.0,
+            min_width: px(0),
+            overflow: Overflow::clip(),
+            ..default()
+        },
+        Pickable::IGNORE,
+    ));
+    if p.yours {
+        line.spawn((
+            Node {
+                padding: UiRect::axes(px(5.0 * s), px(1.0 * s)),
+                border_radius: BorderRadius::all(px(4.0 * s)),
+                flex_shrink: 0.0,
+                ..default()
+            },
+            BackgroundColor(p.paint.with_alpha(0.85)),
+            Pickable::IGNORE,
+            children![(
+                Text::new("YOU"),
+                sans(PLAYER_TYPE - 2.0),
+                TextColor(Color::WHITE),
+                bevy::text::LetterSpacing::Px(0.8 * s),
+                Pickable::IGNORE,
+            )],
+        ));
+    }
+}
+
+/// What a plaque says of its player: the name, cut short where it would run into "YOU" or the
+/// portraits after it, or "open".
+pub fn player_shown(p: &Plaque, compact: bool) -> String {
+    let Some(name) = &p.player else {
+        return "open".into();
+    };
+    let mut room = beside_room(compact);
+    if p.yours {
+        room -= YOU + 6.0;
+    }
+    if !p.portraits.is_empty() {
+        room -= p.portraits.len() as f32 * (portrait_size(compact) + 4.0) + 6.0;
+    }
+    shortened(name, room, PLAYER_TYPE)
+}
+
+/// How wide the lines beside a plaque's medallion are, at scale 1.
+pub fn beside_room(compact: bool) -> f32 {
+    WIDTH - 2.0 * PAD - 2.0 * PLAQUE_PAD_X - Lines::of(compact).medallion - MEDALLION_GAP
+}
+
+/// How large the icons of a line of `n` values are and how far apart the values, at scale 1:
+/// as large as the line and well apart while they fit beside the medallion (each figure
+/// counted two wide), closer and then smaller where they would not, the icons never less than
+/// seven tenths of the line.
+pub fn figures_spacing(n: usize, compact: bool) -> (f32, f32) {
+    let line = Lines::of(compact).figures;
+    let room = beside_room(compact);
+    let figure = 2.0 * FIGURE_TYPE * FIGURE_WIDTH;
+    let gaps = n.saturating_sub(1) as f32;
+    let wide = |icon: f32, gap: f32| n as f32 * (icon + ICON_GAP + figure) + gaps * gap;
+    if n == 0 || wide(line, VALUES_GAP) <= room {
+        return (line, VALUES_GAP);
+    }
+    let icon = (room - gaps * VALUES_GAP_LEAST) / n as f32 - ICON_GAP - figure;
+    (icon.clamp(0.7 * line, line), VALUES_GAP_LEAST)
+}
+
+/// How large the heading's words are at scale 1, followed by `globals` figures with their
+/// icons: `HEADING_TYPE` while the line fits inside the plate (less `HEADING_IN` at each end),
+/// smaller where it would not, down to three quarters of it.
+pub fn heading_type(title: &str, globals: usize) -> f32 {
+    let room = WIDTH - 2.0 * PAD - 2.0 * HEADING_IN;
+    let figure = 2.0 * HEADING_FIGURE * FIGURE_WIDTH;
+    let after = match globals {
+        0 => 0.0,
+        n => n as f32 * (HEADING_ICON + 4.0 + figure) + (n - 1) as f32 * 10.0 + 8.0,
+    };
+    let chars = title.chars().count() as f32;
+    let ems: f32 = title
+        .chars()
+        .map(|c| {
+            if c.is_whitespace() || c == '\u{b7}' {
+                SPACE_WIDTH
+            } else {
+                CAPITAL_WIDTH
+            }
+        })
+        .sum();
+    let fits = (room - after - HEADING_SPACING * chars) / ems.max(1.0);
+    fits.clamp(0.75 * HEADING_TYPE, HEADING_TYPE)
+}
+
+/// A name cut short with an ellipsis where it would run past `room` in type this large (both
+/// at scale 1), going by the type's mean width; whole where it fits.
+pub fn shortened(name: &str, room: f32, size: f32) -> String {
+    let most = (room / (size * MEAN_WIDTH)).floor().max(2.0) as usize;
+    if name.chars().count() <= most {
+        return name.to_string();
+    }
+    let kept: String = name.chars().take(most - 1).collect();
+    format!("{}\u{2026}", kept.trim_end())
+}
+
+/// How large a portrait is: as large as it may be beside the player's name, a compact one less.
+pub fn portrait_size(compact: bool) -> f32 {
+    PORTRAIT.min(Lines::of(compact).player + 6.0)
+}
+
+/// A seat's medallion: the glow behind it in the seat's paint, the medallion, and its emblem.
+fn medallion_node(
+    top: &mut ChildSpawnerCommands,
+    p: &Plaque,
+    parts: &PlaqueParts,
+    size: f32,
+    s: f32,
+) {
+    let glow = size * GLOW;
+    let off = (glow - size) / 2.0;
+    top.spawn((
+        Node {
+            width: px(size),
+            height: px(size),
+            flex_shrink: 0.0,
+            ..default()
+        },
+        Pickable::IGNORE,
+    ))
+    .with_children(|m| {
+        let glow_node = Node {
+            position_type: PositionType::Absolute,
+            left: px(-off),
+            top: px(-off),
+            width: px(glow),
+            height: px(glow),
+            ..default()
+        };
+        match &parts.medallion_glow {
+            Some(image) => {
+                m.spawn((
+                    GlowOf(p.seat),
+                    glow_node,
+                    ImageNode::new(image.clone()).with_color(p.paint.with_alpha(GLOW_RESTING)),
+                    Pickable::IGNORE,
+                ));
+            }
+            None => {
+                // A soft light of the client's own, a shadow in the paint.
+                m.spawn((
+                    GlowOf(p.seat),
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: px(0),
+                        top: px(0),
+                        width: px(size),
+                        height: px(size),
+                        border_radius: BorderRadius::all(px(size / 2.0)),
+                        ..default()
+                    },
+                    BoxShadow::new(
+                        p.paint.with_alpha(GLOW_RESTING),
+                        px(0),
+                        px(0),
+                        px(2.0 * s),
+                        px(14.0 * s),
+                    ),
+                    Pickable::IGNORE,
+                ));
+            }
+        }
+        let fill = Node {
+            position_type: PositionType::Absolute,
+            left: px(0),
+            top: px(0),
+            width: px(size),
+            height: px(size),
+            border_radius: BorderRadius::all(px(size / 2.0)),
+            ..default()
+        };
+        match &parts.medallion {
+            Some(image) => {
+                m.spawn((fill, ImageNode::new(image.clone()), Pickable::IGNORE));
+            }
+            None => {
+                m.spawn((
+                    fill,
+                    BackgroundColor(Color::srgb(0.06, 0.06, 0.07)),
+                    BorderColor::all(p.paint),
+                    Pickable::IGNORE,
+                ))
+                .entry::<Node>()
+                .and_modify(move |mut n| n.border = UiRect::all(px(2.0 * s)));
+            }
+        }
+        let emblem = size * EMBLEM;
+        let at = (size - emblem) / 2.0;
+        let place = Node {
+            position_type: PositionType::Absolute,
+            left: px(at),
+            top: px(at),
+            width: px(emblem),
+            height: px(emblem),
+            border_radius: BorderRadius::all(px(emblem / 2.0)),
+            ..default()
+        };
+        match &parts.emblem {
+            Some(image) => {
+                m.spawn((place, ImageNode::new(image.clone()), Pickable::IGNORE));
+            }
+            None => {
+                // The seat's dot, large.
+                let dot = emblem * 0.55;
+                let at = (size - dot) / 2.0;
+                m.spawn((
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: px(at),
+                        top: px(at),
+                        width: px(dot),
+                        height: px(dot),
+                        border_radius: BorderRadius::all(px(dot / 2.0)),
+                        ..default()
+                    },
+                    BackgroundColor(p.paint),
+                    Pickable::IGNORE,
+                ));
+            }
+        }
+    });
+}
+
+/// A counter shown as its icon (or its label) and its figure.
+fn number(
+    line: &mut ChildSpawnerCommands,
+    seat: u32,
+    v: &Value,
+    (s, size): (f32, f32),
+    face: &dyn Fn(f32) -> TextFont,
+    icon: &dyn Fn(&Option<String>) -> Option<Handle<Image>>,
+    shadow: TextShadow,
+) {
+    line.spawn((
+        ValueSpot {
+            seat,
+            counter: v.counter.clone(),
+        },
+        Hovered::default(),
+        Node {
+            column_gap: px(ICON_GAP * s),
+            align_items: AlignItems::Center,
+            flex_shrink: 0.0,
+            ..default()
+        },
+    ))
+    .with_children(|spot| {
+        icon_or_label(spot, v, s, size, icon);
+        spot.spawn((
+            Figure {
+                seat,
+                counter: v.counter.clone(),
+            },
+            Text::new(v.value.to_string()),
+            face(FIGURE_TYPE),
+            TextColor(FIGURE),
+            shadow,
+            UiTransform::IDENTITY,
+            Pickable::IGNORE,
+        ));
+    });
+}
+
+/// A counter's icon, or where the look has none, its label, small.
+fn icon_or_label(
+    spot: &mut ChildSpawnerCommands,
+    v: &Value,
+    s: f32,
+    size: f32,
+    icon: &dyn Fn(&Option<String>) -> Option<Handle<Image>>,
+) {
+    match icon(&v.icon) {
+        Some(image) => {
+            spot.spawn((
+                Node {
+                    width: px(size * s),
+                    height: px(size * s),
+                    flex_shrink: 0.0,
+                    ..default()
+                },
+                ImageNode::new(image),
+                Pickable::IGNORE,
+            ));
+        }
+        None => {
+            spot.spawn((
+                Text::new(shortened(&v.label, 6.0 * SMALL_TYPE, SMALL_TYPE)),
+                TextFont {
+                    font_size: FontSize::Px(SMALL_TYPE * s),
+                    ..default()
+                },
+                TextColor(QUIET),
+                TextLayout::no_wrap(),
+                Pickable::IGNORE,
+            ));
+        }
+    }
+}
+
+/// A counter shown as a meter towards its most: its icon, the bar, and its figure "12/30".
+#[allow(clippy::too_many_arguments)]
+fn meter(
+    line: &mut ChildSpawnerCommands,
+    p: &Plaque,
+    v: &Value,
+    look: &StatusLook,
+    (s, size): (f32, f32),
+    face: &dyn Fn(f32) -> TextFont,
+    icon: &dyn Fn(&Option<String>) -> Option<Handle<Image>>,
+    shadow: TextShadow,
+) {
+    let most = v.most.unwrap_or(1).max(1);
+    let share = (v.value as f32 / most as f32).clamp(0.0, 1.0);
+    let own = look.value(&v.counter);
+    let trough = own.and_then(|l| {
+        let image = icon(&l.meter)?;
+        Some((image, l.meter_cut))
+    });
+    let filling = own.and_then(|l| {
+        let image = icon(&l.meter_fill)?;
+        Some((image, l.meter_cut))
+    });
+    line.spawn((
+        ValueSpot {
+            seat: p.seat,
+            counter: v.counter.clone(),
+        },
+        Hovered::default(),
+        Node {
+            flex_grow: 1.0,
+            min_width: px(60.0 * s),
+            column_gap: px(5.0 * s),
+            align_items: AlignItems::Center,
+            ..default()
+        },
+    ))
+    .with_children(|spot| {
+        icon_or_label(spot, v, s, size, icon);
+        let inset = if trough.is_some() {
+            BAR_IN_PICTURE
+        } else {
+            BAR_IN
+        };
+        let mut bar = spot.spawn((
+            Node {
+                flex_grow: 1.0,
+                height: px(BAR * s),
+                padding: UiRect::all(px(inset * s)),
+                border_radius: BorderRadius::all(px(BAR * s / 2.0)),
+                ..default()
+            },
+            Pickable::IGNORE,
+        ));
+        match trough {
+            Some((image, cut)) => {
+                bar.insert(sliced(image, cut, s, Color::WHITE));
+            }
+            None => {
+                bar.insert(BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.55)));
+            }
+        }
+        let light = made_light_color(p.paint);
+        bar.with_children(|bar| {
+            let fill = MeterFill {
+                seat: p.seat,
+                counter: v.counter.clone(),
+                now: share,
+            };
+            match filling {
+                // The look's fill, cut in nine and never narrower than its two ends: what is
+                // past the value is cut off.
+                Some((image, cut)) => {
+                    bar.spawn((
+                        fill,
+                        Node {
+                            width: percent(share * 100.0),
+                            height: percent(100),
+                            overflow: Overflow::clip(),
+                            ..default()
+                        },
+                        Pickable::IGNORE,
+                        children![(
+                            Node {
+                                width: percent(100),
+                                min_width: px((cut[0] + cut[2]) * 0.5 * s),
+                                height: percent(100),
+                                flex_shrink: 0.0,
+                                ..default()
+                            },
+                            sliced(image, cut, s, light),
+                            Pickable::IGNORE,
+                        )],
+                    ));
+                }
+                None => {
+                    bar.spawn((
+                        fill,
+                        Node {
+                            width: percent(share * 100.0),
+                            height: percent(100),
+                            border_radius: BorderRadius::all(px(BAR * s / 2.0)),
+                            ..default()
+                        },
+                        BackgroundGradient::from(LinearGradient::to_right(vec![
+                            ColorStop::auto(p.paint),
+                            ColorStop::auto(light),
+                        ])),
+                        BoxShadow::new(light.with_alpha(0.5), px(0), px(0), px(0), px(5.0 * s)),
+                        Pickable::IGNORE,
+                    ));
+                }
+            }
+        });
+        // Its figure, and the most it may come to after it, smaller and quieter.
+        spot.spawn((
+            Figure {
+                seat: p.seat,
+                counter: v.counter.clone(),
+            },
+            Text::new(v.value.to_string()),
+            face(METER_TYPE),
+            TextColor(FIGURE),
+            shadow,
+            TextLayout::no_wrap(),
+            UiTransform::IDENTITY,
+            Pickable::IGNORE,
+            children![(
+                MostOf {
+                    seat: p.seat,
+                    counter: v.counter.clone(),
+                },
+                TextSpan::new(most_words(v)),
+                face(METER_TYPE * 0.65),
+                TextColor(PLAYER),
+            )],
+        ));
+    });
+}
+
+/// After a meter's figure, the most it may come to: "/30".
+fn most_words(v: &Value) -> String {
+    v.most.map(|m| format!("/{m}")).unwrap_or_default()
+}
+
+/// A counter shown as a slot for each up to its most, the first so many full.
+fn slots(
+    line: &mut ChildSpawnerCommands,
+    p: &Plaque,
+    v: &Value,
+    look: &StatusLook,
+    (s, size): (f32, f32),
+    icon: &dyn Fn(&Option<String>) -> Option<Handle<Image>>,
+) {
+    let most = v.most.unwrap_or(0).min(MOST_SLOTS);
+    let own = look.value(&v.counter);
+    let empty = own.and_then(|l| icon(&l.slot));
+    let full = own.and_then(|l| icon(&l.slot_full));
+    line.spawn((
+        ValueSpot {
+            seat: p.seat,
+            counter: v.counter.clone(),
+        },
+        Hovered::default(),
+        Node {
+            column_gap: px(2.0 * s),
+            align_items: AlignItems::Center,
+            flex_shrink: 0.0,
+            ..default()
+        },
+    ))
+    .with_children(|spot| {
+        icon_or_label(spot, v, s, size, icon);
+        spot.spawn(Node {
+            width: px(2.0 * s),
+            ..default()
+        });
+        for n in 0..most {
+            let filled = i64::from(n) < v.value;
+            let node = Node {
+                width: px(SLOT.x * s),
+                height: px(SLOT.y * s),
+                flex_shrink: 0.0,
+                border_radius: if empty.is_none() {
+                    BorderRadius::all(px(2.0 * s))
+                } else {
+                    BorderRadius::ZERO
+                },
+                border: if empty.is_none() {
+                    UiRect::all(px(1))
+                } else {
+                    UiRect::ZERO
+                },
+                ..default()
+            };
+            let slot = Slot {
+                seat: p.seat,
+                counter: v.counter.clone(),
+                n,
+            };
+            match (&empty, &full) {
+                (Some(e), Some(f)) => {
+                    let image = if filled { f.clone() } else { e.clone() };
+                    spot.spawn((
+                        slot,
+                        node,
+                        ImageNode::new(image).with_color(slot_tint(filled, p.paint)),
+                        UiTransform::IDENTITY,
+                        Pickable::IGNORE,
+                    ));
+                }
+                _ => {
+                    spot.spawn((
+                        slot,
+                        node,
+                        BackgroundColor(if filled {
+                            p.paint
+                        } else {
+                            Color::srgba(0.0, 0.0, 0.0, 0.4)
+                        }),
+                        BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.3)),
+                        UiTransform::IDENTITY,
+                        Pickable::IGNORE,
+                    ));
+                }
+            }
+        }
+    });
+}
+
+/// A seat's portraits, side by side at the right of the player's line, each in the look's ring
+/// where it has one.
+fn portraits(
+    line: &mut ChildSpawnerCommands,
+    p: &Plaque,
+    fit: Fit,
+    icon: &dyn Fn(&Option<String>) -> Option<Handle<Image>>,
+    ring: Option<&Handle<Image>>,
+) {
+    if p.portraits.is_empty() {
+        return;
+    }
+    let s = fit.scale;
+    let size = portrait_size(fit.compact) * s;
+    line.spawn(Node {
+        margin: UiRect::left(Val::Auto),
+        column_gap: px(4.0 * s),
+        align_items: AlignItems::Center,
+        flex_shrink: 0.0,
+        ..default()
+    })
+    .with_children(|row| {
+        for portrait in &p.portraits {
+            let Some(image) = icon(&Some(portrait.picture.clone())) else {
+                continue;
+            };
+            let mut node = row.spawn((
+                PortraitOf {
+                    seat: p.seat,
+                    piece: portrait.piece.clone(),
+                },
+                Hovered::default(),
+                Node {
+                    width: px(size),
+                    height: px(size),
+                    border_radius: BorderRadius::all(px(size / 2.0)),
+                    ..default()
+                },
+                portrait_look(ImageNode::new(image), portrait.lit),
+            ));
+            match ring {
+                Some(ring) => {
+                    let out = size * (RING - 1.0) / 2.0;
+                    node.with_child((
+                        Node {
+                            position_type: PositionType::Absolute,
+                            left: px(-out),
+                            top: px(-out),
+                            width: px(size * RING),
+                            height: px(size * RING),
+                            ..default()
+                        },
+                        ImageNode::new(ring.clone()),
+                        Pickable::IGNORE,
+                    ));
+                }
+                None => {
+                    node.insert(BorderColor::all(portrait_edge(p, portrait.lit)));
+                    node.entry::<Node>().and_modify(move |mut n| {
+                        n.border = UiRect::all(px(1.5 * s));
+                    });
+                }
+            }
+        }
+    });
+}
+
+/// The edge round a portrait with no ring: the seat's paint while its piece is in play.
+fn portrait_edge(p: &Plaque, lit: bool) -> Color {
+    if lit {
+        made_light_color(p.paint)
+    } else {
+        Color::srgba(1.0, 1.0, 1.0, 0.15)
+    }
+}
+
+/// A portrait's picture, full while its piece is in play, faint while it is not.
+fn portrait_look(image: ImageNode, lit: bool) -> ImageNode {
+    image.with_color(portrait_tint(lit))
+}
+
+fn portrait_tint(lit: bool) -> Color {
+    if lit {
+        Color::WHITE
+    } else {
+        Color::srgba(0.55, 0.55, 0.6, DIM)
+    }
+}
+
+/// Brings what the board shows up to date in place: figures, slots, meters' targets, portraits,
+/// the first player's mark, the heading, and starts the pops of what changed.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn update(
+    mut commands: Commands,
+    mut board: ResMut<Board>,
+    fonts: Option<Res<UiFonts>>,
+    mut figures: Query<(Entity, &Figure, &mut Text, &ChildOf), Without<Title>>,
+    mut slots: Query<(
+        Entity,
+        &Slot,
+        Option<&mut ImageNode>,
+        Option<&mut BackgroundColor>,
+    )>,
+    mut portraits: Query<(&PortraitOf, &mut ImageNode, Option<&mut BorderColor>), Without<Slot>>,
+    mut mosts: Query<(&MostOf, &mut TextSpan)>,
+    mut marks: Query<(&FirstMark, &mut Visibility)>,
+    mut title: Query<&mut Text, (With<Title>, Without<Figure>)>,
+    mut globals: Query<(&GlobalFigure, &mut Text), (Without<Title>, Without<Figure>)>,
+    mut players: Query<
+        (&PlayerLine, &mut Text),
+        (Without<Title>, Without<Figure>, Without<GlobalFigure>),
+    >,
+    pictures: Res<Pictures>,
+    mut plaques: Query<(Entity, &PlaqueOf, Has<InteractionDisabled>)>,
+) {
+    if !board.is_changed() {
+        return;
+    }
+    let Some(sheet) = board.sheet.clone() else {
+        board.bypass_change_detection().changes.clear();
+        return;
+    };
+    let Some(look) = board.look.clone() else {
+        return;
+    };
+    let plaque = |seat: u32| sheet.plaques.iter().find(|p| p.seat == seat);
+    let value = |seat: u32, counter: &str| {
+        plaque(seat).and_then(|p| p.values.iter().find(|v| v.counter == counter))
+    };
+    for (_, figure, mut text, _) in &mut figures {
+        if let Some(v) = value(figure.seat, &figure.counter) {
+            let words = v.value.to_string();
+            if text.0 != words {
+                text.0 = words;
+            }
+        }
+    }
+    for (most, mut span) in &mut mosts {
+        if let Some(v) = value(most.seat, &most.counter) {
+            let words = most_words(v);
+            if span.0 != words {
+                span.0 = words;
+            }
+        }
+    }
+    for (_, slot, image, background) in &mut slots {
+        let (Some(p), Some(v)) = (plaque(slot.seat), value(slot.seat, &slot.counter)) else {
+            continue;
+        };
+        let filled = i64::from(slot.n) < v.value;
+        if let Some(mut image) = image {
+            let own = look.value(&slot.counter);
+            let file = own.and_then(|l| if filled { &l.slot_full } else { &l.slot }.as_ref());
+            if let Some(handle) = file.and_then(|f| pictures.0.get(f))
+                && image.image != *handle
+            {
+                image.image = handle.clone();
+            }
+            let tint = slot_tint(filled, p.paint);
+            if image.color != tint {
+                image.color = tint;
+            }
+        } else if let Some(mut background) = background {
+            let want = if filled {
+                p.paint
+            } else {
+                Color::srgba(0.0, 0.0, 0.0, 0.4)
+            };
+            if background.0 != want {
+                background.0 = want;
+            }
+        }
+    }
+    for (of, mut image, border) in &mut portraits {
+        let Some(p) = plaque(of.seat) else { continue };
+        let Some(portrait) = p.portraits.iter().find(|q| q.piece == of.piece) else {
+            continue;
+        };
+        let want = portrait_tint(portrait.lit);
+        if image.color != want {
+            image.color = want;
+        }
+        let edge = BorderColor::all(portrait_edge(p, portrait.lit));
+        if let Some(mut border) = border
+            && *border != edge
+        {
+            *border = edge;
+        }
+    }
+    for (mark, mut visibility) in &mut marks {
+        let want = if plaque(mark.0).is_some_and(|p| p.first) {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+        visibility.set_if_neq(want);
+    }
+    for mut text in &mut title {
+        let words = sheet.heading.title();
+        if text.0 != words {
+            text.0 = words;
+        }
+    }
+    for (global, mut text) in &mut globals {
+        if let Some(g) = sheet.heading.globals.get(global.0) {
+            let words = g.value.to_string();
+            if text.0 != words {
+                text.0 = words;
+            }
+        }
+    }
+    for (line, mut text) in &mut players {
+        if let Some(p) = plaque(line.0) {
+            let words = player_shown(p, board.fit.compact);
+            if text.0 != words {
+                text.0 = words;
+            }
+        }
+    }
+    // A plaque is a button only while its seat has a card to open.
+    for (entity, of, disabled) in &mut plaques {
+        let card = plaque(of.0).is_some_and(|p| p.card);
+        if card && disabled {
+            commands.entity(entity).remove::<InteractionDisabled>();
+        } else if !card && !disabled {
+            commands.entity(entity).insert(InteractionDisabled);
+        }
+    }
+    // What changed pops, at the figure it changed, and rises off it.
+    let changes = std::mem::take(&mut board.bypass_change_detection().changes);
+    let s = board.fit.scale;
+    let Some(fonts) = fonts else {
+        return;
+    };
+    for change in changes {
+        let Some(p) = plaque(change.seat) else {
+            continue;
+        };
+        let rest = FIGURE;
+        for (entity, figure, _, parent) in &figures {
+            if figure.seat != change.seat || figure.counter != change.counter {
+                continue;
+            }
+            commands.entity(entity).insert(Popping {
+                t: 0.0,
+                paint: made_light_color(p.paint),
+                rest,
+            });
+            let up = change.to > change.from;
+            let color = if up {
+                made_light_color(p.paint)
+            } else {
+                Color::srgb(0.95, 0.55, 0.5)
+            };
+            let font = match look.face {
+                Face::Serif => fonts.serif(SMALL_TYPE * 1.25 * s),
+                Face::Sans => fonts.semibold(SMALL_TYPE * 1.25 * s),
+            };
+            commands.entity(parent.parent()).with_child((
+                Rising {
+                    t: 0.0,
+                    scale: s,
+                    color,
+                },
+                Node {
+                    position_type: PositionType::Absolute,
+                    right: px(-6.0 * s),
+                    top: px(-4.0 * s),
+                    ..default()
+                },
+                Text::new(delta_words(change.to - change.from)),
+                font,
+                TextColor(color.with_alpha(0.0)),
+                TextShadow {
+                    offset: Vec2::splat(1.5 * s),
+                    color: Color::srgba(0.0, 0.0, 0.0, 0.0),
+                },
+                TextLayout::no_wrap(),
+                GlobalZIndex(32),
+                Pickable::IGNORE,
+            ));
+        }
+        // A slot that filled or emptied pops too.
+        let (lo, hi) = (change.from.min(change.to), change.from.max(change.to));
+        for (entity, slot, _, _) in &slots {
+            if slot.seat == change.seat
+                && slot.counter == change.counter
+                && (lo..hi).contains(&i64::from(slot.n))
+            {
+                let filled = i64::from(slot.n) < change.to;
+                commands.entity(entity).insert(Popping {
+                    t: 0.0,
+                    paint: Color::WHITE,
+                    rest: slot_tint(filled, p.paint),
+                });
+            }
+        }
+    }
+}
+
+/// A slot's picture: a full one lit in the seat's paint, an empty one as it is.
+fn slot_tint(filled: bool, paint: Color) -> Color {
+    if filled {
+        made_light_color(paint)
+    } else {
+        Color::WHITE
+    }
+}
+
+/// The seat's paint made light, as a color for the interface.
+fn made_light_color(paint: Color) -> Color {
+    Color::LinearRgba(made_light(paint))
+}
+
+/// A figure or a slot popping: its size, and its text's or picture's paint.
+type PoppingParts<'w> = (
+    Entity,
+    &'w mut Popping,
+    &'w mut UiTransform,
+    Option<&'w mut TextColor>,
+    Option<&'w mut ImageNode>,
+);
+
+/// Pops a figure (or a slot) that changed: it grows and flashes in the paint, and settles.
+fn pop_figures(mut commands: Commands, time: Res<Time>, mut popping: Query<PoppingParts>) {
+    let dt = time.delta_secs();
+    for (entity, mut pop_state, mut transform, text, image) in &mut popping {
+        pop_state.t += dt;
+        match pop(pop_state.t) {
+            Some((grown, flash)) => {
+                transform.scale = Vec2::splat(grown);
+                let mixed = pop_state.rest.mix(&pop_state.paint, flash);
+                if let Some(mut text) = text {
+                    text.0 = mixed;
+                }
+                if let Some(mut image) = image {
+                    image.color = pop_state.rest.mix(&pop_state.paint, flash * 0.6);
+                }
+            }
+            None => {
+                transform.scale = Vec2::ONE;
+                if let Some(mut text) = text {
+                    text.0 = pop_state.rest;
+                }
+                if let Some(mut image) = image {
+                    image.color = pop_state.rest;
+                }
+                commands.entity(entity).remove::<Popping>();
+            }
+        }
+    }
+}
+
+/// What a figure gained or lost rises off it, and fades.
+fn rise_deltas(
+    mut commands: Commands,
+    time: Res<Time>,
+    mut rising: Query<(
+        Entity,
+        &mut Rising,
+        &mut Node,
+        &mut TextColor,
+        &mut TextShadow,
+    )>,
+) {
+    let dt = time.delta_secs();
+    for (entity, mut r, mut node, mut color, mut shadow) in &mut rising {
+        r.t += dt;
+        match rise(r.t) {
+            Some((up, shown)) => {
+                node.top = px((-4.0 - up) * r.scale);
+                color.0 = r.color.with_alpha(shown);
+                shadow.color = Color::srgba(0.0, 0.0, 0.0, 0.85 * shown);
+            }
+            None => commands.entity(entity).despawn(),
+        }
+    }
+}
+
+/// Slides each meter to its value.
+fn slide_meters(time: Res<Time>, board: Res<Board>, mut fills: Query<(&mut MeterFill, &mut Node)>) {
+    let Some(sheet) = &board.sheet else {
+        return;
+    };
+    let dt = time.delta_secs();
+    for (mut fill, mut node) in &mut fills {
+        let Some(v) = sheet
+            .plaques
+            .iter()
+            .find(|p| p.seat == fill.seat)
+            .and_then(|p| p.values.iter().find(|v| v.counter == fill.counter))
+        else {
+            continue;
+        };
+        let to = (v.value as f32 / v.most.unwrap_or(1).max(1) as f32).clamp(0.0, 1.0);
+        if fill.now == to {
+            continue;
+        }
+        fill.now = slide(fill.now, to, dt);
+        node.width = percent(fill.now * 100.0);
+    }
+}
+
+/// The glow behind a medallion: breathing in the seat's paint while it is on impulse (or full
+/// while it has won), faint otherwise.
+fn breathe(
+    time: Res<Time>,
+    board: Res<Board>,
+    mut glows: Query<(
+        &GlowOf,
+        Option<&mut ImageNode>,
+        Option<&mut BoxShadow>,
+        &mut UiTransform,
+    )>,
+) {
+    let Some(sheet) = &board.sheet else {
+        return;
+    };
+    let t = time.elapsed_secs();
+    for (glow, image, shadow, mut transform) in &mut glows {
+        let Some(p) = sheet.plaques.iter().find(|p| p.seat == glow.0) else {
+            continue;
+        };
+        let (alpha, grown) = if p.won {
+            (1.0, 1.06)
+        } else if p.on_impulse {
+            let b = 0.5 + 0.5 * (t * std::f32::consts::TAU / BREATH).sin();
+            (0.55 + 0.45 * b, 1.0 + 0.07 * b)
+        } else {
+            (GLOW_RESTING, 1.0)
+        };
+        let color = p.paint.with_alpha(alpha);
+        if let Some(mut image) = image
+            && image.color != color
+        {
+            image.color = color;
+        }
+        if let Some(mut shadow) = shadow
+            && let Some(first) = shadow.0.first_mut()
+            && first.color != color
+        {
+            first.color = color;
+        }
+        let scale = Vec2::splat(grown);
+        if transform.scale != scale {
+            transform.scale = scale;
+        }
+    }
+}
+
+/// The light round the plaque of the seat on impulse, and the crown round the winner's.
+fn light(
+    board: Res<Board>,
+    mut lights: Option<ResMut<Assets<RunningLight>>>,
+    mut nodes: Query<(&LightOf, &MaterialNode<RunningLight>, &mut Visibility)>,
+    mut plaques: Query<(&PlaqueOf, &mut ZIndex)>,
+    mut was: Local<HashMap<u32, (bool, bool)>>,
+) {
+    let Some(sheet) = &board.sheet else {
+        was.clear();
+        return;
+    };
+    // A lit plaque is drawn over the others, so its light spills over them.
+    for (of, mut z) in &mut plaques {
+        let lit = sheet
+            .plaques
+            .iter()
+            .any(|p| p.seat == of.0 && (p.on_impulse || p.won));
+        let want = ZIndex(i32::from(lit));
+        if *z != want {
+            *z = want;
+        }
+    }
+    let s = board.fit.scale;
+    for (of, node, mut visibility) in &mut nodes {
+        let Some(p) = sheet.plaques.iter().find(|p| p.seat == of.0) else {
+            continue;
+        };
+        let lit = p.on_impulse || p.won;
+        visibility.set_if_neq(if lit {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
+        let state = (p.on_impulse, p.won);
+        if was.get(&of.0) == Some(&state) && !board.is_changed() {
+            continue;
+        }
+        was.insert(of.0, state);
+        if let Some(lights) = lights.as_mut()
+            && let Some(mut material) = lights.get_mut(&node.0)
+        {
+            material.light = light_uniform(p.paint, s, p.won, if lit { 1.0 } else { 0.0 });
+        }
+    }
+}
+
+/// The plaques of the seats the game is not waiting for a touch dimmer than the one it is, and
+/// their paint fainter; all alike when it waits for none.
+#[allow(clippy::type_complexity)]
+fn dim(
+    board: Res<Board>,
+    mut plaques: Query<(&PlaqueOf, &mut ImageNode), Without<PaintLayer>>,
+    mut paints: Query<
+        (&PaintLayer, Option<&mut ImageNode>, &mut BackgroundColor),
+        Without<PlaqueOf>,
+    >,
+) {
+    if !board.is_changed() {
+        return;
+    }
+    let Some(sheet) = &board.sheet else {
+        return;
+    };
+    let waiting = sheet.plaques.iter().any(|p| p.on_impulse);
+    let resting = |seat: u32| {
+        waiting
+            && sheet
+                .plaques
+                .iter()
+                .any(|p| p.seat == seat && !p.on_impulse && !p.won)
+    };
+    for (of, mut image) in &mut plaques {
+        let want = if resting(of.0) {
+            Color::srgb(RESTING, RESTING, RESTING)
+        } else {
+            Color::WHITE
+        };
+        if image.color != want {
+            image.color = want;
+        }
+    }
+    for (layer, image, mut background) in &mut paints {
+        let Some(p) = sheet.plaques.iter().find(|p| p.seat == layer.0) else {
+            continue;
+        };
+        let want = if resting(layer.0) {
+            p.paint.with_alpha(RESTING_PAINT)
+        } else {
+            p.paint
+        };
+        match image {
+            Some(mut image) if image.color != want => image.color = want,
+            Some(_) => {}
+            None if background.0 != want => background.0 = want,
+            None => {}
+        }
+    }
+}
+
+/// Keeps the column the board heads as wide as the board, while it shows.
+fn widen_column(
+    board: Res<Board>,
+    mut column: Query<&mut Node, (With<SideColumn>, Without<StatusBoard>)>,
+) {
+    if !board.is_changed() {
+        return;
+    }
+    let width = match &board.sheet {
+        Some(_) => (WIDTH * board.fit.scale).max(crate::side::WIDTH),
+        None => crate::side::WIDTH,
+    };
+    for mut node in &mut column {
+        if node.width != px(width) {
+            node.width = px(width);
+        }
+    }
+}
+
+/// The room the camera frames the board in (`camera::Room`): while the status board shows,
+/// between the game's panel at the left and the column the board heads at the right, so no
+/// part of the game's board lies under either; the whole window otherwise, with every panel
+/// hidden (`--no-panels`), and in a headset, whose panels hang in the world.
+fn leave_room(
+    board: Res<Board>,
+    no_panels: Option<Res<crate::aim::NoPanels>>,
+    headset: Option<Res<crate::graphics::HeadsetRun>>,
+    room: Option<ResMut<crate::camera::Room>>,
+) {
+    let Some(mut room) = room else {
+        return;
+    };
+    let hidden = no_panels.is_some_and(|n| n.0) || headset.is_some();
+    let wanted = match &board.sheet {
+        Some(_) if !hidden => crate::camera::Room {
+            left: crate::game_panel::MARGIN + crate::game_panel::WIDTH,
+            right: COLUMN_RIGHT + (WIDTH * board.fit.scale).max(crate::side::WIDTH),
+        },
+        _ => crate::camera::Room::default(),
+    };
+    if *room != wanted {
+        *room = wanted;
+    }
+}
+
+/// A click on a plaque opens its seat's card, or closes it.
+fn open_card(
+    activate: On<Activate>,
+    plaques: Query<&PlaqueOf>,
+    watch: Res<WatchStatus>,
+    mut cards: ResMut<SeatCards>,
+) {
+    let (Ok(of), Some(table)) = (plaques.get(activate.entity), watch.table.as_ref()) else {
+        return;
+    };
+    if !crate::game_panel::card_details(table, of.0).is_empty() {
+        cards.toggle(&table.room_code, of.0);
+    }
+}
+
+/// What a seat's card is lettered and pictured with.
+type CardMakings<'w> = (
+    Option<Res<'w, UiFonts>>,
+    Option<Res<'w, Appearances>>,
+    Option<Res<'w, AssetServer>>,
+);
+
+/// The seat's card opened from its plaque, beside the board at the plaque's height: drawn again
+/// when the card or the game changes.
+#[allow(clippy::too_many_arguments)]
+fn place_card(
+    mut commands: Commands,
+    watch: Res<WatchStatus>,
+    cards: Res<SeatCards>,
+    board: Res<Board>,
+    (fonts, appearances, server): CardMakings,
+    mut pictures: ResMut<Pictures>,
+    spot: Option<Single<(Entity, &mut Node), With<CardSpot>>>,
+    plaques: Query<(&PlaqueOf, &ComputedNode, &UiGlobalTransform)>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+) {
+    let Some(spot) = spot else {
+        return;
+    };
+    let (entity, mut node) = spot.into_inner();
+    let open = watch
+        .table
+        .as_ref()
+        .filter(|_| board.sheet.is_some())
+        .and_then(|t| {
+            let seat = cards.open_in(&t.room_code)?;
+            let card = crate::game_panel::card_details(t, seat);
+            (!card.is_empty()).then_some((t, seat, card))
+        });
+    let Some((table, seat, card)) = open else {
+        if node.display != Display::None {
+            node.display = Display::None;
+            commands.entity(entity).despawn_related::<Children>();
+        }
+        return;
+    };
+    // Beside the board, level with the plaque.
+    let width = WIDTH * board.fit.scale;
+    let window = windows
+        .single()
+        .map_or(Vec2::new(1920.0, 1080.0), |w| w.size());
+    let top = plaques
+        .iter()
+        .find(|(of, _, _)| of.0 == seat)
+        .map(|(_, computed, at)| {
+            let half = computed.size().y * computed.inverse_scale_factor() / 2.0;
+            at.translation.y * computed.inverse_scale_factor() - half
+        })
+        .unwrap_or(COLUMN_TOP);
+    let right = px(16.0 + width + 10.0);
+    if node.right != right {
+        node.right = right;
+    }
+    let top = px(top.clamp(COLUMN_TOP, (window.y - 200.0).max(COLUMN_TOP)));
+    if node.top != top {
+        node.top = top;
+    }
+    let max_height = px((window.y - COLUMN_TOP - 40.0).max(120.0));
+    if node.max_height != max_height {
+        node.max_height = max_height;
+    }
+    let drawn = node.display == Display::Flex;
+    if drawn && !cards.is_changed() && !watch.is_changed() {
+        return;
+    }
+    node.display = Display::Flex;
+    let (Some(fonts), Some(appearances)) = (fonts, appearances) else {
+        return;
+    };
+    let server = server.as_deref();
+    let mut picture = |file: &str| pictures.get(server, file);
+    commands
+        .entity(entity)
+        .despawn_related::<Children>()
+        .with_children(|p| {
+            p.spawn(crate::browser::line(
+                fonts.semibold(15.0),
+                colors::TEXT,
+                &table.seat_label(seat),
+            ));
+            crate::game_panel::seat_card(p, &fonts, table, &appearances, &card, 0.0, &mut picture);
+        });
+}
+
+/// The card of words for what the pointer is over: a value's label, figure and most, and the
+/// view's note; a global's words; a portrait's piece and where it is; a plaque's seat.
+#[allow(clippy::type_complexity)]
+fn say(
+    board: Res<Board>,
+    values: Query<(&ValueSpot, &Hovered)>,
+    globals: Query<(&GlobalSpot, &Hovered)>,
+    portraits: Query<(&PortraitOf, &Hovered)>,
+    plaques: Query<(&PlaqueOf, &Hovered)>,
+    watch: Res<WatchStatus>,
+    mut saying: ResMut<Saying>,
+) {
+    let Some(sheet) = &board.sheet else {
+        return;
+    };
+    let plaque = |seat: u32| sheet.plaques.iter().find(|p| p.seat == seat);
+    let whose = |p: &Plaque| match &p.player {
+        Some(player) => format!("{} · {player}", p.label),
+        None => p.label.clone(),
+    };
+    if let Some((spot, _)) = values.iter().find(|(_, h)| h.get())
+        && let Some(p) = plaque(spot.seat)
+        && let Some(v) = p.values.iter().find(|v| v.counter == spot.counter)
+    {
+        saying.0 = Some(Words {
+            heading: vec![Run {
+                dot: Some(p.paint),
+                words: v.words(),
+            }],
+            meaning: v.note.clone().unwrap_or_default(),
+            note: whose(p),
+        });
+        return;
+    }
+    if let Some((spot, _)) = portraits.iter().find(|(_, h)| h.get())
+        && let Some(p) = plaque(spot.seat)
+        && let Some(portrait) = p.portraits.iter().find(|q| q.piece == spot.piece)
+    {
+        let held = match portrait.of {
+            Some(of) => format!("{} of {of} in {}", portrait.count, portrait.detail),
+            None => format!("{} in {}", portrait.count, portrait.detail),
+        };
+        saying.0 = Some(Words {
+            heading: vec![Run {
+                dot: Some(p.paint),
+                words: portrait.label.clone(),
+            }],
+            meaning: held,
+            note: whose(p),
+        });
+        return;
+    }
+    if let Some((spot, _)) = globals.iter().find(|(_, h)| h.get())
+        && let Some(g) = sheet.heading.globals.get(spot.0)
+    {
+        saying.0 = Some(Words::plain(
+            format!("{} {}", g.label, g.value),
+            String::new(),
+        ));
+        return;
+    }
+    if let Some((of, _)) = plaques.iter().find(|(_, h)| h.get())
+        && let Some(p) = plaque(of.0)
+    {
+        let card = watch
+            .table
+            .as_ref()
+            .is_some_and(|t| !crate::game_panel::card_details(t, p.seat).is_empty());
+        saying.0 = Some(Words {
+            heading: vec![Run {
+                dot: Some(p.paint),
+                words: whose(p),
+            }],
+            meaning: if card {
+                "Click to show its card.".into()
+            } else {
+                String::new()
+            },
+            note: String::new(),
+        });
+    }
+}
+
+/// Each seat's clock, counted down between the server's reports.
+fn tick_clocks(watch: Res<WatchStatus>, mut clocks: Query<(&Clock, &mut Text, &mut TextColor)>) {
+    let Some(table) = &watch.table else {
+        return;
+    };
+    let now = Instant::now();
+    for (clock, mut text, mut color) in &mut clocks {
+        let Some(left) = table.time_left(clock.0, now) else {
+            continue;
+        };
+        let words = crate::clock::words(left);
+        if text.0 != words {
+            text.0 = words;
+        }
+        let want = if left < 10.0 { colors::WARN } else { FIGURE };
+        if color.0 != want {
+            color.0 = want;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::appearance::Appearance;
+    use crate::net::api::{BotInfo, GameInfo, SeatDef};
+
+    /// A made-up game of three seats with a status board: the first this client's, a bot at
+    /// the second, whose impulse it is and who is first, the third open.
+    const LOOK: &str = r#"
+        games = ["g"]
+        [banner]
+        phase = "step"
+        round = "turn"
+        [banner.phases]
+        sow = "Sowing"
+        [pieces.king]
+        model = "m.glb"
+        picture = "k.png"
+        [status]
+        first = "lead"
+        first_mark = "f.png"
+        [[status.globals]]
+        map = "market"
+        key = "price"
+        label = "Price"
+        [[status.globals]]
+        map = "market"
+        key = "gone"
+        label = "Gone"
+        [[status.values]]
+        counter = "score"
+        [[status.values]]
+        counter = "wounds"
+        show = "meter"
+        [[status.values]]
+        counter = "tomes"
+        show = "slots"
+        [[status.values]]
+        counter = "coins"
+        show = "slots"
+        [[status.values]]
+        counter = "ghost"
+        [status.portraits]
+        detail = "pool"
+        pieces = ["king"]
+    "#;
+
+    fn view(score: i64) -> serde_json::Value {
+        serde_json::json!({
+            "step": "sow",
+            "turn": 3,
+            "lead": 2,
+            "market": {"price": 7},
+            "seats": {
+                "1": {
+                    "counters": [
+                        {"id": "score", "label": "Score", "value": score},
+                        {"id": "wounds", "label": "Wounds", "value": 3, "max": 10,
+                         "note": " from fights "},
+                        {"id": "tomes", "label": "Tomes", "value": 2, "max": 4},
+                        {"id": "coins", "label": "Coins", "value": 5, "max": 20}
+                    ],
+                    "details": [
+                        {"id": "pool", "label": "Pool", "kind": "pieces", "pieces": [
+                            {"piece": "king", "color": "n", "count": 0, "of": 1},
+                            {"piece": "pawn", "color": "n", "count": 4, "of": 4}
+                        ]},
+                        {"id": "across", "label": "Across", "kind": "seat", "seat": 3}
+                    ]
+                },
+                "2": {
+                    "counters": [{"id": "score", "label": "Score", "value": 1}],
+                    "details": [
+                        {"id": "pool", "label": "Pool", "kind": "pieces", "pieces": [
+                            {"piece": "king", "color": "e", "count": 1, "of": 1}
+                        ]}
+                    ]
+                }
+            }
+        })
+    }
+
+    fn table(score: i64) -> Table {
+        let seat = |seat: u32, color: &str, label: &str| SeatDef {
+            seat,
+            color: color.into(),
+            label: label.into(),
+            colors: vec![],
+        };
+        let mut table = Table::new(crate::net::session::Opened {
+            room_code: "AB12CD".into(),
+            info: GameInfo {
+                id: "g".into(),
+                seats: vec![
+                    seat(1, "n", "North"),
+                    seat(2, "e", "East"),
+                    seat(3, "s", "South"),
+                ],
+                pieces: serde_json::from_str(r#"[{"type":"king","label":"King"}]"#).unwrap(),
+                ..GameInfo::default()
+            },
+            game: serde_json::from_str(
+                r#"{"game_def_id":"g","status":"active","seats":[
+                    {"seat":1,"color":"n","name":"Ann","yours":true},
+                    {"seat":2,"color":"e","bot":"b1"}]}"#,
+            )
+            .unwrap(),
+            state: serde_json::from_str(
+                r#"{"state":{"cells":{}},"status":"active","move_seq":4,"impulse_seat":2}"#,
+            )
+            .unwrap(),
+            bots: vec![BotInfo {
+                id: "b1".into(),
+                label: "Robot".into(),
+            }],
+        });
+        table.state.state.ext = serde_json::json!({ "view": view(score) });
+        table
+    }
+
+    fn looks(text: &str) -> Appearances {
+        Appearances(vec![Appearance::parse(text).unwrap()])
+    }
+
+    fn sheet_of(table: &Table, appearances: &Appearances) -> Sheet {
+        let look = appearances.for_game("g").unwrap();
+        sheet(
+            table,
+            &table.state.state,
+            look,
+            look.status.as_ref().unwrap(),
+            appearances,
+        )
+    }
+
+    /// Each seat in the order they sit, who sits there, whose impulse it is and who is first,
+    /// and the values the look names in its order, each as the view gives it.
+    #[test]
+    fn the_board_shows_each_seat_and_the_values_the_look_names() {
+        let appearances = looks(LOOK);
+        let table = table(12);
+        let sheet = sheet_of(&table, &appearances);
+        assert_eq!(sheet.heading.round, Some(3));
+        assert_eq!(sheet.heading.phase.as_deref(), Some("Sowing"));
+        assert_eq!(
+            sheet.heading.globals,
+            [Global {
+                label: "Price".into(),
+                value: 7,
+                icon: None,
+            }],
+            "a global the view lacks is left out"
+        );
+        assert_eq!(sheet.heading.title(), "ROUND 3 · SOWING");
+        let seats: Vec<u32> = sheet.plaques.iter().map(|p| p.seat).collect();
+        assert_eq!(seats, [1, 2, 3]);
+        let [north, east, south] = sheet.plaques.as_slice() else {
+            panic!("three plaques");
+        };
+        assert_eq!(
+            (
+                north.player.as_deref(),
+                north.yours,
+                north.on_impulse,
+                north.first
+            ),
+            (Some("Ann"), true, false, false)
+        );
+        assert_eq!(
+            (
+                east.player.as_deref(),
+                east.yours,
+                east.on_impulse,
+                east.first
+            ),
+            (Some("Robot"), false, true, true),
+            "a bot the server named none is called by its label"
+        );
+        assert_eq!(south.player, None, "an open seat");
+        assert_eq!(south.label, "South");
+        let shown: Vec<(&str, i64, Option<u32>, Shows)> = north
+            .values
+            .iter()
+            .map(|v| (v.counter.as_str(), v.value, v.most, v.shows))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("score", 12, None, Shows::Number),
+                ("wounds", 3, Some(10), Shows::Meter),
+                ("tomes", 2, Some(4), Shows::Slots),
+                ("coins", 5, Some(20), Shows::Number),
+            ],
+            "in the look's order; too many slots shows the figure; a counter the view lacks is not there"
+        );
+        assert_eq!(north.values[1].note.as_deref(), Some("from fights"));
+        assert_eq!(north.values[1].words(), "Wounds 3 of 10");
+        assert_eq!(north.values[0].words(), "Score 12");
+        assert_eq!(east.values.len(), 1);
+        assert!(south.values.is_empty() && south.portraits.is_empty());
+        // The portraits of the kinds the look names, lit while one is out of the pool.
+        assert_eq!(north.portraits.len(), 1, "only the kinds the look names");
+        let king = &north.portraits[0];
+        assert_eq!(
+            (king.label.as_str(), king.picture.as_str(), king.lit),
+            ("King", "k.png", true)
+        );
+        assert_eq!(
+            (king.count, king.of, king.detail.as_str()),
+            (0, Some(1), "Pool")
+        );
+        assert!(!east.portraits[0].lit, "all of it still in the pool");
+        assert_eq!(north.details.len(), 1, "the detail that names a seat");
+    }
+
+    /// Where the look puts the seat this client plays in front, the board starts from it, in
+    /// the order of play.
+    #[test]
+    fn the_board_starts_from_the_seat_in_front() {
+        let appearances = looks(&format!("{LOOK}\n[board]\nfront = \"viewer\""));
+        let mut table = table(12);
+        for s in &mut table.game.seats {
+            s.yours = s.seat == 2;
+        }
+        let seats: Vec<u32> = sheet_of(&table, &appearances)
+            .plaques
+            .iter()
+            .map(|p| p.seat)
+            .collect();
+        assert_eq!(seats, [2, 3, 1]);
+    }
+
+    /// Only a change seen while the same game is watched pops; a value new to a seat does not.
+    #[test]
+    fn a_value_pops_only_when_it_changes_while_the_game_is_watched() {
+        let appearances = looks(LOOK);
+        let mut watcher = Watcher::default();
+        let mut table = table(12);
+        assert!(
+            watcher.look(1, &sheet_of(&table, &appearances)).is_empty(),
+            "opened"
+        );
+        assert!(
+            watcher.look(1, &sheet_of(&table, &appearances)).is_empty(),
+            "no change"
+        );
+        table.state.state.ext = serde_json::json!({ "view": view(14) });
+        assert_eq!(
+            watcher.look(1, &sheet_of(&table, &appearances)),
+            [Change {
+                seat: 1,
+                counter: "score".into(),
+                from: 12,
+                to: 14,
+            }]
+        );
+        assert!(
+            watcher.look(1, &sheet_of(&table, &appearances)).is_empty(),
+            "once"
+        );
+        table.state.state.ext["view"]["seats"]["3"] =
+            serde_json::json!({"counters": [{"id": "score", "label": "Score", "value": 9}]});
+        assert!(
+            watcher.look(1, &sheet_of(&table, &appearances)).is_empty(),
+            "a value the seat had none of"
+        );
+        table.state.state.ext = serde_json::json!({ "view": view(20) });
+        assert!(
+            watcher.look(2, &sheet_of(&table, &appearances)).is_empty(),
+            "another watch is taken as it is"
+        );
+        watcher.forget();
+        table.state.state.ext = serde_json::json!({ "view": view(21) });
+        assert!(
+            watcher.look(2, &sheet_of(&table, &appearances)).is_empty(),
+            "forgotten"
+        );
+    }
+
+    /// A plaque's height from what it holds, and the board's from its plaques; compact, every
+    /// line is shorter, the player's still a line of its own.
+    #[test]
+    fn a_plaque_is_as_tall_as_what_it_holds() {
+        let plain = Rows::default();
+        assert_eq!(
+            plaque_height(plain, false),
+            2.0 * FULL.pad + FULL.medallion,
+            "the medallion is taller than two lines"
+        );
+        let full = Rows {
+            figures: true,
+            low: true,
+            portraits: true,
+            details: 1,
+        };
+        let beside = FULL.label + FULL.gap + FULL.player + FULL.gap + FULL.figures;
+        assert_eq!(
+            plaque_height(full, false),
+            2.0 * FULL.pad
+                + beside.max(FULL.medallion)
+                + FULL.gap
+                + FULL.low
+                + FULL.gap
+                + DETAIL_LINE
+        );
+        assert!(plaque_height(full, true) < plaque_height(full, false));
+        let only_portraits = Rows {
+            portraits: true,
+            ..Rows::default()
+        };
+        assert_eq!(
+            plaque_height(only_portraits, true),
+            plaque_height(plain, true),
+            "the portraits are on the player's line"
+        );
+        let rows = [full, plain];
+        assert_eq!(
+            board_height(&rows, true, false),
+            2.0 * PAD
+                + HEADING
+                + UNDER_HEADING
+                + plaque_height(full, false)
+                + GAP
+                + plaque_height(plain, false)
+        );
+        assert_eq!(
+            board_height(&rows, false, false),
+            board_height(&rows, true, false) - HEADING - UNDER_HEADING
+        );
+    }
+
+    /// The board follows the window's height, compacts where it does not fit, then grows
+    /// smaller, never below the tightest; five seats fit a window 720 pixels tall.
+    #[test]
+    fn the_board_fits_the_window_it_is_in() {
+        assert_eq!(
+            fit(1080.0, 910.0, 700.0, 600.0),
+            Fit {
+                scale: 1.0,
+                compact: false
+            }
+        );
+        assert_eq!(
+            fit(1440.0, 1270.0, 700.0, 600.0).scale,
+            1.325,
+            "in fortieths"
+        );
+        assert_eq!(fit(4000.0, 4000.0, 700.0, 600.0).scale, LARGEST);
+        assert_eq!(fit(500.0, 2000.0, 700.0, 600.0).scale, SMALLEST);
+        let squeezed = fit(1080.0, 650.0, 700.0, 600.0);
+        assert_eq!((squeezed.scale, squeezed.compact), (1.0, true));
+        let smaller = fit(1080.0, 450.0, 700.0, 600.0);
+        assert!(smaller.compact && smaller.scale <= 0.75 && smaller.scale >= TIGHTEST);
+        assert!(600.0 * smaller.scale <= 450.0);
+        assert_eq!(fit(1080.0, 10.0, 700.0, 600.0).scale, TIGHTEST);
+        // Five seats with everything at a window 720 pixels tall, nothing open under it.
+        let five = [Rows {
+            figures: true,
+            low: true,
+            portraits: true,
+            details: 0,
+        }; 5];
+        let height = 720.0;
+        let at = fit(
+            height,
+            room(height, false),
+            board_height(&five, true, false),
+            board_height(&five, true, true),
+        );
+        assert!(
+            board_height(&five, true, at.compact) * at.scale <= room(height, false),
+            "{at:?}"
+        );
+        assert!(
+            at.scale >= SMALLEST,
+            "and not smaller than it need be: {at:?}"
+        );
+        assert!(room(height, true) < room(height, false));
+        assert_eq!(room(100.0, false), 0.0);
+    }
+
+    /// A pop grows quickly and settles; what was gained rises and fades; a meter slides to its
+    /// value and stays there.
+    #[test]
+    fn what_changed_pops_rises_and_slides() {
+        assert_eq!(pop(0.0), Some((1.0, 1.0)));
+        let most = (0..70)
+            .filter_map(|i| pop(i as f32 / 100.0))
+            .map(|(s, _)| s)
+            .fold(0.0, f32::max);
+        assert!(most > 1.3 && most <= 1.0 + POP_GROW * 1.1, "{most}");
+        let (end, flash) = pop(POP - 0.001).unwrap();
+        assert!((end - 1.0).abs() < 0.02 && flash < 0.02);
+        assert_eq!(pop(POP), None);
+        assert_eq!(pop(-0.1), None);
+        assert_eq!(rise(0.0), Some((0.0, 0.0)));
+        let (up, shown) = rise(RISE * 0.4).unwrap();
+        assert!(up > 0.0 && shown == 1.0);
+        assert!(rise(RISE * 0.99).unwrap().1 < 0.05);
+        assert_eq!(rise(RISE), None);
+        let mut at = 0.0;
+        for _ in 0..200 {
+            let next = slide(at, 0.5, 1.0 / 60.0);
+            assert!(next >= at && next <= 0.5, "no further than its value");
+            at = next;
+        }
+        assert_eq!(at, 0.5);
+        assert_eq!(slide(0.9, 0.2, 10.0), 0.2);
+        assert_eq!(delta_words(2), "+2");
+        assert_eq!(delta_words(-1), "\u{2212}1");
+    }
+
+    /// The light is the seat's paint as bright as it goes at its hue; the crown's is warmer.
+    #[test]
+    fn the_light_is_the_seats_paint_made_light() {
+        let light = made_light(Color::srgb(0.2, 0.4, 0.1));
+        assert!(light.green > light.red && light.red > light.blue);
+        assert!((light.green - 1.0).abs() < 1e-5);
+        let running = light_uniform(Color::srgb(0.2, 0.4, 0.1), 1.0, false, 1.0);
+        let crown = light_uniform(Color::srgb(0.2, 0.4, 0.1), 1.0, true, 1.0);
+        assert_eq!((running.motion.z, crown.motion.z), (0.0, 1.0));
+        assert!(crown.color.x > running.color.x, "warmer");
+        assert_eq!(
+            light_uniform(Color::WHITE, 2.0, false, 0.5).edge.x,
+            2.0 * LIGHT_OUT
+        );
+    }
+
+    fn board_app(text: &str) -> App {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(UiFonts::for_test())
+            .insert_resource(looks(text))
+            .init_resource::<WatchStatus>()
+            .init_resource::<SeatCards>()
+            .init_resource::<Saying>()
+            .add_plugins(StatusBoardSystems);
+        app.world_mut().resource_mut::<WatchStatus>().table = Some(table(12));
+        app
+    }
+
+    fn figure(app: &mut App, seat: u32, counter: &str) -> (Entity, String) {
+        let mut figures = app.world_mut().query::<(Entity, &Figure, &Text)>();
+        figures
+            .iter(app.world())
+            .find(|(_, f, _)| f.seat == seat && f.counter == counter)
+            .map(|(e, _, t)| (e, t.0.clone()))
+            .expect("the figure")
+    }
+
+    /// The board shows for a game whose look has one, and a change of a value is drawn where
+    /// it is, popping, with what it gained rising off it; without one nothing shows.
+    #[test]
+    fn the_board_draws_the_watched_game_and_pops_a_change() {
+        let mut app = board_app(LOOK);
+        app.update();
+        let shows = |app: &mut App| {
+            let mut root = app.world_mut().query_filtered::<&Node, With<StatusBoard>>();
+            root.single(app.world()).unwrap().display != Display::None
+        };
+        assert!(shows(&mut app));
+        let mut plaques = app.world_mut().query::<&PlaqueOf>();
+        assert_eq!(plaques.iter(app.world()).count(), 3);
+        let (score, words) = figure(&mut app, 1, "score");
+        assert_eq!(words, "12");
+        // A meter's figure is its value, the most it may come to after it, smaller.
+        let (wounds, words) = figure(&mut app, 1, "wounds");
+        assert_eq!(words, "3");
+        let mut mosts = app.world_mut().query::<(&MostOf, &TextSpan, &ChildOf)>();
+        let most: Vec<_> = mosts
+            .iter(app.world())
+            .filter(|(m, _, _)| m.seat == 1 && m.counter == "wounds")
+            .map(|(_, span, of)| (span.0.clone(), of.parent()))
+            .collect();
+        assert_eq!(most, [("/10".to_string(), wounds)]);
+        let mut slots = app.world_mut().query::<&Slot>();
+        assert_eq!(
+            slots.iter(app.world()).count(),
+            4,
+            "one for each tome to have"
+        );
+        assert!(
+            app.world().get::<Popping>(score).is_none(),
+            "nothing pops at the opening"
+        );
+
+        let mut watch = app.world_mut().resource_mut::<WatchStatus>();
+        watch.table.as_mut().unwrap().state.state.ext = serde_json::json!({ "view": view(14) });
+        app.update();
+        let (same, words) = figure(&mut app, 1, "score");
+        assert_eq!((same, words.as_str()), (score, "14"), "changed in place");
+        assert!(app.world().get::<Popping>(score).is_some());
+        let mut rising = app.world_mut().query_filtered::<&Text, With<Rising>>();
+        let risen: Vec<String> = rising.iter(app.world()).map(|t| t.0.clone()).collect();
+        assert_eq!(risen, ["+2"]);
+
+        // A game whose look has no board shows none.
+        let mut app = board_app("games = [\"g\"]");
+        app.update();
+        assert!(!shows(&mut app));
+    }
+
+    /// A player's name is cut short where it would run into "YOU" or the portraits, and an
+    /// open seat says so.
+    #[test]
+    fn a_long_name_is_cut_short_before_what_follows_it() {
+        assert_eq!(shortened("Ann", 100.0, 14.0), "Ann");
+        assert_eq!(
+            shortened("Abcdefghijklmnopqrstuvwxyz", 70.0, 14.0),
+            "Abcdefghi\u{2026}"
+        );
+        assert_eq!(
+            shortened("Abcd efgh", 42.0, 14.0),
+            "Abcd\u{2026}",
+            "no space before it"
+        );
+        let mut p = Plaque {
+            seat: 1,
+            color: "red".into(),
+            paint: Color::WHITE,
+            label: "North".into(),
+            player: Some("A rather long name for a player (Tactical)".into()),
+            yours: false,
+            card: false,
+            on_impulse: false,
+            won: false,
+            first: false,
+            values: Vec::new(),
+            portraits: Vec::new(),
+            details: Vec::new(),
+            timed: false,
+        };
+        let alone = player_shown(&p, false);
+        assert!(
+            alone.ends_with('\u{2026}') && alone.chars().count() > 20,
+            "{alone}"
+        );
+        p.yours = true;
+        p.portraits = vec![
+            Portrait {
+                piece: "king".into(),
+                label: "King".into(),
+                picture: "k.png".into(),
+                lit: true,
+                count: 1,
+                of: Some(1),
+                detail: "pool".into(),
+            };
+            2
+        ];
+        let crowded = player_shown(&p, false);
+        assert!(crowded.chars().count() < alone.chars().count(), "{crowded}");
+        p.player = Some("Ann".into());
+        assert_eq!(player_shown(&p, true), "Ann");
+        p.player = None;
+        assert_eq!(player_shown(&p, false), "open");
+    }
+
+    /// Values beside the medallion are spaced to fit it: as large as the line while they fit,
+    /// closer and smaller where four would not, and never smaller than seven tenths.
+    #[test]
+    fn values_close_up_to_fit_beside_the_medallion() {
+        let figure = 2.0 * FIGURE_TYPE * FIGURE_WIDTH;
+        let wide = |n: usize, (icon, gap): (f32, f32)| {
+            n as f32 * (icon + ICON_GAP + figure) + n.saturating_sub(1) as f32 * gap
+        };
+        assert_eq!(figures_spacing(3, false), (FULL.figures, VALUES_GAP));
+        let four = figures_spacing(4, false);
+        assert!(
+            four.0 < FULL.figures && four.1 == VALUES_GAP_LEAST,
+            "{four:?}"
+        );
+        assert!(wide(4, four) <= beside_room(false) + 0.01);
+        let many = figures_spacing(9, false);
+        assert_eq!(many.0, 0.7 * FULL.figures, "no smaller");
+        assert_eq!(figures_spacing(0, true), (COMPACT.figures, VALUES_GAP));
+        assert!(wide(4, figures_spacing(4, true)) <= beside_room(true) + 0.01);
+    }
+
+    /// The heading's words keep inside its plate: full size while they fit with the globals
+    /// after them, smaller where they would not, never below three quarters.
+    #[test]
+    fn the_headings_words_keep_clear_of_its_plates_ends() {
+        assert_eq!(heading_type("ROUND 2", 1), HEADING_TYPE);
+        let long = heading_type("ROUND 4 \u{b7} ACTION PHASE", 1);
+        assert!(
+            (0.75 * HEADING_TYPE..HEADING_TYPE).contains(&long),
+            "{long}"
+        );
+        assert!(
+            heading_type("ROUND 4 \u{b7} ACTION PHASE", 0) > long,
+            "more room alone"
+        );
+        assert_eq!(
+            heading_type(&"W".repeat(80), 2),
+            0.75 * HEADING_TYPE,
+            "no smaller"
+        );
+    }
+}
