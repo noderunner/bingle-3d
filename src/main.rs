@@ -76,6 +76,7 @@ mod outline;
 mod pace;
 #[cfg(test)]
 mod paint_contract;
+mod panel_art;
 mod panel_grip;
 mod patience;
 mod picks;

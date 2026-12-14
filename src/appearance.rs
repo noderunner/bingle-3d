@@ -174,6 +174,17 @@
 //!   take (`action_panel.rs`): each the `actions` it stands for (by a selection's `action`), its
 //!   `picture`, and the piece a choice of it stands for where its selections name none
 //!   (`pieces`); the rest of what may be chosen is a tile with its label.
+//! - `action_panel.pictures`: a picture for any choice the panel shows as a tile, by the
+//!   choice's value, which its tile shows in place of its words; `action_panel.marks`, a small
+//!   picture the bar draws beside a tile's words, which it keeps.
+//! - `action_panel.bar`: the panel drawn in the look's own art (`action_panel/bar.rs`): a
+//!   `frame` round the bar with a `crest` over its middle (raised by `crest_rise`) whose eye
+//!   (`crest_eye`) opens in the player's paint on their turn, each choice a `tile` with its `tile_paint` drawn in the
+//!   seat's paint (all three cut in nine: `frame_cut`, `tile_cut`), a cost on a `coin`, a
+//!   piece's picture in a `ring`, the row of choices on a `ledge` over the tile that opened it
+//!   (`ledge_cut`, and the room round the row, `ledge_inset`), the move sent by a `seal` whose
+//!   `seal_glow` breathes in the paint once it may be; its lettering (`face`) and each tile's
+//!   label under its picture (`labels`).
 //! - `action_panel.submit`: the choices that end a seat's turn (Done), each drawn as the panel's
 //!   *Submit*, which makes it and sends the move once it is whole.
 //! - `action_panel.picks` and `action_panel.against`: the choices that name a color's pieces
@@ -286,7 +297,9 @@ use crate::net::api::SeatDef;
 /// - 44: `[play] choose_alone` (2026-12-13): a client that reads only 43 would refuse the key.
 /// - 45: a picture board's `line` (2026-12-13): a client that reads only 44 would refuse the key.
 /// - 46: `[status]` (2026-12-13): a client that reads only 45 would refuse the key.
-pub const FORMAT: u32 = 46;
+/// - 47: an action panel's `bar`, `pictures` and `marks` (2026-12-13): a client that reads only
+///   46 would refuse the keys.
+pub const FORMAT: u32 = 47;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -1250,6 +1263,149 @@ pub struct ActionPanelLook {
     /// (`picks.rs`).
     #[serde(default)]
     pub moves: Vec<String>,
+    /// A picture for any choice the panel shows as a tile of its own, by the choice's value
+    /// (the id its label is read by): its tile shows the picture in place of its words.
+    #[serde(default)]
+    pub pictures: BTreeMap<String, String>,
+    /// A small picture beside a tile's words, by the choice's value: the tile keeps its words
+    /// (the actions of one kind, each named by its words, all marked by one picture). Only the
+    /// bar draws them; a choice in `pictures` too is its picture.
+    #[serde(default)]
+    pub marks: BTreeMap<String, String>,
+    /// The panel drawn in the look's own art; without it, the plain card.
+    pub bar: Option<BarLook>,
+}
+
+/// The action panel drawn in a look's own art (`action_panel/bar.rs`): a frame round the bar
+/// with a crest over its middle, each choice a tile of the look's, a cost on a coin, a piece's
+/// picture in a ring, the row of choices an icon opens on a ledge over the bar, and the move
+/// sent by a seal. The look says only what each is drawn with: the client lays them out and
+/// moves them, and draws something plain for a picture left out. The pictures are made at
+/// twice the size they are drawn at in a window 1080 pixels tall, and one cut in nine has its
+/// corners drawn at half its pixels.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BarLook {
+    /// The typeface of its labels, figures and the seal's word (`Face`).
+    #[serde(default)]
+    pub face: Face,
+    /// Whether a tile with a picture has its label lettered under it (else the label is on
+    /// the card of words only).
+    #[serde(default)]
+    pub labels: bool,
+    /// The bar's frame, cut in nine (`frame_cut`: left, top, right, bottom, in its pixels).
+    pub frame: Option<String>,
+    #[serde(default)]
+    pub frame_cut: [f32; 4],
+    /// A picture over the middle of the bar's top edge, its eye shut; and the eye open, of the
+    /// same size, white or grey: drawn over it in the seat's paint made light, opening about
+    /// its middle as the player's turn begins and shutting as it ends.
+    pub crest: Option<String>,
+    pub crest_eye: Option<String>,
+    /// How far the crest's middle stands above the frame's top edge (in pixels as drawn in a
+    /// window 1080 pixels tall, up to the crest's height, [`BarLook::CREST_RISE_MOST`]): a
+    /// crest that stands on the bar rather than across its edge.
+    #[serde(default)]
+    pub crest_rise: f32,
+    /// Each choice's tile, cut in nine (`tile_cut`), and its paint: a picture of the same size
+    /// and cut, white or grey where the seat's paint shows, drawn over it in that paint.
+    pub tile: Option<String>,
+    pub tile_paint: Option<String>,
+    #[serde(default)]
+    pub tile_cut: [f32; 4],
+    /// The coin a choice's cost is lettered on.
+    pub coin: Option<String>,
+    /// A ring round a piece's picture, square, open in the middle.
+    pub ring: Option<String>,
+    /// What the row of choices an icon opens stands on, over the bar, cut in nine
+    /// (`ledge_cut`).
+    pub ledge: Option<String>,
+    #[serde(default)]
+    pub ledge_cut: [f32; 4],
+    /// The room between the ledge's edges and its row (left, top, right, bottom, in pixels as
+    /// drawn in a window 1080 pixels tall): a shelf the row stands on has a deep bottom.
+    #[serde(default = "BarLook::ledge_inset")]
+    pub ledge_inset: [f32; 4],
+    /// The seal that sends the move (*Submit*, or the choice that ends the turn), and the light
+    /// behind it, white or grey, drawn in the seat's paint: it breathes once the move may be
+    /// sent.
+    pub seal: Option<String>,
+    pub seal_glow: Option<String>,
+}
+
+impl BarLook {
+    /// The most a crest stands above the frame's top edge: its height, as drawn.
+    pub const CREST_RISE_MOST: f32 = 40.0;
+
+    fn ledge_inset() -> [f32; 4] {
+        [16.0, 12.0, 16.0, 12.0]
+    }
+
+    fn problems(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        for (what, file) in [
+            ("frame", &self.frame),
+            ("crest", &self.crest),
+            ("crest's eye", &self.crest_eye),
+            ("tile", &self.tile),
+            ("tile's paint", &self.tile_paint),
+            ("coin", &self.coin),
+            ("ring", &self.ring),
+            ("ledge", &self.ledge),
+            ("seal", &self.seal),
+            ("seal's glow", &self.seal_glow),
+        ] {
+            if let Some(file) = file
+                && !assets::exists(file)
+            {
+                out.push(format!(
+                    "action_panel: no picture {file} for the bar's {what}"
+                ));
+            }
+        }
+        for (what, cut) in [
+            ("frame_cut", self.frame_cut),
+            ("tile_cut", self.tile_cut),
+            ("ledge_cut", self.ledge_cut),
+            ("ledge_inset", self.ledge_inset),
+        ] {
+            if cut.iter().any(|c| !c.is_finite() || *c < 0.0) {
+                out.push(format!("action_panel: a {what} below nothing"));
+            }
+        }
+        if self.tile_paint.is_some() && self.tile.is_none() {
+            out.push("action_panel: a tile's paint with no tile".into());
+        }
+        if self.crest_eye.is_some() && self.crest.is_none() {
+            out.push("action_panel: a crest's eye with no crest".into());
+        }
+        if !(0.0..=Self::CREST_RISE_MOST).contains(&self.crest_rise) {
+            out.push(format!(
+                "action_panel: a crest_rise of {} (0 to {})",
+                self.crest_rise,
+                Self::CREST_RISE_MOST
+            ));
+        }
+        out
+    }
+
+    /// Every file it names: its pictures.
+    fn files_mut(&mut self) -> impl Iterator<Item = &mut String> {
+        [
+            &mut self.frame,
+            &mut self.crest,
+            &mut self.crest_eye,
+            &mut self.tile,
+            &mut self.tile_paint,
+            &mut self.coin,
+            &mut self.ring,
+            &mut self.ledge,
+            &mut self.seal,
+            &mut self.seal_glow,
+        ]
+        .into_iter()
+        .flatten()
+    }
 }
 
 /// A sacrifice (`picks.rs`, `play::Turn::offered`): the selections that offer up one of the
@@ -1414,6 +1570,21 @@ impl ActionPanelLook {
                 out.push(format!("action_panel: no picture {file}"));
             }
         }
+        for (choice, file) in &self.pictures {
+            if !assets::exists(file) {
+                out.push(format!("action_panel: no picture {file} for {choice}"));
+            }
+        }
+        for (choice, file) in &self.marks {
+            if !assets::exists(file) {
+                out.push(format!(
+                    "action_panel: no picture {file} for the mark of {choice}"
+                ));
+            }
+        }
+        if let Some(bar) = &self.bar {
+            out.extend(bar.problems());
+        }
         let said = self.costs.iter().map(|c| ("costs", &c.words));
         let facts = self.facts.iter().flat_map(|f| &f.words);
         for (what, words) in said.chain(facts.map(|(field, words)| (field.as_str(), words))) {
@@ -1528,8 +1699,9 @@ pub struct StatusLook {
     pub portrait_ring: Option<String>,
 }
 
-/// The typeface of a status board's headings, seat labels and figures: both are the client's
-/// own, compiled in (`fonts.rs`); every other word is Fira Sans.
+/// The typeface of a look's own panels' lettering (a status board's headings, seat labels and
+/// figures; an action bar's labels, costs and seal): both are the client's own, compiled in
+/// (`fonts.rs`); every other word is Fira Sans.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Face {
@@ -2833,6 +3005,11 @@ impl Appearance {
         }
         if let Some(p) = &mut self.action_panel {
             out.extend(p.icons.iter_mut().filter_map(|i| i.picture.as_mut()));
+            out.extend(p.pictures.values_mut());
+            out.extend(p.marks.values_mut());
+            if let Some(bar) = &mut p.bar {
+                out.extend(bar.files_mut());
+            }
         }
         if let Some(b) = &mut self.battle {
             out.extend(b.pictures.values_mut());
@@ -4437,6 +4614,121 @@ mod tests {
             many.problems()
         );
         assert!(Appearance::parse("[action_panel]\nicon = []").is_err());
+    }
+
+    /// An action panel's bar (format 47): its pictures, every one a file of the look's, its
+    /// lettering and its cuts; a picture for any choice; and what is wrong with one.
+    #[test]
+    fn an_action_panel_may_be_drawn_as_a_bar_of_the_looks_own_and_picture_any_choice() {
+        let mut look = Appearance::parse(
+            r#"
+            format = 47
+            games = ["g"]
+            [action_panel]
+            submit = ["end"]
+            [[action_panel.icons]]
+            actions = ["go"]
+            picture = "a"
+            [action_panel.pictures]
+            rest = "b"
+            "hire-captain" = "c"
+            [action_panel.marks]
+            chant = "n"
+            [action_panel.bar]
+            face = "serif"
+            labels = true
+            frame = "d"
+            frame_cut = [40, 30, 40, 30]
+            crest = "e"
+            crest_eye = "f"
+            crest_rise = 16
+            tile = "g"
+            tile_paint = "h"
+            tile_cut = [24, 24, 24, 24]
+            coin = "i"
+            ring = "j"
+            ledge = "k"
+            ledge_cut = [8, 8, 8, 8]
+            ledge_inset = [18, 4, 18, 36]
+            seal = "l"
+            seal_glow = "m"
+            "#,
+        )
+        .unwrap();
+        let panel = look.action_panel.as_ref().unwrap();
+        assert_eq!(panel.pictures["rest"], "b");
+        assert_eq!(panel.pictures["hire-captain"], "c");
+        assert_eq!(panel.marks["chant"], "n");
+        let bar = panel.bar.as_ref().unwrap();
+        assert_eq!(bar.ledge_inset, [18.0, 4.0, 18.0, 36.0]);
+        assert_eq!(bar.crest_rise, 16.0);
+        assert_eq!((bar.face, bar.labels), (Face::Serif, true));
+        assert_eq!(bar.frame_cut, [40.0, 30.0, 40.0, 30.0]);
+        assert_eq!(bar.tile_cut, [24.0; 4]);
+        assert_eq!(bar.ledge_cut, [8.0; 4]);
+        let problems = look.problems();
+        for said in [
+            "action_panel: no picture b for rest",
+            "action_panel: no picture d for the bar's frame",
+            "action_panel: no picture f for the bar's crest's eye",
+            "action_panel: no picture m for the bar's seal's glow",
+            "action_panel: no picture n for the mark of chant",
+        ] {
+            assert!(problems.iter().any(|p| p == said), "{said}: {problems:?}");
+        }
+        let mut names: Vec<String> = look.files_mut().into_iter().map(|f| f.clone()).collect();
+        names.sort();
+        let all: Vec<String> = "abcdefghijklmn".chars().map(String::from).collect();
+        assert_eq!(names, all, "every picture is a file of the look's");
+
+        // A bar says nothing it need not: the plain lettering, no labels, nothing cut.
+        let plain = Appearance::parse("games = [\"g\"]\n[action_panel.bar]").unwrap();
+        let bar = plain.action_panel.unwrap().bar.unwrap();
+        assert_eq!(
+            (bar.face, bar.labels, bar.tile_cut),
+            (Face::Sans, false, [0.0; 4])
+        );
+        assert_eq!(bar.ledge_inset, [16.0, 12.0, 16.0, 12.0]);
+        assert_eq!(
+            bar.crest_rise, 0.0,
+            "the crest's middle on the frame's top edge"
+        );
+
+        let wrong = Appearance::parse(
+            r#"
+            games = ["g"]
+            [action_panel.bar]
+            tile_paint = "x"
+            crest_eye = "y"
+            frame_cut = [-1, 0, 0, 0]
+            ledge_cut = [0, 0, 0, -2]
+            ledge_inset = [0, -4, 0, 0]
+            crest_rise = 41
+            "#,
+        )
+        .unwrap();
+        let problems = wrong.problems();
+        for said in [
+            "action_panel: a tile's paint with no tile",
+            "action_panel: a crest's eye with no crest",
+            "action_panel: a frame_cut below nothing",
+            "action_panel: a ledge_cut below nothing",
+            "action_panel: a ledge_inset below nothing",
+            "action_panel: a crest_rise of 41 (0 to 40)",
+        ] {
+            assert!(problems.iter().any(|p| p == said), "{said}: {problems:?}");
+        }
+        // A key it does not know, or a face it does not, is refused.
+        assert!(Appearance::parse("games = [\"g\"]\n[action_panel.bar]\ntiles = \"a\"").is_err());
+        assert!(
+            Appearance::parse("games = [\"g\"]\n[action_panel.bar]\nface = \"gothic\"").is_err()
+        );
+        assert_eq!(FORMAT, 47);
+        // Without them, nothing: the plain card.
+        let none = Appearance::parse("games = [\"g\"]\n[[action_panel.icons]]\nactions = [\"a\"]")
+            .unwrap();
+        let panel = none.action_panel.unwrap();
+        assert!(panel.bar.is_none() && panel.pictures.is_empty());
     }
 
     #[test]

@@ -3010,6 +3010,35 @@ game whose look has none.
 - **Not done**: a look's own font; the board in a headset other than as one more panel on the
   screen across the table; anything a player clicks on it but a seat's card.
 
+### An action bar of the look's own (2026-12-13)
+
+The maintainer asked for the action panel to be made again in the status board's spirit: new
+icons, a frame and grounds, highlights and motion. It stays generic: what the panel shows and
+does is as before (`action_panel.rs`), and a look that wants a bar names its pictures
+(`[action_panel.bar]`, format 47); without them the plain card is drawn, as before.
+
+- **Drawn from one reading** (`action_panel::Now`): the plain card and the bar draw the same
+  slots, so a click does the same on either.
+- **The bar** (`action_panel/bar.rs`): a frame cut in nine, a crest whose eye opens in the
+  player's paint on their turn, each choice a tile cut in nine with a paint layer in the seat's
+  paint, a cost on a coin, a piece's picture in a ring, the row of choices an icon opens on a
+  ledge standing on the bar over the tile that opened it, and the move sent by a seal, quiet
+  until it may be sent and then breathing in the paint. Any choice may have a picture of the
+  look's (`[action_panel.pictures]`), or a mark beside its words (`[action_panel.marks]`).
+- **It moves, and never in the way**: it rises on the player's turn and settles, dimmer, while
+  another seat plays; tiles arrive and leave one after another, the bar opening and closing up
+  for them; under the pointer a tile lifts and glows in the paint made light, pressed it sinks,
+  chosen it pops and the status board's running light goes round it. A tile is kept by its key
+  and changed in place, so a motion goes on through a change. Hover and press take under 150 ms,
+  and a click is never delayed.
+- **What the status board and the bar share is in `panel_art.rs`**: the picture cut in nine,
+  the paint made light, the lettering's colors, the running light.
+- **A tile that may not be chosen is darkened and cooled, not greyed**: an image's color can only
+  multiply its picture, and greying it would take a shader of our own per picture. Darker and
+  bluer reads as "not now" at 720 pixels.
+- **Not done**: the card of words in the bar's style; a picture of its own for each state (the
+  client dims, lights and moves the same pictures).
+
 ### After that
 
 - The rest of a game: clocks, undo and take-back requests, draw offers, replay by itself and analysis;

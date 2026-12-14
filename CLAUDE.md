@@ -313,8 +313,8 @@ A game's own rules and its players' words keep their terms.
   medallion's glow drawn in the seat's paint, an emblem for each color, a meter's trough and
   fill, slots, a ring round each portrait); something plain stands in for a picture it leaves
   out. The board's lettering is its own (bone, gold, ink). The plaque of
-  the seat on impulse has a light running round it in its paint (`light.wesl`, `RunningLight`,
-  a `UiMaterial` of ours) and its medallion's glow breathes, the others a touch dimmer; the
+  the seat on impulse has a light running round it in its paint (`panel_art::RunningLight`)
+  and its medallion's glow breathes, the others a touch dimmer; the
   winner's is crowned with light. A value that changes pops and what it gained rises off it
   (`Watcher`: only within one watch), a meter slides: all from `WatchStatus::shown`, so at the
   table's pace and never ahead of the banners. The pointer over a value says it on the card of
@@ -329,6 +329,36 @@ A game's own rules and its players' words keep their terms.
   only it sets: `leave_room`).
   `sheet`, `Watcher`, `fit`, `plaque_height`, `board_height`, `player_shown`, `shortened`,
   `figures_spacing`, `heading_type`, `pop`, `rise` and `slide` have no Bevy systems in them.
+- `src/action_panel.rs`: the panel along the window's bottom of a game whose look has
+  `[action_panel]`, between the game's panel and the rows at the bottom right: an icon for each
+  of the look's (`[[action_panel.icons]]`: the actions it stands for by a selection's `action`,
+  its picture, the piece a choice of it stands for), opening a row of its choices where it has
+  several; a tile for each other choice the game's panel would offer (a picture where the look
+  gives the choice one, `[action_panel.pictures]`, format 47), and *Submit* last once the move
+  may be sent (the look's `submit`, the choice that ends a turn: Done). The icon pointed at or
+  chosen lights its positions (`PanelAim`), and the turn prefers its actions for a click on the
+  board (`Turn::prefer`); a cost on each where the view says (`costs`), what the view says of a
+  piece on its card (`facts`). `shown` (`Shown`, `Slot`) has no Bevy in it; `read` puts what
+  shows in `Now`, which both drawings draw from: the plain card (`rebuild`), or **a bar in the
+  look's own art** (`[action_panel.bar]`, format 47, `src/action_panel/bar.rs`): a frame cut in
+  nine with a crest whose eye opens in the player's paint on their turn, each choice a tile of
+  the look's with a paint layer in the seat's paint, a cost on a coin, a piece's picture in a
+  ring, a mark beside a tile's words (`[action_panel.marks]`), the row of choices on a ledge
+  over the tile that opened it (`place_ledge`), the move sent by a seal whose glow breathes once
+  it may be; something plain stands in for a picture the look leaves out. The bar rises on the
+  player's turn and settles while another plays (`BarMotion`). **A tile is kept by its key and
+  changed in place** (`Tile`, `order`), so its motion goes on: it arrives and leaves, staggered,
+  the bar opening and closing up; it lights as it may be chosen, lifts and glows under the
+  pointer, sinks pressed, pops chosen and has the light running round it while it is
+  (`Motion`, `step`, `drawn`, `tone`). Nothing waits on a motion. Its sizes are at a window 1080
+  pixels tall and follow the window's height as the status board's, smaller where its tiles
+  would not fit in one line (`fit`). `width`, `fit`, `order`, `step`, `drawn`, `tone`,
+  `ledge_left` and `seal_type` have no Bevy systems in them.
+- `src/panel_art.rs`: what the status board and the action bar draw alike: a picture cut in
+  nine over a node's border box (`sliced`), a seat's paint made light, the lettering's bone,
+  gold and ink, and a light running round something in a seat's paint (`RunningLight`,
+  `panel_art/light.wesl`, a `UiMaterial` of ours; `light` says where its edge is and how it
+  runs).
 - `src/escape_menu.rs`: the menu Esc opens over a game or the main screen (resume, back to the
   main screen, settings, logout to the login screen, quit; game options and profile greyed). While it is open, play's keys and the camera
   stand aside (`escape_menu::closed`). Its *Settings* page (`Page::Settings`) sets the display and the chess clock, and leads to *Graphics*
