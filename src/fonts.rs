@@ -1,7 +1,9 @@
-//! The interface's typeface: Fira Sans (SIL Open Font License, `assets/fonts/OFL.txt`).
+//! The interface's typeface: Fira Sans (SIL Open Font License, `assets/fonts/OFL.txt`), and a
+//! face for lettering: Noto Serif Condensed Bold (the same licence, `assets/fonts/NotoSerif-OFL.txt`),
+//! which a game's status board may letter its headings and figures in (`[status] face`).
 //!
 //! Bevy's built-in font is ASCII only, and the server's words are not ("Hex (11×11)", designers'
-//! names). The two faces are compiled into the binary, so the client finds them wherever it is run
+//! names). The faces are compiled into the binary, so the client finds them wherever it is run
 //! from.
 
 use bevy::prelude::*;
@@ -17,7 +19,14 @@ impl Plugin for FontsPlugin {
         let semibold = fonts.add(Font::from_bytes(
             include_bytes!("../assets/fonts/FiraSans-SemiBold.ttf").to_vec(),
         ));
-        app.insert_resource(UiFonts { regular, semibold });
+        let serif = fonts.add(Font::from_bytes(
+            include_bytes!("../assets/fonts/NotoSerif-CondensedBold.ttf").to_vec(),
+        ));
+        app.insert_resource(UiFonts {
+            regular,
+            semibold,
+            serif,
+        });
     }
 }
 
@@ -25,6 +34,7 @@ impl Plugin for FontsPlugin {
 pub struct UiFonts {
     regular: Handle<Font>,
     semibold: Handle<Font>,
+    serif: Handle<Font>,
 }
 
 impl UiFonts {
@@ -34,6 +44,7 @@ impl UiFonts {
         UiFonts {
             regular: Handle::default(),
             semibold: Handle::default(),
+            serif: Handle::default(),
         }
     }
 
@@ -48,6 +59,15 @@ impl UiFonts {
     pub fn semibold(&self, px: f32) -> TextFont {
         TextFont {
             font: self.semibold.clone().into(),
+            font_size: FontSize::Px(px),
+            ..default()
+        }
+    }
+
+    /// Lettering: Noto Serif Condensed Bold, for a status board whose look asks for it.
+    pub fn serif(&self, px: f32) -> TextFont {
+        TextFont {
+            font: self.serif.clone().into(),
             font_size: FontSize::Px(px),
             ..default()
         }

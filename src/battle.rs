@@ -62,7 +62,8 @@ impl Plugin for BattlePlugin {
             .init_resource::<Drawn>()
             .add_message::<Cue>()
             .add_systems(Startup, spawn_card)
-            .add_systems(Update, (warm_dice, follow, card, dice, tumble).chain());
+            .add_systems(Update, (warm_dice, follow, card, dice, tumble).chain())
+            .add_systems(Update, keep_in_room);
     }
 }
 
@@ -425,13 +426,36 @@ fn spawn_card(mut commands: Commands) {
         Node {
             display: Display::None,
             position_type: PositionType::Absolute,
-            left: px(game_panel::WIDTH + 2.0 * game_panel::MARGIN),
-            right: px(game_panel::MARGIN),
+            left: px(strip_edges(default()).0),
+            right: px(strip_edges(default()).1),
             top: px(game_panel::MARGIN),
             justify_content: JustifyContent::Center,
             ..default()
         },
     ));
+}
+
+/// Keeps the strip between the panels beside the game (`camera::Room`: a status board in the
+/// right column), so the card is centred in the room they leave and runs under neither.
+fn keep_in_room(
+    room: Option<Res<crate::camera::Room>>,
+    mut strip: Query<&mut Node, With<CardStrip>>,
+) {
+    let Some(room) = room.filter(|r| r.is_changed()) else {
+        return;
+    };
+    for mut node in &mut strip {
+        let (left, right) = strip_edges(*room);
+        node.left = px(left);
+        node.right = px(right);
+    }
+}
+
+/// How far in from the window's left and right edges the card's strip runs: clear of the game's
+/// panel, and of what the room says covers either side.
+fn strip_edges(room: crate::camera::Room) -> (f32, f32) {
+    let left = room.left.max(game_panel::MARGIN + game_panel::WIDTH) + game_panel::MARGIN;
+    (left, room.right + game_panel::MARGIN)
 }
 
 /// The paint a face is lit in on the card and ringed in on the table, by its place among the
@@ -1093,6 +1117,25 @@ mod tests {
 
     /// A look that pictures its dice's sides has a warm die in the scene, once, with a picture
     /// on it in each ink; a look that does not, none.
+    /// The card's strip runs from the game's panel to the window's edge, and short of a column
+    /// the room says covers the right.
+    #[test]
+    fn the_cards_strip_keeps_out_from_under_a_status_board() {
+        let plain = strip_edges(crate::camera::Room::default());
+        assert_eq!(
+            plain,
+            (
+                game_panel::WIDTH + 2.0 * game_panel::MARGIN,
+                game_panel::MARGIN
+            )
+        );
+        let room = crate::camera::Room {
+            left: game_panel::MARGIN + game_panel::WIDTH,
+            right: 312.0,
+        };
+        assert_eq!(strip_edges(room), (plain.0, 312.0 + game_panel::MARGIN));
+    }
+
     #[test]
     fn a_die_with_pictures_is_warmed_once() {
         let made_up = |pictures: &str| {

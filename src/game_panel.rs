@@ -96,8 +96,16 @@ impl SeatCards {
             .is_some_and(|(r, s)| r == room && *s == seat)
     }
 
+    /// The seat whose card is open in room `room`, if one is.
+    pub(crate) fn open_in(&self, room: &str) -> Option<u32> {
+        self.open
+            .as_ref()
+            .filter(|(r, _)| r == room)
+            .map(|(_, s)| *s)
+    }
+
     /// Opens a seat's card, closing any other, or closes it if it is open.
-    fn toggle(&mut self, room: &str, seat: u32) {
+    pub(crate) fn toggle(&mut self, room: &str, seat: u32) {
         self.open = if self.is_open(room, seat) {
             None
         } else {
@@ -492,7 +500,13 @@ fn game(
         colors::MUTED,
         &format!("Room {}  ·  {doing}", table.room_code),
     ));
-    for seat in &table.info.seats {
+    // A game whose look has a status board shows its seats there, and their cards beside it.
+    let seats = if crate::status_board::shows(appearances, &table.info.id) {
+        &[][..]
+    } else {
+        &table.info.seats[..]
+    };
+    for seat in seats {
         let to_move = !table.finished() && table.state.impulse_seat == Some(seat.seat);
         let won = table.state.winner_seat == Some(seat.seat);
         p.spawn(Node {
@@ -572,7 +586,7 @@ fn game(
         }
         // What the view says of the seat that takes more room than a line: its card.
         if open && !card.is_empty() {
-            seat_card(p, f, table, appearances, &card, picture);
+            seat_card(p, f, table, appearances, &card, 22.0, picture);
         }
     }
     // What is left in the bag the pieces are drawn from, as the view counts it: a dot of each
@@ -684,7 +698,7 @@ fn details(table: &Table, seat: u32) -> Vec<Vec<Said>> {
 
 /// Seat `seat`'s details in the view that are its card: those of kinds `pieces` and `rows`, in
 /// the view's order.
-fn card_details(table: &Table, seat: u32) -> Vec<SeatDetail> {
+pub(crate) fn card_details(table: &Table, seat: u32) -> Vec<SeatDetail> {
     table
         .state
         .state
@@ -724,18 +738,19 @@ fn card_toggle(f: &UiFonts, room: &str, seat: u32, open: bool) -> impl Bundle {
 }
 
 /// A seat's card: each of its details under its label, its pieces in a row that wraps, its
-/// rows one under another.
-fn seat_card(
+/// rows one under another; `indent` in from the left (under the seat's line, on the panel).
+pub(crate) fn seat_card(
     p: &mut ChildSpawnerCommands,
     f: &UiFonts,
     table: &Table,
     appearances: &Appearances,
     details: &[SeatDetail],
+    indent: f32,
     picture: &mut dyn FnMut(&str) -> Handle<Image>,
 ) {
     p.spawn((
         Node {
-            margin: UiRect::left(px(22)),
+            margin: UiRect::left(px(indent)),
             padding: UiRect::axes(px(10), px(8)),
             flex_direction: FlexDirection::Column,
             row_gap: px(3),
@@ -2292,6 +2307,76 @@ mod tests {
         assert_eq!(
             choice_paint(&table, &appearances, &g("action", "red")),
             None
+        );
+    }
+
+    /// A game whose look has a status board leaves its seats' lines (and their counters) to it,
+    /// keeping its name and what the turn asks; any other game has them on the panel.
+    #[test]
+    fn the_panel_leaves_the_seats_to_a_status_board() {
+        let seats: Vec<crate::net::api::SeatDef> = serde_json::from_str(
+            r#"[{"seat":1,"color":"n","label":"North"},{"seat":2,"color":"s","label":"South"}]"#,
+        )
+        .unwrap();
+        let table = crate::table::Table::new(crate::net::session::Opened {
+            room_code: "AB12CD".into(),
+            info: GameInfo {
+                id: "g".into(),
+                name: "A game".into(),
+                seats,
+                ..GameInfo::default()
+            },
+            game: serde_json::from_str(
+                r#"{"game_def_id":"g","status":"active",
+                    "seats":[{"seat":1,"color":"n","name":"Ann","yours":true}]}"#,
+            )
+            .unwrap(),
+            state: serde_json::from_str(
+                r#"{"state":{"cells":{},"ext":{"view":{"seats":{"1":{
+                    "counters":[{"id":"score","label":"Points","value":3}]}}}}},
+                    "status":"active","move_seq":4,"impulse_seat":2}"#,
+            )
+            .unwrap(),
+            bots: vec![],
+        });
+        let words = |look: &str| -> Vec<String> {
+            let appearances =
+                Appearances(vec![crate::appearance::Appearance::parse(look).unwrap()]);
+            let mut world = World::new();
+            let fonts = UiFonts::for_test();
+            let cards = SeatCards::default();
+            world.commands().spawn(Node::default()).with_children(|p| {
+                let shown = &table.state.state;
+                let mut picture = |_: &str| Handle::default();
+                game(
+                    p,
+                    &fonts,
+                    (&table, shown),
+                    &appearances,
+                    &cards,
+                    &mut picture,
+                );
+            });
+            world.flush();
+            let mut texts = world.query::<&Text>();
+            texts.iter(&world).map(|t| t.0.clone()).collect()
+        };
+        let counted = "games = [\"g\"]\n[panel]\ncounters = [\"score\"]";
+        let plain = words(counted);
+        assert!(plain.iter().any(|w| w.contains("North")), "{plain:?}");
+        assert!(plain.iter().any(|w| w == "Points 3"), "{plain:?}");
+        let boarded = words(&format!(
+            "{counted}\n[status]\n[[status.values]]\ncounter = \"score\""
+        ));
+        assert!(
+            !boarded
+                .iter()
+                .any(|w| w.contains("North") || w.contains("Points")),
+            "{boarded:?}"
+        );
+        assert!(
+            boarded.iter().any(|w| w == "A game"),
+            "its name stays: {boarded:?}"
         );
     }
 }

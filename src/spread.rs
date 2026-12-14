@@ -563,10 +563,11 @@ fn film(
 
 /// The room an overlay keeps clear round what it spreads, in logical pixels: a tray keeps clear
 /// of the game's panel and the table's settings, over the line along the window's bottom; any
-/// other spread, in a window, of the game's panel on the left and that line (the panel of
+/// other spread, in a window, of the game's panel on the left, of what the room says covers
+/// either side (`camera::Room`: a status board on the right) and that line (the panel of
 /// actions, which would show the same choices again, gives way to it: `darkens`). Over a
 /// panel of its own (a headset's), none.
-pub fn padding(tray: bool, in_window: bool) -> UiRect {
+pub fn padding(tray: bool, in_window: bool, room: crate::camera::Room) -> UiRect {
     let line = crate::hud::BOTTOM_LINE_AT + TRAY_ABOVE;
     match (tray, in_window) {
         (true, _) => UiRect {
@@ -576,8 +577,8 @@ pub fn padding(tray: bool, in_window: bool) -> UiRect {
             ..default()
         },
         (false, true) => UiRect {
-            left: px(TRAY_ASIDE),
-            right: px(crate::game_panel::MARGIN),
+            left: px(TRAY_ASIDE.max(room.left + crate::game_panel::MARGIN)),
+            right: px(room.right + crate::game_panel::MARGIN),
             top: px(crate::game_panel::MARGIN),
             bottom: px(line),
         },
@@ -592,6 +593,7 @@ type TileNodes = (With<Tile>, Without<Picture>, Without<Overlay>);
 
 fn place(
     open: Res<Open>,
+    room: Option<Res<crate::camera::Room>>,
     stages: Query<&Stage>,
     overlay: Single<(&ComputedNode, &mut Node, Has<UiTargetCamera>), With<Overlay>>,
     mut tiles: Query<&mut Node, TileNodes>,
@@ -602,7 +604,8 @@ fn place(
     let rows = rows(count, tray);
     let columns = columns(count, rows);
     let (overlay, mut node, elsewhere) = overlay.into_inner();
-    let padding = padding(tray, !elsewhere);
+    let room = room.map_or_else(Default::default, |r| *r);
+    let padding = padding(tray, !elsewhere, room);
     if node.padding != padding {
         node.padding = padding;
     }
@@ -909,8 +912,19 @@ pub(crate) mod tests {
         app.world_mut().resource_mut::<Open>().0 = Some(tray);
         app.update();
         assert!(!app.world().resource::<Open>().darkens());
-        assert_eq!(padding(&mut app), super::padding(true, true));
+        assert_eq!(padding(&mut app), super::padding(true, true, default()));
         assert_eq!(padding(&mut app).right, px(TRAY_ASIDE));
+        // Beside a status board, clear of it too.
+        app.insert_resource(crate::camera::Room {
+            left: crate::game_panel::MARGIN + crate::game_panel::WIDTH,
+            right: 312.0,
+        });
+        app.world_mut().resource_mut::<Open>().0 = Some(spread(2, false));
+        app.update();
+        let beside = padding(&mut app);
+        assert_eq!(beside.left, px(TRAY_ASIDE));
+        assert_eq!(beside.right, px(312.0 + crate::game_panel::MARGIN));
+        app.world_mut().remove_resource::<crate::camera::Room>();
         // A headset's panel of its own.
         let camera = app.world_mut().spawn_empty().id();
         let world = app.world_mut();

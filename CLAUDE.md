@@ -285,7 +285,8 @@ A game's own rules and its players' words keep their terms.
   name; a choice is labelled in the view's words where it has them (`Position::choice_words`).
   Under each seat, after its counters, its details of the kinds the client knows
   (`Position::view_details`, Bingle's ADR 0172): a `seat` detail as "Target: ● South"; a detail
-  of any other kind is left out whole, so a new kind breaks nothing.
+  of any other kind is left out whole, so a new kind breaks nothing. A game whose look has a
+  status board has none of its seats' lines here: the board shows them (`status_board::shows`).
 - `src/banners.rs`: a banner that fades in at the top of the window as the turn passes to
   another seat (its label beside its paint, "Your turn" for the player's), and a larger one as
   the round's phase changes, for a game whose look names the view's phase (`[banner]`: its key,
@@ -300,6 +301,34 @@ A game's own rules and its players' words keep their terms.
   systems in them.
   `BannersOn` (*Settings*' row, `banners` in `config.toml`; on in a scripted run). In a headset,
   a panel of its own over the table (`vr_panels.rs`).
+- `src/status_board.rs`: the seats at the table and what each has, in a panel of its own at
+  the head of the column on the right (`side.rs`), for a game whose look has `[status]`
+  (format 46); the game's panel then leaves its seats' lines out (`shows`). The look names the
+  view's counters it shows (`[[status.values]]`: a figure, a slot for each up to its most, or
+  a meter towards it), numbers of the view's own maps for its heading (`globals`; the round and
+  the phase are `[banner]`'s), the view's key for the first seat (`first`), the pieces of a
+  seat's detail shown as portraits, lit while some are on the table (`portraits`), its
+  lettering (`face`: the interface's, or the serif compiled in) and its pictures (a frame, a
+  heading's plate and plaques cut in nine, a crest over the frame, a plaque's paint and a
+  medallion's glow drawn in the seat's paint, an emblem for each color, a meter's trough and
+  fill, slots, a ring round each portrait); something plain stands in for a picture it leaves
+  out. The board's lettering is its own (bone, gold, ink). The plaque of
+  the seat on impulse has a light running round it in its paint (`light.wesl`, `RunningLight`,
+  a `UiMaterial` of ours) and its medallion's glow breathes, the others a touch dimmer; the
+  winner's is crowned with light. A value that changes pops and what it gained rises off it
+  (`Watcher`: only within one watch), a meter slides: all from `WatchStatus::shown`, so at the
+  table's pace and never ahead of the banners. The pointer over a value says it on the card of
+  words, with the view's note (`Position::view_counter_note`); a click on a plaque opens the
+  seat's card beside the board (`game_panel::seat_card`). **Its sizes are at a window 1080
+  pixels tall** and follow the window's height (`fit`: compact where the seats do not fit, then
+  smaller: `Lines`, `FULL` and `COMPACT`; values closer and their icons smaller where many
+  share a line, `figures_spacing`; the heading's type smaller where its words would reach its
+  plate's ends, `heading_type`); its pictures are made at twice that. While it shows, the
+  camera frames the game's board in the room between the game's panel and the column, and a
+  battle's card and what is spread over the window keep to that room (`camera::Room`, which
+  only it sets: `leave_room`).
+  `sheet`, `Watcher`, `fit`, `plaque_height`, `board_height`, `player_shown`, `shortened`,
+  `figures_spacing`, `heading_type`, `pop`, `rise` and `slide` have no Bevy systems in them.
 - `src/escape_menu.rs`: the menu Esc opens over a game or the main screen (resume, back to the
   main screen, settings, logout to the login screen, quit; game options and profile greyed). While it is open, play's keys and the camera
   stand aside (`escape_menu::closed`). Its *Settings* page (`Page::Settings`) sets the display and the chess clock, and leads to *Graphics*
@@ -330,7 +359,8 @@ A game's own rules and its players' words keep their terms.
   the network thread, which also keeps the account's own socket (`/ws-dm`) open and says it is
   here every minute (`AccountLink` in `net/mod.rs`).
 - `src/side.rs`: the column on the right of the window (`SideColumn`), whose children are the
-  friends panel, the chat's and the moves': one open at a time, the lower pushed down by the upper. A panel
+  status board at its head while one shows (`status_board.rs`, which widens it), the friends
+  panel, the chat's and the moves': one open at a time, the lower pushed down by the upper. A panel
   beside a game goes in it.
 - `src/global_chat.rs`: the main screen's *Global Chat* tab, `Area` in the browser panel (apart
   from `ListArea`, which is rebuilt as the lists change, so that typing is not lost). The network
@@ -371,8 +401,9 @@ A game's own rules and its players' words keep their terms.
   the face whose time runs is lit, tuned by `scene::BloomOn`; it only shows. Its model is the one
   of several nodes (`assets::model_nodes`): the case, and each hand, flag and button turned about
   its own. `ChessClockOn` (*Settings*' row, `chess_clock` in `config.toml`; on in a scripted run).
-- `src/fonts.rs`: Fira Sans, compiled in. Use `UiFonts` for every text; Bevy's built-in font is
-  ASCII only.
+- `src/fonts.rs`: Fira Sans, compiled in, and Noto Serif Condensed Bold for the lettering of a
+  status board whose look asks for it (`UiFonts::serif`). Use `UiFonts` for every text; Bevy's
+  built-in font is ASCII only. A look cannot carry a font of its own: a server sends none.
 - `src/environment.rs`: where the table stands, as data (`assets/environments/<id>.toml`): the
   plain table in a dim room (`room`), and places modelled by the pipeline (`garden`, `sanctum`).
   Its sun, its sky's light, mist, exposure, the camera's reach, cushions, lamps beside the sun
@@ -528,7 +559,8 @@ A game's own rules and its players' words keep their terms.
   on it, as wide); and the pieces at one
   position side by side in place of a stack (`[board] gather = "crowd"`, `crowd_least`, format 8;
   `BoardLook::crowd`, `crowd.rs`); and a board of words before each seat (`[seat_boards]`,
-  format 9; `seat_boards.rs`). A file is for the games that mean the same by a piece's id.
+  format 9; `seat_boards.rs`); and a status board of the seats (`[status]`, format 46;
+  `status_board.rs`). A file is for the games that mean the same by a piece's id.
   **A look for a game holds for the games made from it with setup options** (`g~x`, Bingle's ADR 0028): an id nothing names
   whole is read as its base's, by `appearance::said_of`, the one place a look's game id is matched to a game's
   (`for_game`, a table of a look keyed by game id, a server's look, `session::hides`); never compare a game's id with a look's yourself.
@@ -1023,7 +1055,10 @@ A game's own rules and its players' words keep their terms.
 - `src/camera.rs`: the orbit camera, which also pans (middle-drag, Shift with right-drag, W A S D). The left mouse button is kept for picking; nothing else reads
   the mouse directly, and nothing assumes there is exactly one camera. How far back it goes is
   the environment's (`Reach`); `--view` puts it somewhere for a picture (`StartView`), looking at
-  the table's middle or at a place on it.
+  the table's middle or at a place on it. A board is framed in the whole window, or where a
+  status board says panels cover its sides (`Room`), back far enough for its near corners to
+  lie between them (`OrbitCamera::framing`); a camera still where it was put follows the room
+  as it changes, and once the player moves it, it is theirs.
 - `src/hud.rs`: text over the scene. Text that is only words is `Pickable::IGNORE`, so the wheel
   and clicks reach the table through it; the camera leaves the wheel to any UI node under the
   pointer.

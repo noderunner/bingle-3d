@@ -13,6 +13,7 @@ use bevy::input_focus::InputFocus;
 use bevy::picking::hover::HoverMap;
 use bevy::picking::mesh_picking::MeshPickingCamera;
 use bevy::prelude::*;
+use bevy::window::PrimaryWindow;
 
 use crate::board::BoardBuilt;
 
@@ -21,6 +22,7 @@ pub struct OrbitCameraPlugin;
 impl Plugin for OrbitCameraPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Reach>()
+            .init_resource::<Room>()
             .init_resource::<Closest>()
             .init_resource::<WheelTaken>()
             .init_resource::<StartView>()
@@ -142,6 +144,52 @@ impl OrbitCamera {
         (size.max_element() * 1.45).clamp(0.42, Self::MAX_RADIUS)
     }
 
+    /// Where a camera frames a board: from the player's side, far enough back to see it with
+    /// some table round it (`radius_to_frame`), and where panels cover the window's sides
+    /// (`Room`), further back still until the near corners of all it has laid on the table
+    /// (`BoardBuilt::extent`) are in the room between them, in a window of this size (logical
+    /// pixels), through the camera's field of view.
+    pub fn framing(board: &BoardBuilt, room: Room, window: Option<Vec2>) -> OrbitCamera {
+        let mut orbit = OrbitCamera {
+            radius: Self::radius_to_frame(board.size),
+            focus: Vec3::new(board.middle.x, 0.0, board.middle.y),
+            ..default()
+        };
+        if let Some(window) = window
+            && let Some(half) = room.half(window.x)
+        {
+            let own = Rect::from_center_size(board.middle, board.size);
+            let all = board.extent.map_or(own, |e| e.union(own));
+            let across = (all.min.x - board.middle.x)
+                .abs()
+                .max((all.max.x - board.middle.x).abs());
+            let near = all.max.y - board.middle.y;
+            let fov = PerspectiveProjection::default().fov;
+            let fit = Self::radius_to_fit((across, near), orbit.pitch, fov, window.y, half);
+            orbit.radius = orbit.radius.max(fit).min(Self::MAX_RADIUS);
+        }
+        orbit
+    }
+
+    /// How far back a camera at this pitch, looking from the player's side at a point on the
+    /// table, must be for the near corners of a box round it (`across` either way, `near`
+    /// towards the player, in metres), the widest of it as seen, to lie within `half` pixels
+    /// of the window's middle, in a window `height` pixels high seen through this vertical
+    /// field of view.
+    pub fn radius_to_fit(
+        (across, near): (f32, f32),
+        pitch: f32,
+        fov: f32,
+        height: f32,
+        half: f32,
+    ) -> f32 {
+        // A near corner is `across` to the side, at a depth of the radius less `near`'s share
+        // along the line of sight; across / (depth × tan(fov / 2)) is its share of half the
+        // window's height.
+        let slope = (fov / 2.0).tan();
+        near * pitch.cos() + across * (height / 2.0) / (slope * half.max(1.0))
+    }
+
     /// How far from the table's middle the camera may look: a little past the biggest board.
     pub const MAX_PAN: f32 = 0.6;
 
@@ -229,6 +277,28 @@ const ZOOM_PER_LINE: f32 = 0.9;
 #[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct WheelTaken(pub bool);
 
+/// What the panels standing over the table cover at the window's left and right, in logical
+/// pixels: a board is framed in the room between them. None by default, and the whole window
+/// frames it as it always has; only a status board says otherwise (`status_board.rs`).
+#[derive(Resource, Debug, Default, Clone, Copy, PartialEq)]
+pub struct Room {
+    pub left: f32,
+    pub right: f32,
+}
+
+impl Room {
+    /// How far the board's near corners may reach from the window's middle, in a window this
+    /// wide: as far as the nearer panel less a margin, the same on both sides, so the board
+    /// stays in the middle of the window. None where nothing covers the window's sides.
+    pub fn half(&self, width: f32) -> Option<f32> {
+        let covered = self.left.max(self.right);
+        (covered > 0.0).then(|| (width / 2.0 - covered - ROOM_MARGIN).max(width / 8.0))
+    }
+}
+
+/// Between a board's near corners and a panel beside it, in logical pixels.
+const ROOM_MARGIN: f32 = 18.0;
+
 /// Pixel-precise scrolling (touchpads) counts this many pixels as one notch.
 pub(crate) const PIXELS_PER_LINE: f32 = 40.0;
 
@@ -298,21 +368,49 @@ fn orbit_input(
 }
 
 /// A new board on the table: every camera comes to where it sees it whole, looking from the
-/// player's side.
+/// player's side, in the room the panels leave (`Room`). While a camera is still where it was
+/// put, it follows that room as it changes (a status board drawn, the window resized); once the
+/// player has moved it, it is theirs.
 pub(crate) fn frame_board(
     mut built: MessageReader<BoardBuilt>,
     start: Res<StartView>,
+    room: Option<Res<Room>>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    mut framed: Local<Option<(BoardBuilt, OrbitCamera)>>,
     mut cameras: Query<&mut OrbitCamera>,
 ) {
-    let Some(board) = built.read().last() else {
+    let room = room.as_deref().copied().unwrap_or_default();
+    let window = windows.single().ok().map(Window::size);
+    if let Some(board) = built.read().last() {
+        let orbit = start
+            .0
+            .unwrap_or_else(|| OrbitCamera::framing(board, room, window));
+        for mut camera in &mut cameras {
+            *camera = orbit;
+        }
+        *framed = Some((*board, orbit));
+        return;
+    }
+    let Some((board, at)) = framed.as_mut() else {
         return;
     };
-    for mut orbit in &mut cameras {
-        *orbit = start.0.unwrap_or(OrbitCamera {
-            radius: OrbitCamera::radius_to_frame(board.size),
-            focus: Vec3::new(board.middle.x, 0.0, board.middle.y),
-            ..default()
-        });
+    let orbit = start
+        .0
+        .unwrap_or_else(|| OrbitCamera::framing(board, room, window));
+    if orbit == *at {
+        return;
+    }
+    let mut followed = false;
+    for mut camera in &mut cameras {
+        if *camera == *at {
+            *camera = orbit;
+            followed = true;
+        }
+    }
+    if followed {
+        *at = orbit;
+    } else {
+        *framed = None;
     }
 }
 
@@ -352,6 +450,8 @@ fn apply_orbit(mut cameras: Query<(&OrbitCamera, &mut Transform), Changed<OrbitC
 
 #[cfg(test)]
 mod tests {
+    use bevy::camera::CameraProjection;
+
     use super::*;
 
     const EPS: f32 = 1e-4;
@@ -445,6 +545,7 @@ mod tests {
         app.world_mut().write_message(BoardBuilt {
             size: Vec2::new(0.3, 0.2),
             middle: Vec2::new(0.0, 0.04),
+            extent: None,
         });
         app.update();
         for e in [a, b] {
@@ -526,6 +627,7 @@ mod tests {
         app.world_mut().write_message(BoardBuilt {
             size: Vec2::new(0.3, 0.2),
             middle: Vec2::ZERO,
+            extent: None,
         });
         app.update();
         assert_eq!(*app.world().get::<OrbitCamera>(camera).unwrap(), view);
@@ -538,5 +640,107 @@ mod tests {
         assert!((orbit.yaw - 0.5).abs() < EPS);
         orbit.orbit(-1.0, 0.0, 1.0, OrbitCamera::MAX_RADIUS);
         assert!((orbit.yaw - (TAU - 0.5)).abs() < EPS);
+    }
+
+    /// Where a point on the table is drawn in a window of this size, by Bevy's own projection.
+    fn drawn_at(orbit: &OrbitCamera, window: Vec2, point: Vec3) -> Vec2 {
+        let projection = PerspectiveProjection {
+            aspect_ratio: window.x / window.y,
+            ..default()
+        };
+        let view = orbit.transform().to_matrix().inverse();
+        let clip = projection.get_clip_from_view() * view * point.extend(1.0);
+        let ndc = clip.truncate() / clip.w;
+        Vec2::new(
+            (ndc.x + 1.0) / 2.0 * window.x,
+            (1.0 - ndc.y) / 2.0 * window.y,
+        )
+    }
+
+    #[test]
+    fn a_board_is_framed_in_the_room_the_panels_leave() {
+        // A board whose slab's margin reaches past its positions, more towards the player.
+        let board = BoardBuilt {
+            size: Vec2::new(1.1, 0.8),
+            middle: Vec2::new(0.0, 0.05),
+            extent: Some(Rect::new(-0.62, -0.4, 0.6, 0.52)),
+        };
+        let window = Vec2::new(1280.0, 720.0);
+        // Nothing covers the window's sides: framed as it always was.
+        let whole = OrbitCamera::framing(&board, Room::default(), Some(window));
+        assert_eq!(whole.radius, OrbitCamera::radius_to_frame(board.size));
+        // Panels at both sides: further back, the near corners of all it laid just within
+        // the nearer panel, on both sides alike.
+        let room = Room {
+            left: 336.0,
+            right: 312.0,
+        };
+        let orbit = OrbitCamera::framing(&board, room, Some(window));
+        assert!(orbit.radius > whole.radius);
+        let half = room.half(window.x).unwrap();
+        let widest = drawn_at(&orbit, window, Vec3::new(-0.62, 0.0, 0.52));
+        let other = drawn_at(&orbit, window, Vec3::new(0.6, 0.0, 0.52));
+        assert!((widest.x - (640.0 - half)).abs() < 0.5, "{widest}");
+        assert!(other.x < 640.0 + half, "{other}");
+        assert!(widest.x > 336.0 && other.x < 1280.0 - 312.0);
+        // The far corners, further off, are drawn nearer the middle.
+        let far = drawn_at(&orbit, window, Vec3::new(-0.62, 0.0, -0.4));
+        assert!(far.x > widest.x);
+        // Without its extent, only its positions are kept in the room: nearer.
+        let bare = BoardBuilt {
+            extent: None,
+            ..board
+        };
+        assert!(OrbitCamera::framing(&bare, room, Some(window)).radius < orbit.radius);
+        // A small board already fits: never brought in closer than it would be.
+        let small = BoardBuilt {
+            size: Vec2::new(0.2, 0.2),
+            middle: Vec2::ZERO,
+            extent: None,
+        };
+        let framed = OrbitCamera::framing(&small, room, Some(window));
+        assert_eq!(framed.radius, OrbitCamera::radius_to_frame(small.size));
+    }
+
+    #[test]
+    fn a_framed_camera_follows_the_room_until_it_is_moved() {
+        let mut app = App::new();
+        app.add_message::<BoardBuilt>()
+            .init_resource::<StartView>()
+            .init_resource::<Room>()
+            .add_systems(Update, frame_board);
+        app.world_mut().spawn((
+            Window {
+                resolution: bevy::window::WindowResolution::new(1280, 720),
+                ..default()
+            },
+            PrimaryWindow,
+        ));
+        let camera = app.world_mut().spawn(OrbitCamera::default()).id();
+        let board = BoardBuilt {
+            size: Vec2::new(1.1, 0.8),
+            middle: Vec2::ZERO,
+            extent: None,
+        };
+        app.world_mut().write_message(board);
+        app.update();
+        let radius = |app: &App| app.world().get::<OrbitCamera>(camera).unwrap().radius;
+        assert_eq!(radius(&app), OrbitCamera::radius_to_frame(board.size));
+        // A status board is drawn after the board: the camera goes back to frame it again.
+        *app.world_mut().resource_mut::<Room>() = Room {
+            left: 336.0,
+            right: 312.0,
+        };
+        app.update();
+        let followed = radius(&app);
+        assert!(followed > OrbitCamera::radius_to_frame(board.size));
+        // The player turns it: a room changing again leaves it where they put it.
+        app.world_mut()
+            .get_mut::<OrbitCamera>(camera)
+            .unwrap()
+            .orbit(0.3, 0.0, 1.0, OrbitCamera::MAX_RADIUS);
+        *app.world_mut().resource_mut::<Room>() = Room::default();
+        app.update();
+        assert_eq!(radius(&app), followed);
     }
 }
