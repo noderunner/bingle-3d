@@ -101,9 +101,11 @@ const TRAY_LIFTED: f32 = 1.14;
 const TRAY_WIDE: f32 = 1.0;
 const TRAY_HIGH: f32 = 0.17;
 const TRAY_ABOVE: f32 = 40.0;
+/// How far over the window's bottom the room a spread keeps clear of begins.
+const BOTTOM: f32 = 10.0;
 
 /// How far a tray keeps from each side of the window: in the middle, clear of the game's panel
-/// on the left and the table's settings on the right, as wide as it.
+/// on the left, and as far from the right.
 const TRAY_ASIDE: f32 = crate::game_panel::WIDTH + 2.0 * crate::game_panel::MARGIN;
 
 /// What is spread over the window now, if anything.
@@ -562,13 +564,12 @@ fn film(
 }
 
 /// The room an overlay keeps clear round what it spreads, in logical pixels: a tray keeps clear
-/// of the game's panel and the table's settings, over the line along the window's bottom; any
-/// other spread, in a window, of the game's panel on the left, of what the room says covers
-/// either side (`camera::Room`: a status board on the right) and that line (the panel of
-/// actions, which would show the same choices again, gives way to it: `darkens`). Over a
-/// panel of its own (a headset's), none.
+/// of the game's panel, over the window's bottom; any other spread, in a window, of the game's
+/// panel on the left, of what the room says covers either side (`camera::Room`: a status board
+/// on the right) and of the bottom (the panel of actions, which would show the same choices
+/// again, gives way to it: `darkens`). Over a panel of its own (a headset's), none.
 pub fn padding(tray: bool, in_window: bool, room: crate::camera::Room) -> UiRect {
-    let line = crate::hud::BOTTOM_LINE_AT + TRAY_ABOVE;
+    let line = BOTTOM + TRAY_ABOVE;
     match (tray, in_window) {
         (true, _) => UiRect {
             left: px(TRAY_ASIDE),
@@ -904,7 +905,7 @@ pub(crate) mod tests {
         };
         let clear = padding(&mut app);
         assert_eq!(clear.left, px(TRAY_ASIDE), "clear of the game's panel");
-        assert!(matches!(clear.bottom, Val::Px(n) if n > crate::hud::BOTTOM_LINE_AT));
+        assert!(matches!(clear.bottom, Val::Px(n) if n > BOTTOM));
         assert!(app.world().resource::<Open>().darkens());
         // A tray darkens nothing, and keeps to the middle as it did.
         let mut tray = spread(2, false);

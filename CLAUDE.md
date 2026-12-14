@@ -330,7 +330,7 @@ A game's own rules and its players' words keep their terms.
   `sheet`, `Watcher`, `fit`, `plaque_height`, `board_height`, `player_shown`, `shortened`,
   `figures_spacing`, `heading_type`, `pop`, `rise` and `slide` have no Bevy systems in them.
 - `src/action_panel.rs`: the panel along the window's bottom of a game whose look has
-  `[action_panel]`, between the game's panel and the rows at the bottom right: an icon for each
+  `[action_panel]`, between the game's panel and the column on the right: an icon for each
   of the look's (`[[action_panel.icons]]`: the actions it stands for by a selection's `action`,
   its picture, the piece a choice of it stands for), opening a row of its choices where it has
   several; a tile for each other choice the game's panel would offer (a picture where the look
@@ -363,9 +363,25 @@ A game's own rules and its players' words keep their terms.
   `panel_art/light.wesl`, a `UiMaterial` of ours; `light` says where its edge is and how it
   runs).
 - `src/escape_menu.rs`: the menu Esc opens over a game or the main screen (resume, back to the
-  main screen, settings, logout to the login screen, quit; game options and profile greyed). While it is open, play's keys and the camera
-  stand aside (`escape_menu::closed`). Its *Settings* page (`Page::Settings`) sets the display and the chess clock, and leads to *Graphics*
-  (`Page::Graphics`), a row for each effect that steps to its next value, and the frame limit.
+  main screen, settings, game options, profile, resign, logout to the login screen, quit), the home
+  of every setting and of what used to stand on the screen beside the table. In a game it is headed
+  by the game's name and its room code (`Table::room_code`), which *Copy* puts on the clipboard
+  (Bevy's `Clipboard`, never in a test); *Resign* (a seat in a game being played: `may_resign`)
+  asks first, as the game panel's does (`net::Resign`), and the menu closes once the game has ended.
+  While it is open, play's keys and the camera stand aside (`escape_menu::closed`). **Its pages
+  are `Page`s, each going back to the one it came from (`Page::back`: Esc, and *Back*)**: *Settings*
+  (the display, the chess clock and more), leading to *Graphics* (`Page::Graphics`, a row for each
+  effect that steps to its next value, and the frame limit) and *Key Bindings* (`key_bindings.rs`);
+  *Game Options* (the place, the board's wood, the coordinates and the legal moves lit); *Profile*
+  (the account or a guest), leading to *Friends* (an account's). A page is as wide as `Page::width`
+  says, never wider than the window, and scrolls where the window is too low, its *Back* in
+  `MenuFoot` under what scrolls; the key bindings stand in two columns where the window has room
+  (`BINDINGS_COLUMN`, `key_bindings::FIRST_COLUMN`), so they fit a 1280×720 window. The friends'
+  panels stand in the menu's `FriendsPage`, drawn by their own modules, not rebuilt with the page.
+- `src/key_bindings.rs`: what every key, button and gesture does (`GROUPS`, and in a headset the
+  controllers', `CONTROLLERS`), for the *Key Bindings* page. **A key or button read anywhere is
+  listed there**: a test reads `src/` for every `KeyCode::`, `MouseButton::` and picking's primary
+  button outside a test module and fails on one not listed, or listed and read nowhere.
 - `src/display.rs`: fullscreen (the default: borderless at the desktop's resolution) or a
   window, and the resolution (`DisplaySettings`; `offered`, `mode_for` and `window_mode` have no
   Bevy systems in them), kept as `fullscreen` and `resolution` in `config.toml`. A run limited
@@ -387,14 +403,21 @@ A game's own rules and its players' words keep their terms.
 - `src/lobby.rs`: a game not yet started that this client has a seat in, on the game's panel:
   sit, put a bot in a seat, remove, leave, start; a seat kept for a friend waits for them. `offers` has no Bevy in it; the server decides
   who may do what.
-- `src/friends.rs`: the signed-in account's friends panel, on the right, and its direct
-  messages (kept per friend address, unread counted here: the server keeps no record of it). The list is filled by
-  the network thread, which also keeps the account's own socket (`/ws-dm`) open and says it is
-  here every minute (`AccountLink` in `net/mod.rs`).
+- `src/friends.rs`: the signed-in account's friends panel, on the escape menu's *Profile*,
+  *Friends* page (`--friends` opens the menu there; `Friends::open` is whether it shows:
+  `follow_menu`), and its direct messages (`src/direct_messages.rs`, under it on the page; kept per
+  friend address, unread counted here: the server keeps no record of it). On the screen only its
+  notices (`Notices`), small, at the top right, left of the side column while that shows something
+  (`place_notices`): a call with *Answer* and *Decline*, or its own controls while it is on
+  (`src/call.rs`), over the menu's dimming too (at the window's edge while the menu is open), and
+  one quiet button saying what waits (`waiting_words`) that opens the page, hidden while the menu
+  is open, whose *Profile* says it. The list is filled by the network thread, which also keeps the account's own socket
+  (`/ws-dm`) open and says it is here every minute (`AccountLink` in `net/mod.rs`).
 - `src/side.rs`: the column on the right of the window (`SideColumn`), whose children are the
-  status board at its head while one shows (`status_board.rs`, which widens it), the friends
-  panel, the chat's and the moves': one open at a time, the lower pushed down by the upper. A panel
-  beside a game goes in it.
+  status board at its head while one shows (`status_board.rs`, which widens it), the chat's and
+  the moves': one open at a time, the lower pushed down by the upper. A panel beside a game goes in
+  it. What stands along the window's bottom (the panel of actions, the hand) keeps clear of it
+  (`side::clear_of`).
 - `src/global_chat.rs`: the main screen's *Global Chat* tab, `Area` in the browser panel (apart
   from `ListArea`, which is rebuilt as the lists change, so that typing is not lost). The network
   thread's `GlobalLink` keeps `/ws-chat` open only while `Request::GlobalChatSocket(true)` stands
@@ -443,9 +466,10 @@ A game's own rules and its players' words keep their terms.
   (`Lamp`: a flame, or a spot whose pool the board lies in, `flicker` and `flames`), its
   `ambience` (a loop of the place's sound, `src/ambience.rs`), and the
   materials its model's parts are named for. The place the table is in (`Chosen`), and the
-  player's own choice (`Own`; stopgap buttons in `src/environment_choice.rs`, kept as
-  `environment` in `config.toml`), which the server knows nothing of. Until the player chooses,
-  the watched game's look may suggest a place (`[environment] suggests`, `place_for`,
+  player's own choice (`Own`; the escape menu's *Game Options*, through
+  `environment_choice::choose`, kept as `environment` in `config.toml`), which the server knows
+  nothing of. Until the player chooses, or once they leave it to the game again (*As the game
+  suggests*), the watched game's look may suggest a place (`[environment] suggests`, `place_for`,
   `environment_choice::follow_look`). No Bevy systems in it.
 - `src/scene.rs`: builds the environment chosen and takes the last one down: a sun for shadows
   and the sky's light (`EnvironmentMapLight`), and on every 3D camera SSAO, TAA (both need
@@ -786,8 +810,9 @@ A game's own rules and its players' words keep their terms.
   through `Kit::put_on`**, which stands it on a stack: never add `stack_height` to a floor
   yourself. On a crowd it stands where it will once the move is played: the position is laid
   out with it among its pieces (`crowd_cells`, `Kit::crowd_coming`), so those there make room
-  as the pointer comes over it (`make_room`) and nothing moves when the move is sent. `BoardWood` is its wood, chosen by `src/wood_choice.rs`
-  (stopgap buttons), and the materials made of it are built again when it changes.
+  as the pointer comes over it (`make_room`) and nothing moves when the move is sent. `BoardWood` is its wood, chosen on the escape menu's
+  *Game Options* (`src/wood_choice.rs`, for the run), and the materials made of it are built again
+  when it changes.
   `src/look.rs`: generic defaults for how things look (a seat's paint in the standard look, the woods, the stone),
   and `MaterialSpec`, a material as data (its `wood` may be `board`, the board's, or `contrast`,
   one that stands out against it: an inlay; `metallic` makes it a metal; `shading` draws it toon, unlit, or as a flame, `toon.rs` and `flame.rs`; `waves` moves its water near the shore, `waves.rs`); a wooden mesh needs texture coordinates in metres
@@ -836,8 +861,8 @@ A game's own rules and its players' words keep their terms.
   a hand `Held` (the viewer's fanned up to them, another's standing in the air, its back to
   the table), a trick `Played` (each card towards who played it) and a `Row`.
   `src/hand_strip.rs`: the player's own hand drawn flat along the bottom of the window
-  instead (not in a headset), between the game's panel and the rows at the bottom right
-  (`hud::BottomRight`), from `HandStrip`, which `card_table` fills with the cards that have
+  instead (not in a headset), between the game's panel and the column on the right
+  (`side::clear_of`), from `HandStrip`, which `card_table` fills with the cards that have
   come to rest at the near edge of the table (`Layout::lay_strip`), unseen there; a card that
   may be played is a button. `src/test_hand.rs`: `--test-hand N`, a made-up game of three
   seats with N cards in the player's hand and no server, to look at it; with `--test-deal`
@@ -1092,9 +1117,9 @@ A game's own rules and its players' words keep their terms.
   culled, one flat color, no prepass, no shadow, never picked. Registered by mesh
   (`Outlines::register`, in `Tools::piece_kit`) and given to every entity drawing it, as
   `rig.rs` dresses; `Line` lines one entity alone. Hidden while its part is see-through.
-- `src/toggles.rs`: stopgap buttons and keys for the table's settings: coordinates (C) and
-  lighting the legal moves (L, `board::ShowLegalMoves`, off by default; `--legal-moves` starts
-  with it on).
+- `src/toggles.rs`: the keys and the *Game Options* rows that turn the table's settings on and
+  off, for the run: coordinates (C) and lighting the legal moves (L, `board::ShowLegalMoves`, off
+  by default; `--legal-moves` starts with it on).
 - `src/camera.rs`: the orbit camera, which also pans (middle-drag, Shift with right-drag, W A S D). The left mouse button is kept for picking; nothing else reads
   the mouse directly, and nothing assumes there is exactly one camera. How far back it goes is
   the environment's (`Reach`); `--view` puts it somewhere for a picture (`StartView`), looking at
@@ -1102,9 +1127,10 @@ A game's own rules and its players' words keep their terms.
   status board says panels cover its sides (`Room`), back far enough for its near corners to
   lie between them (`OrbitCamera::framing`); a camera still where it was put follows the room
   as it changes, and once the player moves it, it is theirs.
-- `src/hud.rs`: text over the scene. Text that is only words is `Pickable::IGNORE`, so the wheel
-  and clicks reach the table through it; the camera leaves the wheel to any UI node under the
-  pointer.
+- `src/hud.rs`: text over the scene: the frame rate, in a debug build. Nothing else stands along
+  the window's bottom: what the keys do is the menu's *Key Bindings*. Text that is only words is
+  `Pickable::IGNORE`, so the wheel and clicks reach the table through it; the camera leaves the
+  wheel to any UI node under the pointer.
 - `src/call.rs`: calls between friends. `Call` is where one stands (the page's `js/dm-call.js`,
   with no Bevy and no sound), returning the `Effect`s to carry out; `DirectCalling` holds it and
   the voice engine, and turns them into requests. Its default opens no devices; only the plugin

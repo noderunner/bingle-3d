@@ -4,11 +4,16 @@
 //!
 //! The list lives in [`Friends`], filled by the network thread: when the account's socket opens
 //! or says the list changed, and after every change made here. Whether a friend is online is not
-//! sent when it changes, so while the panel is open the list is read again every
+//! sent when it changes, so while the panel shows the list is read again every
 //! [`REFRESH_EVERY`], as Bingle's own page does.
 //!
-//! The panel stands on the right of the screen while an account is signed in, during a game
-//! too, since invitations come at any time. Closed, it is one button that counts what is waiting.
+//! The panel is a page of the escape menu, *Profile*, *Friends* (`escape_menu::FriendsPage`),
+//! for an account; `--friends` opens the menu there once connected. Nothing of it stands on the
+//! screen otherwise but its notices, small, at the window's top right, left of the column on the
+//! right (`Notices`, `place_notices`), over the escape menu's dimming too: a call, with *Answer*
+//! and *Decline* while it rings and its own controls while it is on, and one quiet button that
+//! says what waits (invitations, friend requests, messages not read: `waiting_words`) and opens
+//! the page.
 
 use std::collections::BTreeSet;
 use std::time::Duration;
@@ -17,18 +22,21 @@ use bevy::input::ButtonState;
 use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::input_focus::tab_navigation::{TabGroup, TabIndex};
 use bevy::input_focus::{AutoFocus, FocusedInput, InputFocus};
+use bevy::picking::Pickable;
+use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::text::EditableText;
-use bevy::ui_widgets::{Activate, ScrollArea};
+use bevy::ui_widgets::{Activate, Button, ScrollArea};
 
 use crate::browser::{Action, button, buttons, chip, colors, line};
 use crate::call::{Call, DirectCalling, Phase};
 use crate::direct_messages::TalkSummary;
+use crate::escape_menu::{EscapeMenu, FriendsPage, Page};
 use crate::fonts::UiFonts;
 use crate::net::api::{FriendSettings, FriendsList};
 use crate::net::session::Problem;
 use crate::net::{Connection, FriendCall, Net, Request, ServerStatus, Target, WatchStatus, watch};
-use crate::side::SideColumn;
+use crate::side::{self, SideColumn};
 use crate::sign_in::text_field;
 
 /// How often the list is read again while the panel is open, for who is online.
@@ -37,23 +45,18 @@ pub const REFRESH_EVERY: Duration = Duration::from_secs(10);
 /// The longest message the server takes, in characters.
 pub const MESSAGE_MAX: usize = 500;
 
-pub struct FriendsPlugin {
-    /// Open the panel at start (`--friends`).
-    pub open: bool,
-}
+pub struct FriendsPlugin;
 
 impl Plugin for FriendsPlugin {
     fn build(&self, app: &mut App) {
-        if self.open {
-            app.add_systems(Startup, |mut friends: ResMut<Friends>| friends.open = true);
-        }
-        app.add_systems(Startup, spawn_panel)
+        app.add_systems(Startup, (spawn_panel, spawn_notices))
             .add_observer(on_friend_action)
             .add_systems(
                 Update,
                 (
                     follow_account,
                     follow_game,
+                    follow_menu,
                     refresh_while_open,
                     keep_typed,
                     rebuild.run_if(
@@ -62,6 +65,15 @@ impl Plugin for FriendsPlugin {
                             .or_eager(resource_changed::<DirectCalling>)
                             .or_eager(resource_changed::<TalkSummary>),
                     ),
+                    draw_notices.run_if(
+                        resource_changed::<Friends>
+                            .or_eager(resource_changed::<ServerStatus>)
+                            .or_eager(resource_changed::<DirectCalling>)
+                            .or_eager(resource_changed::<TalkSummary>)
+                            .or_eager(resource_exists_and_changed::<EscapeMenu>),
+                    ),
+                    place_notices,
+                    color_badge,
                 )
                     .chain(),
             );
@@ -76,7 +88,8 @@ pub struct Friends {
     pub settings: Option<FriendSettings>,
     /// Why the last call or reading went wrong.
     pub problem: Option<Problem>,
-    /// The panel shows the list, rather than only its button.
+    /// The friends' page shows (the escape menu at *Friends*: `follow_menu`), and with it the
+    /// list.
     pub open: bool,
     /// The handle typed to ask.
     pub asking: String,
@@ -112,8 +125,8 @@ impl Default for Friends {
 }
 
 impl Friends {
-    /// Requests to answer and invitations not answered yet: what the closed panel counts, with
-    /// the messages not read.
+    /// Requests to answer and invitations not answered yet: what the notice counts, with the
+    /// messages not read.
     pub fn waiting(&self) -> usize {
         self.list.as_ref().map_or(0, |l| {
             l.incoming.len() + l.invites.iter().filter(|i| i.pending()).count()
@@ -165,8 +178,8 @@ impl Friends {
 /// What a button on the friends panel does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FriendAction {
-    /// Show the list, or only its button.
-    Toggle,
+    /// Open the escape menu at the friends' page: the notice of what waits.
+    Open,
     /// Ask the handle typed.
     Ask,
     /// A friends call, as it is.
@@ -214,16 +227,15 @@ fn on_friend_action(
     net: Res<Net>,
     mut friends: ResMut<Friends>,
     mut calling: ResMut<DirectCalling>,
+    menu: Option<ResMut<EscapeMenu>>,
 ) {
     let Ok(Action::Friends(action)) = actions.get(activate.entity) else {
         return;
     };
     match action {
-        FriendAction::Toggle => {
-            friends.open = !friends.open;
-            if friends.open {
-                net.send(Request::Friends);
-                friends.refresh.reset();
+        FriendAction::Open => {
+            if let Some(mut menu) = menu {
+                menu.open_at(Page::Friends);
             }
         }
         FriendAction::Ask => ask(&net, &mut friends),
@@ -307,6 +319,32 @@ fn follow_game(watching: Res<WatchStatus>, mut friends: ResMut<Friends>) {
     }
 }
 
+/// The list shows while the menu is at the friends' page, and is read as it opens. Signed out
+/// there, the page goes back to *Profile*.
+pub(crate) fn follow_menu(
+    menu: Option<ResMut<EscapeMenu>>,
+    status: Res<ServerStatus>,
+    net: Res<Net>,
+    mut friends: ResMut<Friends>,
+) {
+    let Some(mut menu) = menu else {
+        return;
+    };
+    if menu.page == Page::Friends
+        && matches!(&status.connection, Connection::Ready(s) if s.account.is_none())
+    {
+        menu.page = Page::Profile;
+    }
+    let open = menu.at_friends();
+    if friends.open != open {
+        friends.open = open;
+        if open {
+            net.send(Request::Friends);
+            friends.refresh.reset();
+        }
+    }
+}
+
 fn refresh_while_open(time: Res<Time>, net: Res<Net>, mut friends: ResMut<Friends>) {
     let friends = friends.bypass_change_detection();
     if friends.open && friends.list.is_some() && friends.refresh.tick(time.delta()).just_finished()
@@ -340,21 +378,21 @@ fn keep_typed(
 #[derive(Component)]
 pub struct FriendsPanel;
 
-pub fn spawn_panel(mut commands: Commands, column: Single<Entity, With<SideColumn>>) {
-    commands.entity(*column).with_child((
+/// The panel, on the escape menu's friends' page, above the conversation's.
+pub fn spawn_panel(mut commands: Commands, page: Single<Entity, With<FriendsPage>>) {
+    commands.entity(*page).with_child((
         FriendsPanel,
         ScrollArea,
         Node {
             display: Display::None,
-            max_height: percent(100),
             flex_direction: FlexDirection::Column,
-            padding: UiRect::all(px(12)),
             row_gap: px(6),
-            border_radius: BorderRadius::all(px(10)),
+            // Scrolls within the menu, giving the conversation under it its room.
+            min_height: px(0),
+            flex_shrink: 1.0,
             overflow: Overflow::scroll_y(),
             ..default()
         },
-        BackgroundColor(colors::PANEL),
         TabGroup::new(1),
     ));
 }
@@ -390,7 +428,7 @@ fn act(f: &UiFonts, label: &str, action: FriendAction) -> impl Bundle {
     button(f, label, Action::Friends(action))
 }
 
-/// The call, above everything, the panel open or not: a ring must be seen.
+/// The call: at the head of the friends' page, and its notice elsewhere (a ring must be seen).
 fn call_bar(p: &mut ChildSpawnerCommands, f: &UiFonts, call: &Call) {
     if let Some(error) = &call.error {
         p.spawn(line(f.regular(13.0), colors::WARN, error));
@@ -438,24 +476,11 @@ fn draw(
     call: &Call,
     talks: &TalkSummary,
 ) {
-    let waiting = friends.waiting() + friends.list.as_ref().map_or(0, |l| talks.waiting(l));
-    let title = match (friends.open, waiting) {
-        (true, _) => "Friends".to_string(),
-        (false, 0) => "Friends".to_string(),
-        (false, n) => format!("Friends  ·  {n} waiting"),
-    };
-    p.spawn(buttons()).with_children(|row| {
-        row.spawn(chip(
-            f,
-            &title,
-            Action::Friends(FriendAction::Toggle),
-            friends.open,
-        ));
-    });
-    call_bar(p, f, call);
+    // Drawn only while the page shows: its notices stand for it elsewhere.
     if !friends.open {
         return;
     }
+    call_bar(p, f, call);
     if let Some(problem) = &friends.problem {
         p.spawn(line(f.regular(13.0), colors::WARN, &problem.message()));
     }
@@ -683,6 +708,185 @@ fn draw(
     }
 }
 
+/// The notices at the window's top right: a call, and what waits.
+#[derive(Component)]
+pub struct Notices;
+
+/// How far below the window's top the notices are: level with the column on the right.
+const NOTICES_TOP: f32 = 40.0;
+/// How wide they may be.
+const NOTICES_WIDE: f32 = 360.0;
+
+fn spawn_notices(mut commands: Commands) {
+    commands.spawn((
+        Notices,
+        crate::login::MainOnly,
+        // Only its cards: beside them the table is clicked.
+        Pickable::IGNORE,
+        Node {
+            position_type: PositionType::Absolute,
+            top: px(NOTICES_TOP),
+            right: px(side::RIGHT),
+            width: px(NOTICES_WIDE),
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::FlexEnd,
+            row_gap: px(6),
+            ..default()
+        },
+        // Over the escape menu's dimming: a ring is answered whatever is open.
+        GlobalZIndex(101),
+    ));
+}
+
+/// The notice of what waits: one quiet button that opens the friends' page.
+#[derive(Component)]
+struct Badge;
+
+/// What waits, as the notice says it: invitations to games not answered, friend requests and
+/// messages not read; nothing when none waits.
+pub fn waiting_words(invitations: usize, requests: usize, messages: usize) -> Option<String> {
+    let counted = |n: usize, one: &str| match n {
+        0 => None,
+        1 => Some(format!("1 {one}")),
+        n => Some(format!("{n} {one}s")),
+    };
+    let words: Vec<String> = [
+        counted(invitations, "invitation"),
+        counted(requests, "friend request"),
+        counted(messages, "message"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    (!words.is_empty()).then(|| words.join(" · "))
+}
+
+/// Draws the notices: the call and what waits, for an account, while the friends' page does not
+/// show them itself. While the menu is open only the call: the menu's *Profile* says what waits.
+#[allow(clippy::too_many_arguments)]
+fn draw_notices(
+    mut commands: Commands,
+    status: Res<ServerStatus>,
+    friends: Res<Friends>,
+    calling: Res<DirectCalling>,
+    talks: Res<TalkSummary>,
+    fonts: Res<UiFonts>,
+    menu: Option<Res<EscapeMenu>>,
+    root: Single<Entity, With<Notices>>,
+) {
+    let signed_in = matches!(&status.connection, Connection::Ready(s) if s.account.is_some());
+    let menu_open = menu.is_some_and(|m| m.open);
+    let f = &*fonts;
+    let call = &calling.call;
+    commands
+        .entity(*root)
+        .despawn_related::<Children>()
+        .with_children(|p| {
+            if !signed_in || friends.open {
+                return;
+            }
+            if call.phase != Phase::Idle || call.error.is_some() {
+                p.spawn((
+                    Node {
+                        max_width: px(NOTICES_WIDE),
+                        flex_direction: FlexDirection::Column,
+                        padding: UiRect::axes(px(12), px(8)),
+                        row_gap: px(2),
+                        border: UiRect::all(px(1)),
+                        border_radius: BorderRadius::all(px(8)),
+                        ..default()
+                    },
+                    BackgroundColor(colors::PANEL),
+                    BorderColor::all(colors::BORDER),
+                ))
+                .with_children(|card| call_bar(card, f, call));
+            }
+            if menu_open {
+                return;
+            }
+            let list = friends.list.as_ref();
+            let words = waiting_words(
+                list.map_or(0, |l| l.invites.iter().filter(|i| i.pending()).count()),
+                list.map_or(0, |l| l.incoming.len()),
+                list.map_or(0, |l| talks.waiting(l)),
+            );
+            if let Some(words) = words {
+                p.spawn((
+                    Badge,
+                    Button,
+                    Action::Friends(FriendAction::Open),
+                    Hovered::default(),
+                    Node {
+                        max_width: px(NOTICES_WIDE),
+                        padding: UiRect::axes(px(10), px(5)),
+                        column_gap: px(7),
+                        align_items: AlignItems::Center,
+                        border: UiRect::all(px(1)),
+                        border_radius: BorderRadius::all(px(13)),
+                        ..default()
+                    },
+                    BackgroundColor(colors::PANEL),
+                    BorderColor::all(colors::BORDER),
+                ))
+                .with_children(|badge| {
+                    badge.spawn((
+                        Node {
+                            width: px(8),
+                            height: px(8),
+                            border_radius: BorderRadius::all(px(4)),
+                            flex_shrink: 0.0,
+                            ..default()
+                        },
+                        BackgroundColor(colors::GOOD),
+                        Pickable::IGNORE,
+                    ));
+                    badge.spawn((
+                        line(f.regular(13.0), colors::TEXT, &words),
+                        Pickable::IGNORE,
+                    ));
+                });
+            }
+        });
+}
+
+/// Keeps the notices left of the column on the right while it shows something (a status board,
+/// a chat), at the window's edge otherwise, and while the menu is open, which dims the column
+/// and stands in the middle.
+fn place_notices(
+    column: Query<(&ComputedNode, &Children), With<SideColumn>>,
+    shown: Query<&ComputedNode, Without<SideColumn>>,
+    menu: Option<Res<EscapeMenu>>,
+    mut root: Single<&mut Node, With<Notices>>,
+) {
+    let right = match column.single() {
+        _ if menu.is_some_and(|m| m.open) => side::RIGHT,
+        Ok((node, children))
+            if children
+                .iter()
+                .any(|c| shown.get(c).is_ok_and(|n| n.size().y > 0.0)) =>
+        {
+            side::clear_of(Some(node))
+        }
+        _ => side::RIGHT,
+    };
+    if root.right != px(right) {
+        root.right = px(right);
+    }
+}
+
+type Badges<'w, 's> =
+    Query<'w, 's, (&'static Hovered, &'static mut BorderColor), (With<Badge>, Changed<Hovered>)>;
+
+fn color_badge(mut badges: Badges) {
+    for (hovered, mut border) in &mut badges {
+        *border = BorderColor::all(if hovered.0 {
+            colors::BORDER_HOVER
+        } else {
+            colors::BORDER
+        });
+    }
+}
+
 /// Enter in the handle field asks.
 fn on_ask_key(
     mut key: On<FocusedInput<KeyboardInput>>,
@@ -863,6 +1067,205 @@ mod tests {
             set(&mut app, status.clone());
             assert_eq!(kept(&app), gone, "{status:?}");
         }
+    }
+
+    #[test]
+    fn what_waits_is_said_in_a_few_words() {
+        assert_eq!(waiting_words(0, 0, 0), None);
+        assert_eq!(waiting_words(1, 0, 0).as_deref(), Some("1 invitation"));
+        assert_eq!(
+            waiting_words(2, 1, 3).as_deref(),
+            Some("2 invitations · 1 friend request · 3 messages")
+        );
+        assert_eq!(waiting_words(0, 0, 1).as_deref(), Some("1 message"));
+    }
+
+    /// An app signed in as @me, with the friends' plugin, the menu closed, and what it asked.
+    fn notices_app() -> (App, std::sync::mpsc::Receiver<Request>) {
+        let (net, requests) = Net::for_test();
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(net)
+            .insert_resource(ready_as("http://127.0.0.1:8080", Some("me")))
+            .insert_resource(crate::fonts::UiFonts::for_test())
+            .init_resource::<Friends>()
+            .init_resource::<DirectCalling>()
+            .init_resource::<TalkSummary>()
+            .init_resource::<WatchStatus>()
+            .init_resource::<InputFocus>()
+            .init_resource::<EscapeMenu>()
+            // What a button's click reads besides (`browser::on_activate`).
+            .init_resource::<crate::net::GameList>()
+            .init_resource::<crate::new_game::NewGame>()
+            .init_resource::<crate::browser::ChosenMembers>()
+            .init_resource::<crate::browser::MainScreen>()
+            .init_resource::<crate::sign_in::Signing>()
+            .add_plugins(FriendsPlugin);
+        app.world_mut().spawn((Node::default(), FriendsPage));
+        app.update();
+        (app, requests)
+    }
+
+    /// The words under the notices, in order.
+    fn noticed(app: &mut App) -> Vec<String> {
+        fn walk(world: &World, at: Entity, found: &mut Vec<String>) {
+            if let Some(text) = world.get::<Text>(at) {
+                found.push(text.0.clone());
+            }
+            for child in world.get::<Children>(at).into_iter().flat_map(|c| c.iter()) {
+                walk(world, child, found);
+            }
+        }
+        let world = app.world_mut();
+        let root = world
+            .query_filtered::<Entity, With<Notices>>()
+            .single(world)
+            .unwrap();
+        let mut found = Vec::new();
+        walk(world, root, &mut found);
+        found
+    }
+
+    fn press(app: &mut App, action: FriendAction) {
+        let world = app.world_mut();
+        let button = world
+            .query::<(Entity, &Action)>()
+            .iter(world)
+            .find(|(_, a)| **a == Action::Friends(action.clone()))
+            .map(|(e, _)| e)
+            .unwrap_or_else(|| panic!("no {action:?}"));
+        world.trigger(Activate { entity: button });
+        app.update();
+    }
+
+    #[test]
+    fn a_ringing_call_is_noticed_and_answered_there() {
+        let (mut app, requests) = notices_app();
+        assert_eq!(noticed(&mut app), Vec::<String>::new(), "nothing waits");
+        app.world_mut()
+            .resource_mut::<DirectCalling>()
+            .call
+            .heard_ring("addr-bo", "@bo");
+        app.update();
+        assert_eq!(noticed(&mut app), ["@bo is calling", "Answer", "Decline"]);
+        requests.try_iter().count();
+        press(
+            &mut app,
+            FriendAction::Ring {
+                address: "addr-bo".into(),
+                name: "@bo".into(),
+            },
+        );
+        assert_eq!(
+            app.world().resource::<DirectCalling>().call.phase,
+            Phase::Live
+        );
+        let asked: Vec<Request> = requests.try_iter().collect();
+        assert!(
+            asked.contains(&Request::Call {
+                to: "addr-bo".into(),
+                join: true
+            }),
+            "{asked:?}"
+        );
+        assert_eq!(
+            noticed(&mut app),
+            ["Connecting to @bo…", "Mute", "Hang up"],
+            "the call's own controls while it is on"
+        );
+        press(&mut app, FriendAction::HangUp);
+        assert_eq!(noticed(&mut app), Vec::<String>::new());
+    }
+
+    #[test]
+    fn what_waits_is_one_quiet_notice_that_opens_the_friends_page() {
+        let (mut app, requests) = notices_app();
+        app.world_mut().resource_mut::<Friends>().list = Some(FriendsList {
+            friends: vec![friend("bo", true)],
+            incoming: vec![friend("cy", false)],
+            outgoing: vec![],
+            invites: vec![invite("AB12CD", "pending"), invite("EF34GH", "accepted")],
+        });
+        app.update();
+        assert_eq!(noticed(&mut app), ["1 invitation · 1 friend request"]);
+        requests.try_iter().count();
+        press(&mut app, FriendAction::Open);
+        assert!(app.world().resource::<EscapeMenu>().at_friends());
+        assert!(app.world().resource::<Friends>().open, "the list shows");
+        assert!(
+            requests.try_iter().any(|r| r == Request::Friends),
+            "and is read as it opens"
+        );
+        assert_eq!(
+            noticed(&mut app),
+            Vec::<String>::new(),
+            "the page shows it all"
+        );
+    }
+
+    #[test]
+    fn over_the_menu_only_a_call_is_noticed_at_the_window_edge() {
+        let (mut app, _requests) = notices_app();
+        app.world_mut().resource_mut::<Friends>().list = Some(FriendsList {
+            friends: vec![friend("bo", true)],
+            incoming: vec![friend("cy", false)],
+            outgoing: vec![],
+            invites: vec![],
+        });
+        app.update();
+        assert_eq!(noticed(&mut app), ["1 friend request"]);
+        // The menu says what waits on its Profile page.
+        app.world_mut()
+            .resource_mut::<EscapeMenu>()
+            .open_at(Page::Settings);
+        app.update();
+        assert_eq!(noticed(&mut app), Vec::<String>::new());
+        // A ring is seen whatever is open.
+        app.world_mut()
+            .resource_mut::<DirectCalling>()
+            .call
+            .heard_ring("addr-bo", "@bo");
+        app.update();
+        assert_eq!(noticed(&mut app), ["@bo is calling", "Answer", "Decline"]);
+        app.world_mut().resource_mut::<EscapeMenu>().open = false;
+        app.update();
+        assert_eq!(
+            noticed(&mut app),
+            ["@bo is calling", "Answer", "Decline", "1 friend request"]
+        );
+    }
+
+    #[test]
+    fn the_notices_keep_left_of_the_column_while_it_shows_something() {
+        let (mut app, _requests) = notices_app();
+        let shown = |height: f32| ComputedNode {
+            size: Vec2::new(600.0, height),
+            inverse_scale_factor: 0.5,
+            ..default()
+        };
+        let child = app.world_mut().spawn(shown(0.0)).id();
+        app.world_mut()
+            .spawn((SideColumn, shown(1600.0)))
+            .add_child(child);
+        let right = |app: &mut App| {
+            let world = app.world_mut();
+            world
+                .query_filtered::<&Node, With<Notices>>()
+                .single(world)
+                .unwrap()
+                .right
+        };
+        app.update();
+        assert_eq!(right(&mut app), px(side::RIGHT), "an empty column");
+        *app.world_mut().get_mut::<ComputedNode>(child).unwrap() = shown(400.0);
+        app.update();
+        assert_eq!(right(&mut app), px(side::RIGHT + 300.0 + 8.0));
+        // The menu open dims the column and stands in the middle: the edge, clear of both.
+        app.world_mut()
+            .resource_mut::<EscapeMenu>()
+            .open_at(Page::Menu);
+        app.update();
+        assert_eq!(right(&mut app), px(side::RIGHT), "the menu open");
     }
 
     #[test]

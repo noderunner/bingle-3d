@@ -232,12 +232,12 @@ impl Store {
         self.save_config()
     }
 
-    /// Remembers where the table stands.
-    pub fn remember_environment(&mut self, id: &str) -> io::Result<()> {
-        if self.config.environment.as_deref() == Some(id) {
+    /// Remembers where the table stands, or that it follows the game's look (`None`).
+    pub fn remember_environment(&mut self, id: Option<&str>) -> io::Result<()> {
+        if self.config.environment.as_deref() == id {
             return Ok(());
         }
-        self.config.environment = Some(id.to_string());
+        self.config.environment = id.map(str::to_string);
         self.save_config()
     }
 
@@ -642,9 +642,13 @@ mod tests {
         let tmp = TempDir::new("environment");
         let mut store = Store::load(Some(tmp.0.clone()));
         assert_eq!(store.config.environment, None);
-        store.remember_environment("garden").unwrap();
+        store.remember_environment(Some("garden")).unwrap();
         let again = Store::load(Some(tmp.0.clone()));
         assert_eq!(again.config.environment.as_deref(), Some("garden"));
+        // Left to the game's look again: nothing kept.
+        store.remember_environment(None).unwrap();
+        let again = Store::load(Some(tmp.0.clone()));
+        assert_eq!(again.config.environment, None);
     }
 
     #[test]

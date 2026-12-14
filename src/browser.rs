@@ -355,8 +355,9 @@ fn spawn_panel(mut commands: Commands, fonts: Res<UiFonts>) {
             position_type: PositionType::Absolute,
             left: px(16),
             top: px(16),
-            // Above the camera hint along the bottom, and clear of the friends panel.
-            bottom: px(40),
+            bottom: px(16),
+            // Clear of the friends' notices at the top right (`friends.rs`), as of the panel
+            // that stood there before them.
             right: px(332),
             max_width: px(1000),
             flex_direction: FlexDirection::Column,

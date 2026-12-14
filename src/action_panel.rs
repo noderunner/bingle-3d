@@ -54,7 +54,6 @@ use crate::appearance::{ActionPanelLook, Appearances, BarLook};
 use crate::browser::colors;
 use crate::fonts::UiFonts;
 use crate::game_panel::{self, choice_label};
-use crate::hud::{BOTTOM_LINE_AT, BottomLine, BottomRight};
 use crate::net::api::{ActionDef, GameInfo, Gesture, LegalSelection, Position};
 use crate::net::{Net, WatchStatus};
 use crate::play::{self, Outcome, Stage, Turn};
@@ -479,10 +478,8 @@ const ICON: f32 = 64.0;
 const BADGE: f32 = 22.0;
 const GAP: f32 = 8.0;
 const PAD: f32 = 8.0;
-/// How far over the line along the window's bottom the panel stands.
-const OVER_LINE: f32 = 10.0;
-/// How far from the window's right edge the rows in its bottom right corner are.
-const CORNER_AT: f32 = 12.0;
+/// How far over the window's bottom the panel stands.
+const BOTTOM: f32 = game_panel::MARGIN;
 
 /// The panel: a strip across the window, holding the row of an icon's choices and the card of
 /// icons, centred in the room the game's panel leaves.
@@ -553,7 +550,7 @@ fn spawn_bar(mut commands: Commands) {
             position_type: PositionType::Absolute,
             left: px(LEFT),
             right: px(game_panel::MARGIN),
-            bottom: px(BOTTOM_LINE_AT + 30.0),
+            bottom: px(BOTTOM),
             flex_direction: FlexDirection::Column,
             align_items: AlignItems::Center,
             row_gap: px(GAP),
@@ -951,37 +948,24 @@ fn explain(slots: Query<(&SlotOf, &Hovered)>, mut saying: ResMut<Saying>) {
     }
 }
 
-/// Keeps the panel over the line along the window's bottom, however tall that is, and clear
-/// of the rows of buttons in the window's bottom right corner, however wide they are.
 /// The room the panel is centred in: right of the game's panel.
 const LEFT: f32 = game_panel::WIDTH + 2.0 * game_panel::MARGIN;
 
 type Roots = Or<(With<ActionBar>, With<bar::BarRoot>)>;
 
+/// Keeps the panel between the game's panel and the column on the right (`side::clear_of`),
+/// however wide a status board makes that, and tells the bar the room it has across there and
+/// the window's height.
 fn place(
-    lines: Query<&ComputedNode, With<BottomLine>>,
-    corner: Query<(&ComputedNode, &InheritedVisibility), With<BottomRight>>,
+    column: Query<&ComputedNode, With<crate::side::SideColumn>>,
     mut roots: Query<&mut Node, Roots>,
     windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
     mut room: ResMut<bar::Room>,
 ) {
-    let line = lines
-        .iter()
-        .map(|c| BOTTOM_LINE_AT + c.size().y * c.inverse_scale_factor())
-        .fold(BOTTOM_LINE_AT, f32::max);
-    let widest = corner
-        .iter()
-        .filter(|(_, seen)| seen.get())
-        .map(|(c, _)| c.size().x * c.inverse_scale_factor())
-        .fold(0.0, f32::max);
-    let right = CORNER_AT + widest + GAP;
+    let right = crate::side::clear_of(column.single().ok());
     for mut node in &mut roots {
-        let (bottom, right) = (px(line + OVER_LINE), px(right));
-        if node.bottom != bottom {
-            node.bottom = bottom;
-        }
-        if node.right != right {
-            node.right = right;
+        if node.right != px(right) {
+            node.right = px(right);
         }
     }
     if let Ok(window) = windows.single() {

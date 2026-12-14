@@ -19,8 +19,8 @@
 //!   of the table, above where the screen stands, on a panel of its own shown while it shows:
 //!   the screen is not shown during a game.
 //! - **The screen**: everything else the window shows (the login screen, the main screen, the
-//!   friends panel) is drawn on a screen as big as the window across the table, shown while no
-//!   game is being watched. Each of the window's UI roots is given to it while a session runs.
+//!   friends' notices) is drawn on a screen as big as the window across the table, shown while
+//!   no game is being watched. Each of the window's UI roots is given to it while a session runs.
 
 use bevy::picking::Pickable;
 use bevy::picking::hover::Hovered;
@@ -35,7 +35,7 @@ use crate::environment::{Chosen, Environments, Own};
 use crate::escape_menu::{self, EscapeMenu, MenuOverlay};
 use crate::fonts::UiFonts;
 use crate::game_panel::{self, GamePanel};
-use crate::net::{Net, Request, ServerStatus, WatchStatus, reconnect, stop_watching};
+use crate::net::{Net, ServerStatus, WatchStatus, reconnect, stop_watching};
 use crate::panel_grip::{self, PanelGripPlugin};
 use crate::play;
 use crate::spread::{self, Open};
@@ -142,10 +142,11 @@ fn across_table() -> Transform {
     Transform::from_xyz(0.0, 0.55, -0.5)
 }
 
-/// The escape menu's panel: its menu (300 pixels wide) and a little room about it; nothing
-/// where the menu is not. 0.31 by 0.41 metres.
+/// The escape menu's panel: room for its widest page (the key bindings, 640 pixels) and a
+/// little about it, and for a tall page, which scrolls; nothing where the menu is not, so most
+/// pages are a narrow card in its middle. 0.61 by 0.68 metres.
 const ESCAPE: Look = Look {
-    size: UVec2::new(340, 460),
+    size: UVec2::new(680, 760),
     scale: 2.0,
     metres: 0.0009,
     background: Color::NONE,
@@ -539,13 +540,8 @@ fn on_item(
         Item::LegalMoves => settings.legal_moves.0 = !settings.legal_moves.0,
         Item::Coordinates => settings.coordinates.0 = !settings.coordinates.0,
         Item::Place(id) => {
-            if settings.own.0.as_ref() != Some(id) {
-                let Settings { own, chosen, .. } = &mut settings;
-                own.choose(chosen, id);
-                if let Some(net) = &net {
-                    net.send(Request::RememberEnvironment(id.clone()));
-                }
-            }
+            let Settings { own, chosen, .. } = &mut settings;
+            crate::environment_choice::choose(Some(id), own, chosen, net.as_deref());
         }
         Item::Quit => {
             exit.write(AppExit::Success);
@@ -727,6 +723,7 @@ fn color_items(settings: Settings, mut items: Query<(&Item, &Hovered, &mut Backg
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::net::Request;
 
     fn close(a: Vec3, b: Vec3) -> bool {
         a.distance(b) < 1e-4
@@ -982,7 +979,7 @@ mod tests {
         );
         assert!(matches!(
             requests.try_recv(),
-            Ok(Request::RememberEnvironment(id)) if id == "garden"
+            Ok(Request::RememberEnvironment(Some(id))) if id == "garden"
         ));
         assert!(app.world().resource::<VrMenu>().open);
 

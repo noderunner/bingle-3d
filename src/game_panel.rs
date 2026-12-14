@@ -29,7 +29,6 @@ use crate::clock;
 use crate::downloads::Downloads;
 use crate::fonts::UiFonts;
 use crate::history::{self, Steps};
-use crate::hud::{BOTTOM_LINE_AT, BottomLine};
 use crate::lobby;
 use crate::net::api::{
     DetailPieces, DetailRow, GameInfo, Gesture, LegalSelection, Position, SeatDetail,
@@ -259,22 +258,15 @@ fn spawn_panel(mut commands: Commands) {
 }
 
 /// The panel scrolls rather than run past the window (a seat's card open, the server's long
-/// words): it reaches down no further than a margin above the line along the window's bottom
-/// (`hud::BottomLine`). Hung in a headset's world it is as tall as it is.
+/// words): it reaches down no further than a margin above the window's bottom. Hung in a
+/// headset's world it is as tall as it is.
 fn fit_panel(
     windows: Query<&Window, With<PrimaryWindow>>,
-    lines: Query<&ComputedNode, With<BottomLine>>,
     panel: Single<(&mut Node, Has<UiTargetCamera>), With<GamePanel>>,
 ) {
     let (mut node, hung) = panel.into_inner();
     let wanted = match windows.single() {
-        Ok(window) if !hung => {
-            let line = lines
-                .iter()
-                .map(|c| BOTTOM_LINE_AT + c.size().y * c.inverse_scale_factor())
-                .fold(BOTTOM_LINE_AT, f32::max);
-            px(tallest(window.height(), line))
-        }
+        Ok(window) if !hung => px(tallest(window.height())),
         _ => Val::Auto,
     };
     if node.max_height != wanted {
@@ -282,11 +274,10 @@ fn fit_panel(
     }
 }
 
-/// How tall the panel may be in a window this high, whose line along the bottom reaches this
-/// far up: from its margin at the top to a margin above the line, and never so little that
-/// nothing shows.
-fn tallest(window: f32, line: f32) -> f32 {
-    (window - MARGIN - line - MARGIN).max(120.0)
+/// How tall the panel may be in a window this high: from its margin at the top to a margin
+/// above the bottom, and never so little that nothing shows.
+fn tallest(window: f32) -> f32 {
+    (window - 2.0 * MARGIN).max(120.0)
 }
 
 #[expect(
@@ -2206,12 +2197,12 @@ mod tests {
         assert!(!open(&app, "AB12CD", 3));
     }
 
-    /// The panel reaches a margin above the line along the window's bottom, and shows something
-    /// in a window too low for that.
+    /// The panel reaches a margin above the window's bottom, and shows something in a window
+    /// too low for that.
     #[test]
-    fn the_panel_ends_above_the_line_along_the_bottom() {
-        assert_eq!(tallest(720.0, 30.0), 720.0 - 16.0 - 30.0 - 16.0);
-        assert_eq!(tallest(100.0, 30.0), 120.0);
+    fn the_panel_ends_a_margin_above_the_bottom() {
+        assert_eq!(tallest(720.0), 720.0 - 16.0 - 16.0);
+        assert_eq!(tallest(100.0), 120.0);
     }
 
     #[test]

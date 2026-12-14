@@ -1,66 +1,86 @@
-//! The menu Esc opens over a game or the main screen: *Resume*, *Main Menu* (back to the main
-//! screen from a game; the game goes on at the server, as the game panel's *Back* leaves it),
-//! *Settings* (a page of its own: fullscreen or a window, and the resolution, `display.rs`, and
-//! a page of the effects drawn, `graphics.rs`; in a headset, *Adjust HUD*, `vr_hud.rs`),
-//! *Game Options* and *Profile* (not built yet, shown greyed), *Logout* (back to the login
-//! screen, the account's session ended, auto-login off) and *Quit* (to the desktop). On the main
-//! screen *Main Menu* and *Game Options* are greyed too. Not on the login screen.
+//! The menu Esc opens over a game or the main screen. In a game it is headed by the game's name
+//! and its room code, which *Copy* puts on the clipboard. Its items: *Resume*, *Main Menu* (back
+//! to the main screen from a game; the game goes on at the server, as the game panel's *Back*
+//! leaves it), *Settings*, *Game Options*, *Profile*, *Resign* (in a game this client has a seat
+//! in, while it is played: it asks first, as the game panel's does, and the menu closes once the
+//! game has ended), *Logout* (back to the login screen, the account's session ended, auto-login
+//! off) and *Quit* (to the desktop). On the main screen *Main Menu* and *Resign* are greyed. Not
+//! on the login screen.
+//!
+//! Its pages ([`Page`]):
+//! - *Settings*: fullscreen or a window and the resolution (`display.rs`), the chess clock,
+//!   banners, the move pace, the ambience and game links; and two pages of its own: *Graphics*
+//!   (the effects drawn, `graphics.rs`; in a headset, *Adjust HUD*, `vr_hud.rs`, instead) and
+//!   *Key Bindings* (what every key and gesture does, `key_bindings.rs`).
+//! - *Game Options*: where the table stands (a place of the player's own, kept, or as the game's
+//!   look suggests: `environment_choice.rs`), the board's wood (`wood_choice.rs`), and the
+//!   coordinates and the legal moves lit (`toggles.rs`, also C and L). Offered on the main screen
+//!   too: the place stands behind it, and every game is laid in it.
+//! - *Profile*: who plays, an account or a guest; for an account, *Friends*, a page of its own:
+//!   the friends' panel (`friends.rs`) and a conversation (`direct_messages.rs`), which stand in
+//!   the menu's [`FriendsPage`] and are drawn by their own modules, not by this one.
 //!
 //! While it is open it covers the window: a click reaches neither the board nor the panels, and
-//! the move keys and the camera's keys stand aside. Esc closes it again (from *Settings*, back to
-//! the menu first, and from *Graphics* to *Settings*); a text field that has the keyboard gives it up to the first Esc instead.
+//! the move keys and the camera's keys stand aside. Esc goes back a page (`Page::back`) and from
+//! the first closes it; a text field that has the keyboard gives it up to the first Esc instead.
+//! A page taller than the window scrolls.
 
+use bevy::clipboard::Clipboard;
+use bevy::ecs::system::SystemParam;
 use bevy::input_focus::InputFocus;
 use bevy::picking::Pickable;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
-use bevy::ui_widgets::{Activate, Button, observe};
+use bevy::ui_widgets::{Activate, Button, ScrollArea, observe};
 
 use bevy::window::{Monitor, OnMonitor, PrimaryMonitor, PrimaryWindow};
 
 use crate::ambience::Ambience;
 use crate::banners::BannersOn;
-use crate::browser::{Action, colors};
+use crate::board::{BoardWood, ShowLegalMoves};
+use crate::browser::{Action, colors, line};
 use crate::chess_clock::ChessClockOn;
+use crate::coordinates::ShowCoordinates;
+use crate::direct_messages::TalkSummary;
 use crate::display::{self, DisplaySettings};
+use crate::environment::{Chosen, Environments, Own};
 use crate::fonts::UiFonts;
 use crate::frame_pace::{self, FrameTime};
+use crate::friends::Friends;
 use crate::graphics::{
     AmbientOcclusion, AntiAliasing, Graphics, HeadsetRun, HeldOff, Setting, Shadows,
 };
+use crate::key_bindings::{self, Group};
 use crate::link_open::LinkSetting;
 use crate::login::{self, LoginScreen, Screen};
 use crate::net::{
-    Connection, LookBack, MovePace, Net, Request, ServerStatus, WatchStatus, reconnect,
+    Connection, LookBack, MovePace, Net, Request, Resign, ServerStatus, WatchStatus, reconnect,
     stop_watching,
 };
 use crate::sign_in::Signing;
+use crate::toggles::{self, Toggle};
 use crate::version::version_line;
 use crate::vr_hud::HudAdjust;
 
-pub struct EscapeMenuPlugin;
+pub struct EscapeMenuPlugin {
+    /// A page to open the menu at once the main screen is connected (`--menu`, `--friends`).
+    pub start: Option<Page>,
+}
 
 impl Plugin for EscapeMenuPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<EscapeMenu>()
-            .add_systems(Startup, spawn_menu)
+            .insert_resource(OpenAtStart(self.start))
+            // Before `Startup`, where the friends' panels are spawned into its page.
+            .add_systems(PreStartup, spawn_menu)
             .add_systems(
                 Update,
                 (
+                    open_at_start,
                     toggle_on_escape,
                     close_off_the_main_screen.run_if(resource_changed::<Screen>),
-                    show.run_if(
-                        resource_changed::<EscapeMenu>
-                            .or_eager(resource_changed::<WatchStatus>)
-                            .or_eager(resource_exists_and_changed::<DisplaySettings>)
-                            .or_eager(resource_exists_and_changed::<Graphics>)
-                            .or_eager(resource_exists_and_changed::<ChessClockOn>)
-                            .or_eager(resource_exists_and_changed::<BannersOn>)
-                            .or_eager(resource_exists_and_changed::<MovePace>)
-                            .or_eager(resource_exists_and_changed::<Ambience>)
-                            .or_eager(resource_exists_and_changed::<LinkSetting>)
-                            .or_eager(resource_exists_and_changed::<FrameTime>),
-                    ),
+                    close_once_resigned,
+                    show.run_if(redraw),
                     color_items,
                 )
                     .chain(),
@@ -73,6 +93,23 @@ impl Plugin for EscapeMenuPlugin {
 pub struct EscapeMenu {
     pub open: bool,
     pub page: Page,
+    /// The room code was put on the clipboard, since the menu last opened at its first page.
+    pub copied: bool,
+    /// Resigning was sent from the menu, which closes once the game has ended.
+    pub resigning: bool,
+}
+
+impl EscapeMenu {
+    /// Opens the menu at a page (`--friends`, a notice: `friends.rs`).
+    pub fn open_at(&mut self, page: Page) {
+        self.open = true;
+        self.page = page;
+    }
+
+    /// Whether the friends' page shows.
+    pub fn at_friends(&self) -> bool {
+        self.open && self.page == Page::Friends
+    }
 }
 
 /// The menu's pages.
@@ -83,6 +120,54 @@ pub enum Page {
     Settings,
     /// The effects drawn, under *Settings*.
     Graphics,
+    /// What the keys, the mouse and the controllers do, under *Settings*.
+    KeyBindings,
+    GameOptions,
+    Profile,
+    /// The friends and a conversation, under *Profile*.
+    Friends,
+}
+
+impl Page {
+    /// Every page, with the name `--menu` knows it by.
+    pub const NAMED: [(&'static str, Page); 7] = [
+        ("menu", Page::Menu),
+        ("settings", Page::Settings),
+        ("graphics", Page::Graphics),
+        ("keys", Page::KeyBindings),
+        ("options", Page::GameOptions),
+        ("profile", Page::Profile),
+        ("friends", Page::Friends),
+    ];
+
+    /// The page `--menu` names.
+    pub fn named(name: &str) -> Option<Page> {
+        Page::NAMED
+            .iter()
+            .find(|(n, _)| *n == name)
+            .map(|(_, page)| *page)
+    }
+
+    /// The page Esc and a page's *Back* go back to; none from the first, which Esc closes.
+    pub fn back(self) -> Option<Page> {
+        match self {
+            Page::Menu => None,
+            Page::Settings | Page::GameOptions | Page::Profile => Some(Page::Menu),
+            Page::Graphics | Page::KeyBindings => Some(Page::Settings),
+            Page::Friends => Some(Page::Profile),
+        }
+    }
+
+    /// How wide the menu is at this page, in logical pixels, where the window has room: never
+    /// wider than the window. The key bindings' two columns (`BINDINGS_COLUMN`).
+    pub fn width(self) -> f32 {
+        match self {
+            Page::KeyBindings => 1000.0,
+            Page::Friends => 480.0,
+            Page::GameOptions => 360.0,
+            _ => 320.0,
+        }
+    }
 }
 
 /// Whether the menu is closed, for what stands aside while it is open (`play.rs`, the camera);
@@ -92,14 +177,16 @@ pub fn closed(menu: Option<&EscapeMenu>) -> bool {
 }
 
 /// What the menu's items do.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MenuAction {
     Resume,
     MainMenu,
     Settings,
+    GameOptions,
+    Profile,
     Logout,
     Quit,
-    /// From *Settings* back to the menu.
+    /// Back a page (`Page::back`).
     Back,
     /// Fullscreen, or a window.
     Fullscreen,
@@ -107,6 +194,8 @@ pub enum MenuAction {
     Resolution(Option<(u32, u32)>),
     /// The page of the effects drawn.
     Graphics,
+    /// The page of the keys and gestures.
+    KeyBindings,
     /// An effect, to its next value.
     Effect(Setting),
     /// The frame limit, to its next value.
@@ -124,25 +213,62 @@ pub enum MenuAction {
     /// In a headset: show the HUD with its grips, to set how far out its gadgets stand
     /// (`vr_hud.rs`).
     AdjustHud,
+    /// Where the table stands: a place, by id, or as the game's look suggests (`None`).
+    Place(Option<String>),
+    /// The board's wood.
+    Wood(&'static str),
+    /// The coordinates or the legal moves lit, on or off.
+    Toggle(Toggle),
+    /// The friends' page, under *Profile*.
+    Friends,
+    /// Give up the game: the first asks whether the player is sure, the second sends it.
+    Resign,
+    /// Not resigning after all.
+    KeepPlaying,
+    /// The room code, onto the clipboard.
+    CopyRoom,
 }
 
 /// The menu's items, in order: a name, and what it does (`None`: greyed). In a game, or on the
-/// main screen.
-fn items(in_game: bool) -> [(&'static str, Option<MenuAction>); 7] {
+/// main screen; and whether the game may be resigned (`resign`).
+fn items(in_game: bool, resign: bool) -> [(&'static str, Option<MenuAction>); 8] {
     [
         ("Resume", Some(MenuAction::Resume)),
         ("Main Menu", in_game.then_some(MenuAction::MainMenu)),
         ("Settings", Some(MenuAction::Settings)),
-        ("Game Options", None),
-        ("Profile", None),
+        ("Game Options", Some(MenuAction::GameOptions)),
+        ("Profile", Some(MenuAction::Profile)),
+        ("Resign", resign.then_some(MenuAction::Resign)),
         ("Logout", Some(MenuAction::Logout)),
         ("Quit", Some(MenuAction::Quit)),
     ]
 }
 
-/// What the menu's items hang from, built again as it opens.
+/// Whether the game watched may be resigned from here: this client has a seat in it and it is
+/// being played (as the game panel's *Resign*).
+fn may_resign(watching: &WatchStatus) -> bool {
+    watching
+        .table
+        .as_ref()
+        .is_some_and(|t| !t.finished() && t.yours().is_some() && t.state.status == "active")
+}
+
+/// The menu itself, on the overlay: as wide as its page.
+#[derive(Component)]
+struct MenuCard;
+
+/// What a page's items hang from, built again as it changes.
 #[derive(Component)]
 struct MenuItems;
+
+/// Under the page's items: what stands while the menu is drawn again, the friends' panels
+/// (`friends.rs` and `direct_messages.rs` spawn theirs into it), shown at [`Page::Friends`].
+#[derive(Component)]
+pub struct FriendsPage;
+
+/// Under a page: its *Back*, which stays in sight while what is above it scrolls.
+#[derive(Component)]
+struct MenuFoot;
 
 /// What covers the window while the menu is open, with the menu in its middle. A headset hangs
 /// it in the world (`vr_panels.rs`).
@@ -151,6 +277,13 @@ pub struct MenuOverlay;
 
 /// How the window is dimmed behind the menu.
 pub const DIM: Color = Color::srgba(0.0, 0.0, 0.0, 0.55);
+
+/// How far the menu keeps from the window's edges.
+const EDGE: f32 = 16.0;
+
+/// How wide a column of the key bindings is at the least: two stand side by side where the
+/// menu has room for them (1280 pixels wide and more), else one under the other.
+const BINDINGS_COLUMN: f32 = 420.0;
 
 /// An item that can be chosen (the others are greyed), and whether it is the choice made
 /// among others (a setting's).
@@ -172,6 +305,8 @@ fn spawn_menu(mut commands: Commands) {
                 bottom: px(0),
                 justify_content: JustifyContent::Center,
                 align_items: AlignItems::Center,
+                // The room a tall page has: the menu is at most as tall as what is within.
+                padding: UiRect::all(px(EDGE)),
                 ..default()
             },
             // The table dimmed behind it; the overlay takes every click outside the menu.
@@ -181,8 +316,11 @@ fn spawn_menu(mut commands: Commands) {
         .with_children(|overlay| {
             overlay
                 .spawn((
+                    MenuCard,
                     Node {
-                        width: px(300),
+                        width: px(Page::Menu.width()),
+                        max_width: percent(100),
+                        max_height: percent(100),
                         flex_direction: FlexDirection::Column,
                         padding: UiRect::all(px(20)),
                         row_gap: px(10),
@@ -198,9 +336,34 @@ fn spawn_menu(mut commands: Commands) {
                 .with_children(|menu| {
                     menu.spawn((
                         MenuItems,
+                        ScrollArea,
                         Node {
                             flex_direction: FlexDirection::Column,
                             row_gap: px(10),
+                            // Scrolls within the menu rather than run past the window.
+                            min_height: px(0),
+                            flex_shrink: 1.0,
+                            overflow: Overflow::scroll_y(),
+                            ..default()
+                        },
+                    ));
+                    menu.spawn((
+                        FriendsPage,
+                        Node {
+                            display: Display::None,
+                            flex_direction: FlexDirection::Column,
+                            row_gap: px(8),
+                            min_height: px(0),
+                            flex_shrink: 1.0,
+                            ..default()
+                        },
+                    ));
+                    menu.spawn((
+                        MenuFoot,
+                        Node {
+                            flex_direction: FlexDirection::Column,
+                            row_gap: px(10),
+                            flex_shrink: 0.0,
                             ..default()
                         },
                     ));
@@ -217,12 +380,43 @@ fn item_node() -> Node {
     }
 }
 
+/// A cell of a grid of choices: two to a line.
+fn cell() -> Node {
+    Node {
+        width: Val::Percent(48.0),
+        padding: UiRect::axes(px(6), px(8)),
+        border_radius: BorderRadius::all(px(6)),
+        justify_content: JustifyContent::Center,
+        ..default()
+    }
+}
+
+/// A grid of cells, two to a line.
+fn grid() -> Node {
+    Node {
+        flex_wrap: FlexWrap::Wrap,
+        justify_content: JustifyContent::SpaceBetween,
+        row_gap: px(8),
+        ..default()
+    }
+}
+
 fn item(f: &UiFonts, label: &str, action: MenuAction) -> impl Bundle {
     choice(f, label, action, false, item_node())
 }
 
 /// An item, shown as the choice made (`chosen`) or not, laid out as `node` says.
 fn choice(f: &UiFonts, label: &str, action: MenuAction, chosen: bool, node: Node) -> impl Bundle {
+    labelled(f.semibold(16.0), label, action, chosen, node)
+}
+
+fn labelled(
+    font: TextFont,
+    label: &str,
+    action: MenuAction,
+    chosen: bool,
+    node: Node,
+) -> impl Bundle {
     (
         MenuItem { chosen },
         Button,
@@ -237,14 +431,14 @@ fn choice(f: &UiFonts, label: &str, action: MenuAction, chosen: bool, node: Node
         observe(on_item),
         children![(
             Text::new(label),
-            f.semibold(16.0),
+            font,
             TextColor(colors::TEXT),
             Pickable::IGNORE,
         )],
     )
 }
 
-/// An item not built yet: shown, and greyed.
+/// An item that cannot be chosen here: shown, and greyed.
 fn greyed(f: &UiFonts, label: &str) -> impl Bundle {
     greyed_in(f, label, item_node())
 }
@@ -262,6 +456,20 @@ fn greyed_in(f: &UiFonts, label: &str, node: Node) -> impl Bundle {
     )
 }
 
+/// The name of a group of rows.
+fn heading(f: &UiFonts, text: &str) -> impl Bundle {
+    (
+        Text::new(text),
+        f.regular(14.0),
+        TextColor(colors::MUTED),
+        Pickable::IGNORE,
+        Node {
+            margin: UiRect::top(px(4)),
+            ..default()
+        },
+    )
+}
+
 /// What the settings' other rows change: the frame limit, what the run holds off, the chess
 /// clock, banners, game links, the move pace and the ambience.
 type Rows<'w> = (
@@ -274,16 +482,27 @@ type Rows<'w> = (
     Option<ResMut<'w, Ambience>>,
 );
 
-/// What the settings' rows show: the frame limit, the chess clock, banners, game links, the move
-/// pace and the ambience.
-type ShownRows<'w> = (
-    Option<Res<'w, FrameTime>>,
-    Option<Res<'w, ChessClockOn>>,
-    Option<Res<'w, BannersOn>>,
-    Option<Res<'w, LinkSetting>>,
-    Option<Res<'w, MovePace>>,
-    Option<Res<'w, Ambience>>,
-);
+/// What leaving changes: back to the main screen, to the login screen, or out.
+#[derive(SystemParam)]
+struct Leaving<'w> {
+    status: ResMut<'w, ServerStatus>,
+    watching: ResMut<'w, WatchStatus>,
+    exit: MessageWriter<'w, AppExit>,
+    screen: ResMut<'w, Screen>,
+    login: ResMut<'w, LoginScreen>,
+    signing: ResMut<'w, Signing>,
+}
+
+/// What *Game Options* changes, and the clipboard the room code goes on.
+#[derive(SystemParam)]
+struct Options<'w> {
+    own: Option<ResMut<'w, Own>>,
+    chosen: Option<ResMut<'w, Chosen>>,
+    wood: Option<ResMut<'w, BoardWood>>,
+    coordinates: Option<ResMut<'w, ShowCoordinates>>,
+    legal_moves: Option<ResMut<'w, ShowLegalMoves>>,
+    clipboard: Option<ResMut<'w, Clipboard>>,
+}
 
 #[expect(
     clippy::too_many_arguments,
@@ -294,14 +513,12 @@ fn on_item(
     actions: Query<&Action>,
     net: Res<Net>,
     mut menu: ResMut<EscapeMenu>,
-    mut status: ResMut<ServerStatus>,
-    mut watching: ResMut<WatchStatus>,
-    mut exit: MessageWriter<AppExit>,
-    (mut screen, mut login, mut signing): (ResMut<Screen>, ResMut<LoginScreen>, ResMut<Signing>),
+    mut leaving: Leaving,
     display: Option<ResMut<DisplaySettings>>,
     graphics: Option<ResMut<Graphics>>,
     (frame_time, held_off, clock, banners, links, pace, ambience): Rows,
     hud: Option<ResMut<HudAdjust>>,
+    mut options: Options,
 ) {
     let Ok(Action::Menu(action)) = actions.get(activate.entity) else {
         return;
@@ -316,10 +533,17 @@ fn on_item(
             });
         }
     };
+    if menu.copied && *action != MenuAction::CopyRoom {
+        menu.copied = false;
+    }
     match action {
         MenuAction::Settings => menu.page = Page::Settings,
-        MenuAction::Back => menu.page = Page::Menu,
+        MenuAction::GameOptions => menu.page = Page::GameOptions,
+        MenuAction::Profile => menu.page = Page::Profile,
+        MenuAction::Friends => menu.page = Page::Friends,
+        MenuAction::Back => menu.page = menu.page.back().unwrap_or_default(),
         MenuAction::Graphics => menu.page = Page::Graphics,
+        MenuAction::KeyBindings => menu.page = Page::KeyBindings,
         MenuAction::Effect(setting) => {
             if let Some(mut graphics) = graphics {
                 graphics.cycle(*setting);
@@ -374,30 +598,62 @@ fn on_item(
         }
         MenuAction::Fullscreen => set(&|d| d.fullscreen = !d.fullscreen),
         MenuAction::Resolution(size) => set(&|d| d.resolution = *size),
-        _ => menu.open = false,
-    }
-    match action {
+        MenuAction::Place(id) => {
+            if let (Some(mut own), Some(mut chosen)) = (options.own, options.chosen) {
+                crate::environment_choice::choose(id.as_deref(), &mut own, &mut chosen, Some(&net));
+            }
+        }
+        MenuAction::Wood(wood) => {
+            if let Some(mut board) = options.wood {
+                crate::wood_choice::choose(&mut board, wood);
+            }
+        }
+        MenuAction::Toggle(toggle) => toggles::flip(
+            *toggle,
+            options.coordinates.as_deref_mut(),
+            options.legal_moves.as_deref_mut(),
+        ),
+        MenuAction::Resign => {
+            if leaving.watching.resign == Resign::Confirming {
+                crate::net::resign(&net, &mut leaving.watching);
+                menu.resigning = leaving.watching.resign == Resign::Sent;
+            } else if may_resign(&leaving.watching) {
+                leaving.watching.resign = Resign::Confirming;
+            }
+        }
+        MenuAction::KeepPlaying => leaving.watching.resign = Resign::No,
+        MenuAction::CopyRoom => {
+            let code = leaving.watching.table.as_ref().map(|t| t.room_code.clone());
+            if let (Some(code), Some(clipboard)) = (code, options.clipboard.as_deref_mut()) {
+                match clipboard.set_text(code) {
+                    Ok(()) => menu.copied = true,
+                    Err(e) => warn!("could not copy the room code: {e:?}"),
+                }
+            }
+        }
         MenuAction::Resume
-        | MenuAction::Settings
-        | MenuAction::Back
-        | MenuAction::Fullscreen
-        | MenuAction::Resolution(_)
-        | MenuAction::Graphics
-        | MenuAction::Effect(_)
-        | MenuAction::FrameLimit
-        | MenuAction::ChessClock
-        | MenuAction::Banners
-        | MenuAction::MovePace
-        | MenuAction::Ambience
-        | MenuAction::OpenLinks => {}
+        | MenuAction::MainMenu
+        | MenuAction::Logout
+        | MenuAction::Quit
+        | MenuAction::AdjustHud => menu.open = false,
+    }
+    let Leaving {
+        status,
+        watching,
+        exit,
+        screen,
+        login,
+        signing,
+    } = &mut leaving;
+    match action {
         MenuAction::MainMenu => {
             // As the game panel's Back: stop watching, and read the server's lists again.
-            stop_watching(&net, &mut watching);
-            reconnect(&net, &mut status);
+            stop_watching(&net, watching);
+            reconnect(&net, status);
         }
         MenuAction::Logout => {
             if watching.is_watching() {
-                stop_watching(&net, &mut watching);
+                stop_watching(&net, watching);
             }
             if matches!(&status.connection, Connection::Ready(snap) if snap.account.is_some()) {
                 net.send(Request::SignOut);
@@ -408,7 +664,7 @@ fn on_item(
                 auto_login: false,
             });
             login.auto_login = false;
-            login::go_to_login(&net, &mut screen, &mut login, &mut status, &mut signing);
+            login::go_to_login(&net, screen, login, status, signing);
         }
         MenuAction::Quit => {
             exit.write(AppExit::Success);
@@ -419,6 +675,7 @@ fn on_item(
                 hud.0 = true;
             }
         }
+        _ => {}
     }
 }
 
@@ -429,8 +686,9 @@ type LookingBack<'w> = (
     Option<ResMut<'w, WatchStatus>>,
 );
 
-/// Esc opens the menu, over a game or the main screen, and closes it again. A text field that
-/// has the keyboard is let go of first, and a past position left (`net::past`). Not on the login screen.
+/// Esc opens the menu, over a game or the main screen, goes back a page, and closes it from the
+/// first. A text field that has the keyboard is let go of first, and a past position left
+/// (`net::past`). Not on the login screen.
 fn toggle_on_escape(
     keys: Res<ButtonInput<KeyCode>>,
     screen: Option<Res<Screen>>,
@@ -453,15 +711,42 @@ fn toggle_on_escape(
         back.now(&net, &mut watch);
         return;
     }
-    if menu.open && menu.page != Page::Menu {
-        menu.page = match menu.page {
-            Page::Graphics => Page::Settings,
-            _ => Page::Menu,
-        };
+    if menu.open
+        && let Some(back) = menu.page.back()
+    {
+        menu.page = back;
         return;
     }
     menu.open = !menu.open;
     menu.page = Page::Menu;
+    menu.copied = false;
+}
+
+/// The page the menu opens at once the main screen is connected, if any.
+#[derive(Resource, Debug, Default)]
+pub struct OpenAtStart(pub Option<Page>);
+
+/// `--menu` and `--friends`: the menu opens at its page once the main screen is connected; the
+/// friends' page at *Profile* for a guest, which says why there are none.
+fn open_at_start(
+    mut start: ResMut<OpenAtStart>,
+    screen: Res<Screen>,
+    status: Res<ServerStatus>,
+    mut menu: ResMut<EscapeMenu>,
+) {
+    if start.0.is_none() || *screen != Screen::Main {
+        return;
+    }
+    let Connection::Ready(snap) = &status.connection else {
+        return;
+    };
+    let Some(page) = start.0.take() else {
+        return;
+    };
+    menu.open_at(match page {
+        Page::Friends if snap.account.is_none() => Page::Profile,
+        page => page,
+    });
 }
 
 fn close_off_the_main_screen(screen: Res<Screen>, mut menu: ResMut<EscapeMenu>) {
@@ -470,7 +755,122 @@ fn close_off_the_main_screen(screen: Res<Screen>, mut menu: ResMut<EscapeMenu>) 
     }
 }
 
-/// Shows the menu, with its items for where it opens, or its settings.
+/// Once the game resigned from the menu has ended, the menu closes on it; if resigning failed,
+/// the menu says why and stays.
+fn close_once_resigned(watching: Res<WatchStatus>, mut menu: ResMut<EscapeMenu>) {
+    if !menu.resigning {
+        return;
+    }
+    let ended = watching.table.as_ref().is_none_or(|t| t.finished());
+    if ended && menu.open {
+        menu.open = false;
+    }
+    if ended || !menu.open || watching.resign != Resign::Sent {
+        menu.resigning = false;
+    }
+}
+
+/// What the settings' pages show.
+#[derive(SystemParam)]
+struct SettingsShown<'w> {
+    display: Option<Res<'w, DisplaySettings>>,
+    graphics: Option<Res<'w, Graphics>>,
+    frame_time: Option<Res<'w, FrameTime>>,
+    clock: Option<Res<'w, ChessClockOn>>,
+    banners: Option<Res<'w, BannersOn>>,
+    links: Option<Res<'w, LinkSetting>>,
+    pace: Option<Res<'w, MovePace>>,
+    ambience: Option<Res<'w, Ambience>>,
+    headset: Option<Res<'w, HeadsetRun>>,
+}
+
+/// What *Game Options* and *Profile* show.
+#[derive(SystemParam)]
+struct OptionsShown<'w> {
+    environments: Option<Res<'w, Environments>>,
+    chosen: Option<Res<'w, Chosen>>,
+    own: Option<Res<'w, Own>>,
+    wood: Option<Res<'w, BoardWood>>,
+    coordinates: Option<Res<'w, ShowCoordinates>>,
+    legal_moves: Option<Res<'w, ShowLegalMoves>>,
+    status: Option<Res<'w, ServerStatus>>,
+    friends: Option<Res<'w, Friends>>,
+    talks: Option<Res<'w, TalkSummary>>,
+}
+
+fn changed<T: Resource>(r: &Option<Res<T>>) -> bool {
+    r.as_ref().is_some_and(|r| r.is_changed())
+}
+
+impl SettingsShown<'_> {
+    fn changed(&self) -> bool {
+        changed(&self.display)
+            || changed(&self.graphics)
+            || changed(&self.frame_time)
+            || changed(&self.clock)
+            || changed(&self.banners)
+            || changed(&self.links)
+            || changed(&self.pace)
+            || changed(&self.ambience)
+            || changed(&self.headset)
+    }
+}
+
+impl OptionsShown<'_> {
+    fn changed(&self) -> bool {
+        changed(&self.environments)
+            || changed(&self.chosen)
+            || changed(&self.own)
+            || changed(&self.wood)
+            || changed(&self.coordinates)
+            || changed(&self.legal_moves)
+            || changed(&self.status)
+            || changed(&self.friends)
+            || changed(&self.talks)
+    }
+}
+
+/// Whether the menu is drawn again: it opened, closed or changed page, or, while it is open,
+/// something a page shows changed.
+fn redraw(
+    menu: Res<EscapeMenu>,
+    watching: Res<WatchStatus>,
+    settings: SettingsShown,
+    options: OptionsShown,
+) -> bool {
+    menu.is_changed()
+        || (menu.open && (watching.is_changed() || settings.changed() || options.changed()))
+}
+
+/// The friends' page's node, apart from the card and the overlay it stands in.
+type PageNode<'w, 's> =
+    Single<'w, 's, &'static mut Node, (With<FriendsPage>, Without<MenuCard>, Without<MenuOverlay>)>;
+
+/// What a page's items hang from, and where they are scrolled to.
+type ItemsNode<'w, 's> = Single<
+    'w,
+    's,
+    (Entity, &'static mut ScrollPosition, &'static mut Node),
+    (
+        With<MenuItems>,
+        Without<MenuCard>,
+        Without<MenuOverlay>,
+        Without<FriendsPage>,
+    ),
+>;
+
+/// The parts of the menu a page changes: how wide it is, which part shows, and where its items
+/// are scrolled to.
+#[derive(SystemParam)]
+struct Parts<'w, 's> {
+    overlay: Single<'w, 's, &'static mut Node, With<MenuOverlay>>,
+    card: Single<'w, 's, &'static mut Node, (With<MenuCard>, Without<MenuOverlay>)>,
+    friends: PageNode<'w, 's>,
+    items: ItemsNode<'w, 's>,
+    foot: Single<'w, 's, Entity, With<MenuFoot>>,
+}
+
+/// Shows the menu at its page, or hides it.
 #[expect(
     clippy::too_many_arguments,
     reason = "a Bevy system takes what it reads as parameters"
@@ -480,22 +880,47 @@ fn show(
     menu: Res<EscapeMenu>,
     watching: Res<WatchStatus>,
     fonts: Res<UiFonts>,
-    display: Option<Res<DisplaySettings>>,
-    graphics: Option<Res<Graphics>>,
-    (frame_time, clock, banners, links, pace, ambience): ShownRows,
-    headset: Option<Res<HeadsetRun>>,
+    settings: SettingsShown,
+    options: OptionsShown,
     window: Query<Option<&OnMonitor>, With<PrimaryWindow>>,
     monitors: Query<(&Monitor, Has<PrimaryMonitor>)>,
-    mut overlay: Single<&mut Node, With<MenuOverlay>>,
-    list: Single<Entity, With<MenuItems>>,
+    parts: Parts,
+    mut drawn: Local<Option<Page>>,
 ) {
+    let Parts {
+        mut overlay,
+        mut card,
+        friends: mut friends_page,
+        items: list,
+        foot,
+    } = parts;
     overlay.display = if menu.open {
         Display::Flex
     } else {
         Display::None
     };
     if !menu.open {
+        *drawn = None;
         return;
+    }
+    let page = menu.page;
+    if card.width != px(page.width()) {
+        card.width = px(page.width());
+    }
+    friends_page.display = if page == Page::Friends {
+        Display::Flex
+    } else {
+        Display::None
+    };
+    let (list, mut scrolled, mut list_node) = list.into_inner();
+    // The friends' page scrolls its own list, under its heading, which keeps its room.
+    let shrink = if page == Page::Friends { 0.0 } else { 1.0 };
+    if list_node.flex_shrink != shrink {
+        list_node.flex_shrink = shrink;
+    }
+    if *drawn != Some(page) {
+        scrolled.0 = Vec2::ZERO;
+        *drawn = Some(page);
     }
     let f = &*fonts;
     let title = |list: &mut ChildSpawnerCommands, text: &str| {
@@ -509,70 +934,351 @@ fn show(
             },
         ));
     };
-    if menu.page == Page::Graphics {
-        let graphics = graphics.as_deref().copied().unwrap_or_default();
-        let limit = frame_time.as_deref().map(|t| frame_pace::fps(*t));
-        commands
-            .entity(*list)
-            .despawn_related::<Children>()
-            .with_children(|list| {
+    commands
+        .entity(*foot)
+        .despawn_related::<Children>()
+        .with_children(|foot| {
+            if page.back().is_some() {
+                foot.spawn(item(f, "Back", MenuAction::Back));
+            }
+        });
+    let mut list = commands.entity(list);
+    list.despawn_related::<Children>();
+    match page {
+        Page::Graphics => {
+            let graphics = settings.graphics.as_deref().copied().unwrap_or_default();
+            let limit = settings.frame_time.as_deref().map(|t| frame_pace::fps(*t));
+            list.with_children(|list| {
                 title(list, "Graphics");
                 effects(list, f, graphics, limit);
-                list.spawn(item(f, "Back", MenuAction::Settings));
             });
-        return;
-    }
-    if menu.page == Page::Settings {
-        let display = display.as_deref().copied().unwrap_or(DisplaySettings {
-            fullscreen: true,
-            resolution: None,
-        });
-        let monitor = display::current_monitor(&window, &monitors);
-        commands
-            .entity(*list)
-            .despawn_related::<Children>()
-            .with_children(|list| {
+        }
+        Page::KeyBindings => {
+            let headset = settings.headset.is_some();
+            let (first, second) = key_bindings::GROUPS.split_at(key_bindings::FIRST_COLUMN);
+            list.with_children(|list| {
+                title(list, "Key Bindings");
+                // Two columns side by side where the menu has room, else one under the other.
+                list.spawn(Node {
+                    flex_wrap: FlexWrap::Wrap,
+                    column_gap: px(28),
+                    row_gap: px(10),
+                    ..default()
+                })
+                .with_children(|columns| {
+                    let controllers = headset.then_some(&key_bindings::CONTROLLERS);
+                    bindings_column(columns, f, controllers.into_iter().chain(first));
+                    bindings_column(columns, f, second.iter());
+                });
+            });
+        }
+        Page::Settings => {
+            let display = settings
+                .display
+                .as_deref()
+                .copied()
+                .unwrap_or(DisplaySettings {
+                    fullscreen: true,
+                    resolution: None,
+                });
+            let monitor = display::current_monitor(&window, &monitors);
+            let clock = settings.clock.as_deref().is_none_or(|c| c.0);
+            let banners = settings.banners.as_deref().is_none_or(|b| b.0);
+            let links = settings.links.as_deref().filter(|l| l.shown).map(|l| l.on);
+            let pace = settings
+                .pace
+                .as_deref()
+                .map_or(crate::pace::Pace::default(), |p| p.0);
+            let ambience = settings
+                .ambience
+                .as_deref()
+                .map_or_else(Default::default, |a| a.0);
+            let flat = settings.headset.is_none();
+            list.with_children(|list| {
                 title(list, "Settings");
-                let clock = clock.as_deref().is_none_or(|c| c.0);
-                let banners = banners.as_deref().is_none_or(|b| b.0);
-                let links = links.as_deref().filter(|l| l.shown).map(|l| l.on);
-                let pace = pace
-                    .as_deref()
-                    .map_or(crate::pace::Pace::default(), |p| p.0);
-                let ambience = ambience.as_deref().map_or_else(Default::default, |a| a.0);
-                settings(
+                self::settings(
                     list,
                     f,
                     display,
                     monitor,
                     (clock, banners, links, pace, ambience),
-                    headset.is_none(),
+                    flat,
                 );
-                list.spawn(item(f, "Back", MenuAction::Back));
             });
-        return;
-    }
-    commands
-        .entity(*list)
-        .despawn_related::<Children>()
-        .with_children(|list| {
-            title(list, "Menu");
-            for (label, action) in items(watching.is_watching()) {
-                match action {
-                    Some(action) => {
-                        list.spawn(item(f, label, action));
+        }
+        Page::GameOptions => {
+            list.with_children(|list| {
+                title(list, "Game Options");
+                game_options(list, f, &options);
+            });
+        }
+        Page::Profile => {
+            list.with_children(|list| {
+                title(list, "Profile");
+                profile(list, f, &options);
+            });
+        }
+        Page::Friends => {
+            list.with_children(|list| title(list, "Friends"));
+        }
+        Page::Menu => {
+            list.with_children(|list| {
+                match watching.table.as_ref() {
+                    Some(table) => {
+                        list.spawn((
+                            Text::new(&table.info.name),
+                            f.semibold(18.0),
+                            TextColor(colors::TEXT),
+                        ));
+                        list.spawn(Node {
+                            column_gap: px(10),
+                            align_items: AlignItems::Center,
+                            margin: UiRect::bottom(px(6)),
+                            ..default()
+                        })
+                        .with_children(|row| {
+                            row.spawn(line(
+                                f.regular(15.0),
+                                colors::MUTED,
+                                &room_line(&table.room_code),
+                            ));
+                            let copy = if menu.copied { "Copied" } else { "Copy" };
+                            row.spawn(labelled(
+                                f.semibold(13.0),
+                                copy,
+                                MenuAction::CopyRoom,
+                                menu.copied,
+                                Node {
+                                    padding: UiRect::axes(px(10), px(4)),
+                                    border_radius: BorderRadius::all(px(6)),
+                                    ..default()
+                                },
+                            ));
+                        });
                     }
-                    None => {
-                        list.spawn(greyed(f, label));
+                    None => title(list, "Menu"),
+                }
+                let resign = may_resign(&watching);
+                for (label, action) in items(watching.is_watching(), resign) {
+                    match action {
+                        Some(MenuAction::Resign) => resigning(list, f, &watching.resign),
+                        Some(action) => {
+                            list.spawn(item(f, label, action));
+                        }
+                        None => {
+                            list.spawn(greyed(f, label));
+                        }
                     }
                 }
+                list.spawn(version_line(f));
+            });
+        }
+    }
+}
+
+/// How the room code reads at the head of the menu.
+fn room_line(code: &str) -> String {
+    format!("Room {code}")
+}
+
+/// *Resign*, as far as it has gone: asked whether the player is sure, sent, or refused.
+fn resigning(list: &mut ChildSpawnerCommands, f: &UiFonts, resign: &Resign) {
+    match resign {
+        Resign::Confirming => {
+            list.spawn(line(f.semibold(15.0), colors::TEXT, "Give up the game?"));
+            list.spawn(grid()).with_children(|row| {
+                row.spawn(choice(f, "Resign", MenuAction::Resign, false, cell()));
+                row.spawn(choice(
+                    f,
+                    "Keep playing",
+                    MenuAction::KeepPlaying,
+                    false,
+                    cell(),
+                ));
+            });
+        }
+        Resign::Sent => {
+            list.spawn(greyed(f, "Resigning…"));
+        }
+        Resign::No | Resign::Failed(_) => {
+            if let Resign::Failed(problem) = resign {
+                list.spawn(line(f.regular(14.0), colors::WARN, &problem.message()));
             }
-            list.spawn(version_line(f));
+            list.spawn(item(f, "Resign", MenuAction::Resign));
+        }
+    }
+}
+
+/// A column of the key bindings' groups: half the page, or all of it where two do not fit.
+fn bindings_column<'a>(
+    columns: &mut ChildSpawnerCommands,
+    f: &UiFonts,
+    groups: impl Iterator<Item = &'a Group>,
+) {
+    columns
+        .spawn((
+            BindingsColumn,
+            Node {
+                flex_direction: FlexDirection::Column,
+                row_gap: px(10),
+                flex_grow: 1.0,
+                flex_basis: px(BINDINGS_COLUMN),
+                ..default()
+            },
+        ))
+        .with_children(|column| {
+            for group in groups {
+                bindings(column, f, group);
+            }
         });
 }
 
+/// A column of the key bindings.
+#[derive(Component)]
+struct BindingsColumn;
+
+/// A group of the key bindings: its heading, and a line for each, what is pressed beside what
+/// it does.
+fn bindings(list: &mut ChildSpawnerCommands, f: &UiFonts, group: &Group) {
+    list.spawn(heading(f, group.name));
+    for binding in group.bindings {
+        list.spawn(Node {
+            column_gap: px(12),
+            ..default()
+        })
+        .with_children(|row| {
+            row.spawn((
+                Text::new(binding.keys),
+                f.semibold(14.0),
+                TextColor(colors::TEXT),
+                Node {
+                    width: px(170),
+                    flex_shrink: 0.0,
+                    ..default()
+                },
+            ));
+            row.spawn((
+                Text::new(binding.does),
+                f.regular(14.0),
+                TextColor(colors::TEXT),
+                Node {
+                    flex_shrink: 1.0,
+                    ..default()
+                },
+            ));
+        });
+    }
+}
+
+/// *Game Options*: where the table stands (as the game suggests, or a place of the player's
+/// own), the board's wood, and what the table shows.
+fn game_options(list: &mut ChildSpawnerCommands, f: &UiFonts, shown: &OptionsShown) {
+    let own = shown.own.as_deref().and_then(|o| o.0.as_deref());
+    list.spawn(heading(f, "Place"));
+    list.spawn(choice(
+        f,
+        "As the game suggests",
+        MenuAction::Place(None),
+        own.is_none(),
+        item_node(),
+    ));
+    list.spawn(grid()).with_children(|grid| {
+        for place in shown.environments.iter().flat_map(|e| e.0.iter()) {
+            grid.spawn(choice(
+                f,
+                &place.name,
+                MenuAction::Place(Some(place.id.clone())),
+                own == Some(place.id.as_str()),
+                cell(),
+            ));
+        }
+    });
+    let wood = shown.wood.as_deref().map(|w| w.0);
+    list.spawn(heading(f, "Board"));
+    list.spawn(grid()).with_children(|grid| {
+        for each in crate::look::BOARD_WOODS {
+            grid.spawn(choice(
+                f,
+                &crate::wood_choice::label(each),
+                MenuAction::Wood(each),
+                wood == Some(each),
+                cell(),
+            ));
+        }
+    });
+    list.spawn(heading(f, "The table"));
+    for toggle in Toggle::ALL {
+        let on = toggles::is_on(
+            toggle,
+            shown.coordinates.as_deref(),
+            shown.legal_moves.as_deref(),
+        );
+        list.spawn(choice(
+            f,
+            &toggle.row(on),
+            MenuAction::Toggle(toggle),
+            on,
+            item_node(),
+        ));
+    }
+}
+
+/// *Profile*: who plays here, and for an account its friends.
+fn profile(list: &mut ChildSpawnerCommands, f: &UiFonts, shown: &OptionsShown) {
+    let status = shown.status.as_deref();
+    let snapshot = status.and_then(|s| match &s.connection {
+        Connection::Ready(snap) => Some(snap),
+        _ => None,
+    });
+    let Some(snap) = snapshot else {
+        list.spawn(line(f.regular(15.0), colors::MUTED, "Not connected."));
+        list.spawn(greyed(f, "Friends"));
+        return;
+    };
+    let server = status.map_or("", |s| s.server.as_str());
+    match &snap.account {
+        Some(account) => {
+            let who = if account.name() == account.handle {
+                account.handle.clone()
+            } else {
+                format!("{} ({})", account.name(), account.handle)
+            };
+            list.spawn(line(
+                f.semibold(15.0),
+                colors::TEXT,
+                &format!("Signed in as {who}"),
+            ));
+            list.spawn(line(f.regular(14.0), colors::MUTED, server));
+            let waiting = shown.friends.as_deref().map_or(0, |friends| {
+                friends.waiting()
+                    + friends
+                        .list
+                        .as_ref()
+                        .zip(shown.talks.as_deref())
+                        .map_or(0, |(l, talks)| talks.waiting(l))
+            });
+            let label = match waiting {
+                0 => "Friends".to_string(),
+                n => format!("Friends  ·  {n} waiting"),
+            };
+            list.spawn(item(f, &label, MenuAction::Friends));
+        }
+        None => {
+            list.spawn(line(f.semibold(15.0), colors::TEXT, "Playing as a guest"));
+            list.spawn(line(f.regular(14.0), colors::MUTED, server));
+            list.spawn(greyed(f, "Friends"));
+            list.spawn(line(
+                f.regular(14.0),
+                colors::MUTED,
+                "Friends, messages and calls need an account: log out, then log in.",
+            ));
+        }
+    }
+}
+
 /// The settings' items: fullscreen or not, and the resolutions this monitor offers (`monitor`:
-/// its size and modes, when known), in two columns under the desktop's own.
+/// its size and modes, when known), in two columns under the desktop's own; the other rows,
+/// and the pages under it.
 fn settings(
     list: &mut ChildSpawnerCommands,
     f: &UiFonts,
@@ -598,16 +1304,7 @@ fn settings(
         display.fullscreen,
         item_node(),
     ));
-    list.spawn((
-        Text::new("Resolution"),
-        f.regular(14.0),
-        TextColor(colors::MUTED),
-        Pickable::IGNORE,
-        Node {
-            margin: UiRect::top(px(4)),
-            ..default()
-        },
-    ));
+    list.spawn(heading(f, "Resolution"));
     let (size, modes) = monitor.map_or((None, Vec::new()), |(s, m)| (Some(s), m));
     let own = match (display.fullscreen, size) {
         (true, Some(size)) => format!("Desktop ({})", display::label(size)),
@@ -621,20 +1318,7 @@ fn settings(
         display.resolution.is_none(),
         item_node(),
     ));
-    let cell = || Node {
-        width: Val::Percent(48.0),
-        padding: UiRect::axes(px(6), px(8)),
-        border_radius: BorderRadius::all(px(6)),
-        justify_content: JustifyContent::Center,
-        ..default()
-    };
-    list.spawn(Node {
-        flex_wrap: FlexWrap::Wrap,
-        justify_content: JustifyContent::SpaceBetween,
-        row_gap: px(8),
-        ..default()
-    })
-    .with_children(|grid| {
+    list.spawn(grid()).with_children(|grid| {
         for (size, usable) in display::offered(size, &modes, display.fullscreen) {
             let label = display::label(size);
             if usable {
@@ -708,6 +1392,7 @@ fn settings(
         list.spawn(greyed(f, "Graphics"));
         list.spawn(item(f, "Adjust HUD", MenuAction::AdjustHud));
     }
+    list.spawn(item(f, "Key Bindings", MenuAction::KeyBindings));
 }
 
 /// How a setting's value reads on its row.
@@ -810,8 +1495,9 @@ fn color_items(mut items: Query<(&MenuItem, &Hovered, &mut BackgroundColor), Cha
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+    use crate::environment::{self, Environment};
 
     fn app() -> (App, std::sync::mpsc::Receiver<Request>) {
         let (net, requests) = Net::for_test();
@@ -836,16 +1522,66 @@ mod tests {
                 notices: vec![],
                 retry_in: None,
             })
+            .init_resource::<OpenAtStart>()
             .add_message::<AppExit>()
             .add_systems(
                 Update,
                 (
+                    open_at_start,
                     toggle_on_escape,
                     close_off_the_main_screen.run_if(resource_changed::<Screen>),
+                    close_once_resigned,
                 )
                     .chain(),
             );
         (app, requests)
+    }
+
+    /// The menu drawn as well: its parts spawned, and drawn again as it changes.
+    fn drawn() -> (App, std::sync::mpsc::Receiver<Request>) {
+        let (mut app, requests) = app();
+        app.insert_resource(UiFonts::for_test())
+            .add_systems(Startup, spawn_menu)
+            .add_systems(Update, show.run_if(redraw).after(close_once_resigned));
+        app.update();
+        (app, requests)
+    }
+
+    #[test]
+    fn a_page_given_at_start_opens_once_the_main_screen_is_connected() {
+        let (mut app, _requests) = app();
+        app.insert_resource(OpenAtStart(Some(Page::KeyBindings)));
+        app.update();
+        assert!(
+            !app.world().resource::<EscapeMenu>().open,
+            "not connected yet"
+        );
+        app.world_mut().resource_mut::<ServerStatus>().connection = ready(None);
+        app.update();
+        let menu = app.world().resource::<EscapeMenu>();
+        assert_eq!((menu.open, menu.page), (true, Page::KeyBindings));
+        // Once: back through its pages and closed, it stays closed.
+        for _ in 0..3 {
+            press_escape(&mut app);
+        }
+        assert!(!app.world().resource::<EscapeMenu>().open);
+        app.update();
+        assert!(!app.world().resource::<EscapeMenu>().open);
+
+        // The friends' page: an account's, else Profile, which says why.
+        for (account, page) in [(Some("me"), Page::Friends), (None, Page::Profile)] {
+            let (mut fresh, _requests) = self::app();
+            fresh.insert_resource(OpenAtStart(Some(Page::Friends)));
+            fresh.world_mut().resource_mut::<ServerStatus>().connection = ready(account);
+            fresh.update();
+            let menu = fresh.world().resource::<EscapeMenu>();
+            assert_eq!((menu.open, menu.page), (true, page));
+        }
+        assert_eq!(Page::named("options"), Some(Page::GameOptions));
+        assert_eq!(Page::named("nowhere"), None);
+        for (name, page) in Page::NAMED {
+            assert_eq!(Page::named(name), Some(page));
+        }
     }
 
     fn press_escape(app: &mut App) {
@@ -869,8 +1605,24 @@ mod tests {
         });
     }
 
+    /// A game opened in the room, with the given status, this client holding its first seat or
+    /// only watching.
+    fn opened(app: &mut App, status: &str, seated: bool) {
+        watch_a_room(app);
+        let mut table = crate::table::Table::new(crate::net::tests::opened());
+        table.state.status = status.into();
+        for seat in &mut table.game.seats {
+            seat.yours = seated && seat.seat == 1;
+        }
+        app.world_mut().resource_mut::<WatchStatus>().table = Some(table);
+    }
+
     fn open(app: &App) -> bool {
         app.world().resource::<EscapeMenu>().open
+    }
+
+    fn page(app: &App) -> Page {
+        app.world().resource::<EscapeMenu>().page
     }
 
     fn choose(app: &mut App, action: MenuAction) {
@@ -880,6 +1632,34 @@ mod tests {
             .observe(on_item)
             .id();
         app.world_mut().trigger(Activate { entity: item });
+    }
+
+    /// What the menu shows, in order.
+    pub(crate) fn texts(app: &mut App) -> Vec<String> {
+        let mut found = Vec::new();
+        let world = app.world_mut();
+        let root = world
+            .query_filtered::<Entity, With<MenuCard>>()
+            .single(world)
+            .unwrap();
+        fn walk(world: &World, at: Entity, found: &mut Vec<String>) {
+            if world
+                .get::<Node>(at)
+                .is_some_and(|n| n.display == Display::None)
+            {
+                return;
+            }
+            if let Some(text) = world.get::<Text>(at) {
+                found.push(text.0.clone());
+            }
+            if let Some(children) = world.get::<Children>(at) {
+                for child in children.iter() {
+                    walk(world, child, found);
+                }
+            }
+        }
+        walk(world, root, &mut found);
+        found
     }
 
     #[test]
@@ -950,25 +1730,28 @@ mod tests {
         );
     }
 
+    pub(crate) fn ready(account: Option<&str>) -> Connection {
+        Connection::Ready(crate::net::session::Snapshot {
+            server: "http://127.0.0.1:8080".into(),
+            version: "1".into(),
+            api_version: "1.7.0".into(),
+            defs: vec![],
+            games: vec![],
+            own: vec![],
+            account: account.map(|handle| crate::net::session::Account {
+                handle: handle.into(),
+                display_name: String::new(),
+                must_change_password: false,
+            }),
+            session_ended: false,
+        })
+    }
+
     #[test]
     fn logout_ends_the_account_and_goes_to_the_login_screen() {
         let (mut app, requests) = app();
         watch_a_room(&mut app);
-        app.world_mut().resource_mut::<ServerStatus>().connection =
-            Connection::Ready(crate::net::session::Snapshot {
-                server: "http://127.0.0.1:8080".into(),
-                version: "1".into(),
-                api_version: "1.7.0".into(),
-                defs: vec![],
-                games: vec![],
-                own: vec![],
-                account: Some(crate::net::session::Account {
-                    handle: "ana".into(),
-                    display_name: String::new(),
-                    must_change_password: false,
-                }),
-                session_ended: false,
-            });
+        app.world_mut().resource_mut::<ServerStatus>().connection = ready(Some("ana"));
         requests.try_iter().count();
         choose(&mut app, MenuAction::Logout);
         assert_eq!(*app.world().resource::<Screen>(), Screen::Login);
@@ -996,7 +1779,6 @@ mod tests {
         let (mut app, requests) = app();
         press_escape(&mut app);
         choose(&mut app, MenuAction::Settings);
-        let page = |app: &App| app.world().resource::<EscapeMenu>().page;
         assert!(open(&app));
         assert_eq!(page(&app), Page::Settings);
 
@@ -1043,16 +1825,49 @@ mod tests {
         press_escape(&mut app);
         choose(&mut app, MenuAction::Settings);
         choose(&mut app, MenuAction::Graphics);
-        let page = |app: &App| app.world().resource::<EscapeMenu>().page;
         assert_eq!(page(&app), Page::Graphics);
         press_escape(&mut app);
         assert!(open(&app));
         assert_eq!(page(&app), Page::Settings, "back a page");
         choose(&mut app, MenuAction::Graphics);
-        choose(&mut app, MenuAction::Settings);
+        choose(&mut app, MenuAction::Back);
         assert_eq!(page(&app), Page::Settings, "the page's Back");
         press_escape(&mut app);
         assert_eq!(page(&app), Page::Menu);
+    }
+
+    /// Each page opens from the one before it, and Esc goes back through them, a page at a time,
+    /// to the menu's first, then closes it.
+    #[test]
+    fn every_page_opens_and_esc_goes_back_through_it() {
+        let (mut app, _requests) = drawn();
+        let pages = [
+            (
+                vec![MenuAction::Settings, MenuAction::KeyBindings],
+                Page::KeyBindings,
+            ),
+            (vec![MenuAction::GameOptions], Page::GameOptions),
+            (
+                vec![MenuAction::Profile, MenuAction::Friends],
+                Page::Friends,
+            ),
+        ];
+        for (path, at) in pages {
+            press_escape(&mut app);
+            assert!(open(&app));
+            for action in path {
+                choose(&mut app, action);
+            }
+            app.update();
+            assert_eq!(page(&app), at);
+            let mut back = Vec::new();
+            while open(&app) {
+                back.push(page(&app));
+                press_escape(&mut app);
+            }
+            let expected: Vec<Page> = std::iter::successors(Some(at), |p| p.back()).collect();
+            assert_eq!(back, expected, "back from {at:?}");
+        }
     }
 
     #[test]
@@ -1234,25 +2049,26 @@ mod tests {
 
     #[test]
     fn what_is_greyed_in_a_game_and_on_the_main_screen() {
-        let greyed = |in_game| -> Vec<&str> {
-            items(in_game)
+        let greyed = |in_game, resign| -> Vec<&str> {
+            items(in_game, resign)
                 .iter()
                 .filter(|(_, a)| a.is_none())
                 .map(|(n, _)| *n)
                 .collect()
         };
-        assert_eq!(greyed(true), ["Game Options", "Profile"]);
-        assert_eq!(greyed(false), ["Main Menu", "Game Options", "Profile"]);
-        assert!(items(false).iter().any(|(n, _)| *n == "Logout"));
+        assert_eq!(greyed(true, true), Vec::<&str>::new());
+        assert_eq!(
+            greyed(true, false),
+            ["Resign"],
+            "watching, or the game over"
+        );
+        assert_eq!(greyed(false, false), ["Main Menu", "Resign"]);
+        assert!(items(false, false).iter().any(|(n, _)| *n == "Logout"));
     }
 
     #[test]
     fn the_menu_ends_with_the_version() {
-        let (mut app, _requests) = app();
-        app.insert_resource(UiFonts::for_test())
-            .add_systems(Startup, spawn_menu)
-            .add_systems(Update, show.after(toggle_on_escape));
-        app.update();
+        let (mut app, _requests) = drawn();
         assert!(crate::version::shown_in(app.world_mut()).is_empty());
         press_escape(&mut app);
         app.update();
@@ -1260,5 +2076,337 @@ mod tests {
             crate::version::shown_in(app.world_mut()),
             [crate::version::SHOWN]
         );
+    }
+
+    /// In a game the menu is headed by its name and room code, with *Copy*; not on the main
+    /// screen.
+    #[test]
+    fn the_room_code_heads_the_menu_in_a_game_and_is_copied() {
+        let (mut app, _requests) = drawn();
+        press_escape(&mut app);
+        let shown = texts(&mut app);
+        assert_eq!(shown.first().map(String::as_str), Some("Menu"));
+        assert!(!shown.iter().any(|t| t.starts_with("Room ")), "{shown:?}");
+        press_escape(&mut app);
+
+        opened(&mut app, "active", true);
+        press_escape(&mut app);
+        let shown = texts(&mut app);
+        let table = app.world().resource::<WatchStatus>().table.clone().unwrap();
+        assert_eq!(shown[0], table.info.name);
+        assert_eq!(shown[1], room_line(&table.room_code));
+        assert_eq!(shown[2], "Copy");
+        assert_eq!(room_line("ABC123"), "Room ABC123");
+
+        // No clipboard here (a test never touches the desktop's): nothing is said to be copied.
+        choose(&mut app, MenuAction::CopyRoom);
+        app.update();
+        assert!(!app.world().resource::<EscapeMenu>().copied);
+        assert_eq!(texts(&mut app)[2], "Copy");
+        // Once copied, it says so until the menu changes page.
+        app.world_mut().resource_mut::<EscapeMenu>().copied = true;
+        app.update();
+        assert_eq!(texts(&mut app)[2], "Copied");
+        choose(&mut app, MenuAction::Settings);
+        assert!(!app.world().resource::<EscapeMenu>().copied);
+    }
+
+    /// *Resign* asks first; *Keep playing* takes it back, and the second *Resign* sends it. The
+    /// menu closes once the game has ended.
+    #[test]
+    fn resign_asks_first_then_sends_and_the_menu_closes_on_the_end() {
+        let (mut app, requests) = drawn();
+        opened(&mut app, "active", true);
+        press_escape(&mut app);
+        assert!(texts(&mut app).contains(&"Resign".to_string()));
+        requests.try_iter().count();
+
+        choose(&mut app, MenuAction::Resign);
+        app.update();
+        assert_eq!(
+            app.world().resource::<WatchStatus>().resign,
+            Resign::Confirming
+        );
+        assert!(texts(&mut app).contains(&"Give up the game?".to_string()));
+        assert!(texts(&mut app).contains(&"Keep playing".to_string()));
+        assert_eq!(requests.try_iter().count(), 0, "nothing sent yet");
+        choose(&mut app, MenuAction::KeepPlaying);
+        app.update();
+        assert_eq!(app.world().resource::<WatchStatus>().resign, Resign::No);
+
+        choose(&mut app, MenuAction::Resign);
+        choose(&mut app, MenuAction::Resign);
+        app.update();
+        let asked: Vec<Request> = requests.try_iter().collect();
+        assert!(
+            matches!(&asked[..], [Request::Resign { player_name, .. }] if !player_name.is_empty()),
+            "{asked:?}"
+        );
+        assert!(open(&app), "open while it is on its way");
+        assert!(texts(&mut app).contains(&"Resigning…".to_string()));
+
+        let mut watching = app.world_mut().resource_mut::<WatchStatus>();
+        watching.table.as_mut().unwrap().state.status = "finished".into();
+        app.update();
+        assert!(!open(&app), "closed on the game's end");
+    }
+
+    /// Greyed where there is no seat to resign: watching, or the game over.
+    #[test]
+    fn resign_is_greyed_without_a_seat_in_a_game_being_played() {
+        for (status, seated) in [("active", false), ("finished", true)] {
+            let (mut app, requests) = drawn();
+            opened(&mut app, status, seated);
+            requests.try_iter().count();
+            choose(&mut app, MenuAction::Resign);
+            assert_eq!(app.world().resource::<WatchStatus>().resign, Resign::No);
+            assert_eq!(requests.try_iter().count(), 0);
+            assert!(!may_resign(app.world().resource::<WatchStatus>()));
+        }
+    }
+
+    fn with_options(app: &mut App) {
+        app.init_resource::<Environments>()
+            .insert_resource(Chosen(environment::DEFAULT.into()))
+            .init_resource::<Own>()
+            .init_resource::<BoardWood>()
+            .init_resource::<ShowCoordinates>()
+            .init_resource::<ShowLegalMoves>();
+    }
+
+    /// *Game Options*' rows change the place, kept for the next run (or left to the game again),
+    /// the board's wood and what the table shows, and say so at once.
+    #[test]
+    fn game_options_change_the_place_the_wood_and_what_the_table_shows() {
+        let (mut app, requests) = drawn();
+        with_options(&mut app);
+        app.world_mut().resource_mut::<Environments>().0 = vec![
+            Environment {
+                id: environment::DEFAULT.into(),
+                name: "Table".into(),
+                ..Environment::default()
+            },
+            Environment {
+                id: "garden".into(),
+                name: "Garden".into(),
+                ..Environment::default()
+            },
+        ];
+        press_escape(&mut app);
+        choose(&mut app, MenuAction::GameOptions);
+        app.update();
+        let shown = texts(&mut app);
+        for row in [
+            "As the game suggests",
+            "Table",
+            "Garden",
+            "Teak",
+            "Walnut",
+            "Cherry",
+            "Coordinates (C): Off",
+            "Legal moves (L): Off",
+        ] {
+            assert!(shown.contains(&row.to_string()), "{row} in {shown:?}");
+        }
+        requests.try_iter().count();
+
+        choose(&mut app, MenuAction::Place(Some("garden".into())));
+        choose(&mut app, MenuAction::Wood("cherry"));
+        choose(&mut app, MenuAction::Toggle(Toggle::Coordinates));
+        choose(&mut app, MenuAction::Toggle(Toggle::LegalMoves));
+        app.update();
+        let world = app.world();
+        assert_eq!(world.resource::<Chosen>().0, "garden");
+        assert_eq!(world.resource::<Own>().0.as_deref(), Some("garden"));
+        assert_eq!(world.resource::<BoardWood>().0, "cherry");
+        assert!(world.resource::<ShowCoordinates>().0);
+        assert!(world.resource::<ShowLegalMoves>().0);
+        assert!(open(&app), "still open to choose more");
+        let shown = texts(&mut app);
+        assert!(
+            shown.contains(&"Coordinates (C): On".to_string()),
+            "{shown:?}"
+        );
+
+        choose(&mut app, MenuAction::Place(None));
+        assert_eq!(app.world().resource::<Own>().0, None);
+        let asked: Vec<Request> = requests.try_iter().collect();
+        assert_eq!(
+            asked,
+            [
+                Request::RememberEnvironment(Some("garden".into())),
+                Request::RememberEnvironment(None),
+            ],
+            "the place is kept; the wood and the toggles are for the run"
+        );
+    }
+
+    /// *Profile* says who plays; *Friends* opens for an account, and is greyed for a guest.
+    #[test]
+    fn profile_leads_an_account_to_its_friends_and_greys_them_for_a_guest() {
+        let (mut app, _requests) = drawn();
+        app.init_resource::<Friends>()
+            .init_resource::<TalkSummary>();
+        app.world_mut().resource_mut::<ServerStatus>().connection = ready(None);
+        press_escape(&mut app);
+        choose(&mut app, MenuAction::Profile);
+        app.update();
+        let shown = texts(&mut app);
+        assert!(
+            shown.contains(&"Playing as a guest".to_string()),
+            "{shown:?}"
+        );
+        let friends_item = app
+            .world_mut()
+            .query::<&Action>()
+            .iter(app.world())
+            .any(|a| *a == Action::Menu(MenuAction::Friends));
+        assert!(!friends_item, "greyed: nothing to click");
+        assert!(shown.contains(&"Friends".to_string()));
+
+        app.world_mut().resource_mut::<ServerStatus>().connection = ready(Some("ana"));
+        app.update();
+        let shown = texts(&mut app);
+        assert!(shown.contains(&"Signed in as ana".to_string()), "{shown:?}");
+        let friends_item = app
+            .world_mut()
+            .query::<&Action>()
+            .iter(app.world())
+            .any(|a| *a == Action::Menu(MenuAction::Friends));
+        assert!(friends_item);
+        choose(&mut app, MenuAction::Friends);
+        app.update();
+        assert_eq!(page(&app), Page::Friends);
+        let shown = texts(&mut app);
+        assert_eq!(shown.first().map(String::as_str), Some("Friends"));
+        assert_eq!(shown.last().map(String::as_str), Some("Back"));
+    }
+
+    #[test]
+    fn the_key_bindings_page_lists_every_group() {
+        let (mut app, _requests) = drawn();
+        press_escape(&mut app);
+        choose(&mut app, MenuAction::Settings);
+        choose(&mut app, MenuAction::KeyBindings);
+        app.update();
+        let shown = texts(&mut app);
+        for group in key_bindings::GROUPS {
+            assert!(shown.contains(&group.name.to_string()), "{}", group.name);
+            for binding in group.bindings {
+                assert!(shown.contains(&binding.keys.to_string()), "{binding:?}");
+            }
+        }
+        assert!(
+            !shown.contains(&key_bindings::CONTROLLERS.name.to_string()),
+            "the controllers only in a headset"
+        );
+        let world = app.world_mut();
+        let width = world
+            .query_filtered::<&Node, With<MenuCard>>()
+            .single(world)
+            .map(|n| (n.width, n.max_width))
+            .ok();
+        assert_eq!(
+            width,
+            Some((px(Page::KeyBindings.width()), percent(100))),
+            "never wider than the window"
+        );
+        // In two columns, the first's groups and then the second's, whole.
+        let columns: Vec<Entity> = world
+            .query_filtered::<Entity, With<BindingsColumn>>()
+            .iter(world)
+            .collect();
+        assert_eq!(columns.len(), 2);
+        let headings = |world: &World, column: Entity| -> Vec<String> {
+            world
+                .get::<Children>(column)
+                .into_iter()
+                .flat_map(|c| c.iter())
+                .filter_map(|e| world.get::<Text>(e).map(|t| t.0.clone()))
+                .collect()
+        };
+        let mut both: Vec<Vec<String>> = columns.iter().map(|&c| headings(world, c)).collect();
+        both.sort_by_key(|names| {
+            key_bindings::GROUPS
+                .iter()
+                .position(|g| names.first() == Some(&g.name.to_string()))
+        });
+        let (first, second) = key_bindings::GROUPS.split_at(key_bindings::FIRST_COLUMN);
+        let names = |groups: &[key_bindings::Group]| -> Vec<String> {
+            groups.iter().map(|g| g.name.to_string()).collect()
+        };
+        assert_eq!(both, [names(first), names(second)]);
+    }
+
+    #[test]
+    fn every_page_but_the_first_has_its_back_under_what_scrolls() {
+        let (mut app, _requests) = drawn();
+        press_escape(&mut app);
+        let foot = |app: &mut App| -> Vec<String> {
+            let world = app.world_mut();
+            let foot = world
+                .query_filtered::<Entity, With<MenuFoot>>()
+                .single(world)
+                .unwrap();
+            world
+                .get::<Children>(foot)
+                .into_iter()
+                .flat_map(|c| c.iter())
+                .flat_map(|item| {
+                    world
+                        .get::<Children>(item)
+                        .into_iter()
+                        .flat_map(|c| c.iter())
+                        .filter_map(|e| world.get::<Text>(e).map(|t| t.0.clone()))
+                        .collect::<Vec<_>>()
+                })
+                .collect()
+        };
+        assert_eq!(foot(&mut app), Vec::<String>::new(), "the menu has none");
+        for (path, at) in [
+            (vec![MenuAction::Settings], Page::Settings),
+            (
+                vec![MenuAction::Settings, MenuAction::Graphics],
+                Page::Graphics,
+            ),
+            (
+                vec![MenuAction::Settings, MenuAction::KeyBindings],
+                Page::KeyBindings,
+            ),
+            (vec![MenuAction::GameOptions], Page::GameOptions),
+            (vec![MenuAction::Profile], Page::Profile),
+        ] {
+            app.world_mut()
+                .resource_mut::<EscapeMenu>()
+                .open_at(Page::Menu);
+            for action in path {
+                choose(&mut app, action);
+            }
+            app.update();
+            assert_eq!(page(&app), at, "{at:?}");
+            assert_eq!(foot(&mut app), ["Back"], "{at:?}");
+            let shown = texts(&mut app);
+            assert_eq!(
+                shown.iter().filter(|t| *t == "Back").count(),
+                1,
+                "{at:?}: one Back"
+            );
+        }
+        // The friends' page scrolls its own list: the heading above it keeps its room.
+        let shrink = |app: &mut App| {
+            let world = app.world_mut();
+            world
+                .query_filtered::<&Node, With<MenuItems>>()
+                .single(world)
+                .map(|n| n.flex_shrink)
+                .ok()
+        };
+        assert_eq!(shrink(&mut app), Some(1.0));
+        app.world_mut()
+            .resource_mut::<EscapeMenu>()
+            .open_at(Page::Friends);
+        app.update();
+        assert_eq!(foot(&mut app), ["Back"]);
+        assert_eq!(shrink(&mut app), Some(0.0));
     }
 }

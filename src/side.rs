@@ -1,14 +1,13 @@
-//! The column on the right of the window: the friends panel (`friends.rs`), and under it the
-//! panel of the game being watched that is open (the chat, `chat.rs`, or the moves,
-//! `history.rs`). Each takes the room it
-//! needs, so a ringing call pushes the one below down rather than covering it. One of them is
-//! open at a time: opening one closes the others.
+//! The column on the right of the window: the status board at its head while one shows
+//! (`status_board.rs`), and under it the panel of the game being watched that is open (the chat,
+//! `chat.rs`, or the moves, `history.rs`). One of those is open at a time: opening one closes
+//! the other. What stands along the window's bottom keeps clear of it (`clear_of`). The friends
+//! are the escape menu's (`friends.rs`), and their notices stand to its left.
 
 use bevy::picking::Pickable;
 use bevy::prelude::*;
 
 use crate::chat::GameChat;
-use crate::friends::Friends;
 use crate::net::LookBack;
 
 pub struct SidePlugin;
@@ -27,6 +26,20 @@ pub struct SideColumn;
 /// How wide the column is, but while a status board wider than it heads it (`status_board.rs`).
 pub const WIDTH: f32 = 300.0;
 
+/// How far the column stands from the window's right edge.
+pub const RIGHT: f32 = 16.0;
+
+/// How far from the window's right edge what stands along the bottom (the hand, the panel of
+/// actions) keeps, to stay clear of the column (`column`: its laid out size, if it has one yet)
+/// with a gap, whatever the column shows.
+pub fn clear_of(column: Option<&ComputedNode>) -> f32 {
+    let width = column
+        .map(|c| c.size().x * c.inverse_scale_factor())
+        .filter(|w| *w > 0.0)
+        .unwrap_or(WIDTH);
+    RIGHT + width + 8.0
+}
+
 fn spawn_column(mut commands: Commands) {
     commands.spawn((
         SideColumn,
@@ -35,10 +48,10 @@ fn spawn_column(mut commands: Commands) {
         Pickable::IGNORE,
         Node {
             position_type: PositionType::Absolute,
-            right: px(16),
+            right: px(RIGHT),
             // Below the frame rate.
             top: px(40),
-            // Above the rows of buttons at the bottom right.
+            // Above what stands along the bottom.
             bottom: px(130),
             width: px(WIDTH),
             flex_direction: FlexDirection::Column,
@@ -48,29 +61,25 @@ fn spawn_column(mut commands: Commands) {
     ));
 }
 
-/// The panel opened last closes the others.
+/// The panel opened last closes the other.
 pub fn one_at_a_time(
-    mut friends: ResMut<Friends>,
     mut chat: ResMut<GameChat>,
     mut history: ResMut<LookBack>,
-    mut were: Local<[bool; 3]>,
+    mut were: Local<[bool; 2]>,
 ) {
-    let open = [friends.open, chat.open, history.open];
+    let open = [chat.open, history.open];
     // The one opened just now; of those that were open, or opened together, the last.
-    let stays = (0..3)
+    let stays = (0..2)
         .rev()
         .find(|i| open[*i] && !were[*i])
-        .or_else(|| (0..3).rev().find(|i| open[*i]));
-    if friends.open && stays != Some(0) {
-        friends.open = false;
-    }
-    if chat.open && stays != Some(1) {
+        .or_else(|| (0..2).rev().find(|i| open[*i]));
+    if chat.open && stays != Some(0) {
         chat.open = false;
     }
-    if history.open && stays != Some(2) {
+    if history.open && stays != Some(1) {
         history.open = false;
     }
-    *were = [friends.open, chat.open, history.open];
+    *were = [chat.open, history.open];
 }
 
 #[cfg(test)]
@@ -78,32 +87,36 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_panel_opened_last_closes_the_others() {
+    fn the_panel_opened_last_closes_the_other() {
         let mut app = App::new();
-        app.init_resource::<Friends>()
-            .init_resource::<GameChat>()
+        app.init_resource::<GameChat>()
             .init_resource::<LookBack>()
             .add_systems(Update, one_at_a_time);
         let open = |app: &App| {
             (
-                app.world().resource::<Friends>().open,
                 app.world().resource::<GameChat>().open,
                 app.world().resource::<LookBack>().open,
             )
         };
-        app.world_mut().resource_mut::<Friends>().open = true;
-        app.update();
         app.world_mut().resource_mut::<GameChat>().open = true;
         app.update();
-        assert_eq!(open(&app), (false, true, false));
-        app.world_mut().resource_mut::<Friends>().open = true;
-        app.update();
-        assert_eq!(open(&app), (true, false, false));
+        assert_eq!(open(&app), (true, false));
         app.world_mut().resource_mut::<LookBack>().open = true;
         app.update();
-        assert_eq!(open(&app), (false, false, true));
+        assert_eq!(open(&app), (false, true));
         app.world_mut().resource_mut::<GameChat>().open = true;
         app.update();
-        assert_eq!(open(&app), (false, true, false));
+        assert_eq!(open(&app), (true, false));
+    }
+
+    #[test]
+    fn what_stands_along_the_bottom_keeps_clear_of_the_column() {
+        assert_eq!(clear_of(None), RIGHT + WIDTH + 8.0);
+        let wide = ComputedNode {
+            size: Vec2::new(680.0, 900.0),
+            inverse_scale_factor: 0.5,
+            ..default()
+        };
+        assert_eq!(clear_of(Some(&wide)), RIGHT + 340.0 + 8.0);
     }
 }

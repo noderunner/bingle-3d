@@ -1,5 +1,5 @@
 //! Direct messages between friends: what was said with one, in a panel of its own under the
-//! friends panel (Bingle's ADRs 0168 and 0169). The server keeps them for days and a friend who is
+//! friends panel, on the escape menu's friends' page (Bingle's ADRs 0168 and 0169). The server keeps them for days and a friend who is
 //! away finds them later, so a conversation is read from the server when it is opened, and again
 //! when the account's socket (`/ws-dm`) has opened again with one open.
 //!
@@ -13,8 +13,8 @@
 //! friend, which could not be opened here.
 //!
 //! Each conversation is a chat's [`Log`], and the list and field are the game chat's (`chat.rs`).
-//! [`TalkSummary`] is what the friends panel shows of them, changed only when that differs, so a
-//! message redraws neither that panel nor the main screen. Everything is one account's on one
+//! [`TalkSummary`] is what the friends panel and its notice show of them, changed only when that
+//! differs, so a message redraws neither those nor the main screen. Everything is one account's on one
 //! server: forgotten when either changes, kept while connecting again, never on disk.
 //!
 //! Names and messages are other people's words: cleaned as they arrive, drawn as plain text, never
@@ -33,12 +33,12 @@ use bevy::window::PrimaryWindow;
 
 use crate::browser::{Action, button, buttons, colors, line};
 use crate::chat::{Log, SaidLine, clean, draw_line, field, lines_to_draw, list};
+use crate::escape_menu::FriendsPage;
 use crate::fonts::UiFonts;
 use crate::friends::{FriendAction, Friends};
 use crate::net::api::{ChatLine, DirectMessage, DirectRead, DirectThread, FriendsList};
 use crate::net::session::Problem;
 use crate::net::{Connection, Net, RETRY_AFTER, Request, ServerStatus, WatchStatus};
-use crate::side::SideColumn;
 use crate::vr_panels::InHeadset;
 
 /// How often a count that could not be read is asked again before the socket opens again.
@@ -57,7 +57,7 @@ impl Plugin for DirectMessagesPlugin {
         app.init_resource::<DirectMessages>()
             .init_resource::<TalkSummary>()
             .insert_resource(TalkOnStart(self.talk.clone()))
-            // After the friends panel: the column's children stand in the order they came.
+            // After the friends panel: the page's children stand in the order they came.
             .add_systems(Startup, spawn_panel.after(crate::friends::spawn_panel))
             .add_observer(on_action)
             .add_systems(
@@ -73,7 +73,7 @@ impl Plugin for DirectMessagesPlugin {
                     summarize,
                 )
                     .chain()
-                    .after(crate::side::one_at_a_time)
+                    .after(crate::friends::follow_menu)
                     .before(crate::friends::rebuild),
             )
             .add_systems(Last, keep_typed);
@@ -520,22 +520,19 @@ struct Notice;
 #[derive(Component)]
 struct WriteField(String);
 
-fn spawn_panel(mut commands: Commands, column: Single<Entity, With<SideColumn>>) {
-    commands.entity(*column).with_child((
+fn spawn_panel(mut commands: Commands, page: Single<Entity, With<FriendsPage>>) {
+    commands.entity(*page).with_child((
         TalkPanel,
         Node {
             display: Display::None,
             flex_direction: FlexDirection::Column,
             height: px(400),
-            // The room the panel above leaves it.
+            // The room the panel above and the menu's edges leave it.
             min_height: px(0),
             flex_shrink: 1.0,
-            padding: UiRect::all(px(12)),
             row_gap: px(6),
-            border_radius: BorderRadius::all(px(10)),
             ..default()
         },
-        BackgroundColor(colors::PANEL),
         TabGroup::new(2),
     ));
 }
@@ -727,6 +724,7 @@ fn draw_foot(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::escape_menu::{EscapeMenu, Page};
     use crate::net::api::Friend;
     use crate::net::session::{Account, Snapshot};
     use std::sync::mpsc::Receiver;
@@ -799,8 +797,8 @@ mod tests {
         friends: usize,
     }
 
-    /// An app signed in as @me (address "me"), with the friends bo and cy, the panel open, its
-    /// window focused, and what it asked for.
+    /// An app signed in as @me (address "me"), with the friends bo and cy, the menu open at the
+    /// friends' page, its window focused, and what it asked for.
     fn app() -> (App, Receiver<Request>) {
         let (net, requests) = Net::for_test();
         let mut app = App::new();
@@ -820,10 +818,10 @@ mod tests {
             .init_resource::<InHeadset>()
             .init_resource::<InputFocus>()
             .init_resource::<Redrawn>()
+            .init_resource::<EscapeMenu>()
             .add_plugins(MinimalPlugins)
             .add_plugins((
-                crate::side::SidePlugin,
-                crate::friends::FriendsPlugin { open: true },
+                crate::friends::FriendsPlugin,
                 DirectMessagesPlugin { talk: None },
             ))
             .add_systems(
@@ -833,9 +831,11 @@ mod tests {
                     n.friends += usize::from(friends.is_changed());
                 },
             );
-        let mut panel = app.world_mut().resource_mut::<Friends>();
-        panel.list = Some(friends(&["bo", "cy"]));
-        panel.open = true;
+        app.world_mut().resource_mut::<Friends>().list = Some(friends(&["bo", "cy"]));
+        app.world_mut()
+            .resource_mut::<EscapeMenu>()
+            .open_at(Page::Friends);
+        app.world_mut().spawn((Node::default(), FriendsPage));
         app.world_mut().spawn((
             PrimaryWindow,
             Window {
@@ -1061,12 +1061,14 @@ mod tests {
         with(&mut app, |d, _| d.received(message(7, "me", "bo")));
         app.update();
         assert_eq!(asked(&requests), [], "one's own is nothing to read");
-        // The panel closes: it counts, and is read once it opens again.
-        app.world_mut().resource_mut::<Friends>().open = false;
+        // The menu closes: it counts, and is read once the page opens again.
+        app.world_mut().resource_mut::<EscapeMenu>().open = false;
         with(&mut app, |d, _| d.received(message(8, "bo", "me")));
         app.update();
         assert_eq!((unread(&app, "bo"), asked(&requests)), (1, vec![]));
-        app.world_mut().resource_mut::<Friends>().open = true;
+        app.world_mut()
+            .resource_mut::<EscapeMenu>()
+            .open_at(Page::Friends);
         app.update();
         assert_eq!(asked(&requests), [mark("bo", 8)]);
     }

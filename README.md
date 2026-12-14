@@ -73,8 +73,10 @@ cargo clippy --all-targets -- -D warnings   # as CI runs it
 ```
 
 Right-drag (or the arrow keys) orbits the camera, middle-drag or Shift with right-drag (or W, A,
-S, D) pans it across the table, and the wheel zooms (or scrolls the panel, over it). C (or the
-*Coordinates* button) shows the board's coordinates, engraved along its edges. F5 connects again.
+S, D) pans it across the table, and the wheel zooms (or scrolls the panel, over it). C (or
+*Coordinates* in the escape menu's *Game Options*) shows the board's coordinates, engraved along
+its edges. F5 connects again. Every key and gesture is listed in the escape menu, *Settings*,
+*Key Bindings*.
 
 The client starts on a login screen: the server's address, with a light beside it once it has
 been checked (when you leave the field, or press Enter): green when the client can use the
@@ -91,12 +93,15 @@ of *New* (a card for each game, with a picture of the game in play that the clie
 the server's sample position, marks such as *Beta* or *Prototype*, and how many play it; click
 one to set it up) or *Active* (the games being played or waiting for
 players). Esc opens a menu, on the main screen or in a game: *Resume*, *Main Menu* (back to the
-main screen from a game; the game goes on), *Logout*, *Quit* (to the desktop), and *Settings*,
-*Game Options* and *Profile*, not built yet.
+main screen from a game; the game goes on), *Settings*, *Game Options* (where the table stands,
+the board's wood, the coordinates and the legal moves lit), *Profile* (who you are playing as,
+and your friends), *Resign* (in a game you play, asked once more), *Logout* and *Quit* (to the
+desktop). In a game it is headed by the game's name and its room code, which *Copy* puts on the
+clipboard. Esc goes back a page at a time.
 
 *Play a bot* on a game in the list starts a game in which you have the first seat and the server's
 strongest bot the others. When it is your move, a see-through stone follows the pointer where a
-click would be taken (L, or *Legal moves*, also lights every such place): click one, and the
+click would be taken (L, or *Legal moves* in *Game Options*, also lights every such place): click one, and the
 stone is shown there; click it again, press Enter or choose *Play* to play it, or right-click
 or press Backspace (or *Back*) to take it back, one click at a time. A piece that moves is
 picked up with a click and hovers over its space, the places it may go lit; a click on one
@@ -119,7 +124,8 @@ who joins later, or one of the server's bots), and the time (no clock, a game cl
 counts down. *Join* on a game in the list
 that is waiting for players takes a free seat in it. Your name is `name` in `config.toml`
 ("Player" by default); if somebody at the table already has it, you join as "Player 2". *Resign*
-gives up a game you are playing, after asking once more.
+(on the game's panel, or in the escape menu) gives up a game you are playing, after asking once
+more.
 
 The games being played are read again every few seconds while the list is open. *Only with a free
 seat* narrows it to games you could join, and *Find games* on a game to that game in every size.
@@ -135,7 +141,9 @@ cargo run -- --host hex-7                  # a new game of Hex (7×7), waiting f
 cargo run -- --join 7ZKMXP                 # a free seat in this room's game (or watch it)
 cargo run -- --new-game hex-7              # the form that sets up a new game of Hex (7×7)
 cargo run -- --sign-in                     # the login screen, even with auto-login on
-cargo run -- --friends                     # the friends panel open (signed in)
+cargo run -- --menu keys                   # the menu open at a page: menu, settings, graphics,
+                                           # keys, options, profile or friends
+cargo run -- --friends                     # the menu open at Profile, Friends (signed in)
 cargo run -- --talk ana                    # the conversation with the friend @ana
 ```
 
@@ -147,12 +155,12 @@ start.
 *Chat* on the game's panel, or T, opens the game's chat on the right, for players and for those
 who watch: what was said before, what is said now, and a line to write (Enter sends; Esc or a
 click on the table gives the keys back to the game). Closed, the button counts the messages not
-read. It shares its place with the friends panel: opening one closes the other. `--chat` opens it
+read. It shares its place with the moves: opening one closes the other. `--chat` opens it
 with the game. Letters the client's font lacks (emoji, Arabic, Chinese) are empty boxes, and there
 is no chat in a headset yet.
 
-*Write* beside a friend on the friends panel opens what you have said to each other, and a line to
-write. A friend who is away finds it later. The panel counts what you have not read, as the web page
+*Write* beside a friend on the friends page opens what you have said to each other, and a line to
+write. A friend who is away finds it later. What you have not read is counted, as the web page
 does: reading it in one clears it in the other. The latest 200 messages are shown.
 
 *History* on the game's panel, or H, lists the game's moves on the right, in place of the chat. A
@@ -171,8 +179,9 @@ field. `--global-chat` opens the tab. It is plain text, as the game's chat is, a
 emoji picker, translation or headset panel yet.
 
 Signed in, *Call* beside a friend who is online rings them, in the client or on Bingle's web page;
-the call shows at the top of the friends panel, with *Answer* and *Decline* when somebody rings
-you, and *Mute* and *Hang up* while you talk. It uses your default microphone and speaker. What
+the call shows in a small notice at the top right of the window (and at the top of the friends
+page), with *Answer* and *Decline* when somebody rings you, and *Mute* and *Hang up* while you
+talk. It uses your default microphone and speaker. What
 your microphone picks up of the speaker is taken out (echo cancellation, as a browser does, with
 the background noise lowered and the level evened out), so speakers work; it takes a few seconds
 to settle at the start of a call. `--voice-check` tries them: for ten seconds you
@@ -195,8 +204,8 @@ cargo run -- --host hex-7 --voice --relay-only   # the same call, only through t
 Any game is drawn from what the server says about it: a hex board's cells as hexagons, a grid's
 as squares, cut into one slab of wood on a felt table, lit by a real room's light; pieces as
 stones in their seat's color, and the edges a seat must connect (its `goals`) with the board's
-rim stained and the cells along them shaded in its color. The buttons at the bottom right
-choose the board's wood: teak, walnut or cherry.
+rim stained and the cells along them shaded in its color. *Game Options* in the escape menu
+chooses the board's wood: teak, walnut or cherry.
 A game may have a look of its own (`assets/appearance/`): Hex is played with slate and
 clamshell stones, and Go, Gomoku, Pente and Meridians with the same stones on the points where
 the board's lines cross, each player's in a wooden bowl beside the board. Tak has its blocks,
@@ -220,8 +229,8 @@ overlay (commercial games, marked `private`) are shown only when the client has 
 server offers, or one in the private folder.
 
 Where the table stands is yours to choose, and nobody else's business: the server knows nothing
-of it, and each player at a table may be sitting somewhere else. *Place*, at the bottom right,
-chooses between the plain *Table*, the *Garden*: a platform of tatami among raked gravel,
+of it, and each player at a table may be sitting somewhere else. *Place*, in the escape menu's
+*Game Options*, chooses between the plain *Table*, the *Garden*: a platform of tatami among raked gravel,
 rocks on moss, a pond and a maple in autumn, with a cushion for each seat of the game, and the
 *Sanctum*: a vaulted stone room at night, the board under a ring of candles, mist on the floor
 and moonlight through a high window. The choice is kept (`environment` in `config.toml`);
@@ -461,9 +470,10 @@ name = "Ana"    # the name you sit at a table under ("Player" if not set)
 - **Logging in** to an account (on the login screen, or *Sign in* under the server's status) keeps the session in
   `keys.toml` too, so the client stays signed in between runs until *Sign out* or *Logout*. Your games as a
   guest on that server become the account's. Accounts are made on the server's web page.
-  Signed in, the *Friends* panel on the right lists your friends and who of them is online,
-  requests, and invitations to games, and *Write* opens a conversation with a friend; your
-  friends see you online while the client runs.
+  Signed in, the escape menu's *Profile*, *Friends* lists your friends and who of them is online,
+  requests, and invitations to games, and *Write* opens a conversation with a friend; a small
+  notice at the top right of the window says when something waits there. Your friends see you
+  online while the client runs.
 - `BINGLE3D_CONFIG_DIR` points the client at another directory, to keep a development setup apart.
 - <a id="a-servers-setup-file"></a>**A server's setup file** (`bingle-3d-setup.toml`, from the
   menu on the server's logo; Bingle's

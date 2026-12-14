@@ -1,6 +1,6 @@
 //! The status board: the seats at the table and what each has, in a panel of its own, for a game
 //! whose look has `[status]` (appearance format 46). It stands at the top of the column on the
-//! right (`side.rs`), the chat, the moves and the friends opening under it, and the game's panel
+//! right (`side.rs`), the chat and the moves opening under it, and the game's panel
 //! on the left then leaves its seats' lines out (`shows`): it keeps what the turn asks, the
 //! choices and the buttons. The board has none: a click on a plaque opens the seat's card beside
 //! it (`game_panel::seat_card`), and the pointer over a value says it on the card of words.
@@ -1032,19 +1032,16 @@ fn spawn_board(mut commands: Commands, column: Option<Single<Entity, With<SideCo
     ));
 }
 
-/// Whether a panel is open under the board in the column: the friends', the chat's or the
-/// moves'.
+/// Whether a panel is open under the board in the column: the chat's or the moves'.
 fn panel_under(
-    friends: Option<Res<crate::friends::Friends>>,
     chat: Option<Res<crate::chat::GameChat>>,
     moves: Option<Res<crate::net::LookBack>>,
 ) -> bool {
-    friends.is_some_and(|f| f.open) || chat.is_some_and(|c| c.open) || moves.is_some_and(|m| m.open)
+    chat.is_some_and(|c| c.open) || moves.is_some_and(|m| m.open)
 }
 
 /// The panels of the column under the board, whose being open makes it compact.
 type Under<'w> = (
-    Option<Res<'w, crate::friends::Friends>>,
     Option<Res<'w, crate::chat::GameChat>>,
     Option<Res<'w, crate::net::LookBack>>,
 );
@@ -1061,7 +1058,7 @@ fn read(
     mut last: Local<Option<(f32, bool)>>,
 ) {
     let height = windows.single().map_or(1080.0, |w| w.height());
-    let open = panel_under(under.0, under.1, under.2);
+    let open = panel_under(under.0, under.1);
     let window_changed = *last != Some((height, open));
     *last = Some((height, open));
     let looks_changed = appearances.as_ref().is_some_and(|a| a.is_changed());
