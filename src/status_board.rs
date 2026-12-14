@@ -15,7 +15,7 @@
 //! counter's label for its icon.
 //!
 //! **Life**: the plaque of the seat on impulse has a light running round its edge in the seat's
-//! paint (`light.wesl`, a `UiMaterial` of ours) and its medallion's glow breathes; a figure that
+//! paint (`panel_art::RunningLight`, a `UiMaterial` of ours) and its medallion's glow breathes; a figure that
 //! changes grows and flashes in the paint, and what it gained or lost rises off it and fades
 //! (`Watcher`, `pop`, `rise`); a meter slides to its new value (`slide`); the winner's plaque is
 //! crowned with light. All from the position the table shows (`WatchStatus::shown`), so a bot's
@@ -40,13 +40,8 @@ use std::time::Instant;
 use bevy::picking::Pickable;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
-use bevy::render::render_resource::{
-    AsBindGroup, BlendComponent, BlendFactor, BlendOperation, BlendState, RenderPipelineDescriptor,
-    ShaderType,
-};
-use bevy::shader::ShaderRef;
 use bevy::ui::InteractionDisabled;
-use bevy::ui_render::prelude::{MaterialNode, UiMaterial, UiMaterialKey, UiMaterialPlugin};
+use bevy::ui_render::prelude::MaterialNode;
 use bevy::ui_widgets::{Activate, Button, observe};
 use bevy::window::PrimaryWindow;
 
@@ -56,6 +51,9 @@ use crate::fonts::UiFonts;
 use crate::game_panel::SeatCards;
 use crate::net::WatchStatus;
 use crate::net::api::{Position, SeatDetail};
+use crate::panel_art::{
+    self, BONE, Edge, GOLD, LightUniform, RunningLight, ease_out, made_light_color, sliced,
+};
 use crate::seating::Seating;
 use crate::side::SideColumn;
 use crate::table::{Said, Table};
@@ -63,20 +61,10 @@ use crate::words_card::{Run, Saying, Words};
 
 pub struct StatusBoardPlugin;
 
-/// Where the light's shader is loaded from: compiled in, as every file the client uses is.
-const SHADER: &str = "shaders/status_light.wesl";
-
 impl Plugin for StatusBoardPlugin {
     fn build(&self, app: &mut App) {
-        app.world_mut()
-            .resource_mut::<bevy::asset::io::embedded::EmbeddedAssetRegistry>()
-            .insert_asset(
-                std::path::PathBuf::new(),
-                std::path::Path::new(SHADER),
-                include_bytes!("status_board/light.wesl").as_slice(),
-            );
-        app.add_plugins(UiMaterialPlugin::<RunningLight>::default())
-            .add_plugins(StatusBoardSystems);
+        panel_art::add_to(app);
+        app.add_plugins(StatusBoardSystems);
     }
 }
 
@@ -717,11 +705,6 @@ pub const SLIDE_RATE: f32 = 5.0;
 /// How long the glow of the seat on impulse takes to breathe once, in seconds.
 pub const BREATH: f32 = 2.4;
 
-fn ease_out(x: f32) -> f32 {
-    let x = x.clamp(0.0, 1.0);
-    1.0 - (1.0 - x) * (1.0 - x)
-}
-
 /// A figure's pop `t` seconds after it changed: how large it is drawn (1 is its size) and how
 /// much of the seat's paint is in its color (0 to 1); none once it is over. It grows quickly,
 /// a little past its most, and settles back.
@@ -775,77 +758,21 @@ pub fn delta_words(change: i64) -> String {
     }
 }
 
-/// The seat's paint made light, for a light drawn in it: as bright as it can be at its own hue,
-/// and a little towards white.
-pub fn made_light(paint: Color) -> LinearRgba {
-    let c = paint.to_linear();
-    let top = c.red.max(c.green).max(c.blue).max(0.001);
-    let lift = |v: f32| (v / top) * 0.8 + 0.2;
-    LinearRgba::new(lift(c.red), lift(c.green), lift(c.blue), 1.0)
-}
-
 // ---------------------------------------------------------------------------------------------
 // The light round a plaque.
 
-/// The light round a seat's plaque: running round it while the seat is on impulse, a crown of
-/// light round the winner's (`light.wesl`).
-#[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
-pub struct RunningLight {
-    #[uniform(0)]
-    pub light: LightUniform,
-}
-
-/// What the shader is told (`light.wesl` says what each part means).
-#[derive(ShaderType, Debug, Clone, Copy, PartialEq)]
-pub struct LightUniform {
-    pub color: Vec4,
-    pub edge: Vec4,
-    pub motion: Vec4,
-}
-
-impl UiMaterial for RunningLight {
-    fn fragment_shader() -> ShaderRef {
-        ShaderRef::Path(crate::assets::path(SHADER).into())
-    }
-
-    /// Its light is added to what is under it.
-    fn specialize(descriptor: &mut RenderPipelineDescriptor, _key: UiMaterialKey<Self>) {
-        if let Some(fragment) = descriptor.fragment.as_mut() {
-            for target in fragment.targets.iter_mut().flatten() {
-                target.blend = Some(BlendState {
-                    color: BlendComponent {
-                        src_factor: BlendFactor::One,
-                        dst_factor: BlendFactor::One,
-                        operation: BlendOperation::Add,
-                    },
-                    alpha: BlendComponent::OVER,
-                });
-            }
-        }
-    }
-}
-
-/// The light's uniform for a seat's paint, at a scale, running (`crown` false) or crowning,
-/// this strong.
+/// The light's uniform round a seat's plaque, at a scale, running (`crown` false) or crowning,
+/// this strong: once round in five seconds, its tails a fifth of the way round.
 pub fn light_uniform(paint: Color, scale: f32, crown: bool, strength: f32) -> LightUniform {
-    let light = if crown {
-        // The winner's: its paint, warmed towards gold.
-        let p = made_light(paint);
-        LinearRgba::new(
-            p.red * 0.5 + 0.5,
-            p.green * 0.5 + 0.42,
-            p.blue * 0.5 + 0.18,
-            1.0,
-        )
-    } else {
-        made_light(paint)
+    let edge = Edge {
+        out: LIGHT_OUT * scale,
+        radius: 10.0 * scale,
+        line: 1.6 * scale,
+        reach: 5.0 * scale,
+        rounds: 0.2,
+        tail: 0.2,
     };
-    LightUniform {
-        color: Vec4::new(light.red, light.green, light.blue, 1.0),
-        edge: Vec4::new(LIGHT_OUT * scale, 10.0 * scale, 1.6 * scale, 5.0 * scale),
-        // Once round in five seconds, its tails a fifth of the way round.
-        motion: Vec4::new(0.2, 0.2, if crown { 1.0 } else { 0.0 }, strength),
-    }
+    panel_art::light(paint, edge, crown, strength)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1049,12 +976,12 @@ struct Rising {
 /// The color a figure rests in, and the board's other words.
 /// The board's lettering: figures and labels in bone, the heading in tarnished gold, the
 /// players' names quieter, each with a shadow of ink.
-const FIGURE: Color = Color::srgb(0.925, 0.886, 0.784);
-const LABEL: Color = Color::srgb(0.925, 0.886, 0.784);
-const TITLE: Color = Color::srgb(0.886, 0.745, 0.431);
+const FIGURE: Color = BONE;
+const LABEL: Color = BONE;
+const TITLE: Color = GOLD;
 const PLAYER: Color = Color::srgb(0.698, 0.667, 0.596);
 const QUIET: Color = Color::srgb(0.60, 0.58, 0.54);
-const INK: Color = Color::srgba(0.04, 0.035, 0.055, 0.9);
+const INK: Color = panel_art::INK;
 /// A plain plaque's ground and edge, where the look has no picture.
 const PLAIN_PLAQUE: Color = Color::srgba(0.10, 0.11, 0.13, 0.96);
 const PLAIN_EDGE: Color = Color::srgba(1.0, 1.0, 1.0, 0.10);
@@ -1372,24 +1299,6 @@ fn build(
         });
     });
     board.bypass_change_detection().built = Some(shape);
-}
-
-/// A picture cut in nine, drawn at this scale over the whole of its node, padding too (Bevy
-/// draws a picture in the box inside the padding unless told): its corners at half their
-/// pixels.
-fn sliced(image: Handle<Image>, cut: [f32; 4], scale: f32, color: Color) -> ImageNode {
-    ImageNode::new(image)
-        .with_visual_box(bevy::ui::VisualBox::BorderBox)
-        .with_mode(NodeImageMode::Sliced(TextureSlicer {
-            border: BorderRect {
-                min_inset: Vec2::new(cut[0], cut[1]),
-                max_inset: Vec2::new(cut[2], cut[3]),
-            },
-            center_scale_mode: SliceScaleMode::Stretch,
-            sides_scale_mode: SliceScaleMode::Stretch,
-            max_corner_scale: 0.5 * scale,
-        }))
-        .with_color(color)
 }
 
 /// The board's heading: the round and the phase, and the look's globals at its right, on the
@@ -2610,11 +2519,6 @@ fn slot_tint(filled: bool, paint: Color) -> Color {
     }
 }
 
-/// The seat's paint made light, as a color for the interface.
-fn made_light_color(paint: Color) -> Color {
-    Color::LinearRgba(made_light(paint))
-}
-
 /// A figure or a slot popping: its size, and its text's or picture's paint.
 type PoppingParts<'w> = (
     Entity,
@@ -3109,6 +3013,7 @@ mod tests {
     use super::*;
     use crate::appearance::Appearance;
     use crate::net::api::{BotInfo, GameInfo, SeatDef};
+    use crate::panel_art::made_light;
 
     /// A made-up game of three seats with a status board: the first this client's, a bot at
     /// the second, whose impulse it is and who is first, the third open.

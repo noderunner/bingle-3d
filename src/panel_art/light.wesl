@@ -1,8 +1,9 @@
-// The light round a seat's plaque on the status board (`status_board.rs`): a line of light
-// along the plaque's edge, a halo spilling out of it, and two brighter stretches running round
-// it (the seat on impulse); or, for the winner, the whole edge lit and shimmering, a crown of
-// light. It is drawn over a node as large as the plaque and `edge.x` more on every side, so
-// the halo has room. Its light is added to what is under it (`RunningLight::specialize`).
+// The light round something of a look's own panels (`panel_art.rs`): a seat's plaque on the
+// status board, a tile of the action bar. A line of light along its edge, a halo spilling out
+// of it, and two brighter stretches running round it (the seat on impulse, a tile chosen); or,
+// for the winner, the whole edge lit and shimmering, a crown of light. It is drawn over a node
+// as large as what it goes round and `edge.x` more on every side, so the halo has room. Its
+// light is added to what is under it (`RunningLight::specialize`).
 
 import bevy_ui_render::ui_vertex_output::UiVertexOutput;
 import bevy_render::globals::Globals;
@@ -10,9 +11,8 @@ import bevy_render::globals::Globals;
 struct Light {
     // The light's color, linear: the seat's paint made light.
     color: vec4<f32>,
-    // How far the plaque's edge lies in from the node's, its corners' radius, the line's width
-    // and the halo's reach, all in logical pixels... times the node's scale, `edge`'s own `w`
-    // being the halo's.
+    // How far the edge lies in from the node's, its corners' radius, the line's width and the
+    // halo's reach, all in logical pixels times the node's scale.
     edge: vec4<f32>,
     // How many times a second the light goes round; how long a stretch's tail is (a share of
     // the way round); 0 for the light that runs, 1 for the crown; how strong it is (0 to 1,
