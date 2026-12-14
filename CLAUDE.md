@@ -354,7 +354,9 @@ A game's own rules and its players' words keep their terms.
   (`Motion`, `step`, `drawn`, `tone`). Nothing waits on a motion. Its sizes are at a window 1080
   pixels tall and follow the window's height as the status board's, smaller where its tiles
   would not fit in one line (`fit`). `width`, `fit`, `order`, `step`, `drawn`, `tone`,
-  `ledge_left`, `seal_type` and `room_margins` have no Bevy systems in them.
+  `ledge_left`, `seal_type`, `room_margins` and `glow_reach` have no Bevy systems in them. A
+  `BoxShadow`'s blur is Bevy's Gaussian sigma, not a blur radius: its light goes on about twice
+  that past its spread (`glow_reach`), so a tile's glow is tuned to be gone before the next.
 - `src/panel_art.rs`: what the status board and the action bar draw alike: a picture cut in
   nine over a node's border box (`sliced`), a seat's paint made light, the lettering's bone,
   gold and ink, and a light running round something in a seat's paint (`RunningLight`,

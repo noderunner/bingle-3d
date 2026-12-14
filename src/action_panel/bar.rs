@@ -27,8 +27,8 @@
 //!   right in one line.
 //!
 //! Every picture of the look's may be left out: something plain stands in its place.
-//! [`fit`], [`width`], [`order`], [`step`], [`drawn`], [`tone`] and [`room_margins`] have no
-//! Bevy systems in them.
+//! [`fit`], [`width`], [`order`], [`step`], [`drawn`], [`tone`], [`room_margins`] and
+//! [`glow_reach`] have no Bevy systems in them.
 
 use std::collections::{BTreeMap, HashMap};
 use std::f32::consts::{PI, TAU};
@@ -106,6 +106,20 @@ pub const TILE_RADIUS: f32 = 10.0;
 pub const EYE_HALO: f32 = 26.0;
 pub const HALO: f32 = 12.0;
 pub const LIGHT_OUT: f32 = 10.0;
+/// The glow round a tile under the pointer: how far it reaches out before it fades, and how
+/// softly it fades. **A `BoxShadow`'s blur is the Gaussian's sigma**, not a blur radius: its
+/// light goes on about twice that past its spread (`glow_reach`), so this one is gone before
+/// the tile beside it (`GAP` away) and hugs its own. The halo round the crest's eye (`HALO`,
+/// read the same way) is gone some 25 px past its core: a soft light round the crest's disc.
+pub const GLOW_SPREAD: f32 = 1.0;
+pub const GLOW_BLUR: f32 = 4.0;
+/// How softly the seal's glow fades where the look draws none of its own: it is gone before
+/// the tile before it (`SEAL_GAP` away).
+pub const SEAL_BLUR: f32 = 7.0;
+const _: () = assert!(
+    glow_reach(GLOW_SPREAD, GLOW_BLUR) < GAP && glow_reach(0.0, SEAL_BLUR) < SEAL_GAP,
+    "a glow reaches the tile beside it"
+);
 /// The type's mean width against its size: what a label's width is reckoned by.
 pub const MEAN_WIDTH: f32 = 0.5;
 
@@ -464,6 +478,12 @@ pub fn drawn(m: &Motion, kind: Kind, raised: f32, breath: f32) -> Drawn {
         d.light = 0.0;
     }
     d
+}
+
+/// How far past a node's edge a `BoxShadow` of this `spread` and `blur` (Bevy's: the Gaussian's
+/// sigma) still lights: where its light falls under a fiftieth of its strength.
+pub const fn glow_reach(spread: f32, blur: f32) -> f32 {
+    spread + 2.054 * blur
 }
 
 /// The margins (left, right) that give a tile `wide` across only `room` of its share of its
@@ -1178,7 +1198,13 @@ fn spawn_tile(
         tile_node(kind, row, m.look.labels, m.s),
         UiTransform::default(),
         ZIndex(0),
-        BoxShadow::new(Color::NONE, px(0), px(0), px(2.0 * m.s), px(16.0 * m.s)),
+        BoxShadow::new(
+            Color::NONE,
+            px(0),
+            px(0),
+            px(GLOW_SPREAD * m.s),
+            px(GLOW_BLUR * m.s),
+        ),
         Button,
         observe(on_press),
     ));
@@ -1318,12 +1344,13 @@ fn fill_tile(
                     behind.insert(ImageNode::new((m.picture)(file)).with_color(Color::NONE));
                 }
                 None => {
+                    // The seal's own circle, its light fading out past it.
                     behind.insert(BoxShadow::new(
                         Color::NONE,
                         px(0),
                         px(0),
-                        px(-off * 0.6),
-                        px(off * 1.2),
+                        px(-off),
+                        px(SEAL_BLUR * s),
                     ));
                 }
             }
@@ -2066,6 +2093,18 @@ mod tests {
             drawn(&alone, Kind::Icon, 1.0, 0.0).room < 1.0,
             "it closes up as it leaves"
         );
+    }
+
+    /// The glow round a tile under the pointer is gone before the tile beside it, and so is the
+    /// seal's where the look draws none; each still reaches out a little past its own.
+    #[test]
+    fn a_glow_hugs_its_tile() {
+        let glow = glow_reach(GLOW_SPREAD, GLOW_BLUR);
+        assert!(glow > 4.0 && glow < GAP, "{glow}");
+        let seal = glow_reach(0.0, SEAL_BLUR);
+        assert!(seal > 8.0 && seal < SEAL_GAP, "{seal}");
+        // As Bevy reads it: a sigma of 16 lit the tiles beside it.
+        assert!(glow_reach(2.0, 16.0) > 3.0 * GAP);
     }
 
     /// A tile with no room takes none of its line, the line's first never standing out past

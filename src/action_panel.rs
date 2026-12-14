@@ -1628,6 +1628,17 @@ mod tests {
         }
         let lifted = app.world().get::<UiTransform>(go).unwrap().translation.y;
         assert!(matches!(lifted, Val::Px(y) if y < -3.0), "{lifted:?}");
+        // Its glow is lit, and gone before the tile beside it: Bevy's blur is a sigma.
+        let glow = app.world().get::<BoxShadow>(go).unwrap().0[0];
+        assert!(glow.color.alpha() > 0.5, "{glow:?}");
+        let s = app.world().resource::<bar::Built>().scale;
+        let (Val::Px(spread), Val::Px(blur)) = (glow.spread_radius, glow.blur_radius) else {
+            panic!("{glow:?}");
+        };
+        assert!(
+            blur > 0.0 && bar::glow_reach(spread, blur) < bar::GAP * s,
+            "{glow:?} at {s}"
+        );
 
         // Closed, the row may no longer be chosen, and goes once the ledge has sunk.
         app.world_mut().resource_mut::<Opened>().icon = None;
