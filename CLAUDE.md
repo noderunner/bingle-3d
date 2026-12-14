@@ -326,9 +326,29 @@ A game's own rules and its players' words keep their terms.
   plate's ends, `heading_type`); its pictures are made at twice that. While it shows, the
   camera frames the game's board in the room between the game's panel and the column, and a
   battle's card and what is spread over the window keep to that room (`camera::Room`, which
-  only it sets: `leave_room`).
-  `sheet`, `Watcher`, `fit`, `plaque_height`, `board_height`, `player_shown`, `shortened`,
-  `figures_spacing`, `heading_type`, `pop`, `rise` and `slide` have no Bevy systems in them.
+  only it sets: `leave_room`). **Its tabs** (format 48, `[status.tabs]`, `[status.chat]`,
+  `[status.history]`): a row under the heading, the seats' plaques, the game's chat and its
+  history each a page of the board (`Tab`), one at a time; **the board keeps its size
+  whichever shows** (the page is as tall as the plaques, never less than `PAGE_LEAST`). The tab
+  chosen is what `chat.rs` and `history.rs` say is open (`tabs::follow`; T and H open them),
+  and for such a game they are those tabs only (`OnBoard`: no panels of their own in the
+  column, no buttons on the game's panel). `status_board/tabs.rs` (the plates at rest, under
+  the pointer and chosen, each tab's icon, the chat's unread lines counted on its badge: a line
+  arriving changes no tab), `chat_page.rs` (the chat's lines drawn in the board's art by
+  `chat.rs` through `line`, the field, which takes the keyboard as the tab is chosen,
+  `focus_field`, and the voice chat's head: who is in the call, a ring round whoever speaks,
+  *Join*, *Mute*, *Leave* and the rest, `voice_chat::draw_more`) and `history_page.rs` (*Show
+  again* and *Since your move* at its head, the moves as rows in the board's art, drawn by
+  `history.rs` through `row`, each in the game's words where `GET …/history` tells them,
+  `LookBack::tell`, and the steps; leaving the page goes back to the game now, `back_to_now`).
+  While another tab is chosen, the seats' tab's icon is the emblem of the seat on impulse. The
+  tabs' words are one size, made smaller together where the widest would not fit
+  (`tabs::word_fit`); the pages' lists stand at their foot until they fill it (`FromBottom`).
+  A look with `[status]` and none of the new keys has plain tabs.
+  `sheet`, `Watcher`, `fit`, `plaque_height`, `page_height`, `board_height`, `player_shown`,
+  `shortened`, `figures_spacing`, `heading_type`, `pop`, `rise`, `slide`, `from_bottom`,
+  `tabs::badge_words`, `tabs::word_fit`, `chat_page::press_look` and
+  `history_page::steps_words` have no Bevy systems in them.
 - `src/action_panel.rs`: the panel along the window's bottom of a game whose look has
   `[action_panel]`, between the game's panel and the column on the right: an icon for each
   of the look's (`[[action_panel.icons]]`: the actions it stands for by a selection's `action`,
@@ -416,8 +436,9 @@ A game's own rules and its players' words keep their terms.
 - `src/side.rs`: the column on the right of the window (`SideColumn`), whose children are the
   status board at its head while one shows (`status_board.rs`, which widens it), the chat's and
   the moves': one open at a time, the lower pushed down by the upper. A panel beside a game goes in
-  it. What stands along the window's bottom (the panel of actions, the hand) keeps clear of it
-  (`side::clear_of`).
+  it. While a status board shows, the chat and the moves are its tabs instead, one at a time
+  (`one_at_a_time`). What stands along the window's bottom (the panel of actions, the hand) keeps
+  clear of it (`side::clear_of`).
 - `src/global_chat.rs`: the main screen's *Global Chat* tab, `Area` in the browser panel (apart
   from `ListArea`, which is rebuilt as the lists change, so that typing is not lost). The network
   thread's `GlobalLink` keeps `/ws-chat` open only while `Request::GlobalChatSocket(true)` stands
@@ -430,10 +451,19 @@ A game's own rules and its players' words keep their terms.
   through; `list`, `draw_line`, `field` and `Following` (a list that stays at its end until
   scrolled up) draw one, for any chat. A pushed line comes as a reply of its own
   (`Reply::ChatLine`): it waits for no pace and never marks `WatchStatus` changed, and the game's
-  panel is drawn again only when `ChatButton` is. Never log a line.
+  panel is drawn again only when `ChatButton` is. For a game with a status board the chat is
+  the board's chat tab (`status_board::chat_page`): the same `LineList`, `Notice` and
+  `WriteField`, the lines drawn in its art (`LineArt`), and no panel or button here. Esc in a
+  chat's field gives it up and does nothing else (`escape_gives_up_field`: Bevy's field lets go
+  of the keyboard before the menu could tell); the keyboard on the window, where Bevy puts it at
+  the start, is on nothing (`let_window_focus_go`), so the keys work before a click. Never log a
+  line.
 - `src/history.rs`: the list of the game's moves and the steps through them; `window` (the rows
-  drawn) has no Bevy in it. `src/net/past.rs`: `LookBack`, a move of it shown as the position
-  after it: `Table::begin_look`, `look_at` and `end_look`, with `Table::live` the game's own
+  drawn) has no Bevy in it. For a game with a status board, the list is the board's history tab
+  (`status_board::history_page`: the same `RowList`, its rows in the board's art, `RowArt`) and
+  the steps are its, not the game's panel's (`Steps::on_board`). `src/net/past.rs`: `LookBack`,
+  a move of it shown as the position after it: `Table::begin_look`, `look_at` and `end_look`,
+  with `Table::live` the game's own
   position (events change that; `Table::looked_at` says an old one is shown). Positions are read
   as the player sees them and forgotten when the eyes change (`Eyes`): **never keep one across a
   change of seat or account**. Whatever animates a change of position checks `looked_at`.
@@ -1135,7 +1165,9 @@ A game's own rules and its players' words keep their terms.
   with no Bevy and no sound), returning the `Effect`s to carry out; `DirectCalling` holds it and
   the voice engine, and turns them into requests. Its default opens no devices; only the plugin
   chooses them (`--no-audio-devices` keeps them off, for runs like an agent's).
-- `src/voice_chat.rs`: a game's voice chat, on the game's panel: one connection per seat in the
+- `src/voice_chat.rs`: a game's voice chat, on the game's panel (for a game with a status board,
+  at the head of the board's chat tab, `status_board::chat_page`, and the rest of it,
+  `draw_more`, there when asked): one connection per seat in the
   call, the higher seat offering. Joining, the heartbeat and the call's own socket
   (`only=voice`) are the network thread's (`VoiceLink` in `net/mod.rs`); `changes` and `role`
   have no Bevy in them. Its default opens no devices, as `DirectCalling`'s.

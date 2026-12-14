@@ -3103,6 +3103,38 @@ a seat's things lay at an angle across the margin, part of them on the table or 
   track; both across, they were small and upside down to the player, and the track came to the
   player's corner.
 
+### The status board's tabs: the chat and the moves (2026-12-14)
+
+The maintainer asked for tabs on the status board: one for the game's chat, themed, with the
+voice chat's state and buttons, and one for the history. It stays generic: the look names the
+pictures (`[status.tabs]`, `[status.chat]`, `[status.history]`, format 48), the client lays the
+tabs out and draws what is in them (`status_board/tabs.rs`, `chat_page.rs`, `history_page.rs`).
+
+- **Three tabs under the heading**: the seats (as the board was), the chat and the history, one
+  page shown at a time. The board keeps its place and its size whichever shows: the page is as
+  tall as the seats' plaques, never less than room to chat on a board of two or three seats.
+- **The tab chosen is what is open**: the chat's tab is the chat open, the history's the moves'
+  list open, so T and H, `--chat` and `--at-ply` open them as they opened the panels, and a
+  click on a tab does the same. For a game with a status board they are these tabs only: no
+  panels of their own in the column and no buttons on the game's panel; every other game keeps
+  its panels. The friends' notices (a call, what waits) stand left of the board, as of the
+  column.
+- **The chat's tab** has its lines (the seat's emblem, the name in its paint made light, a
+  spectator's plainly, the server's quieter), a field in the look's art that takes the keyboard
+  as the tab is chosen (Esc gives it up, T again goes back to the seats), and at its head the
+  voice chat: whether this client is in the call, who is with each seat's emblem, a ring in
+  their paint round whoever speaks, *Join*, *Mute*, *Leave*, and the rest (volumes, deafen,
+  push to talk, devices) when asked. The lines not read are counted on its tab's badge; a line
+  that arrives never changes the tab.
+- **The history's tab** has *Show again* and *Since your move* at its head, while there is
+  something to show, the moves as rows (number, emblem, the game's own words where the server
+  tells them, else the notation) and the steps through them. **Leaving it goes back to the game
+  now**: nothing else on the board would say that an old position is shown.
+- **A look with `[status]` but none of the new keys** has plain tabs, pages and buttons.
+- **Not done**: who is in a call before joining it (the client learns it only once in the
+  call); the tabs in a headset other than as the board is there (on the screen across the
+  table, unseen during a game).
+
 ### After that
 
 - The rest of a game: clocks, undo and take-back requests, draw offers, replay by itself and analysis;

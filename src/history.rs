@@ -1,6 +1,9 @@
 //! The moves of the game being watched, in the column on the right (`side.rs`), and the steps
 //! through them on the game's panel. A move chosen is shown as the position after it
-//! (`net::past`), which says plainly that it is not the game now.
+//! (`net::past`), which says plainly that it is not the game now. For a game with a status
+//! board, the list and the steps are the board's history tab instead
+//! (`status_board::history_page`), and the panel and the steps here stay closed: the list is
+//! the same, its rows drawn in the board's art.
 //!
 //! The list is the server's (`GET …/moves`), grown from the events (`Table::moves`): each entry
 //! its number, its seat's dots and label, and the server's notation. Only some rows are drawn
@@ -25,6 +28,8 @@ use crate::moves::MoveRecord;
 use crate::net::past::{LookBack, listed};
 use crate::net::{AgainRun, Net, Paced, WatchStatus};
 use crate::side::SideColumn;
+use crate::status_board::history_page::{self, RowArt};
+use crate::status_board::{OnBoard, on_board};
 use crate::table::Table;
 use crate::vr_panels::InHeadset;
 
@@ -59,7 +64,8 @@ impl Plugin for HistoryPlugin {
                     draw_rows.run_if(
                         resource_changed::<LookBack>
                             .or_eager(resource_changed::<WatchStatus>)
-                            .or_eager(resource_changed::<Page>),
+                            .or_eager(resource_changed::<Page>)
+                            .or_eager(bare_list),
                     ),
                     show_row,
                 )
@@ -74,7 +80,7 @@ struct AtStart(Option<u64>);
 
 /// The block of rows paged to; none at the latest.
 #[derive(Resource, Debug, Default, PartialEq)]
-struct Page(Option<usize>);
+pub(crate) struct Page(pub(crate) Option<usize>);
 
 /// The rows drawn of `len`, from the block paged to: the latest with none, which is every row of
 /// a short list.
@@ -114,10 +120,37 @@ pub struct Steps {
     target: Option<u64>,
     total: u64,
     problem: Option<String>,
+    /// The status board shows them, in its history's tab: the game's panel does not.
+    on_board: bool,
+}
+
+impl Steps {
+    /// The move shown.
+    pub fn at(&self) -> Option<u64> {
+        self.at
+    }
+
+    /// The move to be shown, or shown; none while the game is.
+    pub fn target(&self) -> Option<u64> {
+        self.target
+    }
+
+    /// How many moves have been played.
+    pub fn total(&self) -> u64 {
+        self.total
+    }
+
+    /// Why the last position could not be read.
+    pub fn problem(&self) -> Option<&str> {
+        self.problem.as_deref()
+    }
 }
 
 /// The line that says an old position is shown, and the steps.
 pub fn draw_steps(p: &mut ChildSpawnerCommands, f: &UiFonts, steps: &Steps) {
+    if steps.on_board {
+        return;
+    }
     if let Some(at) = steps.at {
         let which = match at {
             0 => "The start".to_string(),
@@ -159,7 +192,7 @@ pub fn draw_steps(p: &mut ChildSpawnerCommands, f: &UiFonts, steps: &Steps) {
 
 /// The history's button, on the game's panel.
 pub fn draw_button(p: &mut ChildSpawnerCommands, f: &UiFonts, steps: &Steps) {
-    if steps.shown {
+    if steps.shown && !steps.on_board {
         p.spawn(buttons()).with_children(|row| {
             let toggle = Action::History(HistoryAction::Toggle);
             row.spawn(chip(f, "History (H)", toggle, steps.open));
@@ -167,7 +200,12 @@ pub fn draw_button(p: &mut ChildSpawnerCommands, f: &UiFonts, steps: &Steps) {
     }
 }
 
-fn tell_steps(watch: Res<WatchStatus>, back: Res<LookBack>, mut steps: ResMut<Steps>) {
+fn tell_steps(
+    watch: Res<WatchStatus>,
+    back: Res<LookBack>,
+    on: Option<Res<OnBoard>>,
+    mut steps: ResMut<Steps>,
+) {
     let table = watch.table.as_ref();
     steps.set_if_neq(Steps {
         shown: table.is_some_and(|t| t.live().status != "waiting"),
@@ -176,6 +214,7 @@ fn tell_steps(watch: Res<WatchStatus>, back: Res<LookBack>, mut steps: ResMut<St
         target: back.target(),
         total: table.map_or(0, |t| t.live().move_seq),
         problem: back.problem.as_ref().map(|p| p.message()),
+        on_board: on_board(on.as_deref()),
     });
 }
 
@@ -286,9 +325,14 @@ fn open_at_start(mut at: ResMut<AtStart>, mut going: Going, mut page: ResMut<Pag
 #[derive(Component)]
 struct HistoryPanel;
 
-/// Where the rows are.
+/// Where the rows are: the panel's list, or the status board's.
 #[derive(Component)]
-struct RowList;
+pub(crate) struct RowList;
+
+/// A list with no rows drawn yet: the board's, built again.
+fn bare_list(lists: Query<Option<&Children>, With<RowList>>) -> bool {
+    lists.iter().any(|c| c.is_none_or(|c| c.is_empty()))
+}
 
 /// What the move looked at did.
 #[derive(Component)]
@@ -296,7 +340,7 @@ struct Told;
 
 /// A row of the list: the number of its move.
 #[derive(Component)]
-struct Row(u64);
+pub(crate) struct Row(pub(crate) u64);
 
 fn spawn_panel(mut commands: Commands, column: Single<Entity, With<SideColumn>>) {
     commands.entity(*column).with_child((
@@ -317,18 +361,27 @@ fn spawn_panel(mut commands: Commands, column: Single<Entity, With<SideColumn>>)
     ));
 }
 
-/// Shows the panel, with an empty list, or takes it down.
+/// Shows the panel, with an empty list, or takes it down. A game with a status board has none:
+/// its moves are the board's.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a Bevy system takes what it reads as parameters"
+)]
 fn show_panel(
     mut commands: Commands,
     back: Res<LookBack>,
     watch: Res<WatchStatus>,
     headset: Option<Res<InHeadset>>,
+    on: Option<Res<OnBoard>>,
     fonts: Res<UiFonts>,
     panel: Single<(Entity, &mut Node, Option<&Children>), With<HistoryPanel>>,
     mut page: ResMut<Page>,
 ) {
     let (panel, mut node, children) = panel.into_inner();
-    let shown = back.open && watch.table.is_some() && !headset.is_some_and(|h| h.0);
+    let shown = back.open
+        && watch.table.is_some()
+        && !headset.is_some_and(|h| h.0)
+        && !on_board(on.as_deref());
     if shown == children.is_some_and(|c| !c.is_empty()) {
         return;
     }
@@ -491,6 +544,8 @@ struct Drawn {
     /// The list held moves, and the last row as it read: more of its move may arrive.
     last: Option<MoveRecord>,
     told: Option<(u64, usize)>,
+    /// How far what the moves did was read, which the board's rows say.
+    told_to: Option<u64>,
 }
 
 #[expect(
@@ -504,12 +559,12 @@ fn draw_rows(
     page: Res<Page>,
     appearances: Res<Appearances>,
     fonts: Res<UiFonts>,
-    list: Query<Entity, With<RowList>>,
+    list: Query<(Entity, Option<&RowArt>), With<RowList>>,
     told: Query<Entity, With<Told>>,
     mut rows: Query<(&Row, &mut Chosen, &mut BackgroundColor)>,
     mut drawn: Local<Drawn>,
 ) {
-    let (Ok(list), Ok(told), Some(table)) = (list.single(), told.single(), &watch.table) else {
+    let (Ok((list, art)), Some(table)) = (list.single(), &watch.table) else {
         return;
     };
     let f = &*fonts;
@@ -523,13 +578,16 @@ fn draw_rows(
             paint.0 = row_paint(now);
         }
     }
-    // It goes on from what was drawn: the rows drawn are still of the moves they were.
+    // It goes on from what was drawn: the rows drawn are still of the moves they were (and on
+    // the board, say what they did as far as it was read).
+    let told_to = art.and(back.told_to());
     let goes_on = drawn.list == Some(list)
         && !drawn.rows.is_empty()
         && drawn.rows.start == shown.start
         && drawn.rows.end <= shown.end
         && shown.end == moves.len()
-        && drawn.last.as_ref() == moves.get(drawn.rows.end - 1);
+        && drawn.last.as_ref() == moves.get(drawn.rows.end - 1)
+        && drawn.told_to == told_to;
     if !(goes_on && drawn.rows.end == shown.end) {
         let mut list_of = commands.entity(list);
         let new = if goes_on {
@@ -544,7 +602,15 @@ fn draw_rows(
                 p.spawn(button(f, "Earlier moves", earlier));
             }
             for m in new {
-                draw_row(p, f, table, m, &appearances, target == Some(m.ply));
+                let chosen = target == Some(m.ply);
+                match art {
+                    Some(art) => {
+                        let told: Vec<&str> = back.told(m.ply).collect();
+                        let words = history_page::row_words(m, &told);
+                        history_page::row(p, f, m, art, chosen, &words);
+                    }
+                    None => draw_row(p, f, table, m, &appearances, chosen),
+                }
             }
             if shown.end < moves.len() {
                 let later = Action::History(HistoryAction::Page(1));
@@ -563,7 +629,12 @@ fn draw_rows(
         drawn.rows = shown.clone();
         drawn.last = shown.clone().last().and_then(|i| moves.get(i)).cloned();
         drawn.told = drawn.told.filter(|_| goes_on);
+        drawn.told_to = told_to;
     }
+    // The board's rows say what their moves did: it has no list of it under them.
+    let Ok(told) = told.single() else {
+        return;
+    };
     let words: Vec<String> = target
         .iter()
         .flat_map(|ply| back.told(*ply))

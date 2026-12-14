@@ -78,6 +78,28 @@ impl LookBack {
         self.target
     }
 
+    /// How many moves had been played when what they did was read last.
+    pub fn told_to(&self) -> Option<u64> {
+        self.told_to
+    }
+
+    /// Whether what the moves did is to be read for a list that says it (the status board's
+    /// history): it never was, or a move was played since, and no reading is on its way.
+    pub fn would_tell(&self, watch: &WatchStatus) -> bool {
+        let moves = watch.table.as_ref().map_or(0, |t| t.live().move_seq);
+        self.telling.is_none() && moves > self.told_to.unwrap_or(0)
+    }
+
+    /// Reads what the moves did, in the game's words (`GET …/history`), if it is to be read.
+    pub fn tell(&mut self, net: &Net, watch: &WatchStatus) {
+        if !self.would_tell(watch) {
+            return;
+        }
+        let moves = watch.table.as_ref().map_or(0, |t| t.live().move_seq);
+        self.telling = Some(moves);
+        net.send(Request::Told { watch: watch.id });
+    }
+
     /// What the move `ply` did, in the game's words.
     pub fn told(&self, ply: u64) -> impl Iterator<Item = &str> {
         self.told

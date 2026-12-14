@@ -13,7 +13,10 @@
 //! seat.
 //!
 //! The panel's part is on the game's panel, for a player with a seat: who is in the call, each
-//! with a volume; *Mute*, *Deafen*, push to talk (hold V), the devices, *Leave*.
+//! with a volume; *Mute*, *Deafen*, push to talk (hold V), the devices, *Leave*. For a game with
+//! a status board it is the head of the board's chat tab instead (`status_board::chat_page`):
+//! who is in the call, *Join*, *Mute*, *Leave*, and the rest ([`draw_more`]) when asked. The call
+//! is the same underneath.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -633,6 +636,39 @@ pub fn draw(p: &mut ChildSpawnerCommands, f: &UiFonts, voice: &VoiceChat, table:
             "Nobody else is in the call yet.",
         ));
     }
+    people(p, f, voice);
+    p.spawn(buttons()).with_children(|row| {
+        row.spawn(chip(
+            f,
+            "Mute",
+            Action::Voice(VoiceAction::Mute),
+            voice.muted,
+        ));
+        toggles(row, f, voice);
+        row.spawn(act(f, "Leave", VoiceAction::Leave));
+    });
+    devices(p, f, voice);
+}
+
+/// The rest of a call, which the status board's chat shows when asked (`status_board`'s chat
+/// page, whose head has the call's own buttons): each person's volume, deafen, push to talk
+/// and the devices.
+pub fn draw_more(p: &mut ChildSpawnerCommands, f: &UiFonts, voice: &VoiceChat) {
+    if voice.people.is_empty() {
+        p.spawn(line(
+            f.regular(13.0),
+            colors::MUTED,
+            "Nobody else is in the call yet.",
+        ));
+    }
+    people(p, f, voice);
+    p.spawn(buttons())
+        .with_children(|row| toggles(row, f, voice));
+    devices(p, f, voice);
+}
+
+/// Each person in the call, how they are connected, and their volume.
+fn people(p: &mut ChildSpawnerCommands, f: &UiFonts, voice: &VoiceChat) {
     for person in voice.people.values() {
         p.spawn(Node {
             column_gap: px(8),
@@ -667,22 +703,26 @@ pub fn draw(p: &mut ChildSpawnerCommands, f: &UiFonts, voice: &VoiceChat, table:
             row.spawn(act(f, "+", VoiceAction::Louder(person.name.clone())));
         });
     }
-    p.spawn(buttons()).with_children(|row| {
-        let toggles = [
-            ("Mute", voice.muted, VoiceAction::Mute),
-            ("Deafen", voice.deafened, VoiceAction::Deafen),
-            (
-                "Push to talk (V)",
-                voice.push_to_talk,
-                VoiceAction::PushToTalk,
-            ),
-            ("Devices", voice.devices.is_some(), VoiceAction::Devices),
-        ];
-        for (label, on, action) in toggles {
-            row.spawn(chip(f, label, Action::Voice(action), on));
-        }
-        row.spawn(act(f, "Leave", VoiceAction::Leave));
-    });
+}
+
+/// Deafen, push to talk and the devices, each lit while it is on.
+fn toggles(row: &mut ChildSpawnerCommands, f: &UiFonts, voice: &VoiceChat) {
+    let toggles = [
+        ("Deafen", voice.deafened, VoiceAction::Deafen),
+        (
+            "Push to talk (V)",
+            voice.push_to_talk,
+            VoiceAction::PushToTalk,
+        ),
+        ("Devices", voice.devices.is_some(), VoiceAction::Devices),
+    ];
+    for (label, on, action) in toggles {
+        row.spawn(chip(f, label, Action::Voice(action), on));
+    }
+}
+
+/// The microphones and speakers to choose among, while they are asked for.
+fn devices(p: &mut ChildSpawnerCommands, f: &UiFonts, voice: &VoiceChat) {
     if let Some((microphones, speakers)) = &voice.devices {
         let lists = [
             ("Microphone", microphones, &voice.microphone, true),

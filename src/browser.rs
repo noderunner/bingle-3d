@@ -1205,6 +1205,12 @@ pub(crate) fn buttons() -> impl Bundle {
     }
 }
 
+/// What makes a button drawn elsewhere (a status board's) do its [`Action`] as the panels'
+/// buttons do: the actions this module carries out are observed on each button.
+pub(crate) fn acts() -> impl Bundle {
+    observe(on_activate)
+}
+
 pub(crate) fn button(f: &UiFonts, label: &str, action: Action) -> impl Bundle {
     button_in(f, label, action, false, None)
 }
@@ -1589,6 +1595,27 @@ mod tests {
             labels(&def("party", 4)),
             ["Play bots", "New game…", "Find games"]
         );
+    }
+
+    /// A status board's button does its action as a panel's does (its *Show again*).
+    #[test]
+    fn a_status_boards_button_does_its_action() {
+        let fp = Fingerprint([7; 32]);
+        let (mut app, requests) = app_with(Connection::Connecting);
+        let fonts = UiFonts::for_test();
+        let root = app.world_mut().spawn_empty().id();
+        let mut button = None;
+        app.world_mut().commands().entity(root).with_children(|p| {
+            let action = Some(Action::Trust(fp));
+            button = Some(
+                crate::status_board::chat_page::press(p, 1.0, None, "Trust", &fonts, action).id(),
+            );
+        });
+        app.world_mut().flush();
+        app.world_mut().trigger(Activate {
+            entity: button.unwrap(),
+        });
+        assert_eq!(requests.try_recv(), Ok(Request::Trust(fp)));
     }
 
     #[test]

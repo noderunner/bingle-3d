@@ -160,7 +160,14 @@
 //!   own maps in its heading (`globals`), each seat's counters of the view in order (`values`,
 //!   each with its `icon`, shown as a figure, a slot for each up to its most, or a meter towards
 //!   it: `show`), and the pieces of a seat's detail shown as their portraits, lit while some
-//!   are out of it (`portraits`).
+//!   are out of it (`portraits`). Its tabs (format 48): the seats, the game's chat and its
+//!   history, each a page of the board (`tabs`: a tab's `plate` at rest, under the pointer and
+//!   chosen, cut in nine by `plate_cut`, each tab's icon, the `badge` the chat's unread lines are
+//!   counted on, and the `page` the chat and the history are drawn on, cut by `page_cut`;
+//!   `chat`: the `field` a message is written in, its `send`, the voice chat's head (`voice`)
+//!   and its buttons, and the ring round somebody who `speaking`; `history`: a move's `row`,
+//!   the row looked at, the steps `first`, `back`, `next` and `live`, and *Show again*'s
+//!   `again` and `stop`).
 //! - `play.lit`: the actions whose selections' positions are always lit, whether the player
 //!   lights the legal moves or not (a ring that may be removed, on a table with no board); and
 //!   `play.asked`, the positions lit whenever a click on one is all the turn can go on by (an
@@ -299,7 +306,9 @@ use crate::net::api::SeatDef;
 /// - 46: `[status]` (2026-12-13): a client that reads only 45 would refuse the key.
 /// - 47: an action panel's `bar`, `pictures` and `marks` (2026-12-13): a client that reads only
 ///   46 would refuse the keys.
-pub const FORMAT: u32 = 47;
+/// - 48: a status board's `tabs`, `chat` and `history` (2026-12-14): a client that reads only 47
+///   would refuse the keys.
+pub const FORMAT: u32 = 48;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -1698,6 +1707,79 @@ pub struct StatusLook {
     pub portraits: Option<StatusPortraits>,
     /// A ring over each portrait, square and a little larger than it, open in the middle.
     pub portrait_ring: Option<String>,
+    /// The row of tabs between the heading and the page (the seats, the chat, the history),
+    /// and the backdrop of the chat's page and the history's (format 48).
+    #[serde(default)]
+    pub tabs: StatusTabs,
+    /// The chat's page: its field, its buttons, and the voice chat at its head (format 48).
+    #[serde(default)]
+    pub chat: StatusChat,
+    /// The history's page: a move's row and the steps through them (format 48).
+    #[serde(default)]
+    pub history: StatusHistory,
+}
+
+/// A status board's tabs (`status_board/tabs.rs`): a tab's plate, cut in nine (`plate_cut`),
+/// at rest, under the pointer and chosen; each tab's icon; the badge the chat's unread lines are
+/// counted on; and the backdrop of the chat's page and the history's, cut in nine
+/// (`page_cut`). Every picture may be left out.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StatusTabs {
+    pub plate: Option<String>,
+    pub plate_hover: Option<String>,
+    pub plate_chosen: Option<String>,
+    #[serde(default)]
+    pub plate_cut: [f32; 4],
+    pub seats: Option<String>,
+    pub chat: Option<String>,
+    pub history: Option<String>,
+    pub badge: Option<String>,
+    pub page: Option<String>,
+    #[serde(default)]
+    pub page_cut: [f32; 4],
+}
+
+/// A status board's chat (`status_board/chat_page.rs`): the field a message is written in, cut
+/// in nine (`field_cut`), and the same while it has the keyboard; the button that sends; the
+/// voice chat's head, a plate cut in nine (`voice_cut`), and its buttons (join, leave, mute
+/// while the microphone is open, unmute while it is shut, and the rest of it); and the ring
+/// round the emblem of somebody who speaks, white or grey, drawn in their paint made light.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StatusChat {
+    pub field: Option<String>,
+    pub field_focus: Option<String>,
+    #[serde(default)]
+    pub field_cut: [f32; 4],
+    pub send: Option<String>,
+    pub voice: Option<String>,
+    #[serde(default)]
+    pub voice_cut: [f32; 4],
+    pub join: Option<String>,
+    pub leave: Option<String>,
+    pub mute: Option<String>,
+    pub unmute: Option<String>,
+    pub more: Option<String>,
+    pub speaking: Option<String>,
+}
+
+/// A status board's history (`status_board/history_page.rs`): a move's row, cut in nine
+/// (`row_cut`), and the row of the move looked at; the steps (to the start, a move back, a move
+/// on, the game now); and *Show again*'s button, and the same while it runs.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StatusHistory {
+    pub row: Option<String>,
+    pub row_chosen: Option<String>,
+    #[serde(default)]
+    pub row_cut: [f32; 4],
+    pub first: Option<String>,
+    pub back: Option<String>,
+    pub next: Option<String>,
+    pub live: Option<String>,
+    pub again: Option<String>,
+    pub stop: Option<String>,
 }
 
 /// The typeface of a look's own panels' lettering (a status board's headings, seat labels and
@@ -1793,6 +1875,37 @@ impl StatusLook {
         picture("medallion's glow", &self.medallion_glow);
         picture("first player's mark", &self.first_mark);
         picture("portraits' ring", &self.portrait_ring);
+        let (tabs, chat, history) = (&self.tabs, &self.chat, &self.history);
+        for (what, file) in [
+            ("tab's plate", &tabs.plate),
+            ("tab's plate under the pointer", &tabs.plate_hover),
+            ("chosen tab's plate", &tabs.plate_chosen),
+            ("seats' tab", &tabs.seats),
+            ("chat's tab", &tabs.chat),
+            ("history's tab", &tabs.history),
+            ("badge", &tabs.badge),
+            ("page", &tabs.page),
+            ("chat's field", &chat.field),
+            ("chat's field with the keyboard", &chat.field_focus),
+            ("chat's send", &chat.send),
+            ("voice chat's head", &chat.voice),
+            ("voice chat's join", &chat.join),
+            ("voice chat's leave", &chat.leave),
+            ("voice chat's mute", &chat.mute),
+            ("voice chat's unmute", &chat.unmute),
+            ("voice chat's more", &chat.more),
+            ("ring round a speaker", &chat.speaking),
+            ("history's row", &history.row),
+            ("history's chosen row", &history.row_chosen),
+            ("history's first", &history.first),
+            ("history's back", &history.back),
+            ("history's next", &history.next),
+            ("history's live", &history.live),
+            ("history's again", &history.again),
+            ("history's stop", &history.stop),
+        ] {
+            picture(what, file);
+        }
         for (color, file) in &self.emblems {
             picture(&format!("emblem of {color}"), &Some(file.clone()));
         }
@@ -1811,6 +1924,11 @@ impl StatusLook {
             ("frame_cut", self.frame_cut),
             ("heading_cut", self.heading_cut),
             ("plaque_cut", self.plaque_cut),
+            ("plate_cut", self.tabs.plate_cut),
+            ("page_cut", self.tabs.page_cut),
+            ("field_cut", self.chat.field_cut),
+            ("voice_cut", self.chat.voice_cut),
+            ("row_cut", self.history.row_cut),
         ]
         .into_iter()
         .chain(self.values.iter().map(|v| ("meter_cut", v.meter_cut)))
@@ -1821,6 +1939,34 @@ impl StatusLook {
         }
         if self.plaque_paint.is_some() && self.plaque.is_none() {
             out.push("status: a plaque's paint with no plaque".into());
+        }
+        // A picture of a state with none for the thing at rest.
+        for (what, state, rest) in [
+            (
+                "a tab's plate under the pointer, with none at rest",
+                &tabs.plate_hover,
+                &tabs.plate,
+            ),
+            (
+                "a chosen tab's plate, with none at rest",
+                &tabs.plate_chosen,
+                &tabs.plate,
+            ),
+            (
+                "a field with the keyboard, with no field",
+                &chat.field_focus,
+                &chat.field,
+            ),
+            (
+                "a chosen row, with no row",
+                &history.row_chosen,
+                &history.row,
+            ),
+            ("a stop, with no again", &history.stop, &history.again),
+        ] {
+            if state.is_some() && rest.is_none() {
+                out.push(format!("status: {what}"));
+            }
         }
         if self.first_mark.is_some() != self.first.is_some() {
             out.push("status: the first player's key and mark, or neither".into());
@@ -1880,6 +2026,39 @@ impl StatusLook {
                 &mut self.medallion_glow,
                 &mut self.first_mark,
                 &mut self.portrait_ring,
+            ]
+            .into_iter()
+            .flatten(),
+        );
+        let (tabs, chat, history) = (&mut self.tabs, &mut self.chat, &mut self.history);
+        out.extend(
+            [
+                &mut tabs.plate,
+                &mut tabs.plate_hover,
+                &mut tabs.plate_chosen,
+                &mut tabs.seats,
+                &mut tabs.chat,
+                &mut tabs.history,
+                &mut tabs.badge,
+                &mut tabs.page,
+                &mut chat.field,
+                &mut chat.field_focus,
+                &mut chat.send,
+                &mut chat.voice,
+                &mut chat.join,
+                &mut chat.leave,
+                &mut chat.mute,
+                &mut chat.unmute,
+                &mut chat.more,
+                &mut chat.speaking,
+                &mut history.row,
+                &mut history.row_chosen,
+                &mut history.first,
+                &mut history.back,
+                &mut history.next,
+                &mut history.live,
+                &mut history.again,
+                &mut history.stop,
             ]
             .into_iter()
             .flatten(),
@@ -4724,7 +4903,7 @@ mod tests {
         assert!(
             Appearance::parse("games = [\"g\"]\n[action_panel.bar]\nface = \"gothic\"").is_err()
         );
-        assert_eq!(FORMAT, 47);
+        const { assert!(FORMAT >= 47) };
         // Without them, nothing: the plain card.
         let none = Appearance::parse("games = [\"g\"]\n[[action_panel.icons]]\nactions = [\"a\"]")
             .unwrap();
@@ -6423,6 +6602,9 @@ lane = \"x\""
         }
         // A key it does not know, or a way of showing it does not, is refused.
         assert!(Appearance::parse("games = [\"g\"]\n[status]\nframes = \"a\"").is_err());
+        assert!(Appearance::parse("games = [\"g\"]\n[status.tabs]\nplates = \"a\"").is_err());
+        assert!(Appearance::parse("games = [\"g\"]\n[status.chat]\nsay = \"a\"").is_err());
+        assert!(Appearance::parse("games = [\"g\"]\n[status.history]\nrows = \"a\"").is_err());
         assert!(
             Appearance::parse(
                 "games = [\"g\"]\n[[status.values]]\ncounter = \"a\"\nshow = \"dial\""
@@ -6436,5 +6618,109 @@ lane = \"x\""
                 .status
                 .is_none()
         );
+    }
+
+    /// A status board's tabs, its chat's page and its history's (format 48): every picture one
+    /// of the look's files, what is wrong with one, and a board without them has none.
+    #[test]
+    fn a_status_boards_tabs_name_their_pictures() {
+        let mut look = Appearance::parse(
+            r#"
+            format = 48
+            games = ["g"]
+            [status.tabs]
+            plate = "a"
+            plate_hover = "b"
+            plate_chosen = "c"
+            plate_cut = [24, 24, 24, 24]
+            seats = "d"
+            chat = "e"
+            history = "f"
+            badge = "g"
+            page = "h"
+            page_cut = [32, 30, 32, 30]
+            [status.chat]
+            field = "i"
+            field_focus = "j"
+            field_cut = [16, 16, 16, 16]
+            send = "k"
+            voice = "l"
+            voice_cut = [20, 20, 20, 20]
+            join = "m"
+            leave = "n"
+            mute = "o"
+            unmute = "p"
+            more = "q"
+            speaking = "r"
+            [status.history]
+            row = "s"
+            row_chosen = "t"
+            row_cut = [12, 12, 12, 12]
+            first = "u"
+            back = "v"
+            next = "w"
+            live = "x"
+            again = "y"
+            stop = "z"
+            "#,
+        )
+        .unwrap();
+        let status = look.status.as_ref().unwrap();
+        assert_eq!(status.tabs.plate_cut, [24.0; 4]);
+        assert_eq!(status.tabs.page_cut, [32.0, 30.0, 32.0, 30.0]);
+        assert_eq!(status.tabs.badge.as_deref(), Some("g"));
+        assert_eq!(status.chat.voice_cut, [20.0; 4]);
+        assert_eq!(status.chat.speaking.as_deref(), Some("r"));
+        assert_eq!(status.history.row_cut, [12.0; 4]);
+        assert_eq!(status.history.live.as_deref(), Some("x"));
+        let problems = look.problems();
+        for said in [
+            "status: no picture a for its tab's plate",
+            "status: no picture m for its voice chat's join",
+            "status: no picture z for its history's stop",
+        ] {
+            assert!(problems.iter().any(|p| p == said), "{said}: {problems:?}");
+        }
+        let mut names: Vec<String> = look.files_mut().into_iter().map(|f| f.clone()).collect();
+        names.sort();
+        let all: Vec<String> = ('a'..='z').map(String::from).collect();
+        assert_eq!(names, all, "every picture is a file of the look's");
+
+        let wrong = Appearance::parse(
+            r#"
+            games = ["g"]
+            [status.tabs]
+            plate_hover = "b"
+            plate_chosen = "c"
+            page_cut = [1, -2, 1, 1]
+            [status.chat]
+            field_focus = "j"
+            field_cut = [1, 1, 1, -1]
+            [status.history]
+            row_chosen = "t"
+            stop = "z"
+            "#,
+        )
+        .unwrap();
+        let problems = wrong.problems();
+        for said in [
+            "status: a tab's plate under the pointer, with none at rest",
+            "status: a chosen tab's plate, with none at rest",
+            "status: a field with the keyboard, with no field",
+            "status: a chosen row, with no row",
+            "status: a stop, with no again",
+            "status: a page_cut below nothing",
+            "status: a field_cut below nothing",
+        ] {
+            assert!(problems.iter().any(|p| p == said), "{said}: {problems:?}");
+        }
+        // A board of format 46 has them all empty: plain tabs.
+        let older =
+            Appearance::parse("format = 46\ngames = [\"g\"]\n[status]\nface = \"serif\"").unwrap();
+        let status = older.status.unwrap();
+        assert_eq!(status.tabs, StatusTabs::default());
+        assert_eq!(status.chat, StatusChat::default());
+        assert_eq!(status.history, StatusHistory::default());
+        const { assert!(FORMAT >= 48) };
     }
 }
