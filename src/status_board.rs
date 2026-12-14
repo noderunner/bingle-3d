@@ -1,6 +1,6 @@
 //! The status board: the seats at the table and what each has, in a panel of its own, for a game
 //! whose look has `[status]` (appearance format 46). It stands at the top of the column on the
-//! right (`side.rs`), the chat and the moves opening under it, and the game's panel
+//! right (`side.rs`), the chat and the moves its tabs (below), and the game's panel
 //! on the left then leaves its seats' lines out (`shows`): it keeps what the turn asks, the
 //! choices and the buttons. The board has none: a click on a plaque opens the seat's card beside
 //! it (`game_panel::seat_card`), and the pointer over a value says it on the card of words.
@@ -22,16 +22,26 @@
 //! move plays out on the board as the banners tell it, never ahead of them.
 //!
 //! **Its size follows the window's height** (`fit`): every size here is at a window 1080 pixels
-//! tall, times a scale, and where the seats do not fit in the room the column leaves (less while
-//! a panel is open under it), the board compacts itself, then grows smaller. The look's pictures
+//! tall, times a scale, and where the seats do not fit in the room the column leaves (`room`),
+//! the board compacts itself, then grows smaller. The look's pictures
 //! are made at twice their size here, so a picture cut in nine has its corners drawn at half
 //! their pixels times the scale.
+//!
+//! **Its tabs** (format 48): a row of three under the heading, each a page of the board, one
+//! shown at a time ([`Tab`], `tabs.rs`): the seats' plaques; the game's chat with the voice chat
+//! at its head (`chat_page.rs`); and its history, the moves and the steps through them, with
+//! *Show again* and what the others did since the player's move (`history_page.rs`). For a game
+//! with a status board they are the chat's and the history's only place: their panels in the
+//! column stay closed ([`OnBoard`]). The chosen tab is what `chat.rs` and `history.rs` say is
+//! open (T and H open them, as their panels), so whatever opened a panel opens its tab. **The
+//! board keeps its size whichever tab shows**: the page is as tall as the seats' plaques, and
+//! never less than [`PAGE_LEAST`].
 //!
 //! In a headset the column, and the board in it, goes to the screen across the table with the
 //! window's other roots (`vr_panels.rs`).
 //!
-//! [`sheet`], [`Watcher`], [`fit`], [`plaque_height`], [`board_height`], [`pop`], [`rise`] and
-//! [`slide`] have no Bevy systems in them.
+//! [`sheet`], [`Watcher`], [`fit`], [`plaque_height`], [`page_height`], [`board_height`],
+//! [`pop`], [`rise`] and [`slide`] have no Bevy systems in them.
 
 use std::collections::HashMap;
 use std::f32::consts::PI;
@@ -59,6 +69,12 @@ use crate::side::SideColumn;
 use crate::table::{Said, Table};
 use crate::words_card::{Run, Saying, Words};
 
+pub(crate) mod chat_page;
+pub(crate) mod history_page;
+mod tabs;
+
+pub use tabs::{Tab, Tabs};
+
 pub struct StatusBoardPlugin;
 
 impl Plugin for StatusBoardPlugin {
@@ -77,10 +93,13 @@ impl Plugin for StatusBoardSystems {
         app.init_resource::<Board>()
             .init_resource::<Watcher>()
             .init_resource::<Pictures>()
+            .init_resource::<OnBoard>()
+            .init_resource::<Tabs>()
             .add_systems(Startup, spawn_board)
             .add_systems(
                 Update,
                 (
+                    tabs::follow,
                     read,
                     build,
                     update,
@@ -90,10 +109,27 @@ impl Plugin for StatusBoardSystems {
                     place_card,
                     tick_clocks,
                 )
-                    .chain(),
+                    .chain()
+                    .after(crate::side::one_at_a_time),
             )
-            .add_systems(Update, say.in_set(crate::words_card::Say));
+            .add_systems(Update, say.in_set(crate::words_card::Say))
+            .add_systems(PostUpdate, stand_at_foot.after(bevy::ui::UiSystems::Layout));
+        tabs::add_systems(app);
+        chat_page::add_systems(app);
+        history_page::add_systems(app);
     }
+}
+
+/// Whether the watched game's chat and history are the status board's tabs, rather than
+/// panels of the column (`chat.rs`, `history.rs`): while a game whose look has a status board
+/// is watched.
+#[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct OnBoard(pub bool);
+
+/// Whether the game's chat and history are on the status board, for a module that may run
+/// without it (a test).
+pub fn on_board(on: Option<&OnBoard>) -> bool {
+    on.is_some_and(|o| o.0)
 }
 
 /// Whether the game's panel leaves its seats' lines out for this game: its look has a status
@@ -581,8 +617,15 @@ pub const TIGHTEST: f32 = 0.7;
 pub const COLUMN_TOP: f32 = 40.0;
 pub const COLUMN_BOTTOM: f32 = 130.0;
 pub const COLUMN_RIGHT: f32 = 16.0;
-/// The share of the column the board may take while a panel is open under it.
-pub const WITH_PANEL: f32 = 0.62;
+/// The row of tabs under the heading: how tall, the room between two tabs, and under the row.
+pub const TABS: f32 = 34.0;
+pub const TAB_GAP: f32 = 4.0;
+pub const UNDER_TABS: f32 = 6.0;
+/// The page under the tabs is as tall as the seats' plaques, and never less than this: room to
+/// chat on a board of two or three seats.
+pub const PAGE_LEAST: f32 = 340.0;
+/// How far in from the edges of the chat's page and the history's their contents lie.
+pub const PAGE_PAD: f32 = 10.0;
 
 /// What a plaque holds, for its height.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -624,17 +667,23 @@ pub fn plaque_height(rows: Rows, compact: bool) -> f32 {
     h + rows.details as f32 * (l.gap + DETAIL_LINE)
 }
 
-/// How tall the whole board is at scale 1: its heading (if it has one), its plaques and the
-/// frame round them.
-pub fn board_height(rows: &[Rows], heading: bool, compact: bool) -> f32 {
+/// How tall the page under the tabs is at scale 1, whichever tab shows: the seats' plaques and
+/// the room between them, and never less than [`PAGE_LEAST`].
+pub fn page_height(rows: &[Rows], compact: bool) -> f32 {
     let plaques: f32 = rows.iter().map(|r| plaque_height(*r, compact)).sum();
     let gaps = GAP * rows.len().saturating_sub(1) as f32;
+    (plaques + gaps).max(PAGE_LEAST)
+}
+
+/// How tall the whole board is at scale 1: its heading (if it has one), its tabs, its page and
+/// the frame round them.
+pub fn board_height(rows: &[Rows], heading: bool, compact: bool) -> f32 {
     let head = if heading {
         HEADING + UNDER_HEADING
     } else {
         0.0
     };
-    2.0 * PAD + head + plaques + gaps
+    2.0 * PAD + head + TABS + UNDER_TABS + page_height(rows, compact)
 }
 
 /// How the board is drawn in the room it has: its scale, and whether it is compact.
@@ -678,15 +727,10 @@ pub fn fit(height: f32, room: f32, full: f32, compact: f32) -> Fit {
     }
 }
 
-/// The room the board has in a window this tall: the column's height, or its share of it while
-/// a panel is open under it.
-pub fn room(height: f32, panel_under: bool) -> f32 {
-    let column = (height - COLUMN_TOP - COLUMN_BOTTOM).max(0.0);
-    if panel_under {
-        column * WITH_PANEL
-    } else {
-        column
-    }
+/// The room the board has in a window this tall: the column's height. Nothing opens under it:
+/// the chat and the moves are its tabs.
+pub fn room(height: f32) -> f32 {
+    (height - COLUMN_TOP - COLUMN_BOTTOM).max(0.0)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1032,35 +1076,20 @@ fn spawn_board(mut commands: Commands, column: Option<Single<Entity, With<SideCo
     ));
 }
 
-/// Whether a panel is open under the board in the column: the chat's or the moves'.
-fn panel_under(
-    chat: Option<Res<crate::chat::GameChat>>,
-    moves: Option<Res<crate::net::LookBack>>,
-) -> bool {
-    chat.is_some_and(|c| c.open) || moves.is_some_and(|m| m.open)
-}
-
-/// The panels of the column under the board, whose being open makes it compact.
-type Under<'w> = (
-    Option<Res<'w, crate::chat::GameChat>>,
-    Option<Res<'w, crate::net::LookBack>>,
-);
-
 /// Reads what the board shows from the table, and how it fits the window.
 #[allow(clippy::too_many_arguments)]
 fn read(
     watch: Res<WatchStatus>,
     appearances: Option<Res<Appearances>>,
     windows: Query<&Window, With<PrimaryWindow>>,
-    under: Under,
     mut board: ResMut<Board>,
     mut watcher: ResMut<Watcher>,
-    mut last: Local<Option<(f32, bool)>>,
+    mut on_board: ResMut<OnBoard>,
+    mut last: Local<Option<f32>>,
 ) {
     let height = windows.single().map_or(1080.0, |w| w.height());
-    let open = panel_under(under.0, under.1);
-    let window_changed = *last != Some((height, open));
-    *last = Some((height, open));
+    let window_changed = *last != Some(height);
+    *last = Some(height);
     let looks_changed = appearances.as_ref().is_some_and(|a| a.is_changed());
     if !watch.is_changed() && !looks_changed && !window_changed {
         return;
@@ -1079,6 +1108,7 @@ fn read(
                 sheet(table, shown, look, status, a),
             ))
         });
+    on_board.set_if_neq(OnBoard(found.is_some()));
     let Some((game, look, sheet)) = found else {
         if board.sheet.is_some() {
             board.sheet = None;
@@ -1092,7 +1122,7 @@ fn read(
     let heading = sheet.heading.any();
     let fitted = fit(
         height,
-        room(height, open),
+        room(height),
         board_height(&rows, heading, false),
         board_height(&rows, heading, true),
     );
@@ -1114,7 +1144,10 @@ fn build(
     mut pictures: ResMut<Pictures>,
     mut lights: Option<ResMut<Assets<RunningLight>>>,
     root: Option<Single<(Entity, &mut Node), With<StatusBoard>>>,
+    (tab, chat): (Res<Tabs>, Option<Res<crate::chat::GameChat>>),
 ) {
+    let chosen = tab.chosen;
+    let writing = chat.as_deref().map_or("", |c| c.writing());
     if !board.is_changed() {
         return;
     }
@@ -1261,42 +1294,150 @@ fn build(
                 }
             });
         }
-        b.spawn(Node {
-            flex_direction: FlexDirection::Column,
-            row_gap: px(GAP * s),
-            ..default()
-        })
-        .with_children(|list| {
-            for p in &sheet.plaques {
-                let parts = PlaqueParts {
-                    ring: ring.clone(),
-                    plaque: plaque.clone(),
-                    plaque_paint: plaque_paint.clone(),
-                    medallion: medallion.clone(),
-                    medallion_glow: medallion_glow.clone(),
-                    first_mark: first_mark.clone(),
-                    emblem: look
-                        .emblems
-                        .get(&p.color)
-                        .and_then(|f| icons.get(f).cloned()),
-                };
-                let light = lights.as_mut().map(|l| {
-                    l.add(RunningLight {
-                        light: light_uniform(p.paint, s, false, 0.0),
-                    })
+        let mut making = Making {
+            s,
+            fonts: &fonts,
+            look,
+            picture: &mut picture,
+        };
+        let seats = chat_page::seats(&mut making, sheet);
+        tabs::row(b, &mut making, chosen, &seats);
+        let rows: Vec<Rows> = sheet.plaques.iter().map(Rows::of).collect();
+        b.spawn((
+            Pages,
+            Node {
+                height: px(page_height(&rows, fit.compact) * s),
+                flex_shrink: 0.0,
+                flex_direction: FlexDirection::Column,
+                margin: UiRect::top(px(UNDER_TABS * s)),
+                ..default()
+            },
+        ))
+        .with_children(|pages| {
+            pages
+                .spawn((
+                    PageOf(Tab::Seats),
+                    Node {
+                        display: tabs::display(chosen == Tab::Seats),
+                        flex_direction: FlexDirection::Column,
+                        row_gap: px(GAP * s),
+                        height: percent(100),
+                        ..default()
+                    },
+                ))
+                .with_children(|list| {
+                    for p in &sheet.plaques {
+                        let parts = PlaqueParts {
+                            ring: ring.clone(),
+                            plaque: plaque.clone(),
+                            plaque_paint: plaque_paint.clone(),
+                            medallion: medallion.clone(),
+                            medallion_glow: medallion_glow.clone(),
+                            first_mark: first_mark.clone(),
+                            emblem: look
+                                .emblems
+                                .get(&p.color)
+                                .and_then(|f| icons.get(f).cloned()),
+                        };
+                        let light = lights.as_mut().map(|l| {
+                            l.add(RunningLight {
+                                light: light_uniform(p.paint, s, false, 0.0),
+                            })
+                        });
+                        let lettering = Lettering {
+                            face: &face,
+                            sans: &sans,
+                            icon: &icon,
+                            dots: &dots,
+                        };
+                        plaque_node(list, p, look, &parts, fit, light, &lettering);
+                    }
                 });
-                let lettering = Lettering {
-                    face: &face,
-                    sans: &sans,
-                    icon: &icon,
-                    dots: &dots,
-                };
-                plaque_node(list, p, look, &parts, fit, light, &lettering);
-            }
+            chat_page::spawn(
+                pages,
+                &mut making,
+                chosen == Tab::Chat,
+                writing,
+                seats.clone(),
+            );
+            history_page::spawn(pages, &mut making, chosen == Tab::History, seats);
         });
     });
     board.bypass_change_detection().built = Some(shape);
 }
+
+/// What the board's parts are made with as it is built: its scale, its lettering, its look,
+/// and the look's pictures by file.
+pub(crate) struct Making<'a> {
+    pub s: f32,
+    pub fonts: &'a UiFonts,
+    pub look: &'a StatusLook,
+    pub picture: &'a mut dyn FnMut(&str) -> Handle<Image>,
+}
+
+impl Making<'_> {
+    /// The look's picture `file`, if it names one.
+    pub fn picture(&mut self, file: &Option<String>) -> Option<Handle<Image>> {
+        file.as_deref().map(&mut *self.picture)
+    }
+
+    /// The look's face at `px` pixels (at scale 1).
+    pub fn face(&self, px: f32) -> TextFont {
+        match self.look.face {
+            Face::Serif => self.fonts.serif(px * self.s),
+            Face::Sans => self.fonts.semibold(px * self.s),
+        }
+    }
+}
+
+/// The pages under the tabs, as tall as the seats' plaques whichever shows.
+#[derive(Component)]
+pub(crate) struct Pages;
+
+/// A list of a page whose lines stand at its foot while they are fewer than it has room for,
+/// the latest last (the chat's, the moves'); once they fill it, it scrolls as any list.
+#[derive(Component)]
+pub(crate) struct FromBottom;
+
+/// Where a list's lines stand: at its foot while they fit, from its top once they do not, so
+/// that every one may be scrolled to.
+pub fn from_bottom(content: f32, room: f32) -> JustifyContent {
+    if content > room + 0.5 {
+        JustifyContent::FlexStart
+    } else {
+        JustifyContent::FlexEnd
+    }
+}
+
+/// Stands each list's lines at its foot while they fit (`from_bottom`), once laid out: their
+/// heights and the gaps between them against the list's own.
+fn stand_at_foot(
+    mut lists: Query<(&ComputedNode, &mut Node, Option<&Children>), With<FromBottom>>,
+    lines: Query<&ComputedNode, Without<FromBottom>>,
+) {
+    for (computed, mut node, children) in &mut lists {
+        let heights: Vec<f32> = children
+            .into_iter()
+            .flat_map(|c| c.iter())
+            .filter_map(|c| lines.get(c).ok())
+            .map(|c| c.size().y)
+            .filter(|h| *h > 0.0)
+            .collect();
+        let gap = match node.row_gap {
+            Val::Px(v) => v / computed.inverse_scale_factor().max(1e-6),
+            _ => 0.0,
+        };
+        let content = heights.iter().sum::<f32>() + gap * heights.len().saturating_sub(1) as f32;
+        let want = from_bottom(content, computed.size().y);
+        if node.justify_content != want {
+            node.justify_content = want;
+        }
+    }
+}
+
+/// A page of the board: the tab it is shown under.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PageOf(pub Tab);
 
 /// The board's heading: the round and the phase, and the look's globals at its right, on the
 /// look's plate where it has one.
@@ -2819,13 +2960,13 @@ type CardMakings<'w> = (
     Option<Res<'w, AssetServer>>,
 );
 
-/// The seat's card opened from its plaque, beside the board at the plaque's height: drawn again
-/// when the card or the game changes.
+/// The seat's card opened from its plaque, beside the board at the plaque's height, while the
+/// seats' tab shows: drawn again when the card or the game changes.
 #[allow(clippy::too_many_arguments)]
 fn place_card(
     mut commands: Commands,
     watch: Res<WatchStatus>,
-    cards: Res<SeatCards>,
+    (cards, tabs): (Res<SeatCards>, Res<Tabs>),
     board: Res<Board>,
     (fonts, appearances, server): CardMakings,
     mut pictures: ResMut<Pictures>,
@@ -2840,7 +2981,7 @@ fn place_card(
     let open = watch
         .table
         .as_ref()
-        .filter(|_| board.sheet.is_some())
+        .filter(|_| board.sheet.is_some() && tabs.chosen == Tab::Seats)
         .and_then(|t| {
             let seat = cards.open_in(&t.room_code)?;
             let card = crate::game_panel::card_details(t, seat);
@@ -3322,14 +3463,16 @@ mod tests {
             "the portraits are on the player's line"
         );
         let rows = [full, plain];
+        // The page under the tabs is as tall as the plaques, and never less than room to chat.
+        let plaques = plaque_height(full, false) + GAP + plaque_height(plain, false);
+        assert_eq!(page_height(&rows, false), plaques.max(PAGE_LEAST));
+        let five = [full; 5];
+        let tall = 5.0 * plaque_height(full, false) + 4.0 * GAP;
+        assert!(tall > PAGE_LEAST);
+        assert!((page_height(&five, false) - tall).abs() < 1e-3);
         assert_eq!(
             board_height(&rows, true, false),
-            2.0 * PAD
-                + HEADING
-                + UNDER_HEADING
-                + plaque_height(full, false)
-                + GAP
-                + plaque_height(plain, false)
+            2.0 * PAD + HEADING + UNDER_HEADING + TABS + UNDER_TABS + page_height(&rows, false)
         );
         assert_eq!(
             board_height(&rows, false, false),
@@ -3361,7 +3504,7 @@ mod tests {
         assert!(smaller.compact && smaller.scale <= 0.75 && smaller.scale >= TIGHTEST);
         assert!(600.0 * smaller.scale <= 450.0);
         assert_eq!(fit(1080.0, 10.0, 700.0, 600.0).scale, TIGHTEST);
-        // Five seats with everything at a window 720 pixels tall, nothing open under it.
+        // Five seats with everything at a window 720 pixels tall.
         let five = [Rows {
             figures: true,
             low: true,
@@ -3371,20 +3514,20 @@ mod tests {
         let height = 720.0;
         let at = fit(
             height,
-            room(height, false),
+            room(height),
             board_height(&five, true, false),
             board_height(&five, true, true),
         );
         assert!(
-            board_height(&five, true, at.compact) * at.scale <= room(height, false),
+            board_height(&five, true, at.compact) * at.scale <= room(height),
             "{at:?}"
         );
         assert!(
             at.scale >= SMALLEST,
             "and not smaller than it need be: {at:?}"
         );
-        assert!(room(height, true) < room(height, false));
-        assert_eq!(room(100.0, false), 0.0);
+        assert_eq!(room(height), height - COLUMN_TOP - COLUMN_BOTTOM);
+        assert_eq!(room(100.0), 0.0);
     }
 
     /// A pop grows quickly and settles; what was gained rises and fades; a meter slides to its
@@ -3604,5 +3747,365 @@ mod tests {
             0.75 * HEADING_TYPE,
             "no smaller"
         );
+    }
+
+    #[test]
+    fn a_pages_lines_stand_at_its_foot_until_they_fill_it() {
+        assert_eq!(from_bottom(0.0, 300.0), JustifyContent::FlexEnd);
+        assert_eq!(from_bottom(120.0, 300.0), JustifyContent::FlexEnd);
+        assert_eq!(from_bottom(300.4, 300.0), JustifyContent::FlexEnd);
+        assert_eq!(from_bottom(301.0, 300.0), JustifyContent::FlexStart);
+    }
+
+    /// A board with tabs: the game open, with the chat, the history and the column they are
+    /// panels of for a game without a board.
+    fn tabs_app(text: &str) -> (App, std::sync::mpsc::Receiver<crate::net::Request>) {
+        use crate::net::{Connection, Net, ServerStatus};
+        let (net, requests) = Net::for_test();
+        let mut app = App::new();
+        let mut watch = WatchStatus::default();
+        watch.start_for_test();
+        watch.table = Some(table(12));
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(net)
+            .insert_resource(watch)
+            .insert_resource(ServerStatus {
+                server: "http://127.0.0.1:8080".into(),
+                connection: Connection::Connecting,
+                notices: vec![],
+                retry_in: None,
+            })
+            .insert_resource(UiFonts::for_test())
+            .insert_resource(looks(text))
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<bevy::input_focus::InputFocus>()
+            .init_resource::<crate::friends::Friends>()
+            .init_resource::<crate::net::LookBack>()
+            .init_resource::<SeatCards>()
+            .init_resource::<Saying>()
+            .add_plugins((
+                crate::side::SidePlugin,
+                crate::chat::ChatPlugin { open: false },
+                crate::history::HistoryPlugin { at: None },
+                StatusBoardSystems,
+            ));
+        app.update();
+        app.update();
+        (app, requests)
+    }
+
+    fn press(app: &mut App, key: KeyCode) {
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(key);
+        app.update();
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        keys.release(key);
+        keys.clear();
+        app.update();
+    }
+
+    fn chosen(app: &App) -> Tab {
+        app.world().resource::<Tabs>().chosen
+    }
+
+    /// The tab whose page shows.
+    fn page_shown(app: &mut App) -> Vec<Tab> {
+        let mut pages = app.world_mut().query::<(&PageOf, &Node)>();
+        pages
+            .iter(app.world())
+            .filter(|(_, n)| n.display != Display::None)
+            .map(|(p, _)| p.0)
+            .collect()
+    }
+
+    fn badge(app: &mut App) -> Option<String> {
+        let mut badges = app
+            .world_mut()
+            .query_filtered::<(&Node, &Children), With<tabs::Badge>>();
+        let (node, children) = badges.single(app.world()).unwrap();
+        let shown = node.display != Display::None;
+        let text = app.world().get::<Text>(children[0]).unwrap().0.clone();
+        shown.then_some(text)
+    }
+
+    fn said(id: u64, seat: u32, name: &str) -> crate::net::api::ChatLine {
+        crate::net::api::ChatLine {
+            id,
+            seat,
+            name: name.into(),
+            text: "hello".into(),
+            ..Default::default()
+        }
+    }
+
+    /// The seats' tab is chosen at the start; T opens the chat's with the keyboard in its field
+    /// and H the history's, each in place of the other, the board keeping its place; the chat
+    /// and the history have no panels of their own meanwhile.
+    #[test]
+    fn t_and_h_open_the_boards_chat_and_history() {
+        let (mut app, _requests) = tabs_app(LOOK);
+        // Bevy starts with the keyboard on the window: the keys work all the same.
+        let window = app.world_mut().spawn(Window::default()).id();
+        app.world_mut()
+            .resource_mut::<bevy::input_focus::InputFocus>()
+            .set(window, bevy::input_focus::FocusCause::Navigated);
+        assert!(app.world().resource::<OnBoard>().0);
+        assert_eq!(chosen(&app), Tab::Seats);
+        assert_eq!(page_shown(&mut app), vec![Tab::Seats]);
+        let mut buttons = app.world_mut().query::<&tabs::TabButton>();
+        let tabs: Vec<Tab> = buttons.iter(app.world()).map(|b| b.tab).collect();
+        assert_eq!(tabs.len(), 3);
+        let board_node = |app: &mut App| {
+            let mut pages = app.world_mut().query_filtered::<&Node, With<Pages>>();
+            pages.single(app.world()).unwrap().height
+        };
+        let tall = board_node(&mut app);
+
+        press(&mut app, KeyCode::KeyT);
+        assert_eq!(chosen(&app), Tab::Chat);
+        assert_eq!(page_shown(&mut app), vec![Tab::Chat]);
+        let mut fields = app
+            .world_mut()
+            .query_filtered::<Entity, With<chat_page::BoardField>>();
+        let field = fields.single(app.world()).unwrap();
+        let focus = app.world().resource::<bevy::input_focus::InputFocus>();
+        assert_eq!(focus.get(), Some(field), "the keyboard is in the field");
+        // No panel in the column: the board is the chat's place.
+        let mut panels = app.world_mut().query_filtered::<Entity, (
+            With<crate::chat::WriteField>,
+            Without<chat_page::BoardField>,
+        )>();
+        assert_eq!(panels.iter(app.world()).count(), 0);
+        assert!(!app.world().resource::<crate::chat::ChatButton>().shown());
+        assert_eq!(board_node(&mut app), tall, "the board keeps its size");
+
+        // H types in the field; Esc gives the field up, and is taken (no menu opens on it);
+        // then H opens the history.
+        press(&mut app, KeyCode::KeyH);
+        assert_eq!(chosen(&app), Tab::Chat);
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::Escape);
+        app.update();
+        assert!(
+            !app.world()
+                .resource::<ButtonInput<KeyCode>>()
+                .just_pressed(KeyCode::Escape),
+            "the field took the Esc"
+        );
+        assert_eq!(
+            app.world()
+                .resource::<bevy::input_focus::InputFocus>()
+                .get(),
+            None
+        );
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        keys.release(KeyCode::Escape);
+        keys.clear();
+        assert_eq!(chosen(&app), Tab::Chat);
+        press(&mut app, KeyCode::KeyH);
+        assert_eq!(chosen(&app), Tab::History);
+        assert_eq!(page_shown(&mut app), vec![Tab::History]);
+        assert!(!app.world().resource::<crate::chat::GameChat>().open);
+        assert_eq!(board_node(&mut app), tall);
+        // H again: the seats.
+        press(&mut app, KeyCode::KeyH);
+        assert_eq!(chosen(&app), Tab::Seats);
+        assert_eq!(page_shown(&mut app), vec![Tab::Seats]);
+    }
+
+    /// The history's tab draws a row of the board's for each move, the one looked at lit, and
+    /// the chat's tab the lines said, in the board's own lists.
+    #[test]
+    fn the_boards_pages_draw_the_moves_and_the_lines() {
+        let (mut app, _requests) = tabs_app(LOOK);
+        let moves = crate::moves::MoveRecord::list(&serde_json::json!([
+            {"seq": 1, "ply": 1, "seat": 1, "notation": "a"},
+            {"seq": 2, "ply": 2, "seat": 2, "notation": "b"},
+            {"seq": 3, "ply": 3, "seat": 1, "notation": "c"},
+            {"seq": 4, "ply": 4, "seat": 2, "notation": "d"}
+        ]));
+        app.world_mut()
+            .resource_mut::<WatchStatus>()
+            .table
+            .as_mut()
+            .unwrap()
+            .set_moves(moves);
+        press(&mut app, KeyCode::KeyH);
+        assert_eq!(chosen(&app), Tab::History);
+        app.update();
+        let mut rows = app
+            .world_mut()
+            .query_filtered::<&crate::history::Row, With<history_page::BoardRow>>();
+        let plies: Vec<u64> = rows.iter(app.world()).map(|r| r.0).collect();
+        assert_eq!(
+            plies,
+            vec![1, 2, 3, 4],
+            "a row of the board's for each move"
+        );
+
+        press(&mut app, KeyCode::KeyH);
+        app.world_mut()
+            .resource_mut::<crate::chat::GameChat>()
+            .read(Ok(vec![said(1, 2, "Bo"), said(2, 1, "Ann")]));
+        press(&mut app, KeyCode::KeyT);
+        app.update();
+        let mut lines = app.world_mut().query::<&crate::chat::SaidLine>();
+        assert_eq!(lines.iter(app.world()).count(), 2, "the board's lines");
+    }
+
+    /// At a table of three, the history's head offers *Show again* with how many moves the
+    /// others played since the player's, and on the player's turn says what they did, in the
+    /// game's words, as the game's panel does.
+    #[test]
+    fn the_historys_head_says_what_the_others_did_since_yours() {
+        let mut table = table(12);
+        table.state.impulse_seat = Some(1);
+        table.state.move_seq = 3;
+        table.state.state.ext = serde_json::json!({ "view": view(12), "log": [
+            {"ply": 1, "seat": 1, "lines": ["North moves."]},
+            {"ply": 2, "seat": 2, "lines": ["East gathers."]},
+            {"ply": 3, "seat": 3, "lines": ["South fights."]},
+        ]});
+        table.set_moves(crate::moves::MoveRecord::list(&serde_json::json!([
+            {"seq": 1, "ply": 1, "seat": 1, "notation": "a"},
+            {"seq": 2, "ply": 2, "seat": 2, "notation": "b"},
+            {"seq": 3, "ply": 3, "seat": 3, "notation": "c"}
+        ])));
+        let head = history_page::head_of(Entity::PLACEHOLDER, &table);
+        assert_eq!(head.again, Some((2, false)), "two moves since yours");
+        assert_eq!(
+            head.since,
+            vec![
+                (2, "East gathers.".to_string()),
+                (3, "South fights.".to_string())
+            ]
+        );
+        assert_eq!(head.skipped, 0);
+
+        // Another seat's turn: the moves may still be shown again, and nothing is told.
+        table.state.impulse_seat = Some(2);
+        let head = history_page::head_of(Entity::PLACEHOLDER, &table);
+        assert_eq!(head.again, Some((2, false)));
+        assert!(head.since.is_empty());
+    }
+
+    /// The chat's tab counts the lines not read on its badge; a line that arrives while another
+    /// tab shows changes no tab, and the chat's tab, chosen, reads them.
+    #[test]
+    fn a_line_that_arrives_is_counted_and_changes_no_tab() {
+        let (mut app, _requests) = tabs_app(LOOK);
+        app.world_mut()
+            .resource_mut::<crate::chat::GameChat>()
+            .read(Ok(vec![said(1, 2, "Bo")]));
+        app.update();
+        assert_eq!(
+            badge(&mut app),
+            None,
+            "what was there when it was read is read"
+        );
+        app.world_mut()
+            .resource_mut::<crate::chat::GameChat>()
+            .arrived(said(2, 2, "Bo"));
+        app.update();
+        app.update();
+        assert_eq!(chosen(&app), Tab::Seats, "no tab changes");
+        assert_eq!(app.world().resource::<Tabs>().unread, 1);
+        assert_eq!(badge(&mut app).as_deref(), Some("1"));
+        // The history's tab shows; more arrive; the count goes on.
+        press(&mut app, KeyCode::KeyH);
+        for id in 3..14 {
+            app.world_mut()
+                .resource_mut::<crate::chat::GameChat>()
+                .arrived(said(id, 2, "Bo"));
+        }
+        app.update();
+        app.update();
+        assert_eq!(chosen(&app), Tab::History);
+        assert_eq!(badge(&mut app).as_deref(), Some("9+"));
+        // This client's own lines are never new.
+        app.world_mut()
+            .resource_mut::<crate::chat::GameChat>()
+            .arrived(said(20, 1, "Ann"));
+        app.update();
+        assert_eq!(app.world().resource::<Tabs>().unread, 12);
+        // The chat's tab chosen: all read, and the lines drawn on its page.
+        press(&mut app, KeyCode::KeyT);
+        assert_eq!(chosen(&app), Tab::Chat);
+        app.update();
+        assert_eq!(badge(&mut app), None);
+        let mut lines = app.world_mut().query::<&crate::chat::SaidLine>();
+        assert_eq!(lines.iter(app.world()).count(), 14);
+        // One that arrives while it shows is read at once.
+        app.world_mut()
+            .resource_mut::<crate::chat::GameChat>()
+            .arrived(said(21, 2, "Bo"));
+        app.update();
+        app.update();
+        assert_eq!(badge(&mut app), None);
+        assert_eq!(lines.iter(app.world()).count(), 15);
+    }
+
+    /// A look with a status board but none of the tabs' pictures draws them plainly; a game
+    /// with no status board keeps the chat and the history as panels of the column.
+    #[test]
+    fn plain_tabs_stand_in_and_a_game_without_a_board_keeps_its_panels() {
+        let (mut app, _requests) = tabs_app(LOOK);
+        let mut tabs = app.world_mut().query::<(
+            &tabs::TabButton,
+            Option<&ImageNode>,
+            Option<&BackgroundColor>,
+        )>();
+        let drawn: Vec<(bool, bool)> = tabs
+            .iter(app.world())
+            .map(|(_, image, paint)| (image.is_some(), paint.is_some()))
+            .collect();
+        assert_eq!(drawn, vec![(false, true); 3], "plain plates");
+
+        let plain = r#"
+            games = ["g"]
+            [pieces.king]
+            model = "m.glb"
+        "#;
+        let (mut app, _requests) = tabs_app(plain);
+        assert!(!app.world().resource::<OnBoard>().0);
+        let mut buttons = app.world_mut().query::<&tabs::TabButton>();
+        assert_eq!(buttons.iter(app.world()).count(), 0);
+        assert!(app.world().resource::<crate::chat::ChatButton>().shown());
+        press(&mut app, KeyCode::KeyT);
+        assert_eq!(chosen(&app), Tab::Seats, "no board, no tab");
+        let mut panels = app.world_mut().query_filtered::<Entity, (
+            With<crate::chat::WriteField>,
+            Without<chat_page::BoardField>,
+        )>();
+        assert_eq!(panels.iter(app.world()).count(), 1, "the chat's own panel");
+    }
+
+    /// A look's tabs are drawn in its pictures, and only the icons it has.
+    #[test]
+    fn the_tabs_are_drawn_in_the_looks_pictures() {
+        let look = LOOK.replace(
+            "[status.portraits]",
+            "[status.tabs]\nplate = \"p.png\"\nplate_chosen = \"c.png\"\nchat = \"i.png\"\n\
+             [status.history]\nrow = \"r.png\"\n[status.portraits]",
+        );
+        let (mut app, _requests) = tabs_app(&look);
+        let mut tabs = app.world_mut().query::<(
+            &tabs::TabButton,
+            Option<&ImageNode>,
+            Option<&BackgroundColor>,
+        )>();
+        let drawn: Vec<(bool, bool)> = tabs
+            .iter(app.world())
+            .map(|(_, image, paint)| (image.is_some(), paint.is_some_and(|p| p.0 != Color::NONE)))
+            .collect();
+        assert_eq!(
+            drawn,
+            vec![(true, false); 3],
+            "the look's plates, and no paint of ours"
+        );
+        let mut icons = app.world_mut().query::<&tabs::TabIcon>();
+        assert_eq!(icons.iter(app.world()).count(), 1, "the chat's icon alone");
     }
 }

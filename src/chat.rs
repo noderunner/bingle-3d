@@ -7,6 +7,10 @@
 //! its list and its field apart, so a line that arrives neither moves the caret nor touches what
 //! is being typed. The list follows the latest line unless it is scrolled up ([`Following`]).
 //!
+//! For a game with a status board, the chat is the board's chat tab instead
+//! (`status_board::chat_page`), and the panel here stays closed: the log, the list and the
+//! field are the same, the lines drawn in the board's art.
+//!
 //! **Names and messages are other people's words**: they are cut and cleaned as they arrive
 //! ([`clean`]), drawn as plain text, a name and a message as a `Text` each so that neither
 //! reorders the other, and never logged.
@@ -29,6 +33,8 @@ use crate::net::session::Problem;
 use crate::net::{Connection, Net, Request, ServerStatus, WatchStatus};
 use crate::side::SideColumn;
 use crate::sign_in::text_field;
+use crate::status_board::chat_page::{self, BoardField, LineArt};
+use crate::status_board::{OnBoard, on_board};
 use crate::table::Table;
 use crate::vr_panels::InHeadset;
 
@@ -61,14 +67,54 @@ impl Plugin for ChatPlugin {
                 follow_game,
                 toggle_on_key,
                 show_panel,
-                (draw_list, draw_foot, empty_field).run_if(resource_changed::<GameChat>),
+                (
+                    draw_list.run_if(resource_changed::<GameChat>.or_eager(bare_list)),
+                    draw_foot.run_if(resource_changed::<GameChat>.or_eager(new_notice)),
+                    empty_field.run_if(resource_changed::<GameChat>),
+                ),
                 follow_latest,
                 tell_button,
             )
                 .chain()
                 .after(crate::side::one_at_a_time),
         )
-        .add_systems(Last, keep_typed);
+        .add_systems(Last, keep_typed)
+        .add_systems(
+            PreUpdate,
+            (let_window_focus_go, escape_gives_up_field)
+                .after(bevy::input::InputSystems)
+                .before(bevy::input_focus::InputFocusSystems::Dispatch),
+        );
+    }
+}
+
+/// The keyboard on the window itself is on nothing: Bevy puts it there at the start, until the
+/// first click, and the keys of the panels (`keys_free`) would wait for that click.
+fn let_window_focus_go(focus: Option<ResMut<InputFocus>>, windows: Query<(), With<Window>>) {
+    if let Some(mut focus) = focus
+        && focus.get().is_some_and(|e| windows.contains(e))
+    {
+        focus.clear();
+    }
+}
+
+/// Esc in a chat's field gives the field up, and does nothing else: Bevy's field lets the
+/// keyboard go by itself before the menu would see that it had it (and would open), so the key
+/// is taken here first.
+fn escape_gives_up_field(
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+    focus: Option<ResMut<InputFocus>>,
+    fields: Query<(), With<WriteField>>,
+) {
+    let Some(mut focus) = focus else {
+        return;
+    };
+    if let Some(field) = focus.get()
+        && fields.contains(field)
+        && keys.just_pressed(KeyCode::Escape)
+    {
+        keys.clear_just_pressed(KeyCode::Escape);
+        focus.clear();
     }
 }
 
@@ -270,7 +316,13 @@ impl GameChat {
         }
     }
 
-    fn unread(&self) -> usize {
+    /// What is in the field, typed and not sent.
+    pub fn writing(&self) -> &str {
+        &self.writing
+    }
+
+    /// How many lines have not been read, but for this client's own.
+    pub fn unread(&self) -> usize {
         let account = self.place.as_ref().and_then(|p| p.account.as_deref());
         self.log.unread(|l| {
             self.seats.contains(&l.seat)
@@ -279,7 +331,8 @@ impl GameChat {
         })
     }
 
-    fn show(&mut self, net: &Net, open: bool) {
+    /// Opens the chat, which reads it again, or closes it.
+    pub fn show(&mut self, net: &Net, open: bool) {
         self.open = open;
         self.look();
         // What a server dropped, or a finished game's closed socket did not bring.
@@ -323,6 +376,12 @@ pub struct ChatButton {
 }
 
 impl ChatButton {
+    /// Whether the game's panel has the button: not while the status board is the chat's
+    /// place, nor in a headset.
+    pub fn shown(&self) -> bool {
+        self.shown
+    }
+
     fn label(&self) -> String {
         match self.unread {
             0 => "Chat (T)".to_string(),
@@ -333,7 +392,7 @@ impl ChatButton {
 
 /// The chat's button, on the game's panel.
 pub fn draw_button(p: &mut ChildSpawnerCommands, f: &UiFonts, chat: &ChatButton) {
-    if chat.shown {
+    if chat.shown() {
         p.spawn(buttons()).with_children(|row| {
             row.spawn(chip(
                 f,
@@ -348,10 +407,12 @@ pub fn draw_button(p: &mut ChildSpawnerCommands, f: &UiFonts, chat: &ChatButton)
 fn tell_button(
     chat: Res<GameChat>,
     headset: Option<Res<InHeadset>>,
+    on: Option<Res<OnBoard>>,
     mut button: ResMut<ChatButton>,
 ) {
-    // In a headset nothing of the window is seen during a game, the panel neither.
-    let shown = chat.place.is_some() && !headset.is_some_and(|h| h.0);
+    // In a headset nothing of the window is seen during a game, the panel neither; and the
+    // status board's tab stands for the button.
+    let shown = chat.place.is_some() && !headset.is_some_and(|h| h.0) && !on_board(on.as_deref());
     button.set_if_neq(ChatButton {
         shown,
         open: chat.open,
@@ -481,7 +542,7 @@ fn on_chat_action(
 }
 
 /// Enter in the field sends.
-fn on_write_key(mut key: On<FocusedInput<KeyboardInput>>, mut chat: ResMut<GameChat>) {
+pub(crate) fn on_write_key(mut key: On<FocusedInput<KeyboardInput>>, mut chat: ResMut<GameChat>) {
     if key.input.state == ButtonState::Pressed && key.input.logical_key == Key::Enter {
         key.propagate(false);
         chat.bypass_change_detection().entered = true;
@@ -491,17 +552,27 @@ fn on_write_key(mut key: On<FocusedInput<KeyboardInput>>, mut chat: ResMut<GameC
 #[derive(Component)]
 struct ChatPanel;
 
-/// Where the lines are.
+/// Where the lines are: the panel's list, or the status board's.
 #[derive(Component)]
-struct LineList;
+pub(crate) struct LineList;
 
 /// Below the list, above the field: why the last message was not sent.
 #[derive(Component)]
-struct Notice;
+pub(crate) struct Notice;
 
 /// The field a message is written in.
 #[derive(Component)]
-struct WriteField;
+pub(crate) struct WriteField;
+
+/// A list with no lines drawn yet: the board's, built again.
+fn bare_list(lists: Query<Option<&Children>, With<LineList>>) -> bool {
+    lists.iter().any(|c| c.is_none_or(|c| c.is_empty()))
+}
+
+/// A notice new: the board's, built again.
+fn new_notice(notices: Query<(), Added<Notice>>) -> bool {
+    !notices.is_empty()
+}
 
 /// A list that stays at its end as it grows, until it is scrolled up from there.
 #[derive(Component, Debug, PartialEq)]
@@ -651,7 +722,7 @@ pub fn draw_line(
 
 /// A line of the list, by its id.
 #[derive(Component)]
-pub struct SaidLine(u64);
+pub struct SaidLine(pub u64);
 
 /// What a list shows (`standing`, its children) of `lines`: nothing to do (`None`), the lines
 /// that came after those drawn (`Some((false, …))`), or every line again once the list is
@@ -680,7 +751,7 @@ pub fn lines_to_draw<'a>(
 }
 
 /// What stands beside a name: that they only watch, and the account, or that it is a guest.
-fn tag(said: &ChatLine) -> String {
+pub(crate) fn tag(said: &ChatLine) -> String {
     if said.server {
         return String::new();
     }
@@ -740,14 +811,19 @@ fn show_panel(
     mut commands: Commands,
     chat: Res<GameChat>,
     headset: Option<Res<InHeadset>>,
+    on: Option<Res<OnBoard>>,
     fonts: Res<UiFonts>,
     mut focus: ResMut<InputFocus>,
     panel: Single<(Entity, &mut Node, Option<&Children>), With<ChatPanel>>,
-    field_now: Query<Entity, With<WriteField>>,
+    field_now: Query<Entity, (With<WriteField>, Without<BoardField>)>,
     mut was: Local<Option<Place>>,
 ) {
     let (panel, mut node, children) = panel.into_inner();
-    let shown = chat.open && chat.place.is_some() && !headset.is_some_and(|h| h.0);
+    // A game with a status board has none: its chat is the board's.
+    let shown = chat.open
+        && chat.place.is_some()
+        && !headset.is_some_and(|h| h.0)
+        && !on_board(on.as_deref());
     let standing = children.is_some_and(|c| !c.is_empty());
     let moved = *was != chat.place;
     if moved {
@@ -786,16 +862,17 @@ fn show_panel(
 }
 
 /// Draws the lines: those that came after the ones drawn, or all of them again.
+#[allow(clippy::type_complexity)]
 fn draw_list(
     mut commands: Commands,
     chat: Res<GameChat>,
     watching: Res<WatchStatus>,
     appearances: Res<Appearances>,
     fonts: Res<UiFonts>,
-    list: Query<(Entity, Option<&Children>), With<LineList>>,
+    list: Query<(Entity, Option<&Children>, Option<&LineArt>), With<LineList>>,
     drawn: Query<&SaidLine>,
 ) {
-    let (Ok((list, children)), Some(table)) = (list.single(), &watching.table) else {
+    let (Ok((list, children, art)), Some(table)) = (list.single(), &watching.table) else {
         return;
     };
     let lines = chat.log.lines();
@@ -816,8 +893,15 @@ fn draw_list(
                 "Reading the chat…"
             };
             if chat.unread_problem.is_none() {
-                p.spawn(line(f.regular(13.0), colors::MUTED, words));
+                let s = art.map_or(1.0, |a| a.s);
+                p.spawn(line(f.regular(13.0 * s), colors::MUTED, words));
             }
+        }
+        if let Some(art) = art {
+            for said in new {
+                chat_page::line(p, f, said, art, &tag(said));
+            }
+            return;
         }
         for said in new {
             let dots = table

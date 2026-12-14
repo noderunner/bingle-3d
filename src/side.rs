@@ -1,8 +1,10 @@
 //! The column on the right of the window: the status board at its head while one shows
 //! (`status_board.rs`), and under it the panel of the game being watched that is open (the chat,
 //! `chat.rs`, or the moves, `history.rs`). One of those is open at a time: opening one closes
-//! the other. What stands along the window's bottom keeps clear of it (`clear_of`). The friends
-//! are the escape menu's (`friends.rs`), and their notices stand to its left.
+//! the other. For a game with a status board, the chat and the moves are the board's tabs
+//! instead, one shown at a time, and nothing opens under it. What stands along the window's
+//! bottom keeps clear of it (`clear_of`). The friends are the escape menu's (`friends.rs`), and
+//! their notices stand to its left.
 
 use bevy::picking::Pickable;
 use bevy::prelude::*;
