@@ -144,7 +144,7 @@ const POINT_STREAKS: u32 = 4;
 const AREA_BAND: f32 = 0.009;
 const AREA_RISE: f32 = 0.012;
 /// How far over the top the ring lies, so it is not lost in it.
-const RING_LIFT: f32 = 0.00015;
+pub(crate) const RING_LIFT: f32 = 0.00015;
 
 impl Outline {
     pub fn space(corners: Vec<Vec2>, top: f32) -> Self {
@@ -305,26 +305,28 @@ pub fn ring(outline: &Outline) -> Mesh {
     band(
         &outline.corners,
         &outline.drawn_in(),
-        outline.top,
+        outline.top + RING_LIFT,
         outline.streaks(),
     )
 }
 
-/// A band `width` wide lying on an area's top just inside its edge (`areas::inset`): a mark
-/// round it of a width of its own, as the last move's (`last_move.rs`).
-pub fn area_band(outline: &Outline, width: f32) -> Mesh {
-    band(
-        &outline.corners,
-        &crate::areas::inset(&outline.corners, width),
-        outline.top,
-        outline.streaks(),
-    )
+/// A band lying flat `y` over an area's entity along its edge, from `from` in from the edge to
+/// `to` in (`areas::inset`; out from it, where less than nothing), as wide all along it: a mark
+/// round it of a width, a place and a height of its own, as the last move's (`last_move.rs`).
+pub fn area_band(outline: &Outline, from: f32, to: f32, y: f32) -> Mesh {
+    let side = |by: f32| {
+        if by == 0.0 {
+            outline.corners.clone()
+        } else {
+            crate::areas::inset(&outline.corners, by)
+        }
+    };
+    band(&side(from), &side(to), y, outline.streaks())
 }
 
-/// A band lying just over `top` from an outline's `corners` (its `v` 0) to `inner`, corner for
-/// corner (its `v` 1), `streaks` streaks' places round it.
-fn band(corners: &[Vec2], inner: &[Vec2], top: f32, streaks: u32) -> Mesh {
-    let y = top + RING_LIFT;
+/// A band lying flat at `y` from an outline's `corners` (its `v` 0) to `inner`, corner for
+/// corner (its `v` 1), `streaks` streaks' places round it. A ring lies `RING_LIFT` over its top.
+fn band(corners: &[Vec2], inner: &[Vec2], y: f32, streaks: u32) -> Mesh {
     let walked = walk(corners, streaks);
     let n = walked.len();
     let rows = walked
@@ -437,7 +439,7 @@ impl Beacon {
     pub fn meshes(&self) -> [Mesh; 2] {
         let (circle, outer) = self.circles();
         [
-            band(&circle, &outer, self.top, self.streaks()),
+            band(&circle, &outer, self.top + RING_LIFT, self.streaks()),
             wall(&circle, self.top, self.rise(), self.streaks()),
         ]
     }
@@ -945,6 +947,25 @@ mod tests {
             assert!(((inner - outer).abs() - Vec2::splat(band)).length() < 1e-6);
             assert!((pair[0][1] - 0.0003 - RING_LIFT).abs() < 1e-7);
         }
+        // A band of a width and a place of its own: from 1 mm out from the edge to 2 mm in,
+        // round the notch's corner too.
+        let p = positions(&area_band(&outline, -0.001, 0.002, 0.0001));
+        assert_eq!(p.len(), 2 * (hook.len() + 1));
+        for (i, pair) in p.chunks(2).enumerate() {
+            let corner = hook[i % hook.len()];
+            let (out, inside) = (
+                Vec2::new(pair[0][0], pair[0][2]),
+                Vec2::new(pair[1][0], pair[1][2]),
+            );
+            assert!(!crate::areas::holds(std::slice::from_ref(&hook), out));
+            assert!(((out - corner).abs() - Vec2::splat(0.001)).length() < 1e-6);
+            assert!(crate::areas::holds(std::slice::from_ref(&hook), inside));
+            assert!(((inside - corner).abs() - Vec2::splat(0.002)).length() < 1e-6);
+        }
+        // From the edge itself, its corners are the outline's; flat at the height it is given.
+        let p = positions(&area_band(&outline, 0.0, 0.002, 0.0001));
+        assert_eq!(Vec2::new(p[0][0], p[0][2]), hook[0]);
+        assert!(p.iter().all(|v| v[1] == 0.0001));
         // The streaks stand on its edge.
         let w = positions(&ribbon(&outline));
         assert_eq!([w[0][0], w[0][2]], [hook[0].x, hook[0].y]);

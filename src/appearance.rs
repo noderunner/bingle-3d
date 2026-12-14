@@ -44,7 +44,9 @@
 //!   it lies at, the `canvas` its outlines are measured on, and `at.<position id>`, each area's
 //!   `outline` (one polygon or several), where its pieces `stand`, the `room` free round there,
 //!   and a `plate` it is drawn as, if the picture does not show it (`AreasLook`, `areas.rs`);
-//!   and how far the picture lies `sunk` below the board's top, in a hollow cut as deep;
+//!   and how far the picture lies `sunk` below the board's top, in a hollow cut as deep; and
+//!   how wide the `line` it draws between two areas is, which a mark round an area of the last
+//!   move is drawn over, as wide (`last_move.rs`);
 //! - `board.gather = "crowd"`: the pieces at one position stand side by side round its middle,
 //!   in the room it has, where they are otherwise a stack (the default, `stack`), each a model
 //!   of its own, and every piece of the board as small as the fullest position needs to fit
@@ -271,7 +273,8 @@ use crate::net::api::SeatDef;
 /// - 42: `[battle] pictures` (2026-12-13): a client that reads only 41 would refuse the key.
 /// - 43: `[track] lit` (2026-12-13): a client that reads only 42 would refuse the key.
 /// - 44: `[play] choose_alone` (2026-12-13): a client that reads only 43 would refuse the key.
-pub const FORMAT: u32 = 44;
+/// - 45: a picture board's `line` (2026-12-13): a client that reads only 44 would refuse the key.
+pub const FORMAT: u32 = 45;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -1949,10 +1952,19 @@ pub struct AreasLook {
     /// pieces on it as much lower. A position with no area stays on the top beside it.
     #[serde(default)]
     pub sunk: f32,
+    /// How wide the line the picture draws between two areas is, in the canvas's units (its
+    /// ink along their outlines, as it lies across them): a mark round an area of the last move
+    /// is drawn as wide, over that line (`last_move.rs`), where without it the mark has a width
+    /// of its own. Above nothing, and at most [`LINE_MOST`] metres as the picture lies.
+    pub line: Option<f32>,
 }
 
 /// The least and the most a picture board may measure either way on the table, in metres.
 pub const AREA_SIZES: std::ops::RangeInclusive<f32> = 0.05..=1.5;
+
+/// The widest a picture's line between two areas may be said to be, in metres on the table
+/// (`AreasLook::line`): beyond it, it is a band of the picture's own, not its ink.
+pub const LINE_MOST: f32 = 0.01;
 
 /// The deepest a picture may lie below the board's top, in metres: a floor of the slab is left
 /// under it (`board::BOARD_HEIGHT`).
@@ -2010,6 +2022,13 @@ impl AreasLook {
             .iter()
             .chain(&self.canvas)
             .all(|v| v.is_finite() && *v > 0.0)
+    }
+
+    /// How wide the picture's line between two areas is on the table, in metres, where the look
+    /// says so and it is a width one may say (otherwise a problem of the look, and as unsaid).
+    pub fn line_width(&self) -> Option<f32> {
+        let metres = self.line? * self.size[0] / self.canvas[0];
+        (metres > 0.0 && metres <= LINE_MOST).then_some(metres)
     }
 
     /// Where a position's pieces stand on the picture, if it has an area that says where: one
@@ -2331,6 +2350,12 @@ fn areas_problems(board: &BoardLook, materials: &BTreeMap<String, MaterialSpec>)
     let measured = areas.measured();
     if !measured {
         out.push("board: a canvas of some width and height".into());
+    }
+    if measured && areas.line.is_some() && areas.line_width().is_none() {
+        out.push(format!(
+            "board: a line between areas above nothing and at most {LINE_MOST} metres wide as \
+             the picture lies"
+        ));
     }
     if sized && measured && (wide / deep - across / down).abs() > 0.01 * (wide / deep) {
         out.push("board: the size and the canvas are not the same shape".into());
@@ -3351,6 +3376,41 @@ mod tests {
                 [format!(
                     "board: a picture sunk from 0 to {SUNK_MOST} metres"
                 )]
+            );
+        }
+    }
+
+    #[test]
+    fn a_picture_board_may_say_how_wide_its_lines_between_areas_are_in_its_own_units() {
+        let unsaid = Appearance::parse(crate::areas::MADE_UP).unwrap();
+        let areas = unsaid.board.areas().unwrap();
+        assert_eq!((areas.line, areas.line_width()), (None, None));
+        let line = |width: &str| {
+            Appearance::parse(&crate::areas::MADE_UP.replace(
+                "canvas = [8, 8]",
+                &format!("canvas = [8, 8]\nline = {width}"),
+            ))
+            .unwrap()
+        };
+        // The made-up picture lies 0.8 m across a canvas 8 wide: a line 0.015 of its units
+        // wide is 1.5 mm on the table.
+        let inked = line("0.015");
+        assert!(inked.problems().is_empty(), "{:?}", inked.problems());
+        let areas = inked.board.areas().unwrap();
+        assert_eq!(areas.line, Some(0.015));
+        assert!((areas.line_width().unwrap() - 0.0015).abs() < 1e-7);
+        // Up to LINE_MOST (a tenth of the canvas's units here), and no wider; above nothing.
+        assert!(line("0.09").problems().is_empty());
+        for wrong in ["0.11", "0", "-0.015"] {
+            let look = line(wrong);
+            assert_eq!(look.board.areas().unwrap().line_width(), None, "{wrong}");
+            assert_eq!(
+                look.problems(),
+                [format!(
+                    "board: a line between areas above nothing and at most {LINE_MOST} metres \
+                     wide as the picture lies"
+                )],
+                "{wrong}"
             );
         }
     }
