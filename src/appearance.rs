@@ -559,7 +559,8 @@ pub struct EmblemsLook {
     pub light: Option<f32>,
     /// How far along its side what lies beside an emblem reaches, to its seat's left and to
     /// its right of its middle, as what lies beside it is placed (`at`): what else the margin
-    /// holds (`[track]`) keeps clear of that. The base alone without.
+    /// holds (`[track]`, the other seats' emblems) keeps clear of that. Without, as far as its
+    /// base and the pieces beside it reach (`board::emblem_group`), which it never cuts short.
     pub reach: Option<[f32; 2]>,
 }
 
