@@ -8,9 +8,10 @@
 //!
 //! Where the row lies (`row`) is plain arithmetic with no game in it: along a side of the
 //! margin, in the longest stretch the seats' emblems and what lies beside them leave free
-//! (`[emblems] reach`), the far side first where two are as long; or, where the look says
-//! `corner`, round the corner with the most room (`round_corner`); the board cuts the spaces
-//! and lays the numbers (`board.rs`), and `mark` here puts the marker where the view says.
+//! (each seat's group, `emblems::places`), the far side first where two are as long; or, where
+//! the look says `corner`, round the corner with the most room (`round_corner`); the board cuts
+//! the spaces and lays the numbers (`board.rs`), and `mark` here puts the marker where the view
+//! says.
 
 use std::f32::consts::{PI, TAU};
 

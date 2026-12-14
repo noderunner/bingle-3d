@@ -637,11 +637,21 @@ A game's own rules and its players' words keep their terms.
   look has `[emblems]` (format 21): a piece of the look sunk into the board (`base`, `sunk`),
   the seat's own piece in the middle of it (`piece`, at the base's `rests_at`), both `size`
   times what they are on the board; `board.rs` lays them (an `Emblem` node that is not scaled,
-  its pieces under it with `OfKind`, so `dress_parts` and the outlines reach them). While it
+  its pieces under it with `OfKind`, so `dress_parts` and the outlines reach them). **Each
+  seat's group lies square to a side of the margin** (`places`: its emblem and what lies
+  beside it, the box `board::emblem_group` makes of its base, the look's `reach` and the slab,
+  pen and tallies whose middle is in the margin), read from outside that side, wholly within
+  the margin there and clear of the side's ends, never askew across a corner or off the slab.
+  The seats are shared among the sides in the order they sit (`share`: each to the side whose
+  way out is nearest its own, of two as near the longer, then the one further round; a side
+  too short for its seats passes the one at an end on to the next side, and one too short for
+  any at full size, a corner cut off a board or a narrow board's end, holds none), several on
+  one side spread along it in that order, and where no side has room every seat's group is
+  smaller alike (`Place::scale`, which `board::Beside` carries). While it
   is a seat's impulse and the game is played (`lit_seat`), `light` gives its emblem a
   `highlight::Beacon` in the seat's paint and takes it off the others: whose turn it is, read
-  off the board's edge. `places`, `stand` and `lit_seat` have no Bevy systems in them. They
-  only show: nothing of them is `Pickable`.
+  off the board's edge. `places`, `share`, `stand` and `lit_seat` have no Bevy systems in
+  them. They only show: nothing of them is `Pickable`.
 - `src/wheels.rs`: a choice among orders the seats may play in, shown as wheels, for a game
   whose look has `[wheels]` (format 22): while every choice the turn offers is one of the
   look's and no click on the board is, the window is darkened and a wheel for each stands side
@@ -732,8 +742,8 @@ A game's own rules and its players' words keep their terms.
   (`Position::view_numbers`), the number engraved on its floor (with a rim, `tallies::Rim`),
   and one more past them with the look's `end` piece lying in it. `row` finds where: along a
   side of the margin, in the longest stretch what lies round the seats' emblems leaves free
-  (as far along its side as `[emblems] reach` says, else the base), the far side first, the
-  first space at the left as the player's side sees it, smaller where it must be; with the
+  (each seat's group, `emblems::places`), the far side first, the first space at the left as
+  the player's side sees it, smaller where it must be; with the
   look's `corner` (format 39), round the corner with the most room, in an arc about it, each
   space as far from the last (`round_corner`), along a side where no corner is free. The board
   lays it (`board::lay_track`) last, then the slab's top, cut round its spaces and the

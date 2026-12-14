@@ -4942,7 +4942,14 @@ fn build_board(
         && !on_table
     {
         let seats = &sat;
-        let places = crate::emblems::places(seats.len(), &kit.edge, pitch * margin);
+        // What is laid for a seat round its emblem, at full size: every seat's alike, as
+        // large as the largest's.
+        let group = seats
+            .iter()
+            .filter_map(|seat| emblem_group(tools.look?, said, &kit, &seat.color, pitch * margin))
+            .reduce(|a, b| a.union(b))
+            .unwrap_or_default();
+        let places = crate::emblems::places(seats.len(), &kit.edge, pitch * margin, group);
         // The board's own outline: what lies beside an emblem within it lies on the board.
         let slab: Vec<Vec2> = slab::grown(&kit.edge, pitch * margin, 6)
             .into_iter()
@@ -4951,9 +4958,10 @@ fn build_board(
         // The cut the tallies' numbers are engraved with, made when the first is laid.
         let mut ink: Option<Handle<StandardMaterial>> = None;
         for (seat, place) in seats.iter().zip(places) {
-            let (Some((at, turn)), Some(emblem)) = (place, said.seats.get(&seat.color)) else {
+            let (Some(place), Some(emblem)) = (place, said.seats.get(&seat.color)) else {
                 continue;
             };
+            let crate::emblems::Place { at, turn, scale } = place;
             let Some(base) = kit.pieces.get(&emblem.base) else {
                 continue;
             };
@@ -4961,9 +4969,10 @@ fn build_board(
                 .piece
                 .as_ref()
                 .and_then(|id| Some((id, kit.pieces.get(id)?)));
-            // How much larger than on the board they are drawn; what the look says of the
-            // base's model is as much larger as the base is drawn.
-            let by = kit.scale * said.scale();
+            // How much larger than on the board they are drawn (smaller where the board's sides
+            // have too little room); what the look says of the base's model is as much larger
+            // as the base is drawn.
+            let by = kit.scale * said.scale() * scale;
             let sunk = said.sunk.unwrap_or(0.0) * base.size;
             let (base_at, piece_at) = crate::emblems::stand(
                 BOARD_HEIGHT,
@@ -5012,17 +5021,14 @@ fn build_board(
                 turn,
                 unit: base.size * by,
                 by,
+                scale,
                 paint: tools.seat_paint(&seat.color, seat.seat),
             };
-            // As far to either side as the look says what lies beside it reaches, or the base.
-            let half = (base.high.x - base.low.x) / 2.0 * by;
-            let [left, right] = said
-                .reach
-                .map_or([-half, half], |r| r.map(|x| x * beside.unit));
+            // From one end of what lies round it to the other, along its side.
             let right_hand = Vec2::new(turn.cos(), -turn.sin());
             in_margin.push((
-                at + right_hand * left.min(-half),
-                at + right_hand * right.max(half),
+                at + right_hand * group.min.x * scale,
+                at + right_hand * group.max.x * scale,
             ));
             // A slab of places beside it (`slates.rs`).
             if let Some(slates) = tools.look.and_then(|l| l.slates.as_ref()) {
@@ -5284,8 +5290,9 @@ fn lay_tray(
 
 /// A seat's emblem as what lies beside it is laid: its node, whose it is, where it is on the
 /// table and how it is turned, how many metres on the table one of the look's is (`unit`: the
-/// look says them at the size of the emblem's base's model), and how much larger than at the
-/// board's full pitch its pieces are drawn (`by`).
+/// look says them at the size of the emblem's base's model), how much larger than at the
+/// board's full pitch its pieces are drawn (`by`), and how much smaller than the look says
+/// all of them are where the board's sides have too little room (`scale`, `emblems::Place`).
 struct Beside {
     emblem: Entity,
     seat: u32,
@@ -5293,8 +5300,58 @@ struct Beside {
     turn: f32,
     unit: f32,
     by: f32,
+    scale: f32,
     /// The seat's paint.
     paint: Color,
+}
+
+/// What is laid for the seat of `color` round its emblem in a margin `margin` wide
+/// (`emblems::places`' group), for a look with `[emblems]`: a box round the emblem's middle in
+/// its own frame at full size, x to the seat's right and y towards the seat, holding its base
+/// and the piece on it, as far along its side as the look's `reach` says, and the pieces beside
+/// it (a slab of places, a pen, each tally's piece and each pile's first) whose middle is within
+/// the margin while the emblem is half way across it: one the look puts further out lies on the
+/// table beyond the board's edge, not in the margin. None for a seat the look gives no emblem.
+fn emblem_group(
+    look: &Appearance,
+    said: &appearance::EmblemsLook,
+    kit: &Kit,
+    color: &str,
+    margin: f32,
+) -> Option<Rect> {
+    let emblem = said.seats.get(color)?;
+    let base = kit.pieces.get(&emblem.base)?;
+    let by = kit.scale * said.scale();
+    let unit = base.size * by;
+    // A piece of the kit lying at `at` from the emblem's middle, in the look's metres.
+    let piece = |id: &str, at: [f32; 2]| {
+        let at = Vec2::from(at) * unit;
+        let kind = kit.pieces.get(id).filter(|_| at.y.abs() <= margin / 2.0)?;
+        Some(Rect::from_corners(
+            at + Vec2::new(kind.low.x, kind.low.z) * by,
+            at + Vec2::new(kind.high.x, kind.high.z) * by,
+        ))
+    };
+    let mut group = piece(&emblem.base, [0.0, 0.0])?;
+    let reach = said.reach.map(|[left, right]| {
+        Rect::from_corners(Vec2::new(left * unit, 0.0), Vec2::new(right * unit, 0.0))
+    });
+    let beside = [
+        emblem.piece.as_ref().and_then(|id| piece(id, [0.0, 0.0])),
+        reach,
+        look.slates.as_ref().and_then(|s| piece(&s.slate, s.at)),
+        look.captives.as_ref().and_then(|c| piece(&c.pen, c.at)),
+    ];
+    let tallies = look.tallies.iter().flat_map(|t| {
+        t.counters
+            .iter()
+            .map(|c| piece(&c.piece, c.at))
+            .chain(t.piles.iter().map(|p| piece(&p.piece, p.at)))
+    });
+    for other in beside.into_iter().chain(tallies).flatten() {
+        group = group.union(other);
+    }
+    Some(group)
 }
 
 impl Beside {
@@ -5393,13 +5450,16 @@ fn lay_tallies(
         }
     }
     for (pile, of) in said.piles.iter().enumerate() {
+        // Its pieces are laid at the size the look says (`show_tallies`): as much smaller as
+        // what else lies beside the emblem.
         commands.spawn((
             Name::new(format!("Pile of {}", of.counter)),
             Pile {
                 seat: beside.seat,
                 pile,
             },
-            Transform::from_translation(beside.place(of.at, slab)),
+            Transform::from_translation(beside.place(of.at, slab))
+                .with_scale(Vec3::splat(beside.scale)),
             Visibility::default(),
             ChildOf(beside.emblem),
         ));
@@ -15323,8 +15383,9 @@ tint = [0.7, 0.6, 0.4]
             let (ring_low, _) = assets::model_span("models/ring.glb").unwrap();
             let (stone_low, _) = assets::model_span("models/stone.glb").unwrap();
             for (i, (emblem, at, parts)) in sets.iter().enumerate() {
-                // On the line from the table's middle to its seat, turned to be read from
-                // there, half way across the margin: two pitches short of the board's edge.
+                // In the middle of its seat's side (it reaches as far either way), turned to
+                // be read from beyond that side, half way across the margin: two pitches short
+                // of the board's edge.
                 let turn = std::f32::consts::TAU * i as f32 / 4.0;
                 let back = Vec2::new(turn.sin(), turn.cos());
                 let out = at.translation.xz().dot(back);
@@ -15366,6 +15427,164 @@ tint = [0.7, 0.6, 0.4]
             assert_eq!(sets[1].0.paint, look::seat_paint("blue", 2));
             // And the board itself is of the look's material, not the wood.
             assert_eq!(slab_paint(&mut app), Color::srgb(0.1, 0.1, 0.12));
+        }
+
+        /// A look with five seats' emblems on a small board, a slab, a pen and a lamp beside
+        /// each: more than the board's sides have room for at full size.
+        const ROUND: &str = r#"
+            games = ["t-round"]
+            [board]
+            margin = 4.0
+            [pieces.dais]
+            model = "models/ring.glb"
+            [pieces.slab]
+            model = "models/ring.glb"
+            [pieces.tile]
+            model = "models/stone.glb"
+            [pieces.pen]
+            model = "models/ring.glb"
+            [pieces.lamp]
+            model = "models/stone.glb"
+            size = 0.5
+            [emblems]
+            reach = [-0.06, 0.03]
+            [emblems.seats.green]
+            base = "dais"
+            [emblems.seats.blue]
+            base = "dais"
+            [emblems.seats.red]
+            base = "dais"
+            [emblems.seats.yellow]
+            base = "dais"
+            [emblems.seats.white]
+            base = "dais"
+            [slates]
+            sockets = "places"
+            offered = "tiles"
+            slate = "slab"
+            tablet = "tile"
+            at = [-0.04, 0.02]
+            places = [[0.0, 0.0]]
+            floor = 0.002
+            socket_words = [0.009, 0.006]
+            face = 0.001
+            tablet_words = [0.008, 0.005]
+            [captives]
+            detail = "held"
+            pen = "pen"
+            at = [-0.04, -0.02]
+            floor = 0.002
+            room = [0.02, 0.01]
+            [tallies]
+            [[tallies.counters]]
+            counter = "gold"
+            piece = "lamp"
+            at = [0.02, 0.0]
+        "#;
+
+        #[test]
+        fn every_seats_things_lie_square_to_a_side_of_the_slab_however_many_the_seats() {
+            use crate::emblems::Emblem;
+            let look = Appearance::parse(ROUND).unwrap();
+            assert!(look.problems().is_empty(), "{:?}", look.problems());
+            let mut app = app();
+            app.insert_resource(Appearances(vec![look]));
+            app.world_mut().resource_mut::<WatchStatus>().table = Some(seated("t-round", 5));
+            app.update();
+            let slab = app.world().resource::<BoardOutline>().0.clone();
+            let (edge, pieces) = {
+                let mut kits = app.world_mut().query_filtered::<&Kit, With<BoardRoot>>();
+                let kit = kits.single(app.world()).unwrap();
+                let pieces: HashMap<String, (Vec3, Vec3, f32)> = kit
+                    .pieces
+                    .iter()
+                    .map(|(id, k)| (id.clone(), (k.low, k.high, k.size)))
+                    .collect();
+                (kit.edge.clone(), pieces)
+            };
+            let mut q = app.world_mut().query::<(Entity, &Emblem, &Transform)>();
+            let mut emblems: Vec<(Entity, u32, Transform)> = q
+                .iter(app.world())
+                .map(|(e, emblem, at)| (e, emblem.seat, *at))
+                .collect();
+            emblems.sort_by_key(|(_, seat, _)| *seat);
+            assert_eq!(emblems.len(), 5);
+            let mut parts = app
+                .world_mut()
+                .query::<(&ChildOf, &OfKind, &Transform, &Mesh3d)>();
+            // Each seat's things, as boxes on the table (the board is square to the table, so
+            // they are too), and how large its base is drawn.
+            let mut boxes: Vec<(u32, Rect)> = Vec::new();
+            let mut drawn = Vec::new();
+            for (entity, seat, at) in &emblems {
+                let back = (at.rotation * Vec3::Z).xz();
+                // Read from outside a side of the board: its way out is one of the four.
+                let side = [Vec2::Y, Vec2::X, Vec2::NEG_Y, Vec2::NEG_X]
+                    .iter()
+                    .position(|way| way.distance(back) < 1e-5)
+                    .unwrap_or_else(|| panic!("seat {seat} square to a side: {back}"));
+                // Before the player, at the right, two across, at the left, as they sit.
+                let wanted = match seat {
+                    1 => 0,
+                    2 => 1,
+                    3 | 4 => 2,
+                    _ => 3,
+                };
+                assert_eq!(side, wanted, "seat {seat}");
+                let laid: Vec<(String, Transform)> = parts
+                    .iter(app.world())
+                    .filter(|(of, ..)| of.parent() == *entity)
+                    .map(|(_, kind, t, _)| (kind.0.clone(), *t))
+                    .collect();
+                let kinds: BTreeSet<&str> = laid.iter().map(|(k, _)| k.as_str()).collect();
+                assert_eq!(kinds, BTreeSet::from(["dais", "lamp", "pen", "slab"]));
+                for (kind, t) in &laid {
+                    let (low, high, size) = pieces[kind];
+                    if kind == "dais" {
+                        drawn.push(t.scale.x / size);
+                    }
+                    let corners = [
+                        (low.x, low.z),
+                        (high.x, low.z),
+                        (high.x, high.z),
+                        (low.x, high.z),
+                    ]
+                    .map(|(x, z)| {
+                        let local = t.translation + Vec3::new(x, 0.0, z) / size * t.scale;
+                        (at.translation + at.rotation * local).xz()
+                    });
+                    for c in corners {
+                        // On the slab, and beyond the playing area: in the margin.
+                        assert!(
+                            crate::tallies::within(&slab, c),
+                            "seat {seat}'s {kind}: {c}"
+                        );
+                        assert!(
+                            !crate::tallies::within(&edge, c),
+                            "seat {seat}'s {kind}: {c}"
+                        );
+                    }
+                    let (lo, hi) = corners.iter().fold(
+                        (Vec2::splat(f32::INFINITY), Vec2::splat(f32::NEG_INFINITY)),
+                        |(lo, hi), c| (lo.min(*c), hi.max(*c)),
+                    );
+                    boxes.push((*seat, Rect::from_corners(lo, hi)));
+                }
+            }
+            // No seat's things over another's.
+            for (i, (seat, a)) in boxes.iter().enumerate() {
+                for (other, b) in &boxes[i + 1..] {
+                    if seat != other {
+                        assert!(a.intersect(*b).is_empty(), "seats {seat} and {other}");
+                    }
+                }
+            }
+            // Smaller than the look says, where the sides have too little room, and alike.
+            assert!(
+                drawn.iter().all(|d| (d - drawn[0]).abs() < 1e-6),
+                "{drawn:?}"
+            );
+            assert!(drawn[0] < 1.0 && drawn[0] > 0.2, "{drawn:?}");
         }
 
         #[test]
@@ -15429,9 +15648,16 @@ tint = [0.7, 0.6, 0.4]
             look
         }
 
-        /// The game of `tallies_look` for two seats, the first's coins known to this client.
+        /// The game of `tallies_look` for two seats, the first's coins known to this client, on
+        /// a board long enough for each seat's things to lie along its side at full size.
         fn tallied(coins: &[i64]) -> Table {
             let mut t = seated("t-tallies", 2);
+            t.info.board.positions = (0..27)
+                .map(|i| {
+                    let id = format!("{}{}", (b'a' + i % 9) as char, 3 - i / 9);
+                    pos(&id, (i % 9) as f32, (i / 9) as f32)
+                })
+                .collect();
             t.state.state.ext = serde_json::json!({"view": {"seats": {
                 "1": {"counters": [
                     {"id": "gold", "label": "Gold", "value": 7},

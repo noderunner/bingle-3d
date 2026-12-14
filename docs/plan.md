@@ -3040,6 +3040,43 @@ does is as before (`action_panel.rs`), and a look that wants a bar names its pic
 - **Not done**: the card of words in the bar's style; a picture of its own for each state (the
   client dims, lights and moves the same pictures).
 
+### Each seat's things square to a side of the slab (2026-12-14)
+
+The maintainer asked for what lies along the slab's edge to stop showing "partially rotated":
+each seat's emblem lay where the line from the table's middle to its seat crossed the margin,
+turned to face that seat, and what lies beside it (its slab of places, its pen, its tallies) was
+laid in that turned frame. With four seats that is the middle of each side; with three or five,
+a seat's things lay at an angle across the margin, part of them on the table or over the map.
+
+- **Square to a side** (`emblems::places`): a seat's emblem and what lies beside it, its group
+  (`board::emblem_group`: a box of its base, the look's `reach`, and the slab, pen, tallies'
+  pieces and piles whose middle is in the margin; what a look puts further out stays on the
+  table, as before), lie along one side of the margin, read from outside it, half way across
+  the margin (or as near as keeps the group in it), wholly within it and clear of the side's
+  ends. Nothing lies across a corner, where the slab is rounded.
+- **The sides shared in the order the seats sit** (`emblems::share`): each seat to the side
+  whose way out is nearest its own (of two as near, the longer, then the one further round the
+  table): on a board twice as wide as it is deep, three seats sit before the player, at the
+  right and at the left, five before the player, at the right, two across and at the left.
+  Several on one side are spread along it in that order, as far from each other as from the
+  side's ends. A side that cannot hold its seats passes the one at an end on to the next side,
+  while that one has room; where none has, every seat's group is drawn smaller alike
+  (`Place::scale`), on any convex board. A side too short for one seat's group at full size (a
+  corner cut off a hexagonal board of hexagons, the end of a long narrow board) holds none,
+  unless no side is long enough.
+- **The cushions and the camera are as they were**: a seat still sits where it did, and on the
+  boards that have emblems today its things are at most a tenth of a turn from facing it (of
+  five seats, the two across the table).
+- **The track finds its room as before**: what lies in the margin is each seat's whole group,
+  and the track turns the corner with the most room that leaves: round a wide board, the far
+  corner at the left with three or four seats, and with five the one at the player's left, as
+  the two across leave less at the far ones. It keeps its own gap from a seat's group by it.
+- Three seats were tried both ways, at the right and left or both across the table (pictures
+  from above and from the player's seat): at the ends, each seat's things are nearer its
+  cushion and turned less from it, larger to the player, and the far corners are left to the
+  track; both across, they were small and upside down to the player, and the track came to the
+  player's corner.
+
 ### After that
 
 - The rest of a game: clocks, undo and take-back requests, draw offers, replay by itself and analysis;
