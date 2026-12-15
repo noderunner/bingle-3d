@@ -3796,6 +3796,7 @@ mod tests {
                 crate::history::HistoryPlugin { at: None },
                 StatusBoardSystems,
             ));
+        crate::escape_menu::take_escape_first(&mut app);
         app.update();
         app.update();
         (app, requests)
