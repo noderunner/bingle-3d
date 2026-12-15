@@ -16,8 +16,9 @@
 //!
 //! **Life**: the plaque of the seat on impulse has a light running round its edge in the seat's
 //! paint (`panel_art::RunningLight`, a `UiMaterial` of ours) and its medallion's glow breathes; a figure that
-//! changes grows and flashes in the paint, and what it gained or lost rises off it and fades
-//! (`Watcher`, `pop`, `rise`); a meter slides to its new value (`slide`); the winner's plaque is
+//! changes grows and flashes in the paint, and what it gained or lost rises beside it and fades,
+//! within the figure's own line, never into the seat's name over it (`Watcher`, `pop`, `rise`,
+//! `rise_span`); a meter slides to its new value (`slide`); the winner's plaque is
 //! crowned with light. All from the position the table shows (`WatchStatus::shown`), so a bot's
 //! move plays out on the board as the banners tell it, never ahead of them.
 //!
@@ -41,7 +42,7 @@
 //! window's other roots (`vr_panels.rs`).
 //!
 //! [`sheet`], [`Watcher`], [`fit`], [`plaque_height`], [`page_height`], [`board_height`],
-//! [`pop`], [`rise`] and [`slide`] have no Bevy systems in them.
+//! [`pop`], [`rise`], [`rise_span`] and [`slide`] have no Bevy systems in them.
 
 use std::collections::HashMap;
 use std::f32::consts::PI;
@@ -739,10 +740,16 @@ pub fn room(height: f32) -> f32 {
 /// How long a figure's pop lasts, and how much it grows at most.
 pub const POP: f32 = 0.7;
 pub const POP_GROW: f32 = 0.45;
-/// How long what a figure gained or lost takes to rise and fade, and how far it rises: out of
-/// its line, fading as it reaches the one over it.
-pub const RISE: f32 = 1.6;
-pub const RISE_BY: f32 = 20.0;
+/// How long what a figure gained or lost takes to rise and fade: within its own line, beside the
+/// figure (`rise_span`), never into the seat's name over it.
+pub const RISE: f32 = 1.2;
+/// What a figure gained or lost is lettered at, and how far from the figure it stands; and where
+/// a figure's glyphs begin in their line of type, against its size (a line is `LINE` of it,
+/// Bevy's): `GLYPH_TOP` of it under the line's top (both faces' figures).
+pub const DELTA_TYPE: f32 = SMALL_TYPE * 1.15;
+pub const DELTA_GAP: f32 = 3.0;
+const LINE: f32 = 1.2;
+const GLYPH_TOP: f32 = 0.24;
 /// How quickly a meter slides to its new value: the share of the way left it goes in a second,
 /// as a rate.
 pub const SLIDE_RATE: f32 = 5.0;
@@ -769,8 +776,8 @@ pub fn pop(t: f32) -> Option<(f32, f32)> {
     Some((1.0 + POP_GROW * grown, flash))
 }
 
-/// What a figure gained or lost, `t` seconds after: how far it has risen (in pixels, at scale 1)
-/// and how shown it is (0 to 1); none once it has faded.
+/// What a figure gained or lost, `t` seconds after: how much of its way up it has risen (0 to 1:
+/// `rise_span`) and how shown it is (0 to 1); none once it has faded.
 pub fn rise(t: f32) -> Option<(f32, f32)> {
     if !(0.0..RISE).contains(&t) {
         return None;
@@ -783,7 +790,18 @@ pub fn rise(t: f32) -> Option<(f32, f32)> {
     } else {
         1.0 - (x - 0.55) / 0.45
     };
-    Some((RISE_BY * ease_out(x), shown.clamp(0.0, 1.0)))
+    Some((ease_out(x), shown.clamp(0.0, 1.0)))
+}
+
+/// Where what a figure gained or lost stands beside the figure, at its shoulder, in a line of
+/// figures `row` tall (at scale 1): the top of its words' line, from where its top is level with
+/// the figure's (`FIGURE_TYPE`, on its line's middle) to where it meets the line's top. It
+/// rises a little and never leaves the line: the seat's name is over it, and beside the figure's
+/// middle it would read as a sum with it.
+pub fn rise_span(row: f32) -> (f32, f32) {
+    let figure_top = ((row - LINE * FIGURE_TYPE) / 2.0 + GLYPH_TOP * FIGURE_TYPE).max(0.0);
+    let to = -GLYPH_TOP * DELTA_TYPE;
+    (figure_top + to, to)
 }
 
 /// A meter at `now` (its share full), `dt` seconds on towards `to`: most of the way quickly, the
@@ -1009,12 +1027,15 @@ struct Popping {
     rest: Color,
 }
 
-/// What a figure gained or lost, rising off it.
+/// What a figure gained or lost, rising beside it within its line: the top of its words' line
+/// from `from` to `to` (`rise_span`, at scale 1).
 #[derive(Component, Debug, Clone, Copy)]
 struct Rising {
     t: f32,
     scale: f32,
     color: Color,
+    from: f32,
+    to: f32,
 }
 
 /// The color a figure rests in, and the board's other words.
@@ -1715,7 +1736,7 @@ fn plaque_node(
                 if !numbers.is_empty() {
                     let (size, gap) = figures_spacing(numbers.len(), fit.compact);
                     // Where they are close, what room their figures leave goes between them.
-                    // Nothing clips the line: what a figure gained or lost rises off it.
+                    // Nothing clips the line: what a figure gained or lost rises beside it.
                     let spread = if gap < VALUES_GAP {
                         JustifyContent::SpaceBetween
                     } else {
@@ -2061,6 +2082,8 @@ fn number(
         Node {
             column_gap: px(ICON_GAP * s),
             align_items: AlignItems::Center,
+            // As tall as its line, so that what the figure gained or lost rises within it.
+            align_self: AlignSelf::Stretch,
             flex_shrink: 0.0,
             ..default()
         },
@@ -2576,7 +2599,7 @@ fn update(
             commands.entity(entity).insert(InteractionDisabled);
         }
     }
-    // What changed pops, at the figure it changed, and rises off it.
+    // What changed pops, at the figure it changed, and what it gained rises beside it.
     let changes = std::mem::take(&mut board.bypass_change_detection().changes);
     let s = board.fit.scale;
     let Some(fonts) = fonts else {
@@ -2603,19 +2626,24 @@ fn update(
                 Color::srgb(0.95, 0.55, 0.5)
             };
             let font = match look.face {
-                Face::Serif => fonts.serif(SMALL_TYPE * 1.25 * s),
-                Face::Sans => fonts.semibold(SMALL_TYPE * 1.25 * s),
+                Face::Serif => fonts.serif(DELTA_TYPE * s),
+                Face::Sans => fonts.semibold(DELTA_TYPE * s),
             };
+            // Beside the figure, in the value's node, which is as tall as its line.
+            let (from, to) = rise_span(Lines::of(board.fit.compact).figures);
             commands.entity(parent.parent()).with_child((
                 Rising {
                     t: 0.0,
                     scale: s,
                     color,
+                    from,
+                    to,
                 },
                 Node {
                     position_type: PositionType::Absolute,
-                    right: px(-6.0 * s),
-                    top: px(-4.0 * s),
+                    left: percent(100),
+                    margin: UiRect::left(px(DELTA_GAP * s)),
+                    top: px(from * s),
                     ..default()
                 },
                 Text::new(delta_words(change.to - change.from)),
@@ -2696,7 +2724,7 @@ fn pop_figures(mut commands: Commands, time: Res<Time>, mut popping: Query<Poppi
     }
 }
 
-/// What a figure gained or lost rises off it, and fades.
+/// What a figure gained or lost rises beside it, within its line, and fades.
 fn rise_deltas(
     mut commands: Commands,
     time: Res<Time>,
@@ -2712,8 +2740,8 @@ fn rise_deltas(
     for (entity, mut r, mut node, mut color, mut shadow) in &mut rising {
         r.t += dt;
         match rise(r.t) {
-            Some((up, shown)) => {
-                node.top = px((-4.0 - up) * r.scale);
+            Some((risen, shown)) => {
+                node.top = px((r.from + (r.to - r.from) * risen) * r.scale);
                 color.0 = r.color.with_alpha(shown);
                 shadow.color = Color::srgba(0.0, 0.0, 0.0, 0.85 * shown);
             }
@@ -3537,6 +3565,35 @@ mod tests {
         assert_eq!(room(100.0), 0.0);
     }
 
+    /// What a figure gained or lost rises beside it within its own line, full or compact: from
+    /// the figure's shoulder, its glyphs never over the line's top (the seat's name is over it)
+    /// nor under its foot (the serif's figures' baseline, the lower), and it still rises.
+    #[test]
+    fn what_a_figure_gained_rises_within_its_line() {
+        const GLYPH_FOOT: f32 = 0.99;
+        for l in [FULL, COMPACT] {
+            let (from, to) = rise_span(l.figures);
+            let top = |line: f32| line + GLYPH_TOP * DELTA_TYPE;
+            let foot = |line: f32| line + GLYPH_FOOT * DELTA_TYPE;
+            let figure_top = (l.figures - LINE * FIGURE_TYPE) / 2.0 + GLYPH_TOP * FIGURE_TYPE;
+            assert!(
+                (top(from) - figure_top).abs() < 1e-4,
+                "level with the figure's top"
+            );
+            for (risen, _) in (0..=12).filter_map(|i| rise(RISE * i as f32 / 12.0)) {
+                let line = from + (to - from) * risen;
+                assert!(top(line) >= -1e-4, "within the line's top: {}", top(line));
+                assert!(
+                    foot(line) <= l.figures + 1e-4,
+                    "within its foot: {}",
+                    foot(line)
+                );
+            }
+            assert!((top(to)).abs() < 1e-4, "its top reaches the line's top");
+            assert!(from - to >= 4.0, "a rise to be seen: {}", from - to);
+        }
+    }
+
     /// A pop grows quickly and settles; what was gained rises and fades; a meter slides to its
     /// value and stays there.
     #[test]
@@ -3997,6 +4054,92 @@ mod tests {
         let head = history_page::head_of(Entity::PLACEHOLDER, &table);
         assert_eq!(head.again, Some((2, false)));
         assert!(head.since.is_empty());
+    }
+
+    /// The head tells the very moves it counts: each of the others' since the player's last
+    /// full turn (their own answer to a reaction since is none), what it did in the game's
+    /// words where the log keeps them, else its notation; where there are more than it has room
+    /// for, the last of them, and its heading says how many of how many.
+    #[test]
+    fn the_historys_head_tells_the_moves_it_counts() {
+        let head_after = |extra: u32| {
+            let mut table = table(12);
+            table.state.impulse_seat = Some(1);
+            // North's turn; East's of two selections; South's, which says nothing; North's
+            // answer to a reaction; then East and South in turn, `extra` more moves.
+            let mut moves = vec![
+                serde_json::json!({"ply": 1, "seat": 1, "notation": "a"}),
+                serde_json::json!({"ply": 2, "seat": 2, "selections": [
+                    {"notation": "b1"}, {"notation": "b2"}]}),
+                serde_json::json!({"ply": 3, "seat": 3, "notation": "c"}),
+                serde_json::json!({"ply": 4, "seat": 1, "notation": "r", "reaction": true}),
+            ];
+            let mut log = vec![
+                serde_json::json!({"ply": 1, "seat": 1, "lines": ["North moves."]}),
+                serde_json::json!({"ply": 2, "seat": 2, "lines": ["East gathers."]}),
+                serde_json::json!({"ply": 3, "seat": 2, "lines": ["East moves on."]}),
+                serde_json::json!({"ply": 4, "seat": 3, "lines": null}),
+                serde_json::json!({"ply": 5, "seat": 1, "lines": ["North gives a stone up."]}),
+            ];
+            for n in 5..5 + extra {
+                let seat = 2 + n % 2;
+                moves.push(serde_json::json!({"ply": n, "seat": seat, "notation": "m"}));
+                log.push(serde_json::json!({"ply": n + 1, "seat": seat, "lines": [format!("Move {n}.")]}));
+            }
+            table.state.move_seq = moves.len() as u64;
+            table.state.state.ext = serde_json::json!({ "view": view(12), "log": log });
+            table.set_moves(crate::moves::MoveRecord::list(&serde_json::Value::Array(
+                moves,
+            )));
+            history_page::head_of(Entity::PLACEHOLDER, &table)
+        };
+
+        let head = head_after(0);
+        assert_eq!(head.again, Some((2, false)), "two moves since North's turn");
+        assert_eq!(
+            head.since,
+            vec![
+                (2, "East gathers. East moves on.".to_string()),
+                (3, "c".to_string())
+            ],
+            "the same two, though North has answered a reaction since"
+        );
+        assert_eq!(head.skipped, 0);
+        assert_eq!(history_page::since_title(2, 0), "SINCE YOUR MOVE");
+
+        let head = head_after(7);
+        assert_eq!(head.again, Some((9, false)));
+        let most = history_page::SINCE_MOST;
+        assert_eq!(head.since.len(), most, "as many as fit");
+        assert_eq!(head.skipped, 9 - most, "and how many are left out");
+        assert_eq!(
+            head.since.last(),
+            Some(&(3, "Move 11.".to_string())),
+            "the last of them"
+        );
+        assert_eq!(
+            history_page::since_title(head.since.len(), head.skipped),
+            format!("SINCE YOUR MOVE (THE LAST {most} OF 9)")
+        );
+
+        // At a table of two, *Show again* counts none, and the other's moves since the
+        // player's turn are told all the same.
+        let mut table = table(12);
+        table.info.seats.truncate(2);
+        table.state.impulse_seat = Some(1);
+        table.state.move_seq = 2;
+        table.state.state.ext = serde_json::json!({ "view": view(12), "log": [
+            {"ply": 1, "seat": 1, "lines": ["North moves."]},
+            {"ply": 2, "seat": 2, "lines": ["East gathers."]},
+        ]});
+        table.set_moves(crate::moves::MoveRecord::list(&serde_json::json!([
+            {"ply": 1, "seat": 1, "notation": "a"},
+            {"ply": 2, "seat": 2, "notation": "b"}
+        ])));
+        let head = history_page::head_of(Entity::PLACEHOLDER, &table);
+        assert_eq!(head.again, None, "nothing to show again at a table of two");
+        assert_eq!(head.since, vec![(2, "East gathers.".to_string())]);
+        assert_eq!(head.skipped, 0);
     }
 
     /// The chat's tab counts the lines not read on its badge; a line that arrives while another

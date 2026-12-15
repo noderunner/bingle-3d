@@ -216,8 +216,10 @@ A game's own rules and its players' words keep their terms.
   the last move played on the board, each square with whether a piece started there; *Show
   again*'s frame's, the history's), `marks_last_move` (the board's own ring, elsewhere).
   `moves::told` is what selections did in the game's own words, from the position
-  (`ext.log`, whose entries count selections, else `ext.events`), and `moves::told_since` what
-  the others did since the viewer's last (the game panel's *Since your move*).
+  (`ext.log`, whose entries count selections, else `ext.events`), `moves::told_since` what
+  the others did since the viewer's last (the game panel's *Since your move*), and
+  `moves::told_by` what one move did, its selections found in the log by their numbers (the
+  status board's *Since your move*).
   `src/last_move.rs`: each of those squares tinted in the seat's paint (a ring on a board of
   points, a band round an area's outline on a picture's areas: `highlight::area_band`; where
   the look says how wide the picture's line between areas is, as wide and lying on that line,
@@ -293,7 +295,9 @@ A game's own rules and its players' words keep their terms.
   (`turn_words`, `offered`). Its moves (*Show again*, *Since your move*) and its call are the
   board's tabs' even then: the panel has none of them for such a game.
 - `src/banners.rs`: a banner that fades in at the top of the window as the turn passes to
-  another seat (its label beside its paint, "Your turn" for the player's), and a larger one as
+  another seat (its label beside its paint, "Your turn" for the player's), centred in the room
+  the panels beside the game leave and its words wrapped within it, never under them
+  (`camera::Room`: left of a status board's column; `edges`, `widest`), and a larger one as
   the round's phase changes, for a game whose look names the view's phase (`[banner]`: its key,
   the round's, the words for each phase), before the turn's. **Every move of another seat is
   told**: its banner says what each selection did in the game's words (`moves::told`), the
@@ -320,8 +324,9 @@ A game's own rules and its players' words keep their terms.
   out. The board's lettering is its own (bone, gold, ink). The plaque of
   the seat on impulse has a light running round it in its paint (`panel_art::RunningLight`)
   and its medallion's glow breathes, the others a touch dimmer; the
-  winner's is crowned with light. A value that changes pops and what it gained rises off it
-  (`Watcher`: only within one watch), a meter slides: all from `WatchStatus::shown`, so at the
+  winner's is crowned with light. A value that changes pops and what it gained rises beside it
+  within its own line, never into the seat's name over it (`Watcher`: only within one watch;
+  `rise_span`), a meter slides: all from `WatchStatus::shown`, so at the
   table's pace and never ahead of the banners. The pointer over a value says it on the card of
   words, with the view's note (`Position::view_counter_note`); a click on a plaque opens the
   seat's card beside the board (`game_panel::seat_card`). **Its sizes are at a window 1080
@@ -330,8 +335,8 @@ A game's own rules and its players' words keep their terms.
   share a line, `figures_spacing`; the heading's type smaller where its words would reach its
   plate's ends, `heading_type`); its pictures are made at twice that. While it shows, the
   camera frames the game's board in the room between the game's panel and the column, and a
-  battle's card and what is spread over the window keep to that room (`camera::Room`, which
-  only it sets: `leave_room`). **Its tabs** (format 48, `[status.tabs]`, `[status.chat]`,
+  battle's card, the banners and what is spread over the window keep to that room
+  (`camera::Room`, which only it sets: `leave_room`). **Its tabs** (format 48, `[status.tabs]`, `[status.chat]`,
   `[status.history]`): a row under the heading, the seats' plaques, the game's chat and its
   history each a page of the board (`Tab`), one at a time; **the board keeps its size
   whichever shows** (the page is as tall as the plaques, never less than `PAGE_LEAST`). The tab
@@ -343,7 +348,9 @@ A game's own rules and its players' words keep their terms.
   `chat.rs` through `line`, the field, which takes the keyboard as the tab is chosen,
   `focus_field`, and the voice chat's head: who is in the call, a ring round whoever speaks,
   *Join*, *Mute*, *Leave* and the rest, `voice_chat::draw_more`) and `history_page.rs` (*Show
-  again* and *Since your move* at its head, the moves as rows in the board's art, drawn by
+  again* and *Since your move* at its head, which tells the very moves *Show again* counts, in
+  the game's words from the position's log, `moves::told_by`, as many as fit, `SINCE_MOST`,
+  saying how many of how many where it leaves some out; the moves as rows in the board's art, drawn by
   `history.rs` through `row`, each in the game's words where `GET …/history` tells them,
   `LookBack::tell`, and the steps; leaving the page goes back to the game now, `back_to_now`).
   While another tab is chosen, the seats' tab's icon is the emblem of the seat on impulse. The
@@ -389,7 +396,9 @@ A game's own rules and its players' words keep their terms.
   a tile standing apart before the seal, dim while nothing may be taken back (Backspace and a
   right-click still do it). `src/action_panel/plaque.rs` says what the game's panel said of
   the turn on a plaque over the bar (`Asked`: a problem with the move, what is asked, the move
-  so far; while another seat plays, that seat's dot and label and what it is asked, quieter; a
+  so far; while another seat plays, that seat's dot and label, quieter, then "is asked:" and the
+  server's words in quotation marks, which are written to that seat, or "to play" alone where
+  they are long, `of_another`; a
   spectator's alone at the bottom), over the crest or the ledge (`lift`), in the look's art
   where the bar's look has `plaque` (`plaque_cut`, `plaque_inset`, `plaque_ink`, format 49),
   else a plain box; it fades in rising, and only shows. What the bar and a plaque of one line

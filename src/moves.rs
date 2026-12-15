@@ -251,6 +251,24 @@ pub fn told_since(ext: &Value, viewer: u32) -> Vec<(u32, Vec<String>)> {
     out
 }
 
+/// What `moves[index]` did, in the game's own words, as the position's log keeps it (`ext.log`,
+/// whose entries number selections: a move's are one for each of its parts, on from those of the
+/// moves before it). None where the log holds no line of it: it keeps only what every seat has
+/// still to read, and a selection may say nothing.
+pub fn told_by(ext: &Value, moves: &[MoveRecord], index: usize) -> Vec<String> {
+    let (Some(log), Some(m)) = (ext["log"].as_array(), moves.get(index)) else {
+        return Vec::new();
+    };
+    let selections = |m: &MoveRecord| m.parts.len().max(1) as u64;
+    let before: u64 = moves[..index].iter().map(selections).sum();
+    let own = before + 1..=before + selections(m);
+    log.iter()
+        .filter(|e| e["ply"].as_u64().is_some_and(|p| own.contains(&p)))
+        .flat_map(|e| texts(&e["lines"]))
+        .filter(|l| !l.trim().is_empty())
+        .collect()
+}
+
 /// One move of the other seats since the viewer's last turn.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SinceMove {
@@ -334,6 +352,27 @@ mod tests {
             "no move of its own yet: all of it"
         );
         assert!(told_since(&json!({"events": ["x"]}), 1).is_empty());
+    }
+
+    /// A move's words are the log's entries for its own selections, numbered on from those of
+    /// the moves before it, one for each of their parts.
+    #[test]
+    fn a_moves_words_are_its_own_selections_in_the_log() {
+        let moves = MoveRecord::list(&json!([
+            {"ply": 1, "seat": 1, "notation": "a"},
+            {"ply": 2, "seat": 2, "selections": [{"notation": "b1"}, {"notation": "b2"}]},
+            {"ply": 3, "seat": 3, "notation": "c"},
+        ]));
+        let ext = json!({"log": [
+            {"ply": 2, "seat": 2, "lines": ["Two gathers."]},
+            {"ply": 3, "seat": 2, "lines": ["Two moves on.", " "]},
+            {"ply": 4, "seat": 3, "lines": null},
+        ]});
+        assert!(told_by(&ext, &moves, 0).is_empty(), "trimmed from the log");
+        assert_eq!(told_by(&ext, &moves, 1), ["Two gathers.", "Two moves on."]);
+        assert!(told_by(&ext, &moves, 2).is_empty(), "it says nothing");
+        assert!(told_by(&ext, &moves, 3).is_empty(), "no such move");
+        assert!(told_by(&json!({}), &moves, 1).is_empty(), "no log");
     }
 
     #[test]
