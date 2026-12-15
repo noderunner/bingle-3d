@@ -2,8 +2,10 @@
 //! steps, `net::past`'s looking back) drawn in the board's art.
 //!
 //! At its head, *Show again* with how many moves the others played since the player's
-//! (`net::again`), and while it is the player's turn what they did, in the game's own words
-//! (`moves::told_since`), as the game's panel says them. Under it the moves, each a row
+//! (`net::again`), and while it is the player's turn those very moves, each what it did in the
+//! game's own words as the position's log keeps them (`moves::told_by`), else its notation: as
+//! many as the head has room for (`SINCE_MOST`), the last of them where there are more, its
+//! heading then saying how many of how many (`since_title`). Under it the moves, each a row
 //! (`row`): its number, its seat's emblem, and what it did in the game's words where the
 //! server tells them (`GET …/history`, read while the page shows: `LookBack::tell`), else its
 //! notation; a click on one shows the position after it, and its row is the look's
@@ -37,10 +39,12 @@ use crate::table::Table;
 /// A row at scale 1: how tall at least, and its emblem.
 pub const ROW: f32 = 30.0;
 pub const ROW_EMBLEM: f32 = 18.0;
-/// The longest a row's words are, and a line of *Since your move*; the most turns told there.
+/// The longest a row's words are, and a line of *Since your move*; the most moves told there:
+/// each of the others' at a table of up to seven where each played once, which leaves the list
+/// under it room for its rows at a window 720 pixels tall.
 const ROW_LONGEST: usize = 160;
 const SINCE_LONGEST: usize = 110;
-const SINCE_MOST: usize = 3;
+pub(super) const SINCE_MOST: usize = 6;
 
 pub(super) fn add_systems(app: &mut App) {
     app.add_systems(
@@ -366,9 +370,10 @@ pub(super) struct Head {
     pub spot: Entity,
     /// How many moves since the player's, and whether they are being shown again.
     pub again: Option<(usize, bool)>,
-    /// What each seat did since the player's move, in the game's words (the last few).
+    /// The moves since the player's that *Show again* shows, each its seat and what it did in
+    /// the game's words (the last of them, as many as fit).
     pub since: Vec<(u32, String)>,
-    /// How many of those turns are left out.
+    /// How many of those moves are left out, the earliest.
     pub skipped: usize,
 }
 
@@ -426,11 +431,7 @@ fn draw_head(
             });
         }
         if !head.since.is_empty() {
-            let title = if head.skipped > 0 {
-                format!("SINCE YOUR MOVE (THE LAST {SINCE_MOST})")
-            } else {
-                "SINCE YOUR MOVE".to_string()
-            };
+            let title = since_title(head.since.len(), head.skipped);
             p.spawn((
                 Text::new(title),
                 art.face.clone(),
@@ -478,27 +479,60 @@ fn draw_head(
     *was = Some(head);
 }
 
-/// What the head of the page shows of `table`.
+/// What the head of the page shows of `table`: the moves the others played since the player's
+/// turn (`Table::since`), counted for *Show again* and, on the player's turn, told: the same
+/// moves, so the two never disagree. At a table where *Show again* counts none (of two seats, or
+/// of several of this client's), the other seats' moves since this one's turn are told all the
+/// same (`moves::since`), with no count to disagree with.
 pub(super) fn head_of(spot: Entity, table: &Table) -> Head {
-    let moves = table.since().list.len();
+    let since = table.since();
+    let moves = since.list.len();
     let looking = table.again.as_ref().is_some_and(|a| a.look);
     let again = (moves > 0 && !looking).then(|| (moves, table.again.is_some()));
-    let told = table
-        .yours()
-        .map(|s| s.seat)
-        .filter(|_| table.to_play())
-        .map(|me| crate::moves::told_since(&table.state.state.ext, me))
-        .unwrap_or_default();
+    let told: Vec<(u32, String)> = match (&table.moves, table.yours()) {
+        (Some(records), Some(me)) if table.to_play() => {
+            let list = if moves > 0 {
+                since.list
+            } else {
+                crate::moves::since(records, &[me.seat]).list
+            };
+            list.iter()
+                .map(|m| {
+                    (
+                        m.seat,
+                        since_words(&table.state.state.ext, records, m.index),
+                    )
+                })
+                .collect()
+        }
+        _ => Vec::new(),
+    };
     let skipped = told.len().saturating_sub(SINCE_MOST);
-    let since = told[skipped..]
-        .iter()
-        .map(|(seat, lines)| (*seat, cut(&lines.join(" "), SINCE_LONGEST)))
-        .collect();
     Head {
         spot,
         again,
-        since,
+        since: told.into_iter().skip(skipped).collect(),
         skipped,
+    }
+}
+
+/// What a move of *Since your move* says: what it did in the game's words, as the position's
+/// log keeps them, else its notation, as its row would (`row_words`).
+fn since_words(ext: &serde_json::Value, moves: &[MoveRecord], index: usize) -> String {
+    let told = crate::moves::told_by(ext, moves, index);
+    match moves.get(index) {
+        Some(m) if told.is_empty() => chat::clean(&m.words(), SINCE_LONGEST),
+        _ => cut(&told.join(" "), SINCE_LONGEST),
+    }
+}
+
+/// The heading of *Since your move*: how many of the moves since the player's it tells, of how
+/// many, where it leaves some out.
+pub(super) fn since_title(told: usize, skipped: usize) -> String {
+    if skipped == 0 {
+        "SINCE YOUR MOVE".to_string()
+    } else {
+        format!("SINCE YOUR MOVE (THE LAST {told} OF {})", told + skipped)
     }
 }
 

@@ -20,21 +20,29 @@
 //! The phase is the look's to name (`[banner]`: the view's key that says it, the one that counts
 //! the rounds, and the words for each phase); a game whose look names none has turn banners only.
 //!
+//! It stands in the room the panels beside the game leave the table (`camera::Room`: left of a
+//! status board's column), centred there, and its words wrap within that room: it never runs
+//! under them (`edges`, `widest`). Where nothing covers the window's sides, its room is the
+//! whole window.
+//!
 //! A new move's banner replaces one still showing, from as far as that one had faded in; a
 //! phase's or a turn's follows the one showing. *Settings* turns them off (`BannersOn`,
 //! `banners` in `config.toml`; on in a run a script limits). Only words: the wheel and clicks
 //! pass through to the table. In a headset the banner hangs over the far side of the table on a
 //! panel of its own (`vr_panels.rs`).
 //!
-//! [`Watcher`], [`Fade`], [`alpha`], [`glance`] and [`dwell`] have no Bevy systems in them.
+//! [`Watcher`], [`Fade`], [`alpha`], [`glance`], [`dwell`], [`edges`] and [`widest`] have no
+//! Bevy systems in them.
 
 use std::collections::VecDeque;
 
 use bevy::picking::Pickable;
 use bevy::prelude::*;
+use bevy::window::PrimaryWindow;
 
 use crate::appearance::{Appearances, BannerLook};
 use crate::browser::{colors, seat_dot};
+use crate::camera::Room;
 use crate::fonts::UiFonts;
 use crate::net::{MovePace, Paced, WatchStatus};
 use crate::pace::Pace;
@@ -82,7 +90,7 @@ impl Plugin for BannersPlugin {
             .init_resource::<Shown>()
             .init_resource::<BannerShowing>()
             .add_systems(Startup, spawn_root)
-            .add_systems(Update, (notice, draw, fade).chain());
+            .add_systems(Update, (notice, draw, keep_in_room, fade).chain());
     }
 }
 
@@ -739,10 +747,16 @@ fn plate(root: &mut ChildSpawnerCommands, f: &UiFonts, banner: &Banner) {
         .first()
         .copied()
         .unwrap_or(colors::BORDER_HOVER);
-    let (size, pad) = if banner.large {
-        (34.0, UiRect::axes(px(44), px(12)))
+    let (size, side) = if banner.large {
+        (34.0, 44.0)
     } else {
-        (26.0, UiRect::axes(px(30), px(9)))
+        (26.0, 30.0)
+    };
+    let pad = UiRect::axes(px(side), px(if banner.large { 12.0 } else { 9.0 }));
+    // What stands inside the plate wraps within the room less the plate's sides.
+    let inside = Within {
+        inset: 2.0 * side,
+        most: f32::INFINITY,
     };
     root.spawn((
         Node {
@@ -753,6 +767,10 @@ fn plate(root: &mut ChildSpawnerCommands, f: &UiFonts, banner: &Banner) {
             border: UiRect::bottom(px(3)),
             border_radius: BorderRadius::all(px(10)),
             ..default()
+        },
+        Within {
+            inset: 0.0,
+            most: f32::INFINITY,
         },
         BackgroundColor(colors::PANEL),
         BorderColor::all(edge),
@@ -765,6 +783,8 @@ fn plate(root: &mut ChildSpawnerCommands, f: &UiFonts, banner: &Banner) {
                 Text::new(text),
                 font,
                 TextColor(color),
+                TextLayout::justify(Justify::Center),
+                inside,
                 Faded::default(),
                 Pickable::IGNORE,
             ));
@@ -779,6 +799,7 @@ fn plate(root: &mut ChildSpawnerCommands, f: &UiFonts, banner: &Banner) {
                     align_items: AlignItems::Center,
                     ..default()
                 },
+                inside,
                 Pickable::IGNORE,
             ))
             .with_children(|line| {
@@ -801,6 +822,10 @@ fn plate(root: &mut ChildSpawnerCommands, f: &UiFonts, banner: &Banner) {
                         max_width: px(LINES_WIDTH),
                         ..default()
                     },
+                    Within {
+                        most: LINES_WIDTH,
+                        ..inside
+                    },
                     Pickable::IGNORE,
                 ))
                 .with_children(|told| {
@@ -821,6 +846,77 @@ fn plate(root: &mut ChildSpawnerCommands, f: &UiFonts, banner: &Banner) {
 
 /// How wide the game's words on a banner may be, in pixels, before they wrap.
 const LINES_WIDTH: f32 = 620.0;
+/// How far a banner keeps from a panel beside the game, and how narrow its room may be at the
+/// least (a window too narrow for that has it run under them).
+pub const ROOM_MARGIN: f32 = crate::game_panel::MARGIN;
+pub const LEAST: f32 = 160.0;
+
+/// How far in from the window's left and right edges a banner's room runs: clear of what the
+/// panels beside the game cover (`camera::Room`: a status board's column on the right, the
+/// game's panel on the left where it does not stand aside), by a margin. A side nothing covers
+/// is the window's own edge, as it has always been.
+pub fn edges(room: Room) -> (f32, f32) {
+    let clear = |covered: f32| {
+        if covered > 0.0 {
+            covered + ROOM_MARGIN
+        } else {
+            0.0
+        }
+    };
+    (clear(room.left), clear(room.right))
+}
+
+/// How wide a banner may be in a window `width` wide, in its room between those edges: its
+/// words wrap there rather than running out of it.
+pub fn widest(width: f32, (left, right): (f32, f32)) -> f32 {
+    (width - left - right).max(LEAST)
+}
+
+/// A part of a banner whose words wrap within its room: no wider than the room less its own
+/// `inset` (the plate's sides), nor than its `most`. In pixels, not a percentage of the plate,
+/// whose width is not known yet while its height is found: its words would be reckoned on one
+/// line there, and the plate stay one line tall as they wrap.
+#[derive(Component, Debug, Clone, Copy)]
+struct Within {
+    inset: f32,
+    most: f32,
+}
+
+/// Keeps the banner in its room: centred between the edges the panels beside the game leave
+/// (`edges`), its parts no wider than the room (`widest`). In a headset the banner's panel is
+/// its room, as it was.
+fn keep_in_room(
+    room: Option<Res<Room>>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    root: Single<(&mut Node, Has<UiTargetCamera>), With<BannerRoot>>,
+    mut parts: Query<(&Within, &mut Node), Without<BannerRoot>>,
+) {
+    let (mut node, hung) = root.into_inner();
+    let (left, right, room_width) = if hung {
+        (0.0, 0.0, f32::INFINITY)
+    } else {
+        let sides = edges(room.map_or_else(Room::default, |r| *r));
+        let width = windows.single().map_or(1920.0, |w| w.width());
+        (sides.0, sides.1, widest(width, sides))
+    };
+    if node.left != px(left) {
+        node.left = px(left);
+    }
+    if node.right != px(right) {
+        node.right = px(right);
+    }
+    for (within, mut part) in &mut parts {
+        let most = within.most.min(room_width - within.inset);
+        let max = if most.is_finite() {
+            px(most.max(0.0))
+        } else {
+            Val::Auto
+        };
+        if part.max_width != max {
+            part.max_width = max;
+        }
+    }
+}
 
 /// Fades what the banner showing is made of.
 fn fade(mut shown: ResMut<Shown>, mut parts: Query<FadedParts>) {
@@ -1216,5 +1312,79 @@ mod tests {
         moved(watch(&mut app).table.as_mut().unwrap(), 6, 3);
         app.update();
         assert!(!app.world().resource::<BannerShowing>().0);
+    }
+
+    /// A banner keeps to the room the panels beside the game leave it, centred there, its words
+    /// wrapping within it; with nothing beside the game, the whole window, as it was.
+    #[test]
+    fn a_banner_keeps_to_the_room_left_of_the_column() {
+        assert_eq!(edges(Room::default()), (0.0, 0.0), "no status board");
+        assert_eq!(widest(1280.0, (0.0, 0.0)), 1280.0);
+        // A status board's column at 720p, its left edge 965 pixels in.
+        let room = Room {
+            left: 0.0,
+            right: 315.0,
+        };
+        let (left, right) = edges(room);
+        assert_eq!((left, right), (0.0, 315.0 + ROOM_MARGIN));
+        let width = 1280.0;
+        let most = widest(width, (left, right));
+        // The widest the game's words make a banner, centred in that room, ends clear of the
+        // column; and so does any wider, its words wrapping.
+        for words in [LINES_WIDTH, 2000.0] {
+            let plate = (words + 2.0 * 30.0).min(most);
+            let middle = left + (width - left - right) / 2.0;
+            assert!(middle + plate / 2.0 <= width - room.right - ROOM_MARGIN + 1e-3);
+            assert!(middle - plate / 2.0 >= -1e-3);
+        }
+        // The game's panel on the left, where it does not stand aside.
+        let (left, _) = edges(Room {
+            left: 336.0,
+            right: 315.0,
+        });
+        assert_eq!(left, 336.0 + ROOM_MARGIN);
+        assert_eq!(
+            widest(300.0, (0.0, 400.0)),
+            LEAST,
+            "never narrower than the least"
+        );
+    }
+
+    #[test]
+    fn a_banner_s_words_wrap_within_its_room() {
+        let mut app = app();
+        app.insert_resource(Room {
+            left: 0.0,
+            right: 1400.0,
+        });
+        app.update();
+        let mut watch = app.world_mut().resource_mut::<WatchStatus>();
+        moved_by(
+            watch.table.as_mut().unwrap(),
+            3,
+            3,
+            Some(2),
+            &["Seat 2 moves a stone from a1 to a2, and then a long way round the board."],
+        );
+        app.update();
+        app.update();
+        let mut root = app.world_mut().query_filtered::<&Node, With<BannerRoot>>();
+        let root = root.single(app.world()).unwrap();
+        assert_eq!((root.left, root.right), (px(0), px(1400.0 + ROOM_MARGIN)));
+        // A window 1920 wide, as a run without one reckons: 504 pixels of room.
+        let room = 1920.0 - 1400.0 - ROOM_MARGIN;
+        let mut parts = app.world_mut().query::<(&Within, &Node)>();
+        let widths: Vec<(f32, Val)> = parts
+            .iter(app.world())
+            .map(|(w, n)| (w.most, n.max_width))
+            .collect();
+        assert!(
+            widths.contains(&(f32::INFINITY, px(room))),
+            "the plate: {widths:?}"
+        );
+        assert!(
+            widths.contains(&(LINES_WIDTH, px(room - 60.0))),
+            "the game's words, within the plate's sides: {widths:?}"
+        );
     }
 }

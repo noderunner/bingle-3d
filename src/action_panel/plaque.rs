@@ -3,9 +3,11 @@
 //! player's turn (`game_panel::turn_words`: a problem with the move first, in a warning's paint,
 //! then what the player is asked, in the game's words where it has them, the move so far, what
 //! an action chosen asks next), or, while another seat plays, what the server says that seat is
-//! asked, its paint and label before the words, quieter. A spectator has the plaque alone, where
-//! the panel would stand. While the server is asked what may be played next, it keeps what it
-//! said, so it does not blink between two selections.
+//! asked, quieter: its paint and label, "is asked:" and the server's words in quotation marks,
+//! for they are written to that seat and its "you" is not the player; or where they are long,
+//! its label and "to play" alone (`of_another`). A spectator has the plaque alone, where the
+//! panel would stand. While the server is asked what may be played next, it keeps what it said,
+//! so it does not blink between two selections.
 //!
 //! It stands centred over the bar, its bottom over whatever stands highest over the bar's top
 //! edge (the crest, or the ledge while a row of choices is open: it rises and falls with it),
@@ -16,7 +18,7 @@
 //! It is drawn in the look's own art where the bar's look has a `plaque` (format 49: cut in
 //! nine, `plaque_cut`; its words `plaque_inset` in from its edges, lettered in `plaque_ink` in the
 //! bar's `face`), else as a plain dark box. Its sizes are at a window 1080 pixels tall and follow
-//! the bar's scale. [`scale`] and [`lift`] have no Bevy systems in them.
+//! the bar's scale. [`scale`], [`lift`] and [`of_another`] have no Bevy systems in them.
 
 use bevy::picking::Pickable;
 use bevy::prelude::*;
@@ -42,6 +44,9 @@ pub const WIDEST: f32 = 560.0;
 pub const OVER: f32 = 6.0;
 /// How far it rises as it fades in.
 pub const RISE: f32 = 6.0;
+/// The longest the server's words for another seat are said in quotation marks (two lines of
+/// the plaque at the most, with the seat's label); longer, only whose turn it is.
+pub const QUOTED_LONGEST: usize = 80;
 /// The dot in the paint of the seat on impulse, before its label, and the room after it.
 pub const DOT: f32 = 12.0;
 pub const DOT_GAP: f32 = 8.0;
@@ -408,7 +413,7 @@ fn spawn_plaque(
                 Pickable::IGNORE,
                 ChildOf(line),
             ));
-            format!("{label}: {}", asking.words)
+            of_another(label, &asking.words)
         }
         None => asking.words.clone(),
     };
@@ -430,6 +435,18 @@ fn spawn_plaque(
 
 /// The plain plaque's rim while it says what the player is asked.
 const BORDER_LIT: Color = Color::srgb(0.42, 0.40, 0.36);
+
+/// What the plaque says while another seat plays: the server's words for that seat are written
+/// to it (its "you" is that seat, not the player), so they are said as its, after its label and
+/// "is asked:", in quotation marks; where they are long, only whose turn it is, its label and
+/// "to play".
+pub fn of_another(label: &str, words: &str) -> String {
+    if words.chars().count() > QUOTED_LONGEST {
+        format!("{label} to play")
+    } else {
+        format!("{label} is asked: \u{201c}{words}\u{201d}")
+    }
+}
 
 /// Words quieter, while another seat plays: at 72% and colder, halfway to a cold grey (bone
 /// becomes about `[0.59, 0.61, 0.67]`).
@@ -633,6 +650,25 @@ mod tests {
         assert_eq!(lift(None, 0.0, 0.0, Some(80.0), 0.5), 80.0 + OVER * 0.5);
         // No panel: alone, over the line.
         assert_eq!(lift(None, 0.0, 0.0, None, 1.0), 0.0);
+    }
+
+    /// Another seat's words are the server's, written to that seat: the plaque says whose they
+    /// are and quotes them, or where they are long says only whose turn it is.
+    #[test]
+    fn another_seats_words_are_said_as_theirs() {
+        assert_eq!(
+            of_another("East", "You drew a card \u{2014} choose which one."),
+            "East is asked: \u{201c}You drew a card \u{2014} choose which one.\u{201d}"
+        );
+        let most = "x".repeat(QUOTED_LONGEST);
+        assert_eq!(
+            of_another("East", &most),
+            format!("East is asked: \u{201c}{most}\u{201d}")
+        );
+        let long = "Placed a stone on the far corner for one point; place another there, or send \
+                    the move as it is.";
+        assert!(long.chars().count() > QUOTED_LONGEST);
+        assert_eq!(of_another("East", long), "East to play");
     }
 
     #[test]

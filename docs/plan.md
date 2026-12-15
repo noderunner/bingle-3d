@@ -3212,6 +3212,45 @@ player's (`[board] front = "viewer"`, 2026-12-13).
   over the window, faces the camera as before; the board is laid again when the seat in front
   changes, which turns nothing a figure.
 
+### Four things the pictures of a long game showed (2026-12-14)
+
+Pictures of a game of five seats with a status board and an action bar, at 1280×720 and
+1920×1080, showed four things wrong; each is put right here.
+
+- **A banner keeps to the room the panels leave.** It was centred on the window, and at 720
+  pixels tall one whose words reach its full width ran under the status board's column. It now
+  stands in the room `camera::Room` says the panels leave the table, as a battle's card and what
+  is spread over the window do, centred there, and its words wrap within that room rather than
+  its type growing smaller (`banners::edges`, `widest`): at 1080 pixels it stands over the board,
+  left of the window's middle. With nothing beside the game its room is the whole window, as it
+  was (a game with no status board is unchanged), and in a headset its panel. The friends'
+  notices stand in the corner under the column now, out of its way.
+- **What a figure gained or lost rises within its own line.** It rose 20 pixels off the figure,
+  into the line of the seat's name over it, for 1.6 seconds. It now stands beside the figure at
+  its shoulder, a little smaller and a few pixels clear of it, and rises from where its top is
+  level with the figure's to its line's top, fading in 1.2 seconds (`status_board::rise_span`;
+  the value's node is as tall as its line, so that it can). Over the figure there is no room for
+  it on a compact board, where the name's line comes within a pixel of the figures'; and beside
+  the figure's middle, as first tried, it read as a sum with it ("7−1"). The pop and the slide
+  are as they were.
+- **Another seat's words are said as theirs.** The server's words for the seat on impulse are
+  written to that seat ("You drew a card — choose which one."), and after its label alone on the
+  plaque they read as if said to the player. They are now quoted after "is asked:" (*● West is
+  asked: “You drew a card — choose which one.”*), and where they are longer than 80 characters
+  the plaque says only whose turn it is (*● West to play*; `plaque::of_another`). Chosen by
+  pictures: quoted, a short question is plainly that seat's, in a line or two; a long one is a
+  move being built, everything chosen so far and how to go on, which took three lines and more
+  over the bar and said again what the seat's banner over the table was saying at that moment,
+  so there whose turn it is is enough. The player's own turn reads as it did.
+- **The History tab's two counts agree.** Its head counted the moves the others played since the
+  player's last full turn (*Show again*'s), then told the turns of the log since the player's last
+  selection, three at the most: "4 moves since yours" over "the last 3". It now tells those very
+  moves (`Table::since`), each in the game's words as the position's log keeps them, its
+  selections found by their numbers (`moves::told_by`), else its notation as its row has it; six
+  at the most, which leaves the moves under them room at 720 pixels, and where there are more,
+  the last six, headed "the last 6 of 9". At a table of two, where *Show again* counts none, it
+  tells the other's moves since the player's turn, as it did.
+
 ### After that
 
 - The rest of a game: clocks, undo and take-back requests, draw offers, replay by itself and analysis;

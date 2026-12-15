@@ -2094,6 +2094,14 @@ mod tests {
         let asked = app.world().resource::<plaque::Asked>().0.clone().unwrap();
         assert_eq!(asked.words, "Choose a den.");
         assert_eq!(asked.seat.as_ref().map(|s| s.1.as_str()), Some("South"));
+        // Said as that seat's words, which are written to it: never as the player's.
+        app.update();
+        let mut texts = app.world_mut().query::<&Text>();
+        let said: Vec<String> = texts.iter(app.world()).map(|t| t.0.clone()).collect();
+        assert!(
+            said.contains(&"South is asked: \u{201c}Choose a den.\u{201d}".to_string()),
+            "{said:?}"
+        );
 
         // A look with the plaque's art draws it in its art.
         let look =
