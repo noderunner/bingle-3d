@@ -81,7 +81,7 @@ impl Plugin for ChatPlugin {
         .add_systems(Last, keep_typed)
         .add_systems(
             PreUpdate,
-            (let_window_focus_go, escape_gives_up_field)
+            let_window_focus_go
                 .after(bevy::input::InputSystems)
                 .before(bevy::input_focus::InputFocusSystems::Dispatch),
         );
@@ -94,26 +94,6 @@ fn let_window_focus_go(focus: Option<ResMut<InputFocus>>, windows: Query<(), Wit
     if let Some(mut focus) = focus
         && focus.get().is_some_and(|e| windows.contains(e))
     {
-        focus.clear();
-    }
-}
-
-/// Esc in a chat's field gives the field up, and does nothing else: Bevy's field lets the
-/// keyboard go by itself before the menu would see that it had it (and would open), so the key
-/// is taken here first.
-fn escape_gives_up_field(
-    mut keys: ResMut<ButtonInput<KeyCode>>,
-    focus: Option<ResMut<InputFocus>>,
-    fields: Query<(), With<WriteField>>,
-) {
-    let Some(mut focus) = focus else {
-        return;
-    };
-    if let Some(field) = focus.get()
-        && fields.contains(field)
-        && keys.just_pressed(KeyCode::Escape)
-    {
-        keys.clear_just_pressed(KeyCode::Escape);
         focus.clear();
     }
 }

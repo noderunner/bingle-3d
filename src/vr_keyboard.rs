@@ -14,13 +14,12 @@ use bevy::input_focus::{AcquireFocus, InputFocus};
 use bevy::picking::Pickable;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
-use bevy::text::EditableText;
 use bevy::ui_widgets::{Activate, Button, observe};
 use bevy::window::PrimaryWindow;
 
 use crate::browser::colors;
 use crate::fonts::UiFonts;
-use crate::sign_in::Field;
+use crate::sign_in::TakesTyping;
 use crate::vr_panels::InHeadset;
 use crate::world_panel::{self, Hung, Look};
 
@@ -320,7 +319,7 @@ fn on_key(
 }
 
 /// The fields that take typing: Bevy's, and the sign-in form's masked password.
-type TypingFields<'w, 's> = Query<'w, 's, (), Or<(With<EditableText>, With<Field>)>>;
+type TypingFields<'w, 's> = Query<'w, 's, (), TakesTyping>;
 
 /// Whether the field with the focus takes typing.
 fn typing_into(focus: &InputFocus, fields: &TypingFields) -> bool {
@@ -372,6 +371,7 @@ mod tests {
     use super::*;
     use bevy::input::InputPlugin;
     use bevy::input_focus::InputDispatchPlugin;
+    use bevy::text::EditableText;
     use bevy::ui_widgets::TextInput;
 
     #[test]

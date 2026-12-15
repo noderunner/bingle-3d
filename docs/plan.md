@@ -362,10 +362,10 @@ a browser puts in each message and what the page expects of the other end.
   answers starts only once the server has taken its answer, since a signal before both have
   joined is refused. *Hang up* is `join` false, heard at the other end as a `dm-call` end (with
   `dropped` when they joined another call). The call shows above the friends panel, open or
-  closed (since 2026-12-14 in a notice at the window's top right, and at the head of the friends'
-  page): *X is calling* with *Answer* and *Decline*, *Calling X…*, *Connecting to X…*, *In a call
-  with X* (and *speaking*), with *Mute* and *Hang up*. A `retry` from the other end is answered
-  with a new offer; the client does not retry by itself, as the page does not.
+  closed (since 2026-12-14 in a notice at the window's bottom right, and at the head of the
+  friends' page): *X is calling* with *Answer* and *Decline*, *Calling X…*, *Connecting to X…*,
+  *In a call with X* (and *speaking*), with *Mute* and *Hang up*. A `retry` from the other end
+  is answered with a new offer; the client does not retry by itself, as the page does not.
 - Two things the server does not do, worked around here: declining tells the caller nothing
   (the one declining never joined), so a call rings for at most a minute and then says *No
   answer*; and an event sent to an account before its socket listens is lost, so the network
@@ -1002,13 +1002,26 @@ The first hand-made look, Hex's, and the pipeline that makes it, so that more ca
     sight under what scrolls.
   - *Profile*: who plays, an account or a guest; for an account, *Friends*, a page of its own with
     the friends panel and a conversation (`--friends` opens it), greyed for a guest with a word
-    why. On the screen only small notices stand for them, at the top right, left of the column:
-    a ringing call (*Answer*, *Decline*, then the call's own controls), over the menu too, and one
-    quiet button saying what waits (invitations, friend requests, messages) that opens the page
-    (not while the menu is open: its *Profile* says it).
+    why. On the screen only small notices stand for them, in the corner at the window's bottom
+    right, under the column (at first at the top right, left of the column, where they covered the
+    right end of a battle's card, its last step, in a 1280×720 window; nothing else stands in that
+    corner, the panel of actions and its plaque keeping left of the column, and nothing at the top
+    middle is under them now): a ringing call (*Answer*, *Decline*, then the call's own controls),
+    over the menu too (at the column's head then, which the menu dims: its *Key Bindings* reaches
+    the window's bottom corners, its *Back* along its foot), and one quiet button saying what waits
+    (invitations, friend requests, messages) that opens the page (not while the menu is open: its
+    *Profile* says it).
   - *Resign*, in a game this client plays while it is played, asks first (as the game panel's,
     which stays); the menu closes once the game has ended. In a game the menu is headed by its
     name and room code, with *Copy* (Bevy's clipboard).
+- **Esc in a field gives the field up and does nothing else** (2026-12-14), in every field of the
+  client's (the friends' and a conversation's, the chats', the login screen's and the
+  sign-in's, and what a headset's keyboard types into); the next Esc opens the menu or goes back
+  a page. Bevy's field lets go of the keyboard by itself on Esc and passes the key on, so the
+  menu, a moment later, saw no field and acted on the same Esc: the key is taken from the keys
+  in one place before the field is told of it (`escape_menu::escape_gives_up_field`), so nothing
+  after sees it, while the field is still told and lets go; a headset's menu button lets go of a
+  field first in the same way.
 
 ### Environments: where the table stands
 
@@ -3117,8 +3130,7 @@ tabs out and draws what is in them (`status_board/tabs.rs`, `chat_page.rs`, `his
   list open, so T and H, `--chat` and `--at-ply` open them as they opened the panels, and a
   click on a tab does the same. For a game with a status board they are these tabs only: no
   panels of their own in the column and no buttons on the game's panel; every other game keeps
-  its panels. The friends' notices (a call, what waits) stand left of the board, as of the
-  column.
+  its panels. The friends' notices (a call, what waits) stand in the corner under the column.
 - **The chat's tab** has its lines (the seat's emblem, the name in its paint made light, a
   spectator's plainly, the server's quieter), a field in the look's art that takes the keyboard
   as the tab is chosen (Esc gives it up, T again goes back to the seats), and at its head the

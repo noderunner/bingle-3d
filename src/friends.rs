@@ -9,11 +9,11 @@
 //!
 //! The panel is a page of the escape menu, *Profile*, *Friends* (`escape_menu::FriendsPage`),
 //! for an account; `--friends` opens the menu there once connected. Nothing of it stands on the
-//! screen otherwise but its notices, small, at the window's top right, left of the column on the
-//! right (`Notices`, `place_notices`), over the escape menu's dimming too: a call, with *Answer*
-//! and *Decline* while it rings and its own controls while it is on, and one quiet button that
-//! says what waits (invitations, friend requests, messages not read: `waiting_words`) and opens
-//! the page.
+//! screen otherwise but its notices, small, in the corner at the window's bottom right, under
+//! the column on the right, where nothing else stands (`Notices`, `place_notices`), and over the
+//! escape menu's dimming too, at the window's top right: a call, with *Answer* and *Decline*
+//! while it rings and its own controls while it is on, and one quiet button that says what
+//! waits (invitations, friend requests, messages not read: `waiting_words`) and opens the page.
 
 use std::collections::BTreeSet;
 use std::time::Duration;
@@ -708,14 +708,15 @@ fn draw(
     }
 }
 
-/// The notices at the window's top right: a call, and what waits.
+/// The notices at the window's bottom right: a call, and what waits.
 #[derive(Component)]
 pub struct Notices;
 
-/// How far below the window's top the notices are: level with the column on the right.
+/// How far above the window's bottom the notices stand, in the corner under the column.
+const NOTICES_BOTTOM: f32 = 16.0;
+/// How far below the window's top they stand while the escape menu is open: level with the
+/// column, which it dims.
 const NOTICES_TOP: f32 = 40.0;
-/// How wide they may be.
-const NOTICES_WIDE: f32 = 360.0;
 
 fn spawn_notices(mut commands: Commands) {
     commands.spawn((
@@ -725,9 +726,9 @@ fn spawn_notices(mut commands: Commands) {
         Pickable::IGNORE,
         Node {
             position_type: PositionType::Absolute,
-            top: px(NOTICES_TOP),
+            bottom: px(NOTICES_BOTTOM),
             right: px(side::RIGHT),
-            width: px(NOTICES_WIDE),
+            width: px(side::WIDTH),
             flex_direction: FlexDirection::Column,
             align_items: AlignItems::FlexEnd,
             row_gap: px(6),
@@ -788,7 +789,7 @@ fn draw_notices(
             if call.phase != Phase::Idle || call.error.is_some() {
                 p.spawn((
                     Node {
-                        max_width: px(NOTICES_WIDE),
+                        max_width: percent(100),
                         flex_direction: FlexDirection::Column,
                         padding: UiRect::axes(px(12), px(8)),
                         row_gap: px(2),
@@ -817,7 +818,7 @@ fn draw_notices(
                     Action::Friends(FriendAction::Open),
                     Hovered::default(),
                     Node {
-                        max_width: px(NOTICES_WIDE),
+                        max_width: percent(100),
                         padding: UiRect::axes(px(10), px(5)),
                         column_gap: px(7),
                         align_items: AlignItems::Center,
@@ -849,28 +850,28 @@ fn draw_notices(
         });
 }
 
-/// Keeps the notices left of the column on the right while it shows something (a status board,
-/// a chat), at the window's edge otherwise, and while the menu is open, which dims the column
-/// and stands in the middle.
+/// Keeps the notices in the corner under the column on the right, as wide as it: nothing else
+/// stands there (the column ends above it, and what stands along the bottom keeps left of it:
+/// `side::clear_of`, the panel of actions and the plaque over it, a hand of cards), while at the
+/// window's top they covered what stands at its middle (a battle's card, the banners, what is
+/// spread). While the menu is open, at the column's head instead, over the column it dims: the
+/// menu's widest page (*Key Bindings*) reaches the window's bottom corners in a 1280×720 window,
+/// its *Back* along its foot, and has nothing to click at its top.
 fn place_notices(
-    column: Query<(&ComputedNode, &Children), With<SideColumn>>,
-    shown: Query<&ComputedNode, Without<SideColumn>>,
+    column: Query<&ComputedNode, With<SideColumn>>,
     menu: Option<Res<EscapeMenu>>,
     mut root: Single<&mut Node, With<Notices>>,
 ) {
-    let right = match column.single() {
-        _ if menu.is_some_and(|m| m.open) => side::RIGHT,
-        Ok((node, children))
-            if children
-                .iter()
-                .any(|c| shown.get(c).is_ok_and(|n| n.size().y > 0.0)) =>
-        {
-            side::clear_of(Some(node))
-        }
-        _ => side::RIGHT,
+    let (top, bottom) = if menu.is_some_and(|m| m.open) {
+        (px(NOTICES_TOP), Val::Auto)
+    } else {
+        (Val::Auto, px(NOTICES_BOTTOM))
     };
-    if root.right != px(right) {
-        root.right = px(right);
+    let width = px(side::width(column.single().ok()));
+    if root.top != top || root.bottom != bottom || root.width != width {
+        root.top = top;
+        root.bottom = bottom;
+        root.width = width;
     }
 }
 
@@ -1235,37 +1236,77 @@ mod tests {
         );
     }
 
+    /// The notices stand in the corner under the column, as wide as it is laid out (a status
+    /// board's width where that is wider), clear of what stands at the window's top middle;
+    /// while the menu is open, at the column's head, which it dims.
     #[test]
-    fn the_notices_keep_left_of_the_column_while_it_shows_something() {
+    fn the_notices_stand_under_the_column_and_at_its_head_over_the_menu() {
         let (mut app, _requests) = notices_app();
-        let shown = |height: f32| ComputedNode {
-            size: Vec2::new(600.0, height),
+        let laid = |wide: f32| ComputedNode {
+            size: Vec2::new(wide, 1600.0),
             inverse_scale_factor: 0.5,
             ..default()
         };
-        let child = app.world_mut().spawn(shown(0.0)).id();
-        app.world_mut()
-            .spawn((SideColumn, shown(1600.0)))
-            .add_child(child);
-        let right = |app: &mut App| {
+        let column = app.world_mut().spawn((SideColumn, laid(600.0))).id();
+        let place = |app: &mut App| {
             let world = app.world_mut();
-            world
+            let node = world
                 .query_filtered::<&Node, With<Notices>>()
                 .single(world)
-                .unwrap()
-                .right
+                .unwrap();
+            (node.top, node.bottom, node.right, node.width)
         };
         app.update();
-        assert_eq!(right(&mut app), px(side::RIGHT), "an empty column");
-        *app.world_mut().get_mut::<ComputedNode>(child).unwrap() = shown(400.0);
+        assert_eq!(
+            place(&mut app),
+            (Val::Auto, px(16), px(side::RIGHT), px(side::WIDTH)),
+            "under the column, at the window's bottom"
+        );
+        *app.world_mut().get_mut::<ComputedNode>(column).unwrap() = laid(696.0);
         app.update();
-        assert_eq!(right(&mut app), px(side::RIGHT + 300.0 + 8.0));
-        // The menu open dims the column and stands in the middle: the edge, clear of both.
+        assert_eq!(
+            place(&mut app).3,
+            px(348),
+            "as wide as a status board that widens it"
+        );
         app.world_mut()
             .resource_mut::<EscapeMenu>()
             .open_at(Page::Menu);
         app.update();
-        assert_eq!(right(&mut app), px(side::RIGHT), "the menu open");
+        assert_eq!(
+            place(&mut app),
+            (px(40), Val::Auto, px(side::RIGHT), px(348)),
+            "the menu open: at the column's head"
+        );
+    }
+
+    /// What stands along the window's bottom keeps left of the column, so it never reaches the
+    /// notices under it: the panel of actions and the plaque over it (`action_panel::strip`,
+    /// which the plaque keeps to), beside a status board in a window 720 and 1080 pixels tall,
+    /// with the game's panel or while it stands aside, and with no status board.
+    #[test]
+    fn the_panel_of_actions_and_its_plaque_keep_clear_of_the_notices() {
+        for wide in [side::WIDTH, 348.0] {
+            let column = ComputedNode {
+                size: Vec2::new(wide, 600.0),
+                inverse_scale_factor: 1.0,
+                ..default()
+            };
+            // The notices' left edge, from the window's right.
+            let notices = side::RIGHT + side::width(Some(&column));
+            let board = crate::camera::Room {
+                left: 0.0,
+                right: crate::status_board::COLUMN_RIGHT + wide,
+            };
+            for (aside, room) in [(false, board), (true, board), (false, default())] {
+                let (_, right) =
+                    crate::action_panel::strip(aside, side::clear_of(Some(&column)), room);
+                assert!(
+                    right > notices,
+                    "the strip ends {right} from the right, the notices begin {notices} from it"
+                );
+            }
+        }
     }
 
     #[test]

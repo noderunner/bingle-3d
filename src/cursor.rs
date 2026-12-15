@@ -27,13 +27,12 @@ use bevy::picking::pointer::PointerId;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Face, TextureFormat};
 use bevy::render::view::Tonemapping;
-use bevy::text::EditableText;
 use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::Button;
 use bevy::window::{CursorOptions, PrimaryWindow};
 
 use crate::hand::{Held, PointerOnBoard, approach};
-use crate::sign_in::Field;
+use crate::sign_in::TakesTyping;
 
 pub struct CursorPlugin;
 
@@ -141,9 +140,6 @@ fn find_under(
         feel.set_if_neq(TableFeel::default());
     }
 }
-
-/// A field that takes typing: Bevy's own, or one of ours (the password's).
-type TakesTyping = Or<(With<EditableText>, With<Field>)>;
 
 /// How the hand feels and where it is. The system's cursor is hidden over the window, always;
 /// the hand is hidden off it, and while anything is held under the pointer, but over the
@@ -686,7 +682,9 @@ fn pose_hand(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sign_in::Field;
     use bevy::picking::backend::HitData;
+    use bevy::text::EditableText;
 
     fn tips(pose: &Pose) -> [Vec3; FINGERS] {
         let (parts, _) = hand_space(pose);

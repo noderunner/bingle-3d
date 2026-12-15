@@ -364,6 +364,7 @@ mod headset {
     use crate::play;
     use crate::ray_pointer::{self, RayPointer, RayPointerPlugin};
     use crate::scene::Headset;
+    use crate::sign_in::TakesTyping;
     use crate::spread::Open;
     use crate::vr_hud::{self, HudHead, HudReach, HudShown, HudSystems, VrHudPlugin};
     use crate::vr_keyboard::VrKeyboardPlugin;
@@ -373,6 +374,7 @@ mod headset {
     };
     use bevy::app::PluginGroupBuilder;
     use bevy::camera::visibility::RenderLayers;
+    use bevy::input_focus::InputFocus;
     use bevy::render::pipelined_rendering::PipelinedRenderingPlugin;
     use bevy::window::{PresentMode, PrimaryWindow};
     use bevy::winit::{UpdateMode, WinitSettings};
@@ -863,14 +865,21 @@ mod headset {
         }
     }
 
-    /// The escape menu's button opens it, and closes it, as Esc does; the menu closes.
+    /// The escape menu's button opens it, and closes it, as Esc does; the menu closes. As Esc, a
+    /// field that takes typing (and the keyboard before the player with it) is let go of first,
+    /// and that press does nothing else.
     fn open_escape_menu(
         actions: Option<Res<Actions>>,
         session: Res<OxrSession>,
         mut escape: ResMut<EscapeMenu>,
         mut menu: ResMut<VrMenu>,
+        (mut focus, fields): (ResMut<InputFocus>, Query<(), TakesTyping>),
     ) {
         if !actions.is_some_and(|a| pressed(&a.escape, &session)) {
+            return;
+        }
+        if escape_menu::let_go_of_field(&mut focus, &fields) {
+            info!("headset: the escape menu's button let go of a field");
             return;
         }
         info!("headset: the escape menu's button");

@@ -407,7 +407,14 @@ A game's own rules and its players' words keep their terms.
   by the game's name and its room code (`Table::room_code`), which *Copy* puts on the clipboard
   (Bevy's `Clipboard`, never in a test); *Resign* (a seat in a game being played: `may_resign`)
   asks first, as the game panel's does (`net::Resign`), and the menu closes once the game has ended.
-  While it is open, play's keys and the camera stand aside (`escape_menu::closed`). **Its pages
+  While it is open, play's keys and the camera stand aside (`escape_menu::closed`). **Esc in a
+  field that takes typing gives the field up and does nothing else**, on any screen, the next
+  Esc opening the menu or going back a page: `escape_gives_up_field` takes the key from the
+  keys in `PreUpdate` before the field is told of it (`take_escape_first`), since Bevy's field
+  lets go of the keyboard by itself and passes the key on; the field is still told (it collapses
+  its selection), and one that keeps the keyboard is let go of after (`let_go_after_escape`). A
+  headset's menu button lets go the same way (`let_go_of_field`). A field that takes typing is
+  `sign_in::TakesTyping`, which the pointer and a headset's keyboard read too. **Its pages
   are `Page`s, each going back to the one it came from (`Page::back`: Esc, and *Back*)**: *Settings*
   (the display, the chess clock and more), leading to *Graphics* (`Page::Graphics`, a row for each
   effect that steps to its next value, and the frame limit) and *Key Bindings* (`key_bindings.rs`);
@@ -442,22 +449,26 @@ A game's own rules and its players' words keep their terms.
 - `src/lobby.rs`: a game not yet started that this client has a seat in, on the game's panel:
   sit, put a bot in a seat, remove, leave, start; a seat kept for a friend waits for them. `offers` has no Bevy in it; the server decides
   who may do what.
-- `src/friends.rs`: the signed-in account's friends panel, on the escape menu's *Profile*,
-  *Friends* page (`--friends` opens the menu there; `Friends::open` is whether it shows:
-  `follow_menu`), and its direct messages (`src/direct_messages.rs`, under it on the page; kept per
-  friend address, unread counted here: the server keeps no record of it). On the screen only its
-  notices (`Notices`), small, at the top right, left of the side column while that shows something
-  (`place_notices`): a call with *Answer* and *Decline*, or its own controls while it is on
-  (`src/call.rs`), over the menu's dimming too (at the window's edge while the menu is open), and
-  one quiet button saying what waits (`waiting_words`) that opens the page, hidden while the menu
-  is open, whose *Profile* says it. The list is filled by the network thread, which also keeps the account's own socket
-  (`/ws-dm`) open and says it is here every minute (`AccountLink` in `net/mod.rs`).
+- `src/friends.rs`: the signed-in account's friends panel, on the escape menu's *Profile*, *Friends*
+  page (`--friends` opens the menu there; `Friends::open` is whether it shows: `follow_menu`), and
+  its direct messages (`src/direct_messages.rs`, under it on the page; kept per friend address,
+  unread counted here: the server keeps no record of it). On the screen only its notices
+  (`Notices`), small, in the corner at the window's bottom right under the side column, as wide as
+  it (`place_notices`): **nothing else stands there**, so they cover nothing to click (a battle's
+  card, the banners and what is spread stand at the window's top middle; the panel of actions, its
+  plaque and a hand of cards keep left of the column). A call with *Answer* and *Decline*, or its
+  own controls while it is on (`src/call.rs`), over the menu's dimming too (at the column's head
+  while the menu is open: the menu's widest page reaches the bottom corners, its *Back* along its
+  foot), and one quiet button saying what waits (`waiting_words`) that opens the page, hidden while
+  the menu is open, whose *Profile* says it. The list is filled by the network thread, which also
+  keeps the account's own socket (`/ws-dm`) open and says it is here every minute (`AccountLink` in
+  `net/mod.rs`).
 - `src/side.rs`: the column on the right of the window (`SideColumn`), whose children are the
   status board at its head while one shows (`status_board.rs`, which widens it), the chat's and
   the moves': one open at a time, the lower pushed down by the upper. A panel beside a game goes in
   it. While a status board shows, the chat and the moves are its tabs instead, one at a time
   (`one_at_a_time`). What stands along the window's bottom (the panel of actions, the hand) keeps
-  clear of it (`side::clear_of`).
+  clear of it (`side::clear_of`), and the corner under it is the friends' notices' (`friends.rs`).
 - `src/global_chat.rs`: the main screen's *Global Chat* tab, `Area` in the browser panel (apart
   from `ListArea`, which is rebuilt as the lists change, so that typing is not lost). The network
   thread's `GlobalLink` keeps `/ws-chat` open only while `Request::GlobalChatSocket(true)` stands
@@ -473,9 +484,9 @@ A game's own rules and its players' words keep their terms.
   panel is drawn again only when `ChatButton` is. For a game with a status board the chat is
   the board's chat tab (`status_board::chat_page`): the same `LineList`, `Notice` and
   `WriteField`, the lines drawn in its art (`LineArt`), and no panel or button here. Esc in a
-  chat's field gives it up and does nothing else (`escape_gives_up_field`: Bevy's field lets go
-  of the keyboard before the menu could tell); the keyboard on the window, where Bevy puts it at
-  the start, is on nothing (`let_window_focus_go`), so the keys work before a click. Never log a
+  chat's field gives it up and does nothing else, as in every field
+  (`escape_menu::escape_gives_up_field`); the keyboard on the window, where Bevy puts it at the
+  start, is on nothing (`let_window_focus_go`), so the keys work before a click. Never log a
   line.
 - `src/history.rs`: the list of the game's moves and the steps through them; `window` (the rows
   drawn) has no Bevy in it. For a game with a status board, the list is the board's history tab

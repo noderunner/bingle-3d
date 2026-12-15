@@ -4,7 +4,7 @@
 //! the other. For a game with a status board, the chat and the moves are the board's tabs
 //! instead, one shown at a time, and nothing opens under it. What stands along the window's
 //! bottom keeps clear of it (`clear_of`). The friends are the escape menu's (`friends.rs`), and
-//! their notices stand to its left.
+//! their notices stand in the corner under it, which nothing else stands in.
 
 use bevy::picking::Pickable;
 use bevy::prelude::*;
@@ -35,11 +35,16 @@ pub const RIGHT: f32 = 16.0;
 /// actions) keeps, to stay clear of the column (`column`: its laid out size, if it has one yet)
 /// with a gap, whatever the column shows.
 pub fn clear_of(column: Option<&ComputedNode>) -> f32 {
-    let width = column
+    RIGHT + width(column) + 8.0
+}
+
+/// How wide the column is laid out (`column`: its laid out size, if it has one yet), in logical
+/// pixels: [`WIDTH`], or a status board's width where that is wider.
+pub fn width(column: Option<&ComputedNode>) -> f32 {
+    column
         .map(|c| c.size().x * c.inverse_scale_factor())
         .filter(|w| *w > 0.0)
-        .unwrap_or(WIDTH);
-    RIGHT + width + 8.0
+        .unwrap_or(WIDTH)
 }
 
 fn spawn_column(mut commands: Commands) {
@@ -53,7 +58,8 @@ fn spawn_column(mut commands: Commands) {
             right: px(RIGHT),
             // Below the frame rate.
             top: px(40),
-            // Above what stands along the bottom.
+            // Above the corner under it, the friends' notices' (`friends.rs`): what stands along
+            // the bottom keeps left of the column (`clear_of`).
             bottom: px(130),
             width: px(WIDTH),
             flex_direction: FlexDirection::Column,

@@ -22,12 +22,14 @@
 //!
 //! While it is open it covers the window: a click reaches neither the board nor the panels, and
 //! the move keys and the camera's keys stand aside. Esc goes back a page (`Page::back`) and from
-//! the first closes it; a text field that has the keyboard gives it up to the first Esc instead.
+//! the first closes it; a field that takes typing gives up the keyboard to the first Esc instead,
+//! and that Esc does nothing else (`escape_gives_up_field`, for every field of the client's).
 //! A page taller than the window scrolls.
 
 use bevy::clipboard::Clipboard;
 use bevy::ecs::system::SystemParam;
-use bevy::input_focus::InputFocus;
+use bevy::input::InputSystems;
+use bevy::input_focus::{InputFocus, InputFocusSystems};
 use bevy::picking::Pickable;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
@@ -57,7 +59,7 @@ use crate::net::{
     Connection, LookBack, MovePace, Net, Request, Resign, ServerStatus, WatchStatus, reconnect,
     stop_watching,
 };
-use crate::sign_in::Signing;
+use crate::sign_in::{Signing, TakesTyping};
 use crate::toggles::{self, Toggle};
 use crate::version::version_line;
 use crate::vr_hud::HudAdjust;
@@ -85,6 +87,7 @@ impl Plugin for EscapeMenuPlugin {
                 )
                     .chain(),
             );
+        take_escape_first(app);
     }
 }
 
@@ -686,23 +689,82 @@ type LookingBack<'w> = (
     Option<ResMut<'w, WatchStatus>>,
 );
 
+/// Esc in a field that takes typing (`sign_in::TakesTyping`: every field of the client's, on
+/// any screen) gives the field up and does nothing else: the next Esc opens the menu, or goes
+/// back a page. Bevy's own field lets go of the keyboard by itself on Esc and passes the key on,
+/// so by `Update` no field would have it and the same Esc would do both: the key is taken from
+/// the keys here, before the field is told of it (`take_escape_first`), so nothing after sees it
+/// pressed. The field is still told, and collapses its selection as it lets go.
+fn escape_gives_up_field(
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+    focus: Option<Res<InputFocus>>,
+    fields: Query<(), TakesTyping>,
+    mut escaped: ResMut<EscapedField>,
+) {
+    if keys.just_pressed(KeyCode::Escape)
+        && focus
+            .and_then(|f| f.get())
+            .is_some_and(|field| fields.contains(field))
+    {
+        keys.clear_just_pressed(KeyCode::Escape);
+        escaped.0 = true;
+    }
+}
+
+/// Whether Esc was pressed in a field, from the key taken (`escape_gives_up_field`) until the
+/// field has been told of it (`let_go_after_escape`).
+#[derive(Resource, Default)]
+struct EscapedField(bool);
+
+/// A field that still has the keyboard once it has been told of its Esc lets go of it: ours,
+/// the password's, passes Esc on to the form without letting go (`sign_in.rs`).
+fn let_go_after_escape(
+    mut escaped: ResMut<EscapedField>,
+    focus: Option<ResMut<InputFocus>>,
+    fields: Query<(), TakesTyping>,
+) {
+    if std::mem::take(&mut escaped.0)
+        && let Some(mut focus) = focus
+    {
+        let_go_of_field(&mut focus, &fields);
+    }
+}
+
+/// Esc is the field's before anything else sees it: taken from the keys after they are read,
+/// before they are sent to whatever has the keyboard, and the field let go of after.
+pub(crate) fn take_escape_first(app: &mut App) {
+    app.init_resource::<EscapedField>().add_systems(
+        PreUpdate,
+        (
+            escape_gives_up_field
+                .after(InputSystems)
+                .before(InputFocusSystems::Dispatch),
+            let_go_after_escape.after(InputFocusSystems::Dispatch),
+        ),
+    );
+}
+
+/// Lets go of the field that has the keyboard, if one that takes typing has it, and says
+/// whether it did: once a field has been told of its Esc (`let_go_after_escape`), and for a
+/// headset's menu button (`vr.rs`), which lets go of a field first as Esc does.
+pub fn let_go_of_field(focus: &mut ResMut<InputFocus>, fields: &Query<(), TakesTyping>) -> bool {
+    let typing = focus.get().is_some_and(|field| fields.contains(field));
+    if typing {
+        focus.clear();
+    }
+    typing
+}
+
 /// Esc opens the menu, over a game or the main screen, goes back a page, and closes it from the
-/// first. A text field that has the keyboard is let go of first, and a past position left
-/// (`net::past`). Not on the login screen.
+/// first. A past position is left first (`net::past`), and a field that takes typing gives up
+/// the keyboard before this sees the key (`escape_gives_up_field`). Not on the login screen.
 fn toggle_on_escape(
     keys: Res<ButtonInput<KeyCode>>,
     screen: Option<Res<Screen>>,
-    focus: Option<ResMut<InputFocus>>,
     mut menu: ResMut<EscapeMenu>,
     (net, back, watch): LookingBack,
 ) {
     if !keys.just_pressed(KeyCode::Escape) || screen.as_deref() == Some(&Screen::Login) {
-        return;
-    }
-    if let Some(mut focus) = focus
-        && focus.get().is_some()
-    {
-        focus.clear();
         return;
     }
     if let (false, Some(net), Some(mut back), Some(mut watch)) = (menu.open, net, back, watch)
@@ -1686,17 +1748,92 @@ pub(crate) mod tests {
         assert!(!open(&app));
     }
 
+    /// Esc in a real text field, Bevy's own, which lets go of the keyboard by itself on Esc and
+    /// passes the key on, gives the field up and does nothing else, over a game and in the menu;
+    /// the next Esc opens the menu, or goes back a page. So does the password's field, ours.
     #[test]
-    fn escape_lets_go_of_a_text_field_first() {
+    fn escape_in_a_text_field_only_gives_the_field_up() {
+        use bevy::input::keyboard::{Key, KeyboardInput};
+        use bevy::input::{ButtonState, InputPlugin};
+        use bevy::input_focus::{FocusedInput, InputDispatchPlugin};
+        use bevy::picking::events::{PointerRelease, PointerState};
+        use bevy::ui::UiScale;
+        use bevy::ui_widgets::{TextInput, TextInputPlugin};
+        use bevy::window::Ime;
+
         let (mut app, _requests) = app();
+        // The keys as the window sends them, sent on to what has the keyboard, and Bevy's field.
+        app.add_plugins((InputPlugin, InputDispatchPlugin, TextInputPlugin))
+            .init_resource::<InputFocus>()
+            .init_resource::<PointerState>()
+            .init_resource::<UiScale>()
+            .add_message::<Ime>()
+            .add_message::<PointerRelease>();
+        take_escape_first(&mut app);
+        let window = app
+            .world_mut()
+            .spawn((Window::default(), PrimaryWindow))
+            .id();
+        // How many times the field was told of an Esc pressed: it collapses its selection then.
+        #[derive(Resource, Default)]
+        struct Told(u32);
+        app.init_resource::<Told>();
+        let field = app
+            .world_mut()
+            .spawn(TextInput)
+            .observe(
+                |input: On<FocusedInput<KeyboardInput>>, mut told: ResMut<Told>| {
+                    if input.input.key_code == KeyCode::Escape && input.input.state.is_pressed() {
+                        told.0 += 1;
+                    }
+                },
+            )
+            .id();
+        let password = app.world_mut().spawn(crate::sign_in::Field).id();
+        let escape = |app: &mut App| {
+            for state in [ButtonState::Pressed, ButtonState::Released] {
+                app.world_mut().write_message(KeyboardInput {
+                    key_code: KeyCode::Escape,
+                    logical_key: Key::Escape,
+                    state,
+                    text: None,
+                    repeat: false,
+                    window,
+                });
+                app.update();
+            }
+        };
+        let focused = |app: &App| app.world().resource::<InputFocus>().get();
+        let page = |app: &App| {
+            let menu = app.world().resource::<EscapeMenu>();
+            menu.open.then_some(menu.page)
+        };
         watch_a_room(&mut app);
-        let field = app.world_mut().spawn_empty().id();
+
         app.insert_resource(InputFocus::from_entity(field));
-        press_escape(&mut app);
-        assert!(!open(&app));
-        assert_eq!(app.world().resource::<InputFocus>().get(), None);
-        press_escape(&mut app);
-        assert!(open(&app));
+        escape(&mut app);
+        assert_eq!(focused(&app), None, "the field gave the keyboard up");
+        assert_eq!(app.world().resource::<Told>().0, 1, "told of its Esc");
+        assert_eq!(page(&app), None, "and nothing else: the menu stays closed");
+        escape(&mut app);
+        assert_eq!(page(&app), Some(Page::Menu), "the next Esc opens it");
+
+        // In the menu, on the friends' page: the field is let go of, and the page stays.
+        app.world_mut()
+            .resource_mut::<EscapeMenu>()
+            .open_at(Page::Friends);
+        for typing in [field, password] {
+            app.insert_resource(InputFocus::from_entity(typing));
+            escape(&mut app);
+            assert_eq!(focused(&app), None);
+            assert_eq!(page(&app), Some(Page::Friends), "the page stays");
+        }
+        escape(&mut app);
+        assert_eq!(
+            page(&app),
+            Some(Page::Profile),
+            "the next Esc goes back a page"
+        );
     }
 
     #[test]
