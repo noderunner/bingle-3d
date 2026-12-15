@@ -124,7 +124,9 @@ A game's appearance file (`assets/appearance/*.toml`) names a model for each kin
 the id the game gives it, and how it `stands`: `loose` (a stone: turned any way, leaning a
 little), `upright` (a turned piece), `square` (a block set down by hand: square to the board, a
 quarter turn any way, a little askew and a little aside of the middle, so a stack's blocks do
-not line up), `forward` (a piece with a face) or `fitted` (a tile: true to the board, never
+not line up), `forward` (a piece with a face, looking across the board from its seat's side, as
+a chess knight does), `front` (a figure, looking at the seat in front, the player's, whoever's
+it is and wherever it stands; look format 50) or `fitted` (a tile: true to the board, never
 turned). A kind it does not name is the generic stone. A seat's
 pieces are all of that seat's material, unless a piece has a `material` of its own.
 

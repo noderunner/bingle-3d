@@ -650,7 +650,8 @@ A game's own rules and its players' words keep their terms.
   from both in Cycles: only the client's screenshot shows a card or a fence wound the wrong way.
 - `src/appearance.rs`: per-game appearance files (`assets/appearance/*.toml`, by game id): each
   kind of piece's model, how it stands (`Stands`: a stone lies loose, a block square to the
-  board but never quite, a piece with a face looks across it), how large it is drawn against
+  board but never quite, a piece with a face looks across it, a figure that says `front`
+  (format 50) at the seat in front, whoever's it is), how large it is drawn against
   its model (`size`) and a material of its own if it
   has one, or two sides (`sides`, `up`: a disc light on one side and dark on the other, each
   seat's its own side up; `src/sides.rs`, no Bevy systems, which half is which and how one
@@ -814,7 +815,8 @@ A game's own rules and its players' words keep their terms.
 - `src/captives.rs`: a pen beside each seat's emblem, for a game whose look has `[captives]`
   (format 28) and `[emblems]`: the pieces of one of the seat's details of kind `pieces`
   (`Position::view_detail_pieces`, by its id) stand on its floor, each a model of its own in
-  its color, facing the seat, in rows `lay` places in the look's room (full size while they
+  its color, facing the seat (one whose look says `front`, the seat in front: `Floor::front`),
+  in rows `lay` places in the look's room (full size while they
   fit, else all smaller together). A click on a pen, or a piece in it, shows it large to
   anybody (`spread.rs`, any click puts it back), seen low enough that the pieces show their
   fronts (`board::PEN_TILT`). The board lays the pen and the node on its floor
@@ -849,7 +851,13 @@ A game's own rules and its players' words keep their terms.
   may say how large a piece is against its model (`size`, 0.3 to 3: `PieceLook::scale`, the one
   reading of it): **every number `PieceKit` keeps is the piece's as drawn, its size in it, and
   whatever puts a piece somewhere scales it by `Kit::drawn`**; never read a model's own
-  numbers for a piece, or scale by `Kit::scale` alone. The board is one slab
+  numbers for a piece, or scale by `Kit::scale` alone. **The way a piece looks is
+  `Kit::facing_of`'s**: across the board from its seat's side, or, one whose look says
+  `stands = "front"`, towards the player's side of the table (`FRONT`, +z, where the seat in
+  front sits whoever it is: every such piece the same way, not turned to a point), give or
+  take a little; so wherever it stands (a stack, a crowd, a badge, a tray, a supply, an emblem,
+  a pen: `captives::Floor::front`) and as it is carried, rises or leaves. What is spread over
+  the window faces the camera, whatever its look says. The board is one slab
   (`src/slab.rs`: its outline, rounded rim, a hollow cut into its top (`top_around`, `hollow`; its lip rounded, `rounded_hollow`, as round as the rim, which a look's `[board] round` sets (format 36); several, `top_with_holes`), grid lines, and the shading of a goal's cells,
   geometry with no systems) with the cells cut into it (a slab for each board of a game on
   several side by side, the API's `boards`: Alice chess's two, set apart by `Layout::of`, all

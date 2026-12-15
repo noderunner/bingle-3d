@@ -397,9 +397,10 @@ fn lay_out(
             continue;
         };
         // Each as its model is, but one with a face turned a little, which shows it better
-        // than square on.
+        // than square on: one that looks at the seat in front, from the player's side.
         let turn = match shown.stands {
             Stands::Forward => 0.6,
+            Stands::Front => crate::board::FRONT + 0.6,
             _ => 0.0,
         };
         // On its foot, as large as its look draws it.

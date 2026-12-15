@@ -33,7 +33,7 @@
 //! chessboard's (`squares`).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::f32::consts::{FRAC_PI_2, TAU};
+use std::f32::consts::{FRAC_PI_2, PI, TAU};
 use std::time::Duration;
 
 use bevy::app::Propagate;
@@ -727,6 +727,11 @@ const SQUARE_OFF: f32 = 0.08;
 const SQUARE_ASIDE: f32 = 0.0013;
 /// How far from true a piece looking across the board may be turned, either way.
 const FORWARD_OFF: f32 = 0.09;
+/// The way a piece that looks at the seat in front (`Stands::Front`) looks, as a turn about the
+/// vertical from the first seat's way across the board: towards the player's side (+z), where
+/// the seat in front sits whoever it is (`seating.rs`). Every such piece looks this way
+/// wherever it stands, not turned to a point (plan, 2026-12-14).
+pub const FRONT: f32 = PI;
 
 /// A piece on its way down to where it was played.
 #[derive(Component)]
@@ -1414,6 +1419,16 @@ impl Kit {
         self.supply.get(color)?.iter().find(|p| p.id == pool)
     }
 
+    /// The way a piece of this kind and color word looks, as a turn about the vertical
+    /// (`stance`): across the board from its seat's side, or, one that looks at the seat in
+    /// front (`Stands::Front`), at that seat's side, whoever's it is.
+    fn facing_of(&self, kind: &PieceKit, color: &str) -> f32 {
+        match kind.stands {
+            Stands::Front => FRONT,
+            _ => self.facing.get(color).copied().unwrap_or(0.0),
+        }
+    }
+
     /// Where a piece of kind `id` lies in seat `seat`'s tray, the `index`th in: in its square,
     /// as loose as on the board, and on the first ones in once every square has one.
     fn in_tray(&self, id: &str, color: &str, seat: usize, index: usize) -> Option<Transform> {
@@ -1421,7 +1436,7 @@ impl Kit {
         let centre = *squares.get(index % squares.len().max(1))?;
         let layer = index / squares.len();
         let kind = self.piece(id);
-        let facing = self.facing.get(color).copied().unwrap_or(0.0);
+        let facing = self.facing_of(kind, color);
         let stance = stance(kind.stands, &format!("tray {seat}"), index, facing);
         let y = centre.y + (layer as f32 * kind.rests - kind.foot * stance.size) * self.tray_scale;
         Some(
@@ -1579,7 +1594,7 @@ impl Kit {
         shrunk: f32,
     ) -> Transform {
         let kind = self.piece(id);
-        let facing = self.facing.get(color).copied().unwrap_or(0.0);
+        let facing = self.facing_of(kind, color);
         let stance = stance(kind.stands, cell, layer, facing);
         let size = stance.size * shrunk;
         let y = self.surface + (under - kind.foot * size) * self.scale;
@@ -3133,8 +3148,10 @@ struct Stance {
 }
 
 /// How a piece is set down, by the way its kind is: the same for the same place, and different
-/// from place to place, so each piece of a stack has its own. `facing` is the way its seat looks
-/// across the board, a turn about the vertical.
+/// from place to place, so each piece of a stack has its own. `facing` is the way a piece with
+/// a face looks, a turn about the vertical (`Kit::facing_of`): across the board from its seat's
+/// side, or at the seat in front; either give or take a little, so a crowd of them is not
+/// drilled.
 fn stance(stands: Stands, cell: &str, layer: usize, facing: f32) -> Stance {
     let off = |what: u8, by: f32| (chance(cell, layer, what) - 0.5) * 2.0 * by;
     let upright = |turn: f32| Stance {
@@ -3156,7 +3173,7 @@ fn stance(stands: Stands, cell: &str, layer: usize, facing: f32) -> Stance {
                 ..upright(quarters * FRAC_PI_2 + off(5, SQUARE_OFF))
             }
         }
-        Stands::Forward => upright(facing + off(6, FORWARD_OFF)),
+        Stands::Forward | Stands::Front => upright(facing + off(6, FORWARD_OFF)),
         Stands::Fitted => upright(0.0),
     }
 }
@@ -4451,19 +4468,33 @@ fn build_board(
                         1,
                     )
                 } else {
-                    (
-                        crate::supply::Stance::of(low, high, pitch / PITCH, lie),
-                        k.start as usize,
-                    )
+                    let mut stance = crate::supply::Stance::of(low, high, pitch / PITCH, lie);
+                    // One that looks at the seat in front is turned whichever way its seat's
+                    // line runs: as much room along the line as across it.
+                    if kit.stands == Stands::Front {
+                        let room = stance.along.max(stance.out);
+                        (stance.along, stance.out) = (room, room);
+                    }
+                    (stance, k.start as usize)
                 }
             })
             .collect();
         let seats = &sat;
         for (i, seat) in seats.iter().enumerate() {
             let places = crate::supply::places(i, seats.len(), &edge, &stances);
-            for (((kind, counter, take), slots), (stance, _)) in
+            for (((kind, counter, take), mut slots), (stance, _)) in
                 kinds.iter().zip(places).zip(&stances)
             {
+                // A piece that looks at the seat in front does so in its line too, whoever's
+                // line it is.
+                if !kind.piled && pieces.get(&kind.piece).unwrap_or(&stone).stands == Stands::Front
+                {
+                    let key = format!("supply {} {}", seat.color, kind.id);
+                    for (index, t) in slots.iter_mut().enumerate() {
+                        let turn = self::stance(Stands::Front, &key, index, FRONT).turn;
+                        t.rotation = turn * stance.turn;
+                    }
+                }
                 for t in &slots {
                     let half = Vec2::splat(stance.out.max(stance.along) / 2.0);
                     taken.push(Rect::from_center_half_size(t.translation.xz(), half));
@@ -5004,12 +5035,20 @@ fn build_board(
                 .into_iter()
                 .filter_map(|(part, y)| part.map(|(id, kind)| (id, kind, y)))
             {
+                // Turned as the emblem is, from its seat's side; or one that looks at the seat
+                // in front, at that seat, whoever's emblem it is.
+                let own = match kind.stands {
+                    Stands::Front => FRONT - turn,
+                    _ => 0.0,
+                };
                 commands.spawn((
                     Name::new(format!("Emblem's {id}")),
                     Mesh3d(kind.mesh.clone()),
                     MeshMaterial3d(kit.wears(kind, &seat.color)),
                     // Each at its own size in the look, as a piece on the board is.
-                    Transform::from_xyz(0.0, y, 0.0).with_scale(Vec3::splat(by * kind.size)),
+                    Transform::from_xyz(0.0, y, 0.0)
+                        .with_rotation(Quat::from_rotation_y(own))
+                        .with_scale(Vec3::splat(by * kind.size)),
                     OfKind(id.clone()),
                     ChildOf(node),
                 ));
@@ -5590,6 +5629,8 @@ fn lay_pen(
         Floor {
             seat: beside.seat,
             holds: Vec::new(),
+            // A piece that looks at the seat in front does, whoever's pen.
+            front: FRONT - beside.turn,
         },
         Transform::from_xyz(0.0, kind.foot / kind.size + said.floor, 0.0),
         Visibility::default(),
@@ -5598,18 +5639,20 @@ fn lay_pen(
 }
 
 /// Stands what a pen holds on its floor (`floor`, a node at its height on the pen's model, in
-/// the model's metres): each piece a model of its own in its own color, facing the seat,
-/// placed by `captives::lay` in the look's room, as large as on the board against the pen as
-/// it lies by its emblem (drawn `unit` times its model's size there, against the board's
-/// pieces) while they fit. On the table (no `layer`) each is picked as the pen is: a click on
-/// one bubbles up to it. Spread over the window, each is on the spread's layer at once, and
-/// only shows.
+/// the model's metres): each piece a model of its own in its own color, facing the seat, which
+/// is towards +z there, or turned `front` there where its look says it looks at the seat in
+/// front (`Stands::Front`), placed by `captives::lay` in the look's room, as large as on the
+/// board against the pen as it lies by its emblem (drawn `unit` times its model's size there,
+/// against the board's pieces) while they fit. On the table (no `layer`) each is picked as the
+/// pen is: a click on one bubbles up to it. Spread over the window, each is on the spread's
+/// layer at once, and only shows.
 fn stand_captives(
     commands: &mut Commands,
     kit: &Kit,
     said: &appearance::CaptivesLook,
     (holds, unit): (&[crate::captives::Held], f32),
     floor: Entity,
+    front: f32,
     layer: Option<&RenderLayers>,
 ) {
     if unit <= 0.0 {
@@ -5624,13 +5667,17 @@ fn stand_captives(
     let (scale, at) = crate::captives::lay(holds.len(), reach, Vec2::from(said.room));
     for (held, spot) in holds.iter().zip(at) {
         let kind = kit.piece(&held.piece);
+        // A piece looks to -z on its own.
+        let turn = match kind.stands {
+            Stands::Front => front,
+            _ => PI,
+        };
         let mut made = commands.spawn((
             Name::new(format!("Captive {} {}", held.color, held.piece)),
             Mesh3d(kind.mesh.clone()),
             MeshMaterial3d(kit.wears(kind, &held.color)),
-            // Facing the seat, which is towards +z here; a piece looks to -z on its own.
             Transform::from_xyz(spot.x, -kind.foot * scale / unit, spot.y)
-                .with_rotation(Quat::from_rotation_y(std::f32::consts::PI))
+                .with_rotation(Quat::from_rotation_y(turn))
                 .with_scale(Vec3::splat(kind.size * scale / unit)),
             OfKind(held.piece.clone()),
             ChildOf(floor),
@@ -5683,10 +5730,18 @@ fn show_captives(
             continue;
         };
         let unit = emblems.scale() * pen.size;
-        stand_captives(&mut commands, kit, said, (&wanted, unit), entity, None);
+        stand_captives(
+            &mut commands,
+            kit,
+            said,
+            (&wanted, unit),
+            entity,
+            floor.front,
+            None,
+        );
         commands.entity(entity).insert(crate::captives::Floor {
-            seat: floor.seat,
             holds: wanted,
+            ..floor.clone()
         });
     }
 }
@@ -8344,12 +8399,14 @@ fn lay_pen_looked(
             ChildOf(pen),
         ))
         .id();
+    // Every piece facing the player, the camera here, whatever its look says.
     stand_captives(
         commands,
         kit,
         said,
         (holds, emblems * kind.size),
         floor,
+        PI,
         Some(&layer),
     );
 }
@@ -10197,6 +10254,27 @@ mod tests {
         let a = yaw(stance(Stands::Upright, "a1", 0, 0.0).turn);
         let b = yaw(stance(Stands::Upright, "h8", 0, 0.0).turn);
         assert!((a - b).abs() > 0.01);
+    }
+
+    #[test]
+    fn a_figure_looks_at_the_seat_in_front_give_or_take_a_little() {
+        // Upright, its model's own size, in the middle of its position, looking towards the
+        // player's side, give or take as much as a piece that looks across the board: no two
+        // places alike, and the same again in the same place.
+        let mut ways = Vec::new();
+        for cell in ["a1", "b2", "c3", "d4", "e5", "f6", "g7", "h8"] {
+            let set = stance(Stands::Front, cell, 0, FRONT);
+            assert!((set.turn * Vec3::Y).distance(Vec3::Y) < 1e-6, "{cell}");
+            assert_eq!((set.size, set.aside), (1.0, Vec2::ZERO));
+            let looks = (set.turn * Vec3::NEG_Z).xz();
+            assert!(
+                looks.angle_to(Vec2::Y).abs() <= FORWARD_OFF + 1e-5,
+                "{cell}: {looks}"
+            );
+            assert_eq!(stance(Stands::Front, cell, 0, FRONT), set, "the same again");
+            ways.push(looks.x);
+        }
+        assert!(ways.iter().any(|x| (x - ways[0]).abs() > 1e-3), "{ways:?}");
     }
 
     #[test]
@@ -15111,6 +15189,402 @@ tint = [0.7, 0.6, 0.4]
             })
             .collect();
             t
+        }
+
+        /// Sits this client in seat `mine` of the table (none: it only watches).
+        fn sit(t: &mut Table, mine: Option<u32>) {
+            t.game.seats = t
+                .info
+                .seats
+                .iter()
+                .map(|s| crate::net::api::GameSeat {
+                    seat: s.seat,
+                    color: s.color.clone(),
+                    name: format!("Player {}", s.seat),
+                    bot: String::new(),
+                    yours: Some(s.seat) == mine,
+                })
+                .collect();
+        }
+
+        /// How far from `way` (x, z) a piece `at` looks across the table, in radians.
+        fn off_from(at: &Transform, way: Vec2) -> f32 {
+            let looks = (at.rotation * Vec3::NEG_Z).xz();
+            looks.angle_to(way).abs()
+        }
+
+        /// Where `entity` is on the table: its place in its parent's, and theirs, up to the
+        /// board's root (no `TransformPlugin` here to say it).
+        fn on_table(app: &App, mut entity: Entity) -> Transform {
+            let mut at = *app.world().get::<Transform>(entity).unwrap();
+            while let Some(of) = app.world().get::<ChildOf>(entity) {
+                entity = of.parent();
+                let parent = app.world().get::<Transform>(entity).copied();
+                at = parent.unwrap_or_default().mul_transform(at);
+            }
+            at
+        }
+
+        /// The way a seat's pieces look across the board from its place at the table, the
+        /// seat at `front` in front (`facings`): `seat` and `front` its index and that one's
+        /// among `n`.
+        fn across(seat: usize, front: usize, n: usize) -> Vec2 {
+            let turn = TAU * ((seat + n - front) % n) as f32 / n as f32;
+            Vec2::new(-turn.sin(), -turn.cos())
+        }
+
+        /// A made-up game round the 3 by 3 grid for `n` of `seated`'s seats, this client in
+        /// seat `mine` (none: it watches), whose look sits the player's seat in front of the
+        /// board: on each cell, as a stack or where the look's `board` says a crowd, a figure
+        /// of one seat's, a knight of the next's and a figure of the one after. A figure looks
+        /// at the seat in front, whoever's it is (`stands = "front"`); a knight across the
+        /// board from its own seat's side, as a chess knight does.
+        fn facing(n: usize, mine: Option<u32>, board: &str) -> (Appearance, Table) {
+            let look = Appearance::parse(&format!(
+                "format = {}\ngames = [\"t-front\"]\n[board]\nfront = \"viewer\"\n{board}\n\
+                 [pieces.figure]\nmodel = \"models/chess/king.glb\"\nstands = \"front\"\n\
+                 [pieces.knight]\nmodel = \"models/chess/knight.glb\"\nstands = \"forward\"\n",
+                appearance::FORMAT
+            ))
+            .unwrap();
+            assert!(look.problems().is_empty(), "{:?}", look.problems());
+            let mut t = seated("t-front", n);
+            let colors: Vec<String> = t.info.seats.iter().map(|s| s.color.clone()).collect();
+            let cells: Vec<(String, Vec<(&str, &str)>)> = (0..9u8)
+                .map(|i| {
+                    let cell = format!("{}{}", (b'a' + i % 3) as char, 3 - i / 3);
+                    let of = |k: usize| colors[(i as usize + k) % n].as_str();
+                    (
+                        cell,
+                        vec![("figure", of(0)), ("knight", of(1)), ("figure", of(2))],
+                    )
+                })
+                .collect();
+            let cells: Vec<(&str, &[(&str, &str)])> = cells
+                .iter()
+                .map(|(cell, stack)| (cell.as_str(), stack.as_slice()))
+                .collect();
+            t.state = stacks(1, &cells);
+            sit(&mut t, mine);
+            (look, t)
+        }
+
+        /// Each piece on the board, and where it rests: its kind, the index of its color's
+        /// seat, and its place.
+        fn resting(app: &mut App, colors: &[String]) -> Vec<(String, usize, Transform)> {
+            let mut q = app
+                .world_mut()
+                .query::<(&PieceAt, &Transform, Option<&Rest>)>();
+            q.iter(app.world())
+                .map(|(at, t, rest)| {
+                    let seat = colors.iter().position(|c| *c == at.piece.color).unwrap();
+                    (at.piece.piece.clone(), seat, rest.map_or(*t, |r| r.0))
+                })
+                .collect()
+        }
+
+        #[test]
+        fn every_figure_looks_at_the_seat_in_front_wherever_the_player_sits() {
+            use crate::net::api::{Gesture, LegalSelection, Selections};
+            use crate::play::Turn;
+            for board in ["", "gather = \"crowd\""] {
+                for n in 3..=5 {
+                    // The player in the second seat, in the last, and watching.
+                    for mine in [Some(2), Some(n as u32), None] {
+                        let (look, table) = facing(n, mine, board);
+                        let colors: Vec<String> =
+                            table.info.seats.iter().map(|s| s.color.clone()).collect();
+                        let mut app = app();
+                        app.insert_resource(Appearances(vec![look]));
+                        app.world_mut().resource_mut::<WatchStatus>().table = Some(table);
+                        app.update();
+                        // In front, the player's seat, or the first for one who watches.
+                        let front = mine.map_or(0, |m| m as usize - 1);
+                        let pieces = resting(&mut app, &colors);
+                        assert!(pieces.len() >= 2 * 9, "{board:?}, {n} seats: {pieces:?}");
+                        for (kind, seat, at) in &pieces {
+                            // A figure looks at the player's side of the table, whoever's
+                            // it is; a knight across the board from its own seat's side.
+                            let way = match kind.as_str() {
+                                "figure" => Vec2::Y,
+                                _ => across(*seat, front, n),
+                            };
+                            let off = off_from(at, way);
+                            assert!(
+                                off <= FORWARD_OFF + 1e-4,
+                                "{board:?}, {n} seats, the player in {mine:?}: a {kind} \
+                                 of seat {seat} looks {off} off {way}"
+                            );
+                        }
+                        // Not all alike: a figure looks at the seat in front give or take.
+                        let figures: Vec<f32> = pieces
+                            .iter()
+                            .filter(|(kind, ..)| kind == "figure")
+                            .map(|(.., at)| (at.rotation * Vec3::NEG_Z).x)
+                            .collect();
+                        assert!(figures.iter().any(|x| (x - figures[0]).abs() > 1e-3));
+                    }
+                }
+            }
+
+            // The player sits in another seat: the board is laid again from there, the
+            // knights from their seats' new places, every figure still looking at the
+            // player's side; and one the player's move puts down, see-through, looks there too.
+            let (look, mut table) = facing(4, Some(2), "");
+            let colors: Vec<String> = table.info.seats.iter().map(|s| s.color.clone()).collect();
+            let mut app = app();
+            app.insert_resource(Appearances(vec![look]));
+            app.world_mut().resource_mut::<WatchStatus>().table = Some(table.clone());
+            app.update();
+            sit(&mut table, Some(3));
+            app.world_mut().resource_mut::<WatchStatus>().table = Some(table.clone());
+            app.update();
+            for (kind, seat, at) in resting(&mut app, &colors) {
+                let way = match kind.as_str() {
+                    "figure" => Vec2::Y,
+                    _ => across(seat, 2, 4),
+                };
+                assert!(
+                    off_from(&at, way) <= FORWARD_OFF + 1e-4,
+                    "a {kind} of {seat}"
+                );
+            }
+            let place = |to: &str| LegalSelection {
+                notation: format!("figure {to}"),
+                action: "place".into(),
+                to: Some(to.into()),
+                piece: Some("figure".into()),
+                gestures: vec![Gesture::pos(to)],
+                ..Default::default()
+            };
+            let mut turn = Turn::new(table.state.move_seq);
+            turn.answered(Selections {
+                seat: 3,
+                ply: 3,
+                made: vec![],
+                options: vec![place("a1"), place("c3")],
+                complete: false,
+                may_end: false,
+                state: None,
+            });
+            app.world_mut().resource_mut::<WatchStatus>().turn = Some(turn);
+            for over in ["a1", "c3"] {
+                app.world_mut().resource_mut::<Hovering>().0 = Some(over.into());
+                app.update();
+                let mut ghosts = app.world_mut().query_filtered::<&Transform, With<Ghost>>();
+                let shown: Vec<Transform> = ghosts.iter(app.world()).copied().collect();
+                assert_eq!(shown.len(), 1, "over {over}");
+                let off = off_from(&shown[0], Vec2::Y);
+                assert!(off <= FORWARD_OFF + 1e-4, "over {over}: {off}");
+            }
+        }
+
+        /// A made-up game of three seats whose look sits the player's seat in front: each
+        /// seat's emblem with a figure standing on it, and a pen beside it where what the seat
+        /// holds stands, the figures looking at the seat in front and a pawn at its pen's own
+        /// seat, as anything in a pen does.
+        fn facing_pens(mine: Option<u32>) -> (Appearance, Table) {
+            let look = Appearance::parse(&format!(
+                r#"
+                format = {}
+                games = ["t-pens-front"]
+                [board]
+                margin = 4.0
+                front = "viewer"
+                [pieces.dais]
+                model = "models/ring.glb"
+                [pieces.pen]
+                model = "models/ring.glb"
+                [pieces.figure]
+                model = "models/chess/king.glb"
+                stands = "front"
+                [pieces.pawn]
+                model = "models/chess/pawn.glb"
+                stands = "upright"
+                [emblems.seats.green]
+                base = "dais"
+                piece = "figure"
+                [emblems.seats.blue]
+                base = "dais"
+                piece = "figure"
+                [emblems.seats.red]
+                base = "dais"
+                piece = "figure"
+                [captives]
+                detail = "held"
+                pen = "pen"
+                at = [-0.04, -0.01]
+                floor = 0.002
+                room = [0.2, 0.06]
+                "#,
+                appearance::FORMAT
+            ))
+            .unwrap();
+            assert!(look.problems().is_empty(), "{:?}", look.problems());
+            let mut t = seated("t-pens-front", 3);
+            let held = |pieces: serde_json::Value| {
+                serde_json::json!({"details": [
+                    {"id": "held", "label": "Held", "kind": "pieces", "pieces": pieces}]})
+            };
+            t.state.state.ext = serde_json::json!({"view": {"seats": {
+                "1": held(serde_json::json!([{"piece": "figure", "color": "blue", "count": 2},
+                                             {"piece": "pawn", "color": "red", "count": 1}])),
+                "2": held(serde_json::json!([{"piece": "figure", "color": "red", "count": 1},
+                                             {"piece": "pawn", "color": "green", "count": 1}])),
+                "3": held(serde_json::json!([{"piece": "figure", "color": "green", "count": 3}])),
+            }}});
+            sit(&mut t, mine);
+            (look, t)
+        }
+
+        #[test]
+        fn a_figure_on_an_emblem_or_in_a_pen_looks_at_the_seat_in_front_and_looked_at_the_player() {
+            use crate::captives::Floor;
+            for mine in [Some(2), Some(3), None] {
+                let (look, table) = facing_pens(mine);
+                let front = mine.map_or(0, |m| m as usize - 1);
+                let mut app = app();
+                app.insert_resource(Appearances(vec![look]));
+                app.world_mut().resource_mut::<WatchStatus>().table = Some(table);
+                app.update();
+                app.update();
+                // The figure on each seat's emblem.
+                let mut q = app.world_mut().query::<(Entity, &Name)>();
+                let named: Vec<(Entity, String)> = q
+                    .iter(app.world())
+                    .map(|(e, n)| (e, n.to_string()))
+                    .collect();
+                let on_emblems: Vec<Entity> = named
+                    .iter()
+                    .filter(|(_, n)| n == "Emblem's figure")
+                    .map(|(e, _)| *e)
+                    .collect();
+                assert_eq!(on_emblems.len(), 3);
+                for entity in on_emblems {
+                    let off = off_from(&on_table(&app, entity), Vec2::Y);
+                    assert!(
+                        off < 1e-3,
+                        "the player in {mine:?}: an emblem's figure {off} off"
+                    );
+                }
+                // What stands in each pen: its figures looking at the seat in front, on the
+                // table, and a pawn at its pen's own seat, which is towards +z on its floor.
+                let mut q = app.world_mut().query::<(&Floor, &Children)>();
+                let floors: Vec<(u32, Vec<Entity>)> = q
+                    .iter(app.world())
+                    .map(|(f, c)| (f.seat, c.to_vec()))
+                    .collect();
+                let mut stood = 0;
+                for (seat, children) in floors {
+                    for captive in children {
+                        let kind = app.world().get::<OfKind>(captive).unwrap().0.clone();
+                        let own = *app.world().get::<Transform>(captive).unwrap();
+                        let at = match kind.as_str() {
+                            "figure" => on_table(&app, captive),
+                            _ => own,
+                        };
+                        let off = off_from(&at, Vec2::Y);
+                        assert!(
+                            off < 1e-3,
+                            "the player in {mine:?}: a {kind} in seat {seat}'s pen {off} off"
+                        );
+                        // In the pen of a seat that is not in front, a figure does not look
+                        // at the pen's seat.
+                        if kind == "figure" && seat as usize - 1 != front {
+                            assert!(off_from(&own, Vec2::Y) > 0.5, "seat {seat}'s pen");
+                        }
+                        stood += 1;
+                    }
+                }
+                assert_eq!(stood, 8, "the player in {mine:?}");
+                // Looked at, a pen stands large facing the player, the camera there: every
+                // piece in it too, whatever its look says.
+                app.world_mut()
+                    .insert_resource(crate::captives::Shown(Some(3)));
+                app.update();
+                let mut q = app
+                    .world_mut()
+                    .query_filtered::<(&Name, &Transform), With<RenderLayers>>();
+                let looked: Vec<Transform> = q
+                    .iter(app.world())
+                    .filter(|(n, _)| n.starts_with("Captive"))
+                    .map(|(_, t)| *t)
+                    .collect();
+                assert_eq!(looked.len(), 3);
+                for at in looked {
+                    assert!(off_from(&at, Vec2::Y) < 1e-5, "{at:?}");
+                }
+            }
+        }
+
+        #[test]
+        fn a_figure_in_a_tray_or_a_seats_supply_looks_at_the_seat_in_front() {
+            use crate::net::api::PieceDef;
+            let figures = |id: &str, kinds: &[&str]| {
+                let mut toml = format!(
+                    "format = {}\ngames = [\"{id}\"]\n[board]\nfront = \"viewer\"\n",
+                    appearance::FORMAT
+                );
+                for kind in kinds {
+                    toml += &format!(
+                        "[pieces.{kind}]\nmodel = \"models/chess/king.glb\"\nstands = \"front\"\n"
+                    );
+                }
+                let look = Appearance::parse(&toml).unwrap();
+                assert!(look.problems().is_empty(), "{:?}", look.problems());
+                look
+            };
+            // Captured, in the captor's tray: Cool's, the player's, and Warm's across the table.
+            let mut table = captures_table(&[("b2", "red")], 3, 2);
+            table.info.id = "t-trays-front".into();
+            sit(&mut table, Some(2));
+            let mut trays = app();
+            let look = figures("t-trays-front", &["red", "yellow", "blue", "black"]);
+            trays.insert_resource(Appearances(vec![look]));
+            trays.world_mut().resource_mut::<WatchStatus>().table = Some(table);
+            trays.update();
+            trays.update();
+            let held = in_trays(&mut trays);
+            assert_eq!(held.len(), 5);
+            assert!(
+                held.iter().any(|(t, ..)| t.seat == 0) && held.iter().any(|(t, ..)| t.seat == 1)
+            );
+            for (tray, name, at) in held {
+                let off = off_from(&at, Vec2::Y);
+                assert!(off <= FORWARD_OFF + 1e-4, "{name} in tray {tray:?}: {off}");
+            }
+            // Still to place, in a line on each seat's side, the player's in the third.
+            for n in 3..=5 {
+                let mut table = seated("t-supply-front", n);
+                table.info.pieces.push(PieceDef {
+                    id: "cap".into(),
+                    pool: "cap".into(),
+                    ..Default::default()
+                });
+                table.info.reserves = [("cap".to_string(), 3)].into();
+                table.state.state.reserves = table
+                    .info
+                    .seats
+                    .iter()
+                    .map(|s| (s.color.clone(), serde_json::json!({"cap": 3})))
+                    .collect::<serde_json::Map<_, _>>()
+                    .into();
+                sit(&mut table, Some(3));
+                let mut app = app();
+                let look = figures("t-supply-front", &["cap"]);
+                app.insert_resource(Appearances(vec![look]));
+                app.world_mut().resource_mut::<WatchStatus>().table = Some(table);
+                app.update();
+                let mut q = app.world_mut().query::<(&InSupply, &Transform)>();
+                let laid: Vec<(InSupply, Transform)> =
+                    q.iter(app.world()).map(|(s, t)| (s.clone(), *t)).collect();
+                assert_eq!(laid.len(), n * 3, "{n} seats");
+                for (piece, at) in laid {
+                    let off = off_from(&at, Vec2::Y);
+                    assert!(off <= FORWARD_OFF + 1e-4, "{n} seats: {piece:?} {off} off");
+                    assert!((at.rotation * Vec3::Y).distance(Vec3::Y) < 1e-5, "upright");
+                }
+            }
         }
 
         /// Each seat's board of words on the table, in seat order: whose it is, where it
