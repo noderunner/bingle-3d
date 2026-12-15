@@ -5,10 +5,11 @@
 //!
 //! - **On the table**: each seat's pen lies beside its emblem, where the look puts it from the
 //!   emblem's middle as the seat sees it, read from the seat's side. The detail's pieces stand
-//!   on its floor, each a model of its own in its own color, facing the seat, in rows from the
-//!   far side: as large as on the board while they fit, all smaller together once they do not
-//!   ([`lay`]). The board lays the pen and keeps what stands in it as the view says
-//!   (`board.rs`: a [`Pen`] for each, a [`Floor`] under it whose children are the pieces).
+//!   on its floor, each a model of its own in its own color, facing the seat (or, a piece whose
+//!   look says it looks at the seat in front, that seat), in rows from the far side: as large
+//!   as on the board while they fit, all smaller together once they do not ([`lay`]). The
+//!   board lays the pen and keeps what stands in it as the view says (`board.rs`: a [`Pen`]
+//!   for each, a [`Floor`] under it whose children are the pieces).
 //! - **Looked at by anybody**: a click on a pen shows it large over the darkened window
 //!   (`spread.rs`), with what stands in it, turned to face the player; any click puts it back.
 //!   It only shows.
@@ -54,11 +55,14 @@ pub struct Pen {
 }
 
 /// The node on a pen's floor that the pieces standing in it are under, in the pen's model's
-/// own metres: whose pen it is, and what stands there now, as the board last laid it.
-#[derive(Component, Debug, Clone, Default, PartialEq, Eq)]
+/// own metres: whose pen it is, and what stands there now, as the board last laid it; and the
+/// way a piece that looks at the seat in front (`appearance::Stands::Front`) is turned there,
+/// about the vertical in the floor's own space, which is turned as the pen's emblem is.
+#[derive(Component, Debug, Clone, Default, PartialEq)]
 pub struct Floor {
     pub seat: u32,
     pub holds: Vec<Held>,
+    pub front: f32,
 }
 
 /// One piece standing in a pen: its kind, and its color.

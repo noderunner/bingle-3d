@@ -3182,6 +3182,36 @@ it did. For a game whose look has a status board, it stands aside while the game
   projection alone): a shadow at the very edge of the room might be fitted coarser; nothing
   shows it.
 
+### Every figure looks at the player (2026-12-14)
+
+The maintainer asked for the unit figures to face the player's seat: a map's figures stood as a
+chess knight does (`forward`), each looking across the board from its own seat's side, so the
+player saw their own figures' backs and the others' sides. The map's seat in front is the
+player's (`[board] front = "viewer"`, 2026-12-13).
+
+- **A stance, not a key of the board** (`stands = "front"`, look format 50,
+  `appearance::Stands::Front`): a look says it of each kind of piece, as it says `forward`, so
+  a game whose figures face the player may still have chessmen or other pieces that look
+  across the board (a game's look may name the client's knight). A key of `[board]` would have
+  turned every piece with a face at once.
+- **Parallel, not converging**: every such figure looks the same way, towards the player's side
+  of the table (+z, `board::FRONT`), give or take as much as a knight does, not each turned to
+  the seat's own place as actors on a stage cheat out. Both were drawn from the player's seat at
+  1920×1080 and 1280×720 and close: from the seat, a figure at the map's near corners looks
+  less than 30° past the player's eye and still shows its face; turned to a point, each looked
+  at the eye only from where the camera started. The camera keeps its angle as the player pans
+  and zooms (`camera.rs`), so a figure looked at closely faces it exactly when they are parallel
+  and is turned away when they converge; and a headset's eye, the garden's cushion and the
+  sanctum's sit at different distances, which a point would be right for only one of. Parallel
+  also keeps a figure carried across the map facing the same way all the way.
+- **Wherever it stands** (`Kit::facing_of`): on the map, in a crowd, on a Gate (a badge's piece),
+  in a seat's tray or supply, on its emblem and in a pen (`captives::Floor::front`: the pen
+  is turned as its seat's emblem is, so the figure is turned back from it), and so while a move
+  is built (see-through), carried, rising out of a portal or falling as it leaves. A rigged
+  figure turns with its root, its clips as before. A pen looked at, and whatever else is spread
+  over the window, faces the camera as before; the board is laid again when the seat in front
+  changes, which turns nothing a figure.
+
 ### After that
 
 - The rest of a game: clocks, undo and take-back requests, draw offers, replay by itself and analysis;

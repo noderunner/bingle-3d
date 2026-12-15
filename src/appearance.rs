@@ -310,7 +310,9 @@ use crate::net::api::SeatDef;
 ///   would refuse the keys.
 /// - 49: an action bar's `plaque`, `plaque_cut`, `plaque_inset`, `plaque_ink` and `back`
 ///   (2026-12-14): a client that reads only 48 would refuse the keys.
-pub const FORMAT: u32 = 49;
+/// - 50: a piece's `stands = "front"` (2026-12-14): a client that reads only 49 would refuse the
+///   value.
+pub const FORMAT: u32 = 50;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -2899,6 +2901,10 @@ pub enum Stands {
     Square,
     /// Upright, looking across the board from its seat's side: a piece with a face.
     Forward,
+    /// Upright, looking at the seat in front, the player's (`seating.rs`), whoever's piece it
+    /// is and wherever on the table it stands (`board::FRONT`): a figure every player sees the
+    /// face of. Format 50.
+    Front,
     /// True to the board, as a tile fitted to its space: never turned, never aside.
     Fitted,
 }
@@ -5618,6 +5624,21 @@ mod tests {
         // Its sounds are every game's (`sounds.rs`).
         assert_eq!(look.sounds, SoundLook::default());
         assert!(all.for_game("fist").unwrap().seats.contains_key("green"));
+    }
+
+    #[test]
+    fn a_figure_may_look_at_the_seat_in_front_and_a_knight_across_the_board() {
+        let look = Appearance::parse(&format!(
+            "format = {FORMAT}\ngames = [\"g\"]\n\
+             [pieces.figure]\nmodel = \"models/chess/king.glb\"\nstands = \"front\"\n\
+             [pieces.knight]\nmodel = \"models/chess/knight.glb\"\nstands = \"forward\"\n"
+        ))
+        .unwrap();
+        assert!(look.problems().is_empty(), "{:?}", look.problems());
+        assert_eq!(look.pieces["figure"].stands, Stands::Front);
+        assert_eq!(look.pieces["knight"].stands, Stands::Forward);
+        // A way the client does not know is refused, not taken for another.
+        assert!(Appearance::parse("games = [\"g\"]\n[pieces.figure]\nstands = \"aside\"").is_err());
     }
 
     #[test]
