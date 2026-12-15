@@ -38,6 +38,15 @@
 //! pieces, counts and *Back* stay there. [`shown`], what the panel shows of a turn, has no Bevy
 //! in it.
 //!
+//! **Where the game's panel stands aside** while the game is played (`game_panel::Aside`: a
+//! game whose look has a status board), the panel takes over what it said and offered of the
+//! turn, with or without `[action_panel]` (the plain card then, its actions all tiles): a tile
+//! for each choice the game's panel would have offered as a button (`game_panel::offered`: a
+//! piece, by its picture where the look has one; a color, its paint beside its words), *Try
+//! again* where the server could not say what may be played, and *Back*, beside *Submit*
+//! ([`with_the_rest`]); and a plaque over it says what the turn asks (`plaque.rs`). It stands in
+//! the room the game's panel leaves, centred under the board (`camera::Room`).
+//!
 //! **How it is drawn**: a plain dark card of square buttons, or, for a game whose look has
 //! `[action_panel.bar]` (format 47), a bar in the look's own art that moves with the turn
 //! (`bar.rs`). Both draw what [`Now`] says, and both are clicked, pointed at and explained the
@@ -52,6 +61,7 @@ use bevy::ui_widgets::{Activate, Button, observe};
 
 use crate::appearance::{ActionPanelLook, Appearances, BarLook};
 use crate::browser::colors;
+use crate::camera;
 use crate::fonts::UiFonts;
 use crate::game_panel::{self, choice_label};
 use crate::net::api::{ActionDef, GameInfo, Gesture, LegalSelection, Position};
@@ -62,6 +72,7 @@ use crate::spread;
 use crate::words_card::{Say, Saying, Words};
 
 pub mod bar;
+pub mod plaque;
 
 pub struct ActionPanelPlugin;
 
@@ -81,6 +92,7 @@ impl Plugin for ActionPanelSystems {
         app.init_resource::<PanelAim>()
             .init_resource::<Opened>()
             .init_resource::<Now>()
+            .init_resource::<plaque::Asked>()
             .init_resource::<Pictures>()
             .init_resource::<Saying>()
             .init_resource::<spread::Open>()
@@ -88,15 +100,17 @@ impl Plugin for ActionPanelSystems {
             .init_resource::<bar::BarMotion>()
             .init_resource::<bar::Built>()
             .add_message::<Cue>()
-            .add_systems(Startup, (spawn_bar, bar::spawn_root))
+            .add_systems(Startup, (spawn_bar, bar::spawn_root, plaque::spawn_root))
             .add_systems(
                 Update,
                 (
                     forget,
                     prefer,
                     read,
+                    plaque::read,
                     rebuild,
                     bar::build,
+                    plaque::build,
                     style,
                     tick,
                     bar::move_bar,
@@ -106,6 +120,8 @@ impl Plugin for ActionPanelSystems {
                     bar::light_tiles,
                     aim,
                     place,
+                    plaque::fade,
+                    plaque::place,
                 )
                     .chain()
                     .before(crate::cursor::Sense),
@@ -151,6 +167,10 @@ pub enum Key {
     Icon(usize),
     /// A choice, by its value: one of an icon's, or a tile.
     Choice(String),
+    /// *Try again*.
+    Again,
+    /// *Back*.
+    Back,
     /// *Submit*.
     Submit,
 }
@@ -166,6 +186,10 @@ pub enum Press {
     Open(usize),
     /// The positions its selections start from, lit (or not).
     Aim(usize),
+    /// What was chosen last, taken back (as Backspace does).
+    Back,
+    /// The server asked again what may be played, where it could not say.
+    Again,
     /// The move, sent as it is, or ended by the one choice that ends it (*Play*).
     Submit,
 }
@@ -192,6 +216,8 @@ pub struct Slot {
     pub cost: Option<i64>,
     /// More for its card, under the hint: its cost, and what the view says of its piece.
     pub note: String,
+    /// The paint of the color its choice names, a dot beside its words (`game_panel::offered`).
+    pub paint: Option<Color>,
 }
 
 impl Slot {
@@ -279,6 +305,7 @@ pub fn shown(
                 piece,
                 cost: None,
                 note: String::new(),
+                paint: None,
             }
         };
         let Some(file) = &icon.picture else {
@@ -339,6 +366,7 @@ pub fn shown(
             piece: None,
             cost: None,
             note: String::new(),
+            paint: None,
         });
     }
     // Every action open that no icon stands for, even where a click on the board would make it
@@ -366,6 +394,7 @@ pub fn shown(
             piece: None,
             cost: None,
             note: String::new(),
+            paint: None,
         });
     }
     if let Some(turn) = turn.filter(|t| t.can_play()) {
@@ -387,10 +416,101 @@ pub fn shown(
             piece: None,
             cost: None,
             note: String::new(),
+            paint: None,
         });
     }
     out
 }
+
+/// A choice the game's panel would have offered as a button (`game_panel::offered`): what it
+/// says, its piece's picture where the look has one, and the paint of the color it names.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Offered {
+    pub choice: Gesture,
+    pub label: String,
+    pub picture: Option<String>,
+    pub paint: Option<Color>,
+}
+
+/// What the panel shows besides where the game's panel stands aside, before *Submit*: a tile
+/// for each choice of `offered` that no slot shows yet (where it leads lit on the board as the
+/// pointer is over it), *Try again* where the server could not say what may be played, and
+/// *Back* (with `back`, the look's picture for it), which takes back what was chosen last and
+/// may not be chosen while nothing was (or while another seat plays: `turn` none).
+pub fn with_the_rest(
+    shown: &mut Shown,
+    turn: Option<&Turn>,
+    offered: Vec<Offered>,
+    back: Option<&str>,
+) {
+    let next = turn.map(Turn::next_gestures).unwrap_or_default();
+    let n = turn.map_or(0, |t| t.gestures.len());
+    let mut rest: Vec<Slot> = Vec::new();
+    for o in offered {
+        let key = Key::Choice(o.choice.value.clone());
+        if shown.slots.iter().chain(&rest).any(|s| s.key == key) {
+            continue;
+        }
+        let leads = next
+            .iter()
+            .filter(|(_, g)| **g == o.choice)
+            .map(|(s, _)| *s);
+        let aims = aims(n, leads);
+        rest.push(Slot {
+            key,
+            portrait: o.picture.is_some(),
+            picture: o.picture,
+            label: o.label,
+            hint: String::new(),
+            press: Press::Make(o.choice),
+            on: false,
+            aims,
+            piece: None,
+            cost: None,
+            note: String::new(),
+            paint: o.paint,
+        });
+    }
+    let plain = |key: Key, label: &str, hint: &str, press: Press| Slot {
+        key,
+        picture: None,
+        portrait: false,
+        label: label.into(),
+        hint: hint.into(),
+        press,
+        on: false,
+        aims: BTreeSet::new(),
+        piece: None,
+        cost: None,
+        note: String::new(),
+        paint: None,
+    };
+    if turn.is_some_and(|t| t.stage == Stage::Failed) {
+        rest.push(plain(Key::Again, AGAIN, AGAIN_HINT, Press::Again));
+    }
+    let may_go_back = turn.is_some_and(Turn::can_go_back);
+    let press = if may_go_back {
+        Press::Back
+    } else {
+        Press::Nothing
+    };
+    rest.push(Slot {
+        picture: back.map(String::from),
+        ..plain(Key::Back, BACK, BACK_HINT, press)
+    });
+    let at = shown
+        .slots
+        .iter()
+        .position(|s| s.key == Key::Submit)
+        .unwrap_or(shown.slots.len());
+    shown.slots.splice(at..at, rest);
+}
+
+/// *Back* and *Try again*, and what their cards say.
+pub const BACK: &str = "Back";
+const BACK_HINT: &str = "Takes back what you chose last (Backspace, or a right-click).";
+pub const AGAIN: &str = "Try again";
+const AGAIN_HINT: &str = "Asks the server again what you may play.";
 
 /// The tile that sends the move, and what its card says.
 pub const SUBMIT: &str = "Submit";
@@ -662,7 +782,18 @@ fn read(
         }
         let appearances = appearances.as_deref()?;
         let table = watching.table.as_ref()?;
-        let look = panel_of(appearances, &table.info.id)?;
+        // Where the game's panel stands aside, this offers what it would have, with or without
+        // icons of the look's.
+        let aside = game_panel::stands_aside(&watching, appearances);
+        let plain = ActionPanelLook::default();
+        let look = match panel_of(appearances, &table.info.id) {
+            Some(look) => look,
+            None if aside => appearances
+                .for_game(&table.info.id)
+                .and_then(|l| l.action_panel.as_ref())
+                .unwrap_or(&plain),
+            None => return None,
+        };
         let seat = table.yours().filter(|_| !table.finished())?;
         let game = &table.info.id;
         let color = seat.color.clone();
@@ -695,6 +826,35 @@ fn read(
         };
         let cost_words = look.costs.as_ref().map(|c| c.words.as_str());
         priced(&mut shown, &cost, cost_words, &facts);
+        if aside {
+            let offered = turn
+                .map(|t| game_panel::offered(table, t, appearances))
+                .unwrap_or_default()
+                .into_iter()
+                .map(|choice| Offered {
+                    label: game_panel::offered_label(table, &choice),
+                    // A piece's own picture: the one it names, or the one the selections it
+                    // leads to all name.
+                    picture: (choice.kind == "piece")
+                        .then(|| {
+                            picture(&choice.value).or_else(|| {
+                                let next = turn.map(Turn::next_gestures).unwrap_or_default();
+                                let pieces = distinct(
+                                    next.iter()
+                                        .filter(|(_, g)| **g == choice)
+                                        .filter_map(|(o, _)| o.piece.as_ref()),
+                                );
+                                (pieces.len() == 1).then(|| picture(pieces[0])).flatten()
+                            })
+                        })
+                        .flatten(),
+                    paint: game_panel::choice_paint(table, appearances, &choice),
+                    choice,
+                })
+                .collect();
+            let back = look.bar.as_ref().and_then(|b| b.back.as_deref());
+            with_the_rest(&mut shown, turn, offered, back);
+        }
         Some(Showing {
             shown,
             paint,
@@ -822,6 +982,20 @@ fn spawn_slot(
             ));
         }
         None => {
+            if let Some(paint) = slot.paint {
+                s.spawn((
+                    Node {
+                        width: px(10),
+                        height: px(10),
+                        margin: UiRect::right(px(6)),
+                        flex_shrink: 0.0,
+                        border_radius: BorderRadius::all(px(5)),
+                        ..default()
+                    },
+                    BackgroundColor(paint),
+                    Pickable::IGNORE,
+                ));
+            }
             s.spawn((
                 Text::new(slot.label.clone()),
                 f.semibold(13.0),
@@ -953,26 +1127,93 @@ const LEFT: f32 = game_panel::WIDTH + 2.0 * game_panel::MARGIN;
 
 type Roots = Or<(With<ActionBar>, With<bar::BarRoot>)>;
 
+/// Where the panel's strip runs across the window, from its left edge and from its right: right
+/// of the game's panel, and as far from the right edge as `right` says (`side::clear_of`: clear
+/// of the column there, however wide a status board makes it); where the game's panel stands
+/// aside, in the room it leaves (`camera::Room`: left of a status board), so the panel is
+/// centred under the board.
+pub fn strip(aside: bool, right: f32, room: camera::Room) -> (f32, f32) {
+    if aside {
+        (
+            room.left + game_panel::MARGIN,
+            right.max(room.right + game_panel::MARGIN),
+        )
+    } else {
+        (LEFT, right)
+    }
+}
+
+/// What the panel and its plaque cover along the window's bottom while the game's panel stands
+/// aside, in logical pixels: the panel's margin, the bar's frame (at the window's scale, the
+/// most it is drawn at) and what stands over it (its crest), or the plain card, for a seat this
+/// client plays (`seated`); and a plaque of one line. The board is framed above it
+/// (`camera::Floor`). It follows the window alone, not the turn's words nor a row of choices
+/// opening, so the camera does not move with them.
+pub fn floor(height: f32, look: Option<&BarLook>, seated: bool) -> f32 {
+    let s = bar::fit(height, 0.0, &[]);
+    let panel = match (seated, look) {
+        (false, _) => 0.0,
+        (true, Some(look)) => {
+            let crest = if look.crest.is_some() {
+                bar::CREST / 2.0 + look.crest_rise
+            } else {
+                0.0
+            };
+            (bar::tile_height(look.labels) + 2.0 * bar::PAD_Y + crest) * s
+        }
+        (true, None) => ICON + 2.0 * PAD,
+    };
+    BOTTOM + panel + (plaque::OVER + plaque::one_line(look)) * s
+}
+
 /// Keeps the panel between the game's panel and the column on the right (`side::clear_of`),
-/// however wide a status board makes that, and tells the bar the room it has across there and
-/// the window's height.
+/// however wide a status board makes that, or in the room the game's panel leaves standing aside
+/// ([`strip`]); tells the bar the room it has across there and the window's height, and says
+/// what the panel covers while the game's panel stands aside ([`floor`]).
 fn place(
     column: Query<&ComputedNode, With<crate::side::SideColumn>>,
     mut roots: Query<&mut Node, Roots>,
     windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
+    (aside, camera_room): (Option<Res<game_panel::Aside>>, Option<Res<camera::Room>>),
+    (watching, appearances): (Res<WatchStatus>, Option<Res<Appearances>>),
+    mut covered: Option<ResMut<camera::Floor>>,
     mut room: ResMut<bar::Room>,
 ) {
-    let right = crate::side::clear_of(column.single().ok());
+    let aside = aside.is_some_and(|a| a.0);
+    let (left, right) = strip(
+        aside,
+        crate::side::clear_of(column.single().ok()),
+        camera_room.as_deref().copied().unwrap_or_default(),
+    );
     for mut node in &mut roots {
-        if node.right != px(right) {
-            node.right = px(right);
+        let (left, right) = (px(left), px(right));
+        if node.left != left {
+            node.left = left;
+        }
+        if node.right != right {
+            node.right = right;
         }
     }
-    if let Ok(window) = windows.single() {
-        room.set_if_neq(bar::Room {
-            width: (window.width() - LEFT - right).max(0.0),
-            height: window.height(),
-        });
+    let Ok(window) = windows.single() else {
+        return;
+    };
+    room.set_if_neq(bar::Room {
+        width: (window.width() - left - right).max(0.0),
+        height: window.height(),
+    });
+    let below = match (&watching.table, appearances.as_deref()) {
+        (Some(table), Some(appearances)) if aside => {
+            let look = appearances
+                .for_game(&table.info.id)
+                .and_then(|l| l.action_panel.as_ref())
+                .and_then(|p| p.bar.as_ref());
+            let seated = table.yours().is_some();
+            floor(window.height(), look, seated)
+        }
+        _ => 0.0,
+    };
+    if let Some(covered) = covered.as_mut() {
+        covered.set_if_neq(camera::Floor(below));
     }
 }
 
@@ -1003,6 +1244,14 @@ fn on_press(
         }
         Press::Submit => {
             play::submit(&net, &mut watching);
+            cues.write(Cue::Choose);
+        }
+        Press::Back => {
+            play::back(&mut watching);
+            cues.write(Cue::Choose);
+        }
+        Press::Again => {
+            play::ask_again(&net, &mut watching);
             cues.write(Cue::Choose);
         }
         Press::Nothing => {}
@@ -1642,6 +1891,224 @@ mod tests {
         let bar = *app.world().resource::<bar::BarMotion>();
         assert!(bar.raised < 0.01 && bar.eye < 0.01, "{bar:?}");
         assert!(bar_tiles(&mut app, false).iter().all(|t| !t.2));
+    }
+
+    /// A turn of choices of pieces (whom to hire, then where), a stone of the first seat's
+    /// color to swap to, and a pass.
+    fn hiring() -> Turn {
+        let mut turn = Turn::new(1);
+        turn.answered(Selections {
+            seat: 1,
+            ply: 4,
+            made: vec![],
+            options: vec![
+                sel(
+                    "hire",
+                    Some("worker"),
+                    vec![Gesture::piece("worker"), Gesture::pos("a")],
+                ),
+                // Both go to the same position, so no click on the board makes either.
+                sel(
+                    "hire",
+                    Some("captain"),
+                    vec![Gesture::piece("captain"), Gesture::pos("a")],
+                ),
+                sel("swap", None, vec![Gesture::piece("n")]),
+                sel("pass", None, vec![act("pass")]),
+            ],
+            complete: false,
+            may_end: false,
+            state: None,
+        });
+        turn
+    }
+
+    /// A look with a status board, and nothing for the action panel.
+    const BOARDED: &str = "games = [\"g\"]\n[status]\n";
+
+    /// The plain card's tile labelled `label`.
+    fn plain_slot(app: &mut App, label: &str) -> Entity {
+        let mut slots = app
+            .world_mut()
+            .query_filtered::<(Entity, &SlotOf), With<Plain>>();
+        slots
+            .iter(app.world())
+            .find(|(_, s)| s.label == label)
+            .map(|(e, _)| e)
+            .unwrap_or_else(|| panic!("no tile {label}"))
+    }
+
+    /// Where the game's panel stands aside (a look with a status board), the action panel
+    /// offers what it would have, even with no icons of the look's (the plain card, its actions
+    /// tiles): a tile for each choice that is no action (a color's with its paint beside it),
+    /// and Back, last but for the seal, which may be chosen once something was and takes it
+    /// back. A game whose look has no status board has none of them here: its card has them.
+    #[test]
+    fn with_the_game_panel_aside_the_panel_offers_its_choices_and_back() {
+        let mut app = panel_app(BOARDED);
+        app.world_mut().resource_mut::<WatchStatus>().turn = Some(hiring());
+        let (net, _requests) = Net::for_test();
+        app.insert_resource(net);
+        app.update();
+        let now = app.world().resource::<Now>().0.clone().unwrap();
+        let keys: Vec<Key> = now.shown.slots.iter().map(|s| s.key.clone()).collect();
+        assert_eq!(
+            keys,
+            [
+                Key::Choice("pass".into()),
+                Key::Choice("worker".into()),
+                Key::Choice("captain".into()),
+                Key::Choice("n".into()),
+                Key::Back,
+            ]
+        );
+        let slot = |key: Key| now.shown.slots.iter().find(|s| s.key == key).unwrap();
+        assert_eq!(
+            slot(Key::Choice("worker".into())).press,
+            Press::Make(Gesture::piece("worker"))
+        );
+        assert_eq!(
+            slot(Key::Choice("worker".into())).aims,
+            set(&["a"]),
+            "where it leads"
+        );
+        assert!(
+            slot(Key::Choice("n".into())).paint.is_some(),
+            "a color's paint"
+        );
+        assert_eq!(
+            slot(Key::Back).press,
+            Press::Nothing,
+            "nothing to take back"
+        );
+        assert!(shows::<ActionBar>(&mut app), "the plain card");
+
+        // The worker chosen: Back may be chosen, and takes it back.
+        let worker = plain_slot(&mut app, "Worker");
+        app.world_mut().trigger(Activate { entity: worker });
+        app.update();
+        let turn = |app: &App| app.world().resource::<WatchStatus>().turn.clone().unwrap();
+        assert_eq!(turn(&app).gestures, [Gesture::piece("worker")]);
+        let now = app.world().resource::<Now>().0.clone().unwrap();
+        let back = now.shown.slots.iter().find(|s| s.key == Key::Back).unwrap();
+        assert_eq!(back.press, Press::Back);
+        let back = plain_slot(&mut app, BACK);
+        app.world_mut().trigger(Activate { entity: back });
+        app.update();
+        assert!(turn(&app).gestures.is_empty(), "taken back");
+
+        // Without a status board, the game's panel has them: none here.
+        let mut card = panel_app(PANEL);
+        card.world_mut().resource_mut::<WatchStatus>().turn = Some(hiring());
+        card.update();
+        let now = card.world().resource::<Now>().0.clone().unwrap();
+        assert!(
+            now.shown.slots.iter().all(|s| matches!(
+                &s.key,
+                Key::Icon(_) | Key::Choice(_) | Key::Submit
+            ) && s.key != Key::Choice("worker".into())),
+            "{:?}",
+            now.shown.slots
+        );
+    }
+
+    /// Back stands beside the seal on the bar, its picture the look's where it has one; and
+    /// *Try again* comes where the server could not say what may be played.
+    #[test]
+    fn back_is_a_tile_of_the_bar_beside_the_seal() {
+        let look = format!("{PANEL}{BAR}back = \"back.png\"\n[status]\n");
+        let mut app = panel_app(&look);
+        app.update();
+        let tiles = bar_tiles(&mut app, false);
+        let keys: Vec<Key> = tiles.iter().map(|(_, k, _)| k.clone()).collect();
+        assert_eq!(&keys[keys.len() - 2..], [Key::Back, Key::Submit]);
+        let now = app.world().resource::<Now>().0.clone().unwrap();
+        let back = now.shown.slots.iter().find(|s| s.key == Key::Back).unwrap();
+        assert_eq!(back.picture.as_deref(), Some("back.png"));
+        let (back_tile, ..) = tiles[tiles.len() - 2];
+        let tile = app.world().get::<bar::Tile>(back_tile).unwrap();
+        assert!(tile.apart && tile.kind == bar::Kind::Icon);
+
+        let mut failed = turn();
+        failed.stage = Stage::Failed;
+        let mut shown = Shown::default();
+        with_the_rest(&mut shown, Some(&failed), vec![], None);
+        let keys: Vec<Key> = shown.slots.iter().map(|s| s.key.clone()).collect();
+        assert_eq!(keys, [Key::Again, Key::Back]);
+        assert_eq!(shown.slots[0].press, Press::Again);
+    }
+
+    /// The plaque over the panel says what the game's panel would have of the player's turn
+    /// (its very words), and while another seat plays, what that seat is asked, its paint and
+    /// label first. A look without the plaque's keys draws it plain; with them, in its art.
+    #[test]
+    fn the_plaque_says_what_the_turn_asks() {
+        let mut app = panel_app(BOARDED);
+        app.update();
+        let asked = app.world().resource::<plaque::Asked>().0.clone().unwrap();
+        let wanted = {
+            let watching = app.world().resource::<WatchStatus>();
+            let appearances = app.world().resource::<Appearances>();
+            let (table, turn) = (watching.table.as_ref(), watching.turn.as_ref());
+            game_panel::turn_words(table.unwrap(), turn.unwrap(), appearances)
+        };
+        assert!(!wanted.hint.is_empty());
+        assert_eq!(asked.words, wanted.hint);
+        assert_eq!(asked.seat, None);
+        let mut plaques = app
+            .world_mut()
+            .query_filtered::<(Has<ImageNode>, Has<BackgroundColor>), With<plaque::Plaque>>();
+        assert_eq!(
+            plaques.single(app.world()).unwrap(),
+            (false, true),
+            "drawn plain"
+        );
+        let mut texts = app.world_mut().query::<(&Text, &ChildOf)>();
+        assert!(
+            texts.iter(app.world()).any(|(t, _)| t.0 == wanted.hint),
+            "lettered"
+        );
+        // Its line of words is no wider than the plaque may be less its sides, in pixels, so
+        // long words are wrapped there whenever it is laid out and the plaque grows a line for
+        // them (a percentage of the plaque is nothing while its height is found).
+        let mut plaques = app
+            .world_mut()
+            .query_filtered::<&Node, With<plaque::Plaque>>();
+        let Val::Px(widest) = plaques.single(app.world()).unwrap().max_width else {
+            panic!("the plaque's width");
+        };
+        let mut lines = app.world_mut().query::<(&plaque::PlaqueLine, &Node)>();
+        let (sides, line) = lines.single(app.world()).unwrap();
+        assert!(sides.inset > 0.0);
+        assert_eq!(line.max_width, Val::Px(widest - sides.inset));
+
+        // Another seat's impulse: what the view says it is asked, after its label.
+        {
+            let mut watching = app.world_mut().resource_mut::<WatchStatus>();
+            watching.turn = None;
+            let table = watching.table.as_mut().unwrap();
+            table.state.impulse_seat = Some(2);
+            table.state.state.ext = serde_json::json!({"view": {"impulse": "Choose a den."}});
+        }
+        app.update();
+        let asked = app.world().resource::<plaque::Asked>().0.clone().unwrap();
+        assert_eq!(asked.words, "Choose a den.");
+        assert_eq!(asked.seat.as_ref().map(|s| s.1.as_str()), Some("South"));
+
+        // A look with the plaque's art draws it in its art.
+        let look =
+            format!("{PANEL}{BAR}plaque = \"plaque.png\"\nplaque_cut = [8, 8, 8, 8]\n[status]\n");
+        let mut app = panel_app(&look);
+        app.update();
+        let mut plaques = app
+            .world_mut()
+            .query_filtered::<Has<ImageNode>, With<plaque::Plaque>>();
+        assert!(plaques.single(app.world()).unwrap(), "in its art");
+
+        // Where the game's panel shows (no status board), no plaque: the panel says it.
+        let mut app = panel_app(PANEL);
+        app.update();
+        assert!(app.world().resource::<plaque::Asked>().0.is_none());
     }
 
     #[test]

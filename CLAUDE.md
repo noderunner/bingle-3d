@@ -287,6 +287,11 @@ A game's own rules and its players' words keep their terms.
   (`Position::view_details`, Bingle's ADR 0172): a `seat` detail as "Target: ● South"; a detail
   of any other kind is left out whole, so a new kind breaks nothing. A game whose look has a
   status board has none of its seats' lines here: the board shows them (`status_board::shows`).
+  **There the panel stands aside while the game is played** (`Aside`, `stands_aside`): it
+  shows while the game opens, in its lobby, at its end and with a problem reaching the server
+  (then only the way back), and what it said of a turn is the action panel's
+  (`turn_words`, `offered`). Its moves (*Show again*, *Since your move*) and its call are the
+  board's tabs' even then: the panel has none of them for such a game.
 - `src/banners.rs`: a banner that fades in at the top of the window as the turn passes to
   another seat (its label beside its paint, "Your turn" for the player's), and a larger one as
   the round's phase changes, for a game whose look names the view's phase (`[banner]`: its key,
@@ -377,6 +382,20 @@ A game's own rules and its players' words keep their terms.
   `ledge_left`, `seal_type`, `room_margins` and `glow_reach` have no Bevy systems in them. A
   `BoxShadow`'s blur is Bevy's Gaussian sigma, not a blur radius: its light goes on about twice
   that past its spread (`glow_reach`), so a tile's glow is tuned to be gone before the next.
+  **Where the game's panel stands aside** (`game_panel::Aside`) the action panel is all there
+  is of it in play, centred in the room the status board leaves (`strip`): a tile for every
+  choice the game's panel would have offered (`with_the_rest`; a piece's in its picture, a
+  seat's with its dot), *Try again* after a failure, and *Back* (the look's `back`, format 49),
+  a tile standing apart before the seal, dim while nothing may be taken back (Backspace and a
+  right-click still do it). `src/action_panel/plaque.rs` says what the game's panel said of
+  the turn on a plaque over the bar (`Asked`: a problem with the move, what is asked, the move
+  so far; while another seat plays, that seat's dot and label and what it is asked, quieter; a
+  spectator's alone at the bottom), over the crest or the ledge (`lift`), in the look's art
+  where the bar's look has `plaque` (`plaque_cut`, `plaque_inset`, `plaque_ink`, format 49),
+  else a plain box; it fades in rising, and only shows. What the bar and a plaque of one line
+  cover is `floor`, at the window's scale, which the camera frames the board above
+  (`camera::Floor`): it never changes with the turn. `scale`, `lift`, `floor` and `strip` have
+  no Bevy systems in them.
 - `src/panel_art.rs`: what the status board and the action bar draw alike: a picture cut in
   nine over a node's border box (`sliced`), a seat's paint made light, the lettering's bone,
   gold and ink, and a light running round something in a seat's paint (`RunningLight`,
@@ -1154,9 +1173,13 @@ A game's own rules and its players' words keep their terms.
   the mouse directly, and nothing assumes there is exactly one camera. How far back it goes is
   the environment's (`Reach`); `--view` puts it somewhere for a picture (`StartView`), looking at
   the table's middle or at a place on it. A board is framed in the whole window, or where a
-  status board says panels cover its sides (`Room`), back far enough for its near corners to
-  lie between them (`OrbitCamera::framing`); a camera still where it was put follows the room
-  as it changes, and once the player moves it, it is theirs.
+  status board says panels cover its sides (`Room`) or the action panel says what it covers
+  along the bottom (`Floor`), back far enough for its near corners to lie between them and
+  above it (`OrbitCamera::framing`); a camera still where it was put follows the room as it
+  changes, and once the player moves it, it is theirs. **The board is drawn in the middle of
+  that room by shifting the lens** (`Lens`, `sub_view`: a `SubCameraView`), never by turning
+  or moving the camera, so it still turns about the board's middle; Bevy culls by the
+  projection alone, so `fit_frustum` finds the frustum again from the shifted one.
 - `src/hud.rs`: text over the scene: the frame rate, in a debug build. Nothing else stands along
   the window's bottom: what the keys do is the menu's *Key Bindings*. Text that is only words is
   `Pickable::IGNORE`, so the wheel and clicks reach the table through it; the camera leaves the

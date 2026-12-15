@@ -2913,22 +2913,29 @@ fn widen_column(
 }
 
 /// The room the camera frames the board in (`camera::Room`): while the status board shows,
-/// between the game's panel at the left and the column the board heads at the right, so no
-/// part of the game's board lies under either; the whole window otherwise, with every panel
-/// hidden (`--no-panels`), and in a headset, whose panels hang in the world.
+/// between the game's panel at the left (from the window's left edge while it stands aside:
+/// `game_panel::Aside`) and the column the board heads at the right, so no part of the game's
+/// board lies under either; the whole window otherwise, with every panel hidden
+/// (`--no-panels`), and in a headset, whose panels hang in the world.
 fn leave_room(
     board: Res<Board>,
     no_panels: Option<Res<crate::aim::NoPanels>>,
     headset: Option<Res<crate::graphics::HeadsetRun>>,
+    aside: Option<Res<crate::game_panel::Aside>>,
     room: Option<ResMut<crate::camera::Room>>,
 ) {
     let Some(mut room) = room else {
         return;
     };
     let hidden = no_panels.is_some_and(|n| n.0) || headset.is_some();
+    let card = if aside.is_some_and(|a| a.0) {
+        0.0
+    } else {
+        crate::game_panel::MARGIN + crate::game_panel::WIDTH
+    };
     let wanted = match &board.sheet {
         Some(_) if !hidden => crate::camera::Room {
-            left: crate::game_panel::MARGIN + crate::game_panel::WIDTH,
+            left: card,
             right: COLUMN_RIGHT + (WIDTH * board.fit.scale).max(crate::side::WIDTH),
         },
         _ => crate::camera::Room::default(),

@@ -694,15 +694,18 @@ fn move_game_panel(
     }
 }
 
-/// Shows the game's panel in the world while it is there and a game is being watched.
+/// Shows the game's panel in the world while it is there and a game is being watched, but while
+/// it stands aside (`game_panel::Aside`).
 fn show_game_panel(
     in_headset: Res<InHeadset>,
     watching: Res<WatchStatus>,
+    aside: Option<Res<game_panel::Aside>>,
     hung: Res<GamePanelInWorld>,
     mut cameras: Query<&mut Camera>,
     mut visibilities: Query<&mut Visibility>,
 ) {
-    let shown = in_headset.0 && watching.is_watching();
+    let aside = aside.is_some_and(|a| a.0);
+    let shown = in_headset.0 && watching.is_watching() && !aside;
     world_panel::show(hung.0, shown, &mut cameras, &mut visibilities);
 }
 
