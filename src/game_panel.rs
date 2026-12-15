@@ -4,6 +4,12 @@
 //! on the board (an action such as swapping sides), and playing the move shown or going back. It is
 //! rebuilt whenever [`WatchStatus`] changes.
 //!
+//! **It stands aside while a game whose look has a status board is played** ([`stands_aside`],
+//! [`Aside`]): the status board shows the seats and, on its tabs, the chat, the voice chat and
+//! the moves; the action panel what the turn asks ([`turn_words`], on its plaque), every choice
+//! the panel would offer as a button ([`offered`]), Back and *Try again*; the escape menu the
+//! room and Resign. It shows while the game opens, with a problem, in the lobby and at the end.
+//!
 //! It also starts the watch that `--watch` or `--watch-bots` asked for, once the server is there.
 //!
 //! A seat whose view has details too large for a line (Bingle's ADR 0172: kinds `pieces` and
@@ -48,12 +54,14 @@ impl Plugin for GamePanelPlugin {
         app.insert_resource(WatchOnStart(self.on_start.clone()))
             .init_resource::<SeatCards>()
             .init_resource::<PiecePictures>()
+            .init_resource::<Aside>()
             .init_resource::<crate::action_panel::PanelAim>()
             .add_systems(Startup, spawn_panel)
             .add_systems(
                 Update,
                 (
                     watch_on_start.run_if(resource_changed::<ServerStatus>),
+                    stand_aside,
                     rebuild.run_if(redraw),
                     tick_clocks,
                     color_toggles,
@@ -66,11 +74,11 @@ impl Plugin for GamePanelPlugin {
 
 /// Whether the panel is drawn again: what it shows changed, or an icon of the action panel was
 /// opened or closed, which changes what the player is asked (`opened_asks`: `Turn::prefer`,
-/// which `WatchStatus` does not see change).
+/// which `WatchStatus` does not see change), or it stands aside or comes back.
 fn redraw(
     (watching, voice, chat): (Res<WatchStatus>, Res<VoiceChat>, Res<ChatButton>),
     (steps, downloads, cards): (Res<Steps>, Res<Downloads>, Res<SeatCards>),
-    aim: Res<crate::action_panel::PanelAim>,
+    (aim, aside): (Res<crate::action_panel::PanelAim>, Res<Aside>),
 ) -> bool {
     watching.is_changed()
         || voice.is_changed()
@@ -79,6 +87,43 @@ fn redraw(
         || downloads.is_changed()
         || cards.is_changed()
         || aim.is_changed()
+        || aside.is_changed()
+}
+
+/// Whether the panel stands aside now: the game watched is played, and its look has a status
+/// board ([`stands_aside`]). What else keeps out of its way reads it (`camera::Room`, a
+/// headset's panel); the action panel takes over what it said of the turn.
+#[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Aside(pub bool);
+
+/// Whether the panel stands aside while game `game` is played: its look has a status board,
+/// which shows the seats, and on its tabs the chat, the voice chat and the moves.
+pub fn aside_in_play(appearances: &Appearances, game: &str) -> bool {
+    crate::status_board::shows(appearances, game)
+}
+
+/// Whether the panel stands aside for the watch as it is: a game whose look has a status board
+/// ([`aside_in_play`]), opened, under way and not over (the game's own position, whatever is
+/// shown of its past), with no problem to say. While it opens, in its lobby, at its end and
+/// while the server cannot be reached, the panel shows: it has the words and the way back.
+pub fn stands_aside(watching: &WatchStatus, appearances: &Appearances) -> bool {
+    let Some(table) = &watching.table else {
+        return false;
+    };
+    aside_in_play(appearances, &table.info.id)
+        && table.live().status == "active"
+        && watching.problem.is_none()
+}
+
+fn stand_aside(
+    watching: Res<WatchStatus>,
+    appearances: Option<Res<Appearances>>,
+    mut aside: ResMut<Aside>,
+) {
+    let now = appearances
+        .as_deref()
+        .is_some_and(|a| stands_aside(&watching, a));
+    aside.set_if_neq(Aside(now));
 }
 
 /// Whose card is open on the panel, and in which room: one seat's at a time, so that the panel
@@ -288,7 +333,7 @@ fn rebuild(
     mut commands: Commands,
     watching: Res<WatchStatus>,
     voice: Res<VoiceChat>,
-    (chat, steps): (Res<ChatButton>, Res<Steps>),
+    (chat, steps, aside): (Res<ChatButton>, Res<Steps>, Res<Aside>),
     fonts: Res<UiFonts>,
     appearances: Res<Appearances>,
     downloads: Res<Downloads>,
@@ -296,11 +341,16 @@ fn rebuild(
     panel: Single<(Entity, &mut Node), With<GamePanel>>,
 ) {
     let (panel, mut node) = panel.into_inner();
-    node.display = if watching.is_watching() {
+    node.display = if watching.is_watching() && !aside.0 {
         Display::Flex
     } else {
         Display::None
     };
+    if aside.0 {
+        // Nothing of it shows while the game is played: drawn again as it comes back.
+        commands.entity(panel).despawn_related::<Children>();
+        return;
+    }
     let f = &*fonts;
     commands
         .entity(panel)
@@ -317,19 +367,37 @@ fn rebuild(
                     };
                     let shown = watching.shown().unwrap_or(&table.state.state);
                     game(p, f, (table, shown), &appearances, &cards, &mut picture);
-                    history::draw_steps(p, f, &steps);
-                    show_again(p, f, table);
-                    score_sheet(p, f, table, &appearances);
-                    if let Some(turn) = &watching.turn {
-                        your_turn(p, f, table, turn, &appearances);
+                    // A game the panel stands aside for, shown while it is played only for a
+                    // problem: what the turn asks is on the action panel, the rest on the
+                    // status board's tabs and in the escape menu. Its moves (*Show again*,
+                    // *Since your move*) and its call are on the board's tabs however the
+                    // panel shows (`status_board::OnBoard`, as the chat's and the history's
+                    // buttons): in its lobby and at its end too.
+                    let on_board = aside_in_play(&appearances, &table.info.id);
+                    let played = on_board && table.live().status == "active";
+                    if !played {
+                        history::draw_steps(p, f, &steps);
+                        if !on_board {
+                            show_again(p, f, table);
+                        }
+                        score_sheet(p, f, table, &appearances);
+                        if let Some(turn) = &watching.turn {
+                            your_turn(p, f, table, turn, &appearances);
+                        }
                     }
                     waiting_for_players(p, f, table);
-                    since_yours(p, f, table, &appearances);
+                    if !played && !on_board {
+                        since_yours(p, f, table, &appearances);
+                    }
                     lobby::draw(p, f, table, &appearances, watching.lobby_problem.as_ref());
-                    resigning(p, f, table, &watching.resign);
-                    voice_chat::draw(p, f, &voice, table);
-                    chat::draw_button(p, f, &chat);
-                    history::draw_button(p, f, &steps);
+                    if !played {
+                        resigning(p, f, table, &watching.resign);
+                        if !on_board {
+                            voice_chat::draw(p, f, &voice, table);
+                        }
+                        chat::draw_button(p, f, &chat);
+                        history::draw_button(p, f, &steps);
+                    }
                 }
                 None if downloads.holds(watching.id()) => {
                     looking(p, f, downloads.waiting(watching.id()).unwrap_or_default());
@@ -635,7 +703,11 @@ fn seat_paints(table: &Table, appearances: &Appearances, seat: u32) -> Vec<Color
 
 /// The paint of a choice that names a color some seat of the game plays (a stone of one of a
 /// seat's colors), shown beside its name; none for any other choice.
-fn choice_paint(table: &Table, appearances: &Appearances, choice: &Gesture) -> Option<Color> {
+pub(crate) fn choice_paint(
+    table: &Table,
+    appearances: &Appearances,
+    choice: &Gesture,
+) -> Option<Color> {
     if choice.kind != "piece" {
         return None;
     }
@@ -1028,7 +1100,7 @@ fn score_sheet(
 
 /// What the server says the seat on impulse is asked, while the game waits on someone who is
 /// not this client.
-fn asked(table: &Table) -> Option<&str> {
+pub(crate) fn asked(table: &Table) -> Option<&str> {
     let waiting = !table.finished() && table.state.status == "active" && !table.to_play();
     waiting.then(|| table.state.state.impulse_words()).flatten()
 }
@@ -1078,17 +1150,24 @@ fn resigning(p: &mut ChildSpawnerCommands, f: &UiFonts, table: &Table, resign: &
     });
 }
 
-/// What the player may do on their impulse.
-fn your_turn(
-    p: &mut ChildSpawnerCommands,
-    f: &UiFonts,
-    table: &Table,
-    turn: &Turn,
-    appearances: &Appearances,
-) {
-    if let Some(problem) = &turn.problem {
-        p.spawn(line(f.regular(13.0), colors::WARN, &problem.message()));
-    }
+/// What the card says of the player's turn: a problem with the move, and what they are asked
+/// (`hint`), in the game's words where it has them. The action panel's plaque says the same
+/// where the panel stands aside (`action_panel/plaque.rs`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct TurnWords {
+    pub problem: Option<String>,
+    pub hint: String,
+}
+
+/// Whether the move of game `game` is sent by the action panel's *Submit*: its look has an
+/// action panel, or the game's panel stands aside while it is played and the action panel
+/// offers what it would have.
+fn by_panel(appearances: &Appearances, game: &str) -> bool {
+    crate::action_panel::has_panel(appearances, game) || aside_in_play(appearances, game)
+}
+
+/// What the player is told of their turn (`TurnWords`).
+pub fn turn_words(table: &Table, turn: &Turn, appearances: &Appearances) -> TurnWords {
     let drawn = table.state.state.panel_actions();
     // After a selection, what the position it leaves asks next (a line to remove, once
     // the move that made it is chosen), as the server previews it.
@@ -1098,8 +1177,7 @@ fn your_turn(
         None => None,
     };
     // A game with an action panel sends the move by its *Submit* (`action_panel.rs`).
-    let panel = crate::action_panel::has_panel(appearances, &table.info.id);
-    let play = if panel {
+    let play = if by_panel(appearances, &table.info.id) {
         crate::action_panel::SUBMIT
     } else {
         "Play"
@@ -1125,31 +1203,62 @@ fn your_turn(
     } else {
         hint(turn, said, &drawn, play, &told)
     };
-    if !hint.is_empty() {
-        p.spawn(line(f.regular(14.0), colors::TEXT, &hint));
+    TurnWords {
+        problem: turn.problem.as_ref().map(|p| p.message()),
+        hint,
     }
+}
+
+/// The choices the card offers as buttons on the player's turn: those the turn offers but for
+/// the one *Play* makes (`Turn::panel_choices`), less what the view draws on the table, what an
+/// action panel offers (its actions, and its *Submit*) and what an action tray shows. Where the
+/// card stands aside the action panel offers these too, each a tile of its own.
+pub fn offered(table: &Table, turn: &Turn, appearances: &Appearances) -> Vec<Gesture> {
+    let drawn = table.state.state.panel_actions();
     let (mut choices, _) = on_panel(turn.panel_choices(), &drawn);
-    // A game with an action panel has its actions there, and its *Submit*; the choices an
-    // action tray shows are there.
-    if panel {
+    if by_panel(appearances, &table.info.id) {
         choices.retain(|c| c.kind != "action");
     }
     let tray = appearances
         .for_game(&table.info.id)
         .and_then(|l| l.action_tray.as_ref());
     choices.retain(|c| !crate::action_tray::shows(tray, c));
-    let can_play = turn.can_play() && !panel;
+    choices
+}
+
+/// What a choice's button says: in the view's words where it has them (a team, by its members'
+/// names), else its label (`choice_label`).
+pub fn offered_label(table: &Table, choice: &Gesture) -> String {
+    match table.state.state.choice_words(&choice.value) {
+        Some(words) => words.to_string(),
+        None => choice_label(&table.info, choice),
+    }
+}
+
+/// What the player may do on their impulse.
+fn your_turn(
+    p: &mut ChildSpawnerCommands,
+    f: &UiFonts,
+    table: &Table,
+    turn: &Turn,
+    appearances: &Appearances,
+) {
+    let words = turn_words(table, turn, appearances);
+    if let Some(problem) = &words.problem {
+        p.spawn(line(f.regular(13.0), colors::WARN, problem));
+    }
+    if !words.hint.is_empty() {
+        p.spawn(line(f.regular(14.0), colors::TEXT, &words.hint));
+    }
+    let choices = offered(table, turn, appearances);
+    let can_play = turn.can_play() && !by_panel(appearances, &table.info.id);
     let can_go_back = turn.can_go_back();
     if choices.is_empty() && !can_go_back && !can_play && turn.stage != Stage::Failed {
         return;
     }
     p.spawn(buttons()).with_children(|row| {
         for choice in choices {
-            // In the view's words where it has them (a team, by its members' names).
-            let label = match table.state.state.choice_words(&choice.value) {
-                Some(words) => words.to_string(),
-                None => choice_label(&table.info, &choice),
-            };
+            let label = offered_label(table, &choice);
             let action = Action::Choose(choice.clone());
             match choice_paint(table, appearances, &choice) {
                 Some(paint) => row.spawn(dotted_button(f, &label, action, paint)),
@@ -2150,6 +2259,7 @@ mod tests {
             .init_resource::<Downloads>()
             .init_resource::<SeatCards>()
             .init_resource::<crate::action_panel::PanelAim>()
+            .init_resource::<Aside>()
             .init_resource::<Drawn>()
             .add_systems(Update, (|mut d: ResMut<Drawn>| d.0 += 1).run_if(redraw));
         app.update();
@@ -2299,6 +2409,195 @@ mod tests {
             choice_paint(&table, &appearances, &g("action", "red")),
             None
         );
+    }
+
+    /// A made-up game of two seats, the first this client's, whose position's status is
+    /// `status` (`waiting`, `active` or `finished`).
+    fn table_at(status: &str) -> Table {
+        table_of(status, 2)
+    }
+
+    /// A table of `seats` seats (two or three) in status `status`, this client the first.
+    fn table_of(status: &str, seats: usize) -> Table {
+        let defs = [
+            r#"{"seat":1,"color":"n","label":"North"}"#,
+            r#"{"seat":2,"color":"s","label":"South"}"#,
+            r#"{"seat":3,"color":"e","label":"East"}"#,
+        ];
+        let sitting = [
+            r#"{"seat":1,"color":"n","name":"Ann","yours":true}"#,
+            r#"{"seat":2,"color":"s","bot":"b1"}"#,
+            r#"{"seat":3,"color":"e","bot":"b1"}"#,
+        ];
+        let defs: Vec<crate::net::api::SeatDef> =
+            serde_json::from_str(&format!("[{}]", defs[..seats].join(","))).unwrap();
+        let sitting = sitting[..seats].join(",");
+        let game = if status == "finished" {
+            "active"
+        } else {
+            status
+        };
+        Table::new(crate::net::session::Opened {
+            room_code: "AB12CD".into(),
+            info: GameInfo {
+                id: "g".into(),
+                name: "A game".into(),
+                seats: defs,
+                ..GameInfo::default()
+            },
+            game: serde_json::from_str(&format!(
+                r#"{{"game_def_id":"g","status":"{game}","seats":[{sitting}]}}"#
+            ))
+            .unwrap(),
+            state: serde_json::from_str(&format!(
+                r#"{{"state":{{"cells":{{}}}},"status":"{status}","move_seq":4,"impulse_seat":2}}"#
+            ))
+            .unwrap(),
+            bots: vec![],
+        })
+    }
+
+    /// The game's panel for a watch of a game with look `look`, as `watch` makes it: whether it
+    /// shows, whether it stands aside, and its words.
+    fn card(look: &str, watch: impl FnOnce(&mut WatchStatus)) -> (bool, bool, Vec<String>) {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .insert_resource(UiFonts::for_test())
+            .insert_resource(Appearances(vec![
+                crate::appearance::Appearance::parse(look).unwrap(),
+            ]))
+            .init_resource::<WatchStatus>()
+            .init_resource::<VoiceChat>()
+            .init_resource::<ChatButton>()
+            .init_resource::<Steps>()
+            .init_resource::<Downloads>()
+            .init_resource::<SeatCards>()
+            .init_resource::<PiecePictures>()
+            .init_resource::<Aside>()
+            .init_resource::<crate::action_panel::PanelAim>()
+            .add_systems(Startup, spawn_panel)
+            .add_systems(Update, (stand_aside, rebuild.run_if(redraw)).chain());
+        {
+            let mut watching = app.world_mut().resource_mut::<WatchStatus>();
+            watching.target = Some(Target::Room("AB12CD".into()));
+            watch(&mut watching);
+        }
+        app.update();
+        let mut panel = app.world_mut().query_filtered::<&Node, With<GamePanel>>();
+        let shown = panel.single(app.world()).unwrap().display != Display::None;
+        let aside = app.world().resource::<Aside>().0;
+        let mut texts = app.world_mut().query::<&Text>();
+        let words = texts.iter(app.world()).map(|t| t.0.clone()).collect();
+        (shown, aside, words)
+    }
+
+    const BOARDED: &str = "games = [\"g\"]\n[status]\n";
+    const UNBOARDED: &str = "games = [\"g\"]\n";
+
+    /// A game whose look has a status board has no card on the left while it is played: the
+    /// status board, its tabs, the action panel and the escape menu say and do what it did. Any
+    /// other game keeps its card.
+    #[test]
+    fn the_card_stands_aside_while_a_game_with_a_status_board_is_played() {
+        let (shown, aside, words) = card(BOARDED, |w| w.table = Some(table_at("active")));
+        assert!(!shown && aside, "{words:?}");
+        assert!(words.is_empty(), "nothing drawn: {words:?}");
+        let (shown, aside, words) = card(UNBOARDED, |w| w.table = Some(table_at("active")));
+        assert!(shown && !aside);
+        assert!(words.iter().any(|w| w == "A game"), "{words:?}");
+        assert!(words.iter().any(|w| w == "Back to the games"), "{words:?}");
+    }
+
+    /// Outside play, the card shows for a game with a status board too, with what only it says:
+    /// the game opening, the lobby before the start, a problem with the watch, and the end.
+    #[test]
+    fn outside_play_the_card_has_its_words_and_the_way_back() {
+        let has = |words: &[String], wanted: &str| words.iter().any(|w| w.contains(wanted));
+        // Opening: what it waits for.
+        let (shown, _, words) = card(BOARDED, |_| {});
+        assert!(shown && has(&words, "Opening the game"), "{words:?}");
+        // The lobby: its seats and its buttons.
+        let (shown, aside, words) = card(BOARDED, |w| w.table = Some(table_at("waiting")));
+        assert!(shown && !aside);
+        assert!(has(&words, "Before the game starts"), "{words:?}");
+        assert!(has(&words, "Back to the games"));
+        // A problem with the watch while it is played: said, with the way back, and nothing of
+        // the turn, the chat or the moves, which have their own homes.
+        let (shown, aside, words) = card(BOARDED, |w| {
+            w.table = Some(table_at("active"));
+            w.problem = Some(crate::net::session::Problem::Unreachable("gone".into()));
+        });
+        assert!(shown && !aside, "{words:?}");
+        assert!(has(&words, "Back to the games"), "{words:?}");
+        assert!(!has(&words, "Chat") && !has(&words, "Resign"), "{words:?}");
+        // The end: the result, and what to do next.
+        let (shown, aside, words) = card(BOARDED, |w| w.table = Some(table_at("finished")));
+        assert!(shown && !aside);
+        assert!(has(&words, "Play again"), "{words:?}");
+        assert!(has(&words, "Back to the games"), "{words:?}");
+    }
+
+    /// The moves (*Show again*) and the call of a game whose look has a status board are on the
+    /// board's tabs, so its card has none of them at the end or in the lobby; any other game's
+    /// card keeps them.
+    #[test]
+    fn the_card_leaves_the_moves_and_the_call_to_the_boards_tabs() {
+        let has = |words: &[String], wanted: &str| words.iter().any(|w| w.contains(wanted));
+        // Three seats, the others' moves since the player's: something to show again.
+        let ended = || {
+            let mut table = table_of("finished", 3);
+            table.set_moves(crate::moves::MoveRecord::list(&serde_json::json!([
+                {"seq": 1, "ply": 1, "seat": 1, "to": "a1", "notation": "a1"},
+                {"seq": 2, "ply": 2, "seat": 2, "to": "a2", "notation": "a2"},
+                {"seq": 3, "ply": 3, "seat": 3, "to": "a3", "notation": "a3"},
+                {"seq": 4, "ply": 4, "seat": 2, "to": "a4", "notation": "a4"}
+            ])));
+            assert_eq!(table.since().list.len(), 3);
+            table
+        };
+        let (shown, _, words) = card(UNBOARDED, |w| w.table = Some(ended()));
+        assert!(shown && has(&words, "Show again"), "{words:?}");
+        assert!(has(&words, "Voice chat"), "{words:?}");
+        let (shown, _, words) = card(BOARDED, |w| w.table = Some(ended()));
+        assert!(shown && has(&words, "Play again"), "{words:?}");
+        assert!(!has(&words, "Show again"), "{words:?}");
+        assert!(!has(&words, "Voice chat"), "{words:?}");
+        let (shown, _, words) = card(BOARDED, |w| w.table = Some(table_of("waiting", 3)));
+        assert!(shown && has(&words, "Before the game starts"), "{words:?}");
+        assert!(!has(&words, "Voice chat"), "{words:?}");
+    }
+
+    /// The words the card says of the player's turn are what the action panel's plaque says
+    /// where the card stands aside: one reading of them.
+    #[test]
+    fn the_cards_turn_words_are_the_plaques() {
+        let table = table_at("active");
+        let appearances = Appearances(vec![crate::appearance::Appearance::parse(BOARDED).unwrap()]);
+        let mut turn = Turn::new(1);
+        turn.answered(Selections {
+            seat: 1,
+            ply: 4,
+            made: vec![],
+            options: vec![LegalSelection {
+                notation: "a".into(),
+                action: "place".into(),
+                gestures: vec![Gesture::pos("a")],
+                ..Default::default()
+            }],
+            complete: false,
+            may_end: false,
+            state: None,
+        });
+        let words = turn_words(&table, &turn, &appearances);
+        assert_eq!(words.hint, "Click where to play.");
+        let mut world = World::new();
+        world.commands().spawn(Node::default()).with_children(|p| {
+            your_turn(p, &UiFonts::for_test(), &table, &turn, &appearances);
+        });
+        world.flush();
+        let mut texts = world.query::<&Text>();
+        let said: Vec<String> = texts.iter(&world).map(|t| t.0.clone()).collect();
+        assert!(said.contains(&words.hint), "{said:?}");
     }
 
     /// A game whose look has a status board leaves its seats' lines (and their counters) to it,

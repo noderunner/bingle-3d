@@ -94,6 +94,9 @@ pub const SEAL_TYPE: f32 = 14.0;
 pub const SEAL_BAND: f32 = 48.0;
 /// A capital's mean width against its type's size.
 pub const CAPS_WIDTH: f32 = 0.68;
+/// The dot in the paint of the color a choice names, and the room between it and its words.
+pub const DOT: f32 = 10.0;
+pub const DOT_GAP: f32 = 6.0;
 /// The crest: how tall; its middle on the frame's top edge, or the look's `crest_rise` above it.
 pub const CREST: f32 = 40.0;
 /// How far a ledge of the look's own comes down over the bar's top edge (its feet on it), and
@@ -192,14 +195,20 @@ pub fn width(kind: Kind, label: &str, labels: bool) -> f32 {
     }
 }
 
-/// How wide a tile is in the bar's row, at scale 1: the seal has more room before it.
-pub fn room_of(kind: Kind, label: &str, labels: bool) -> f32 {
-    width(kind, label, labels)
-        + if kind == Kind::Seal {
-            SEAL_GAP - GAP
-        } else {
-            0.0
-        }
+/// How wide a tile is in the bar's row, at scale 1: one that stands apart ([`apart`]) has more
+/// room before it.
+pub fn room_of(kind: Kind, label: &str, labels: bool, apart: bool) -> f32 {
+    width(kind, label, labels) + if apart { SEAL_GAP - GAP } else { 0.0 }
+}
+
+/// Whether the bar's slot `i` of `slots` stands apart from the choices before it, with more
+/// room before it: *Back* (its pair, the seal, then close beside it), else the seal.
+pub fn apart(slots: &[Slot], i: usize) -> bool {
+    match slots.get(i).map(|s| &s.key) {
+        Some(Key::Back) => true,
+        Some(Key::Submit) => i == 0 || slots[i - 1].key != Key::Back,
+        _ => false,
+    }
 }
 
 /// Where the ledge's left edge is in the bar's frame, `frame` wide: its middle over `middle`
@@ -559,6 +568,8 @@ pub struct Tile {
     /// Its width at scale 1, reckoned: what the bar closes up by as it leaves, before it is
     /// laid out.
     pub width: f32,
+    /// It stands apart from the tiles before it, with more room before it ([`apart`]).
+    pub apart: bool,
     /// What its parts were made of: they are made again when it changes.
     made: Made,
     /// The paint of the seat it is played for.
@@ -572,6 +583,7 @@ struct Made {
     mark: Option<String>,
     label: String,
     badge: Option<i64>,
+    dot: Option<Color>,
 }
 
 impl Made {
@@ -581,6 +593,7 @@ impl Made {
             mark: mark.map(String::from),
             label: slot.label.clone(),
             badge: slot.badge(),
+            dot: slot.paint,
         }
     }
 }
@@ -675,6 +688,7 @@ fn bar_slots(showing: &Showing) -> Vec<Slot> {
             piece: None,
             cost: None,
             note: String::new(),
+            paint: None,
         });
     }
     slots
@@ -758,7 +772,11 @@ pub(super) fn build(
     let marks = &showing.marks;
     let widths: Vec<f32> = slots
         .iter()
-        .map(|s| room_of(Kind::of(s, mark_of(s, marks)), &s.label, look.labels))
+        .enumerate()
+        .map(|(i, s)| {
+            let kind = Kind::of(s, mark_of(s, marks));
+            room_of(kind, &s.label, look.labels, apart(&slots, i))
+        })
         .collect();
     let height = match room.height {
         h if h > 0.0 => h,
@@ -810,9 +828,14 @@ pub(super) fn build(
             }
         };
         let mut bar = Vec::new();
-        for slot in &slots {
+        for (i, slot) in slots.iter().enumerate() {
             let m = motion_of(false, slot);
-            bar.push(spawn_tile(&mut commands, &mut making, slot, false, m));
+            let e = spawn_tile(&mut commands, &mut making, slot, false, m);
+            commands.entity(e).entry::<Tile>().and_modify({
+                let apart = apart(&slots, i);
+                move |mut t| t.apart = apart
+            });
+            bar.push(e);
         }
         commands.entity(frame).add_children(&bar);
         let mut row = Vec::new();
@@ -862,7 +885,8 @@ pub(super) fn build(
         let mut waking = 0;
         // A line new as a whole (a row opening) has its tiles arrive in their places.
         let new_line = stood.is_empty();
-        for slot in wanted.iter() {
+        for (i, slot) in wanted.iter().enumerate() {
+            let stands_apart = !row && apart(wanted, i);
             let found = stood
                 .iter()
                 .copied()
@@ -872,12 +896,19 @@ pub(super) fn build(
                 let m = if new_line { m.in_place() } else { m };
                 arriving += 1;
                 let e = spawn_tile(&mut commands, &mut making, slot, row, m);
+                commands
+                    .entity(e)
+                    .entry::<Tile>()
+                    .and_modify(move |mut t| t.apart = stands_apart);
                 entities.insert(slot.key.clone(), e);
                 continue;
             };
             let Ok((mut tile, mut motion, of)) = tiles.get_mut(e) else {
                 continue;
             };
+            if tile.apart != stands_apart {
+                tile.apart = stands_apart;
+            }
             let of_now = SlotOf::of(slot, showing.paint);
             let state = state_of(slot);
             // Chosen, it pops; may now be chosen, it lights after those before it.
@@ -1188,6 +1219,7 @@ fn spawn_tile(
             row,
             kind,
             width: width(kind, &slot.label, m.look.labels),
+            apart: !row && kind == Kind::Seal,
             made: Made::of(slot, mark),
             paint: m.paint,
         },
@@ -1491,6 +1523,29 @@ fn fill_tile(
         Kind::Words | Kind::Marked => {
             let mut room = 2.0 * (WIDEST_WORDS - 2.0 * WORDS_PAD);
             let mut justify = Justify::Center;
+            if let Some(paint) = slot.paint {
+                // The color the choice names, a dot before its words.
+                let dot = DOT * s;
+                commands.entity(e).entry::<Node>().and_modify(move |mut n| {
+                    n.flex_direction = FlexDirection::Row;
+                    n.column_gap = px(DOT_GAP * s);
+                });
+                commands.spawn((
+                    Node {
+                        width: px(dot),
+                        height: px(dot),
+                        flex_shrink: 0.0,
+                        border: UiRect::all(px(1.0 * s)),
+                        border_radius: BorderRadius::all(px(dot / 2.0)),
+                        ..default()
+                    },
+                    BackgroundColor(paint),
+                    BorderColor::all(INK),
+                    Pickable::IGNORE,
+                    ChildOf(e),
+                ));
+                room -= 2.0 * (DOT + DOT_GAP);
+            }
             if let Some(file) = mark_of(slot, m.marks) {
                 commands.spawn((
                     Node {
@@ -1812,8 +1867,8 @@ pub(super) fn move_tiles(
             w if w > 1.0 => w,
             _ => tile.width * s,
         };
-        // The seal has more room before it.
-        let before = if tile.kind == Kind::Seal && !tile.row {
+        // Back and the seal stand apart, with more room before them.
+        let before = if tile.apart && !tile.row {
             (SEAL_GAP - GAP) * s
         } else {
             0.0
@@ -2039,6 +2094,7 @@ mod tests {
             piece: None,
             cost: None,
             note: String::new(),
+            paint: None,
         }
     }
 
@@ -2068,8 +2124,30 @@ mod tests {
             MARK_IN + MARK + MARK_GAP + WORDS_PAD + words_width("Go", WORDS_TYPE),
             "the mark and the words beside it"
         );
-        assert_eq!(room_of(Kind::Seal, "Done", false), SEAL + SEAL_GAP - GAP);
-        assert_eq!(room_of(Kind::Icon, "Go", false), TILE);
+        assert_eq!(
+            room_of(Kind::Seal, "Done", false, true),
+            SEAL + SEAL_GAP - GAP
+        );
+        assert_eq!(room_of(Kind::Icon, "Go", false, false), TILE);
+    }
+
+    /// Back stands apart from the choices before it, beside the seal; without it, the seal does.
+    #[test]
+    fn back_stands_apart_beside_the_seal() {
+        let go = slot(Key::Choice("go".into()), None);
+        let back = slot(Key::Back, None);
+        let seal = slot(Key::Submit, None);
+        let with = [go.clone(), back.clone(), seal.clone()];
+        assert_eq!(
+            (0..3).map(|i| apart(&with, i)).collect::<Vec<_>>(),
+            [false, true, false]
+        );
+        let without = [go, seal];
+        assert_eq!(
+            (0..2).map(|i| apart(&without, i)).collect::<Vec<_>>(),
+            [false, true]
+        );
+        assert!(apart(&[back], 0));
     }
 
     /// A tile arriving among others opens its line as it comes; one of a line new as a whole

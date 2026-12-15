@@ -4,15 +4,27 @@
 //!
 //! The left button is left free for the gestures that pick pieces and positions (`play.rs`).
 //! Over a panel the wheel is the panel's, to scroll it, not the camera's.
+//!
+//! Where panels cover more of one side of the window than of the other (`Room`: a status board
+//! at the right, and the game's panel standing aside at the left), or its bottom (`Floor`: the
+//! action panel and its plaque, while the game's panel stands aside), the board is drawn in the
+//! middle of the room they leave by shifting the camera's lens (`Lens`, a `SubCameraView`), not
+//! by turning or moving the camera: the board is seen as from straight in front of it, and the
+//! camera still turns about its middle. Bevy finds what a camera sees from its projection
+//! alone, so the frustum is found again from the shifted one (`fit_frustum`).
 
 use std::f32::consts::{FRAC_PI_2, TAU};
 
+use bevy::camera::SubCameraView;
+use bevy::camera::primitives::Frustum;
+use bevy::camera::visibility::VisibilitySystems;
 use bevy::ecs::system::SystemParam;
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit};
 use bevy::input_focus::InputFocus;
 use bevy::picking::hover::HoverMap;
 use bevy::picking::mesh_picking::MeshPickingCamera;
 use bevy::prelude::*;
+use bevy::shape::ViewFrustum;
 use bevy::window::PrimaryWindow;
 
 use crate::board::BoardBuilt;
@@ -23,13 +35,28 @@ impl Plugin for OrbitCameraPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Reach>()
             .init_resource::<Room>()
+            .init_resource::<Floor>()
             .init_resource::<Closest>()
             .init_resource::<WheelTaken>()
             .init_resource::<StartView>()
+            .init_resource::<Lens>()
             .add_systems(Startup, spawn_camera)
             .add_systems(
                 Update,
-                (frame_board, orbit_input, keep_within_reach, apply_orbit).chain(),
+                (
+                    frame_board,
+                    orbit_input,
+                    keep_within_reach,
+                    apply_orbit,
+                    shift_lens,
+                )
+                    .chain(),
+            )
+            .add_systems(
+                PostUpdate,
+                fit_frustum
+                    .after(VisibilitySystems::UpdateFrusta)
+                    .before(VisibilitySystems::CheckVisibility),
             );
     }
 }
@@ -149,26 +176,57 @@ impl OrbitCamera {
     /// (`Room`), further back still until the near corners of all it has laid on the table
     /// (`BoardBuilt::extent`) are in the room between them, in a window of this size (logical
     /// pixels), through the camera's field of view.
-    pub fn framing(board: &BoardBuilt, room: Room, window: Option<Vec2>) -> OrbitCamera {
+    pub fn framing(
+        board: &BoardBuilt,
+        (room, floor): (Room, Floor),
+        window: Option<Vec2>,
+    ) -> OrbitCamera {
         let mut orbit = OrbitCamera {
             radius: Self::radius_to_frame(board.size),
             focus: Vec3::new(board.middle.x, 0.0, board.middle.y),
             ..default()
         };
-        if let Some(window) = window
-            && let Some(half) = room.half(window.x)
-        {
-            let own = Rect::from_center_size(board.middle, board.size);
-            let all = board.extent.map_or(own, |e| e.union(own));
+        let Some(window) = window else {
+            return orbit;
+        };
+        let own = Rect::from_center_size(board.middle, board.size);
+        let all = board.extent.map_or(own, |e| e.union(own));
+        let near = all.max.y - board.middle.y;
+        let fov = PerspectiveProjection::default().fov;
+        if let Some(half) = room.half(window.x) {
             let across = (all.min.x - board.middle.x)
                 .abs()
                 .max((all.max.x - board.middle.x).abs());
-            let near = all.max.y - board.middle.y;
-            let fov = PerspectiveProjection::default().fov;
             let fit = Self::radius_to_fit((across, near), orbit.pitch, fov, window.y, half);
             orbit.radius = orbit.radius.max(fit).min(Self::MAX_RADIUS);
         }
+        if let Some(half) = floor.half(window.y) {
+            let far = board.middle.y - all.min.y;
+            let fit = Self::radius_to_fit_depth((near, far), orbit.pitch, fov, window.y, half);
+            orbit.radius = orbit.radius.max(fit).min(Self::MAX_RADIUS);
+        }
         orbit
+    }
+
+    /// How far back a camera at this pitch, looking from the player's side at a point on the
+    /// table, must be for the near edge of a box round it (`near` towards the player, in
+    /// metres) to be drawn within `half` pixels below the window's middle, and its far edge
+    /// (`far` away) as far above, in a window `height` pixels high seen through this vertical
+    /// field of view.
+    pub fn radius_to_fit_depth(
+        (near, far): (f32, f32),
+        pitch: f32,
+        fov: f32,
+        height: f32,
+        half: f32,
+    ) -> f32 {
+        // A point `d` towards the player is d·sin(pitch) below the line of sight, at a depth of
+        // the radius less d·cos(pitch); one away from the player is above it, further off.
+        let k = (height / 2.0) / ((fov / 2.0).tan() * half.max(1.0));
+        let (sin, cos) = pitch.sin_cos();
+        let near = near.max(0.0);
+        let far = far.max(0.0);
+        (near * cos + near * sin * k).max(far * sin * k - far * cos)
     }
 
     /// How far back a camera at this pitch, looking from the player's side at a point on the
@@ -287,12 +345,115 @@ pub struct Room {
 }
 
 impl Room {
-    /// How far the board's near corners may reach from the window's middle, in a window this
-    /// wide: as far as the nearer panel less a margin, the same on both sides, so the board
-    /// stays in the middle of the window. None where nothing covers the window's sides.
+    /// How far the board's near corners may reach from the room's middle, in a window this
+    /// wide: half the room less a margin, the same on both sides. None where nothing covers
+    /// the window's sides.
     pub fn half(&self, width: f32) -> Option<f32> {
-        let covered = self.left.max(self.right);
-        (covered > 0.0).then(|| (width / 2.0 - covered - ROOM_MARGIN).max(width / 8.0))
+        let covered = self.left + self.right;
+        (covered > 0.0).then(|| ((width - covered) / 2.0 - ROOM_MARGIN).max(width / 8.0))
+    }
+
+    /// How far the room's middle is from the window's, rightwards: where the board is drawn
+    /// (`Lens`).
+    pub fn shift(&self) -> f32 {
+        (self.left - self.right) / 2.0
+    }
+}
+
+/// What the panels along the window's bottom cover, in logical pixels: the board is framed
+/// above it, in the middle of the room left. None by default; only the action panel says
+/// otherwise, while the game's panel stands aside (`action_panel::floor`), and it changes with
+/// the window, never with the turn.
+#[derive(Resource, Debug, Default, Clone, Copy, PartialEq)]
+pub struct Floor(pub f32);
+
+impl Floor {
+    /// How far the board's near edge may reach below the middle of the room over the floor
+    /// (its far edge as far above), in a window this tall: half the room less a margin. None
+    /// where nothing covers the bottom.
+    pub fn half(&self, height: f32) -> Option<f32> {
+        (self.0 > 0.0).then(|| ((height - self.0) / 2.0 - ROOM_MARGIN).max(height / 8.0))
+    }
+
+    /// How far the room's middle is above the window's: where the board is drawn (`Lens`).
+    pub fn shift(&self) -> f32 {
+        self.0 / 2.0
+    }
+}
+
+/// How far the board is drawn from the window's middle now, in logical pixels, rightwards and
+/// upwards: it follows the room's middle (`Room::shift`, `Floor::shift`), easing there as the
+/// room changes.
+#[derive(Resource, Debug, Default, Clone, Copy, PartialEq)]
+pub struct Lens(pub Vec2);
+
+/// How fast the lens follows the room (`bar::approach`'s rate).
+const LENS_RATE: f32 = 10.0;
+
+/// The part of the camera's picture a window `size` large shows to have what the camera looks
+/// at drawn `shift` logical pixels right of and above the window's middle (left or below where
+/// less than nothing): the window's size of it, moved against the shift, past the picture's
+/// edge. Bevy spreads the field of view over the whole picture, so the picture is the window's
+/// size, and the board is drawn as large as without a shift. None for no shift.
+pub fn sub_view(shift: Vec2, size: Vec2) -> Option<SubCameraView> {
+    let shift = shift.round();
+    if shift == Vec2::ZERO || size.x < 1.0 || size.y < 1.0 {
+        return None;
+    }
+    let size = UVec2::new(size.x.round() as u32, size.y.round() as u32);
+    Some(SubCameraView {
+        full_size: size,
+        // From the picture's top left, y down: further left to draw it right, lower to draw
+        // it higher.
+        offset: Vec2::new(-shift.x, shift.y),
+        size,
+    })
+}
+
+/// Shifts the camera's lens so the board is drawn in the middle of the room the panels leave.
+fn shift_lens(
+    time: Res<Time>,
+    (room, floor): (Res<Room>, Res<Floor>),
+    mut lens: ResMut<Lens>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    mut cameras: Query<&mut Camera, With<OrbitCamera>>,
+) {
+    let Ok(window) = windows.single() else {
+        return;
+    };
+    let want = Vec2::new(room.shift(), floor.shift());
+    let next = if lens.0.distance(want) < 0.5 {
+        want
+    } else {
+        let ease = |now: f32, to: f32| {
+            crate::action_panel::bar::approach(now, to, LENS_RATE, time.delta_secs())
+        };
+        Vec2::new(ease(lens.0.x, want.x), ease(lens.0.y, want.y))
+    };
+    lens.set_if_neq(Lens(next));
+    let view = sub_view(lens.0, window.size());
+    for mut camera in &mut cameras {
+        if camera.sub_camera_view != view {
+            camera.sub_camera_view = view;
+        }
+    }
+}
+
+/// Finds again what a camera with a shifted lens sees, from its shifted projection: Bevy finds
+/// it from the projection alone, which would leave out what the shift brings in.
+fn fit_frustum(mut cameras: Query<(&Camera, &GlobalTransform, &Projection, &mut Frustum)>) {
+    for (camera, transform, projection, mut frustum) in &mut cameras {
+        if camera.sub_camera_view.is_none() {
+            continue;
+        }
+        let clip_from_world = camera.clip_from_view() * transform.affine().inverse();
+        let fitted = Frustum(ViewFrustum::from_clip_from_world_custom_far(
+            &clip_from_world,
+            &transform.translation(),
+            &transform.back(),
+            projection.far(),
+        ));
+        *frustum = fitted;
     }
 }
 
@@ -374,12 +535,15 @@ fn orbit_input(
 pub(crate) fn frame_board(
     mut built: MessageReader<BoardBuilt>,
     start: Res<StartView>,
-    room: Option<Res<Room>>,
+    (room, floor): (Option<Res<Room>>, Option<Res<Floor>>),
     windows: Query<&Window, With<PrimaryWindow>>,
     mut framed: Local<Option<(BoardBuilt, OrbitCamera)>>,
     mut cameras: Query<&mut OrbitCamera>,
 ) {
-    let room = room.as_deref().copied().unwrap_or_default();
+    let room = (
+        room.as_deref().copied().unwrap_or_default(),
+        floor.as_deref().copied().unwrap_or_default(),
+    );
     let window = windows.single().ok().map(Window::size);
     if let Some(board) = built.read().last() {
         let orbit = start
@@ -644,12 +808,22 @@ mod tests {
 
     /// Where a point on the table is drawn in a window of this size, by Bevy's own projection.
     fn drawn_at(orbit: &OrbitCamera, window: Vec2, point: Vec3) -> Vec2 {
+        drawn_through(orbit, window, point, Vec2::ZERO)
+    }
+
+    /// Where a point is drawn in a window through a lens shifted by `lens` (`sub_view`), as
+    /// Bevy projects it.
+    fn drawn_through(orbit: &OrbitCamera, window: Vec2, point: Vec3, lens: Vec2) -> Vec2 {
         let projection = PerspectiveProjection {
             aspect_ratio: window.x / window.y,
             ..default()
         };
+        let clip_from_view = match sub_view(lens, window) {
+            Some(sub) => projection.get_clip_from_view_for_sub(&sub),
+            None => projection.get_clip_from_view(),
+        };
         let view = orbit.transform().to_matrix().inverse();
-        let clip = projection.get_clip_from_view() * view * point.extend(1.0);
+        let clip = clip_from_view * view * point.extend(1.0);
         let ndc = clip.truncate() / clip.w;
         Vec2::new(
             (ndc.x + 1.0) / 2.0 * window.x,
@@ -667,39 +841,176 @@ mod tests {
         };
         let window = Vec2::new(1280.0, 720.0);
         // Nothing covers the window's sides: framed as it always was.
-        let whole = OrbitCamera::framing(&board, Room::default(), Some(window));
+        let whole = OrbitCamera::framing(&board, Default::default(), Some(window));
         assert_eq!(whole.radius, OrbitCamera::radius_to_frame(board.size));
         // Panels at both sides: further back, the near corners of all it laid just within
-        // the nearer panel, on both sides alike.
+        // the room between them, on both sides alike of the room's middle, where the lens
+        // draws it (`shift`).
         let room = Room {
             left: 336.0,
             right: 312.0,
         };
-        let orbit = OrbitCamera::framing(&board, room, Some(window));
+        let orbit = OrbitCamera::framing(&board, (room, Floor::default()), Some(window));
         assert!(orbit.radius > whole.radius);
         let half = room.half(window.x).unwrap();
-        let widest = drawn_at(&orbit, window, Vec3::new(-0.62, 0.0, 0.52));
-        let other = drawn_at(&orbit, window, Vec3::new(0.6, 0.0, 0.52));
-        assert!((widest.x - (640.0 - half)).abs() < 0.5, "{widest}");
-        assert!(other.x < 640.0 + half, "{other}");
+        assert_eq!(half, (1280.0 - 336.0 - 312.0) / 2.0 - ROOM_MARGIN);
+        let lens = Vec2::new(room.shift(), 0.0);
+        let shift = lens.x;
+        let widest = drawn_through(&orbit, window, Vec3::new(-0.62, 0.0, 0.52), lens);
+        let other = drawn_through(&orbit, window, Vec3::new(0.6, 0.0, 0.52), lens);
+        assert!((widest.x - (640.0 + shift - half)).abs() < 0.5, "{widest}");
+        assert!(other.x < 640.0 + shift + half, "{other}");
         assert!(widest.x > 336.0 && other.x < 1280.0 - 312.0);
+        // The lens draws it as large as without a shift, only moved.
+        let unshifted = drawn_at(&orbit, window, Vec3::new(-0.62, 0.0, 0.52));
+        assert!(
+            (widest - unshifted - lens).length() < 0.01,
+            "{widest} {unshifted}"
+        );
         // The far corners, further off, are drawn nearer the middle.
-        let far = drawn_at(&orbit, window, Vec3::new(-0.62, 0.0, -0.4));
+        let far = drawn_through(&orbit, window, Vec3::new(-0.62, 0.0, -0.4), lens);
         assert!(far.x > widest.x);
         // Without its extent, only its positions are kept in the room: nearer.
         let bare = BoardBuilt {
             extent: None,
             ..board
         };
-        assert!(OrbitCamera::framing(&bare, room, Some(window)).radius < orbit.radius);
+        assert!(
+            OrbitCamera::framing(&bare, (room, Floor::default()), Some(window)).radius
+                < orbit.radius
+        );
         // A small board already fits: never brought in closer than it would be.
         let small = BoardBuilt {
             size: Vec2::new(0.2, 0.2),
             middle: Vec2::ZERO,
             extent: None,
         };
-        let framed = OrbitCamera::framing(&small, room, Some(window));
+        let framed = OrbitCamera::framing(&small, (room, Floor::default()), Some(window));
         assert_eq!(framed.radius, OrbitCamera::radius_to_frame(small.size));
+    }
+
+    /// The panels along the bottom cover a floor: the board's near edge is drawn above it, the
+    /// board in the middle of the room over it (the lens shifted up by half the floor).
+    #[test]
+    fn a_board_is_framed_over_the_floor() {
+        let board = BoardBuilt {
+            size: Vec2::new(1.1, 0.8),
+            middle: Vec2::new(0.0, 0.05),
+            extent: Some(Rect::new(-0.62, -0.4, 0.6, 0.52)),
+        };
+        let window = Vec2::new(1280.0, 720.0);
+        let whole = OrbitCamera::framing(&board, Default::default(), Some(window));
+        let floor = Floor(260.0);
+        let orbit = OrbitCamera::framing(&board, (Room::default(), floor), Some(window));
+        assert!(orbit.radius > whole.radius, "further back to clear it");
+        let half = floor.half(window.y).unwrap();
+        assert_eq!(half, (720.0 - 260.0) / 2.0 - ROOM_MARGIN);
+        // Drawn by a lens shifted up by half the floor: the board's middle in the middle of
+        // the room over the floor, its near edge `half` below that, just clear of the floor and
+        // its margin, and its far edge within the window.
+        let lens = Vec2::new(0.0, floor.shift());
+        let middle = drawn_through(&orbit, window, Vec3::new(0.0, 0.0, 0.05), lens);
+        assert!((middle.y - (720.0 - 260.0) / 2.0).abs() < 0.5, "{middle}");
+        let near = drawn_through(&orbit, window, Vec3::new(0.0, 0.0, 0.52), lens).y;
+        assert!(near <= middle.y + half + 0.5, "{near}");
+        assert!(near <= 720.0 - 260.0 - ROOM_MARGIN + 0.5, "{near}");
+        let far = drawn_through(&orbit, window, Vec3::new(0.0, 0.0, -0.4), lens).y;
+        assert!(far > 0.0, "{far}");
+        // As large as without the shift, only higher.
+        let unshifted = drawn_at(&orbit, window, Vec3::new(0.0, 0.0, 0.52)).y;
+        assert!(
+            (near - (unshifted - lens.y)).abs() < 0.01,
+            "{near} {unshifted}"
+        );
+        // No floor: as it always was.
+        assert_eq!(Floor::default().half(720.0), None);
+    }
+
+    /// With the game's panel aside, the room reaches the window's left edge: the board is drawn
+    /// in its middle, left of the window's, by the lens alone, as large as the room lets it be.
+    #[test]
+    fn the_lens_draws_the_board_in_the_middle_of_the_room() {
+        let window = Vec2::new(1920.0, 1080.0);
+        let room = Room {
+            left: 0.0,
+            right: 364.0,
+        };
+        assert_eq!(room.shift(), -182.0);
+        assert_eq!(sub_view(Vec2::ZERO, window), None);
+        // Where the camera looks, drawn 182 pixels left of the window's middle; and the other
+        // way, and up.
+        let orbit = OrbitCamera::default();
+        for lens in [
+            Vec2::new(room.shift(), 0.0),
+            Vec2::new(100.0, 0.0),
+            Vec2::new(-50.0, 120.0),
+        ] {
+            let middle = drawn_through(&orbit, window, orbit.focus, lens);
+            let wanted = Vec2::new(960.0 + lens.x, 540.0 - lens.y);
+            assert!((middle - wanted).length() < 0.01, "{lens}: {middle}");
+        }
+        // The board may reach half the room less a margin either side of its middle: further
+        // than half the window less the wider panel, as it could while the panel stood there.
+        let half = room.half(window.x).unwrap();
+        assert_eq!(half, (1920.0 - 364.0) / 2.0 - ROOM_MARGIN);
+        let with_card = Room {
+            left: 336.0,
+            right: 364.0,
+        };
+        assert!(half > with_card.half(window.x).unwrap());
+    }
+
+    /// A camera with its lens shifted sees what the shift brings in: Bevy's frustum, found from
+    /// the projection alone, would leave out the side of the window it moved towards.
+    #[test]
+    fn a_shifted_lens_sees_what_it_draws() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .add_systems(Update, fit_frustum);
+        let transform = Transform::from_xyz(0.0, 1.0, 2.0).looking_at(Vec3::ZERO, Vec3::Y);
+        let mut camera = Camera {
+            sub_camera_view: sub_view(Vec2::new(-300.0, 0.0), Vec2::new(1280.0, 720.0)),
+            ..default()
+        };
+        let projection = PerspectiveProjection {
+            aspect_ratio: 1280.0 / 720.0,
+            ..default()
+        };
+        camera.computed.clip_from_view =
+            projection.get_clip_from_view_for_sub(&camera.sub_camera_view.unwrap());
+        let e = app
+            .world_mut()
+            .spawn((
+                camera,
+                GlobalTransform::from(transform),
+                Projection::Perspective(projection.clone()),
+                Frustum::default(),
+            ))
+            .id();
+        app.update();
+        let frustum = app.world().get::<Frustum>(e).unwrap();
+        // A point just inside the window's right edge, as the shifted lens draws it: the
+        // camera looks 300 pixels left of the window's middle, so the window's right edge is
+        // 940 pixels right of where it looks, past the 640 an unshifted lens reaches.
+        let height = 720.0_f32;
+        let slope = (projection.fov / 2.0).tan();
+        let depth = 2.0;
+        let x = 930.0 / (height / 2.0) * slope * depth;
+        let seen = transform.transform_point(Vec3::new(x, 0.0, -depth));
+        let inside = |f: &Frustum, p: Vec3| {
+            f.0.half_spaces[..4]
+                .iter()
+                .all(|s| s.normal_d().dot(p.extend(1.0)) > 0.0)
+        };
+        assert!(
+            inside(frustum, seen),
+            "the side the shift brings in is seen"
+        );
+        let unshifted = projection.compute_frustum(&GlobalTransform::from(transform));
+        assert!(
+            !inside(&unshifted, seen),
+            "an unshifted lens would not see it"
+        );
     }
 
     #[test]

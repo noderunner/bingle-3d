@@ -308,7 +308,9 @@ use crate::net::api::SeatDef;
 ///   46 would refuse the keys.
 /// - 48: a status board's `tabs`, `chat` and `history` (2026-12-14): a client that reads only 47
 ///   would refuse the keys.
-pub const FORMAT: u32 = 48;
+/// - 49: an action bar's `plaque`, `plaque_cut`, `plaque_inset`, `plaque_ink` and `back`
+///   (2026-12-14): a client that reads only 48 would refuse the keys.
+pub const FORMAT: u32 = 49;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -1341,6 +1343,19 @@ pub struct BarLook {
     /// sent.
     pub seal: Option<String>,
     pub seal_glow: Option<String>,
+    /// (format 49) The plaque over the bar that the turn's words are lettered on (what the
+    /// player is asked, what the seat on impulse is), cut in nine (`plaque_cut`), its words
+    /// `plaque_inset` in from its edges (left, top, right, bottom, in pixels as drawn in a
+    /// window 1080 pixels tall) and lettered in `plaque_ink` (sRGB; bone by default).
+    pub plaque: Option<String>,
+    #[serde(default)]
+    pub plaque_cut: [f32; 4],
+    #[serde(default = "BarLook::plaque_inset")]
+    pub plaque_inset: [f32; 4],
+    pub plaque_ink: Option<[f32; 3]>,
+    /// (format 49) Back's picture, on a tile of the bar beside the seal: it takes back what
+    /// the player chose last.
+    pub back: Option<String>,
 }
 
 impl BarLook {
@@ -1349,6 +1364,16 @@ impl BarLook {
 
     fn ledge_inset() -> [f32; 4] {
         [16.0, 12.0, 16.0, 12.0]
+    }
+
+    fn plaque_inset() -> [f32; 4] {
+        [24.0, 10.0, 24.0, 10.0]
+    }
+
+    /// The paint the plaque's words are lettered in: the look's, else bone.
+    pub fn plaque_ink(&self) -> Color {
+        self.plaque_ink
+            .map_or(crate::panel_art::BONE, |[r, g, b]| Color::srgb(r, g, b))
     }
 
     fn problems(&self) -> Vec<String> {
@@ -1364,6 +1389,8 @@ impl BarLook {
             ("ledge", &self.ledge),
             ("seal", &self.seal),
             ("seal's glow", &self.seal_glow),
+            ("plaque", &self.plaque),
+            ("Back", &self.back),
         ] {
             if let Some(file) = file
                 && !assets::exists(file)
@@ -1378,6 +1405,8 @@ impl BarLook {
             ("tile_cut", self.tile_cut),
             ("ledge_cut", self.ledge_cut),
             ("ledge_inset", self.ledge_inset),
+            ("plaque_cut", self.plaque_cut),
+            ("plaque_inset", self.plaque_inset),
         ] {
             if cut.iter().any(|c| !c.is_finite() || *c < 0.0) {
                 out.push(format!("action_panel: a {what} below nothing"));
@@ -1396,6 +1425,13 @@ impl BarLook {
                 Self::CREST_RISE_MOST
             ));
         }
+        if let Some(ink) = self.plaque_ink
+            && ink.iter().any(|c| !(0.0..=1.0).contains(c))
+        {
+            out.push(format!(
+                "action_panel: a plaque_ink of {ink:?} (each from 0 to 1)"
+            ));
+        }
         out
     }
 
@@ -1412,6 +1448,8 @@ impl BarLook {
             &mut self.ledge,
             &mut self.seal,
             &mut self.seal_glow,
+            &mut self.plaque,
+            &mut self.back,
         ]
         .into_iter()
         .flatten()

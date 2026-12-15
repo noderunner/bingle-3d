@@ -3135,6 +3135,41 @@ tabs out and draws what is in them (`status_board/tabs.rs`, `chat_page.rs`, `his
   call); the tabs in a headset other than as the board is there (on the screen across the
   table, unseen during a game).
 
+### No card on the left while a game is played (2026-12-14)
+
+The maintainer asked for the card on the left (the game's panel: what the seat on impulse is
+asked, the buttons, chat, voice, history) to go, now that the status board and the bar show what
+it did. For a game whose look has a status board, it stands aside while the game is played
+(`game_panel::Aside`); every other game keeps it as it was.
+
+- **Its parts have homes**: the seats are the status board's, as are chat, voice and the
+  moves' history (its tabs); resigning and the way back to the games are the escape menu's.
+  What the card said and offered of a turn is the action panel's: a tile for every choice it
+  would have offered, *Back* (a tile standing apart before the seal; Backspace and a
+  right-click still take back) and *Try again*, and its words on a **plaque over the bar**
+  (`action_panel/plaque.rs`): a problem with the move, what is asked, the move so far, what an
+  action chosen asks next. A look may draw it in its own art (`plaque`, cut in nine, and
+  `back`, format 49), else it is a plain dark box.
+- **Another seat's turn is said too**, on the same plaque, quieter (dimmer and colder, the
+  seat's dot in its paint before its label): the bar is where the eye goes for what the game
+  waits on. A spectator has the plaque alone at the bottom.
+- **The card comes back outside play**: while the game opens, in its lobby (its seats and
+  bots), at its end (the result, and *Play again*, *New game* or *Watch another*) and when the
+  server cannot be reached (only the way back): none of those has another home, and none is
+  play. What has a home on the board's tabs stays there then too: the card has no *Show
+  again*, *Since your move* or voice chat for such a game.
+- **The board is framed in the room the panels leave, by a shifted lens**: with nothing at the
+  left, the camera's room reaches the window's left edge, and the board is drawn in the middle
+  of the room between it and the status board, above the bar and a plaque of one line
+  (`camera::Floor`), by shifting the camera's lens (a `SubCameraView`). Moving the camera
+  sideways instead would shear the board's sides, and turn it about a point off the board.
+  What the bottom covers is reckoned from the window alone, so the board does not move as the
+  plaque grows a line or a row of choices opens: a second line may come over the board's near
+  margin.
+- **Not done**: shadows' cascades are still fitted to the unshifted view (Bevy fits them to the
+  projection alone): a shadow at the very edge of the room might be fitted coarser; nothing
+  shows it.
+
 ### After that
 
 - The rest of a game: clocks, undo and take-back requests, draw offers, replay by itself and analysis;

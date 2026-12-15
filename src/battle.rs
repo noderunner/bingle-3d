@@ -426,8 +426,8 @@ fn spawn_card(mut commands: Commands) {
         Node {
             display: Display::None,
             position_type: PositionType::Absolute,
-            left: px(strip_edges(default()).0),
-            right: px(strip_edges(default()).1),
+            left: px(strip_edges(default(), false).0),
+            right: px(strip_edges(default(), false).1),
             top: px(game_panel::MARGIN),
             justify_content: JustifyContent::Center,
             ..default()
@@ -439,22 +439,35 @@ fn spawn_card(mut commands: Commands) {
 /// right column), so the card is centred in the room they leave and runs under neither.
 fn keep_in_room(
     room: Option<Res<crate::camera::Room>>,
+    aside: Option<Res<game_panel::Aside>>,
     mut strip: Query<&mut Node, With<CardStrip>>,
 ) {
-    let Some(room) = room.filter(|r| r.is_changed()) else {
+    let Some(room) = room else {
         return;
     };
+    let aside = aside.is_some_and(|a| a.0);
+    let (left, right) = strip_edges(*room, aside);
     for mut node in &mut strip {
-        let (left, right) = strip_edges(*room);
-        node.left = px(left);
-        node.right = px(right);
+        let (left, right) = (px(left), px(right));
+        if node.left != left {
+            node.left = left;
+        }
+        if node.right != right {
+            node.right = right;
+        }
     }
 }
 
 /// How far in from the window's left and right edges the card's strip runs: clear of the game's
-/// panel, and of what the room says covers either side.
-fn strip_edges(room: crate::camera::Room) -> (f32, f32) {
-    let left = room.left.max(game_panel::MARGIN + game_panel::WIDTH) + game_panel::MARGIN;
+/// panel but while it stands aside (`game_panel::Aside`), and of what the room says covers
+/// either side.
+fn strip_edges(room: crate::camera::Room, aside: bool) -> (f32, f32) {
+    let card = if aside {
+        0.0
+    } else {
+        game_panel::MARGIN + game_panel::WIDTH
+    };
+    let left = room.left.max(card) + game_panel::MARGIN;
     (left, room.right + game_panel::MARGIN)
 }
 
@@ -1121,7 +1134,7 @@ mod tests {
     /// the room says covers the right.
     #[test]
     fn the_cards_strip_keeps_out_from_under_a_status_board() {
-        let plain = strip_edges(crate::camera::Room::default());
+        let plain = strip_edges(crate::camera::Room::default(), false);
         assert_eq!(
             plain,
             (
@@ -1133,7 +1146,19 @@ mod tests {
             left: game_panel::MARGIN + game_panel::WIDTH,
             right: 312.0,
         };
-        assert_eq!(strip_edges(room), (plain.0, 312.0 + game_panel::MARGIN));
+        assert_eq!(
+            strip_edges(room, false),
+            (plain.0, 312.0 + game_panel::MARGIN)
+        );
+        // The game's panel aside, the room reaches the window's left edge: so does the strip.
+        let room = crate::camera::Room {
+            left: 0.0,
+            right: 312.0,
+        };
+        assert_eq!(
+            strip_edges(room, true),
+            (game_panel::MARGIN, 312.0 + game_panel::MARGIN)
+        );
     }
 
     #[test]
