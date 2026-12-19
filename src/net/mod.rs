@@ -310,6 +310,8 @@ pub enum Request {
     Setup { game_def_id: String },
     /// A game as the rules see it, for the picture on its card (`card_pictures.rs`).
     GameInfo { game_def_id: String },
+    /// A game's book of reference, from the file of its assets its look names (`codex.rs`).
+    Codex { game_def_id: String, file: String },
     /// Sign in to an account: the handle and the password.
     SignIn { handle: String, password: String },
     /// The second step of signing in, with what the first answered.
@@ -597,6 +599,11 @@ enum Reply {
     GameInfo {
         game_def_id: String,
         result: Result<Box<GameInfo>, Problem>,
+    },
+    Codex {
+        game_def_id: String,
+        file: String,
+        result: Result<Box<crate::codex::Codex>, Problem>,
     },
     SignIn(Result<SignIn, Problem>),
     /// A setup file's sign-in code was tried. `notice` is what the player should know of the
@@ -1412,6 +1419,11 @@ fn handle(
             result: session.game_def(&game_def_id).map(Box::new),
             game_def_id,
         }),
+        Request::Codex { game_def_id, file } => Some(Reply::Codex {
+            result: session.codex(&game_def_id, &file).map(Box::new),
+            game_def_id,
+            file,
+        }),
         Request::SignIn { handle, password } => {
             Some(Reply::SignIn(session.sign_in(&handle, &password)))
         }
@@ -1797,12 +1809,13 @@ fn show_the_rest(
 }
 
 // A system: each resource it fills is a parameter.
-/// What a reply may change of the looks: a look the server offers, and the pictures on the
-/// games' cards.
+/// What a reply may change of the looks: a look the server offers, the pictures on the games'
+/// cards, and the book of the game watched.
 type Looks<'w> = (
     Option<ResMut<'w, Downloads>>,
     Option<Res<'w, crate::appearance::Appearances>>,
     Option<ResMut<'w, crate::card_pictures::Samples>>,
+    Option<ResMut<'w, crate::codex::Library>>,
 );
 
 /// What stands beside a game: *Show again*, its chat, and looking back.
@@ -1874,7 +1887,7 @@ pub fn poll_network(
     mut call: ResMut<DirectCalling>,
     mut voice: ResMut<VoiceChat>,
     (screen, mut login, mut link): Screens,
-    (mut downloads, appearances, mut samples): Looks,
+    (mut downloads, appearances, mut samples, mut library): Looks,
     mut update: Option<ResMut<crate::update::panel::UpdateState>>,
     (mut paced, pace): (Option<ResMut<Paced>>, Option<Res<MovePace>>),
     (mut again, mut chat, mut back): Beside,
@@ -2075,6 +2088,15 @@ pub fn poll_network(
             }) => {
                 if let Some(samples) = samples.as_mut() {
                     samples.answered(game_def_id, result.map(|info| *info));
+                }
+            }
+            Ok(Reply::Codex {
+                game_def_id,
+                file,
+                result,
+            }) => {
+                if let Some(library) = library.as_mut() {
+                    library.arrived(game_def_id, file, result);
                 }
             }
             Ok(Reply::Setup {

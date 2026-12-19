@@ -148,6 +148,11 @@ impl SeatCards {
             .map(|(_, s)| *s)
     }
 
+    /// Closes whichever is open.
+    pub(crate) fn close(&mut self) {
+        self.open = None;
+    }
+
     /// Opens a seat's card, closing any other, or closes it if it is open.
     pub(crate) fn toggle(&mut self, room: &str, seat: u32) {
         self.open = if self.is_open(room, seat) {

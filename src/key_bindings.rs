@@ -175,7 +175,7 @@ pub const GROUPS: &[Group] = &[
         bindings: &[
             keys(
                 "Esc",
-                "This menu, and back a page; first, let go of a field or leave a past move",
+                "This menu, and back a page; first, let go of a field, a past move or a seat's card",
                 &[KeyCode::Escape],
             ),
             keys("F5", "Connect to the server again", &[KeyCode::F5]),

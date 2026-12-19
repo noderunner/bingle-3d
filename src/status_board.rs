@@ -3,7 +3,7 @@
 //! right (`side.rs`), the chat and the moves its tabs (below), and the game's panel
 //! on the left then leaves its seats' lines out (`shows`): it keeps what the turn asks, the
 //! choices and the buttons. The board has none: a click on a plaque opens the seat's card beside
-//! it (`game_panel::seat_card`), and the pointer over a value says it on the card of words.
+//! it (`card.rs`), and the pointer over a value says it on the card of words.
 //!
 //! **The server says what things are and the look how they look; the client decides how they
 //! are laid out and how they move** (Bingle's ADR 0124). The view's counters by the ids the look
@@ -70,6 +70,8 @@ use crate::side::SideColumn;
 use crate::table::{Said, Table};
 use crate::words_card::{Run, Saying, Words};
 
+pub(crate) mod card;
+mod card_sheet;
 pub(crate) mod chat_page;
 pub(crate) mod history_page;
 mod tabs;
@@ -107,7 +109,6 @@ impl Plugin for StatusBoardSystems {
                     widen_column,
                     leave_room,
                     (pop_figures, rise_deltas, slide_meters, breathe, light, dim),
-                    place_card,
                     tick_clocks,
                 )
                     .chain()
@@ -116,6 +117,7 @@ impl Plugin for StatusBoardSystems {
             .add_systems(Update, say.in_set(crate::words_card::Say))
             .add_systems(PostUpdate, stand_at_foot.after(bevy::ui::UiSystems::Layout));
         tabs::add_systems(app);
+        card::add_systems(app);
         chat_page::add_systems(app);
         history_page::add_systems(app);
     }
@@ -200,7 +202,7 @@ pub struct Plaque {
     pub player: Option<String>,
     /// The seat this client plays (one of them, where it plays several).
     pub yours: bool,
-    /// It has a card (the view's details too large for a line): a click on its plaque opens it.
+    /// It has a card (`has_card`): a click on its plaque opens it.
     pub card: bool,
     /// The game waits for it.
     pub on_impulse: bool,
@@ -371,7 +373,7 @@ pub fn sheet(
                 label: def.label.clone(),
                 player: sitting(table, seat),
                 yours: table.game.seats.iter().any(|s| s.seat == seat && s.yours),
-                card: !crate::game_panel::card_details(table, seat).is_empty(),
+                card: has_card(table, status, seat),
                 on_impulse: !finished
                     && table.state.status == "active"
                     && table.state.impulse_seat == Some(seat),
@@ -917,10 +919,6 @@ impl Shape {
 #[derive(Component)]
 pub struct StatusBoard;
 
-/// A seat's card, opened from its plaque, beside the board.
-#[derive(Component)]
-struct CardSpot;
-
 /// The pictures of the board, by file, each loaded once.
 #[derive(Resource, Debug, Default)]
 struct Pictures(HashMap<String, Handle<Image>>);
@@ -1067,6 +1065,8 @@ fn spawn_board(mut commands: Commands, column: Option<Single<Entity, With<SideCo
                 display: Display::None,
                 flex_direction: FlexDirection::Column,
                 flex_shrink: 0.0,
+                // Where the column is wider than it: a seat's card is laid beside it (`card.rs`).
+                align_self: AlignSelf::FlexEnd,
                 width: px(WIDTH),
                 padding: UiRect::all(px(PAD)),
                 ..default()
@@ -1076,25 +1076,6 @@ fn spawn_board(mut commands: Commands, column: Option<Single<Entity, With<SideCo
     if let Some(column) = column {
         commands.entity(*column).insert_children(0, &[board]);
     }
-    commands.spawn((
-        Name::new("Seat card beside the status board"),
-        CardSpot,
-        crate::login::MainOnly,
-        Node {
-            display: Display::None,
-            position_type: PositionType::Absolute,
-            width: px(300),
-            flex_direction: FlexDirection::Column,
-            padding: UiRect::all(px(12)),
-            row_gap: px(6),
-            border_radius: BorderRadius::all(px(10)),
-            overflow: Overflow::scroll_y(),
-            ..default()
-        },
-        bevy::ui_widgets::ScrollArea,
-        BackgroundColor(colors::PANEL),
-        GlobalZIndex(30),
-    ));
 }
 
 /// Reads what the board shows from the table, and how it fits the window.
@@ -2973,108 +2954,26 @@ fn leave_room(
     }
 }
 
+/// Whether a seat has a card to open (`card.rs`): the look names the game's book of reference,
+/// or the view has details of the seat.
+fn has_card(table: &Table, look: &StatusLook, seat: u32) -> bool {
+    look.card.codex.is_some() || !crate::game_panel::card_details(table, seat).is_empty()
+}
+
 /// A click on a plaque opens its seat's card, or closes it.
 fn open_card(
     activate: On<Activate>,
     plaques: Query<&PlaqueOf>,
-    watch: Res<WatchStatus>,
+    (watch, board): (Res<WatchStatus>, Res<Board>),
     mut cards: ResMut<SeatCards>,
 ) {
     let (Ok(of), Some(table)) = (plaques.get(activate.entity), watch.table.as_ref()) else {
         return;
     };
-    if !crate::game_panel::card_details(table, of.0).is_empty() {
+    let plaque = board.sheet.as_ref();
+    if plaque.is_some_and(|s| s.plaques.iter().any(|p| p.seat == of.0 && p.card)) {
         cards.toggle(&table.room_code, of.0);
     }
-}
-
-/// What a seat's card is lettered and pictured with.
-type CardMakings<'w> = (
-    Option<Res<'w, UiFonts>>,
-    Option<Res<'w, Appearances>>,
-    Option<Res<'w, AssetServer>>,
-);
-
-/// The seat's card opened from its plaque, beside the board at the plaque's height, while the
-/// seats' tab shows: drawn again when the card or the game changes.
-#[allow(clippy::too_many_arguments)]
-fn place_card(
-    mut commands: Commands,
-    watch: Res<WatchStatus>,
-    (cards, tabs): (Res<SeatCards>, Res<Tabs>),
-    board: Res<Board>,
-    (fonts, appearances, server): CardMakings,
-    mut pictures: ResMut<Pictures>,
-    spot: Option<Single<(Entity, &mut Node), With<CardSpot>>>,
-    plaques: Query<(&PlaqueOf, &ComputedNode, &UiGlobalTransform)>,
-    windows: Query<&Window, With<PrimaryWindow>>,
-) {
-    let Some(spot) = spot else {
-        return;
-    };
-    let (entity, mut node) = spot.into_inner();
-    let open = watch
-        .table
-        .as_ref()
-        .filter(|_| board.sheet.is_some() && tabs.chosen == Tab::Seats)
-        .and_then(|t| {
-            let seat = cards.open_in(&t.room_code)?;
-            let card = crate::game_panel::card_details(t, seat);
-            (!card.is_empty()).then_some((t, seat, card))
-        });
-    let Some((table, seat, card)) = open else {
-        if node.display != Display::None {
-            node.display = Display::None;
-            commands.entity(entity).despawn_related::<Children>();
-        }
-        return;
-    };
-    // Beside the board, level with the plaque.
-    let width = WIDTH * board.fit.scale;
-    let window = windows
-        .single()
-        .map_or(Vec2::new(1920.0, 1080.0), |w| w.size());
-    let top = plaques
-        .iter()
-        .find(|(of, _, _)| of.0 == seat)
-        .map(|(_, computed, at)| {
-            let half = computed.size().y * computed.inverse_scale_factor() / 2.0;
-            at.translation.y * computed.inverse_scale_factor() - half
-        })
-        .unwrap_or(COLUMN_TOP);
-    let right = px(16.0 + width + 10.0);
-    if node.right != right {
-        node.right = right;
-    }
-    let top = px(top.clamp(COLUMN_TOP, (window.y - 200.0).max(COLUMN_TOP)));
-    if node.top != top {
-        node.top = top;
-    }
-    let max_height = px((window.y - COLUMN_TOP - 40.0).max(120.0));
-    if node.max_height != max_height {
-        node.max_height = max_height;
-    }
-    let drawn = node.display == Display::Flex;
-    if drawn && !cards.is_changed() && !watch.is_changed() {
-        return;
-    }
-    node.display = Display::Flex;
-    let (Some(fonts), Some(appearances)) = (fonts, appearances) else {
-        return;
-    };
-    let server = server.as_deref();
-    let mut picture = |file: &str| pictures.get(server, file);
-    commands
-        .entity(entity)
-        .despawn_related::<Children>()
-        .with_children(|p| {
-            p.spawn(crate::browser::line(
-                fonts.semibold(15.0),
-                colors::TEXT,
-                &table.seat_label(seat),
-            ));
-            crate::game_panel::seat_card(p, &fonts, table, &appearances, &card, 0.0, &mut picture);
-        });
 }
 
 /// The card of words for what the pointer is over: a value's label, figure and most, and the
@@ -3086,7 +2985,6 @@ fn say(
     globals: Query<(&GlobalSpot, &Hovered)>,
     portraits: Query<(&PortraitOf, &Hovered)>,
     plaques: Query<(&PlaqueOf, &Hovered)>,
-    watch: Res<WatchStatus>,
     mut saying: ResMut<Saying>,
 ) {
     let Some(sheet) = &board.sheet else {
@@ -3141,16 +3039,12 @@ fn say(
     if let Some((of, _)) = plaques.iter().find(|(_, h)| h.get())
         && let Some(p) = plaque(of.0)
     {
-        let card = watch
-            .table
-            .as_ref()
-            .is_some_and(|t| !crate::game_panel::card_details(t, p.seat).is_empty());
         saying.0 = Some(Words {
             heading: vec![Run {
                 dot: Some(p.paint),
                 words: whose(p),
             }],
-            meaning: if card {
+            meaning: if p.card {
                 "Click to show its card.".into()
             } else {
                 String::new()
@@ -3315,6 +3209,21 @@ mod tests {
             look.status.as_ref().unwrap(),
             appearances,
         )
+    }
+
+    /// Where the column is wider than the board (it is never narrower than `side::WIDTH`, and a
+    /// board in a low window is drawn small), the board is at its right edge: a seat's card is
+    /// laid beside the board by that (`card::stands`), and would cover its plaques otherwise.
+    #[test]
+    fn a_small_board_keeps_to_its_columns_right_edge() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins);
+        app.world_mut().spawn((SideColumn, Node::default()));
+        app.add_systems(Startup, spawn_board);
+        app.update();
+        let mut boards = app.world_mut().query_filtered::<&Node, With<StatusBoard>>();
+        let node = boards.single(app.world()).unwrap();
+        assert_eq!(node.align_self, AlignSelf::FlexEnd);
     }
 
     /// Each seat in the order they sit, who sits there, whose impulse it is and who is first,

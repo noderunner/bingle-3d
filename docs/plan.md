@@ -3251,6 +3251,49 @@ Pictures of a game of five seats with a status board and an action bar, at 1280Ã
   the last six, headed "the last 6 of 9". At a table of two, where *Show again* counts none, it
   tells the other's moves since the player's turn, as it did.
 
+### A seat's card as the reference of its faction (2026-12-19)
+
+The maintainer asked for the card a click on a seat's plaque opens to be made again in the status
+board's art, and to hold everything a player would need to know of that seat's faction: each piece
+with its cost, its strength, its rules and the books that change it, each book with its rule and
+what the rulebook has settled about it, and so on. It had listed the seat's details as lines.
+
+- **The words are the game's, in one file: its codex** (`src/codex.rs`, [docs/codex.md](codex.md)).
+  A file of the game's assets on its server, read once as the game is opened, that says what every
+  piece, book, task and ability is and does, what is settled about it with the page of the
+  rulebook, and advice; and how they hang together. What moves stays in the position (which books
+  a seat has, what a piece costs now, who holds whom), and the codex says under which keys. So the
+  client has no rules text and knows no game's words (Bingle's ADR 0124), and any game may have
+  one. *Not taken*: the words in the view (some 200 KB sent with every position, mostly the same)
+  and in the look (the look says how things look, and a rule belongs beside the code that plays it).
+- **The card stays, its pages open beside it.** The card is the seat's whole faction at once: its
+  ability, a tile for each piece (cost, strength, a pip for each there is), its books, bound shut
+  until it has them, its tasks, its captives, and ways on to the rest. A click on any of them slides
+  a leaf out from under the card with the page of that thing, which leads on to others, *Back* the
+  way one came. Opening a page over the card was tried first and lost: a player compares (which
+  book changes this piece, who else has one) and was for ever going back.
+- **What the rulebook settles folds under the page** (*Rulings & errata*, how many there are on its
+  bar), so that a rule is read first and argued after; every ruling of a faction together is a page
+  of its own, the things it can have in this game first. Each says where the rulebook says it, and,
+  where this game plays it another way, that (`here`): a reference that is wrong about the game it
+  stands beside is worse than none.
+- **The position widens it.** A seat that takes on a piece, a book or a captive of anybody's has it
+  on its card, with its page; what nobody has yet is a page of its own, a kind at a time, with what
+  it costs to have; and the map being played has a page with a picture of the look's own across it
+  and the position's lists first (what lies where now).
+- **It is drawn in the look's art** (`[status.card]`, format 51), lettered as the board is, its
+  heading the plaque grown large; a look with none of it has a plain card, and a game with no codex
+  its seats' details, as before. The card of words beside the pointer is on the look's plate too
+  (`words_card::WordsPlate`).
+- **Its size follows the window's height** as the board's does and never goes under the panels along
+  the bottom; where a window is too narrow for both, the leaf lies over the card. It is drawn again
+  only when what it says changes, and keeps where it was scrolled to.
+- **Esc closes it a step at a time** (the leaf, then the card) before it opens the menu.
+- **Not done**: a search over the codex; the codex anywhere but on a seat's card (the action panel's
+  card of words could lead to a page); a game without a status board, whose panel keeps its plain
+  card; a headset, where the card is with the board on the screen across the table, unseen during
+  a game.
+
 ### After that
 
 - The rest of a game: clocks, undo and take-back requests, draw offers, replay by itself and analysis;

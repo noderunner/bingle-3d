@@ -42,6 +42,7 @@ use super::server_url::{Scheme, ServerUrl, query_value};
 use super::socket::{self, Role, Socket};
 use super::tls::{Fingerprint, TlsConnector, Trust};
 use super::{FriendCall, GameQuery, GameSettings, LobbyCall, TimeControl};
+use crate::codex::Codex;
 use crate::config::Store;
 use crate::moves::MoveRecord;
 
@@ -992,6 +993,26 @@ impl Session {
         Ok(info)
     }
 
+    /// `GET /api/game-defs/{id}/assets/{file}`: a game's book of reference (`codex.rs`), a file of
+    /// the game's guide. Anyone who can reach the server may read those, so nobody is named.
+    pub fn codex(&self, game_def_id: &str, file: &str) -> Result<Codex, Problem> {
+        let url = self.url.clone().map_err(Problem::BadAddress)?;
+        let path = asset_path(game_def_id, file);
+        let mut response = self.answer(&url, "GET", &path, None, None)?;
+        let odd = |e: String| {
+            Problem::NotBingle(format!("{url} sent no codex this client can read: {e}."))
+        };
+        // One byte over the most there may be, to tell a book that is too long from one that
+        // ends there.
+        let bytes = response
+            .body_mut()
+            .with_config()
+            .limit(crate::codex::MOST_BYTES + 1)
+            .read_to_vec()
+            .map_err(|e| odd(e.to_string()))?;
+        Codex::read(&bytes).map_err(odd)
+    }
+
     /// The origin of the server in use (`https://host:port`): what a downloaded look's index is
     /// kept under, since another server's game of the same id is another game.
     pub fn origin(&self) -> Option<String> {
@@ -1567,6 +1588,24 @@ impl Session {
         key: Option<&str>,
         body: Option<&serde_json::Value>,
     ) -> Result<T, Problem> {
+        let mut response = self.answer(url, method, path, key, body)?;
+        response.body_mut().read_json::<T>().map_err(|e| {
+            Problem::NotBingle(format!(
+                "{url} answered {method} {path}, but not as Bingle does ({e})."
+            ))
+        })
+    }
+
+    /// The server's answer to a call, its body still to read: anything but an answer of success
+    /// is a problem, said in the server's own words where it has some.
+    fn answer(
+        &self,
+        url: &ServerUrl,
+        method: &str,
+        path: &str,
+        key: Option<&str>,
+        body: Option<&serde_json::Value>,
+    ) -> Result<ureq::http::Response<ureq::Body>, Problem> {
         let target = url.join(path);
         let auth = key.map(|k| format!("Bearer {k}"));
         let result = match method {
@@ -1601,11 +1640,7 @@ impl Session {
         let mut response = result.map_err(|e| self.transport_problem(url, e))?;
         let status = response.status().as_u16();
         if (200..300).contains(&status) {
-            return response.body_mut().read_json::<T>().map_err(|e| {
-                Problem::NotBingle(format!(
-                    "{url} answered {method} {path}, but not as Bingle does ({e})."
-                ))
-            });
+            return Ok(response);
         }
         if (300..400).contains(&status) {
             let to = response
@@ -1855,6 +1890,19 @@ pub fn client_path(game_def_id: &str, file: Option<&str>) -> String {
         ),
         None => index,
     }
+}
+
+/// The path of a file of a game's assets. Its parts are held to what any system can name a file
+/// by where a look names one (`downloads::check::named`).
+pub fn asset_path(game_def_id: &str, file: &str) -> String {
+    format!(
+        "/api/game-defs/{}/assets/{}",
+        query_value(game_def_id),
+        file.split('/')
+            .map(query_value)
+            .collect::<Vec<_>>()
+            .join("/")
+    )
 }
 
 /// `GET /api/games` for `query`, with as many games as the server lists at once.

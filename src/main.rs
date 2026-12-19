@@ -30,6 +30,7 @@ mod chess_clock;
 mod choice_grid;
 mod cli;
 mod clock;
+mod codex;
 mod config;
 mod coordinates;
 mod counts;
@@ -334,6 +335,7 @@ fn main() -> AppExit {
         })
         // The looks a server offers, fetched as the games are listed and opened.
         .add_plugins(downloads::DownloadsPlugin)
+        .insert_resource(status_board::card::OpenAtStart(opts.card.clone()))
         .insert_resource(camera::StartView(
             opts.view
                 .as_deref()
@@ -496,6 +498,7 @@ fn main() -> AppExit {
         limited: opts.last_frame().is_some(),
     });
     app.add_plugins(status_board::StatusBoardPlugin);
+    app.add_plugins(codex::CodexPlugin);
     app.add_plugins(frame_pace::FramePacePlugin {
         max_fps: opts.max_fps,
         vr_refresh_rate: opts.vr_refresh_rate,
