@@ -2,7 +2,9 @@
 //! that. One card, said by whoever knows what the pointer is over: a system in [`Say`] puts its
 //! words in [`Saying`] each frame they are to be shown (`choice_grid.rs`, `piece_words.rs`). It
 //! is words only: it is never picked, so clicks and the wheel go through it to the table.
-//! `card_at` is where it goes, with no Bevy systems in it.
+//! `card_at` is where it goes, with no Bevy systems in it. While a game is watched whose look has
+//! a plate for it (`WordsPlate`, which the status board fills), it is drawn on that, lettered as
+//! the board is.
 
 use bevy::picking::Pickable;
 use bevy::prelude::*;
@@ -11,15 +13,17 @@ use bevy::window::PrimaryWindow;
 use crate::browser::{colors, seat_dot};
 use crate::cursor::Sense;
 use crate::fonts::UiFonts;
+use crate::panel_art::{BONE, GOLD, sliced};
 
 pub struct WordsCardPlugin;
 
 impl Plugin for WordsCardPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Saying>()
+            .init_resource::<WordsPlate>()
             .configure_sets(Update, Say.after(Sense))
             .add_systems(Startup, spawn_card)
-            .add_systems(Update, (hush.before(Say), show.after(Say)));
+            .add_systems(Update, (hush.before(Say), (dress, show).chain().after(Say)));
     }
 }
 
@@ -54,11 +58,29 @@ impl Words {
             note: String::new(),
         }
     }
+
+    /// There is nothing in it to show.
+    pub fn is_empty(&self) -> bool {
+        self.heading.iter().all(|run| run.words.is_empty())
+            && self.meaning.is_empty()
+            && self.note.is_empty()
+    }
 }
 
 /// What is said this frame: nothing, unless a system in [`Say`] says it.
 #[derive(Resource, Debug, Default, PartialEq)]
 pub struct Saying(pub Option<Words>);
+
+/// The look's plate the card is drawn on: a picture of the look's, and where it is cut in nine.
+/// Without one the card is plain.
+#[derive(Resource, Debug, Default, PartialEq)]
+pub struct WordsPlate(pub Option<Plate>);
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Plate {
+    pub image: Handle<Image>,
+    pub cut: [f32; 4],
+}
 
 fn hush(mut saying: ResMut<Saying>) {
     saying.bypass_change_detection().0 = None;
@@ -142,6 +164,40 @@ fn spawn_card(mut commands: Commands, fonts: Option<Res<UiFonts>>) {
     ));
 }
 
+/// Draws the card on the look's plate as there is one, and plain again without.
+fn dress(
+    mut commands: Commands,
+    plate: Res<WordsPlate>,
+    fonts: Option<Res<UiFonts>>,
+    card: Query<Entity, With<WordsCard>>,
+    mut meanings: Query<&mut TextColor, With<Meaning>>,
+) {
+    let (true, Ok(card), Some(_)) = (plate.is_changed(), card.single(), fonts) else {
+        return;
+    };
+    let mut card = commands.entity(card);
+    let words = match &plate.0 {
+        Some(plate) => {
+            card.insert((
+                sliced(plate.image.clone(), plate.cut, 1.0, Color::WHITE),
+                BackgroundColor(Color::NONE),
+                BorderColor::all(Color::NONE),
+            ));
+            BONE
+        }
+        None => {
+            card.remove::<ImageNode>().insert((
+                BackgroundColor(colors::PANEL),
+                BorderColor::all(colors::BORDER),
+            ));
+            colors::TEXT
+        }
+    };
+    for mut color in &mut meanings {
+        color.0 = words;
+    }
+}
+
 /// Where the card's top left corner goes for a pointer at `pointer` in a window of `window`
 /// logical pixels: below and to the right of the pointer, or on its other side where that
 /// would leave the window.
@@ -170,7 +226,7 @@ type LineParts = (&'static mut Text, &'static mut Node, Has<Note>);
 #[allow(clippy::too_many_arguments)]
 fn show(
     mut commands: Commands,
-    saying: Res<Saying>,
+    (saying, plate): (Res<Saying>, Res<WordsPlate>),
     fonts: Option<Res<UiFonts>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     mut card: Query<(&mut Node, &ComputedNode), TheCard>,
@@ -181,6 +237,10 @@ fn show(
     let Ok((mut node, laid)) = card.single_mut() else {
         return;
     };
+    // On another plate even the same heading is lettered again.
+    if plate.is_changed() {
+        headed.clear();
+    }
     let pointer = windows
         .single()
         .ok()
@@ -194,6 +254,10 @@ fn show(
     if *headed != said.heading
         && let Ok(heading) = headings.single()
     {
+        let (face, color) = match plate.0 {
+            Some(_) => (fonts.serif(15.0), GOLD),
+            None => (fonts.semibold(15.0), colors::TEXT),
+        };
         headed.clone_from(&said.heading);
         commands.entity(heading).despawn_children();
         for run in said.heading.iter().filter(|r| !r.words.is_empty()) {
@@ -214,8 +278,8 @@ fn show(
             }
             commands.spawn((
                 Text::new(run.words.clone()),
-                fonts.semibold(15.0),
-                TextColor(colors::TEXT),
+                face.clone(),
+                TextColor(color),
                 Pickable::IGNORE,
                 ChildOf(piece),
             ));
@@ -326,6 +390,56 @@ mod tests {
         app.world_mut().resource_mut::<Said>().0 = None;
         app.update();
         assert_eq!(shown(&mut app).display, Display::None);
+    }
+
+    /// While a look has a plate for it the card is drawn on that, its heading lettered as the
+    /// board is, the same heading again; and plain once the game is left.
+    #[test]
+    fn the_card_is_drawn_on_the_looks_plate() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, WordsCardPlugin))
+            .insert_resource(UiFonts::for_test())
+            .add_systems(
+                Update,
+                (|mut saying: ResMut<Saying>| {
+                    saying.0 = Some(Words::plain("Ember".into(), "Leaps.".into()));
+                })
+                .in_set(Say),
+            );
+        let mut window = Window::default();
+        window.set_cursor_position(Some(Vec2::new(200.0, 100.0)));
+        app.world_mut().spawn((window, PrimaryWindow));
+        app.update();
+        app.update();
+        let drawn = |app: &mut App| {
+            app.update();
+            let world = app.world_mut();
+            let mut cards =
+                world.query_filtered::<(Option<&ImageNode>, &BackgroundColor), With<WordsCard>>();
+            let (plate, ground) = cards.single(world).unwrap();
+            let on = (plate.is_some(), ground.0);
+            let mut texts = world.query::<(&Text, &TextColor)>();
+            let heading: Vec<Color> = texts
+                .iter(world)
+                .filter(|(t, _)| t.0 == "Ember")
+                .map(|(_, c)| c.0)
+                .collect();
+            (on, heading)
+        };
+        assert_eq!(
+            drawn(&mut app),
+            ((false, colors::PANEL), vec![colors::TEXT])
+        );
+        app.world_mut().resource_mut::<WordsPlate>().0 = Some(Plate {
+            image: Handle::default(),
+            cut: [4.0; 4],
+        });
+        assert_eq!(drawn(&mut app), ((true, Color::NONE), vec![GOLD]));
+        app.world_mut().resource_mut::<WordsPlate>().0 = None;
+        assert_eq!(
+            drawn(&mut app),
+            ((false, colors::PANEL), vec![colors::TEXT])
+        );
     }
 
     #[derive(Resource, Default)]

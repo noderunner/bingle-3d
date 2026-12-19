@@ -167,7 +167,10 @@
 //!   `chat`: the `field` a message is written in, its `send`, the voice chat's head (`voice`)
 //!   and its buttons, and the ring round somebody who `speaking`; `history`: a move's `row`,
 //!   the row looked at, the steps `first`, `back`, `next` and `live`, and *Show again*'s
-//!   `again` and `stop`).
+//!   `again` and `stop`). A seat's card (format 51, `card`): the game's book of reference it is
+//!   drawn from (`codex`, docs/codex.md), and its pictures, for each piece, book, task and page
+//!   of it; `card.pictures` are the entries' own, by `folio/entry` or an entry's id alone (a
+//!   topic's lies across the head of its page).
 //! - `play.lit`: the actions whose selections' positions are always lit, whether the player
 //!   lights the legal moves or not (a ring that may be removed, on a table with no board); and
 //!   `play.asked`, the positions lit whenever a click on one is all the turn can go on by (an
@@ -312,7 +315,8 @@ use crate::net::api::SeatDef;
 ///   (2026-12-14): a client that reads only 48 would refuse the keys.
 /// - 50: a piece's `stands = "front"` (2026-12-14): a client that reads only 49 would refuse the
 ///   value.
-pub const FORMAT: u32 = 50;
+/// - 51: a status board's `card` (2026-12-19): a client that reads only 50 would refuse the key.
+pub const FORMAT: u32 = 51;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -1757,6 +1761,207 @@ pub struct StatusLook {
     /// The history's page: a move's row and the steps through them (format 48).
     #[serde(default)]
     pub history: StatusHistory,
+    /// A seat's card, opened from its plaque, and the book it is drawn from (format 51).
+    #[serde(default)]
+    pub card: StatusCard,
+}
+
+/// A seat's card, opened from its plaque on a status board (`status_board/card.rs`, format 51):
+/// the game's book of reference it is drawn from, and its pictures. Its frame, its crest, its
+/// medallion and its buttons are the board's. Every picture may be left out, and something plain
+/// is drawn in its place.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StatusCard {
+    /// The game's book of reference (`codex.rs`, docs/codex.md): a file of the game's assets on
+    /// its server, by its path there. Without one, the card shows the seat's details alone.
+    pub codex: Option<String>,
+    /// Behind the card's heading, drawn over the whole of it, and over that the same in the
+    /// seat's paint, white or grey.
+    pub head: Option<String>,
+    pub head_paint: Option<String>,
+    /// The line after a part's title, drawn out to the card's edge: its two ends, each as long as
+    /// the picture is tall, keep their shape.
+    pub rule: Option<String>,
+    /// The plate behind an ability, a fact or advice, cut in nine (`plate_cut`).
+    pub plate: Option<String>,
+    #[serde(default)]
+    pub plate_cut: [f32; 4],
+    /// The frame over a piece's portrait, open in the middle and cut in nine (`tile_cut`), and
+    /// the same under the pointer and while the piece is read of.
+    pub tile: Option<String>,
+    pub tile_hover: Option<String>,
+    pub tile_chosen: Option<String>,
+    #[serde(default)]
+    pub tile_cut: [f32; 4],
+    /// Laid over a piece's portrait, under its frame, and drawn in the seat's paint, white or
+    /// grey: mist round it, a light on the ground behind it.
+    pub tile_paint: Option<String>,
+    /// A book's cover, drawn whole, 86 wide for 124 tall: bound shut until the seat has it, open
+    /// after; and over the open one the same in the seat's paint, white or grey.
+    pub cover: Option<String>,
+    pub cover_open: Option<String>,
+    pub cover_paint: Option<String>,
+    /// The slip behind a task and behind a way on to another page, cut in nine (`row_cut`), and
+    /// the same behind a task that is done.
+    pub row: Option<String>,
+    pub row_done: Option<String>,
+    #[serde(default)]
+    pub row_cut: [f32; 4],
+    /// A task's mark while it is to be done and once it is, square.
+    pub mark: Option<String>,
+    pub mark_done: Option<String>,
+    /// What a piece costs is lettered on this coin, and how strong it is beside this icon, both
+    /// square.
+    pub cost: Option<String>,
+    pub strength: Option<String>,
+    /// The page a book's rules are lettered on, cut in nine (`page_cut`), its words `page_inset`
+    /// in from its edges (left, top, right, bottom, in pixels as drawn in a window 1080 pixels
+    /// tall) and lettered in `page_ink` (sRGB; a dark ink by default).
+    pub page: Option<String>,
+    #[serde(default)]
+    pub page_cut: [f32; 4],
+    #[serde(default = "StatusCard::page_inset")]
+    pub page_inset: [f32; 4],
+    pub page_ink: Option<[f32; 3]>,
+    /// The bar the rulings unfold from, cut in nine (`fold_cut`), and the same unfolded.
+    pub fold: Option<String>,
+    pub fold_open: Option<String>,
+    #[serde(default)]
+    pub fold_cut: [f32; 4],
+    /// The same bar on the card, which opens the page of all its rulings, cut as they are.
+    pub strap: Option<String>,
+    /// The buttons that close a page and go back to the one before, square.
+    pub close: Option<String>,
+    pub back: Option<String>,
+    /// An entry's own picture by its id as the book writes it, `folio/entry`, or an entry's id
+    /// alone wherever it stands: square, a book's on its cover and a task's or an ability's beside
+    /// its name; a topic's across the head of its page, as wide as that and as tall as it is.
+    #[serde(default)]
+    pub pictures: BTreeMap<String, String>,
+}
+
+impl StatusCard {
+    fn page_inset() -> [f32; 4] {
+        [18.0, 14.0, 18.0, 14.0]
+    }
+
+    /// The paint the page's words are lettered in: the look's; else a dark ink where the page is
+    /// a picture, and bone on a plain dark plate.
+    pub fn page_ink(&self) -> Color {
+        match (self.page_ink, &self.page) {
+            (Some([r, g, b]), _) => Color::srgb(r, g, b),
+            (None, Some(_)) => Color::srgb(0.17, 0.11, 0.07),
+            (None, None) => crate::panel_art::BONE,
+        }
+    }
+
+    /// An entry's own picture, by the folio it stands in and its id there.
+    pub fn picture(&self, folio: Option<&str>, entry: &str) -> Option<&String> {
+        folio
+            .and_then(|f| self.pictures.get(&format!("{f}/{entry}")))
+            .or_else(|| self.pictures.get(entry))
+    }
+
+    /// Its pictures but the entries' own, each with what it is called in a problem.
+    fn parts(&self) -> [(&'static str, &Option<String>); 23] {
+        [
+            ("card's head", &self.head),
+            ("card's head's paint", &self.head_paint),
+            ("card's rule", &self.rule),
+            ("card's plate", &self.plate),
+            ("card's tile", &self.tile),
+            ("card's tile under the pointer", &self.tile_hover),
+            ("card's chosen tile", &self.tile_chosen),
+            ("card's tile's paint", &self.tile_paint),
+            ("card's row", &self.row),
+            ("card's row of what is done", &self.row_done),
+            ("card's cover", &self.cover),
+            ("card's open cover", &self.cover_open),
+            ("card's cover's paint", &self.cover_paint),
+            ("card's mark", &self.mark),
+            ("card's mark of what is done", &self.mark_done),
+            ("card's cost", &self.cost),
+            ("card's strength", &self.strength),
+            ("card's page", &self.page),
+            ("card's fold", &self.fold),
+            ("card's open fold", &self.fold_open),
+            ("card's strap", &self.strap),
+            ("card's close", &self.close),
+            ("card's back", &self.back),
+        ]
+    }
+
+    fn problems(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        if let Some(book) = &self.codex
+            && !crate::downloads::check::named(book)
+        {
+            out.push(format!("status: {book:?} is no path to the card's codex"));
+        }
+        for (what, cut) in [
+            ("plate_cut", self.plate_cut),
+            ("tile_cut", self.tile_cut),
+            ("page_cut", self.page_cut),
+            ("page_inset", self.page_inset),
+            ("row_cut", self.row_cut),
+            ("fold_cut", self.fold_cut),
+        ] {
+            if cut.iter().any(|c| !c.is_finite() || *c < 0.0) {
+                out.push(format!("status: the card's {what} below nothing"));
+            }
+        }
+        for (part, of, what) in [
+            (&self.head_paint, &self.head, "head"),
+            (&self.cover_paint, &self.cover_open, "open cover"),
+        ] {
+            if part.is_some() && of.is_none() {
+                out.push(format!("status: the card's {what}'s paint with no {what}"));
+            }
+        }
+        if let Some(ink) = self.page_ink
+            && ink.iter().any(|c| !(0.0..=1.0).contains(c))
+        {
+            out.push(format!(
+                "status: the card's page_ink of {ink:?} (each from 0 to 1)"
+            ));
+        }
+        out
+    }
+
+    /// Every file it names: its pictures.
+    fn files_mut(&mut self) -> Vec<&mut String> {
+        let mut out: Vec<&mut String> = [
+            &mut self.head,
+            &mut self.head_paint,
+            &mut self.rule,
+            &mut self.plate,
+            &mut self.tile,
+            &mut self.tile_hover,
+            &mut self.tile_chosen,
+            &mut self.tile_paint,
+            &mut self.row,
+            &mut self.row_done,
+            &mut self.cover,
+            &mut self.cover_open,
+            &mut self.cover_paint,
+            &mut self.mark,
+            &mut self.mark_done,
+            &mut self.cost,
+            &mut self.strength,
+            &mut self.page,
+            &mut self.fold,
+            &mut self.fold_open,
+            &mut self.strap,
+            &mut self.close,
+            &mut self.back,
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        out.extend(self.pictures.values_mut());
+        out
+    }
 }
 
 /// A status board's tabs (`status_board/tabs.rs`): a tab's plate, cut in nine (`plate_cut`),
@@ -1946,6 +2151,12 @@ impl StatusLook {
         ] {
             picture(what, file);
         }
+        for (what, file) in self.card.parts() {
+            picture(what, file);
+        }
+        for (entry, file) in &self.card.pictures {
+            picture(&format!("card's {entry}"), &Some(file.clone()));
+        }
         for (color, file) in &self.emblems {
             picture(&format!("emblem of {color}"), &Some(file.clone()));
         }
@@ -1977,6 +2188,7 @@ impl StatusLook {
                 out.push(format!("status: a {what} below nothing"));
             }
         }
+        out.extend(self.card.problems());
         if self.plaque_paint.is_some() && self.plaque.is_none() {
             out.push("status: a plaque's paint with no plaque".into());
         }
@@ -2003,6 +2215,36 @@ impl StatusLook {
                 &history.row,
             ),
             ("a stop, with no again", &history.stop, &history.again),
+            (
+                "a card's tile under the pointer, with none at rest",
+                &self.card.tile_hover,
+                &self.card.tile,
+            ),
+            (
+                "a card's chosen tile, with none at rest",
+                &self.card.tile_chosen,
+                &self.card.tile,
+            ),
+            (
+                "a card's open cover, with none shut",
+                &self.card.cover_open,
+                &self.card.cover,
+            ),
+            (
+                "a card's mark of what is done, with none to do",
+                &self.card.mark_done,
+                &self.card.mark,
+            ),
+            (
+                "a card's row of what is done, with none to do",
+                &self.card.row_done,
+                &self.card.row,
+            ),
+            (
+                "a card's open fold, with none shut",
+                &self.card.fold_open,
+                &self.card.fold,
+            ),
         ] {
             if state.is_some() && rest.is_none() {
                 out.push(format!("status: {what}"));
@@ -2103,6 +2345,7 @@ impl StatusLook {
             .into_iter()
             .flatten(),
         );
+        out.extend(self.card.files_mut());
         out.extend(self.emblems.values_mut());
         out.extend(self.globals.iter_mut().filter_map(|g| g.icon.as_mut()));
         for value in &mut self.values {
@@ -6677,6 +6920,120 @@ lane = \"x\""
                 .status
                 .is_none()
         );
+    }
+
+    /// A seat's card on a status board (format 51): the book it is drawn from and its pictures,
+    /// each one of the look's files, an entry's own by its folio or wherever it stands, and what
+    /// is wrong with one.
+    #[test]
+    fn a_seats_card_names_its_book_and_its_pictures() {
+        let mut look = Appearance::parse(
+            r#"
+            format = 51
+            games = ["g"]
+            [status.card]
+            codex = "guide/book.json"
+            head = "a"
+            head_paint = "b"
+            rule = "c"
+            plate = "d"
+            plate_cut = [24, 24, 24, 24]
+            tile = "e"
+            tile_hover = "f"
+            tile_chosen = "g"
+            tile_cut = [20, 20, 20, 20]
+            tile_paint = "v"
+            row = "w"
+            row_done = "x"
+            row_cut = [16, 16, 16, 16]
+            cover = "h"
+            cover_open = "i"
+            cover_paint = "j"
+            mark = "k"
+            mark_done = "l"
+            cost = "m"
+            strength = "n"
+            page = "o"
+            page_cut = [40, 40, 40, 40]
+            page_inset = [20, 16, 20, 16]
+            page_ink = [0.2, 0.1, 0]
+            fold = "p"
+            fold_open = "q"
+            fold_cut = [16, 16, 16, 16]
+            strap = "y"
+            close = "r"
+            back = "s"
+            [status.card.pictures]
+            "red/embers" = "t"
+            embers = "u"
+            "#,
+        )
+        .unwrap();
+        let card = &look.status.as_ref().unwrap().card;
+        assert_eq!(card.codex.as_deref(), Some("guide/book.json"));
+        assert_eq!(card.tile_cut, [20.0; 4]);
+        assert_eq!(card.page_inset, [20.0, 16.0, 20.0, 16.0]);
+        assert_eq!(card.page_ink(), Color::srgb(0.2, 0.1, 0.0));
+        // The folio's own picture first, then the entry's wherever it stands.
+        let of = |folio, entry| card.picture(folio, entry).map(String::as_str);
+        assert_eq!(of(Some("red"), "embers"), Some("t"));
+        assert_eq!(of(Some("blue"), "embers"), Some("u"));
+        assert_eq!(of(None, "embers"), Some("u"));
+        assert_eq!(of(None, "ash"), None);
+        let problems = look.problems();
+        for said in [
+            "status: no picture a for its card's head",
+            "status: no picture s for its card's back",
+            "status: no picture t for its card's red/embers",
+        ] {
+            assert!(problems.iter().any(|p| p == said), "{said}: {problems:?}");
+        }
+        let mut names: Vec<String> = look.files_mut().into_iter().map(|f| f.clone()).collect();
+        names.sort();
+        let all: Vec<String> = ('a'..='y').map(String::from).collect();
+        assert_eq!(names, all, "every picture is a file of the look's");
+
+        let wrong = Appearance::parse(
+            r#"
+            games = ["g"]
+            [status.card]
+            codex = "../keys.toml"
+            head_paint = "b"
+            tile_hover = "f"
+            tile_chosen = "g"
+            cover_open = "i"
+            row_done = "x"
+            mark_done = "l"
+            fold_open = "q"
+            page_cut = [1, -2, 1, 1]
+            page_ink = [2, 0, 0]
+            "#,
+        )
+        .unwrap();
+        let problems = wrong.problems().join("\n");
+        for said in [
+            "\"../keys.toml\" is no path to the card's codex",
+            "the card's head's paint with no head",
+            "a card's tile under the pointer, with none at rest",
+            "a card's chosen tile, with none at rest",
+            "a card's open cover, with none shut",
+            "a card's mark of what is done, with none to do",
+            "a card's row of what is done, with none to do",
+            "a card's open fold, with none shut",
+            "the card's page_cut below nothing",
+            "the card's page_ink of [2.0, 0.0, 0.0]",
+        ] {
+            assert!(problems.contains(said), "{said}: {problems}");
+        }
+        assert!(
+            Appearance::parse("games = [\"g\"]\n[status.card]\nbook = \"x\"").is_err(),
+            "a key the client does not know"
+        );
+
+        // With no picture of a page, its words are on a dark plate: light.
+        let plain = StatusCard::default();
+        assert_eq!(plain.page_ink(), crate::panel_art::BONE);
+        assert!(plain.picture(Some("red"), "embers").is_none());
     }
 
     /// A status board's tabs, its chat's page and its history's (format 48): every picture one

@@ -1485,6 +1485,15 @@ impl SeatDetail {
     }
 }
 
+/// The items of a list that name themselves by `id`, each with the whole of it.
+fn named(list: &serde_json::Value) -> Vec<(&str, &serde_json::Value)> {
+    list.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|item| Some((item["id"].as_str().filter(|id| !id.is_empty())?, item)))
+        .collect()
+}
+
 /// A place on a seat's slab, as the view says (`Position::view_sockets`): its words, whether it
 /// is done, the tablet lying in it, and the choices (actions' values) a click on it may make:
 /// whichever of them the turn offers.
@@ -1875,6 +1884,26 @@ impl Position {
             .as_array()
             .map(|all| all.iter().filter_map(serde_json::Value::as_i64).collect())
             .unwrap_or_default()
+    }
+
+    /// A word the view says of a seat under a name of its own (`ext.view.seats.<seat>.<name>`).
+    pub fn view_seat_word(&self, seat: u32, name: &str) -> Option<&str> {
+        self.ext["view"]["seats"][seat.to_string()][name].as_str()
+    }
+
+    /// The items of a list the view keeps of a seat (`ext.view.seats.<seat>.<list>`), in its
+    /// order: each an object that names itself by `id`, and the whole of it. One that does not
+    /// is left out.
+    pub fn view_seat_items(&self, seat: u32, list: &str) -> Vec<(&str, &serde_json::Value)> {
+        named(&self.ext["view"]["seats"][seat.to_string()][list])
+    }
+
+    /// The same of a list of the view's own, by the path to it (`ext.view.a.b` for `a.b`).
+    pub fn view_items(&self, path: &str) -> Vec<(&str, &serde_json::Value)> {
+        named(
+            path.split('.')
+                .fold(&self.ext["view"], |at, name| &at[name]),
+        )
     }
 
     /// Seat `seat`'s places the view lists under a name of its own

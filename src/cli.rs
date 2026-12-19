@@ -23,6 +23,9 @@ Options:
   --talk HANDLE      open the conversation with this friend there (signed in)
   --chat             open the chat of the game watched or played
   --at-ply N         open the moves of the game watched or played, at the position after N of them
+  --card SEAT[,PAGE] open this seat's card beside the status board of the game watched
+                     or played, at PAGE: an entry of the game's book of reference, by
+                     its id, or rulings
   --global-chat      open the main screen's Global Chat tab
   --call HANDLE      ring this friend once they can be rung, or answer them if they
                      are ringing (signed in)
@@ -133,6 +136,8 @@ pub struct Options {
     pub chat: bool,
     /// Show the main screen's Global Chat tab.
     pub global_chat: bool,
+    /// Open this seat's card beside the status board at start, and this page of it.
+    pub card: Option<(u32, Option<String>)>,
     /// Open the escape menu at the friends' page at start.
     pub friends: bool,
     /// Open the escape menu at this page at start.
@@ -278,6 +283,18 @@ impl Options {
                             names.join(", ")
                         )
                     })?);
+                }
+                "--card" => {
+                    let v = value("a seat")?;
+                    let (seat, page) = match v.split_once(',') {
+                        Some((seat, page)) => (seat, Some(page.trim().to_string())),
+                        None => (v.as_str(), None),
+                    };
+                    let seat = seat
+                        .trim()
+                        .parse()
+                        .map_err(|_| format!("--card: {seat:?} is no seat (SEAT or SEAT,PAGE)"))?;
+                    opts.card = Some((seat, page.filter(|p| !p.is_empty())));
                 }
                 "--chat" => opts.chat = true,
                 "--at-ply" => {
@@ -635,6 +652,12 @@ mod tests {
         );
         assert!(parse(&["--menu", "nowhere"]).is_err());
         assert!(parse(&["--chat"]).unwrap().chat);
+        assert_eq!(parse(&["--card", "2"]).unwrap().card, Some((2, None)));
+        assert_eq!(
+            parse(&["--card", "2,knight"]).unwrap().card,
+            Some((2, Some("knight".into())))
+        );
+        assert!(parse(&["--card", "north"]).is_err());
         assert_eq!(parse(&["--at-ply", "12"]).unwrap().at_ply, Some(12));
         assert!(parse(&["--at-ply", "x"]).is_err());
         assert!(parse(&["--global-chat"]).unwrap().global_chat);

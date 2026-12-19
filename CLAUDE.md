@@ -329,7 +329,7 @@ A game's own rules and its players' words keep their terms.
   `rise_span`), a meter slides: all from `WatchStatus::shown`, so at the
   table's pace and never ahead of the banners. The pointer over a value says it on the card of
   words, with the view's note (`Position::view_counter_note`); a click on a plaque opens the
-  seat's card beside the board (`game_panel::seat_card`). **Its sizes are at a window 1080
+  seat's card beside the board (below). **Its sizes are at a window 1080
   pixels tall** and follow the window's height (`fit`: compact where the seats do not fit, then
   smaller: `Lines`, `FULL` and `COMPACT`; values closer and their icons smaller where many
   share a line, `figures_spacing`; the heading's type smaller where its words would reach its
@@ -361,6 +361,29 @@ A game's own rules and its players' words keep their terms.
   `shortened`, `figures_spacing`, `heading_type`, `pop`, `rise`, `slide`, `from_bottom`,
   `tabs::badge_words`, `tabs::word_fit`, `chat_page::press_look` and
   `history_page::steps_words` have no Bevy systems in them.
+  **A seat's card** (format 51, `[status.card]`; `SeatCards` is whose is open, one at a time):
+  everything there is to know of the seat's faction, from the game's codex (`src/codex.rs`) and
+  the position shown. `status_board/card_sheet.rs` says what is on it (`Reader::card`, its first
+  page, and `Reader::page`, the page of a `Place`: an entry of the codex, a section it sets apart,
+  every ruling), plain data with no Bevy systems in it; `status_board/card.rs` draws it in the
+  look's art, something plain standing in for a picture left out. A click on a part of the card
+  slides a **leaf** out beside it with that thing's page, which leads on to others (`Reading`: the
+  trail, how far each was scrolled, the rulings unfolded); the card stays, the part read of with
+  the light running round it. Its size is the window's height's (`stands`), above what the panels
+  cover along the bottom (`camera::Floor`); the leaf lies over the card where there is no room for
+  both. Each of the two is **drawn again only when what it says changes**: whatever comes to be
+  shown goes into the `Card` or the `Page`, never read from the position while drawing. Without a
+  codex it shows the seat's details alone. `--card SEAT[,PAGE]` opens one at start (`OpenAtStart`).
+  `stands`, `columns`, `Reading`, `rest`, `tile_type`, `abreast` and `brief` have no Bevy systems
+  in them.
+- `src/codex.rs`: a game's book of reference, its **codex** (docs/codex.md is its format, which a
+  game's server follows): one file of the game's assets, named by the look, read once by the
+  network thread as a game of that kind opens (`Library`, `Request::Codex`, `Session::codex`),
+  hostile input as anything of a server's (bounded, cleaned by `tidy`). It has the words; the
+  position has what moves, and the codex names the keys it is under (`Section`'s `view`, `table`
+  and `detail`, `Fact`, `Lines`; `Position::view_seat_items`, `view_items`). **Nothing here reads
+  a key of any game's view by name, and no rule's words are ever the client's own.** `Codex`,
+  `figure` (a number the view gives in words) and the lookups have no Bevy in them.
 - `src/action_panel.rs`: the panel along the window's bottom of a game whose look has
   `[action_panel]`, between the game's panel and the column on the right: an icon for each
   of the look's (`[[action_panel.icons]]`: the actions it stands for by a selection's `action`,
@@ -416,7 +439,9 @@ A game's own rules and its players' words keep their terms.
   by the game's name and its room code (`Table::room_code`), which *Copy* puts on the clipboard
   (Bevy's `Clipboard`, never in a test); *Resign* (a seat in a game being played: `may_resign`)
   asks first, as the game panel's does (`net::Resign`), and the menu closes once the game has ended.
-  While it is open, play's keys and the camera stand aside (`escape_menu::closed`). **Esc in a
+  While it is open, play's keys and the camera stand aside (`escape_menu::closed`). Before it
+  opens, Esc leaves a past position, then closes a seat's card a step at a time
+  (`status_board::card::Reading::escape`). **Esc in a
   field that takes typing gives the field up and does nothing else**, on any screen, the next
   Esc opening the menu or going back a page: `escape_gives_up_field` takes the key from the
   keys in `PreUpdate` before the field is told of it (`take_escape_first`), since Bevy's field
@@ -996,7 +1021,8 @@ A game's own rules and its players' words keep their terms.
   `places` and `words` have no Bevy in them.
 - `src/words_card.rs`: the card of words beside the pointer, one for whoever knows what the pointer
   is over: a system in `Say` puts its words in `Saying` each frame they are to be shown. Never
-  picked; kept inside the window (`card_at`).
+  picked; kept inside the window (`card_at`). Drawn on a plate of the look's while one is given
+  (`WordsPlate`, which a status board's card lends it).
 - `src/piece_words.rs`: a piece's words on that card, once the pointer has rested half a second on
   a piece on the board or on the player's own supply (`board::Supplies`), in a game where two kinds
   of piece or more have `rules`: the label, the height of a stack (what is in it, when the pieces

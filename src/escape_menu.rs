@@ -49,6 +49,7 @@ use crate::environment::{Chosen, Environments, Own};
 use crate::fonts::UiFonts;
 use crate::frame_pace::{self, FrameTime};
 use crate::friends::Friends;
+use crate::game_panel::SeatCards;
 use crate::graphics::{
     AmbientOcclusion, AntiAliasing, Graphics, HeadsetRun, HeldOff, Setting, Shadows,
 };
@@ -60,6 +61,7 @@ use crate::net::{
     stop_watching,
 };
 use crate::sign_in::{Signing, TakesTyping};
+use crate::status_board::card::Reading;
 use crate::toggles::{self, Toggle};
 use crate::version::version_line;
 use crate::vr_hud::HudAdjust;
@@ -755,14 +757,19 @@ pub fn let_go_of_field(focus: &mut ResMut<InputFocus>, fields: &Query<(), TakesT
     typing
 }
 
+/// A seat's card open beside the status board, and the pages read beside it (`status_board::card`).
+type SeatCard<'w> = (Option<ResMut<'w, Reading>>, Option<ResMut<'w, SeatCards>>);
+
 /// Esc opens the menu, over a game or the main screen, goes back a page, and closes it from the
-/// first. A past position is left first (`net::past`), and a field that takes typing gives up
-/// the keyboard before this sees the key (`escape_gives_up_field`). Not on the login screen.
+/// first. A past position is left first (`net::past`), then a seat's card open beside the status
+/// board is closed, the page beside it before it, and a field that takes typing gives up the
+/// keyboard before this sees the key (`escape_gives_up_field`). Not on the login screen.
 fn toggle_on_escape(
     keys: Res<ButtonInput<KeyCode>>,
     screen: Option<Res<Screen>>,
     mut menu: ResMut<EscapeMenu>,
     (net, back, watch): LookingBack,
+    (reading, cards): SeatCard,
 ) {
     if !keys.just_pressed(KeyCode::Escape) || screen.as_deref() == Some(&Screen::Login) {
         return;
@@ -771,6 +778,11 @@ fn toggle_on_escape(
         && back.target().is_some()
     {
         back.now(&net, &mut watch);
+        return;
+    }
+    if let (false, Some(mut reading), Some(mut cards)) = (menu.open, reading, cards)
+        && reading.escape(&mut cards)
+    {
         return;
     }
     if menu.open
@@ -1722,6 +1734,26 @@ pub(crate) mod tests {
         }
         walk(world, root, &mut found);
         found
+    }
+
+    /// A seat's card open beside the status board is closed before the menu opens.
+    #[test]
+    fn escape_closes_a_seats_card_before_it_opens_the_menu() {
+        let (mut app, _requests) = app();
+        let mut cards = SeatCards::default();
+        cards.toggle("ABC123", 1);
+        app.insert_resource(cards)
+            .insert_resource(Reading::on_screen("ABC123", 1));
+        press_escape(&mut app);
+        assert!(!open(&app), "the card closes, and nothing else");
+        assert_eq!(app.world().resource::<SeatCards>().open_in("ABC123"), None);
+        app.insert_resource(Reading::default());
+        press_escape(&mut app);
+        assert!(open(&app), "no card is on the screen any more");
+        // With the menu open, Esc is the menu's, whatever lies under it.
+        app.insert_resource(Reading::on_screen("ABC123", 1));
+        press_escape(&mut app);
+        assert!(!open(&app));
     }
 
     #[test]

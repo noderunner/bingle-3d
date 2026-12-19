@@ -79,6 +79,18 @@ impl Kind {
     }
 }
 
+/// Whether a path is one any system can name a file by, in folders of its own: letters, digits,
+/// `.`, `_` and `-`, no part of it empty or beginning with a dot or a dash.
+pub fn named(path: &str) -> bool {
+    path.split('/').all(|s| {
+        s.bytes()
+            .next()
+            .is_some_and(|b| b.is_ascii_alphanumeric() || b == b'_')
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+    })
+}
+
 /// Whether a path in an index may be fetched, and as what: None for a file the client does not
 /// read, which is left on the server. A path must be one any system can name a file by, and
 /// a file a look names (all but the appearance files, which nothing names) none of the
@@ -88,14 +100,7 @@ pub fn path(path: &str) -> Result<Option<Kind>, String> {
     if path.len() > MAX_PATH {
         return Err(format!("a path of over {MAX_PATH} bytes"));
     }
-    let named = |s: &str| {
-        s.bytes()
-            .next()
-            .is_some_and(|b| b.is_ascii_alphanumeric() || b == b'_')
-            && s.bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
-    };
-    if !path.split('/').all(named) {
+    if !named(path) {
         return Err("not a path in a look's folder".into());
     }
     let kind = Kind::of(path);

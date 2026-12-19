@@ -170,6 +170,13 @@ The game goes on meanwhile, nothing can be played, and a move you were building 
 when you return. A game that tells its story has the chosen move's under the list. In a headset
 there are only the steps. `--at-ply 12` opens a game there.
 
+In a game whose look has a status board (the seats and what each has, on the right), a click on a
+seat opens its card: where the game has a book of reference ([docs/codex.md](docs/codex.md)), all
+there is to know of that seat's faction, its pieces, books and tasks as they stand now. A
+click on any of them opens its page beside the card, with its rules, what it goes together with
+and, folded under them, what the rulebook has settled about it. Esc closes the page, then the
+card. `--card 2` opens the second seat's at the start, `--card 2,rulings` at a page of it.
+
 *Global Chat* is the one chat everybody on the server shares, as on the web page's home: what was
 said before, what is said now, and a line to write (Enter sends). The tab counts the lines said
 while another tab (or a game) was open, and since the client was last open (kept per server in
