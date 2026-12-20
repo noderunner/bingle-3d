@@ -3632,3 +3632,24 @@ Settled 2026-11-30, with the maintainer (issue #150, the third of the three):
     is. Not for every game: a board whose orientation is a seat's (a chessboard) would have its
     seats' things on one side and their pieces on the other. Which seat sits at which place is
     `seating.rs`'s alone; whatever lays something for a seat asks it for the seat's place.
+
+Proposed 2026-12-20, for the maintainer to settle (issue #132):
+
+20. **A release compiles the program in sixteen units, and each dependency in one.** In one unit,
+    as before, a single core compiled the program for most of a release's build while the rest
+    stood idle: 554 seconds of the 738 a release took from nothing here, against 143 in sixteen
+    (333 from nothing). The program runs slightly more slowly for it: thin LTO optimises across
+    the units, but not as thoroughly as within one. A frame of a watched game took 0.3 to 0.6%
+    longer and 1 to 2% more processor time (Go 19×19 and chess, at an unlimited rate under
+    gamescope on the maintainer's desktop, about 3 ms a frame), and one of the showcase under
+    1% (at the 60 frames a second the client draws by default, a frame has 16.7 ms). The
+    showcase's start took 3.8 seconds more processor time over its first 600 frames, spread
+    over the threads, in about the same time, for a reason not found; a watched game's start
+    did not. The Steam Frame, whose processor is far smaller, was not measured. Thin LTO
+    stays, and so do the dependencies' single units, whose compiling a merge no longer
+    repeats (decision 11). The assets compiled in are a static, so the program holds them once
+    and not once in each unit that reads them: it is 156 MB, against 152 in one unit, where
+    sixteen copies of a constant made it 283. `Cargo.toml` sets the units for the whole
+    profile and one for every dependency, and not the other way round: a profile of the
+    program's own package loses the `strip` that `scripts/release-build.sh` sets, and the
+    program kept its symbols.

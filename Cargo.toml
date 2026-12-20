@@ -88,6 +88,13 @@ opt-level = 0
 [profile.ci.package."*"]
 opt-level = 0
 
+# The program in sixteen units, compiled at once, and each dependency in one: in one as well, a
+# single core was busy with the program for most of a release's build (docs/plan.md, decision 20).
+# Said this way round because a [profile.release.package.bingle-3d] loses `strip`, which
+# scripts/release-build.sh sets, and the program then carries its symbols, a third of its size.
 [profile.release]
-codegen-units = 1
+codegen-units = 16
 lto = "thin"
+
+[profile.release.package."*"]
+codegen-units = 1
