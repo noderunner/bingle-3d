@@ -14826,10 +14826,12 @@ clips = {{ stands = "idle", taken = "arrive", fights = "spin" }}
             let battle = crate::battle::Battle {
                 area: "a1".into(),
                 area_name: "a1".into(),
+                by: None,
                 part: Some("dice".into()),
                 resolved: false,
                 sides: Vec::new(),
                 abilities: Vec::new(),
+                earlier: None,
             };
             let mut follow = crate::battle::Follow::default();
             follow.battle = Some(battle);

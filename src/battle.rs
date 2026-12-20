@@ -23,6 +23,11 @@
 //!   the game's ([`source`]), so the card is on to what the panel then asks for.
 //! - **Once the battle is over** the card and the dice stay for the position it ended in and
 //!   are gone with the next move. A battle over before this client saw it is not shown.
+//! - **One battle may come before another** (an ability that has a battle of its own fought
+//!   first): the view then keeps the first beside the second ([`Battle::earlier`]), also where
+//!   one move decided both, and may say what it came about by ([`Battle::by`], on the card after
+//!   the title). Each is shown from its start to its end, the second once the first has lain
+//!   there to be read ([`OVER_READ`]).
 //! - **It is not hurried.** While the card steps through the parts, the dice tumble, and for a
 //!   moment once it is over, the next move waits (`net::Paced::hold`, `Follow::busy`): a bot's
 //!   battle is seen part by part, its dice landing and what each side took, before play goes on.
@@ -84,11 +89,17 @@ pub struct Battle {
     pub area: String,
     /// Its position's name, for the card.
     pub area_name: String,
+    /// What it came about by, in the view's words, where the view says (the name of an ability);
+    /// so a battle of the same seats in the same place is another one than one that says
+    /// otherwise.
+    pub by: Option<String>,
     /// The part under way; none once it is over.
     pub part: Option<String>,
     pub resolved: bool,
     pub sides: Vec<Side>,
     pub abilities: Vec<Ability>,
+    /// The battle fought just before this one, over, where the view keeps it: shown first.
+    pub earlier: Option<Box<Battle>>,
 }
 
 /// One side of a battle.
@@ -111,9 +122,18 @@ pub struct Ability {
     pub current: bool,
 }
 
-/// The battle the view keeps (`ext.view.<look.view>`), if it keeps one.
+/// The battle the view keeps (`ext.view.<look.view>`), if it keeps one, with the one before it
+/// where that is there too (its `earlier`, over).
 pub fn read(ext: &serde_json::Value, look: &BattleLook) -> Option<Battle> {
     let b = &ext["view"][look.view.as_str()];
+    let mut battle = read_one(b, look)?;
+    battle.earlier = read_one(&b["earlier"], look)
+        .filter(|earlier| earlier.resolved)
+        .map(Box::new);
+    Some(battle)
+}
+
+fn read_one(b: &serde_json::Value, look: &BattleLook) -> Option<Battle> {
     let area = b["area"].as_str()?.to_string();
     let seat = |v: &serde_json::Value| v.as_u64().and_then(|s| u32::try_from(s).ok());
     let sides = b["sides"]
@@ -159,6 +179,11 @@ pub fn read(ext: &serde_json::Value, look: &BattleLook) -> Option<Battle> {
     Some(Battle {
         area_name: b["area_name"].as_str().unwrap_or(&area).to_string(),
         area,
+        by: b["by"]
+            .as_str()
+            .map(str::trim)
+            .filter(|by| !by.is_empty())
+            .map(String::from),
         part: b["part"]
             .as_str()
             .filter(|p| !p.is_empty() && !resolved)
@@ -166,17 +191,29 @@ pub fn read(ext: &serde_json::Value, look: &BattleLook) -> Option<Battle> {
         resolved,
         sides,
         abilities,
+        earlier: None,
     })
 }
 
 impl Battle {
     /// Whether this is the same fight as `other` goes on with: at the same position between
-    /// the same seats, and not over where `other` was (the next battle there is another).
+    /// the same seats, come about the same way, and not over where `other` was (the next
+    /// battle there is another).
     fn goes_on_from(&self, other: &Battle) -> bool {
         let seats = |b: &Battle| b.sides.iter().map(|s| s.seat).collect::<Vec<_>>();
         self.area == other.area
+            && self.by == other.by
             && seats(self) == seats(other)
             && (!other.resolved || self.dice() == other.dice())
+    }
+
+    /// What the card calls it: the look's title at its position, and what it came about by.
+    fn title(&self, look: &BattleLook) -> String {
+        let title = look.title.replace("{}", &self.area_name);
+        match &self.by {
+            Some(by) => format!("{title} by {by}"),
+            None => title,
+        }
     }
 
     /// Every side's dice.
@@ -214,6 +251,12 @@ pub struct Follow {
     pub thrown: Option<(Vec<Vec<u8>>, f64)>,
     /// Whether the card and the dice are shown.
     pub visible: bool,
+    /// When the battle shown, over, had been shown to its end; none before.
+    rested_at: Option<f64>,
+    /// Whether the battle after the one shown waits for it to be read.
+    waits: bool,
+    /// The move the one that waits was over in, if it is over.
+    next_over: Option<u64>,
 }
 
 impl Follow {
@@ -261,8 +304,8 @@ impl Follow {
             };
             return;
         };
-        let target = battle.reached(look);
         if opened {
+            let target = battle.reached(look);
             // A game opened: shown as it is, with nothing passed again, and only if still on.
             *self = Follow {
                 room: Some(room.to_string()),
@@ -273,21 +316,39 @@ impl Follow {
                     .rolled()
                     .then(|| (dice_of(&battle), f64::NEG_INFINITY)),
                 battle: Some(battle),
-                ended_at: None,
+                ..Follow::default()
             };
             return;
         }
+        // The battle fought just before it is shown to its end first.
+        let next_resolved = battle.resolved;
+        let first = battle
+            .earlier
+            .clone()
+            .filter(|earlier| !self.went_on_to(&battle) && !self.read_out(earlier, seq, now));
+        self.waits = first.is_some();
+        let battle = first.map_or(battle, |earlier| *earlier);
+        let target = battle.reached(look);
         let fresh = !self
             .battle
             .as_ref()
             .is_some_and(|before| battle.goes_on_from(before));
         if fresh {
+            // One that was over while the battle before it was still shown ended in that move.
+            let after =
+                battle.earlier.is_some() && self.battle.as_ref() == battle.earlier.as_deref();
+            self.ended_at = self.next_over.filter(|_| after);
             self.shown = 0;
             self.stepped_at = now;
             self.thrown = None;
-            self.ended_at = None;
+            self.rested_at = None;
             self.visible = true;
         }
+        self.next_over = if self.waits && next_resolved {
+            self.next_over.or(Some(seq))
+        } else {
+            None
+        };
         if battle.resolved && self.ended_at.is_none() {
             self.ended_at = Some(seq);
         }
@@ -313,11 +374,44 @@ impl Follow {
             }
         }
         self.battle = Some(battle);
+        if !self.over() || self.going(look, now) > 0.0 {
+            self.rested_at = None;
+        } else if self.rested_at.is_none() {
+            self.rested_at = Some(now);
+        }
+    }
+
+    /// Whether the battle followed is `later` already, the one before it shown and read.
+    fn went_on_to(&self, later: &Battle) -> bool {
+        self.battle
+            .as_ref()
+            .is_some_and(|b| b.earlier == later.earlier && later.goes_on_from(b))
+    }
+
+    /// Whether `battle`, which is over, has been shown to its end and there been to read for a
+    /// moment; or a move has been made since.
+    fn read_out(&self, battle: &Battle, seq: u64, now: f64) -> bool {
+        self.battle.as_ref() == Some(battle)
+            && (self
+                .rested_at
+                .is_some_and(|at| now - at >= OVER_READ - 1e-6)
+                || self.ended_at.is_some_and(|ended| seq > ended))
+    }
+
+    /// How long what is shown still takes at `now`, in seconds: the battle shown (`going`),
+    /// and, where another waits for it, the moment it is there to be read.
+    pub fn busy(&self, look: &BattleLook, now: f64) -> f64 {
+        let next = if self.waits && self.visible {
+            OVER_READ + STEP / 2.0
+        } else {
+            0.0
+        };
+        self.going(look, now) + next
     }
 
     /// How long what is shown of the battle still takes at `now`, in seconds: the parts the
     /// card has still to light, and the dice still to come to rest. None shown, none.
-    pub fn busy(&self, look: &BattleLook, now: f64) -> f64 {
+    fn going(&self, look: &BattleLook, now: f64) -> f64 {
         let Some(battle) = self.battle.as_ref().filter(|_| self.visible) else {
             return 0.0;
         };
@@ -401,7 +495,7 @@ fn follow(
         // The next move waits until it has been seen: the parts, the dice, and how it ended.
         let now = time.elapsed_secs_f64();
         let mut busy = followed.busy(look, now);
-        if followed.over() {
+        if followed.over() && !followed.waits {
             busy += OVER_READ * f64::from(pace.map_or(Pace::Normal, |p| p.0).dwell());
         }
         if let Some(mut paced) = paced.filter(|_| busy > 0.0) {
@@ -574,7 +668,7 @@ fn card(
             c.spawn(browser::line(
                 f.semibold(17.0),
                 colors::TEXT,
-                &look.title.replace("{}", &battle.area_name),
+                &battle.title(look),
             ));
             // The parts, in order.
             c.spawn(Node {
@@ -1498,6 +1592,117 @@ mod tests {
         // The same battle again, as the view keeps it, is not another.
         f.update("R", 4, Some(over), &look, 1.0 + 2.0 * STEP);
         assert_eq!(f.shown, 2);
+    }
+
+    /// `ext`'s battle as one that came about by "Ambush", and as the one fought before another.
+    fn two(first: serde_json::Value, mut second: serde_json::Value) -> serde_json::Value {
+        let mut first = first["view"]["fight"].clone();
+        first["by"] = json!("Ambush");
+        second["view"]["fight"]["earlier"] = first;
+        second
+    }
+
+    /// A battle of the same seats in the same place is another one than one that came about
+    /// otherwise, over or not, and the card says what it came about by.
+    #[test]
+    fn a_battle_that_came_about_by_an_ability_is_another_and_says_so() {
+        let look = look();
+        let mut by = ext("away", false, [&[5], &[2]]);
+        by["view"]["fight"]["by"] = json!(" Ambush ");
+        let ambush = read(&by, &look).unwrap();
+        assert_eq!(ambush.title(&look), "Fight at The Hill by Ambush");
+        let mut f = Follow::default();
+        f.update("R", 4, None, &look, 0.0);
+        f.update("R", 5, Some(ambush), &look, 1.0);
+        for at in [10.0, 20.0] {
+            f.update("R", 5, f.battle.clone(), &look, at);
+        }
+        assert_eq!(f.shown, 4);
+        let plain = read(&ext("hits", false, [&[1], &[6]]), &look).unwrap();
+        assert_eq!(plain.title(&look), "Fight at The Hill");
+        f.update("R", 6, Some(plain), &look, 21.0);
+        assert_eq!((f.shown, f.thrown.is_none()), (0, true), "from its start");
+        // Blank words are none.
+        by["view"]["fight"]["by"] = json!(" ");
+        assert_eq!(read(&by, &look).unwrap().by, None);
+    }
+
+    /// Two battles decided in one move: the first is shown from its start to its end and lies
+    /// there to be read, then the second is; the next move waits for both, and takes them away.
+    #[test]
+    fn a_battle_fought_before_another_is_shown_to_its_end_first() {
+        let look = look();
+        // The second was declared and waits; then the first is fought, and both are over.
+        let declared = read(&ext("before", false, [&[], &[]]), &look).unwrap();
+        let both = two(ext("", true, [&[5], &[2]]), ext("", true, [&[1, 4], &[6]]));
+        let both = read(&both, &look).unwrap();
+        let mut f = Follow::default();
+        f.update("R", 4, None, &look, 0.0);
+        f.update("R", 5, Some(declared), &look, 1.0);
+        assert!(f.visible);
+        let mut at = 2.0;
+        f.update("R", 6, Some(both.clone()), &look, at);
+        let shows = |f: &Follow| f.battle.as_ref().unwrap().by.clone();
+        assert_eq!((shows(&f).as_deref(), f.shown), (Some("Ambush"), 0));
+        let mut seen = Vec::new();
+        let mut begun = None;
+        while at < 30.0 {
+            at += 0.1;
+            let held = f.busy(&look, at);
+            f.update("R", 6, Some(both.clone()), &look, at);
+            if let Some((dice, _)) = &f.thrown
+                && seen.last() != Some(dice)
+            {
+                seen.push(dice.clone());
+            }
+            if shows(&f).is_none() && begun.is_none() {
+                begun = Some(at);
+                assert!(held > 0.0, "the next move still waited");
+                assert_eq!((f.shown, f.thrown.is_none()), (0, true), "from its start");
+                assert_eq!(seen, [vec![vec![5], vec![2]]], "the first had its dice");
+            }
+        }
+        // Five parts, then a moment to read it.
+        let begun = begun.expect("the second is shown");
+        assert!(
+            (begun - (2.0 + 5.0 * STEP + OVER_READ)).abs() < 0.31,
+            "{begun}"
+        );
+        assert_eq!(seen, [vec![vec![5], vec![2]], vec![vec![1, 4], vec![6]]]);
+        assert!(f.over() && f.busy(&look, at) == 0.0);
+        f.update("R", 7, Some(both), &look, at + 1.0);
+        assert!(!f.visible, "gone with the next move");
+    }
+
+    /// A move made while the first is still shown ends it there: the second is shown if it goes
+    /// on, and not if it was over too.
+    #[test]
+    fn a_move_made_meanwhile_goes_on_to_the_battle_after() {
+        let look = look();
+        let first = || ext("", true, [&[5], &[2]]);
+        for (second, visible) in [
+            (ext("hits", false, [&[1], &[6]]), true),
+            (ext("", true, [&[1], &[6]]), false),
+        ] {
+            let both = read(&two(first(), second), &look).unwrap();
+            let mut f = Follow::default();
+            f.update("R", 4, None, &look, 0.0);
+            f.update("R", 5, Some(both.clone()), &look, 1.0);
+            assert_eq!(
+                f.battle.as_ref().unwrap().by.as_deref(),
+                Some("Ambush"),
+                "the first comes first"
+            );
+            f.update("R", 6, Some(both.clone()), &look, 1.5);
+            assert_eq!(f.battle.as_ref(), Some(&both), "on to the second");
+            assert_eq!(f.visible, visible);
+        }
+        // A game opened then shows the second at once, where it is.
+        let both = read(&two(first(), ext("hits", false, [&[1], &[6]])), &look).unwrap();
+        let mut f = Follow::default();
+        f.update("R", 5, Some(both.clone()), &look, 1.0);
+        f.update("R", 5, Some(both.clone()), &look, 1.1);
+        assert_eq!((f.battle.as_ref(), f.shown), (Some(&both), 2));
     }
 
     #[test]

@@ -2302,6 +2302,12 @@ word of the dice or of the battle (`src/battle.rs`, appearance format 18):
   its seat's paint, tumbling down to the face rolled, with a ring under each in the card's color
   of what it means. Once the battle is over the card and the dice stay for that position and go
   with the next move; one over before the client saw it is not shown.
+- **Two battles one after the other** (2026-12-19): an ability may have a battle of its own fought
+  before the one declared. The view says what such a battle came about by (`by`: the ability's
+  name, on the card after the title), which also tells it from another between the same seats at
+  the same position, and keeps it beside the one that follows (`earlier`: the same fields, over).
+  The first is shown to its end and lies there to be read, then the second is shown from its
+  start, also where one move decided both. Both keys are the view's to give or leave out.
 - **Later**, found in the same play-through, and since done (*A move in words, and a battle
   played by clicks*, below): the panel's question before *Play* was the move's notation, and
   after an action that is a click on a position (not a move) was chosen it said "Click or drag
