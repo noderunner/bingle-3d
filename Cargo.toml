@@ -77,9 +77,10 @@ opt-level = 3
 # linker's size limit (LNK1318) once the `vr` feature is in. Backtraces still name functions.
 debug = false
 
-# CI builds everything cold on small runners and only renders a few frames, so: no debug info (huge
-# on Windows) and no optimisation, which roughly halves the first build. Overrides dev's
-# dependency opt-level too, which it would otherwise inherit.
+# CI builds on small runners and only renders a few frames, so: no debug info (huge on Windows) and
+# no optimisation, which roughly halves a build from nothing. Overrides dev's dependency opt-level
+# too, which it would otherwise inherit. CI keeps the dependencies compiled in a cache whose key
+# has this file in it: after a change here, its next run on main compiles them all again.
 [profile.ci]
 inherits = "dev"
 debug = false
