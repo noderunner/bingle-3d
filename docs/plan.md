@@ -72,7 +72,7 @@ being changed:
 | Assets | Made by Blender 5.3, run headless from Python scripts (`assets-src/`), from CC0 sources listed with their hashes; the results committed in `assets/` and compiled into the binary | Scripts can be read, reviewed and run again by a person or an agent; a `.blend` file cannot. CC0 ships with no conditions (decision 8) |
 | Textures | JPEG, given mipmaps by the client when they load (`src/textures.rs`); the room's light as prefiltered KTX2 cubemaps | Bevy 0.20 makes no mipmaps, and lossless KTX2 with them is ten times the size; Bevy's runtime-filtered environment light filters every frame |
 | Appearance | TOML files in `assets/appearance/`, one per game (or family of variants), by game id, each saying the format it is written in (`format`, `appearance::FORMAT`) | Data, never code; `toml` is already a dependency. Replaces "RON or YAML" in the plan before. The format lets a look from a server say what it was written for |
-| CI | GitHub Actions on `ubuntu-latest` and `windows-latest`: `fmt`, `clippy -D warnings`, `build`, `test` | The only way to know Windows builds without a Windows machine at hand |
+| CI | GitHub Actions on `ubuntu-latest` and `windows-latest`: `fmt` and `clippy -D warnings`, `test`, and a smoke run on Linux, jobs that run at once and compile no more than each needs | The only way to know Windows builds without a Windows machine at hand |
 
 ## Stages
 

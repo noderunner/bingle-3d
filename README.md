@@ -543,8 +543,8 @@ distrobox enter bingle-3d -- bash -lc 'cargo build'   # or: toolbox run -c bingl
 Run the binary on the host if you use NVIDIA's driver: the container has no NVIDIA libraries and
 would draw in software. `cargo run` inside it still works, just slowly.
 
-CI builds and tests on Linux and Windows, and on Linux also opens the window under Xvfb, renders
-120 frames in software and keeps a screenshot (the `smoke-screenshot` artifact).
+CI checks and tests on Linux and Windows, and on Linux also opens the window under Xvfb, renders
+60 frames in software and keeps a screenshot (the `smoke-screenshot` artifact).
 
 ## License
 
