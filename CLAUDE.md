@@ -1305,9 +1305,10 @@ A game's own rules and its players' words keep their terms.
   the rate asked of the headset itself (`HeadsetRate`, asked by `vr.rs` as the session starts,
   where the runtime has `XR_FB_display_refresh_rate`), never the PC monitor's.
 - `scripts/release-build.sh`: a release for one platform (Linux, Windows, the Steam Frame), as
-  `.github/workflows/release.yml` runs it on every merge into main (plan, decision 11). The
-  Frame's is cross-built against Valve's sysroot (`scripts/frame-sysroot.sh`); `scripts/openxr-loader.sh`
-  builds the OpenXR loader a Linux build ships in `lib/`. `scripts/release-json.sh` writes the
+  `.github/workflows/release.yml` runs it on every merge into main, with the compiled
+  dependencies from a cache (plan, decision 11). The Frame's is cross-built against Valve's
+  sysroot (`scripts/frame-sysroot.sh`); `scripts/openxr-loader.sh` builds the OpenXR loader a
+  Linux build ships in `lib/`. `scripts/release-json.sh` writes the
   release's `release.json` (the version and `API_VERSION`), which a server that offers the
   builds reads. **Every merge is a release**: `scripts/release-version.sh` gives it the next
   patch of `Cargo.toml`'s major and minor (whose version stays `MAJOR.MINOR.0-dev`) and the
