@@ -159,7 +159,7 @@ A field, variable or parameter called `color` holds a name, and a value to draw 
 no other code reasons about hue. Wherever the client names a seat or a color, the paint stands
 beside the name: a dot for each color the seat plays (`Appearances::seat_paints`, `browser::said`
 for a line of words that names seats). The word is spelled `color` everywhere, in code, comments, docs and
-data files; `tests/spelling.rs` fails on the other spelling and lists the few places that keep it
+data files; `src/spelling.rs` fails on the other spelling and lists the few places that keep it
 (a copy of Bingle's schema, and the old key a data file is still read with).
 
 [ADR 0114](https://github.com/noderunner/bingle/blob/main/docs/decisions/0114-impulses-selections-moves-and-gestures.md)

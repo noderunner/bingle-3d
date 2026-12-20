@@ -1326,7 +1326,7 @@ for Bingle's own Draughts fixture.
   all, and a client that reads only format 1 leaves a file of format 2 out, as it does any later
   format, and draws the game from its defaults.
 - **An environment file's `sun` and `fog` say `color`** (2026-11-27); a file written before says
-  `colour` and is still read (a serde alias; the file has no format number). `tests/spelling.rs`
+  `colour` and is still read (a serde alias; the file has no format number). `src/spelling.rs`
   fails on the old spelling anywhere else.
 - **Tried** against a Bingle built from its main branch with the Draughts fixture pack, marked
   private, and this repository's `tests/pack/clients/bingle-3d/` as its folder
