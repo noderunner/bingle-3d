@@ -3633,7 +3633,7 @@ Settled 2026-11-30, with the maintainer (issue #150, the third of the three):
     seats' things on one side and their pieces on the other. Which seat sits at which place is
     `seating.rs`'s alone; whatever lays something for a seat asks it for the seat's place.
 
-Proposed 2026-12-20, for the maintainer to settle (issue #132):
+Proposed 2026-12-20, for the maintainer to settle (issue #132, and a build after an edit):
 
 20. **A release compiles the program in sixteen units, and each dependency in one.** In one unit,
     as before, a single core compiled the program for most of a release's build while the rest
@@ -3653,3 +3653,15 @@ Proposed 2026-12-20, for the maintainer to settle (issue #132):
     profile and one for every dependency, and not the other way round: a profile of the
     program's own package loses the `strip` that `scripts/release-build.sh` sets, and the
     program kept its symbols.
+
+21. **A debug build has no LTO, and line tables alone of debug info.** Cargo's default for a profile
+    that optimises, as `dev` does the program (`opt-level = 1`), is thin LTO across the program's
+    own units, and after an edit that took two thirds of the build. An edit moves the lines below
+    it, so every unit that inlines from the file edited changes, and each was optimised again.
+    Without it, and with line tables in place of full debug info, `cargo build` after a one-line
+    edit takes 14 seconds where it took 41 to 65 (in `crowd.rs`), 35 where it took 65 (in
+    `board.rs`, whose 20,000 lines are the largest unit), and `cargo test` 23 where it took 79 (on
+    the maintainer's desktop, in the container). With no LTO a build from nothing took 275 seconds
+    where it took 452. A frame of a debug build takes about a seventh longer (4.3 ms against 3.8 in
+    a watched game of Go), and a release is as it was. A backtrace still has its files and lines; a
+    debugger shows no variables.
