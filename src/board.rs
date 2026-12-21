@@ -205,7 +205,8 @@ impl Plugin for BoardPlugin {
             .init_resource::<crate::inscriptions::Inscriptions>()
             .init_resource::<ShowLegalMoves>()
             .init_resource::<TableOptions>()
-            .add_systems(Update, offer_options.after(sync_board));
+            .init_resource::<MapLayers>()
+            .add_systems(Update, (offer_options, show_layers).after(sync_board));
     }
 }
 
@@ -260,6 +261,8 @@ const AREAS_MARGIN: f32 = 0.45;
 /// How far over the slab a picture board's picture lies: under its areas, which are where a
 /// cell's top would be.
 pub(crate) const PICTURE_LIFT: f32 = 0.0001;
+/// How far each of a picture's layers lies over the one under it.
+const LAYER_LIFT: f32 = 0.0002;
 /// A portal opening on a point: a disc this far out from it, in pitches, as wide as a stone.
 const PORTAL_ON_POINT: f32 = 0.4;
 
@@ -379,12 +382,58 @@ impl Default for TableOptions {
     }
 }
 
+/// The layers over a picture board (`AreaLayer`) the player may hide, by label, as *Game Options*
+/// offers them (those of the board watched), and the labels hidden, for the run.
+#[derive(Resource, Debug, Default, Clone, PartialEq, Eq)]
+pub struct MapLayers {
+    pub offered: Vec<String>,
+    pub hidden: std::collections::BTreeSet<String>,
+}
+
+impl MapLayers {
+    /// Whether a label's layers show.
+    pub fn shows(&self, label: &str) -> bool {
+        !self.hidden.contains(label)
+    }
+
+    /// Shows a label's layers, or hides them.
+    pub fn flip(&mut self, label: &str) {
+        if !self.hidden.remove(label) {
+            self.hidden.insert(label.to_string());
+        }
+    }
+}
+
+/// A layer over the picture, by its label.
+#[derive(Component, Debug, Clone, PartialEq)]
+pub struct LayerOf(pub String);
+
+/// Each layer shown or hidden as the player chose.
+fn show_layers(
+    layers: Res<MapLayers>,
+    added: Query<(), Added<LayerOf>>,
+    mut drawn: Query<(&LayerOf, &mut Visibility)>,
+) {
+    if !layers.is_changed() && added.is_empty() {
+        return;
+    }
+    for (of, mut visibility) in &mut drawn {
+        let want = if layers.shows(&of.0) {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+        visibility.set_if_neq(want);
+    }
+}
+
 /// Says which of the table's options the board built has any use for.
 fn offer_options(
     watch: Res<WatchStatus>,
     appearances: Res<Appearances>,
     roots: Query<(&BoardRoot, &Kit)>,
     mut options: ResMut<TableOptions>,
+    mut layers: ResMut<MapLayers>,
 ) {
     let now = match (
         &watch.table,
@@ -406,6 +455,27 @@ fn offer_options(
         _ => TableOptions::default(),
     };
     options.set_if_neq(now);
+    let mut offered: Vec<String> = Vec::new();
+    let built = roots.iter().any(|(r, _)| {
+        watch
+            .table
+            .as_ref()
+            .is_some_and(|t| t.room_code == r.room_code)
+    });
+    let areas = watch
+        .table
+        .as_ref()
+        .filter(|_| built)
+        .and_then(|t| appearances.for_game(&t.info.id))
+        .and_then(|look| look.board.areas());
+    for layer in areas.iter().flat_map(|a| &a.layers) {
+        if !offered.contains(&layer.label) {
+            offered.push(layer.label.clone());
+        }
+    }
+    if layers.offered != offered {
+        layers.offered = offered;
+    }
 }
 
 /// The wood the board is made of: one of `look::BOARD_WOODS`, chosen by the player.
@@ -4027,6 +4097,27 @@ fn build_board(
                             .add(areas::picture(&canvas, BOARD_HEIGHT - sunk + PICTURE_LIFT)),
                     ),
                     MeshMaterial3d(material),
+                    ChildOf(root),
+                ));
+            }
+            // Its layers over it, the last on top, each shown as the player chose (`MapLayers`).
+            for (i, layer) in areas.layers.iter().enumerate() {
+                let Some(spec) = tools.look.and_then(|l| l.materials.get(&layer.material)) else {
+                    continue;
+                };
+                let material = tools.material(&spec.clone());
+                let lift = PICTURE_LIFT + LAYER_LIFT * (i + 1) as f32;
+                commands.spawn((
+                    Name::new(format!("Layer {}", layer.label)),
+                    Mesh3d(
+                        tools
+                            .meshes
+                            .add(areas::picture(&canvas, BOARD_HEIGHT - sunk + lift)),
+                    ),
+                    MeshMaterial3d(material),
+                    LayerOf(layer.label.clone()),
+                    Visibility::Inherited,
+                    Pickable::IGNORE,
                     ChildOf(root),
                 ));
             }
@@ -12453,6 +12544,80 @@ wood = "contrast"
                 *map.world().resource::<TableOptions>(),
                 TableOptions::default(),
                 "with no board, all of them"
+            );
+        }
+
+        /// A picture's layers lie over it, the last on top, never picked; *Game Options*
+        /// offers each label once, and hiding one hides every layer of it.
+        #[test]
+        fn a_pictures_layers_lie_over_it_and_hide_by_their_label() {
+            let mut map = app();
+            let layered = areas::MADE_UP.replace(
+                "[board.areas.at.hook]",
+                "[[board.areas.layers]]\nmaterial = \"words\"\nlabel = \"Words\"\n\n\
+                 [[board.areas.layers]]\nmaterial = \"marks\"\nlabel = \"Marks\"\n\n\
+                 [[board.areas.layers]]\nmaterial = \"words\"\nlabel = \"Words\"\n\n\
+                 [board.areas.at.hook]",
+            ) + "\n[materials.words]\nalbedo = \"textures/cards/back_albedo.jpg\"\nopacity = 1.0\n\
+                 \n[materials.marks]\nalbedo = \"textures/cards/back_albedo.jpg\"\nopacity = 1.0\n";
+            let look = Appearance::parse(&layered).unwrap();
+            assert!(look.problems().is_empty(), "{:?}", look.problems());
+            map.insert_resource(Appearances(vec![look]));
+            map.world_mut().resource_mut::<WatchStatus>().table =
+                Some(map_table(&["hook", "isles"], &[]));
+            map.update();
+            map.update();
+            assert_eq!(
+                map.world().resource::<MapLayers>().offered,
+                ["Words", "Marks"]
+            );
+            let layers = |app: &mut App| {
+                let mut q = app
+                    .world_mut()
+                    .query::<(&LayerOf, &Transform, &Visibility, &Pickable, &Mesh3d)>();
+                let meshes = app.world().resource::<Assets<Mesh>>();
+                let mut out: Vec<(String, f32, Visibility, bool)> = q
+                    .iter(app.world())
+                    .map(|(of, _, shown, pick, mesh)| {
+                        let at = meshes.get(&mesh.0).unwrap();
+                        let Some(bevy::mesh::VertexAttributeValues::Float32x3(p)) =
+                            at.attribute(Mesh::ATTRIBUTE_POSITION)
+                        else {
+                            panic!("positions");
+                        };
+                        (of.0.clone(), p[0][1], *shown, *pick == Pickable::IGNORE)
+                    })
+                    .collect();
+                out.sort_by(|a, b| a.1.total_cmp(&b.1));
+                out
+            };
+            let drawn = layers(&mut map);
+            let labels: Vec<&str> = drawn.iter().map(|l| l.0.as_str()).collect();
+            assert_eq!(
+                labels,
+                ["Words", "Marks", "Words"],
+                "in order, the last on top"
+            );
+            assert!(drawn.iter().all(|l| l.3), "never picked");
+            assert!(drawn.windows(2).all(|w| w[0].1 < w[1].1));
+            map.world_mut().resource_mut::<MapLayers>().flip("Words");
+            map.update();
+            let shown: Vec<(String, Visibility)> =
+                layers(&mut map).into_iter().map(|l| (l.0, l.2)).collect();
+            assert_eq!(
+                shown,
+                [
+                    ("Words".to_string(), Visibility::Hidden),
+                    ("Marks".to_string(), Visibility::Inherited),
+                    ("Words".to_string(), Visibility::Hidden)
+                ]
+            );
+            map.world_mut().resource_mut::<WatchStatus>().table = None;
+            map.update();
+            assert!(map.world().resource::<MapLayers>().offered.is_empty());
+            assert!(
+                !map.world().resource::<MapLayers>().shows("Words"),
+                "for the run"
             );
         }
 

@@ -317,7 +317,9 @@ use crate::net::api::SeatDef;
 ///   value.
 /// - 51: a status board's `card` (2026-12-19): a client that reads only 50 would refuse the key.
 /// - 52: a status board's `line` (2026-12-21): a client that reads only 51 would refuse the key.
-pub const FORMAT: u32 = 52;
+/// - 53: a picture board's `layers` (2026-12-21): a client that reads only 52 would refuse the
+///   key.
+pub const FORMAT: u32 = 53;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -2898,6 +2900,23 @@ pub struct AreasLook {
     /// is drawn as wide, over that line (`last_move.rs`), where without it the mark has a width
     /// of its own. Above nothing, and at most [`LINE_MOST`] metres as the picture lies.
     pub line: Option<f32>,
+    /// Pictures over the picture, each a material of this file's drawn across the whole of
+    /// `canvas` (see-through where its picture is: `opacity`), in order, the last on top. The
+    /// escape menu's *Game Options* shows or hides each `label`'s together, for the run
+    /// (format 53).
+    #[serde(default)]
+    pub layers: Vec<AreaLayer>,
+}
+
+/// A picture over a picture board's (`AreasLook::layers`): what it lays over the map (the
+/// areas' names, say), which the player may hide.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AreaLayer {
+    /// A material of the file's, with an `albedo`.
+    pub material: String,
+    /// What *Game Options* calls it: the layers of one label are shown and hidden together.
+    pub label: String,
 }
 
 /// The least and the most a picture board may measure either way on the table, in metres.
@@ -3276,6 +3295,18 @@ fn areas_problems(board: &BoardLook, materials: &BTreeMap<String, MaterialSpec>)
             ));
         }
         Some(_) => {}
+    }
+    for layer in &areas.layers {
+        match materials.get(&layer.material) {
+            None => out.push(format!("board: no material {} for a layer", layer.material)),
+            Some(m) if m.albedo.is_none() => {
+                out.push(format!("board: the layer {} has no albedo", layer.material));
+            }
+            Some(_) if layer.label.trim().is_empty() => {
+                out.push(format!("board: the layer {} has no label", layer.material));
+            }
+            Some(_) => {}
+        }
     }
     let [wide, deep] = areas.size;
     let [across, down] = areas.canvas;

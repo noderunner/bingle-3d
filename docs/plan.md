@@ -3301,6 +3301,10 @@ what the rulebook has settled about it, and so on. It had listed the seat's deta
   on either half opens its page in the card's place with no card beside it, read as the player's
   seat (a spectator's, the first seat), and the same click again puts it away. A plaque's click
   brings the card beside it.
+- **A picture board's layers** (2026-12-21): what a printed map says over its picture (the areas'
+  names, marks of the rules) may be pictures of their own over it (`[[board.areas.layers]]`,
+  format 53), which *Game Options* shows or hides by label, for the run: a player who knows the
+  map may want it bare, and one learning it every mark.
 - **Not done**: a search over the codex; the codex anywhere but on a seat's card or that line (the action panel's
   card of words could lead to a page); a game without a status board, whose panel keeps its plain
   card; a headset, where the card is with the board on the screen across the table, unseen during
