@@ -19,8 +19,9 @@ use bevy::prelude::*;
 
 macro_rules! files {
     ($($path:literal),* $(,)?) => {
-        /// Every file, by its path under `assets/`.
-        pub const FILES: &[(&str, &[u8])] = &[
+        /// Every file, by its path under `assets/`. A static, which the program has once: of a
+        /// constant, each codegen unit that reads it would get all the files over again.
+        pub static FILES: &[(&str, &[u8])] = &[
             $(($path, include_bytes!(concat!("../assets/", $path)))),*
         ];
     };

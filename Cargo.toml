@@ -68,8 +68,14 @@ dev = ["bevy/dynamic_linking"]
 vr = ["dep:bevy_mod_openxr", "dep:bevy_mod_xr", "dep:openxr"]
 
 # Our code lightly optimised and the dependencies fully, so a debug build runs at a usable frame rate.
+# No LTO, not even Cargo's default for an optimised profile across the program's own units: after
+# an edit it took most of the build, since each unit that inlines from the file edited was
+# optimised again. Line tables alone of debug info, so a backtrace still has its lines
+# (docs/plan.md, decision 21).
 [profile.dev]
 opt-level = 1
+lto = "off"
+debug = "line-tables-only"
 
 [profile.dev.package."*"]
 opt-level = 3
@@ -89,6 +95,13 @@ opt-level = 0
 [profile.ci.package."*"]
 opt-level = 0
 
+# The program in sixteen units, compiled at once, and each dependency in one: in one as well, a
+# single core was busy with the program for most of a release's build (docs/plan.md, decision 20).
+# Said this way round because a [profile.release.package.bingle-3d] loses `strip`, which
+# scripts/release-build.sh sets, and the program then carries its symbols, a third of its size.
 [profile.release]
-codegen-units = 1
+codegen-units = 16
 lto = "thin"
+
+[profile.release.package."*"]
+codegen-units = 1
