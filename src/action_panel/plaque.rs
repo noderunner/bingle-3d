@@ -1,13 +1,11 @@
-//! The plaque over the action panel that says what the turn asks, where the game's panel stands
-//! aside while the game is played (`game_panel::Aside`): what the game's panel said of the
-//! player's turn (`game_panel::turn_words`: a problem with the move first, in a warning's paint,
-//! then what the player is asked, in the game's words where it has them, the move so far, what
-//! an action chosen asks next), or, while another seat plays, what the server says that seat is
-//! asked, quieter: its paint and label, "is asked:" and the server's words in quotation marks,
-//! for they are written to that seat and its "you" is not the player; or where they are long,
-//! its label and "to play" alone (`of_another`). A spectator has the plaque alone, where the
-//! panel would stand. While the server is asked what may be played next, it keeps what it said,
-//! so it does not blink between two selections.
+//! The plaque over the action panel that says what the player's turn asks, where the game's
+//! panel stands aside while the game is played (`game_panel::Aside`): what the game's panel said
+//! of the player's turn (`game_panel::turn_words`: a problem with the move first, in a warning's
+//! paint, then what the player is asked, in the game's words where it has them, the move so far,
+//! what an action chosen asks next). **Only the player's**: what another seat is asked is said on
+//! that seat's banner over the table (`banners.rs`), so a spectator has no plaque. While the
+//! server is asked what may be played next, it keeps what it said, so it does not blink between
+//! two selections.
 //!
 //! It stands centred over the bar, its bottom over whatever stands highest over the bar's top
 //! edge (the crest, or the ledge while a row of choices is open: it rises and falls with it),
@@ -18,7 +16,7 @@
 //! It is drawn in the look's own art where the bar's look has a `plaque` (format 49: cut in
 //! nine, `plaque_cut`; its words `plaque_inset` in from its edges, lettered in `plaque_ink` in the
 //! bar's `face`), else as a plain dark box. Its sizes are at a window 1080 pixels tall and follow
-//! the bar's scale. [`scale`], [`lift`] and [`of_another`] have no Bevy systems in them.
+//! the bar's scale. [`scale`] and [`lift`] have no Bevy systems in them.
 
 use bevy::picking::Pickable;
 use bevy::prelude::*;
@@ -44,18 +42,9 @@ pub const WIDEST: f32 = 560.0;
 pub const OVER: f32 = 6.0;
 /// How far it rises as it fades in.
 pub const RISE: f32 = 6.0;
-/// The longest the server's words for another seat are said in quotation marks (two lines of
-/// the plaque at the most, with the seat's label); longer, only whose turn it is.
-pub const QUOTED_LONGEST: usize = 80;
-/// The dot in the paint of the seat on impulse, before its label, and the room after it.
-pub const DOT: f32 = 12.0;
-pub const DOT_GAP: f32 = 8.0;
 /// How fast it fades in and out (`bar::approach`).
 pub const FADE_RATE: f32 = 14.0;
-/// How bright its art is drawn while another seat plays, as the bar's frame then, and a little
-/// colder; and the plain box's ground.
-const QUIET: f32 = 0.72;
-const QUIET_COLD: f32 = 0.3;
+/// The plain box's ground.
 const PLAIN: Color = Color::srgba(0.07, 0.08, 0.10, 0.92);
 /// A line's height against its type's size (Bevy's).
 const LINE: f32 = 1.2;
@@ -69,7 +58,8 @@ pub fn one_line(look: Option<&BarLook>) -> f32 {
     TYPE * LINE + inset[1] + inset[3]
 }
 
-/// What the plaque says now: nothing where the game's panel shows, or where nothing is asked.
+/// What the plaque says now: nothing where the game's panel shows, or where nothing is asked of
+/// the player.
 #[derive(Resource, Debug, Default, Clone, PartialEq)]
 pub struct Asked(pub Option<Asking>);
 
@@ -80,8 +70,6 @@ pub struct Asking {
     pub problem: Option<String>,
     /// What is asked.
     pub words: String,
-    /// Whose impulse it is, where it is another seat's: its paint and label, before the words.
-    pub seat: Option<(Color, String)>,
     /// The look's bar, whose plaque and lettering it is drawn with; plain without one.
     pub look: Option<BarLook>,
 }
@@ -143,7 +131,7 @@ pub(super) fn spawn_root(mut commands: Commands) {
 }
 
 /// What the plaque says of the watch as it is ([`Asked`]); `None` to keep what it says (the
-/// server is asked what may be played next).
+/// server is asked what may be played next). Nothing but on the player's turn.
 fn asking(watching: &WatchStatus, appearances: &Appearances) -> Option<Option<Asking>> {
     let Some(table) = watching.table.as_ref() else {
         return Some(None);
@@ -155,33 +143,16 @@ fn asking(watching: &WatchStatus, appearances: &Appearances) -> Option<Option<As
         .for_game(&table.info.id)
         .and_then(|l| l.action_panel.as_ref())
         .and_then(|p| p.bar.clone());
-    if let Some(turn) = &watching.turn {
-        let told = game_panel::turn_words(table, turn, appearances);
-        if told.hint.is_empty() && told.problem.is_none() {
-            return (turn.stage != Stage::Asking).then_some(None);
-        }
-        return Some(Some(Asking {
-            problem: told.problem,
-            words: told.hint,
-            seat: None,
-            look,
-        }));
-    }
-    let Some(words) = game_panel::asked(table) else {
+    let Some(turn) = &watching.turn else {
         return Some(None);
     };
-    let seat = table
-        .state
-        .impulse_seat
-        .and_then(|n| table.info.seats.iter().find(|s| s.seat == n));
-    let seat = seat.map(|s| {
-        let paint = appearances.seat_paint(&table.info.id, &s.color, s.seat);
-        (paint, s.label.clone())
-    });
+    let told = game_panel::turn_words(table, turn, appearances);
+    if told.hint.is_empty() && told.problem.is_none() {
+        return (turn.stage != Stage::Asking).then_some(None);
+    }
     Some(Some(Asking {
-        problem: None,
-        words: words.to_string(),
-        seat,
+        problem: told.problem,
+        words: told.hint,
         look,
     }))
 }
@@ -199,15 +170,8 @@ pub(super) fn read(
         Some(appearances) => asking(&watching, appearances),
         None => Some(None),
     };
-    match next {
-        Some(next) => {
-            asked.set_if_neq(Asked(next));
-        }
-        // What another seat was asked is not kept into the player's turn.
-        None if asked.0.as_ref().is_some_and(|a| a.seat.is_some()) => {
-            asked.set_if_neq(Asked(None));
-        }
-        None => {}
+    if let Some(next) = next {
+        asked.set_if_neq(Asked(next));
     }
 }
 
@@ -282,7 +246,6 @@ fn spawn_plaque(
     picture: &mut dyn FnMut(&str) -> Handle<Image>,
 ) {
     let look = asking.look.as_ref();
-    let quiet = asking.seat.is_some();
     let inset = look.map_or(PLAIN_INSET, |l| l.plaque_inset);
     let [left, top, right, bottom] = inset.map(|v| px(v * s));
     let font = |size: f32| match look.map(|l| l.face) {
@@ -291,7 +254,6 @@ fn spawn_plaque(
         None => fonts.regular(size * s),
     };
     let ink = look.map_or(colors::TEXT, BarLook::plaque_ink);
-    let ink = if quiet { quieter(ink) } else { ink };
     let shadow = TextShadow {
         offset: Vec2::splat(1.2 * s),
         color: INK,
@@ -316,11 +278,7 @@ fn spawn_plaque(
     ));
     match look.and_then(|l| l.plaque.as_ref().map(|file| (l, file))) {
         Some((look, file)) => {
-            let tint = if quiet {
-                bar::tone(QUIET, QUIET_COLD, 1.0)
-            } else {
-                Color::WHITE
-            };
+            let tint = Color::WHITE;
             plaque.insert((
                 sliced(picture(file), look.plaque_cut, s, tint),
                 Fades {
@@ -330,7 +288,7 @@ fn spawn_plaque(
             ));
         }
         None => {
-            let rim = if quiet { colors::BORDER } else { BORDER_LIT };
+            let rim = BORDER_LIT;
             plaque.insert((
                 BackgroundColor(PLAIN),
                 BorderColor::all(rim),
@@ -378,47 +336,10 @@ fn spawn_plaque(
     if asking.words.is_empty() {
         return;
     }
-    let line = commands
-        .spawn((
-            Node {
-                flex_direction: FlexDirection::Row,
-                align_items: AlignItems::Center,
-                column_gap: px(DOT_GAP * s),
-                ..within
-            },
-            sides,
-            Pickable::IGNORE,
-            ChildOf(plaque),
-        ))
-        .id();
-    let words = match &asking.seat {
-        Some((paint, label)) => {
-            let dot = DOT * s;
-            commands.spawn((
-                Node {
-                    width: px(dot),
-                    height: px(dot),
-                    flex_shrink: 0.0,
-                    border: UiRect::all(px(1.0 * s)),
-                    border_radius: BorderRadius::all(px(dot / 2.0)),
-                    ..default()
-                },
-                BackgroundColor(*paint),
-                BorderColor::all(INK),
-                Fades {
-                    background: Some(*paint),
-                    border: Some(INK),
-                    ..default()
-                },
-                Pickable::IGNORE,
-                ChildOf(line),
-            ));
-            of_another(label, &asking.words)
-        }
-        None => asking.words.clone(),
-    };
     commands.spawn((
-        Text::new(words),
+        Text::new(asking.words.clone()),
+        within,
+        sides,
         font(TYPE),
         TextColor(ink),
         TextLayout::new(Justify::Center, LineBreak::WordBoundary),
@@ -429,38 +350,12 @@ fn spawn_plaque(
             ..default()
         },
         Pickable::IGNORE,
-        ChildOf(line),
+        ChildOf(plaque),
     ));
 }
 
 /// The plain plaque's rim while it says what the player is asked.
 const BORDER_LIT: Color = Color::srgb(0.42, 0.40, 0.36);
-
-/// What the plaque says while another seat plays: the server's words for that seat are written
-/// to it (its "you" is that seat, not the player), so they are said as its, after its label and
-/// "is asked:", in quotation marks; where they are long, only whose turn it is, its label and
-/// "to play".
-pub fn of_another(label: &str, words: &str) -> String {
-    if words.chars().count() > QUOTED_LONGEST {
-        format!("{label} to play")
-    } else {
-        format!("{label} is asked: \u{201c}{words}\u{201d}")
-    }
-}
-
-/// Words quieter, while another seat plays: at 72% and colder, halfway to a cold grey (bone
-/// becomes about `[0.59, 0.61, 0.67]`).
-pub fn quieter(ink: Color) -> Color {
-    let ink = ink.to_srgba();
-    let cold = Srgba::new(0.52, 0.58, 0.76, 1.0);
-    let mix = |a: f32, b: f32| 0.5 * (a * QUIET) + 0.5 * b;
-    Color::srgba(
-        mix(ink.red, cold.red),
-        mix(ink.green, cold.green),
-        mix(ink.blue, cold.blue),
-        ink.alpha,
-    )
-}
 
 type Fading<'w> = (
     &'w Fades,
@@ -650,36 +545,6 @@ mod tests {
         assert_eq!(lift(None, 0.0, 0.0, Some(80.0), 0.5), 80.0 + OVER * 0.5);
         // No panel: alone, over the line.
         assert_eq!(lift(None, 0.0, 0.0, None, 1.0), 0.0);
-    }
-
-    /// Another seat's words are the server's, written to that seat: the plaque says whose they
-    /// are and quotes them, or where they are long says only whose turn it is.
-    #[test]
-    fn another_seats_words_are_said_as_theirs() {
-        assert_eq!(
-            of_another("East", "You drew a card \u{2014} choose which one."),
-            "East is asked: \u{201c}You drew a card \u{2014} choose which one.\u{201d}"
-        );
-        let most = "x".repeat(QUOTED_LONGEST);
-        assert_eq!(
-            of_another("East", &most),
-            format!("East is asked: \u{201c}{most}\u{201d}")
-        );
-        let long = "Placed a stone on the far corner for one point; place another there, or send \
-                    the move as it is.";
-        assert!(long.chars().count() > QUOTED_LONGEST);
-        assert_eq!(of_another("East", long), "East to play");
-    }
-
-    #[test]
-    fn another_seats_words_are_quieter() {
-        let quiet = quieter(crate::panel_art::BONE).to_srgba();
-        for (got, wanted) in [quiet.red, quiet.green, quiet.blue]
-            .into_iter()
-            .zip([0.59, 0.61, 0.67])
-        {
-            assert!((got - wanted).abs() < 0.01, "{quiet:?}");
-        }
     }
 
     #[test]
