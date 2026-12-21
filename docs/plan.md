@@ -3497,7 +3497,10 @@ Settled 2026-11-21, with the maintainer:
     offers (from the release's folder and its `release.json`; Bingle offers what its operator
     puts there, and fetches nothing). The version job runs one merge at a time and tags before
     building, so a merge whose builds fail leaves a tag with no release, and the next merge
-    goes on from it; a run again of the failed jobs keeps its version. Linux
+    goes on from it; a run again of the failed jobs keeps its version. Merges close together
+    build side by side, and an older one can be published last: it is then not marked
+    GitHub's latest, which stays with the newest version (`scripts/release-latest.sh`,
+    2026-12-20, after v0.0.120 and v0.0.121 took it from v0.0.122). Linux
     is built on the oldest supported Ubuntu (glibc 2.35) and ships the OpenXR loader beside
     the binary, found through its runpath (`$ORIGIN/lib`); Windows links the loader in. The
     Frame's build is cross-compiled against Valve's Steam Runtime 4 arm64 SDK sysroot, pinned

@@ -1,6 +1,6 @@
-//! The version a merge into main is released as (`scripts/release-version.sh`), and its writing
+//! The version a merge into main is released as (`scripts/release-version.sh`), its writing
 //! into the build's Cargo.toml and Cargo.lock (`scripts/release-stamp.sh`): docs/plan.md,
-//! decision 11. Run on Unix only, where `bash` is the shell the release workflow runs them in
+//! decision 11; and whether its release is GitHub's latest (`scripts/release-latest.sh`). Run on Unix only, where `bash` is the shell the release workflow runs them in
 //! (on Windows a process asking for `bash` may be given WSL's).
 
 use std::io::Write;
@@ -155,4 +155,29 @@ fn the_stamp_writes_the_version_into_cargo_toml_and_cargo_lock_alone() {
         .unwrap();
     assert!(!refused.success(), "not a release's version");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The flag release-latest.sh prints for the release of `version`, the latest now being `latest`.
+fn latest_flag(version: &str, latest: &str) -> String {
+    let out = Command::new("bash")
+        .arg(root().join("scripts/release-latest.sh"))
+        .args([version, latest])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    String::from_utf8(out.stdout).unwrap().trim().to_string()
+}
+
+#[test]
+fn an_older_release_published_last_is_not_the_latest() {
+    // Three merges close together, v0.0.120 to v0.0.122: the newest finished first.
+    assert_eq!(latest_flag("0.0.120", "v0.0.122"), "--latest=false");
+    assert_eq!(latest_flag("0.0.121", "v0.0.122"), "--latest=false");
+    // By number, not as text.
+    assert_eq!(latest_flag("0.0.9", "v0.0.10"), "--latest=false");
+    assert_eq!(latest_flag("0.0.10", "v0.0.9"), "--latest");
+    assert_eq!(latest_flag("0.1.0", "v0.0.122"), "--latest");
+    // Its own tag already latest, or no release yet.
+    assert_eq!(latest_flag("0.0.122", "v0.0.122"), "--latest");
+    assert_eq!(latest_flag("0.0.0", ""), "--latest");
 }

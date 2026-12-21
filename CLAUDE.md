@@ -1316,7 +1316,8 @@ A game's own rules and its players' words keep their terms.
   builds reads. **Every merge is a release**: `scripts/release-version.sh` gives it the next
   patch of `Cargo.toml`'s major and minor (whose version stays `MAJOR.MINOR.0-dev`) and the
   workflow tags the merge with it; `scripts/release-stamp.sh` writes it into the build, never
-  into a commit. Major and minor are raised by hand in `Cargo.toml`, in a pull request, and
+  into a commit; `scripts/release-latest.sh` keeps an older merge's release, published last,
+  from taking GitHub's "latest" from a newer one. Major and minor are raised by hand in `Cargo.toml`, in a pull request, and
   only when the maintainer asks; **never push a tag by hand**.
 - `src/version.rs`: the client's version as the player sees it, at the foot of the login
   screen and of the escape menu (`SHOWN`).
