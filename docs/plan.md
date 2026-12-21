@@ -3373,6 +3373,22 @@ who had moved the camera: here the player's hand wins.
 - *Game Options*' *Camera Follows Opponents* (`follow::CameraFollows`, `camera_follows` in
   `config.toml`), on when nothing is kept.
 
+### Banners in a look's own art (2026-12-21)
+
+The banners at the top of the window were a plain plate with a line of a seat's paint. A game's
+look may now have them in its own art (`[banner.art]`, format 55; `src/banners/art.rs`):
+
+- **The seat's emblem, a border and a see-through dark.** The emblem is in the status board's
+  medallion; the border is one picture in greys, drawn in five tones of the seat's paint, so a
+  look has one for every seat; it reaches out from the emblem as a seat's first banner shows, and
+  moves a little after. The words are on a dark that runs out softly, with no plate's edge.
+- **What was done has its icon**, one the look has already: the action panel's, a book's cover or
+  a piece's portrait. A look names one only for an action with none of those.
+- **What a line names is in bold**, in the paint of the seat whose it is, with a small picture
+  before the words the look has one for. The names come from the server and the look, never from
+  the client, and the game's words are not changed.
+- **A game whose look has no art** has the plain plate, as before, and says the same.
+
 ### After that
 
 - The rest of a game: clocks, undo and take-back requests, draw offers, replay by itself and analysis;

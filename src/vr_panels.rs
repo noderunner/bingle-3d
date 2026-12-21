@@ -165,18 +165,19 @@ const SPREAD: Look = Look {
     background: BACKGROUND,
 };
 
-/// A banner's panel: as wide as a long one, 0.72 by 0.16 metres; nothing where it is not.
+/// A banner's panel: as wide as the widest, and as tall as one in a look's art with a few lines of
+/// the game's words, 0.8 by 0.36 metres; nothing where it is not.
 const BANNER: Look = Look {
-    size: UVec2::new(720, 160),
+    size: UVec2::new(800, 360),
     scale: 2.0,
     metres: 0.001,
     background: Color::NONE,
 };
 
 /// Where a banner hangs: over the far side of the table, above the board, where the player
-/// looks across it.
+/// looks across it. Its top stays where it is however tall the banner is, which hangs from there.
 fn over_table() -> Transform {
-    Transform::from_xyz(0.0, 0.42, -0.55)
+    Transform::from_xyz(0.0, 0.50 - BANNER.in_world().y / 2.0, -0.55)
 }
 
 /// The panel what is spread is shown on, for `vr.rs` to place in front of the player.
@@ -397,7 +398,7 @@ fn hang_banner(
     commands.insert_resource(BannerInWorld(hung));
 }
 
-/// Gives the banners to their panel while a headset's session runs, in its middle, and back to
+/// Gives the banners to their panel while a headset's session runs, along its top, and back to
 /// the window's top when it ends.
 fn move_banner(
     mut commands: Commands,
@@ -409,9 +410,11 @@ fn move_banner(
         if in_headset.0 {
             commands.entity(root).insert(UiTargetCamera(hung.0.camera));
             (node.top, node.bottom) = (px(0), px(0));
+            node.align_items = AlignItems::FlexStart;
         } else {
             commands.entity(root).remove::<UiTargetCamera>();
             (node.top, node.bottom) = (px(banners::TOP), Val::Auto);
+            node.align_items = AlignItems::Center;
         }
     }
 }

@@ -34,26 +34,40 @@
 //!
 //! A new move's banner replaces one still showing, from as far as that one had faded in; a
 //! phase's or a turn's follows the one showing. *Settings* turns them off (`BannersOn`,
-//! `banners` in `config.toml`; on in a run a script limits). Only words: the wheel and clicks
+//! `banners` in `config.toml`; on in a run a script limits). It only shows: the wheel and clicks
 //! pass through to the table. In a headset the banner hangs over the far side of the table on a
 //! panel of its own (`vr_panels.rs`).
+//!
+//! **A look may have banners in its own art** (`[banner.art]`, `banners/art.rs`): under a border
+//! that reaches out of the seat's emblem, with an icon for what was done, and the seats, pieces
+//! and places its lines name in bold, in their paints (`banners/nouns.rs`). Any other game's are
+//! drawn on a plain plate (`plate`). Both say the same.
 //!
 //! [`Watcher`], [`Fade`], [`alpha`], [`glance`], [`dwell`], [`edges`] and [`widest`] have no
 //! Bevy systems in them.
 
+mod art;
+mod nouns;
+
 use std::collections::VecDeque;
 
+use bevy::ecs::system::SystemParam;
 use bevy::picking::Pickable;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 
-use crate::appearance::{Appearances, BannerLook};
+use crate::action_panel::Pictures;
+use crate::appearance::{Appearance, Appearances, BannerArt, BannerLook};
 use crate::browser::{colors, seat_dot};
 use crate::camera::Room;
+use crate::codex::Library;
 use crate::fonts::UiFonts;
 use crate::net::{MovePace, Paced, WatchStatus};
 use crate::pace::Pace;
 use crate::table::Table;
+use crate::warm::{self, Warm};
+
+use nouns::Nouns;
 
 /// How long a banner takes to fade in, in seconds.
 pub const FADE_IN: f32 = 0.25;
@@ -90,6 +104,23 @@ pub struct BannersPlugin {
 
 impl Plugin for BannersPlugin {
     fn build(&self, app: &mut App) {
+        app.add_plugins((
+            art::ArtPlugin,
+            BannersSystems {
+                limited: self.limited,
+            },
+        ));
+    }
+}
+
+/// The systems alone, without the art's shaders and their renderers: what a test with no window
+/// adds.
+struct BannersSystems {
+    limited: bool,
+}
+
+impl Plugin for BannersSystems {
+    fn build(&self, app: &mut App) {
         let kept = app
             .world()
             .get_resource::<Kept>()
@@ -99,8 +130,9 @@ impl Plugin for BannersPlugin {
             .init_resource::<Watcher>()
             .init_resource::<Shown>()
             .init_resource::<BannerShowing>()
+            .init_resource::<Pictures>()
             .add_systems(Startup, spawn_root)
-            .add_systems(Update, (notice, draw, keep_in_room, fade).chain());
+            .add_systems(Update, (notice, load_art, draw, keep_in_room, fade).chain());
     }
 }
 
@@ -130,15 +162,16 @@ pub struct BannerRoot;
 pub enum Says {
     /// The turn passed to this seat.
     Turn(u32),
-    /// The round's phase changed: the look's words for it, and the round, if counted.
-    Phase { words: String, round: Option<i64> },
+    /// The round's phase changed: its value in the view, the look's words for it, and the round,
+    /// if counted.
+    Phase {
+        value: String,
+        words: String,
+        round: Option<i64>,
+    },
     /// Another seat played a selection of its move (`impulse`): what it did, in the game's
     /// words, where it says.
-    Move {
-        seat: u32,
-        impulse: u64,
-        lines: Vec<String>,
-    },
+    Move(Moved),
     /// The server asks this seat, which is not the player's, something: its words, written to
     /// that seat.
     Asked { seat: u32, words: String },
@@ -150,7 +183,24 @@ pub enum Says {
 pub struct Moved {
     pub seat: u32,
     pub impulse: u64,
-    pub lines: Vec<String>,
+    pub lines: Vec<Line>,
+}
+
+/// What a selection was, as its event says (`net::api::Played`): the game's id for the action,
+/// and the kind and color of the piece it names, each empty where it says none.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Deed {
+    pub action: String,
+    pub piece: String,
+    pub color: String,
+}
+
+/// A line of the game's words on a banner, and, on the first of those of a selection whose event
+/// was shown, what that selection was: of several told at once, only the last is known.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Line {
+    pub words: String,
+    pub deed: Option<Deed>,
 }
 
 /// The phase as the view says it: its value, the round, and the look's words for it.
@@ -233,20 +283,17 @@ impl Watcher {
         self.told = sight.told;
         let mut out = Vec::new();
         if let Some(moved) = sight.moved.filter(|_| new_move && sight.turns) {
-            out.push(Says::Move {
-                seat: moved.seat,
-                impulse: moved.impulse,
-                lines: moved.lines,
-            });
+            out.push(Says::Move(moved));
         }
         if glance.phase != self.phase {
             if let Some(Phase {
                 words: Some(words),
                 round,
-                ..
+                value,
             }) = &glance.phase
             {
                 out.push(Says::Phase {
+                    value: value.clone(),
                     words: words.clone(),
                     round: *round,
                 });
@@ -293,12 +340,25 @@ pub fn moved(table: &Table, after: Option<u64>) -> Option<Moved> {
     if own && !played.made_for {
         return None;
     }
+    let ext = &table.state.state.ext;
+    let lines = crate::moves::told(ext, after, *seq);
+    let its_own = crate::moves::told(ext, None, *seq).len();
+    let first = lines.len().saturating_sub(its_own);
+    let deed = Deed {
+        action: played.action.clone(),
+        piece: played.piece.clone(),
+        color: played.color.clone(),
+    };
     Some(Moved {
         seat,
         impulse: played.impulse,
-        lines: crate::moves::told(&table.state.state.ext, after, *seq)
+        lines: lines
             .iter()
-            .map(|l| crate::chat::cut(l, LINE_LONGEST))
+            .enumerate()
+            .map(|(n, words)| Line {
+                words: crate::chat::cut(words, LINE_LONGEST),
+                deed: (n == first).then(|| deed.clone()),
+            })
             .collect(),
     })
 }
@@ -482,18 +542,19 @@ impl<T> Fade<T> {
 /// A banner as it is drawn: a line over its words (the round), its words, a line under them
 /// (who sits at the seat), the game's words for what the seat did, what the server asks it now
 /// (another seat's), the paints beside the words, and whether it is a phase's, larger. A seat's
-/// says which, and the move it tells of once it tells of one.
-#[derive(Debug, Clone, PartialEq)]
+/// says which, and the move it tells of once it tells of one; a phase's, its value in the view.
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Banner {
     pub over: Option<String>,
     pub words: String,
     pub under: Option<String>,
-    pub lines: Vec<String>,
+    pub lines: Vec<Line>,
     pub asked: Option<String>,
     pub paints: Vec<Color>,
     pub large: bool,
     pub seat: Option<u32>,
     pub impulse: Option<u64>,
+    pub phase: Option<String>,
 }
 
 impl Banner {
@@ -503,21 +564,26 @@ impl Banner {
         !self.large && self.seat == Some(seat) && self.impulse.is_none_or(|i| i == impulse)
     }
 
-    /// The selection's words join those said, the latest kept; what the seat was asked is
-    /// answered.
-    pub fn tell(&mut self, impulse: u64, lines: &[String]) {
-        self.impulse = Some(impulse);
+    /// The selection's words join those said, the latest kept, and with them what the first of
+    /// them were of; what the seat was asked is answered.
+    pub fn tell(&mut self, moved: &Moved) {
+        self.impulse = Some(moved.impulse);
         self.asked = None;
-        self.lines.extend(lines.iter().cloned());
+        self.lines.extend(moved.lines.iter().cloned());
         let over = self.lines.len().saturating_sub(LINES_MOST);
-        self.lines.drain(..over);
+        let deed = self.lines.drain(..over).rev().find_map(|l| l.deed);
+        if let Some(first) = self.lines.first_mut()
+            && first.deed.is_none()
+        {
+            first.deed = deed;
+        }
     }
 }
 
 /// What a banner says, in words and paints, at this table.
 pub fn banner(says: &Says, table: &Table, appearances: Option<&Appearances>) -> Banner {
     match says {
-        Says::Turn(seat) | Says::Move { seat, .. } | Says::Asked { seat, .. } => {
+        Says::Turn(seat) | Says::Move(Moved { seat, .. }) | Says::Asked { seat, .. } => {
             let yours = table.game.seats.iter().any(|s| s.seat == *seat && s.yours);
             let label = table.seat_label(*seat);
             let paints = table
@@ -536,33 +602,29 @@ pub fn banner(says: &Says, table: &Table, appearances: Option<&Appearances>) -> 
                 (label, under)
             };
             let mut banner = Banner {
-                over: None,
                 words,
                 under,
-                lines: Vec::new(),
-                asked: None,
                 paints,
-                large: false,
                 seat: Some(*seat),
-                impulse: None,
+                ..default()
             };
             match says {
-                Says::Move { impulse, lines, .. } => banner.tell(*impulse, lines),
+                Says::Move(moved) => banner.tell(moved),
                 Says::Asked { words, .. } => banner.asked = Some(words.clone()),
                 _ => {}
             }
             banner
         }
-        Says::Phase { words, round } => Banner {
+        Says::Phase {
+            value,
+            words,
+            round,
+        } => Banner {
             over: round.map(|r| format!("Round {r}")),
             words: words.clone(),
-            under: None,
-            lines: Vec::new(),
-            asked: None,
-            paints: Vec::new(),
             large: true,
-            seat: None,
-            impulse: None,
+            phase: Some(value.clone()),
+            ..default()
         },
     }
 }
@@ -625,15 +687,11 @@ fn tell(
     appearances: Option<&Appearances>,
     scale: f32,
 ) {
-    if let Says::Move {
-        seat,
-        impulse,
-        lines,
-    } = says
+    if let Says::Move(moved) = says
         && let Some((last, held)) = fade.last_mut()
-        && last.takes(*seat, *impulse)
+        && last.takes(moved.seat, moved.impulse)
     {
-        last.tell(*impulse, lines);
+        last.tell(moved);
         *held = hold(last, scale);
         fade.renew();
         return;
@@ -651,25 +709,35 @@ fn tell(
     let banner = banner(says, table, appearances);
     let held = hold(&banner, scale);
     match says {
-        Says::Move { .. } => fade.show(vec![(banner, held)]),
+        Says::Move(_) => fade.show(vec![(banner, held)]),
         Says::Turn(_) | Says::Phase { .. } | Says::Asked { .. } => {
             fade.then(vec![(banner, held)]);
         }
     }
 }
 
-/// The banners showing and to come, and the last one drawn.
+/// The banners showing and to come, the last one drawn and how large, and how far a look's art
+/// has come out round it.
 #[derive(Resource, Default)]
 struct Shown {
     fade: Fade<Banner>,
-    drawn: u64,
+    drawn: Option<(u64, f32)>,
+    motion: art::Motion,
 }
 
 /// A battle's card along the window's top (`battle.rs`), which a banner stands under.
 type BattleCard = (With<crate::battle::CardStrip>, Without<BannerRoot>);
 
-/// The colors something was made with: its background, its text's and its border's.
-type Made = (Option<Color>, Option<Color>, Option<BorderColor>);
+/// The colors something was made with: its background, its words', its border's, its picture's
+/// and its words' shadow's.
+#[derive(Default)]
+struct Made {
+    background: Option<Color>,
+    text: Option<Color>,
+    border: Option<BorderColor>,
+    image: Option<Color>,
+    shadow: Option<Color>,
+}
 
 /// Something of a banner whose colors fade: the colors it was made with, taken the first time
 /// it is faded.
@@ -682,6 +750,8 @@ type FadedParts<'w> = (
     Option<&'w mut BackgroundColor>,
     Option<&'w mut TextColor>,
     Option<&'w mut BorderColor>,
+    Option<&'w mut ImageNode>,
+    Option<&'w mut TextShadow>,
 );
 
 fn spawn_root(mut commands: Commands) {
@@ -746,6 +816,179 @@ fn notice(
     }
 }
 
+/// What a banner in a look's art is made with, besides the banner: the table and what names
+/// things there, the pictures, and the room it has.
+#[derive(SystemParam)]
+struct Makings<'w, 's> {
+    watch: Res<'w, WatchStatus>,
+    appearances: Option<Res<'w, Appearances>>,
+    library: Option<Res<'w, Library>>,
+    server: Option<Res<'w, AssetServer>>,
+    pictures: ResMut<'w, Pictures>,
+    limbs: Option<ResMut<'w, Assets<art::Limb>>>,
+    grounds: Option<ResMut<'w, Assets<art::Ground>>>,
+    room: Option<Res<'w, Room>>,
+    windows: Query<'w, 's, &'static Window, With<PrimaryWindow>>,
+}
+
+impl Makings<'_, '_> {
+    /// The game's look and its banners' art, where it has any.
+    fn art(&self) -> Option<(&Table, &Appearances, &Appearance, &BannerArt)> {
+        let table = self.watch.table.as_ref()?;
+        let appearances = self.appearances.as_deref()?;
+        let look = appearances.for_game(&table.info.id)?;
+        Some((
+            table,
+            appearances,
+            look,
+            look.banner.as_ref()?.art.as_ref()?,
+        ))
+    }
+
+    /// How large a banner in the look's art is drawn; 1 on a plain plate. In a headset the
+    /// banner's panel is its room (`hung`).
+    fn scale(&self, hung: bool) -> f32 {
+        let Some((.., art)) = self.art() else {
+            return 1.0;
+        };
+        if hung {
+            return 1.0;
+        }
+        let window = self.windows.single();
+        let (width, height) = window.map_or((1920.0, 1080.0), |w| (w.width(), w.height()));
+        let sides = edges(self.room.as_deref().copied().unwrap_or_default());
+        art::scale(height, widest(width, sides), art)
+    }
+
+    /// Draws a banner in the look's art, `s` large: whether the look has any.
+    fn draw(
+        &mut self,
+        root: &mut ChildSpawnerCommands,
+        fonts: &UiFonts,
+        banner: &Banner,
+        s: f32,
+    ) -> bool {
+        // The look is read while the pictures are written: borrowed apart.
+        let Makings {
+            watch,
+            appearances,
+            library,
+            server,
+            pictures,
+            limbs,
+            grounds,
+            ..
+        } = self;
+        let (Some(table), Some(appearances)) = (&watch.table, appearances.as_deref()) else {
+            return false;
+        };
+        let game = &table.info.id;
+        let Some(look) = appearances.for_game(game) else {
+            return false;
+        };
+        let Some(art) = look.banner.as_ref().and_then(|b| b.art.as_ref()) else {
+            return false;
+        };
+        let position = &table.state.state;
+        let codex = look
+            .status
+            .as_ref()
+            .and_then(|status| status.card.codex.as_ref())
+            .zip(library.as_deref())
+            .and_then(|(file, library)| library.of(game, file));
+        let seat_of = |seat: u32| table.info.seats.iter().find(|d| d.seat == seat);
+        let folio = banner
+            .seat
+            .and_then(|seat| Some(codex?.folio_of(position, seat)?.0));
+        let icons = banner.lines.iter().map(|line| {
+            let deed = line.deed.as_ref()?;
+            let color = match (deed.color.as_str(), banner.seat.and_then(seat_of)) {
+                ("", Some(seat)) => &seat.color,
+                _ => &deed.color,
+            };
+            art::icon(look, deed, folio, |piece| {
+                let file = appearances.piece_picture(game, piece, color);
+                file.map(str::to_string)
+            })
+        });
+        let mut kit = art::Kit {
+            look,
+            art,
+            fonts,
+            server: server.as_deref(),
+            pictures,
+            limbs: limbs.as_deref_mut(),
+            grounds: grounds.as_deref_mut(),
+            nouns: &Nouns::of(&table.info, position, codex.map(|c| &**c), art.marks.iter()),
+            paint: &|seat| {
+                seat_of(seat)
+                    .and_then(|def| appearances.seat_paints(game, def).first().copied())
+                    .unwrap_or(Color::WHITE)
+            },
+            icons: icons.collect(),
+            color: banner.seat.and_then(seat_of).map(|def| def.color.clone()),
+            s,
+        };
+        art::draw(root, &mut kit, banner);
+        true
+    }
+}
+
+/// Loads the pictures most banners in a look's art have as its game opens, and has its shaders
+/// made ready, so that the first one comes whole.
+fn load_art(
+    mut commands: Commands,
+    mut makings: Makings,
+    mut loaded: Local<Option<String>>,
+    warm: Query<&Warm>,
+) {
+    let Some((table, _, look, art)) = makings.art() else {
+        return;
+    };
+    if loaded.as_ref() == Some(&table.info.id) {
+        return;
+    }
+    let status = look.status.as_ref();
+    let emblems = table
+        .info
+        .seats
+        .iter()
+        .filter_map(|seat| status?.emblems.get(&seat.color));
+    let medallion = status.into_iter().flat_map(|s| {
+        [&s.medallion, &s.medallion_glow, &s.portrait_ring]
+            .into_iter()
+            .flatten()
+    });
+    let actions = look.action_panel.iter().flat_map(|panel| &panel.icons);
+    let files: Vec<String> = emblems
+        .chain(medallion)
+        .chain(&art.border)
+        .chain(art.phases.values())
+        .chain(art.marks.values())
+        .chain(art.icons.values())
+        .chain(actions.filter_map(|icon| icon.picture.as_ref()))
+        .cloned()
+        .collect();
+    let border = art.border.clone();
+    *loaded = Some(table.info.id.clone());
+    let Makings {
+        server,
+        pictures,
+        limbs,
+        grounds,
+        ..
+    } = &mut makings;
+    for file in &files {
+        pictures.get(server.as_deref(), file);
+    }
+    if let (Some(border), Some(limbs), Some(grounds)) = (border, limbs, grounds)
+        && !warm::has(&warm, Warm::Banners)
+    {
+        let border = pictures.get(server.as_deref(), &border);
+        art::warm(&mut commands, border, limbs, grounds);
+    }
+}
+
 /// Draws the banner showing, made again when a new one begins.
 #[allow(clippy::too_many_arguments)]
 fn draw(
@@ -755,6 +998,7 @@ fn draw(
     on: Res<BannersOn>,
     mut shown: ResMut<Shown>,
     mut showing: ResMut<BannerShowing>,
+    mut makings: Makings,
     root: Single<(Entity, &mut Node, Has<UiTargetCamera>), With<BannerRoot>>,
     card: Query<(&Node, &ComputedNode), BattleCard>,
 ) {
@@ -786,18 +1030,25 @@ fn draw(
         node.display = display;
     }
     showing.set_if_neq(BannerShowing(now.is_some()));
+    let whose = now.as_ref().map(|b| b.seat);
+    shown.motion.step(time.delta_secs(), whose);
     let Some(banner) = now else {
         return;
     };
-    let begun = shown.fade.begun();
-    if shown.drawn == begun {
+    let drawing = Some((shown.fade.begun(), makings.scale(hung)));
+    if shown.drawn == drawing {
         return;
     }
-    shown.drawn = begun;
+    shown.drawn = drawing;
+    let s = drawing.map_or(1.0, |(_, s)| s);
     commands
         .entity(root)
         .despawn_related::<Children>()
-        .with_children(|root| plate(root, &fonts, &banner));
+        .with_children(|root| {
+            if !makings.draw(root, &fonts, &banner, s) {
+                plate(root, &fonts, &banner);
+            }
+        });
 }
 
 /// A banner's plate: a dark panel, its edge underneath in the seat's paint, and its lines.
@@ -891,7 +1142,7 @@ fn plate(root: &mut ChildSpawnerCommands, f: &UiFonts, banner: &Banner) {
                 .with_children(|told| {
                     for line in &banner.lines {
                         told.spawn((
-                            Text::new(line),
+                            Text::new(&line.words),
                             f.regular(17.0),
                             TextColor(colors::TEXT),
                             TextLayout::justify(Justify::Center),
@@ -997,35 +1248,60 @@ fn keep_in_room(
     }
 }
 
-/// Fades what the banner showing is made of.
-fn fade(mut shown: ResMut<Shown>, mut parts: Query<FadedParts>) {
+/// Fades what the banner showing is made of, and moves its art.
+#[allow(clippy::too_many_arguments)]
+fn fade(
+    mut shown: ResMut<Shown>,
+    mut parts: Query<FadedParts>,
+    borders: art::Drawn<art::Limb>,
+    limbs: Option<ResMut<Assets<art::Limb>>>,
+    darks: art::Drawn<art::Ground>,
+    grounds: Option<ResMut<Assets<art::Ground>>>,
+) {
+    let reach = shown.motion.reach();
     let Some((_, a)) = shown.fade.step(0.0) else {
         return;
     };
     let faded = |c: Color| c.with_alpha(c.alpha() * a);
-    for (mut base, background, text, border) in &mut parts {
-        let (b, t, e) = *base.0.get_or_insert_with(|| {
-            (
-                background.as_deref().map(|b| b.0),
-                text.as_deref().map(|t| t.0),
-                border.as_deref().copied(),
-            )
+    for (mut base, background, text, border, image, shadow) in &mut parts {
+        let made = base.0.get_or_insert_with(|| Made {
+            background: background.as_deref().map(|b| b.0),
+            text: text.as_deref().map(|t| t.0),
+            border: border.as_deref().copied(),
+            image: image.as_deref().map(|i| i.color),
+            shadow: shadow.as_deref().map(|s| s.color),
         });
-        if let (Some(mut background), Some(b)) = (background, b) {
-            background.0 = faded(b);
+        if let (Some(mut background), Some(c)) = (background, made.background) {
+            background.0 = faded(c);
         }
-        if let (Some(mut text), Some(t)) = (text, t) {
-            text.0 = faded(t);
+        if let (Some(mut text), Some(c)) = (text, made.text) {
+            text.0 = faded(c);
         }
-        if let (Some(mut border), Some(e)) = (border, e) {
+        if let (Some(mut border), Some(c)) = (border, made.border) {
             *border = BorderColor {
-                top: faded(e.top),
-                right: faded(e.right),
-                bottom: faded(e.bottom),
-                left: faded(e.left),
+                top: faded(c.top),
+                right: faded(c.right),
+                bottom: faded(c.bottom),
+                left: faded(c.left),
             };
         }
+        if let (Some(mut image), Some(c)) = (image, made.image)
+            && image.color != faded(c)
+        {
+            image.color = faded(c);
+        }
+        if let (Some(mut shadow), Some(c)) = (shadow, made.shadow) {
+            shadow.color = faded(c);
+        }
     }
+    art::move_art(
+        reach,
+        a,
+        &borders,
+        limbs.map(ResMut::into_inner),
+        &darks,
+        grounds.map(ResMut::into_inner),
+    );
 }
 
 #[cfg(test)]
@@ -1040,6 +1316,23 @@ mod tests {
             round: Some(round),
             words: words.map(str::to_string),
         })
+    }
+
+    /// A selection of seat 2's move `impulse`, told in these lines.
+    fn told(impulse: u64, words: &[&str]) -> Moved {
+        Moved {
+            seat: 2,
+            impulse,
+            lines: lines(words),
+        }
+    }
+
+    fn lines(words: &[&str]) -> Vec<Line> {
+        let line = |words: &&str| Line {
+            words: words.to_string(),
+            deed: None,
+        };
+        words.iter().map(line).collect()
     }
 
     fn sight(told: Option<u64>, seat: u32, phase: Option<Phase>) -> Sight {
@@ -1092,18 +1385,20 @@ mod tests {
     fn every_turn_and_every_move_of_another_seat_is_told_as_it_shows() {
         let mut w = Watcher::default();
         w.look(sight(None, 1, None));
-        let by = |told, seat, moved: u32, impulse, lines: &[&str]| Sight {
+        let by = |told, seat, moved: u32, impulse, words: &[&str]| Sight {
             moved: Some(Moved {
                 seat: moved,
                 impulse,
-                lines: lines.iter().map(|l| l.to_string()).collect(),
+                lines: lines(words),
             }),
             ..sight(Some(told), seat, None)
         };
-        let says_move = |seat, impulse, lines: &[&str]| Says::Move {
-            seat,
-            impulse,
-            lines: lines.iter().map(|l| l.to_string()).collect(),
+        let says_move = |seat, impulse, words: &[&str]| {
+            Says::Move(Moved {
+                seat,
+                impulse,
+                lines: lines(words),
+            })
         };
         // Each seat of a round in turn, however quickly they came: none waits for the last.
         assert_eq!(w.look(sight(Some(2), 2, None)), vec![Says::Turn(2)]);
@@ -1202,7 +1497,7 @@ mod tests {
         assert!(hold(&b, 1.0) <= MOVE_HOLD_MOST);
         assert_eq!(asked_lines("Short."), 2);
         assert!(asked_lines(&"x".repeat(150)) > asked_lines("Short."));
-        b.tell(9, &["Seat 2 gives up a stone.".to_string()]);
+        b.tell(&told(9, &["Seat 2 gives up a stone."]));
         assert_eq!(b.asked, None, "answered");
     }
 
@@ -1214,6 +1509,7 @@ mod tests {
             w.look(sight(Some(2), 2, phase("reap", 1, Some("Reaping")))),
             vec![
                 Says::Phase {
+                    value: "reap".into(),
                     words: "Reaping".into(),
                     round: Some(1)
                 },
@@ -1224,6 +1520,7 @@ mod tests {
         assert_eq!(
             w.look(sight(Some(3), 2, phase("reap", 2, Some("Reaping")))),
             vec![Says::Phase {
+                value: "reap".into(),
                 words: "Reaping".into(),
                 round: Some(2)
             }]
@@ -1240,6 +1537,7 @@ mod tests {
         assert_eq!(
             w.look(alone(5, 1, phase("sow", 3, Some("Sowing")))),
             vec![Says::Phase {
+                value: "sow".into(),
                 words: "Sowing".into(),
                 round: Some(3)
             }]
@@ -1336,21 +1634,21 @@ mod tests {
         assert!(pace_scale(Pace::Fast) < pace_scale(Pace::Normal));
         assert_eq!(pace_scale(Pace::Off), 1.0);
         let mut b = Banner {
-            over: None,
             words: "Seat 2".into(),
-            under: None,
-            lines: vec![],
-            asked: None,
-            paints: vec![],
-            large: false,
             seat: Some(2),
-            impulse: None,
+            ..default()
         };
         assert!(b.takes(2, 7), "its turn's banner");
         assert!(!b.takes(3, 7));
-        b.tell(7, &(0..6).map(|i| format!("line {i}")).collect::<Vec<_>>());
+        b.tell(&told(7, &["0", "1", "2", "3", "4", "5"]));
         assert_eq!(b.lines.len(), LINES_MOST, "the latest kept");
-        assert_eq!(b.lines.last().unwrap(), "line 5");
+        assert_eq!(b.lines.last().unwrap().words, "5");
+        // What a selection was stays with the first of its lines still said.
+        let mut long = told(7, &["6", "7", "8", "9", "10"]);
+        long.lines[0].deed = Some(Deed::default());
+        b.tell(&long);
+        assert_eq!(b.lines[0].words, "7");
+        assert_eq!(b.lines[0].deed, Some(Deed::default()));
         assert!(b.takes(2, 7), "its move's");
         assert!(!b.takes(2, 8), "another move of the same seat has its own");
         assert_eq!(dwell(&b, 2.5, 1.0), 2.5, "a move is read whole");
@@ -1402,7 +1700,7 @@ mod tests {
             .insert_resource(UiFonts::for_test())
             .insert_resource(Appearances::default())
             .init_resource::<WatchStatus>()
-            .add_plugins(BannersPlugin { limited: false });
+            .add_plugins(BannersSystems { limited: false });
         app.world_mut().resource_mut::<WatchStatus>().table = Some(table());
         app
     }
@@ -1467,6 +1765,88 @@ mod tests {
         moved(watch(&mut app).table.as_mut().unwrap(), 6, 3);
         app.update();
         assert!(!app.world().resource::<BannerShowing>().0);
+    }
+
+    /// A game whose look has banners in its own art: the same words, the seat's label in
+    /// capitals, the game's a node for each, what they name in the seats' paints, and the icon
+    /// beside the selection it is of, the last of those told at once.
+    #[test]
+    fn a_look_s_art_says_the_same_in_its_own_lettering() {
+        let mut app = app();
+        let look = crate::appearance::Appearance::parse(
+            r#"
+            games = ["g"]
+            [seats.c2]
+            paint = [0.1, 0.2, 0.9]
+            [banner]
+            phase = "step"
+            [banner.phases]
+            sow = "Sowing"
+            [banner.art]
+            [banner.art.marks]
+            stone = "stone.png"
+            [banner.art.icons]
+            march = "march.png"
+            "#,
+        )
+        .unwrap();
+        app.insert_resource(Appearances(vec![look]));
+        app.update();
+        let told = |table: &mut Table, seq: u64, log: serde_json::Value| {
+            let mut state = GameState {
+                impulse_seat: Some(2),
+                move_seq: table.state.move_seq + 1,
+                ..table.state.clone()
+            };
+            state.state.ext = serde_json::json!({ "log": log });
+            table.apply(&Event::Move {
+                seq,
+                state,
+                by: Some(2),
+                impulse: 3,
+                made_for: false,
+                played: Played {
+                    action: "march".into(),
+                    ..Default::default()
+                },
+            });
+        };
+        let log = serde_json::json!([
+            {"ply": 3, "seat": 2, "lines": ["Seat 2 waits."]},
+            {"ply": 4, "seat": 2, "lines": ["Seat 2 moves a stone.", "It rests."]},
+        ]);
+        let mut watch = app.world_mut().resource_mut::<WatchStatus>();
+        let table = watch.table.as_mut().unwrap();
+        moved(table, 3, 1);
+        told(table, 4, log);
+        // Of two selections told at once, the icon is the last's, whose event was shown.
+        let both = super::moved(table, Some(2)).unwrap();
+        let deeds: Vec<bool> = both.lines.iter().map(|l| l.deed.is_some()).collect();
+        assert_eq!(deeds, [false, true, false]);
+        app.update();
+        let said = words(&mut app);
+        assert!(said.contains(&"SEAT 2".to_string()), "{said:?}");
+        for word in ["moves", "stone", "rests."] {
+            assert!(said.iter().any(|w| w == word), "{word}: {said:?}");
+        }
+        // One picture for what was done, one before the word that has one.
+        let mut pictures = app.world_mut().query::<&ImageNode>();
+        assert_eq!(pictures.iter(app.world()).count(), 2);
+        // The seat's name in its own paint, made light.
+        let paint = crate::panel_art::made_light_color(Color::srgb(0.1, 0.2, 0.9));
+        let mut seat = app.world_mut().query::<(&Text, &Faded)>();
+        let named = seat
+            .iter(app.world())
+            .find(|(t, _)| t.0 == "Seat")
+            .and_then(|(_, f)| f.0.as_ref()?.text);
+        assert_eq!(named, Some(paint));
+        let mut pickable = app.world_mut().query::<(&Node, Option<&Pickable>)>();
+        assert!(
+            pickable
+                .iter(app.world())
+                .all(|(_, p)| p.is_some_and(|p| !p.should_block_lower && !p.is_hoverable)),
+            "it only shows: the wheel and clicks go through"
+        );
     }
 
     /// Another seat's turn: its banner says what the server asks it, quoted as its; and when

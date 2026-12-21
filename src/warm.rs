@@ -9,7 +9,9 @@
 //! What a pipeline is made for is the mesh's vertex attributes (a wood's second set of texture
 //! coordinates and its tangents, say) as much as the material, so a warm thing is made of the
 //! very meshes and materials the real thing is: `card_table` warms its cards, `board` its boards
-//! and pieces, `battle` its dice with pictures on their sides.
+//! and pieces, `battle` its dice with pictures on their sides. A node drawn by a shader of ours
+//! waits for its pipeline the same way, and is not there meanwhile: `banners` warms its art's, in
+//! a node of the window's that is wholly see-through.
 
 use bevy::prelude::*;
 
@@ -19,6 +21,7 @@ pub enum Warm {
     Cards,
     Boards,
     Dice,
+    Banners,
 }
 
 /// The size of a warm thing: under a pixel from any distance the camera goes.

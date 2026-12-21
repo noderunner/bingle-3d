@@ -316,6 +316,18 @@ A game's own rules and its players' words keep their terms.
   systems in them.
   `BannersOn` (*Settings*' row, `banners` in `config.toml`; on in a scripted run). In a headset,
   a panel of its own over the table (`vr_panels.rs`).
+  **A look may have them in its own art** (`[banner.art]`, format 55, `src/banners/art.rs`; any
+  other game's are on a plain plate, `plate`, and say the same): the seat's emblem in the status
+  board's medallion, a border reaching out of it both ways, a picture in greys drawn in five
+  tones of the seat's paint and moved by a shader of ours (`banners/limb.wesl`, `tones`), and the
+  words on a see-through dark that runs out softly (`banners/ground.wesl`). A selection's first
+  line has the icon of what was done, found among what the look already has (`icon`: the action
+  panel's, a book's cover, a piece's portrait). `src/banners/nouns.rs` finds what a line names
+  (seats, pieces, books, places, the words the look has a picture for), only from what the server
+  and the look name, and whose a piece is, to write it in bold in that seat's paint; the words
+  themselves are never changed. A line is a node a word, so a picture is never parted from its
+  word. The shaders are kept warm from the game's opening (`warm.rs`). `tones`, `scale`, `icon`,
+  `Motion` and all of `nouns.rs` have no Bevy systems in them.
 - `src/status_board.rs`: the seats at the table and what each has, in a panel of its own at
   the head of the column on the right (`side.rs`), for a game whose look has `[status]`
   (format 46); the game's panel then leaves its seats' lines out (`shows`). The look names the
