@@ -84,6 +84,10 @@ pub struct Config {
     /// round's phase changes (`banners.rs`); true when there is none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub banners: Option<bool>,
+    /// Whether the camera follows what the other seats play (`follow.rs`); true when there is
+    /// none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub camera_follows: Option<bool>,
     /// How fast moves that arrive together are shown: `off`, `fast`, `normal` or `slow`
     /// (`pace.rs`); `normal` when there is none.
     pub move_pace: Option<String>,
@@ -316,6 +320,15 @@ impl Store {
             return Ok(());
         }
         self.config.banners = Some(on);
+        self.save_config()
+    }
+
+    /// Remembers whether the camera follows what the other seats play.
+    pub fn remember_camera_follows(&mut self, on: bool) -> io::Result<()> {
+        if self.config.camera_follows == Some(on) {
+            return Ok(());
+        }
+        self.config.camera_follows = Some(on);
         self.save_config()
     }
 
@@ -716,6 +729,23 @@ mod tests {
         assert!(text.contains("chess_clock = false"), "{text}");
         assert_eq!(
             Store::load(Some(tmp.0.clone())).config.chess_clock,
+            Some(false)
+        );
+    }
+
+    #[test]
+    fn whether_the_camera_follows_is_kept() {
+        let tmp = TempDir::new("camera-follows");
+        let mut store = Store::load(Some(tmp.0.clone()));
+        assert_eq!(
+            store.config.camera_follows, None,
+            "on, when nothing is kept"
+        );
+        store.remember_camera_follows(false).unwrap();
+        let text = fs::read_to_string(tmp.0.join("config.toml")).unwrap();
+        assert!(text.contains("camera_follows = false"), "{text}");
+        assert_eq!(
+            Store::load(Some(tmp.0.clone())).config.camera_follows,
             Some(false)
         );
     }

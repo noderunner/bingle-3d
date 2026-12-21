@@ -164,6 +164,7 @@ impl Plugin for NetPlugin {
         app.insert_resource(crate::graphics::Kept(graphics))
             .insert_resource(crate::chess_clock::Kept(store.config.chess_clock))
             .insert_resource(crate::banners::Kept(store.config.banners))
+            .insert_resource(crate::follow::Kept(store.config.camera_follows))
             .insert_resource(crate::vr_hud::Kept {
                 shown: store.config.hud,
                 reach: store.config.hud_reach,
@@ -361,6 +362,8 @@ pub enum Request {
     RememberChessClock(bool),
     /// Whether banners fade in over the table (`banners.rs`).
     RememberBanners(bool),
+    /// Whether the camera follows what the other seats play (`follow.rs`).
+    RememberCameraFollows(bool),
     /// How fast moves that arrive together are shown (`pace.rs`), kept in the config.
     RememberMovePace(&'static str),
     /// How loud the place's ambience is (`ambience.rs`), kept in the config.
@@ -1235,6 +1238,10 @@ fn handle(
         }
         Request::RememberBanners(on) => {
             session.remember_banners(on);
+            None
+        }
+        Request::RememberCameraFollows(on) => {
+            session.remember_camera_follows(on);
             None
         }
         Request::RememberMovePace(pace) => {

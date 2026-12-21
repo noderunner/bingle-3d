@@ -459,8 +459,9 @@ A game's own rules and its players' words keep their terms.
   are `Page`s, each going back to the one it came from (`Page::back`: Esc, and *Back*)**: *Settings*
   (the display, the chess clock and more), leading to *Graphics* (`Page::Graphics`, a row for each
   effect that steps to its next value, and the frame limit) and *Key Bindings* (`key_bindings.rs`);
-  *Game Options* (the place, the board's wood, the coordinates and the legal moves lit: of those
-  three, only what the board watched has a use for, `board::TableOptions`; and *The map*, a
+  *Game Options* (the place, the board's wood, whether the camera follows the other seats
+  (`follow.rs`), the coordinates and the legal moves lit: of the wood and those two, only what
+  the board watched has a use for, `board::TableOptions`; and *The map*, a
   picture board's layers shown or hidden by label, for the run, `board::MapLayers`); *Profile*
   (the account or a guest), leading to *Friends* (an account's). A page is as wide as `Page::width`
   says, never wider than the window, and scrolls where the window is too low, its *Back* in
@@ -1258,7 +1259,19 @@ A game's own rules and its players' words keep their terms.
   changes, and once the player moves it, it is theirs. **The board is drawn in the middle of
   that room by shifting the lens** (`Lens`, `sub_view`: a `SubCameraView`), never by turning
   or moving the camera, so it still turns about the board's middle; Bevy culls by the
-  projection alone, so `fit_frustum` finds the frustum again from the shifted one.
+  projection alone, so `fit_frustum` finds the frustum again from the shifted one. The board
+  and where a camera framing it was put are `Framed`. A camera may be carried somewhere by
+  itself (`Glide`, `glide_step`: eased, the shorter way round), and anything the player does
+  with it stops that where it is; carried home to the board's framing, it follows the room again.
+- `src/follow.rs`: the camera follows what the other seats play (*Game Options*' *Camera
+  Follows Opponents*, `CameraFollows`, `camera_follows` in `config.toml`, on when nothing is
+  kept). As each selection of another seat is shown (`Table::played`, after the pace), `aim`
+  (no Bevy) says where from the selection and the positions before and after it: the positions
+  it names, a battle under way (`[battle]`), the positions whose pieces changed, the track whose
+  marker moved (`[track]`), a seat's slab at the place standing for its action or that changed
+  (`[slates]`), where it is within a move already followed, else the board as it is framed; the
+  camera glides there from the player's angle (`camera::Glide`). Not for the player's own moves,
+  while an earlier position is shown, or in a run a script frames (`--view`, `--center-on`).
 - `src/hud.rs`: text over the scene: the frame rate, in a debug build. Nothing else stands along
   the window's bottom: what the keys do is the menu's *Key Bindings*. Text that is only words is
   `Pickable::IGNORE`, so the wheel and clicks reach the table through it; the camera leaves the

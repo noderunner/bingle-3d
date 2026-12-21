@@ -3317,6 +3317,38 @@ what the rulebook has settled about it, and so on. It had listed the seat's deta
   card; a headset, where the card is with the board on the screen across the table, unseen during
   a game.
 
+### The camera follows the other seats (2026-12-21)
+
+The maintainer asked for the camera to go where another seat plays, at a game with a map: to the
+area of the action, to the spellbook of an unlocking or another spellbook action, to the ritual
+track for a Ritual of Annihilation, and to the whole map for anything else; and a row of *Game
+Options* to turn it off. The note of 2026-12-13 left this undone for fear of fighting a player
+who had moved the camera: here the player's hand wins.
+
+- **As each selection of another seat is shown** (after the pace releases it, as its banner is),
+  the camera glides there from the angle the player looks from, most of the way in half a
+  second (`camera::Glide`, `glide_step`). Turning, sliding or zooming it stops the glide where
+  it is; the next selection sends it on again. Not for the player's own moves, nor one made for
+  their seat, nor at a table of only theirs, nor while an earlier position is shown, nor in a
+  run a script frames (`--view`, `--center-on`).
+- **Where is read from the selection and from what it changed** (`follow::aim`, no Bevy): the
+  positions it names on the board; a battle under way, or one it ended (a hit assigned, a
+  retreat, keeps the battle in sight); the positions whose pieces changed; the track, where its
+  marker moved; a seat's slab, at the place whose choices hold its action (an ability used, a
+  requirement taken as an action), else the first place that changed (a tablet gained, a
+  requirement met), the mover's own first; where it is, if an earlier selection of the same
+  move was followed (the *Done* that ends a move); and else the board as it is framed, which
+  the camera then follows as the room changes, as a camera never moved does
+  (`camera::Framed`). Nothing names a game: the battle, the track and the slabs are the look's
+  (`[battle]`, `[track]`, `[slates]`), and what happened the view's.
+- **How close**: positions as `--center-on` frames them; a slab as near as the camera comes, its
+  place in the middle; a track no nearer than 0.3 m, whole and clear of the banners.
+- *Game Options*' *Camera Follows Opponents* (`follow::CameraFollows`, `camera_follows` in
+  `config.toml`), on when nothing is kept.
+- A slab is seen from the player's side, so the tablets of a seat across the table read upside
+  down or sideways; showing it large (as a click does) would read better but darkens the window
+  and waits for a click, which a camera that follows should not.
+
 ### After that
 
 - The rest of a game: clocks, undo and take-back requests, draw offers, replay by itself and analysis;

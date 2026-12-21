@@ -46,6 +46,7 @@ use crate::coordinates::ShowCoordinates;
 use crate::direct_messages::TalkSummary;
 use crate::display::{self, DisplaySettings};
 use crate::environment::{Chosen, Environments, Own};
+use crate::follow::CameraFollows;
 use crate::fonts::UiFonts;
 use crate::frame_pace::{self, FrameTime};
 use crate::friends::Friends;
@@ -226,6 +227,8 @@ pub enum MenuAction {
     Toggle(Toggle),
     /// A picture board's layers of a label, shown or hidden (`board::MapLayers`).
     Layer(String),
+    /// Whether the camera follows what the other seats play (`follow.rs`).
+    CameraFollows,
     /// The friends' page, under *Profile*.
     Friends,
     /// Give up the game: the first asks whether the player is sure, the second sends it.
@@ -509,6 +512,7 @@ struct Options<'w> {
     coordinates: Option<ResMut<'w, ShowCoordinates>>,
     legal_moves: Option<ResMut<'w, ShowLegalMoves>>,
     layers: Option<ResMut<'w, MapLayers>>,
+    follows: Option<ResMut<'w, CameraFollows>>,
     clipboard: Option<ResMut<'w, Clipboard>>,
 }
 
@@ -624,6 +628,12 @@ fn on_item(
         MenuAction::Layer(label) => {
             if let Some(mut layers) = options.layers {
                 layers.flip(label);
+            }
+        }
+        MenuAction::CameraFollows => {
+            if let Some(mut follows) = options.follows {
+                follows.0 = !follows.0;
+                net.send(Request::RememberCameraFollows(follows.0));
             }
         }
         MenuAction::Resign => {
@@ -879,6 +889,7 @@ struct OptionsShown<'w> {
     offered: Option<Res<'w, TableOptions>>,
     /// The layers over its picture, and which are hidden.
     layers: Option<Res<'w, MapLayers>>,
+    follows: Option<Res<'w, CameraFollows>>,
     status: Option<Res<'w, ServerStatus>>,
     friends: Option<Res<'w, Friends>>,
     talks: Option<Res<'w, TalkSummary>>,
@@ -912,6 +923,7 @@ impl OptionsShown<'_> {
             || changed(&self.legal_moves)
             || changed(&self.offered)
             || changed(&self.layers)
+            || changed(&self.follows)
             || changed(&self.status)
             || changed(&self.friends)
             || changed(&self.talks)
@@ -1297,6 +1309,16 @@ fn game_options(list: &mut ChildSpawnerCommands, f: &UiFonts, shown: &OptionsSho
                 ));
             }
         });
+    }
+    if let Some(follows) = shown.follows.as_deref() {
+        list.spawn(heading(f, "Camera"));
+        list.spawn(choice(
+            f,
+            crate::follow::row(follows.0),
+            MenuAction::CameraFollows,
+            follows.0,
+            item_node(),
+        ));
     }
     let toggles: Vec<Toggle> = Toggle::ALL
         .into_iter()
@@ -2217,6 +2239,42 @@ pub(crate) mod tests {
                 [
                     Request::RememberBanners(false),
                     Request::RememberBanners(true)
+                ]
+            ),
+            "{asked:?}"
+        );
+    }
+
+    #[test]
+    fn game_options_turn_the_camera_following_off_and_on_and_keep_it() {
+        let (mut app, requests) = drawn();
+        app.insert_resource(CameraFollows(true));
+        press_escape(&mut app);
+        choose(&mut app, MenuAction::GameOptions);
+        app.update();
+        let shown = texts(&mut app);
+        assert!(
+            shown.contains(&"Camera Follows Opponents: On".to_string()),
+            "{shown:?}"
+        );
+        requests.try_iter().count();
+        choose(&mut app, MenuAction::CameraFollows);
+        app.update();
+        assert!(!app.world().resource::<CameraFollows>().0);
+        let shown = texts(&mut app);
+        assert!(
+            shown.contains(&"Camera Follows Opponents: Off".to_string()),
+            "{shown:?}"
+        );
+        choose(&mut app, MenuAction::CameraFollows);
+        assert!(app.world().resource::<CameraFollows>().0);
+        let asked: Vec<Request> = requests.try_iter().collect();
+        assert!(
+            matches!(
+                asked[..],
+                [
+                    Request::RememberCameraFollows(false),
+                    Request::RememberCameraFollows(true)
                 ]
             ),
             "{asked:?}"

@@ -94,6 +94,7 @@ mod ray_pointer;
 // Signing is the release tool's (`tools/release-sign` includes the file): the client only checks.
 mod captives;
 mod flame;
+mod follow;
 mod last_move;
 #[allow(dead_code)]
 mod release_signature;
@@ -368,7 +369,11 @@ fn main() -> AppExit {
         .add_plugins((
             fonts::FontsPlugin,
             scene::ScenePlugin,
-            (camera::OrbitCameraPlugin, aim::AimPlugin),
+            (
+                camera::OrbitCameraPlugin,
+                aim::AimPlugin,
+                follow::FollowPlugin,
+            ),
             hud::HudPlugin,
             browser::BrowserPlugin {
                 new_game: opts.new_game.clone(),
