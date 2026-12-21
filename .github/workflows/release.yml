@@ -248,6 +248,12 @@ jobs:
     permissions:
       contents: write
     steps:
+      # For scripts/release-latest.sh.
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+
       - uses: actions/download-artifact@v8
         with:
           path: dist
@@ -278,6 +284,9 @@ jobs:
           the project's signature of it (docs/releases.md in the source says what it holds and
           how to check it).
           EOF
-          gh release create "v$VERSION" dist/* --verify-tag \
+          # An older merge that finishes last does not take "latest" from a newer one.
+          latest=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName 2>/dev/null || true)
+          mark=$(bash scripts/release-latest.sh "$VERSION" "$latest")
+          gh release create "v$VERSION" dist/* --verify-tag "$mark" \
             --repo "$GITHUB_REPOSITORY" --title "bingle-3d v$VERSION" \
             --notes-file notes.md --generate-notes
