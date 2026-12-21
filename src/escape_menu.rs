@@ -39,7 +39,7 @@ use bevy::window::{Monitor, OnMonitor, PrimaryMonitor, PrimaryWindow};
 
 use crate::ambience::Ambience;
 use crate::banners::BannersOn;
-use crate::board::{BoardWood, ShowLegalMoves};
+use crate::board::{BoardWood, ShowLegalMoves, TableOptions};
 use crate::browser::{Action, colors, line};
 use crate::chess_clock::ChessClockOn;
 use crate::coordinates::ShowCoordinates;
@@ -867,6 +867,8 @@ struct OptionsShown<'w> {
     wood: Option<Res<'w, BoardWood>>,
     coordinates: Option<Res<'w, ShowCoordinates>>,
     legal_moves: Option<Res<'w, ShowLegalMoves>>,
+    /// Which of them the board watched has any use for.
+    offered: Option<Res<'w, TableOptions>>,
     status: Option<Res<'w, ServerStatus>>,
     friends: Option<Res<'w, Friends>>,
     talks: Option<Res<'w, TalkSummary>>,
@@ -898,6 +900,7 @@ impl OptionsShown<'_> {
             || changed(&self.wood)
             || changed(&self.coordinates)
             || changed(&self.legal_moves)
+            || changed(&self.offered)
             || changed(&self.status)
             || changed(&self.friends)
             || changed(&self.talks)
@@ -1245,7 +1248,8 @@ fn bindings(list: &mut ChildSpawnerCommands, f: &UiFonts, group: &Group) {
 }
 
 /// *Game Options*: where the table stands (as the game suggests, or a place of the player's
-/// own), the board's wood, and what the table shows.
+/// own), the board's wood, and what the table shows: of those two, only what the board watched
+/// has any use for (`TableOptions`).
 fn game_options(list: &mut ChildSpawnerCommands, f: &UiFonts, shown: &OptionsShown) {
     let own = shown.own.as_deref().and_then(|o| o.0.as_deref());
     list.spawn(heading(f, "Place"));
@@ -1267,21 +1271,33 @@ fn game_options(list: &mut ChildSpawnerCommands, f: &UiFonts, shown: &OptionsSho
             ));
         }
     });
+    let offered = shown.offered.as_deref().copied().unwrap_or_default();
     let wood = shown.wood.as_deref().map(|w| w.0);
-    list.spawn(heading(f, "Board"));
-    list.spawn(grid()).with_children(|grid| {
-        for each in crate::look::BOARD_WOODS {
-            grid.spawn(choice(
-                f,
-                &crate::wood_choice::label(each),
-                MenuAction::Wood(each),
-                wood == Some(each),
-                cell(),
-            ));
-        }
-    });
-    list.spawn(heading(f, "The table"));
-    for toggle in Toggle::ALL {
+    if offered.wood {
+        list.spawn(heading(f, "Board"));
+        list.spawn(grid()).with_children(|grid| {
+            for each in crate::look::BOARD_WOODS {
+                grid.spawn(choice(
+                    f,
+                    &crate::wood_choice::label(each),
+                    MenuAction::Wood(each),
+                    wood == Some(each),
+                    cell(),
+                ));
+            }
+        });
+    }
+    let toggles: Vec<Toggle> = Toggle::ALL
+        .into_iter()
+        .filter(|t| match t {
+            Toggle::Coordinates => offered.coordinates,
+            Toggle::LegalMoves => offered.legal_moves,
+        })
+        .collect();
+    if !toggles.is_empty() {
+        list.spawn(heading(f, "The table"));
+    }
+    for toggle in toggles {
         let on = toggles::is_on(
             toggle,
             shown.coordinates.as_deref(),
@@ -2408,6 +2424,52 @@ pub(crate) mod tests {
             ],
             "the place is kept; the wood and the toggles are for the run"
         );
+    }
+
+    /// A board with no use for the wood, the coordinates or the legal moves lit (a map of stone
+    /// whose look says what is lit) has no rows for them, nor a heading over none.
+    #[test]
+    fn game_options_leave_out_what_the_board_has_no_use_for() {
+        let (mut app, _requests) = drawn();
+        with_options(&mut app);
+        app.insert_resource(TableOptions {
+            wood: false,
+            coordinates: false,
+            legal_moves: false,
+        });
+        press_escape(&mut app);
+        choose(&mut app, MenuAction::GameOptions);
+        app.update();
+        let shown = texts(&mut app);
+        assert!(
+            shown.contains(&"As the game suggests".to_string()),
+            "{shown:?}"
+        );
+        for gone in [
+            "Board",
+            "Walnut",
+            "The table",
+            "Coordinates (C): Off",
+            "Legal moves (L): Off",
+        ] {
+            assert!(!shown.contains(&gone.to_string()), "{gone} in {shown:?}");
+        }
+        app.insert_resource(TableOptions {
+            legal_moves: true,
+            ..TableOptions::default()
+        });
+        app.world_mut().resource_mut::<TableOptions>().coordinates = false;
+        app.update();
+        let shown = texts(&mut app);
+        assert!(
+            shown.contains(&"Legal moves (L): Off".to_string()),
+            "{shown:?}"
+        );
+        assert!(
+            !shown.contains(&"Coordinates (C): Off".to_string()),
+            "{shown:?}"
+        );
+        assert!(shown.contains(&"Walnut".to_string()), "{shown:?}");
     }
 
     /// *Profile* says who plays; *Friends* opens for an account, and is greyed for a guest.

@@ -57,8 +57,7 @@ pub struct Codex {
     /// The numbers a seat's view gives of a piece, and its lines of words.
     pub facts: Vec<Fact>,
     pub lists: Vec<Lines>,
-    /// What the words a timing begins with mean, and what a kind of entry is called over several.
-    pub timings: BTreeMap<String, String>,
+    /// What a kind of entry is called over several.
     pub kinds: BTreeMap<String, String>,
     /// The entries every folio can read on to.
     pub entries: BTreeMap<String, Entry>,
@@ -314,7 +313,6 @@ impl Codex {
         for list in &mut self.lists {
             tidy(&mut list.title);
         }
-        self.timings.values_mut().for_each(tidy);
         self.kinds.values_mut().for_each(tidy);
         self.entries.values_mut().for_each(Entry::clean);
         for folio in self.folios.values_mut() {
@@ -357,15 +355,6 @@ impl Codex {
             Some(folio) => self.folios.get(folio)?.entries.get(&id.entry),
             None => self.entries.get(&id.entry),
         }
-    }
-
-    /// What a timing means: what is said of the longest words it begins with.
-    pub fn timing(&self, timing: &str) -> Option<&str> {
-        self.timings
-            .iter()
-            .filter(|(begins, _)| !begins.is_empty() && timing.starts_with(begins.as_str()))
-            .max_by_key(|(begins, _)| begins.len())
-            .map(|(_, means)| means.as_str())
     }
 
     /// What `count` entries of a kind are called over them.
@@ -690,6 +679,7 @@ pub(crate) mod tests {
                 {"key": "steps", "title": "Waking", "steps": true},
                 {"key": "where", "title": "Where they are"}
             ],
+            // An older server says what timings mean: nothing shows it, and it is read past.
             "timings": {"Ongoing": "Always.", "Ongoing (reaction)": "When asked.", "Action": "Once a turn."},
             "kinds": {"Anybody's book": "Anybody's books"},
             "entries": {
@@ -908,13 +898,8 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_timing_is_explained_by_the_longest_words_it_begins_with() {
+    fn a_page_is_cited_as_the_book_says() {
         let c = codex();
-        assert_eq!(c.timing("Ongoing"), Some("Always."));
-        assert_eq!(c.timing("Ongoing (reaction)"), Some("When asked."));
-        assert_eq!(c.timing("Action: Cost 2"), Some("Once a turn."));
-        assert_eq!(c.timing("Never"), None);
-        assert_eq!(c.timing(""), None);
         assert_eq!(c.cite(12).as_deref(), Some("Book p. 12"));
         assert_eq!(c.cite(0), None);
     }

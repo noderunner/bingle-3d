@@ -48,7 +48,6 @@ A made-up game, whose seats are houses:
     {"key": "left", "is": "stock", "of": "total", "label": "In the box", "note": "Still to come."}
   ],
   "lists": [{"key": "where", "title": "Where they are"}, {"key": "how", "title": "To hire one", "steps": true}],
-  "timings": {"Action": "It takes your Action, once a turn."},
   "kinds": {"Mercenary": "Mercenaries"},
   "entries": {
     "riders": {"name": "Riders", "is": "topic", "kind": "Class of piece", "words": ["They ride."]}
@@ -86,7 +85,6 @@ A made-up game, whose seats are houses:
 | `page` | how a page of the rulebook is cited, `{page}` standing for its number |
 | `facts` | the numbers the view gives of a piece (below) |
 | `lists` | the lines of words the view gives of an entry: the `key` they are under, their `title`, and `steps` where their order matters, which numbers them |
-| `timings` | what the words a timing begins with mean, shown on the card of words beside the pointer: the longest that fits is used |
 | `kinds` | what a `kind` is called over several of it ("Mercenaries") |
 | `entries` | the entries every folio can use |
 | `folios` | one for each faction, by the id the view gives a seat |

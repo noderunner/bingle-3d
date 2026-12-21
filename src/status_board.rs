@@ -68,7 +68,6 @@ use crate::panel_art::{
 use crate::seating::Seating;
 use crate::side::SideColumn;
 use crate::table::{Said, Table};
-use crate::words_card::{Run, Saying, Words};
 
 pub(crate) mod card;
 mod card_sheet;
@@ -114,7 +113,6 @@ impl Plugin for StatusBoardSystems {
                     .chain()
                     .after(crate::side::one_at_a_time),
             )
-            .add_systems(Update, say.in_set(crate::words_card::Say))
             .add_systems(PostUpdate, stand_at_foot.after(bevy::ui::UiSystems::Layout));
         tabs::add_systems(app);
         card::add_systems(app);
@@ -234,16 +232,6 @@ pub struct Value {
     /// figure.
     pub shows: Shows,
     pub icon: Option<String>,
-}
-
-impl Value {
-    /// How it reads on the card of words: "Score 12 of 30", "Gold 8".
-    pub fn words(&self) -> String {
-        match self.most {
-            Some(most) => format!("{} {} of {most}", self.label, self.value),
-            None => format!("{} {}", self.label, self.value),
-        }
-    }
 }
 
 /// A piece of a seat shown as its portrait: lit while some of it are out of the detail it is
@@ -582,13 +570,12 @@ pub const FIGURE_TYPE: f32 = 22.0;
 pub const METER_TYPE: f32 = 17.0;
 pub const HEADING_TYPE: f32 = 16.0;
 pub const SMALL_TYPE: f32 = 13.0;
-/// A slot, a portrait (and the ring round it), the first player's mark, "YOU"; an icon is as
-/// tall as its line.
+/// A slot, a portrait (and the ring round it), the first player's mark; an icon is as tall as
+/// its line.
 pub const SLOT: Vec2 = Vec2::new(12.0, 18.0);
 pub const PORTRAIT: f32 = 26.0;
 pub const RING: f32 = 30.0 / 26.0;
 pub const FIRST: f32 = 26.0;
-pub const YOU: f32 = 34.0;
 /// The interface's type's mean width, against its size: what a name is cut short by; and a
 /// figure's in the board's face.
 pub const MEAN_WIDTH: f32 = 0.5;
@@ -966,14 +953,6 @@ struct MostOf {
     counter: String,
 }
 
-/// A counter's place on a plaque, which the pointer may rest on: the figure, its icon, its slots
-/// or its meter.
-#[derive(Component, Debug, Clone, PartialEq)]
-struct ValueSpot {
-    seat: u32,
-    counter: String,
-}
-
 /// One of a counter's slots, the `n`th.
 #[derive(Component, Debug, Clone, PartialEq)]
 struct Slot {
@@ -1003,9 +982,6 @@ struct Title;
 
 #[derive(Component)]
 struct GlobalFigure(usize);
-
-#[derive(Component)]
-struct GlobalSpot(usize);
 
 /// A seat's first player's mark, its player's line and its clock.
 #[derive(Component)]
@@ -1487,15 +1463,11 @@ fn heading(
         .with_children(|globals| {
             for (i, g) in sheet.heading.globals.iter().enumerate() {
                 globals
-                    .spawn((
-                        GlobalSpot(i),
-                        Hovered::default(),
-                        Node {
-                            column_gap: px(4.0 * s),
-                            align_items: AlignItems::Center,
-                            ..default()
-                        },
-                    ))
+                    .spawn((Node {
+                        column_gap: px(4.0 * s),
+                        align_items: AlignItems::Center,
+                        ..default()
+                    },))
                     .with_children(|spot| {
                         if let Some(image) = icon(&g.icon) {
                             spot.spawn((
@@ -1796,7 +1768,7 @@ fn plaque_node(
     });
 }
 
-/// The player's name at a seat, "open" while nobody sits there, and "YOU" on the viewer's own.
+/// The player's name at a seat, "open" while nobody sits there.
 fn player_words(
     line: &mut ChildSpawnerCommands,
     p: &Plaque,
@@ -1822,37 +1794,15 @@ fn player_words(
         },
         Pickable::IGNORE,
     ));
-    if p.yours {
-        line.spawn((
-            Node {
-                padding: UiRect::axes(px(5.0 * s), px(1.0 * s)),
-                border_radius: BorderRadius::all(px(4.0 * s)),
-                flex_shrink: 0.0,
-                ..default()
-            },
-            BackgroundColor(p.paint.with_alpha(0.85)),
-            Pickable::IGNORE,
-            children![(
-                Text::new("YOU"),
-                sans(PLAYER_TYPE - 2.0),
-                TextColor(Color::WHITE),
-                bevy::text::LetterSpacing::Px(0.8 * s),
-                Pickable::IGNORE,
-            )],
-        ));
-    }
 }
 
-/// What a plaque says of its player: the name, cut short where it would run into "YOU" or the
-/// portraits after it, or "open".
+/// What a plaque says of its player: the name, cut short where it would run into the portraits
+/// after it, or "open".
 pub fn player_shown(p: &Plaque, compact: bool) -> String {
     let Some(name) = &p.player else {
         return "open".into();
     };
     let mut room = beside_room(compact);
-    if p.yours {
-        room -= YOU + 6.0;
-    }
     if !p.portraits.is_empty() {
         room -= p.portraits.len() as f32 * (portrait_size(compact) + 4.0) + 6.0;
     }
@@ -2054,36 +2004,29 @@ fn number(
     icon: &dyn Fn(&Option<String>) -> Option<Handle<Image>>,
     shadow: TextShadow,
 ) {
-    line.spawn((
-        ValueSpot {
-            seat,
-            counter: v.counter.clone(),
-        },
-        Hovered::default(),
-        Node {
-            column_gap: px(ICON_GAP * s),
-            align_items: AlignItems::Center,
-            // As tall as its line, so that what the figure gained or lost rises within it.
-            align_self: AlignSelf::Stretch,
-            flex_shrink: 0.0,
-            ..default()
-        },
-    ))
-    .with_children(|spot| {
-        icon_or_label(spot, v, s, size, icon);
-        spot.spawn((
-            Figure {
-                seat,
-                counter: v.counter.clone(),
-            },
-            Text::new(v.value.to_string()),
-            face(FIGURE_TYPE),
-            TextColor(FIGURE),
-            shadow,
-            UiTransform::IDENTITY,
-            Pickable::IGNORE,
-        ));
-    });
+    line.spawn((Node {
+        column_gap: px(ICON_GAP * s),
+        align_items: AlignItems::Center,
+        // As tall as its line, so that what the figure gained or lost rises within it.
+        align_self: AlignSelf::Stretch,
+        flex_shrink: 0.0,
+        ..default()
+    },))
+        .with_children(|spot| {
+            icon_or_label(spot, v, s, size, icon);
+            spot.spawn((
+                Figure {
+                    seat,
+                    counter: v.counter.clone(),
+                },
+                Text::new(v.value.to_string()),
+                face(FIGURE_TYPE),
+                TextColor(FIGURE),
+                shadow,
+                UiTransform::IDENTITY,
+                Pickable::IGNORE,
+            ));
+        });
 }
 
 /// A counter's icon, or where the look has none, its label, small.
@@ -2145,121 +2088,114 @@ fn meter(
         let image = icon(&l.meter_fill)?;
         Some((image, l.meter_cut))
     });
-    line.spawn((
-        ValueSpot {
-            seat: p.seat,
-            counter: v.counter.clone(),
-        },
-        Hovered::default(),
-        Node {
-            flex_grow: 1.0,
-            min_width: px(60.0 * s),
-            column_gap: px(5.0 * s),
-            align_items: AlignItems::Center,
-            ..default()
-        },
-    ))
-    .with_children(|spot| {
-        icon_or_label(spot, v, s, size, icon);
-        let inset = if trough.is_some() {
-            BAR_IN_PICTURE
-        } else {
-            BAR_IN
-        };
-        let mut bar = spot.spawn((
-            Node {
-                flex_grow: 1.0,
-                height: px(BAR * s),
-                padding: UiRect::all(px(inset * s)),
-                border_radius: BorderRadius::all(px(BAR * s / 2.0)),
-                ..default()
-            },
-            Pickable::IGNORE,
-        ));
-        match trough {
-            Some((image, cut)) => {
-                bar.insert(sliced(image, cut, s, Color::WHITE));
-            }
-            None => {
-                bar.insert(BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.55)));
-            }
-        }
-        let light = made_light_color(p.paint);
-        bar.with_children(|bar| {
-            let fill = MeterFill {
-                seat: p.seat,
-                counter: v.counter.clone(),
-                now: share,
+    line.spawn((Node {
+        flex_grow: 1.0,
+        min_width: px(60.0 * s),
+        column_gap: px(5.0 * s),
+        align_items: AlignItems::Center,
+        ..default()
+    },))
+        .with_children(|spot| {
+            icon_or_label(spot, v, s, size, icon);
+            let inset = if trough.is_some() {
+                BAR_IN_PICTURE
+            } else {
+                BAR_IN
             };
-            match filling {
-                // The look's fill, cut in nine and never narrower than its two ends: what is
-                // past the value is cut off.
+            let mut bar = spot.spawn((
+                Node {
+                    flex_grow: 1.0,
+                    height: px(BAR * s),
+                    padding: UiRect::all(px(inset * s)),
+                    border_radius: BorderRadius::all(px(BAR * s / 2.0)),
+                    ..default()
+                },
+                Pickable::IGNORE,
+            ));
+            match trough {
                 Some((image, cut)) => {
-                    bar.spawn((
-                        fill,
-                        Node {
-                            width: percent(share * 100.0),
-                            height: percent(100),
-                            overflow: Overflow::clip(),
-                            ..default()
-                        },
-                        Pickable::IGNORE,
-                        children![(
-                            Node {
-                                width: percent(100),
-                                min_width: px((cut[0] + cut[2]) * 0.5 * s),
-                                height: percent(100),
-                                flex_shrink: 0.0,
-                                ..default()
-                            },
-                            sliced(image, cut, s, light),
-                            Pickable::IGNORE,
-                        )],
-                    ));
+                    bar.insert(sliced(image, cut, s, Color::WHITE));
                 }
                 None => {
-                    bar.spawn((
-                        fill,
-                        Node {
-                            width: percent(share * 100.0),
-                            height: percent(100),
-                            border_radius: BorderRadius::all(px(BAR * s / 2.0)),
-                            ..default()
-                        },
-                        BackgroundGradient::from(LinearGradient::to_right(vec![
-                            ColorStop::auto(p.paint),
-                            ColorStop::auto(light),
-                        ])),
-                        BoxShadow::new(light.with_alpha(0.5), px(0), px(0), px(0), px(5.0 * s)),
-                        Pickable::IGNORE,
-                    ));
+                    bar.insert(BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.55)));
                 }
             }
-        });
-        // Its figure, and the most it may come to after it, smaller and quieter.
-        spot.spawn((
-            Figure {
-                seat: p.seat,
-                counter: v.counter.clone(),
-            },
-            Text::new(v.value.to_string()),
-            face(METER_TYPE),
-            TextColor(FIGURE),
-            shadow,
-            TextLayout::no_wrap(),
-            UiTransform::IDENTITY,
-            Pickable::IGNORE,
-            children![(
-                MostOf {
+            let light = made_light_color(p.paint);
+            bar.with_children(|bar| {
+                let fill = MeterFill {
+                    seat: p.seat,
+                    counter: v.counter.clone(),
+                    now: share,
+                };
+                match filling {
+                    // The look's fill, cut in nine and never narrower than its two ends: what is
+                    // past the value is cut off.
+                    Some((image, cut)) => {
+                        bar.spawn((
+                            fill,
+                            Node {
+                                width: percent(share * 100.0),
+                                height: percent(100),
+                                overflow: Overflow::clip(),
+                                ..default()
+                            },
+                            Pickable::IGNORE,
+                            children![(
+                                Node {
+                                    width: percent(100),
+                                    min_width: px((cut[0] + cut[2]) * 0.5 * s),
+                                    height: percent(100),
+                                    flex_shrink: 0.0,
+                                    ..default()
+                                },
+                                sliced(image, cut, s, light),
+                                Pickable::IGNORE,
+                            )],
+                        ));
+                    }
+                    None => {
+                        bar.spawn((
+                            fill,
+                            Node {
+                                width: percent(share * 100.0),
+                                height: percent(100),
+                                border_radius: BorderRadius::all(px(BAR * s / 2.0)),
+                                ..default()
+                            },
+                            BackgroundGradient::from(LinearGradient::to_right(vec![
+                                ColorStop::auto(p.paint),
+                                ColorStop::auto(light),
+                            ])),
+                            BoxShadow::new(light.with_alpha(0.5), px(0), px(0), px(0), px(5.0 * s)),
+                            Pickable::IGNORE,
+                        ));
+                    }
+                }
+            });
+            // Its figure, and the most it may come to after it, smaller and quieter.
+            spot.spawn((
+                Figure {
                     seat: p.seat,
                     counter: v.counter.clone(),
                 },
-                TextSpan::new(most_words(v)),
-                face(METER_TYPE * 0.65),
-                TextColor(PLAYER),
-            )],
-        ));
-    });
+                Text::new(v.value.to_string()),
+                face(METER_TYPE),
+                TextColor(FIGURE),
+                shadow,
+                TextLayout::no_wrap(),
+                UiTransform::IDENTITY,
+                Pickable::IGNORE,
+                children![(
+                    MostOf {
+                        seat: p.seat,
+                        counter: v.counter.clone(),
+                    },
+                    TextSpan::new(most_words(v)),
+                    face(METER_TYPE * 0.65),
+                    TextColor(PLAYER),
+                )],
+            ));
+        });
 }
 
 /// After a meter's figure, the most it may come to: "/30".
@@ -2280,76 +2216,69 @@ fn slots(
     let own = look.value(&v.counter);
     let empty = own.and_then(|l| icon(&l.slot));
     let full = own.and_then(|l| icon(&l.slot_full));
-    line.spawn((
-        ValueSpot {
-            seat: p.seat,
-            counter: v.counter.clone(),
-        },
-        Hovered::default(),
-        Node {
-            column_gap: px(2.0 * s),
-            align_items: AlignItems::Center,
-            flex_shrink: 0.0,
-            ..default()
-        },
-    ))
-    .with_children(|spot| {
-        icon_or_label(spot, v, s, size, icon);
-        spot.spawn(Node {
-            width: px(2.0 * s),
-            ..default()
-        });
-        for n in 0..most {
-            let filled = i64::from(n) < v.value;
-            let node = Node {
-                width: px(SLOT.x * s),
-                height: px(SLOT.y * s),
-                flex_shrink: 0.0,
-                border_radius: if empty.is_none() {
-                    BorderRadius::all(px(2.0 * s))
-                } else {
-                    BorderRadius::ZERO
-                },
-                border: if empty.is_none() {
-                    UiRect::all(px(1))
-                } else {
-                    UiRect::ZERO
-                },
+    line.spawn((Node {
+        column_gap: px(2.0 * s),
+        align_items: AlignItems::Center,
+        flex_shrink: 0.0,
+        ..default()
+    },))
+        .with_children(|spot| {
+            icon_or_label(spot, v, s, size, icon);
+            spot.spawn(Node {
+                width: px(2.0 * s),
                 ..default()
-            };
-            let slot = Slot {
-                seat: p.seat,
-                counter: v.counter.clone(),
-                n,
-            };
-            match (&empty, &full) {
-                (Some(e), Some(f)) => {
-                    let image = if filled { f.clone() } else { e.clone() };
-                    spot.spawn((
-                        slot,
-                        node,
-                        ImageNode::new(image).with_color(slot_tint(filled, p.paint)),
-                        UiTransform::IDENTITY,
-                        Pickable::IGNORE,
-                    ));
-                }
-                _ => {
-                    spot.spawn((
-                        slot,
-                        node,
-                        BackgroundColor(if filled {
-                            p.paint
-                        } else {
-                            Color::srgba(0.0, 0.0, 0.0, 0.4)
-                        }),
-                        BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.3)),
-                        UiTransform::IDENTITY,
-                        Pickable::IGNORE,
-                    ));
+            });
+            for n in 0..most {
+                let filled = i64::from(n) < v.value;
+                let node = Node {
+                    width: px(SLOT.x * s),
+                    height: px(SLOT.y * s),
+                    flex_shrink: 0.0,
+                    border_radius: if empty.is_none() {
+                        BorderRadius::all(px(2.0 * s))
+                    } else {
+                        BorderRadius::ZERO
+                    },
+                    border: if empty.is_none() {
+                        UiRect::all(px(1))
+                    } else {
+                        UiRect::ZERO
+                    },
+                    ..default()
+                };
+                let slot = Slot {
+                    seat: p.seat,
+                    counter: v.counter.clone(),
+                    n,
+                };
+                match (&empty, &full) {
+                    (Some(e), Some(f)) => {
+                        let image = if filled { f.clone() } else { e.clone() };
+                        spot.spawn((
+                            slot,
+                            node,
+                            ImageNode::new(image).with_color(slot_tint(filled, p.paint)),
+                            UiTransform::IDENTITY,
+                            Pickable::IGNORE,
+                        ));
+                    }
+                    _ => {
+                        spot.spawn((
+                            slot,
+                            node,
+                            BackgroundColor(if filled {
+                                p.paint
+                            } else {
+                                Color::srgba(0.0, 0.0, 0.0, 0.4)
+                            }),
+                            BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.3)),
+                            UiTransform::IDENTITY,
+                            Pickable::IGNORE,
+                        ));
+                    }
                 }
             }
-        }
-    });
+        });
 }
 
 /// A seat's portraits, side by side at the right of the player's line, each in the look's ring
@@ -2383,7 +2312,6 @@ fn portraits(
                     seat: p.seat,
                     piece: portrait.piece.clone(),
                 },
-                Hovered::default(),
                 Node {
                     width: px(size),
                     height: px(size),
@@ -2976,84 +2904,6 @@ fn open_card(
     }
 }
 
-/// The card of words for what the pointer is over: a value's label, figure and most, and the
-/// view's note; a global's words; a portrait's piece and where it is; a plaque's seat.
-#[allow(clippy::type_complexity)]
-fn say(
-    board: Res<Board>,
-    values: Query<(&ValueSpot, &Hovered)>,
-    globals: Query<(&GlobalSpot, &Hovered)>,
-    portraits: Query<(&PortraitOf, &Hovered)>,
-    plaques: Query<(&PlaqueOf, &Hovered)>,
-    mut saying: ResMut<Saying>,
-) {
-    let Some(sheet) = &board.sheet else {
-        return;
-    };
-    let plaque = |seat: u32| sheet.plaques.iter().find(|p| p.seat == seat);
-    let whose = |p: &Plaque| match &p.player {
-        Some(player) => format!("{} · {player}", p.label),
-        None => p.label.clone(),
-    };
-    if let Some((spot, _)) = values.iter().find(|(_, h)| h.get())
-        && let Some(p) = plaque(spot.seat)
-        && let Some(v) = p.values.iter().find(|v| v.counter == spot.counter)
-    {
-        saying.0 = Some(Words {
-            heading: vec![Run {
-                dot: Some(p.paint),
-                words: v.words(),
-            }],
-            meaning: v.note.clone().unwrap_or_default(),
-            note: whose(p),
-        });
-        return;
-    }
-    if let Some((spot, _)) = portraits.iter().find(|(_, h)| h.get())
-        && let Some(p) = plaque(spot.seat)
-        && let Some(portrait) = p.portraits.iter().find(|q| q.piece == spot.piece)
-    {
-        let held = match portrait.of {
-            Some(of) => format!("{} of {of} in {}", portrait.count, portrait.detail),
-            None => format!("{} in {}", portrait.count, portrait.detail),
-        };
-        saying.0 = Some(Words {
-            heading: vec![Run {
-                dot: Some(p.paint),
-                words: portrait.label.clone(),
-            }],
-            meaning: held,
-            note: whose(p),
-        });
-        return;
-    }
-    if let Some((spot, _)) = globals.iter().find(|(_, h)| h.get())
-        && let Some(g) = sheet.heading.globals.get(spot.0)
-    {
-        saying.0 = Some(Words::plain(
-            format!("{} {}", g.label, g.value),
-            String::new(),
-        ));
-        return;
-    }
-    if let Some((of, _)) = plaques.iter().find(|(_, h)| h.get())
-        && let Some(p) = plaque(of.0)
-    {
-        saying.0 = Some(Words {
-            heading: vec![Run {
-                dot: Some(p.paint),
-                words: whose(p),
-            }],
-            meaning: if p.card {
-                "Click to show its card.".into()
-            } else {
-                String::new()
-            },
-            note: String::new(),
-        });
-    }
-}
-
 /// Each seat's clock, counted down between the server's reports.
 fn tick_clocks(watch: Res<WatchStatus>, mut clocks: Query<(&Clock, &mut Text, &mut TextColor)>) {
     let Some(table) = &watch.table else {
@@ -3287,8 +3137,6 @@ mod tests {
             "in the look's order; too many slots shows the figure; a counter the view lacks is not there"
         );
         assert_eq!(north.values[1].note.as_deref(), Some("from fights"));
-        assert_eq!(north.values[1].words(), "Wounds 3 of 10");
-        assert_eq!(north.values[0].words(), "Score 12");
         assert_eq!(east.values.len(), 1);
         assert!(south.values.is_empty() && south.portraits.is_empty());
         // The portraits of the kinds the look names, lit while one is out of the pool.
@@ -3557,7 +3405,7 @@ mod tests {
             .insert_resource(looks(text))
             .init_resource::<WatchStatus>()
             .init_resource::<SeatCards>()
-            .init_resource::<Saying>()
+            .init_resource::<crate::words_card::Saying>()
             .add_plugins(StatusBoardSystems);
         app.world_mut().resource_mut::<WatchStatus>().table = Some(table(12));
         app
@@ -3624,8 +3472,8 @@ mod tests {
         assert!(!shows(&mut app));
     }
 
-    /// A player's name is cut short where it would run into "YOU" or the portraits, and an
-    /// open seat says so.
+    /// A player's name is cut short where it would run into the portraits, and an open seat
+    /// says so. The viewer's own has nothing beside it (no "YOU"), so it is as long.
     #[test]
     fn a_long_name_is_cut_short_before_what_follows_it() {
         assert_eq!(shortened("Ann", 100.0, 14.0), "Ann");
@@ -3660,6 +3508,11 @@ mod tests {
             "{alone}"
         );
         p.yours = true;
+        assert_eq!(
+            player_shown(&p, false),
+            alone,
+            "nothing marks the viewer's own"
+        );
         p.portraits = vec![
             Portrait {
                 piece: "king".into(),
@@ -3755,7 +3608,7 @@ mod tests {
             .init_resource::<crate::friends::Friends>()
             .init_resource::<crate::net::LookBack>()
             .init_resource::<SeatCards>()
-            .init_resource::<Saying>()
+            .init_resource::<crate::words_card::Saying>()
             .add_plugins((
                 crate::side::SidePlugin,
                 crate::chat::ChatPlugin { open: false },

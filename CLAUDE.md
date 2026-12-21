@@ -330,9 +330,9 @@ A game's own rules and its players' words keep their terms.
   winner's is crowned with light. A value that changes pops and what it gained rises beside it
   within its own line, never into the seat's name over it (`Watcher`: only within one watch;
   `rise_span`), a meter slides: all from `WatchStatus::shown`, so at the
-  table's pace and never ahead of the banners. The pointer over a value says it on the card of
-  words, with the view's note (`Position::view_counter_note`); a click on a plaque opens the
-  seat's card beside the board (below). **Its sizes are at a window 1080
+  table's pace and never ahead of the banners. **Nothing on it, nor on a seat's card, says more
+  under the pointer** (no card of words): a click on a plaque opens the seat's card beside the
+  board (below). **Its sizes are at a window 1080
   pixels tall** and follow the window's height (`fit`: compact where the seats do not fit, then
   smaller: `Lines`, `FULL` and `COMPACT`; values closer and their icons smaller where many
   share a line, `figures_spacing`; the heading's type smaller where its words would reach its
@@ -455,7 +455,8 @@ A game's own rules and its players' words keep their terms.
   are `Page`s, each going back to the one it came from (`Page::back`: Esc, and *Back*)**: *Settings*
   (the display, the chess clock and more), leading to *Graphics* (`Page::Graphics`, a row for each
   effect that steps to its next value, and the frame limit) and *Key Bindings* (`key_bindings.rs`);
-  *Game Options* (the place, the board's wood, the coordinates and the legal moves lit); *Profile*
+  *Game Options* (the place, the board's wood, the coordinates and the legal moves lit: of those
+  three, only what the board watched has a use for, `board::TableOptions`); *Profile*
   (the account or a guest), leading to *Friends* (an account's). A page is as wide as `Page::width`
   says, never wider than the window, and scrolls where the window is too low, its *Back* in
   `MenuFoot` under what scrolls; the key bindings stand in two columns where the window has room
@@ -1225,7 +1226,8 @@ A game's own rules and its players' words keep their terms.
   `rig.rs` dresses; `Line` lines one entity alone. Hidden while its part is see-through.
 - `src/toggles.rs`: the keys and the *Game Options* rows that turn the table's settings on and
   off, for the run: coordinates (C) and lighting the legal moves (L, `board::ShowLegalMoves`, off
-  by default; `--legal-moves` starts with it on).
+  by default; `--legal-moves` starts with it on; nothing where the look says what is lit,
+  `[play] asked`).
 - `src/camera.rs`: the orbit camera, which also pans (middle-drag, Shift with right-drag, W A S D). The left mouse button is kept for picking; nothing else reads
   the mouse directly, and nothing assumes there is exactly one camera. How far back it goes is
   the environment's (`Reach`); `--view` puts it somewhere for a picture (`StartView`), looking at

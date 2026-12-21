@@ -22,7 +22,6 @@ use crate::chat::GameChat;
 use crate::history::Page;
 use crate::net::{LookBack, Net, WatchStatus};
 use crate::panel_art::{BONE, GOLD, sliced};
-use crate::words_card::{Saying, Words};
 
 /// A page of the status board.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -45,15 +44,6 @@ impl Tab {
             Tab::Seats => "Seats",
             Tab::Chat => "Chat",
             Tab::History => "History",
-        }
-    }
-
-    /// What the card of words says of it: the key that opens it.
-    pub fn said(self) -> &'static str {
-        match self {
-            Tab::Seats => "The seats",
-            Tab::Chat => "The game's chat (T)",
-            Tab::History => "The game's moves (H)",
         }
     }
 
@@ -93,8 +83,7 @@ pub(super) fn add_systems(app: &mut App) {
             .chain()
             .after(super::build),
     );
-    app.add_systems(PostUpdate, fit_words.after(bevy::ui::UiSystems::Layout))
-        .add_systems(Update, say.in_set(crate::words_card::Say));
+    app.add_systems(PostUpdate, fit_words.after(bevy::ui::UiSystems::Layout));
 }
 
 /// Follows what is open: the chat's tab while the chat is, the history's while it is.
@@ -652,26 +641,6 @@ fn pop_tabs(
                 transform.scale = Vec2::ONE;
                 commands.entity(entity).remove::<TabPop>();
             }
-        }
-    }
-}
-
-/// The pointer over a tab says what it is, and the chat's how many lines are new.
-fn say(tabs: Query<(&TabButton, &Hovered)>, unread: Res<Tabs>, mut saying: ResMut<Saying>) {
-    for (button, hovered) in &tabs {
-        if hovered.get() {
-            let new = match unread.unread {
-                0 => String::new(),
-                1 => "1 new line".to_string(),
-                n => format!("{n} new lines"),
-            };
-            let new = if button.tab == Tab::Chat {
-                new
-            } else {
-                String::new()
-            };
-            saying.0 = Some(Words::plain(button.tab.said().to_string(), new));
-            return;
         }
     }
 }

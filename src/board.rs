@@ -203,7 +203,9 @@ impl Plugin for BoardPlugin {
             .init_resource::<crate::captives::Shown>()
             .init_resource::<crate::action_tray::Shown>()
             .init_resource::<crate::inscriptions::Inscriptions>()
-            .init_resource::<ShowLegalMoves>();
+            .init_resource::<ShowLegalMoves>()
+            .init_resource::<TableOptions>()
+            .add_systems(Update, offer_options.after(sync_board));
     }
 }
 
@@ -355,6 +357,56 @@ impl Surface {
 /// still shows where a click would play.
 #[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct ShowLegalMoves(pub bool);
+
+/// Which of the table's options change what the board watched shows: the escape menu's *Game
+/// Options* offers only those. Its wood where something of it is made of the board's wood, its
+/// coordinates where it has them, the legal moves lit where its look does not say what is lit
+/// (`[play] asked`). With no board (the main screen, a card game) all of them.
+#[derive(Resource, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TableOptions {
+    pub wood: bool,
+    pub coordinates: bool,
+    pub legal_moves: bool,
+}
+
+impl Default for TableOptions {
+    fn default() -> Self {
+        TableOptions {
+            wood: true,
+            coordinates: true,
+            legal_moves: true,
+        }
+    }
+}
+
+/// Says which of the table's options the board built has any use for.
+fn offer_options(
+    watch: Res<WatchStatus>,
+    appearances: Res<Appearances>,
+    roots: Query<(&BoardRoot, &Kit)>,
+    mut options: ResMut<TableOptions>,
+) {
+    let now = match (
+        &watch.table,
+        roots.iter().find(|(r, _)| {
+            watch
+                .table
+                .as_ref()
+                .is_some_and(|t| t.room_code == r.room_code)
+        }),
+    ) {
+        (Some(table), Some((_, kit))) => TableOptions {
+            wood: !kit.woodwork.is_empty(),
+            coordinates: crate::coordinates::engraved(
+                &table.info.board,
+                appearances.for_game(&table.info.id),
+            ),
+            legal_moves: !kit.lit_when_asked,
+        },
+        _ => TableOptions::default(),
+    };
+    options.set_if_neq(now);
+}
 
 /// The wood the board is made of: one of `look::BOARD_WOODS`, chosen by the player.
 #[derive(Resource, Debug, Clone, Copy, PartialEq, Eq)]
@@ -3831,7 +3883,8 @@ fn build_board(
         }
     }
 
-    let lines = tools.material(&look::groove());
+    // The grooves' material, made only for a board that has them: one made of the board's wood
+    // is what the wood chosen changes (`TableOptions`).
     match surface {
         Surface::Cells(_) => {
             // The lines between the cells: each cell, darkened, under the cells, and grown so the
@@ -3843,7 +3896,7 @@ fn build_board(
                     slab::flat_cells(&centres, &line_corners, BOARD_HEIGHT + 0.0001),
                     Vec3::ZERO,
                 ))),
-                MeshMaterial3d(lines),
+                MeshMaterial3d(tools.material(&look::groove())),
                 ChildOf(root),
             ));
             let cell_mesh = shape.mesh(pitch, CELL_SCALE, CELL_HEIGHT);
@@ -4054,7 +4107,7 @@ fn build_board(
                     ),
                     Vec3::ZERO,
                 ))),
-                MeshMaterial3d(lines),
+                MeshMaterial3d(tools.material(&look::groove())),
                 ChildOf(root),
             ));
             // Each point is a disc a click lands on, unseen; it glows while a click there
@@ -6720,7 +6773,8 @@ fn show_turn(
     // And where the game's look says, whenever a click on a position is all the turn can go on
     // by (the Gate a summoned god appears at, once the action is chosen).
     let asked = kit.lit_when_asked && turn.is_some_and(Turn::asks_for_a_position);
-    let lit = legal.0 || asked || turn.is_some_and(Turn::holding);
+    // Where the look says what is lit, the player's setting is not asked.
+    let lit = (legal.0 && !kit.lit_when_asked) || asked || turn.is_some_and(Turn::holding);
     // What the look always lights is lit whatever the player's setting, and what stands in for it.
     let mut always = turn
         .map(|t| t.targets_of(&kit.always_lit))
@@ -12341,13 +12395,65 @@ wood = "contrast"
                 app.world_mut().resource_mut::<WatchStatus>().turn = Some(gates());
                 app.update();
                 assert_eq!(lit_now(&mut app), wanted, "asked = {asked}");
+                assert_eq!(
+                    app.world().resource::<TableOptions>().legal_moves,
+                    !asked,
+                    "the player's setting is offered only where the look says nothing"
+                );
                 app.world_mut().resource_mut::<WatchStatus>().turn = Some(open());
+                // Where the look says what is lit, the player's setting changes nothing.
+                app.world_mut().resource_mut::<ShowLegalMoves>().0 = asked;
                 app.update();
                 assert!(
                     lit_now(&mut app).is_empty(),
                     "asked = {asked}: Pass is a choice too"
                 );
             }
+        }
+
+        /// The escape menu offers the wood, the coordinates and the legal moves lit only where
+        /// the board watched has a use for them: a board of cells all three, a map of stone that
+        /// says what is lit none (its picture's areas are in no rows to name, and nothing of it
+        /// is the board's wood).
+        #[test]
+        fn the_table_offers_only_the_options_its_board_has_a_use_for() {
+            let mut cells = app();
+            cells.insert_resource(Appearances(vec![]));
+            assert_eq!(
+                *cells.world().resource::<TableOptions>(),
+                TableOptions::default()
+            );
+            cells.world_mut().resource_mut::<WatchStatus>().table = Some(grid_table("cells", &[]));
+            cells.update();
+            assert_eq!(
+                *cells.world().resource::<TableOptions>(),
+                TableOptions::default()
+            );
+
+            let mut map = app();
+            let stone = areas::MADE_UP
+                .replace("on = \"areas\"", "on = \"areas\"\nmaterial = \"stone\"")
+                .replace("[board.areas]", "[play]\nasked = true\n\n[board.areas]")
+                + "\n[materials.stone]\ntint = [0.5, 0.5, 0.5]\n";
+            map.insert_resource(Appearances(vec![Appearance::parse(&stone).unwrap()]));
+            map.world_mut().resource_mut::<WatchStatus>().table =
+                Some(map_table(&["hook", "isles"], &[]));
+            map.update();
+            assert_eq!(
+                *map.world().resource::<TableOptions>(),
+                TableOptions {
+                    wood: false,
+                    coordinates: false,
+                    legal_moves: false,
+                }
+            );
+            map.world_mut().resource_mut::<WatchStatus>().table = None;
+            map.update();
+            assert_eq!(
+                *map.world().resource::<TableOptions>(),
+                TableOptions::default(),
+                "with no board, all of them"
+            );
         }
 
         #[test]
