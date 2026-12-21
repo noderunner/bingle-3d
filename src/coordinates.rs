@@ -65,6 +65,19 @@ fn split(id: &str) -> Option<(&str, &str)> {
     ok.then_some((letters, digits))
 }
 
+/// Whether a board has coordinates engraved along its edges: positions named letters then a
+/// number, and a margin to engrave them in. A game with no board has none, and a picture's areas
+/// are in no rows to name along its edges.
+pub fn engraved(
+    board: &crate::net::api::Board,
+    look: Option<&crate::appearance::Appearance>,
+) -> bool {
+    !matches!(Surface::of(board, look), Surface::Table(_) | Surface::Areas)
+        && crate::board::parts(board)
+            .iter()
+            .any(|part| !edge_labels(part).is_empty())
+}
+
 /// The labels of a board's edges: each row's number at its two ends across the board (left and
 /// right), each column's letters at its ends along it (far and near) that are on the board's first
 /// and last rows. None, unless every position is named as a column and a row.
@@ -402,21 +415,16 @@ fn sync_labels(
         commands.entity(root).despawn();
     }
     let Some(table) = &watch.table else { return };
+    let look = appearances.for_game(&table.info.id);
+    if !engraved(&table.info.board, look) {
+        return;
+    }
     // Along each board's own edges, for a game on several (Alice chess).
     let labels: Vec<EdgeLabel> = crate::board::parts(&table.info.board)
         .iter()
         .flat_map(|part| edge_labels(part))
         .collect();
-    if labels.is_empty() {
-        return;
-    }
-    let look = appearances.for_game(&table.info.id);
     let surface = Surface::of(&table.info.board, look);
-    // A game with no board has no margin to engrave them in, and a picture's areas are in no
-    // rows to name along its edges.
-    if matches!(surface, Surface::Table(_) | Surface::Areas) {
-        return;
-    }
     let layout = Layout::of(&table.info.board, look);
     let material = materials.add(engraving(&server));
     let size = layout.pitch * GLYPH_SIZE;

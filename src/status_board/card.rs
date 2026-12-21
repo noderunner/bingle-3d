@@ -53,7 +53,7 @@ use crate::fonts::UiFonts;
 use crate::game_panel::SeatCards;
 use crate::net::WatchStatus;
 use crate::panel_art::{RunningLight, ease_out, made_light_color, sliced};
-use crate::words_card::{Plate, Saying, Words, WordsPlate};
+use crate::words_card::{Plate, WordsPlate};
 
 /// How wide the card is, the leaf beside it, and the room between them and beside the board, at
 /// a window 1080 pixels tall.
@@ -82,8 +82,6 @@ pub const SLIDE: f32 = 0.24;
 pub const SETTLE: f32 = 0.2;
 /// How long a part takes to rise under the pointer.
 const RISE: f32 = 0.1;
-/// How long the pointer rests on a part before the card of words says what it is.
-const REST: f32 = 0.45;
 
 /// Type sizes: the seat's name at the head of its card, a page's name, a part's title, a name in
 /// a part, words to read, and the smaller ones after them.
@@ -147,13 +145,7 @@ pub(super) fn add_systems(app: &mut App) {
             bars.after(UiSystems::Layout)
                 .before(VisibilitySystems::VisibilityPropagate),
         )
-        .add_systems(
-            Update,
-            (
-                hint.in_set(crate::words_card::Say),
-                letter_words.after(super::build),
-            ),
-        );
+        .add_systems(Update, letter_words.after(super::build));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -319,23 +311,6 @@ impl Reading {
     }
 }
 
-/// Whether the pointer has rested on the same thing long enough for its words, and how long it
-/// has: `over` what it is over now, `was` that a frame ago and how long it had been.
-pub fn rest<T: PartialEq + Copy>(
-    was: Option<(T, f32)>,
-    over: Option<T>,
-    dt: f32,
-) -> (Option<(T, f32)>, bool) {
-    let Some(over) = over else {
-        return (None, false);
-    };
-    let t = match was {
-        Some((on, t)) if on == over => t + dt,
-        _ => 0.0,
-    };
-    (Some((over, t)), t >= REST)
-}
-
 // ---------------------------------------------------------------------------------------------
 // In the window.
 
@@ -410,10 +385,6 @@ struct Face {
 /// The light round the part whose page is shown.
 #[derive(Component)]
 struct ChosenLight;
-
-/// What the card of words says of a part once the pointer rests on it.
-#[derive(Component, Debug, Clone)]
-struct Hint(Words);
 
 /// Newly drawn contents settle: they come a little from one side, out of a veil that fades.
 #[derive(Component, Debug)]
@@ -1058,28 +1029,6 @@ fn ring(
     ));
 }
 
-/// The card of words says what a part is, once the pointer has rested on it: of several, the
-/// smallest, which lies in the others.
-fn hint(
-    time: Res<Time>,
-    hints: Query<(Entity, &Hint, &Hovered, &ComputedNode)>,
-    mut rested: Local<Option<(Entity, f32)>>,
-    mut saying: ResMut<Saying>,
-) {
-    let over = hints
-        .iter()
-        .filter(|(_, _, hovered, _)| hovered.get())
-        .min_by(|a, b| {
-            let area = |n: &ComputedNode| n.size().x * n.size().y;
-            area(a.3).total_cmp(&area(b.3))
-        });
-    let (now, says) = rest(*rested, over.map(|(e, ..)| e), time.delta_secs());
-    *rested = now;
-    if says && let Some((_, hint, ..)) = over {
-        saying.0 = Some(hint.0.clone());
-    }
-}
-
 // ---------------------------------------------------------------------------------------------
 // Drawing.
 
@@ -1276,8 +1225,8 @@ fn name(p: &mut ChildSpawnerCommands, pen: &Pen, size: f32, color: Color, text: 
     ));
 }
 
-/// A clickable part: what it does, how far it rises, and its words, where it has any.
-fn clicked(node: &mut EntityCommands, go: Option<Go>, up: f32, hint: Option<Words>) {
+/// A clickable part: what it does, and how far it rises.
+fn clicked(node: &mut EntityCommands, go: Option<Go>, up: f32) {
     if let Some(go) = go {
         node.insert((
             go,
@@ -1302,16 +1251,6 @@ fn clicked(node: &mut EntityCommands, go: Option<Go>, up: f32, hint: Option<Word
             BackgroundColor(Color::NONE),
             Pickable::IGNORE,
         ));
-    }
-    if let Some(words) = hint.filter(|words| !words.is_empty()) {
-        node.insert((Hint(words), Hovered::default()));
-    }
-}
-
-fn says(heading: &str, meaning: &str, note: &str) -> Words {
-    Words {
-        note: note.to_string(),
-        ..Words::plain(heading.to_string(), meaning.to_string())
     }
 }
 
@@ -1469,11 +1408,11 @@ fn title(p: &mut ChildSpawnerCommands, pen: &mut Pen, text: &str, tally: Option<
 }
 
 /// When an ability may be used, on a ribbon.
-fn ribbon(p: &mut ChildSpawnerCommands, pen: &Pen, timing: &str, meaning: &str) {
+fn ribbon(p: &mut ChildSpawnerCommands, pen: &Pen, timing: &str) {
     if timing.is_empty() {
         return;
     }
-    let mut node = p.spawn((
+    p.spawn((
         Node {
             padding: UiRect::axes(pen.px(7.0), pen.px(1.5)),
             border: UiRect::all(px(1)),
@@ -1492,9 +1431,6 @@ fn ribbon(p: &mut ChildSpawnerCommands, pen: &Pen, timing: &str, meaning: &str) 
             Pickable::IGNORE,
         )],
     ));
-    if !meaning.is_empty() {
-        node.insert((Hint(says(timing, meaning, "")), Hovered::default()));
-    }
 }
 
 /// A picture beside a name, `size` square: an emblem as it is, a portrait cropped round with a
@@ -1727,24 +1663,6 @@ fn heading(p: &mut ChildSpawnerCommands, pen: &mut Pen, card: &Card, plaque: &Pl
                     pen.shadow(),
                     Pickable::IGNORE,
                 ));
-                if card.yours {
-                    line.spawn((
-                        Node {
-                            padding: UiRect::axes(px(5.0 * s), px(1.0 * s)),
-                            border_radius: BorderRadius::all(px(4.0 * s)),
-                            ..default()
-                        },
-                        BackgroundColor(card.paint.with_alpha(0.85)),
-                        Pickable::IGNORE,
-                        children![(
-                            Text::new("YOU"),
-                            pen.sans(FINE_TYPE),
-                            TextColor(Color::WHITE),
-                            LetterSpacing::Px(0.8 * s),
-                            Pickable::IGNORE,
-                        )],
-                    ));
-                }
             });
             if !card.words.is_empty() {
                 c.spawn((
@@ -1891,7 +1809,7 @@ fn draw_rule(c: &mut ChildSpawnerCommands, pen: &mut Pen, rule: &Rule, over: &st
     });
     plated(&mut node, pen, &look.card.plate, look.card.plate_cut);
     washed(&mut node, pen, pen.paint, 0.16);
-    clicked(&mut node, rule.to.clone().map(Go::Open), 1.0, None);
+    clicked(&mut node, rule.to.clone().map(Go::Open), 1.0);
     node.with_children(|n| {
         if let Some(picture) = &rule.picture {
             pictured(n, pen, picture, 50.0, false);
@@ -1923,7 +1841,7 @@ fn draw_rule(c: &mut ChildSpawnerCommands, pen: &mut Pen, rule: &Rule, over: &st
                     grows(),
                     Pickable::IGNORE,
                 ));
-                ribbon(line, pen, &rule.timing, "");
+                ribbon(line, pen, &rule.timing);
             });
             words(text, pen.sans(READ_TYPE - 0.5), BODY, &rule.words);
             if !rule.note.is_empty() {
@@ -2000,7 +1918,6 @@ fn draw_tile(c: &mut ChildSpawnerCommands, pen: &mut Pen, tile: &Tile, size: Vec
         flex_shrink: 0.0,
         ..default()
     });
-    let hint = says(&tile.name, &tile.hint, "");
     let portrait = tile.portrait.as_deref().map(&mut *pen.load);
     let frames = [
         &look.card.tile,
@@ -2151,7 +2068,7 @@ fn draw_tile(c: &mut ChildSpawnerCommands, pen: &mut Pen, tile: &Tile, size: Vec
             );
         }
     });
-    clicked(&mut node, tile.to.clone().map(Go::Open), 3.0, Some(hint));
+    clicked(&mut node, tile.to.clone().map(Go::Open), 3.0);
 }
 
 /// The type a tile's name is lettered in, in room this wide, and its lines: one while it can be
@@ -2255,16 +2172,6 @@ fn draw_pips(c: &mut ChildSpawnerCommands, pen: &Pen, pips: Pips) {
 /// A book's cover, `k` times its size: bound shut until the seat has it, then open and lit in
 /// its paint; its picture on it and its name under that.
 fn draw_cover(c: &mut ChildSpawnerCommands, pen: &mut Pen, cover: &Cover, k: f32) {
-    let state = match (cover.to.is_some(), cover.open) {
-        (_, true) => "",
-        (_, false) => super::card_sheet::NOT_EARNED,
-    };
-    let note = [cover.timing.as_str(), state, cover.note.as_str()]
-        .into_iter()
-        .filter(|w| !w.is_empty())
-        .collect::<Vec<_>>()
-        .join(" · ");
-    let hint = says(&cover.name, &cover.hint, &note);
     let mut node = covered(
         c,
         pen,
@@ -2274,7 +2181,7 @@ fn draw_cover(c: &mut ChildSpawnerCommands, pen: &mut Pen, cover: &Cover, k: f32
         !cover.note.is_empty(),
         k,
     );
-    clicked(&mut node, cover.to.clone().map(Go::Open), 3.0, Some(hint));
+    clicked(&mut node, cover.to.clone().map(Go::Open), 3.0);
 }
 
 /// The cover itself; `marked`, with a mark at its corner that something is to be said of it now.
@@ -2432,15 +2339,6 @@ fn cover_type(title: &str) -> f32 {
 fn draw_task(c: &mut ChildSpawnerCommands, pen: &mut Pen, task: &Task, wide: f32) {
     let s = pen.s;
     let laid = task.laid.as_ref();
-    let state = match task.done {
-        Some(true) => super::card_sheet::DONE,
-        Some(false) => super::card_sheet::TO_DO,
-        None => "",
-    };
-    let note = match laid {
-        Some(laid) => format!("{state} · {}", laid.name),
-        None => state.to_string(),
-    };
     let done = task.done.unwrap_or(false);
     let mut node = c.spawn(Node {
         width: px(wide * s),
@@ -2501,8 +2399,7 @@ fn draw_task(c: &mut ChildSpawnerCommands, pen: &mut Pen, task: &Task, wide: f32
             pictured(n, pen, picture, LAID, false);
         }
     });
-    let hint = (!task.words.is_empty()).then(|| says(&task.name, &task.words, &note));
-    clicked(&mut node, task.to.clone().map(Go::Open), 1.0, hint);
+    clicked(&mut node, task.to.clone().map(Go::Open), 1.0);
 }
 
 /// How wide a letter of the interface's type is, in ems, near enough.
@@ -2672,7 +2569,7 @@ fn draw_held(c: &mut ChildSpawnerCommands, pen: &mut Pen, held: &Held, wide: f32
             Pickable::IGNORE,
         ));
     });
-    clicked(&mut node, held.to.clone().map(Go::Open), 1.0, None);
+    clicked(&mut node, held.to.clone().map(Go::Open), 1.0);
 }
 
 /// A way on to a page, on a small plate; those on a line fill it between them. What the position
@@ -2689,8 +2586,7 @@ fn draw_chip(c: &mut ChildSpawnerCommands, pen: &mut Pen, link: &Link) {
         ..default()
     });
     plated(&mut node, pen, &look.card.plate, look.card.plate_cut);
-    let hint = (!link.note.is_empty()).then(|| says(&link.name, &link.kind, &link.note));
-    clicked(&mut node, Some(Go::Open(link.to.clone())), 1.5, hint);
+    clicked(&mut node, Some(Go::Open(link.to.clone())), 1.5);
     node.with_child((
         Text::new(&link.brief),
         pen.face(13.0),
@@ -2721,7 +2617,7 @@ fn draw_strap(c: &mut ChildSpawnerCommands, pen: &mut Pen, link: &Link) {
     } else {
         plated(&mut node, pen, &look.card.plate, look.card.plate_cut);
     }
-    clicked(&mut node, Some(Go::Open(link.to.clone())), 1.0, None);
+    clicked(&mut node, Some(Go::Open(link.to.clone())), 1.0);
     let drawn = file.is_some();
     node.with_children(|n| {
         n.spawn((grows(), Pickable::IGNORE))
@@ -2888,7 +2784,6 @@ fn page_head(c: &mut ChildSpawnerCommands, pen: &mut Pen, page: &Page) {
                     cost: None,
                     strength: None,
                     pips: None,
-                    hint: String::new(),
                 };
                 large_portrait(row, pen, &tile);
             }
@@ -2915,7 +2810,7 @@ fn page_head(c: &mut ChildSpawnerCommands, pen: &mut Pen, page: &Page) {
         ))
         .with_children(|text| {
             name(text, pen, page_type(&page.name), BONE, &page.name);
-            ribbon(text, pen, &page.timing, "");
+            ribbon(text, pen, &page.timing);
             if let Some((state, good)) = &page.state {
                 text.spawn((
                     Node {
@@ -2987,7 +2882,6 @@ fn draw_cells(c: &mut ChildSpawnerCommands, pen: &mut Pen, cells: &[Cell]) {
                     ..grows()
                 });
                 plated(&mut plate, pen, &look.card.plate, look.card.plate_cut);
-                plate.insert((Hint(says(&cell.label, &cell.note, "")), Hovered::default()));
                 plate.with_children(|p| {
                     let file = match cell.is {
                         Measure::Cost => &look.card.cost,
@@ -3025,14 +2919,10 @@ fn draw_cells(c: &mut ChildSpawnerCommands, pen: &mut Pen, cells: &[Cell]) {
     ))
     .with_children(|list| {
         for cell in small {
-            list.spawn((
-                Hint(says(&cell.label, &cell.note, "")),
-                Hovered::default(),
-                Node {
-                    column_gap: pen.px(6.0),
-                    ..default()
-                },
-            ))
+            list.spawn(Node {
+                column_gap: pen.px(6.0),
+                ..default()
+            })
             .with_children(|line| {
                 line.spawn((
                     Text::new(&cell.label),
@@ -3056,11 +2946,7 @@ fn draw_cells(c: &mut ChildSpawnerCommands, pen: &mut Pen, cells: &[Cell]) {
 fn draw_block(c: &mut ChildSpawnerCommands, pen: &mut Pen, block: &Block) {
     let look = pen.look;
     match block {
-        Block::Written {
-            words: rule,
-            timing,
-            meaning,
-        } => {
+        Block::Written(rule) => {
             let [left, top, right, bottom] = look.card.page_inset.map(|v| pen.px(v));
             let ink = look.card.page_ink();
             let mut page = c.spawn(Node {
@@ -3081,27 +2967,6 @@ fn draw_block(c: &mut ChildSpawnerCommands, pen: &mut Pen, block: &Block) {
                     words(p, pen.bold(READ_TYPE + 0.5), ink, paragraph);
                 }
             });
-            if !meaning.is_empty() {
-                c.spawn((
-                    Text::new(""),
-                    pen.sans(FINE_TYPE + 0.5),
-                    TextColor(QUIET),
-                    LineHeight::RelativeToFont(1.25),
-                    Pickable::IGNORE,
-                    children![
-                        (
-                            TextSpan::new(format!("{timing}. ")),
-                            pen.bold(FINE_TYPE + 0.5),
-                            TextColor(GOLD)
-                        ),
-                        (
-                            TextSpan::new(meaning.clone()),
-                            pen.sans(FINE_TYPE + 0.5),
-                            TextColor(PLAYER)
-                        )
-                    ],
-                ));
-            }
         }
         Block::Words(paragraphs) => {
             for paragraph in paragraphs {
@@ -3111,7 +2976,6 @@ fn draw_block(c: &mut ChildSpawnerCommands, pen: &mut Pen, block: &Block) {
         Block::Ability {
             name: called,
             timing,
-            meaning,
             words: rule,
             lines,
         } => {
@@ -3135,7 +2999,7 @@ fn draw_block(c: &mut ChildSpawnerCommands, pen: &mut Pen, block: &Block) {
                 .with_children(|line| {
                     line.spawn((grows(), Pickable::IGNORE))
                         .with_children(|l| name(l, pen, NAME_TYPE, BONE, called));
-                    ribbon(line, pen, timing, meaning);
+                    ribbon(line, pen, timing);
                 });
                 if !rule.is_empty() {
                     words(p, pen.sans(READ_TYPE), BODY, rule);
@@ -3370,7 +3234,7 @@ fn draw_link(c: &mut ChildSpawnerCommands, pen: &mut Pen, link: &Link) {
             Pickable::IGNORE,
         ));
     });
-    clicked(&mut node, Some(Go::On(link.to.clone())), 1.0, None);
+    clicked(&mut node, Some(Go::On(link.to.clone())), 1.0);
 }
 
 /// The bar the rulings unfold from.
@@ -3429,7 +3293,7 @@ fn fold(
             ));
         }
     });
-    clicked(&mut bar, Some(Go::Fold(key.to_string())), 1.0, None);
+    clicked(&mut bar, Some(Go::Fold(key.to_string())), 1.0);
 }
 
 /// A ruling: what is asked, the answer with its page, and how this game plays it.
@@ -3660,7 +3524,7 @@ mod tests {
             .insert_resource(library)
             .init_resource::<WatchStatus>()
             .init_resource::<SeatCards>()
-            .init_resource::<Saying>()
+            .init_resource::<crate::words_card::Saying>()
             .add_plugins(super::super::StatusBoardSystems);
         app.world_mut().resource_mut::<WatchStatus>().table = Some(table);
         app.update();
@@ -4042,38 +3906,32 @@ mod tests {
         assert!(!has(&app), "the first server's is not its");
     }
 
-    /// What has nothing to say of itself has no card of words.
+    /// Nothing on the card or its leaf says more of itself under the pointer: what lights under
+    /// it is what a click opens. The rule on a page has no words on what its timing means.
     #[test]
-    fn a_card_of_words_is_never_empty() {
+    fn nothing_on_the_card_waits_for_the_pointer_to_say_more() {
         let mut app = card_app();
-        let mut book = made().book;
-        let red = book.folios.get_mut("red").unwrap();
-        red.entries.get_mut("knight").unwrap().kind.clear();
-        let mut library = app.world_mut().resource_mut::<Library>();
-        library.shelve("g", "guide/book.json", book);
         open(&mut app, 1);
         click(&mut app, Go::Open(own("knight")));
-        let mut hints = app.world_mut().query::<&Hint>();
-        let mut seen = 0;
-        for hint in hints.iter(app.world()) {
-            let heading = hint.0.heading.iter().any(|r| !r.words.is_empty());
-            let says = heading || !hint.0.meaning.is_empty() || !hint.0.note.is_empty();
-            assert!(says, "{hint:?}");
-            seen += 1;
+        let world = app.world_mut();
+        let mut panels = world.query_filtered::<Entity, With<Panel>>();
+        let mut left: Vec<Entity> = panels.iter(world).collect();
+        assert_eq!(left.len(), 2, "the card and its leaf");
+        while let Some(e) = left.pop() {
+            let hovers = world.get::<Hovered>(e).is_some();
+            assert!(!hovers || world.get::<Button>(e).is_some(), "{e}");
+            if let Some(children) = world.get::<Children>(e) {
+                left.extend(children.iter());
+            }
         }
-        assert!(seen > 0);
-    }
-
-    /// The words of a part come once the pointer has rested on it.
-    #[test]
-    fn a_parts_words_wait_for_the_pointer_to_rest() {
-        let (was, says) = rest(None, Some(1), 0.1);
-        assert!(!says);
-        let (was, says) = rest(was, Some(1), REST);
-        assert!(says, "it has rested");
-        let (was, says) = rest(was, Some(2), 1.0);
-        assert!(!says, "another");
-        assert_eq!(rest(was, None, 1.0), (None, false));
+        // The book's words for what "Action" means.
+        for panel in [Panel::Card, Panel::Leaf] {
+            let (_, words) = read(&mut app, panel);
+            assert!(
+                !words.iter().any(|w| w.contains("Once a turn")),
+                "{words:?}"
+            );
+        }
     }
 
     /// Long words are cut at the end of one of them; names are lettered to fit.
@@ -4134,7 +3992,7 @@ mod tests {
     }
 
     /// What a seat holds of another's says whose it is and how many; a way on to a page has its
-    /// short name, and the pointer over it the whole, with what the position says of it.
+    /// short name, and its page the whole.
     #[test]
     fn captives_say_whose_they_are_and_ways_on_are_short() {
         let mut app = card_app();
@@ -4144,13 +4002,6 @@ mod tests {
         assert_eq!(words[boy + 1..boy + 3], ["South", "\u{d7}2"]);
         assert!(words.contains(&"The board".to_string()), "{words:?}");
         assert!(!words.contains(&"The flooded board".to_string()));
-        let chip = part(&mut app, &Go::Open(entry("board"))).unwrap();
-        let hint = app.world().get::<Hint>(chip).expect("its words");
-        let said: String = hint.0.heading.iter().map(|r| r.words.as_str()).collect();
-        assert_eq!(
-            (said.as_str(), hint.0.note.as_str()),
-            ("The flooded board", "Two squares flooded.")
-        );
         // Its page has the whole name, and the picture across it says nothing.
         click(&mut app, Go::Open(entry("board")));
         let (_, words) = read(&mut app, Panel::Leaf);

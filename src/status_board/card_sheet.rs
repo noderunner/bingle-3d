@@ -119,8 +119,6 @@ pub struct Tile {
     pub cost: Option<String>,
     pub strength: Option<String>,
     pub pips: Option<Pips>,
-    /// Every fact of it in a line: what the card of words says.
-    pub hint: String,
 }
 
 /// How many of a piece are out of the pool, how many of them lost, and how many are left in it.
@@ -147,8 +145,6 @@ pub struct Cover {
     pub open: bool,
     /// What the position says of it now (used, for a while worth nothing).
     pub note: String,
-    pub timing: String,
-    pub hint: String,
 }
 
 /// A task and whether it is done, and the book that lies on it where one does.
@@ -235,19 +231,14 @@ pub struct Cell {
 /// A part of a page, down its length.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Block {
-    /// The rule as it is written, lettered on the look's page, and what its timing means.
-    Written {
-        words: Vec<String>,
-        timing: String,
-        meaning: String,
-    },
+    /// The rule as it is written, lettered on the look's page.
+    Written(Vec<String>),
     /// Paragraphs of words.
     Words(Vec<String>),
     /// An ability or another rule by name, with what it lists.
     Ability {
         name: String,
         timing: String,
-        meaning: String,
         words: String,
         lines: Vec<String>,
     },
@@ -595,12 +586,6 @@ impl<'a> Reader<'a> {
             cost: figure(Measure::Cost),
             strength: figure(Measure::Strength),
             pips: self.pips(i.live),
-            hint: self
-                .cells(i.entry, i.live)
-                .iter()
-                .map(|c| format!("{} {}", c.label, c.figure))
-                .collect::<Vec<_>>()
-                .join(" · "),
         }
     }
 
@@ -636,8 +621,6 @@ impl<'a> Reader<'a> {
             picture: self.picture(seat, &i.id, i.entry),
             open: done(i.live).unwrap_or(true),
             note: said(i.live, section.note()),
-            timing: i.entry.timing.clone(),
-            hint: i.entry.words.first().cloned().unwrap_or_default(),
         }
     }
 
@@ -987,7 +970,6 @@ impl<'a> Reader<'a> {
                 .picture(id.folio.as_deref(), &id.entry)
                 .map_or(Art::None, |file| Art::Wide(file.clone())),
         };
-        let meaning = |timing: &str| book.timing(timing).unwrap_or_default().to_string();
 
         let lists: Vec<Block> = live.map_or_else(Vec::new, |live| {
             book.lists
@@ -1012,11 +994,7 @@ impl<'a> Reader<'a> {
             Is::Book | Is::Ability | Is::Task => {
                 let (written, more) = entry.words.split_at(entry.words.len().min(1));
                 if !written.is_empty() {
-                    blocks.push(Block::Written {
-                        words: written.to_vec(),
-                        timing: entry.timing.clone(),
-                        meaning: meaning(&entry.timing),
-                    });
+                    blocks.push(Block::Written(written.to_vec()));
                 }
                 if !more.is_empty() {
                     blocks.push(Block::Words(more.to_vec()));
@@ -1040,7 +1018,6 @@ impl<'a> Reader<'a> {
             blocks.push(Block::Ability {
                 name: rule.name.clone(),
                 timing: rule.timing.clone(),
-                meaning: meaning(&rule.timing),
                 words: rule.words.clone(),
                 lines: rule.lines.clone(),
             });
@@ -1412,10 +1389,6 @@ pub(super) mod tests {
             })
         );
         assert_eq!(
-            boy.hint,
-            "Cost 1 · Might 0 · To place 2 of 6 · Out 3 · Lost 1"
-        );
-        assert_eq!(
             tiles[1].strength.as_deref(),
             Some("4"),
             "the number its words begin with"
@@ -1427,12 +1400,8 @@ pub(super) mod tests {
             panic!("books");
         };
         assert_eq!(
-            (
-                covers[0].open,
-                covers[0].note.as_str(),
-                covers[0].timing.as_str()
-            ),
-            (true, "used this round", "Ongoing (reaction)")
+            (covers[0].open, covers[0].note.as_str()),
+            (true, "used this round")
         );
         assert_eq!(
             covers[0].picture,
@@ -1571,7 +1540,6 @@ pub(super) mod tests {
         assert!(page.blocks.contains(&Block::Ability {
             name: "Who begins where".into(),
             timing: String::new(),
-            meaning: String::new(),
             words: String::new(),
             lines: vec!["Red: on the hill".into(), "Anybody else".into()]
         }));
@@ -1670,7 +1638,6 @@ pub(super) mod tests {
                 Block::Ability {
                     name: "Charge".into(),
                     timing: "Action: Cost 1".into(),
-                    meaning: "Once a turn.".into(),
                     words: "Rides.".into(),
                     lines: Vec::new()
                 },
@@ -1733,14 +1700,7 @@ pub(super) mod tests {
             shut.art,
             Art::Cover(Some(Picture::Portrait("knight.png".into())), true)
         );
-        assert_eq!(
-            shut.blocks[0],
-            Block::Written {
-                words: vec!["Glow on.".into()],
-                timing: "Ongoing (reaction)".into(),
-                meaning: "When asked.".into()
-            }
-        );
+        assert_eq!(shut.blocks[0], Block::Written(vec!["Glow on.".into()]));
         let fold = |page: &Page| {
             page.blocks
                 .iter()

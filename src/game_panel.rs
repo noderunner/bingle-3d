@@ -1498,10 +1498,8 @@ fn hint(turn: &Turn, said: Option<&str>, drawn: &[&str], play: &str, told: &Told
         Stage::Choosing if !turn.targets().is_empty() => "Click where to play.".into(),
         Stage::Choosing if !buttons.is_empty() => "Choose below.".into(),
         Stage::Choosing => "There is nothing to play.".into(),
-        Stage::Ready => format!(
-            "{play} {named}? Enter {}s it; a right-click or Backspace takes it back.",
-            play.to_lowercase()
-        ),
+        // What Enter, a right-click and Backspace do is the key bindings' to say.
+        Stage::Ready => format!("{play} {named}?"),
         Stage::Sending => format!("Playing {named}…"),
         Stage::Failed => "The server could not say what may be played.".into(),
     }
@@ -1801,11 +1799,11 @@ mod tests {
         };
         assert_eq!(
             hint(&turn, None, &[], "Submit", &told),
-            "Submit Raid: South Vale? Enter submits it; a right-click or Backspace takes it back."
+            "Submit Raid: South Vale?"
         );
         assert_eq!(
             hint(&turn, None, &[], "Submit", &Told::default()),
-            "Submit raid@south-vale? Enter submits it; a right-click or Backspace takes it back.",
+            "Submit raid@south-vale?",
             "the notation where there are no words"
         );
     }
