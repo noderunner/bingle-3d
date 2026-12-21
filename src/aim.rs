@@ -150,7 +150,7 @@ fn aim_start(
 /// Where the camera is to look from to see these places, each with how wide round it is to be
 /// seen: at the middle of them all, from `view`'s angles (or the camera's usual ones) and its
 /// distance, or as far as frames them, no nearer than `closest` nor further than `reach`.
-fn framing(
+pub(crate) fn framing(
     found: &[(Vec3, f32)],
     view: Option<(f32, f32, f32)>,
     closest: f32,

@@ -12,6 +12,9 @@
 //! by turning or moving the camera: the board is seen as from straight in front of it, and the
 //! camera still turns about its middle. Bevy finds what a camera sees from its projection
 //! alone, so the frustum is found again from the shifted one (`fit_frustum`).
+//!
+//! The camera may also be carried somewhere by itself (`Glide`: to what another seat played,
+//! `follow.rs`), easing there; anything the player does with it stops that where it is.
 
 use std::f32::consts::{FRAC_PI_2, TAU};
 
@@ -40,12 +43,15 @@ impl Plugin for OrbitCameraPlugin {
             .init_resource::<WheelTaken>()
             .init_resource::<StartView>()
             .init_resource::<Lens>()
+            .init_resource::<Framed>()
+            .init_resource::<Glide>()
             .add_systems(Startup, spawn_camera)
             .add_systems(
                 Update,
                 (
                     frame_board,
                     orbit_input,
+                    glide,
                     keep_within_reach,
                     apply_orbit,
                     shift_lens,
@@ -478,6 +484,7 @@ fn orbit_input(
     menu: Option<Res<crate::escape_menu::EscapeMenu>>,
     (reach, closest): (Res<Reach>, Option<Res<Closest>>),
     (taken, mut cameras): (Option<Res<WheelTaken>>, Query<&mut OrbitCamera>),
+    glide: Option<ResMut<Glide>>,
 ) {
     // The escape menu covers the table: the table stays as it is behind it.
     if !crate::escape_menu::closed(menu.as_deref()) {
@@ -519,12 +526,43 @@ fn orbit_input(
     if turn == Vec2::ZERO && slide == Vec2::ZERO && lines == 0.0 {
         return;
     }
+    // The player's own hand on the camera: it stops going anywhere by itself.
+    if let Some(mut glide) = glide {
+        glide.stop();
+    }
     for mut orbit in &mut cameras {
         let closest = closest.as_deref().copied().unwrap_or_default().0;
         orbit.orbit_within(turn.x, -turn.y, zoom, closest, reach.0);
         if slide != Vec2::ZERO {
             orbit.pan(slide.x, slide.y);
         }
+    }
+}
+
+/// The board last put on the table, and where a camera framing it was last put (`framing`):
+/// none once the player has moved it, when it is theirs. What goes back to the board as it is
+/// framed (`Glide::home`) reads the board here, and puts the camera there again.
+#[derive(Resource, Debug, Default, Clone, Copy, PartialEq)]
+pub struct Framed {
+    pub board: Option<BoardBuilt>,
+    pub at: Option<OrbitCamera>,
+}
+
+impl Framed {
+    /// Where a camera frames the board now, in the room the panels leave: none without a
+    /// board, and `--view`'s place where it says.
+    pub fn framing(
+        &self,
+        start: &StartView,
+        room: (Room, Floor),
+        window: Option<Vec2>,
+    ) -> Option<OrbitCamera> {
+        let board = self.board.as_ref()?;
+        Some(
+            start
+                .0
+                .unwrap_or_else(|| OrbitCamera::framing(board, room, window)),
+        )
     }
 }
 
@@ -537,7 +575,7 @@ pub(crate) fn frame_board(
     start: Res<StartView>,
     (room, floor): (Option<Res<Room>>, Option<Res<Floor>>),
     windows: Query<&Window, With<PrimaryWindow>>,
-    mut framed: Local<Option<(BoardBuilt, OrbitCamera)>>,
+    (mut framed, glide): (ResMut<Framed>, Option<ResMut<Glide>>),
     mut cameras: Query<&mut OrbitCamera>,
 ) {
     let room = (
@@ -546,35 +584,127 @@ pub(crate) fn frame_board(
     );
     let window = windows.single().ok().map(Window::size);
     if let Some(board) = built.read().last() {
-        let orbit = start
-            .0
-            .unwrap_or_else(|| OrbitCamera::framing(board, room, window));
+        framed.board = Some(*board);
+        let Some(orbit) = framed.framing(&start, room, window) else {
+            return;
+        };
         for mut camera in &mut cameras {
             *camera = orbit;
         }
-        *framed = Some((*board, orbit));
+        framed.at = Some(orbit);
+        // Wherever it was going, a new board is seen whole.
+        if let Some(mut glide) = glide {
+            glide.stop();
+        }
         return;
     }
-    let Some((board, at)) = framed.as_mut() else {
+    let (Some(at), Some(orbit)) = (framed.at, framed.framing(&start, room, window)) else {
         return;
     };
-    let orbit = start
-        .0
-        .unwrap_or_else(|| OrbitCamera::framing(board, room, window));
-    if orbit == *at {
+    if orbit == at {
         return;
     }
     let mut followed = false;
     for mut camera in &mut cameras {
-        if *camera == *at {
+        if *camera == at {
             *camera = orbit;
             followed = true;
         }
     }
-    if followed {
-        *at = orbit;
-    } else {
-        *framed = None;
+    framed.at = followed.then_some(orbit);
+}
+
+/// Where the camera is carried by itself, easing there (`follow.rs`), and whether that is the
+/// board as it is framed (`home`), which it then follows as the room changes, as a camera
+/// never moved does. None at rest; the player's hand on the camera stops it (`orbit_input`).
+#[derive(Resource, Debug, Default, Clone, Copy, PartialEq)]
+pub struct Glide {
+    pub to: Option<OrbitCamera>,
+    pub home: bool,
+}
+
+impl Glide {
+    /// To this place.
+    pub fn to(&mut self, orbit: OrbitCamera) {
+        *self = Glide {
+            to: Some(orbit),
+            home: false,
+        };
+    }
+
+    /// Back to the board as it is framed: here, now.
+    pub fn home(&mut self, orbit: OrbitCamera) {
+        *self = Glide {
+            to: Some(orbit),
+            home: true,
+        };
+    }
+
+    /// No further: it stays where it is.
+    pub fn stop(&mut self) {
+        if self.to.is_some() {
+            *self = Glide::default();
+        }
+    }
+}
+
+/// How fast a camera carried by itself comes to where it goes (`bar::approach`'s rate): most of
+/// the way in half a second.
+const GLIDE_RATE: f32 = 5.0;
+
+/// One step of a camera carried from `now` towards `to`, `dt` seconds on: each of what places
+/// it eased (round the table the shorter way), and `to` itself once it is all but there.
+pub fn glide_step(now: OrbitCamera, to: OrbitCamera, dt: f32) -> OrbitCamera {
+    let ease = |a: f32, b: f32| crate::action_panel::bar::approach(a, b, GLIDE_RATE, dt);
+    // The yaw the shorter way round: `to`'s, less or more a whole turn.
+    let near_yaw =
+        now.yaw + (to.yaw - now.yaw + std::f32::consts::PI).rem_euclid(TAU) - std::f32::consts::PI;
+    let next = OrbitCamera {
+        focus: Vec3::new(
+            ease(now.focus.x, to.focus.x),
+            ease(now.focus.y, to.focus.y),
+            ease(now.focus.z, to.focus.z),
+        ),
+        radius: ease(now.radius, to.radius),
+        yaw: ease(now.yaw, near_yaw).rem_euclid(TAU),
+        pitch: ease(now.pitch, to.pitch),
+    };
+    let there = next.focus.distance(to.focus) < 0.001
+        && (next.radius - to.radius).abs() < 0.001
+        && (next.pitch - to.pitch).abs() < 0.002
+        && (next.yaw - near_yaw)
+            .rem_euclid(TAU)
+            .min((near_yaw - next.yaw).rem_euclid(TAU))
+            < 0.002;
+    if there { to } else { next }
+}
+
+/// Carries each camera a step towards where it goes by itself, while the escape menu is closed
+/// (the table stays as it is behind it). Home, the camera follows the room again
+/// (`frame_board`).
+fn glide(
+    time: Res<Time>,
+    menu: Option<Res<crate::escape_menu::EscapeMenu>>,
+    (mut glide, mut framed): (ResMut<Glide>, ResMut<Framed>),
+    mut cameras: Query<&mut OrbitCamera>,
+) {
+    let Some(to) = glide.to else {
+        return;
+    };
+    if !crate::escape_menu::closed(menu.as_deref()) {
+        return;
+    }
+    let mut there = true;
+    for mut camera in &mut cameras {
+        let next = glide_step(*camera, to, time.delta_secs());
+        camera.set_if_neq(next);
+        there &= next == to;
+    }
+    if there {
+        if glide.home {
+            framed.at = Some(to);
+        }
+        *glide = Glide::default();
     }
 }
 
@@ -698,6 +828,7 @@ mod tests {
         let mut app = App::new();
         app.add_message::<BoardBuilt>()
             .init_resource::<StartView>()
+            .init_resource::<Framed>()
             .add_systems(Update, frame_board);
         let turned = OrbitCamera {
             yaw: 2.0,
@@ -786,6 +917,7 @@ mod tests {
         let mut app = App::new();
         app.add_message::<BoardBuilt>()
             .insert_resource(StartView(Some(view)))
+            .init_resource::<Framed>()
             .add_systems(Update, frame_board);
         let camera = app.world_mut().spawn(OrbitCamera::default()).id();
         app.world_mut().write_message(BoardBuilt {
@@ -795,6 +927,38 @@ mod tests {
         });
         app.update();
         assert_eq!(*app.world().get::<OrbitCamera>(camera).unwrap(), view);
+    }
+
+    #[test]
+    fn a_glide_goes_round_the_shorter_way_and_arrives_exactly() {
+        let now = OrbitCamera {
+            yaw: TAU - 0.1,
+            ..default()
+        };
+        let to = OrbitCamera {
+            focus: Vec3::new(0.2, 0.0, -0.1),
+            radius: 0.4,
+            yaw: 0.1,
+            pitch: 1.0,
+        };
+        let step = glide_step(now, to, 1.0 / 60.0);
+        // Past the full turn towards 0.1, never back down through π.
+        assert!(step.yaw > TAU - 0.1 || step.yaw < 0.1, "{}", step.yaw);
+        assert!(step.focus.distance(to.focus) < now.focus.distance(to.focus));
+        let mut at = now;
+        for _ in 0..240 {
+            at = glide_step(at, to, 1.0 / 60.0);
+        }
+        assert_eq!(at, to, "there, exactly, in a few seconds");
+    }
+
+    #[test]
+    fn the_players_hand_on_the_camera_stops_a_glide() {
+        let mut glide = Glide::default();
+        glide.home(OrbitCamera::default());
+        assert!(glide.home && glide.to.is_some());
+        glide.stop();
+        assert_eq!(glide, Glide::default());
     }
 
     #[test]
@@ -1019,6 +1183,7 @@ mod tests {
         app.add_message::<BoardBuilt>()
             .init_resource::<StartView>()
             .init_resource::<Room>()
+            .init_resource::<Framed>()
             .add_systems(Update, frame_board);
         app.world_mut().spawn((
             Window {
