@@ -305,7 +305,10 @@ A game's own rules and its players' words keep their terms.
   the round's, the words for each phase), before the turn's. **Every move of another seat is
   told**: its banner says what each selection did in the game's words (`moves::told`), the
   turn's banner taking them as the seat's first selection shows, and the next move waits until
-  it is read (`Paced::hold`). Only a change the table shows: after the pace releases it, never
+  it is read (`Paced::hold`). **What another seat is asked is said on its banner**
+  (`Says::Asked`: the server's words quoted after "is asked:", with the turn and whenever they
+  change; a selection it then makes answers them, `Banner::tell`): never over the action bar,
+  which is the player's alone. Only a change the table shows: after the pace releases it, never
   while an earlier position is shown, nor when the table was read rather than told by a move
   (`Table::played`); no turn or move banners at a table of one seat or of several of this
   client's. A move's banner replaces one showing; a turn's or a phase's follows it; under a
@@ -425,11 +428,9 @@ A game's own rules and its players' words keep their terms.
   seat's with its dot), *Try again* after a failure, and *Back* (the look's `back`, format 49),
   a tile standing apart before the seal, dim while nothing may be taken back (Backspace and a
   right-click still do it). `src/action_panel/plaque.rs` says what the game's panel said of
-  the turn on a plaque over the bar (`Asked`: a problem with the move, what is asked, the move
-  so far; while another seat plays, that seat's dot and label, quieter, then "is asked:" and the
-  server's words in quotation marks, which are written to that seat, or "to play" alone where
-  they are long, `of_another`; a
-  spectator's alone at the bottom), over the crest or the ledge (`lift`), in the look's art
+  the player's turn on a plaque over the bar (`Asked`: a problem with the move, what is asked,
+  the move so far), **and nothing else**: what another seat is asked is that seat's banner's
+  (`banners.rs`), so a spectator has no plaque. Over the crest or the ledge (`lift`), in the look's art
   where the bar's look has `plaque` (`plaque_cut`, `plaque_inset`, `plaque_ink`, format 49),
   else a plain box; it fades in rising, and only shows. What the bar and a plaque of one line
   cover is `floor`, at the window's scale, which the camera frames the board above
@@ -887,9 +888,16 @@ A game's own rules and its players' words keep their terms.
 - `src/inscriptions.rs`: words written on things on the table, in the interface's typeface,
   any length and any letters (the engraved glyphs of `coordinates.rs` are figures and small
   letters): a camera draws a node of the words into an image for a few frames and goes, a few
-  a frame (`AT_ONCE`), and the image is kept, with the see-through material that shows it, by
-  the inscription (`Inscriptions::material`). `fit` reckons the title's size and the words'
-  from how many characters there are; it has no Bevy systems in it.
+  a frame (`AT_ONCE`), and the image is kept (`Inscriptions::picture`), with the material that
+  shows it, by the inscription (`Inscriptions::material`). `fit` reckons the title's size and
+  the words' from how many characters there are, and once laid out they are made as large
+  again as the room they took allows (`refit`, `REFITS`), so long words fill the face too.
+  **Shown by a material of ours** (`WordsMaterial`, `inscriptions/words.wesl`: a
+  `StandardMaterial` in the ink, matt, lit as what it lies on), whose shader takes the mean of
+  a grid of samples of the picture across each pixel: the picture has no mipmaps (it is drawn
+  into), and one sample of it, drawn smaller than it is, broke the letters into grey specks.
+  So the words looked at are written larger than they are seen (`board::WORDS_LOOKED_AT`).
+  `fit` and `refit` have no Bevy systems in them.
 - `src/board.rs`: the watched game's board and pieces, from the game definition's board kind and
   layout coordinates and the position's cells; names no game. Each kind of piece is its
   appearance's model, or the generic stone: stood by the model's foot, and what is on it in a
