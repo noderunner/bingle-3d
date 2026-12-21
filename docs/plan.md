@@ -3400,6 +3400,41 @@ look may now have them in its own art (`[banner.art]`, format 55; `src/banners/a
   the client, and the game's words are not changed.
 - **A game whose look has no art** has the plain plate, as before, and says the same.
 
+### A turn's banner, a turn confirmed, and the camera's way back (2026-12-21)
+
+Asked for by the maintainer, after playing with the banners and the camera above:
+
+- **A turn's banner is its seat's, whoever is asked something in it.** The impulse passes to a
+  seat asked to react, and the banner passed with it. Where the look names the view's key that
+  says whose turn it is (`[banner] turn`, format 56: a seat and the turn's number,
+  `banners::Turn`), the banner stays the turn's: what the others do is told on it, each line by
+  its seat, and so is what they are asked ("Seat 3 is asked: …"). The server says whose turn it
+  is; the client does not guess it. A game whose look names no key has a banner for each seat on
+  impulse, as before, and so has the player's own turn, whose seats asked would otherwise be told
+  under "Your turn".
+- **Each turn may be confirmed** (*Game Options*, *Confirm Opponents Actions*; `confirm_turns` in
+  `config.toml`, off until chosen). Another seat's banner stays for its whole turn, then has a
+  button at its foot, *OK* (the look's picture, `[banner.art] ok`; a plain button on a plain
+  plate), and nothing more is shown until it is clicked. Within a turn, moves go at the table's
+  pace; a click elsewhere or a key hurries the rest of that turn, and never passes its end.
+  No key is bound to it, so that none pressed for something else confirms a turn unread.
+  - Only at a table where this client has one seat: not to a spectator, nor in a game against
+    oneself.
+  - It has its banner even with *Settings*' banners off; the phases' then stay off.
+  - The game itself does not wait: the server's clocks run on, and are shown as they are.
+  - While the player is asked something in another's turn, its banner goes as any other, since it
+    lies over what they choose from; what is played after they answer has one again.
+  - A move the player makes by another client, or a position read again after the connection was
+    lost, shows everything up to it, as with any pace.
+- **A seat's own view is only taken for the event it is of** (`net::same_moment`): of a move of
+  several selections, the view read again could already have a later one in it, which showed the
+  next turn for a moment. `move_seq` counts moves, so the log's last selection is compared too.
+- **The camera goes back to the board as the player's turn comes** (`follow::Homeward`), where it
+  follows the others at all: once what the last move shows is over (three seconds at the most),
+  or the last turn is confirmed. Not when the player is only asked something in another's turn,
+  since what they are asked about is what the camera is at; nor once they have moved the camera
+  themselves meanwhile.
+
 ### After that
 
 - The rest of a game: clocks, undo and take-back requests, draw offers, replay by itself and analysis;

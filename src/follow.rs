@@ -17,12 +17,19 @@
 //!    place whose words or tablet changed (one gained), the mover's own slab first. The camera
 //!    stays where it is: the slab is shown large over the darkened window, as a click on it
 //!    shows it (`slates::Asked`), that place lit (`slates::Pointed`), with no button to leave
-//!    by. It goes by itself as a later selection is followed anywhere else, or as the turn
-//!    comes to the player, and with any click as ever; it never covers something else spread;
+//!    by. It goes by itself as a later selection is followed anywhere else, or as the camera
+//!    goes back for the player's turn, or they are asked something, and with any click as ever; it never covers something else spread;
 //! 6. where it already is, if the camera followed an earlier selection of the same move (the
 //!    one that ends it, which changes nothing it shows);
 //! 7. else **the board as it is framed** (`camera::Framed`), which it then follows as the room
 //!    changes, as a camera never moved does.
+//!
+//! **As the player's own turn comes, the camera goes back to the board as it is framed**
+//! ([`Homeward`]), once what the last of the others did has been seen: when what the table shows
+//! of it is over (`net::Paced::held`), after [`HOME_MOST`] at the latest, or, where the player
+//! confirms each turn, when they have confirmed it. Not when they are asked something in
+//! another seat's turn (`banners::turn_of`): what they are asked about is where the camera is. The
+//! player's hand on the camera meanwhile leaves it where they put it.
 //!
 //! Nothing here names a game or reads a key of a view by name: what a battle, a track or a slab
 //! is, is the look's, and what happened, the view's. Not at a table of only this client's seats,
@@ -41,8 +48,8 @@ use crate::aim::StartAim;
 use crate::appearance::{Appearances, BattleLook, SlatesLook, TrackLook};
 use crate::board::Places;
 use crate::camera::{Closest, Floor, Framed, Glide, OrbitCamera, Reach, Room, StartView};
-use crate::net::WatchStatus;
 use crate::net::api::{Played, Position};
+use crate::net::{Paced, WatchStatus};
 use crate::slates::{Asked, Pointed};
 use crate::spread::Open;
 
@@ -87,6 +94,73 @@ pub fn row(on: bool) -> &'static str {
         "Camera Follows Opponents: On"
     } else {
         "Camera Follows Opponents: Off"
+    }
+}
+
+/// How long the camera stays, at the least and at the most, once the player's turn has come,
+/// before it goes back to the board: what the last seat did is seen first.
+pub const HOME_LEAST: f32 = 0.3;
+pub const HOME_MOST: f32 = 3.0;
+
+/// The way back to the board as the player's own turn comes.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub struct Homeward {
+    /// Whether it was the player's turn; not known of a table not seen before.
+    mine: Option<bool>,
+    /// How long the camera has yet to go back, once it is to.
+    waited: Option<f32>,
+    /// Where the camera stood, nothing carrying it.
+    rests: Option<OrbitCamera>,
+}
+
+/// What [`Homeward`] goes by, in a frame.
+#[derive(Debug, Clone, Copy)]
+pub struct Sight {
+    /// It is the player's own turn, and the game waits for them.
+    pub mine: bool,
+    /// Another seat's turn waits to be confirmed.
+    pub unconfirmed: bool,
+    /// What the table shows of the last move is not over.
+    pub held: bool,
+    /// Where the camera is, where nothing carries it.
+    pub rests: Option<OrbitCamera>,
+}
+
+impl Homeward {
+    /// `dt` seconds on: whether the camera goes back now.
+    pub fn step(&mut self, dt: f32, sight: Sight) -> bool {
+        let came = sight.mine && self.mine == Some(false);
+        self.mine = Some(sight.mine);
+        if !sight.mine {
+            self.waited = None;
+        } else if came {
+            self.waited = Some(0.0);
+            self.rests = None;
+        }
+        let Some(waited) = &mut self.waited else {
+            return false;
+        };
+        let moved = self.rests.is_some() && sight.rests.is_some() && self.rests != sight.rests;
+        self.rests = sight.rests;
+        if moved {
+            // The player's hand: the camera is theirs.
+            self.waited = None;
+            return false;
+        }
+        if sight.unconfirmed {
+            return false;
+        }
+        *waited += dt;
+        let goes = *waited >= HOME_MOST || (*waited >= HOME_LEAST && !sight.held);
+        if goes {
+            self.waited = None;
+        }
+        goes
+    }
+
+    /// Whether the camera is yet to go back.
+    pub fn waits(&self) -> bool {
+        self.waited.is_some()
     }
 }
 
@@ -362,23 +436,60 @@ fn follow(
     framed: Res<Framed>,
     places: Where,
     (mut glide, mut showing): (ResMut<Glide>, Showing),
-    mut seen: Local<Option<Seen>>,
+    (mut seen, mut homeward): (Local<Option<Seen>>, Local<Homeward>),
+    (time, paced): (Res<Time>, Option<Res<Paced>>),
     cameras: Query<&OrbitCamera>,
 ) {
     showing.forget_if_gone();
     let Some(table) = watch.table.as_ref() else {
         showing.end();
         *seen = None;
+        *homeward = Homeward::default();
         return;
     };
-    // The player's turn: what was shown of the others' is in the way.
-    if table.to_play() {
-        showing.end();
-    }
+    let scripted = start.0.is_some() || !aimed.targets.is_empty();
     // While an earlier position is shown, nothing is played on the table: the position the
     // game goes on from is the one seen before.
     if table.again.is_some() {
         return;
+    }
+    if seen.as_ref().is_some_and(|s| s.room != table.room_code) {
+        *homeward = Homeward::default();
+    }
+    let banner = appearances
+        .for_game(&table.info.id)
+        .and_then(|l| l.banner.as_ref());
+    let one_seat = table.game.seats.iter().filter(|s| s.yours).count() == 1;
+    let own_turn = one_seat
+        && crate::banners::turn_of(table, banner)
+            .is_some_and(|t| table.yours().is_some_and(|s| s.seat == t.seat));
+    let goes_home = homeward.step(
+        time.delta_secs(),
+        Sight {
+            mine: table.to_play() && own_turn,
+            unconfirmed: paced.as_ref().is_some_and(|p| !p.confirmed()),
+            held: paced.as_ref().is_some_and(|p| p.held()),
+            rests: cameras
+                .iter()
+                .next()
+                .copied()
+                .filter(|_| glide.to.is_none()),
+        },
+    );
+    if goes_home
+        && on.0
+        && !scripted
+        && let Some(orbit) = framed.framing(
+            &start,
+            (*places.room, *places.floor),
+            places.windows.single().ok().map(Window::size),
+        )
+    {
+        glide.home(orbit);
+    }
+    // The player is to choose: what was shown of the others' is in the way.
+    if table.to_play() && !homeward.waits() {
+        showing.end();
     }
     let told = table.played.as_ref().map(|(seq, _)| *seq);
     let moves = table.state.move_seq;
@@ -403,7 +514,6 @@ fn follow(
             .map(|s| s.seat)
             .collect();
         let others = played.seat.is_some_and(|s| !mine.contains(&s));
-        let scripted = start.0.is_some() || !aimed.targets.is_empty();
         let all_mine = !table.game.seats.is_empty() && table.game.seats.iter().all(|s| s.yours);
         if !others || all_mine {
             showing.end();
@@ -884,5 +994,64 @@ mod tests {
             ),
             Aim::Board,
         );
+    }
+
+    /// The camera goes back as the player's own turn comes, once: when the last move has been
+    /// seen, not when the table is opened on their turn, nor while a turn is to be confirmed.
+    #[test]
+    fn the_camera_goes_back_to_the_board_as_the_players_turn_comes() {
+        let theirs = Sight {
+            mine: false,
+            unconfirmed: false,
+            held: false,
+            rests: None,
+        };
+        let mine = Sight {
+            mine: true,
+            ..theirs
+        };
+        let mut h = Homeward::default();
+        assert!(!h.step(9.0, mine) && !h.waits(), "opened on their turn");
+        assert!(!h.step(9.0, theirs));
+        assert!(!h.step(0.1, mine) && h.waits(), "seen first");
+        assert!(h.step(0.3, mine));
+        assert!(!h.step(9.0, mine) && !h.waits(), "once a turn");
+        // While what the table shows of the last move is not over, but not for ever.
+        h.step(0.1, theirs);
+        let held = Sight { held: true, ..mine };
+        assert!(!h.step(1.0, held));
+        assert!(h.step(HOME_MOST, held));
+        // Until the turn before is confirmed, however long.
+        h.step(0.1, theirs);
+        let unconfirmed = Sight {
+            unconfirmed: true,
+            ..mine
+        };
+        assert!(!h.step(60.0, unconfirmed) && h.waits());
+        assert!(h.step(0.3, mine));
+    }
+
+    #[test]
+    fn the_players_hand_on_the_camera_keeps_it_from_going_back() {
+        let at = |yaw: f32| Sight {
+            mine: true,
+            unconfirmed: false,
+            held: true,
+            rests: Some(OrbitCamera {
+                yaw,
+                ..OrbitCamera::default()
+            }),
+        };
+        let mut h = Homeward::default();
+        h.step(
+            0.1,
+            Sight {
+                mine: false,
+                ..at(0.0)
+            },
+        );
+        assert!(!h.step(0.1, at(0.0)) && h.waits());
+        assert!(!h.step(0.1, at(0.2)) && !h.waits(), "turned by hand");
+        assert!(!h.step(9.0, at(0.2)));
     }
 }

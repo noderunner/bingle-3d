@@ -36,6 +36,7 @@ use std::time::{Duration, Instant};
 use bevy::input_focus::InputFocus;
 use bevy::prelude::*;
 
+use crate::banners::ConfirmTurns;
 use crate::config::Store;
 use crate::pace::{CAP, Cap, Pace, Pacer, TIMED_CAP};
 use crate::play::{Outcome, Turn};
@@ -165,6 +166,9 @@ impl Plugin for NetPlugin {
             .insert_resource(crate::chess_clock::Kept(store.config.chess_clock))
             .insert_resource(crate::banners::Kept(store.config.banners))
             .insert_resource(crate::follow::Kept(store.config.camera_follows))
+            .insert_resource(crate::banners::ConfirmTurns(
+                store.config.confirm_turns.unwrap_or(false),
+            ))
             .insert_resource(crate::vr_hud::Kept {
                 shown: store.config.hud,
                 reach: store.config.hud_reach,
@@ -371,6 +375,8 @@ pub enum Request {
     RememberBanners(bool),
     /// Whether the camera follows what the other seats play (`follow.rs`).
     RememberCameraFollows(bool),
+    /// Whether each turn of another seat waits to be confirmed (`banners.rs`).
+    RememberConfirmTurns(bool),
     /// How fast moves that arrive together are shown (`pace.rs`), kept in the config.
     RememberMovePace(&'static str),
     /// How loud the place's ambience is (`ambience.rs`), kept in the config.
@@ -1283,6 +1289,10 @@ fn handle(
             session.remember_camera_follows(on);
             None
         }
+        Request::RememberConfirmTurns(on) => {
+            session.remember_confirm_turns(on);
+            None
+        }
         Request::RememberMovePace(pace) => {
             session.remember_move_pace(pace);
             None
@@ -1581,6 +1591,20 @@ fn connected(result: Result<Snapshot, Problem>) -> Reply {
     }
 }
 
+/// Whether a position read again is the one the event tells of. Of a move of several
+/// selections the server may be further on than the event though no more moves are played
+/// (`move_seq` counts those): then the seat on impulse, or the last selection of its log, is
+/// another.
+fn same_moment(own: &GameState, event: &GameState) -> bool {
+    let last = |state: &GameState| {
+        let log = state.state.ext["log"].as_array()?;
+        log.last()?["ply"].as_u64()
+    };
+    own.move_seq == event.move_seq
+        && own.impulse_seat == event.impulse_seat
+        && last(own) == last(event)
+}
+
 /// Puts this client's own view of the position in an event that carries everybody's: in a
 /// game that may keep secrets, for the seat it holds (the one on impulse, of several). Left as
 /// it came when the server cannot be asked, or has moved on: the next event says more.
@@ -1599,7 +1623,7 @@ fn own_view(session: &mut Session, w: &mut Watching, event: &mut Event) {
         return;
     };
     match session.state(&w.room_code, Some(name)) {
-        Ok(own) if own.move_seq == state.move_seq => state.state = own.state,
+        Ok(own) if same_moment(&own, state) => state.state = own.state,
         Ok(_) => {}
         Err(problem) => warn!("the seat's own view was not read: {}", problem.message()),
     }
@@ -1675,6 +1699,14 @@ pub struct MovePace(pub Pace);
 pub struct Paced {
     watch: u64,
     pacer: Pacer<Event>,
+    /// Another seat's turn is over and waits to be confirmed on its banner: nothing more is
+    /// shown until it is.
+    gated: bool,
+    /// A move was shown that the banners have not looked at yet: the next waits, since it may
+    /// have ended a turn. Only where turns are confirmed.
+    unlooked: bool,
+    /// A click asked for the rest of the turn at once.
+    hurried: bool,
 }
 
 impl Paced {
@@ -1703,6 +1735,40 @@ impl Paced {
                 .hold(Instant::now() + Duration::from_secs_f32(secs.min(60.0)));
         }
     }
+
+    /// Whether what the table shows of the move shown last still holds the next back.
+    pub fn held(&self) -> bool {
+        self.pacer.held(Instant::now())
+    }
+
+    /// The banners have looked at the move shown last: `gated` where a turn waits to be
+    /// confirmed.
+    pub fn looked(&mut self, gated: bool) {
+        self.unlooked = false;
+        self.gated = gated;
+        self.hurried &= !gated;
+    }
+
+    /// Whether no turn waits to be confirmed, nor may yet (`looked`).
+    pub fn confirmed(&self) -> bool {
+        !self.gated && !self.unlooked
+    }
+
+    /// The turn waiting is confirmed: the next waits its gap from now, and `secs` for what the
+    /// table shows first.
+    pub fn go_on(&mut self, secs: f32) {
+        self.gated = false;
+        self.pacer.restart(Instant::now());
+        self.hold(secs);
+    }
+}
+
+/// Whether the player confirms the other seats' turns at this table (`banners::ConfirmTurns`):
+/// where this client has one seat of several, in a game being played.
+pub fn confirms_at(table: &Table) -> bool {
+    table.state.status == "active"
+        && table.info.seats.len() >= 2
+        && table.game.seats.iter().filter(|s| s.yours).count() == 1
 }
 
 /// The pace's gaps at this table, or none where each move is shown as it comes (Bingle's
@@ -1768,7 +1834,7 @@ fn take_event(
     watch: &mut ResMut<WatchStatus>,
     net: &Net,
     paced: Option<&mut Paced>,
-    pace: Pace,
+    (pace, confirm): (Pace, bool),
     event: Event,
 ) {
     let id = watch.id;
@@ -1776,7 +1842,9 @@ fn take_event(
         return show_events(watch, net, vec![event]);
     };
     let now = Instant::now();
-    let pacer = paced.of(id);
+    let confirm = confirm && confirms_at(table);
+    let waiting = paced.of(id).waiting() > 0;
+    let pacer = &mut paced.pacer;
     let due = match &event {
         Event::Move {
             seq,
@@ -1791,7 +1859,17 @@ fn take_event(
             let own = !made_for
                 && by.is_some_and(|by| table.game.seats.iter().any(|s| s.seat == by && s.yours));
             let (impulse, gaps, cap) = (*impulse, gaps_at(table, pace), cap_at(table));
+            if confirm && !own {
+                // Shown by `release_moves`, no further than the end of a turn.
+                pacer.wait(event, impulse);
+                return;
+            }
             pacer.push(event, impulse, now, own, gaps, cap)
+        }
+        // Nothing passes a turn that waits to be confirmed.
+        _ if confirm && waiting => {
+            pacer.wait_behind(event);
+            return;
         }
         _ => {
             let mut all = pacer.flush(now);
@@ -1823,6 +1901,7 @@ fn release_moves(
     mut watch: ResMut<WatchStatus>,
     mut paced: ResMut<Paced>,
     pace: Option<Res<MovePace>>,
+    confirm: Option<Res<ConfirmTurns>>,
 ) {
     if paced.waiting() == 0 {
         return;
@@ -1831,9 +1910,22 @@ fn release_moves(
     let Some(table) = watch.table.as_ref() else {
         return;
     };
-    let (gaps, cap) = (gaps_at(table, pace), cap_at(table));
     let id = watch.id;
-    let due = paced.of(id).due(Instant::now(), gaps, cap);
+    let due = if confirm.is_some_and(|c| c.0) && confirms_at(table) {
+        // One at a time, each looked at before the next, so that none passes the end of a
+        // turn; and none while the player looks back, for they would not see it.
+        paced.of(id);
+        if !paced.confirmed() || table.again.as_ref().is_some_and(|a| a.look) {
+            return;
+        }
+        let gaps = pace.gaps().filter(|_| !paced.hurried);
+        let one = paced.pacer.one(Instant::now(), gaps);
+        paced.unlooked = one.is_some();
+        one.into_iter().collect()
+    } else {
+        let (gaps, cap) = (gaps_at(table, pace), cap_at(table));
+        paced.of(id).due(Instant::now(), gaps, cap)
+    };
     if !due.is_empty() {
         show_events(&mut watch, &net, due);
     }
@@ -1849,8 +1941,10 @@ fn show_the_rest(
     mouse: Option<Res<ButtonInput<MouseButton>>>,
     keys: Option<Res<ButtonInput<KeyCode>>>,
     focus: Option<Res<InputFocus>>,
+    confirm: Option<Res<ConfirmTurns>>,
 ) {
     if paced.waiting() == 0 {
+        paced.hurried = false;
         return;
     }
     let clicked = mouse.is_some_and(|m| m.just_pressed(MouseButton::Left));
@@ -1861,6 +1955,11 @@ fn show_the_rest(
                 .any(|key| !crate::camera::KEYS.contains(key))
         });
     if !clicked && !pressed {
+        return;
+    }
+    if confirm.is_some_and(|c| c.0) && watch.table.as_ref().is_some_and(confirms_at) {
+        // The rest of this turn, and no further.
+        paced.hurried = !paced.gated;
         return;
     }
     let id = watch.id;
@@ -1876,6 +1975,14 @@ type Looks<'w> = (
     Option<Res<'w, crate::appearance::Appearances>>,
     Option<ResMut<'w, crate::card_pictures::Samples>>,
     Option<ResMut<'w, crate::codex::Library>>,
+);
+
+/// How the moves of the game watched are shown: those that wait, the player's pace, and whether
+/// they confirm each turn.
+type Pacing<'w> = (
+    Option<ResMut<'w, Paced>>,
+    Option<Res<'w, MovePace>>,
+    Option<Res<'w, ConfirmTurns>>,
 );
 
 /// What stands beside a game: *Show again*, its chat, and looking back.
@@ -1949,7 +2056,7 @@ pub fn poll_network(
     (screen, mut login, mut link): Screens,
     (mut downloads, appearances, mut samples, mut library): Looks,
     mut update: Option<ResMut<crate::update::panel::UpdateState>>,
-    (mut paced, pace): (Option<ResMut<Paced>>, Option<Res<MovePace>>),
+    (mut paced, pace, confirm): Pacing,
     (mut again, mut chat, mut back): Beside,
     (mut global, mut direct): Talking,
 ) {
@@ -1985,7 +2092,8 @@ pub fn poll_network(
                     }
                     continue;
                 }
-                take_event(&mut watch, &net, paced.as_deref_mut(), pace, *event);
+                let how = (pace, confirm.as_ref().is_some_and(|c| c.0));
+                take_event(&mut watch, &net, paced.as_deref_mut(), how, *event);
             }
             Ok(Reply::Reloaded { watch: id, state }) if id == watch.id => {
                 // Read again, the game stands where it is: what waited is shown first.
@@ -3859,6 +3967,91 @@ pub(crate) mod tests {
         app.update();
         assert_eq!(shown(&app), 10);
         assert_eq!(waiting(&app), 0);
+    }
+
+    /// A bot plays the selections of a move faster than the client reads its seat's view of
+    /// each: one read once a later selection is in it is not the event's.
+    #[test]
+    fn a_view_read_a_selection_late_is_not_the_events() {
+        let at = |move_seq, seat, ply: u64| {
+            let mut state = GameState {
+                move_seq,
+                impulse_seat: Some(seat),
+                ..Default::default()
+            };
+            state.state.ext = serde_json::json!({"log": [{"ply": ply}]});
+            state
+        };
+        assert!(same_moment(&at(4, 2, 9), &at(4, 2, 9)));
+        assert!(!same_moment(&at(4, 2, 10), &at(4, 2, 9)), "a selection on");
+        assert!(!same_moment(&at(4, 3, 9), &at(4, 2, 9)));
+        assert!(!same_moment(&at(5, 2, 9), &at(4, 2, 9)), "a move on");
+        let unlogged = GameState::default();
+        assert!(same_moment(&unlogged, &unlogged), "a game with no log");
+    }
+
+    /// Where the player confirms each turn, moves are shown one at a time, each once the banners
+    /// have looked at the last, and none past a turn that waits: not at once, by a click, nor by
+    /// an event that is no move.
+    #[test]
+    fn nothing_is_shown_past_a_turn_to_confirm() {
+        let (net, _requests, replies) = Net::for_test_with_replies();
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(ServerStatus {
+                server: "http://127.0.0.1:8080".into(),
+                connection: Connection::Connecting,
+                notices: vec![],
+                retry_in: None,
+            })
+            .init_resource::<GameList>()
+            .init_resource::<NewGame>()
+            .init_resource::<Signing>()
+            .init_resource::<DirectCalling>()
+            .init_resource::<VoiceChat>()
+            .init_resource::<Friends>()
+            .init_resource::<Paced>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .insert_resource(MovePace(Pace::Off))
+            .insert_resource(ConfirmTurns(true))
+            .add_systems(PreUpdate, poll_network)
+            .add_systems(Update, (show_the_rest, release_moves).chain());
+        app.insert_resource(WatchStatus {
+            id: 3,
+            table: Some(four_seats()),
+            ..Default::default()
+        });
+        app.insert_resource(net);
+        let send = |event| replies.send(Reply::Event { watch: 3, event }).unwrap();
+        let shown = |app: &App| {
+            let watch = app.world().resource::<WatchStatus>();
+            watch.table.as_ref().unwrap().state.move_seq
+        };
+        send(played(1, 1, false));
+        send(played(2, 2, false));
+        send(played(3, 3, false));
+        send(Box::new(Event::Other("connection".into())));
+        app.update();
+        app.update();
+        assert_eq!(shown(&app), 2, "one, until it is looked at");
+        app.world_mut().resource_mut::<Paced>().looked(true);
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Left);
+        app.update();
+        app.update();
+        assert_eq!(shown(&app), 2, "to be confirmed");
+        app.world_mut().resource_mut::<Paced>().go_on(0.0);
+        app.update();
+        assert_eq!(shown(&app), 3);
+        // Turned off, what waits goes as ever.
+        app.world_mut().resource_mut::<Paced>().looked(true);
+        send(played(4, 4, false));
+        app.update();
+        assert_eq!(shown(&app), 3);
+        app.insert_resource(ConfirmTurns(false));
+        app.update();
+        assert_eq!(shown(&app), 4);
     }
 
     fn place(cell: &str) -> LegalSelection {

@@ -22,7 +22,7 @@ use bevy::shader::ShaderRef;
 use bevy::ui_render::prelude::{MaterialNode, UiMaterial, UiMaterialPlugin};
 
 use super::nouns::{self, Nouns, Run, Tone};
-use super::{Banner, Deed, Faded, Within, asked_words, ease};
+use super::{Banner, Deed, Faded, Within, asked_words, ease, ok_button};
 use crate::action_panel::Pictures;
 use crate::appearance::{Appearance, BannerArt, Face};
 use crate::fonts::UiFonts;
@@ -37,6 +37,10 @@ const TITLE_LARGE: f32 = 34.0;
 const UNDER: f32 = 15.0;
 const LINE: f32 = 17.5;
 const ASKED: f32 = 16.0;
+/// The button under a turn that is over: its picture, its word, and how far under the words.
+const OK: f32 = 52.0;
+const OK_WORD: f32 = 19.0;
+const OK_TOP: f32 = 10.0;
 /// How wide the game's words and the icon beside them may be before they wrap.
 const LINES_WIDTH: f32 = 648.0;
 /// The icon beside a selection's words, how far from them it stands, and a picture among them.
@@ -540,8 +544,16 @@ fn words(b: &mut ChildSpawnerCommands, kit: &mut Kit, banner: &Banner, paint: Co
             for (n, line) in banner.lines.iter().enumerate() {
                 let icon = kit.icons.get(n).cloned().flatten();
                 let head = nouns::is_heading(&line.words);
+                // A grid, not a flex row: Taffy reckons a flex row's height with its words on one
+                // line, and what follows would be laid over the last of a line that wraps.
+                let mut columns = vec![GridTrack::auto()];
+                if icons && !head {
+                    columns.insert(0, GridTrack::auto());
+                }
                 told.spawn((
                     Node {
+                        display: Display::Grid,
+                        grid_template_columns: columns,
                         align_items: AlignItems::Center,
                         column_gap: px(ICON_GAP * s),
                         align_self: if head {
@@ -569,7 +581,7 @@ fn words(b: &mut ChildSpawnerCommands, kit: &mut Kit, banner: &Banner, paint: Co
                             tone: Tone::Plain,
                         }]
                     } else {
-                        kit.nouns.runs(&line.words, banner.seat)
+                        kit.nouns.runs(&line.words, line.by.or(banner.seat))
                     };
                     let most = (LINES_WIDTH - if icons { ICON + ICON_GAP } else { 0.0 }) * s;
                     lettered(row, kit, &runs, look, most, 0.0);
@@ -583,9 +595,57 @@ fn words(b: &mut ChildSpawnerCommands, kit: &mut Kit, banner: &Banner, paint: Co
             color: muted,
             justify: JustifyContent::Center,
         };
-        let runs = kit.nouns.runs(&asked_words(asked), banner.seat);
+        let words = asked_words(banner.asked_of.as_deref(), asked);
+        let runs = kit.nouns.runs(&words, banner.seat);
         lettered(b, kit, &runs, look, LINES_WIDTH * s, 7.0 * s);
     }
+    if banner.ok {
+        ok(b, kit, paint);
+    }
+}
+
+/// The button that says the turn has been read: the look's picture with its word beside it.
+fn ok(b: &mut ChildSpawnerCommands, kit: &mut Kit, paint: Color) {
+    let s = kit.s;
+    let picture = kit.art.ok.as_deref().map(|file| kit.picture(file));
+    let font = kit.face(OK_WORD * s);
+    b.spawn((
+        ok_button(),
+        Node {
+            align_items: AlignItems::Center,
+            column_gap: px(9.0 * s),
+            margin: UiRect::top(px(OK_TOP * s)),
+            padding: UiRect::axes(px(12.0 * s), px(3.0 * s)),
+            flex_shrink: 0.0,
+            ..default()
+        },
+    ))
+    .with_children(|button| {
+        if let Some(picture) = picture {
+            button.spawn((
+                Node {
+                    width: px(OK * s),
+                    height: px(OK * s),
+                    flex_shrink: 0.0,
+                    ..default()
+                },
+                ImageNode::new(picture),
+                Faded::default(),
+                Pickable::IGNORE,
+            ));
+        }
+        button.spawn((
+            Text::new("OK"),
+            font,
+            TextColor(made_light_color(paint)),
+            TextShadow {
+                offset: Vec2::splat(1.5 * s),
+                color: INK,
+            },
+            Faded::default(),
+            Pickable::IGNORE,
+        ));
+    });
 }
 
 /// The icon beside a line, or its place left free: a line that goes on from the one over it.
