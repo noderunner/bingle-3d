@@ -37,11 +37,14 @@ use super::api::{
 use super::api::{DirectCallRequest, DirectSignalRequest, IceServer, RtcConfig};
 use super::api::{DirectReadRequest, DirectThread, DirectThreads};
 use super::api::{FriendBody, FriendSettings, FriendsList, HereRequest, HereResponse, OkResponse};
+use super::api::{
+    SaveSetupRequest, SeatFactionRequest, SetupCatalog, SetupDef, SetupProfile, SetupProfiles,
+};
 use super::api::{VoicePeer, VoicePeers, VoiceRequest, VoiceSignalRequest};
 use super::server_url::{Scheme, ServerUrl, query_value};
 use super::socket::{self, Role, Socket};
 use super::tls::{Fingerprint, TlsConnector, Trust};
-use super::{FriendCall, GameQuery, GameSettings, LobbyCall, TimeControl};
+use super::{FriendCall, GameQuery, GameSettings, GameSetup, LobbyCall, TimeControl};
 use crate::codex::Codex;
 use crate::config::Store;
 use crate::moves::MoveRecord;
@@ -917,7 +920,8 @@ impl Session {
         self.connect()
     }
 
-    /// Asks the server for two of its bots to play a game, and returns the room they play in.
+    /// Asks the server for a game with one of its bots in every seat, and returns the room they
+    /// play in.
     pub fn start_bot_match(&mut self, game_def_id: &str) -> Result<String, Problem> {
         let url = self.url.clone().map_err(Problem::BadAddress)?;
         let bots = self.bots(&url)?;
@@ -925,12 +929,16 @@ impl Session {
             status: 404,
             message: "the server has no bots to play".into(),
         })?;
-        let body = serde_json::to_value(BotMatchRequest {
-            game_def_id: game_def_id.to_string(),
-            bot_a: bot.to_string(),
-            bot_b: bot.to_string(),
-        })
-        .expect("a bot match request is JSON");
+        let seats = self.game_info(&url, game_def_id)?.seats.len();
+        self.send_bot_match(BotMatchRequest::new(
+            game_def_id,
+            vec![bot.to_string(); seats],
+        ))
+    }
+
+    fn send_bot_match(&mut self, request: BotMatchRequest) -> Result<String, Problem> {
+        let url = self.url.clone().map_err(Problem::BadAddress)?;
+        let body = serde_json::to_value(request).expect("a bot match request is JSON");
         let made: BotMatchResponse = self.as_me(&url, "POST", "/api/bot-matches", Some(&body))?;
         Ok(made.room_code)
     }
@@ -953,8 +961,11 @@ impl Session {
     }
 
     /// A new game as the player set it up: their seat, a bot or nobody in each other one, and
-    /// how it is timed.
+    /// how it is timed; or, with no seat of theirs, a table of bots to watch.
     pub fn start_game(&mut self, settings: &GameSettings) -> Result<String, Problem> {
+        if settings.seat.is_none() {
+            return self.send_bot_match(bot_match_request(settings));
+        }
         let request = new_game_request(settings, &self.player_name());
         self.send_new_game(request)
     }
@@ -975,12 +986,59 @@ impl Session {
         Ok(made.room_code)
     }
 
-    /// What setting up a game of this needs: its seats, and the bots that can fill them.
-    pub fn game_setup(&mut self, game_def_id: &str) -> Result<(GameInfo, Vec<BotInfo>), Problem> {
+    /// What setting up a game of this needs: its seats, the bots that can fill them, and what
+    /// its tables can be set up with.
+    pub fn game_setup(&mut self, game_def_id: &str) -> Result<GameSetup, Problem> {
         let url = self.url.clone().map_err(Problem::BadAddress)?;
         let info = self.game_info(&url, game_def_id)?;
         let bots = self.bots(&url)?;
-        Ok((info, bots))
+        let path = format!("/api/game-defs/{}", query_value(game_def_id));
+        let def: SetupDef = self.get_as_me(&url, &path)?;
+        let (catalog, profiles) = if def.setup_catalog {
+            let catalog = self.get_as_me(&url, &format!("{path}/setup-catalog"))?;
+            (Some(catalog), self.setup_profiles(&url, &def.family)?)
+        } else {
+            (None, Vec::new())
+        };
+        Ok(GameSetup {
+            info,
+            family: def.family,
+            bots,
+            clock_minutes: def.default_clock_minutes,
+            catalog,
+            profiles,
+        })
+    }
+
+    /// The setups saved for this family of games, this account's first.
+    fn setup_profiles(
+        &mut self,
+        url: &ServerUrl,
+        family: &str,
+    ) -> Result<Vec<SetupProfile>, Problem> {
+        let path = format!("/api/setup-profiles?family={}", query_value(family));
+        let saved: SetupProfiles = self.get_as_me(url, &path)?;
+        Ok(saved.profiles)
+    }
+
+    /// Saves a setup for this account, and returns the ones saved now.
+    pub fn save_setup(
+        &mut self,
+        family: &str,
+        save: &SaveSetupRequest,
+    ) -> Result<Vec<SetupProfile>, Problem> {
+        let url = self.url.clone().map_err(Problem::BadAddress)?;
+        let body = serde_json::to_value(save).expect("a setup is JSON");
+        let _: serde_json::Value = self.as_me(&url, "POST", "/api/setup-profiles", Some(&body))?;
+        self.setup_profiles(&url, family)
+    }
+
+    /// Deletes one of this account's saved setups, and returns those left.
+    pub fn delete_setup(&mut self, family: &str, id: i64) -> Result<Vec<SetupProfile>, Problem> {
+        let url = self.url.clone().map_err(Problem::BadAddress)?;
+        let path = format!("/api/setup-profiles/{id}");
+        self.as_me::<()>(&url, "DELETE", &path, None)?;
+        self.setup_profiles(&url, family)
     }
 
     /// `GET /api/game-defs/{id}`: a game as the rules see it, read once a connection.
@@ -1324,6 +1382,27 @@ impl Session {
         }
     }
 
+    /// Who the seats of a table of this game can be: any of the pool it was set up with, or of
+    /// the game's own.
+    fn factions(&mut self, url: &ServerUrl, game_def_id: &str) -> Result<Factions, Problem> {
+        let path = format!("/api/game-defs/{}", query_value(game_def_id));
+        let def: SetupDef = self.get_as_me(url, &path)?;
+        if !def.setup_catalog {
+            return Ok(Factions::default());
+        }
+        let catalog: SetupCatalog = self.get_as_me(url, &format!("{path}/setup-catalog"))?;
+        let pool = def.params.faction_pool;
+        let items = catalog.tabs.into_iter().flat_map(|t| t.items);
+        Ok(Factions {
+            choices: items
+                .filter(crate::setup_picks::is_faction)
+                .filter(|i| pool.is_empty() || pool.contains(&i.value))
+                .map(|i| (i.value, i.name))
+                .collect(),
+            own: !pool.is_empty(),
+        })
+    }
+
     /// The server's bots, read once.
     fn bots(&mut self, url: &ServerUrl) -> Result<Vec<BotInfo>, Problem> {
         if let Some(bots) = &self.bots {
@@ -1400,10 +1479,10 @@ impl Session {
         let held = held(&info, &game.seats);
         let state = self.state_seen(room_code, &held)?;
         // The bots a seat can be given before the game starts, by a player at the table.
-        let bots = if game.status == "waiting" && game.seats.iter().any(|s| s.yours) {
-            self.bots(&url)?
+        let (bots, factions) = if game.status == "waiting" && game.seats.iter().any(|s| s.yours) {
+            (self.bots(&url)?, self.factions(&url, &game.game_def_id)?)
         } else {
-            Vec::new()
+            Default::default()
         };
         let opened = Opened {
             room_code: room_code.to_string(),
@@ -1411,6 +1490,7 @@ impl Session {
             game,
             state,
             bots,
+            factions,
         };
         Ok((opened, socket))
     }
@@ -1595,6 +1675,12 @@ impl Session {
         body: Option<&serde_json::Value>,
     ) -> Result<T, Problem> {
         let mut response = self.answer(url, method, path, key, body)?;
+        // An answer with nothing in it reads as null.
+        if response.status() == 204
+            && let Ok(nothing) = serde_json::from_value(serde_json::Value::Null)
+        {
+            return Ok(nothing);
+        }
         response.body_mut().read_json::<T>().map_err(|e| {
             Problem::NotBingle(format!(
                 "{url} answered {method} {path}, but not as Bingle does ({e})."
@@ -1634,6 +1720,13 @@ impl Session {
                     Some(b) => req.send_json(b),
                     None => req.send_empty(),
                 }
+            }
+            "DELETE" => {
+                let mut req = self.agent.delete(&target);
+                if let Some(a) = &auth {
+                    req = req.header("Authorization", a);
+                }
+                req.call()
             }
             _ => {
                 let mut req = self.agent.get(&target);
@@ -1709,6 +1802,17 @@ pub struct Opened {
     pub state: GameState,
     /// The server's bots, in a game not yet started that this client has a seat in.
     pub bots: Vec<BotInfo>,
+    /// Who its seats can be, in such a game whose table lets that change.
+    pub factions: Factions,
+}
+
+/// Who the seats of a game not yet started can be.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Factions {
+    /// Each one's id, and what it is called: the label of the seat that is it.
+    pub choices: Vec<(String, String)>,
+    /// A player may change their own seat's too, not only an open one's.
+    pub own: bool,
 }
 
 /// The seats this client holds in a game that may keep secrets from a seat, each with its
@@ -1832,6 +1936,14 @@ pub fn lobby_request(call: &LobbyCall, player_name: String) -> (&'static str, se
                 seat: *seat,
             }),
         ),
+        LobbyCall::Faction { seat, faction } => (
+            "seat-faction",
+            json(SeatFactionRequest {
+                player_name,
+                seat: *seat,
+                faction: faction.clone(),
+            }),
+        ),
         LobbyCall::Bot { seat, bot } => (
             "bots",
             json(AddBotRequest {
@@ -1840,6 +1952,16 @@ pub fn lobby_request(call: &LobbyCall, player_name: String) -> (&'static str, se
                 seat: Some(*seat),
             }),
         ),
+    }
+}
+
+/// `POST /api/bot-matches`' body for a table of bots set up as `settings`.
+pub fn bot_match_request(settings: &GameSettings) -> BotMatchRequest {
+    let bots = settings.bots.values().cloned().collect();
+    BotMatchRequest {
+        options: settings.options.clone(),
+        delay_ms: settings.delay_ms,
+        ..BotMatchRequest::new(&settings.game_def_id, bots)
     }
 }
 
@@ -1853,7 +1975,12 @@ pub fn new_game_request(settings: &GameSettings, player_name: &str) -> CreateGam
         TimeControl::PerMove { seconds } => (None, None, Some(seconds)),
     };
     CreateGameRequest {
-        seat: (settings.seat != 1).then_some(settings.seat),
+        seat: settings.seat.filter(|&seat| seat != 1),
+        also_seats: settings.also.clone(),
+        invite_only: settings.invite_only,
+        real_time: settings.real_time,
+        schedule: settings.schedule.clone(),
+        options: settings.options.clone(),
         seat_bots: settings
             .bots
             .iter()
@@ -3164,10 +3291,32 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_table_of_bots_names_one_for_each_seat() {
+        let settings = |seats: u32| GameSettings {
+            game_def_id: "houses".into(),
+            bots: (1..=seats).map(|s| (s, format!("b{s}"))).collect(),
+            options: Some(serde_json::json!({"fog": true})),
+            delay_ms: Some(250),
+            ..Default::default()
+        };
+        assert_eq!(
+            serde_json::to_value(bot_match_request(&settings(3))).unwrap(),
+            serde_json::json!({"game_def_id": "houses", "bots": ["b1", "b2", "b3"],
+                "options": {"fog": true}, "delay_ms": 250})
+        );
+        assert_eq!(
+            serde_json::to_value(bot_match_request(&settings(2))).unwrap(),
+            serde_json::json!({"game_def_id": "houses", "bot_a": "b1", "bot_b": "b2",
+                "options": {"fog": true}, "delay_ms": 250}),
+            "as every server reads a match of two"
+        );
+    }
+
+    #[test]
     fn a_game_set_up_by_the_player_asks_for_its_seats_bots_and_time() {
         let settings = GameSettings {
             game_def_id: "hex-7".into(),
-            seat: 2,
+            seat: Some(2),
             bots: [(1, "mcts".to_string())].into(),
             time: TimeControl::Clock {
                 seconds: 600,
@@ -3175,6 +3324,7 @@ pub(crate) mod tests {
             },
             lobby: true,
             reserved: [(3, "bob".to_string())].into(),
+            ..Default::default()
         };
         let sent = serde_json::to_value(new_game_request(&settings, "Ana")).unwrap();
         assert_eq!(
@@ -3191,7 +3341,7 @@ pub(crate) mod tests {
             })
         );
         let plain = GameSettings {
-            seat: 1,
+            seat: Some(1),
             bots: BTreeMap::new(),
             time: TimeControl::PerMove { seconds: 60 },
             lobby: false,

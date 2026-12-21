@@ -978,6 +978,7 @@ mod tests {
             },
             state: GameState::default(),
             bots: vec![],
+            factions: Default::default(),
         })
     }
 

@@ -3274,6 +3274,7 @@ mod tests {
                 id: "b1".into(),
                 label: "Robot".into(),
             }],
+            factions: Default::default(),
         });
         table.state.state.ext = serde_json::json!({ "view": view(score) });
         table

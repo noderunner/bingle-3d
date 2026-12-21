@@ -309,6 +309,13 @@ pub enum Request {
     Games { query: GameQuery, asked: u64 },
     /// What setting up a game of this needs (its seats, the bots).
     Setup { game_def_id: String },
+    /// Save a setup of a game, and read the saved ones again.
+    SaveSetup {
+        family: String,
+        save: api::SaveSetupRequest,
+    },
+    /// Delete a saved setup of this game, and read the others again.
+    DeleteSetup { family: String, id: i64 },
     /// A game as the rules see it, for the picture on its card (`card_pictures.rs`).
     GameInfo { game_def_id: String },
     /// A game's book of reference, from the file of its assets its look names (`codex.rs`).
@@ -459,11 +466,13 @@ pub enum FriendCall {
 }
 
 /// A new game as the player set it up.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GameSettings {
     pub game_def_id: String,
-    /// This client's seat.
-    pub seat: u32,
+    /// This client's seat; none where a bot has every seat, to watch.
+    pub seat: Option<u32>,
+    /// More seats this client plays.
+    pub also: Vec<u32>,
     /// A built-in bot in each of these seats, by seat; any other seat waits for a person.
     pub bots: BTreeMap<u32, String>,
     pub time: TimeControl,
@@ -471,6 +480,29 @@ pub struct GameSettings {
     pub lobby: bool,
     /// Seats kept for friends, by seat: their handles (signed in only).
     pub reserved: BTreeMap<u32, String>,
+    /// Left out of every list of games.
+    pub invite_only: bool,
+    pub real_time: Option<api::RealTime>,
+    pub schedule: Option<api::Schedule>,
+    /// The game's own setup choices.
+    pub options: Option<serde_json::Value>,
+    /// Of a table of bots: the pause between moves, in milliseconds.
+    pub delay_ms: Option<u32>,
+}
+
+/// What setting up a game needs from the server.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct GameSetup {
+    pub info: GameInfo,
+    /// The game this is a layout of.
+    pub family: String,
+    pub bots: Vec<BotInfo>,
+    /// The minutes the game suggests for a clock, 0 where it suggests none.
+    pub clock_minutes: u64,
+    /// What its tables can be set up with, for a game that has such a catalogue.
+    pub catalog: Option<api::SetupCatalog>,
+    /// The setups saved for it.
+    pub profiles: Vec<api::SetupProfile>,
 }
 
 /// What a player at the table may do before the game starts. The server decides whether they
@@ -483,6 +515,8 @@ pub enum LobbyCall {
     Sit(u32),
     /// Put this built-in bot in this open seat.
     Bot { seat: u32, bot: String },
+    /// An open seat, or this client's own at a table whose players choose, is this faction.
+    Faction { seat: u32, faction: String },
     /// The host clears this seat, a person's or a bot's.
     Remove(u32),
     /// Give up this client's seat.
@@ -519,7 +553,7 @@ pub enum Target {
     /// A new game in which this client plays the first seat and waits for people to join.
     Host { game_def_id: String },
     /// A new game set up by the player.
-    Start(GameSettings),
+    Start(Box<GameSettings>),
     /// The game in this room, from an open seat if it is waiting for players and has one;
     /// watched otherwise.
     Join(String),
@@ -597,7 +631,12 @@ enum Reply {
     },
     Setup {
         game_def_id: String,
-        result: Result<Box<(GameInfo, Vec<BotInfo>)>, Problem>,
+        result: Result<Box<GameSetup>, Problem>,
+    },
+    /// The setups saved for a game, once one was saved or deleted.
+    SetupProfiles {
+        family: String,
+        result: Result<Vec<api::SetupProfile>, Problem>,
     },
     GameInfo {
         game_def_id: String,
@@ -1422,6 +1461,14 @@ fn handle(
             result: session.game_setup(&game_def_id).map(Box::new),
             game_def_id,
         }),
+        Request::SaveSetup { family, save } => Some(Reply::SetupProfiles {
+            result: session.save_setup(&family, &save),
+            family,
+        }),
+        Request::DeleteSetup { family, id } => Some(Reply::SetupProfiles {
+            result: session.delete_setup(&family, id),
+            family,
+        }),
         Request::GameInfo { game_def_id } => Some(Reply::GameInfo {
             result: session.game_def(&game_def_id).map(Box::new),
             game_def_id,
@@ -1697,12 +1744,18 @@ fn show_events(watch: &mut ResMut<WatchStatus>, net: &Net, events: Vec<Event>) {
         return;
     };
     let mut changed = false;
+    let mut other_game = false;
     for event in events {
+        // Who a seat is changed, and with it the game (its id, its start): it is opened again.
+        other_game |= matches!(&event, Event::State { reason, .. } if reason == "faction");
         match table.apply(&event) {
             Step::Changed => changed = true,
             Step::Unchanged => {}
             Step::Reload => net.send(Request::Reload { watch: id }),
         }
+    }
+    if other_game {
+        watch.retry_in = Some(Timer::new(Duration::ZERO, TimerMode::Once));
     }
     if changed {
         watch.set_changed();
@@ -1919,6 +1972,8 @@ pub fn poll_network(
                 if let Some(again) = again.as_mut() {
                     again.end(&mut watch);
                 }
+                // What was set up is made: nothing to go back to.
+                new_game.form = None;
                 open_table(&mut watch, *opened);
                 ask_reopened(&net, &watch);
             }
@@ -2112,15 +2167,17 @@ pub fn poll_network(
             }) => {
                 if let Some(form) = new_game.form.as_mut().filter(|f| f.def_id == game_def_id) {
                     match result {
-                        Ok(setup) => {
-                            let (info, bots) = *setup;
-                            form.prepared(info, bots);
-                        }
+                        Ok(setup) => form.prepared(*setup),
                         Err(problem) => {
                             warn!("could not set up a game: {}", problem.message());
                             form.problem = Some(problem);
                         }
                     }
+                }
+            }
+            Ok(Reply::SetupProfiles { family, result }) => {
+                if let Some(form) = new_game.form.as_mut().filter(|f| f.family == family) {
+                    form.saved(result);
                 }
             }
             Ok(Reply::SignIn(result)) => {
@@ -2735,6 +2792,7 @@ pub(crate) mod tests {
                 ..Default::default()
             },
             bots: vec![],
+            factions: Default::default(),
         }
     }
 

@@ -1347,6 +1347,7 @@ mod tests {
                 ..Default::default()
             },
             bots: vec![],
+            factions: Default::default(),
         };
         table.app.world_mut().resource_mut::<WatchStatus>().table =
             Some(crate::table::Table::new(opened));

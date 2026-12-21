@@ -120,7 +120,9 @@ again.
 
 *New game…* on a game in the list sets one up: your seat, who plays each of the others (a person,
 who joins later, or one of the server's bots), and the time (no clock, a game clock such as
-5 min + 3 s, or a time for each move). While a game waits for people the panel shows the room code
+5 min + 3 s, or a time for each move). A game with factions, maps or expansions to choose has them
+here too, as on its web page, with its ready-made setups and those you saved. *All bots, to watch*
+puts a bot in every seat, and you watch. While a game waits for people the panel shows the room code
 (and the game's web address) to send them. In a timed game each seat's time is shown beside it and
 counts down. *Join* on a game in the list
 that is waiting for players takes a free seat in it. Your name is `name` in `config.toml`

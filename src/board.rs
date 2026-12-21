@@ -10606,6 +10606,7 @@ mod tests {
                 },
                 state: state(1, &["a1"]),
                 bots: vec![],
+                factions: Default::default(),
             })
         }
 

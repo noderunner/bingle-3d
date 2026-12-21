@@ -197,6 +197,7 @@ fn game(zones: serde_json::Value, status: &str, seq: u64) -> Opened {
         game: serde_json::from_value(game).expect("its seats read"),
         state: serde_json::from_value(state).expect("its position reads"),
         bots: vec![],
+        factions: Default::default(),
     }
 }
 

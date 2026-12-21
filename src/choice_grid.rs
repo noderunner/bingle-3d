@@ -732,6 +732,7 @@ mod tests {
             game: serde_json::from_value(game).unwrap(),
             state: serde_json::from_value(state).unwrap(),
             bots: vec![],
+            factions: Default::default(),
         })
     }
 

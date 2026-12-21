@@ -104,6 +104,7 @@ mod seat_boards;
 mod seat_markers;
 mod seating;
 mod setup;
+mod setup_picks;
 mod shifts;
 mod showcase;
 mod side;

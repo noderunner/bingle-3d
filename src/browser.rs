@@ -25,7 +25,7 @@ use crate::net::{
     Connection, GameList, GameQuery, LobbyCall, Net, Request, Resign, ServerStatus, Target,
     TimeControl, WatchStatus, find_games, lobby, reconnect, resign, stop_watching, watch,
 };
-use crate::new_game::{self, Fill, Form, NewGame};
+use crate::new_game::{self, Around, Fill, Form, NewGame, SetupAct};
 use crate::play;
 use crate::sign_in::{self, Signing};
 use crate::table::Said;
@@ -37,7 +37,8 @@ pub struct BrowserPlugin {
 
 impl Plugin for BrowserPlugin {
     fn build(&self, app: &mut App) {
-        app.insert_resource(NewGameOnStart(self.new_game.clone()))
+        app.add_plugins(new_game::NewGamePlugin)
+            .insert_resource(NewGameOnStart(self.new_game.clone()))
             .init_resource::<ChosenMembers>()
             .init_resource::<MainScreen>()
             .init_resource::<CardPictures>()
@@ -273,6 +274,8 @@ pub(crate) enum Action {
     NewGame {
         def_id: String,
         name: String,
+        /// With a bot in every seat, to watch.
+        watch: bool,
     },
     /// On the form: who plays a seat.
     SetSeat {
@@ -283,6 +286,8 @@ pub(crate) enum Action {
     SetTime(TimeControl),
     /// On the form: whether the game waits for this client's start.
     SetLobby(bool),
+    /// The form's other buttons.
+    Setup(SetupAct),
     /// Make the game the form set up.
     StartGame,
     /// Close the form.
@@ -522,7 +527,22 @@ fn rebuild_list(
                         }
                         _ => vec![],
                     };
-                    new_game::draw(area, f, form, &handles, &appearances)
+                    // A layout is chosen among those of the game that this client lists.
+                    let families = families(&snap.defs);
+                    let layouts: Vec<_> = families
+                        .iter()
+                        .find(|x| x.id == form.family)
+                        .into_iter()
+                        .flat_map(|x| &x.members)
+                        .map(|m| (m.def.id.clone(), m.def.name.clone(), m.label.clone()))
+                        .collect();
+                    let around = Around {
+                        friends: &handles,
+                        account: snap.account.is_some(),
+                        layouts: &layouts,
+                        appearances: &appearances,
+                    };
+                    new_game::draw(area, f, form, &around)
                 }
                 None => match screen.games {
                     GamesView::Active => games_being_played(area, f, &list, &appearances),
@@ -862,11 +882,20 @@ fn setup_actions(family: &Family, def: &GameDef) -> Vec<(&'static str, Action)> 
             Action::NewGame {
                 def_id: def.id.clone(),
                 name: def.name.clone(),
+                watch: false,
             },
         ));
-        // A bot match is for two seats.
         if def.seats_required == 2 {
             out.push(("Watch two bots", Action::WatchBots(def.id.clone())));
+        } else {
+            out.push((
+                "Watch bots…",
+                Action::NewGame {
+                    def_id: def.id.clone(),
+                    name: def.name.clone(),
+                    watch: true,
+                },
+            ));
         }
     }
     out.push((
@@ -1336,9 +1365,13 @@ fn on_activate(
             _ => watching.resign = Resign::Confirming,
         },
         Action::KeepPlaying => watching.resign = Resign::No,
-        Action::NewGame { def_id, name } => {
+        Action::NewGame {
+            def_id,
+            name,
+            watch,
+        } => {
             signing.form = None;
-            new_game.form = Some(Form::new(def_id, name));
+            new_game.form = Some(Form::new(def_id, name, *watch));
             net.send(Request::Setup {
                 game_def_id: def_id.clone(),
             });
@@ -1351,7 +1384,7 @@ fn on_activate(
         }
         Action::SetTime(time) => {
             if let Some(form) = new_game.form.as_mut() {
-                form.time = *time;
+                form.set_time(*time);
             }
         }
         Action::SetLobby(wait) => {
@@ -1359,11 +1392,17 @@ fn on_activate(
                 form.lobby = *wait;
             }
         }
+        Action::Setup(act) => {
+            if let Some(request) = new_game.form.as_mut().and_then(|form| form.act(act)) {
+                net.send(request);
+            }
+        }
         Action::Lobby(call) => lobby(&net, &mut watching, call.clone()),
         Action::StartGame => {
             if let Some(settings) = new_game.form.as_ref().and_then(Form::settings) {
-                new_game.form = None;
-                watch(&net, &mut watching, Target::Start(settings));
+                // The form stays until the game opens: if the server refuses it, it is there to
+                // go back to.
+                watch(&net, &mut watching, Target::Start(Box::new(settings)));
             }
         }
         Action::CancelNewGame => new_game.form = None,
@@ -1465,7 +1504,7 @@ fn new_game_on_start(
         .iter()
         .find(|d| d.id == def_id)
         .map_or_else(|| def_id.clone(), |d| d.name.clone());
-    new_game.form = Some(Form::new(&def_id, &name));
+    new_game.form = Some(Form::new(&def_id, &name, false));
     net.send(Request::Setup {
         game_def_id: def_id,
     });
@@ -1514,6 +1553,17 @@ fn color_cards(mut cards: Query<(&Hovered, &mut BorderColor), CardHoverChanged>)
 /// A button for one choice among several, colored when it is the one made.
 pub(crate) fn chip(f: &UiFonts, label: &str, action: Action, chosen: bool) -> impl Bundle {
     button_in(f, label, action, chosen, None)
+}
+
+/// A [`chip`] with a color's dot before its name, where it has one.
+pub(crate) fn dotted_chip(
+    f: &UiFonts,
+    label: &str,
+    action: Action,
+    chosen: bool,
+    dot: Option<Color>,
+) -> impl Bundle {
+    button_in(f, label, action, chosen, dot)
 }
 
 fn update_countdown(status: Res<ServerStatus>, mut lines: Query<&mut Text, With<Countdown>>) {
@@ -1593,7 +1643,7 @@ mod tests {
         );
         assert_eq!(
             labels(&def("party", 4)),
-            ["Play bots", "New game…", "Find games"]
+            ["Play bots", "New game…", "Watch bots…", "Find games"]
         );
     }
 

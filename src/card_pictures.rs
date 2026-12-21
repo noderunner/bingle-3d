@@ -386,6 +386,7 @@ fn table_of(info: GameInfo, position: Position) -> Table {
         running: None,
         timed_seq: 0,
         bots: Vec::new(),
+        factions: Default::default(),
         seq: None,
         moves: None,
         moves_asked: false,

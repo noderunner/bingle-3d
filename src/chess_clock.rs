@@ -799,6 +799,7 @@ mod tests {
             },
             state,
             bots: vec![],
+            factions: Default::default(),
         })
     }
 

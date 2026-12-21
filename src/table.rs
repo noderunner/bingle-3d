@@ -11,7 +11,7 @@ use std::time::Instant;
 use crate::clock::Timing;
 use crate::moves::{self, MoveRecord, Since};
 use crate::net::api::{BotInfo, Event, Game, GameInfo, GameSeat, GameState, Played};
-use crate::net::session::Opened;
+use crate::net::session::{Factions, Opened};
 
 /// A piece of a line of words that names seats: words, or a seat whose dots stand before the
 /// name that follows (Bingle's ADR 0154: wherever a seat is named, its paint is beside it).
@@ -58,6 +58,8 @@ pub struct Table {
     pub timed_seq: u64,
     /// The bots an open seat can be given before the game starts.
     pub bots: Vec<BotInfo>,
+    /// Who its seats can be, before the game starts.
+    pub factions: Factions,
     /// The selections played, as the socket counts them (its first message, then each move's
     /// `seq`): what says an event is stale or that one was missed. Not the moves played
     /// (`state.move_seq`), of which each may be several selections. Until the socket says,
@@ -138,6 +140,7 @@ impl Table {
             last_move: None,
             played: None,
             bots: opened.bots,
+            factions: opened.factions,
             seq: None,
             moves: None,
             moves_asked: false,
@@ -872,6 +875,7 @@ mod tests {
             },
             state: state(move_seq, &[("a1", "red")]),
             bots: vec![],
+            factions: Default::default(),
         })
     }
 
