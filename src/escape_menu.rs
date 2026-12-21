@@ -39,7 +39,7 @@ use bevy::window::{Monitor, OnMonitor, PrimaryMonitor, PrimaryWindow};
 
 use crate::ambience::Ambience;
 use crate::banners::BannersOn;
-use crate::board::{BoardWood, ShowLegalMoves, TableOptions};
+use crate::board::{BoardWood, MapLayers, ShowLegalMoves, TableOptions};
 use crate::browser::{Action, colors, line};
 use crate::chess_clock::ChessClockOn;
 use crate::coordinates::ShowCoordinates;
@@ -224,6 +224,8 @@ pub enum MenuAction {
     Wood(&'static str),
     /// The coordinates or the legal moves lit, on or off.
     Toggle(Toggle),
+    /// A picture board's layers of a label, shown or hidden (`board::MapLayers`).
+    Layer(String),
     /// The friends' page, under *Profile*.
     Friends,
     /// Give up the game: the first asks whether the player is sure, the second sends it.
@@ -506,6 +508,7 @@ struct Options<'w> {
     wood: Option<ResMut<'w, BoardWood>>,
     coordinates: Option<ResMut<'w, ShowCoordinates>>,
     legal_moves: Option<ResMut<'w, ShowLegalMoves>>,
+    layers: Option<ResMut<'w, MapLayers>>,
     clipboard: Option<ResMut<'w, Clipboard>>,
 }
 
@@ -618,6 +621,11 @@ fn on_item(
             options.coordinates.as_deref_mut(),
             options.legal_moves.as_deref_mut(),
         ),
+        MenuAction::Layer(label) => {
+            if let Some(mut layers) = options.layers {
+                layers.flip(label);
+            }
+        }
         MenuAction::Resign => {
             if leaving.watching.resign == Resign::Confirming {
                 crate::net::resign(&net, &mut leaving.watching);
@@ -869,6 +877,8 @@ struct OptionsShown<'w> {
     legal_moves: Option<Res<'w, ShowLegalMoves>>,
     /// Which of them the board watched has any use for.
     offered: Option<Res<'w, TableOptions>>,
+    /// The layers over its picture, and which are hidden.
+    layers: Option<Res<'w, MapLayers>>,
     status: Option<Res<'w, ServerStatus>>,
     friends: Option<Res<'w, Friends>>,
     talks: Option<Res<'w, TalkSummary>>,
@@ -901,6 +911,7 @@ impl OptionsShown<'_> {
             || changed(&self.coordinates)
             || changed(&self.legal_moves)
             || changed(&self.offered)
+            || changed(&self.layers)
             || changed(&self.status)
             || changed(&self.friends)
             || changed(&self.talks)
@@ -1311,6 +1322,26 @@ fn game_options(list: &mut ChildSpawnerCommands, f: &UiFonts, shown: &OptionsSho
             item_node(),
         ));
     }
+    let layers = shown.layers.as_deref();
+    let offered = layers.map_or(&[][..], |l| l.offered.as_slice());
+    if !offered.is_empty() {
+        list.spawn(heading(f, "The map"));
+    }
+    for label in offered {
+        let on = layers.is_some_and(|l| l.shows(label));
+        list.spawn(choice(
+            f,
+            &layer_row(label, on),
+            MenuAction::Layer(label.clone()),
+            on,
+            item_node(),
+        ));
+    }
+}
+
+/// A row of *Game Options* that shows or hides a picture board's layers of a label.
+fn layer_row(label: &str, on: bool) -> String {
+    format!("{label}: {}", if on { "Shown" } else { "Hidden" })
 }
 
 /// *Profile*: who plays here, and for an account its friends.
@@ -2470,6 +2501,34 @@ pub(crate) mod tests {
             "{shown:?}"
         );
         assert!(shown.contains(&"Walnut".to_string()), "{shown:?}");
+        assert!(
+            !shown.contains(&"The map".to_string()),
+            "no layers, no heading"
+        );
+    }
+
+    /// A picture board's layers have a row each under *The map*, which shows or hides them.
+    #[test]
+    fn game_options_show_and_hide_the_maps_layers() {
+        let (mut app, _requests) = drawn();
+        with_options(&mut app);
+        app.insert_resource(MapLayers {
+            offered: vec!["Names".into(), "Marks".into()],
+            ..default()
+        });
+        press_escape(&mut app);
+        choose(&mut app, MenuAction::GameOptions);
+        app.update();
+        let shown = texts(&mut app);
+        for row in ["The map", "Names: Shown", "Marks: Shown"] {
+            assert!(shown.contains(&row.to_string()), "{row} in {shown:?}");
+        }
+        choose(&mut app, MenuAction::Layer("Names".into()));
+        app.update();
+        assert!(!app.world().resource::<MapLayers>().shows("Names"));
+        let shown = texts(&mut app);
+        assert!(shown.contains(&"Names: Hidden".to_string()), "{shown:?}");
+        assert!(shown.contains(&"Marks: Shown".to_string()), "{shown:?}");
     }
 
     /// *Profile* says who plays; *Friends* opens for an account, and is greyed for a guest.

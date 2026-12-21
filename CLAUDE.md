@@ -460,7 +460,8 @@ A game's own rules and its players' words keep their terms.
   (the display, the chess clock and more), leading to *Graphics* (`Page::Graphics`, a row for each
   effect that steps to its next value, and the frame limit) and *Key Bindings* (`key_bindings.rs`);
   *Game Options* (the place, the board's wood, the coordinates and the legal moves lit: of those
-  three, only what the board watched has a use for, `board::TableOptions`); *Profile*
+  three, only what the board watched has a use for, `board::TableOptions`; and *The map*, a
+  picture board's layers shown or hidden by label, for the run, `board::MapLayers`); *Profile*
   (the account or a guest), leading to *Friends* (an account's). A page is as wide as `Page::width`
   says, never wider than the window, and scrolls where the window is too low, its *Back* in
   `MenuFoot` under what scrolls; the key bindings stand in two columns where the window has room
@@ -716,7 +717,9 @@ A game's own rules and its players' words keep their terms.
   the slab where the look says (`[board.areas] sunk`, format 33: the picture, its areas and their pieces lower, a
   position with no area still on the top, `Kit::raised`), and how wide the picture's line between
   two areas is (`[board.areas] line`, format 45, in the canvas's units: the last move's band lies
-  on it, as wide); and the pieces at one
+  on it, as wide), and pictures over the picture (`[[board.areas.layers]]`, format 53: its names,
+  its marks, each a material of the look's, see-through where its picture is, never picked,
+  shown or hidden by label from *Game Options*, `board::LayerOf`); and the pieces at one
   position side by side in place of a stack (`[board] gather = "crowd"`, `crowd_least`, format 8;
   `BoardLook::crowd`, `crowd.rs`); and a board of words before each seat (`[seat_boards]`,
   format 9; `seat_boards.rs`); and a status board of the seats (`[status]`, format 46;
