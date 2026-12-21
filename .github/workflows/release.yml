@@ -85,8 +85,28 @@ jobs:
     defaults:
       run:
         shell: bash
+    env:
+      # The dependencies, as Cargo fetched them and as it compiled them (the Frame's, for both
+      # machines: its build scripts run on this one).
+      DEPENDENCIES: |
+        ~/.cargo/registry/index
+        ~/.cargo/registry/cache
+        ~/.cargo/git/db
+        target/release
+        target/aarch64-unknown-linux-gnu/release
     steps:
       - uses: actions/checkout@v7
+
+      # The same from one merge to the next until one of these files changes, so only the program
+      # itself is compiled (docs/plan.md, decision 11). Before the version is written below: that
+      # changes Cargo.toml and Cargo.lock, and would give every release a key of its own. No
+      # older cache is taken in its place: it would be carried along with the new one for good.
+      - name: Restore the dependencies
+        id: dependencies
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.DEPENDENCIES }}
+          key: release-${{ matrix.platform }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.toml', 'Cargo.lock', 'scripts/release-build.sh', 'scripts/frame-sysroot.sh') }}
 
       - name: Version
         env:
@@ -127,6 +147,18 @@ jobs:
 
       - name: Build
         run: bash scripts/release-build.sh ${{ matrix.platform }}
+
+      # Without the program, which is new at every merge (its folder is in target/dist by now).
+      - name: Leave the program out of the cache
+        if: steps.dependencies.outputs.cache-hit != 'true'
+        run: cargo clean --release --package bingle-3d ${{ matrix.platform == 'steam-frame' && '--target aarch64-unknown-linux-gnu' || '' }}
+
+      - name: Save the dependencies
+        if: steps.dependencies.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ env.DEPENDENCIES }}
+          key: ${{ steps.dependencies.outputs.cache-primary-key }}
 
       - name: Archive
         run: |

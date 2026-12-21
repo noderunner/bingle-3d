@@ -3503,6 +3503,12 @@ Settled 2026-11-21, with the maintainer:
     Frame's build is cross-compiled against Valve's Steam Runtime 4 arm64 SDK sysroot, pinned
     by version and SHA-256, and runs in the Frame's `steamrt4 arm64` runtime. The first is
     0.0.1.
+    **The compiled dependencies are cached** for each platform (2026-12-20, #131), so a merge
+    compiles the program alone. The key is the compiler, `Cargo.toml`, `Cargo.lock` and the
+    scripts that build: when one changes, everything is compiled once more and a new cache
+    saved. The program's own files stay out of it. `actions/cache` does it, as in CI, and no
+    third party's action. A pull request's run cannot write what a release reads: GitHub keeps
+    its caches apart from main's.
 
 Proposed 2026-11-22, for the maintainer to settle (the patience pull request):
 
