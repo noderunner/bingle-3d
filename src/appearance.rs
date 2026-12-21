@@ -142,13 +142,16 @@
 //!   number of the space the marker stands in has its line in that paint, made bright.
 //! - `banner`: a banner over the table as the round's phase changes (`banners.rs`): the view's
 //!   key that says the phase (`phase`), and the one that counts the rounds (`round`), and the
-//!   words for each phase, by its value (`phases`); a phase with no words has no banner.
+//!   words for each phase, by its value (`phases`); a phase with no words has no banner. And the
+//!   one that says whose turn it is while another seat is asked something in it (`turn`, format
+//!   56): `{"seat": 2, "n": 7}`, the seat and which of the game's turns it is.
 //! - `banner.art`: every banner drawn in the look's own art (`banners/art.rs`, format 55): the
 //!   lettering of its heading (`face`), a picture in greys along its top (`border`, its size
 //!   `border_size`, the line it runs along `border_line`), drawn in the seat's paint and moving,
 //!   the seat's emblem over its middle in the status board's medallion (`medallion_size`), what a
 //!   phase's is painted in (`paint`) and its emblem (`phases`), a small picture before a word of
-//!   the game's (`marks`), and icons for actions the action panel has none for (`icons`).
+//!   the game's (`marks`), icons for actions the action panel has none for (`icons`), and the
+//!   picture of the button that says a turn has been read (`ok`, format 56).
 //! - `wheels`: a choice among orders the seats may play in, shown as a wheel for each
 //!   (`wheels.rs`): `order`, the view's map of the orders, by the choice's value; for each of
 //!   the `choices` its `base`, a piece of this file, and the `way` its order runs round it;
@@ -327,7 +330,9 @@ use crate::net::api::SeatDef;
 ///   key.
 /// - 54: a picture board's `ice` (2026-12-21): a client that reads only 53 would refuse the key.
 /// - 55: `[banner.art]` (2026-12-21): a client that reads only 54 would refuse the key.
-pub const FORMAT: u32 = 55;
+/// - 56: `[banner] turn` and `[banner.art] ok` (2026-12-21): a client that reads only 55 would
+///   refuse the keys.
+pub const FORMAT: u32 = 56;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -1671,6 +1676,11 @@ pub struct BannerLook {
     /// The view's key whose value is the round, a number, where the game counts them: the
     /// banner says it over the phase's words.
     pub round: Option<String>,
+    /// (format 56) The view's key that says whose turn it is, whoever is asked something in it,
+    /// and which of the game's turns: `{"seat": 2, "n": 7}`, none where it is nobody's. What the
+    /// other seats do in a turn is then told on its own seat's banner. Without it, a turn is the
+    /// seat's on impulse.
+    pub turn: Option<String>,
     /// What each phase is called, by its value in the view ("Second phase"). A phase with no
     /// words has no banner (a game's end, which the panel says).
     #[serde(default)]
@@ -1723,6 +1733,9 @@ pub struct BannerArt {
     /// another than its.
     #[serde(default)]
     pub icons: BTreeMap<String, String>,
+    /// (format 56) The button under another seat's turn that is over, where the player confirms
+    /// each (`banners::ConfirmTurns`): a square picture. Without it, the button is its word.
+    pub ok: Option<String>,
 }
 
 impl BannerArt {
@@ -1742,13 +1755,16 @@ impl BannerArt {
     fn files_mut(&mut self) -> impl Iterator<Item = &mut String> {
         let by_name = [&mut self.phases, &mut self.marks, &mut self.icons];
         let by_name = by_name.into_iter().flat_map(|all| all.values_mut());
-        self.border.iter_mut().chain(by_name)
+        self.border.iter_mut().chain(&mut self.ok).chain(by_name)
     }
 
     /// What is wrong with it.
     fn problems(&self) -> Vec<String> {
         let mut out = Vec::new();
-        let own = self.border.iter().map(|file| ("border".to_string(), file));
+        let own = [("border", &self.border), ("button", &self.ok)];
+        let own = own
+            .into_iter()
+            .filter_map(|(what, file)| Some((what.to_string(), file.as_ref()?)));
         let by_name = [
             ("phase", &self.phases),
             ("word", &self.marks),
@@ -1787,6 +1803,9 @@ impl BannerLook {
         }
         if self.round.as_deref().is_some_and(|r| r.trim().is_empty()) {
             out.push("banner: an empty view key for the round".into());
+        }
+        if self.turn.as_deref().is_some_and(|t| t.trim().is_empty()) {
+            out.push("banner: an empty view key for the turn".into());
         }
         if self.phases.is_empty() {
             out.push("banner: no words for any phase".into());
@@ -7048,7 +7067,7 @@ lane = \"x\""
     fn a_banner_s_art_names_pictures_there_are_and_sizes_that_can_be_drawn() {
         let look = Appearance::parse(
             r#"
-            format = 55
+            format = 56
             games = ["g"]
             [banner]
             phase = "step"
@@ -7057,6 +7076,7 @@ lane = \"x\""
             [banner.art]
             face = "serif"
             border = "textures/stamp/square_albedo.png"
+            ok = "textures/stamp/square_albedo.png"
             paint = [0.4, 0.3, 0.6]
             [banner.art.phases]
             sow = "textures/stamp/square_albedo.png"
@@ -7071,7 +7091,7 @@ lane = \"x\""
         let mut look = look;
         assert_eq!(
             look.files_mut().len(),
-            4,
+            5,
             "a server's look has them fetched and found by these"
         );
         let art = look.banner.unwrap().art.unwrap();
@@ -7086,6 +7106,7 @@ lane = \"x\""
             sow = "Sowing"
             [banner.art]
             border = "none.png"
+            ok = "no-button.png"
             border_size = [100, 50]
             border_line = 60
             medallion_size = 400
@@ -7102,6 +7123,7 @@ lane = \"x\""
         let problems = wrong.problems();
         for said in [
             "banner: no picture none.png for its border",
+            "banner: no picture no-button.png for its button",
             "banner: no picture gold.png for its word Gold",
             "banner: no picture march.png for its action march",
             "banner: a border from 200 to 1600 wide and up to 400 tall",

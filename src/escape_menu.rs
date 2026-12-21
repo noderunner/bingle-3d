@@ -39,6 +39,7 @@ use bevy::window::{Monitor, OnMonitor, PrimaryMonitor, PrimaryWindow};
 
 use crate::ambience::Ambience;
 use crate::banners::BannersOn;
+use crate::banners::ConfirmTurns;
 use crate::board::{BoardWood, MapLayers, ShowLegalMoves, TableOptions};
 use crate::browser::{Action, colors, line};
 use crate::chess_clock::ChessClockOn;
@@ -229,6 +230,8 @@ pub enum MenuAction {
     Layer(String),
     /// Whether the camera follows what the other seats play (`follow.rs`).
     CameraFollows,
+    /// Whether each turn of another seat waits to be confirmed (`banners.rs`).
+    ConfirmTurns,
     /// The friends' page, under *Profile*.
     Friends,
     /// Give up the game: the first asks whether the player is sure, the second sends it.
@@ -513,6 +516,7 @@ struct Options<'w> {
     legal_moves: Option<ResMut<'w, ShowLegalMoves>>,
     layers: Option<ResMut<'w, MapLayers>>,
     follows: Option<ResMut<'w, CameraFollows>>,
+    confirms: Option<ResMut<'w, ConfirmTurns>>,
     clipboard: Option<ResMut<'w, Clipboard>>,
 }
 
@@ -634,6 +638,12 @@ fn on_item(
             if let Some(mut follows) = options.follows {
                 follows.0 = !follows.0;
                 net.send(Request::RememberCameraFollows(follows.0));
+            }
+        }
+        MenuAction::ConfirmTurns => {
+            if let Some(mut confirms) = options.confirms {
+                confirms.0 = !confirms.0;
+                net.send(Request::RememberConfirmTurns(confirms.0));
             }
         }
         MenuAction::Resign => {
@@ -890,6 +900,7 @@ struct OptionsShown<'w> {
     /// The layers over its picture, and which are hidden.
     layers: Option<Res<'w, MapLayers>>,
     follows: Option<Res<'w, CameraFollows>>,
+    confirms: Option<Res<'w, ConfirmTurns>>,
     status: Option<Res<'w, ServerStatus>>,
     friends: Option<Res<'w, Friends>>,
     talks: Option<Res<'w, TalkSummary>>,
@@ -924,6 +935,7 @@ impl OptionsShown<'_> {
             || changed(&self.offered)
             || changed(&self.layers)
             || changed(&self.follows)
+            || changed(&self.confirms)
             || changed(&self.status)
             || changed(&self.friends)
             || changed(&self.talks)
@@ -1317,6 +1329,16 @@ fn game_options(list: &mut ChildSpawnerCommands, f: &UiFonts, shown: &OptionsSho
             crate::follow::row(follows.0),
             MenuAction::CameraFollows,
             follows.0,
+            item_node(),
+        ));
+    }
+    if let Some(confirms) = shown.confirms.as_deref() {
+        list.spawn(heading(f, "Opponents"));
+        list.spawn(choice(
+            f,
+            crate::banners::confirm_row(confirms.0),
+            MenuAction::ConfirmTurns,
+            confirms.0,
             item_node(),
         ));
     }
@@ -2275,6 +2297,35 @@ pub(crate) mod tests {
                 [
                     Request::RememberCameraFollows(false),
                     Request::RememberCameraFollows(true)
+                ]
+            ),
+            "{asked:?}"
+        );
+    }
+
+    #[test]
+    fn game_options_turn_confirming_the_others_turns_on_and_off_and_keep_it() {
+        let (mut app, requests) = drawn();
+        app.insert_resource(ConfirmTurns(false));
+        press_escape(&mut app);
+        choose(&mut app, MenuAction::GameOptions);
+        app.update();
+        let row = "Confirm Opponents Actions: Off".to_string();
+        assert!(texts(&mut app).contains(&row), "{:?}", texts(&mut app));
+        requests.try_iter().count();
+        choose(&mut app, MenuAction::ConfirmTurns);
+        app.update();
+        let row = "Confirm Opponents Actions: On".to_string();
+        assert!(texts(&mut app).contains(&row), "{:?}", texts(&mut app));
+        choose(&mut app, MenuAction::ConfirmTurns);
+        assert!(!app.world().resource::<ConfirmTurns>().0);
+        let asked: Vec<Request> = requests.try_iter().collect();
+        assert!(
+            matches!(
+                asked[..],
+                [
+                    Request::RememberConfirmTurns(true),
+                    Request::RememberConfirmTurns(false)
                 ]
             ),
             "{asked:?}"

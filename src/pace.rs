@@ -228,6 +228,51 @@ impl<T> Pacer<T> {
         }
     }
 
+    /// Whether what the table shows of the move shown last still holds the next back at `at`.
+    pub fn held(&self, at: Instant) -> bool {
+        self.held.is_some_and(|until| at < until)
+    }
+
+    /// A move arrives where the player confirms each turn: it waits for `one`.
+    pub fn wait(&mut self, item: T, impulse: u64) {
+        self.waiting.push_back((item, impulse));
+    }
+
+    /// Something that is no move arrives behind those that wait, as part of the last of them.
+    pub fn wait_behind(&mut self, item: T) {
+        let impulse = self.waiting.back().map_or(0, |(_, i)| *i);
+        self.waiting.push_back((item, impulse));
+    }
+
+    /// The first of those that wait, where the player confirms each turn, once its gap has
+    /// passed and nothing holds it back; at once with no gaps. No cap: the player says how long
+    /// a round takes.
+    pub fn one(&mut self, at: Instant, gaps: Option<(Duration, Duration)>) -> Option<T> {
+        let (_, impulse) = self.waiting.front()?;
+        if let (Some((impulse_gap, selection_gap)), Some((shown_at, shown))) = (gaps, self.last) {
+            let gap = if *impulse == shown {
+                selection_gap
+            } else {
+                impulse_gap
+            };
+            let held = self
+                .held
+                .map_or(Duration::ZERO, |h| h.saturating_duration_since(shown_at));
+            if at < shown_at + gap.max(held.min(MOST_HOLD)) {
+                return None;
+            }
+        }
+        Some(self.show(at))
+    }
+
+    /// The gap before the next is reckoned from `at`: a turn was confirmed then.
+    pub fn restart(&mut self, at: Instant) {
+        if let Some((shown_at, _)) = &mut self.last {
+            *shown_at = at;
+        }
+        self.held = None;
+    }
+
     /// Everything waiting, to show now: a click, a reload, a state event.
     pub fn flush(&mut self, at: Instant) -> Vec<T> {
         self.flush_at(at)
@@ -447,5 +492,28 @@ mod tests {
         assert_eq!(Pace::Off.dwell(), 0.0, "at once holds nothing back");
         assert!(Pace::Fast.dwell() < Pace::Normal.dwell());
         assert!(Pace::Normal.dwell() < Pace::Slow.dwell());
+    }
+
+    #[test]
+    fn where_turns_are_confirmed_moves_are_shown_one_at_a_time() {
+        let t0 = Instant::now();
+        let mut p = Pacer::default();
+        for (item, impulse) in [("a1", 1), ("a2", 1), ("b1", 2)] {
+            p.wait(item, impulse);
+        }
+        p.wait_behind("over");
+        assert_eq!(p.one(t0, Pace::Normal.gaps()), Some("a1"));
+        assert_eq!(p.one(t0, Pace::Normal.gaps()), None, "its gap first");
+        assert_eq!(p.one(t0 + ms(300), Pace::Normal.gaps()), Some("a2"));
+        // Held back while it is read, and at once with no gaps.
+        p.hold(t0 + ms(2300));
+        assert!(p.held(t0 + ms(2000)) && !p.held(t0 + ms(2400)));
+        assert_eq!(p.one(t0 + ms(2000), Pace::Normal.gaps()), None);
+        // Confirmed a long time after: its gap is from then.
+        p.restart(t0 + ms(60_000));
+        assert_eq!(p.one(t0 + ms(60_500), Pace::Normal.gaps()), None);
+        assert_eq!(p.one(t0 + ms(60_800), Pace::Normal.gaps()), Some("b1"));
+        assert_eq!(p.one(t0 + ms(60_800), None), Some("over"));
+        assert_eq!(p.one(t0 + ms(60_800), None), None);
     }
 }

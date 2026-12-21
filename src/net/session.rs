@@ -380,6 +380,12 @@ impl Session {
         }
     }
 
+    pub fn remember_confirm_turns(&mut self, on: bool) {
+        if let Err(e) = self.store.remember_confirm_turns(on) {
+            bevy::log::warn!("could not save the config: {e}");
+        }
+    }
+
     pub fn remember_hud(&mut self, shown: bool, reach: crate::vr_hud::HudReach) {
         if let Err(e) = self.store.remember_hud(shown, reach) {
             bevy::log::warn!("could not save the config: {e}");

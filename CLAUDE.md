@@ -205,7 +205,9 @@ A game's own rules and its players' words keep their terms.
   data with the time passed in. `net::take_event` sends each `move` event through it (the
   player's own at once, anything else shows what waits first), `net::release_moves` shows what is
   due each frame, `net::show_the_rest` shows it all on a click or a key, and a reload shows it
-  first. Not at a table of one seat, of oneself, or of bots alone. *Settings*' *Move pace*
+  first. Where the player confirms each turn (`net::confirms_at`), one
+  at a time instead (`Pacer::one`), each looked at by the banners before the next, and nothing
+  past a turn that waits. Not at a table of one seat, of oneself, or of bots alone. *Settings*' *Move pace*
   (`net::MovePace`, `move_pace` in `config.toml`).
 - `src/moves.rs`: the moves of a game as `GET …/moves` and the `move` events say them
   (`MoveRecord`: one per impulse, with the squares of each selection, and `origins`, where
@@ -312,8 +314,14 @@ A game's own rules and its players' words keep their terms.
   while an earlier position is shown, nor when the table was read rather than told by a move
   (`Table::played`); no turn or move banners at a table of one seat or of several of this
   client's. A move's banner replaces one showing; a turn's or a phase's follows it; under a
-  battle's card while it shows. `Watcher`, `Fade`, `alpha`, `glance` and `dwell` have no Bevy
-  systems in them.
+  battle's card while it shows. **A turn's banner is its seat's** (`Turn`, `turn_of`, `head`): where the look
+  names the view's key for whose turn it is (`[banner] turn`, format 56), what others do and are
+  asked in another seat's turn is told on that seat's banner (`Line::by`, `Banner::asked_of`).
+  **Each turn confirmed** (`ConfirmTurns`, *Game Options*' row, `confirm_turns` in `config.toml`,
+  off when nothing is kept): another seat's banner holds until its turn is over, then has a button
+  (`OkButton`, `end_turn`, `on_ok`), and `Paced::looked` keeps the next move back until it is
+  clicked. `Watcher`, `Fade`, `alpha`, `glance`, `dwell` and `turn_of` have no Bevy systems in
+  them.
   `BannersOn` (*Settings*' row, `banners` in `config.toml`; on in a scripted run). In a headset,
   a panel of its own over the table (`vr_panels.rs`).
   **A look may have them in its own art** (`[banner.art]`, format 55, `src/banners/art.rs`; any
@@ -473,7 +481,7 @@ A game's own rules and its players' words keep their terms.
   (the display, the chess clock and more), leading to *Graphics* (`Page::Graphics`, a row for each
   effect that steps to its next value, and the frame limit) and *Key Bindings* (`key_bindings.rs`);
   *Game Options* (the place, the board's wood, whether the camera follows the other seats
-  (`follow.rs`), the coordinates and the legal moves lit: of the wood and those two, only what
+  (`follow.rs`), whether each of their turns is confirmed (`banners.rs`), the coordinates and the legal moves lit: of the wood and those two, only what
   the board watched has a use for, `board::TableOptions`; and *The map*, a
   picture board's layers shown or hidden by label, for the run, `board::MapLayers`); *Profile*
   (the account or a guest), leading to *Friends* (an account's). A page is as wide as `Page::width`
@@ -1293,7 +1301,10 @@ A game's own rules and its players' words keep their terms.
   camera glides there from the player's angle (`camera::Glide`). A slab is shown large instead
   (`slates::Asked`, its place lit: `slates::Pointed`), the camera staying, with no button: it goes
   as a later selection is followed elsewhere, as the turn comes to the player, or with a click,
-  and never covers something else spread (`Showing`). Not for the player's own moves,
+  and never covers something else spread (`Showing`). As the player's own turn comes the camera
+  goes back to the board as framed (`Homeward`, no Bevy systems: once the last move has been
+  seen, or its turn confirmed; not for a reaction asked in another's turn, nor once they have
+  moved the camera). Not for the player's own moves,
   while an earlier position is shown, or in a run a script frames (`--view`, `--center-on`).
 - `src/hud.rs`: text over the scene: the frame rate, in a debug build. Nothing else stands along
   the window's bottom: what the keys do is the menu's *Key Bindings*. Text that is only words is
