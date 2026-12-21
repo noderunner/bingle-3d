@@ -48,10 +48,11 @@ use super::{
 use crate::appearance::{Appearances, Face as Lettered, StatusLook};
 use crate::browser::colors;
 use crate::camera;
-use crate::codex::{self, Library, Measure};
+use crate::codex::{self, Codex, Library, Measure};
 use crate::fonts::UiFonts;
 use crate::game_panel::SeatCards;
 use crate::net::WatchStatus;
+use crate::net::api::Position;
 use crate::panel_art::{RunningLight, ease_out, made_light_color, sliced};
 use crate::words_card::{Plate, WordsPlate};
 
@@ -299,16 +300,16 @@ impl Reading {
     }
 
     /// Esc: closes the leaf if it is open, else the card, and says whether there was anything to
-    /// close: while the card is on the screen, Esc does nothing else.
+    /// close: while the card is on the screen, Esc does nothing else. A page shown alone goes
+    /// with its leaf.
     pub fn escape(&mut self, cards: &mut SeatCards) -> bool {
         if !self.shown {
             return false;
         }
-        if self.trail.is_empty() {
+        if self.trail.is_empty() || cards.alone() {
             cards.close();
-        } else {
-            self.shut();
         }
+        self.shut();
         true
     }
 }
@@ -348,6 +349,8 @@ struct Drawn {
     /// What else the drawing depends on.
     stands: Stands,
     look: Option<StatusLook>,
+    /// The leaf was shown alone.
+    alone: bool,
 }
 
 /// What a click on a part does.
@@ -465,7 +468,7 @@ type PanelParts = (
 fn draw(
     mut commands: Commands,
     watch: Res<WatchStatus>,
-    (cards, tabs, board): (Res<SeatCards>, Res<Tabs>, Res<Board>),
+    (mut cards, tabs, board): (ResMut<SeatCards>, Res<Tabs>, Res<Board>),
     (fonts, appearances, server, library, floor, spread): Makings,
     mut pictures: ResMut<Pictures>,
     mut reading: ResMut<Reading>,
@@ -513,19 +516,24 @@ fn draw(
     {
         reading.of(&table.room_code, plaque.seat);
     }
+    // A page shown alone that is put away takes the card's place with it.
+    let alone = cards.alone();
+    if alone && reading.place().is_none() {
+        cards.close();
+        return;
+    }
 
     // Where they stand.
     let window = windows
         .single()
         .map_or(Vec2::new(1920.0, 1080.0), |w| w.size());
     let at = stands(window, board.fit.scale, floor.map_or(0.0, |f| f.0));
-    let moved = drawn.stands != at;
-    let whole = at.card
-        + if at.over {
-            0.0
-        } else {
-            at.leaf + BETWEEN * at.scale
-        };
+    let moved = drawn.stands != at || drawn.alone != alone;
+    let whole = match (alone, at.over) {
+        (true, _) => at.leaf,
+        (false, true) => at.card,
+        (false, false) => at.card + at.leaf + BETWEEN * at.scale,
+    };
     // Room round them for the crest over the frame, and for the light round a part.
     let want = (
         px(at.right - BETWEEN / 2.0),
@@ -548,7 +556,10 @@ fn draw(
         || library.as_ref().is_some_and(|l| l.is_changed());
     if !anew {
         for (_, panel, _, mut slide) in &mut panels {
-            let out = *panel == Panel::Card || drawn.leaf.is_some() && reading.place().is_some();
+            let out = match panel {
+                Panel::Card => !alone,
+                Panel::Leaf => drawn.leaf.is_some() && reading.place().is_some(),
+            };
             if slide.out != out {
                 slide.out = out;
             }
@@ -594,8 +605,9 @@ fn draw(
     };
     for (entity, panel, mut node, mut slide) in &mut panels {
         let (wide, right, out) = match panel {
-            Panel::Card => (at.card, BETWEEN / 2.0, true),
-            Panel::Leaf if at.over => (at.leaf, BETWEEN / 2.0, page.is_some()),
+            Panel::Card => (at.card, BETWEEN / 2.0, !alone),
+            // Alone, in the card's place.
+            Panel::Leaf if at.over || alone => (at.leaf, BETWEEN / 2.0, page.is_some()),
             Panel::Leaf => (
                 at.leaf,
                 BETWEEN / 2.0 + at.card + BETWEEN * at.scale,
@@ -672,6 +684,7 @@ fn draw(
         drawn.look = Some(look.clone());
     }
     drawn.stands = at;
+    drawn.alone = alone;
 }
 
 /// A click on a part of the card or the leaf.
@@ -699,6 +712,38 @@ fn go(
         Go::Shut => reading.shut(),
         Go::Close => cards.close(),
     }
+}
+
+/// The page a book names `page` for seat `seat`: every ruling (`rulings`), a section of its
+/// folio set apart, or an entry, its folio's own or a common one.
+pub(crate) fn place_named(book: &Codex, shown: &Position, seat: u32, page: &str) -> Option<Place> {
+    if page == "rulings" {
+        return Some(Place::Rulings);
+    }
+    let (folio, f) = book.folio_of(shown, seat)?;
+    let section = f.sections.iter().find(|s| s.apart && s.id == page);
+    section
+        .map(|s| Place::Section(s.id.clone()))
+        .or_else(|| book.entry(folio, page).map(|(id, _)| Place::Entry(id)))
+}
+
+/// A page of the book shown alone, with no card beside it, read as seat `seat`'s (a click on
+/// the status board's line); the same page asked for again is put away.
+pub(crate) fn read_alone(
+    cards: &mut SeatCards,
+    reading: &mut Reading,
+    room: &str,
+    seat: u32,
+    place: Place,
+) {
+    if cards.alone() && cards.open_in(room).is_some() && reading.place() == Some(&place) {
+        cards.close();
+        reading.shut();
+        return;
+    }
+    cards.open_alone(room, seat);
+    reading.of(room, seat);
+    reading.trail = vec![(place, 0.0)];
 }
 
 /// `--card`: whose card is opened at the start, and the page beside it, by its entry's id.
@@ -741,16 +786,7 @@ fn open_at_start(
         let Some(book) = library.as_ref().and_then(|l| l.of(&table.info.id, file)) else {
             return;
         };
-        let at = match page.as_str() {
-            "rulings" => Some(Place::Rulings),
-            id => book.folio_of(shown, seat).and_then(|(folio, f)| {
-                let section = f.sections.iter().find(|s| s.apart && s.id == id);
-                section
-                    .map(|s| Place::Section(s.id.clone()))
-                    .or_else(|| book.entry(folio, id).map(|(id, _)| Place::Entry(id)))
-            }),
-        };
-        match at {
+        match place_named(book, shown, seat, page) {
             Some(place) => reading.open(place),
             None => warn!("--card: no page {page} in the book"),
         }
@@ -3551,6 +3587,65 @@ mod tests {
         assert_eq!(cards.open_in("ROOM"), None);
         r.shown = false;
         assert!(!r.escape(&mut cards));
+    }
+
+    /// A page read alone (the status board's line) shows with no card beside it; asked for
+    /// again, or with Esc, it is put away, and a plaque's click brings the card back beside it.
+    #[test]
+    fn a_page_read_alone_has_no_card_beside_it() {
+        let mut app = card_app();
+        let alone = |app: &mut App, place: &str| {
+            let book = app
+                .world()
+                .resource::<Library>()
+                .of("g", "guide/book.json")
+                .unwrap();
+            let watch = app.world().resource::<WatchStatus>();
+            let shown = watch.shown().unwrap();
+            let place = place_named(book, shown, 1, place).expect("a page of that name");
+            let world = app.world_mut();
+            world.resource_scope(|world, mut cards: Mut<SeatCards>| {
+                let mut reading = world.resource_mut::<Reading>();
+                read_alone(&mut cards, &mut reading, "ROOM", 1, place);
+            });
+            app.update();
+            app.update();
+        };
+        alone(&mut app, "shop");
+        assert_eq!(
+            (read(&mut app, Panel::Card).0, read(&mut app, Panel::Leaf).0),
+            (false, true)
+        );
+        assert!(
+            read(&mut app, Panel::Leaf)
+                .1
+                .contains(&"For sale".to_string())
+        );
+        alone(&mut app, "shop");
+        assert_eq!(
+            (read(&mut app, Panel::Card).0, read(&mut app, Panel::Leaf).0),
+            (false, false),
+            "the same page again puts it away"
+        );
+        assert_eq!(app.world().resource::<SeatCards>().open_in("ROOM"), None);
+
+        // An entry common to every folio, by its id.
+        alone(&mut app, "board");
+        assert!(read(&mut app, Panel::Leaf).0);
+        open(&mut app, 1);
+        assert_eq!(
+            (read(&mut app, Panel::Card).0, read(&mut app, Panel::Leaf).0),
+            (true, true),
+            "the card comes beside it"
+        );
+        let mut cards = SeatCards::default();
+        let mut reading = Reading::default();
+        cards.open_alone("ROOM", 1);
+        reading.of("ROOM", 1);
+        reading.trail = vec![(Place::Rulings, 0.0)];
+        reading.shown = true;
+        assert!(reading.escape(&mut cards));
+        assert_eq!((cards.open_in("ROOM"), reading.place()), (None, None));
     }
 
     /// The made-up game watched, with a frame every `SLIDE`, so that whatever slides is there in

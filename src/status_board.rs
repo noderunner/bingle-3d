@@ -159,12 +159,26 @@ pub struct Heading {
     pub round: Option<i64>,
     pub phase: Option<String>,
     pub globals: Vec<Global>,
+    /// The line under it, where the look has one.
+    pub line: Option<Line>,
 }
 
 impl Heading {
     /// Whether it has anything to say.
     pub fn any(&self) -> bool {
-        self.round.is_some() || self.phase.is_some() || !self.globals.is_empty()
+        self.round.is_some()
+            || self.phase.is_some()
+            || !self.globals.is_empty()
+            || self.line.is_some()
+    }
+
+    /// How tall it is at scale 1, with what is under it: none where it says nothing.
+    pub fn height(&self) -> f32 {
+        match (self.any(), &self.line) {
+            (false, _) => 0.0,
+            (true, None) => HEADING + UNDER_HEADING,
+            (true, Some(_)) => HEADING + UNDER_HEADING + STATUS_LINE + UNDER_LINE,
+        }
     }
 
     /// The round and the phase in words, capitals as lettering is: "ROUND 3 · ACTION PHASE".
@@ -177,6 +191,20 @@ impl Heading {
             .join(" · ")
             .to_uppercase()
     }
+}
+
+/// The line under the heading (the look's `[status.line]`): at the left an entry of the book,
+/// its picture and its words, at the right numbers of the view's with their icons; each half
+/// opens a page of the book on its own.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Line {
+    /// The id of the entry the left half opens, where the view names one.
+    pub entry: Option<String>,
+    pub name: String,
+    pub picture: Option<String>,
+    pub counts: Vec<Global>,
+    /// The section set apart the right half opens.
+    pub page: Option<String>,
 }
 
 /// A number of one of the view's own maps in the heading, with the look's words and icon.
@@ -284,6 +312,24 @@ pub fn sheet(
             })
         })
         .collect();
+    let line = status.line.as_ref().map(|l| {
+        let entry = shown.view_at(&l.entry).as_str().map(str::to_string);
+        Line {
+            name: crate::chat::cut(shown.view_at(&l.name).as_str().unwrap_or_default(), 40),
+            picture: entry.as_ref().and_then(|e| l.pictures.get(e).cloned()),
+            entry,
+            counts: l
+                .counts
+                .iter()
+                .map(|g| Global {
+                    label: g.label.clone(),
+                    value: shown.view_number(&g.map, &g.key).unwrap_or(0),
+                    icon: g.icon.clone(),
+                })
+                .collect(),
+            page: l.page.clone(),
+        }
+    });
     let game = &table.info.id;
     let finished = table.finished();
     let first = status
@@ -379,6 +425,7 @@ pub fn sheet(
             round,
             phase,
             globals,
+            line,
         },
         plaques,
     }
@@ -506,6 +553,11 @@ pub const PAD: f32 = 18.0;
 /// The heading's line, and the space under it (with the divider, where the look has one).
 pub const HEADING: f32 = 34.0;
 pub const UNDER_HEADING: f32 = 10.0;
+/// The line under the heading, its icons and its type, and the room under it.
+pub const STATUS_LINE: f32 = 30.0;
+pub const UNDER_LINE: f32 = 6.0;
+const LINE_ICON: f32 = 22.0;
+const LINE_TYPE: f32 = 14.0;
 /// The space between two plaques.
 pub const GAP: f32 = 6.0;
 /// How far in from a plaque's edge its content lies, across, and between the medallion and
@@ -665,14 +717,9 @@ pub fn page_height(rows: &[Rows], compact: bool) -> f32 {
     (plaques + gaps).max(PAGE_LEAST)
 }
 
-/// How tall the whole board is at scale 1: its heading (if it has one), its tabs, its page and
-/// the frame round them.
-pub fn board_height(rows: &[Rows], heading: bool, compact: bool) -> f32 {
-    let head = if heading {
-        HEADING + UNDER_HEADING
-    } else {
-        0.0
-    };
+/// How tall the whole board is at scale 1: its heading `head` tall (`Heading::height`), its
+/// tabs, its page and the frame round them.
+pub fn board_height(rows: &[Rows], head: f32, compact: bool) -> f32 {
     2.0 * PAD + head + TABS + UNDER_TABS + page_height(rows, compact)
 }
 
@@ -864,6 +911,7 @@ struct Shape {
     seats: Vec<SeatShape>,
     globals: Vec<String>,
     heading: bool,
+    line: Option<Line>,
     timed: bool,
     fit: (u32, bool),
 }
@@ -896,6 +944,7 @@ impl Shape {
                 .map(|g| g.label.clone())
                 .collect(),
             heading: sheet.heading.any(),
+            line: sheet.heading.line.clone(),
             timed: sheet.plaques.iter().any(|p| p.timed),
             fit: ((fit.scale * 1000.0).round() as u32, fit.compact),
         }
@@ -1097,12 +1146,12 @@ fn read(
         return;
     };
     let rows: Vec<Rows> = sheet.plaques.iter().map(Rows::of).collect();
-    let heading = sheet.heading.any();
+    let head = sheet.heading.height();
     let fitted = fit(
         height,
         room(height),
-        board_height(&rows, heading, false),
-        board_height(&rows, heading, true),
+        board_height(&rows, head, false),
+        board_height(&rows, head, true),
     );
     let changes = watcher.look(watch.id(), &sheet);
     board.changes.extend(changes);
@@ -1190,19 +1239,24 @@ fn build(
     let medallion = look.medallion.as_deref().map(&mut picture);
     let medallion_glow = look.medallion_glow.as_deref().map(&mut picture);
     let mut icons: HashMap<String, Handle<Image>> = HashMap::new();
-    for file in look
-        .values
-        .iter()
-        .flat_map(|v| [&v.icon, &v.slot, &v.slot_full, &v.meter, &v.meter_fill])
-        .chain(look.globals.iter().map(|g| &g.icon))
-        .flatten()
-        .chain(look.emblems.values())
-        .chain(
-            sheet
-                .plaques
-                .iter()
-                .flat_map(|p| p.portraits.iter().map(|q| &q.picture)),
-        )
+    for file in
+        look.values
+            .iter()
+            .flat_map(|v| [&v.icon, &v.slot, &v.slot_full, &v.meter, &v.meter_fill])
+            .chain(look.globals.iter().map(|g| &g.icon))
+            .chain(
+                sheet.heading.line.iter().flat_map(|l| {
+                    std::iter::once(&l.picture).chain(l.counts.iter().map(|c| &c.icon))
+                }),
+            )
+            .flatten()
+            .chain(look.emblems.values())
+            .chain(
+                sheet
+                    .plaques
+                    .iter()
+                    .flat_map(|p| p.portraits.iter().map(|q| &q.picture)),
+            )
     {
         icons.insert(file.clone(), picture(file));
     }
@@ -1235,7 +1289,7 @@ fn build(
         }
         if sheet.heading.any() {
             let plate = plate.clone().map(|image| (image, look.heading_cut));
-            heading(b, sheet, s, plate, &face, &icon);
+            heading(b, sheet, s, plate.clone(), &face, &icon);
             b.spawn((
                 Node {
                     width: percent(100),
@@ -1271,6 +1325,9 @@ fn build(
                     ));
                 }
             });
+            if let Some(line) = &sheet.heading.line {
+                status_line(b, line, s, plate.clone(), &face, &icon);
+            }
         }
         let mut making = Making {
             s,
@@ -1416,6 +1473,182 @@ fn stand_at_foot(
 /// A page of the board: the tab it is shown under.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct PageOf(pub Tab);
+
+/// What a half of the line under the heading opens: an entry of the book, or a section it sets
+/// apart.
+#[derive(Component, Debug, Clone, PartialEq)]
+enum LineHalf {
+    Entry(String),
+    Page(String),
+}
+
+/// The line under the heading: two halves side by side on the heading's plate, the left the
+/// entry's picture and words, the right each number with its icon; a half with somewhere to go
+/// is a button that opens it.
+fn status_line(
+    b: &mut ChildSpawnerCommands,
+    line: &Line,
+    s: f32,
+    plate: Option<(Handle<Image>, [f32; 4])>,
+    face: &dyn Fn(f32) -> TextFont,
+    icon: &dyn Fn(&Option<String>) -> Option<Handle<Image>>,
+) {
+    let shadow = TextShadow {
+        offset: Vec2::splat(1.5 * s),
+        color: INK,
+    };
+    let picture = |p: &mut ChildSpawnerCommands, file: &Option<String>| {
+        if let Some(image) = icon(file) {
+            p.spawn((
+                Node {
+                    width: px(LINE_ICON * s),
+                    height: px(LINE_ICON * s),
+                    flex_shrink: 0.0,
+                    ..default()
+                },
+                ImageNode::new(image),
+                Pickable::IGNORE,
+            ));
+        }
+    };
+    let mut row = b.spawn((
+        Node {
+            height: px(STATUS_LINE * s),
+            flex_shrink: 0.0,
+            column_gap: px(8.0 * s),
+            margin: UiRect::bottom(px(UNDER_LINE * s)),
+            ..default()
+        },
+        Pickable::IGNORE,
+    ));
+    row.with_children(|row| {
+        line_half(row, line.entry.clone().map(LineHalf::Entry), s, &plate).with_children(|h| {
+            picture(h, &line.picture);
+            h.spawn((
+                Text::new(line.name.to_uppercase()),
+                face(LINE_TYPE),
+                TextColor(TITLE),
+                TextLayout::no_wrap(),
+                bevy::text::LetterSpacing::Px(HEADING_SPACING * s),
+                shadow,
+                Pickable::IGNORE,
+            ));
+        });
+        line_half(row, line.page.clone().map(LineHalf::Page), s, &plate).with_children(|h| {
+            for count in &line.counts {
+                h.spawn((
+                    Node {
+                        column_gap: px(3.0 * s),
+                        margin: UiRect::horizontal(px(3.0 * s)),
+                        align_items: AlignItems::Center,
+                        ..default()
+                    },
+                    Pickable::IGNORE,
+                ))
+                .with_children(|c| {
+                    picture(c, &count.icon);
+                    c.spawn((
+                        Text::new(count.value.to_string()),
+                        face(LINE_TYPE + 2.0),
+                        TextColor(FIGURE),
+                        shadow,
+                        Pickable::IGNORE,
+                    ));
+                });
+            }
+        });
+    });
+}
+
+/// A half of the line under the heading, on the heading's plate: a button where it leads
+/// somewhere.
+fn line_half<'a>(
+    row: &'a mut ChildSpawnerCommands,
+    to: Option<LineHalf>,
+    s: f32,
+    plate: &Option<(Handle<Image>, [f32; 4])>,
+) -> EntityCommands<'a> {
+    let mut node = row.spawn(Node {
+        flex_grow: 1.0,
+        flex_basis: px(0),
+        min_width: px(0),
+        align_items: AlignItems::Center,
+        justify_content: JustifyContent::Center,
+        column_gap: px(6.0 * s),
+        // Clear of the plate's ends, as much of them as is drawn.
+        padding: UiRect::horizontal(px(plate
+            .as_ref()
+            .map_or(10.0, |(_, cut)| (0.3 * cut[0]).max(10.0))
+            * s)),
+        overflow: Overflow::clip(),
+        ..default()
+    });
+    match plate {
+        Some((image, cut)) => {
+            node.insert(sliced(image.clone(), *cut, s, Color::WHITE));
+        }
+        None => {
+            node.insert(BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.06)));
+        }
+    }
+    match to {
+        Some(to) => {
+            node.insert((to, Button, observe(open_line_page)));
+        }
+        None => {
+            node.insert(Pickable::IGNORE);
+        }
+    }
+    node
+}
+
+/// A click on a half of the line under the heading: its page of the book, on its own beside
+/// the board, read as the player's seat would (the first seat's, for a spectator). The same
+/// click again puts it away.
+fn open_line_page(
+    activate: On<Activate>,
+    halves: Query<&LineHalf>,
+    (watch, board, library): (
+        Res<WatchStatus>,
+        Res<Board>,
+        Option<Res<crate::codex::Library>>,
+    ),
+    mut cards: ResMut<SeatCards>,
+    mut reading: ResMut<card::Reading>,
+) {
+    let (Ok(half), Some(table), Some(sheet), Some(look), Some(shown)) = (
+        halves.get(activate.entity),
+        watch.table.as_ref(),
+        board.sheet.as_ref(),
+        board.look.as_ref(),
+        watch.shown(),
+    ) else {
+        return;
+    };
+    let Some(seat) = sheet
+        .plaques
+        .iter()
+        .find(|p| p.yours)
+        .or(sheet.plaques.first())
+        .map(|p| p.seat)
+    else {
+        return;
+    };
+    let Some(book) = look
+        .card
+        .codex
+        .as_ref()
+        .and_then(|file| library.as_ref()?.of(&table.info.id, file))
+    else {
+        return;
+    };
+    let page = match half {
+        LineHalf::Entry(id) | LineHalf::Page(id) => id,
+    };
+    if let Some(place) = card::place_named(book, shown, seat, page) {
+        card::read_alone(&mut cards, &mut reading, &table.room_code, seat, place);
+    }
+}
 
 /// The board's heading: the round and the phase, and the look's globals at its right, on the
 /// look's plate where it has one.
@@ -3263,12 +3496,12 @@ mod tests {
         assert!(tall > PAGE_LEAST);
         assert!((page_height(&five, false) - tall).abs() < 1e-3);
         assert_eq!(
-            board_height(&rows, true, false),
+            board_height(&rows, HEADING + UNDER_HEADING, false),
             2.0 * PAD + HEADING + UNDER_HEADING + TABS + UNDER_TABS + page_height(&rows, false)
         );
         assert_eq!(
-            board_height(&rows, false, false),
-            board_height(&rows, true, false) - HEADING - UNDER_HEADING
+            board_height(&rows, 0.0, false),
+            board_height(&rows, HEADING + UNDER_HEADING, false) - HEADING - UNDER_HEADING
         );
     }
 
@@ -3307,11 +3540,11 @@ mod tests {
         let at = fit(
             height,
             room(height),
-            board_height(&five, true, false),
-            board_height(&five, true, true),
+            board_height(&five, HEADING + UNDER_HEADING, false),
+            board_height(&five, HEADING + UNDER_HEADING, true),
         );
         assert!(
-            board_height(&five, true, at.compact) * at.scale <= room(height),
+            board_height(&five, HEADING + UNDER_HEADING, at.compact) * at.scale <= room(height),
             "{at:?}"
         );
         assert!(
@@ -3470,6 +3703,83 @@ mod tests {
         let mut app = board_app("games = [\"g\"]");
         app.update();
         assert!(!shows(&mut app));
+    }
+
+    /// The line under the heading: the entry the view names, its name and its picture at the
+    /// left, the numbers at the right; each half opens a page, and the board is as much taller.
+    #[test]
+    fn the_line_under_the_heading_says_what_the_game_is_played_on_and_with() {
+        let look = format!(
+            "{LOOK}{}",
+            r#"
+        [status.line]
+        entry = "ground.0.id"
+        name = "ground.0.name"
+        page = "extras"
+        pictures = { meadow = "meadow.png" }
+        [[status.line.counts]]
+        map = "extra"
+        key = "beasts"
+        label = "Beasts"
+        icon = "beast.png"
+        [[status.line.counts]]
+        map = "extra"
+        key = "books"
+        label = "Books"
+        "#
+        );
+        let appearances = looks(&look);
+        let mut table = table(12);
+        let view = &mut table.state.state.ext["view"];
+        view["ground"] = serde_json::json!([{"id": "meadow", "name": "The Meadow"}]);
+        view["extra"] = serde_json::json!({"beasts": 2});
+        let sheet = sheet_of(&table, &appearances);
+        let line = sheet.heading.line.clone().expect("a line");
+        assert_eq!(
+            line,
+            Line {
+                entry: Some("meadow".into()),
+                name: "The Meadow".into(),
+                picture: Some("meadow.png".into()),
+                counts: vec![
+                    Global {
+                        label: "Beasts".into(),
+                        value: 2,
+                        icon: Some("beast.png".into()),
+                    },
+                    Global {
+                        label: "Books".into(),
+                        value: 0,
+                        icon: None,
+                    },
+                ],
+                page: Some("extras".into()),
+            },
+            "a number the view lacks is none"
+        );
+        let plain = sheet_of(&table, &looks(LOOK));
+        assert_eq!(
+            sheet.heading.height() - plain.heading.height(),
+            STATUS_LINE + UNDER_LINE
+        );
+
+        let mut app = board_app(&look);
+        {
+            let mut watch = app.world_mut().resource_mut::<WatchStatus>();
+            let view = &mut watch.table.as_mut().unwrap().state.state.ext["view"];
+            view["ground"] = serde_json::json!([{"id": "meadow", "name": "The Meadow"}]);
+        }
+        app.update();
+        let mut halves = app.world_mut().query::<&LineHalf>();
+        let mut halves: Vec<LineHalf> = halves.iter(app.world()).cloned().collect();
+        halves.sort_by_key(|h| format!("{h:?}"));
+        assert_eq!(
+            halves,
+            [
+                LineHalf::Entry("meadow".into()),
+                LineHalf::Page("extras".into())
+            ]
+        );
     }
 
     /// A player's name is cut short where it would run into the portraits, and an open seat

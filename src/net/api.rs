@@ -1583,6 +1583,19 @@ impl Position {
             .collect()
     }
 
+    /// What the view holds at a path (`ext.view.a.0.b` for `a.0.b`: a number is a place in a
+    /// list), null where it holds nothing.
+    pub fn view_at(&self, path: &str) -> &serde_json::Value {
+        path.split('.').fold(&self.ext["view"], |at, name| {
+            match (at, name.parse::<usize>()) {
+                (serde_json::Value::Array(all), Ok(i)) => {
+                    all.get(i).unwrap_or(&serde_json::Value::Null)
+                }
+                _ => &at[name],
+            }
+        })
+    }
+
     /// A number the view gives something by name, in a map of its own (`ext.view.<map>`): what
     /// a choice costs now, by its value.
     pub fn view_number(&self, map: &str, key: &str) -> Option<i64> {
