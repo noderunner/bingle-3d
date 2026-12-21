@@ -59,6 +59,7 @@ mod hand_strip;
 mod highlight;
 mod history;
 mod hud;
+mod ice;
 mod inscriptions;
 mod kept_pictures;
 mod key_bindings;
@@ -417,7 +418,12 @@ fn main() -> AppExit {
                 (last_move::LastMovePlugin, travel::TravelPlugin),
                 counts::CountsPlugin,
                 portal::PortalPlugin,
-                (toon::ToonPlugin, flame::FlamePlugin, waves::WavesPlugin),
+                (
+                    toon::ToonPlugin,
+                    flame::FlamePlugin,
+                    waves::WavesPlugin,
+                    ice::IcePlugin,
+                ),
                 rig::RigPlugin,
                 (
                     outline::OutlinePlugin,

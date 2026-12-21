@@ -3305,6 +3305,13 @@ what the rulebook has settled about it, and so on. It had listed the seat's deta
   names, marks of the rules) may be pictures of their own over it (`[[board.areas.layers]]`,
   format 53), which *Game Options* shows or hides by label, for the run: a player who knows the
   map may want it bare, and one learning it every mark.
+- **Areas that ice over** (2026-12-21): a picture board's look may say which areas ice may come
+  to and the view's badge of one iced over (`[board.areas.ice]`, format 54). Until it comes, such
+  an area has frost along the inside of its edges, its middle clear, so the board says where the
+  ice may still come with no mark of its own; under the badge, the whole of the area is ice,
+  creeping in from its rim as it comes. Which areas are iced over is the server's; how ice looks
+  is the client's (`ice.rs`, a shader of ours). A printed glyph that says the same is a layer of
+  the look's like any other, so a player may hide it and go by the ice alone.
 - **Not done**: a search over the codex; the codex anywhere but on a seat's card or that line (the action panel's
   card of words could lead to a page); a game without a status board, whose panel keeps its plain
   card; a headset, where the card is with the board on the screen across the table, unseen during

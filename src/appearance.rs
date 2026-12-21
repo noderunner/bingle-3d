@@ -319,7 +319,8 @@ use crate::net::api::SeatDef;
 /// - 52: a status board's `line` (2026-12-21): a client that reads only 51 would refuse the key.
 /// - 53: a picture board's `layers` (2026-12-21): a client that reads only 52 would refuse the
 ///   key.
-pub const FORMAT: u32 = 53;
+/// - 54: a picture board's `ice` (2026-12-21): a client that reads only 53 would refuse the key.
+pub const FORMAT: u32 = 54;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -2906,7 +2907,40 @@ pub struct AreasLook {
     /// (format 53).
     #[serde(default)]
     pub layers: Vec<AreaLayer>,
+    /// Areas that ice over (`ice.rs`, format 54): frost along the inside of the edges of those
+    /// where the ice may come, and the whole of one the view marks iced over.
+    pub ice: Option<AreaIce>,
 }
+
+/// Where a picture board's areas ice over (`AreasLook::ice`). Which areas are iced over is the
+/// server's (a badge of the view's); how ice looks is this client's (Bingle's ADR 0124).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AreaIce {
+    /// The view's badge of an area iced over: the whole of it is ice while the view marks it,
+    /// creeping in from its edges as it comes.
+    pub badge: String,
+    /// The areas the ice may still come to, by position: frost along the inside of their edges
+    /// until it does, the rest of them clear.
+    #[serde(default)]
+    pub areas: Vec<String>,
+    /// How far in from an area's outline its frost reaches, in the canvas's units: [`RIM`]
+    /// metres as the picture lies where it does not say, and at most [`RIM_MOST`].
+    pub rim: Option<f32>,
+}
+
+impl AreaIce {
+    /// How far in the frost reaches, in metres on the table, for a picture `scale` metres to a
+    /// unit of its canvas: what the look says, else [`RIM`].
+    pub fn rim_metres(&self, scale: f32) -> f32 {
+        self.rim.map_or(RIM, |r| r * scale)
+    }
+}
+
+/// How far in from an area's outline its frost reaches where the look does not say, and the
+/// most it may, in metres on the table (`AreaIce::rim`): a rim, not the area.
+pub const RIM: f32 = 0.008;
+pub const RIM_MOST: f32 = 0.03;
 
 /// A picture over a picture board's (`AreasLook::layers`): what it lays over the map (the
 /// areas' names, say), which the player may hide.
@@ -3308,6 +3342,9 @@ fn areas_problems(board: &BoardLook, materials: &BTreeMap<String, MaterialSpec>)
             Some(_) => {}
         }
     }
+    if let Some(ice) = &areas.ice {
+        out.extend(ice_problems(ice, areas));
+    }
     let [wide, deep] = areas.size;
     let [across, down] = areas.canvas;
     let sized = AREA_SIZES.contains(&wide) && AREA_SIZES.contains(&deep);
@@ -3370,6 +3407,30 @@ fn areas_problems(board: &BoardLook, materials: &BTreeMap<String, MaterialSpec>)
             && !materials.contains_key(name)
         {
             out.push(format!("area {id}: no material {name}"));
+        }
+    }
+    out
+}
+
+/// What is wrong with where a picture board's areas ice over: a badge, areas it has, and a rim
+/// of a width.
+fn ice_problems(ice: &AreaIce, areas: &AreasLook) -> Vec<String> {
+    let mut out = Vec::new();
+    if ice.badge.trim().is_empty() {
+        out.push("board: ice with no badge".into());
+    }
+    for id in &ice.areas {
+        if !areas.at.contains_key(id) {
+            out.push(format!("board: ice may come to {id}, which has no area"));
+        }
+    }
+    if let Some(rim) = ice.rim {
+        let scale = areas.size[0] / areas.canvas[0];
+        let metres = rim * scale;
+        if !(rim > 0.0 && metres.is_finite() && metres <= RIM_MOST) {
+            out.push(format!(
+                "board: ice's rim above nothing and at most {RIM_MOST} metres as the picture lies"
+            ));
         }
     }
     out
@@ -4400,6 +4461,56 @@ mod tests {
                 "{wrong}"
             );
         }
+    }
+
+    #[test]
+    fn a_picture_boards_areas_may_ice_over_where_the_look_says_and_by_a_badge_of_the_view() {
+        let unsaid = Appearance::parse(crate::areas::MADE_UP).unwrap();
+        assert_eq!(unsaid.board.areas().unwrap().ice, None);
+        let iced = |said: &str| {
+            Appearance::parse(&crate::areas::MADE_UP.replace(
+                "[board.areas.at.hook]",
+                &format!("[board.areas.ice]\n{said}\n\n[board.areas.at.hook]"),
+            ))
+            .unwrap()
+        };
+        let look = iced("badge = \"frozen\"\nareas = [\"hook\", \"isles\"]");
+        assert!(look.problems().is_empty(), "{:?}", look.problems());
+        let ice = look.board.areas().unwrap().ice.clone().unwrap();
+        assert_eq!((ice.badge.as_str(), ice.areas.len()), ("frozen", 2));
+        // The made-up picture lies 0.8 m across a canvas 8 wide: 0.1 m to a unit.
+        assert_eq!(ice.rim_metres(0.1), RIM);
+        let rimmed = iced("badge = \"frozen\"\nrim = 0.12");
+        assert!(rimmed.problems().is_empty(), "{:?}", rimmed.problems());
+        let ice = rimmed.board.areas().unwrap().ice.clone().unwrap();
+        assert!((ice.rim_metres(0.1) - 0.012).abs() < 1e-7);
+        assert!(ice.areas.is_empty(), "only those the view marks");
+        // A badge, areas it has, a rim above nothing and at most RIM_MOST.
+        assert_eq!(
+            iced("badge = \" \"\nareas = [\"hook\", \"shoal\"]").problems(),
+            [
+                "board: ice with no badge".to_string(),
+                "board: ice may come to shoal, which has no area".to_string()
+            ]
+        );
+        for wrong in ["0", "-0.1", "0.31"] {
+            assert_eq!(
+                iced(&format!("badge = \"frozen\"\nrim = {wrong}")).problems(),
+                [format!(
+                    "board: ice's rim above nothing and at most {RIM_MOST} metres as the \
+                     picture lies"
+                )],
+                "{wrong}"
+            );
+        }
+        // A key it has not is refused, as anywhere in the file.
+        assert!(
+            Appearance::parse(&crate::areas::MADE_UP.replace(
+                "[board.areas.at.hook]",
+                "[board.areas.ice]\nbadge = \"frozen\"\ncolor = \"blue\"\n\n[board.areas.at.hook]",
+            ))
+            .is_err()
+        );
     }
 
     #[test]
