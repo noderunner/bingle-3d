@@ -728,6 +728,7 @@ mod tests {
             }))
             .unwrap(),
             bots: vec![],
+            factions: Default::default(),
         });
         table.set_moves(listed());
         watch.table = Some(table);

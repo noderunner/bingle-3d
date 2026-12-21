@@ -701,6 +701,7 @@ mod tests {
                 ..Default::default()
             },
             bots: vec![],
+            factions: Default::default(),
         })
     }
 

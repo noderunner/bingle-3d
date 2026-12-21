@@ -202,9 +202,19 @@ README, this plan, `.gitignore`.
 - A new game set up by the player (*New game…* on a game, or `--new-game GAME`): the player's
   seat, a person (an open seat) or one of `GET /api/bots` in each other seat (`seat`,
   `seat_bots`), and the time: no clock, a game clock (`clock_seconds`,
-  `clock_increment_seconds`) or a time a move (`move_time_seconds`), from a few presets, since
-  there is no text entry yet. The game's own setup choices (`options`) are left out: Hex has
-  none, and the kinds there are belong to other games.
+  `clock_increment_seconds`) or a time a move (`move_time_seconds`), from a few presets.
+- The form has every choice the web page's has (2026-12-21, `new_game.rs`; the rules of what can
+  be picked with what are `setup_picks.rs`, which draws nothing). It names no game: what a game
+  offers is its `setup-catalog` (tabs, items, presets, swaps) and its kept setups are
+  `/api/setup-profiles`, both by family. The picks are sent as `options`. Besides: *You too* (a
+  seat more for this player), real time and its warnings, a start at a set time, who can find it,
+  and the host's start.
+- *All bots, to watch* seats a bot in every seat, at any size of table, and this client watches
+  (`POST /api/bot-matches` with `bots` and `options`, API 1.50). A match of two is still asked for
+  as `bot_a` and `bot_b`, which every server reads.
+- Where a table is set up with more factions than seats, the lobby offers a player those nobody
+  holds (*Be …*, `POST …/seat-faction`). That changes the game's id and start, so a `state` event
+  whose reason is `faction` opens the game again.
 - Clocks: each seat's time is beside it on the panel. The time of the seat on impulse is
   `impulse_deadline` less `server_time`, so this machine's clock does not matter, and is counted
   down between reports; a game clock's other seats show what they have left. Under 10 s it turns
@@ -927,7 +937,8 @@ The first hand-made look, Hex's, and the pipeline that makes it, so that more ca
   and *Tutorial* when a member has one; `version` and `tutorials` are API 1.6's, so no new
   schema) and how many play it ("2–4 players", every member counted). A card opens the game's
   setup in place of the cards (*← All games* returns): a larger picture, the members as chips,
-  the description, and *Play a bot*, *New game…*, *Watch two bots* and *Find games* (which shows
+  the description, and *Play a bot*, *New game…*, *Watch two bots* (*Watch bots…*
+  at a larger table: the form, with a bot in every seat) and *Find games* (which shows
   *Active* filtered to the game).
 - *Active* lists every unfinished game the server lists, with a line under each (`2 seats · Black`:
   the seats, and the color of the seat to move, or `2 seats · 1 free` while waiting). A game the

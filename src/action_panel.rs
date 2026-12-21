@@ -1730,6 +1730,7 @@ mod tests {
             )
             .unwrap(),
             bots: vec![],
+            factions: Default::default(),
         })
     }
 

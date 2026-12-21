@@ -88,6 +88,7 @@ mod tests {
             game: Default::default(),
             state,
             bots: vec![],
+            factions: Default::default(),
         });
         let mut watch = WatchStatus::default();
         watch.table = Some(table);

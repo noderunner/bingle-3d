@@ -57,6 +57,25 @@ pub fn offers(table: &Table) -> Option<Offers> {
     if !table.in_lobby() {
         return None;
     }
+    // Each faction a seat could be instead: none that somebody holds.
+    let factions = |seat: u32, label: &str, own: bool| -> Vec<(String, LobbyCall)> {
+        let held = |name: &str| {
+            let mut seats = table.info.seats.iter();
+            seats.any(|d| d.label == name && !(table.is_open(d.seat) || own && d.seat == seat))
+        };
+        let choices = &table.factions.choices;
+        if !choices.iter().any(|(_, name)| name == label) {
+            return vec![];
+        }
+        choices
+            .iter()
+            .filter(|(_, name)| name != label && !held(name))
+            .map(|(id, name)| {
+                let faction = id.clone();
+                (format!("Be {name}"), LobbyCall::Faction { seat, faction })
+            })
+            .collect()
+    };
     let hosting = table.hosting();
     let mine = table.yours().map(|s| s.seat);
     let mut seats = Vec::new();
@@ -86,10 +105,14 @@ pub fn offers(table: &Table) -> Option<Offers> {
                     },
                 ));
             }
+            calls.extend(factions(seat, &def.label, false));
         } else {
             label = format!("{}: {}", def.label, table.player(seat));
             if hosting && Some(seat) != mine {
                 calls.push(("Remove".to_string(), LobbyCall::Remove(seat)));
+            }
+            if Some(seat) == mine && table.factions.own {
+                calls.extend(factions(seat, &def.label, true));
             }
         }
         if !calls.is_empty() {
@@ -263,7 +286,32 @@ mod tests {
                 id: "mcts".into(),
                 label: "MCTS".into(),
             }],
+            factions: Default::default(),
         })
+    }
+
+    #[test]
+    fn a_seat_can_be_any_faction_nobody_holds_and_ones_own_where_the_players_choose() {
+        let seats = vec![seat(1, "Ana", "", true), seat(2, "Ben", "", false)];
+        let mut t = table(true, 1, seats);
+        let named = |n: u32| (format!("f{n}"), format!("Seat {n}"));
+        t.factions.choices = vec![named(1), named(2), named(3), named(4)];
+        let be = |o: &Offers, seat: u32| -> Vec<String> {
+            let calls = calls(o, seat).into_iter();
+            calls
+                .filter_map(|c| match c {
+                    LobbyCall::Faction { faction, .. } => Some(faction),
+                    _ => None,
+                })
+                .collect()
+        };
+        let o = offers(&t).unwrap();
+        assert_eq!(be(&o, 3), ["f4"], "the open seat");
+        assert_eq!(be(&o, 1), [""; 0], "not this client's own");
+        t.factions.own = true;
+        let o = offers(&t).unwrap();
+        assert_eq!(be(&o, 1), ["f3", "f4"], "it trades with an open seat");
+        assert_eq!(be(&o, 2), [""; 0], "nor anybody else's");
     }
 
     fn calls(offers: &Offers, seat: u32) -> Vec<LobbyCall> {

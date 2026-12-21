@@ -425,7 +425,7 @@ fn rebuild(
                 }
                 None => {
                     let what = match &watching.target {
-                        Some(Target::Bots { .. }) => "Starting a game between two bots…",
+                        Some(Target::Bots { .. }) => "Starting a game between bots…",
                         Some(Target::AgainstBots { .. }) => "Starting a game against the bots…",
                         Some(Target::Host { .. } | Target::Start(_)) => "Starting a game…",
                         Some(Target::Join(_)) => "Joining the game…",
@@ -2112,6 +2112,7 @@ mod tests {
             )
             .unwrap(),
             bots: vec![],
+            factions: Default::default(),
         });
         let shown = |table: &crate::table::Table, seat: u32| {
             counts(&table.info.id, &table.state.state, &appearances, seat)
@@ -2196,6 +2197,7 @@ mod tests {
             )
             .unwrap(),
             bots: vec![],
+            factions: Default::default(),
         });
         let lines = details(&table, 1);
         assert_eq!(
@@ -2240,6 +2242,7 @@ mod tests {
             )
             .unwrap(),
             bots: vec![],
+            factions: Default::default(),
         });
         assert_eq!(details(&table, 1).len(), 1, "only the seat is a line");
         let card = card_details(&table, 1);
@@ -2361,6 +2364,7 @@ mod tests {
             )
             .unwrap(),
             bots: vec![],
+            factions: Default::default(),
         });
         // Each kind the view counts, in its order, in its color's paint: the look's, or the
         // standard one. A row with no count is left out.
@@ -2402,6 +2406,7 @@ mod tests {
             state: serde_json::from_str(r#"{"state":{"cells":{}},"status":"active","move_seq":0}"#)
                 .unwrap(),
             bots: vec![],
+            factions: Default::default(),
         });
         let red = Color::srgb(0.6, 0.2, 0.1);
         let yellow = Color::srgb(0.7, 0.5, 0.2);
@@ -2473,6 +2478,7 @@ mod tests {
             ))
             .unwrap(),
             bots: vec![],
+            factions: Default::default(),
         })
     }
 
@@ -2647,6 +2653,7 @@ mod tests {
             )
             .unwrap(),
             bots: vec![],
+            factions: Default::default(),
         });
         let words = |look: &str| -> Vec<String> {
             let appearances =

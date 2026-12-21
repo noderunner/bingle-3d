@@ -1303,6 +1303,7 @@ pub(super) mod tests {
                 )
                 .unwrap(),
                 bots: Vec::new(),
+                factions: Default::default(),
             });
             table.state.state.ext = json!({ "view": view });
             Made {

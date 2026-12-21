@@ -957,12 +957,208 @@ pub struct BotInfo {
     pub label: String,
 }
 
-/// `POST /api/bot-matches`' body. `delay_ms` is left to the server's default.
+/// `POST /api/bot-matches`' body. A game of two seats names its bots in `bot_a` and `bot_b`,
+/// which every server reads; a larger one names one for each seat in `bots` (API 1.50).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct BotMatchRequest {
     pub game_def_id: String,
-    pub bot_a: String,
-    pub bot_b: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bot_a: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bot_b: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub bots: Vec<String>,
+    /// The game's setup choices, as [`CreateGameRequest::options`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub options: Option<serde_json::Value>,
+    /// The pause between moves (the server's default, when left out).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delay_ms: Option<u32>,
+}
+
+impl BotMatchRequest {
+    /// A match of `bots`, one for each seat in order.
+    pub fn new(game_def_id: &str, bots: Vec<String>) -> Self {
+        let mut request = BotMatchRequest {
+            game_def_id: game_def_id.to_string(),
+            bot_a: None,
+            bot_b: None,
+            bots,
+            options: None,
+            delay_ms: None,
+        };
+        if let [a, b] = request.bots.as_slice() {
+            (request.bot_a, request.bot_b) = (Some(a.clone()), Some(b.clone()));
+            request.bots.clear();
+        }
+        request
+    }
+}
+
+/// What `GET /api/game-defs/{id}` says of setting the game up, beside [`GameInfo`].
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct SetupDef {
+    /// The game this is a layout of: what saved setups are kept under.
+    #[serde(default)]
+    pub family: String,
+    /// The game has a catalogue of what a table can be set up with ([`SetupCatalog`]).
+    #[serde(default)]
+    pub setup_catalog: bool,
+    /// The minutes the game suggests for a clock.
+    #[serde(default)]
+    pub default_clock_minutes: u64,
+    #[serde(default)]
+    pub params: SetupParams,
+}
+
+/// Of a game's parameters, those its lobby goes by.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct SetupParams {
+    /// More factions than the table has seats: its players choose among them.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub faction_pool: Vec<String>,
+}
+
+/// `GET /api/game-defs/{id}/setup-catalog`: what a table of the game can be set up with.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct SetupCatalog {
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub tabs: Vec<SetupTab>,
+    /// Ready-made tables.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub presets: Vec<SetupPreset>,
+    /// The option that puts one thing in another's place.
+    #[serde(default)]
+    pub swaps: Option<SetupSwaps>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct SetupTab {
+    pub id: String,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub items: Vec<SetupItem>,
+}
+
+/// One thing a table can have. It is chosen by its `option`: a list that holds `value`, or
+/// true where it has none.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct SetupItem {
+    pub id: String,
+    /// `faction` for what sits in a seat.
+    #[serde(default)]
+    pub kind: String,
+    pub name: String,
+    pub option: String,
+    #[serde(default)]
+    pub value: String,
+    /// The heading it stands under.
+    #[serde(default)]
+    pub group: String,
+    /// It counts toward the number recommended, and a shuffle may deal it.
+    #[serde(default)]
+    pub budget: bool,
+    #[serde(default)]
+    pub color: String,
+    #[serde(default)]
+    pub text: String,
+    #[serde(default)]
+    pub ability: String,
+    /// What it takes to have it, in words.
+    #[serde(default)]
+    pub how: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct SetupPreset {
+    pub id: String,
+    pub name: String,
+    pub game_def_id: String,
+    #[serde(default)]
+    pub options: serde_json::Value,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct SetupSwaps {
+    /// The option's name.
+    pub id: String,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub slots: Vec<SwapSlot>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub choices: Vec<SwapChoice>,
+}
+
+/// What can be replaced: `id` is the faction it belongs to.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct SwapSlot {
+    pub id: String,
+    pub label: String,
+    #[serde(default)]
+    pub recommended: String,
+    #[serde(default)]
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct SwapChoice {
+    pub id: String,
+    pub label: String,
+    #[serde(default)]
+    pub text: String,
+}
+
+/// `GET /api/setup-profiles`: the setups saved for a family of games, the caller's first.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct SetupProfiles {
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub profiles: Vec<SetupProfile>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct SetupProfile {
+    pub id: i64,
+    pub name: String,
+    #[serde(default)]
+    pub owner: String,
+    #[serde(default)]
+    pub mine: bool,
+    #[serde(default)]
+    pub shared: bool,
+    pub game_def_id: String,
+    #[serde(default)]
+    pub options: serde_json::Value,
+}
+
+/// `POST /api/setup-profiles`' body: an account saves a setup, in place of its own of the name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SaveSetupRequest {
+    pub name: String,
+    pub game_def_id: String,
+    pub options: serde_json::Value,
+    pub shared: bool,
+}
+
+/// How long nothing may happen in a game played in real time before its player is warned, and
+/// before the others may give the seat to a bot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct RealTime {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub first_warning_seconds: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub second_warning_seconds: Option<u64>,
+}
+
+/// A game set up for later: at a time, or at whichever of several suits those invited. The
+/// times are a clock's on a wall in `zone` (Bingle's ADR 0171).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct Schedule {
+    pub zone: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub local_at: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub local_slots: Vec<String>,
+    pub invite: Vec<String>,
 }
 
 /// `POST /api/bot-matches`' answer.
@@ -1092,6 +1288,19 @@ pub struct CreateGameRequest {
     /// keeps the game waiting for its creator's start, and invites them.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub reserved_seats: BTreeMap<String, String>,
+    /// More seats the creator plays.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub also_seats: Vec<u32>,
+    /// Left out of every list of games.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub invite_only: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub real_time: Option<RealTime>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub schedule: Option<Schedule>,
+    /// The game's own setup choices, by option.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub options: Option<serde_json::Value>,
 }
 
 impl CreateGameRequest {
@@ -1108,6 +1317,11 @@ impl CreateGameRequest {
             move_time_seconds: None,
             lobby: false,
             reserved_seats: BTreeMap::new(),
+            also_seats: Vec::new(),
+            invite_only: false,
+            real_time: None,
+            schedule: None,
+            options: None,
         }
     }
 }
@@ -1149,6 +1363,14 @@ pub struct AddBotRequest {
     /// The open seat it takes (the lowest, when left out).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub seat: Option<u32>,
+}
+
+/// `POST /api/games/{code}/seat-faction`'s body: who a seat of a game not yet started is.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SeatFactionRequest {
+    pub player_name: String,
+    pub seat: u32,
+    pub faction: String,
 }
 
 /// `POST /api/games/{code}/bots`' answer. Who sits where arrives on the socket.
@@ -3118,11 +3340,7 @@ mod tests {
         }
         sends(
             "POST /api/bot-matches",
-            json(BotMatchRequest {
-                game_def_id: "g".into(),
-                bot_a: "a".into(),
-                bot_b: "b".into(),
-            }),
+            json(BotMatchRequest::new("g", vec!["a".into(), "b".into()])),
         );
         sends(
             "POST /api/games",

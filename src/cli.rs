@@ -9,7 +9,7 @@ Options:
   --server URL       the Bingle server for this run, in place of the configured one
                      (localhost:8080, https://games.example.com)
   --watch ROOM       watch the game in this room, once connected
-  --watch-bots GAME  start a game between two of the server's bots and watch it
+  --watch-bots GAME  start a game with one of the server's bots in every seat and watch it
                      (GAME is a game definition's id, such as one the panel lists)
   --play-bot GAME    start a game against the server's bots and play the first seat
   --host GAME        start a game, play the first seat and wait for people to join it
