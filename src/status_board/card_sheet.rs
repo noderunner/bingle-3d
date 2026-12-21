@@ -82,6 +82,7 @@ pub enum Body {
     Tasks(Vec<Task>),
     Held(Vec<Held>),
     Links(Vec<Link>),
+    Writs(Vec<Writ>),
 }
 
 impl Body {
@@ -93,8 +94,16 @@ impl Body {
             Body::Tasks(all) => all.is_empty(),
             Body::Held(all) => all.is_empty(),
             Body::Links(all) => all.is_empty(),
+            Body::Writs(all) => all.is_empty(),
         }
     }
+}
+
+/// Words written on the card as they are, and the picture that follows them, if any.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Writ {
+    pub words: String,
+    pub picture: Option<Picture>,
 }
 
 /// An ability in full: its name, when it can be used and what it does, and what the position
@@ -456,7 +465,7 @@ impl<'a> Reader<'a> {
             match card.parts.last_mut().map(|p| &mut p.body) {
                 Some(Body::Links(links)) => links.extend(on),
                 _ => card.parts.push(Part {
-                    title: "More".into(),
+                    title: String::new(),
                     tally: None,
                     body: Body::Links(on),
                 }),
@@ -536,6 +545,7 @@ impl<'a> Reader<'a> {
             Show::Tasks => Body::Tasks(items().map(|i| self.task(seat, folio, &i)).collect()),
             Show::Held => Body::Held(self.held(seat, &section.detail)),
             Show::Links => Body::Links(items().map(|i| self.link(seat, section, &i)).collect()),
+            Show::Words => Body::Writs(items().filter_map(|i| self.writ(&i)).collect()),
             Show::Unknown => return None,
         };
         if body.is_empty() {
@@ -572,6 +582,17 @@ impl<'a> Reader<'a> {
             words: i.entry.words.first().cloned().unwrap_or_default(),
             note: said(i.live, section.note()),
         }
+    }
+
+    /// An entry's first paragraph, and the look's picture for it; none where it has no words.
+    fn writ(&self, i: &Item) -> Option<Writ> {
+        let words = i.entry.words.first().filter(|w| !w.is_empty())?.clone();
+        let picture = self
+            .look
+            .card
+            .picture(i.id.folio.as_deref(), &i.id.entry)
+            .map(|file| Picture::Emblem(file.clone()));
+        Some(Writ { words, picture })
     }
 
     fn tile(&self, seat: u32, i: &Item) -> Tile {
@@ -1336,6 +1357,50 @@ pub(super) mod tests {
             folio: folio.map(str::to_string),
             entry: id.into(),
         })
+    }
+
+    /// A section of words is written on the card: each entry's first paragraph, and the look's
+    /// picture for it after it (none where the look gives none). The ways on to the pages set
+    /// apart that follow it are set off by a rule with no title.
+    #[test]
+    fn words_are_written_on_the_card_and_what_follows_them_has_no_title() {
+        let mut made = made();
+        let red = made.book.folios.get_mut("red").unwrap();
+        red.sections.push(codex::Section {
+            id: "setup".into(),
+            title: "Setup".into(),
+            show: codex::Show::Words,
+            entries: vec!["start".into(), "flame".into()],
+            ..codex::Section::default()
+        });
+        let card = made.reader(true).card(&made.plaque(1));
+        let titles: Vec<&str> = card.parts.iter().map(|p| p.title.as_str()).collect();
+        assert_eq!(
+            titles,
+            [
+                "Ability", "Pieces", "Books", "Tasks", "Held", "More", "Setup", ""
+            ]
+        );
+        let Body::Writs(writs) = &card.parts[6].body else {
+            panic!("{:?}", card.parts[6].body);
+        };
+        assert_eq!(
+            writs,
+            &[
+                Writ {
+                    words: "With a match.".into(),
+                    picture: None
+                },
+                Writ {
+                    words: "Burns.".into(),
+                    picture: Some(Picture::Emblem("flame.png".into()))
+                },
+            ]
+        );
+        let Body::Links(on) = &card.parts[7].body else {
+            panic!("{:?}", card.parts[7].body);
+        };
+        assert_eq!(on.first().map(|l| l.name.as_str()), Some("For sale"));
     }
 
     /// The first page: each section the position or the book fills, in the book's order, with
