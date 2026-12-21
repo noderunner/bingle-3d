@@ -719,7 +719,9 @@ A game's own rules and its players' words keep their terms.
   two areas is (`[board.areas] line`, format 45, in the canvas's units: the last move's band lies
   on it, as wide), and pictures over the picture (`[[board.areas.layers]]`, format 53: its names,
   its marks, each a material of the look's, see-through where its picture is, never picked,
-  shown or hidden by label from *Game Options*, `board::LayerOf`); and the pieces at one
+  shown or hidden by label from *Game Options*, `board::LayerOf`), and areas that ice over
+  (`[board.areas.ice]`, format 54, `ice.rs`: the view's badge that ices an area over, and the
+  areas frosted along their rims until it does); and the pieces at one
   position side by side in place of a stack (`[board] gather = "crowd"`, `crowd_least`, format 8;
   `BoardLook::crowd`, `crowd.rs`); and a board of words before each seat (`[seat_boards]`,
   format 9; `seat_boards.rs`); and a status board of the seats (`[status]`, format 46;
@@ -1195,6 +1197,17 @@ A game's own rules and its players' words keep their terms.
   black as far out as the waves reach). A `StandardMaterial` lit as any other, extended by a
   shader of our own (`src/waves/waves.wesl`) that lightens it towards a pale foam along slow,
   narrow crests coming in towards the shore. Not with `shading` or `opacity`.
+- `src/ice.rs`: a picture board's areas icing over (`[board.areas.ice]`, format 54): a sheet of
+  ice over each polygon of an area the look says the ice may come to, frost along the inside of
+  its edges, and over each the view marks with the look's badge, ice over the whole of it, which
+  creeps in from the rim as the badge comes (`CREEP`; on a board just built, as the position has
+  it) and back out as it goes. Drawn by a shader of our own (`src/ice/ice.wesl`, a
+  `StandardMaterial` extended), told how far each point lies from the outline by a picture of the
+  distances made once a sheet (`field`, a Euclidean distance transform) and how far in the ice
+  reaches now (`Ice::reach`). It lies just over what the area shows, under the last move's line,
+  and is sorted a metre back among see-through things (`SORTED_BACK`), so the picture's layers
+  (its names, its marks) are always over it; it leaves the picture's ink between areas clear, and
+  is never picked. `field`, `reach` and `Sheet` have no Bevy systems in them.
 - `src/rig.rs`: a piece with a skeleton (`clips` in a look; the model's contract is
   `assets-src/README.md`, *A rigged piece*). **Built by hand, not by spawning the file's
   scene**: a kind is registered by its mesh (`Rigs::register`, in `board::Tools::piece_kit`),

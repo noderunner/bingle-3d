@@ -12621,6 +12621,84 @@ wood = "contrast"
             );
         }
 
+        /// Where the look says ice may come, an area's sheet of ice is frost along its rim; the
+        /// view's badge ices it over whole, creeping in from the rim once the board is built,
+        /// and its going takes it back out to the rim. An area the look leaves out has ice only
+        /// while the view marks it.
+        #[test]
+        fn an_area_ices_over_by_the_views_badge_and_is_frost_along_its_rim_until_then() {
+            use crate::ice::{CREEP, IceMaterial, Sheet};
+            let mut map = app();
+            crate::ice::draw_in_test(&mut map);
+            let iced = areas::MADE_UP.replace(
+                "[board.areas.at.hook]",
+                "[board.areas.ice]\nbadge = \"frozen\"\nareas = [\"hook\"]\n\n[board.areas.at.hook]",
+            );
+            let look = Appearance::parse(&iced).unwrap();
+            assert!(look.problems().is_empty(), "{:?}", look.problems());
+            map.insert_resource(Appearances(vec![look]));
+            let mut table = map_table(&["hook", "isles"], &[]);
+            table.state.state.ext = serde_json::json!({"view": {"badges": {"isles": ["frozen"]}}});
+            map.world_mut().resource_mut::<WatchStatus>().table = Some(table);
+            map.update();
+            map.update();
+            let sheets = |app: &mut App| {
+                let mut q = app
+                    .world_mut()
+                    .query::<(&Name, &Sheet, &MeshMaterial3d<IceMaterial>, &Pickable)>();
+                let materials = app.world().resource::<Assets<IceMaterial>>();
+                let mut out: Vec<(String, f32, f32, bool)> = q
+                    .iter(app.world())
+                    .map(|(name, s, m, pick)| {
+                        let reach = materials.get(&m.0).unwrap().extension.reach;
+                        let spot = name.as_str().trim_start_matches("Ice ").to_string();
+                        (spot, s.to, reach.w, *pick == Pickable::IGNORE)
+                    })
+                    .collect();
+                out.sort_by(|a, b| a.0.cmp(&b.0).then(a.2.total_cmp(&b.2)));
+                out
+            };
+            let s = |spot: &str, to: f32, now: f32| (spot.to_string(), to, now, true);
+            // The hook's rim frosted, the isles' two polygons iced over whole as the board is
+            // built: no creeping.
+            assert_eq!(
+                sheets(&mut map),
+                [
+                    s("hook", 0.0, 0.0),
+                    s("isles", 1.0, 1.0),
+                    s("isles", 1.0, 1.0)
+                ]
+            );
+            // The hook ices over and the isles thaw: each creeps from where it was.
+            map.world_mut()
+                .resource_mut::<WatchStatus>()
+                .table
+                .as_mut()
+                .unwrap()
+                .state
+                .state
+                .ext = serde_json::json!({"view": {"badges": {"hook": ["frozen"]}}});
+            map.update();
+            let now = sheets(&mut map);
+            assert_eq!(
+                now.len(),
+                1,
+                "the isles have no ice the look gives them: {now:?}"
+            );
+            assert_eq!((now[0].0.as_str(), now[0].1), ("hook", 1.0));
+            assert!(now[0].2 < 0.5, "it has only begun: {now:?}");
+            let mut q = map.world_mut().query::<&mut Sheet>();
+            for mut sheet in q.iter_mut(map.world_mut()) {
+                sheet.hurry(CREEP);
+            }
+            map.update();
+            assert_eq!(sheets(&mut map), [s("hook", 1.0, 1.0)]);
+            // Another watch takes it all away.
+            map.world_mut().resource_mut::<WatchStatus>().table = None;
+            map.update();
+            assert!(sheets(&mut map).is_empty());
+        }
+
         #[test]
         fn a_mark_is_a_dot_of_its_own_material_and_may_have_a_ring() {
             let named = |app: &mut App| {
