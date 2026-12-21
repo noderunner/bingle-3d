@@ -567,7 +567,6 @@ struct Paints {
 struct Kit<'w> {
     meshes: ResMut<'w, Assets<Mesh>>,
     materials: ResMut<'w, Assets<HudMaterial>>,
-    standard: ResMut<'w, Assets<StandardMaterial>>,
     images: ResMut<'w, Assets<Image>>,
     inscriptions: ResMut<'w, Inscriptions>,
     paints: Option<ResMut<'w, Paints>>,
@@ -618,14 +617,7 @@ impl Kit<'_> {
         let material = match self.paints().words.get(&inscription) {
             Some(kept) => kept.clone(),
             None => {
-                let written =
-                    self.inscriptions
-                        .material(&inscription, &mut self.images, &mut self.standard);
-                let picture = self
-                    .standard
-                    .get(&written)
-                    .and_then(|m| m.base_color_texture.clone())
-                    .unwrap_or_default();
+                let picture = self.inscriptions.picture(&inscription, &mut self.images);
                 let made = self.materials.add(HudMaterial {
                     color: LinearRgba::from(INK).to_vec4(),
                     picture,

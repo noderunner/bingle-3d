@@ -5895,7 +5895,7 @@ fn show_captives(
 struct Writing<'w> {
     inscriptions: ResMut<'w, crate::inscriptions::Inscriptions>,
     images: ResMut<'w, Assets<Image>>,
-    materials: ResMut<'w, Assets<StandardMaterial>>,
+    materials: ResMut<'w, Assets<crate::inscriptions::WordsMaterial>>,
     meshes: ResMut<'w, Assets<Mesh>>,
 }
 
@@ -5904,9 +5904,11 @@ struct Writing<'w> {
 const WORDS_LIFT: f32 = 0.0002;
 
 /// How many pixels across the words of a place or a tablet are written in: small on the
-/// table, where they are small, and large where they are looked at.
-const WORDS_ON_TABLE: u32 = 256;
-const WORDS_LOOKED_AT: u32 = 768;
+/// table, where they are small, and large where they are looked at: a slab spread over a window
+/// 2160 pixels tall shows a tablet's face about 500 across, and the words are shown from a
+/// picture larger than they are seen (`inscriptions::WordsMaterial`).
+const WORDS_ON_TABLE: u32 = 384;
+const WORDS_LOOKED_AT: u32 = 1280;
 
 impl Writing<'_> {
     /// Words lying flat on what `parent` is, at height `y` of its model, in the room `room`
@@ -10527,6 +10529,7 @@ mod tests {
             app.add_plugins((MinimalPlugins, AssetPlugin::default(), BoardPlugin))
                 .init_asset::<Mesh>()
                 .init_asset::<StandardMaterial>()
+                .init_asset::<crate::inscriptions::WordsMaterial>()
                 .init_asset::<Image>()
                 .init_resource::<Appearances>()
                 .init_resource::<WatchStatus>()

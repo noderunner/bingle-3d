@@ -3168,9 +3168,8 @@ it did. For a game whose look has a status board, it stands aside while the game
   (`action_panel/plaque.rs`): a problem with the move, what is asked, the move so far, what an
   action chosen asks next. A look may draw it in its own art (`plaque`, cut in nine, and
   `back`, format 49), else it is a plain dark box.
-- **Another seat's turn is said too**, on the same plaque, quieter (dimmer and colder, the
-  seat's dot in its paint before its label): the bar is where the eye goes for what the game
-  waits on. A spectator has the plaque alone at the bottom.
+- ~~**Another seat's turn is said too**, on the same plaque, quieter~~ (changed 2026-12-21,
+  below): the plaque over the bar is the player's alone.
 - **The card comes back outside play**: while the game opens, in its lobby (its seats and
   bots), at its end (the result, and *Play again*, *New game* or *Watch another*) and when the
   server cannot be reached (only the way back): none of those has another home, and none is
@@ -3248,6 +3247,25 @@ Pictures of a game of five seats with a status board and an action bar, at 1280�
   move being built, everything chosen so far and how to go on, which took three lines and more
   over the bar and said again what the seat's banner over the table was saying at that moment,
   so there whose turn it is is enough. The player's own turn reads as it did.
+- **What another seat is asked is its banner's, not the plaque's** (2026-12-21, asked for by
+  the maintainer). The plaque over the action bar said, quieter, what each other seat was asked
+  ("● West is asked: “Choose a stone to give up.”"), and a player read it as being
+  asked themselves: only what concerns the player stands over their bar now. The same words,
+  quoted after "is asked:", go on the seat's banner at the top of the window
+  (`banners::Says::Asked`), with its turn's and again whenever the server asks it something
+  else; a selection it then makes takes them off (they are answered) and says what it did. The
+  banner fades as banners do, so a long wait is shown by the status board's running light
+  round the seat on impulse, as before; a spectator has no plaque at all.
+- **Words on the table are read sharp** (2026-12-21, asked for by the maintainer: a tablet's
+  long words on a slab looked at were grey specks). Their picture has no mipmaps, so one sample
+  of it, drawn three times smaller, skipped strokes; and its words were sized by a count of
+  characters that left a third of the face empty. They are now shown by a material of ours
+  that averages a grid of samples across each pixel (`inscriptions::WordsMaterial`), matt,
+  written in a larger picture where looked at (1280 pixels across, 384 on the table), and made
+  as large as their laid-out room allows (`inscriptions::refit`). Generating mipmaps on the GPU
+  (Bevy 0.20's `MipGenerationJobs`) was the other way; it needs a storage format (no sRGB) and
+  a render-world system ordered between the inscription's camera and the table's, more than
+  sixteen samples for a few small quads.
 - **The History tab's two counts agree.** Its head counted the moves the others played since the
   player's last full turn (*Show again*'s), then told the turns of the log since the player's last
   selection, three at the most: "4 moves since yours" over "the last 3". It now tells those very

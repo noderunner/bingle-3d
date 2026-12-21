@@ -2039,8 +2039,8 @@ mod tests {
     }
 
     /// The plaque over the panel says what the game's panel would have of the player's turn
-    /// (its very words), and while another seat plays, what that seat is asked, its paint and
-    /// label first. A look without the plaque's keys draws it plain; with them, in its art.
+    /// (its very words), and nothing while another seat plays: what that seat is asked is its
+    /// banner's. A look without the plaque's keys draws it plain; with them, in its art.
     #[test]
     fn the_plaque_says_what_the_turn_asks() {
         let mut app = panel_app(BOARDED);
@@ -2054,7 +2054,6 @@ mod tests {
         };
         assert!(!wanted.hint.is_empty());
         assert_eq!(asked.words, wanted.hint);
-        assert_eq!(asked.seat, None);
         let mut plaques = app
             .world_mut()
             .query_filtered::<(Has<ImageNode>, Has<BackgroundColor>), With<plaque::Plaque>>();
@@ -2082,7 +2081,7 @@ mod tests {
         assert!(sides.inset > 0.0);
         assert_eq!(line.max_width, Val::Px(widest - sides.inset));
 
-        // Another seat's impulse: what the view says it is asked, after its label.
+        // Another seat's impulse: nothing of it here, however the view words what it is asked.
         {
             let mut watching = app.world_mut().resource_mut::<WatchStatus>();
             watching.turn = None;
@@ -2091,16 +2090,15 @@ mod tests {
             table.state.state.ext = serde_json::json!({"view": {"impulse": "Choose a den."}});
         }
         app.update();
-        let asked = app.world().resource::<plaque::Asked>().0.clone().unwrap();
-        assert_eq!(asked.words, "Choose a den.");
-        assert_eq!(asked.seat.as_ref().map(|s| s.1.as_str()), Some("South"));
-        // Said as that seat's words, which are written to it: never as the player's.
-        app.update();
+        assert!(app.world().resource::<plaque::Asked>().0.is_none());
+        for _ in 0..60 {
+            app.update();
+        }
         let mut texts = app.world_mut().query::<&Text>();
         let said: Vec<String> = texts.iter(app.world()).map(|t| t.0.clone()).collect();
         assert!(
-            said.contains(&"South is asked: \u{201c}Choose a den.\u{201d}".to_string()),
-            "{said:?}"
+            !said.iter().any(|t| t.contains("Choose a den.")),
+            "faded out: {said:?}"
         );
 
         // A look with the plaque's art draws it in its art.

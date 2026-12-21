@@ -17,6 +17,13 @@
 //! has no turn or move banners (the turn would change at every move), but its phase's. The
 //! player's own moves have none: they made them.
 //!
+//! **What another seat is asked is said on its banner** (`Says::Asked`), in the server's words
+//! quoted after "is asked:", for they are written to that seat and its "you" is not the player:
+//! with the turn as it passes to that seat, and again whenever the server asks it something
+//! else (a piece to give up, in another seat's turn). What the player is asked is the action
+//! panel's plaque's (`action_panel/plaque.rs`), never a banner's. A selection the seat then makes
+//! takes the words off its banner: they are answered.
+//!
 //! The phase is the look's to name (`[banner]`: the view's key that says it, the one that counts
 //! the rounds, and the words for each phase); a game whose look names none has turn banners only.
 //!
@@ -72,6 +79,9 @@ pub const MOVE_HOLD_MOST: f32 = 4.0;
 /// The most lines of the game's words a banner says (the latest), and the longest line.
 pub const LINES_MOST: usize = 4;
 pub const LINE_LONGEST: usize = 160;
+/// How many characters of what another seat is asked are reckoned a line, for how long its
+/// banner holds (`asked_lines`).
+pub const ASKED_LINE: usize = 70;
 
 pub struct BannersPlugin {
     /// A run a script limits (`--frames`, `--screenshot`): banners show, whatever is kept.
@@ -129,6 +139,9 @@ pub enum Says {
         impulse: u64,
         lines: Vec<String>,
     },
+    /// The server asks this seat, which is not the player's, something: its words, written to
+    /// that seat.
+    Asked { seat: u32, words: String },
 }
 
 /// A selection shown that another seat played: who, the move it is part of, and what it did in
@@ -155,12 +168,13 @@ impl PartialEq for Phase {
     }
 }
 
-/// What the table shows that a banner tells of: the seat on impulse, and the phase where the
-/// look names it.
+/// What the table shows that a banner tells of: the seat on impulse, the phase where the look
+/// names it, and what the server asks the seat on impulse where it is not the player's.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Glance {
     pub seat: Option<u32>,
     pub phase: Option<Phase>,
+    pub asked: Option<String>,
 }
 
 /// The table as the watcher sees it in a frame.
@@ -181,18 +195,20 @@ pub struct Sight {
 }
 
 /// What the table last showed, to tell a change seen from one read: the watch, the move event
-/// its position was told by, the last seat the turn was seen passing to, and the phase.
+/// its position was told by, the last seat the turn was seen passing to, the phase, and what
+/// another seat was asked (whose, and the words).
 #[derive(Resource, Debug, Default)]
 pub struct Watcher {
     watch: Option<u64>,
     told: Option<u64>,
     seat: Option<u32>,
     phase: Option<Phase>,
+    asked: Option<(u32, String)>,
 }
 
 impl Watcher {
     /// Looks at the table, and says what changed that a banner tells of: the move shown first,
-    /// then the phase, then the turn. Only a change the table was told by a move: a watch begun,
+    /// then the phase, then the turn, then what another seat is asked. Only a change the table was told by a move: a watch begun,
     /// a table read again, or the first sight after a quiet time, is taken as it is.
     pub fn look(&mut self, sight: Sight) -> Vec<Says> {
         if sight.quiet {
@@ -210,6 +226,7 @@ impl Watcher {
                 glance.seat.or(self.seat)
             };
             self.phase = glance.phase;
+            self.asked = glance.seat.zip(glance.asked);
             return Vec::new();
         }
         let new_move = sight.told != self.told;
@@ -243,6 +260,13 @@ impl Watcher {
                 out.push(Says::Turn(seat));
             }
             self.seat = Some(seat);
+        }
+        let asked = glance.seat.zip(glance.asked);
+        if asked != self.asked {
+            if let Some((seat, words)) = asked.clone().filter(|_| sight.turns) {
+                out.push(Says::Asked { seat, words });
+            }
+            self.asked = asked;
         }
         out
     }
@@ -295,10 +319,12 @@ pub fn glance(table: &Table, look: Option<&BannerLook>) -> Glance {
             round,
         })
     });
-    Glance {
-        seat: table.state.impulse_seat,
-        phase,
-    }
+    let seat = table.state.impulse_seat;
+    let others = seat.filter(|n| !table.game.seats.iter().any(|s| s.seat == *n && s.yours));
+    let asked = others
+        .and_then(|_| table.state.state.impulse_words())
+        .map(|words| crate::chat::cut(words, LINE_LONGEST));
+    Glance { seat, phase, asked }
 }
 
 /// Whether a table has turn banners: not one of one seat, nor one where this client holds
@@ -454,15 +480,16 @@ impl<T> Fade<T> {
 }
 
 /// A banner as it is drawn: a line over its words (the round), its words, a line under them
-/// (who sits at the seat), the game's words for what the seat did, the paints beside the words,
-/// and whether it is a phase's, larger. A seat's says which, and the move it tells of once it
-/// tells of one.
+/// (who sits at the seat), the game's words for what the seat did, what the server asks it now
+/// (another seat's), the paints beside the words, and whether it is a phase's, larger. A seat's
+/// says which, and the move it tells of once it tells of one.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Banner {
     pub over: Option<String>,
     pub words: String,
     pub under: Option<String>,
     pub lines: Vec<String>,
+    pub asked: Option<String>,
     pub paints: Vec<Color>,
     pub large: bool,
     pub seat: Option<u32>,
@@ -476,9 +503,11 @@ impl Banner {
         !self.large && self.seat == Some(seat) && self.impulse.is_none_or(|i| i == impulse)
     }
 
-    /// The selection's words join those said, the latest kept.
+    /// The selection's words join those said, the latest kept; what the seat was asked is
+    /// answered.
     pub fn tell(&mut self, impulse: u64, lines: &[String]) {
         self.impulse = Some(impulse);
+        self.asked = None;
         self.lines.extend(lines.iter().cloned());
         let over = self.lines.len().saturating_sub(LINES_MOST);
         self.lines.drain(..over);
@@ -488,7 +517,7 @@ impl Banner {
 /// What a banner says, in words and paints, at this table.
 pub fn banner(says: &Says, table: &Table, appearances: Option<&Appearances>) -> Banner {
     match says {
-        Says::Turn(seat) | Says::Move { seat, .. } => {
+        Says::Turn(seat) | Says::Move { seat, .. } | Says::Asked { seat, .. } => {
             let yours = table.game.seats.iter().any(|s| s.seat == *seat && s.yours);
             let label = table.seat_label(*seat);
             let paints = table
@@ -511,13 +540,16 @@ pub fn banner(says: &Says, table: &Table, appearances: Option<&Appearances>) -> 
                 words,
                 under,
                 lines: Vec::new(),
+                asked: None,
                 paints,
                 large: false,
                 seat: Some(*seat),
                 impulse: None,
             };
-            if let Says::Move { impulse, lines, .. } = says {
-                banner.tell(*impulse, lines);
+            match says {
+                Says::Move { impulse, lines, .. } => banner.tell(*impulse, lines),
+                Says::Asked { words, .. } => banner.asked = Some(words.clone()),
+                _ => {}
             }
             banner
         }
@@ -526,6 +558,7 @@ pub fn banner(says: &Says, table: &Table, appearances: Option<&Appearances>) -> 
             words: words.clone(),
             under: None,
             lines: Vec::new(),
+            asked: None,
             paints: Vec::new(),
             large: true,
             seat: None,
@@ -534,13 +567,27 @@ pub fn banner(says: &Says, table: &Table, appearances: Option<&Appearances>) -> 
     }
 }
 
-/// How long a banner of this kind holds, at the player's pace (`scale`, `pace_scale`).
+/// How long a banner of this kind holds, at the player's pace (`scale`, `pace_scale`): longer
+/// for what another seat is asked, to be read.
 fn hold(banner: &Banner, scale: f32) -> f32 {
+    let asked = banner.asked.as_deref().map_or(0, asked_lines);
     match (banner.large, banner.impulse) {
         (true, _) => PHASE_HOLD * scale,
-        (false, None) => HOLD * scale,
-        (false, Some(_)) => move_hold(banner.lines.len()) * scale,
+        (false, None) => (HOLD + LINE_HOLD * asked as f32).min(MOVE_HOLD_MOST) * scale,
+        (false, Some(_)) => move_hold(banner.lines.len() + asked) * scale,
     }
+}
+
+/// How many lines' reading what another seat is asked is reckoned: one for each `ASKED_LINE`
+/// characters begun, and one more.
+pub fn asked_lines(words: &str) -> usize {
+    words.chars().count().div_ceil(ASKED_LINE) + 1
+}
+
+/// What a banner says another seat is asked: the server's words, written to that seat, quoted
+/// as its.
+pub fn asked_words(words: &str) -> String {
+    format!("is asked: \u{201c}{words}\u{201d}")
 }
 
 /// How long a move's banner holds at *Normal*, with this many lines of the game's words.
@@ -568,8 +615,9 @@ pub fn pace_scale(pace: Pace) -> f32 {
 }
 
 /// Tells of a change on the banners: a move on its turn's banner, or that of its move, where
-/// that is the last to show; else on one of its own, in place of what shows. A phase or a turn
-/// follows what shows.
+/// that is the last to show; else on one of its own, in place of what shows. What another seat
+/// is asked on the last to show where that is the seat's, else on one of its own after it. A
+/// phase or a turn follows what shows.
 fn tell(
     fade: &mut Fade<Banner>,
     says: &Says,
@@ -590,11 +638,23 @@ fn tell(
         fade.renew();
         return;
     }
+    if let Says::Asked { seat, words } = says
+        && let Some((last, held)) = fade.last_mut()
+        && !last.large
+        && last.seat == Some(*seat)
+    {
+        last.asked = Some(words.clone());
+        *held = hold(last, scale);
+        fade.renew();
+        return;
+    }
     let banner = banner(says, table, appearances);
     let held = hold(&banner, scale);
     match says {
         Says::Move { .. } => fade.show(vec![(banner, held)]),
-        Says::Turn(_) | Says::Phase { .. } => fade.then(vec![(banner, held)]),
+        Says::Turn(_) | Says::Phase { .. } | Says::Asked { .. } => {
+            fade.then(vec![(banner, held)]);
+        }
     }
 }
 
@@ -841,6 +901,25 @@ fn plate(root: &mut ChildSpawnerCommands, f: &UiFonts, banner: &Banner) {
                     }
                 });
         }
+        if let Some(asked) = &banner.asked {
+            plate.spawn((
+                Text::new(asked_words(asked)),
+                f.regular(17.0),
+                TextColor(colors::TEXT),
+                TextLayout::justify(Justify::Center),
+                Node {
+                    margin: UiRect::top(px(5)),
+                    max_width: px(LINES_WIDTH),
+                    ..default()
+                },
+                Within {
+                    most: LINES_WIDTH,
+                    ..inside
+                },
+                Faded::default(),
+                Pickable::IGNORE,
+            ));
+        }
     });
 }
 
@@ -970,6 +1049,7 @@ mod tests {
             glance: Glance {
                 seat: Some(seat),
                 phase,
+                asked: None,
             },
             turns: true,
             ..default()
@@ -1050,6 +1130,80 @@ mod tests {
             ..by(7, 2, 1, 7, &["One."])
         };
         assert!(w.look(alone).is_empty());
+    }
+
+    /// What another seat is asked is told with its turn, and again whenever the server asks it
+    /// something else; the player's own never (the glance has none for it).
+    #[test]
+    fn what_another_seat_is_asked_is_told_as_it_changes() {
+        let mut w = Watcher::default();
+        let asked = |told, seat, words: Option<&str>| Sight {
+            glance: Glance {
+                seat: Some(seat),
+                phase: None,
+                asked: words.map(str::to_string),
+            },
+            ..sight(Some(told), seat, None)
+        };
+        let says = |seat, words: &str| Says::Asked {
+            seat,
+            words: words.into(),
+        };
+        // Taken as it is at the opening: nothing told.
+        assert!(w.look(asked(1, 2, Some("Choose an action."))).is_empty());
+        assert!(
+            w.look(asked(2, 2, Some("Choose an action."))).is_empty(),
+            "the same seat asked the same"
+        );
+        // Another seat asked something in that seat's turn: the turn, then what it is asked.
+        assert_eq!(
+            w.look(asked(3, 3, Some("Choose a stone to give up."))),
+            vec![Says::Turn(3), says(3, "Choose a stone to give up.")]
+        );
+        // Back to the seat whose turn it is, asked the same as before: still told, as it is
+        // that seat's again.
+        assert_eq!(
+            w.look(asked(4, 2, Some("Choose an action."))),
+            vec![Says::Turn(2), says(2, "Choose an action.")]
+        );
+        // The same seat asked something else.
+        assert_eq!(
+            w.look(asked(5, 2, Some("Choose an area to move to."))),
+            vec![says(2, "Choose an area to move to.")]
+        );
+        // The player's turn: nothing asked of another, and nothing told but the turn.
+        assert_eq!(w.look(asked(6, 1, None)), vec![Says::Turn(1)]);
+        // A table of no turn banners tells none of it.
+        let alone = Sight {
+            turns: false,
+            ..asked(7, 3, Some("Choose."))
+        };
+        assert!(w.look(alone).is_empty());
+    }
+
+    #[test]
+    fn what_a_seat_is_asked_holds_its_banner_longer_and_a_move_answers_it() {
+        let table = table();
+        let mut b = banner(
+            &Says::Asked {
+                seat: 2,
+                words: "Choose a stone to give up.".into(),
+            },
+            &table,
+            None,
+        );
+        assert_eq!(b.words, "Seat 2");
+        assert_eq!(b.asked.as_deref(), Some("Choose a stone to give up."));
+        let plain = Banner {
+            asked: None,
+            ..b.clone()
+        };
+        assert!(hold(&b, 1.0) > hold(&plain, 1.0));
+        assert!(hold(&b, 1.0) <= MOVE_HOLD_MOST);
+        assert_eq!(asked_lines("Short."), 2);
+        assert!(asked_lines(&"x".repeat(150)) > asked_lines("Short."));
+        b.tell(9, &["Seat 2 gives up a stone.".to_string()]);
+        assert_eq!(b.asked, None, "answered");
     }
 
     #[test]
@@ -1186,6 +1340,7 @@ mod tests {
             words: "Seat 2".into(),
             under: None,
             lines: vec![],
+            asked: None,
             paints: vec![],
             large: false,
             seat: Some(2),
@@ -1312,6 +1467,54 @@ mod tests {
         moved(watch(&mut app).table.as_mut().unwrap(), 6, 3);
         app.update();
         assert!(!app.world().resource::<BannerShowing>().0);
+    }
+
+    /// Another seat's turn: its banner says what the server asks it, quoted as its; and when
+    /// it is asked something else on the same banner, that, drawn again.
+    #[test]
+    fn another_seat_s_banner_says_what_it_is_asked() {
+        let mut app = app();
+        app.update();
+        fn table(app: &mut App) -> &mut Table {
+            app.world_mut()
+                .resource_mut::<WatchStatus>()
+                .into_inner()
+                .table
+                .as_mut()
+                .unwrap()
+        }
+        let asked = |table: &mut Table, seq, seat, words: &str| {
+            moved(table, seq, seat);
+            table.state.state.ext["view"] = serde_json::json!({ "impulse": words });
+        };
+        asked(table(&mut app), 3, 2, "Choose an action.");
+        app.update();
+        assert_eq!(
+            words(&mut app),
+            vec![
+                "Seat 2".to_string(),
+                "is asked: \u{201c}Choose an action.\u{201d}".to_string()
+            ]
+        );
+        asked(table(&mut app), 4, 2, "Choose a stone to give up.");
+        app.update();
+        app.update();
+        assert_eq!(
+            words(&mut app),
+            vec![
+                "Seat 2".to_string(),
+                "is asked: \u{201c}Choose a stone to give up.\u{201d}".to_string()
+            ]
+        );
+        // The player's turn: "Your turn" follows, and says nothing of what is asked.
+        asked(table(&mut app), 5, 1, "Choose an action.");
+        app.update();
+        app.world_mut().resource_mut::<Shown>().fade.step(30.0);
+        app.update();
+        assert_eq!(
+            words(&mut app),
+            vec!["Seat 1".to_string(), "Your turn".to_string()]
+        );
     }
 
     /// A banner keeps to the room the panels beside the game leave it, centred there, its words
