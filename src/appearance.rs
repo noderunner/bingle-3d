@@ -143,6 +143,12 @@
 //! - `banner`: a banner over the table as the round's phase changes (`banners.rs`): the view's
 //!   key that says the phase (`phase`), and the one that counts the rounds (`round`), and the
 //!   words for each phase, by its value (`phases`); a phase with no words has no banner.
+//! - `banner.art`: every banner drawn in the look's own art (`banners/art.rs`, format 55): the
+//!   lettering of its heading (`face`), a picture in greys along its top (`border`, its size
+//!   `border_size`, the line it runs along `border_line`), drawn in the seat's paint and moving,
+//!   the seat's emblem over its middle in the status board's medallion (`medallion_size`), what a
+//!   phase's is painted in (`paint`) and its emblem (`phases`), a small picture before a word of
+//!   the game's (`marks`), and icons for actions the action panel has none for (`icons`).
 //! - `wheels`: a choice among orders the seats may play in, shown as a wheel for each
 //!   (`wheels.rs`): `order`, the view's map of the orders, by the choice's value; for each of
 //!   the `choices` its `base`, a piece of this file, and the `way` its order runs round it;
@@ -320,7 +326,8 @@ use crate::net::api::SeatDef;
 /// - 53: a picture board's `layers` (2026-12-21): a client that reads only 52 would refuse the
 ///   key.
 /// - 54: a picture board's `ice` (2026-12-21): a client that reads only 53 would refuse the key.
-pub const FORMAT: u32 = 54;
+/// - 55: `[banner.art]` (2026-12-21): a client that reads only 54 would refuse the key.
+pub const FORMAT: u32 = 55;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -1668,6 +1675,108 @@ pub struct BannerLook {
     /// words has no banner (a game's end, which the panel says).
     #[serde(default)]
     pub phases: BTreeMap<String, String>,
+    /// (format 55) Every banner drawn in the look's own art, a seat's too; without it, on a
+    /// plain dark plate.
+    pub art: Option<BannerArt>,
+}
+
+/// The banners over the table drawn in a look's own art (`banners/art.rs`, format 55): along the
+/// top a picture that reaches out both ways from the seat's emblem, and under it the words on a
+/// see-through dark, what they name in bold in its seat's paint, what was done beside its icon.
+///
+/// It takes from the rest of the look what that has already: a seat's emblem, the medallion it
+/// lies in and the light behind that are the status board's (`[status] emblems`, `medallion`,
+/// `medallion_glow`), the ring round a piece's portrait its `portrait_ring`, a book's picture the
+/// seat's card's (`[status.card.pictures]`), and an action's icon the action panel's
+/// (`[[action_panel.icons]]`, `[action_panel.pictures]`, `[action_panel.marks]`). Whatever is left
+/// out is drawn plainly or not at all. Its sizes are at a window 1080 pixels tall, its pictures
+/// made at twice that.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BannerArt {
+    /// The typeface of its heading (`Face`).
+    #[serde(default)]
+    pub face: Face,
+    /// The banner's top edge: a picture in greys, black for ink and white for shine, which the
+    /// client draws in the seat's paint, a step of it for each grey, and moves. What it shows
+    /// comes out of its middle each way.
+    pub border: Option<String>,
+    /// How wide and how tall the border is drawn, which is how wide the banner is; and how far
+    /// down it the line lies that it runs along: the emblem's middle, and where the dark begins.
+    #[serde(default = "BannerArt::border_size")]
+    pub border_size: [f32; 2],
+    #[serde(default = "BannerArt::border_line")]
+    pub border_line: f32,
+    /// How large the emblem's medallion is drawn over the border's middle.
+    #[serde(default = "BannerArt::medallion_size")]
+    pub medallion_size: f32,
+    /// What a phase's banner, which is no seat's, is painted in; and each phase's emblem, by its
+    /// value in the view.
+    pub paint: Option<[f32; 3]>,
+    #[serde(default)]
+    pub phases: BTreeMap<String, String>,
+    /// A small picture before a word of the game's, by the word, in the singular as the game
+    /// writes it ("Gold"): what a banner's lines count or take, which is written in bold.
+    #[serde(default)]
+    pub marks: BTreeMap<String, String>,
+    /// An icon for an action (a selection's `action`) that the action panel has none for, or
+    /// another than its.
+    #[serde(default)]
+    pub icons: BTreeMap<String, String>,
+}
+
+impl BannerArt {
+    fn border_size() -> [f32; 2] {
+        [780.0, 112.0]
+    }
+
+    fn border_line() -> f32 {
+        46.0
+    }
+
+    fn medallion_size() -> f32 {
+        84.0
+    }
+
+    /// Every file it names: its pictures.
+    fn files_mut(&mut self) -> impl Iterator<Item = &mut String> {
+        let by_name = [&mut self.phases, &mut self.marks, &mut self.icons];
+        let by_name = by_name.into_iter().flat_map(|all| all.values_mut());
+        self.border.iter_mut().chain(by_name)
+    }
+
+    /// What is wrong with it.
+    fn problems(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        let own = self.border.iter().map(|file| ("border".to_string(), file));
+        let by_name = [
+            ("phase", &self.phases),
+            ("word", &self.marks),
+            ("action", &self.icons),
+        ];
+        let by_name = by_name
+            .into_iter()
+            .flat_map(|(what, all)| all.iter().map(move |(k, f)| (format!("{what} {k}"), f)));
+        for (what, file) in own.chain(by_name) {
+            if !assets::exists(file) {
+                out.push(format!("banner: no picture {file} for its {what}"));
+            }
+        }
+        let [width, height] = self.border_size;
+        if !(200.0..=1600.0).contains(&width) || !(1.0..=400.0).contains(&height) {
+            out.push("banner: a border from 200 to 1600 wide and up to 400 tall".into());
+        }
+        if !(0.0..=height).contains(&self.border_line) {
+            out.push("banner: the border's line is not on it".into());
+        }
+        if !(0.0..=200.0).contains(&self.medallion_size) {
+            out.push("banner: a medallion larger than 200".into());
+        }
+        if self.marks.keys().any(|word| word.trim().is_empty()) {
+            out.push("banner: a picture for no word".into());
+        }
+        out
+    }
 }
 
 impl BannerLook {
@@ -1685,6 +1794,14 @@ impl BannerLook {
         for (phase, words) in &self.phases {
             if words.trim().is_empty() {
                 out.push(format!("banner: no words for the phase {phase}"));
+            }
+        }
+        if let Some(art) = &self.art {
+            out.extend(art.problems());
+            for phase in art.phases.keys().filter(|p| !self.phases.contains_key(*p)) {
+                out.push(format!(
+                    "banner: an emblem for the phase {phase}, which has no words"
+                ));
             }
         }
         out
@@ -3598,6 +3715,9 @@ impl Appearance {
         }
         if let Some(b) = &mut self.battle {
             out.extend(b.pictures.values_mut());
+        }
+        if let Some(a) = self.banner.as_mut().and_then(|b| b.art.as_mut()) {
+            out.extend(a.files_mut());
         }
         if let Some(s) = &mut self.status {
             out.extend(s.files_mut());
@@ -6922,6 +7042,76 @@ lane = \"x\""
             "{:?}",
             none.problems()
         );
+    }
+
+    #[test]
+    fn a_banner_s_art_names_pictures_there_are_and_sizes_that_can_be_drawn() {
+        let look = Appearance::parse(
+            r#"
+            format = 55
+            games = ["g"]
+            [banner]
+            phase = "step"
+            [banner.phases]
+            sow = "Sowing"
+            [banner.art]
+            face = "serif"
+            border = "textures/stamp/square_albedo.png"
+            paint = [0.4, 0.3, 0.6]
+            [banner.art.phases]
+            sow = "textures/stamp/square_albedo.png"
+            [banner.art.marks]
+            "Long Barrow" = "textures/stamp/square_albedo.png"
+            [banner.art.icons]
+            march = "textures/stamp/square_albedo.png"
+            "#,
+        )
+        .unwrap();
+        assert!(look.problems().is_empty(), "{:?}", look.problems());
+        let mut look = look;
+        assert_eq!(
+            look.files_mut().len(),
+            4,
+            "a server's look has them fetched and found by these"
+        );
+        let art = look.banner.unwrap().art.unwrap();
+        assert_eq!((art.face, art.border_size), (Face::Serif, [780.0, 112.0]));
+        assert!(art.marks.contains_key("Long Barrow"));
+        let wrong = Appearance::parse(
+            r#"
+            games = ["g"]
+            [banner]
+            phase = "step"
+            [banner.phases]
+            sow = "Sowing"
+            [banner.art]
+            border = "none.png"
+            border_size = [100, 50]
+            border_line = 60
+            medallion_size = 400
+            [banner.art.phases]
+            reap = "textures/stamp/square_albedo.png"
+            [banner.art.marks]
+            Gold = "gold.png"
+            " " = "textures/stamp/square_albedo.png"
+            [banner.art.icons]
+            march = "march.png"
+            "#,
+        )
+        .unwrap();
+        let problems = wrong.problems();
+        for said in [
+            "banner: no picture none.png for its border",
+            "banner: no picture gold.png for its word Gold",
+            "banner: no picture march.png for its action march",
+            "banner: a border from 200 to 1600 wide and up to 400 tall",
+            "banner: the border's line is not on it",
+            "banner: a medallion larger than 200",
+            "banner: a picture for no word",
+            "banner: an emblem for the phase reap, which has no words",
+        ] {
+            assert!(problems.iter().any(|p| p == said), "{said}: {problems:?}");
+        }
     }
 
     /// A status board's keys as written, every picture one of the look's files, and what is
