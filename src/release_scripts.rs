@@ -2,7 +2,6 @@
 //! into the build's Cargo.toml and Cargo.lock (`scripts/release-stamp.sh`): docs/plan.md,
 //! decision 11. Run on Unix only, where `bash` is the shell the release workflow runs them in
 //! (on Windows a process asking for `bash` may be given WSL's).
-#![cfg(unix)]
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -15,7 +14,7 @@ fn root() -> &'static Path {
 
 /// A scratch folder of this test's own.
 fn scratch(name: &str) -> PathBuf {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let dir = std::env::temp_dir().join(format!("bingle-3d-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
@@ -35,7 +34,9 @@ fn next(version: &str, tags: &[&str]) -> Result<String, String> {
         format!("[package]\nname = \"x\"\nversion = \"{version}\"\n"),
     )
     .unwrap();
-    run_version(&toml, &tags.join("\n"))
+    let said = run_version(&toml, &tags.join("\n"));
+    let _ = std::fs::remove_dir_all(&dir);
+    said
 }
 
 fn run_version(toml: &Path, input: &str) -> Result<String, String> {
@@ -153,4 +154,5 @@ fn the_stamp_writes_the_version_into_cargo_toml_and_cargo_lock_alone() {
         .status()
         .unwrap();
     assert!(!refused.success(), "not a release's version");
+    let _ = std::fs::remove_dir_all(&dir);
 }

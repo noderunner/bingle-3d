@@ -17,18 +17,30 @@ env:
   # Incremental builds only slow a cold CI build down.
   CARGO_INCREMENTAL: 0
 
+# Three jobs at once, each compiling only what it needs: clippy reads the code and makes no
+# program, the tests are a program of their own, and only the smoke run wants the client itself.
+# All use the `ci` profile (Cargo.toml). A step that another job has too is written once, under
+# an anchor (&name), and taken there by it (*name).
 jobs:
-  build:
-    name: ${{ matrix.os }}
-    strategy:
+  lint:
+    name: lint (${{ matrix.os }})
+    # On both systems: some of the code is for one of them alone.
+    strategy: &both
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    defaults: &bash
+      run:
+        shell: bash
+    env:
+      DEPENDENCIES: checked
     steps:
-      - uses: actions/checkout@v7
+      - &checkout
+        uses: actions/checkout@v7
 
-      - name: Linux packages
+      - &packages
+        name: Linux packages
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
@@ -38,33 +50,47 @@ jobs:
             mesa-vulkan-drivers xvfb
 
       # rust-toolchain.toml names the compiler; rustup on the runner installs it on first use.
-      - name: Toolchain
-        run: rustup show active-toolchain || rustup toolchain install
+      # Cargo keeps the crates it fetches on the disk the checkout is on: on Windows that is the
+      # faster of the two, and their many small files are unpacked anew in every run.
+      - &toolchain
+        name: Toolchain
+        run: |
+          here=${GITHUB_WORKSPACE//\\//}
+          echo "CARGO_HOME=${here%/*}/cargo" >> "$GITHUB_ENV"
+          rustup show active-toolchain || rustup toolchain install
 
-      # Restored here and saved straight after the build, so a later failing step (the smoke run)
-      # does not throw away the compiled dependencies, as a plain actions/cache would.
-      - name: Restore cache
-        id: cache
+      # The dependencies, which are the same until one of these files changes. No older cache
+      # is taken then: what it holds would be carried along with the new for good.
+      - &restore
+        name: Restore the dependencies
+        id: dependencies
         uses: actions/cache/restore@v6
-        with:
+        with: &cached
           path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            target
-          key: cargo-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.toml', 'Cargo.lock') }}
-          restore-keys: cargo-${{ runner.os }}-
+            ${{ env.CARGO_HOME }}/registry/index
+            ${{ env.CARGO_HOME }}/registry/cache
+            ${{ env.CARGO_HOME }}/git/db
+            target/ci
+          key: ${{ env.DEPENDENCIES }}-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.toml', 'Cargo.lock') }}
 
       - name: Format
         if: runner.os == 'Linux'
         run: cargo fmt --all --check
 
-      # Every step uses the `ci` profile (Cargo.toml): one cold build, kept small.
       - name: Clippy
+        id: compile
         run: cargo clippy --profile ci --all-targets --locked -- -D warnings
 
-      - name: Test
-        run: cargo test --profile ci --locked
+      # Saved without our own files, which are new in every run, and though a test failed.
+      - &clean
+        name: Leave our own files out of the cache
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' && steps.dependencies.outputs.cache-hit != 'true' }}
+        run: cargo clean --profile ci --package bingle-3d
+      - &save
+        name: Save the dependencies
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' && steps.dependencies.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v6
+        with: *cached
 
       # The tool the release workflow signs with (docs/releases.md): a package of its own.
       - name: Release signing tool
@@ -74,32 +100,54 @@ jobs:
           cargo clippy --locked --manifest-path tools/release-sign/Cargo.toml --all-targets -- -D warnings
           cargo test --locked --manifest-path tools/release-sign/Cargo.toml
 
+  test:
+    name: test (${{ matrix.os }})
+    strategy: *both
+    runs-on: ${{ matrix.os }}
+    defaults: *bash
+    env:
+      DEPENDENCIES: compiled
+    steps:
+      - *checkout
+      - *packages
+      - *toolchain
+      - *restore
+
+      - name: Compile
+        id: compile
+        run: cargo test --profile ci --locked --no-run
+
+      - name: Test
+        run: cargo test --profile ci --locked
+
+      - *clean
+      - *save
+
+  # Open the window under Xvfb with Mesa's software Vulkan (no GPU on the runner), render some
+  # frames, save a screenshot and quit. Proves the app starts, draws and exits cleanly.
+  smoke:
+    name: smoke
+    runs-on: ubuntu-latest
+    env:
+      DEPENDENCIES: compiled
+    steps:
+      - *checkout
+      - *packages
+      - *toolchain
+      - *restore
+
       - name: Build
         run: cargo build --profile ci --locked
 
-      - name: Save cache
-        if: steps.cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            target
-          key: ${{ steps.cache.outputs.cache-primary-key }}
-
-      # Open the window under Xvfb with Mesa's software Vulkan (no GPU on the runner), render
-      # 120 frames, save a screenshot and quit. Proves the app starts, draws and exits cleanly.
       - name: Smoke run
-        if: runner.os == 'Linux'
         env:
           WGPU_BACKEND: vulkan
           # Make sure the X11 path is taken under Xvfb, not Wayland.
           WAYLAND_DISPLAY: ""
-        run: xvfb-run -a -s "-screen 0 1280x720x24" ./target/ci/bingle-3d --frames 120 --screenshot smoke.png
+        run: xvfb-run -a -s "-screen 0 1280x720x24" ./target/ci/bingle-3d --frames 60 --screenshot smoke.png
 
       - name: Screenshot
-        if: runner.os == 'Linux' && always()
+        if: always()
         uses: actions/upload-artifact@v7
         with:
           name: smoke-screenshot

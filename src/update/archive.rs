@@ -1039,11 +1039,14 @@ pub(crate) mod tests {
             "no program",
         );
 
+        // As many entries as an archive may have, and then one more: a folder named over and over,
+        // since each file is synced to the disk, which takes Windows most of a minute for so many.
         let s = Scratch::new("tar-many");
         let mut items = good_tar();
-        for i in 0..MAX_ENTRIES {
-            items.push(file(&format!("{TOP}/f{i}"), b""));
-        }
+        items.resize_with(MAX_ENTRIES, || folder(&format!("{TOP}/private/")));
+        unpack_bytes(gz(&tar(&items)), Format::TarGz, &s.dest()).unwrap();
+        let s = Scratch::new("tar-too-many");
+        items.push(folder(&format!("{TOP}/private/")));
         refused(
             unpack_bytes(gz(&tar(&items)), Format::TarGz, &s.dest()),
             &s.dest(),
@@ -1255,23 +1258,28 @@ pub(crate) mod tests {
     #[test]
     fn a_release_with_a_private_folder_unpacks() {
         // 0.0.98's archives held 592 entries, a private folder's looks among them: once refused.
+        // Most of them are folders here, since each file is synced to the disk.
         let s = Scratch::new("tar-many-looks");
         let mut items = good_tar();
         items.push(folder(&format!("{TOP}/private/")));
         for i in 0..600 {
-            items.push(file(&format!("{TOP}/private/m{i}.glb"), b"glTF"));
+            items.push(folder(&format!("{TOP}/private/m{i}/")));
         }
+        items.push(file(&format!("{TOP}/private/m599/a.glb"), b"glTF"));
         let got = unpack_bytes(gz(&tar(&items)), Format::TarGz, &s.dest()).unwrap();
-        assert_eq!(got.files.len(), 603);
+        assert_eq!(got.files.len(), 4);
+        assert!(s.dest().join("private/m599/a.glb").is_file());
 
         let s = Scratch::new("zip-many-looks");
         let mut items = good_zip();
         items.push(zfolder(&format!("{TOP}/private/")));
         for i in 0..600 {
-            items.push(zfile(&format!("{TOP}/private/m{i}.glb"), b"glTF"));
+            items.push(zfolder(&format!("{TOP}/private/m{i}/")));
         }
+        items.push(zfile(&format!("{TOP}/private/m599/a.glb"), b"glTF"));
         let got = unpack_bytes(zip(&items), Format::Zip, &s.dest()).unwrap();
-        assert_eq!(got.files.len(), 602);
+        assert_eq!(got.files.len(), 3);
+        assert!(s.dest().join("private/m599/a.glb").is_file());
     }
 
     #[test]

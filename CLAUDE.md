@@ -79,10 +79,13 @@ R=noderunner/bingle-3d
 ## Before pushing
 
 - `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test` pass. CI runs
-  them on Linux and Windows with the `ci` profile, and on Linux also opens the window under Xvfb.
+  them on Linux and Windows with the `ci` profile, and on Linux also opens the window under Xvfb,
+  each in a job of its own so that it compiles no more than it needs.
 - A test covers the change. For a bug, one that fails before the fix. Keep logic that can be tested
   without a window (layout, camera maths, parsing, protocol handling) in plain functions, and test
-  systems with a headless `App` (`MinimalPlugins`), as `src/run_limit.rs` does.
+  systems with a headless `App` (`MinimalPlugins`), as `src/run_limit.rs` does. **Every test is in
+  the crate**, one of the repository's files too (`src/spelling.rs`): for a test in `tests/`, a
+  program of its own, `cargo test` would build the whole client a second time.
 - **Look at what you changed when it is visual.** Render it (`--frames N --screenshot out.png`) and
   look at the picture. A green build does not prove a scene draws. `--showcase` lays every piece
   model, the dice and some cards on the table, for a model no game draws yet, and a piece passing
@@ -159,7 +162,7 @@ A field, variable or parameter called `color` holds a name, and a value to draw 
 no other code reasons about hue. Wherever the client names a seat or a color, the paint stands
 beside the name: a dot for each color the seat plays (`Appearances::seat_paints`, `browser::said`
 for a line of words that names seats). The word is spelled `color` everywhere, in code, comments, docs and
-data files; `tests/spelling.rs` fails on the other spelling and lists the few places that keep it
+data files; `src/spelling.rs` fails on the other spelling and lists the few places that keep it
 (a copy of Bingle's schema, and the old key a data file is still read with).
 
 [ADR 0114](https://github.com/noderunner/bingle/blob/main/docs/decisions/0114-impulses-selections-moves-and-gestures.md)

@@ -72,7 +72,7 @@ being changed:
 | Assets | Made by Blender 5.3, run headless from Python scripts (`assets-src/`), from CC0 sources listed with their hashes; the results committed in `assets/` and compiled into the binary | Scripts can be read, reviewed and run again by a person or an agent; a `.blend` file cannot. CC0 ships with no conditions (decision 8) |
 | Textures | JPEG, given mipmaps by the client when they load (`src/textures.rs`); the room's light as prefiltered KTX2 cubemaps | Bevy 0.20 makes no mipmaps, and lossless KTX2 with them is ten times the size; Bevy's runtime-filtered environment light filters every frame |
 | Appearance | TOML files in `assets/appearance/`, one per game (or family of variants), by game id, each saying the format it is written in (`format`, `appearance::FORMAT`) | Data, never code; `toml` is already a dependency. Replaces "RON or YAML" in the plan before. The format lets a look from a server say what it was written for |
-| CI | GitHub Actions on `ubuntu-latest` and `windows-latest`: `fmt`, `clippy -D warnings`, `build`, `test` | The only way to know Windows builds without a Windows machine at hand |
+| CI | GitHub Actions on `ubuntu-latest` and `windows-latest`: `fmt` and `clippy -D warnings`, `test`, and a smoke run on Linux, jobs that run at once and compile no more than each needs | The only way to know Windows builds without a Windows machine at hand |
 
 ## Stages
 
@@ -1326,7 +1326,7 @@ for Bingle's own Draughts fixture.
   all, and a client that reads only format 1 leaves a file of format 2 out, as it does any later
   format, and draws the game from its defaults.
 - **An environment file's `sun` and `fog` say `color`** (2026-11-27); a file written before says
-  `colour` and is still read (a serde alias; the file has no format number). `tests/spelling.rs`
+  `colour` and is still read (a serde alias; the file has no format number). `src/spelling.rs`
   fails on the old spelling anywhere else.
 - **Tried** against a Bingle built from its main branch with the Draughts fixture pack, marked
   private, and this repository's `tests/pack/clients/bingle-3d/` as its folder

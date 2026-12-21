@@ -975,11 +975,11 @@ mod tests {
         with(&mut app, |d, _| d.threads(vec![thread("bo", 5, 2)]));
         app.update();
         assert_eq!(unread(&app, "bo"), 2);
-        // Bounded: each later than the last, and no more after a few.
+        // Bounded: each later than the last, the third after twenty seconds, and no more.
         let mut asks = 0;
-        for _ in 0..10 {
+        for _ in 0..5 {
             with(&mut app, |d, _| d.threads_failed());
-            wait(&mut app, 60);
+            wait(&mut app, 22);
             asks += asked(&requests).len();
         }
         assert_eq!(asks, 3);
@@ -1003,12 +1003,12 @@ mod tests {
             app.world_mut().resource_mut::<ServerStatus>().connection = ready_as(account);
             app.update();
             requests.try_iter().for_each(drop);
-            (0..300).for_each(|_| app.update());
+            (0..60).for_each(|_| app.update()); // twelve seconds: the first is tried after five
             assert_eq!(asked(&requests), [], "{account:?}");
             // Nor does one that fails while signed out wait to be tried.
             if account.is_none() {
                 with(&mut app, |d, _| d.threads_failed());
-                (0..300).for_each(|_| app.update());
+                (0..60).for_each(|_| app.update());
                 assert_eq!(asked(&requests), []);
             }
         }

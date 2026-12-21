@@ -418,7 +418,7 @@ stale phrase by phrase, so each draft must say whether a speaker has seen it sin
 
 ### What CI checks
 
-Tests in `cargo test`, as `tests/spelling.rs` is one today:
+Tests in `cargo test`, as `src/spelling.rs` is one today:
 
 1. **Every key the code uses is in `en.json`**, read from the source as the spelling test reads it, and every
    key in `en.json` is used (no dead words).

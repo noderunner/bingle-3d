@@ -142,6 +142,13 @@ mod wood_choice;
 mod words_card;
 mod world_panel;
 
+// Tests of this repository's files and scripts. In here rather than in `tests/`: a test there
+// is a program of its own, and for its sake `cargo test` builds the client itself too.
+#[cfg(all(test, unix))]
+mod release_scripts;
+#[cfg(test)]
+mod spelling;
+
 use bevy::picking::mesh_picking::{MeshPickingPlugin, MeshPickingSettings};
 use bevy::prelude::*;
 use bevy::window::WindowResolution;
