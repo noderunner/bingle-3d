@@ -176,6 +176,13 @@ which lies across the head of it: a map, a diagram.
 
 A piece's portrait is the client's own drawing of the piece's model, as elsewhere on the status board.
 
+`[status.line]` (format 52, `appearance::StatusLine`) puts a line under the status board's heading,
+two halves that each open a page of the codex alone, in the card's place: at the left the entry whose
+id the view gives at `entry` (a path such as `map.0.id`, a number a place in a list), its words at
+`name` and its picture from `pictures` by that id; at the right numbers of one of the view's maps
+(`counts`, as `[[status.globals]]`), opening the section set apart whose id is `page`. The page is
+read as the player's seat's, or a spectator's first seat's.
+
 ## Looking at it
 
 `--card SEAT[,PAGE]` opens a seat's card at start, at a page of it: an entry by the names above, a

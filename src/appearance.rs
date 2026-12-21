@@ -316,7 +316,8 @@ use crate::net::api::SeatDef;
 /// - 50: a piece's `stands = "front"` (2026-12-14): a client that reads only 49 would refuse the
 ///   value.
 /// - 51: a status board's `card` (2026-12-19): a client that reads only 50 would refuse the key.
-pub const FORMAT: u32 = 51;
+/// - 52: a status board's `line` (2026-12-21): a client that reads only 51 would refuse the key.
+pub const FORMAT: u32 = 52;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -1764,6 +1765,31 @@ pub struct StatusLook {
     /// A seat's card, opened from its plaque, and the book it is drawn from (format 51).
     #[serde(default)]
     pub card: StatusCard,
+    /// A line under the heading, in two halves: what the game is played on, and how many of
+    /// what else it is played with (format 52).
+    pub line: Option<StatusLine>,
+}
+
+/// A status board's line under its heading (`status_board.rs`, format 52), in two halves on the
+/// heading's plate, each opening a page of the card's book on its own (`[status.card] codex`):
+/// at the left an entry of the book the view names (the map) with its picture and its name, at
+/// the right numbers of one of the view's maps, each with its icon (what the game is played with
+/// besides, by kind), opening a section the book sets apart.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StatusLine {
+    /// The path in the view to the id of the entry the left half opens (`map.0.id` is the `id`
+    /// of the first item of `ext.view.map`), and to the words it shows.
+    pub entry: String,
+    pub name: String,
+    /// The picture beside the words, by the entry's id.
+    #[serde(default)]
+    pub pictures: BTreeMap<String, String>,
+    /// The numbers the right half shows, in this order.
+    #[serde(default)]
+    pub counts: Vec<StatusGlobal>,
+    /// The id of the section set apart the right half opens.
+    pub page: Option<String>,
 }
 
 /// A seat's card, opened from its plaque on a status board (`status_board/card.rs`, format 51):

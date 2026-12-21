@@ -131,6 +131,8 @@ fn stand_aside(
 #[derive(Resource, Debug, Default)]
 pub struct SeatCards {
     open: Option<(String, u32)>,
+    /// Only a page of the book is shown, with no card beside it (the status board's line).
+    alone: bool,
 }
 
 impl SeatCards {
@@ -151,15 +153,29 @@ impl SeatCards {
     /// Closes whichever is open.
     pub(crate) fn close(&mut self) {
         self.open = None;
+        self.alone = false;
     }
 
-    /// Opens a seat's card, closing any other, or closes it if it is open.
+    /// Opens a seat's card, closing any other, or closes it if it is open. Where a page is
+    /// shown alone, the card comes beside it.
     pub(crate) fn toggle(&mut self, room: &str, seat: u32) {
-        self.open = if self.is_open(room, seat) {
+        self.open = if self.is_open(room, seat) && !self.alone {
             None
         } else {
             Some((room.to_string(), seat))
         };
+        self.alone = false;
+    }
+
+    /// Shows a page of the book alone, read as seat `seat`'s (`card::read_alone`).
+    pub(crate) fn open_alone(&mut self, room: &str, seat: u32) {
+        self.open = Some((room.to_string(), seat));
+        self.alone = true;
+    }
+
+    /// Only a page of the book is shown, with no card beside it.
+    pub(crate) fn alone(&self) -> bool {
+        self.open.is_some() && self.alone
     }
 }
 

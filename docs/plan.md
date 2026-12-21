@@ -3295,7 +3295,13 @@ what the rulebook has settled about it, and so on. It had listed the seat's deta
   the bottom; where a window is too narrow for both, the leaf lies over the card. It is drawn again
   only when what it says changes, and keeps where it was scrolled to.
 - **Esc closes it a step at a time** (the leaf, then the card) before it opens the menu.
-- **Not done**: a search over the codex; the codex anywhere but on a seat's card (the action panel's
+- **A page may be read alone** (2026-12-21): the board's line under its heading (`[status.line]`,
+  format 52) names what the game is played on (an entry of the codex the view names, with its
+  picture) and how many of what else (numbers of the view's, by kind, each with its icon); a click
+  on either half opens its page in the card's place with no card beside it, read as the player's
+  seat (a spectator's, the first seat), and the same click again puts it away. A plaque's click
+  brings the card beside it.
+- **Not done**: a search over the codex; the codex anywhere but on a seat's card or that line (the action panel's
   card of words could lead to a page); a game without a status board, whose panel keeps its plain
   card; a headset, where the card is with the board on the screen across the table, unseen during
   a game.
