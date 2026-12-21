@@ -107,6 +107,10 @@ A folio has a `title` and `words` (one or two lines, under the card's heading), 
 | `of` | how many of what it lists a seat can have, where that is fewer than it lists: "3 / 6" |
 | `apart` | it is a page of its own, reached by a button on the card, and not a part of the card |
 
+The buttons to the pages set `apart`, and to every ruling, follow the card's last part: in its row
+where that is a part of `links`, else under a rule with no title. A section whose `title` is empty is
+set off by its rule alone.
+
 | `show` | |
 |---|---|
 | `rules` | its entries' words, each on a plate: a faction's ability |
@@ -115,6 +119,7 @@ A folio has a `title` and `words` (one or two lines, under the card's heading), 
 | `tasks` | a line for each, checked once the position says it is done, and the book that lies on it if it says one does |
 | `held` | the pieces of a detail, with whose they are: captives |
 | `links` | a button for each entry; link sections that follow one another share a row |
+| `words` | each entry's first paragraph written on the card itself, on the look's parchment, and the look's picture for the entry (`[status.card.pictures]`) under it: a setup that ends "in the area with this glyph:" and the glyph |
 
 **An item of a list is an object whose `id` is an entry's.** What else the client reads of it: `done`
 (a book the seat has, a task that is met), the section's `note`, the `key` of every fact and every

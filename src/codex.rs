@@ -163,6 +163,10 @@ pub enum Show {
     Held,
     /// A way on to each entry.
     Links,
+    /// The first paragraph of each entry written on the card itself, on the look's parchment,
+    /// with the entry's picture after it where the look gives one: a faction's setup, ending
+    /// "in the area with this glyph:" and the glyph.
+    Words,
     /// A way this client does not know: the section is left out.
     #[default]
     #[serde(other)]

@@ -37,7 +37,7 @@ use bevy::window::PrimaryWindow;
 
 use super::card_sheet::{
     Art, Block, Body, Card, Cell, Cover, Held, Link, Page, Part, Picture, Pips, Place, Reader,
-    Rule, Ruled, Task, Tile,
+    Rule, Ruled, Task, Tile, Writ,
 };
 use super::chat_page::{PRESS, press};
 use super::{
@@ -90,6 +90,8 @@ const PAGE_TYPE: f32 = 25.0;
 const PART_TYPE: f32 = 15.0;
 const NAME_TYPE: f32 = 16.0;
 const READ_TYPE: f32 = 14.0;
+/// The picture after words written on the card, square.
+const WRIT_PICTURE: f32 = 44.0;
 const FINE_TYPE: f32 = 12.0;
 const BRIEF_TYPE: f32 = 11.0;
 /// Words to read are quieter than names, and lighter than what is only said beside them.
@@ -1367,15 +1369,18 @@ fn title(p: &mut ChildSpawnerCommands, pen: &mut Pen, text: &str, tally: Option<
         Pickable::IGNORE,
     ))
     .with_children(|row| {
-        row.spawn((
-            Text::new(text.to_uppercase()),
-            lettered,
-            TextColor(GOLD),
-            TextLayout::no_wrap(),
-            LetterSpacing::Px(0.9 * s),
-            shadow,
-            Pickable::IGNORE,
-        ));
+        // A part with no title is set off by its rule alone.
+        if !text.is_empty() {
+            row.spawn((
+                Text::new(text.to_uppercase()),
+                lettered,
+                TextColor(GOLD),
+                TextLayout::no_wrap(),
+                LetterSpacing::Px(0.9 * s),
+                shadow,
+                Pickable::IGNORE,
+            ));
+        }
         let line = Node {
             height: px(if rule.is_some() { RULE * s } else { 1.0 }),
             ..grows()
@@ -1768,7 +1773,51 @@ fn draw_part(c: &mut ChildSpawnerCommands, pen: &mut Pen, part: &Part) {
                 draw_strap(c, pen, link);
             }
         }
+        Body::Writs(all) => {
+            for writ in all {
+                draw_writ(c, pen, writ);
+            }
+        }
     }
+}
+
+/// Words written on the card as they are, on the look's parchment, and the picture that follows
+/// them under their middle.
+fn draw_writ(c: &mut ChildSpawnerCommands, pen: &mut Pen, writ: &Writ) {
+    let look = pen.look;
+    let [left, top, right, bottom] = look.card.page_inset.map(|v| pen.px(v));
+    let ink = look.card.page_ink();
+    let mut page = c.spawn(Node {
+        flex_direction: FlexDirection::Column,
+        align_items: AlignItems::Stretch,
+        row_gap: pen.px(6.0),
+        padding: UiRect {
+            left,
+            right,
+            top,
+            bottom,
+        },
+        flex_shrink: 0.0,
+        ..default()
+    });
+    plated(&mut page, pen, &look.card.page, look.card.page_cut);
+    let image = writ.picture.as_ref().map(|p| (pen.load)(p.file()));
+    page.with_children(|p| {
+        words(p, pen.bold(READ_TYPE + 0.5), ink, &writ.words);
+        if let Some(image) = image {
+            p.spawn((
+                Node {
+                    width: pen.px(WRIT_PICTURE),
+                    height: pen.px(WRIT_PICTURE),
+                    align_self: AlignSelf::Center,
+                    flex_shrink: 0.0,
+                    ..default()
+                },
+                ImageNode::new(image),
+                Pickable::IGNORE,
+            ));
+        }
+    });
 }
 
 /// A row of parts side by side.
