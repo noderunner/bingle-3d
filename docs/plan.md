@@ -3562,6 +3562,17 @@ Nothing here knows a game, and no look changes.
   behind the pieces where there is no room before them. No ring lies under a die any more: the
   card says what each face means.
 
+### What is at hand while playing (2026-12-22)
+
+- **A row of small buttons under the status board** (`src/quick_row.rs`): the map's layers, each
+  shown or hidden by a button of its own that comes out beside it; the camera's following of the
+  others' moves; the confirming of their turns. They are *Game Options*' own settings, a click away.
+- **Which seat plays first** is chosen as the way round is (`[wheels.picks]`, look format 61): the
+  window darkened, and the piece of each such seat's emblem to click, lit in its paint.
+- **A board between panels is framed closer** (`camera::OrbitCamera::framing`): as wide as the room
+  between them most of the way to its near edge (`CORNERS_IN`), so its near corners are cut off a
+  little and all the rest is larger. It was as far back as the near corners of its whole slab.
+
 ### After that
 
 - The rest of a game: clocks, undo and take-back requests, draw offers, replay by itself and analysis;

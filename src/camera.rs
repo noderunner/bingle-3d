@@ -174,14 +174,18 @@ impl OrbitCamera {
     /// Far enough back to see a board of this size (width and depth, in metres, centred on the
     /// focus) with some table round it, from the default angle.
     pub fn radius_to_frame(size: Vec2) -> f32 {
-        (size.max_element() * 1.45).clamp(0.42, Self::MAX_RADIUS)
+        (size.max_element() * 1.45).clamp(Self::NEAREST_FRAMED, Self::MAX_RADIUS)
     }
+
+    /// The nearest a camera is put to frame a board, however small.
+    const NEAREST_FRAMED: f32 = 0.42;
 
     /// Where a camera frames a board: from the player's side, far enough back to see it with
     /// some table round it (`radius_to_frame`), and where panels cover the window's sides
-    /// (`Room`), further back still until the near corners of all it has laid on the table
-    /// (`BoardBuilt::extent`) are in the room between them, in a window of this size (logical
-    /// pixels), through the camera's field of view.
+    /// (`Room`), as far back as the board itself fills the room between them, but for its near
+    /// corners: they are a little outside it ([`CORNERS_IN`](Self::CORNERS_IN)), and all the
+    /// rest is the larger for it. In a window of this size (logical pixels), through the
+    /// camera's field of view.
     pub fn framing(
         board: &BoardBuilt,
         (room, floor): (Room, Floor),
@@ -200,11 +204,10 @@ impl OrbitCamera {
         let near = all.max.y - board.middle.y;
         let fov = PerspectiveProjection::default().fov;
         if let Some(half) = room.half(window.x) {
-            let across = (all.min.x - board.middle.x)
-                .abs()
-                .max((all.max.x - board.middle.x).abs());
-            let fit = Self::radius_to_fit((across, near), orbit.pitch, fov, window.y, half);
-            orbit.radius = orbit.radius.max(fit).min(Self::MAX_RADIUS);
+            let [across, down] = [board.size.x / 2.0, board.size.y / 2.0];
+            let whole = (across, down * Self::CORNERS_IN);
+            let fit = Self::radius_to_fit(whole, orbit.pitch, fov, window.y, half);
+            orbit.radius = fit.clamp(Self::NEAREST_FRAMED, Self::MAX_RADIUS);
         }
         if let Some(half) = floor.half(window.y) {
             let far = board.middle.y - all.min.y;
@@ -213,6 +216,11 @@ impl OrbitCamera {
         }
         orbit
     }
+
+    /// How far towards its near edge a board framed between panels still fits the room between
+    /// them, as a share of the way there from its middle: nearer than that its sides run out of
+    /// the room, so its near corners are cut off a little.
+    pub const CORNERS_IN: f32 = 0.6;
 
     /// How far back a camera at this pitch, looking from the player's side at a point on the
     /// table, must be for the near edge of a box round it (`near` towards the player, in
@@ -1007,9 +1015,9 @@ mod tests {
         // Nothing covers the window's sides: framed as it always was.
         let whole = OrbitCamera::framing(&board, Default::default(), Some(window));
         assert_eq!(whole.radius, OrbitCamera::radius_to_frame(board.size));
-        // Panels at both sides: further back, the near corners of all it laid just within
-        // the room between them, on both sides alike of the room's middle, where the lens
-        // draws it (`shift`).
+        // Panels at both sides: further back, the board as wide as the room between them most
+        // of the way to its near edge (`CORNERS_IN`), on both sides alike of the room's middle,
+        // where the lens draws it (`shift`).
         let room = Room {
             left: 336.0,
             right: 312.0,
@@ -1020,13 +1028,18 @@ mod tests {
         assert_eq!(half, (1280.0 - 336.0 - 312.0) / 2.0 - ROOM_MARGIN);
         let lens = Vec2::new(room.shift(), 0.0);
         let shift = lens.x;
-        let widest = drawn_through(&orbit, window, Vec3::new(-0.62, 0.0, 0.52), lens);
-        let other = drawn_through(&orbit, window, Vec3::new(0.6, 0.0, 0.52), lens);
+        let z = 0.05 + 0.4 * OrbitCamera::CORNERS_IN;
+        let widest = drawn_through(&orbit, window, Vec3::new(-0.55, 0.0, z), lens);
+        let other = drawn_through(&orbit, window, Vec3::new(0.55, 0.0, z), lens);
         assert!((widest.x - (640.0 + shift - half)).abs() < 0.5, "{widest}");
-        assert!(other.x < 640.0 + shift + half, "{other}");
-        assert!(widest.x > 336.0 && other.x < 1280.0 - 312.0);
+        assert!((other.x - (640.0 + shift + half)).abs() < 0.5, "{other}");
+        // Its near corners are a little out of the room, and no more than a little; its middle
+        // and all beyond well inside.
+        let corner = drawn_through(&orbit, window, Vec3::new(-0.55, 0.0, 0.45), lens);
+        let out = (640.0 + shift - half) - corner.x;
+        assert!((1.0..half * 0.2).contains(&out), "{out} of {half}");
         // The lens draws it as large as without a shift, only moved.
-        let unshifted = drawn_at(&orbit, window, Vec3::new(-0.62, 0.0, 0.52));
+        let unshifted = drawn_at(&orbit, window, Vec3::new(-0.55, 0.0, z));
         assert!(
             (widest - unshifted - lens).length() < 0.01,
             "{widest} {unshifted}"
@@ -1034,14 +1047,14 @@ mod tests {
         // The far corners, further off, are drawn nearer the middle.
         let far = drawn_through(&orbit, window, Vec3::new(-0.62, 0.0, -0.4), lens);
         assert!(far.x > widest.x);
-        // Without its extent, only its positions are kept in the room: nearer.
+        // What it has laid beside itself does not hold the camera back.
         let bare = BoardBuilt {
             extent: None,
             ..board
         };
-        assert!(
-            OrbitCamera::framing(&bare, (room, Floor::default()), Some(window)).radius
-                < orbit.radius
+        assert_eq!(
+            OrbitCamera::framing(&bare, (room, Floor::default()), Some(window)).radius,
+            orbit.radius
         );
         // A small board already fits: never brought in closer than it would be.
         let small = BoardBuilt {

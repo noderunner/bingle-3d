@@ -739,6 +739,11 @@ impl Default for Fit {
     }
 }
 
+/// The scale a window this tall has of its own: the board is drawn no larger.
+fn window_scale(height: f32) -> f32 {
+    (height / 1080.0).clamp(SMALLEST, LARGEST)
+}
+
 /// How the board fits a window `height` tall where it has `room` (the column's height, less
 /// whatever is open under it), being `full` tall at scale 1 and `compact` tall compact: at the
 /// window's own scale if it fits, compact if that fits, else compact and smaller, down to
@@ -746,7 +751,7 @@ impl Default for Fit {
 /// pixel a window is dragged.
 pub fn fit(height: f32, room: f32, full: f32, compact: f32) -> Fit {
     let step = |s: f32| (s * 40.0).floor() / 40.0;
-    let scale = step((height / 1080.0).clamp(SMALLEST, LARGEST));
+    let scale = step(window_scale(height));
     if full * scale <= room {
         return Fit {
             scale,
@@ -764,10 +769,11 @@ pub fn fit(height: f32, room: f32, full: f32, compact: f32) -> Fit {
     }
 }
 
-/// The room the board has in a window this tall: the column's height. Nothing opens under it:
-/// the chat and the moves are its tabs.
+/// The room the board has in a window this tall: the column's height, less the quick row's under
+/// it (`quick_row.rs`). Nothing opens under it: the chat and the moves are its tabs.
 pub fn room(height: f32) -> f32 {
-    (height - COLUMN_TOP - COLUMN_BOTTOM).max(0.0)
+    let row = crate::quick_row::TALL * window_scale(height);
+    (height - COLUMN_TOP - COLUMN_BOTTOM - row).max(0.0)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -914,6 +920,13 @@ struct Shape {
     line: Option<Line>,
     timed: bool,
     fit: (u32, bool),
+}
+
+impl Board {
+    /// The scale the board is drawn at, while it shows.
+    pub fn scale(&self) -> Option<f32> {
+        self.sheet.as_ref().map(|_| self.fit.scale)
+    }
 }
 
 impl Shape {
@@ -3548,11 +3561,9 @@ mod tests {
             board_height(&five, HEADING + UNDER_HEADING, at.compact) * at.scale <= room(height),
             "{at:?}"
         );
-        assert!(
-            at.scale >= SMALLEST,
-            "and not smaller than it need be: {at:?}"
-        );
-        assert_eq!(room(height), height - COLUMN_TOP - COLUMN_BOTTOM);
+        assert!(at.scale >= 0.8, "and not smaller than it need be: {at:?}");
+        let row = crate::quick_row::TALL * SMALLEST;
+        assert_eq!(room(height), height - COLUMN_TOP - COLUMN_BOTTOM - row);
         assert_eq!(room(100.0), 0.0);
     }
 

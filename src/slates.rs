@@ -512,6 +512,7 @@ fn offer(
         items: now
             .iter()
             .map(|offer| Item {
+                paint: None,
                 label: offer.tablet.title.clone(),
                 hint: offer.tablet.words.clone(),
                 on_it: true,

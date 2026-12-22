@@ -9070,13 +9070,16 @@ fn lay_wheels(
                 ChildOf(node),
             ));
         };
-        lay(
-            &wheel.base,
-            base,
-            "",
-            Vec3::new(0.0, -base.foot * kit.scale, 0.0),
-            1.0,
-        );
+        // The piece of a seat's emblem is in its paint, as the board's is.
+        let color = match wheel.seats.first() {
+            Some(seated) if wheel.emblem => seated.color.as_str(),
+            _ => "",
+        };
+        let foot = Vec3::new(0.0, -base.foot * kit.scale, 0.0);
+        lay(&wheel.base, base, color, foot, 1.0);
+        if wheel.emblem {
+            continue;
+        }
         // The seats' pieces: what the look says of the base's model is as much larger as the
         // base is drawn, and they are all as large as the widest leaves room for.
         let out = said.radius * base.size;
@@ -17928,6 +17931,7 @@ tint = [0.7, 0.6, 0.4]
                 base: base.into(),
                 way,
                 seats: seated(order),
+                emblem: false,
             };
             vec![
                 wheel("left", "dial", Way::Clockwise, [2, 3, 1]),

@@ -10,6 +10,9 @@
 //!   lying on it in the order the choice gives, the first at the top and the rest the way
 //!   round the look says for that choice. Whatever shows the way (an arrow carved in the
 //!   wheel) is the model's.
+//! - **A choice of one of the seats** (`picks`, look format 61: which of them plays first) is
+//!   shown the same way: for each seat that may be chosen the piece of its emblem, large, lit in
+//!   that seat's paint.
 //! - **A click on a wheel** makes its choice, and sends the move where that is the whole of
 //!   it (`Turn::end_with`: where the impulse goes on, the turn does, and *Back* brings the
 //!   wheels back); the window is as it was at once. The pointer over a wheel lifts it a
@@ -28,7 +31,7 @@ use std::f32::consts::{PI, TAU};
 
 use bevy::prelude::*;
 
-use crate::appearance::{Appearances, MOST_WHEELS, Way, WheelsLook};
+use crate::appearance::{Appearances, EmblemsLook, MOST_WHEELS, Way, WheelsLook};
 use crate::browser::colors;
 use crate::moment::Waits;
 use crate::net::api::{GameInfo, Gesture, Position};
@@ -70,6 +73,8 @@ pub struct Wheel {
     pub base: String,
     pub way: Way,
     pub seats: Vec<Seated>,
+    /// It is the piece of a seat's emblem, which chooses that seat: the one of `seats`.
+    pub emblem: bool,
 }
 
 /// A seat on a wheel: its color word, and its piece where the look gives it one.
@@ -84,7 +89,17 @@ pub struct Seated {
 /// when every choice it offers is one of the look's, no click on the board is offered beside
 /// them, and the view lists the seats for each. None otherwise: a turn that offers anything
 /// else is the panel's and the board's.
-pub fn read(look: &WheelsLook, info: &GameInfo, position: &Position, turn: &Turn) -> Vec<Wheel> {
+pub fn read(
+    look: &WheelsLook,
+    emblems: Option<&EmblemsLook>,
+    info: &GameInfo,
+    position: &Position,
+    turn: &Turn,
+) -> Vec<Wheel> {
+    let picks = emblems.map(|e| read_picks(look, e, info, turn));
+    if let Some(picks) = picks.filter(|p| !p.is_empty()) {
+        return picks;
+    }
     let choices = turn.choices();
     if choices.is_empty() || choices.len() > MOST_WHEELS || !turn.targets().is_empty() {
         return Vec::new();
@@ -120,9 +135,48 @@ pub fn read(look: &WheelsLook, info: &GameInfo, position: &Position, turn: &Turn
             way: wheel.way,
             seats,
             choice,
+            emblem: false,
         });
     }
     out
+}
+
+/// The emblems this turn is shown as, when every choice it offers chooses a seat
+/// (`WheelsLook::picks`) that has one, and no click on the board is offered beside them.
+fn read_picks(
+    look: &WheelsLook,
+    emblems: &EmblemsLook,
+    info: &GameInfo,
+    turn: &Turn,
+) -> Vec<Wheel> {
+    let choices = turn.choices();
+    if choices.is_empty() || choices.len() > spread::MOST || !turn.targets().is_empty() {
+        return Vec::new();
+    }
+    let pick = |choice: Gesture| {
+        let color = look
+            .picks
+            .get(&choice.value)
+            .filter(|_| choice.kind == "action")?;
+        let emblem = emblems.seats.get(color)?;
+        let seat = info.seats.iter().find(|s| s.color == *color)?;
+        let action = info.actions.iter().find(|a| a.id == choice.value);
+        Some(Wheel {
+            label: crate::game_panel::choice_label(info, &choice),
+            hint: action.map(|a| a.hint.clone()).unwrap_or_default(),
+            base: emblem.piece.as_ref().unwrap_or(&emblem.base).clone(),
+            way: Way::default(),
+            seats: vec![Seated {
+                seat: seat.seat,
+                color: color.clone(),
+                piece: None,
+            }],
+            choice,
+            emblem: true,
+        })
+    };
+    let picks: Option<Vec<Wheel>> = choices.into_iter().map(pick).collect();
+    picks.unwrap_or_default()
 }
 
 /// Where `seats` pieces lie round a wheel's middle, `radius` out, as (x, z) on the table,
@@ -201,6 +255,7 @@ fn follow(
         let turn = watching.turn.as_ref()?;
         Some(read(
             look.wheels.as_ref()?,
+            look.emblems.as_ref(),
             &table.info,
             &table.state.state,
             turn,
@@ -244,6 +299,10 @@ fn follow(
             .map(|wheel| Item {
                 label: wheel.label.clone(),
                 hint: wheel.hint.clone(),
+                paint: wheel.seats.first().filter(|_| wheel.emblem).and_then(|s| {
+                    let game = &table?.info.id;
+                    Some(appearances.as_ref()?.seat_paint(game, &s.color, s.seat))
+                }),
                 ..default()
             })
             .collect(),
@@ -288,6 +347,25 @@ mod tests {
             seats: [("green".to_string(), "sign".to_string())].into(),
             radius: 0.012,
             size: None,
+            picks: [("first-green", "green"), ("first-red", "red")]
+                .map(|(choice, color)| (choice.to_string(), color.to_string()))
+                .into(),
+        }
+    }
+
+    /// An emblem for two of the game's three seats.
+    fn emblems() -> EmblemsLook {
+        let emblem = |piece: &str| crate::appearance::EmblemLook {
+            base: "arch".into(),
+            piece: Some(piece.into()),
+        };
+        EmblemsLook {
+            seats: [
+                ("green".to_string(), emblem("sign")),
+                ("red".to_string(), emblem("mark")),
+            ]
+            .into(),
+            ..default()
         }
     }
 
@@ -370,7 +448,7 @@ mod tests {
     #[test]
     fn a_turn_that_is_only_the_looks_choices_is_a_wheel_for_each_in_the_views_order() {
         let (info, position) = (info(), position());
-        let wheels = read(&look(), &info, &position, &turn(both()));
+        let wheels = read(&look(), Some(&emblems()), &info, &position, &turn(both()));
         assert_eq!(wheels.len(), 2);
         let (left, right) = (&wheels[0], &wheels[1]);
         assert_eq!(
@@ -404,7 +482,7 @@ mod tests {
     #[test]
     fn a_turn_that_offers_anything_else_is_not_shown_as_wheels() {
         let (info, position) = (info(), position());
-        let read = |options| read(&look(), &info, &position, &turn(options));
+        let read = |options| read(&look(), None, &info, &position, &turn(options));
         // A choice the look does not name beside them.
         let mut more = both();
         more.push(sel("pass", &[("action", "pass")]));
@@ -419,14 +497,36 @@ mod tests {
         assert!(read(vec![sel("a1", &[("pos", "a1")])]).is_empty());
         // A view that lists no order for a choice.
         let bare: Position = serde_json::from_str(r#"{"cells":{}}"#).unwrap();
-        assert!(super::read(&look(), &info, &bare, &turn(both())).is_empty());
+        assert!(super::read(&look(), None, &info, &bare, &turn(both())).is_empty());
         // A turn waiting for the server offers nothing.
         let mut asking = turn(both());
         asking.end_with(&Gesture {
             kind: "action".into(),
             value: "left".into(),
         });
-        assert!(super::read(&look(), &info, &position, &asking).is_empty());
+        assert!(super::read(&look(), None, &info, &position, &asking).is_empty());
+    }
+
+    #[test]
+    fn a_choice_among_seats_is_an_emblem_for_each() {
+        let (info, position, emblems) = (info(), position(), emblems());
+        let pick = |color: &str| {
+            let value = format!("first-{color}");
+            sel(&value, &[("action", &value)])
+        };
+        let read = |options| read(&look(), Some(&emblems), &info, &position, &turn(options));
+        let shown = read(vec![pick("green"), pick("red")]);
+        let of: Vec<_> = shown
+            .iter()
+            .map(|w| (w.emblem, w.base.as_str(), w.seats[0].seat))
+            .collect();
+        assert_eq!(of, [(true, "sign", 1), (true, "mark", 3)]);
+        // A seat without an emblem, or anything else to do beside them: the panel's.
+        assert!(read(vec![pick("green"), pick("blue")]).is_empty());
+        assert!(read(vec![pick("green"), sel("a1", &[("pos", "a1")])]).is_empty());
+        assert!(
+            super::read(&look(), None, &info, &position, &turn(vec![pick("green")])).is_empty()
+        );
     }
 
     #[test]

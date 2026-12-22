@@ -145,11 +145,13 @@ pub struct Spread {
 /// One thing of a spread: the words under it (none where empty), what the card of words says
 /// of it while the pointer is over it (nothing where empty), and whether its words are already
 /// on it (a tablet's title), when they are not written under it again but the card says them.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Item {
     pub label: String,
     pub hint: String,
     pub on_it: bool,
+    /// The paint the ground under it is lit in while it is pointed at: the spread's without.
+    pub paint: Option<Color>,
 }
 
 /// The player clicked a thing of a spread: whose, which, and where on the picture of the things
@@ -418,7 +420,10 @@ fn rebuild(
                                             },
                                             Pickable::IGNORE,
                                             children![(
-                                                Ground { item: i, paint },
+                                                Ground {
+                                                    item: i,
+                                                    paint: item.paint.unwrap_or(paint),
+                                                },
                                                 Node {
                                                     width: percent(100.0 / SPREAD),
                                                     height: percent(100.0 / SPREAD * TILT.cos()),

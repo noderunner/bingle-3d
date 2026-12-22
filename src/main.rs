@@ -89,6 +89,7 @@ mod piece_words;
 mod play;
 mod portal;
 mod props;
+mod quick_row;
 mod rig;
 // Used only by the headset so far.
 #[cfg_attr(not(feature = "vr"), allow(dead_code))]
@@ -487,6 +488,7 @@ fn main() -> AppExit {
                 drag::DragPlugin,
                 action_panel::ActionPanelPlugin,
                 (battle::BattlePlugin, moment::MomentPlugin),
+                quick_row::QuickRowPlugin,
             ),
             game_panel::GamePanelPlugin {
                 on_start: link_target(&opts).or(opts.watch.clone().map(|w| match w {
