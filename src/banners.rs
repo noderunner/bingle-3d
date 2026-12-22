@@ -1218,7 +1218,7 @@ fn notice(
     }
     if let Some(paced) = &mut paced {
         // What waits to be told (`moment.rs`) is still to be read once it is.
-        if any || waits.now().banners_wait() && fade.last_mut().is_some() {
+        if any || waits.now().next_waits() && fade.last_mut().is_some() {
             paced.hold(fade.left(|b, _| dwell(b, hold(b, how.scale), how.scale)));
         }
         paced.looked(fade.all_mut().any(|(b, _)| b.ok));

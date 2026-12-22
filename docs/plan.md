@@ -3570,6 +3570,10 @@ Nothing here knows a game, and no look changes.
 - **An awakening too**, to its end: the storm of `sea.rs` holds the next move and whatever would
   be laid over it until it has all but passed (9 s; it held them for 6). What a move shows may
   hold the next one 10 s (`pace::MOST_HOLD`; it was 7).
+- **A choice in a battle does not wait for a banner** (2026-12-22): a banner kept back while a
+  battle waits for a seat's choice held the next move until it had been read, and the next move
+  is that choice: each waited for the other, up to the 8 s after which the seat is named. The
+  next move now waits for an untold banner only while something plays (`Moment::next_waits`).
 - **A battle over is not fought again.** The server's preview of a move being built may have no
   battle in it; the card then took the old one, back in the view as the choice was taken back or
   sent, for a new one, and threw its dice again. `Follow::past` knows it.
