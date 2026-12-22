@@ -132,12 +132,7 @@ pub(super) fn add_systems(app: &mut App) {
         .add_systems(Startup, spawn)
         .add_systems(
             Update,
-            (
-                open_at_start,
-                draw,
-                slide,
-                (settle, lift, faces, ring, mark_open),
-            )
+            (open_at_start, draw, slide, (settle, lift, faces, ring))
                 .chain()
                 .after(super::build)
                 .after(super::tabs::follow),
@@ -145,8 +140,11 @@ pub(super) fn add_systems(app: &mut App) {
         // Once what scrolls is laid out, so that a panel drawn again has its bar in that frame.
         .add_systems(
             PostUpdate,
-            bars.after(UiSystems::Layout)
-                .before(VisibilitySystems::VisibilityPropagate),
+            (
+                bars.after(UiSystems::Layout)
+                    .before(VisibilitySystems::VisibilityPropagate),
+                clip_thumbs.after(UiSystems::PostLayout),
+            ),
         )
         .add_systems(Update, letter_words.after(super::build));
 }
@@ -487,7 +485,9 @@ fn draw(
     let open = watch.table.as_ref().and_then(|table| {
         let sheet = board.sheet.as_ref()?;
         let look = board.look.as_ref()?;
-        if tabs.chosen != Tab::Seats || aside {
+        // A seat's card goes with the seats' plaques; a page read alone was opened from the line
+        // under the heading, which is there whichever tab is chosen.
+        if (tabs.chosen != Tab::Seats && !cards.alone()) || aside {
             return None;
         }
         let seat = cards.open_in(&table.room_code)?;
@@ -966,56 +966,26 @@ fn bars(
     }
 }
 
-/// On the plaque whose card is open, at its edge towards the card.
-#[derive(Component)]
-struct OpenMark;
-
-/// Marks the plaque whose card is open with a stud of gold where the card comes out.
-fn mark_open(
+/// Cuts a bar's thumb off where its bar is cut off. Bevy (0.20) lays a thumb out by itself, with
+/// no `Node` of its own, and passes it over as it works out what cuts each node off: as the card
+/// slid out from under the board, its thumb was drawn whole over the board.
+fn clip_thumbs(
     mut commands: Commands,
-    reading: Res<Reading>,
-    board: Res<Board>,
-    plaques: Query<(Entity, &super::PlaqueOf)>,
-    marks: Query<(Entity, &ChildOf), With<OpenMark>>,
+    bars: Query<Option<&CalculatedClip>, With<Scrollbar>>,
+    thumbs: Query<(Entity, &ChildOf, Option<&CalculatedClip>), With<ScrollbarThumb>>,
 ) {
-    let seat = match &reading.of {
-        Some((_, seat)) if reading.shown => Some(*seat),
-        _ => None,
-    };
-    let plaque = plaques
-        .iter()
-        .find(|(_, plaque)| Some(plaque.0) == seat)
-        .map(|(entity, _)| entity);
-    let mut marked = false;
-    for (mark, parent) in &marks {
-        if Some(parent.parent()) == plaque {
-            marked = true;
-        } else {
-            commands.entity(mark).despawn();
+    for (thumb, bar, has) in &thumbs {
+        let Ok(want) = bars.get(bar.parent()) else {
+            continue;
+        };
+        if has == want {
+            continue;
         }
+        match want {
+            Some(clip) => commands.entity(thumb).insert(clip.clone()),
+            None => commands.entity(thumb).remove::<CalculatedClip>(),
+        };
     }
-    let (Some(plaque), false) = (plaque, marked) else {
-        return;
-    };
-    let s = board.fit.scale;
-    let size = 11.0;
-    commands.entity(plaque).with_child((
-        OpenMark,
-        Node {
-            position_type: PositionType::Absolute,
-            left: px(-size / 2.0 * s),
-            top: percent(50),
-            width: px(size * s),
-            height: px(size * s),
-            margin: UiRect::top(px(-size / 2.0 * s)),
-            border: UiRect::all(px(1.5 * s)),
-            ..default()
-        },
-        UiTransform::from_rotation(Rot2::degrees(45.0)),
-        BackgroundColor(GOLD),
-        BorderColor::all(INK),
-        Pickable::IGNORE,
-    ));
 }
 
 /// The light runs round the part of the card whose page is shown.
@@ -2896,7 +2866,7 @@ fn page_head(c: &mut ChildSpawnerCommands, pen: &mut Pen, page: &Page) {
         .with_children(|text| {
             name(text, pen, page_type(&page.name), BONE, &page.name);
             ribbon(text, pen, &page.timing);
-            if let Some((state, good)) = &page.state {
+            if let Some((state, met)) = &page.state {
                 text.spawn((
                     Node {
                         align_items: AlignItems::Center,
@@ -2906,8 +2876,10 @@ fn page_head(c: &mut ChildSpawnerCommands, pen: &mut Pen, page: &Page) {
                     Pickable::IGNORE,
                 ))
                 .with_children(|line| {
-                    draw_mark(line, pen, *good, 24.0);
-                    let color = if *good { GOLD } else { QUIET };
+                    if let Some(met) = met {
+                        draw_mark(line, pen, *met, 24.0);
+                    }
+                    let color = if *met == Some(false) { QUIET } else { GOLD };
                     words(line, pen.bold(READ_TYPE), color, state);
                 });
             }
@@ -3458,6 +3430,7 @@ mod tests {
 
     use super::super::card_sheet::tests::{Made, made, seats};
     use super::*;
+    use crate::chat::GameChat;
     use crate::codex::Id;
 
     fn entry(id: &str) -> Place {
@@ -3629,9 +3602,13 @@ mod tests {
         );
         assert_eq!(app.world().resource::<SeatCards>().open_in("ROOM"), None);
 
-        // An entry common to every folio, by its id.
+        // An entry common to every folio, by its id: over the game's chat and its history too.
+        app.init_resource::<GameChat>();
+        app.world_mut().resource_mut::<GameChat>().open = true;
         alone(&mut app, "board");
+        assert_eq!(app.world().resource::<Tabs>().chosen, Tab::Chat);
         assert!(read(&mut app, Panel::Leaf).0);
+        app.world_mut().resource_mut::<GameChat>().open = false;
         open(&mut app, 1);
         assert_eq!(
             (read(&mut app, Panel::Card).0, read(&mut app, Panel::Leaf).0),
@@ -3993,6 +3970,39 @@ mod tests {
         state.ext["view"]["seats"]["1"]["pieces"][0]["cost"] = 2.into();
         app.update();
         assert_eq!(shows(&mut app), [Visibility::Inherited]);
+    }
+
+    /// The bar's thumb is cut off where the bar is, as the card slides out from under the board,
+    /// and no longer once the bar is not.
+    #[test]
+    fn a_thumb_is_cut_off_with_its_bar() {
+        let mut app = card_app();
+        open(&mut app, 1);
+        let world = app.world_mut();
+        let mut bars = world.query_filtered::<Entity, With<Scrollbar>>();
+        let bars: Vec<Entity> = bars.iter(world).collect();
+        assert!(!bars.is_empty());
+        let clips = |app: &mut App| -> Vec<Option<CalculatedClip>> {
+            let world = app.world_mut();
+            let mut thumbs =
+                world.query_filtered::<Option<&CalculatedClip>, With<ScrollbarThumb>>();
+            thumbs.iter(world).map(|clip| clip.cloned()).collect()
+        };
+        for bar in &bars {
+            app.world_mut()
+                .entity_mut(*bar)
+                .insert(CalculatedClip::FullyClipped);
+        }
+        app.update();
+        assert_eq!(
+            clips(&mut app),
+            vec![Some(CalculatedClip::FullyClipped); bars.len()]
+        );
+        for bar in &bars {
+            app.world_mut().entity_mut(*bar).remove::<CalculatedClip>();
+        }
+        app.update();
+        assert_eq!(clips(&mut app), vec![None; bars.len()]);
     }
 
     /// Each watch asks for its game's book once, and another server's game of the same id is

@@ -206,8 +206,9 @@ pub struct Page {
     pub name: String,
     pub kind: String,
     pub art: Art,
-    /// How it stands, in a word or two ("Earned", "Not yet earned"), and whether that is good.
-    pub state: Option<(String, bool)>,
+    /// How it stands, in a word or two: "Earned" or "Not yet earned", and whether it is; or
+    /// where it is ("Available", the places it stands), which is neither.
+    pub state: Option<(String, Option<bool>)>,
     /// What the position says of it now.
     pub note: String,
     pub timing: String,
@@ -306,6 +307,9 @@ struct Item<'a> {
     entry: &'a Entry,
     live: Option<&'a Value>,
 }
+
+/// The key of what an item of a list says of where it is, in a few words.
+const STATE: &str = "state";
 
 /// The words of the client's own on the card.
 pub const EARNED: &str = "Earned";
@@ -973,10 +977,14 @@ impl<'a> Reader<'a> {
                     (_, true) => EARNED,
                     (_, false) => NOT_EARNED,
                 };
-                Some((words.to_string(), d))
+                Some((words.to_string(), Some(d)))
             }
-            // One on a page set apart is no seat's: it stands as that page says.
-            (None, Some((section, _))) if section.apart => Some((section.title.clone(), false)),
+            // Where it is, in the position's own words; else one on a page set apart is no
+            // seat's, and stands as that page says.
+            (None, Some((section, live))) => match said(Some(live), STATE) {
+                words if !words.is_empty() => Some((words, None)),
+                _ => section.apart.then(|| (section.title.clone(), None)),
+            },
             _ => None,
         };
         let art = match entry.is {
@@ -992,18 +1000,24 @@ impl<'a> Reader<'a> {
                 .map_or(Art::None, |file| Art::Wide(file.clone())),
         };
 
-        let lists: Vec<Block> = live.map_or_else(Vec::new, |live| {
-            book.lists
-                .iter()
-                .map(|list| (list, counted(codex::lines(live, &list.key))))
-                .filter(|(_, lines)| !lines.is_empty())
-                .map(|(list, lines)| Block::Lines {
+        // The position's lines, else those its card prints.
+        let lists: Vec<Block> = book
+            .lists
+            .iter()
+            .filter_map(|list| {
+                let now = live.map_or_else(Vec::new, |l| counted(codex::lines(l, &list.key)));
+                let lines = if now.is_empty() {
+                    entry.lists.get(&list.key).cloned().unwrap_or_default()
+                } else {
+                    now
+                };
+                (!lines.is_empty()).then(|| Block::Lines {
                     title: list.title.clone(),
                     steps: list.steps,
                     lines,
                 })
-                .collect()
-        });
+            })
+            .collect();
 
         // How it stands now: first of all on a topic's page, after its abilities on any other's.
         let (mut blocks, lists) = match entry.is {
@@ -1587,8 +1601,51 @@ pub(super) mod tests {
                 reader.page(seat, &at, &BTreeSet::new()).unwrap()
             };
             assert_eq!(of("knight").cells[0].figure, cost, "seat {seat}");
-            assert_eq!(of("embers").state.map(|(_, had)| had), Some(earned));
+            assert_eq!(of("embers").state.map(|(_, had)| had), Some(Some(earned)));
         }
+    }
+
+    /// Where a piece is, in the position's own words, stands under its name, and is neither a good
+    /// thing nor a bad one. What its card prints for a list stands in only where the position
+    /// says nothing.
+    #[test]
+    fn a_piece_says_where_it_is_and_its_card_what_the_position_does_not() {
+        let mut view = seats();
+        view["1"]["pieces"][0]["state"] = "The Mill, The Ford".into();
+        view["1"]["pieces"][0]["steps"] = json!([]);
+        let mut made = Made::new(json!({ "seats": view }));
+        let red = made.book.folios.get_mut("red").unwrap();
+        let printed = [("steps".to_string(), vec!["As printed.".to_string()])];
+        for id in ["knight", "page-boy"] {
+            let entry = match red.entries.get_mut(id) {
+                Some(entry) => entry,
+                None => made.book.entries.get_mut(id).unwrap(),
+            };
+            entry.lists = printed.clone().into();
+        }
+        let steps = |id: &str| {
+            let reader = made.reader(true);
+            let (at, _) = made.book.entry("red", id).unwrap();
+            let page = reader.page(1, &Place::Entry(at), &BTreeSet::new()).unwrap();
+            let lines = page.blocks.iter().find_map(|b| match b {
+                Block::Lines {
+                    steps: true, lines, ..
+                } => Some(lines.clone()),
+                _ => None,
+            });
+            (page.state, lines.unwrap_or_default())
+        };
+        assert_eq!(
+            steps("page-boy"),
+            (
+                Some(("The Mill, The Ford".into(), None)),
+                vec!["As printed.".to_string()]
+            )
+        );
+        assert_eq!(
+            steps("knight"),
+            (None, vec!["Stand.".to_string(), "Pay.".to_string()])
+        );
     }
 
     /// A topic the look has a picture for shows it across its page, and only there: what leads
@@ -1760,7 +1817,7 @@ pub(super) mod tests {
         let made = made();
         let at = entry(Some("red"), "embers");
         let shut = made.reader(true).page(1, &at, &BTreeSet::new()).unwrap();
-        assert_eq!(shut.state, Some((EARNED.into(), true)));
+        assert_eq!(shut.state, Some((EARNED.into(), Some(true))));
         assert_eq!(shut.note, "used this round");
         assert_eq!(
             shut.art,
@@ -1806,7 +1863,7 @@ pub(super) mod tests {
             .reader(true)
             .page(1, &entry(Some("red"), "flame"), &BTreeSet::new())
             .unwrap();
-        assert_eq!(flame.state, Some((NOT_EARNED.into(), false)));
+        assert_eq!(flame.state, Some((NOT_EARNED.into(), Some(false))));
     }
 
     /// A task's page has what lies on it; one whose words go on has the rest after the page.
@@ -1818,7 +1875,7 @@ pub(super) mod tests {
             .reader(true)
             .page(1, &entry(Some("red"), "t-burn"), &none)
             .unwrap();
-        assert_eq!(done.state, Some((DONE.into(), true)));
+        assert_eq!(done.state, Some((DONE.into(), Some(true))));
         assert!(done.blocks.iter().any(|b| matches!(
             b,
             Block::Links { title, links } if title == "What lies on it" && links[0].name == "Embers"
@@ -1827,7 +1884,7 @@ pub(super) mod tests {
             .reader(true)
             .page(1, &entry(Some("red"), "t-wait"), &none)
             .unwrap();
-        assert_eq!(waiting.state, Some((TO_DO.into(), false)));
+        assert_eq!(waiting.state, Some((TO_DO.into(), Some(false))));
     }
 
     /// A page set apart is told from a part of the card that has the same id.
@@ -1878,7 +1935,7 @@ pub(super) mod tests {
         );
         // The page of one of them says that nobody has it, and for how much it can be had.
         let ink = made.reader(true).page(1, &links[0].to, &none).unwrap();
-        assert_eq!(ink.state, Some(("For sale".into(), false)));
+        assert_eq!(ink.state, Some(("For sale".into(), None)));
         assert_eq!(ink.note, "2 coins");
         let all = made
             .reader(true)

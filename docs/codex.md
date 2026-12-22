@@ -123,7 +123,8 @@ set off by its rule alone.
 
 **An item of a list is an object whose `id` is an entry's.** What else the client reads of it: `done`
 (a book the seat has, a task that is met), the section's `note`, the `key` of every fact and every
-list, and `tablet`, the book that lies on a task: `{"id": "embers"}`, or its `title` where the codex
+list, `state`, where a piece is in a few words ("Available", "The Mill, The Ford"), shown under its
+name on its page, and `tablet`, the book that lies on a task: `{"id": "embers"}`, or its `title` where the codex
 has no entry for it. It is best to let the view's item ids be the codex's: then nothing has to be
 translated, here or there.
 
@@ -158,6 +159,7 @@ or a question mark.
 | `rules` | its abilities by name: `name`, `timing`, `words`, and `lines` where it lists something, a line each, whose words before the first `: ` lead it |
 | `printed` | the facts as its card prints them, shown while the position says nothing |
 | `short` | a few letters for a fact that is a rule and no number |
+| `lists` | the lines its card prints for the book's `lists`, by their keys (`{"how": ["Pay for one."]}`), shown while the position gives none: what the view says better has its place there and not among the `words` too |
 | `links` | groups of other entries to read on to, each with a `title` |
 | `rulings` | what the rulebook settles: what is asked (`ask`), the answer (`say`), its `page`, and `here`, how this game plays it where that is worth saying. They fold under *Rulings & errata* on the entry's page, and all of a folio's are together on a page the card leads to |
 | `tips` | advice: `say`, and its `page` where it is the rulebook's |

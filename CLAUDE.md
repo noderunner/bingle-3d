@@ -402,7 +402,7 @@ A game's own rules and its players' words keep their terms.
   codex it shows the seat's details alone. `--card SEAT[,PAGE]` opens one at start (`OpenAtStart`).
   **A page read alone**: the line under the board's heading (format 52, `[status.line]`: an
   entry the view names with its picture, numbers of the view's by kind) opens its halves' pages
-  in the card's place with no card beside it (`SeatCards::alone`, `card::read_alone`,
+  in the card's place with no card beside it, whichever tab is chosen (`SeatCards::alone`, `card::read_alone`,
   `card::place_named`, the one lookup of a page by name, which `--card` uses too).
   `stands`, `columns`, `Reading`, `rest`, `tile_type`, `abreast` and `brief` have no Bevy systems
   in them.
