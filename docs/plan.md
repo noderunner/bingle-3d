@@ -3586,6 +3586,10 @@ ice crept in without a sound.
   the player's own; they made it.
 - **A badge that covers another's piece** (`covers = "<key>"`): it goes over that one where it
   stands and takes no room of its own among the crowd; without that one it is not drawn.
+- **A pool beside an emblem** (`[pool]`, format 63; `pools.rs`): the pieces of a seat's detail stand
+  to their feet in water of ours, ringed by a piece of the look's, there only while any do. Room is
+  kept for it beside the emblems of the seats the look names, and it follows the server's preview
+  as the move is built.
 - **A choice may go as it is made** (`[play] at_once`, the first choices of such selections): where
   what it does is to be seen before the next is chosen, *Play* is not asked for once the move is
   whole.

@@ -178,6 +178,7 @@ impl Plugin for BoardPlugin {
                         show_tallies,
                         show_slates,
                         show_captives,
+                        show_pools,
                     )
                         .chain(),
                     (show_offered, show_given, show_picks, glow_tinted).chain(),
@@ -5454,12 +5455,27 @@ fn build_board(
                 scale,
                 paint: tools.seat_paint(&seat.color, seat.seat),
             };
-            // From one end of what lies round it to the other, along its side.
+            // From one end of what lies round it to the other, along its side; and as far as
+            // the pool it may have, which none of the others' emblems made room for.
             let right_hand = Vec2::new(turn.cos(), -turn.sin());
+            let pool = tools
+                .look
+                .and_then(|l| l.pool.as_ref())
+                .filter(|p| p.seats.contains(&seat.color));
+            let reach = pool
+                .and_then(|p| {
+                    let kind = kit.pieces.get(&p.rim)?;
+                    let middle = p.at[0] * beside.unit;
+                    Some((middle + kind.low.x * by, middle + kind.high.x * by))
+                })
+                .unwrap_or_default();
             in_margin.push((
-                at + right_hand * group.min.x * scale,
-                at + right_hand * group.max.x * scale,
+                at + right_hand * (group.min.x * scale).min(reach.0),
+                at + right_hand * (group.max.x * scale).max(reach.1),
             ));
+            if let Some(pool) = pool {
+                lay_pool(commands, &kit, pool, &beside, &slab);
+            }
             // A slab of places beside it (`slates.rs`).
             if let Some(slates) = tools.look.and_then(|l| l.slates.as_ref()) {
                 lay_slate(commands, &kit, slates, &beside, &slab);
@@ -6077,6 +6093,163 @@ fn stand_captives(
             Some(layer) => made.insert(layer.clone()),
             None => made.insert(Pickable::default()),
         };
+    }
+}
+
+/// Lays a seat's pool beside its emblem (`pools.rs`), under the emblem's node so it is turned as
+/// the emblem is: a node in metres of the rim's model, out of sight until something stands in it,
+/// with the rim on it and the bed that `show_pools` stands what it holds on. `pools.rs` pours
+/// the water. A click goes through it.
+fn lay_pool(
+    commands: &mut Commands,
+    kit: &Kit,
+    said: &appearance::PoolLook,
+    beside: &Beside,
+    slab: &[Vec2],
+) {
+    use crate::pools::{Bed, Filled, Pool};
+    let Some(kind) = kit.pieces.get(&said.rim) else {
+        return;
+    };
+    let pool = Pool {
+        seat: beside.seat,
+        scale: beside.by * kind.size,
+        at: beside.place(said.at, slab),
+        holds: Vec::new(),
+        feet: Vec::new(),
+        front: FRONT - beside.turn,
+        up: 0.0,
+    };
+    let node = commands
+        .spawn((
+            Name::new(format!("Pool of seat {}", beside.seat)),
+            pool.stands(),
+            pool,
+            Filled(said.clone()),
+            Visibility::default(),
+            ChildOf(beside.emblem),
+        ))
+        .id();
+    commands.spawn((
+        Name::new("Pool's rim"),
+        Mesh3d(kind.mesh.clone()),
+        MeshMaterial3d(kit.wears(kind, "")),
+        Transform::from_xyz(0.0, -kind.foot / kind.size, 0.0),
+        OfKind(said.rim.clone()),
+        Pickable::IGNORE,
+        ChildOf(node),
+    ));
+    commands.spawn((
+        Name::new("Pool's bed"),
+        Bed { seat: beside.seat },
+        Transform::from_xyz(0.0, said.level - said.deep, 0.0),
+        Visibility::default(),
+        ChildOf(node),
+    ));
+}
+
+/// Keeps what stands in each seat's pool as the view's detail says (`pools.rs`), or the server's
+/// preview's of the move the player is building: one that comes rises out of the water, and those
+/// there already move to where they now stand.
+#[allow(clippy::type_complexity)]
+fn show_pools(
+    mut commands: Commands,
+    watch: Res<WatchStatus>,
+    appearances: Option<Res<Appearances>>,
+    kits: KitOf,
+    mut pools: Query<(&mut crate::pools::Pool, &Children)>,
+    beds: Query<(Entity, Option<&Children>), With<crate::pools::Bed>>,
+    mut standing: Query<(&mut crate::pools::Standing, &Transform)>,
+) {
+    use crate::pools::{self, Standing};
+    if pools.is_empty() || !watch.is_changed() {
+        return;
+    }
+    let Some(table) = &watch.table else {
+        return;
+    };
+    let look = appearances
+        .as_ref()
+        .and_then(|all| all.for_game(&table.info.id));
+    let Some((said, emblems)) = look.and_then(|l| Some((l.pool.as_ref()?, l.emblems.as_ref()?)))
+    else {
+        return;
+    };
+    let position = watch
+        .turn
+        .as_ref()
+        .filter(|t| t.asked_at == table.state.move_seq)
+        .and_then(Turn::preview)
+        .unwrap_or(&table.state.state);
+    for (mut pool, under) in &mut pools {
+        let holds = pools::held(said, position, pool.seat);
+        if holds == pool.holds {
+            continue;
+        }
+        let Some((bed, there)) = under.iter().find_map(|e| beds.get(e).ok()) else {
+            continue;
+        };
+        let Some((kit, rim)) = kits
+            .of(bed)
+            .and_then(|kit| Some((kit, kit.pieces.get(&said.rim)?)))
+        else {
+            continue;
+        };
+        let unit = emblems.scale() * rim.size;
+        let across = |h: &crate::captives::Held| {
+            let kind = kit.piece(&h.piece);
+            // Not a wing's or a tail's reach, which may be over another.
+            (kind.high.x - kind.low.x).min(kind.high.z - kind.low.z) / unit
+        };
+        let reach: Vec<f32> = holds.iter().map(across).collect();
+        let (scale, at) = pools::gather(&reach, Vec2::from(said.room));
+        let mut there: Vec<Entity> = there.into_iter().flatten().copied().collect();
+        for (held, spot) in holds.iter().zip(&at) {
+            let kind = kit.piece(&held.piece);
+            // A piece looks to -z on its own.
+            let turn = match kind.stands {
+                Stands::Front => pool.front,
+                _ => PI,
+            };
+            let to = Transform::from_xyz(spot.x, -kind.foot * scale / unit, spot.y)
+                .with_rotation(Quat::from_rotation_y(turn))
+                .with_scale(Vec3::splat(kind.size * scale / unit));
+            // One of its kind that stands there already goes to where it is to stand.
+            let already = there
+                .iter()
+                .position(|e| standing.get(*e).is_ok_and(|(s, _)| s.held == *held));
+            if let Some(already) = already
+                && let Ok((mut s, now)) = standing.get_mut(there.remove(already))
+            {
+                *s = Standing {
+                    held: held.clone(),
+                    from: *now,
+                    to,
+                    since: 0.0,
+                };
+                continue;
+            }
+            let coming = Standing::coming(held.clone(), to, said.deep);
+            commands.spawn((
+                Name::new(format!("In the pool: {} {}", held.color, held.piece)),
+                Mesh3d(kind.mesh.clone()),
+                MeshMaterial3d(kit.wears(kind, &held.color)),
+                coming.from,
+                coming,
+                OfKind(held.piece.clone()),
+                Pickable::IGNORE,
+                ChildOf(bed),
+            ));
+        }
+        for gone in there {
+            commands.entity(gone).despawn();
+        }
+        pool.feet = at
+            .into_iter()
+            .zip(&reach)
+            .map(|(p, r)| (p, r * scale * 0.44))
+            .collect();
+        pool.holds = holds;
     }
 }
 
@@ -17753,6 +17926,91 @@ tint = [0.7, 0.6, 0.4]
                     assert!(a.translation.xz().distance(b.translation.xz()) > 1e-4);
                 }
             }
+        }
+
+        #[test]
+        fn a_pool_is_laid_for_the_seat_the_look_names_and_holds_what_its_detail_says() {
+            use crate::pools::{Bed, Pool, Standing};
+            let look = PENS.replace("[captives]", "[pool]").replace(
+                r#"pen = "pen""#,
+                r#"rim = "pen"
+                seats = ["green"]
+                level = 0.003
+                deep = 0.001
+                water = [0.22, 0.08]
+                color = [0.0, 0.2, 0.2]
+                light = [0.5, 1.0, 0.9]"#,
+            );
+            let look = look.replace("floor = 0.002", "").replace("-0.04", "0.09");
+            let look = Appearance::parse(&look).unwrap();
+            assert!(look.problems().is_empty(), "{:?}", look.problems());
+            let mut app = app();
+            app.insert_resource(Appearances(vec![look]));
+            let empty = {
+                let mut t = penned(0);
+                t.state.state.ext = serde_json::json!({});
+                t
+            };
+            app.world_mut().resource_mut::<WatchStatus>().table = Some(empty);
+            app.update();
+            app.update();
+            let pool = |app: &mut App| {
+                let mut q = app.world_mut().query::<(&Pool, &Transform)>();
+                let (pool, at) = q.single(app.world()).expect("the one seat's");
+                (pool.clone(), *at)
+            };
+            let (laid, at) = pool(&mut app);
+            assert_eq!((laid.seat, laid.holds.len()), (1, 0));
+            assert!(
+                at.translation.y < BOARD_HEIGHT && at.scale.x < 1e-3,
+                "{at:?}"
+            );
+            // What the detail holds stands in it, each in its own color, coming up.
+            let standing = |app: &mut App| {
+                let mut q = app.world_mut().query::<(Entity, &Standing, &ChildOf)>();
+                let mut all: Vec<_> = q
+                    .iter(app.world())
+                    .map(|(e, s, of)| {
+                        assert!(app.world().get::<Bed>(of.parent()).is_some());
+                        (
+                            e,
+                            s.held.piece.clone(),
+                            s.held.color.clone(),
+                            s.from.scale.x < s.to.scale.x,
+                        )
+                    })
+                    .collect();
+                all.sort_by(|a, b| (&a.1, a.0).cmp(&(&b.1, b.0)));
+                all
+            };
+            app.world_mut().resource_mut::<WatchStatus>().table = Some(penned(1));
+            app.update();
+            app.update();
+            let first = standing(&mut app);
+            let kinds: Vec<_> = first
+                .iter()
+                .map(|(_, k, c, up)| (&**k, &**c, *up))
+                .collect();
+            assert_eq!(kinds, [("king", "green", true), ("pawn", "blue", true)]);
+            assert_eq!(pool(&mut app).0.feet.len(), 2);
+            // Another comes: those there already are the same ones.
+            app.world_mut().resource_mut::<WatchStatus>().table = Some(penned(2));
+            app.update();
+            app.update();
+            let more = standing(&mut app);
+            assert_eq!(more.len(), 3);
+            assert!(
+                first
+                    .iter()
+                    .all(|(e, ..)| more.iter().any(|(m, ..)| m == e))
+            );
+            // And all go.
+            let mut gone = penned(0);
+            gone.state.state.ext = serde_json::json!({});
+            app.world_mut().resource_mut::<WatchStatus>().table = Some(gone);
+            app.update();
+            app.update();
+            assert!(standing(&mut app).is_empty() && pool(&mut app).0.holds.is_empty());
         }
 
         #[test]

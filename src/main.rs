@@ -87,6 +87,7 @@ mod patience;
 mod picks;
 mod piece_words;
 mod play;
+mod pools;
 mod portal;
 mod props;
 mod quick_row;
@@ -451,6 +452,7 @@ fn main() -> AppExit {
                     toon::ToonPlugin,
                     flame::FlamePlugin,
                     waves::WavesPlugin,
+                    pools::PoolsPlugin,
                     ice::IcePlugin,
                 ),
                 rig::RigPlugin,
