@@ -12,7 +12,8 @@
 //!   banners, the move pace, the ambience and game links; and two pages of its own: *Graphics*
 //!   (the effects drawn, `graphics.rs`; in a headset, *Adjust HUD*, `vr_hud.rs`, instead) and
 //!   *Key Bindings* (what every key and gesture does, `key_bindings.rs`).
-//! - *Game Options*: where the table stands (a place of the player's own, kept, or as the game's
+//! - *Game Options*: in a game with reactions, when the player is asked about each of theirs
+//!   (`reactions.rs`); where the table stands (a place of the player's own, kept, or as the game's
 //!   look suggests: `environment_choice.rs`), the board's wood (`wood_choice.rs`), and the
 //!   coordinates and the legal moves lit (`toggles.rs`, also C and L). Offered on the main screen
 //!   too: the place stands behind it, and every game is laid in it.
@@ -63,6 +64,7 @@ use crate::net::{
     Connection, LookBack, MovePace, Net, Request, Resign, ServerStatus, WatchStatus, reconnect,
     stop_watching,
 };
+use crate::reactions::{self, Occasion, Reactions};
 use crate::sign_in::{Signing, TakesTyping};
 use crate::status_board::card::Reading;
 use crate::toggles::{self, Toggle};
@@ -233,6 +235,8 @@ pub enum MenuAction {
     CameraFollows,
     /// Whether each turn of another seat waits to be confirmed (`banners.rs`).
     ConfirmTurns,
+    /// A reaction, by its id, asked about on an occasion or not (`reactions.rs`).
+    Reaction(String, Occasion),
     /// The friends' page, under *Profile*.
     Friends,
     /// Give up the game: the first asks whether the player is sure, the second sends it.
@@ -518,6 +522,7 @@ struct Options<'w> {
     layers: Option<ResMut<'w, MapLayers>>,
     follows: Option<ResMut<'w, CameraFollows>>,
     confirms: Option<ResMut<'w, ConfirmTurns>>,
+    reactions: Option<ResMut<'w, Reactions>>,
     clipboard: Option<ResMut<'w, Clipboard>>,
 }
 
@@ -645,6 +650,11 @@ fn on_item(
             if let Some(mut confirms) = options.confirms {
                 confirms.0 = !confirms.0;
                 net.send(Request::RememberConfirmTurns(confirms.0));
+            }
+        }
+        MenuAction::Reaction(id, occasion) => {
+            if let Some(mut reactions) = options.reactions {
+                reactions.change(id, *occasion, &net, &leaving.watching);
             }
         }
         MenuAction::Resign => {
@@ -902,6 +912,7 @@ struct OptionsShown<'w> {
     layers: Option<Res<'w, MapLayers>>,
     follows: Option<Res<'w, CameraFollows>>,
     confirms: Option<Res<'w, ConfirmTurns>>,
+    reactions: Option<Res<'w, Reactions>>,
     status: Option<Res<'w, ServerStatus>>,
     friends: Option<Res<'w, Friends>>,
     talks: Option<Res<'w, TalkSummary>>,
@@ -937,6 +948,7 @@ impl OptionsShown<'_> {
             || changed(&self.layers)
             || changed(&self.follows)
             || changed(&self.confirms)
+            || changed(&self.reactions)
             || changed(&self.status)
             || changed(&self.friends)
             || changed(&self.talks)
@@ -1122,6 +1134,7 @@ fn show(
         Page::GameOptions => {
             list.with_children(|list| {
                 title(list, "Game Options");
+                reaction_rows(list, f, options.reactions.as_deref(), &watching);
                 game_options(list, f, &options);
             });
         }
@@ -1280,6 +1293,66 @@ fn bindings(list: &mut ChildSpawnerCommands, f: &UiFonts, group: &Group) {
                 },
             ));
         });
+    }
+}
+
+/// *Game Options*' first rows, in a game with reactions: when the player is asked about each of
+/// theirs, a row for each occasion, the other players two to a line.
+fn reaction_rows(
+    list: &mut ChildSpawnerCommands,
+    f: &UiFonts,
+    reactions: Option<&Reactions>,
+    watching: &WatchStatus,
+) {
+    let Some(reactions) = reactions else {
+        return;
+    };
+    if let Some(problem) = &reactions.problem {
+        let words = format!("Not changed: {}", problem.message());
+        list.spawn(line(f.regular(14.0), colors::WARN, &words));
+    }
+    let Some(settings) = reactions.shown(watching) else {
+        return;
+    };
+    list.spawn(heading(f, "Reactions"));
+    list.spawn(line(
+        f.regular(14.0),
+        colors::MUTED,
+        "What you may do on another player's turn. It is passed for you unless you ask to be \
+         asked.",
+    ));
+    for ability in &settings.abilities {
+        let name = crate::chat::clean(&ability.name, 60);
+        let name = if ability.held {
+            name
+        } else {
+            format!("{name}  ·  not yours yet")
+        };
+        list.spawn(line(f.semibold(16.0), colors::TEXT, &name));
+        if !ability.text.is_empty() {
+            let text = crate::chat::cut(&ability.text, 220);
+            list.spawn(line(f.regular(13.0), colors::MUTED, &text));
+        }
+        let button = |p: &mut ChildSpawnerCommands, occasion: Occasion, node: Node| {
+            let on = settings.on(&ability.id, occasion);
+            let words = reactions::row(occasion, &settings.others, on);
+            let action = MenuAction::Reaction(ability.id.clone(), occasion);
+            p.spawn(choice(f, &words, action, on, node));
+        };
+        button(list, Occasion::Aimed, item_node());
+        button(list, Occasion::Anybody, item_node());
+        if !settings.others.is_empty() {
+            list.spawn(line(
+                f.regular(13.0),
+                colors::MUTED,
+                "Or only after what these do:",
+            ));
+            list.spawn(grid()).with_children(|grid| {
+                for other in &settings.others {
+                    button(grid, Occasion::Seat(other.seat), cell());
+                }
+            });
+        }
     }
 }
 
@@ -2498,6 +2571,52 @@ pub(crate) mod tests {
             .init_resource::<BoardWood>()
             .init_resource::<ShowCoordinates>()
             .init_resource::<ShowLegalMoves>();
+    }
+
+    /// In a game with reactions, *Game Options* reads when the player is asked about them as it
+    /// opens, and a row changes it, here at once and at the server.
+    #[test]
+    fn game_options_choose_when_reactions_are_asked_about() {
+        let (mut app, requests) = drawn();
+        app.add_plugins(crate::reactions::ReactionsPlugin);
+        with_options(&mut app);
+        opened(&mut app, "active", true);
+        press_escape(&mut app);
+        choose(&mut app, MenuAction::GameOptions);
+        app.update();
+        app.update();
+        assert!(
+            requests
+                .try_iter()
+                .any(|r| matches!(r, Request::Reactions { change: None, .. })),
+            "read as the page opens"
+        );
+        let settings = serde_json::from_str(
+            r#"{"abilities": [{"id": "nap", "name": "Nap", "text": "Sleep.", "held": true}],
+                "targeted": true, "others": [{"seat": 2, "label": "South", "name": "Ann"}]}"#,
+        )
+        .unwrap();
+        app.world_mut()
+            .resource_mut::<Reactions>()
+            .arrived(false, Ok(settings));
+        app.update();
+        let row = |app: &mut App, words: &str| {
+            let all = texts(app);
+            assert!(all.iter().any(|t| t == words), "{words}: {all:?}");
+        };
+        row(&mut app, "Nap");
+        row(&mut app, "South: Off");
+        choose(
+            &mut app,
+            MenuAction::Reaction("nap".into(), Occasion::Seat(2)),
+        );
+        app.update();
+        row(&mut app, "South: On");
+        let sent = requests.try_iter().find_map(|r| match r {
+            Request::Reactions { change, .. } => change,
+            _ => None,
+        });
+        assert_eq!(sent.unwrap().ask_seats, Some(vec![2]));
     }
 
     /// *Game Options*' rows change the place, kept for the next run (or left to the game again),

@@ -326,7 +326,8 @@ A game's own rules and its players' words keep their terms.
   while an earlier position is shown, nor when the table was read rather than told by a move
   (`Table::played`); no turn or move banners at a table of one seat or of several of this
   client's. A move's banner replaces one showing; a turn's or a phase's follows it; under a
-  battle's card while it shows. **One selection at a time** (`last_step`, `Banner::tell`): its
+  battle's card while it shows, which a look may have drawn in the banners' art under a phase's
+  scene, in place of that phase's banner (`[battle] banner`, format 71, `banners/fight.rs`). **One selection at a time** (`last_step`, `Banner::tell`): its
   words take the place of the last one's, so a turn's last stands over the button; one that says
   nothing leaves them. Where the look's art has the seat's emblem (`by_emblem`) no label stands over the
   words, and there is no banner until something is done; the actions a look names `silent`
@@ -372,7 +373,8 @@ A game's own rules and its players' words keep their terms.
   (format 46); the game's panel then leaves its seats' lines out (`shows`). The look names the
   view's counters it shows (`[[status.values]]`: a figure, a slot for each up to its most, or
   a meter towards it), numbers of the view's own maps for its heading (`globals`; the round and
-  the phase are `[banner]`'s), the view's key for the first seat (`first`), the pieces of a
+  the phase are `[banner]`'s) or a track of the view's in a line under it (`track`, format 71:
+  `track_line`), the view's key for the first seat (`first`), the pieces of a
   seat's detail shown as portraits, lit while some are on the table (`portraits`), its
   lettering (`face`: the interface's, or the serif compiled in) and its pictures (a frame, a
   heading's plate and plaques cut in nine, a crest over the frame, a plaque's paint and a
@@ -404,12 +406,14 @@ A game's own rules and its players' words keep their terms.
   arriving changes no tab), `chat_page.rs` (the chat's lines drawn in the board's art by
   `chat.rs` through `line`, the field, which takes the keyboard as the tab is chosen,
   `focus_field`, and the voice chat's head: who is in the call, a ring round whoever speaks,
-  *Join*, *Mute*, *Leave* and the rest, `voice_chat::draw_more`) and `history_page.rs` (*Show
+  *Join*, *Mute*, *Leave*, and the rest in a panel that comes out beside the board,
+  `voice_options.rs`) and `history_page.rs` (*Show
   again* and *Since your move* at its head, which tells the very moves *Show again* counts, in
   the game's words from the position's log, `moves::told_by`, as many as fit, `SINCE_MOST`,
   saying how many of how many where it leaves some out; the moves as rows in the board's art, drawn by
   `history.rs` through `row`, each in the game's words where `GET …/history` tells them,
-  `LookBack::tell`, and the steps; leaving the page goes back to the game now, `back_to_now`).
+  `LookBack::tell`, and the steps; words cut off unfold, `Unfolded`, and a move with a piece's
+  awakening in it is played again alone, `Table::begin_replay`, format 71; leaving the page goes back to the game now, `back_to_now`).
   While another tab is chosen, the seats' tab's icon is the emblem of the seat on impulse. The
   tabs' words are one size, made smaller together where the widest would not fit
   (`tabs::word_fit`); the pages' lists stand at their foot until they fill it (`FromBottom`).
@@ -525,7 +529,8 @@ A game's own rules and its players' words keep their terms.
   are `Page`s, each going back to the one it came from (`Page::back`: Esc, and *Back*)**: *Settings*
   (the display, the chess clock and more), leading to *Graphics* (`Page::Graphics`, a row for each
   effect that steps to its next value, and the frame limit) and *Key Bindings* (`key_bindings.rs`);
-  *Game Options* (the place, the board's wood, whether the camera follows the other seats
+  *Game Options* (in a game with reactions, when the player is asked about each of theirs,
+  `reactions.rs`; the place, the board's wood, whether the camera follows the other seats
   (`follow.rs`), whether each of their turns is confirmed (`banners.rs`), the coordinates and the legal moves lit: of the wood and those two, only what
   the board watched has a use for, `board::TableOptions`; and *The map*, a
   picture board's layers shown or hidden by label, for the run, `board::MapLayers`); *Profile*
@@ -953,6 +958,11 @@ A game's own rules and its players' words keep their terms.
   (`board::lay_pen`), what stands there (`show_captives`, again only when it changes:
   `Floor`; `stand_captives`) and what is spread (`lay_pen_looked`). `lay` and `held` have no
   Bevy systems in them.
+- `src/reactions.rs`: when the player's seat is asked about what it may do on another's turn
+  (`GET` and `PUT …/reactions`), read as *Game Options* opens and changed there. A change shows at
+  once; an answer that does not know of one still on its way is set aside (`Reactions::arrived`).
+- `src/crest_wait.rs`: what moves in the crests of the status board and the action panel while a
+  move is on its way to the server, for a look with `[waiting]` (format 71).
 - `src/track.rs`: a track cut into the board's margin, for a game whose look has `[track]`
   (format 35): a round space sunk into the slab for each number of a view's list
   (`Position::view_numbers`), the number engraved on its floor (with a rim, `tallies::Rim`),
@@ -1382,7 +1392,7 @@ A game's own rules and its players' words keep their terms.
   chooses them (`--no-audio-devices` keeps them off, for runs like an agent's).
 - `src/voice_chat.rs`: a game's voice chat, on the game's panel (for a game with a status board,
   at the head of the board's chat tab, `status_board::chat_page`, and the rest of it,
-  `draw_more`, there when asked): one connection per seat in the
+  `status_board::voice_options`, beside the board when asked): one connection per seat in the
   call, the higher seat offering. Joining, the heartbeat and the call's own socket
   (`only=voice`) are the network thread's (`VoiceLink` in `net/mod.rs`); `changes` and `role`
   have no Bevy in them. Its default opens no devices, as `DirectCalling`'s.

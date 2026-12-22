@@ -2146,12 +2146,7 @@ impl Tools<'_> {
             material: own.map(|spec| self.material(&spec)),
             die: look.is_some_and(|l| l.die),
             rises: look.map(|l| l.rises.clone()).unwrap_or_default(),
-            awakens: look.and_then(|l| {
-                use crate::sea::Element;
-                let sea = l.sea.clone().map(Element::Sea);
-                sea.or_else(|| l.blizzard.clone().map(Element::Blizzard))
-                    .or_else(|| l.icebound.clone().map(Element::Icebound))
-            }),
+            awakens: look.and_then(crate::sea::Element::of),
             eyes: look
                 .and_then(|l| l.blizzard.as_ref())
                 .map(|b| b.eyes.iter().map(|e| Vec3::from_array(*e)).collect())
@@ -2398,6 +2393,10 @@ type Others<'w, 's> = (
     Query<'w, 's, (Entity, &'static InTray)>,
 );
 
+/// What the board last showed in place of the game as it stands: an earlier position, by its move,
+/// and which position of a move shown again alone.
+type Looked = (Option<u64>, Option<usize>);
+
 fn sync_board(
     mut commands: Commands,
     watch: Res<WatchStatus>,
@@ -2405,15 +2404,17 @@ fn sync_board(
     roots: Query<(Entity, &BoardRoot, &Kit)>,
     (pieces, sent, from_bowls, in_trays): Others,
     mut marks: Query<(&mut Transform, &mut Visibility), With<LastMoveMark>>,
-    (mut built, mut looked, hovering): (
-        MessageWriter<BoardBuilt>,
-        Local<Option<u64>>,
-        Res<Hovering>,
-    ),
+    (mut built, mut looked, hovering): (MessageWriter<BoardBuilt>, Local<Looked>, Res<Hovering>),
 ) {
-    // A past position, and the game again after one, stand at once, as on a board just built.
+    // A past position, and the game again after one, stand at once, as on a board just built; so
+    // do the position before a move shown again alone, and the game after it.
     let now_looked = watch.table.as_ref().and_then(Table::looked_at);
-    let at_once = std::mem::replace(&mut *looked, now_looked).is_some() || now_looked.is_some();
+    let replaying = watch.table.as_ref().and_then(Table::replaying);
+    let (was_looked, was_replaying) = std::mem::replace(&mut *looked, (now_looked, replaying));
+    let at_once = was_looked.is_some()
+        || now_looked.is_some()
+        || replaying == Some(0)
+        || (was_replaying.is_some() && replaying.is_none());
     let Some(table) = &watch.table else {
         for (root, ..) in &roots {
             commands.entity(root).despawn();
@@ -16368,6 +16369,11 @@ tint = [0.7, 0.6, 0.4]
         fn what_a_seat_draws_comes_out_of_the_bag_to_a_pile_at_its_side() {
             use crate::net::api::PieceDef;
             let mut app = app();
+            // Time stands still: on a busy machine what was drawn is otherwise on its way before
+            // it is looked at.
+            app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+                std::time::Duration::ZERO,
+            ));
             let look = Appearance::parse(
                 r#"
 games = ["t-bag"]

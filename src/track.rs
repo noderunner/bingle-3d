@@ -9,7 +9,8 @@
 //! Where the row lies (`row`) is plain arithmetic with no game in it: along a side of the
 //! margin, in the longest stretch the seats' emblems and what lies beside them leave free
 //! (each seat's group, `emblems::places`), the far side first where two are as long; or, where
-//! the look says `corner`, round the corner with the most room (`round_corner`); the board cuts
+//! the look says `corner`, round the corner with the most room, or the one at the player's right
+//! hand (`round_corner`); the board cuts
 //! the spaces and lays the numbers (`board.rs`), and `mark` here puts the marker where the view
 //! says.
 
@@ -17,6 +18,7 @@ use std::f32::consts::{PI, TAU};
 
 use bevy::prelude::*;
 
+use crate::appearance::{CornerAt, CornerLook};
 use crate::highlight::Beacon;
 use crate::net::WatchStatus;
 use crate::tallies::Rim;
@@ -105,8 +107,9 @@ const NEAR: f32 = 1e-5;
 /// the stretch is shorter than the row, or the margin narrower than a space. None with no
 /// space, or no room at all.
 ///
-/// With `corner`, the row turns one of the outline's corners instead ([`round_corner`]), where
-/// one is free; along a side as above where none is.
+/// With `corner`, the row turns one of the outline's corners instead ([`round_corner`]: the
+/// freest, or the one at the player's right hand), where one is free; along a side as above
+/// where none is.
 pub fn row(
     playing: &[Vec2],
     margin: f32,
@@ -114,7 +117,7 @@ pub fn row(
     count: usize,
     size: f32,
     gap: f32,
-    corner: bool,
+    corner: CornerLook,
 ) -> Option<Row> {
     let positive = |x: f32| x.is_finite() && x > 0.0;
     if count == 0 || playing.len() < 3 || !positive(size) || !positive(margin) {
@@ -124,7 +127,14 @@ pub fn row(
     // The margin's width bounds a space, and so the row, the gaps shrinking with it.
     let narrow = (margin * ACROSS_MARGIN / size).min(1.0);
     let (size, gap) = (size * narrow, gap * narrow);
-    if corner && let Some(row) = round_corner(playing, margin, taken, count, size, gap) {
+    let at = match corner {
+        CornerLook::Turns(false) => None,
+        CornerLook::Turns(true) => Some(None),
+        CornerLook::At(at) => Some(Some(at)),
+    };
+    if let Some(at) = at
+        && let Some(row) = round_corner(playing, margin, taken, (count, size, gap), at)
+    {
         return Some(row);
     }
     let mut best: Option<(f32, f32, Vec2, Vec2)> = None;
@@ -429,7 +439,8 @@ impl Bend {
 /// there), and the rest along the next side, each the same distance from the last as the crow
 /// flies. Of the corners both of whose sides are free of what lies in the margin up to it, the
 /// one with the most free room either side; of those with as much, the one farthest from the
-/// player's side (-z), then the one at the left. Centred on the corner where both sides have
+/// player's side (-z), then the one at the left. With `at`, the one of them nearest that hand of
+/// the player's instead, however little room it has. Centred on the corner where both sides have
 /// room for half the row, else along the one that has more; smaller where all of it is too
 /// short. Each space keeps `gap` clear of what is `taken`. The first space is at the left as
 /// the player's side sees it, or the far end where they are as far left. None where no corner
@@ -438,9 +449,8 @@ fn round_corner(
     playing: &[Vec2],
     margin: f32,
     taken: &[(Vec2, Vec2)],
-    count: usize,
-    size: f32,
-    gap: f32,
+    (count, size, gap): (usize, f32, f32),
+    at: Option<CornerAt>,
 ) -> Option<Row> {
     let n = playing.len();
     let sides: Vec<Option<Side>> = (0..n)
@@ -475,9 +485,11 @@ fn round_corner(
         }
         let long = bend.length();
         let middle = bend.point(bend.before + bend.arc() / 2.0);
-        let better = match &best {
-            None => true,
-            Some((l, m, _)) => {
+        let better = match (&best, at) {
+            (None, _) => true,
+            // The player sits at +z, their right hand towards +x.
+            (Some((_, m, _)), Some(CornerAt::Right)) => middle.x + middle.y > m.x + m.y,
+            (Some((l, m, _)), None) => {
                 long > l + AS_LONG
                     || (long > l - AS_LONG
                         && (middle.y < m.y - 1e-4 || (middle.y <= m.y + 1e-4 && middle.x < m.x)))
@@ -590,7 +602,7 @@ mod tests {
 
     #[test]
     fn a_row_lies_in_the_longest_free_stretch_of_the_far_side_in_the_margins_middle() {
-        let row = row(&wide(), 0.12, &seats(), 9, 0.03, 0.006, false).unwrap();
+        let row = row(&wide(), 0.12, &seats(), 9, 0.03, 0.006, NONE).unwrap();
         assert_eq!(row.centres.len(), 9);
         assert_eq!(row.size, 0.03);
         // Along the far side, half way across its margin.
@@ -613,18 +625,18 @@ mod tests {
     #[test]
     fn a_row_shrinks_to_its_stretch_and_to_the_margin_and_needs_a_space() {
         // Eleven spaces do not fit in 0.384: all of it, each space smaller.
-        let long = row(&wide(), 0.12, &seats(), 11, 0.03, 0.006, false).unwrap();
+        let long = row(&wide(), 0.12, &seats(), 11, 0.03, 0.006, NONE).unwrap();
         let length = 11.0 * long.size + 10.0 * long.size * 0.2;
         assert!((length - 0.384).abs() < 1e-4, "{length}");
         assert!(long.size < 0.03);
         // A narrow margin: no wider than most of it.
-        let narrow = row(&wide(), 0.03, &[], 3, 0.03, 0.006, false).unwrap();
+        let narrow = row(&wide(), 0.03, &[], 3, 0.03, 0.006, NONE).unwrap();
         assert!((narrow.size - 0.024).abs() < 1e-6);
         // Nothing round the board: the far side's whole length, centred.
-        let free = row(&wide(), 0.12, &[], 3, 0.03, 0.006, false).unwrap();
+        let free = row(&wide(), 0.12, &[], 3, 0.03, 0.006, NONE).unwrap();
         assert!(free.centres[1].distance(Vec2::new(0.0, -0.285)) < 1e-5);
-        assert_eq!(row(&wide(), 0.12, &[], 0, 0.03, 0.006, false), None);
-        assert_eq!(row(&[], 0.12, &[], 3, 0.03, 0.006, false), None);
+        assert_eq!(row(&wide(), 0.12, &[], 0, 0.03, 0.006, NONE), None);
+        assert_eq!(row(&[], 0.12, &[], 3, 0.03, 0.006, NONE), None);
     }
 
     /// How far `c` lies outside the [`wide`] map: as far as the middle of its margin all round
@@ -664,6 +676,32 @@ mod tests {
         );
     }
 
+    const NONE: CornerLook = CornerLook::Turns(false);
+    const FREEST: CornerLook = CornerLook::Turns(true);
+
+    #[test]
+    fn a_row_may_keep_to_the_corner_at_the_players_right_hand() {
+        let right = CornerLook::At(CornerAt::Right);
+        let laid = row(&wide(), 0.12, &seats(), 9, 0.03, 0.006, right).unwrap();
+        assert_eq!((laid.centres.len(), laid.size), (9, 0.03));
+        goes_round(&laid, 0.12, &seats(), 0.006);
+        let (side, near, round) = by_corner(&laid, 1.0, 1.0);
+        assert_eq!(side + near + round, 9, "{laid:?}");
+        // With less room than any other corner it is still that one, its spaces smaller.
+        let mut tight = seats();
+        tight.push((Vec2::new(0.51, 0.1), Vec2::new(0.51, 0.13)));
+        let freest = row(&wide(), 0.12, &tight, 9, 0.03, 0.006, FREEST).unwrap();
+        assert_eq!(by_corner(&freest, 1.0, 1.0), (0, 0, 0));
+        let laid = row(&wide(), 0.12, &tight, 9, 0.03, 0.006, right).unwrap();
+        let (side, near, round) = by_corner(&laid, 1.0, 1.0);
+        assert_eq!(side + near + round, 9, "{laid:?}");
+        // Something in that corner itself: the row turns another.
+        let at = Vec2::new(0.51, 0.285);
+        tight.push((at, at - Vec2::new(0.03, 0.0)));
+        let laid = row(&wide(), 0.12, &tight, 9, 0.03, 0.006, right).unwrap();
+        assert_eq!(by_corner(&laid, 1.0, 1.0).2, 0, "{laid:?}");
+    }
+
     /// Spaces of `row` by the corner of the map at (`x`, `z`): on the side of x, on the side
     /// of z, and round the corner between them.
     fn by_corner(row: &Row, x: f32, z: f32) -> (usize, usize, usize) {
@@ -679,7 +717,7 @@ mod tests {
 
     #[test]
     fn a_row_may_turn_the_far_left_corner_where_all_have_as_much_room() {
-        let row = row(&wide(), 0.12, &seats(), 9, 0.03, 0.006, true).unwrap();
+        let row = row(&wide(), 0.12, &seats(), 9, 0.03, 0.006, FREEST).unwrap();
         assert_eq!((row.centres.len(), row.size), (9, 0.03));
         goes_round(&row, 0.12, &seats(), 0.006);
         // Every corner has as much room by those seats: the far ones first, then the left.
@@ -701,7 +739,7 @@ mod tests {
                 (at, at - Vec2::new(x * 0.03, 0.0))
             })
             .to_vec();
-        let row = row(&wide(), 0.12, &taken, 9, 0.03, 0.006, true).unwrap();
+        let row = row(&wide(), 0.12, &taken, 9, 0.03, 0.006, FREEST).unwrap();
         goes_round(&row, 0.12, &taken, 0.006);
         let (right, near, round) = by_corner(&row, 1.0, 1.0);
         assert_eq!(right + near + round, 9, "{row:?}");
@@ -714,8 +752,8 @@ mod tests {
         let mut all = taken.clone();
         let at = Vec2::new(0.51, 0.285);
         all.push((at, at - Vec2::new(0.03, 0.0)));
-        let along = super::row(&wide(), 0.12, &all, 9, 0.03, 0.006, true).unwrap();
-        let without = super::row(&wide(), 0.12, &all, 9, 0.03, 0.006, false).unwrap();
+        let along = super::row(&wide(), 0.12, &all, 9, 0.03, 0.006, FREEST).unwrap();
+        let without = super::row(&wide(), 0.12, &all, 9, 0.03, 0.006, NONE).unwrap();
         assert_eq!(along, without);
     }
 
@@ -727,7 +765,7 @@ mod tests {
         taken[3] = (Vec2::new(-0.51, -0.169), Vec2::new(-0.51, 0.2));
         // And the right side nearly all taken, so that corner is still the freest.
         taken[1] = (Vec2::new(0.51, -0.2), Vec2::new(0.51, 0.2));
-        let row = row(&wide(), 0.12, &taken, 9, 0.03, 0.006, true).unwrap();
+        let row = row(&wide(), 0.12, &taken, 9, 0.03, 0.006, FREEST).unwrap();
         goes_round(&row, 0.12, &taken, 0.006);
         assert_eq!(row.size, 0.03);
         let first = row.centres[0];
@@ -738,7 +776,7 @@ mod tests {
         assert!(left == 1 && round >= 1 && far >= 4, "{left} {far} {round}");
         // Thirty spaces do not fit round any corner: all of the freest, each smaller, still a
         // step apart.
-        let long = super::row(&wide(), 0.12, &seats(), 30, 0.03, 0.006, true).unwrap();
+        let long = super::row(&wide(), 0.12, &seats(), 30, 0.03, 0.006, FREEST).unwrap();
         assert_eq!(long.centres.len(), 30);
         assert!(long.size < 0.03);
         goes_round(&long, 0.12, &seats(), 0.006 * long.size / 0.03);
@@ -768,7 +806,7 @@ mod tests {
             .map(|(p, n)| p - n * round)
             .collect();
         let (_, hollow) = slab::rounded_hollow(&map, 0.0, round, (0.03, 0.005), 5);
-        for (size, gap, corner) in [(0.02475, 0.0045, true), (0.033, 0.006, false)] {
+        for (size, gap, corner) in [(0.02475, 0.0045, FREEST), (0.033, 0.006, NONE)] {
             let row = row(&map, margin, &seats(), 9, size, gap, corner).unwrap();
             let lip = lip(&row, round);
             assert!(lip > 0.0 && lip <= 0.4 * gap + 1e-6, "{lip}");
@@ -782,7 +820,7 @@ mod tests {
                 .collect();
             holes.push(hollow.clone());
             let covered = top_covered(&outline, &holes);
-            assert!((covered - 1.0).abs() < 1e-3, "{corner}: {covered}");
+            assert!((covered - 1.0).abs() < 1e-3, "{corner:?}: {covered}");
         }
     }
 

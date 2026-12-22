@@ -23,6 +23,10 @@ pub struct Part {
     pub aim: String,
     /// The server's notation.
     pub notation: String,
+    /// What was done, and with a piece of which kind and color, where the server says.
+    pub action: String,
+    pub piece: String,
+    pub color: String,
 }
 
 impl Part {
@@ -35,7 +39,25 @@ impl Part {
             path: texts(&data["path"]),
             aim: text("aim"),
             notation: text("notation"),
+            action: text("action"),
+            piece: text("piece"),
+            color: text("color"),
         }
+    }
+
+    /// Whether `other` is the same selection, by what is always said of one: an event and the
+    /// list need not say as much of the rest.
+    fn same(&self, other: &Part) -> bool {
+        let key = |p: &Part| {
+            (
+                p.from.clone(),
+                p.to.clone(),
+                p.path.clone(),
+                p.aim.clone(),
+                p.notation.clone(),
+            )
+        };
+        key(self) == key(other)
     }
 
     /// The squares to mark: where from, the path or else where to, and what was aimed at.
@@ -179,7 +201,7 @@ pub fn push_selection(moves: &mut Vec<MoveRecord>, record: MoveRecord) -> bool {
     match moves.last_mut() {
         // Already held (the list was read after the event was sent): nothing is added twice.
         Some(last) if last.ply == record.ply => {
-            if !last.parts.contains(&part) {
+            if !last.parts.iter().any(|p| p.same(&part)) {
                 last.parts.push(part);
             }
             last.auto |= record.auto;

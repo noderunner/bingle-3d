@@ -74,6 +74,7 @@ mod card_sheet;
 pub(crate) mod chat_page;
 pub(crate) mod history_page;
 mod tabs;
+mod voice_options;
 
 pub use tabs::{Tab, Tabs};
 
@@ -171,6 +172,9 @@ pub struct Heading {
     pub page: Option<String>,
     /// The line under it, where the look has one.
     pub line: Option<Line>,
+    /// The line that tells a track, between the two, where the look has one and the view has
+    /// numbers for it.
+    pub track: Option<TrackLine>,
 }
 
 impl Heading {
@@ -180,14 +184,25 @@ impl Heading {
             || self.phase.is_some()
             || !self.globals.is_empty()
             || self.line.is_some()
+            || self.track.is_some()
     }
 
     /// How tall it is at scale 1, with what is under it: none where it says nothing.
     pub fn height(&self) -> f32 {
-        match (self.any(), &self.line) {
-            (false, _) => 0.0,
-            (true, None) => HEADING + UNDER_HEADING,
-            (true, Some(_)) => HEADING + UNDER_HEADING + STATUS_LINE + UNDER_LINE,
+        let line = if self.line.is_some() {
+            STATUS_LINE + UNDER_LINE
+        } else {
+            0.0
+        };
+        let track = if self.track.is_some() {
+            ABOVE_TRACK + TRACK_LINE
+        } else {
+            0.0
+        };
+        if self.any() {
+            HEADING + track + UNDER_HEADING + line
+        } else {
+            0.0
         }
     }
 
@@ -215,6 +230,39 @@ pub struct Line {
     pub counts: Vec<Global>,
     /// The section set apart the right half opens.
     pub page: Option<String>,
+}
+
+/// The line that tells a track of the view's (the look's `[status.track]`): its numbers in a
+/// row, and which of them the marker stands at.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TrackLine {
+    pub label: String,
+    pub icon: Option<String>,
+    pub spaces: Vec<i64>,
+    /// The place the marker stands at, from 0; as many as there are numbers is the one past them.
+    pub at: Option<usize>,
+    /// The picture of the place past the last number, where it is shown.
+    pub end: Option<String>,
+    pub lit: Color,
+}
+
+/// How a place of a track shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    Passed,
+    Here,
+    Ahead,
+}
+
+impl TrackLine {
+    /// How the place at `index` shows, against where the marker stands.
+    pub fn step(&self, index: usize) -> Step {
+        match self.at {
+            Some(at) if index < at => Step::Passed,
+            Some(at) if index == at => Step::Here,
+            _ => Step::Ahead,
+        }
+    }
 }
 
 /// A number of one of the view's own maps in the heading, with the look's words and icon.
@@ -340,6 +388,26 @@ pub fn sheet(
             page: l.page.clone(),
         }
     });
+    let track = status.track.as_ref().and_then(|t| {
+        let map = &view[t.view.as_str()];
+        let spaces: Vec<i64> = map[t.spaces.as_str()]
+            .as_array()?
+            .iter()
+            .filter_map(serde_json::Value::as_i64)
+            .take(MOST_STEPS)
+            .collect();
+        let [r, g, b] = t.lit;
+        (!spaces.is_empty()).then(|| TrackLine {
+            label: t.label.clone(),
+            icon: t.icon.clone(),
+            spaces,
+            at: map[t.at.as_str()]
+                .as_i64()
+                .and_then(|n| usize::try_from(n).ok()),
+            end: t.end.clone(),
+            lit: Color::srgb(r, g, b),
+        })
+    });
     let game = &table.info.id;
     let finished = table.finished();
     let first = status
@@ -437,6 +505,7 @@ pub fn sheet(
             globals,
             page: status.page.clone(),
             line,
+            track,
         },
         plaques,
     }
@@ -558,7 +627,7 @@ impl Watcher {
 // Sizes, at a window 1080 pixels tall: no Bevy systems.
 
 /// How wide the board is.
-pub const WIDTH: f32 = 348.0;
+pub const WIDTH: f32 = 356.0;
 /// How far in from the frame's edge everything lies.
 pub const PAD: f32 = 18.0;
 /// The heading's line, and the space under it (with the divider, where the look has one).
@@ -567,6 +636,15 @@ pub const UNDER_HEADING: f32 = 10.0;
 /// The line under the heading, its icons and its type, and the room under it.
 pub const STATUS_LINE: f32 = 30.0;
 pub const UNDER_LINE: f32 = 6.0;
+/// The line that tells a track: how far under the heading it is and how tall, its icon and its
+/// type, and the most numbers it tells.
+pub const ABOVE_TRACK: f32 = 4.0;
+pub const TRACK_LINE: f32 = 28.0;
+const TRACK_ICON: f32 = 22.0;
+const TRACK_LABEL: f32 = 12.0;
+const TRACK_TYPE: f32 = 14.0;
+const TRACK_STEP: f32 = 21.0;
+const MOST_STEPS: usize = 16;
 const LINE_ICON: f32 = 22.0;
 const LINE_TYPE: f32 = 14.0;
 /// The space between two plaques.
@@ -574,6 +652,8 @@ pub const GAP: f32 = 6.0;
 /// How far in from a plaque's edge its content lies, across, and between the medallion and
 /// the lines beside it.
 pub const PLAQUE_PAD_X: f32 = 12.0;
+/// More at its right, where its figures and portraits end and its border is all there is.
+pub const PLAQUE_PAD_RIGHT: f32 = 20.0;
 pub const MEDALLION_GAP: f32 = 10.0;
 /// The glow round the medallion, and the emblem in it, against the medallion.
 pub const GLOW: f32 = 104.0 / 68.0;
@@ -586,6 +666,8 @@ pub const HEADING_IN: f32 = 26.0;
 /// The crest over the frame's top edge: how tall, and how far it stands out above it.
 pub const CREST: f32 = 36.0;
 pub const CREST_OUT: f32 = 14.0;
+/// How far down the crest its middle ornament is, against its height.
+const CREST_MIDDLE: f32 = 0.47;
 
 /// A plaque's lines at scale 1: how far in from its top and bottom they lie, the medallion
 /// beside them, the label's, the player's, the figures' and the low line's of meters and
@@ -930,6 +1012,7 @@ struct Shape {
     heading: bool,
     page: Option<String>,
     line: Option<Line>,
+    track: Option<TrackLine>,
     timed: bool,
     fit: (u32, bool),
 }
@@ -971,6 +1054,7 @@ impl Shape {
             heading: sheet.heading.any(),
             page: sheet.heading.page.clone(),
             line: sheet.heading.line.clone(),
+            track: sheet.heading.track.clone(),
             timed: sheet.plaques.iter().any(|p| p.timed),
             fit: ((fit.scale * 1000.0).round() as u32, fit.compact),
         }
@@ -1273,6 +1357,7 @@ fn build(
             .iter()
             .flat_map(|v| [&v.icon, &v.slot, &v.slot_full, &v.meter, &v.meter_fill])
             .chain(look.globals.iter().map(|g| &g.icon))
+            .chain(sheet.heading.track.iter().flat_map(|t| [&t.icon, &t.end]))
             .chain(
                 sheet.heading.line.iter().flat_map(|l| {
                     std::iter::once(&l.picture).chain(l.counts.iter().map(|c| &c.icon))
@@ -1305,6 +1390,12 @@ fn build(
                     justify_content: JustifyContent::Center,
                     ..default()
                 },
+                // What moves in it while the server is waited for is over the heading.
+                ZIndex(1),
+                crate::crest_wait::Crest {
+                    middle: CREST_MIDDLE * CREST * s,
+                    scale: s,
+                },
                 Pickable::IGNORE,
                 children![(
                     Node {
@@ -1319,6 +1410,9 @@ fn build(
         if sheet.heading.any() {
             let plate = plate.clone().map(|image| (image, look.heading_cut));
             heading(b, sheet, s, plate.clone(), plate_hover, &face, &icon);
+            if let Some(track) = &sheet.heading.track {
+                track_line(b, track, s, plate.clone(), &face, &icon);
+            }
             b.spawn((
                 Node {
                     width: percent(100),
@@ -1588,6 +1682,133 @@ fn status_line(
         });
     });
 }
+
+/// The line under the heading that tells a track, on the heading's plate: its icon and its words,
+/// then its numbers, those the marker has passed dim and the one it stands at in a lit frame, and
+/// the picture for the place past them.
+fn track_line(
+    b: &mut ChildSpawnerCommands,
+    track: &TrackLine,
+    s: f32,
+    plate: Option<(Handle<Image>, [f32; 4])>,
+    face: &dyn Fn(f32) -> TextFont,
+    icon: &dyn Fn(&Option<String>) -> Option<Handle<Image>>,
+) {
+    let shadow = TextShadow {
+        offset: Vec2::splat(1.5 * s),
+        color: INK,
+    };
+    let ends = if plate.is_some() {
+        HEADING_IN - 8.0
+    } else {
+        6.0
+    };
+    let mut row = b.spawn((
+        TrackRow,
+        Node {
+            height: px(TRACK_LINE * s),
+            margin: UiRect::top(px(ABOVE_TRACK * s)),
+            flex_shrink: 0.0,
+            align_items: AlignItems::Center,
+            column_gap: px(5.0 * s),
+            padding: UiRect::horizontal(px(ends * s)),
+            ..default()
+        },
+        Pickable::IGNORE,
+    ));
+    match plate {
+        Some((image, cut)) => {
+            row.insert(sliced(image, cut, s, Color::WHITE));
+        }
+        None => {
+            row.insert(BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.06)));
+        }
+    }
+    row.with_children(|row| {
+        let picture = |p: &mut ChildSpawnerCommands, file: &Option<String>, size: f32, a: f32| {
+            if let Some(image) = icon(file) {
+                p.spawn((
+                    Node {
+                        width: px(size * s),
+                        height: px(size * s),
+                        flex_shrink: 0.0,
+                        ..default()
+                    },
+                    ImageNode::new(image).with_color(Color::WHITE.with_alpha(a)),
+                    Pickable::IGNORE,
+                ));
+            }
+        };
+        picture(row, &track.icon, TRACK_ICON, 1.0);
+        row.spawn((
+            Text::new(track.label.to_uppercase()),
+            face(TRACK_LABEL),
+            TextColor(TITLE),
+            TextLayout::no_wrap(),
+            bevy::text::LetterSpacing::Px(HEADING_SPACING * s),
+            shadow,
+            Node {
+                flex_shrink: 0.0,
+                margin: UiRect::right(px(3.0 * s)),
+                ..default()
+            },
+            Pickable::IGNORE,
+        ));
+        let steps = track.spaces.len() + usize::from(track.end.is_some());
+        for index in 0..steps {
+            let step = track.step(index);
+            let mut place = row.spawn((
+                TrackStep(step),
+                Node {
+                    flex_grow: 1.0,
+                    flex_basis: px(0),
+                    max_width: px((TRACK_STEP + 6.0) * s),
+                    height: px(TRACK_STEP * s),
+                    align_items: AlignItems::Center,
+                    justify_content: JustifyContent::Center,
+                    border: UiRect::all(px(1.5 * s)),
+                    border_radius: BorderRadius::all(px(5.0 * s)),
+                    ..default()
+                },
+                Pickable::IGNORE,
+            ));
+            if step == Step::Here {
+                place.insert((
+                    BorderColor::all(track.lit),
+                    BackgroundColor(track.lit.with_alpha(0.22)),
+                    BoxShadow::new(track.lit.with_alpha(0.6), px(0), px(0), px(0), px(6.0 * s)),
+                ));
+            }
+            place.with_children(|place| match track.spaces.get(index) {
+                Some(number) => {
+                    place.spawn((
+                        Text::new(number.to_string()),
+                        face(TRACK_TYPE),
+                        TextColor(match step {
+                            Step::Passed => FIGURE.with_alpha(0.3),
+                            Step::Here => FIGURE,
+                            Step::Ahead => FIGURE.with_alpha(0.75),
+                        }),
+                        TextLayout::no_wrap(),
+                        shadow,
+                        Pickable::IGNORE,
+                    ));
+                }
+                None => {
+                    let a = if step == Step::Here { 1.0 } else { 0.7 };
+                    picture(place, &track.end, TRACK_STEP - 4.0, a);
+                }
+            });
+        }
+    });
+}
+
+/// The line that tells a track, and each of its places as it shows.
+#[derive(Component)]
+struct TrackRow;
+
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+struct TrackStep(Step);
 
 /// A half of the line under the heading, on the heading's plate: a button where it leads
 /// somewhere.
@@ -1867,7 +2088,12 @@ fn plaque_node(
         Hovered::default(),
         Node {
             flex_direction: FlexDirection::Column,
-            padding: UiRect::axes(px(PLAQUE_PAD_X * s), px(l.pad * s)),
+            padding: UiRect {
+                left: px(PLAQUE_PAD_X * s),
+                right: px(PLAQUE_PAD_RIGHT * s),
+                top: px(l.pad * s),
+                bottom: px(l.pad * s),
+            },
             row_gap: px(l.gap * s),
             height: px(plaque_height(Rows::of(p), fit.compact) * s),
             flex_shrink: 0.0,
@@ -2131,7 +2357,12 @@ pub fn player_shown(p: &Plaque, compact: bool) -> String {
 
 /// How wide the lines beside a plaque's medallion are, at scale 1.
 pub fn beside_room(compact: bool) -> f32 {
-    WIDTH - 2.0 * PAD - 2.0 * PLAQUE_PAD_X - Lines::of(compact).medallion - MEDALLION_GAP
+    WIDTH
+        - 2.0 * PAD
+        - PLAQUE_PAD_X
+        - PLAQUE_PAD_RIGHT
+        - Lines::of(compact).medallion
+        - MEDALLION_GAP
 }
 
 /// How large the icons of a line of `n` values are and how far apart the values, at scale 1:
@@ -3898,6 +4129,74 @@ mod tests {
             halves,
             [Opens::Entry("meadow".into()), Opens::Page("extras".into())]
         );
+    }
+
+    /// A track of the view's is told under the heading: its numbers, those the marker has
+    /// passed, the one it stands at, and the place past the last where the look has a picture
+    /// for it. A view with no numbers for it has no such line.
+    #[test]
+    fn a_track_is_told_under_the_heading_with_the_marker_where_it_stands() {
+        let look = format!(
+            "{LOOK}\n[status.track]\nview = \"market\"\nspaces = \"steps\"\nat = \"now\"\n\
+             label = \"Market\"\nicon = \"m.png\"\nend = \"end.png\"\nlit = [1.0, 0.7, 0.3]\n"
+        );
+        let table = table(12);
+        assert_eq!(sheet_of(&table, &looks(&look)).heading.track, None);
+        let plain = sheet_of(&table, &looks(&look)).heading.height();
+
+        let steps = |app: &mut App, now: i64| -> Vec<Step> {
+            {
+                let mut watch = app.world_mut().resource_mut::<WatchStatus>();
+                let view = &mut watch.table.as_mut().unwrap().state.state.ext["view"];
+                view["market"] = serde_json::json!({"price": 7, "steps": [5, 6, 8], "now": now});
+            }
+            app.update();
+            let mut rows = app
+                .world_mut()
+                .query_filtered::<&Children, With<TrackRow>>();
+            let row: Vec<Entity> = rows.single(app.world()).unwrap().iter().collect();
+            row.into_iter()
+                .filter_map(|e| app.world().get::<TrackStep>(e).map(|s| s.0))
+                .collect()
+        };
+        let mut app = board_app(&look);
+        use Step::{Ahead, Here, Passed};
+        assert_eq!(steps(&mut app, 0), [Here, Ahead, Ahead, Ahead]);
+        assert_eq!(steps(&mut app, 2), [Passed, Passed, Here, Ahead]);
+        assert_eq!(steps(&mut app, 3), [Passed, Passed, Passed, Here]);
+        let watch = app.world().resource::<WatchStatus>();
+        let told = sheet_of(watch.table.as_ref().unwrap(), &looks(&look)).heading;
+        assert_eq!(told.height() - plain, ABOVE_TRACK + TRACK_LINE);
+        let track = told.track.unwrap();
+        assert_eq!((track.spaces, track.at), (vec![5, 6, 8], Some(3)));
+    }
+
+    /// Words longer than a line of the history shows have a button that shows all of them where
+    /// they stand, and one that folds them again; a move that calls a piece up in a scene of its
+    /// own has one that plays it again.
+    #[test]
+    fn a_long_line_unfolds_and_a_scene_may_be_played_again() {
+        use crate::status_board::history_page::{replays, row_words};
+        let long = "A word and another. ".repeat(20);
+        let m = |action: &str, piece: &str| {
+            crate::moves::MoveRecord::from_entry(&serde_json::json!({
+                "ply": 4, "seat": 1, "to": "b2", "action": action, "piece": piece, "notation": "x"
+            }))
+        };
+        let words = row_words(&m("call", "king"), &[&long]);
+        assert!(words.short.ends_with('\u{2026}'), "{}", words.short);
+        assert_eq!(words.whole.as_deref(), Some(long.trim()));
+        assert_eq!(row_words(&m("call", "king"), &["Short."]).whole, None);
+        let look = |awakens: &str| {
+            looks(&format!(
+                "games = [\"g\"]\n[pieces.king]\nmodel = \"m.glb\"\nrises = [\"call\"]\n{awakens}"
+            ))
+        };
+        let sea = look("[pieces.king.sea]\n");
+        assert!(replays(&m("call", "king"), sea.for_game("g")));
+        assert!(!replays(&m("walk", "king"), sea.for_game("g")));
+        assert!(!replays(&m("call", "pawn"), sea.for_game("g")));
+        assert!(!replays(&m("call", "king"), look("").for_game("g")));
     }
 
     /// A player's name is cut short where it would run into the portraits, and an open seat

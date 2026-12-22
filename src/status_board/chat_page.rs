@@ -9,8 +9,8 @@
 //! which the chat's tab takes as it is chosen ([`focus_field`]) and Esc gives up. The voice
 //! chat's head says whether this client is in the call and who is (each seat's emblem, a ring
 //! in its paint round whoever speaks, dimmer while connecting), with buttons to join, leave,
-//! mute or unmute, and one that shows the rest (each person's volume, deafen, push to talk,
-//! the devices) in place of the lines.
+//! mute or unmute, and one that opens the rest beside the board (`voice_options.rs`: each
+//! person's volume, deafen, push to talk, the devices).
 
 use std::collections::HashMap;
 
@@ -21,8 +21,9 @@ use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::text::{EditableText, LineBreak, TextCursorStyle};
 use bevy::ui::{InteractionDisabled, Pressed};
-use bevy::ui_widgets::{Activate, Button, ScrollArea, TextInput};
+use bevy::ui_widgets::{Activate, Button, TextInput};
 
+use super::voice_options::{self, OptionsArt};
 use super::{
     Board, INK, Making, OnBoard, PAGE_PAD, PLAIN_EDGE, PLAIN_PLAQUE, PageOf, QUIET, Tab, Tabs, tabs,
 };
@@ -63,7 +64,7 @@ pub(super) fn add_systems(app: &mut App) {
     );
 }
 
-/// The rest of the voice chat shows in place of the lines.
+/// The rest of the voice chat shows, beside the board.
 #[derive(Resource, Debug, Default, PartialEq, Eq)]
 pub(crate) struct More(pub bool);
 
@@ -99,8 +100,8 @@ pub(super) struct VoiceRest;
 /// What the voice chat's head is drawn with, kept on it.
 #[derive(Component, Clone)]
 pub(super) struct VoiceArt {
-    s: f32,
-    face: TextFont,
+    pub(super) s: f32,
+    pub(super) face: TextFont,
     head: Option<Handle<Image>>,
     head_cut: [f32; 4],
     join: Option<Handle<Image>>,
@@ -109,7 +110,8 @@ pub(super) struct VoiceArt {
     unmute: Option<Handle<Image>>,
     more: Option<Handle<Image>>,
     speaking: Option<Handle<Image>>,
-    seats: HashMap<u32, Seat>,
+    pub(super) seats: HashMap<u32, Seat>,
+    pub(super) options: OptionsArt,
 }
 
 /// A ring round somebody speaking, which breathes in their paint.
@@ -163,6 +165,31 @@ pub(super) fn backdrop(node: &mut EntityCommands, m: &mut Making) {
     }
 }
 
+/// The look's pictures the rest of the voice chat is drawn with: its own icons, on the board's
+/// frame, the tabs' plates and the history's rows.
+fn options_art(m: &mut Making) -> OptionsArt {
+    let (look, chat) = (m.look.clone(), m.look.chat.clone());
+    OptionsArt {
+        frame: m.picture(&look.frame),
+        frame_cut: look.frame_cut,
+        divider: m.picture(&look.divider),
+        plate: m.picture(&look.tabs.plate),
+        plate_on: m.picture(&look.tabs.plate_chosen),
+        plate_cut: look.tabs.plate_cut,
+        row: m.picture(&look.history.row),
+        row_on: m.picture(&look.history.row_chosen),
+        row_cut: look.history.row_cut,
+        deafen: m.picture(&chat.deafen),
+        undeafen: m.picture(&chat.undeafen),
+        talk: m.picture(&chat.talk),
+        talk_on: m.picture(&chat.talk_on),
+        microphone: m.picture(&chat.microphone),
+        speaker: m.picture(&chat.speaker),
+        quieter: m.picture(&chat.quieter),
+        louder: m.picture(&chat.louder),
+    }
+}
+
 /// The chat's page: the voice chat's head, the lines, why a message was not sent, and the
 /// field with its button.
 pub(super) fn spawn(
@@ -186,7 +213,9 @@ pub(super) fn spawn(
         more: m.picture(&look.more),
         speaking: m.picture(&look.speaking),
         seats: seats.clone(),
+        options: options_art(m),
     };
+    let frame = (voice.options.frame.clone(), voice.options.frame_cut);
     let field_rest = m.picture(&look.field);
     let field_focus = m.picture(&look.field_focus);
     let send = m.picture(&look.send);
@@ -214,19 +243,18 @@ pub(super) fn spawn(
                 ..default()
             },
         ));
-        page.spawn((
-            VoiceRest,
-            ScrollArea,
-            Node {
-                display: Display::None,
-                flex_direction: FlexDirection::Column,
-                flex_grow: 1.0,
-                min_height: px(0),
-                overflow: Overflow::scroll_y(),
-                row_gap: px(4.0 * s),
-                ..default()
-            },
-        ));
+        let mut rest = page.spawn((VoiceRest, GlobalZIndex(31), voice_options::node(s)));
+        match frame {
+            (Some(image), cut) => {
+                rest.insert(sliced(image, cut, s, Color::WHITE));
+            }
+            (None, _) => {
+                rest.insert(BackgroundColor(colors::PANEL));
+                rest.entry::<Node>().and_modify(move |mut n| {
+                    n.border_radius = BorderRadius::all(px(12.0 * s));
+                });
+            }
+        }
         page.spawn((
             LineList,
             chat::list(),
@@ -635,8 +663,7 @@ fn draw_voice(
     fonts: Res<UiFonts>,
     on: Res<OnBoard>,
     spot: Query<(Entity, &VoiceArt), With<VoiceSpot>>,
-    mut rest: Query<(Entity, &mut Node), (With<VoiceRest>, Without<LineList>)>,
-    mut lines: Query<&mut Node, (With<LineList>, With<LineArt>)>,
+    mut rest: Query<(Entity, &mut Node), With<VoiceRest>>,
     mut was: Local<Option<Shown>>,
 ) {
     let (Ok((spot, art)), Some(voice), Some(table)) = (spot.single(), voice, &watch.table) else {
@@ -704,18 +731,8 @@ fn draw_voice(
         commands.entity(rest).despawn_related::<Children>();
         if shown.more {
             commands.entity(rest).with_children(|p| {
-                crate::voice_chat::draw_more(p, f, &voice);
+                voice_options::draw(p, f, &art, &voice, seat.unwrap_or(0));
             });
-        }
-    }
-    for mut node in &mut lines {
-        let want = if shown.more {
-            Display::None
-        } else {
-            Display::Flex
-        };
-        if node.display != want {
-            node.display = want;
         }
     }
     *was = Some(shown);
@@ -920,9 +937,13 @@ fn person(
     });
 }
 
-/// The rest of the voice chat shows in place of the lines, or the lines again.
-fn toggle_more(_: On<Activate>, mut more: ResMut<More>) {
+/// Opens the rest of the voice chat beside the board, with the devices there are now, or puts
+/// it away.
+fn toggle_more(_: On<Activate>, mut more: ResMut<More>, voice: Option<ResMut<VoiceChat>>) {
     more.0 = !more.0;
+    if let Some(mut voice) = voice {
+        voice.show_devices(more.0);
+    }
 }
 
 /// A ring round somebody speaking breathes.

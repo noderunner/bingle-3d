@@ -48,6 +48,7 @@ use super::{FriendCall, GameQuery, GameSettings, GameSetup, LobbyCall, TimeContr
 use crate::codex::Codex;
 use crate::config::Store;
 use crate::moves::MoveRecord;
+use crate::reactions::{ReactionChange, ReactionSettings};
 
 /// What a server has, once connected.
 #[derive(Debug, Clone, PartialEq)]
@@ -1270,6 +1271,28 @@ impl Session {
             Some(&body),
         )?;
         Ok(())
+    }
+
+    /// When the seat `player_name` sits at is asked about its reactions, after `change` if there
+    /// is one.
+    pub fn reactions(
+        &mut self,
+        room_code: &str,
+        player_name: &str,
+        change: Option<&ReactionChange>,
+    ) -> Result<ReactionSettings, Problem> {
+        let url = self.url.clone().map_err(Problem::BadAddress)?;
+        let path = format!("/api/games/{room_code}/reactions");
+        match change {
+            Some(change) => {
+                let body = serde_json::to_value(change).expect("a change of reactions is JSON");
+                self.as_me(&url, "PUT", &path, Some(&body))
+            }
+            None => {
+                let name = query_value(player_name);
+                self.get_as_me(&url, &format!("{path}?player_name={name}"))
+            }
+        }
     }
 
     /// Before the game starts, does `call` for the seat `player_name` sits at.

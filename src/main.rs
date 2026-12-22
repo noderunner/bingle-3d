@@ -35,6 +35,7 @@ mod codex;
 mod config;
 mod coordinates;
 mod counts;
+mod crest_wait;
 mod crowd;
 mod cursor;
 mod deal;
@@ -98,6 +99,7 @@ mod rig;
 // Used only by the headset so far.
 #[cfg_attr(not(feature = "vr"), allow(dead_code))]
 mod ray_pointer;
+mod reactions;
 // Signing is the release tool's (`tools/release-sign` includes the file): the client only checks.
 mod captives;
 mod flame;
@@ -501,6 +503,8 @@ fn main() -> AppExit {
                 action_panel::ActionPanelPlugin,
                 (battle::BattlePlugin, moment::MomentPlugin),
                 quick_row::QuickRowPlugin,
+                crest_wait::CrestWaitPlugin,
+                reactions::ReactionsPlugin,
             ),
             game_panel::GamePanelPlugin {
                 on_start: link_target(&opts).or(opts.watch.clone().map(|w| match w {

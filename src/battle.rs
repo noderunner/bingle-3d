@@ -8,6 +8,9 @@
 //!   the one under way lit and those behind it done, the abilities of that part that ask for a
 //!   choice (the one the game waits on brighter), and each side: its seat, its dice once
 //!   thrown, each lit as its face means, and what it takes.
+//! - **In a look's own art** (`[battle] banner`, format 71) the card is drawn as its banners are,
+//!   under that one's scene, in place of the plain panel and of the banner (`banners/fight.rs`):
+//!   as large as a banner while it says how the dice fell, and smaller while the battle goes on.
 //! - **The parts are passed one at a time.** The server may go through several in one move
 //!   (no ability to use before the dice: the battle goes straight on to them), so the card
 //!   lights each it passed in turn, a moment apiece ([`STEP`]), before it stops where the
@@ -46,6 +49,8 @@ use bevy::picking::mesh_picking::ray_cast::SimplifiedMesh;
 use bevy::prelude::*;
 
 use crate::appearance::{Appearances, BattleLook};
+use crate::banners::fight::{self, Fight, FightSide};
+use crate::banners::{BannersOn, Makings};
 use crate::board::{Footing, Layout, PieceAt};
 use crate::browser::{self, colors};
 use crate::fonts::UiFonts;
@@ -80,6 +85,8 @@ impl Plugin for BattlePlugin {
                 )
                     .chain(),
             )
+            .init_resource::<fight::Shown>()
+            .add_systems(Update, fight::come.after(card))
             .add_systems(Update, keep_in_room);
     }
 }
@@ -471,14 +478,7 @@ impl Follow {
             .reached(look)
             .map_or(0, |t| t.saturating_sub(self.shown)) as f64;
         let stepping = (steps * STEP - (now - self.stepped_at)).max(0.0);
-        let rolling = self
-            .thrown
-            .as_ref()
-            .filter(|(_, at)| at.is_finite())
-            .map_or(0.0, |(dice, at)| {
-                let most = dice.iter().map(Vec::len).max().unwrap_or(0);
-                at + THROW + STAGGER * most.saturating_sub(1) as f64 - now
-            });
+        let rolling = self.still_at().map_or(0.0, |at| at - now);
         stepping.max(rolling).max(0.0)
     }
 
@@ -497,6 +497,21 @@ impl Follow {
     /// Whether the battle shown is over, in the position it ended in.
     pub fn over(&self) -> bool {
         self.visible && self.battle.as_ref().is_some_and(|b| b.resolved)
+    }
+
+    /// When the dice thrown last lie still, if they were seen to be thrown.
+    fn still_at(&self) -> Option<f64> {
+        let (dice, at) = self.thrown.as_ref().filter(|(_, at)| at.is_finite())?;
+        let most = dice.iter().map(Vec::len).max().unwrap_or(0);
+        Some(at + THROW + STAGGER * most.saturating_sub(1) as f64)
+    }
+
+    /// Whether the card is telling how the dice fell at `now`, as large as a banner.
+    fn told(&self, now: f64) -> bool {
+        self.visible
+            && self
+                .still_at()
+                .is_some_and(|at| (at..at + fight::READ).contains(&now))
     }
 
     /// Whether the card has caught up with the battle.
@@ -548,6 +563,7 @@ fn follow(
     let (position, seq) = source(table, watching.turn.as_ref());
     let battle = read(&position.ext, look);
     let begun = followed.begun;
+    let thrown = followed.thrown.as_ref().map(|(_, at)| *at);
     // Its clock moves every frame; only what is shown changing is a change.
     let changed = followed.bypass_change_detection().update(
         &table.room_code,
@@ -569,8 +585,14 @@ fn follow(
         // The next move waits until it has been seen: the parts, the dice, and how it ended.
         let now = time.elapsed_secs_f64();
         let mut busy = followed.busy(look, now);
+        let dwell = f64::from(pace.map_or(Pace::Normal, |p| p.0).dwell());
+        let told = followed.still_at().filter(|_| look.banner.is_some());
+        if let Some(at) = told.filter(|_| followed.thrown.as_ref().map(|(_, at)| *at) != thrown) {
+            // How the dice fell is there to be read, as a banner is.
+            busy = busy.max(at - now + fight::READ * dwell.min(1.0));
+        }
         if followed.over() && !followed.waits {
-            busy += OVER_READ * f64::from(pace.map_or(Pace::Normal, |p| p.0).dwell());
+            busy = busy.max(followed.busy(look, now) + OVER_READ * dwell);
         }
         if let Some(mut paced) = paced.filter(|_| busy > 0.0) {
             paced.hold(busy as f32);
@@ -657,6 +679,9 @@ struct CardKey {
     shown: usize,
     landed: bool,
     thrown: bool,
+    /// How large it is drawn in the look's art, and how large a banner is in this window; 0 as a
+    /// plain panel.
+    size: (f32, f32),
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -667,6 +692,7 @@ fn card(
     appearances: Res<Appearances>,
     fonts: Option<Res<UiFonts>>,
     time: Res<Time>,
+    (mut makings, mut art, on): (Makings, ResMut<fight::Shown>, Option<Res<BannersOn>>),
     mut strip: Query<(Entity, &mut Node), With<CardStrip>>,
     mut built: Local<Option<CardKey>>,
 ) {
@@ -678,7 +704,24 @@ fn card(
         .thrown
         .as_ref()
         .is_some_and(|(_, at)| time.elapsed_secs_f64() - at >= THROW);
+    // In the look's art it is as large as a banner while it says how the dice fell, unless the
+    // player goes on or wants no banners.
+    let drawn = makings.fight_scene().is_some();
+    let size = if drawn {
+        let building = watching
+            .turn
+            .as_ref()
+            .is_some_and(|t| t.preview().is_some());
+        let large = !building && on.is_none_or(|on| on.0);
+        let large = large && followed.told(time.elapsed_secs_f64());
+        art.size.go(if large { 1.0 } else { fight::SMALL });
+        art.step(time.delta_secs(), followed.visible);
+        (art.size.at, makings.scale(false))
+    } else {
+        (0.0, 0.0)
+    };
     let key = CardKey {
+        size,
         room: watching.table.as_ref().map(|t| t.room_code.clone()),
         battle: followed.battle.clone().filter(|_| followed.visible),
         shown: followed.shown,
@@ -724,6 +767,49 @@ fn card(
     };
     let roll = look.parts.iter().position(|(p, _)| *p == look.roll);
     let past_roll = roll.is_some_and(|r| followed.shown > r) || battle.resolved;
+    let still = landed || (past_roll && followed.thrown.is_none());
+    if drawn {
+        let pictures: std::collections::BTreeMap<u8, &str> = look.picture_numbers().collect();
+        let sides = battle.sides.iter().map(|side| FightSide {
+            seat: side.seat,
+            label: label(side.seat),
+            color: (table.info.seats.iter())
+                .find(|d| d.seat == side.seat)
+                .map_or_else(String::new, |d| d.color.clone()),
+            dice: (side.dice.iter().filter(|_| still))
+                .map(|&face| {
+                    let gives = look.face(face).map(|(n, _)| n);
+                    let picture = pictures.get(&face).map(|p| p.to_string());
+                    // Dice with pictures have no numbers: a side with none is blank.
+                    let number = pictures.is_empty().then_some(face);
+                    (number, gives, picture)
+                })
+                .collect(),
+            takes: if past_roll && still {
+                side.takes.clone()
+            } else {
+                Vec::new()
+            },
+        });
+        let asks = followed.caught_up(look) && !battle.resolved;
+        let fight = Fight {
+            title: battle.title(look),
+            parts: (look.parts.iter().enumerate())
+                .map(|(n, (_, words))| (words.clone(), n.cmp(&followed.shown)))
+                .collect(),
+            asks: (battle.abilities.iter().filter(|_| asks))
+                .map(|a| (a.seat, a.name.clone(), a.current))
+                .collect(),
+            sides: sides.collect(),
+        };
+        let mut done = false;
+        commands.entity(strip).with_children(|p| {
+            done = makings.fight(p, &fonts, &fight, &art, size.1);
+        });
+        if done {
+            return;
+        }
+    }
     commands.entity(strip).with_children(|p| {
         p.spawn((
             Name::new("Battle"),
@@ -819,7 +905,7 @@ fn card(
                         &dots,
                         12.0,
                     ));
-                    if landed || (past_roll && followed.thrown.is_none()) {
+                    if still {
                         for &face in &side.dice {
                             let meant = look.face(face);
                             let fill = face_paint(meant.map(|(n, _)| n)).unwrap_or(colors::BLANK);
@@ -1407,6 +1493,7 @@ mod tests {
                 ("grazes".into(), "Grazes: {}".into()),
             ],
             pictures: Default::default(),
+            banner: None,
         }
     }
 
@@ -1817,6 +1904,25 @@ mod tests {
         let again = read(&ext("throw", false, [&[6, 2], &[3]]), &look).unwrap();
         f.update("R", 3, Some(again), &look, 5.0);
         assert_eq!(f.thrown, Some((vec![vec![6, 2], vec![3]], 5.0)));
+    }
+
+    #[test]
+    fn how_the_dice_fell_is_told_large_once_they_lie_still_and_for_a_moment() {
+        let look = look();
+        let mut f = Follow::default();
+        f.update("R", 1, None, &look, 0.0);
+        let thrown = read(&ext("throw", false, [&[1, 2], &[3]]), &look).unwrap();
+        f.update("R", 2, Some(thrown), &look, 0.0);
+        f.update("R", 2, f.battle.clone(), &look, STEP);
+        let still = STEP + THROW + STAGGER;
+        assert!(!f.told(still - 0.01), "while they tumble the board is seen");
+        assert!(f.told(still) && f.told(still + fight::READ - 0.01));
+        assert!(!f.told(still + fight::READ));
+        // One a game was opened in the middle of has its dice lying there.
+        let mut f = Follow::default();
+        let lain = read(&ext("hits", false, [&[6], &[4]]), &look).unwrap();
+        f.update("R", 9, Some(lain), &look, 50.0);
+        assert!(f.visible && !f.told(50.5));
     }
 
     #[test]

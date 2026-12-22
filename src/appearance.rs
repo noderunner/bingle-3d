@@ -149,7 +149,8 @@
 //!   a marker, a dark beacon in its `marker` paint rising round the space the view says
 //!   (`at`); each space `size` across, `gap` apart and `sunk` deep. What lies beside each seat's
 //!   emblem keeps it clear as far along its side as `[emblems] reach` says. With `corner`, the
-//!   row turns one of the margin's corners in an arc, where one is free. With `lit`, the
+//!   row turns one of the margin's corners in an arc, where one is free (`true`: the one with
+//!   the most room; `"right"`, format 71: the one at the player's right hand). With `lit`, the
 //!   number of the space the marker stands in has its line in that paint, made bright.
 //! - `banner`: a banner over the table as the round's phase changes (`banners.rs`): the view's
 //!   key that says the phase (`phase`), and the one that counts the rounds (`round`), and the
@@ -192,7 +193,13 @@
 //!   `again` and `stop`). A seat's card (format 51, `card`): the game's book of reference it is
 //!   drawn from (`codex`, docs/codex.md), and its pictures, for each piece, book, task and page
 //!   of it; `card.pictures` are the entries' own, by `folio/entry` or an entry's id alone (a
-//!   topic's lies across the head of its page).
+//!   topic's lies across the head of its page). Under the heading a line may tell a track of the
+//!   view's (format 71, `track`): its `icon` and `label`, its numbers in a row, the one the
+//!   marker stands at in the paint `lit`, and the picture `end` for the place past the last.
+//! - `waiting` (format 71): a picture that moves where the status board's crest and the action
+//!   panel's have their middle, while the server is waited for to answer the player's move
+//!   (`crest_wait.rs`): its frames in rows on one `picture`, `columns` by `rows` of them, each
+//!   drawn `size` across, all of them in `seconds`.
 //! - `play.lit`: the actions whose selections' positions are always lit, whether the player
 //!   lights the legal moves or not (a ring that may be removed, on a table with no board); and
 //!   `play.asked`, the positions lit whenever a click on one is all the turn can go on by (an
@@ -384,7 +391,10 @@ use crate::net::api::SeatDef;
 /// - 70: an action panel icon's `stays`, `[action_panel] named` for a piece that then goes
 ///   somewhere, a heading of `[banner] opens` that ends in `*`, a banner scene's `paint` and
 ///   `[sounds] fight` (2026-12-22): a client that reads only 69 would refuse the keys.
-pub const FORMAT: u32 = 70;
+/// - 71: `[waiting]`, `[status.track]`, `[track] corner = "right"`, the pictures of the rest of the
+///   voice chat in `[status.chat]`, `[status.history] replay` and `whole`, and `[battle] banner`
+///   (2026-12-22): a client that reads only 70 would refuse the keys.
+pub const FORMAT: u32 = 71;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -432,6 +442,9 @@ pub struct Appearance {
     pub aimed: Option<String>,
     #[serde(default)]
     pub sounds: SoundLook,
+    /// (format 71) What moves in the crests of the status board and the action panel while the
+    /// server is waited for to answer the player's move (`crest_wait.rs`).
+    pub waiting: Option<WaitingLook>,
     /// How the positions the view tints are drawn, by the legend's key (`tints.rs`).
     #[serde(default)]
     pub tints: BTreeMap<String, TintLook>,
@@ -1272,11 +1285,66 @@ pub struct TrackLook {
     /// side, on round the corner in an arc, the rest along the next, where a corner is free;
     /// along one side where none is, as without.
     #[serde(default)]
-    pub corner: bool,
+    pub corner: CornerLook,
     /// The paint the number of the space the marker stands in is lit in (format 43): its line
     /// (as `rim`'s, there with or without `rim`) in this paint, brighter than the others', so
     /// what the next step costs stands out. As the others without.
     pub lit: Option<[f32; 3]>,
+}
+
+/// Which corner of the margin a track turns: `false`, none; `true`, the one with the most room;
+/// (format 71) `"right"`, the one at the player's right hand, wherever there is more.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
+pub enum CornerLook {
+    Turns(bool),
+    At(CornerAt),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CornerAt {
+    Right,
+}
+
+impl Default for CornerLook {
+    fn default() -> Self {
+        CornerLook::Turns(false)
+    }
+}
+
+/// What moves in a crest while the server is waited for (`[waiting]`, format 71): a sheet of
+/// frames, `columns` by `rows`, read along the rows.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WaitingLook {
+    pub picture: String,
+    pub columns: u32,
+    pub rows: u32,
+    /// How large a frame is drawn, in pixels on a window 1080 pixels tall.
+    pub size: f32,
+    /// How long all the frames take.
+    pub seconds: f32,
+}
+
+impl WaitingLook {
+    fn problems(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        if !assets::exists(&self.picture) {
+            out.push(format!("waiting: no picture {}", self.picture));
+        }
+        if self.columns == 0 || self.rows == 0 || self.columns.saturating_mul(self.rows) > 256 {
+            out.push("waiting: from 1 to 256 frames".into());
+        }
+        if !(8.0..=120.0).contains(&self.size) {
+            out.push("waiting: a frame from 8 to 120 across".into());
+        }
+        // Never so fast that it flickers.
+        if !(0.5..=30.0).contains(&self.seconds) {
+            out.push("waiting: from half a second to 30".into());
+        }
+        out
+    }
 }
 
 /// The largest a track's space may be, and the deepest.
@@ -1705,6 +1773,10 @@ pub struct BattleLook {
     /// with none is blank. Only a battle's dice: any other die the client draws keeps its pips.
     #[serde(default)]
     pub pictures: BTreeMap<String, String>,
+    /// (format 71) The phase (`[banner.art] scenes`) whose scene the battle's card is drawn under,
+    /// in the banners' art in place of a plain panel. A phase of that name has no banner of its
+    /// own then: what the log says under its heading (`[banner] opens`) is on the card.
+    pub banner: Option<String>,
 }
 
 impl BattleLook {
@@ -2227,6 +2299,28 @@ pub struct StatusLook {
     /// A line under the heading, in two halves: what the game is played on, and how many of
     /// what else it is played with (format 52).
     pub line: Option<StatusLine>,
+    /// A line under the heading that tells a track of the view's (format 71).
+    pub track: Option<StatusTrack>,
+}
+
+/// A status board's line that tells a track (`status_board.rs`, format 71): the numbers of a
+/// list of one of the view's maps in a row, the one the marker stands at lit and those it has
+/// passed dim, and a picture for the place past the last.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StatusTrack {
+    /// The view's map, its list of numbers, and its number that says which of them the marker
+    /// stands at, from 0; as many as there are numbers is the place past them.
+    pub view: String,
+    pub spaces: String,
+    pub at: String,
+    /// The words before the numbers, and the icon before those.
+    pub label: String,
+    pub icon: Option<String>,
+    /// The picture of the place past the last number; no place is shown there without one.
+    pub end: Option<String>,
+    /// The paint of the place the marker stands at, sRGB.
+    pub lit: [f32; 3],
 }
 
 /// A status board's line under its heading (`status_board.rs`, format 52), in two halves on the
@@ -2492,6 +2586,17 @@ pub struct StatusChat {
     pub unmute: Option<String>,
     pub more: Option<String>,
     pub speaking: Option<String>,
+    /// The rest of the voice chat, which `more` opens beside the board (format 71): shutting out
+    /// everybody and hearing them again, a key held to talk (off, and on), the headings of the
+    /// microphones and of the speakers, and somebody made quieter and louder.
+    pub deafen: Option<String>,
+    pub undeafen: Option<String>,
+    pub talk: Option<String>,
+    pub talk_on: Option<String>,
+    pub microphone: Option<String>,
+    pub speaker: Option<String>,
+    pub quieter: Option<String>,
+    pub louder: Option<String>,
 }
 
 /// A status board's history (`status_board/history_page.rs`): a move's row, cut in nine
@@ -2510,6 +2615,11 @@ pub struct StatusHistory {
     pub live: Option<String>,
     pub again: Option<String>,
     pub stop: Option<String>,
+    /// (format 71) The button on a row whose move put a piece on the board in a scene of its own
+    /// (a sea, a blizzard, the ice), which plays it again; and the one on a row whose words are
+    /// longer than it shows, which shows all of them.
+    pub replay: Option<String>,
+    pub whole: Option<String>,
 }
 
 /// The typeface of a look's own panels' lettering (a status board's headings, seat labels and
@@ -2626,6 +2736,14 @@ impl StatusLook {
             ("voice chat's unmute", &chat.unmute),
             ("voice chat's more", &chat.more),
             ("ring round a speaker", &chat.speaking),
+            ("voice chat's deafen", &chat.deafen),
+            ("voice chat's undeafen", &chat.undeafen),
+            ("voice chat's talk", &chat.talk),
+            ("voice chat's talk, on", &chat.talk_on),
+            ("voice chat's microphones", &chat.microphone),
+            ("voice chat's speakers", &chat.speaker),
+            ("voice chat's quieter", &chat.quieter),
+            ("voice chat's louder", &chat.louder),
             ("history's row", &history.row),
             ("history's chosen row", &history.row_chosen),
             ("history's first", &history.first),
@@ -2634,6 +2752,13 @@ impl StatusLook {
             ("history's live", &history.live),
             ("history's again", &history.again),
             ("history's stop", &history.stop),
+            ("history's replay", &history.replay),
+            ("history's whole", &history.whole),
+            (
+                "track's icon",
+                self.track.as_ref().map_or(&None, |t| &t.icon),
+            ),
+            ("track's end", self.track.as_ref().map_or(&None, |t| &t.end)),
         ] {
             picture(what, file);
         }
@@ -2672,6 +2797,17 @@ impl StatusLook {
         {
             if cut.iter().any(|c| !c.is_finite() || *c < 0.0) {
                 out.push(format!("status: a {what} below nothing"));
+            }
+        }
+        if let Some(track) = &self.track {
+            if [&track.view, &track.spaces, &track.at, &track.label]
+                .iter()
+                .any(|s| s.trim().is_empty())
+            {
+                out.push("status: a track of no part of the view, or with no words".into());
+            }
+            if !track.lit.iter().all(|c| (0.0..=1.0).contains(c)) {
+                out.push("status: the track's paint is three numbers from 0 to 1".into());
             }
         }
         out.extend(self.card.problems());
@@ -2825,6 +2961,16 @@ impl StatusLook {
                 &mut chat.unmute,
                 &mut chat.more,
                 &mut chat.speaking,
+                &mut chat.deafen,
+                &mut chat.undeafen,
+                &mut chat.talk,
+                &mut chat.talk_on,
+                &mut chat.microphone,
+                &mut chat.speaker,
+                &mut chat.quieter,
+                &mut chat.louder,
+                &mut history.replay,
+                &mut history.whole,
                 &mut history.row,
                 &mut history.row_chosen,
                 &mut history.first,
@@ -2837,6 +2983,9 @@ impl StatusLook {
             .into_iter()
             .flatten(),
         );
+        if let Some(track) = &mut self.track {
+            out.extend([&mut track.icon, &mut track.end].into_iter().flatten());
+        }
         out.extend(self.card.files_mut());
         out.extend(self.emblems.values_mut());
         out.extend(self.globals.iter_mut().filter_map(|g| g.icon.as_mut()));
@@ -4475,6 +4624,7 @@ impl Appearance {
         if let Some(b) = &mut self.battle {
             out.extend(b.pictures.values_mut());
         }
+        out.extend(self.waiting.iter_mut().map(|w| &mut w.picture));
         if let Some(a) = self.banner.as_mut().and_then(|b| b.art.as_mut()) {
             out.extend(a.files_mut());
         }
@@ -4504,6 +4654,15 @@ impl Appearance {
         }
         if let Some(battle) = &self.battle {
             out.extend(battle.problems());
+            if let Some(phase) = &battle.banner {
+                let art = self.banner.as_ref().and_then(|b| b.art.as_ref());
+                if !art.is_some_and(|a| a.scenes.contains_key(phase)) {
+                    out.push(format!("battle: no banner's scene \"{phase}\""));
+                }
+            }
+        }
+        if let Some(waiting) = &self.waiting {
+            out.extend(waiting.problems());
         }
         if let Some(banner) = &self.banner {
             out.extend(banner.problems());
@@ -6069,6 +6228,36 @@ mod tests {
             ]
         );
         assert_eq!(bad.battle.unwrap().picture_numbers().count(), 1);
+    }
+
+    /// A battle's card may be drawn under a banner's scene, which the look must have.
+    #[test]
+    fn a_battles_card_names_the_banner_whose_scene_it_is_under() {
+        let look = |phase: &str| {
+            Appearance::parse(&format!(
+                r#"games = ["g"]
+                [battle]
+                view = "fight"
+                title = "Fight at {{}}"
+                parts = [["throw", "Throw"]]
+                roll = "throw"
+                banner = "{phase}"
+                [banner]
+                phase = "step"
+                [banner.phases]
+                [banner.art.scenes.fought]
+                picture = "icon/layers.png"
+                size = [10, 5]
+                line = 4"#,
+            ))
+            .unwrap()
+        };
+        let about = |look: Appearance| {
+            let all = look.problems().into_iter();
+            all.filter(|p| p.starts_with("battle")).collect::<Vec<_>>()
+        };
+        assert!(about(look("fought")).is_empty());
+        assert_eq!(about(look("won")), ["battle: no banner's scene \"won\""]);
     }
 
     /// A battle's look: its parts, what its dice's faces mean, and what is wrong with one.
@@ -7956,6 +8145,41 @@ mod tests {
     }
 
     #[test]
+    fn a_look_may_have_something_move_in_the_crests_and_tell_a_track_under_the_heading() {
+        let read = |waiting: &str, track: &str| {
+            Appearance::parse(&format!(
+                "games = [\"g\"]\n[waiting]\npicture = \"icon/layers.png\"\n{waiting}\n\
+                 [status]\n[status.track]\nview = \"rite\"\nspaces = \"costs\"\nat = \"now\"\n\
+                 label = \"Rite\"\n{track}"
+            ))
+            .unwrap()
+        };
+        let good = "columns = 8\nrows = 5\nsize = 48.0\nseconds = 3.2";
+        let mut look = read(good, "end = \"end.png\"\nlit = [1.0, 0.7, 0.3]");
+        assert!(look.waiting.is_some());
+        let problems = look.problems();
+        assert!(
+            problems.iter().any(|p| p.contains("track's end")),
+            "{problems:?}"
+        );
+        assert!(!problems.iter().any(|p| p.starts_with("waiting: from")));
+        let files: Vec<String> = look.files_mut().into_iter().map(|f| f.clone()).collect();
+        for file in ["icon/layers.png", "end.png"] {
+            assert!(files.iter().any(|f| f == file), "{files:?}");
+        }
+        let bad = "columns = 0\nrows = 5\nsize = 4.0\nseconds = 0.1";
+        let problems = read(bad, "lit = [1.0, 7.0, 0.3]").problems();
+        for said in [
+            "waiting: from 1 to 256 frames",
+            "waiting: a frame from 8 to 120 across",
+            "waiting: from half a second to 30",
+            "status: the track's paint is three numbers from 0 to 1",
+        ] {
+            assert!(problems.iter().any(|p| p == said), "{said}: {problems:?}");
+        }
+    }
+
+    #[test]
     fn a_look_may_cut_a_track_into_the_margin_and_say_how_far_an_emblems_things_reach() {
         let look = Appearance::parse(
             r#"
@@ -7979,13 +8203,16 @@ mod tests {
             ink = [0.2, 0.24, 0.42]
             rim = [0.8, 0.77, 0.68]
             marker = [0.0, 0.0, 0.0]
-            corner = true
+            corner = "right"
             lit = [1.0, 0.7, 0.2]
             "#,
         )
         .unwrap();
         assert!(look.problems().is_empty(), "{:?}", look.problems());
-        assert!(look.track.as_ref().unwrap().corner);
+        assert_eq!(
+            look.track.as_ref().unwrap().corner,
+            CornerLook::At(CornerAt::Right)
+        );
         assert_eq!(look.emblems.as_ref().unwrap().reach, Some([-0.078, 0.066]));
         let track = look.track.as_ref().unwrap();
         assert_eq!(
@@ -8022,7 +8249,10 @@ mod tests {
         )
         .unwrap();
         // Along one side unless the look says. The paint that is wrong is the lit number's.
-        assert!(!wrong.track.as_ref().unwrap().corner);
+        assert_eq!(
+            wrong.track.as_ref().unwrap().corner,
+            CornerLook::Turns(false)
+        );
         let problems = wrong.problems();
         for said in [
             "emblems: reach is to the left (no more than 0) and the right (no less), within a metre",
