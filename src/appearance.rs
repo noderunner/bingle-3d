@@ -208,7 +208,11 @@
 //!   (`pieces`); the rest of what may be chosen is a tile with its label. An icon may stand
 //!   for choices too (`choices`: a choice's value, or the start of several's, ending in `*`),
 //!   and be a `menu` (its `label` and `hint`): it is on the panel only while it has a choice
-//!   open, and always shows its choices beside it, even one.
+//!   open, and always shows its choices beside it, even one. One with `stays` offers, among
+//!   them, what a click on one of the seat's own pieces does where it stands (`action`, by a
+//!   selection's, one that ends where it began; its `label`, `hint` and `picture`): chosen,
+//!   the pieces it may be done with glow, and a click on one does it. Such an icon is on the
+//!   panel whether anything of it is open or not, and shows all it has, what is not open faint.
 //! - `action_panel.pictures`: a picture for any choice the panel shows as a tile, by the
 //!   choice's value, which its tile shows in place of its words; `action_panel.marks`, a small
 //!   picture the bar draws beside a tile's words, which it keeps.
@@ -377,7 +381,9 @@ use crate::net::api::SeatDef;
 ///   refuse the keys.
 /// - 69: a piece's `icebound`, and a badge's `at` (2026-12-22): a client that reads only 68 would
 ///   refuse the keys.
-pub const FORMAT: u32 = 69;
+/// - 70: an action panel icon's `stays`, and `[action_panel] named` for a piece that then goes
+///   somewhere (2026-12-22): a client that reads only 69 would refuse the key.
+pub const FORMAT: u32 = 70;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -1427,6 +1433,8 @@ pub struct ActionPanelLook {
     /// (format 63) The selections, by their `action`, whose piece is chosen on the board alone:
     /// each names one of the seat's own by its kind and where it stands, which glows, and the
     /// panel has no tile for it while one stands there to be clicked (`picks::named_on_board`).
+    /// (format 70) One that must then go somewhere (a unit that flees) too: a click on it
+    /// chooses it, and lights where it may go.
     #[serde(default)]
     pub named: Vec<String>,
     /// A picture for any choice the panel shows as a tile of its own, by the choice's value
@@ -1769,6 +1777,25 @@ pub struct ActionIcon {
     /// one: its picture (`PieceLook::picture`) is the choice's.
     #[serde(default)]
     pub pieces: BTreeMap<String, String>,
+    /// (format 70) What its menu offers that is done with one of the seat's own pieces where it
+    /// stands, by a click on it.
+    #[serde(default)]
+    pub stays: Vec<StaysLook>,
+}
+
+/// (format 70) Something done with a piece where it stands (it goes onto a post there, or steps
+/// off it): the selections of an action that click where the piece stands, the piece, and the
+/// same place again (`LegalSelection::stays`). Chosen in the menu, the pieces it may be done
+/// with glow, and a click on one does it.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StaysLook {
+    /// The selections' `action`.
+    pub action: String,
+    pub label: String,
+    #[serde(default)]
+    pub hint: String,
+    pub picture: Option<String>,
 }
 
 /// What a menu on the action panel is called, and what its card says.
@@ -1809,6 +1836,14 @@ impl ActionPanelLook {
                 && icon.picture.is_none()
             {
                 out.push(format!("action_panel: {} has no picture", menu.label));
+            }
+            if !icon.stays.is_empty() && icon.menu.is_none() {
+                out.push(format!("action_panel: icon {} stays but is no menu", n + 1));
+            }
+            for file in icon.stays.iter().filter_map(|s| s.picture.as_ref()) {
+                if !assets::exists(file) {
+                    out.push(format!("action_panel: no picture {file}"));
+                }
             }
             for action in &icon.actions {
                 if !seen.insert(action) {
@@ -4386,7 +4421,10 @@ impl Appearance {
             out.extend(&mut g.covered);
         }
         if let Some(p) = &mut self.action_panel {
-            out.extend(p.icons.iter_mut().filter_map(|i| i.picture.as_mut()));
+            for i in &mut p.icons {
+                out.extend(&mut i.picture);
+                out.extend(i.stays.iter_mut().filter_map(|s| s.picture.as_mut()));
+            }
             out.extend(p.pictures.values_mut());
             out.extend(p.marks.values_mut());
             if let Some(bar) = &mut p.bar {

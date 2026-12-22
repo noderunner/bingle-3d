@@ -1428,6 +1428,9 @@ fn opened_asks<'a>(info: &'a GameInfo, turn: &Turn) -> Option<&'a str> {
     if turn.stage != Stage::Choosing || turn.prefer.is_empty() || !turn.untouched() {
         return None;
     }
+    if turn.in_place {
+        return Some(STAY_HINT);
+    }
     let mut theirs = turn
         .options
         .iter()
@@ -1445,6 +1448,9 @@ fn opened_asks<'a>(info: &'a GameInfo, turn: &Turn) -> Option<&'a str> {
         .map(|a| a.impulse.trim())
         .find(|w| !w.is_empty())
 }
+
+/// What the player is told where what they chose is done with a piece where it stands.
+const STAY_HINT: &str = "Click one of the pieces that glow.";
 
 /// What the player is told where a click picks up a piece to move.
 const MOVE_HINT: &str = "Click or drag a piece to move it.";

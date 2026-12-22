@@ -1454,6 +1454,15 @@ pub struct LegalSelection {
     pub path: Vec<String>,
 }
 
+impl LegalSelection {
+    /// Whether it is done with a piece where it stands (it goes onto a post there, or steps off
+    /// it): a click on where it is, the piece, and the same place again.
+    pub fn stays(&self) -> bool {
+        matches!(&self.gestures[..], [.., at, piece, to]
+            if at.is_pos() && piece.kind == "piece" && to == at)
+    }
+}
+
 /// One thing a player does to enter a selection: a click on a position (`pos`), a choice of
 /// piece (`piece`), of a count (`count`) or of an action (`action`).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Deserialize)]

@@ -10,6 +10,10 @@
 //!   over the panel, each the picture of the piece it stands for (call which beast); or a
 //!   click on the board (move: where from), whose positions it lights. With none of its
 //!   selections open it is faint, and a click does nothing.
+//! - **What is done with a piece where it stands** (a menu's `stays`, format 70) is an entry of
+//!   its icon's row: a click on it makes the pieces it may be done with glow, and a click on one
+//!   does it (`picks.rs`). Such a menu is on the panel whether anything of it is open or not, and
+//!   its row shows all it has, what is not open faint.
 //! - **An icon with no picture** is the choices themselves, side by side on the panel, each the
 //!   picture of the piece it stands for (`ActionIcon::pieces` where its selections name none).
 //! - **Any other choice open** that no icon stands for (an ability of a card, Pass) is a tile with
@@ -156,6 +160,8 @@ pub struct PanelAim(pub BTreeSet<String>);
 struct Opened {
     at: Option<At>,
     icon: Option<usize>,
+    /// Which of its `stays` is chosen.
+    stay: Option<usize>,
 }
 
 /// Where a turn stands: its room, the move it began at, the selections made and the gestures
@@ -169,6 +175,8 @@ pub enum Key {
     Icon(usize),
     /// A choice, by its value: one of an icon's, or a tile.
     Choice(String),
+    /// What the look's icon of the first place offers in the second of its `stays`.
+    Stay(usize, usize),
     /// *Try again*.
     Again,
     /// *Back*.
@@ -188,6 +196,8 @@ pub enum Press {
     Open(usize),
     /// The positions its selections start from, lit (or not).
     Aim(usize),
+    /// The pieces that may do this of an icon's `stays` where they stand, lit (or not).
+    Stay(usize, usize),
     /// What was chosen last, taken back (as Backspace does).
     Back,
     /// The server asked again what may be played, where it could not say.
@@ -241,12 +251,12 @@ pub struct Shown {
 /// What the panel shows of `turn` (none: nobody's turn here, and every icon is faint): `look`'s
 /// icons, each for the next gestures its actions stand for, then a tile for each choice the
 /// game's panel would have offered as a button that no icon stands for. `open` is the icon the
-/// player opened; `picture`, a piece's picture file; `words`, the view's words for a choice.
+/// player opened, and `stay`, which of its `stays` they chose; `picture`, a piece's picture file; `words`, the view's words for a choice.
 pub fn shown(
     look: &ActionPanelLook,
     info: &GameInfo,
     turn: Option<&Turn>,
-    open: Option<usize>,
+    (open, stay): (Option<usize>, Option<usize>),
     picture: &dyn Fn(&str) -> Option<String>,
     words: &dyn Fn(&str) -> Option<String>,
 ) -> Shown {
@@ -269,11 +279,13 @@ pub fn shown(
             .find(|g| g.kind == "action")
             .map(|g| g.value.as_str());
         let by_choice = |i: &ActionIcon| choice.is_some_and(|c| i.stands_for(c));
-        match look.icons.iter().position(by_choice).or_else(|| {
-            look.icons
-                .iter()
-                .position(|i| i.actions.contains(&o.action))
-        }) {
+        let in_place = !started && o.stays();
+        let by_stay = |i: &ActionIcon| in_place && i.stays.iter().any(|s| s.action == o.action);
+        let place = |is: &dyn Fn(&ActionIcon) -> bool| look.icons.iter().position(is);
+        match place(&by_stay)
+            .or_else(|| place(&by_choice))
+            .or_else(|| place(&|i| i.actions.contains(&o.action)))
+        {
             Some(i) => claimed[i].push((o, g)),
             None => rest.push((o, g)),
         }
@@ -290,8 +302,9 @@ pub fn shown(
                 || w.gestures
                     .iter()
                     .any(|g| g.kind == "action" && icon.stands_for(&g.value))
+                || w.stays() && icon.stays.iter().any(|s| s.action == w.action)
         });
-        if icon.menu.is_some() && mine.is_empty() && ready.is_none() {
+        if icon.menu.is_some() && icon.stays.is_empty() && mine.is_empty() && ready.is_none() {
             continue;
         }
         let aims = aims(n, mine.iter().map(|(o, _)| *o));
@@ -363,7 +376,7 @@ pub fn shown(
             Press::Nothing
         } else if choices.len() == 1 && !clicks && icon.menu.is_none() {
             Press::Make(choices[0].clone())
-        } else if !choices.is_empty() {
+        } else if !choices.is_empty() || !icon.stays.is_empty() {
             Press::Open(i)
         } else if clicks {
             Press::Aim(i)
@@ -373,6 +386,32 @@ pub fn shown(
         let opened = open == Some(i) && matches!(press, Press::Open(_) | Press::Aim(_));
         if opened && matches!(press, Press::Open(_)) {
             out.row = choices.iter().map(|g| member(g, false)).collect();
+            if !icon.stays.is_empty() {
+                out.row.extend(closed(look, info, icon, &choices));
+            }
+            for (k, s) in icon.stays.iter().enumerate() {
+                let its = |o: &LegalSelection| o.stays() && o.action == s.action;
+                let its = mine.iter().map(|(o, _)| *o).filter(|o| its(o));
+                let aims = self::aims(n, its);
+                out.row.push(Slot {
+                    key: Key::Stay(i, k),
+                    picture: s.picture.clone(),
+                    portrait: false,
+                    label: s.label.clone(),
+                    hint: s.hint.clone(),
+                    press: if aims.is_empty() {
+                        Press::Nothing
+                    } else {
+                        Press::Stay(i, k)
+                    },
+                    on: stay == Some(k) && !aims.is_empty(),
+                    aims,
+                    piece: None,
+                    cost: None,
+                    note: String::new(),
+                    paint: None,
+                });
+            }
         }
         let first = icon.actions.first().map_or("", String::as_str);
         let (label, hint) = match &icon.menu {
@@ -445,6 +484,35 @@ pub fn shown(
         });
     }
     out
+}
+
+/// The actions of a menu that shows all it has, of which none is among the `open` choices: each
+/// faint, named as the game names it.
+fn closed(
+    look: &ActionPanelLook,
+    info: &GameInfo,
+    icon: &ActionIcon,
+    open: &[&Gesture],
+) -> Vec<Slot> {
+    let shut = |a: &&String| !open.iter().any(|g| g.value == **a);
+    let slot = |action: &String| {
+        let (label, hint) = said(info, action, || capital(action));
+        Slot {
+            key: Key::Choice(action.clone()),
+            picture: look.pictures.get(action).cloned(),
+            portrait: false,
+            label,
+            hint,
+            press: Press::Nothing,
+            on: false,
+            aims: BTreeSet::new(),
+            piece: None,
+            cost: None,
+            note: String::new(),
+            paint: None,
+        }
+    };
+    icon.actions.iter().filter(shut).map(slot).collect()
 }
 
 /// A choice the game's panel would have offered as a button (`game_panel::offered`): what it
@@ -721,6 +789,7 @@ fn forget(watching: Res<WatchStatus>, mut opened: ResMut<Opened>) {
     if opened.at != at {
         opened.at = at;
         opened.icon = None;
+        opened.stay = None;
     }
 }
 
@@ -734,17 +803,24 @@ fn prefer(
     appearances: Res<Appearances>,
     mut lit: ResMut<PanelAim>,
 ) {
-    let wanted = (|| {
+    let (wanted, in_place) = (|| {
         let table = watching.table.as_ref()?;
         let look = panel_of(&appearances, &table.info.id)?;
-        Some(look.icons.get(opened.icon?)?.actions.clone())
+        let icon = look.icons.get(opened.icon?)?;
+        if let Some(stay) = opened.stay {
+            return Some((vec![icon.stays.get(stay)?.action.clone()], true));
+        }
+        // A menu of several things to do is no choice of one yet.
+        let one = icon.stays.is_empty();
+        Some((one.then(|| icon.actions.clone()).unwrap_or_default(), false))
     })()
     .unwrap_or_default();
     // The turn reads it on the next click; the board, by what it lights.
     if let Some(turn) = watching.bypass_change_detection().turn.as_mut()
-        && turn.prefer != wanted
+        && (turn.prefer != wanted || turn.in_place != in_place)
     {
         turn.prefer = wanted;
+        turn.in_place = in_place;
         lit.set_changed();
     }
 }
@@ -835,7 +911,14 @@ fn read(
         };
         let position = read_from(&table.state.state, turn);
         let words = |value: &str| position.choice_words(value).map(str::to_string);
-        let mut shown = shown(look, &table.info, turn, opened.icon, &picture, &words);
+        let mut shown = shown(
+            look,
+            &table.info,
+            turn,
+            (opened.icon, opened.stay),
+            &picture,
+            &words,
+        );
         let cost = |value: &str| {
             let map = &look.costs.as_ref()?.view;
             position.view_number(map, value)
@@ -1284,6 +1367,12 @@ fn on_press(
             } else {
                 Some(*i)
             };
+            opened.stay = None;
+            cues.write(Cue::Choose);
+        }
+        Press::Stay(i, k) => {
+            opened.icon = Some(*i);
+            opened.stay = (opened.stay != Some(*k)).then_some(*k);
             cues.write(Cue::Choose);
         }
         Press::Submit => {
@@ -1400,7 +1489,7 @@ mod tests {
 
     fn show(turn: Option<&Turn>, open: Option<usize>) -> Shown {
         let picture = |piece: &str| Some(format!("{piece}.png"));
-        shown(&look(), &info(), turn, open, &picture, &|_| None)
+        shown(&look(), &info(), turn, (open, None), &picture, &|_| None)
     }
 
     fn labels(slots: &[Slot]) -> Vec<&str> {
@@ -1683,7 +1772,14 @@ mod tests {
         look.pictures.insert("pass".into(), "pass.png".into());
         let turn = turn();
         let picture = |piece: &str| Some(format!("{piece}.png"));
-        let pictured = shown(&look, &info(), Some(&turn), Some(2), &picture, &|_| None);
+        let pictured = shown(
+            &look,
+            &info(),
+            Some(&turn),
+            (Some(2), None),
+            &picture,
+            &|_| None,
+        );
         let pass = |shown: &Shown| {
             let tile = shown
                 .slots
@@ -2208,7 +2304,8 @@ mod tests {
             t.choose_alone = true;
             t
         };
-        let show = |t: &Turn, open| shown(&look, &info, Some(t), open, &|_| None, &|_| None);
+        let show =
+            |t: &Turn, open| shown(&look, &info, Some(t), (open, None), &|_| None, &|_| None);
         let keys = |slots: &[Slot]| slots.iter().map(|s| s.key.clone()).collect::<Vec<_>>();
         let choice = |v: &str| Key::Choice(v.into());
 
@@ -2254,5 +2351,95 @@ mod tests {
         let open = show(&many, Some(1));
         assert_eq!(keys(&open.slots), [Key::Icon(1), choice("cursed")]);
         assert_eq!(keys(&open.row), [choice("curse-red"), choice("curse-blue")]);
+    }
+
+    #[test]
+    fn a_menu_offers_what_is_done_with_a_piece_where_it_stands() {
+        use crate::appearance::{MenuWords, StaysLook};
+        let pos = Gesture::pos;
+        let at = |action: &str, piece: &str| LegalSelection {
+            to: Some("a".into()),
+            ..sel(
+                action,
+                Some("worker"),
+                vec![pos("a"), Gesture::piece(piece), pos("a")],
+            )
+        };
+        let mut turn = Turn::new(1);
+        turn.answered(Selections {
+            seat: 1,
+            ply: 4,
+            made: vec![],
+            options: vec![
+                at("man", "worker"),
+                sel(
+                    "leave",
+                    Some("worker"),
+                    vec![pos("a"), Gesture::piece("post:worker"), pos("b")],
+                ),
+            ],
+            complete: false,
+            may_end: false,
+            state: None,
+        });
+        let stays = |action: &str, label: &str| StaysLook {
+            action: action.into(),
+            label: label.into(),
+            ..Default::default()
+        };
+        let look = ActionPanelLook {
+            icons: vec![
+                ActionIcon {
+                    actions: vec!["leave".into()],
+                    picture: Some("go.png".into()),
+                    ..Default::default()
+                },
+                ActionIcon {
+                    actions: vec!["build".into()],
+                    menu: Some(MenuWords {
+                        label: "Post".into(),
+                        hint: String::new(),
+                    }),
+                    picture: Some("post.png".into()),
+                    stays: vec![stays("man", "Man the post"), stays("leave", "Step off")],
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        let show =
+            |turn: &Turn, open| shown(&look, &info(), Some(turn), open, &|_| None, &|_| None);
+        let menu = show(&turn, (None, None));
+        assert_eq!(menu.slots[1].press, Press::Open(1));
+        assert!(menu.row.is_empty());
+        // All it has is there, what is not open faint: nothing may be built, and leaving for
+        // somewhere else is a move, not a step off where one stands.
+        let row = show(&turn, (Some(1), Some(0))).row;
+        let words: Vec<(&str, &Press, bool)> = row
+            .iter()
+            .map(|s| (s.label.as_str(), &s.press, s.on))
+            .collect();
+        assert_eq!(
+            words,
+            [
+                ("Build a Tower", &Press::Nothing, false),
+                ("Man the post", &Press::Stay(1, 0), true),
+                ("Step off", &Press::Nothing, false),
+            ]
+        );
+        assert_eq!(row[1].aims, ["a".to_string()].into());
+        // Chosen, the piece glows, and a click on it does it: nothing else is lit, and a click
+        // elsewhere does nothing.
+        turn.prefer = vec!["man".into()];
+        turn.in_place = true;
+        let picks = picks::picks(&turn, &look, "teal");
+        assert_eq!(picks.len(), 1, "{picks:?}");
+        assert_eq!(picks[0].kinds, ["worker"]);
+        assert_eq!(picks[0].post, picks::Post::Off);
+        assert!(picks::only_picked(&turn, &look).contains("a"));
+        assert_eq!(turn.gesture(&pos("b")), Outcome::Ignored);
+        assert_eq!(turn.clone().gesture(&pos("a")), Outcome::Ask);
+        assert_eq!(turn.enter_picked(&picks[0].gestures), Outcome::Ask);
+        assert_eq!(turn.made.last().unwrap().action, "man");
     }
 }
