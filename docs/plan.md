@@ -3658,7 +3658,7 @@ use, for what is read once or twice in a game. Look format 68.
 - **It is lit under the pointer**, its words with it: `[status] heading_hover`, or a line of gold.
 - `[status.line]` stays for a look that has it.
 
-### A piece breaks out of the ice (2026-12-22)
+### A piece breaks out of the ice, and a badge has a place of its own (2026-12-22)
 
 Asked for by the maintainer. Look format 69.
 
@@ -3669,6 +3669,10 @@ Asked for by the maintainer. Look format 69.
   bursts (5.7 s), its blocks are thrown off, and the piece comes up out of the opening; from 8 s
   the ice breaks up into floes and sinks away in a cold mist. The next move waits for that.
 - **Its light and its sounds are the look's** (`glow`; `sounds = { forms, cracks, bursts, thaws }`).
+- **A badge's piece may have a place of its own on a position** (`[badges.<key>] at = { <position> =
+  [x, y] }`, a point of the picture): a slot the board has printed for it. It lies there at its full
+  size, and the position's pieces stand as they would without it, where it was one of their crowd
+  and as small as they are. On a position it has no place on it still is.
 
 ### After that
 

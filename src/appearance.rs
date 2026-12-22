@@ -72,8 +72,9 @@
 //!   map's name in the view), which stands on it and not among the others. Its piece plays its
 //!   `clips`' `arrives` as a move puts it there and `taken` as one takes it off, and may have a
 //!   sound for each (`sounds`, `{ arrives, taken }`). One that `covers` another badge goes
-//!   over that one's piece, where there is one, and only there; one `heralded` is told on a
-//!   banner and followed by the camera as a move puts it there, whoever plays it;
+//!   over that one's piece, where there is one, and only there; one with a place of its own on
+//!   a position's picture (`at`) lies there, and not among the pieces; one `heralded` is told on
+//!   a banner and followed by the camera as a move puts it there, whoever plays it;
 //! - `supply`: how what each seat has left to place lies beside the board (`lie`: on its
 //!   `edge`, the default for a flat piece, or `flat`, its face up to be seen), and, for a game
 //!   whose view counts it rather than its reserves, the view's `counter` and the choice that
@@ -374,7 +375,8 @@ use crate::net::api::SeatDef;
 /// - 67: `[banner] silent` (2026-12-22): a client that reads only 66 would refuse the key.
 /// - 68: `[status] page` and `heading_hover` (2026-12-22): a client that reads only 67 would
 ///   refuse the keys.
-/// - 69: a piece's `icebound` (2026-12-22): a client that reads only 68 would refuse the key.
+/// - 69: a piece's `icebound`, and a badge's `at` (2026-12-22): a client that reads only 68 would
+///   refuse the keys.
 pub const FORMAT: u32 = 69;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
@@ -3001,6 +3003,11 @@ pub struct BadgeLook {
     /// it stands where that one does, on the same floor, taking no room of its own, and is not
     /// drawn where that one is not (format 62).
     pub covers: Option<String>,
+    /// Where its piece lies on a position that has a place for it, by the position's id: a point
+    /// of the picture's canvas, as an area's `stand` is (format 69). It lies there at its full
+    /// size, taking no room of the position's pieces.
+    #[serde(default)]
+    pub at: BTreeMap<String, [f32; 2]>,
     /// A move that puts this badge on the board is told on a banner and followed by the camera
     /// whoever plays it, the player's own too (format 62): what the rules do to the board then
     /// is more than the piece they clicked.
@@ -4738,6 +4745,21 @@ impl Appearance {
                 out.push(format!(
                     "badge {key}: covers {under}, which is no badge it can cover"
                 ));
+            }
+            for (cell, place) in &badge.at {
+                let on = self.board.areas().is_some_and(|a| {
+                    a.at.contains_key(cell)
+                        && place
+                            .iter()
+                            .zip(&a.canvas)
+                            .all(|(v, most)| (0.0..=*most).contains(v))
+                });
+                if !on || badge.covers.is_some() {
+                    out.push(format!(
+                        "badge {key}: at a point of {cell}, which is no area of the picture's \
+                         with room for it"
+                    ));
+                }
             }
             for file in badge.sounds.files().filter(|f| !assets::exists(f)) {
                 out.push(format!("badge {key}: no sound {file}"));
@@ -7133,6 +7155,21 @@ mod tests {
                     "badge snow: covers {no}, which is no badge it can cover"
                 )]
             );
+        }
+        // It may have a place of its own on an area of a picture board, on the picture.
+        let apart = |cell: &str, x: f32| {
+            Appearance::parse(&format!(
+                "{}\n[pieces.tower]\nmodel = \"models/chess/rook.glb\"\n\
+                 [badges.tower-red]\npiece = \"tower\"\nat = {{ {cell} = [{x}, 1] }}",
+                crate::areas::MADE_UP
+            ))
+            .unwrap()
+        };
+        assert!(apart("hook", 3.5).problems().is_empty());
+        for no in [apart("shoal", 3.5), apart("hook", 8.5)] {
+            let problems = no.problems();
+            assert_eq!(problems.len(), 1, "{problems:?}");
+            assert!(problems[0].contains("which is no area of the picture's"));
         }
         // It may carry a piece of its position: the kind the view names, of a color.
         let carries = Appearance::parse(
