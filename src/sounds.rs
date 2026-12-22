@@ -371,12 +371,16 @@ fn files_of<'a>(watch: &WatchStatus, appearances: &'a Appearances) -> Vec<&'a st
         .into_iter()
         .flat_map(|l| l.pieces.values())
         .filter_map(|p| p.blizzard.as_ref());
+    let ice = look
+        .and_then(|l| l.board.areas.as_ref())
+        .and_then(|a| a.ice.as_ref());
     Cue::ALL
         .iter()
         .map(|cue| cue.file(look.map(|l| &l.sounds)))
         .chain(own.flat_map(|b| b.sounds.files().map(String::as_str)))
         .chain(seas.flat_map(|s| s.sounds.files().map(String::as_str)))
         .chain(snows.flat_map(|s| s.sounds.files().map(String::as_str)))
+        .chain(ice.and_then(|i| i.sound.as_deref()))
         .collect()
 }
 
@@ -433,7 +437,8 @@ fn play(
     (mut cues_in, mut own_in): (MessageReader<Cue>, MessageReader<Own>),
     watch: Res<WatchStatus>,
     appearances: Res<Appearances>,
-    loaded: Res<Loaded>,
+    server: Res<AssetServer>,
+    mut loaded: ResMut<Loaded>,
     mut played: Local<u32>,
 ) {
     let sounds = sounds_of(&watch, &appearances);
@@ -451,17 +456,19 @@ fn play(
         ));
     }
     for Own(file) in own_in.read() {
-        if let Some(handle) = loaded.0.get(file) {
-            commands.spawn((
-                Name::new(format!("Sound {file}")),
-                Playing {
-                    file: file.clone(),
-                    hushed: None,
-                },
-                AudioPlayer::new(handle.clone()),
-                PlaybackSettings::DESPAWN,
-            ));
-        }
+        // One `files_of` does not list is late, not silent.
+        let handle = (loaded.0.entry(file.clone()))
+            .or_insert_with(|| server.load(assets::path(file)))
+            .clone();
+        commands.spawn((
+            Name::new(format!("Sound {file}")),
+            Playing {
+                file: file.clone(),
+                hushed: None,
+            },
+            AudioPlayer::new(handle),
+            PlaybackSettings::DESPAWN,
+        ));
     }
 }
 
@@ -635,6 +642,34 @@ mod tests {
         assert!(Cue::ALL.iter().all(|c| assets::exists(c.default_file())));
         assert_ne!(speed(Cue::Point, 0), speed(Cue::Lift, 0));
         assert!(loudness(Cue::Point) < loudness(Cue::Choose));
+    }
+
+    /// Every sound a look names is loaded before it is wanted: its ice's too.
+    #[test]
+    fn a_look_s_own_sounds_are_all_loaded() {
+        let made_up = crate::areas::MADE_UP.replace(
+            "[board.areas.at.hook]",
+            "[board.areas.ice]\nbadge = \"frozen\"\nsound = \"sounds/ice.ogg\"\n\n[board.areas.at.hook]",
+        );
+        let mut look = crate::appearance::Appearance::parse(&format!(
+            "{made_up}\n[pieces.p]\nmodel = \"models/ring.glb\"\n\
+             [badges.flag]\npiece = \"p\"\nsounds = {{ arrives = \"sounds/flag.ogg\" }}\n"
+        ))
+        .unwrap();
+        let table = Table::new(crate::net::tests::opened());
+        look.games = vec![table.info.id.clone()];
+        let mut watch = WatchStatus::default();
+        watch.table = Some(table);
+        let own: Vec<String> = (look.files_mut().into_iter())
+            .filter(|f| f.ends_with(".ogg"))
+            .map(|f| f.to_string())
+            .collect();
+        assert_eq!(own.len(), 2, "{own:?}");
+        let looks = Appearances(vec![look]);
+        let loaded = files_of(&watch, &looks);
+        for file in &own {
+            assert!(loaded.contains(&file.as_str()), "{file} is never heard");
+        }
     }
 
     #[test]

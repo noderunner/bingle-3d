@@ -6,9 +6,14 @@
 //! **Every move of another seat is told.** As each of its selections is shown, the seat's
 //! banner says what it did in the game's own words, where the game narrates (`moves::told`:
 //! `ext.log`, or `ext.events`): the turn's banner takes them as the seat's first selection
-//! shows, and a seat that has several moves in a row has a banner for each. While a banner is
+//! shows, and a seat that has several moves in a row has a banner for each. **One selection at a
+//! time**: the next one's words take the place of the last one's, so what stands at the end of a
+//! turn is what was done last; one with nothing to say leaves them. While a banner is
 //! read, the next move waits for it (`net::Paced::hold`, at the player's *Move pace*): one
 //! banner for each turn of a round of bots, never several flashing by at once.
+//!
+//! **What does nothing has no banner**: the look names the actions that are nothing to tell
+//! (`[banner] silent`, look format 67: a turn passed).
 //!
 //! A banner tells of a change the table *shows*: what `net::release_moves` lets through at the
 //! move pace (`pace.rs`), not what arrives; never while an earlier position is shown (*Show
@@ -58,7 +63,10 @@
 //! **A look may have banners in its own art** (`[banner.art]`, `banners/art.rs`): under a border
 //! that reaches out of the seat's emblem, with an icon for what was done, and the seats, pieces
 //! and places its lines name in bold, in their paints (`banners/nouns.rs`). Any other game's are
-//! drawn on a plain plate (`plate`). Both say the same.
+//! drawn on a plain plate (`plate`). Both say the same, but for whose a banner is: the emblem
+//! says that ([`by_emblem`]), so there no label or player's name stands over the words, and there
+//! is a banner only once there is something to say: not as a turn passes to another seat, nor for
+//! what that seat is asked in its own turn.
 //!
 //! [`Watcher`], [`Fade`], [`alpha`], [`glance`], [`dwell`], [`edges`] and [`widest`] have no
 //! Bevy systems in them.
@@ -106,19 +114,20 @@ pub const TOP: f32 = 18.0;
 /// seen before it plays.
 pub const TURN_DWELL: f32 = 0.7;
 /// How long a move's banner holds at *Normal*: a moment, and a little more for each line of
-/// its words, up to the most; the next move waits for it.
+/// its words as it is read (`reading`), up to the most; the next move waits for it.
 pub const MOVE_HOLD: f32 = 1.0;
 pub const LINE_HOLD: f32 = 0.55;
 pub const MOVE_HOLD_MOST: f32 = 4.0;
-/// The most lines of the game's words a banner says (the latest), and the longest line.
+/// The most lines of the game's words a banner says of a selection (the latest), and the longest
+/// line.
 pub const LINES_MOST: usize = 4;
 /// The most lines where each turn is confirmed: it is read at the player's leisure.
 pub const LINES_MOST_CONFIRMED: usize = 8;
 /// The most lines under a phase's heading, a line for each seat and a few of what follows.
 pub const LINES_MOST_PHASE: usize = 10;
 pub const LINE_LONGEST: usize = 160;
-/// How many characters of what another seat is asked are reckoned a line, for how long its
-/// banner holds (`asked_lines`).
+/// How many characters are reckoned a line, for how long a banner is read (`reading`,
+/// `asked_lines`).
 pub const ASKED_LINE: usize = 70;
 
 pub struct BannersPlugin {
@@ -294,12 +303,13 @@ pub struct Deed {
 
 /// A line of the game's words on a banner, and, on the first of those of a selection whose event
 /// was shown, what that selection was: of several told at once, only the last is known. `by` is
-/// the seat it is of, where that is not the banner's.
+/// the seat it is of, where that is not the banner's, and `step` the selection, by its number.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Line {
     pub words: String,
     pub deed: Option<Deed>,
     pub by: Option<u32>,
+    pub step: u64,
 }
 
 /// The phase as the view says it: its value, the round, and the look's words for it.
@@ -522,6 +532,15 @@ pub fn moved(table: &Table, after: Option<u64>, heralded: bool) -> Option<Moved>
     })
 }
 
+/// Leaves of what was told only the last selection that says anything, without the one that is
+/// nothing to tell (`silent`).
+pub fn last_step(lines: &mut Vec<Line>, silent: Option<u64>) {
+    lines.retain(|l| Some(l.step) != silent);
+    if let Some(last) = lines.last().map(|l| l.step) {
+        lines.retain(|l| l.step == last);
+    }
+}
+
 /// The game's words for the selections shown since `after`, whoever played them, the first of
 /// the last selection's with what that was.
 fn told_lines(table: &Table, after: Option<u64>) -> Vec<Line> {
@@ -529,23 +548,26 @@ fn told_lines(table: &Table, after: Option<u64>) -> Vec<Line> {
         return Vec::new();
     };
     let ext = &table.state.state.ext;
-    let lines = crate::moves::told(ext, after, *seq);
-    let its_own = crate::moves::told(ext, None, *seq).len();
-    let first = lines.len().saturating_sub(its_own);
+    // A game that keeps no log says only what the last selection did.
+    let from = match after {
+        Some(a) if a < *seq && ext["log"].is_array() => a + 1,
+        _ => *seq,
+    };
     let deed = Deed {
         action: played.action.clone(),
         piece: played.piece.clone(),
         color: played.color.clone(),
     };
-    lines
-        .iter()
-        .enumerate()
-        .map(|(n, words)| Line {
-            words: crate::chat::cut(words, LINE_LONGEST),
-            deed: (n == first).then(|| deed.clone()),
+    let of = |step: u64| {
+        let deed = deed.clone();
+        (crate::moves::told(ext, None, step).into_iter().enumerate()).map(move |(n, words)| Line {
+            words: crate::chat::cut(&words, LINE_LONGEST),
+            deed: (n == 0 && step == *seq).then(|| deed.clone()),
             by: None,
+            step,
         })
-        .collect()
+    };
+    (from..=*seq).flat_map(of).collect()
 }
 
 /// What the table shows that a banner tells of, with the game's look (`[banner]`).
@@ -748,9 +770,9 @@ impl<T> Fade<T> {
     }
 }
 
-/// A banner as it is drawn: a line over its words (the round), its words, a line under them
-/// (who sits at the seat), the game's words for what the seat did, what the server asks it now
-/// (another seat's), the paints beside the words, and whether it is a phase's, larger. A seat's
+/// A banner as it is drawn: a line over its words (the round), its words (none where the seat's
+/// emblem says whose it is), a line under them (who sits at the seat), the game's words for what
+/// the seat did last, what the server asks it now (another seat's), the paints beside the words, and whether it is a phase's, larger. A seat's
 /// says which, and the move it tells of once it tells of one; a phase's, its value in the view.
 /// Another seat's says the turn it is of (`turn`), what the server asks somebody else in it
 /// (`asked_of`, their label), and whether that turn is over and waits to be confirmed (`ok`).
@@ -784,13 +806,17 @@ impl Banner {
         }
     }
 
-    /// The selection's words join those said, the latest kept, and with them what the first of
-    /// them were of; what the seat was asked is answered. At most `most` lines are kept.
+    /// The selection's words take the place of those said, where it has any; what the seat was
+    /// asked is answered. At most `most` lines are kept, the latest, and with them what they are
+    /// of.
     pub fn tell(&mut self, moved: &Moved, most: usize) {
         self.impulse = Some(moved.impulse);
         self.asked = None;
         self.asked_of = None;
-        self.lines.extend(moved.lines.iter().cloned());
+        if moved.lines.is_empty() {
+            return;
+        }
+        self.lines.clone_from(&moved.lines);
         let over = self.lines.len().saturating_sub(most);
         let deed = self.lines.drain(..over).rev().find_map(|l| l.deed);
         if let Some(first) = self.lines.first_mut()
@@ -813,6 +839,19 @@ fn told_by(moved: &Moved, table: &Table) -> Moved {
         }
     }
     moved
+}
+
+/// Whether this seat's banners say whose they are by its emblem: those in a look's own art, where
+/// the status board has one for the seat. No label or player's name stands over their words.
+pub fn by_emblem(table: &Table, appearances: Option<&Appearances>, seat: u32) -> bool {
+    let look = appearances.and_then(|a| a.for_game(&table.info.id));
+    let color = (table.info.seats.iter())
+        .find(|s| s.seat == seat)
+        .map(|s| s.color.as_str());
+    look.zip(color).is_some_and(|(look, color)| {
+        look.banner.as_ref().is_some_and(|b| b.art.is_some())
+            && (look.status.as_ref()).is_some_and(|s| s.emblems.contains_key(color))
+    })
 }
 
 /// What a banner says, in words and paints, at this table, in the turn shown (`turn`; a move's
@@ -842,8 +881,11 @@ pub fn banner(
                 .map(|(d, a)| a.seat_paints(&table.info.id, d))
                 .unwrap_or_default();
             let player = table.player(*seat);
+            let named = !by_emblem(table, appearances, *seat);
             let (words, under) = if yours && matches!(says, Says::Turn(_)) {
-                ("Your turn".to_string(), Some(label))
+                ("Your turn".to_string(), named.then_some(label))
+            } else if !named {
+                default()
             } else {
                 let under = (player != label).then_some(player);
                 (label, under)
@@ -890,8 +932,15 @@ fn hold(banner: &Banner, scale: f32) -> f32 {
     match (banner.large, banner.impulse) {
         (true, _) => (PHASE_HOLD + LINE_HOLD * banner.lines.len() as f32) * scale,
         (false, None) => (HOLD + LINE_HOLD * asked as f32).min(MOVE_HOLD_MOST) * scale,
-        (false, Some(_)) => move_hold(banner.lines.len() + asked) * scale,
+        (false, Some(_)) => move_hold(reading(&banner.lines) + asked) * scale,
     }
+}
+
+/// How many lines' reading these are, a long one more than one: the next selection's take their
+/// place, so they are to be read by then.
+pub fn reading(lines: &[Line]) -> usize {
+    let long = |l: &Line| l.words.chars().count().div_ceil(ASKED_LINE).max(1);
+    lines.iter().map(long).sum()
 }
 
 /// How many lines' reading what another seat is asked is reckoned: one for each `ASKED_LINE`
@@ -936,7 +985,8 @@ pub fn pace_scale(pace: Pace) -> f32 {
 /// is asked on the last to show where that is the seat's, or the turn's it is asked in, else on
 /// one of its own after it. A phase or a turn follows what shows. Where turns are confirmed
 /// (`Telling::confirm`), another seat's stays until its turn is over, and nothing takes the place
-/// of one that waits to be confirmed.
+/// of one that waits to be confirmed. Where the emblem says whose a banner is ([`by_emblem`]), one
+/// begins with something done, and says of what is asked only what somebody else is.
 fn tell(fade: &mut Fade<Banner>, says: &Says, table: &Table, how: Telling) {
     let holds = |banner: &Banner| {
         if how.confirm && banner.turn.is_some() {
@@ -955,6 +1005,11 @@ fn tell(fade: &mut Fade<Banner>, says: &Says, table: &Table, how: Telling) {
         && !last.ok
         && last.takes(moved)
     {
+        // The end of a move, say: what was done last is still what stands there.
+        if moved.lines.is_empty() && !last.lines.is_empty() && last.asked.is_none() {
+            last.impulse = Some(moved.impulse);
+            return;
+        }
         if last.seat == Some(moved.seat) {
             last.tell(moved, most);
         } else {
@@ -964,7 +1019,15 @@ fn tell(fade: &mut Fade<Banner>, says: &Says, table: &Table, how: Telling) {
         fade.renew();
         return;
     }
+    let whose = match says {
+        Says::Turn(seat) => Some(*seat),
+        Says::Move(moved) => Some(head(table, moved.turn, moved.seat)),
+        Says::Asked { seat, .. } => Some(head(table, how.turn, *seat)),
+        Says::Phase { .. } => None,
+    };
+    let unnamed = whose.is_some_and(|seat| by_emblem(table, how.appearances, seat));
     if let Says::Asked { seat, words } = says
+        && !(unnamed && whose == Some(*seat))
         && let Some((last, held)) = fade.last_mut()
         && !last.large
         && !last.ok
@@ -975,6 +1038,15 @@ fn tell(fade: &mut Fade<Banner>, says: &Says, table: &Table, how: Telling) {
         last.asked_of = (last.seat != Some(*seat)).then(|| table.seat_label(*seat));
         *held = holds(last);
         fade.renew();
+        return;
+    }
+    let nothing_to_say = match says {
+        Says::Turn(seat) => !yours(table, *seat),
+        Says::Move(moved) => moved.lines.is_empty(),
+        Says::Asked { .. } => true,
+        Says::Phase { .. } => false,
+    };
+    if unnamed && nothing_to_say {
         return;
     }
     let banner = banner(says, table, how.appearances, how.turn, most);
@@ -1150,6 +1222,12 @@ fn notice(
         Some(moved) => opened(look, &mut moved.lines),
         None => news.map_or_else(Vec::new, |()| opened(look, &mut told_lines(table, before))),
     };
+    if let Some(moved) = &mut moved {
+        let silent = (table.played.as_ref()).filter(|(_, played)| {
+            !heralded && look.is_some_and(|l| l.silent.contains(&played.action))
+        });
+        last_step(&mut moved.lines, silent.map(|(seq, _)| *seq));
+    }
     let says = watcher.look(Sight {
         watch: watch.id(),
         told,
@@ -2674,11 +2752,12 @@ mod tests {
         play(&mut app, 6, 3, (2, 2), 2, "Gives up a stone.");
         let said = words(&mut app);
         assert!(said.contains(&"Seat 2".to_string()), "{said:?}");
-        assert!(said.contains(&"Seat 2 marches.".to_string()), "{said:?}");
         assert!(
             said.contains(&"Seat 3: Gives up a stone.".to_string()),
             "{said:?}"
         );
+        // One selection at a time.
+        assert!(!said.contains(&"Seat 2 marches.".to_string()), "{said:?}");
         // The player asked in it: the banner is still that seat's, and never "Your turn".
         play(&mut app, 7, 2, (2, 2), 1, "Seat 2 goes on.");
         let said = words(&mut app);
@@ -2714,10 +2793,8 @@ mod tests {
         play(&mut app, 6, 3, (2, 3), 2, "Seat 3 yields.");
         let button = the_button(&mut app).expect("the turn is over");
         assert!(gated(&app));
-        let said = words(&mut app);
-        assert!(said.contains(&"Seat 2 marches.".to_string()), "{said:?}");
-        assert!(said.contains(&"Seat 3 yields.".to_string()), "{said:?}");
-        assert!(said.contains(&"OK".to_string()), "{said:?}");
+        // What was done last, and the button.
+        assert_eq!(words(&mut app), ["OK", "Seat 2", "Seat 3 yields."]);
         app.world_mut().resource_mut::<Shown>().fade.step(500.0);
         app.update();
         assert!(gated(&app), "however long it takes");
@@ -2748,6 +2825,110 @@ mod tests {
         app.update();
         assert!(!gated(&app));
         assert_eq!(the_button(&mut app), None);
+    }
+
+    /// Where the look has an emblem for each seat and names what is nothing to tell, a banner is
+    /// there only for something done, with no name over it: one selection at a time, the last left
+    /// standing over the button.
+    #[test]
+    fn a_banner_whose_emblem_says_whose_it_is_has_no_name_and_no_banner_for_nothing() {
+        let mut app = turns_app(true);
+        let look = Appearance::parse(
+            r#"
+            games = ["g"]
+            [banner]
+            phase = "step"
+            turn = "turn"
+            silent = ["yield"]
+            [banner.phases]
+            sow = "Sowing"
+            [banner.art]
+            [status]
+            [status.emblems]
+            c1 = "one.png"
+            c2 = "two.png"
+            c3 = "three.png"
+            "#,
+        )
+        .unwrap();
+        app.insert_resource(Appearances(vec![look]));
+        let gated = |app: &App| !app.world().resource::<Paced>().confirmed();
+        // The art writes a line a word at a time.
+        let says = |app: &mut App, word: &str| words(app).iter().any(|w| w == word);
+        let shows = |app: &App| app.world().resource::<BannerShowing>().0;
+        app.world_mut().resource_mut::<Shown>().fade.clear();
+        app.update();
+
+        play(&mut app, 4, 1, (2, 2), 2, "");
+        assert!(!shows(&app), "the turn passed: nothing done yet");
+        play(&mut app, 5, 2, (2, 2), 2, "Marches north.");
+        assert!(shows(&app));
+        assert!(says(&mut app, "north."));
+        for name in ["Seat 2", "SEAT 2", "is asked:"] {
+            assert!(!says(&mut app, name), "{name}: {:?}", words(&mut app));
+        }
+        play(&mut app, 6, 2, (2, 2), 3, "Digs south.");
+        assert!(says(&mut app, "south.") && !says(&mut app, "north."));
+        assert!(says(&mut app, "asked:"), "somebody else is, in its turn");
+        // The end of the turn, which says nothing: the last thing done stands over the button.
+        play(&mut app, 7, 2, (3, 3), 3, "");
+        assert!(gated(&app) && says(&mut app, "south.") && says(&mut app, "OK"));
+        let button = the_button(&mut app).unwrap();
+        app.world_mut().trigger(Activate { entity: button });
+        app.update();
+        app.world_mut().resource_mut::<Shown>().fade.step(5.0);
+        app.update();
+        assert!(!shows(&app));
+
+        // A turn passed: no banner, and nothing to confirm.
+        let mut watch = app.world_mut().resource_mut::<WatchStatus>();
+        let table = watch.table.as_mut().unwrap();
+        let mut state = GameState {
+            impulse_seat: Some(4),
+            move_seq: table.state.move_seq + 1,
+            ..table.state.clone()
+        };
+        state.state.ext = serde_json::json!({
+            "log": [{"ply": 8, "seat": 3, "lines": ["Yields, with nothing left."]}],
+            "view": {"turn": {"seat": 1, "n": 4}},
+        });
+        state.impulse_seat = Some(1);
+        table.apply(&Event::Move {
+            seq: 8,
+            state,
+            by: Some(3),
+            impulse: 8,
+            made_for: false,
+            played: Played {
+                action: "yield".into(),
+                ..default()
+            },
+        });
+        app.update();
+        assert!(!gated(&app) && !says(&mut app, "Yields,"));
+        // And the player's own turn is said, with no name under it.
+        assert_eq!(words(&mut app), ["YOUR TURN"]);
+    }
+
+    #[test]
+    fn of_several_selections_told_at_once_the_last_that_says_anything_stays() {
+        let of = |steps: &[(u64, &str)]| -> Vec<Line> {
+            let line = |(step, words): &(u64, &str)| Line {
+                words: words.to_string(),
+                step: *step,
+                ..default()
+            };
+            steps.iter().map(line).collect()
+        };
+        let mut lines = of(&[(3, "a"), (4, "b"), (4, "c")]);
+        last_step(&mut lines, None);
+        assert_eq!(lines, of(&[(4, "b"), (4, "c")]));
+        let mut lines = of(&[(3, "a"), (4, "b")]);
+        last_step(&mut lines, Some(4));
+        assert_eq!(lines, of(&[(3, "a")]), "the last is nothing to tell");
+        // A long line is read as more than one.
+        let long = "word ".repeat(30);
+        assert_eq!(reading(&of(&[(1, "a"), (1, &long)])), 1 + 3);
     }
 
     /// Asked something in another seat's turn, the player has its banner out of the way; what is

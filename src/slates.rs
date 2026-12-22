@@ -52,7 +52,6 @@ pub struct SlatesPlugin;
 impl Plugin for SlatesPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Asked>()
-            .init_resource::<Pointed>()
             .init_resource::<Shown>()
             .init_resource::<Dismissed>()
             .init_resource::<Among>()
@@ -139,11 +138,6 @@ pub struct Offer {
 /// The slab the player has asked to look at: whose.
 #[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Asked(pub Option<u32>);
-
-/// A place of a slab lit while that slab is looked at: whose, and which (`follow.rs`: the
-/// place another seat's move had to do with).
-#[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub struct Pointed(pub Option<(u32, usize)>);
 
 /// What is spread over the window now, as the board lays it on the spread's stage.
 #[derive(Resource, Debug, Default, Clone, PartialEq, Eq)]
@@ -293,18 +287,16 @@ fn light(
     mut commands: Commands,
     watching: Res<WatchStatus>,
     appearances: Option<Res<Appearances>>,
-    pointed: Option<Res<Pointed>>,
     lamps: Query<(Entity, &Lamp, Has<Lit>)>,
 ) {
     if lamps.is_empty() {
         return;
     }
     let now = playing(&watching, appearances.as_deref());
-    let pointed = pointed.and_then(|p| p.0);
     for (entity, lamp, lit) in &lamps {
         let wanted = now.as_ref().is_some_and(|(seat, places)| {
             *seat == lamp.seat && places.get(lamp.index).is_some_and(|c| !c.is_empty())
-        }) || (lamp.looked && pointed == Some((lamp.seat, lamp.index)));
+        });
         if wanted && !lit {
             commands.entity(entity).insert(Lit);
         } else if !wanted && lit {
@@ -536,7 +528,7 @@ fn look(
     mut left: MessageReader<spread::Left>,
     watching: Res<WatchStatus>,
     appearances: Option<Res<Appearances>>,
-    (mut asked, mut pointed): (ResMut<Asked>, ResMut<Pointed>),
+    mut asked: ResMut<Asked>,
     mut shown: ResMut<Shown>,
     mut open: ResMut<Open>,
 ) {
@@ -569,7 +561,6 @@ fn look(
         }
         None => {
             asked.set_if_neq(Asked(None));
-            pointed.set_if_neq(Pointed(None));
             if matches!(*shown, Shown::Slate(_)) {
                 shown.set_if_neq(Shown::Nothing);
             }
@@ -631,32 +622,6 @@ mod tests {
     use crate::appearance::Appearance;
     use crate::net::api::{GameInfo, LegalSelection, Selections};
     use crate::spread::tests::shown;
-
-    #[test]
-    fn the_place_pointed_at_is_lit_on_the_slab_looked_at_only() {
-        let mut app = App::new();
-        app.init_resource::<WatchStatus>()
-            .insert_resource(Pointed(Some((2, 1))))
-            .add_systems(Update, light);
-        let lamp = |index: usize, looked: bool| Lamp {
-            seat: 2,
-            index,
-            looked,
-        };
-        let pointed = app.world_mut().spawn(lamp(1, true)).id();
-        let other = app.world_mut().spawn(lamp(0, true)).id();
-        let on_table = app.world_mut().spawn(lamp(1, false)).id();
-        app.update();
-        assert!(app.world().entity(pointed).contains::<Lit>());
-        assert!(!app.world().entity(other).contains::<Lit>());
-        assert!(
-            !app.world().entity(on_table).contains::<Lit>(),
-            "the table's is not"
-        );
-        app.world_mut().resource_mut::<Pointed>().0 = None;
-        app.update();
-        assert!(!app.world().entity(pointed).contains::<Lit>());
-    }
 
     fn look() -> SlatesLook {
         SlatesLook {

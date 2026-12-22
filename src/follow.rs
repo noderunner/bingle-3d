@@ -3,9 +3,8 @@
 //!
 //! As each selection of another seat is shown (after the pace releases it, as its banner is:
 //! `Table::played`), the camera glides to where it happened, keeping the angle the player looks
-//! from (`camera::Glide`), or a seat's slab is shown large. Where is read from the selection and
-//! from what it changed between the position before it and the one after ([`aim`]), the first
-//! of:
+//! from (`camera::Glide`). Where is read from the selection and from what it changed between the
+//! position before it and the one after ([`aim`]), the first of:
 //!
 //! 0. **the positions a badge has come to that its look heralds** (`[badges.<key>] heralded`);
 //! 1. **the positions it names** on the board (where from, where to, what it aimed at);
@@ -13,13 +12,10 @@
 //!    position, so a hit assigned or a retreat chosen keeps the battle in sight;
 //! 3. **the positions whose pieces changed**;
 //! 4. **the track** (`[track]`), where its marker moved;
-//! 5. **a seat's slab** (`[slates]`): the place whose choices hold the selection's action (an
-//!    ability of the tablet lying there, a requirement taken as an action), else the first
-//!    place whose words or tablet changed (one gained), the mover's own slab first. The camera
-//!    stays where it is: the slab is shown large over the darkened window, as a click on it
-//!    shows it (`slates::Asked`), that place lit (`slates::Pointed`), with no button to leave
-//!    by. It goes by itself as a later selection is followed anywhere else, or as the camera
-//!    goes back for the player's turn, or they are asked something, and with any click as ever; it never covers something else spread;
+//! 5. where it already is, for one that has to do with **a seat's slab** (`[slates]`): a place's
+//!    choices hold the selection's action (an ability of the tablet lying there, a requirement
+//!    taken as an action), or its words or its tablet changed (one gained). The banner tells of
+//!    it, and nothing is laid over the table for it;
 //! 6. where it already is, if the camera followed an earlier selection of the same move (the
 //!    one that ends it, which changes nothing it shows);
 //! 7. else **the board as it is framed** (`camera::Framed`), which it then follows as the room
@@ -47,8 +43,7 @@
 //! is, is the look's, and what happened, the view's. Not at a table of only this client's seats,
 //! not for any other move of its own (nor one made for it), not while an earlier position is shown, and
 //! not in a run whose camera a script places (`--view`, `--center-on`). The player's hand on
-//! the camera stops a glide where it is. A slab shown by following goes with the player's own
-//! next move.
+//! the camera stops a glide where it is.
 //!
 //! [`aim`] has no Bevy in it.
 
@@ -62,8 +57,6 @@ use crate::board::Places;
 use crate::camera::{Closest, Floor, Framed, Glide, OrbitCamera, Reach, Room, StartView};
 use crate::net::api::{Played, Position};
 use crate::net::{Paced, WatchStatus};
-use crate::slates::{Asked, Pointed};
-use crate::spread::Open;
 
 pub struct FollowPlugin;
 
@@ -84,9 +77,6 @@ impl Plugin for FollowPlugin {
             .init_resource::<StartAim>()
             .init_resource::<Framed>()
             .init_resource::<Glide>()
-            .init_resource::<Asked>()
-            .init_resource::<Pointed>()
-            .init_resource::<Open>()
             .init_resource::<Attends>()
             .add_systems(
                 Update,
@@ -202,6 +192,7 @@ impl Homeward {
     }
 
     /// Whether the camera is yet to go back.
+    #[cfg(test)]
     pub fn waits(&self) -> bool {
         self.waited.is_some()
     }
@@ -214,8 +205,6 @@ pub enum Aim {
     Areas(Vec<String>),
     /// The track.
     Track,
-    /// A seat's slab, at one of its places where one is known.
-    Slate { seat: u32, place: Option<usize> },
     /// Where it is.
     Stay,
     /// The board as it is framed.
@@ -293,58 +282,31 @@ pub fn aim(
         }
     }
     if let Some(slates) = looks.slates
-        && let Some(found) = slate_of(before, after, played, seats, slates)
+        && of_a_slab(before, after, played, seats, slates)
     {
-        return found;
+        return Aim::Stay;
     }
     if same_move { Aim::Stay } else { Aim::Board }
 }
 
-/// The slab `played` has to do with: the place standing for its action, else one that changed
-/// (see [`aim`]); the mover's own slab first.
-fn slate_of(
+/// Whether `played` has to do with a seat's slab (see [`aim`]): a place of one stands for its
+/// action, or changed.
+fn of_a_slab(
     before: &Position,
     after: &Position,
     played: &Played,
     seats: &[u32],
     look: &SlatesLook,
-) -> Option<Aim> {
-    let mover = played.seat;
-    let order: Vec<u32> = mover
-        .into_iter()
-        .chain(seats.iter().copied().filter(|s| Some(*s) != mover))
-        .collect();
-    if !played.action.is_empty() {
-        for &seat in &order {
-            for position in [after, before] {
-                let found = position
-                    .view_sockets(seat, &look.sockets)
-                    .iter()
-                    .position(|s| s.choices.contains(&played.action));
-                if let Some(place) = found {
-                    return Some(Aim::Slate {
-                        seat,
-                        place: Some(place),
-                    });
-                }
-            }
-        }
-    }
-    for &seat in &order {
+) -> bool {
+    seats.iter().any(|&seat| {
         let was = before.view_sockets(seat, &look.sockets);
         let now = after.view_sockets(seat, &look.sockets);
         // What a place shows: its words, whether it is done, the tablet lying in it.
         let shows = |s: &crate::net::api::Socket| (s.words.clone(), s.done, s.tablet.clone());
-        let found =
-            (0..was.len().max(now.len())).find(|&i| was.get(i).map(shows) != now.get(i).map(shows));
-        if let Some(place) = found {
-            return Some(Aim::Slate {
-                seat,
-                place: Some(place).filter(|i| *i < now.len()),
-            });
-        }
-    }
-    None
+        let stands_for = |s: &crate::net::api::Socket| s.choices.contains(&played.action);
+        !played.action.is_empty() && was.iter().chain(&now).any(stands_for)
+            || !was.iter().map(shows).eq(now.iter().map(shows))
+    })
 }
 
 /// The position last seen, to tell what a selection changed, and what was followed.
@@ -412,7 +374,7 @@ impl Where<'_, '_> {
                     .collect();
                 Self::spaced(points, 0.01, 2.0)
             }
-            Aim::Slate { .. } | Aim::Stay | Aim::Board => return None,
+            Aim::Stay | Aim::Board => return None,
         };
         (!found.is_empty()).then_some(found)
     }
@@ -422,48 +384,6 @@ impl Where<'_, '_> {
 /// looks from now (`aim.rs`'s framing).
 fn framing(found: &[(Vec3, f32)], now: OrbitCamera, closest: f32, reach: f32) -> OrbitCamera {
     crate::aim::framing(found, Some((now.yaw, now.pitch, 0.0)), closest, reach)
-}
-
-/// A seat's slab shown large over the window by following, and what it takes away.
-#[derive(SystemParam)]
-struct Showing<'w, 's> {
-    /// Whose slab following shows, while it does.
-    by_follow: Local<'s, Option<u32>>,
-    asked: ResMut<'w, Asked>,
-    pointed: ResMut<'w, Pointed>,
-    open: Res<'w, Open>,
-}
-
-impl Showing<'_, '_> {
-    /// Shows `seat`'s slab large, `place` lit, unless something else is spread over the window:
-    /// whether it is.
-    fn show(&mut self, seat: u32, place: Option<usize>) -> bool {
-        let ours = self.by_follow.is_some() && self.asked.0 == *self.by_follow;
-        if self.open.shown() && !ours {
-            return false;
-        }
-        self.asked.set_if_neq(Asked(Some(seat)));
-        self.pointed.set_if_neq(Pointed(place.map(|i| (seat, i))));
-        *self.by_follow = Some(seat);
-        true
-    }
-
-    /// Takes away the slab following showed, if it still shows.
-    fn end(&mut self) {
-        if let Some(seat) = self.by_follow.take()
-            && self.asked.0 == Some(seat)
-        {
-            self.asked.set_if_neq(Asked(None));
-            self.pointed.set_if_neq(Pointed(None));
-        }
-    }
-
-    /// Forgets the slab following showed once something else took it away (a click).
-    fn forget_if_gone(&mut self) {
-        if self.by_follow.is_some() && self.asked.0 != *self.by_follow {
-            *self.by_follow = None;
-        }
-    }
 }
 
 /// How long after a scene begins the camera is still taken to it.
@@ -541,15 +461,13 @@ fn follow(
     (start, aimed): (Res<StartView>, Res<StartAim>),
     framed: Res<Framed>,
     places: Where,
-    (mut glide, mut showing): (ResMut<Glide>, Showing),
+    mut glide: ResMut<Glide>,
     (mut seen, mut homeward): (Local<Option<Seen>>, Local<Homeward>),
     (time, paced, waits): (Res<Time>, Option<Res<Paced>>, crate::moment::Waits),
     cameras: Query<&OrbitCamera>,
     (attends, scenes): (Res<Attends>, Query<&crate::sea::Rising>),
 ) {
-    showing.forget_if_gone();
     let Some(table) = watch.table.as_ref() else {
-        showing.end();
         *seen = None;
         *homeward = Homeward::default();
         return;
@@ -597,10 +515,6 @@ fn follow(
     {
         glide.home(orbit);
     }
-    // The player is to choose: what was shown of the others' is in the way.
-    if table.to_play() && !homeward.waits() {
-        showing.end();
-    }
     let told = table.played.as_ref().map(|(seq, _)| *seq);
     let moves = table.state.move_seq;
     let previous = seen.take().filter(|s| s.room == table.room_code);
@@ -635,7 +549,6 @@ fn follow(
         );
         heralded.retain(|id| on_board(id));
         if !others || all_mine {
-            showing.end();
             followed = None;
             if on.0
                 && !scripted
@@ -677,17 +590,9 @@ fn follow(
                 (now.yaw, now.pitch) = (at.back.yaw, at.back.pitch);
             }
             let window = places.windows.single().ok().map(Window::size);
-            if !matches!(aim, Aim::Stay | Aim::Slate { .. }) {
-                showing.end();
-            }
             match aim {
-                Aim::Stay => {}
-                Aim::Slate { seat, place } => {
-                    // Shown large, the camera staying where it is.
-                    if showing.show(seat, place) {
-                        followed = this_move;
-                    }
-                }
+                // What ends the move, changing nothing it shows, leaves it there too.
+                Aim::Stay => followed = this_move,
                 Aim::Board => {
                     if let Some(orbit) =
                         framed.framing(&start, (*places.room, *places.floor), window)
@@ -815,47 +720,6 @@ mod tests {
         )
     }
 
-    /// What a test asks of [`Showing`], one step at a time.
-    #[derive(Resource, Clone, Copy)]
-    enum Step {
-        Show(u32, Option<usize>),
-        End,
-        Nothing,
-    }
-
-    fn step(step: Res<Step>, mut showing: Showing) {
-        showing.forget_if_gone();
-        match *step {
-            Step::Show(seat, place) => {
-                showing.show(seat, place);
-            }
-            Step::End => showing.end(),
-            Step::Nothing => {}
-        }
-    }
-
-    fn showing_app() -> (App, bevy::ecs::system::SystemId) {
-        let mut app = App::new();
-        app.init_resource::<Asked>()
-            .init_resource::<Pointed>()
-            .init_resource::<Open>()
-            .insert_resource(Step::Nothing);
-        let id = app.register_system(step);
-        (app, id)
-    }
-
-    fn run(app: &mut App, id: bevy::ecs::system::SystemId, what: Step) {
-        app.insert_resource(what);
-        app.world_mut().run_system(id).unwrap();
-    }
-
-    fn shown(app: &App) -> (Option<u32>, Option<(u32, usize)>) {
-        (
-            app.world().resource::<Asked>().0,
-            app.world().resource::<Pointed>().0,
-        )
-    }
-
     /// A storm `secs` in, by a camera that stands where the board is framed, or not.
     fn stormy_app(follows: bool, framed: bool) -> (App, Entity, OrbitCamera) {
         let mut app = App::new();
@@ -949,64 +813,6 @@ mod tests {
         storm_at(&mut app, storm, crate::sea::WAKES);
         storm_at(&mut app, storm, crate::sea::LENGTH - 0.5);
         assert_eq!(glide_of(&app), Glide::default());
-    }
-
-    #[test]
-    fn a_slab_followed_is_shown_large_and_goes_by_itself() {
-        let (mut app, id) = showing_app();
-        run(&mut app, id, Step::Show(2, Some(3)));
-        assert_eq!(
-            shown(&app),
-            (Some(2), Some((2, 3))),
-            "the place it had to do with lit"
-        );
-        // Shown by the slates as a slab looked at: over the window, any click ends it.
-        app.world_mut().resource_mut::<Open>().0 = Some(crate::spread::Spread {
-            who: crate::slates::LOOKED,
-            title: "Two".into(),
-            items: vec![Default::default()],
-            paint: Color::WHITE,
-            leave: None,
-            any_click_ends: true,
-            tray: false,
-        });
-        run(&mut app, id, Step::Show(3, None));
-        assert_eq!(shown(&app), (Some(3), None), "another's, in its place");
-        run(&mut app, id, Step::End);
-        assert_eq!(
-            shown(&app),
-            (None, None),
-            "gone as the next is followed elsewhere"
-        );
-    }
-
-    #[test]
-    fn a_slab_followed_covers_nothing_else_and_leaves_the_players_own_alone() {
-        let (mut app, id) = showing_app();
-        // The player looks at a slab of their own choosing.
-        app.world_mut().resource_mut::<Asked>().0 = Some(1);
-        app.world_mut().resource_mut::<Open>().0 = Some(crate::spread::Spread {
-            who: crate::slates::LOOKED,
-            title: "One".into(),
-            items: vec![Default::default()],
-            paint: Color::WHITE,
-            leave: None,
-            any_click_ends: true,
-            tray: false,
-        });
-        run(&mut app, id, Step::Show(2, Some(0)));
-        assert_eq!(shown(&app), (Some(1), None), "not covered");
-        run(&mut app, id, Step::End);
-        assert_eq!(shown(&app), (Some(1), None), "not following's to take away");
-
-        // One following showed, closed by a click: forgotten, so a slab looked at later stays.
-        let (mut app, id) = showing_app();
-        run(&mut app, id, Step::Show(2, None));
-        app.world_mut().resource_mut::<Asked>().0 = None;
-        run(&mut app, id, Step::Nothing);
-        app.world_mut().resource_mut::<Asked>().0 = Some(3);
-        run(&mut app, id, Step::End);
-        assert_eq!(shown(&app).0, Some(3));
     }
 
     #[test]
@@ -1134,7 +940,7 @@ mod tests {
             ),
             Aim::Track,
         );
-        // Without a track in the look, the slab.
+        // Without a track in the look, it is the slab's alone.
         let no_track = Looks {
             track: None,
             ..looks(&s, &t, &b)
@@ -1148,19 +954,16 @@ mod tests {
                 &on_board,
                 false
             ),
-            Aim::Slate {
-                seat: 1,
-                place: Some(0)
-            },
+            Aim::Stay,
         );
     }
 
     #[test]
-    fn a_slab_is_followed_to_the_place_its_action_stands_for_or_that_changed() {
+    fn the_camera_stays_for_what_has_to_do_with_a_slab() {
         let (s, t, b) = (slates(), track(), battle());
         let all = looks(&s, &t, &b);
         let before = quiet();
-        // An ability of a tablet used: its place, though nothing it shows changed.
+        // An ability of a tablet used, though nothing its place shows changed.
         assert_eq!(
             aim(
                 (&before, &before),
@@ -1170,12 +973,9 @@ mod tests {
                 &on_board,
                 false
             ),
-            Aim::Slate {
-                seat: 2,
-                place: Some(1)
-            },
+            Aim::Stay,
         );
-        // A tablet gained: the place it lies in, of whoever's slab it is.
+        // A tablet gained, on whoever's slab it is.
         let after = at(
             json!({ "north": [{ "piece": "pawn", "color": "red" }] }),
             0,
@@ -1191,10 +991,7 @@ mod tests {
                 &on_board,
                 false
             ),
-            Aim::Slate {
-                seat: 2,
-                place: Some(1)
-            },
+            Aim::Stay,
         );
     }
 

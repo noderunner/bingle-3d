@@ -326,7 +326,11 @@ A game's own rules and its players' words keep their terms.
   while an earlier position is shown, nor when the table was read rather than told by a move
   (`Table::played`); no turn or move banners at a table of one seat or of several of this
   client's. A move's banner replaces one showing; a turn's or a phase's follows it; under a
-  battle's card while it shows. **A turn's banner is its seat's** (`Turn`, `turn_of`, `head`): where the look
+  battle's card while it shows. **One selection at a time** (`last_step`, `Banner::tell`): its
+  words take the place of the last one's, so a turn's last stands over the button; one that says
+  nothing leaves them. Where the look's art has the seat's emblem (`by_emblem`) no label stands over the
+  words, and there is no banner until something is done; the actions a look names `silent`
+  (`[banner]`, format 67: a turn passed) have none at all. **A turn's banner is its seat's** (`Turn`, `turn_of`, `head`): where the look
   names the view's key for whose turn it is (`[banner] turn`, format 56), what others do and are
   asked in another seat's turn is told on that seat's banner (`Line::by`, `Banner::asked_of`).
   **Each turn confirmed** (`ConfirmTurns`, *Game Options*' row, `confirm_turns` in `config.toml`,
@@ -907,7 +911,7 @@ A game's own rules and its players' words keep their terms.
   one next (`choosable`), the place of the player's own slab is lit (`Lamp`, `highlight::Lit`,
   on the table and on the slab looked at), and a click within it (`within` its outline; on the
   slab looked at, through `spread::ray`) makes that choice, or offers several as tablets
-  (`Among`; a place `Pointed` at, by `follow.rs`, is lit on the slab looked at too); anywhere else on a slab it looks. **A tablet clicked sends the move once it is
+  (`Among`); anywhere else on a slab it looks. **A tablet clicked sends the move once it is
   whole** (`Turn::send_with`): at once where its choice is all of it, else once the player has
   made the rest (where, whom); and a place's choices are never taken for the player because
   they are all the turn offers (the turn's `keep`, `slates::choices`). **Tablets a choice offers**
@@ -1334,12 +1338,10 @@ A game's own rules and its players' words keep their terms.
   kept). As each selection of another seat is shown (`Table::played`, after the pace), `aim`
   (no Bevy) says where from the selection and the positions before and after it: the positions
   it names, a battle under way (`[battle]`), the positions whose pieces changed, the track whose
-  marker moved (`[track]`), a seat's slab at the place standing for its action or that changed
-  (`[slates]`), where it is within a move already followed, else the board as it is framed; the
-  camera glides there from the player's angle (`camera::Glide`). A slab is shown large instead
-  (`slates::Asked`, its place lit: `slates::Pointed`), the camera staying, with no button: it goes
-  as a later selection is followed elsewhere, as the turn comes to the player, or with a click,
-  and never covers something else spread (`Showing`). As the player's own turn comes the camera
+  marker moved (`[track]`), where it is for what has to do with a seat's slab alone (`[slates]`)
+  or within a move already followed, else the board as it is framed; the
+  camera glides there from the player's angle (`camera::Glide`). **A slab is never shown large
+  for what another seat does** (it was, and was too distracting): only a click does that. As the player's own turn comes the camera
   goes back to the board as framed (`Homeward`, no Bevy systems: once the last move has been
   seen, or its turn confirmed; not for a reaction asked in another's turn, nor once they have
   moved the camera). Not for the player's own moves,
