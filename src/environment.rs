@@ -778,6 +778,10 @@ impl Plugin for EnvironmentPlugin {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::{HashMap, HashSet};
+
+    use bevy::math::{DVec2, DVec3};
+
     use super::*;
 
     #[test]
@@ -850,20 +854,25 @@ mod tests {
     fn the_sanctum_lights_its_table_with_a_spot_and_its_room_with_flames() {
         let all = Environments::built_in();
         let sanctum = all.get("sanctum").expect("the sanctum is built in");
-        let spots: Vec<&Lamp> = sanctum.lamps.iter().filter(|l| l.aim.is_some()).collect();
-        assert_eq!(spots.len(), 1, "one pool of light, over the table");
-        assert!(spots[0].shadows, "the board's pieces cast shadows in it");
+        let (pool, flames): (Vec<&Lamp>, Vec<&Lamp>) =
+            sanctum.lamps.iter().partition(|l| l.shadows);
+        assert_eq!(pool.len(), 1, "one pool the board's pieces cast shadows in");
+        assert!(pool[0].aim.is_some() && pool[0].reaches(Vec3::ZERO) == 1.0);
         assert!(
-            sanctum
-                .lamps
-                .iter()
-                .filter(|l| l.aim.is_none())
-                .all(|l| !l.shadows && l.flicker > 0.0),
+            flames.iter().all(|l| l.flicker > 0.0),
             "the flames round the room waver, and cast no shadows: they cost too much"
         );
+        // The hearth is in the wall across the table, its fire no color of wood's, and its light
+        // comes from under the table's top: none falls on the board.
+        let hearth: Vec<&&Lamp> = flames.iter().filter(|l| l.at[2] < -4.0).collect();
+        assert!(!hearth.is_empty());
+        for lamp in hearth {
+            let [red, green, _] = lamp.color.unwrap();
+            assert!(lamp.at[1] < 0.0 && green > 2.0 * red, "{lamp:?}");
+        }
         // What lies apart from the table is lit as the board is: by the spot, not the moon.
         let key = sanctum.key_light();
-        assert_eq!(key.from, spots[0].at);
+        assert_eq!(key.from, pool[0].at);
         assert!(key.illuminance > sanctum.sun.illuminance);
         // The plain table and the garden have no lamps: their sun is their key light.
         for id in [DEFAULT, "garden"] {
@@ -871,6 +880,137 @@ mod tests {
             assert!(e.lamps.is_empty());
             assert_eq!(e.key_light(), e.sun);
         }
+    }
+
+    /// How much of two flat triangles lies over each other, seen along `n`, in square metres.
+    fn overlap(n: DVec3, a: &[DVec3; 3], b: &[DVec3; 3]) -> f64 {
+        let (u, v) = n.any_orthonormal_pair();
+        let flat = |t: &[DVec3; 3]| {
+            let mut t = t.map(|p| DVec2::new(p.dot(u), p.dot(v)));
+            if (t[1] - t[0]).perp_dot(t[2] - t[0]) < 0.0 {
+                t.swap(1, 2);
+            }
+            t
+        };
+        let (mut left, b) = (flat(a).to_vec(), flat(b));
+        // What is left of the one after cutting it along each side of the other.
+        for i in 0..3 {
+            let (from, side) = (b[i], b[(i + 1) % 3] - b[i]);
+            let within = |p: DVec2| side.perp_dot(p - from);
+            let mut cut = Vec::new();
+            for (k, &p) in left.iter().enumerate() {
+                let q = left[(k + 1) % left.len()];
+                let (dp, dq) = (within(p), within(q));
+                if dp >= 0.0 {
+                    cut.push(p);
+                }
+                if (dp >= 0.0) != (dq >= 0.0) {
+                    cut.push(p.lerp(q, dp / (dp - dq)));
+                }
+            }
+            left = cut;
+        }
+        let around = left.iter().zip(left.iter().cycle().skip(1));
+        around.map(|(p, q)| p.perp_dot(*q)).sum::<f64>().abs() / 2.0
+    }
+
+    /// Two faces that lie in one plane over each other and look the same way are drawn as far
+    /// away as each other, so which of them is seen changes from pixel to pixel and from frame to
+    /// frame: they flicker. The books did, a leaning one standing in the one it leaned on and
+    /// the ones of a pile lying in each other, all their spines in the shelf's one plane.
+    #[test]
+    fn nothing_in_the_sanctum_flickers() {
+        // As near as this is the same plane (metres), and less than this over each other is only
+        // how exactly the file says where an edge is (square metres).
+        const NEAR: f64 = 0.0002;
+        const LEAST: f64 = 1e-5;
+        let all = Environments::built_in();
+        let sanctum = all.get("sanctum").unwrap();
+        let stone = sanctum.pedestal.as_ref().unwrap();
+        // Patterns the client lays out elsewhere, or in place of something else.
+        let patterns = [
+            &sanctum.seating.as_ref().unwrap().node,
+            &stone.node,
+            &stone.seat,
+        ];
+        // Within the walls, where an eye may be: a face with all of that behind it is not seen.
+        let (middle, reach) = (DVec3::new(0.0, 1.4, 0.0), DVec3::new(4.55, 2.315, 4.55));
+        struct Flat {
+            of: String,
+            corners: [DVec3; 3],
+            n: DVec3,
+            d: f64,
+        }
+        let mut near: HashMap<[i64; 4], Vec<usize>> = HashMap::new();
+        let mut faces: Vec<Flat> = Vec::new();
+        for (node, material, corners) in assets::model_faces(sanctum.model.as_ref().unwrap()) {
+            let corners = corners.map(|p| p.as_dvec3());
+            let across = (corners[1] - corners[0]).cross(corners[2] - corners[0]);
+            if patterns.contains(&&node) || across.length() < LEAST {
+                continue;
+            }
+            let n = across.normalize();
+            let d = n.dot(corners[0]);
+            if n.dot(middle) + n.abs().dot(reach) <= d {
+                continue;
+            }
+            // Kept by its plane, roughly; one near the edge of two such, by both.
+            let mut keys = vec![[0; 4]];
+            for (i, (value, step, slack)) in [
+                (n.x, 0.05, 0.002),
+                (n.y, 0.05, 0.002),
+                (n.z, 0.05, 0.002),
+                (d, 0.02, 0.001),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let (low, high) = (
+                    ((value - slack) / step).floor() as i64,
+                    ((value + slack) / step).floor() as i64,
+                );
+                keys = (low..=high)
+                    .flat_map(|k| {
+                        keys.iter().map(move |key| {
+                            let mut key = *key;
+                            key[i] = k;
+                            key
+                        })
+                    })
+                    .collect();
+            }
+            for key in keys {
+                near.entry(key).or_default().push(faces.len());
+            }
+            faces.push(Flat {
+                of: format!("{node} ({material})"),
+                corners,
+                n,
+                d,
+            });
+        }
+        assert!(faces.len() > 20_000, "the whole room: {}", faces.len());
+        let within =
+            |a: &Flat, b: &Flat| b.corners.iter().all(|p| (a.n.dot(*p) - a.d).abs() < NEAR);
+        let mut flicker: BTreeMap<String, f64> = BTreeMap::new();
+        let mut counted: HashSet<(usize, usize)> = HashSet::new();
+        for together in near.values() {
+            for (k, i) in together.iter().enumerate() {
+                for j in &together[k + 1..] {
+                    let (a, b) = (&faces[*i], &faces[*j]);
+                    if a.n.dot(b.n) > 0.999 && (within(a, b) || within(b, a)) {
+                        let over = overlap(a.n, &a.corners, &b.corners);
+                        if over > LEAST && counted.insert((*i, *j)) {
+                            *flicker.entry(format!("{} and {}", a.of, b.of)).or_default() += over;
+                        }
+                    }
+                }
+            }
+        }
+        assert!(
+            flicker.is_empty(),
+            "faces in one plane over each other, and how much (m²): {flicker:#?}"
+        );
     }
 
     #[test]

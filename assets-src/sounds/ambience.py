@@ -43,7 +43,7 @@ PEAK = -20.0
 # Each place: how long its loop is, and its layers. A layer is a recording, where in it to start,
 # the ffmpeg filters it goes through, and the level (dBFS RMS) it is brought to.
 PLACES = {
-    # A stone vault at night: a brazier's fire a little way off, its crackle held down and the
+    # A stone vault at night: the hearth's fire a little way off, its crackle held down and the
     # room round it, and a low wind in the vault.
     "sanctum": (
         42.0,

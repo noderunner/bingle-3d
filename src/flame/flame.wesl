@@ -28,7 +28,8 @@ struct Flame {
     body: vec4<f32>,
     // Its light, linear: what licks up it and edges it. May be brighter than white.
     hot: vec4<f32>,
-    // How fast it burns (x, 1 as it is drawn), and how far it leans (y, 1 as it is drawn).
+    // How fast it burns (x, 1 as it is drawn), how far it leans (y, 1 as it is drawn), and
+    // whether it is a place's fire (z, 0 or 1): light, not ink (`airy`).
     motion: vec4<f32>,
 }
 
@@ -134,6 +135,49 @@ fn inked(x: f32, edge: f32) -> f32 {
     return clamp((x - edge) / soft + 0.5, 0.0, 1.0);
 }
 
+// Noise that is the same at the same place: a lattice of random numbers, smoothed between.
+fn speckle(p: vec3<f32>) -> f32 {
+    let q = fract(p * vec3<f32>(0.1031, 0.1030, 0.0973));
+    let r = q + dot(q, q.yxz + 33.33);
+    return fract((r.x + r.y) * r.z);
+}
+
+fn cloud(p: vec3<f32>) -> f32 {
+    let i = floor(p);
+    let f = fract(p);
+    let s = f * f * (3.0 - 2.0 * f);
+    let a = mix(speckle(i), speckle(i + vec3<f32>(1.0, 0.0, 0.0)), s.x);
+    let b = mix(speckle(i + vec3<f32>(0.0, 1.0, 0.0)), speckle(i + vec3<f32>(1.0, 1.0, 0.0)), s.x);
+    let c = mix(speckle(i + vec3<f32>(0.0, 0.0, 1.0)), speckle(i + vec3<f32>(1.0, 0.0, 1.0)), s.x);
+    let d = mix(speckle(i + vec3<f32>(0.0, 1.0, 1.0)), speckle(i + vec3<f32>(1.0, 1.0, 1.0)), s.x);
+    return mix(mix(a, b, s.y), mix(c, d, s.y), s.z);
+}
+
+// A place's fire: burning gas, seen through, brightest where there is most of it to look
+// through. Its light low down and in the thick of it, and the color of its body where it thins
+// and goes out. Laid over what is behind it (premultiplied), hiding only a little of that.
+fn airy(in: Burnt, t: f32) -> vec4<f32> {
+    let up = clamp(in.uv_b.y, 0.0, 1.0);
+    var through = 1.0;
+    if dot(in.world_normal, in.world_normal) > 0.0 {
+        through = abs(dot(normalize(in.world_normal), normalize(view.world_position - in.world_position.xyz)));
+    }
+    // Torn as it rises: noise drawn out upward and carried up, faster in the finer.
+    let p = in.world_position.xyz * vec3<f32>(11.0, 5.0, 11.0) + in.uv_b.x * 31.0;
+    let torn = cloud(p - vec3<f32>(0.0, t * 4.2, 0.0)) * 0.62
+        + cloud(p * 2.3 - vec3<f32>(0.0, t * 9.5, 0.0)) * 0.38;
+    let whole = pow(smoothstep(0.02, 1.0, through), 1.25) * smoothstep(0.0, 0.10, up);
+    let thick = whole * clamp(1.15 - up * 1.05 + (torn - 0.5) * 2.4, 0.0, 1.0);
+    let heat = thick * (1.18 - up * 0.80) + (torn - 0.5) * 0.45;
+
+    let out_of = flame.body.rgb * 7.0;
+    var color = mix(out_of, flame.hot.rgb, smoothstep(0.10, 0.52, heat));
+    // White at its heart.
+    color += vec3<f32>(dot(flame.hot.rgb, vec3<f32>(0.34))) * smoothstep(0.62, 1.10, heat);
+    let burns = mix(0.4, 1.0, in.burns.x);
+    return vec4<f32>(color * thick * 0.66 * burns, thick * 0.26);
+}
+
 @fragment
 fn fragment(in: Burnt) -> @location(0) vec4<f32> {
     let strength = in.burns.x;
@@ -149,6 +193,10 @@ fn fragment(in: Burnt) -> @location(0) vec4<f32> {
         if puff < high * 1.1 - 0.1 {
             discard;
         }
+    }
+
+    if flame.motion.z > 0.5 && smoke < 0.5 {
+        return airy(in, t);
     }
 
     // How edge-on this is seen: a flame is lightest along its outline.

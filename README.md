@@ -242,13 +242,14 @@ Where the table stands is yours to choose, and nobody else's business: the serve
 of it, and each player at a table may be sitting somewhere else. *Place*, in the escape menu's
 *Game Options*, chooses between the plain *Table*, the *Garden*: a platform of tatami among raked gravel,
 rocks on moss, a pond and a maple in autumn, with a cushion for each seat of the game, and the
-*Sanctum*: a vaulted stone room at night, the board under a ring of candles, mist on the floor
-and moonlight through a high window. The choice is kept (`environment` in `config.toml`);
+*Sanctum*: a vaulted stone room at night, the board under a ring of candles, mist on the floor,
+moonlight through a high window, and across the table a great hearth whose fire burns green.
+The choice is kept (`environment` in `config.toml`);
 `--environment garden` chooses for one run. Until you choose, a game's look may suggest a place,
 where that game is shown.
 
 A place sounds like itself, quietly, under the game: the garden's still air with a bird now and
-then and its thread of water, the sanctum's brazier and the wind in its vault; the plain table is
+then and its thread of water, the sanctum's hearth and the wind in its vault; the plain table is
 silent. Each is a loop cut from CC0 recordings, crossfaded as the place changes. *Settings,
 Ambience* goes round *Quiet* (the default), *On* and *Off* (`ambience` in `config.toml`: `off`,
 `quiet` or `on`).

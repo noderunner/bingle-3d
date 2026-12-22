@@ -33,7 +33,7 @@ use bevy::render::sync_world::MainEntity;
 use bevy::render::{Extract, ExtractSchedule, RenderApp};
 use bevy::shader::ShaderRef;
 
-use crate::flame::{Flame, FlameMaterial};
+use crate::flame::FlameMaterial;
 use crate::look::MaterialSpec;
 use crate::waves::{Waves, WavesMaterial};
 
@@ -128,7 +128,8 @@ struct Twin {
 #[derive(Debug, Clone, PartialEq)]
 enum Kind {
     Toon(Toon),
-    Flame,
+    /// Inked as a piece's is, or (`true`) burning as a place's fire does: light, seen through.
+    Flame(bool),
     Waves(Handle<Image>),
 }
 
@@ -146,6 +147,23 @@ impl Toons {
         handle
     }
 
+    /// The same for a material of the place the table stands in: there a flame is not inked, as
+    /// a piece's is, but a fire's light (`flame::FlameMaterial::airy`).
+    pub fn add_to_place(
+        &mut self,
+        materials: &mut Assets<StandardMaterial>,
+        server: &AssetServer,
+        spec: &MaterialSpec,
+    ) -> Handle<StandardMaterial> {
+        let handle = self.add(materials, server, spec);
+        if let Some(twin) = self.of.get_mut(&handle.id())
+            && let Kind::Flame(airy) = &mut twin.kind
+        {
+            *airy = true;
+        }
+        handle
+    }
+
     /// Registers a material made from a look to be drawn toon, as a flame, or with water that
     /// moves, if the look says so.
     fn register(
@@ -156,7 +174,7 @@ impl Toons {
     ) {
         let kind = match spec.toon() {
             Some(toon) => Kind::Toon(toon),
-            None if spec.burns() => Kind::Flame,
+            None if spec.burns() => Kind::Flame(false),
             None => match &spec.waves {
                 Some(file) => Kind::Waves(crate::textures::load(server, file)),
                 None => return,
@@ -193,7 +211,7 @@ impl Toons {
     pub fn burns(&self, of: AssetId<StandardMaterial>) -> bool {
         self.of
             .get(&of)
-            .is_some_and(|twin| matches!(twin.kind, Kind::Flame))
+            .is_some_and(|twin| matches!(twin.kind, Kind::Flame(_)))
     }
 
     /// The flame a material is drawn as, once it has been made.
@@ -259,10 +277,8 @@ fn make_toons(
                     }
                 }
             }
-            (Kind::Flame, made) => {
-                let flame = FlameMaterial {
-                    flame: Flame::of(base),
-                };
+            (Kind::Flame(airy), made) => {
+                let flame = FlameMaterial::of(base, airy);
                 match made {
                     Some(handle) => {
                         if let Some(mut m) = flames.get_mut(handle.id().typed::<FlameMaterial>()) {

@@ -6,6 +6,10 @@
 //! No light falls on it, it casts no shadow and has no depth prepass (it moves in the vertex
 //! shader), and no line is drawn round it (`board::Tools::piece_kit`): it is light.
 //!
+//! **A place's fire is not inked** (`airy`, `Toons::add_to_place`: an environment's hearth): the
+//! same mesh, moved the same way, drawn as the light it is, seen through and brightest where it
+//! is thickest, its `tint` the color its tongues go out in.
+//!
 //! **The rest of the client never sees it**, as with a toon material: a part keeps its
 //! `Handle<StandardMaterial>`, registered by `Toons::add` (`toon.rs`, which keeps every
 //! material drawn by a shader of ours), and each mesh drawn in it is pointed at its twin here.
@@ -27,6 +31,17 @@ const LIGHT: Vec3 = Vec3::new(0.32, 0.12, 0.6);
 pub struct FlameMaterial {
     #[uniform(0)]
     pub flame: Flame,
+    /// Light, laid over what is behind it, in place of a body cut out in ink.
+    pub airy: bool,
+}
+
+impl FlameMaterial {
+    /// The flame a material made from a look is drawn as (`Flame::of`), inked or airy.
+    pub fn of(base: &StandardMaterial, airy: bool) -> FlameMaterial {
+        let mut flame = Flame::of(base);
+        flame.motion.z = f32::from(u8::from(airy));
+        FlameMaterial { flame, airy }
+    }
 }
 
 /// What the shader is told.
@@ -63,6 +78,14 @@ impl Material for FlameMaterial {
 
     fn fragment_shader() -> ShaderRef {
         ShaderRef::Path(crate::assets::path(SHADER).into())
+    }
+
+    fn alpha_mode(&self) -> AlphaMode {
+        if self.airy {
+            AlphaMode::Premultiplied
+        } else {
+            AlphaMode::Opaque
+        }
     }
 
     // It is moved in the vertex shader, which a prepass of Bevy's own would not know.
@@ -182,5 +205,20 @@ mod tests {
             ..default()
         });
         assert!(unsaid.hot.truncate().min_element() > unsaid.body.truncate().max_element());
+    }
+
+    #[test]
+    fn a_piece_s_flame_is_inked_and_a_place_s_is_light() {
+        let base = StandardMaterial::default();
+        let inked = FlameMaterial::of(&base, false);
+        let airy = FlameMaterial::of(&base, true);
+        assert_eq!(inked.alpha_mode(), AlphaMode::Opaque);
+        assert_eq!(airy.alpha_mode(), AlphaMode::Premultiplied);
+        // The shader is told too, and nothing else of it changes.
+        assert_eq!((inked.flame.motion.z, airy.flame.motion.z), (0.0, 1.0));
+        assert_eq!(
+            (inked.flame.body, inked.flame.hot),
+            (airy.flame.body, airy.flame.hot)
+        );
     }
 }
