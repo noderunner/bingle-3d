@@ -8,7 +8,9 @@ and z up; the exporter turns them to the client's.
 What stands where (the player looks along +y, north):
 
 - a round table of dark oak on a pedestal, on a round dais of one step, a stool for each seat
-  (one in the file, `Stool`, which the client lays out);
+  (one in the file, `Stool`, which the client lays out); and, where a game's look asks for it, in
+  place of them a pedestal of stone as large as the board and seats of stone (`Pedestal` and
+  `Seat`, `sanctum_stone.py`), which the client draws instead;
 - over it, high under the vault, a ring of candles hung on chains: the light the board lies in;
 - a square room of ashlar under one groin vault, its ribs springing from a column in each
   corner, a boss where they cross;
@@ -35,6 +37,7 @@ from mathutils import Matrix, Vector, noise
 
 import common
 import meshkit
+import sanctum_stone
 from meshkit import Shape
 
 # Heights: the table top is 0; the dais the table stands on, and the floor round it.
@@ -668,9 +671,12 @@ def mist():
 
 def build(env):
     """The whole sanctum, in an empty scene. Returns the stool, which is a pattern for the client
-    to lay out rather than a thing in its place."""
+    to lay out rather than a thing in its place. The stone furniture is in it too, for the client
+    to draw in place of the wooden, and is left out of a picture."""
     bpy.ops.wm.read_factory_settings(use_empty=True)
     seat = stool()
+    for other in (sanctum_stone.pedestal(), sanctum_stone.seat()):
+        other.hide_render = True
     floor()
     dais()
     walls()

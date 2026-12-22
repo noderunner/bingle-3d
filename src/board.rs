@@ -57,6 +57,7 @@ use crate::badges;
 use crate::counts::Counted;
 use crate::crowd;
 use crate::drag::{Drag, Dragging, Source};
+use crate::environment::{BoardStand, Stand};
 use crate::hand::{BoardEdge, Carry, HandPlugin, Hands, Held, LIFT, PointerOnBoard, Rest, Route};
 use crate::highlight::{Lit, Outline, Tone};
 use crate::look::{self, MaterialSpec, seat_paint};
@@ -194,6 +195,7 @@ impl Plugin for BoardPlugin {
             .init_resource::<BoardWood>()
             .init_resource::<Drag>()
             .init_resource::<BoardOutline>()
+            .init_resource::<BoardStand>()
             .init_resource::<SideAim>()
             .init_resource::<LineAim>()
             .init_resource::<PieceAim>()
@@ -1105,6 +1107,9 @@ struct Kit {
     /// The slab's own outline, its margin round the playing area too: what lies beside the
     /// board keeps clear of it (`BoardOutline`).
     outline: Vec<Vec2>,
+    /// Where each seat's side of the slab is, in the order they sit, for a look that has the
+    /// board stand on a pedestal (`environment::Stand::sides`).
+    sides: Vec<(Vec2, f32)>,
     /// What lies beside the board, as boxes on the table (`BesideBoard`).
     taken: Vec<Rect>,
     /// The width (X) and depth (Z) the camera frames: the board's, or the middle of the table
@@ -1438,6 +1443,18 @@ const CAPTURE_ACROSS: f32 = 0.32;
 const CAPTURE_OVER: f32 = 0.018;
 
 impl Kit {
+    /// The sides of the slab these places of its margin are at: straight out from each, on the
+    /// slab's edge, and the way out there.
+    fn sides_of(&self, places: &[Option<crate::emblems::Place>]) -> Vec<(Vec2, f32)> {
+        let side = |place: &crate::emblems::Place| {
+            let out = Vec2::new(place.turn.sin(), place.turn.cos());
+            let edge = self.outline.iter().map(|p| p.dot(out));
+            let edge = edge.fold(place.at.dot(out), f32::max);
+            (place.at + out * (edge - place.at.dot(out)), place.turn)
+        };
+        places.iter().flatten().map(side).collect()
+    }
+
     /// The color word a piece of kind `id` is played in: its own, or else the player's.
     fn color_of<'a>(&'a self, id: &str, yours: &'a str) -> &'a str {
         self.piece_color.get(id).map_or(yours, String::as_str)
@@ -2274,6 +2291,7 @@ fn sync_board(
         }
         commands.insert_resource(BoardEdge::default());
         commands.insert_resource(BoardOutline::default());
+        commands.insert_resource(BoardStand::default());
         commands.insert_resource(BesideBoard::default());
         return;
     };
@@ -2284,6 +2302,7 @@ fn sync_board(
         for (root, ..) in &roots {
             commands.entity(root).despawn();
         }
+        commands.insert_resource(BoardStand::default());
         return;
     }
     let front = Seating::of(table, drawing.appearances.for_game(&table.info.id)).front;
@@ -2321,6 +2340,18 @@ fn sync_board(
         let kit = build_board(&mut commands, &mut tools, table, &layout);
         commands.insert_resource(BoardEdge(kit.1.edge.clone()));
         commands.insert_resource(BoardOutline(kit.1.outline.clone()));
+        commands.insert_resource(BoardStand(
+            tools
+                .look
+                .filter(|l| l.environment.pedestal && !kit.1.on_table)
+                .map(|_| Stand {
+                    slab: kit.1.outline.iter().skip(1).fold(
+                        Rect::from_center_size(kit.1.outline[0], Vec2::ZERO),
+                        |slab, p| slab.union_point(*p),
+                    ),
+                    sides: kit.1.sides.clone(),
+                }),
+        ));
         commands.insert_resource(BesideBoard(kit.1.taken.clone()));
         // Framed with the player's tray in front of it, if it has one, the move tiles round it
         // (`move_tiles.rs`), and the chess clock beside it.
@@ -4308,17 +4339,22 @@ fn build_board(
                     .and_then(|l| l.material(area.plate.as_ref()))
                     .cloned()
                     .map(|spec| tools.material(&spec));
-                for polygon in &area.outline {
-                    let polygon = canvas.outline(polygon);
+                let whole: Vec<Vec<Vec2>> =
+                    area.outline.iter().map(|p| canvas.outline(p)).collect();
+                for polygon in whole.clone() {
                     // One that cannot be cut into triangles (a problem of the look) is not
                     // drawn: there is nothing to find a click on.
                     if !areas::sound(&polygon) {
                         continue;
                     }
                     let mesh = areas::flat(std::slice::from_ref(&polygon), CELL_HEIGHT);
+                    let mut mesh = look::world_uvs(mesh, at);
+                    if area.pictured {
+                        mesh = areas::pictured(mesh, &whole);
+                    }
                     commands.spawn((
                         Name::new(format!("Area {id}")),
-                        Mesh3d(tools.meshes.add(look::world_uvs(mesh, at))),
+                        Mesh3d(tools.meshes.add(mesh)),
                         MeshMaterial3d(plate.clone().unwrap_or_else(|| unseen.clone())),
                         Transform::from_translation(at),
                         Cell { id: id.clone() },
@@ -5204,12 +5240,13 @@ fn build_board(
                 .collect(),
         }
     });
-    let kit = Kit {
+    let mut kit = Kit {
         layout: layout.clone(),
         crowd,
         portal,
         edge: playing,
         outline: edge,
+        sides: Vec::new(),
         taken,
         size,
         on_table,
@@ -5287,6 +5324,12 @@ fn build_board(
         badges,
         stock,
     };
+    // Where the seats sit, for a board on a pedestal that has no emblems: as if it had.
+    if tools.look.is_some_and(|l| l.environment.pedestal) {
+        let spot = Rect::from_center_size(Vec2::ZERO, Vec2::splat(pitch * margin / 2.0));
+        let places = crate::emblems::places(sat.len(), &kit.edge, pitch * margin, spot);
+        kit.sides = kit.sides_of(&places);
+    }
     // What lies in the margin round each seat's emblem, from one end to the other along its
     // side: what a track there keeps clear of.
     let mut in_margin: Vec<(Vec2, Vec2)> = Vec::new();
@@ -5304,6 +5347,7 @@ fn build_board(
             .reduce(|a, b| a.union(b))
             .unwrap_or_default();
         let places = crate::emblems::places(seats.len(), &kit.edge, pitch * margin, group);
+        kit.sides = kit.sides_of(&places);
         // The board's own outline: what lies beside an emblem within it lies on the board.
         let slab: Vec<Vec2> = slab::grown(&kit.edge, pitch * margin, 6)
             .into_iter()

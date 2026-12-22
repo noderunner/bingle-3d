@@ -56,6 +56,18 @@ node = "Stool"
 distance = 1.25
 floor = -0.76
 
+# For a game whose look has its board stand on a pedestal (`[environment] pedestal`), in place of
+# the table and the stools: a pedestal of carved stone, as large as the board's slab, and a high
+# seat of the same stone at each player's side of it.
+[pedestal]
+node = "Pedestal"
+size = [1.05, 0.60]
+replaces = ["Table", "Feet"]
+seat = "Seat"
+beside = 0.42
+floor = -0.76
+back = [[-0.25, 0.0, 0.06], [0.25, 1.25, 0.45]]
+
 # Lights beside the sun, where they stand (x to the right, y up, z towards the player), in
 # lumens, as Bevy counts a light's power. One with `aim` is a spot, lit within `cone` (where it
 # starts to fade and where it is gone, in degrees from its aim). `flicker` is how much a flame
@@ -185,6 +197,33 @@ reflectance = 0.4
 wood = "walnut"
 tint = [0.40, 0.33, 0.30]
 roughness = 1.2
+
+# The seats beside the pedestal: dark basalt worked with a point, moss in its hollows.
+[materials.carved]
+tint = [0.70, 0.69, 0.70]
+albedo = "textures/sanctum/carved_albedo.jpg"
+normal = "textures/sanctum/carved_normal.jpg"
+arm = "textures/sanctum/carved_arm.jpg"
+metres = 1.0
+reflectance = 0.45
+
+# The pedestal, of the same stone, lighter: it stands in its own slab's shadow.
+[materials.pedestal]
+tint = [1.2, 1.3, 1.4]
+albedo = "textures/sanctum/carved_albedo.jpg"
+normal = "textures/sanctum/carved_normal.jpg"
+arm = "textures/sanctum/carved_arm.jpg"
+metres = 1.0
+reflectance = 0.45
+
+# What is carved on it, lighter still, as where hands have worn it.
+[materials.relief]
+tint = [2.0, 2.2, 2.3]
+albedo = "textures/sanctum/carved_albedo.jpg"
+normal = "textures/sanctum/carved_normal.jpg"
+arm = "textures/sanctum/carved_arm.jpg"
+metres = 1.0
+reflectance = 0.45
 
 # Wrought iron: the ring of candles, the candlesticks, the braziers, the door's straps.
 [materials.iron]

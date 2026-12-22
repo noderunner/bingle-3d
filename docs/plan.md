@@ -1095,6 +1095,18 @@ nothing of (decision 9). First draft, for the maintainer's eye.
   same lamps as the client's (`[[lamps]]`, new in an environment's file: a point or a spot, its
   shadows as *Graphics* chooses). A card's picture is lit by its strongest lamp
   (`Environment::key_light`), as the board is.
+- **Its pedestal and seats** (2026-12-21, `[environment] pedestal`, look format 60): a game that
+  lays nothing beside its board may have it stand on a pedestal of carved stone as large as the
+  board's own slab, an eye in its front and tentacles up its corners, with no table round it; and
+  a high-backed seat of the same stone, its back a tentacle rising, at each player's side of the
+  board, where their emblem lies and turned to it. The place's file says which nodes they are and
+  what they stand in place of (`[pedestal]`, `environment::Pedestal`); a place without one keeps
+  its table. The board says how large its slab is and where the players sit
+  (`environment::BoardStand`, set by `board::build`), and `scene::furnish` stretches the one
+  pedestal to that and lays the seats. A seat whose back stands between a camera and the board is
+  not drawn while it does (`scene::clear_the_view`): looking low across the board from one's own
+  side shows the board. Other games there keep the round table and its stools, since cards,
+  bowls and trays lie beside their boards.
 - **A game's look may suggest it** (`[environment] suggests`, look format 37; decision 9's
   amendment): until the player chooses a place, a game whose look suggests one is watched there,
   and the plain table comes back when it is left.

@@ -11,6 +11,8 @@ Drawn here:
   part, and the moon's light comes through it in the same pattern;
 - `mist`: soft clouds that repeat, white with their thickness in alpha, for the layers of mist
   that drift over the floor;
+- `carved`: the dark stone the pedestal and its seats are cut from, which repeats: basalt worked
+  with a point, veined, a bloom of green in its hollows (albedo, relief and arm);
 - `beam`: the moonlight seen in the air: bright down its middle and fading to each side, and in
   at its ends.
 
@@ -21,7 +23,7 @@ import math
 import numpy as np
 
 import common
-from surfaces import periodic_noise
+from surfaces import encode, normal_from_height, periodic_noise
 
 # name: (source prefix, source resolution, albedo size, normal size, arm size)
 SCANS = {
@@ -143,6 +145,42 @@ def mist():
     common.write_png(out("mist", "albedo", "png"), rgba)
 
 
+def carved():
+    """Dark stone cut with a point: the same again at each edge, a metre across."""
+    rng = np.random.default_rng(47)
+    size = 1024
+    broad = periodic_noise(rng, size, [(1, 4, 1.0, 14), (4, 9, 0.5, 30)])
+    grain = periodic_noise(rng, size, [(30, 70, 1.0, 70), (70, 160, 0.7, 90)])
+    # The point's marks: short pits scattered over it, each a little hollow along one way.
+    pits = np.zeros((size, size))
+    span = 13
+    v, u = np.mgrid[-span : span + 1, -span : span + 1].astype(float)
+    for _ in range(5200):
+        a = 0.9 + rng.normal(0.0, 0.35)
+        along, over = u * math.cos(a) + v * math.sin(a), -u * math.sin(a) + v * math.cos(a)
+        mark = np.exp(-((along / rng.uniform(3.5, 7.0)) ** 2) - (over / rng.uniform(1.2, 2.2)) ** 2)
+        y, x = rng.integers(0, size, 2)
+        rows, cols = (y + np.arange(-span, span + 1)) % size, (x + np.arange(-span, span + 1)) % size
+        at = np.ix_(rows, cols)
+        pits[at] = np.maximum(pits[at], mark * rng.uniform(0.5, 1.0))
+    # Veins: where a smooth field crosses nothing.
+    field = periodic_noise(rng, size, [(1, 5, 1.0, 16), (5, 12, 0.35, 26)])
+    vein = np.exp(-((field / 0.012) ** 2)) * np.clip(broad + 0.55, 0.0, 1.0)
+    height = 0.0026 * broad + 0.00045 * grain - 0.0012 * pits - 0.0008 * vein
+    common.write_jpeg(out("carved", "normal"), encode(normal_from_height(height, 1.0)), 88)
+    stone = np.array([0.235, 0.215, 0.240])
+    pale, moss = np.array([0.46, 0.43, 0.43]), np.array([0.150, 0.225, 0.170])
+    shade = 1.0 + 0.22 * broad + 0.16 * grain - 0.30 * pits
+    rgb = stone[None, None] * shade[..., None]
+    rgb += (pale - rgb) * (0.42 * vein)[..., None]
+    green = np.clip((-broad - 0.12) / 0.45, 0.0, 1.0) * (0.55 + 0.45 * pits)
+    rgb += (moss * (1.0 + 0.2 * grain)[..., None] - rgb) * (0.60 * green)[..., None]
+    # Light enough for the carving to show under the slab, where only the candles reach.
+    common.write_jpeg(out("carved", "albedo"), np.clip(rgb * 1.6, 0.0, 1.0), 88)
+    arm = np.stack([1.0 - 0.45 * pits, 0.66 + 0.14 * broad + 0.10 * pits + 0.10 * green, np.zeros((size, size))], -1)
+    common.write_jpeg(out("carved", "arm"), common.resize(np.clip(arm, 0.0, 1.0), 512), 88)
+
+
 def beam():
     """Across (u) and along (v, from the window to the floor): bright down the middle, fading
     to the sides and in at each end, with motes."""
@@ -163,4 +201,5 @@ def run():
     books()
     lattice()
     mist()
+    carved()
     beam()

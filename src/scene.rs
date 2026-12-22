@@ -49,7 +49,7 @@ use bevy::prelude::*;
 use bevy::render::camera::{MipBias, TemporalJitter};
 
 use crate::camera::{OrbitCamera, Reach};
-use crate::environment::{self, Chosen, Environments};
+use crate::environment::{self, BoardStand, Chosen, Environments, Stand};
 use crate::graphics::{AmbientOcclusion, AntiAliasing, Graphics, HeadsetRun};
 use crate::net::WatchStatus;
 use crate::{assets, look};
@@ -64,6 +64,7 @@ impl Plugin for ScenePlugin {
             ..default()
         })
         .init_resource::<Built>()
+        .init_resource::<BoardStand>()
         .init_resource::<BloomOn>()
         .init_resource::<Weather>()
         .init_resource::<Graphics>()
@@ -84,7 +85,8 @@ impl Plugin for ScenePlugin {
                     .run_if(resource_changed::<Graphics>),
                 focus_on_orbit,
                 spawn_model,
-                lay_seats,
+                furnish,
+                clear_the_view,
                 drift,
                 flicker,
                 // After whatever else sets a light, so a storm that passes leaves none of it.
@@ -145,9 +147,18 @@ fn bloom() -> Bloom {
 #[derive(Component)]
 struct Part;
 
-/// A cushion laid out for a seat.
+/// What was put on the floor for the game on the table (`furnish`): a cushion, the pedestal, a
+/// seat beside it.
 #[derive(Component)]
-struct SeatCushion;
+struct Furnished;
+
+/// A part of the model that is not drawn while the board stands on a pedestal: the table.
+#[derive(Component)]
+struct TableOnly;
+
+/// A seat beside the pedestal, not drawn while it hides the board (`clear_the_view`).
+#[derive(Component)]
+struct StoneSeat;
 
 /// A lamp of the environment: its power, how much it wavers and in its own way (`seed`), and
 /// whether it casts shadows when the player's *Graphics* has them.
@@ -179,14 +190,25 @@ struct Built {
     loading: Option<Handle<Gltf>>,
     /// The cushion: the parts of the model's node that is one.
     cushion: Vec<Piece>,
-    /// How many cushions are laid out.
-    seats: Option<usize>,
+    /// The pedestal and the seat beside it, of a place that has them (`environment::Pedestal`).
+    pedestal: Vec<Piece>,
+    seat: Vec<Piece>,
+    /// What stands on the floor.
+    laid: Option<Furniture>,
     /// The materials whose texture moves, and how far a second.
     drifting: Vec<(Handle<StandardMaterial>, Vec2)>,
     /// The materials whose glow wavers with the flames, and their glow when still.
     flames: Vec<(Handle<StandardMaterial>, LinearRgba)>,
     /// How much the lamps waver, on average: the flames' materials waver that much.
     flicker: f32,
+}
+
+/// What the board and its players have in a place: its table with so many cushions round it, or
+/// a pedestal as large as the board with a seat at each player's side.
+#[derive(Debug, Clone, PartialEq)]
+enum Furniture {
+    Table(usize),
+    Pedestal(Stand),
 }
 
 /// The exposure a room is seen at: Bevy's own.
@@ -687,8 +709,8 @@ struct Models<'w> {
     server: Res<'w, AssetServer>,
 }
 
-/// Draws the model once its file has loaded: every node where it stands, but the cushion, which
-/// is kept as a pattern for `lay_seats`.
+/// Draws the model once its file has loaded: every node where it stands, but the cushion, the
+/// pedestal and the seat beside it, which are kept as patterns for `furnish`.
 fn spawn_model(
     mut commands: Commands,
     all: Res<Environments>,
@@ -750,7 +772,9 @@ fn spawn_model(
         .flat_map(|n| n.children.iter().map(Handle::id))
         .collect();
     let seat = env.seating.as_ref().map(|s| s.node.as_str());
+    let stone = env.pedestal.as_ref();
     let mut cushion = Vec::new();
+    let (mut pedestal, mut beside) = (Vec::new(), Vec::new());
     let mut todo: Vec<(Handle<GltfNode>, Option<Entity>)> = file
         .nodes
         .iter()
@@ -766,6 +790,16 @@ fn spawn_model(
             cushion = pieces;
             continue;
         }
+        if let Some(stone) = stone {
+            if stone.node == node.name {
+                pedestal = pieces;
+                continue;
+            }
+            if stone.seat == node.name {
+                beside = pieces;
+                continue;
+            }
+        }
         let mut entity = commands.spawn((
             Name::new(node.name.clone()),
             node.transform,
@@ -775,6 +809,9 @@ fn spawn_model(
             Some(parent) => entity.insert(ChildOf(parent)),
             None => entity.insert(Part),
         };
+        if stone.is_some_and(|s| s.replaces.contains(&node.name)) {
+            entity.insert(TableOnly);
+        }
         let entity = entity.id();
         spawn_pieces(&mut commands, entity, &pieces);
         todo.extend(node.children.iter().map(|c| (c.clone(), Some(entity))));
@@ -797,7 +834,8 @@ fn spawn_model(
         })
         .collect();
     built.cushion = cushion;
-    built.seats = None;
+    (built.pedestal, built.seat) = (pedestal, beside);
+    built.laid = None;
 }
 
 fn spawn_pieces(commands: &mut Commands, parent: Entity, pieces: &[Piece]) {
@@ -816,47 +854,101 @@ fn spawn_pieces(commands: &mut Commands, parent: Entity, pieces: &[Piece]) {
 /// How many cushions there are when no game is on the table: two, facing each other.
 const SEATS_WAITING: usize = 2;
 
-/// A cushion for each seat of the game on the table, where the environment has cushions.
-fn lay_seats(
+/// Furnishes the place for the game on the table: a cushion for each of its seats, where the
+/// place has cushions; or, for a board that stands on a pedestal in a place that has one, that
+/// and a seat at each player's side of it, in place of the table and the cushions.
+fn furnish(
     mut commands: Commands,
     all: Res<Environments>,
     watch: Option<Res<WatchStatus>>,
+    stand: Res<BoardStand>,
     mut built: ResMut<Built>,
-    laid: Query<Entity, With<SeatCushion>>,
+    laid: Query<Entity, With<Furnished>>,
+    mut tables: Query<&mut Visibility, With<TableOnly>>,
 ) {
-    let Some(seating) = all.get(&built.id).and_then(|e| e.seating.as_ref()) else {
+    let Some(env) = all.get(&built.id) else {
         return;
     };
-    if built.cushion.is_empty() {
-        return;
-    }
+    let stone = env.pedestal.as_ref().filter(|_| !built.pedestal.is_empty());
     let seats = watch
         .as_deref()
         .and_then(|w| w.table.as_ref())
         .map_or(SEATS_WAITING, |t| t.info.seats.len().max(1));
-    if built.seats == Some(seats) {
+    let wanted = match (&stand.0, stone) {
+        (Some(stand), Some(_)) => Furniture::Pedestal(stand.clone()),
+        _ if built.cushion.is_empty() => return,
+        _ => Furniture::Table(seats),
+    };
+    if built.laid.as_ref() == Some(&wanted) {
         return;
     }
     for entity in &laid {
         commands.entity(entity).despawn();
     }
-    for (i, (at, turn)) in environment::seat_places(seats, seating.distance)
-        .into_iter()
-        .enumerate()
-    {
-        let entity = commands
-            .spawn((
-                Name::new(format!("Cushion of seat {}", i + 1)),
-                SeatCushion,
-                Part,
-                Transform::from_xyz(at.x, seating.floor, at.y)
-                    .with_rotation(Quat::from_rotation_y(turn)),
-                Visibility::default(),
-            ))
-            .id();
-        spawn_pieces(&mut commands, entity, &built.cushion);
+    for mut table in &mut tables {
+        *table = match wanted {
+            Furniture::Table(_) => Visibility::Inherited,
+            Furniture::Pedestal(_) => Visibility::Hidden,
+        };
     }
-    built.seats = Some(seats);
+    let mut put = |name: String, at: Transform, pieces: &[Piece]| -> Entity {
+        let entity = commands
+            .spawn((Name::new(name), Furnished, Part, at, Visibility::default()))
+            .id();
+        spawn_pieces(&mut commands, entity, pieces);
+        entity
+    };
+    match (&wanted, stone, &env.seating) {
+        (Furniture::Pedestal(stand), Some(said), _) => {
+            put("Pedestal".into(), stand.pedestal(said), &built.pedestal);
+            let seats: Vec<Entity> = stand
+                .seats(said)
+                .into_iter()
+                .enumerate()
+                .map(|(i, at)| put(format!("Seat {}", i + 1), at, &built.seat))
+                .collect();
+            for seat in seats {
+                commands.entity(seat).insert(StoneSeat);
+            }
+        }
+        (Furniture::Table(seats), _, Some(seating)) => {
+            for (i, (at, turn)) in environment::seat_places(*seats, seating.distance)
+                .into_iter()
+                .enumerate()
+            {
+                let at = Transform::from_xyz(at.x, seating.floor, at.y)
+                    .with_rotation(Quat::from_rotation_y(turn));
+                put(format!("Cushion of seat {}", i + 1), at, &built.cushion);
+            }
+        }
+        _ => {}
+    }
+    built.laid = Some(wanted);
+}
+
+/// Leaves out a seat that stands between a camera and the board: a player who looks across it
+/// from low down sees the board, and not the back of their own seat.
+fn clear_the_view(
+    all: Res<Environments>,
+    built: Res<Built>,
+    cameras: Query<&GlobalTransform, (With<Camera3d>, With<LitFor>)>,
+    mut seats: Query<(&Transform, &mut Visibility), With<StoneSeat>>,
+) {
+    let Some(Furniture::Pedestal(stand)) = &built.laid else {
+        return;
+    };
+    let Some(said) = all.get(&built.id).and_then(|e| e.pedestal.as_ref()) else {
+        return;
+    };
+    for (at, mut shown) in &mut seats {
+        let hides = |eye: &GlobalTransform| stand.in_the_way(said, at, eye.translation());
+        let wanted = if cameras.iter().any(hides) {
+            Visibility::Hidden
+        } else {
+            Visibility::Inherited
+        };
+        shown.set_if_neq(wanted);
+    }
 }
 
 /// Moves the textures that move: water's ripples.
@@ -1563,12 +1655,12 @@ mod tests {
             }];
         }
         app.update();
-        assert_eq!(count::<SeatCushion>(&mut app), SEATS_WAITING);
+        assert_eq!(count::<Furnished>(&mut app), SEATS_WAITING);
 
         app.world_mut().resource_mut::<WatchStatus>().table = Some(table_of(4));
         app.update();
         app.update();
-        assert_eq!(count::<SeatCushion>(&mut app), 4);
+        assert_eq!(count::<Furnished>(&mut app), 4);
         let floor = Environments::built_in()
             .get("garden")
             .unwrap()
@@ -1578,13 +1670,89 @@ mod tests {
             .floor;
         let mut cushions = app
             .world_mut()
-            .query_filtered::<&Transform, With<SeatCushion>>();
+            .query_filtered::<&Transform, With<Furnished>>();
         assert!(cushions.iter(app.world()).all(|t| t.translation.y == floor));
 
         // The plain table has none.
         app.world_mut().resource_mut::<Chosen>().0 = environment::DEFAULT.into();
         app.update();
         app.update();
-        assert_eq!(count::<SeatCushion>(&mut app), 0);
+        assert_eq!(count::<Furnished>(&mut app), 0);
+    }
+
+    #[test]
+    fn a_board_on_a_pedestal_has_it_and_its_seats_in_place_of_the_table() {
+        let mut app = app("sanctum");
+        app.update();
+        // As if the model had loaded.
+        let mesh = app
+            .world_mut()
+            .resource_mut::<Assets<Mesh>>()
+            .add(Mesh::from(Cuboid::default()));
+        let parts = || {
+            vec![Piece {
+                mesh: mesh.clone(),
+                material: Handle::default(),
+                shadow: true,
+            }]
+        };
+        {
+            let mut built = app.world_mut().resource_mut::<Built>();
+            built.loading = None;
+            (built.cushion, built.pedestal, built.seat) = (parts(), parts(), parts());
+        }
+        let table = app
+            .world_mut()
+            .spawn((TableOnly, Visibility::default()))
+            .id();
+        let camera = app
+            .world_mut()
+            .spawn((
+                Camera3d::default(),
+                GlobalTransform::from_xyz(0.0, 1.4, 1.0),
+            ))
+            .id();
+        app.world_mut().resource_mut::<WatchStatus>().table = Some(table_of(3));
+        app.update();
+        app.update();
+        assert_eq!(count::<Furnished>(&mut app), 3, "cushions");
+        assert_eq!(count::<StoneSeat>(&mut app), 0);
+        let shown = |app: &App, e: Entity| *app.world().get::<Visibility>(e).unwrap();
+        assert_eq!(shown(&app, table), Visibility::Inherited);
+
+        let stand = Stand {
+            slab: Rect::from_center_size(Vec2::ZERO, Vec2::new(1.0, 0.6)),
+            sides: vec![
+                (Vec2::new(0.0, 0.3), 0.0),
+                (Vec2::new(0.5, 0.0), std::f32::consts::FRAC_PI_2),
+            ],
+        };
+        app.insert_resource(BoardStand(Some(stand)));
+        app.update();
+        app.update();
+        assert_eq!(count::<Furnished>(&mut app), 3, "a pedestal and two seats");
+        assert_eq!(count::<StoneSeat>(&mut app), 2);
+        assert_eq!(shown(&app, table), Visibility::Hidden);
+        let hidden = |app: &mut App, eye: Vec3| {
+            app.world_mut()
+                .entity_mut(camera)
+                .insert(GlobalTransform::from_translation(eye));
+            app.update();
+            let mut seats = app
+                .world_mut()
+                .query_filtered::<&Visibility, With<StoneSeat>>();
+            let hidden = |v: &&Visibility| **v == Visibility::Hidden;
+            seats.iter(app.world()).filter(hidden).count()
+        };
+        assert_eq!(hidden(&mut app, Vec3::new(0.0, 1.4, 1.0)), 0);
+        assert_eq!(hidden(&mut app, Vec3::new(0.0, 0.4, 2.2)), 1, "the front's");
+        assert_eq!(hidden(&mut app, Vec3::new(0.0, 1.4, 1.0)), 0, "back again");
+
+        // The board gone, the table is back.
+        app.insert_resource(BoardStand(None));
+        app.update();
+        app.update();
+        assert_eq!(count::<StoneSeat>(&mut app), 0);
+        assert_eq!(shown(&app, table), Visibility::Inherited);
     }
 }

@@ -15,7 +15,7 @@ use bevy::ui_widgets::{Activate, Button, ScrollArea, observe};
 use std::collections::HashMap;
 
 use crate::appearance::Appearances;
-use crate::families::{Badge, Family, families};
+use crate::families::{Badge, Family, families, plain_name};
 use crate::fonts::UiFonts;
 use crate::friends::{FriendAction, Friends};
 use crate::net::api::{GameDef, Gesture, OpenGame, OwnGame};
@@ -1067,13 +1067,13 @@ fn game_button(game: &OpenGame, mine: bool) -> Option<(&'static str, Action)> {
 }
 
 fn own_title(game: &OwnGame) -> String {
-    format!("{}  ·  {}", game.name, game.room_code)
+    format!("{}  ·  {}", plain_name(&game.name), game.room_code)
 }
 
 /// A game's title line, and under it the number of its seats and, in a game being played, the
 /// seat to move by its color (with the seat's dot), or the seats still free in one waiting.
 pub fn describe_game(game: &OpenGame) -> (String, Vec<Said>) {
-    let title = format!("{}  ·  {}", game.name, game.room_code);
+    let title = format!("{}  ·  {}", plain_name(&game.name), game.room_code);
     let seats = format!(
         "{} {}",
         game.seats,
@@ -1898,7 +1898,7 @@ mod tests {
         g.players[1].color = "black".into();
         g.impulse_seat = Some(2);
         let (title, detail) = describe_game(&g);
-        assert_eq!(title, "Hex (7×7)  ·  N5WUVW");
+        assert_eq!(title, "Hex  ·  N5WUVW");
         assert_eq!(words(&detail), "2 seats · Black");
         // The seat to move has its dot before its color.
         assert_eq!(detail[2], Said::Seat(2));

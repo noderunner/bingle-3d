@@ -43,7 +43,8 @@
 //!   outline for each position (a map): the `picture` (a material of this file's), the `size`
 //!   it lies at, the `canvas` its outlines are measured on, and `at.<position id>`, each area's
 //!   `outline` (one polygon or several), where its pieces `stand`, the `room` free round there,
-//!   and a `plate` it is drawn as, if the picture does not show it (`AreasLook`, `areas.rs`);
+//!   and a `plate` it is drawn as, if the picture does not show it, whose material may be a
+//!   picture of the area (`pictured`) (`AreasLook`, `areas.rs`);
 //!   and how far the picture lies `sunk` below the board's top, in a hollow cut as deep; and
 //!   how wide the `line` it draws between two areas is, which a mark round an area of the last
 //!   move is drawn over, as wide (`last_move.rs`);
@@ -348,7 +349,9 @@ use crate::net::api::SeatDef;
 /// - 58: a piece's `sea` (2026-12-21): a client that reads only 57 would refuse the key.
 /// - 59: an action panel icon's `choices` and `menu`, and the panel's `gives` (2026-12-21): a
 ///   client that reads only 58 would refuse the keys.
-pub const FORMAT: u32 = 59;
+/// - 60: an area's `pictured` plate, and the environment's `pedestal` (2026-12-21): a client
+///   that reads only 59 would refuse the keys.
+pub const FORMAT: u32 = 60;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -2610,6 +2613,11 @@ pub struct EnvironmentLook {
     /// game is watched, for a player who has never chosen one (`environment::Own`). Never in place
     /// of the player's own choice; one this client does not have is passed over.
     pub suggests: Option<String>,
+    /// (format 60) Whether the board stands on a pedestal as large as its slab, with a seat at
+    /// each player's side of it, where the place has them (`environment::Pedestal`), and not on
+    /// the place's table: for a game that lays nothing beside its board.
+    #[serde(default)]
+    pub pedestal: bool,
 }
 
 /// How playing a seat is shown: the actions whose selections' positions are always lit (by
@@ -3257,6 +3265,11 @@ pub struct AreaLook {
     /// A material of this file's the area is drawn in, as a thin plate lying on the board:
     /// for an area the picture does not show. Without it only the picture is seen there.
     pub plate: Option<String>,
+    /// (format 60) Whether the plate's material is a picture of the area, laid once over the
+    /// whole of its outline (its box, the far side at the picture's top), and not a stuff laid
+    /// by the metre.
+    #[serde(default)]
+    pub pictured: bool,
 }
 
 impl BoardLook {
@@ -3691,6 +3704,11 @@ fn areas_problems(board: &BoardLook, materials: &BTreeMap<String, MaterialSpec>)
             && !materials.contains_key(name)
         {
             out.push(format!("area {id}: no material {name}"));
+        }
+        if area.pictured && area.plate.is_none() {
+            out.push(format!(
+                "area {id}: a picture of it, but no plate to lay it on"
+            ));
         }
     }
     out
