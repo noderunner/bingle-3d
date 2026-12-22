@@ -701,6 +701,11 @@ impl<T> Fade<T> {
         }
     }
 
+    /// Those that wait and are nothing to show any more go; the one showing is left to be read.
+    fn forget(&mut self, gone: impl Fn(&T) -> bool) {
+        self.queue.retain(|(banner, _)| !gone(banner));
+    }
+
     /// Every banner showing or waiting, and how long it holds.
     fn all_mut(&mut self) -> impl Iterator<Item = (&mut T, &mut f32)> {
         let now = self.now.iter_mut().map(|(b, _, hold)| (b, hold));
@@ -1235,10 +1240,12 @@ fn notice(
     let card = of_game.and_then(|l| l.battle.as_ref()?.banner.as_ref());
     let opened = opened.into_iter().filter(|o| Some(&o.value) != card);
     let opened: Vec<Opened> = opened.collect();
+    let glance = glance(table, look);
+    let owner = glance.owner();
     let says = watcher.look(Sight {
         watch: watch.id(),
         told,
-        glance: glance(table, look),
+        glance,
         quiet: table.again.is_some() || table.state.status != "active",
         turns: turns_at(table),
         moved,
@@ -1291,6 +1298,11 @@ fn notice(
     for s in rest {
         tell(fade, s, table, how);
     }
+    // "Your turn" that waited behind a phase's banner until the player had played it is late.
+    fade.forget(|b| {
+        let own = b.seat.filter(|seat| yours(table, *seat));
+        b.lines.is_empty() && own.is_some() && own != owner
+    });
     // The player is asked something in the turn: its banner goes once read, for it is over what
     // they choose from. To answer is to have read it; what is played after has a banner again.
     if how.confirm
@@ -2567,9 +2579,18 @@ mod tests {
                 "Seat 2 moves a stone from a1 to a2.".to_string()
             ]
         );
+        // The player's turn comes behind a banner still showing, and is played before it is
+        // over: they are not told of it afterwards.
+        moved(watch(&mut app).table.as_mut().unwrap(), 6, 1);
+        app.update();
+        moved(watch(&mut app).table.as_mut().unwrap(), 7, 2);
+        app.update();
+        app.world_mut().resource_mut::<Shown>().fade.step(30.0);
+        app.update();
+        assert!(!words(&mut app).contains(&"Your turn".to_string()));
         // Turned off, it goes at once, and none shows.
         app.world_mut().resource_mut::<BannersOn>().0 = false;
-        moved(watch(&mut app).table.as_mut().unwrap(), 6, 3);
+        moved(watch(&mut app).table.as_mut().unwrap(), 8, 3);
         app.update();
         assert!(!app.world().resource::<BannerShowing>().0);
     }
