@@ -248,7 +248,7 @@ fn across(f: &[f32]) -> Vec<f32> {
 }
 
 /// The picture of a field's distances, sampled smoothly.
-fn field_image(field: &Field) -> Image {
+pub fn field_image(field: &Field) -> Image {
     let mut image = Image::new(
         Extent3d {
             width: field.size[0],

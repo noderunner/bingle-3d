@@ -51,9 +51,25 @@ pub enum Cue {
 }
 
 /// A sound of the look's own, by its file: of something that is no moment every game has (a
-/// badge's piece put on the board or taken off it, `[badges] sounds`).
+/// badge's piece put on the board or taken off it, `[badges] sounds`; a piece rising out of a
+/// sea, its look's `sea`).
 #[derive(Message, Debug, Clone, PartialEq, Eq)]
 pub struct Own(pub String);
+
+/// A sound of the look's own (`Own`), by its file, that is to die away wherever it is: what it
+/// goes with has been cut short.
+#[derive(Message, Debug, Clone, PartialEq, Eq)]
+pub struct Hush(pub String);
+
+/// A sound of the look's own being played: its file, and once it is hushed, how long since.
+#[derive(Component, Debug, Clone, PartialEq)]
+struct Playing {
+    file: String,
+    hushed: Option<f32>,
+}
+
+/// How long a sound hushed takes to die away.
+const HUSH: f32 = 0.9;
 
 impl Cue {
     const ALL: [Cue; 11] = [
@@ -291,10 +307,11 @@ impl Plugin for SoundsPlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<Cue>()
             .add_message::<Own>()
+            .add_message::<Hush>()
             .add_systems(Update, listen.run_if(resource_changed::<WatchStatus>));
         if self.on {
             app.init_resource::<Loaded>()
-                .add_systems(Update, (load, play).chain().after(listen));
+                .add_systems(Update, (load, play, hush).chain().after(listen));
         }
     }
 }
@@ -346,10 +363,15 @@ fn files_of<'a>(watch: &WatchStatus, appearances: &'a Appearances) -> Vec<&'a st
         .as_ref()
         .and_then(|t| appearances.for_game(&t.info.id));
     let own = look.into_iter().flat_map(|l| l.badges.values());
+    let seas = look
+        .into_iter()
+        .flat_map(|l| l.pieces.values())
+        .filter_map(|p| p.sea.as_ref());
     Cue::ALL
         .iter()
         .map(|cue| cue.file(look.map(|l| &l.sounds)))
         .chain(own.flat_map(|b| b.sounds.files().map(String::as_str)))
+        .chain(seas.flat_map(|s| s.sounds.files().map(String::as_str)))
         .collect()
 }
 
@@ -427,9 +449,41 @@ fn play(
         if let Some(handle) = loaded.0.get(file) {
             commands.spawn((
                 Name::new(format!("Sound {file}")),
+                Playing {
+                    file: file.clone(),
+                    hushed: None,
+                },
                 AudioPlayer::new(handle.clone()),
                 PlaybackSettings::DESPAWN,
             ));
+        }
+    }
+}
+
+/// Lets each sound that is hushed die away, and takes it away once it has.
+fn hush(
+    mut commands: Commands,
+    time: Res<Time>,
+    mut hushed: MessageReader<Hush>,
+    mut playing: Query<(Entity, &mut Playing, Option<&mut AudioSink>)>,
+) {
+    for Hush(file) in hushed.read() {
+        for (_, mut sound, _) in &mut playing {
+            if sound.file == *file && sound.hushed.is_none() {
+                sound.hushed = Some(0.0);
+            }
+        }
+    }
+    for (entity, mut sound, sink) in &mut playing {
+        let Some(since) = sound.hushed else {
+            continue;
+        };
+        let since = since + time.delta_secs();
+        sound.hushed = Some(since);
+        if since >= HUSH {
+            commands.entity(entity).despawn();
+        } else if let Some(mut sink) = sink {
+            sink.set_volume(bevy::audio::Volume::Linear(1.0 - since / HUSH));
         }
     }
 }
@@ -444,6 +498,39 @@ mod tests {
             placed: placed.iter().map(|p| p.to_string()).collect(),
             sent,
         }
+    }
+
+    #[test]
+    fn a_sound_hushed_dies_away_and_no_other_does() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .add_message::<Hush>()
+            .add_systems(Update, hush)
+            .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+                std::time::Duration::from_millis(100),
+            ));
+        let [rain, bell] = ["rain.ogg", "bell.ogg"].map(|file| {
+            app.world_mut()
+                .spawn(Playing {
+                    file: file.into(),
+                    hushed: None,
+                })
+                .id()
+        });
+        for _ in 0..20 {
+            app.update();
+        }
+        assert!(app.world().get_entity(rain).is_ok(), "nothing hushed it");
+        app.world_mut().write_message(Hush("rain.ogg".into()));
+        for _ in 0..5 {
+            app.update();
+        }
+        assert!(app.world().get_entity(rain).is_ok(), "not at once");
+        for _ in 0..6 {
+            app.update();
+        }
+        assert!(app.world().get_entity(rain).is_err());
+        assert_eq!(app.world().get::<Playing>(bell).unwrap().hushed, None);
     }
 
     #[test]

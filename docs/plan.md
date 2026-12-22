@@ -3450,6 +3450,34 @@ a piece put on the table or taken off it does:
 - **Only as a move is shown** (`badges::Told`): not as a game is opened or read again, nor while
   an earlier position is looked at, nor on the way back from one.
 
+### A piece rises out of a sea, under a storm (2026-12-21)
+
+A piece called up comes by a portal, great or small. A look may give one a scene of its own
+instead (`[pieces.<id>] sea`, format 58; `sea.rs`), by the actions its `rises` names:
+
+- **What is seen, in 9.8 s.** Clouds gather over the board and it rains; the position's own area
+  floods, from the middle out to its outline, and the water runs high; it domes up, lit from
+  under, and the piece is raised out of it (from 2.4 s, over 2.6 s); at 5.3 s it wakes, lightning
+  coming down behind it; from 6.8 s the sea drains and the storm passes. The piece's `rises` clip
+  is made to these times, which are `sea.rs`'s.
+- **How it is drawn.** The water is a grid over each of the area's polygons, raised by a shader of
+  ours, its shore read from the distance field the ice is drawn by (`ice::field`). The clouds are a
+  box of noise marched through, clear before the piece and never more than a thin veil over the
+  board; beyond the board the rain hangs as a curtain. Rain, spray, what runs off the piece and
+  mist are one mesh whose every quad the shader places from the scene's clock. Nothing is kept
+  from one frame to the next, and nothing is left once it is over.
+- **The room goes dark with it** (`scene::Weather`), and the lightning is a light that casts
+  shadows. The lights go back to exactly what the environment says. It never flashes more than
+  three times in a second.
+- **The camera goes to it** (`follow::attend`), low, whoever called the piece up, and back to where
+  it was; not with *Camera Follows Opponents* off, and not once the player moves it.
+- **The next move waits** until a second after the piece has woken, as `pace` lets it. One played
+  all the same (the player's own) cuts it short: the piece stands where it should at once, and
+  the storm fades in about a second, its sounds with it (`sounds::Hush`).
+- **Its sounds are the look's** (`sounds = { gathers, rises, wakes, ebbs }`); without them it is
+  silent.
+- **With *Still pieces* on there is no sea**: the piece comes by a portal, as any other does.
+
 ### After that
 
 - The rest of a game: clocks, undo and take-back requests, draw offers, replay by itself and analysis;

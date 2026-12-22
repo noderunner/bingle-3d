@@ -243,10 +243,12 @@ impl Passage {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Emergence {
     pub lead: f32,
+    /// How long the piece takes to rise (`EMERGE`, out of a portal).
+    pub takes: f32,
 }
 
 /// How long a piece takes to rise out of a portal it is called up from.
-const EMERGE: f32 = 1.0;
+pub const EMERGE: f32 = 1.0;
 
 impl Emergence {
     /// When it starts rising: once its portal is open.
@@ -256,7 +258,7 @@ impl Emergence {
 
     /// When it is there, risen.
     pub fn risen(&self) -> f32 {
-        self.rise_at() + EMERGE
+        self.rise_at() + self.takes
     }
 
     /// Where the piece is `secs` into it: under until its portal is open, then rising.
@@ -264,7 +266,7 @@ impl Emergence {
         if secs < self.rise_at() {
             Stage::Under
         } else if secs < self.risen() {
-            Stage::Rising(ease((secs - self.rise_at()) / EMERGE))
+            Stage::Rising(ease((secs - self.rise_at()) / self.takes))
         } else {
             Stage::Done
         }
@@ -273,7 +275,7 @@ impl Emergence {
     /// Its portal's time (`opens`, `stays`): open as the piece starts rising, closing once it is
     /// out.
     pub fn portal(&self) -> (f32, f32) {
-        (self.lead, EMERGE)
+        (self.lead, self.takes)
     }
 }
 
@@ -485,7 +487,10 @@ mod tests {
 
     #[test]
     fn a_piece_called_up_rises_once_its_portal_is_open_and_the_portal_closes_behind_it() {
-        let e = Emergence { lead: 0.4 };
+        let e = Emergence {
+            lead: 0.4,
+            takes: EMERGE,
+        };
         let (opens, stays) = e.portal();
         let portal = Portal::new(round(0.01), opens, stays);
         assert_eq!(e.stage(0.0), Stage::Under);
