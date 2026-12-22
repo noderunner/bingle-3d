@@ -228,6 +228,9 @@ pub struct Turn {
     /// own to click. Only what every selection begins with and the player still chooses after
     /// (a click on where, or which of several) is taken: nothing is made without them.
     pub choose_alone: bool,
+    /// The first choices of the selections that are sent as soon as they make a whole move (the
+    /// game's look's `[play] at_once`).
+    pub at_once: Vec<String>,
 }
 
 /// A piece of the seat's own the move being built offers up (`Turn::offered`): where it
@@ -265,6 +268,7 @@ impl Turn {
             keep: Vec::new(),
             gives: Vec::new(),
             choose_alone: false,
+            at_once: Vec::new(),
         }
     }
 
@@ -1047,7 +1051,7 @@ impl Turn {
         self.may_end = selections.may_end && !selections.made.is_empty();
         if selections.complete {
             self.stage = Stage::Ready;
-            let sends = std::mem::take(&mut self.sends);
+            let sends = std::mem::take(&mut self.sends) || self.sent_at_once();
             return if self.clicks_only || ends || sends {
                 Outcome::Submit
             } else {
@@ -1065,6 +1069,14 @@ impl Turn {
         self.stage = Stage::Choosing;
         self.start_selection();
         self.settle()
+    }
+
+    /// Whether the last selection made is one the look says is sent as it completes the move.
+    fn sent_at_once(&self) -> bool {
+        self.made
+            .last()
+            .and_then(|s| s.gestures.first())
+            .is_some_and(|g| self.at_once.contains(&g.value))
     }
 
     /// The server could not answer.
@@ -1090,6 +1102,7 @@ impl Turn {
             keep: self.keep.clone(),
             gives: self.gives.clone(),
             choose_alone: self.choose_alone,
+            at_once: self.at_once.clone(),
             ..Turn::new(self.asked_at)
         }
     }
@@ -2000,12 +2013,12 @@ pub(crate) fn start_turn(
             });
             turn.submit = panel.map(|p| p.submit.clone()).unwrap_or_default();
             // Every selection the player's own to make, where the look says so.
-            turn.choose_alone = watch.table.as_ref().is_some_and(|t| {
-                appearances
-                    .as_ref()
-                    .and_then(|a| a.for_game(&t.info.id))
-                    .is_some_and(|look| look.play.choose_alone)
-            });
+            let play = watch
+                .table
+                .as_ref()
+                .and_then(|t| Some(&appearances.as_ref()?.for_game(&t.info.id)?.play));
+            turn.choose_alone = play.is_some_and(|p| p.choose_alone);
+            turn.at_once = play.map(|p| p.at_once.clone()).unwrap_or_default();
             turn.keep = panel
                 .and_then(|p| p.offer.as_ref())
                 .map(|o| o.take.clone())
@@ -3923,6 +3936,34 @@ mod tests {
         );
         assert_eq!(t.answered(complete(2)), Outcome::Changed);
         assert_eq!(t.stage, Stage::Ready);
+    }
+
+    #[test]
+    fn a_selection_the_look_sends_at_once_goes_as_it_completes_the_move_and_no_other() {
+        let either = || {
+            vec![
+                sel(
+                    "flood@a1",
+                    Some("a1"),
+                    &[("action", "flood"), ("pos", "a1")],
+                ),
+                sel("dig@b2", Some("b2"), &[("action", "dig"), ("pos", "b2")]),
+            ]
+        };
+        let made = |action: &str, at: &str, then: Selections| {
+            let mut t = Turn::new(1);
+            t.at_once = vec!["flood".into()];
+            // Kept as the turn is begun again.
+            let mut t = t.afresh();
+            t.answered(answer(1, either()));
+            t.gesture(&g("action", action));
+            assert_eq!(t.gesture(&g("pos", at)), Outcome::Ask);
+            t.answered(then)
+        };
+        assert_eq!(made("flood", "a1", complete(1)), Outcome::Submit);
+        assert_eq!(made("dig", "b2", complete(1)), Outcome::Changed);
+        // More of the move is still to be chosen: it waits for that.
+        assert_eq!(made("flood", "a1", answer(1, either())), Outcome::Changed);
     }
 
     #[test]

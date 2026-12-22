@@ -2,7 +2,7 @@
 //! (format 54): **frost along the inside of an area's edges** where the ice may come (the look's
 //! `areas`), the rest of the area clear, and **the whole of an area ice** while the view marks it
 //! with the look's badge, the ice creeping in from its edges to its middle as it comes (and
-//! back out to its rim, should it go). Which areas are iced over is the server's; how ice looks
+//! back out to its rim, should it go), heard as a move brings it (`sound`). Which areas are iced over is the server's; how ice looks
 //! is this client's (Bingle's ADR 0124), and nothing here names a game.
 //!
 //! Each polygon of such an area has a sheet of its own lying just over what the area shows (the
@@ -26,10 +26,12 @@ use bevy::render::render_resource::{AsBindGroup, Extent3d, TextureDimension, Tex
 use bevy::shader::ShaderRef;
 
 use crate::appearance::{Appearances, AreaIce, AreasLook};
+use crate::badges::Told;
 use crate::board::{Footing, PICTURE_LIFT};
 use crate::highlight::{Outline, Trace};
 use crate::net::WatchStatus;
 use crate::play::Spot;
+use crate::sounds::Own;
 
 /// Where the shader is loaded from: compiled in, as every file the scene uses is.
 const SHADER: &str = "shaders/ice.wesl";
@@ -329,6 +331,7 @@ fn show(
     areas: Query<(Entity, &Spot, &Outline, &ChildOf)>,
     mut sheets: Query<&mut Sheet>,
     mut iced: ResMut<Iced>,
+    (mut told, mut heard): (Local<Told>, MessageWriter<Own>),
     mut meshes: ResMut<Assets<Mesh>>,
     mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<IceMaterial>>,
@@ -351,6 +354,11 @@ fn show(
     else {
         return;
     };
+    // Heard where a move brings it, once however many areas it comes to; not as the table is read,
+    // nor while an earlier position is shown.
+    let seq = table.played.as_ref().filter(|_| table.again.is_none());
+    let played = told.just_played(&table.room_code, seq.map(|(seq, _)| *seq));
+    let mut comes = false;
     let badges = table.state.state.badges();
     let iced_over = |spot: &str| badges.get(spot).is_some_and(|b| b.contains(&ice.badge));
     let rim = ice.rim_metres(scale);
@@ -371,6 +379,7 @@ fn show(
             if let Ok(mut s) = sheets.get_mut(*sheet)
                 && s.to != to
             {
+                comes |= covered;
                 s.towards(to, now);
             }
             continue;
@@ -390,6 +399,7 @@ fn show(
         let mesh = mesh.with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
         // On the board as built, as the position has it; after, creeping from frost alone.
         let start = if first || !covered { to } else { 0.0 };
+        comes |= covered && !first;
         let material = materials.add(IceMaterial {
             base: StandardMaterial {
                 base_color: Color::WHITE,
@@ -423,6 +433,9 @@ fn show(
             .id();
         iced.sheets.insert(area, (sheet, material));
     }
+    if played && comes {
+        heard.write_batch(ice.sound.clone().map(Own));
+    }
     iced.sheets.retain(|area, (sheet, _)| {
         let keep = kept.contains(area);
         if !keep && let Ok(mut e) = commands.get_entity(*sheet) {
@@ -437,6 +450,7 @@ fn show(
 pub fn draw_in_test(app: &mut App) {
     app.init_asset::<IceMaterial>()
         .init_resource::<Iced>()
+        .add_message::<Own>()
         .add_systems(Update, (show, creep).chain());
 }
 
