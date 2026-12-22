@@ -17,6 +17,7 @@ mod badges;
 mod bag_tray;
 mod banners;
 mod battle;
+mod blizzard;
 mod board;
 mod bowls;
 mod browser;
@@ -447,7 +448,11 @@ fn main() -> AppExit {
                 arcs::ArcsPlugin,
                 (last_move::LastMovePlugin, travel::TravelPlugin),
                 counts::CountsPlugin,
-                (portal::PortalPlugin, sea::SeaPlugin),
+                (
+                    portal::PortalPlugin,
+                    sea::SeaPlugin,
+                    blizzard::BlizzardPlugin,
+                ),
                 (
                     toon::ToonPlugin,
                     flame::FlamePlugin,

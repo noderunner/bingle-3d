@@ -367,11 +367,16 @@ fn files_of<'a>(watch: &WatchStatus, appearances: &'a Appearances) -> Vec<&'a st
         .into_iter()
         .flat_map(|l| l.pieces.values())
         .filter_map(|p| p.sea.as_ref());
+    let snows = look
+        .into_iter()
+        .flat_map(|l| l.pieces.values())
+        .filter_map(|p| p.blizzard.as_ref());
     Cue::ALL
         .iter()
         .map(|cue| cue.file(look.map(|l| &l.sounds)))
         .chain(own.flat_map(|b| b.sounds.files().map(String::as_str)))
         .chain(seas.flat_map(|s| s.sounds.files().map(String::as_str)))
+        .chain(snows.flat_map(|s| s.sounds.files().map(String::as_str)))
         .collect()
 }
 

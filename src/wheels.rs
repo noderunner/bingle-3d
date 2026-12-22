@@ -32,6 +32,7 @@ use std::f32::consts::{PI, TAU};
 use bevy::prelude::*;
 
 use crate::appearance::{Appearances, EmblemsLook, MOST_WHEELS, Way, WheelsLook};
+use crate::banners::PhaseTold;
 use crate::browser::colors;
 use crate::moment::Waits;
 use crate::net::api::{GameInfo, Gesture, Position};
@@ -45,6 +46,7 @@ pub struct WheelsPlugin;
 impl Plugin for WheelsPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Shown>()
+            .init_resource::<Coming>()
             .init_resource::<Dismissed>()
             .init_resource::<WatchStatus>()
             .add_systems(
@@ -209,6 +211,11 @@ pub fn fit(seats: usize, radius: f32, width: f32) -> f32 {
 #[derive(Resource, Debug, Default, PartialEq)]
 pub struct Shown(pub Vec<Wheel>);
 
+/// There are wheels to be shown once what is on the table has been seen: until then the choice is
+/// offered nowhere else either (`action_panel.rs`), or it would stand there and be gone.
+#[derive(Resource, Debug, Default, PartialEq)]
+pub struct Coming(pub bool);
+
 /// The player has taken this turn's wheels away, to look at the table.
 #[derive(Resource, Debug, Default, PartialEq, Eq)]
 struct Dismissed(bool);
@@ -242,15 +249,16 @@ fn heed(
 fn follow(
     watching: Res<WatchStatus>,
     appearances: Option<Res<Appearances>>,
-    waits: Waits,
+    (waits, phase): (Waits, Option<Res<PhaseTold>>),
     mut dismissed: ResMut<Dismissed>,
-    mut shown: ResMut<Shown>,
+    (mut shown, mut coming): (ResMut<Shown>, ResMut<Coming>),
     mut open: ResMut<Open>,
 ) {
-    // Not before the move shown last has been seen.
-    let waits = waits.now().spread_waits();
+    // Not before the move shown last has been seen, and the phase it brought read of: its banner
+    // is over what the wheels would be laid on.
+    let waits = waits.now().spread_waits() || phase.is_some_and(|p| p.0);
     let now = (|| {
-        let table = watching.table.as_ref().filter(|t| t.to_play() && !waits)?;
+        let table = watching.table.as_ref().filter(|t| t.to_play())?;
         let look = appearances.as_ref()?.for_game(&table.info.id)?;
         let turn = watching.turn.as_ref()?;
         Some(read(
@@ -266,6 +274,8 @@ fn follow(
         dismissed.0 = false;
     }
     let now = if dismissed.0 { Vec::new() } else { now };
+    coming.set_if_neq(Coming(waits && !now.is_empty()));
+    let now = if waits { Vec::new() } else { now };
     if shown.0 != now {
         shown.0 = now;
     }
@@ -656,6 +666,20 @@ mod tests {
         app.update();
         assert_eq!(shown(&mut app), (Display::None, 0));
         assert!(app.world().resource::<Shown>().0.is_empty());
+    }
+
+    #[test]
+    fn the_wheels_wait_for_a_phases_banner_and_are_known_to_be_coming() {
+        let mut app = app();
+        app.insert_resource(PhaseTold(true));
+        *app.world_mut().resource_mut::<WatchStatus>() = watching(both());
+        app.update();
+        assert_eq!(shown(&mut app), (Display::None, 0));
+        assert_eq!(*app.world().resource::<Coming>(), Coming(true));
+        app.insert_resource(PhaseTold(false));
+        app.update();
+        assert_eq!(shown(&mut app), (Display::Flex, 2));
+        assert_eq!(*app.world().resource::<Coming>(), Coming(false));
     }
 
     #[test]

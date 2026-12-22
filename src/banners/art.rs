@@ -22,9 +22,9 @@ use bevy::shader::ShaderRef;
 use bevy::ui_render::prelude::{MaterialNode, UiMaterial, UiMaterialPlugin};
 
 use super::nouns::{self, Nouns, Run, Tone};
-use super::{Banner, Deed, Faded, Within, asked_words, ease, ok_button};
+use super::{Banner, Deed, Faded, Within, asked_words, ok_button};
 use crate::action_panel::Pictures;
-use crate::appearance::{Appearance, BannerArt, Face};
+use crate::appearance::{Appearance, BannerArt, Face, SceneLook};
 use crate::fonts::UiFonts;
 use crate::panel_art::{BONE, GOLD, INK, made_light_color};
 use crate::status_board::{EMBLEM, GLOW};
@@ -75,6 +75,7 @@ pub struct ArtPlugin;
 
 const LIMB: &str = "shaders/banner_limb.wesl";
 const GROUND: &str = "shaders/banner_ground.wesl";
+const SCENE: &str = "shaders/banner_scene.wesl";
 
 impl Plugin for ArtPlugin {
     fn build(&self, app: &mut App) {
@@ -84,12 +85,14 @@ impl Plugin for ArtPlugin {
         for (name, bytes) in [
             (LIMB, include_bytes!("limb.wesl").as_slice()),
             (GROUND, include_bytes!("ground.wesl").as_slice()),
+            (SCENE, include_bytes!("scene.wesl").as_slice()),
         ] {
             files.insert_asset(std::path::PathBuf::new(), std::path::Path::new(name), bytes);
         }
         app.add_plugins((
             UiMaterialPlugin::<Limb>::default(),
             UiMaterialPlugin::<Ground>::default(),
+            UiMaterialPlugin::<Scene>::default(),
         ));
     }
 }
@@ -133,6 +136,34 @@ pub struct GroundUniform {
 impl UiMaterial for Ground {
     fn fragment_shader() -> ShaderRef {
         ShaderRef::Path(crate::assets::path(GROUND).into())
+    }
+}
+
+/// A phase's scene (`BannerArt::scenes`): a picture and the lights that move over it
+/// (`scene.wesl`).
+#[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
+pub struct Scene {
+    #[uniform(0)]
+    pub scene: SceneUniform,
+    #[texture(1)]
+    #[sampler(2)]
+    pub picture: Handle<Image>,
+    #[texture(3)]
+    #[sampler(4)]
+    pub lights: Handle<Image>,
+}
+
+#[derive(ShaderType, Debug, Clone, Copy, PartialEq)]
+pub struct SceneUniform {
+    /// What its lights shine in, linear.
+    pub light: Vec4,
+    /// How far it has come (0 to 1), how shown it is (0 to 1), and whether it has lights.
+    pub motion: Vec4,
+}
+
+impl UiMaterial for Scene {
+    fn fragment_shader() -> ShaderRef {
+        ShaderRef::Path(crate::assets::path(SCENE).into())
     }
 }
 
@@ -256,6 +287,7 @@ pub(super) struct Kit<'a> {
     pub pictures: &'a mut Pictures,
     pub limbs: Option<&'a mut Assets<Limb>>,
     pub grounds: Option<&'a mut Assets<Ground>>,
+    pub scenes: Option<&'a mut Assets<Scene>>,
     pub nouns: &'a Nouns,
     pub paint: &'a dyn Fn(u32) -> Color,
     /// The icon of each of the banner's lines, where it has one.
@@ -292,9 +324,13 @@ pub(super) fn draw(root: &mut ChildSpawnerCommands, kit: &mut Kit, banner: &Bann
     let s = kit.s;
     let paint = kit.paint_of(banner);
     let [border_width, border_height] = kit.art.border_size;
-    let line = kit.art.border_line * s;
     let width = border_width * s;
-    let ring = kit.art.medallion_size * s;
+    let scene = banner.phase.as_ref().and_then(|p| kit.art.scenes.get(p));
+    // A scene has its line where its foot meets the words, and no emblem.
+    let (line, ring) = match scene {
+        Some(scene) => (scene.line * s, 0.0),
+        None => (kit.art.border_line * s, kit.art.medallion_size * s),
+    };
     root.spawn((
         Name::new("Banner"),
         Node {
@@ -314,8 +350,13 @@ pub(super) fn draw(root: &mut ChildSpawnerCommands, kit: &mut Kit, banner: &Bann
     ))
     .with_children(|b| {
         ground(b, kit, paint, line);
-        border(b, kit, paint, vec2(width, border_height * s));
-        medallion(b, kit, banner, paint, ring);
+        match scene {
+            Some(look) => scenery(b, kit, look, paint, width),
+            None => {
+                border(b, kit, paint, vec2(width, border_height * s));
+                medallion(b, kit, banner, paint, ring);
+            }
+        }
         words(b, kit, banner, paint);
     });
 }
@@ -392,6 +433,50 @@ fn border(b: &mut ChildSpawnerCommands, kit: &mut Kit, paint: Color, size: Vec2)
         Faded::default(),
         Pickable::IGNORE,
     ));
+}
+
+/// A phase's scene along the top, in the middle of a banner `width` wide.
+fn scenery(
+    b: &mut ChildSpawnerCommands,
+    kit: &mut Kit,
+    look: &SceneLook,
+    paint: Color,
+    width: f32,
+) {
+    let size = Vec2::from(look.size) * kit.s;
+    let place = Node {
+        position_type: PositionType::Absolute,
+        left: px((width - size.x) / 2.0),
+        top: px(0),
+        width: px(size.x),
+        height: px(size.y),
+        ..default()
+    };
+    let picture = kit.picture(&look.picture);
+    let lights = look.lights.as_deref().map(|file| kit.picture(file));
+    match kit.scenes.as_deref_mut() {
+        Some(scenes) => {
+            let light = made_light_color(paint).to_linear();
+            let scene = scenes.add(Scene {
+                scene: SceneUniform {
+                    light: light.to_vec4(),
+                    motion: Vec4::new(0.0, 0.0, f32::from(lights.is_some()), 0.0),
+                },
+                lights: lights.unwrap_or_else(|| picture.clone()),
+                picture,
+            });
+            b.spawn((place, MaterialNode(scene), Pickable::IGNORE));
+        }
+        // Nothing draws it (a test): the picture alone.
+        None => {
+            b.spawn((
+                place,
+                ImageNode::new(picture),
+                Faded::default(),
+                Pickable::IGNORE,
+            ));
+        }
+    }
 }
 
 /// The seat's emblem, or the phase's, in the status board's medallion, over the border's middle.
@@ -843,7 +928,16 @@ pub(super) fn warm(
     picture: Handle<Image>,
     limbs: &mut Assets<Limb>,
     grounds: &mut Assets<Ground>,
+    scenes: &mut Assets<Scene>,
 ) {
+    let scene = Scene {
+        scene: SceneUniform {
+            light: Vec4::ZERO,
+            motion: Vec4::ZERO,
+        },
+        picture: picture.clone(),
+        lights: picture.clone(),
+    };
     let small = Node {
         position_type: PositionType::Absolute,
         width: px(2),
@@ -872,6 +966,13 @@ pub(super) fn warm(
         Pickable::IGNORE,
     ));
     commands.spawn((
+        Name::new("Warm scene"),
+        Warm::Banners,
+        small.clone(),
+        MaterialNode(scenes.add(scene)),
+        Pickable::IGNORE,
+    ));
+    commands.spawn((
         Name::new("Warm ground"),
         Warm::Banners,
         small,
@@ -880,30 +981,18 @@ pub(super) fn warm(
     ));
 }
 
-/// Moves the border and the dark of the banner showing: how far out they have come (`reach`),
-/// and how shown they are (`alpha`).
-pub(super) fn move_art(
-    reach: f32,
-    alpha: f32,
-    borders: &Drawn<Limb>,
-    limbs: Option<&mut Assets<Limb>>,
-    darks: &Drawn<Ground>,
-    grounds: Option<&mut Assets<Ground>>,
+/// Changes the material of each node of one of the art's shaders, where there are renderers.
+pub(super) fn paint<M: UiMaterial>(
+    nodes: &Drawn<M>,
+    all: Option<&mut Assets<M>>,
+    change: impl Fn(&mut M),
 ) {
-    if let Some(limbs) = limbs {
-        for node in borders {
-            if let Some(mut limb) = limbs.get_mut(&node.0) {
-                limb.limb.motion.x = reach;
-                limb.limb.motion.y = alpha;
-            }
-        }
-    }
-    if let Some(grounds) = grounds {
-        for node in darks {
-            if let Some(mut ground) = grounds.get_mut(&node.0) {
-                ground.ground.shape.z = ease(reach);
-                ground.ground.shape.w = alpha;
-            }
+    let Some(all) = all else {
+        return;
+    };
+    for node in nodes {
+        if let Some(mut material) = all.get_mut(&node.0) {
+            change(&mut material);
         }
     }
 }

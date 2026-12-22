@@ -1,4 +1,5 @@
-//! A piece that rises out of a sea, under a storm, for a piece whose look says `sea` (format 58),
+//! A piece that rises out of a sea, under a storm (or awakens in a blizzard, which `blizzard.rs`
+//! draws and this module tells the time of: [`Element`]), for a piece whose look says `sea` (format 58),
 //! in place of the portal the others its look says it `rises` by come out of (`portal.rs`):
 //! storm clouds gather over the board, the room darkens and rain falls; the area it is called up
 //! in floods from its middle out to its outline, and the water is wild; the piece is raised out
@@ -44,7 +45,8 @@ use bevy::render::render_resource::{
 };
 use bevy::shader::ShaderRef;
 
-use crate::appearance::SeaLook;
+use crate::appearance::{BlizzardLook, SeaLook};
+use crate::blizzard;
 use crate::board::BoardOutline;
 use crate::camera::OrbitCamera;
 use crate::environment::{Chosen, Environments};
@@ -76,20 +78,20 @@ pub const LENGTH: f32 = 9.8;
 /// the last of the storm is on its way out.
 const HOLDS: f32 = LENGTH - 0.8;
 /// How long it takes to be gone when another move cuts it short.
-const CUT: f32 = 1.1;
+pub const CUT: f32 = 1.1;
 
 /// Something that comes, stays and goes: when it starts to come, is all there, starts to go and
 /// is gone.
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct Swell(f32, f32, f32, f32);
+pub struct Swell(pub f32, pub f32, pub f32, pub f32);
 
-fn smooth(from: f32, to: f32, at: f32) -> f32 {
+pub fn smooth(from: f32, to: f32, at: f32) -> f32 {
     let f = ((at - from) / (to - from)).clamp(0.0, 1.0);
     f * f * (3.0 - 2.0 * f)
 }
 
 impl Swell {
-    fn at(self, secs: f32) -> f32 {
+    pub fn at(self, secs: f32) -> f32 {
         smooth(self.0, self.1, secs) * (1.0 - smooth(self.2, self.3, secs))
     }
 }
@@ -231,7 +233,53 @@ fn strikes(secs: f32) -> Option<(&'static Strike, f32)> {
 
 // --- What ------------------------------------------------------------------------------------
 
-/// A piece being raised out of a sea: spawned on the board's root where the piece is to stand
+/// What a piece awakens in, as its look says: a sea under a storm (this module's), or a blizzard
+/// (`blizzard.rs`).
+#[derive(Debug, Clone)]
+pub enum Element {
+    Sea(SeaLook),
+    Blizzard(BlizzardLook),
+}
+
+impl Element {
+    /// When the piece starts to be raised, and how long that takes.
+    pub fn raises(&self) -> (f32, f32) {
+        match self {
+            Element::Sea(_) => (RISE_AT, RISE),
+            Element::Blizzard(_) => (blizzard::RISE_AT, blizzard::RISE),
+        }
+    }
+
+    /// When it starts to go, how long all but the last of it is waited for, and how long the
+    /// whole lasts.
+    fn passes(&self) -> (f32, f32, f32) {
+        match self {
+            Element::Sea(_) => (EBBS, HOLDS, LENGTH),
+            Element::Blizzard(_) => (blizzard::CLEARS, blizzard::HOLDS, blizzard::LENGTH),
+        }
+    }
+
+    /// Its look's sounds, each when it is played.
+    fn sounds(&self) -> Vec<(f32, Option<&String>)> {
+        match self {
+            Element::Sea(look) => {
+                let s = &look.sounds;
+                vec![
+                    (0.0, s.gathers.as_ref()),
+                    (RISE_AT, s.rises.as_ref()),
+                    (WAKES, s.wakes.as_ref()),
+                    (EBBS, s.ebbs.as_ref()),
+                ]
+            }
+            Element::Blizzard(look) => vec![
+                (0.0, look.sounds.gathers.as_ref()),
+                (blizzard::LAUGHS, look.sounds.laughs.as_ref()),
+            ],
+        }
+    }
+}
+
+/// A piece awakening, out of a sea or in a blizzard: spawned on the board's root where the piece is to stand
 /// (its `Transform`, on the surface), and gone once the storm has passed.
 #[derive(Component, Debug, Clone)]
 pub struct Rising {
@@ -241,7 +289,9 @@ pub struct Rising {
     /// How far the piece reaches from its middle, and how tall it is, as drawn (metres).
     pub reach: f32,
     pub tall: f32,
-    pub look: SeaLook,
+    pub element: Element,
+    /// Where its eyes are, from its foot, for a blizzard that shows them first.
+    pub eyes: Vec<Vec3>,
     /// The moves played when it began: another cuts it short.
     pub seq: u64,
     pub secs: f32,
@@ -251,12 +301,13 @@ pub struct Rising {
 }
 
 impl Rising {
-    pub fn new(cell: String, reach: f32, tall: f32, look: SeaLook, seq: u64) -> Rising {
+    pub fn new(cell: String, reach: f32, tall: f32, element: Element, seq: u64) -> Rising {
         Rising {
             cell,
             reach,
             tall,
-            look,
+            element,
+            eyes: Vec::new(),
             seq,
             secs: 0.0,
             cut: None,
@@ -264,15 +315,12 @@ impl Rising {
         }
     }
 
-    /// Its look's sounds, each when it is played.
-    fn sounds(&self) -> [(f32, Option<&String>); 4] {
-        let s = &self.look.sounds;
-        [
-            (0.0, s.gathers.as_ref()),
-            (RISE_AT, s.rises.as_ref()),
-            (WAKES, s.wakes.as_ref()),
-            (EBBS, s.ebbs.as_ref()),
-        ]
+    /// With its eyes there, from its foot.
+    pub fn with_eyes(self, eyes: impl Iterator<Item = Vec3>) -> Rising {
+        Rising {
+            eyes: eyes.collect(),
+            ..self
+        }
     }
 
     fn levels(&self) -> Levels {
@@ -281,30 +329,40 @@ impl Rising {
 
     /// Whether the scene is still to be waited for.
     pub fn sleeps(&self) -> bool {
-        self.cut.is_none() && self.secs < HOLDS
+        self.cut.is_none() && self.secs < self.element.passes().1
     }
 
-    /// Whether the scene is still to be looked at: until the sea is well on its way out.
+    /// Whether the scene is still to be looked at: until the sea is well on its way out, or the
+    /// piece has stood for a moment clear of the snow.
     pub fn plays(&self) -> bool {
-        self.cut.is_none() && self.secs < EBBS + 0.9
+        self.cut.is_none()
+            && self.secs
+                < match self.element {
+                    Element::Sea(_) => EBBS + 0.9,
+                    Element::Blizzard(_) => blizzard::PLAYS,
+                }
     }
 
     /// Where the scene is best seen from, for a camera carried to what others play
     /// (`follow.rs`): low, so that what rises stands against the storm, from the side `yaw`
     /// looks from, `foot` being where it stands.
     pub fn seen_from(&self, foot: Vec3, yaw: f32) -> OrbitCamera {
+        // How far up it, and from how far off: nearer in a blizzard, for its eyes.
+        let (up, tall, reach, least) = match self.element {
+            Element::Sea(_) => (0.95, 3.1, 4.6, OrbitCamera::MIN_RADIUS),
+            Element::Blizzard(_) => (0.72, 2.1, 2.9, 0.12),
+        };
         OrbitCamera {
-            focus: foot + Vec3::Y * self.tall * 0.95,
-            radius: (self.tall * 3.1)
-                .max(self.reach * 4.6)
-                .clamp(OrbitCamera::MIN_RADIUS, 1.2),
+            focus: foot + Vec3::Y * self.tall * up,
+            radius: (self.tall * tall).max(self.reach * reach).clamp(least, 1.2),
             yaw,
             pitch: 0.21,
         }
     }
 
     fn over(&self) -> bool {
-        self.secs >= self.cut.map_or(LENGTH, |cut| (cut + CUT).min(LENGTH))
+        let length = self.element.passes().2;
+        self.secs >= self.cut.map_or(length, |cut| (cut + CUT).min(length))
     }
 }
 
@@ -464,7 +522,7 @@ impl Material for StormMaterial {
 // --- Shapes ----------------------------------------------------------------------------------
 
 /// A number from 0 to 1 of a whole number's own, the same every time.
-fn chance(n: u32) -> f32 {
+pub fn chance(n: u32) -> f32 {
     let mut x = n.wrapping_mul(0x9E37_79B9) ^ 0x5bd1_e995;
     x ^= x >> 15;
     x = x.wrapping_mul(0x85EB_CA6B);
@@ -618,13 +676,18 @@ const DROPS: [u32; 6] = [2600, 700, 620, 260, 420, 34];
 /// Their mesh: each quad's four corners alike but for which corner each is, with four numbers of
 /// the quad's own, from which the shader places it.
 fn drops() -> Mesh {
-    let count: u32 = DROPS.iter().sum();
+    quads(&DROPS)
+}
+
+/// So many quads of each kind, as `drops` has them.
+pub fn quads(kinds_of: &[u32]) -> Mesh {
+    let count: u32 = kinds_of.iter().sum();
     let mut own = Vec::with_capacity(4 * count as usize);
     let mut corners = Vec::with_capacity(own.capacity());
     let mut kinds = Vec::with_capacity(own.capacity());
     let mut indices = Vec::with_capacity(6 * count as usize);
     let mut n = 0;
-    for (kind, many) in DROPS.iter().enumerate() {
+    for (kind, many) in kinds_of.iter().enumerate() {
         for _ in 0..*many {
             let numbers = [0, 1, 2].map(|i| chance(4 * n + i));
             let first = 4 * n;
@@ -740,8 +803,8 @@ const UNSEEN: f32 = 1e-4;
 
 /// What every storm is drawn with, made as the client starts.
 #[derive(Resource)]
-struct Shared {
-    noise: Handle<Image>,
+pub struct Shared {
+    pub noise: Handle<Image>,
     drops: Handle<Mesh>,
 }
 
@@ -761,16 +824,16 @@ enum Part {
 /// How the storm's box lies about the piece's foot: its middle (x, z) from there, half its size,
 /// how high its underside and its top are, and half the board's size.
 #[derive(Component, Debug, Clone, Copy, PartialEq)]
-struct Spread {
-    middle: Vec2,
-    half: Vec2,
+pub struct Spread {
+    pub middle: Vec2,
+    pub half: Vec2,
     deck: (f32, f32),
-    board: Vec2,
+    pub board: Vec2,
 }
 
 impl Spread {
     /// Over a board of this outline (on the table), for a piece so tall at `foot`.
-    fn over(outline: &[Vec2], foot: Vec2, tall: f32) -> Spread {
+    pub fn over(outline: &[Vec2], foot: Vec2, tall: f32) -> Spread {
         let (lo, hi) = outline
             .iter()
             .fold((foot - 0.1, foot + 0.1), |(lo, hi), p| {
@@ -807,7 +870,7 @@ fn make_shared(
     });
 }
 
-fn linear(srgb: [f32; 3]) -> Vec3 {
+pub fn linear(srgb: [f32; 3]) -> Vec3 {
     let c = Color::srgb(srgb[0], srgb[1], srgb[2]).to_linear();
     Vec3::new(c.red, c.green, c.blue)
 }
@@ -838,6 +901,9 @@ fn gather(
         return;
     };
     for (entity, rising, foot, parent) in &begun {
+        let Element::Sea(look) = &rising.element else {
+            continue;
+        };
         let middle = foot.translation.xz();
         let spread = Spread::over(&outline.0, middle, rising.tall);
         commands.entity(entity).insert(spread);
@@ -861,8 +927,8 @@ fn gather(
             let still = stands(rising.tall, field.deepest);
             water = water.max(still);
             let farthest = polygon.iter().map(|p| p.length()).fold(0.0, f32::max);
-            let deep = linear(rising.look.water.unwrap_or(DEEP));
-            let glow = linear(rising.look.glow.unwrap_or(UNDER));
+            let deep = linear(look.water.unwrap_or(DEEP));
+            let glow = linear(look.glow.unwrap_or(UNDER));
             let material = makers.seas.add(SeaMaterial {
                 base: StandardMaterial {
                     base_color: Color::WHITE,
@@ -984,7 +1050,7 @@ fn gather(
             .and_then(|(all, one)| all.chosen(one))
             .map_or(0.0, |room| room.key_light().illuminance);
         let away = (rising.reach * 2.0).max(rising.tall * 0.6);
-        let color = rising.look.glow.unwrap_or(UNDER);
+        let color = look.glow.unwrap_or(UNDER);
         for i in 0..SHINE_FROM {
             let way = TAU * (i as f32 + 0.75) / SHINE_FROM as f32;
             commands.spawn((
@@ -1025,10 +1091,15 @@ fn pass(
     let mut left: f32 = 0.0;
     for (entity, mut rising, spread) in &mut storms {
         rising.secs += time.delta_secs();
-        if rising.cut.is_none() && Some(rising.seq) != seq && rising.secs < EBBS {
+        if rising.cut.is_none()
+            && Some(rising.seq) != seq
+            && rising.secs < rising.element.passes().0
+        {
             rising.cut = Some(rising.secs);
-            for file in rising.look.sounds.files() {
-                hushed.write(Hush(file.clone()));
+            for (_, file) in rising.element.sounds() {
+                if let Some(file) = file {
+                    hushed.write(Hush(file.clone()));
+                }
             }
         }
         if rising.over() {
@@ -1036,6 +1107,7 @@ fn pass(
             continue;
         }
         let due: Vec<(f32, Option<String>)> = rising
+            .element
             .sounds()
             .into_iter()
             .map(|(at, file)| (at, file.cloned()))
@@ -1050,7 +1122,13 @@ fn pass(
             rising.told += 1;
         }
         if rising.cut.is_none() {
-            left = left.max(HOLDS - rising.secs);
+            left = left.max(rising.element.passes().1 - rising.secs);
+        }
+        if let Element::Blizzard(_) = rising.element {
+            now.dark = now
+                .dark
+                .max(blizzard::Snow::at(rising.secs, rising.cut).dark);
+            continue;
         }
         let levels = rising.levels();
         now.dark = now.dark.max(levels.dark);

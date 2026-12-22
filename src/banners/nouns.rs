@@ -264,6 +264,12 @@ pub fn is_heading(line: &str) -> bool {
     line.chars().count() > 2 && line.starts_with(dash) && line.ends_with(dash)
 }
 
+/// What a heading says within its dashes, where a line is one.
+pub fn heading(line: &str) -> Option<&str> {
+    let dash = |c: char| c == '\u{2014}' || c == '\u{2013}' || c.is_whitespace();
+    is_heading(line).then(|| line.trim_matches(dash))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -2923,6 +2923,12 @@ phase the look gives no words for (a game's end) has none.
 - **In a headset** the window's UI roots go to the screen across the table, which is hidden
   while a game is watched; the banner hangs on a panel of its own over the far side of the table
   instead, shown only while one shows (`vr_panels.rs`).
+- **A phase may have a banner of its own** (format 64). `[banner] opens` says the words the log
+  heads a phase with: what the log tells under them is told on its banner, a line for each, held
+  long enough to read (`banners::Opened`), and nothing the player is asked opens over it
+  (`banners::PhaseTold`, which `wheels.rs` waits for). `[banner.art.scenes]` gives it a picture
+  over its words in place of a seat's emblem, with a second one of where its light is, which
+  breathes and runs along it (`banners/scene.wesl`).
 - **Not done**: a sound with the banner; words of the client's own for a phase (the look's only).
 
 ### The player's seat in front of the board (2026-12-13)
@@ -3970,3 +3976,15 @@ Proposed 2026-12-20, for the maintainer to settle (issue #132, and a build after
     where it took 452. A frame of a debug build takes about a seventh longer (4.3 ms against 3.8 in
     a watched game of Go), and a release is as it was. A backtrace still has its files and lines; a
     debugger shows no variables.
+
+22. **What is written on a map is drawn finer than the map.** A picture board's layers (names,
+    marks) were pictures as large as the map, so letters were soft at the closest look, and a map
+    four times as fine would be four times as large. A layer may name a `sheet` instead and the
+    `patches` that go from it onto the map (format 64, `areas.rs`): one mesh of quads, so it costs
+    what one picture did, and only what is drawn is stored.
+
+23. **A piece may awaken in a blizzard** (`blizzard`, format 65, `blizzard.rs`), as one may out of
+    a sea: both are `sea::Rising`, which tells the time, the sound, the light and the camera, and
+    each has its own module for what is drawn. Snow hides the board, eyes burn where the piece's
+    will be, it laughs, and the snow is torn open round it. Nothing in it flashes (tested), and
+    whoever keeps the pieces still sees a portal instead.

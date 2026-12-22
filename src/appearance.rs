@@ -366,7 +366,10 @@ use crate::net::api::SeatDef;
 ///   `[play] at_once` (2026-12-22): a client that reads only 61 would refuse the keys.
 /// - 63: `[pool]` and `[action_panel] named` (2026-12-22): a client that reads only 62 would
 ///   refuse the keys.
-pub const FORMAT: u32 = 63;
+/// - 64: `[banner] opens`, `[banner.art.scenes]` and a map layer's `sheet` and `patches`
+///   (2026-12-22): a client that reads only 63 would refuse the keys.
+/// - 65: a piece's `blizzard` (2026-12-22): a client that reads only 64 would refuse the key.
+pub const FORMAT: u32 = 65;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -1855,6 +1858,12 @@ pub struct BannerLook {
     /// words has no banner (a game's end, which the panel says).
     #[serde(default)]
     pub phases: BTreeMap<String, String>,
+    /// (format 64) The heading in the game's log that opens a phase, by the phase, without its
+    /// dashes ("Second phase" for "— Second phase —"): the lines under it are told on the
+    /// phase's banner, not on that of the seat whose move brought it. A phase the view never
+    /// says, over as it begins, has its banner by this alone.
+    #[serde(default)]
+    pub opens: BTreeMap<String, String>,
     /// (format 55) Every banner drawn in the look's own art, a seat's too; without it, on a
     /// plain dark plate.
     pub art: Option<BannerArt>,
@@ -1895,6 +1904,10 @@ pub struct BannerArt {
     pub paint: Option<[f32; 3]>,
     #[serde(default)]
     pub phases: BTreeMap<String, String>,
+    /// (format 64) A scene along the top of a phase's banner, by the phase, in place of the
+    /// border and the emblem.
+    #[serde(default)]
+    pub scenes: BTreeMap<String, SceneLook>,
     /// A small picture before a word of the game's, by the word, in the singular as the game
     /// writes it ("Gold"): what a banner's lines count or take, which is written in bold.
     #[serde(default)]
@@ -1906,6 +1919,21 @@ pub struct BannerArt {
     /// (format 56) The button under another seat's turn that is over, where the player confirms
     /// each (`banners::ConfirmTurns`): a square picture. Without it, the button is its word.
     pub ok: Option<String>,
+}
+
+/// (format 64) A phase's scene along the top of its banner (`banners/scene.wesl`): a picture in
+/// its own paints, see-through where nothing is drawn, twice as large as `size`, which is at a
+/// window 1080 pixels tall. The dark under the words begins `line` down it. Where `lights` is
+/// given, a second picture as large, black where nothing shines, is added over it and moves: its
+/// red is what glows and breathes, its green what streams along, its blue which way (black to
+/// the left, white to the right).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SceneLook {
+    pub picture: String,
+    pub lights: Option<String>,
+    pub size: [f32; 2],
+    pub line: f32,
 }
 
 impl BannerArt {
@@ -1925,7 +1953,10 @@ impl BannerArt {
     fn files_mut(&mut self) -> impl Iterator<Item = &mut String> {
         let by_name = [&mut self.phases, &mut self.marks, &mut self.icons];
         let by_name = by_name.into_iter().flat_map(|all| all.values_mut());
-        self.border.iter_mut().chain(&mut self.ok).chain(by_name)
+        let scenes = self.scenes.values_mut();
+        let scenes = scenes.flat_map(|s| std::iter::once(&mut s.picture).chain(&mut s.lights));
+        let own = self.border.iter_mut().chain(&mut self.ok);
+        own.chain(by_name).chain(scenes)
     }
 
     /// What is wrong with it.
@@ -1943,9 +1974,24 @@ impl BannerArt {
         let by_name = by_name
             .into_iter()
             .flat_map(|(what, all)| all.iter().map(move |(k, f)| (format!("{what} {k}"), f)));
-        for (what, file) in own.chain(by_name) {
+        let scenes = self.scenes.iter().flat_map(|(k, s)| {
+            let lights = s.lights.iter().map(move |f| (format!("lights {k}"), f));
+            std::iter::once((format!("scene {k}"), &s.picture)).chain(lights)
+        });
+        for (what, file) in own.chain(by_name).chain(scenes) {
             if !assets::exists(file) {
                 out.push(format!("banner: no picture {file} for its {what}"));
+            }
+        }
+        for (phase, scene) in &self.scenes {
+            let [wide, tall] = scene.size;
+            if !(200.0..=1600.0).contains(&wide)
+                || !(1.0..=500.0).contains(&tall)
+                || !(0.0..=tall).contains(&scene.line)
+            {
+                out.push(format!(
+                    "banner: the scene {phase} from 200 to 1600 wide, up to 500 tall, its line on it"
+                ));
             }
         }
         let [width, height] = self.border_size;
@@ -1990,6 +2036,18 @@ impl BannerLook {
             for phase in art.phases.keys().filter(|p| !self.phases.contains_key(*p)) {
                 out.push(format!(
                     "banner: an emblem for the phase {phase}, which has no words"
+                ));
+            }
+            for phase in art.scenes.keys().filter(|p| !self.phases.contains_key(*p)) {
+                out.push(format!(
+                    "banner: a scene for the phase {phase}, which has no words"
+                ));
+            }
+        }
+        for (phase, heading) in &self.opens {
+            if heading.trim().is_empty() || self.words(phase).is_none() {
+                out.push(format!(
+                    "banner: {phase} opens at a heading, and has words of its own"
                 ));
             }
         }
@@ -2920,6 +2978,71 @@ fn sea_problems(piece: &PieceLook) -> Vec<String> {
     out
 }
 
+/// The blizzard a piece awakens in (`PieceLook::blizzard`, `blizzard.rs`).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BlizzardLook {
+    /// Where the piece's eyes are on its model, in its own metres: what is seen of it first,
+    /// burning in the snow. At most two.
+    #[serde(default)]
+    pub eyes: Vec<[f32; 3]>,
+    /// Their light, sRGB as a material's `tint`; the client's own (an ember's red) without.
+    pub glow: Option<[f32; 3]>,
+    #[serde(default)]
+    pub sounds: BlizzardSounds,
+}
+
+/// The sounds of a piece awakening in a blizzard, each a file of the client's: the wind and the
+/// snow, as long as they last, and what laughs in it. One not given is silent.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BlizzardSounds {
+    pub gathers: Option<String>,
+    pub laughs: Option<String>,
+}
+
+impl BlizzardSounds {
+    /// The files it names.
+    pub fn files(&self) -> impl Iterator<Item = &String> {
+        [&self.gathers, &self.laughs].into_iter().flatten()
+    }
+}
+
+/// What is wrong with the blizzard a piece awakens in, if its look gives it one.
+fn blizzard_problems(piece: &PieceLook) -> Vec<String> {
+    let Some(look) = &piece.blizzard else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    if piece.rises.is_empty() {
+        out.push("a blizzard, but no action it rises by".to_string());
+    }
+    if piece.sea.is_some() {
+        out.push("a sea and a blizzard: it awakens in one of them".to_string());
+    }
+    if look.eyes.len() > 2 {
+        out.push("blizzard: eyes are two at most".to_string());
+    }
+    if look
+        .eyes
+        .iter()
+        .flatten()
+        .any(|v| !v.is_finite() || v.abs() > 0.5)
+    {
+        out.push("blizzard: an eye is not on the model".to_string());
+    }
+    if look
+        .glow
+        .is_some_and(|c| c.iter().any(|v| !(0.0..=1.0).contains(v)))
+    {
+        out.push("blizzard: glow is three numbers from 0 to 1".to_string());
+    }
+    for file in look.sounds.files().filter(|f| !assets::exists(f)) {
+        out.push(format!("blizzard: no sound {file}"));
+    }
+    out
+}
+
 /// The piece of a position that stands on the piece a badge there is drawn as (whoever holds
 /// the structure), and not among the position's others: which one is the game's to say, in
 /// its view.
@@ -3348,11 +3471,37 @@ pub const RIM_MOST: f32 = 0.03;
 pub struct AreaLayer {
     /// A material of the file's, with an `albedo`.
     pub material: String,
+    /// (format 64) Where on the map each part of the picture lies, where the picture is a sheet of
+    /// parts and not the whole map: names and marks drawn finer than the map could be, a sheet
+    /// of them alone. `sheet` is how large that is, in the units of each patch's `from`.
+    #[serde(default)]
+    pub patches: Vec<LayerPatch>,
+    pub sheet: Option<[f32; 2]>,
     /// What *Game Options* calls it: the layers of one label are shown and hidden together.
     pub label: String,
     /// The picture on the button that shows and hides the layers of its label (`quick_row.rs`):
     /// the first of them that has one says. Without, the label's first letters.
     pub icon: Option<String>,
+}
+
+/// A part of a layer's sheet and where it lies (`AreaLayer::patches`): each a box's left, top,
+/// width and height, `from` on the sheet, in its pixels, and `to` on the map, in the canvas's
+/// units.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LayerPatch {
+    pub from: [f32; 4],
+    pub to: [f32; 4],
+}
+
+impl LayerPatch {
+    /// Whether it is a part of a sheet this large, laid somewhere.
+    fn sound(&self, [wide, high]: [f32; 2]) -> bool {
+        let [x, y, w, h] = self.from;
+        let sized = [w, h, self.to[2], self.to[3]].iter().all(|v| *v > 0.0);
+        let on = x >= 0.0 && y >= 0.0 && x + w <= wide && y + h <= high;
+        sized && on && self.to.iter().all(|v| v.is_finite())
+    }
 }
 
 /// The least and the most a picture board may measure either way on the table, in metres.
@@ -3594,6 +3743,10 @@ pub struct PieceLook {
     /// Format 58.
     #[serde(default)]
     pub sea: Option<SeaLook>,
+    /// (format 65) It awakens in a blizzard (`blizzard.rs`), in place of the portal and of a sea:
+    /// snow hides the board, its eyes burn in it, it laughs, and the snow blows away from it. As
+    /// with a sea, not for a player whose pieces are still.
+    pub blizzard: Option<BlizzardLook>,
     /// A dark line round it, as a comic or a cel inks one, drawn by the client (`outline.rs`):
     /// `{ width = <metres>, color = [r, g, b] }`, the width at the model's own size (so a piece
     /// drawn larger has a line in proportion), above 0 and at most 5 mm, the color sRGB as a
@@ -3755,6 +3908,15 @@ fn areas_problems(board: &BoardLook, materials: &BTreeMap<String, MaterialSpec>)
                 out.push(format!("board: the layer {} has no label", layer.material));
             }
             Some(_) => {}
+        }
+        let sheet = layer.sheet.unwrap_or_default();
+        if layer.sheet.is_some() == layer.patches.is_empty()
+            || !layer.patches.iter().all(|p| p.sound(sheet))
+        {
+            out.push(format!(
+                "board: the layer {} has patches of a sheet, each on it, or neither",
+                layer.material
+            ));
         }
         if let Some(icon) = layer.icon.as_ref().filter(|i| !assets::exists(i)) {
             out.push(format!(
@@ -3995,6 +4157,10 @@ impl Appearance {
             out.push(&mut piece.model);
             out.extend(piece.picture.iter_mut());
             out.extend(piece.pictures.values_mut());
+            if let Some(b) = &mut piece.blizzard {
+                let s = &mut b.sounds;
+                out.extend([&mut s.gathers, &mut s.laughs].into_iter().flatten());
+            }
             if let Some(sea) = &mut piece.sea {
                 let s = &mut sea.sounds;
                 out.extend(
@@ -4170,6 +4336,7 @@ impl Appearance {
                     ))
                     .chain(piece.outline.iter().flat_map(|o| o.problems()))
                     .chain(sea_problems(piece))
+                    .chain(blizzard_problems(piece))
                     .map(|p| format!("piece {id}: {p}")),
             );
         }
@@ -6593,6 +6760,44 @@ mod tests {
     }
 
     #[test]
+    fn a_piece_may_awaken_in_a_blizzard() {
+        let with = |rest: &str| {
+            Appearance::parse(&format!(
+                "games = [\"g\"]\n[pieces.beast]\nmodel = \"models/chess/rook.glb\"\n{rest}"
+            ))
+        };
+        let mut whole = with(
+            "rises = [\"call\"]\nblizzard = { eyes = [[0.01, 0.1, 0.0], [-0.01, 0.1, 0.0]], \
+             glow = [1.0, 0.1, 0.0], sounds = { gathers = \"sounds/cheer.ogg\", \
+             laughs = \"sounds/thump.ogg\" } }",
+        )
+        .unwrap();
+        assert!(whole.problems().is_empty(), "{:?}", whole.problems());
+        let look = whole.pieces["beast"].blizzard.clone().unwrap();
+        assert_eq!(look.eyes.len(), 2);
+        assert_eq!(look.sounds.files().count(), 2);
+        let named = whole.files_mut();
+        assert!(named.iter().any(|f| *f == "sounds/thump.ogg"));
+        assert_eq!(
+            with(
+                "sea = {}\nblizzard = { eyes = [[0.0, 3.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]], \
+                 glow = [2.0, 0.0, 0.0], sounds = { laughs = \"sounds/none.ogg\" } }"
+            )
+            .unwrap()
+            .problems(),
+            [
+                "piece beast: a sea, but no action it rises by",
+                "piece beast: a blizzard, but no action it rises by",
+                "piece beast: a sea and a blizzard: it awakens in one of them",
+                "piece beast: blizzard: eyes are two at most",
+                "piece beast: blizzard: an eye is not on the model",
+                "piece beast: blizzard: glow is three numbers from 0 to 1",
+                "piece beast: blizzard: no sound sounds/none.ogg",
+            ]
+        );
+    }
+
+    #[test]
     fn a_piece_may_rise_out_of_a_sea() {
         let with = |sea: &str| {
             Appearance::parse(&format!(
@@ -7673,6 +7878,11 @@ lane = \"x\""
             "Long Barrow" = "textures/stamp/square_albedo.png"
             [banner.art.icons]
             march = "textures/stamp/square_albedo.png"
+            [banner.art.scenes.sow]
+            picture = "textures/stamp/square_albedo.png"
+            lights = "textures/stamp/square_albedo.png"
+            size = [780, 200]
+            line = 180
             "#,
         )
         .unwrap();
@@ -7680,7 +7890,7 @@ lane = \"x\""
         let mut look = look;
         assert_eq!(
             look.files_mut().len(),
-            5,
+            7,
             "a server's look has them fetched and found by these"
         );
         let art = look.banner.unwrap().art.unwrap();
@@ -7706,6 +7916,12 @@ lane = \"x\""
             " " = "textures/stamp/square_albedo.png"
             [banner.art.icons]
             march = "march.png"
+            [banner.art.scenes.reap]
+            picture = "fields.png"
+            size = [780, 200]
+            line = 220
+            [banner.opens]
+            reap = "Reaping"
             "#,
         )
         .unwrap();
@@ -7720,6 +7936,10 @@ lane = \"x\""
             "banner: a medallion larger than 200",
             "banner: a picture for no word",
             "banner: an emblem for the phase reap, which has no words",
+            "banner: a scene for the phase reap, which has no words",
+            "banner: no picture fields.png for its scene reap",
+            "banner: the scene reap from 200 to 1600 wide, up to 500 tall, its line on it",
+            "banner: reap opens at a heading, and has words of its own",
         ] {
             assert!(problems.iter().any(|p| p == said), "{said}: {problems:?}");
         }
