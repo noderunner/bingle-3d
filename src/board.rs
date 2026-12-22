@@ -890,7 +890,7 @@ struct Passing {
 
 /// A piece put on the board by an action its look says it rises by (`PieceLook::rises`): it
 /// rises out of a portal opened where it arrives (`portal::Emergence`), or out of a sea that
-/// floods its area (`by_sea`, `sea.rs`), up from `depth` under `rest`, in place of its `Rest`
+/// floods its area (`awakens`, `sea.rs`), up from `depth` under `rest`, in place of its `Rest`
 /// until it is done, playing its `rises` as it starts up. It is done at once when another move
 /// has been played since (`seq`).
 #[derive(Component, Debug, Clone)]
@@ -901,7 +901,7 @@ struct Rising {
     depth: f32,
     seq: u64,
     started: bool,
-    by_sea: bool,
+    awakens: bool,
 }
 
 /// How long after a move is shown the portal a piece rises out of starts opening: as long as
@@ -957,9 +957,11 @@ struct PieceKit {
     /// Whether a stack of it is drawn as one die showing its count (`PieceLook::die`).
     die: bool,
     /// The actions that put it on the board by a portal (`PieceLook::rises`), or out of a sea
-    /// (`PieceLook::sea`).
+    /// (`PieceLook::sea`) or in a blizzard (`PieceLook::blizzard`).
     rises: Vec<String>,
-    sea: Option<crate::appearance::SeaLook>,
+    awakens: Option<crate::sea::Element>,
+    /// Where its eyes are on its model, for a blizzard.
+    eyes: Vec<Vec3>,
     /// Whether its look gives it a clip for being taken (`rig::TAKEN`): taken off the table, it
     /// plays it where it stood before it goes (`Leaving`).
     falls: bool,
@@ -2119,7 +2121,15 @@ impl Tools<'_> {
             material: own.map(|spec| self.material(&spec)),
             die: look.is_some_and(|l| l.die),
             rises: look.map(|l| l.rises.clone()).unwrap_or_default(),
-            sea: look.and_then(|l| l.sea.clone()),
+            awakens: look.and_then(|l| {
+                use crate::sea::Element;
+                let sea = l.sea.clone().map(Element::Sea);
+                sea.or_else(|| l.blizzard.clone().map(Element::Blizzard))
+            }),
+            eyes: look
+                .and_then(|l| l.blizzard.as_ref())
+                .map(|b| b.eyes.iter().map(|e| Vec3::from_array(*e)).collect())
+                .unwrap_or_default(),
             falls: look.is_some_and(|l| l.clips.contains_key(rig::TAKEN)),
             second_uvs: assets::model_has_second_uvs(model),
         };
@@ -2803,12 +2813,13 @@ fn place_pieces(
             let depth = kind.height * s.y + PASSAGE_CLEAR;
             let across = (kind.high - kind.low).abs();
             let reach = 0.5 * across.x.max(across.z) * s.x;
-            // Out of a sea under a storm, if its look says so.
-            let sea = kind.sea.clone().filter(|_| !still);
-            let emergence = if sea.is_some() {
+            // Out of a sea under a storm, or in a blizzard, if its look says so.
+            let awakens = kind.awakens.clone().filter(|_| !still);
+            let emergence = if let Some(element) = &awakens {
+                let (at, takes) = element.raises();
                 portal::Emergence {
-                    lead: crate::sea::RISE_AT - portal::OPENING,
-                    takes: crate::sea::RISE,
+                    lead: at - portal::OPENING,
+                    takes,
                 }
             } else {
                 portal::Emergence {
@@ -2838,7 +2849,7 @@ fn place_pieces(
                     depth,
                     seq,
                     started: false,
-                    by_sea: sea.is_some(),
+                    awakens: awakens.is_some(),
                 },
             ));
             if let Some(counted) = counted {
@@ -2846,10 +2857,11 @@ fn place_pieces(
             }
             let mut place = rest.translation;
             place.y = kit.surface + portal::LIFT;
-            if let Some(look) = sea {
+            if let Some(element) = awakens {
                 commands.spawn((
                     Name::new(format!("Storm over {}", at_cell)),
-                    crate::sea::Rising::new(at_cell, reach, kind.height * s.y, look, seq),
+                    crate::sea::Rising::new(at_cell, reach, kind.height * s.y, element, seq)
+                        .with_eyes(kind.eyes.iter().map(|e| rest.rotation * (rest.scale * *e))),
                     Transform::from_translation(place),
                     Visibility::default(),
                     ChildOf(root),
@@ -4331,11 +4343,11 @@ fn build_board(
                 let lift = PICTURE_LIFT + LAYER_LIFT * (i + 1) as f32;
                 commands.spawn((
                     Name::new(format!("Layer {}", layer.label)),
-                    Mesh3d(
-                        tools
-                            .meshes
-                            .add(areas::picture(&canvas, BOARD_HEIGHT - sunk + lift)),
-                    ),
+                    Mesh3d(tools.meshes.add(areas::laid(
+                        &canvas,
+                        layer,
+                        BOARD_HEIGHT - sunk + lift,
+                    ))),
                     MeshMaterial3d(material),
                     LayerOf(layer.label.clone()),
                     Visibility::Inherited,
@@ -10397,7 +10409,7 @@ fn pass_pieces(
     }
 }
 
-/// Raises each piece rising out of a portal or a sea (`Rising`) as its emergence says, playing
+/// Raises each piece rising out of a portal, a sea or a blizzard (`Rising`) as its emergence says, playing
 /// its `rises` as it starts up, with a portal's sound (`Cue::Rise`; a sea has its own), and
 /// lays it where it lies once it is done, or at once when another move has been played since it
 /// began.
@@ -10437,7 +10449,7 @@ fn rise_pieces(
         }
         if matches!(stage, portal::Stage::Rising(_)) && !rising.started {
             rising.started = true;
-            if !rising.by_sea {
+            if !rising.awakens {
                 cues.write(crate::sounds::Cue::Rise);
             }
             if !still && rigs.has_moment(mesh.id(), rig::RISES) {
@@ -15678,6 +15690,14 @@ rises = ["call"]
         /// A grid of a keeper on a1, after its seat called a beast up there whose look has it
         /// rise out of a sea.
         fn with_a_beast_out_of_a_sea(still_pieces: bool) -> App {
+            with_a_beast_that_awakens(
+                still_pieces,
+                r#"sea = { water = [0.1, 0.3, 0.3], sounds = { gathers = "sounds/cheer.ogg", wakes = "sounds/thump.ogg" } }"#,
+            )
+        }
+
+        /// The same, its look having it awaken in this.
+        fn with_a_beast_that_awakens(still_pieces: bool, element: &str) -> App {
             let mut app = app();
             app.init_asset::<AnimationClip>()
                 .init_asset::<AnimationGraph>()
@@ -15695,7 +15715,7 @@ rises = ["call"]
                 .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
                     Duration::from_millis(50),
                 ));
-            let look = Appearance::parse(
+            let look = Appearance::parse(&format!(
                 r#"
 games = ["t-sea"]
 
@@ -15704,11 +15724,11 @@ model = "models/rigged_disc.glb"
 
 [pieces.beast]
 model = "models/rigged_pawn.glb"
-clips = { stands = "idle", rises = "arrive" }
+clips = {{ stands = "idle", rises = "arrive" }}
 rises = ["call"]
-sea = { water = [0.1, 0.3, 0.3], sounds = { gathers = "sounds/cheer.ogg", wakes = "sounds/thump.ogg" } }
-"#,
-            )
+{element}
+"#
+            ))
             .unwrap();
             assert!(look.problems().is_empty(), "{:?}", look.problems());
             app.insert_resource(Appearances(vec![look]));
@@ -15873,6 +15893,51 @@ sea = { water = [0.1, 0.3, 0.3], sounds = { gathers = "sounds/cheer.ogg", wakes 
             let mut app = with_a_beast_out_of_a_sea(true);
             assert_eq!(how_many::<crate::sea::Rising>(&mut app), 0);
             assert_eq!(how_many::<crate::portal::Portal>(&mut app), 1);
+        }
+
+        #[test]
+        fn a_piece_whose_look_has_a_blizzard_awakens_in_it_with_its_eyes_where_it_stands() {
+            let mut app = with_a_beast_that_awakens(
+                false,
+                "blizzard = { eyes = [[0.0, 0.03, 0.01]], sounds = { gathers = \"sounds/cheer.ogg\", laughs = \"sounds/thump.ogg\" } }",
+            );
+            let beast = beast(&mut app);
+            let rest = app.world().get::<Rising>(beast).unwrap().rest;
+            assert_eq!(how_many::<crate::portal::Portal>(&mut app), 0);
+            let mut q = app.world_mut().query::<&crate::sea::Rising>();
+            let scene = q.single(app.world()).unwrap();
+            let eye = rest.rotation * (rest.scale * Vec3::new(0.0, 0.03, 0.01));
+            assert!(scene.eyes[0].distance(eye) < 1e-6, "{:?}", scene.eyes);
+            assert!(scene.sleeps());
+            let mut heard = heard_of_the_sea(&mut app).0;
+            let mut secs = 0.0;
+            while secs < crate::blizzard::RISE_AT - 0.2 {
+                app.update();
+                secs += 0.05;
+                assert_eq!(
+                    app.world().get::<Visibility>(beast),
+                    Some(&Visibility::Hidden),
+                    "at {secs}"
+                );
+            }
+            let mut portal = false;
+            while secs < crate::blizzard::CLEARS {
+                app.update();
+                secs += 0.05;
+                let (more, rose) = heard_of_the_sea(&mut app);
+                heard.extend(more);
+                portal |= rose;
+            }
+            // Before the snow opens it stands where it is to, and it has laughed.
+            assert!(app.world().get::<Rising>(beast).is_none());
+            assert_eq!(*app.world().get::<Transform>(beast).unwrap(), rest);
+            assert_eq!(heard, ["sounds/cheer.ogg", "sounds/thump.ogg"]);
+            assert!(!portal, "a blizzard sounds as its look says");
+            while secs < crate::blizzard::LENGTH + 0.2 {
+                app.update();
+                secs += 0.05;
+            }
+            assert_eq!(how_many::<crate::sea::Rising>(&mut app), 0, "it has passed");
         }
 
         /// A rigged app whose pawns fall (`taken`) and fight (`fights`), with a clock that moves

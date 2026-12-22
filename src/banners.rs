@@ -114,6 +114,8 @@ pub const MOVE_HOLD_MOST: f32 = 4.0;
 pub const LINES_MOST: usize = 4;
 /// The most lines where each turn is confirmed: it is read at the player's leisure.
 pub const LINES_MOST_CONFIRMED: usize = 8;
+/// The most lines under a phase's heading, a line for each seat and a few of what follows.
+pub const LINES_MOST_PHASE: usize = 10;
 pub const LINE_LONGEST: usize = 160;
 /// How many characters of what another seat is asked are reckoned a line, for how long its
 /// banner holds (`asked_lines`).
@@ -152,6 +154,7 @@ impl Plugin for BannersSystems {
             .init_resource::<Watcher>()
             .init_resource::<Shown>()
             .init_resource::<BannerShowing>()
+            .init_resource::<PhaseTold>()
             .init_resource::<ConfirmTurns>()
             .init_resource::<Pictures>()
             .add_systems(Startup, spawn_root)
@@ -194,6 +197,11 @@ pub fn chosen(limited: bool, kept: Option<bool>) -> bool {
 /// Whether a banner is showing now: its panel in a headset is shown only then.
 #[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct BannerShowing(pub bool);
+
+/// Whether a phase's banner shows or is to come: what darkens the table to ask something waits
+/// until it has been read (`wheels.rs`).
+#[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct PhaseTold(pub bool);
 
 /// The button under a turn that is over, which the player confirms it with.
 #[derive(Component)]
@@ -249,12 +257,13 @@ pub struct BannerRoot;
 pub enum Says {
     /// The turn passed to this seat.
     Turn(u32),
-    /// The round's phase changed: its value in the view, the look's words for it, and the round,
-    /// if counted.
+    /// The round's phase changed: its value in the view, the look's words for it, the round, if
+    /// counted, and what the game's log says under its heading (`BannerLook::opens`).
     Phase {
         value: String,
         words: String,
         round: Option<i64>,
+        lines: Vec<Line>,
     },
     /// Another seat played a selection of its move (`impulse`): what it did, in the game's
     /// words, where it says.
@@ -340,6 +349,52 @@ pub struct Sight {
     pub turns: bool,
     /// The selection the position was told by, where another seat played it.
     pub moved: Option<Moved>,
+    /// The phases the game's log opened since the position before, whoever's move brought them.
+    pub opened: Vec<Opened>,
+}
+
+/// A phase the game's log opened with a heading (`BannerLook::opens`): its value, the look's
+/// words for it, and the lines under the heading.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Opened {
+    pub value: String,
+    pub words: String,
+    pub lines: Vec<Line>,
+}
+
+/// Takes the phases a look has a heading for out of the lines a move was told with: each is
+/// its heading's lines, up to the next heading. What is left is the move's own.
+pub fn opened(look: Option<&BannerLook>, lines: &mut Vec<Line>) -> Vec<Opened> {
+    let Some(look) = look.filter(|l| !l.opens.is_empty()) else {
+        return Vec::new();
+    };
+    let phase = |line: &Line| {
+        let said = nouns::heading(&line.words)?;
+        let (value, _) = look.opens.iter().find(|(_, h)| h.trim() == said)?;
+        Some(Opened {
+            value: value.clone(),
+            words: look.words(value)?.to_string(),
+            lines: Vec::new(),
+        })
+    };
+    let (mut out, mut own): (Vec<Opened>, Vec<Line>) = default();
+    let mut within = false;
+    for line in lines.drain(..) {
+        if nouns::is_heading(&line.words) {
+            let opens = phase(&line);
+            within = opens.is_some();
+            if let Some(opens) = opens {
+                out.push(opens);
+                continue;
+            }
+        }
+        match out.last_mut().filter(|_| within) {
+            Some(opened) => opened.lines.push(line),
+            None => own.push(line),
+        }
+    }
+    *lines = own;
+    out
 }
 
 /// What the table last showed, to tell a change seen from one read: the watch, the move event
@@ -381,9 +436,26 @@ impl Watcher {
         let mut out = Vec::new();
         if let Some(mut moved) = sight.moved.filter(|_| new_move && sight.turns) {
             moved.turn = self.turn;
-            out.push(Says::Move(moved));
+            // Nothing of its own is left to say where all it brought was a phase's.
+            if !moved.lines.is_empty() || sight.opened.is_empty() {
+                out.push(Says::Move(moved));
+            }
         }
-        if glance.phase != self.phase {
+        // The phases the log opened, in its order; the one the view says now is said last,
+        // whether the log has a heading for it or not.
+        let round = glance.phase.as_ref().and_then(|p| p.round);
+        let now = glance.phase.as_ref().map(|p| &p.value);
+        let changed = glance.phase != self.phase;
+        let (mut last, before): (Vec<_>, Vec<_>) = (sight.opened.into_iter())
+            .filter(|_| new_move)
+            .partition(|o| changed && Some(&o.value) == now);
+        out.extend(before.into_iter().map(|opened| Says::Phase {
+            value: opened.value,
+            words: opened.words,
+            round,
+            lines: opened.lines,
+        }));
+        if changed {
             if let Some(Phase {
                 words: Some(words),
                 round,
@@ -394,6 +466,7 @@ impl Watcher {
                     value: value.clone(),
                     words: words.clone(),
                     round: *round,
+                    lines: last.pop().map(|o| o.lines).unwrap_or_default(),
                 });
             }
             self.phase = glance.phase;
@@ -435,12 +508,26 @@ impl Watcher {
 /// is part of, and the game's words for the selections shown since `after` (the last told).
 /// None where it was this client's own, unless what it did is `heralded`, or nobody's.
 pub fn moved(table: &Table, after: Option<u64>, heralded: bool) -> Option<Moved> {
-    let (seq, played) = table.played.as_ref()?;
+    let (_, played) = table.played.as_ref()?;
     let seat = played.seat?;
     let own = table.game.seats.iter().any(|s| s.seat == seat && s.yours);
     if own && !played.made_for && !heralded {
         return None;
     }
+    Some(Moved {
+        seat,
+        impulse: played.impulse,
+        lines: told_lines(table, after),
+        turn: None,
+    })
+}
+
+/// The game's words for the selections shown since `after`, whoever played them, the first of
+/// the last selection's with what that was.
+fn told_lines(table: &Table, after: Option<u64>) -> Vec<Line> {
+    let Some((seq, played)) = table.played.as_ref() else {
+        return Vec::new();
+    };
     let ext = &table.state.state.ext;
     let lines = crate::moves::told(ext, after, *seq);
     let its_own = crate::moves::told(ext, None, *seq).len();
@@ -450,20 +537,15 @@ pub fn moved(table: &Table, after: Option<u64>, heralded: bool) -> Option<Moved>
         piece: played.piece.clone(),
         color: played.color.clone(),
     };
-    Some(Moved {
-        seat,
-        impulse: played.impulse,
-        lines: lines
-            .iter()
-            .enumerate()
-            .map(|(n, words)| Line {
-                words: crate::chat::cut(words, LINE_LONGEST),
-                deed: (n == first).then(|| deed.clone()),
-                by: None,
-            })
-            .collect(),
-        turn: None,
-    })
+    lines
+        .iter()
+        .enumerate()
+        .map(|(n, words)| Line {
+            words: crate::chat::cut(words, LINE_LONGEST),
+            deed: (n == first).then(|| deed.clone()),
+            by: None,
+        })
+        .collect()
 }
 
 /// What the table shows that a banner tells of, with the game's look (`[banner]`).
@@ -789,9 +871,11 @@ pub fn banner(
             value,
             words,
             round,
+            lines,
         } => Banner {
             over: round.map(|r| format!("Round {r}")),
             words: words.clone(),
+            lines: lines.iter().take(LINES_MOST_PHASE).cloned().collect(),
             large: true,
             phase: Some(value.clone()),
             ..default()
@@ -804,7 +888,7 @@ pub fn banner(
 fn hold(banner: &Banner, scale: f32) -> f32 {
     let asked = banner.asked.as_deref().map_or(0, asked_lines);
     match (banner.large, banner.impulse) {
-        (true, _) => PHASE_HOLD * scale,
+        (true, _) => (PHASE_HOLD + LINE_HOLD * banner.lines.len() as f32) * scale,
         (false, None) => (HOLD + LINE_HOLD * asked as f32).min(MOVE_HOLD_MOST) * scale,
         (false, Some(_)) => move_hold(banner.lines.len() + asked) * scale,
     }
@@ -1060,15 +1144,20 @@ fn notice(
         && marked.step((watch.id(), told, table.state.move_seq), table, |key| {
             of_game.is_some_and(|l| l.badges.get(key).is_some_and(|b| b.heralded))
         });
+    let news = (told != before && table.again.is_none()).then_some(());
+    let mut moved = news.and_then(|()| moved(table, before, heralded));
+    let opened = match &mut moved {
+        Some(moved) => opened(look, &mut moved.lines),
+        None => news.map_or_else(Vec::new, |()| opened(look, &mut told_lines(table, before))),
+    };
     let says = watcher.look(Sight {
         watch: watch.id(),
         told,
         glance: glance(table, look),
         quiet: table.again.is_some() || table.state.status != "active",
         turns: turns_at(table),
-        moved: (told != before)
-            .then(|| moved(table, before, heralded))
-            .flatten(),
+        moved,
+        opened,
     });
     if table.again.is_some() {
         // An earlier position is shown: what the banners say of the game stands.
@@ -1196,6 +1285,7 @@ struct Makings<'w, 's> {
     pictures: ResMut<'w, Pictures>,
     limbs: Option<ResMut<'w, Assets<art::Limb>>>,
     grounds: Option<ResMut<'w, Assets<art::Ground>>>,
+    scenes: Option<ResMut<'w, Assets<art::Scene>>>,
     room: Option<Res<'w, Room>>,
     windows: Query<'w, 's, &'static Window, With<PrimaryWindow>>,
 }
@@ -1246,6 +1336,7 @@ impl Makings<'_, '_> {
             pictures,
             limbs,
             grounds,
+            scenes,
             ..
         } = self;
         let (Some(table), Some(appearances)) = (&watch.table, appearances.as_deref()) else {
@@ -1287,6 +1378,7 @@ impl Makings<'_, '_> {
             pictures,
             limbs: limbs.as_deref_mut(),
             grounds: grounds.as_deref_mut(),
+            scenes: scenes.as_deref_mut(),
             nouns: &Nouns::of(&table.info, position, codex.map(|c| &**c), art.marks.iter()),
             paint: &|seat| {
                 seat_of(seat)
@@ -1333,6 +1425,11 @@ fn load_art(
         .chain(&art.border)
         .chain(&art.ok)
         .chain(art.phases.values())
+        .chain(
+            art.scenes
+                .values()
+                .flat_map(|s| std::iter::once(&s.picture).chain(&s.lights)),
+        )
         .chain(art.marks.values())
         .chain(art.icons.values())
         .chain(actions.filter_map(|icon| icon.picture.as_ref()))
@@ -1345,16 +1442,18 @@ fn load_art(
         pictures,
         limbs,
         grounds,
+        scenes,
         ..
     } = &mut makings;
     for file in &files {
         pictures.get(server.as_deref(), file);
     }
-    if let (Some(border), Some(limbs), Some(grounds)) = (border, limbs, grounds)
+    if let (Some(border), Some(limbs), Some(grounds), Some(scenes)) =
+        (border, limbs, grounds, scenes)
         && !warm::has(&warm, Warm::Banners)
     {
         let border = pictures.get(server.as_deref(), &border);
-        art::warm(&mut commands, border, limbs, grounds);
+        art::warm(&mut commands, border, limbs, grounds, scenes);
     }
 }
 
@@ -1366,7 +1465,7 @@ fn draw(
     fonts: Res<UiFonts>,
     (on, confirms, waits): (Res<BannersOn>, Res<ConfirmTurns>, Waits),
     mut shown: ResMut<Shown>,
-    mut showing: ResMut<BannerShowing>,
+    (mut showing, mut phase): (ResMut<BannerShowing>, ResMut<PhaseTold>),
     mut makings: Makings,
     root: Single<(Entity, &mut Node, Has<UiTargetCamera>), With<BannerRoot>>,
     card: Query<(&Node, &ComputedNode), BattleCard>,
@@ -1404,6 +1503,7 @@ fn draw(
         node.display = display;
     }
     showing.set_if_neq(BannerShowing(now.is_some()));
+    phase.set_if_neq(PhaseTold(shown.fade.all_mut().any(|(b, _)| b.large)));
     let whose = now.as_ref().map(|b| b.seat);
     shown.motion.step(time.delta_secs(), whose);
     let Some(banner) = now else {
@@ -1647,16 +1747,19 @@ fn keep_in_room(
     }
 }
 
+/// The banner's art as it is drawn: the materials of its border, its dark and its scene.
+#[derive(SystemParam)]
+struct Drawn<'w, 's> {
+    borders: art::Drawn<'w, 's, art::Limb>,
+    limbs: Option<ResMut<'w, Assets<art::Limb>>>,
+    darks: art::Drawn<'w, 's, art::Ground>,
+    grounds: Option<ResMut<'w, Assets<art::Ground>>>,
+    views: art::Drawn<'w, 's, art::Scene>,
+    scenes: Option<ResMut<'w, Assets<art::Scene>>>,
+}
+
 /// Fades what the banner showing is made of, and moves its art.
-#[allow(clippy::too_many_arguments)]
-fn fade(
-    mut shown: ResMut<Shown>,
-    mut parts: Query<FadedParts>,
-    borders: art::Drawn<art::Limb>,
-    limbs: Option<ResMut<Assets<art::Limb>>>,
-    darks: art::Drawn<art::Ground>,
-    grounds: Option<ResMut<Assets<art::Ground>>>,
-) {
+fn fade(mut shown: ResMut<Shown>, mut parts: Query<FadedParts>, mut drawn: Drawn) {
     let reach = shown.motion.reach();
     let Some((_, a)) = shown.fade.step(0.0) else {
         return;
@@ -1693,14 +1796,18 @@ fn fade(
             shadow.color = faded(c);
         }
     }
-    art::move_art(
-        reach,
-        a,
-        &borders,
-        limbs.map(ResMut::into_inner),
-        &darks,
-        grounds.map(ResMut::into_inner),
-    );
+    art::paint(&drawn.borders, drawn.limbs.as_deref_mut(), |limb| {
+        limb.limb.motion.x = reach;
+        limb.limb.motion.y = a;
+    });
+    art::paint(&drawn.darks, drawn.grounds.as_deref_mut(), |ground| {
+        ground.ground.shape.z = ease(reach);
+        ground.ground.shape.w = a;
+    });
+    art::paint(&drawn.views, drawn.scenes.as_deref_mut(), |scene| {
+        scene.scene.motion.x = ease(reach);
+        scene.scene.motion.y = a;
+    });
 }
 
 #[cfg(test)]
@@ -1926,7 +2033,8 @@ mod tests {
                 Says::Phase {
                     value: "reap".into(),
                     words: "Reaping".into(),
-                    round: Some(1)
+                    round: Some(1),
+                    lines: vec![],
                 },
                 Says::Turn(2)
             ]
@@ -1937,7 +2045,8 @@ mod tests {
             vec![Says::Phase {
                 value: "reap".into(),
                 words: "Reaping".into(),
-                round: Some(2)
+                round: Some(2),
+                lines: vec![],
             }]
         );
         assert!(
@@ -1954,7 +2063,8 @@ mod tests {
             vec![Says::Phase {
                 value: "sow".into(),
                 words: "Sowing".into(),
-                round: Some(3)
+                round: Some(3),
+                lines: vec![],
             }]
         );
         assert!(
@@ -1974,6 +2084,70 @@ mod tests {
         for a in [0.0, 0.2, 0.5, 0.9, 1.0] {
             assert!((ease(uneased(a)) - a).abs() < 1e-4, "{a}");
         }
+    }
+
+    #[test]
+    fn a_phase_the_log_opens_has_a_banner_of_its_own_with_the_lines_under_its_heading() {
+        let look: BannerLook = toml::from_str(
+            r#"
+            phase = "step"
+            [phases]
+            sow = "Sowing"
+            rest = "Rest"
+            reap = "Reaping"
+            [opens]
+            rest = "Rest"
+            reap = "The Reaping"
+            "#,
+        )
+        .unwrap();
+        let words = [
+            "Red ends the turn.",
+            "— Rest —",
+            "Red rests 3.",
+            "Blue rests 2.",
+            "— The Reaping —",
+            "Red reaps.",
+            "— Turn 2 —",
+            "Blue begins.",
+        ];
+        let mut own = lines(&words);
+        let opened = super::opened(Some(&look), &mut own);
+        assert_eq!(own, lines(&[words[0], words[6], words[7]]));
+        let said: Vec<_> = opened.iter().map(|o| (&*o.value, o.lines.len())).collect();
+        assert_eq!(said, [("rest", 2), ("reap", 1)]);
+        assert_eq!(opened[0].words, "Rest");
+        // Told after the move's own words, in the log's order: the one the view is in now is
+        // told once, with its lines.
+        let mut watcher = Watcher::default();
+        let sow = || phase("sow", 1, Some("Sowing"));
+        assert_eq!(watcher.look(sight(Some(1), 1, sow())), []);
+        let brought = |moved| Sight {
+            moved,
+            opened: opened.clone(),
+            ..sight(Some(2), 1, phase("reap", 1, Some("Reaping")))
+        };
+        let says = watcher.look(brought(Some(told(4, &words[..1]))));
+        let told_of = |says: &[Says]| -> Vec<String> {
+            says.iter()
+                .map(|s| match s {
+                    Says::Move(m) => format!("move {}", m.lines.len()),
+                    Says::Phase { value, lines, .. } => format!("{value} {}", lines.len()),
+                    other => format!("{other:?}"),
+                })
+                .collect()
+        };
+        assert_eq!(told_of(&says), ["move 1", "rest 2", "reap 1"]);
+        // The player's own move, which has no banner, brings them all the same; and seen once,
+        // they are told once.
+        let mut watcher = Watcher::default();
+        watcher.look(sight(Some(1), 1, sow()));
+        assert_eq!(told_of(&watcher.look(brought(None))), ["rest 2", "reap 1"]);
+        assert!(watcher.look(brought(None)).is_empty());
+        // A look with no headings leaves the words where they were.
+        let mut own = lines(&words);
+        assert!(super::opened(Some(&BannerLook::default()), &mut own).is_empty());
+        assert_eq!(own.len(), words.len());
     }
 
     #[test]

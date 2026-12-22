@@ -796,7 +796,7 @@ fn read(
     watching: Res<WatchStatus>,
     appearances: Option<Res<Appearances>>,
     opened: Res<Opened>,
-    spread: Res<spread::Open>,
+    (spread, coming): (Res<spread::Open>, Option<Res<crate::wheels::Coming>>),
     waits: Waits,
     mut now: ResMut<Now>,
 ) {
@@ -804,8 +804,9 @@ fn read(
     let waits = waits.now().panel_waits();
     let next = (|| {
         // What is spread over the darkened window (the wheels of a choice) is the choice:
-        // the same again here, behind it, would only be in its way.
-        if !watching.is_watching() || spread.darkens() {
+        // the same again here, behind it or before it comes, would only be in its way.
+        let spread = spread.darkens() || coming.is_some_and(|c| c.0);
+        if !watching.is_watching() || spread {
             return None;
         }
         let appearances = appearances.as_deref()?;

@@ -12,7 +12,7 @@ use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 
-use crate::appearance::AreasLook;
+use crate::appearance::{AreaLayer, AreasLook};
 
 /// How the picture's units lie on the table: the picture's size in metres, and in its own units.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -236,13 +236,50 @@ pub fn pictured(mesh: Mesh, outline: &[Vec<Vec2>]) -> Mesh {
 /// The picture, flat on the table's middle at `height` and facing up: its top edge along the
 /// far side, its left on the left, the whole of it across the canvas.
 pub fn picture(canvas: &Canvas, height: f32) -> Mesh {
-    let [far_left, near_left, near_right, far_right] = canvas.corners();
-    let corners = [
-        (far_left, [0.0, 0.0]),
-        (near_left, [0.0, 1.0]),
-        (near_right, [1.0, 1.0]),
-        (far_right, [1.0, 0.0]),
-    ];
+    sheets(&[(canvas.corners(), Rect::new(0.0, 0.0, 1.0, 1.0))], height)
+}
+
+/// A layer over the picture (`AreaLayer`): all of the canvas, or each of its patches where it
+/// lies.
+pub fn laid(canvas: &Canvas, layer: &AreaLayer, height: f32) -> Mesh {
+    let Some(sheet) = layer.sheet.filter(|_| !layer.patches.is_empty()) else {
+        return picture(canvas, height);
+    };
+    let patches: Vec<_> = layer
+        .patches
+        .iter()
+        .map(|patch| {
+            let [x, y, w, h] = patch.to;
+            let corners = [[x, y], [x, y + h], [x + w, y + h], [x + w, y]];
+            let [u, v, across, down] = patch.from;
+            let from = Vec2::new(u, v) / Vec2::from(sheet);
+            let to = Vec2::new(u + across, v + down) / Vec2::from(sheet);
+            (
+                corners.map(|at| canvas.at(at)),
+                Rect::from_corners(from, to),
+            )
+        })
+        .collect();
+    sheets(&patches, height)
+}
+
+/// Flat rectangles at `height`, facing up, in one mesh: each by its far left, near left, near
+/// right and far right corners, and the part of the texture it shows.
+fn sheets(all: &[([Vec2; 4], Rect)], height: f32) -> Mesh {
+    let corners: Vec<(Vec2, [f32; 2])> = all
+        .iter()
+        .flat_map(|(at, on)| {
+            let (low, high) = (on.min, on.max);
+            let uvs = [
+                [low.x, low.y],
+                [low.x, high.y],
+                [high.x, high.y],
+                [high.x, low.y],
+            ];
+            at.iter().copied().zip(uvs)
+        })
+        .collect();
+    let faces = (0..all.len() as u32).flat_map(|i| [0, 1, 2, 0, 2, 3].map(|k| 4 * i + k));
     let mut mesh = Mesh::new(
         PrimitiveTopology::TriangleList,
         RenderAssetUsages::default(),
@@ -254,12 +291,12 @@ pub fn picture(canvas: &Canvas, height: f32) -> Mesh {
             .map(|(p, _)| [p.x, height, p.y])
             .collect::<Vec<_>>(),
     )
-    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 1.0, 0.0]; 4])
+    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 1.0, 0.0]; corners.len()])
     .with_inserted_attribute(
         Mesh::ATTRIBUTE_UV_0,
         corners.iter().map(|(_, uv)| *uv).collect::<Vec<_>>(),
     )
-    .with_inserted_indices(Indices::U32(vec![0, 1, 2, 0, 2, 3]));
+    .with_inserted_indices(Indices::U32(faces.collect()));
     // For a picture with a relief of its own.
     let _ = mesh.generate_tangents();
     mesh
@@ -533,6 +570,51 @@ mod tests {
         for area in [hook(), isles(), plain()] {
             assert!(area.iter().all(|p| sound(p)));
         }
+    }
+
+    #[test]
+    fn a_layers_patches_lie_where_they_say_each_with_its_part_of_the_sheet() {
+        let canvas = Canvas {
+            size: Vec2::new(1.0, 0.5),
+            units: Vec2::new(200.0, 100.0),
+        };
+        let patch = |from, to| crate::appearance::LayerPatch { from, to };
+        let mut layer = AreaLayer {
+            sheet: Some([40.0, 20.0]),
+            patches: vec![
+                patch([0.0, 0.0, 10.0, 5.0], [0.0, 0.0, 20.0, 10.0]),
+                patch([20.0, 10.0, 20.0, 10.0], [100.0, 50.0, 100.0, 50.0]),
+            ],
+            ..default()
+        };
+        let read = |mesh: &Mesh| {
+            let Some(VertexAttributeValues::Float32x3(at)) =
+                mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+            else {
+                panic!("positions");
+            };
+            let Some(VertexAttributeValues::Float32x2(uv)) = mesh.attribute(Mesh::ATTRIBUTE_UV_0)
+            else {
+                panic!("texture coordinates");
+            };
+            (at.clone(), uv.clone())
+        };
+        let mesh = laid(&canvas, &layer, 0.01);
+        let (at, uv) = read(&mesh);
+        assert_eq!((at.len(), mesh.indices().unwrap().len()), (8, 12));
+        // The first's far left is the picture's; the second's near right too.
+        assert_eq!((at[0], uv[0]), ([-0.5, 0.01, -0.25], [0.0, 0.0]));
+        assert_eq!((at[2], uv[2]), ([-0.4, 0.01, -0.2], [0.25, 0.25]));
+        assert_eq!((at[4], uv[4]), ([0.0, 0.01, 0.0], [0.5, 0.5]));
+        assert_eq!((at[6], uv[6]), ([0.5, 0.01, 0.25], [1.0, 1.0]));
+        assert!(mesh.attribute(Mesh::ATTRIBUTE_TANGENT).is_some());
+        // Without any, it is the whole picture.
+        layer.patches.clear();
+        layer.sheet = None;
+        assert_eq!(
+            read(&laid(&canvas, &layer, 0.01)),
+            read(&picture(&canvas, 0.01))
+        );
     }
 
     #[test]

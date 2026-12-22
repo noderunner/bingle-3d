@@ -875,7 +875,13 @@ mod tests {
         let storm = app
             .world_mut()
             .spawn((
-                crate::sea::Rising::new("a1".into(), 0.02, 0.07, Default::default(), 2),
+                crate::sea::Rising::new(
+                    "a1".into(),
+                    0.02,
+                    0.07,
+                    crate::sea::Element::Sea(Default::default()),
+                    2,
+                ),
                 GlobalTransform::from_xyz(0.2, 0.0, 0.1),
             ))
             .id();
