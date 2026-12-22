@@ -7,6 +7,7 @@
 //! from what it changed between the position before it and the one after ([`aim`]), the first
 //! of:
 //!
+//! 0. **the positions a badge has come to that its look heralds** (`[badges.<key>] heralded`);
 //! 1. **the positions it names** on the board (where from, where to, what it aimed at);
 //! 2. **a battle under way** the view keeps (`[battle]`), or one this selection ended: its
 //!    position, so a hit assigned or a retreat chosen keeps the battle in sight;
@@ -37,9 +38,13 @@
 //! it was ([`attend`]). Another selection followed takes it from there, from the angle the
 //! player looks from. The way back to the board waits for the piece to wake.
 //!
+//! **A move of the player's own is followed only where it puts a heralded badge on the board**
+//! (what it does there is to be seen, and is more than the piece they clicked): the camera goes to
+//! it, stays while it is seen ([`VISIT`]), and goes back to the board, from which they choose on.
+//!
 //! Nothing here names a game or reads a key of a view by name: what a battle, a track or a slab
 //! is, is the look's, and what happened, the view's. Not at a table of only this client's seats,
-//! not for a move of its own (nor one made for it), not while an earlier position is shown, and
+//! not for any other move of its own (nor one made for it), not while an earlier position is shown, and
 //! not in a run whose camera a script places (`--view`, `--center-on`). The player's hand on
 //! the camera stops a glide where it is. A slab shown by following goes with the player's own
 //! next move.
@@ -112,6 +117,10 @@ pub fn row(on: bool) -> &'static str {
 pub const HOME_LEAST: f32 = 0.3;
 pub const HOME_MOST: f32 = 3.0;
 
+/// How long the camera stays, at the least, where a move of the player's own put a heralded
+/// badge: until the ice, say, has closed over the position, and a moment more.
+pub const VISIT: f32 = crate::ice::CREEP + 0.4;
+
 /// The way back to the board as the player's own turn comes.
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub struct Homeward {
@@ -121,6 +130,9 @@ pub struct Homeward {
     waited: Option<f32>,
     /// Where the camera stood, nothing carrying it.
     rests: Option<OrbitCamera>,
+    /// Whether it is to go back from what a move of the player's own did, whoever's turn it is
+    /// by then.
+    visits: bool,
 }
 
 /// What [`Homeward`] goes by, in a frame.
@@ -137,13 +149,31 @@ pub struct Sight {
 }
 
 impl Homeward {
+    /// The camera has been sent to what a move of the player's own did: it goes back once that
+    /// has been seen (`VISIT`), and read.
+    pub fn visit(&mut self) {
+        self.waited = Some(HOME_LEAST - VISIT);
+        self.rests = None;
+        self.visits = true;
+    }
+
+    /// The camera has been sent on from there to what another seat did.
+    pub fn called_on(&mut self) {
+        if self.visits {
+            self.visits = false;
+            self.waited = None;
+        }
+    }
+
     /// `dt` seconds on: whether the camera goes back now.
     pub fn step(&mut self, dt: f32, sight: Sight) -> bool {
         let came = sight.mine && self.mine == Some(false);
         self.mine = Some(sight.mine);
         if !sight.mine {
-            self.waited = None;
-        } else if came {
+            if !self.visits {
+                self.waited = None;
+            }
+        } else if came && !self.visits {
             self.waited = Some(0.0);
             self.rests = None;
         }
@@ -155,6 +185,7 @@ impl Homeward {
         if moved {
             // The player's hand: the camera is theirs.
             self.waited = None;
+            self.visits = false;
             return false;
         }
         if sight.unconfirmed {
@@ -164,6 +195,7 @@ impl Homeward {
         let goes = *waited >= HOME_MOST || (*waited >= HOME_LEAST && !sight.held);
         if goes {
             self.waited = None;
+            self.visits = false;
         }
         goes
     }
@@ -591,11 +623,29 @@ fn follow(
             .collect();
         let others = played.seat.is_some_and(|s| !mine.contains(&s));
         let all_mine = !table.game.seats.is_empty() && table.game.seats.iter().all(|s| s.yours);
+        let look = appearances.for_game(&table.info.id);
+        let on_board = |id: &str| places.places.position(id).is_some();
+        // What the look heralds is seen whoever played it.
+        let mut heralded = crate::badges::come(
+            &before.position.badges(),
+            &table.state.state.badges(),
+            |key| look.is_some_and(|l| l.badges.get(key).is_some_and(|b| b.heralded)),
+        );
+        heralded.retain(|id| on_board(id));
         if !others || all_mine {
             showing.end();
             followed = None;
+            if on.0
+                && !scripted
+                && !heralded.is_empty()
+                && let Some(found) = places.found(&Aim::Areas(heralded))
+            {
+                let now = cameras.iter().next().copied().unwrap_or_default();
+                glide.to(framing(&found, now, places.closest.0, places.reach.0));
+                homeward.visit();
+            }
         } else if on.0 && !scripted {
-            let look = appearances.for_game(&table.info.id);
+            homeward.called_on();
             let looks = Looks {
                 battle: look.and_then(|l| l.battle.as_ref()),
                 track: look.and_then(|l| l.track.as_ref()),
@@ -603,15 +653,18 @@ fn follow(
             };
             let seats: Vec<u32> = table.game.seats.iter().map(|s| s.seat).collect();
             let this_move = played.seat.map(|s| (s, played.impulse));
-            let on_board = |id: &str| places.places.position(id).is_some();
-            let aim = aim(
-                (&before.position, &table.state.state),
-                played,
-                &seats,
-                looks,
-                &on_board,
-                followed.is_some() && followed == this_move,
-            );
+            let aim = if heralded.is_empty() {
+                aim(
+                    (&before.position, &table.state.state),
+                    played,
+                    &seats,
+                    looks,
+                    &on_board,
+                    followed.is_some() && followed == this_move,
+                )
+            } else {
+                Aim::Areas(heralded)
+            };
             debug!(
                 "seat {:?}'s {:?} ({}): followed to {aim:?}",
                 played.seat, played.action, played.impulse
@@ -1198,6 +1251,38 @@ mod tests {
         };
         assert!(!h.step(60.0, unconfirmed) && h.waits());
         assert!(h.step(0.3, mine));
+    }
+
+    /// Sent to what the player's own move did, the camera stays until that has been seen and
+    /// read, and goes back whoever's turn it is by then; not once it was sent on elsewhere.
+    #[test]
+    fn the_camera_goes_back_from_what_the_players_own_move_did_once_it_is_seen() {
+        let sight = |mine: bool, held: bool| Sight {
+            mine,
+            unconfirmed: false,
+            held,
+            rests: None,
+        };
+        let mut h = Homeward::default();
+        assert!(!h.step(0.1, sight(true, false)));
+        h.visit();
+        assert!(!h.step(VISIT - 0.1, sight(true, false)) && h.waits());
+        assert!(!h.step(0.2, sight(true, true)), "still read");
+        assert!(h.step(0.1, sight(true, false)) && !h.waits());
+        // The turn passes on meanwhile, and comes back: it goes when it was to go.
+        h.visit();
+        assert!(!h.step(1.0, sight(false, false)) && h.waits());
+        assert!(!h.step(1.0, sight(true, false)) && h.waits());
+        assert!(h.step(VISIT - 1.9, sight(true, false)));
+        // Another seat's move is followed instead.
+        h.visit();
+        h.called_on();
+        assert!(!h.waits());
+        assert!(!h.step(9.0, sight(false, false)));
+        // Which takes nothing from the way back as the player's turn comes.
+        assert!(!h.step(0.1, sight(true, true)));
+        h.called_on();
+        assert!(h.waits());
     }
 
     #[test]

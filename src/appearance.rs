@@ -71,7 +71,9 @@
 //!   a `color` whose kind the view names for the position in a map of its own (`kinds`, the
 //!   map's name in the view), which stands on it and not among the others. Its piece plays its
 //!   `clips`' `arrives` as a move puts it there and `taken` as one takes it off, and may have a
-//!   sound for each (`sounds`, `{ arrives, taken }`);
+//!   sound for each (`sounds`, `{ arrives, taken }`). One that `covers` another badge goes
+//!   over that one's piece, where there is one, and only there; one `heralded` is told on a
+//!   banner and followed by the camera as a move puts it there, whoever plays it;
 //! - `supply`: how what each seat has left to place lies beside the board (`lie`: on its
 //!   `edge`, the default for a flat piece, or `flat`, its face up to be seen), and, for a game
 //!   whose view counts it rather than its reserves, the view's `counter` and the choice that
@@ -355,7 +357,9 @@ use crate::net::api::SeatDef;
 ///   that reads only 59 would refuse the keys.
 /// - 61: a picture board's layer's `icon`, and `[wheels.picks]` (2026-12-22): a client that
 ///   reads only 60 would refuse the keys.
-pub const FORMAT: u32 = 61;
+/// - 62: a badge's `covers` and `heralded`, the `sound` of a picture board's `ice`, and
+///   `[play] at_once` (2026-12-22): a client that reads only 61 would refuse the keys.
+pub const FORMAT: u32 = 62;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -2648,7 +2652,9 @@ pub struct EnvironmentLook {
 /// whether the positions are lit whenever a click on one is all the turn can go on by
 /// (`asked`: a game that asks for an area after an action, never one whose every turn is a
 /// click on the board); and whether every selection is the player's to make, even where it is
-/// the only one (`choose_alone`, format 44: `Turn::choose_alone`).
+/// the only one (`choose_alone`, format 44: `Turn::choose_alone`); and the first choices of the
+/// selections that are sent as soon as they make a whole move (`at_once`, format 62: a click on
+/// a position whose effect is to be seen before the next is chosen; *Play* is not asked for).
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PlayLook {
@@ -2658,6 +2664,8 @@ pub struct PlayLook {
     pub asked: bool,
     #[serde(default)]
     pub choose_alone: bool,
+    #[serde(default)]
+    pub at_once: Vec<String>,
 }
 
 /// A card game's table as this file lays it out: its piles, the choices clicks on them make,
@@ -2758,6 +2766,15 @@ pub struct BadgeLook {
     /// What is heard as a move puts one on the board, and as one takes it off (format 57).
     #[serde(default)]
     pub sounds: BadgeSounds,
+    /// The key of another badge whose piece this one's goes over (what buries a structure):
+    /// it stands where that one does, on the same floor, taking no room of its own, and is not
+    /// drawn where that one is not (format 62).
+    pub covers: Option<String>,
+    /// A move that puts this badge on the board is told on a banner and followed by the camera
+    /// whoever plays it, the player's own too (format 62): what the rules do to the board then
+    /// is more than the piece they clicked.
+    #[serde(default)]
+    pub heralded: bool,
 }
 
 /// The sounds of a badge's piece, each a file of the client's, by the moment of the piece's
@@ -3234,6 +3251,8 @@ pub struct AreaIce {
     /// How far in from an area's outline its frost reaches, in the canvas's units: [`RIM`]
     /// metres as the picture lies where it does not say, and at most [`RIM_MOST`].
     pub rim: Option<f32>,
+    /// What is heard as a move ices an area over (format 62); silent without.
+    pub sound: Option<String>,
 }
 
 impl AreaIce {
@@ -3753,6 +3772,9 @@ fn ice_problems(ice: &AreaIce, areas: &AreasLook) -> Vec<String> {
     if ice.badge.trim().is_empty() {
         out.push("board: ice with no badge".into());
     }
+    if let Some(file) = ice.sound.as_ref().filter(|f| !assets::exists(f)) {
+        out.push(format!("board: ice: no sound {file}"));
+    }
     for id in &ice.areas {
         if !areas.at.contains_key(id) {
             out.push(format!("board: ice may come to {id}, which has no area"));
@@ -3965,6 +3987,7 @@ impl Appearance {
         }
         if let Some(areas) = &mut self.board.areas {
             out.extend(areas.layers.iter_mut().filter_map(|l| l.icon.as_mut()));
+            out.extend(areas.ice.as_mut().and_then(|i| i.sound.as_mut()));
         }
         for m in self.materials.values_mut() {
             out.extend(
@@ -4293,6 +4316,13 @@ impl Appearance {
         for (key, badge) in &self.badges {
             if !self.pieces.contains_key(&badge.piece) {
                 out.push(format!("badge {key}: no piece {}", badge.piece));
+            }
+            if let Some(under) = &badge.covers
+                && (under == key || self.badges.get(under).is_none_or(|b| b.covers.is_some()))
+            {
+                out.push(format!(
+                    "badge {key}: covers {under}, which is no badge it can cover"
+                ));
             }
             for file in badge.sounds.files().filter(|f| !assets::exists(f)) {
                 out.push(format!("badge {key}: no sound {file}"));
@@ -4848,6 +4878,10 @@ mod tests {
         assert_eq!((ice.badge.as_str(), ice.areas.len()), ("frozen", 2));
         // The made-up picture lies 0.8 m across a canvas 8 wide: 0.1 m to a unit.
         assert_eq!(ice.rim_metres(0.1), RIM);
+        // It may be heard as it comes: a file of the client's, fetched as every other is.
+        let mut heard = iced("badge = \"frozen\"\nsound = \"sounds/none.ogg\"");
+        assert_eq!(heard.problems(), ["board: ice: no sound sounds/none.ogg"]);
+        assert!(heard.files_mut().iter().any(|f| *f == "sounds/none.ogg"));
         let rimmed = iced("badge = \"frozen\"\nrim = 0.12");
         assert!(rimmed.problems().is_empty(), "{:?}", rimmed.problems());
         let ice = rimmed.board.areas().unwrap().ice.clone().unwrap();
@@ -6277,6 +6311,9 @@ mod tests {
         let asked = Appearance::parse("games = [\"t\"]\n[play]\nasked = true\n").unwrap();
         let alone = Appearance::parse("games = [\"t\"]\n[play]\nchoose_alone = true\n").unwrap();
         assert!(alone.play.choose_alone && !asked.play.choose_alone);
+        assert!(plain.play.at_once.is_empty());
+        let sent = Appearance::parse("games = [\"t\"]\n[play]\nat_once = [\"flood\"]\n").unwrap();
+        assert_eq!(sent.play.at_once, ["flood"]);
         assert!(asked.play.asked && asked.play.lit.is_empty());
         assert!(Appearance::parse("games = [\"t\"]\n[play]\nglow = [\"remove\"]\n").is_err());
     }
@@ -6552,6 +6589,26 @@ mod tests {
         assert_eq!(a.badges["tower-red"].piece, "tower");
         assert_eq!(a.badges["tower-red"].carries, None);
         assert_eq!(a.problems(), ["badge tower-blue: no piece keep"]);
+        // It may go over another badge's piece, and its coming be news to every seat.
+        let over = |covers: &str| {
+            Appearance::parse(&format!(
+                "games = [\"g\"]\n[pieces.tower]\nmodel = \"models/chess/rook.glb\"\n\
+                 [badges.tower-red]\npiece = \"tower\"\n\
+                 [badges.snow]\npiece = \"tower\"\ncovers = \"{covers}\"\nheralded = true"
+            ))
+            .unwrap()
+        };
+        let snow = over("tower-red");
+        assert!(snow.badges["snow"].heralded && !snow.badges["tower-red"].heralded);
+        assert!(snow.problems().is_empty(), "{:?}", snow.problems());
+        for no in ["snow", "tower-blue"] {
+            assert_eq!(
+                over(no).problems(),
+                [format!(
+                    "badge snow: covers {no}, which is no badge it can cover"
+                )]
+            );
+        }
         // It may carry a piece of its position: the kind the view names, of a color.
         let carries = Appearance::parse(
             "games = [\"g\"]\n[pieces.tower]\nmodel = \"models/chess/rook.glb\"\n\

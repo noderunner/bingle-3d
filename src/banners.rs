@@ -15,7 +15,9 @@
 //! again*, the history), and never when the table was read rather than told by a move (opened,
 //! read again, changed otherwise). A table of one seat, or one where this client holds several,
 //! has no turn or move banners (the turn would change at every move), but its phase's. The
-//! player's own moves have none: they made them.
+//! player's own moves have none: they made them. But one that puts a badge on the board that its
+//! look heralds (`[badges.<key>] heralded`) is told as another seat's is: the rules did that, not
+//! the click.
 //!
 //! **What another seat is asked is said on its banner** (`Says::Asked`), in the server's words
 //! quoted after "is asked:", for they are written to that seat and its "you" is not the player:
@@ -64,7 +66,7 @@
 mod art;
 mod nouns;
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 
 use bevy::ecs::system::SystemParam;
 use bevy::picking::Pickable;
@@ -431,12 +433,12 @@ impl Watcher {
 
 /// The selection the table shows was told by, where another seat played it: who, the move it
 /// is part of, and the game's words for the selections shown since `after` (the last told).
-/// None where it was this client's own, or nobody's.
-pub fn moved(table: &Table, after: Option<u64>) -> Option<Moved> {
+/// None where it was this client's own, unless what it did is `heralded`, or nobody's.
+pub fn moved(table: &Table, after: Option<u64>, heralded: bool) -> Option<Moved> {
     let (seq, played) = table.played.as_ref()?;
     let seat = played.seat?;
     let own = table.game.seats.iter().any(|s| s.seat == seat && s.yours);
-    if own && !played.made_for {
+    if own && !played.made_for && !heralded {
         return None;
     }
     let ext = &table.state.state.ext;
@@ -999,6 +1001,34 @@ fn spawn_root(mut commands: Commands) {
     ));
 }
 
+/// The badges of the position last shown, and what it was told by, to see one come that its
+/// look heralds.
+#[derive(Default)]
+struct Marked {
+    at: Option<(u64, Option<u64>, u64)>,
+    badges: BTreeMap<String, Vec<String>>,
+}
+
+impl Marked {
+    /// Whether the position now shown, of the watch, the selection and the moves `at` says, has
+    /// a badge `is` holds for where the last of the same watch had none.
+    fn step(
+        &mut self,
+        at: (u64, Option<u64>, u64),
+        table: &Table,
+        is: impl Fn(&str) -> bool,
+    ) -> bool {
+        if self.at == Some(at) {
+            return false;
+        }
+        let now = table.state.state.badges();
+        let same = self.at.is_some_and(|(watch, _, _)| watch == at.0);
+        let come = same && !crate::badges::come(&self.badges, &now, is).is_empty();
+        (self.at, self.badges) = (Some(at), now);
+        come
+    }
+}
+
 /// Looks at the table, and shows a banner for what changed. While banners are read, the next
 /// move waits for them.
 #[allow(clippy::too_many_arguments)]
@@ -1008,11 +1038,12 @@ fn notice(
     pace: Option<Res<MovePace>>,
     mut paced: Option<ResMut<Paced>>,
     (on, confirms, waits): (Res<BannersOn>, Res<ConfirmTurns>, Waits),
-    mut watcher: ResMut<Watcher>,
+    (mut watcher, mut marked): (ResMut<Watcher>, Local<Marked>),
     mut shown: ResMut<Shown>,
 ) {
     let Some(table) = watch.table.as_ref() else {
         watcher.forget();
+        *marked = Marked::default();
         shown.fade.clear();
         if let Some(paced) = &mut paced {
             paced.looked(false);
@@ -1020,18 +1051,24 @@ fn notice(
         return;
     };
     let appearances = appearances.as_deref();
-    let look = appearances
-        .and_then(|a| a.for_game(&table.info.id))
-        .and_then(|a| a.banner.as_ref());
+    let of_game = appearances.and_then(|a| a.for_game(&table.info.id));
+    let look = of_game.and_then(|a| a.banner.as_ref());
     let told = table.played.as_ref().map(|(seq, _)| *seq);
     let before = watcher.told();
+    // The game as it stands, not the earlier position looked at meanwhile.
+    let heralded = table.again.is_none()
+        && marked.step((watch.id(), told, table.state.move_seq), table, |key| {
+            of_game.is_some_and(|l| l.badges.get(key).is_some_and(|b| b.heralded))
+        });
     let says = watcher.look(Sight {
         watch: watch.id(),
         told,
         glance: glance(table, look),
         quiet: table.again.is_some() || table.state.status != "active",
         turns: turns_at(table),
-        moved: (told != before).then(|| moved(table, before)).flatten(),
+        moved: (told != before)
+            .then(|| moved(table, before, heralded))
+            .flatten(),
     });
     if table.again.is_some() {
         // An earlier position is shown: what the banners say of the game stands.
@@ -2094,6 +2131,47 @@ mod tests {
     }
 
     #[test]
+    fn the_players_own_move_has_a_banner_only_where_it_brings_a_heralded_badge() {
+        let mut app = app();
+        let game = app
+            .world()
+            .resource::<WatchStatus>()
+            .table
+            .as_ref()
+            .unwrap()
+            .info
+            .id
+            .clone();
+        let look = Appearance::parse(&format!(
+            "games = [\"{game}\"]\n[pieces.p]\nmodel = \"models/ring.glb\"\n\
+             [badges.flood]\npiece = \"p\"\nheralded = true\n[badges.flag]\npiece = \"p\""
+        ))
+        .unwrap();
+        assert!(look.problems().is_empty(), "{:?}", look.problems());
+        app.insert_resource(Appearances(vec![look]));
+        app.update();
+        let mut play = |seq: u64, badges: serde_json::Value, line: &str| {
+            let mut status = app.world_mut().resource_mut::<WatchStatus>();
+            let table = status.table.as_mut().unwrap();
+            moved_by(table, seq, 1, Some(1), &[line]);
+            table.state.state.ext["view"] = serde_json::json!({"badges": badges});
+            app.update();
+            words(&mut app)
+        };
+        let flag = serde_json::json!({"a": ["flag"]});
+        assert!(
+            play(3, flag, "A flag goes up.").is_empty(),
+            "their own move"
+        );
+        let flood = serde_json::json!({"a": ["flag", "flood"]});
+        let said = play(4, flood.clone(), "A floods.");
+        assert!(said.contains(&"A floods.".to_string()), "{said:?}");
+        // It is there already: nothing of it is told again.
+        let said = play(5, flood, "A boat goes by.");
+        assert!(!said.contains(&"A boat goes by.".to_string()), "{said:?}");
+    }
+
+    #[test]
     fn a_seat_s_banner_shows_its_label_or_your_turn_and_clicks_pass_through() {
         let mut app = app();
         app.update();
@@ -2201,7 +2279,7 @@ mod tests {
         moved(table, 3, 1);
         told(table, 4, log);
         // Of two selections told at once, the icon is the last's, whose event was shown.
-        let both = super::moved(table, Some(2)).unwrap();
+        let both = super::moved(table, Some(2), false).unwrap();
         let deeds: Vec<bool> = both.lines.iter().map(|l| l.deed.is_some()).collect();
         assert_eq!(deeds, [false, true, false]);
         app.update();

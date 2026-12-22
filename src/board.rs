@@ -1231,6 +1231,8 @@ struct BadgeKit {
     piece: String,
     carries: Option<(String, String)>,
     sounds: appearance::BadgeSounds,
+    /// The badge whose piece it goes over (`appearance::BadgeLook::covers`).
+    covers: Option<String>,
 }
 
 /// The pieces of a position that stand side by side, with what its badges are drawn as
@@ -1638,18 +1640,30 @@ impl Kit {
             }
     }
 
-    /// The badges on `cell` that the look draws as a piece, in the view's order, each key
-    /// with its piece (`badges::laid`).
+    /// The badges on `cell` that the look draws as a piece of their own standing there, in the
+    /// view's order, each key with its piece (`badges::laid`): without those that go over
+    /// another's.
     fn badges_at<'a>(&'a self, marks: &'a Marks, cell: &str) -> Vec<(&'a str, &'a str)> {
+        badges::uncovered(self.badges_laid(marks, cell), |key| self.covers(key))
+    }
+
+    /// All of them.
+    fn badges_laid<'a>(&'a self, marks: &'a Marks, cell: &str) -> Vec<(&'a str, &'a str)> {
         badges::laid(&marks.badges, cell, |key| {
             self.badges.get(key).map(|badge| badge.piece.as_str())
         })
     }
 
+    /// The badge whose piece this one's goes over.
+    fn covers(&self, key: &str) -> Option<&str> {
+        self.badges.get(key).and_then(|b| b.covers.as_deref())
+    }
+
     /// How each badge on `cell` that is drawn as a piece stands there, `stack` the position's
     /// pieces: first among them where they stand side by side, so in the middle with them
     /// round it, as small as they all are; or, where they are a stack, lying on the
-    /// position's floor one on another, the stack on them.
+    /// position's floor one on another, the stack on them. One that covers another's stands
+    /// just as that one does.
     fn badges_stand(
         &self,
         marks: &Marks,
@@ -1666,7 +1680,10 @@ impl Kit {
             .crowd
             .as_ref()
             .map(|crowd| self.crowded(crowd, marks, (cell, stack), scale));
-        let mut out = Vec::new();
+        let over = badges::covering(self.badges_laid(marks, cell), &drawn, |key| {
+            self.covers(key)
+        });
+        let mut out: Vec<BadgeAt> = Vec::new();
         for (i, (key, piece)) in drawn.into_iter().enumerate() {
             let (aside, small) = match &stood {
                 Some(all) => (all.badges[i].0, all.crowd.scale),
@@ -1682,6 +1699,12 @@ impl Kit {
             if stood.is_none() {
                 under += self.piece(piece).rests;
             }
+        }
+        for (key, i) in over {
+            out.push(BadgeAt {
+                key: key.to_string(),
+                ..out[i].clone()
+            });
         }
         out
     }
@@ -5103,6 +5126,7 @@ fn build_board(
                 piece: said.piece.clone(),
                 carries,
                 sounds: said.sounds.clone(),
+                covers: said.covers.clone(),
             };
             (key.clone(), kit)
         })
@@ -13067,7 +13091,8 @@ wood = "contrast"
             crate::ice::draw_in_test(&mut map);
             let iced = areas::MADE_UP.replace(
                 "[board.areas.at.hook]",
-                "[board.areas.ice]\nbadge = \"frozen\"\nareas = [\"hook\"]\n\n[board.areas.at.hook]",
+                "[board.areas.ice]\nbadge = \"frozen\"\nareas = [\"hook\"]\n\
+                 sound = \"sounds/thump.ogg\"\n\n[board.areas.at.hook]",
             );
             let look = Appearance::parse(&iced).unwrap();
             assert!(look.problems().is_empty(), "{:?}", look.problems());
@@ -13104,16 +13129,18 @@ wood = "contrast"
                     s("isles", 1.0, 1.0)
                 ]
             );
-            // The hook ices over and the isles thaw: each creeps from where it was.
-            map.world_mut()
-                .resource_mut::<WatchStatus>()
-                .table
-                .as_mut()
-                .unwrap()
-                .state
-                .state
-                .ext = serde_json::json!({"view": {"badges": {"hook": ["frozen"]}}});
+            // The hook ices over and the isles thaw: each creeps from where it was, heard as a
+            // move does it.
+            assert!(heard(&mut map).is_empty());
+            {
+                let mut status = map.world_mut().resource_mut::<WatchStatus>();
+                let table = status.table.as_mut().unwrap();
+                table.state.state.ext =
+                    serde_json::json!({"view": {"badges": {"hook": ["frozen"]}}});
+                table.played = Some((2, default()));
+            }
             map.update();
+            assert_eq!(heard(&mut map), ["sounds/thump.ogg"]);
             let now = sheets(&mut map);
             assert_eq!(
                 now.len(),
@@ -19597,6 +19624,8 @@ tint = [0.7, 0.6, 0.4]
                  carries = {{ kinds = \"keepers\", color = \"white\" }}\n\
                  [badges.tower-blue]\npiece = \"tower-blue\"\n\
                  carries = {{ kinds = \"keepers\", color = \"black\" }}\n\
+                 [pieces.drift]\nmodel = \"models/chess/rook.glb\"\nstands = \"upright\"\n\
+                 [badges.drift]\npiece = \"drift\"\ncovers = \"tower-red\"\n\
                  [materials.stone]\ntint = [0.4, 0.4, 0.4]\n\
                  [materials.red]\ntint = [0.8, 0.1, 0.1]\n\
                  [materials.blue]\ntint = [0.1, 0.1, 0.8]\n",
@@ -19808,6 +19837,37 @@ piece = "well"
                 .drain()
                 .map(|own| own.0)
                 .collect()
+        }
+
+        /// One that covers another's piece stands on the floor where that one does, and the
+        /// crowd stands as it would without; where that one is not, it is not drawn.
+        #[test]
+        fn a_badges_piece_that_covers_anothers_stands_where_it_does_and_takes_no_room() {
+            let cells: &[(&str, &[(&str, &str)])] =
+                &[("b2", &[("king", "white"), ("pawn", "black")])];
+            let stood = |marks: serde_json::Value| {
+                let mut app = with_badge_look("gather = \"crowd\"");
+                app.world_mut().resource_mut::<WatchStatus>().table = Some(badged(cells, marks));
+                app.update();
+                app.update();
+                let mut q = app.world_mut().query::<(&PieceAt, &Rest)>();
+                let mut pieces: Vec<(String, Transform)> = q
+                    .iter(app.world())
+                    .map(|(at, rest)| (at.piece.piece.clone(), rest.0))
+                    .collect();
+                pieces.sort_by(|a, b| a.0.cmp(&b.0));
+                (badges_drawn(&mut app), pieces)
+            };
+            let (bare, crowd) = stood(serde_json::json!({"b2": ["tower-red"]}));
+            let (both, round) =
+                stood(serde_json::json!({"b2": ["drift", "tower-red"], "a1": ["drift"]}));
+            assert_eq!(round, crowd, "the crowd stands as it did");
+            let keys: Vec<(&str, &str)> = both.iter().map(|b| (&*b.0, &*b.1)).collect();
+            assert_eq!(keys, [("b2", "drift"), ("b2", "tower-red")]);
+            let (drift, tower) = (both[0].3.translation, both[1].3.translation);
+            assert_eq!(bare[0].3.translation, tower);
+            assert!((drift.xz() - tower.xz()).length() < 1e-5, "{drift} {tower}");
+            assert_eq!(both[0].3.scale, both[1].3.scale);
         }
 
         #[test]

@@ -9,6 +9,12 @@
 //! the structure), which stands on it and not among the others: the kind the view names for
 //! the position, of the color the look says (`carried`, `without`).
 //!
+//! A badge's piece may go over another badge's (`covers` in the look: what buries a structure):
+//! drawn where that one is, and only there (`uncovered`, `covering`).
+//!
+//! A move that puts a badge on the board may be news to everybody, the player who made it too
+//! (`heralded` in the look): `come` says where one has.
+//!
 //! A badge's piece comes and goes as a piece does where a move just shown put it there or took
 //! it off (`Told`): it plays its clip and is heard, where its look says how.
 
@@ -57,6 +63,48 @@ pub fn laid<'a>(
         }
     }
     out
+}
+
+/// Those of `laid` that stand by themselves: not one that goes over another's piece, by the key
+/// `covers` says it covers.
+pub fn uncovered<'a>(
+    laid: Vec<(&'a str, &'a str)>,
+    covers: impl Fn(&str) -> Option<&'a str>,
+) -> Vec<(&'a str, &'a str)> {
+    laid.into_iter()
+        .filter(|(key, _)| covers(key).is_none())
+        .collect()
+}
+
+/// Those of `laid` that go over another's piece, each with the place among `on` (the ones that
+/// stand by themselves, `uncovered`) of the one it covers. One whose key is not there covers
+/// nothing, and is left out.
+pub fn covering<'a>(
+    laid: Vec<(&'a str, &'a str)>,
+    on: &[(&str, &str)],
+    covers: impl Fn(&str) -> Option<&'a str>,
+) -> Vec<(&'a str, usize)> {
+    laid.into_iter()
+        .filter_map(|(key, _)| {
+            let under = covers(key)?;
+            Some((key, on.iter().position(|(k, _)| *k == under)?))
+        })
+        .collect()
+}
+
+/// The positions a badge for which `heralded` holds has come to between two positions of a
+/// game: marked with it `after`, and not `before`.
+pub fn come(
+    before: &BTreeMap<String, Vec<String>>,
+    after: &BTreeMap<String, Vec<String>>,
+    heralded: impl Fn(&str) -> bool,
+) -> Vec<String> {
+    let had = |cell: &str, key: &String| before.get(cell).is_some_and(|b| b.contains(key));
+    after
+        .iter()
+        .filter(|(cell, keys)| keys.iter().any(|k| heralded(k) && !had(cell, k)))
+        .map(|(cell, _)| cell.clone())
+        .collect()
 }
 
 /// A crowd's places as `crowd::at_scale` gives them, the badges' pieces before the position's
@@ -189,6 +237,39 @@ mod tests {
         );
         assert!(laid(&badges, "b2", drawn).is_empty());
         assert!(laid(&badges, "c3", drawn).is_empty());
+    }
+
+    #[test]
+    fn a_badge_that_covers_anothers_piece_stands_where_that_one_does_or_not_at_all() {
+        let covers = |key: &str| (key == "drift").then_some("tower");
+        let all = vec![("burnt", "ash"), ("drift", "snow"), ("tower", "keep")];
+        let on = uncovered(all.clone(), covers);
+        assert_eq!(on, [("burnt", "ash"), ("tower", "keep")]);
+        assert_eq!(covering(all, &on, covers), [("drift", 1)]);
+        // Nothing for it to go over: it is not drawn, and takes no room.
+        let bare = vec![("burnt", "ash"), ("drift", "snow")];
+        let on = uncovered(bare.clone(), covers);
+        assert_eq!(on, [("burnt", "ash")]);
+        assert!(covering(bare, &on, covers).is_empty());
+    }
+
+    #[test]
+    fn a_heralded_badge_has_come_where_it_was_not() {
+        let marked = |of: &[(&str, &[&str])]| -> BTreeMap<String, Vec<String>> {
+            of.iter()
+                .map(|(at, keys)| (at.to_string(), keys.iter().map(|k| k.to_string()).collect()))
+                .collect()
+        };
+        let before = marked(&[("a1", &["tower"]), ("b2", &["drift"])]);
+        let after = marked(&[
+            ("a1", &["tower", "drift"]),
+            ("b2", &["drift", "tower"]),
+            ("c3", &["tower"]),
+        ]);
+        let is = |key: &str| key == "drift";
+        assert_eq!(come(&before, &after, is), ["a1"]);
+        assert!(come(&after, &after, is).is_empty());
+        assert!(come(&after, &before, is).is_empty(), "gone, not come");
     }
 
     #[test]

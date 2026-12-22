@@ -3573,6 +3573,25 @@ Nothing here knows a game, and no look changes.
   between them most of the way to its near edge (`CORNERS_IN`), so its near corners are cut off a
   little and all the rest is larger. It was as far back as the near corners of its whole slab.
 
+### What the rules do to the board is seen as it is done (2026-12-22)
+
+A position the rules change in answer to a player's choice (an area ices over, and what stands
+there is buried) was easily missed: their own moves had no banner and were not followed, and the
+ice crept in without a sound.
+
+- **A heralded badge** (`[badges.<key>] heralded`, look format 62): a move that puts it on the
+  board is told on a banner, in the game's words, and followed by the camera, whoever plays it.
+  After a move of the player's own the camera stays while it is seen (`follow::VISIT`) and read, then
+  goes back to the board, unless they take it. Not chosen: telling and following every move of
+  the player's own; they made it.
+- **A badge that covers another's piece** (`covers = "<key>"`): it goes over that one where it
+  stands and takes no room of its own among the crowd; without that one it is not drawn.
+- **A choice may go as it is made** (`[play] at_once`, the first choices of such selections): where
+  what it does is to be seen before the next is chosen, *Play* is not asked for once the move is
+  whole.
+- **The ice is heard** (`[board.areas.ice] sound`) as a move brings it, once however many areas it
+  comes to.
+
 ### After that
 
 - The rest of a game: clocks, undo and take-back requests, draw offers, replay by itself and analysis;
