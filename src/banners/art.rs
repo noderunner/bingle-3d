@@ -326,6 +326,8 @@ pub(super) fn draw(root: &mut ChildSpawnerCommands, kit: &mut Kit, banner: &Bann
     let [border_width, border_height] = kit.art.border_size;
     let width = border_width * s;
     let scene = banner.phase.as_ref().and_then(|p| kit.art.scenes.get(p));
+    let own = scene.and_then(|s| s.paint);
+    let paint = own.map_or(paint, |[r, g, b]| Color::srgb(r, g, b));
     // A scene has its line where its foot meets the words, and no emblem.
     let (line, ring) = match scene {
         Some(scene) => (scene.line * s, 0.0),

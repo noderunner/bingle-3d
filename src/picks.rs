@@ -27,7 +27,12 @@
 //! A piece of the seat's own that a selection names by its kind and where it stands (`from`),
 //! with no click on a position of its own (a hit a battle's side takes, assigned to a unit),
 //! is chosen by a click on one of that kind there ([`named_from`]), and glows in the seat's
-//! paint.
+//! paint. So is one that must then go somewhere, where the look says its choice is the board's
+//! (`[action_panel] named`: a unit that flees): the click chooses it, and the next, where to.
+//!
+//! What is done with a piece where it stands (an entry of a menu's `stays`: it goes onto a post
+//! there, or steps off it) is done by a click on it, once that is chosen on the panel
+//! (`Turn::in_place`): only the pieces it may be done with glow then.
 //!
 //! A piece the seat moves (`[action_panel] moves`: a selection of an action it moves by) is
 //! picked up the same way, among the seat's own pieces, while the player is moving: once the
@@ -97,12 +102,29 @@ pub fn picks(turn: &Turn, look: &ActionPanelLook, mine: &str) -> Vec<Pick> {
     let before = turn.before_given();
     let turn = before.as_ref().unwrap_or(turn);
     let n = turn.gestures.len();
+    if turn.in_place {
+        return turn
+            .staying()
+            .filter_map(|o| kept(o, &o.gestures[n..], look, mine))
+            .collect();
+    }
     let moving = moving(turn, look);
-    let mut out: Vec<Pick> = falls_back(turn, mine).into_iter().collect();
-    for pick in turn
+    let named: Vec<Pick> = turn
         .next_gestures()
         .into_iter()
-        .filter_map(|(o, _)| pick_of(o, n, look, mine, moving).or_else(|| named_from(o, n, mine)))
+        .filter_map(|(o, _)| sent(o, n, look, mine))
+        .collect();
+    // One kind that must go is chosen as one of several is, where the look has it so.
+    let mut out: Vec<Pick> = match named.is_empty() {
+        true => falls_back(turn, mine).into_iter().collect(),
+        false => Vec::new(),
+    };
+    for pick in
+        named
+            .into_iter()
+            .chain(turn.next_gestures().into_iter().filter_map(|(o, _)| {
+                pick_of(o, n, look, mine, moving).or_else(|| named_from(o, n, mine))
+            }))
     {
         if !out.contains(&pick) {
             out.push(pick);
@@ -209,7 +231,8 @@ pub fn named_on_board(
         .into_iter()
         .filter(|(o, _)| look.named.contains(&o.action))
         .filter(|(o, _)| {
-            named_from(o, n, mine).is_some_and(|p| {
+            let pick = sent(o, n, look, mine).or_else(|| named_from(o, n, mine));
+            pick.is_some_and(|p| {
                 at.cells.get(&p.cell).is_some_and(|stack| {
                     stack
                         .iter()
@@ -281,9 +304,61 @@ fn named_from(o: &LegalSelection, n: usize, mine: &str) -> Option<Pick> {
     })
 }
 
+/// What a click on a piece chooses towards `o`, a selection whose piece the look says is chosen
+/// on the board (`look.named`) and which then goes somewhere: a kind of piece and a position are
+/// still to choose, and it says where the piece stands. Its own color where the kind says one
+/// (`kind@color`: another seat's, whom this one moves), else `mine`.
+fn sent(o: &LegalSelection, n: usize, look: &ActionPanelLook, mine: &str) -> Option<Pick> {
+    if !look.named.contains(&o.action) {
+        return None;
+    }
+    let [named, to] = o.gestures.get(n..)? else {
+        return None;
+    };
+    if named.kind != "piece" || !to.is_pos() {
+        return None;
+    }
+    let (kind, color) = named.value.split_once('@').unwrap_or((&named.value, mine));
+    Some(Pick {
+        cell: o.from.clone()?,
+        color: color.to_string(),
+        kinds: vec![kind.to_string()],
+        gestures: vec![named.clone()],
+        glow: Glow::Moves,
+        post: Post::Any,
+    })
+}
+
+/// What a click on one of the seat's own pieces does towards `o`, a selection done with it where
+/// it stands (`LegalSelection::stays`), whose gestures still to make are `rest`: all of them.
+fn kept(o: &LegalSelection, rest: &[Gesture], look: &ActionPanelLook, mine: &str) -> Option<Pick> {
+    let [at, named, _] = rest else {
+        return None;
+    };
+    let (kind, post) = posted(look, &named.value);
+    // One that goes onto the post stands beside it.
+    let post = match post {
+        Post::On => Post::On,
+        _ => Post::Off,
+    };
+    Some(Pick {
+        cell: at.value.clone(),
+        color: mine.to_string(),
+        kinds: vec![o.piece.clone().unwrap_or_else(|| kind.to_string())],
+        gestures: rest.to_vec(),
+        glow: Glow::Moves,
+        post,
+    })
+}
+
 /// Whether the look names any choice a click on a piece makes.
 fn picks_any(look: &ActionPanelLook) -> bool {
-    !look.picks.is_empty() || look.offer.is_some() || look.gives.is_some() || !look.moves.is_empty()
+    !look.picks.is_empty()
+        || look.offer.is_some()
+        || look.gives.is_some()
+        || !look.moves.is_empty()
+        || !look.named.is_empty()
+        || look.icons.iter().any(|i| !i.stays.is_empty())
 }
 
 /// Whether the player is moving pieces by the look's `moves`: its icon chosen on the panel
@@ -316,6 +391,10 @@ pub fn only_picked(turn: &Turn, look: &ActionPanelLook) -> BTreeSet<String> {
         return BTreeSet::new();
     }
     let n = turn.gestures.len();
+    if turn.in_place {
+        // Nothing but the pieces is lit: a click elsewhere does nothing.
+        return turn.targets();
+    }
     let moving = moving(turn, look);
     let mut picked = BTreeSet::new();
     let mut other = BTreeSet::new();
@@ -1063,5 +1142,61 @@ mod tests {
         let theirs = at("plum", Some("plum"));
         assert_eq!(given_on_board(&t, &look, "teal", &theirs).len(), 2);
         assert_eq!(picks_on(&t, &look, "teal", &theirs)[0].color, "plum");
+    }
+
+    #[test]
+    fn a_piece_that_must_flee_is_chosen_by_a_click_on_it_then_where_it_goes() {
+        let flee = |kind: &str, to: &str| LegalSelection {
+            from: Some("middle".into()),
+            ..sel(
+                "flee",
+                to,
+                Some(kind.split('@').next().unwrap()),
+                vec![g("piece", kind), g("pos", to)],
+            )
+        };
+        let look = ActionPanelLook {
+            named: vec!["flee".into()],
+            ..Default::default()
+        };
+        let t = turn(vec![
+            flee("imp", "north"),
+            flee("imp", "south"),
+            flee("ogre", "north"),
+            flee("ogre@red", "north"),
+        ]);
+        let all = picks(&t, &look, "teal");
+        let of = |p: &Pick| (p.color.clone(), p.kinds.clone(), p.gestures.clone());
+        assert_eq!(
+            all.iter().map(of).collect::<Vec<_>>(),
+            [
+                ("teal".into(), vec!["imp".into()], vec![g("piece", "imp")]),
+                ("teal".into(), vec!["ogre".into()], vec![g("piece", "ogre")]),
+                (
+                    "red".into(),
+                    vec!["ogre".into()],
+                    vec![g("piece", "ogre@red")]
+                ),
+            ]
+        );
+        assert!(all.iter().all(|p| p.cell == "middle"));
+        // The panel has no tile for one that stands there to be clicked.
+        let at = Position {
+            cells: [("middle".to_string(), vec![piece("imp", "teal")])].into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            named_on_board(&t, &look, "teal", &at),
+            [g("piece", "imp"), g("piece", "imp")]
+        );
+        let mut two = t.clone();
+        assert_eq!(two.enter_picked(&all[0].gestures), Outcome::Changed);
+        assert_eq!(two.targets(), ["north".to_string(), "south".into()].into());
+        assert_eq!(two.gesture(&g("pos", "south")), Outcome::Ask);
+        // One kind alone is chosen for the player: it glows, and where it may go is lit at once.
+        let one = turn(vec![flee("imp", "north"), flee("imp", "south")]);
+        let pick = &picks(&one, &look, "teal")[0];
+        assert_eq!((pick.cell.as_str(), pick.glow), ("middle", Glow::Moves));
+        assert_eq!(one.targets(), ["north".to_string(), "south".into()].into());
     }
 }

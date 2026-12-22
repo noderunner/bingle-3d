@@ -7202,16 +7202,17 @@ fn show_picks(
     )>,
     mut ungiven: RemovedComponents<Given>,
     mut wanted: Local<PicksByPiece>,
-    mut preferred: Local<Vec<String>>,
+    mut preferred: Local<(Vec<String>, bool)>,
     mut paint: Local<Vec4>,
 ) {
     let Ok(kit) = roots.single() else {
         return;
     };
     let ungiven: Vec<Entity> = ungiven.read().collect();
-    let prefer = watch.turn.as_ref().map(|t| &t.prefer);
-    if watch.is_changed() || appearances.is_changed() || prefer != Some(&*preferred) {
-        *preferred = prefer.cloned().unwrap_or_default();
+    let prefer = watch.turn.as_ref().map(|t| (&t.prefer, t.in_place));
+    if watch.is_changed() || appearances.is_changed() || prefer != Some((&preferred.0, preferred.1))
+    {
+        *preferred = prefer.map(|(p, s)| (p.clone(), s)).unwrap_or_default();
         *wanted = (|| {
             let table = watch.table.as_ref()?;
             let turn = watch.turn.as_ref()?;

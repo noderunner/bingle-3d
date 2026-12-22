@@ -212,6 +212,10 @@ pub struct Turn {
     /// The actions the player chose on the action panel (`action_panel.rs`): a click that
     /// could begin several selections begins one of theirs. Empty for none.
     pub prefer: Vec<String>,
+    /// Whether what the player chose there is done with a piece where it stands
+    /// (`LegalSelection::stays`): a click on a position does it with the one piece there it may
+    /// be done with, and begins nothing else.
+    pub in_place: bool,
     /// The choices that end the seat's turn, by their value (the game's look's
     /// `[action_panel] submit`: Done): *Play* makes one where it is offered as a selection
     /// of its own (`Turn::ending_choice`).
@@ -264,6 +268,7 @@ impl Turn {
             sends: false,
             stand_in: None,
             prefer: Vec::new(),
+            in_place: false,
             submit: Vec::new(),
             keep: Vec::new(),
             gives: Vec::new(),
@@ -1123,6 +1128,20 @@ impl Turn {
             return outcome;
         }
         match self.stage {
+            Stage::Choosing if self.in_place && gesture.is_pos() && self.untouched() => {
+                // Several there: a click on one of the pieces says which.
+                let mut there = self
+                    .staying()
+                    .filter(|o| o.gestures[self.gestures.len()..].first() == Some(gesture))
+                    .map(|o| o.gestures[self.gestures.len()..].to_vec());
+                match (there.next(), there.next()) {
+                    (Some(all), None) => {
+                        drop(there);
+                        self.enter_all(&all)
+                    }
+                    _ => Outcome::Ignored,
+                }
+            }
             Stage::Choosing => self.enter(gesture),
             Stage::Ready => {
                 // A click on the preview plays it, as a second click does on the web page: where
@@ -1609,6 +1628,19 @@ impl Turn {
         self.matching()
             .filter_map(|o| Some((o, o.gestures.get(n)?)))
             .collect()
+    }
+
+    /// The selections the player chose on the action panel that are done with a piece where it
+    /// stands (`Turn::in_place`), while nothing is chosen towards one.
+    pub fn staying(&self) -> impl Iterator<Item = &LegalSelection> {
+        let n = self.gestures.len();
+        self.matching().filter(move |o| {
+            self.in_place
+                && self.stage == Stage::Choosing
+                && self.prefer.contains(&o.action)
+                && o.stays()
+                && o.gestures.len() == n + 3
+        })
     }
 
     /// The choices the panel offers as buttons: `choices`, but for the one *Play* makes.

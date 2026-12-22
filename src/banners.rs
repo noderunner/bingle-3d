@@ -363,12 +363,13 @@ pub struct Sight {
     pub opened: Vec<Opened>,
 }
 
-/// A phase the game's log opened with a heading (`BannerLook::opens`): its value, the look's
-/// words for it, and the lines under the heading.
+/// A phase the game's log opened with a heading (`BannerLook::opens`): its value, what its
+/// banner is called, whether its round is said over that, and the lines under the heading.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Opened {
     pub value: String,
     pub words: String,
+    pub round: bool,
     pub lines: Vec<Line>,
 }
 
@@ -379,11 +380,11 @@ pub fn opened(look: Option<&BannerLook>, lines: &mut Vec<Line>) -> Vec<Opened> {
         return Vec::new();
     };
     let phase = |line: &Line| {
-        let said = nouns::heading(&line.words)?;
-        let (value, _) = look.opens.iter().find(|(_, h)| h.trim() == said)?;
+        let (value, words, round) = look.opened_by(nouns::heading(&line.words)?)?;
         Some(Opened {
-            value: value.clone(),
-            words: look.words(value)?.to_string(),
+            value: value.to_string(),
+            words: words.to_string(),
+            round,
             lines: Vec::new(),
         })
     };
@@ -462,7 +463,7 @@ impl Watcher {
         out.extend(before.into_iter().map(|opened| Says::Phase {
             value: opened.value,
             words: opened.words,
-            round,
+            round: round.filter(|_| opened.round),
             lines: opened.lines,
         }));
         if changed {
@@ -1567,7 +1568,8 @@ fn draw(
         }
     }
     // None is over a battle as it is fought, or a piece as it awakens: it waits where it is.
-    let now = if waits.now().banners_wait() {
+    let told = shown.fade.all_mut().any(|(b, _)| b.large);
+    let now = if waits.now().banner_waits(told) {
         None
     } else {
         shown.fade.step(time.delta_secs()).map(|(b, _)| b.clone())
@@ -2226,6 +2228,57 @@ mod tests {
         let mut own = lines(&words);
         assert!(super::opened(Some(&BannerLook::default()), &mut own).is_empty());
         assert_eq!(own.len(), words.len());
+    }
+
+    #[test]
+    fn a_heading_that_only_starts_as_the_look_says_is_what_its_banner_is_called() {
+        let look: BannerLook = toml::from_str(
+            r#"
+            phase = "step"
+            [phases]
+            sow = "Sowing"
+            rest = "Rest"
+            [opens]
+            rest = "Rest"
+            joust = "Joust: *"
+            "#,
+        )
+        .unwrap();
+        let mut own = lines(&[
+            "— Joust: the long meadow —",
+            "Red unseats Blue.",
+            "— Rest —",
+            "Red rests 3.",
+        ]);
+        let opened = super::opened(Some(&look), &mut own);
+        assert!(own.is_empty());
+        let mut watcher = Watcher::default();
+        let sow = || phase("sow", 4, Some("Sowing"));
+        watcher.look(sight(Some(1), 1, sow()));
+        let says = watcher.look(Sight {
+            opened,
+            ..sight(Some(2), 1, sow())
+        });
+        // It is no phase, so no round is said over it, as over one.
+        let told: Vec<_> = says
+            .iter()
+            .map(|s| match s {
+                Says::Phase {
+                    value,
+                    words,
+                    round,
+                    lines,
+                } => (&**value, &**words, *round, lines.len()),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            told,
+            [
+                ("joust", "Joust: the long meadow", None, 1),
+                ("rest", "Rest", Some(4), 1)
+            ]
+        );
     }
 
     #[test]

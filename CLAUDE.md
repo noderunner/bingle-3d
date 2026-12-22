@@ -350,13 +350,16 @@ A game's own rules and its players' words keep their terms.
   (seats, pieces, books, places, the words the look has a picture for), only from what the server
   and the look name, and whose a piece is, to write it in bold in that seat's paint; the words
   themselves are never changed. A line is a node a word, so a picture is never parted from its
-  word. The shaders are kept warm from the game's opening (`warm.rs`). `tones`, `scale`, `icon`,
+  word. **What the game's log has a heading for has a banner of its own** (`[banner] opens`,
+  `opened`, format 64; a heading that only starts so, `BannerLook::opened_by`, format 70), with a
+  scene in place of the border (`[banner.art.scenes]`, `banners/scene.wesl`). The shaders are kept warm from the game's opening (`warm.rs`). `tones`, `scale`, `icon`,
   `Motion` and all of `nouns.rs` have no Bevy systems in them.
 - `src/moment.rs`: what the table is showing that nothing is laid over (`Moment`): a battle being
   fought and read (`battle::Follow::fight`), a piece awakening (`sea::Rising::sleeps`), a move
   shown this instant. **Whoever would ask the player something or tell them something waits for
   it** (`Waits`): the banners, what a choice is spread as (`slates.rs`, `wheels.rs`,
-  `action_tray.rs`), the action panel and its plaque. A new scene on the table, or a new thing
+  `action_tray.rs`), the action panel and its plaque. What the log tells under a heading waits only
+  while something moves (`banner_waits`). A new scene on the table, or a new thing
   laid over it, is told of here. `of`, which decides, has no Bevy in it.
 - `src/quick_row.rs`: a row of small buttons under the status board while it shows: the map's
   layers (`board::MapLayers`; the button brings out one for each label, with the look's `icon` for
@@ -451,6 +454,9 @@ A game's own rules and its players' words keep their terms.
   `bar::wrapped`, by the tiles' own widths as laid out). **An icon may be a menu** (its `menu`,
   format 59, with `choices` where the `action` does not tell its choices apart): it has words of
   its own, is there only while one of its choices is open, and always opens a row, even of one.
+  **What is done with a piece where it stands** (an icon's `stays`, format 70) is a choice of that
+  row: the pieces it may be done with glow (`picks::kept`), and a click on one is the whole of it
+  (`Turn::in_place`); faint where nothing allows it.
   A tile for each other choice the game's panel would offer (a picture where the look
   gives the choice one, `[action_panel.pictures]`, format 47), and *Submit* last once the move
   may be sent (the look's `submit`, the choice that ends a turn: Done). The icon pointed at or
