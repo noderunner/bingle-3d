@@ -79,6 +79,7 @@ use crate::browser::{colors, seat_dot};
 use crate::camera::Room;
 use crate::codex::Library;
 use crate::fonts::UiFonts;
+use crate::moment::Waits;
 use crate::net::{MovePace, Paced, WatchStatus};
 use crate::pace::Pace;
 use crate::table::Table;
@@ -154,7 +155,9 @@ impl Plugin for BannersSystems {
             .add_systems(Startup, spawn_root)
             .add_systems(
                 Update,
-                (notice, load_art, draw, keep_in_room, fade, light_ok).chain(),
+                (notice, load_art, draw, keep_in_room, fade, light_ok)
+                    .chain()
+                    .after(crate::moment::Looked),
             );
     }
 }
@@ -1004,7 +1007,7 @@ fn notice(
     appearances: Option<Res<Appearances>>,
     pace: Option<Res<MovePace>>,
     mut paced: Option<ResMut<Paced>>,
-    (on, confirms): (Res<BannersOn>, Res<ConfirmTurns>),
+    (on, confirms, waits): (Res<BannersOn>, Res<ConfirmTurns>, Waits),
     mut watcher: ResMut<Watcher>,
     mut shown: ResMut<Shown>,
 ) {
@@ -1088,7 +1091,8 @@ fn notice(
         *held = hold(last, how.scale);
     }
     if let Some(paced) = &mut paced {
-        if any {
+        // What waits to be told (`moment.rs`) is still to be read once it is.
+        if any || waits.now().banners_wait() && fade.last_mut().is_some() {
             paced.hold(fade.left(|b, _| dwell(b, hold(b, how.scale), how.scale)));
         }
         paced.looked(fade.all_mut().any(|(b, _)| b.ok));
@@ -1323,7 +1327,7 @@ fn draw(
     mut commands: Commands,
     time: Res<Time>,
     fonts: Res<UiFonts>,
-    (on, confirms): (Res<BannersOn>, Res<ConfirmTurns>),
+    (on, confirms, waits): (Res<BannersOn>, Res<ConfirmTurns>, Waits),
     mut shown: ResMut<Shown>,
     mut showing: ResMut<BannerShowing>,
     mut makings: Makings,
@@ -1348,7 +1352,12 @@ fn draw(
             node.top = px(top);
         }
     }
-    let now = shown.fade.step(time.delta_secs()).map(|(b, _)| b.clone());
+    // None is over a battle as it is fought, or a piece as it awakens: it waits where it is.
+    let now = if waits.now().banners_wait() {
+        None
+    } else {
+        shown.fade.step(time.delta_secs()).map(|(b, _)| b.clone())
+    };
     let display = if now.is_some() {
         Display::Flex
     } else {

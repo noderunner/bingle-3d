@@ -85,6 +85,11 @@ pub enum Start {
     Login,
 }
 
+/// Where the moves that waited are shown (`pace.rs`): whoever reads what the table shows of the
+/// move shown last in the same frame does so after this.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Released;
+
 impl Plugin for NetPlugin {
     fn build(&self, app: &mut App) {
         let mut store = Store::load(Store::default_dir());
@@ -245,7 +250,7 @@ impl Plugin for NetPlugin {
                 (
                     (retry_later, refresh_now, refresh_games).run_if(on_main),
                     rewatch_later,
-                    (show_the_rest, release_moves).chain(),
+                    (show_the_rest, release_moves).chain().in_set(Released),
                     (again::end_on_input, again::advance, ask_moves, past::keep).chain(),
                 ),
             );

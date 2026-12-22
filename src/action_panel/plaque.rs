@@ -27,6 +27,7 @@ use crate::appearance::{Appearances, BarLook, Face};
 use crate::browser::colors;
 use crate::fonts::UiFonts;
 use crate::game_panel;
+use crate::moment::Waits;
 use crate::net::WatchStatus;
 use crate::panel_art::{INK, ease_out, sliced};
 use crate::play::Stage;
@@ -163,10 +164,12 @@ pub(super) fn read(
     watching: Res<WatchStatus>,
     appearances: Option<Res<Appearances>>,
     spread: Res<spread::Open>,
+    waits: Waits,
     mut asked: ResMut<Asked>,
 ) {
+    let waits = waits.now().panel_waits();
     let next = match appearances.as_deref() {
-        Some(_) if spread.darkens() => Some(None),
+        Some(_) if waits || spread.darkens() => Some(None),
         Some(appearances) => asking(&watching, appearances),
         None => Some(None),
     };

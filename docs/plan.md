@@ -3542,6 +3542,26 @@ Look format 59. Nothing here knows a game.
 - **A click reaches past a piece in front that no click chooses by**: a great one's wing over the
   pieces to choose from took their clicks.
 
+### Nothing is laid over what the table is showing (2026-12-21)
+
+Nothing here knows a game, and no look changes.
+
+- **A battle is seen to its end first** (`src/moment.rs`): the banners, the tablets or wheels a
+  choice is spread as, and the action panel's choices wait until its card has caught up, its dice
+  lie still and how it ended was there to read. Before, a banner told of the kills over the dice
+  still in the air, and the tablet earned by the battle covered the window at once. A battle that
+  waits for a choice of the player's asks it once the dice of that part have landed.
+- **An awakening too**, to its end: the storm of `sea.rs` holds the next move and whatever would
+  be laid over it until it has all but passed (9 s; it held them for 6). What a move shows may
+  hold the next one 10 s (`pace::MOST_HOLD`; it was 7).
+- **A battle over is not fought again.** The server's preview of a move being built may have no
+  battle in it; the card then took the old one, back in the view as the choice was taken back or
+  sent, for a new one, and threw its dice again. `Follow::past` knows it.
+- **The dice stay on the board** (`battle::arrange`): within a picture sunk in its slab, whose
+  walls they went through by the edges: more rows where one is too long, the block moved along,
+  behind the pieces where there is no room before them. No ring lies under a die any more: the
+  card says what each face means.
+
 ### After that
 
 - The rest of a game: clocks, undo and take-back requests, draw offers, replay by itself and analysis;

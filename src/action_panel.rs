@@ -64,6 +64,7 @@ use crate::browser::colors;
 use crate::camera;
 use crate::fonts::UiFonts;
 use crate::game_panel::{self, choice_label};
+use crate::moment::Waits;
 use crate::net::api::{ActionDef, GameInfo, Gesture, LegalSelection, Position};
 use crate::net::{Net, WatchStatus};
 use crate::picks;
@@ -796,8 +797,11 @@ fn read(
     appearances: Option<Res<Appearances>>,
     opened: Res<Opened>,
     spread: Res<spread::Open>,
+    waits: Waits,
     mut now: ResMut<Now>,
 ) {
+    // The turn is the player's once the move shown last has been seen: the bar rests till then.
+    let waits = waits.now().panel_waits();
     let next = (|| {
         // What is spread over the darkened window (the wheels of a choice) is the choice:
         // the same again here, behind it, would only be in its way.
@@ -822,7 +826,7 @@ fn read(
         let game = &table.info.id;
         let color = seat.color.clone();
         let paint = appearances.seat_paint(game, &color, seat.seat);
-        let turn = watching.turn.as_ref();
+        let turn = watching.turn.as_ref().filter(|_| !waits);
         let picture = |piece: &str| {
             appearances
                 .piece_picture(game, piece, &color)

@@ -72,6 +72,7 @@ mod lobby;
 mod login;
 mod look;
 mod model_view;
+mod moment;
 mod move_tiles;
 mod moves;
 mod net;
@@ -485,7 +486,7 @@ fn main() -> AppExit {
                 play::PlayPlugin,
                 drag::DragPlugin,
                 action_panel::ActionPanelPlugin,
-                battle::BattlePlugin,
+                (battle::BattlePlugin, moment::MomentPlugin),
             ),
             game_panel::GamePanelPlugin {
                 on_start: link_target(&opts).or(opts.watch.clone().map(|w| match w {
