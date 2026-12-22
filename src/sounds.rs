@@ -2,7 +2,8 @@
 //! placed), the move sent, and the game won or lost; and the game's big moments, whoever plays
 //! them: a piece taken off the board, a battle's dice landing, a piece rising out of a portal.
 //! Every game makes the same by default ([`Cue::default_file`]); a game's appearance may give
-//! any of them another (`[sounds]`). Nothing here names a game.
+//! any of them another (`[sounds]`). What only one game has makes a sound only if its look gives
+//! one ([`Own`]: a badge's piece put on the board, or taken off it). Nothing here names a game.
 //!
 //! Most cues are read from the turn as it changes ([`cues`], with no Bevy in it), and a piece
 //! taken off from the position as a move is shown ([`taken`]); a piece carried to where it goes
@@ -48,6 +49,11 @@ pub enum Cue {
     /// A piece taken off the board by a move shown, where no tray keeps it ([`taken`]).
     Taken,
 }
+
+/// A sound of the look's own, by its file: of something that is no moment every game has (a
+/// badge's piece put on the board or taken off it, `[badges] sounds`).
+#[derive(Message, Debug, Clone, PartialEq, Eq)]
+pub struct Own(pub String);
 
 impl Cue {
     const ALL: [Cue; 11] = [
@@ -284,6 +290,7 @@ pub struct SoundsPlugin {
 impl Plugin for SoundsPlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<Cue>()
+            .add_message::<Own>()
             .add_systems(Update, listen.run_if(resource_changed::<WatchStatus>));
         if self.on {
             app.init_resource::<Loaded>()
@@ -332,6 +339,20 @@ fn listen(
     *before = now;
 }
 
+/// Every sound the game being watched may make: each cue's, and its look's own.
+fn files_of<'a>(watch: &WatchStatus, appearances: &'a Appearances) -> Vec<&'a str> {
+    let look = watch
+        .table
+        .as_ref()
+        .and_then(|t| appearances.for_game(&t.info.id));
+    let own = look.into_iter().flat_map(|l| l.badges.values());
+    Cue::ALL
+        .iter()
+        .map(|cue| cue.file(look.map(|l| &l.sounds)))
+        .chain(own.flat_map(|b| b.sounds.files().map(String::as_str)))
+        .collect()
+}
+
 /// The game's sounds the look gives.
 fn sounds_of<'a>(watch: &WatchStatus, appearances: &'a Appearances) -> Option<&'a SoundLook> {
     let table = watch.table.as_ref()?;
@@ -347,9 +368,7 @@ fn load(
     if watch.table.is_none() {
         return;
     }
-    let sounds = sounds_of(&watch, &appearances);
-    for cue in Cue::ALL {
-        let file = cue.file(sounds);
+    for file in files_of(&watch, &appearances) {
         if !loaded.0.contains_key(file) {
             loaded
                 .0
@@ -384,7 +403,7 @@ pub fn loudness(cue: Cue) -> f32 {
 
 fn play(
     mut commands: Commands,
-    mut cues_in: MessageReader<Cue>,
+    (mut cues_in, mut own_in): (MessageReader<Cue>, MessageReader<Own>),
     watch: Res<WatchStatus>,
     appearances: Res<Appearances>,
     loaded: Res<Loaded>,
@@ -403,6 +422,15 @@ fn play(
                 .with_speed(speed(*cue, *played))
                 .with_volume(bevy::audio::Volume::Linear(loudness(*cue))),
         ));
+    }
+    for Own(file) in own_in.read() {
+        if let Some(handle) = loaded.0.get(file) {
+            commands.spawn((
+                Name::new(format!("Sound {file}")),
+                AudioPlayer::new(handle.clone()),
+                PlaybackSettings::DESPAWN,
+            ));
+        }
     }
 }
 

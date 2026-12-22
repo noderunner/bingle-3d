@@ -8,11 +8,38 @@
 //! A badge's piece may carry one piece of its position (`carries` in the look: whoever holds
 //! the structure), which stands on it and not among the others: the kind the view names for
 //! the position, of the color the look says (`carried`, `without`).
+//!
+//! A badge's piece comes and goes as a piece does where a move just shown put it there or took
+//! it off (`Told`): it plays its clip and is heard, where its look says how.
 
 use std::collections::BTreeMap;
 
 use crate::crowd::Group;
 use crate::net::api::PieceOnBoard;
+
+/// The last move the badges were drawn after: in which room, and the selection whose event it
+/// was, if one has been told there.
+#[derive(Debug, Default)]
+pub struct Told(Option<(String, Option<u64>)>);
+
+impl Told {
+    /// Whether the position now drawn is one a move has just made: `told` is the selection
+    /// whose event it came with, none where it was read (a game opened, reloaded, an earlier
+    /// position looked at). What it differs by is then to be seen and heard, and otherwise only
+    /// drawn. Said once for each selection: going back to the game from an earlier position is
+    /// no move.
+    pub fn just_played(&mut self, room: &str, told: Option<u64>) -> bool {
+        let before = self
+            .0
+            .as_ref()
+            .filter(|(of, _)| of == room)
+            .map(|(_, seq)| *seq);
+        if before.is_none() || told.is_some() {
+            self.0 = Some((room.to_string(), told));
+        }
+        before.is_some_and(|seq| told.is_some() && told != seq)
+    }
+}
 
 /// The badges on `cell` that are drawn as a piece, in the view's order, each with the piece
 /// `drawn` says its key is. One the view names twice there is one.
@@ -62,6 +89,20 @@ pub fn without(mut groups: Vec<Group>, places: &[usize]) -> Vec<Group> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_position_is_a_moves_only_as_it_is_told_and_once() {
+        let mut told = Told::default();
+        assert!(!told.just_played("r", None), "opened");
+        assert!(!told.just_played("r", None), "drawn again");
+        assert!(told.just_played("r", Some(4)), "a move");
+        assert!(!told.just_played("r", Some(4)), "the same, drawn again");
+        assert!(!told.just_played("r", None), "an earlier position");
+        assert!(!told.just_played("r", Some(4)), "and back");
+        assert!(told.just_played("r", Some(5)));
+        assert!(!told.just_played("s", Some(9)), "another room, opened");
+        assert!(told.just_played("s", Some(10)));
+    }
 
     fn pieces(of: &[(&str, &str)]) -> Vec<PieceOnBoard> {
         of.iter()

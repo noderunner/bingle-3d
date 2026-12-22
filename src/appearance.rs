@@ -68,7 +68,9 @@
 //!   pieces where they stand side by side, or lying under them where they are a stack. A key
 //!   without one is not drawn. It may carry one piece of its position (`carries`): the one of
 //!   a `color` whose kind the view names for the position in a map of its own (`kinds`, the
-//!   map's name in the view), which stands on it and not among the others;
+//!   map's name in the view), which stands on it and not among the others. Its piece plays its
+//!   `clips`' `arrives` as a move puts it there and `taken` as one takes it off, and may have a
+//!   sound for each (`sounds`, `{ arrives, taken }`);
 //! - `supply`: how what each seat has left to place lies beside the board (`lie`: on its
 //!   `edge`, the default for a flat piece, or `flat`, its face up to be seen), and, for a game
 //!   whose view counts it rather than its reserves, the view's `counter` and the choice that
@@ -332,7 +334,8 @@ use crate::net::api::SeatDef;
 /// - 55: `[banner.art]` (2026-12-21): a client that reads only 54 would refuse the key.
 /// - 56: `[banner] turn` and `[banner.art] ok` (2026-12-21): a client that reads only 55 would
 ///   refuse the keys.
-pub const FORMAT: u32 = 56;
+/// - 57: a badge's `sounds` (2026-12-21): a client that reads only 56 would refuse the key.
+pub const FORMAT: u32 = 57;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -2657,6 +2660,26 @@ pub struct BadgeLook {
     pub piece: String,
     /// The piece of its position that stands on it, where one does.
     pub carries: Option<CarriesLook>,
+    /// What is heard as a move puts one on the board, and as one takes it off (format 57).
+    #[serde(default)]
+    pub sounds: BadgeSounds,
+}
+
+/// The sounds of a badge's piece, each a file of the client's, by the moment of the piece's
+/// `clips` it goes with. One not given is silent: a mark that comes and goes is no moment
+/// every game has, so there is no sound of every game's for it.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BadgeSounds {
+    pub arrives: Option<String>,
+    pub taken: Option<String>,
+}
+
+impl BadgeSounds {
+    /// The files it names.
+    pub fn files(&self) -> impl Iterator<Item = &String> {
+        [&self.arrives, &self.taken].into_iter().flatten()
+    }
 }
 
 /// The piece of a position that stands on the piece a badge there is drawn as (whoever holds
@@ -3720,6 +3743,10 @@ impl Appearance {
             .into_iter()
             .flatten(),
         );
+        for badge in self.badges.values_mut() {
+            let s = &mut badge.sounds;
+            out.extend([&mut s.arrives, &mut s.taken].into_iter().flatten());
+        }
         if let Some(g) = &mut self.grid {
             out.extend(g.pictures.values_mut());
             out.extend(&mut g.covered);
@@ -4067,6 +4094,9 @@ impl Appearance {
         for (key, badge) in &self.badges {
             if !self.pieces.contains_key(&badge.piece) {
                 out.push(format!("badge {key}: no piece {}", badge.piece));
+            }
+            for file in badge.sounds.files().filter(|f| !assets::exists(f)) {
+                out.push(format!("badge {key}: no sound {file}"));
             }
         }
         if let Some(tiles) = &self.move_tiles {
@@ -6223,6 +6253,11 @@ mod tests {
         assert_eq!(a.problems().len(), 5, "{:?}", a.problems());
     }
 
+    fn said_sounds<'a>(look: &'a Appearance, badge: &str) -> [Option<&'a str>; 2] {
+        let sounds = &look.badges[badge].sounds;
+        [sounds.arrives.as_deref(), sounds.taken.as_deref()]
+    }
+
     #[test]
     fn a_badge_is_a_piece_of_the_files() {
         let a = Appearance::parse(
@@ -6253,6 +6288,33 @@ mod tests {
             ("keepers", "red")
         );
         assert!(carries.problems().is_empty(), "{:?}", carries.problems());
+        // It may be heard as it comes and as it goes: files of the client's, fetched as every
+        // other the look names is.
+        assert_eq!(said_sounds(&a, "tower-red"), [None, None]);
+        let mut heard = Appearance::parse(
+            "games = [\"g\"]\n[pieces.tower]\nmodel = \"models/chess/rook.glb\"\n\
+             [badges.tower-red]\npiece = \"tower\"\n\
+             sounds = { arrives = \"sounds/thump.ogg\", taken = \"sounds/none.ogg\" }",
+        )
+        .unwrap();
+        assert_eq!(
+            said_sounds(&heard, "tower-red"),
+            [Some("sounds/thump.ogg"), Some("sounds/none.ogg")]
+        );
+        assert_eq!(
+            heard.problems(),
+            ["badge tower-red: no sound sounds/none.ogg"]
+        );
+        let files: Vec<String> = heard.files_mut().into_iter().map(|f| f.clone()).collect();
+        for file in ["sounds/thump.ogg", "sounds/none.ogg"] {
+            assert!(files.iter().any(|f| f == file), "{file} of {files:?}");
+        }
+        assert!(
+            Appearance::parse(
+                "games = [\"g\"]\n[badges.x]\npiece = \"p\"\nsounds = { moves = \"a.ogg\" }"
+            )
+            .is_err()
+        );
         for half in [
             "kinds = \"keepers\"",
             "color = \"red\"",
