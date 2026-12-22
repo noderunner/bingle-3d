@@ -1095,6 +1095,28 @@ nothing of (decision 9). First draft, for the maintainer's eye.
   same lamps as the client's (`[[lamps]]`, new in an environment's file: a point or a spot, its
   shadows as *Graphics* chooses). A card's picture is lit by its strongest lamp
   (`Environment::key_light`), as the board is.
+- **Its hearth** (2026-12-22, `sanctum_hearth.py`): a great fireplace built into the north wall,
+  across the table from the player, where the door was (that is behind the player now): a breast
+  of the walls' ashlar, a low pointed arch between two columns, a mantel with candles, an eye and
+  its feelers carved over the arch, iron dogs and charred logs, and a fire that is jade green and
+  goes out in violet. It is what the place's crackle is the sound of; the loop is still one
+  recording heard from nowhere in particular, since the fire and the wind are mixed in it. The
+  fire is the flame material (`flame.rs`) drawn another way: on a piece a flame is inked, which
+  in a room looked like cut paper, so a material of the place that burns is drawn as light
+  (`airy`, `Toons::add_to_place`). Two lamps are its light, with no shadows: a small one in its
+  mouth for the stone round it, and a wide cone into the room, which does not reach the shelves
+  beside the breast (a light with no shadows shone through their sides). Both hang lower than the
+  table's top, so none of it falls on the board.
+- **Its books flickered** (fixed 2026-12-22) because they stood in one another: every spine is in
+  the shelf's one plane, and a leaning book was turned into the one it leaned on, and each book
+  of a pile was laid by its own thickness and not by those under it. Faces in one plane that look
+  the same way and overlap are drawn as far away as each other, so which is seen changes with
+  every frame. A leaning book now leans on the other's edge and a pile is stacked; the cases'
+  cornices, sides and backs overlapped so too, and no longer do. A book lying flat also had its
+  spine's whole height squeezed into its thickness, gilt lines too fine to hold still: its spine
+  is turned now, as the book is.
+  `nothing_in_the_sanctum_flickers` (`environment.rs`) finds any such faces in the model that an
+  eye in the room could see.
 - **Its pedestal and seats** (2026-12-21, `[environment] pedestal`, look format 60): a game that
   lays nothing beside its board may have it stand on a pedestal of carved stone as large as the
   board's own slab, an eye in its front and tentacles up its corners, carved of the same stone,
@@ -2814,7 +2836,7 @@ that ends the round. Nothing here knows any game.
 - **Ambience**: an environment may name a loop of its own sound (`ambience`), played quietly
   under the game for as long as the table stands there and crossfaded over 2.5 s as the place
   changes (`ambience.rs`). The garden has still air among trees with a bird now and then and a
-  thread of water; the sanctum a brazier a little way off and a low wind in its vault; the plain
+  thread of water; the sanctum a fire a little way off and a low wind in its vault; the plain
   table none. *Settings, Ambience*: *Quiet* (the default, half as loud), *On*, *Off*
   (`ambience` in `config.toml`). **Recorded, not synthesised**: cut from CC0 recordings on
   Freesound, fetched by URL and checked by SHA-256 as the scanned textures are

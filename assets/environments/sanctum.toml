@@ -1,6 +1,7 @@
 # A place to play in: a vaulted stone sanctum at night. A round table under a ring of candles hung
 # from the vault, which pour their light on the board; round it a floor of old flagstones, low
-# mist, tall shelves of books, candlesticks and braziers, and moonlight through a high window.
+# mist, tall shelves of books, candlesticks and braziers, moonlight through a high window, and
+# across the table a great hearth, the fire in it none of wood's.
 #
 # An environment is this client's own choice, as a board's wood is: the server knows nothing of
 # it, and each player may sit somewhere else. Data only. The model is made by the asset pipeline
@@ -18,9 +19,9 @@ exposure = 9.7
 background = [0.0, 0.0, 0.0]
 
 # Materials whose glow wavers as the lamps' flames do.
-flames = ["flame", "coals"]
+flames = ["flame", "coals", "witchfire", "embers"]
 
-# What is heard there, quietly, under the game's own sounds: a brazier's fire a little way off,
+# What is heard there, quietly, under the game's own sounds: the hearth's fire a little way off,
 # and a low wind in the vault (`assets-src/sounds/ambience.py`, from recordings).
 ambience = "sounds/ambience/sanctum.ogg"
 
@@ -146,6 +147,28 @@ range = 4.5
 radius = 0.05
 flicker = 0.12
 
+# The hearth's fire. In its mouth, a light that reaches no farther than the stone round it; and
+# out of it into the room, a wide cone, so that the shelves on either side of the breast are not
+# lit through it: over the floor and what stands on it, and lower than the table's top, so that
+# none of it falls on the board.
+[[lamps]]
+at = [0.0, -0.16, -4.10]
+lumens = 16000.0
+color = [0.36, 1.0, 0.74]
+range = 1.6
+radius = 0.05
+flicker = 0.3
+
+[[lamps]]
+at = [0.0, -0.42, -4.30]
+aim = [0.0, -0.60, 0.0]
+cone = [38.0, 78.0]
+lumens = 80000.0
+color = [0.36, 1.0, 0.74]
+range = 6.5
+radius = 0.05
+flicker = 0.3
+
 # Two braziers by the shelves at the far wall.
 [[lamps]]
 at = [2.6, 0.25, -3.6]
@@ -165,7 +188,7 @@ flicker = 0.2
 
 # Parts that cast no shadow, by material: what light passes through, and what gives it.
 [shadows]
-none = ["glass", "mist_low", "mist_high", "moonbeam", "flame", "coals"]
+none = ["glass", "mist_low", "mist_high", "moonbeam", "flame", "coals", "witchfire", "embers"]
 
 # The mist creeps over the floor.
 [drift]
@@ -310,6 +333,35 @@ shading = "unlit"
 tint = [0.10, 0.05, 0.03]
 glow = [0.9, 0.22, 0.04]
 roughness = 0.9
+
+# The hearth's fire (`flame.rs`): a violet dark in the body of it, a cold green light up it.
+[materials.witchfire]
+tint = [0.16, 0.10, 0.42]
+glow = [0.20, 2.6, 1.55]
+shading = "flame"
+
+# The embers under it, which it lights as coals are lit.
+[materials.embers]
+tint = [0.03, 0.05, 0.05]
+glow = [0.006, 0.15, 0.10]
+roughness = 0.9
+
+# The logs, burnt black and never burnt away.
+[materials.char]
+albedo = "textures/garden/bark_albedo.jpg"
+normal = "textures/garden/bark_normal.jpg"
+arm = "textures/garden/bark_arm.jpg"
+metres = 0.5
+tint = [0.11, 0.10, 0.10]
+roughness = 1.0
+
+# The firebox: the walls' stone under a hundred years of soot.
+[materials.soot]
+albedo = "textures/sanctum/wall_albedo.jpg"
+normal = "textures/sanctum/wall_normal.jpg"
+arm = "textures/sanctum/wall_arm.jpg"
+metres = 1.0
+tint = [0.34, 0.33, 0.35]
 
 # The books' spines and their pages, on one picture.
 [materials.books]

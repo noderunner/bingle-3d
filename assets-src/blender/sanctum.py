@@ -17,9 +17,11 @@ What stands where (the player looks along +y, north):
 - in the west wall, high up, a window of two lancets and a round light above them, leaded in
   diamonds, which the moon shines through onto the floor beside the dais; a single lancet in the
   east wall, lit faintly from outside;
-- shelves of old books along the north, east and south walls, and in the north wall a great
-  arched door of planks bound in iron;
-- an iron candlestick at each corner of the dais, a brazier of coals on each side of the door,
+- a great fireplace built into the north wall, across the table from the player, a fire of no
+  natural color in it (`sanctum_hearth.py`);
+- shelves of old books along the north, east and south walls, and in the south wall, behind the
+  player, a great arched door of planks bound in iron;
+- an iron candlestick at each corner of the dais, a brazier of coals on each side of the hearth,
   and a stone tomb under the west window with candles on it;
 - mist lying low over the floor, in two layers that drift apart, and the moonlight seen in the
   air under the window.
@@ -37,6 +39,7 @@ from mathutils import Matrix, Vector, noise
 
 import common
 import meshkit
+import sanctum_hearth
 import sanctum_stone
 from meshkit import Shape
 
@@ -124,6 +127,12 @@ WEST_WINDOWS = [
 EAST_WINDOWS = [lancet(0.0, 0.62, SPRING + 0.7, SPRING + 2.4)]
 
 
+def hearth_opening():
+    """The hole in the north wall that the hearth's firebox goes back through, a little wider than
+    it."""
+    return [(x, FLOOR + z) for x, z in sanctum_hearth.opening(0.04, sanctum_hearth.HEARTH - 0.05)]
+
+
 def to_world(wall, s, z, depth=0.0):
     """A point of a wall's plane in the room: `depth` metres into the wall from its inside face."""
     if wall == "north":
@@ -162,7 +171,7 @@ def walls():
     return [
         wall("West wall", "west", WEST_WINDOWS),
         wall("East wall", "east", EAST_WINDOWS),
-        wall("North wall", "north"),
+        wall("North wall", "north", [hearth_opening()]),
         wall("South wall", "south"),
     ]
 
@@ -307,8 +316,9 @@ def table():
     feet = []
     for k in range(4):
         a = math.pi / 4 + k * math.pi / 2
-        f = meshkit.rounded_box("Foot", (0.62, 0.13, 0.12), (0.0, 0.0, 0.0), "table", 0.02, 2, detail=True)
-        f.location = Vector((0.33 * math.cos(a), 0.33 * math.sin(a), DAIS + 0.06))
+        # They stop short of the middle, under the pedestal, clear of one another.
+        f = meshkit.rounded_box("Foot", (0.56, 0.13, 0.12), (0.0, 0.0, 0.0), "table", 0.02, 2, detail=True)
+        f.location = Vector((0.36 * math.cos(a), 0.36 * math.sin(a), DAIS + 0.06))
         f.rotation_euler = (0, 0, a)
         meshkit.apply_transform(f)
         feet.append(f)
@@ -437,7 +447,8 @@ def brazier(at):
                 v_scale=1.0,
             )
         )
-    heap = meshkit.mound(meshkit.blob_outline(meshkit.rng(int(x * 10) + 3), 0.29, 0.1, 24), 0.08, 4, rng=meshkit.rng(int(x * 10) + 5), roughness=0.5)
+    # Within the bowl: a wider heap came out through its side, a thin line that flickered.
+    heap = meshkit.mound(meshkit.blob_outline(meshkit.rng(int(x * 10) + 3), 0.235, 0.1, 24), 0.08, 4, rng=meshkit.rng(int(x * 10) + 5), roughness=0.5)
     coals.add(*heap, Matrix.Translation((x, y, rim - 0.07)))
     return [iron.build("Brazier", "iron", sharp=50), coals.build("Coals", "coals", sharp=30)]
 
@@ -447,16 +458,20 @@ def brazier(at):
 SHELF_WIDTH, SHELF_HEIGHT, SHELF_DEPTH = 1.3, 2.55, 0.40
 LEVELS = 6
 SPINES = 15
+# How far a book that leans on the one before it does, in radians.
+LEAN = 0.32
 
 
 def shelf_frame():
-    """A case of shelves, its back at y = 0 and its front to -y, standing on z = 0 about x = 0."""
+    """A case of shelves, its back at y = 0 and its front to -y, standing on z = 0 about x = 0.
+    Its sides and its back end inside the cornice, the back between the sides, and the cornice is
+    narrower than from one case to the next: no two boards lie in one plane over each other."""
     w, h, d = SHELF_WIDTH, SHELF_HEIGHT, SHELF_DEPTH
     parts = []
     for sx in (-1, 1):
-        parts.append(meshkit.rounded_box("Side", (0.05, d, h), (sx * (w / 2 - 0.025), -d / 2, h / 2), "timber", 0.006, 1, detail=True))
-    parts.append(meshkit.rounded_box("Back", (w, 0.02, h), (0, -0.01, h / 2), "timber", 0.0, 1, detail=True))
-    parts.append(meshkit.rounded_box("Cornice", (w + 0.08, d + 0.05, 0.08), (0, -(d + 0.05) / 2, h - 0.04), "timber", 0.01, 2, detail=True))
+        parts.append(meshkit.rounded_box("Side", (0.05, d, h - 0.03), (sx * (w / 2 - 0.025), -d / 2, (h - 0.03) / 2), "timber", 0.006, 1, detail=True))
+    parts.append(meshkit.rounded_box("Back", (w - 0.06, 0.02, h - 0.05), (0, -0.01, (h - 0.05) / 2), "timber", 0.0, 1, detail=True))
+    parts.append(meshkit.rounded_box("Cornice", (w + 0.04, d + 0.05, 0.08), (0, -(d + 0.05) / 2, h - 0.04), "timber", 0.01, 2, detail=True))
     parts.append(meshkit.rounded_box("Plinth", (w + 0.02, d + 0.02, 0.10), (0, -(d + 0.02) / 2, 0.05), "timber", 0.006, 1, detail=True))
     for k in range(1, LEVELS):
         z = 0.10 + k * (h - 0.18) / LEVELS
@@ -465,9 +480,11 @@ def shelf_frame():
     return meshkit.box_uv(obj, 1.0, detail=True)
 
 
-def book_box(shape, x0, x1, z0, height, depth, column, lean=0.0, pivot=None):
+def book_box(shape, x0, x1, z0, height, depth, column, lean=0.0, pivot=None, lying=False):
     """One book standing on z0 between x0 and x1, its spine to the front (-y). The spine is a
-    column of the books' picture; its top and its fore-edge are the pages'."""
+    column of the books' picture; its top is the pages'. `lying` on its side, the spine is that
+    column turned, and its cover is on top (upright, the picture's height would be squeezed into
+    the book's thickness, too fine to be drawn still)."""
     u0, u1 = column / (SPINES + 1), (column + 1) / (SPINES + 1)
     p0, p1 = SPINES / (SPINES + 1), 1.0
     front = -SHELF_DEPTH + 0.03
@@ -487,12 +504,17 @@ def book_box(shape, x0, x1, z0, height, depth, column, lean=0.0, pivot=None):
         [(u0, 0.0), (u0, 1.0), (u0 + e, 1.0), (u0 + e, 0.0)],
         [(u1, 0.0), (u1 - e, 0.0), (u1 - e, 1.0), (u1, 1.0)],
     ]
+    if lying:
+        pages = [(p0, 0.0), (p1, 0.0), (p1, 0.3), (p0, 0.3)]
+        uvs = [[(u1, 0.0), (u1, 1.0), (u0, 1.0), (u0, 0.0)], [(u0, 0.0), (u0, 1.0), (u0 + e, 1.0), (u0 + e, 0.0)], pages, pages]
     shape.add(v, faces, uvs)
 
 
 def books(seed):
-    """The books for one case of shelves: rows of them standing, some leaning at a row's end, a
-    few lying in a pile."""
+    """The books for one case of shelves: rows of them standing, some leaning on the one before, a
+    few lying in a pile. Every spine is in one plane, the shelf's front, so no book may stand or
+    lie in another: where two spines overlap they flicker, first the one drawn and then the other
+    (`environment::tests::nothing_in_the_sanctum_flickers`)."""
     rng = meshkit.rng(seed)
     shape = Shape()
     w, h = SHELF_WIDTH, SHELF_HEIGHT
@@ -502,30 +524,41 @@ def books(seed):
         x = -w / 2 + 0.06
         end = w / 2 - 0.06
         tallest = gap - 0.06
+        # How tall the book just before this is, if one stands there.
+        before = None
         while x < end - 0.03:
             r = rng.random()
             if r < 0.06:
                 x += rng.uniform(0.05, 0.16)
+                before = None
                 continue
             if r < 0.10 and end - x > 0.3:
-                # A pile lying on its side.
-                for i in range(rng.randint(2, 4)):
+                # A pile lying on its side, each on the one under it.
+                top = z
+                for _ in range(rng.randint(2, 4)):
                     t = rng.uniform(0.03, 0.05)
                     length = rng.uniform(0.18, 0.26)
-                    book_box(shape, x, x + length, z + i * t, t, rng.uniform(0.17, 0.24), rng.randrange(SPINES))
+                    book_box(shape, x, x + length, top, t, rng.uniform(0.17, 0.24), rng.randrange(SPINES), lying=True)
+                    top += t
                 x += 0.28
+                before = None
                 continue
             t = rng.uniform(0.022, 0.07)
             height = min(tallest, rng.uniform(0.19, 0.33))
             if x + t > end:
                 break
-            if r > 0.95 and x > -w / 2 + 0.3:
-                # Leaning on the one before.
-                book_box(shape, x, x + t, z, height, rng.uniform(0.16, 0.26), rng.randrange(SPINES), -0.32, (x, 0, z))
-                x += t + 0.14
-                continue
+            if r > 0.93 and before:
+                # Leaning on the one before: against its top edge, or its own top against that
+                # one's side, so its foot stands that far out.
+                foot = x + min(before * math.tan(LEAN), height * math.sin(LEAN)) + 0.002
+                if foot + t < end:
+                    book_box(shape, foot, foot + t, z, height, rng.uniform(0.16, 0.26), rng.randrange(SPINES), -LEAN, (foot, 0, z))
+                    x = foot + t * math.cos(LEAN) + 0.002
+                    before = None
+                    continue
             book_box(shape, x, x + t, z, height, rng.uniform(0.16, 0.26), rng.randrange(SPINES))
             x += t + rng.uniform(0.0, 0.004)
+            before = height
     return shape.build(f"Books {seed}", "books", smooth=False)
 
 
@@ -539,7 +572,7 @@ def library():
     # (wall, s): along each wall, from the room's left as one faces it.
     places = [("north", s) for s in (-3.35, -2.0, 2.0, 3.35)]
     places += [("east", s) for s in (-2.7, -1.35, 0.0, 1.35, 2.7)]
-    places += [("south", s) for s in (-2.7, -1.35, 0.0, 1.35, 2.7)]
+    places += [("south", s) for s in (-3.35, -2.0, 2.0, 3.35)]
     for i, (side, s) in enumerate(places):
         at = to_world(side, s, FLOOR, 0.0)
         yaw = {"north": 0.0, "east": -math.pi / 2, "south": math.pi, "west": math.pi / 2}[side]
@@ -553,27 +586,27 @@ def library():
 
 
 def door():
-    """A great arched door in the north wall: planks in a frame of stone, bound in iron."""
+    """A great arched door in the south wall: planks in a frame of stone, bound in iron."""
     width, spring = 1.7, FLOOR + 2.1
     outline = [(-width / 2, FLOOR), (width / 2, FLOOR)]
     for i in range(25):
         a = math.pi * i / 24
         outline.append((width / 2 * math.cos(a), spring + width / 2 * math.sin(a)))
     bm = bmesh.new()
-    verts = [bm.verts.new(to_world("north", s, z, -0.03)) for s, z in outline]
+    verts = [bm.verts.new(to_world("south", s, z, -0.03)) for s, z in outline]
     bm.faces.new(verts)
     planks = meshkit.from_bmesh(bm, "Door", "timber", smooth=False)
     meshkit.apply_modifier(planks, "SOLIDIFY", thickness=0.06, offset=1.0)
     meshkit.triangulate(planks)
     meshkit.box_uv(planks, 1.0, detail=True)
     frame = Shape()
-    pts = [tuple(to_world("north", s * 1.08, FLOOR + (z - FLOOR) * 1.03 if z > spring else z, -0.06)) for s, z in outline]
+    pts = [tuple(to_world("south", s * 1.08, FLOOR + (z - FLOOR) * 1.03 if z > spring else z, -0.06)) for s, z in outline]
     frame.add(*meshkit.tube(pts, [0.12] * len(pts), 6, v_scale=1.0))
     stone = frame.build("Door frame", "rib", sharp=50)
     iron = Shape()
     for z in (FLOOR + 0.35, FLOOR + 1.1, FLOOR + 1.85):
-        iron.add(*meshkit.tube([tuple(to_world("north", -width / 2 + 0.04, z, -0.1)), tuple(to_world("north", width / 2 - 0.04, z, -0.1))], [0.03, 0.03], 4, v_scale=1.0))
-    ring = [tuple(to_world("north", 0.35 + 0.08 * math.cos(2 * math.pi * i / 16), FLOOR + 1.0 + 0.08 * math.sin(2 * math.pi * i / 16), -0.13)) for i in range(17)]
+        iron.add(*meshkit.tube([tuple(to_world("south", -width / 2 + 0.04, z, -0.1)), tuple(to_world("south", width / 2 - 0.04, z, -0.1))], [0.03, 0.03], 4, v_scale=1.0))
+    ring = [tuple(to_world("south", 0.35 + 0.08 * math.cos(2 * math.pi * i / 16), FLOOR + 1.0 + 0.08 * math.sin(2 * math.pi * i / 16), -0.13)) for i in range(17)]
     iron.add(*meshkit.tube(ring, [0.011] * len(ring), 6, v_scale=1.0, cap_end=False))
     return [planks, stone, iron.build("Door irons", "iron", sharp=50)]
 
@@ -692,6 +725,7 @@ def build(env):
             candlestick((sx * r, sy * r))
     for sx in (-1, 1):
         brazier((sx * 2.6, 3.6))
+    sanctum_hearth.build(HALF, FLOOR, candle)
     library()
     door()
     tomb()

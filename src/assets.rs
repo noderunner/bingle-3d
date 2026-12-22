@@ -526,6 +526,64 @@ pub fn model_nodes(file: &str) -> Vec<ModelNode> {
         .collect()
 }
 
+/// A triangle of a model, where it stands in it: its node's name, its material's, and its
+/// corners.
+#[cfg(test)]
+pub type Face = (String, String, [Vec3; 3]);
+
+/// Every triangle of a model, for tests of how it is made: read from the file's own numbers.
+#[cfg(test)]
+pub fn model_faces(file: &str) -> Vec<Face> {
+    let (doc, bytes) = (model_json(file).unwrap(), find(file).unwrap());
+    // The numbers are the second chunk, after the header, the JSON and a header of its own.
+    let json = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
+    let numbers = &bytes[20 + json + 8..];
+    let at = |v: &serde_json::Value| v.as_u64().unwrap_or(0) as usize;
+    // An accessor's bytes, and how many there are to each number of it.
+    let read = |accessor: usize| {
+        let accessor = &doc["accessors"][accessor];
+        let view = &doc["bufferViews"][at(&accessor["bufferView"])];
+        let start = at(&view["byteOffset"]) + at(&accessor["byteOffset"]);
+        let size = match at(&accessor["componentType"]) {
+            5121 => 1,
+            5123 => 2,
+            _ => 4,
+        };
+        (&numbers[start..], size, at(&accessor["count"]))
+    };
+    let mut out = Vec::new();
+    for node in model_nodes(file) {
+        for part in doc["meshes"][node.mesh]["primitives"].as_array().unwrap() {
+            let (places, _, count) = read(at(&part["attributes"]["POSITION"]));
+            let corners: Vec<Vec3> = places[..count * 12]
+                .as_chunks::<12>()
+                .0
+                .iter()
+                .map(|c| {
+                    let n = |i: usize| f32::from_le_bytes(c[i..i + 4].try_into().unwrap());
+                    node.at.transform_point(Vec3::new(n(0), n(4), n(8)))
+                })
+                .collect();
+            let (order, size, count) = read(at(&part["indices"]));
+            let order: Vec<usize> = order[..count * size]
+                .chunks_exact(size)
+                .map(|c| c.iter().rev().fold(0, |n, b| n << 8 | usize::from(*b)))
+                .collect();
+            let material = doc["materials"][at(&part["material"])]["name"]
+                .as_str()
+                .unwrap_or_default();
+            out.extend(order.as_chunks::<3>().0.iter().map(|t| {
+                (
+                    node.name.clone(),
+                    material.to_string(),
+                    [corners[t[0]], corners[t[1]], corners[t[2]]],
+                )
+            }));
+        }
+    }
+    out
+}
+
 /// The rigged pawn the asset pipeline makes (`rigged.py`): the showcase's, and the tests'.
 pub const RIGGED_PAWN: &str = "models/rigged_pawn.glb";
 /// A piece of two sides with a skeleton (`rigged`, #177): the disc, `idle` and `turns`.

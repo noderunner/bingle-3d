@@ -663,7 +663,9 @@ A game's own rules and its players' words keep their terms.
   `Msaa::Off`), bloom on highlights only (`BloomOn`), depth of field focused by the orbit
   camera, and fog.
   A model is drawn node by node from a glTF file with no materials: **a part's material is a
-  name the environment's file gives a look**, so textures go through `textures.rs`. Its lamps
+  name the environment's file gives a look**, so textures go through `textures.rs`. **No two of
+  its faces may lie in one plane over each other, looking the same way**: they flicker (a test
+  of the sanctum's model says which do). Its lamps
   are point and spot lights, their shadows as *Graphics* chooses (`tune_sun`), a flame's
   wavering (`flicker`); what lies apart from the table is lit by the strongest light on it
   (`Environment::key_light`), so a card's picture is lit as the board is. A cushion is
@@ -1291,7 +1293,10 @@ A game's own rules and its players' words keep their terms.
   `Burning`): untagged it burns full; a tally whose look says `burns` (format 36) has
   `tallies::burn` tag its piece's burning parts by the count against that fullest and
   scale them about their root (smaller and dimmer with less, and with none a thin grey wisp
-  of smoke that breaks into puffs, discarded in the fragment shader).
+  of smoke that breaks into puffs, discarded in the fragment shader). **A place's fire is not
+  inked** (`airy`; `scene.rs` builds a place's materials through `Toons::add_to_place`): the same
+  mesh and motion, drawn as light that is seen through, its `glow` the fire and its `tint` the
+  color its tongues go out in (the sanctum's hearth, `assets-src/blender/sanctum_hearth.py`).
 - `src/waves.rs`: water that moves near its shore (a material's `waves`, format 34: a
   grayscale picture over the mesh's own texture coordinates, white at the shore fading to
   black as far out as the waves reach). A `StandardMaterial` lit as any other, extended by a

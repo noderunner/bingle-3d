@@ -53,6 +53,7 @@ use crate::environment::{self, BoardStand, Chosen, Environments, Stand};
 use crate::front::{changed_in_scene, scene_wanted};
 use crate::graphics::{AmbientOcclusion, AntiAliasing, Graphics, HeadsetRun};
 use crate::net::WatchStatus;
+use crate::toon::Toons;
 use crate::{assets, limbs, look, sitters};
 
 pub struct ScenePlugin;
@@ -760,6 +761,8 @@ struct Models<'w> {
     nodes: Res<'w, Assets<GltfNode>>,
     meshes: Res<'w, Assets<GltfMesh>>,
     materials: ResMut<'w, Assets<StandardMaterial>>,
+    /// The materials a shader of ours draws: a fire's (`flame.rs`).
+    toons: ResMut<'w, Toons>,
     server: Res<'w, AssetServer>,
 }
 
@@ -802,7 +805,7 @@ fn spawn_model(
                 let material = made
                     .entry(name.to_string())
                     .or_insert_with(|| match env.materials.get(name) {
-                        Some(spec) => materials.add(spec.build(&models.server)),
+                        Some(spec) => models.toons.add_to_place(materials, &models.server, spec),
                         None => {
                             unknown.insert(name.to_string());
                             materials.add(StandardMaterial::default())
@@ -1280,7 +1283,6 @@ mod tests {
     use crate::net::session::Opened;
     use crate::rig::Rigs;
     use crate::table::Table;
-    use crate::toon::Toons;
 
     fn app(chosen: &str) -> App {
         let mut app = App::new();
