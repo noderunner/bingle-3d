@@ -263,7 +263,7 @@ fn enclosed(positions: &[[f32; 3]], indices: Option<&bevy::mesh::Indices>) -> f6
 #[derive(Component, Debug, Clone, Copy)]
 pub struct Shell;
 
-/// A part given its shell.
+/// A part given its shell, or one that is to have none (put on it as it is made).
 #[derive(Component, Debug, Clone, Copy)]
 pub struct Shelled;
 

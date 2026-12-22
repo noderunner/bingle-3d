@@ -76,6 +76,7 @@ use crate::props;
 use crate::rig::{self, Rigs};
 use crate::seating::Seating;
 use crate::shifts;
+use crate::sitters::OfRoom;
 use crate::slab::{self, Rim};
 use crate::sounds::Cue;
 use crate::table::Table;
@@ -1111,8 +1112,8 @@ struct Kit {
     /// board keeps clear of it (`BoardOutline`).
     outline: Vec<Vec2>,
     /// Where each seat's side of the slab is, in the order they sit, for a look that has the
-    /// board stand on a pedestal (`environment::Stand::sides`).
-    sides: Vec<(Vec2, f32)>,
+    /// board stand on a pedestal (`environment::Stand::sides`): none for a seat with no place.
+    sides: Vec<Option<(Vec2, f32)>>,
     /// What lies beside the board, as boxes on the table (`BesideBoard`).
     taken: Vec<Rect>,
     /// The width (X) and depth (Z) the camera frames: the board's, or the middle of the table
@@ -1450,14 +1451,15 @@ const CAPTURE_OVER: f32 = 0.018;
 impl Kit {
     /// The sides of the slab these places of its margin are at: straight out from each, on the
     /// slab's edge, and the way out there.
-    fn sides_of(&self, places: &[Option<crate::emblems::Place>]) -> Vec<(Vec2, f32)> {
-        let side = |place: &crate::emblems::Place| {
+    fn sides_of(&self, places: &[Option<crate::emblems::Place>]) -> Vec<Option<(Vec2, f32)>> {
+        let side = |place: &Option<crate::emblems::Place>| {
+            let place = place.as_ref()?;
             let out = Vec2::new(place.turn.sin(), place.turn.cos());
             let edge = self.outline.iter().map(|p| p.dot(out));
             let edge = edge.fold(place.at.dot(out), f32::max);
-            (place.at + out * (edge - place.at.dot(out)), place.turn)
+            Some((place.at + out * (edge - place.at.dot(out)), place.turn))
         };
-        places.iter().flatten().map(side).collect()
+        places.iter().map(side).collect()
     }
 
     /// The color word a piece of kind `id` is played in: its own, or else the player's.
@@ -2294,6 +2296,75 @@ type Shown = (
     &'static Spot,
 );
 
+/// What a board stands on whose look asks for a pedestal: its slab, each seat's side of it with
+/// who sits there (nobody in the player's own seat), and what lies in the floor.
+fn stand_of(
+    look: &Appearance,
+    table: &Table,
+    outline: &[Vec2],
+    sides: &[Option<(Vec2, f32)>],
+) -> Stand {
+    use crate::environment::{Laid, Side, Sitter};
+    use crate::showcase::{self, Shown};
+    let drawn = |name: &String, word: &str| -> Option<(&PieceLook, Shown)> {
+        let piece = look.pieces.get(name)?;
+        Some((piece, showcase::shown(look, piece, word)?))
+    };
+    let laid = |name: &String, word: &str| {
+        drawn(name, word).map(|(piece, shown)| Laid {
+            rests: piece.rests_at.unwrap_or_default(),
+            shown,
+        })
+    };
+    let sat = Seating::of(table, Some(look)).sat(&table.info.seats);
+    let own = crate::seating::viewer(table).map(|i| table.info.seats[i].seat);
+    let sitter = |word: &str| -> Option<Sitter> {
+        let said = look.environment.sitter.as_ref()?;
+        Some(Sitter {
+            shown: drawn(&said.piece, word)?.1,
+            scale: said.scale,
+            sits_at: said.sits_at,
+            gestures: said.gestures.clone(),
+        })
+    };
+    let first = sat.first().map_or("", |s| s.color.as_str());
+    let inlay = look.environment.inlay.as_ref().and_then(|said| {
+        let of_seat = |seat: &crate::net::api::SeatDef| {
+            let name = said.seats.get(&seat.color)?;
+            Some((seat.seat, laid(name, &seat.color)?))
+        };
+        Some((
+            laid(&said.piece, first)?,
+            sat.iter().filter_map(of_seat).collect(),
+        ))
+    });
+    Stand {
+        slab: outline
+            .iter()
+            .skip(1)
+            .fold(Rect::from_center_size(outline[0], Vec2::ZERO), |slab, p| {
+                slab.union_point(*p)
+            }),
+        sides: sat
+            .iter()
+            .zip(sides)
+            .filter_map(|(seat, side)| {
+                let (at, turn) = (*side)?;
+                Some(Side {
+                    at,
+                    turn,
+                    seat: seat.seat,
+                    paint: appearance::seat_paint(Some(look), &seat.color, seat.seat),
+                    sitter: (own != Some(seat.seat))
+                        .then(|| sitter(&seat.color))
+                        .flatten(),
+                })
+            })
+            .collect(),
+        inlay,
+    }
+}
+
 /// What else `sync_board` reads of the scene: the pieces shown, those of a move sent, those
 /// taken from bowls, and those in trays.
 type Others<'w, 's> = (
@@ -2378,13 +2449,7 @@ fn sync_board(
             tools
                 .look
                 .filter(|l| l.environment.pedestal && !kit.1.on_table)
-                .map(|_| Stand {
-                    slab: kit.1.outline.iter().skip(1).fold(
-                        Rect::from_center_size(kit.1.outline[0], Vec2::ZERO),
-                        |slab, p| slab.union_point(*p),
-                    ),
-                    sides: kit.1.sides.clone(),
-                }),
+                .map(|l| stand_of(l, table, &kit.1.outline, &kit.1.sides)),
         ));
         commands.insert_resource(BesideBoard(kit.1.taken.clone()));
         // Framed with the player's tray in front of it, if it has one, the move tiles round it
@@ -10012,7 +10077,7 @@ fn dress_sides(
             Has<Pickable>,
             Option<&Sides>,
         ),
-        Changed<MeshMaterial3d<StandardMaterial>>,
+        (Changed<MeshMaterial3d<StandardMaterial>>, Without<OfRoom>),
     >,
 ) {
     for (entity, mesh, material, pickable, dressed) in &pieces {
@@ -10083,7 +10148,7 @@ fn dress_parts(
             Option<&PieceAt>,
             Option<&OfKind>,
         ),
-        Changed<MeshMaterial3d<StandardMaterial>>,
+        (Changed<MeshMaterial3d<StandardMaterial>>, Without<OfRoom>),
     >,
 ) {
     for (entity, mesh, material, pickable, dressed, at, of_kind) in &pieces {

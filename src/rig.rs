@@ -300,6 +300,19 @@ pub struct Dressed {
     apart: bool,
 }
 
+#[cfg(test)]
+impl Dressed {
+    /// A piece of no kind, dressed.
+    pub fn test() -> Self {
+        Dressed {
+            mesh: AssetId::default(),
+            once: None,
+            nth: None,
+            apart: false,
+        }
+    }
+}
+
 /// Where in its kind's standing clip the `nth` piece of a kind to stand starts, as a share of
 /// the clip's length, from 0 up to 1 (#191): `nth` steps of the golden ratio round it. The
 /// first starts where the clip does; any run of pieces is spread over the clip with no two of them

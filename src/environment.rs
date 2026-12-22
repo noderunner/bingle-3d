@@ -266,53 +266,152 @@ pub struct Pedestal {
     pub seat: String,
     pub beside: f32,
     pub floor: f32,
+    /// How much floor a seat takes: half its width, and how far it reaches from its middle
+    /// towards the board and away from it. Where the seats at a board would stand in one
+    /// another, the room is drawn so much smaller about the table that they do not
+    /// (`Stand::larger`).
+    pub footprint: [f32; 3],
+    /// Where in a seat, from its origin, whoever sits there sits: the middle of the stone's top.
+    pub sits: [f32; 3],
+    /// The materials that take the paint of the player whose seat it is, and how much of it
+    /// (1 all of it, 0 none).
+    #[serde(default)]
+    pub paint: BTreeMap<String, f32>,
+    /// Where a game's own piece may be laid in the floor (`EnvironmentLook::inlay`).
+    pub inlay: Option<Inlay>,
     /// The box of a seat's high back, from its origin, two corners across from each other: the
     /// seat is not drawn while that stands between a camera and the board (`in_the_way`).
     pub back: [[f32; 3]; 2],
 }
 
+/// What a game's piece laid in the floor takes the place of: the nodes not drawn while it is
+/// there, the height of the floor it brings, and how far it reaches from the table's middle.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Inlay {
+    pub replaces: Vec<String>,
+    pub floor: f32,
+    pub reach: f32,
+}
+
 /// What the board being shown stands on, for a look that asks for a pedestal: the box of its
-/// slab on the table (x, z), and where each seat's side of it is, in the order they sit: a
-/// point on the slab's edge, and the turn about the vertical of the way out from it. None for
-/// any other game, or with no board.
+/// slab on the table (x, z), and where each seat's side of it is, in the order they sit
+/// (`Side`); and what the look puts in the room (`EnvironmentLook`). None for any other game,
+/// or with no board.
 #[derive(Resource, Debug, Default, Clone, PartialEq)]
 pub struct BoardStand(pub Option<Stand>);
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Stand {
     pub slab: Rect,
-    pub sides: Vec<(Vec2, f32)>,
+    pub sides: Vec<Side>,
+    /// The piece laid in the floor, and for each seat the look of its parts after the first
+    /// while that seat is to play.
+    pub inlay: Option<(Laid, BTreeMap<u32, Laid>)>,
 }
 
+/// A piece laid in the floor: as its look draws it, and the height in its model of what it
+/// brings level with the floor.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Laid {
+    pub shown: crate::showcase::Shown,
+    pub rests: f32,
+}
+
+/// A seat's side of the slab: a point on its edge, the turn about the vertical of the way out
+/// from it, the paint its player is shown in, and who sits there, if anybody is drawn.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Side {
+    pub at: Vec2,
+    pub turn: f32,
+    pub seat: u32,
+    pub paint: Color,
+    pub sitter: Option<Sitter>,
+}
+
+/// Who sits in a seat: a figure as its look draws it, how many times larger than its model, the
+/// height in it of what it sits on, and what it does now and then.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Sitter {
+    pub shown: crate::showcase::Shown,
+    pub scale: f32,
+    pub sits_at: f32,
+    pub gestures: Vec<String>,
+}
+
+/// The floor left between two seats, and how much larger than the room is made a board may be
+/// drawn for its seats to have it, and by what steps that is looked for.
+const BETWEEN_SEATS: f32 = 0.06;
+const MOST_LARGER: f32 = 2.4;
+const LARGER_BY: f32 = 0.02;
+
 impl Stand {
+    /// How many times larger against the room this board and its pedestal are than they are
+    /// made: 1, or as much as it takes for its seats to stand round it clear of each other. The
+    /// board is what everything on the table is measured by, so it is the room, with the seats
+    /// in it, that is drawn so much smaller, about the middle of the table's top.
+    pub fn larger(&self, said: &Pedestal) -> f32 {
+        let apart = |by: f32| {
+            let boxes: Vec<[Vec2; 4]> = self.sides.iter().map(|s| s.floor(said, by)).collect();
+            boxes
+                .iter()
+                .enumerate()
+                .all(|(i, a)| boxes[..i].iter().all(|b| clear(a, b)))
+        };
+        let steps = ((MOST_LARGER - 1.0) / LARGER_BY).round() as u32;
+        (0..=steps)
+            .map(|i| 1.0 + i as f32 * LARGER_BY)
+            .find(|by| apart(*by))
+            .unwrap_or(MOST_LARGER)
+    }
+
     /// Where the pedestal stands, and how much larger than modelled: its top is the slab's box.
     pub fn pedestal(&self, said: &Pedestal) -> Transform {
         let (middle, size) = (self.slab.center(), self.slab.size());
         Transform::from_xyz(middle.x, 0.0, middle.y).with_scale(Vec3::new(
             size.x / said.size[0],
-            1.0,
+            1.0 / self.larger(said),
             size.y / said.size[1],
         ))
     }
 
+    /// Where a piece laid in the floor lies: under the board's middle, as wide as the place
+    /// says, what rests on it level with the floor.
+    pub fn inlay(&self, said: &Pedestal, laid: &Laid) -> Option<Transform> {
+        let inlay = said.inlay.as_ref()?;
+        let (low, high) = crate::assets::model_bounds(&laid.shown.model)?;
+        let room = 1.0 / self.larger(said);
+        let by = inlay.reach / high.x.max(-low.x).max(1e-6) * room;
+        let middle = self.slab.center();
+        let y = inlay.floor * room - laid.rests * by;
+        Some(Transform::from_xyz(middle.x, y, middle.y).with_scale(Vec3::splat(by)))
+    }
+
     /// Where each seat stands: beside the slab at its player's side, looking at the board.
     pub fn seats(&self, said: &Pedestal) -> Vec<Transform> {
+        let room = 1.0 / self.larger(said);
         self.sides
             .iter()
-            .map(|(at, turn)| {
-                let at = *at + Vec2::new(turn.sin(), turn.cos()) * said.beside;
-                Transform::from_xyz(at.x, said.floor, at.y)
-                    .with_rotation(Quat::from_rotation_y(*turn))
+            .map(|side| {
+                let at = side.at + side.out() * said.beside * room;
+                Transform::from_xyz(at.x, said.floor * room, at.y)
+                    .with_rotation(Quat::from_rotation_y(side.turn))
+                    .with_scale(Vec3::splat(room))
             })
             .collect()
     }
 
     /// Whether the back of a seat standing at `seat` hides any of the board from an eye at `eye`,
-    /// or the eye is in it.
-    pub fn in_the_way(&self, said: &Pedestal, seat: &Transform, eye: Vec3) -> bool {
+    /// or the eye is in it; or whoever sits there, if it is `taken`: they fill it from the back
+    /// to the stone's front.
+    pub fn in_the_way(&self, said: &Pedestal, seat: &Transform, taken: bool, eye: Vec3) -> bool {
         let [a, b] = said.back.map(Vec3::from_array);
-        let (low, high) = (a.min(b), a.max(b));
-        let local = |p: Vec3| seat.rotation.inverse() * (p - seat.translation);
+        let (mut low, high) = (a.min(b), a.max(b));
+        if taken {
+            low.z = low.z.min(-said.footprint[1]);
+        }
+        let room = seat.scale.x.max(1e-6);
+        let local = |p: Vec3| seat.rotation.inverse() * (p - seat.translation) / room;
         let from = local(eye);
         (0..=4).any(|i| {
             (0..=2).any(|k| {
@@ -322,6 +421,41 @@ impl Stand {
             })
         })
     }
+}
+
+impl Side {
+    /// The way out from the board.
+    fn out(&self) -> Vec2 {
+        Vec2::new(self.turn.sin(), self.turn.cos())
+    }
+
+    /// The corners of the floor its seat takes, round a board drawn `by` times larger against
+    /// the room, in the room's measure.
+    fn floor(&self, said: &Pedestal, by: f32) -> [Vec2; 4] {
+        let [half, towards, away] = said.footprint;
+        let (out, across) = (self.out(), self.out().perp());
+        let at = self.at * by + out * said.beside;
+        let half = half + BETWEEN_SEATS / 2.0;
+        [
+            at + across * half - out * towards,
+            at - across * half - out * towards,
+            at - across * half + out * away,
+            at + across * half + out * away,
+        ]
+    }
+}
+
+/// Whether two rectangles, by their corners in order, have a line between them.
+fn clear(a: &[Vec2; 4], b: &[Vec2; 4]) -> bool {
+    let ways = [a[1] - a[0], a[2] - a[1], b[1] - b[0], b[2] - b[1]];
+    ways.iter().any(|way| {
+        let span = |corners: &[Vec2; 4]| {
+            let along = corners.iter().map(|c| c.dot(*way));
+            along.fold((f32::MAX, f32::MIN), |(lo, hi), d| (lo.min(d), hi.max(d)))
+        };
+        let ((a0, a1), (b0, b1)) = (span(a), span(b));
+        a1 <= b0 || b1 <= a0
+    })
 }
 
 /// Whether the line from `a` to `b` passes through the box from `low` to `high`, or begins in it.
@@ -427,6 +561,21 @@ impl Environment {
             && !p.size.iter().all(|v| v.is_finite() && *v > 0.0)
         {
             out.push("the pedestal: a size that is no length".into());
+        }
+        if let Some(p) = &self.pedestal {
+            if !p.footprint.iter().all(|v| v.is_finite() && *v > 0.0) {
+                out.push("the pedestal: a footprint that is no length".into());
+            }
+            for (name, share) in &p.paint {
+                if !self.materials.contains_key(name) || !(0.0..=1.0).contains(share) {
+                    out.push(format!(
+                        "the pedestal: no material {name} to paint by 0 to 1"
+                    ));
+                }
+            }
+            if p.inlay.as_ref().is_some_and(|i| i.reach <= 0.0) {
+                out.push("the pedestal: an inlay that reaches nowhere".into());
+            }
         }
         if self.model.is_none() && self.ground.is_none() {
             out.push("neither a model nor a ground".into());
@@ -814,10 +963,12 @@ mod tests {
         let stand = Stand {
             slab: Rect::from_corners(Vec2::new(-0.6, -0.4), Vec2::new(0.6, 0.2)),
             sides: vec![
-                (Vec2::new(0.1, 0.2), 0.0),
-                (Vec2::new(0.6, -0.1), TAU / 4.0),
+                side(Vec2::new(0.1, 0.2), 0.0),
+                side(Vec2::new(0.6, -0.1), TAU / 4.0),
             ],
+            ..default()
         };
+        assert_eq!(stand.larger(&said), 1.0, "room for two");
         let top = stand.pedestal(&said);
         let corner = Vec3::new(said.size[0] / 2.0, 0.0, said.size[1] / 2.0);
         assert!((top * corner).distance(Vec3::new(0.6, 0.0, 0.2)) < 1e-5);
@@ -835,7 +986,7 @@ mod tests {
         // From high over the player's side nothing hides the board; from low behind the front
         // seat it does, and the other does not.
         let way = |eye: Vec3| -> Vec<bool> {
-            let of = |s: &Transform| stand.in_the_way(&said, s, eye);
+            let of = |s: &Transform| stand.in_the_way(&said, s, false, eye);
             seats.iter().map(of).collect()
         };
         assert_eq!(way(Vec3::new(0.0, 1.3, 1.0)), [false, false]);
@@ -843,6 +994,76 @@ mod tests {
         assert_eq!(way(Vec3::new(2.4, 0.4, 0.0)), [false, true]);
         let within = seats[0].translation + Vec3::new(0.0, 0.5, 0.3);
         assert_eq!(way(within), [true, false], "an eye in the seat");
+    }
+
+    fn side(at: Vec2, turn: f32) -> Side {
+        Side {
+            at,
+            turn,
+            ..default()
+        }
+    }
+
+    #[test]
+    fn a_board_with_no_room_for_its_seats_is_larger_against_the_room_till_there_is() {
+        let all = Environments::built_in();
+        let said = all.get("sanctum").unwrap().pedestal.clone().unwrap();
+        let slab = Rect::from_center_size(Vec2::ZERO, Vec2::new(1.05, 0.6));
+        // Three along each long side, and one at each end.
+        let mut sides = Vec::new();
+        for (y, turn) in [(0.3, 0.0), (-0.3, TAU / 2.0)] {
+            sides.extend([-0.35, 0.0, 0.35].map(|x| side(Vec2::new(x, y), turn)));
+        }
+        let ends = [(0.525, 0.25), (-0.525, 0.75)];
+        sides.extend(ends.map(|(x, turn)| side(Vec2::new(x, 0.0), TAU * turn)));
+        let stand = Stand {
+            slab,
+            sides,
+            ..default()
+        };
+        let by = stand.larger(&said);
+        let wide = 2.0 * said.footprint[0];
+        assert!(
+            (wide / 0.35..1.05 * (wide + 0.2) / 0.35).contains(&by),
+            "{by}"
+        );
+        // The seats, as they stand, clear of each other, and of the board as they were made.
+        let seats = stand.seats(&said);
+        for (i, a) in seats.iter().enumerate() {
+            assert!((a.scale.x - 1.0 / by).abs() < 1e-5);
+            assert!((a.translation.y - said.floor / by).abs() < 1e-5);
+            for b in &seats[..i] {
+                let far = a.translation.distance(b.translation);
+                assert!(far >= wide / by, "{far}");
+            }
+        }
+        // The pedestal's top is the board's still, and its foot on the floor, where the seats are.
+        let foot = stand.pedestal(&said) * Vec3::new(0.0, said.floor, 0.0);
+        assert!((foot.y - seats[0].translation.y).abs() < 1e-5);
+        // An eye behind a seat so much smaller is behind it still.
+        let eye = seats[1].translation + Vec3::new(0.0, 0.7, 0.9) / by;
+        assert!(stand.in_the_way(&said, &seats[1], false, eye));
+    }
+
+    #[test]
+    fn a_seat_that_is_taken_hides_the_board_behind_whoever_sits_there() {
+        let all = Environments::built_in();
+        let said = all.get("sanctum").unwrap().pedestal.clone().unwrap();
+        let stand = Stand {
+            slab: Rect::from_center_size(Vec2::ZERO, Vec2::new(1.05, 0.6)),
+            sides: vec![side(Vec2::new(0.0, 0.3), 0.0)],
+            ..default()
+        };
+        let seat = stand.seats(&said)[0];
+        // Beside the back, over the lap.
+        let eye = seat.translation + Vec3::new(0.8, 1.0, -0.12);
+        assert!(!stand.in_the_way(&said, &seat, false, eye));
+        assert!(stand.in_the_way(
+            &said,
+            &seat,
+            true,
+            seat.translation + Vec3::new(0.1, 0.9, -0.2)
+        ));
     }
 
     #[test]

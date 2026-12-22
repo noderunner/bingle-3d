@@ -116,6 +116,7 @@ mod showcase;
 mod side;
 mod sides;
 mod sign_in;
+mod sitters;
 mod slab;
 mod slates;
 mod sounds;
@@ -394,7 +395,7 @@ fn main() -> AppExit {
                         || opts.no_panels),
                 },
             ),
-            scene::ScenePlugin,
+            (scene::ScenePlugin, sitters::SittersPlugin),
             (
                 camera::OrbitCameraPlugin,
                 aim::AimPlugin,
