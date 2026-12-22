@@ -312,6 +312,15 @@ pub struct Rising {
     told: usize,
 }
 
+impl Element {
+    /// What a piece of this look awakens in, if in anything.
+    pub fn of(look: &crate::appearance::PieceLook) -> Option<Element> {
+        let sea = look.sea.clone().map(Element::Sea);
+        sea.or_else(|| look.blizzard.clone().map(Element::Blizzard))
+            .or_else(|| look.icebound.clone().map(Element::Icebound))
+    }
+}
+
 impl Rising {
     pub fn new(cell: String, reach: f32, tall: f32, element: Element, seq: u64) -> Rising {
         Rising {

@@ -3693,6 +3693,34 @@ asked for by tiles and a confirmation. Look format 70.
   already, and glows with where it may go.
 - **Not done**: the piece chosen drawn on its way before the move is sent.
 
+### The status board says more, and a battle is told on a banner (2026-12-22)
+
+From the same play-through, and what the maintainer said of the first of it. Look format 71.
+
+- **A battle's card is drawn as the banners are** (`[battle] banner`, `banners/fight.rs`), under the
+  scene of the banner it names: the battle's name, its parts in a line with the one under way lit,
+  and its sides face to face, each with its emblem, its dice as they landed and what it takes. It
+  is **in place of** the plain card and of that banner, not beside them: the two said the same dice
+  twice. It is as large as a banner for a moment once the dice lie still, and smaller while the
+  battle goes on, since what is chosen in it is chosen on the board it stands over.
+- **A track may be told under the heading** (`[status.track]`): its label and icon, its numbers in a
+  row with the one the marker stands at lit, and its end. The track cut into the margin may keep to
+  the corner at the player's right hand, whoever plays (`[track] corner = "right"`).
+- **Something moves in the crests while the server is waited for** (`[waiting]`, `crest_wait.rs`): a
+  sheet of pictures, over the status board's crest and the action panel's, once a move has been on
+  its way for a moment, and then for long enough to be seen.
+- **The history's rows**: what happened since the player's last move stands in a frame of its own,
+  apart from all the moves; words cut off have a button that unfolds them (`whole`); and a move
+  that put a piece on the board in a scene of its own has one that plays it again (`replay`): the
+  position before the move is shown, then the move, by *Show again*'s own frames
+  (`Table::begin_replay`), and the game stands as it is meanwhile.
+- **The rest of the voice chat is a panel beside the board** (`status_board/voice_options.rs`), in
+  the look's art with an icon for each of its choices, in place of rows that pushed the chat down.
+- **When a player is asked about their reactions is chosen in *Game Options*** (`reactions.rs`), as
+  on the server's page: for each of them, when something is aimed at the player, after any other
+  player's action, or after chosen players'. The server keeps the choice, and the client none of it.
+- A plaque has more room at its right, and the board is a little wider for it.
+
 ### After that
 
 - The rest of a game: clocks, undo and take-back requests, draw offers, replay by itself and analysis;

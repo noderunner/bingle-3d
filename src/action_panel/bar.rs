@@ -1116,6 +1116,10 @@ fn skeleton(commands: &mut Commands, root: Entity, m: &mut Making) -> (Entity, E
         ))
         .id();
     if let Some(file) = &look.crest {
+        commands.entity(crest).insert(crate::crest_wait::Crest {
+            middle: CREST / 2.0 * s,
+            scale: s,
+        });
         // The crest and its eye in one cell, one over the other: each a picture as tall as the
         // crest and as wide as its own shape (a picture with children would not be measured).
         let stack = commands

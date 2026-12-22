@@ -77,6 +77,9 @@ pub struct Table {
     pub again: Option<Again>,
 }
 
+/// The `seq` of what a move shown again alone did.
+const REPLAYED: u64 = u64::MAX;
+
 /// *Show again* (Bingle's `docs/ui.md`): the table draws the position at the end of the player's
 /// last turn, then the one after each move the others played since, and nothing of the game
 /// changes: the game's own position waits here, and is put back when it ends.
@@ -93,6 +96,9 @@ pub struct Again {
     /// The history's: the position after the move looked at is shown, rather than a frame of
     /// *Show again*.
     pub look: bool,
+    /// One move alone is shown again (`Table::begin_replay`), by its number: the position before
+    /// it, then the one after it, told as it was when it was played.
+    pub replay: Option<u64>,
 }
 
 /// The history's position as taken off the table: the move it is after, if it was shown.
@@ -368,6 +374,9 @@ impl Table {
                 path: played.path.clone(),
                 aim: played.aim.clone(),
                 notation: played.notation.clone(),
+                action: played.action.clone(),
+                piece: played.piece.clone(),
+                color: played.color.clone(),
             }],
         };
         if !moves::push_selection(list, record) {
@@ -418,11 +427,12 @@ impl Table {
         let (floor, up_to) = match self
             .again
             .as_ref()
-            .and_then(|a| a.shown.map(|k| (a.look, k)))
+            .and_then(|a| a.shown.map(|k| (a.look, a.replay, k)))
         {
-            Some((true, ply)) => (0, ply),
-            Some((false, 0)) => return None,
-            Some((false, k)) => {
+            Some((true, _, ply)) => (0, ply),
+            Some((false, Some(ply), k)) => (0, (ply as usize).saturating_sub(1) + k),
+            Some((false, None, 0)) => return None,
+            Some((false, None, k)) => {
                 let since = self.since();
                 (since.from, since.list.get(k - 1)?.index + 1)
             }
@@ -461,8 +471,66 @@ impl Table {
             played: self.played.clone(),
             shown: None,
             look: false,
+            replay: None,
         });
         since.frames()
+    }
+
+    /// The move `ply` alone is to be shown again, as it was played: the frames to read, the
+    /// position before it and the one after. None where something is shown again already, or
+    /// the list has no such move.
+    pub fn begin_replay(&mut self, ply: u64) -> Vec<u64> {
+        let known = self
+            .moves
+            .as_ref()
+            .is_some_and(|l| l.iter().any(|m| m.ply == ply));
+        if self.again.is_some() || !known || ply == 0 || ply > self.state.move_seq {
+            return Vec::new();
+        }
+        self.again = Some(Again {
+            live: Box::new(self.state.clone()),
+            last_move: self.last_move.clone(),
+            played: self.played.clone(),
+            shown: None,
+            look: false,
+            replay: Some(ply),
+        });
+        vec![ply - 1, ply]
+    }
+
+    /// Which frame of a move shown again alone is shown: 0 the position before it, 1 the one
+    /// after.
+    pub fn replaying(&self) -> Option<usize> {
+        self.again
+            .as_ref()
+            .filter(|a| a.replay.is_some())
+            .and_then(|a| a.shown)
+    }
+
+    /// What the move `ply` did last that called a piece up, as an event would tell it; its last
+    /// selection where none names a piece.
+    fn played_of(&self, ply: u64) -> Option<Played> {
+        let m = self.moves.as_ref()?.iter().find(|m| m.ply == ply)?;
+        let part = m
+            .parts
+            .iter()
+            .rev()
+            .find(|p| !p.piece.is_empty() && !p.to.is_empty())
+            .or(m.parts.last())?;
+        Some(Played {
+            action: part.action.clone(),
+            piece: part.piece.clone(),
+            color: part.color.clone(),
+            from: part.from.clone(),
+            to: part.to.clone(),
+            path: part.path.clone(),
+            aim: part.aim.clone(),
+            reaction: m.reaction,
+            notation: part.notation.clone(),
+            seat: m.seat,
+            impulse: m.ply,
+            ..Default::default()
+        })
     }
 
     /// Frame `k` is shown: the position read for it (with the game's own end, if it ended), and
@@ -479,9 +547,13 @@ impl Table {
         frame.end_reason = again.live.end_reason.clone();
         frame.clock = again.live.clock.clone();
         frame.impulse_deadline = again.live.impulse_deadline.clone();
+        let replay = again.replay.filter(|_| k == 1);
         self.state = frame;
         self.last_move = None;
-        self.played = None;
+        // Numbered as no event is, so that whatever asks takes it for one it has not seen.
+        self.played = replay
+            .and_then(|ply| self.played_of(ply))
+            .map(|p| (REPLAYED, p));
     }
 
     /// The game's own position, whatever is shown.
@@ -513,6 +585,7 @@ impl Table {
                     played: self.played.clone(),
                     shown: None,
                     look: true,
+                    replay: None,
                 });
                 true
             }
@@ -589,7 +662,9 @@ impl Table {
         if again.shown.is_some() {
             self.state = *again.live;
             self.last_move = again.last_move;
-            self.played = again.played;
+            // After a move shown again alone the game stands as if it had just been read: its
+            // own last move is not told twice.
+            self.played = again.played.filter(|_| again.replay.is_none());
         }
         true
     }
@@ -1432,6 +1507,37 @@ mod tests {
         assert!(t.end_again());
         assert_eq!(t, live);
         assert!(!t.end_again());
+    }
+
+    #[test]
+    fn a_move_shown_again_alone_is_told_as_it_was_played_and_the_game_is_not() {
+        let mut t = council(3, &[(1, "a1", "a2"), (2, "b1", "b2"), (3, "c1", "c2")]);
+        {
+            let part = &mut t.moves.as_mut().unwrap()[1].parts[0];
+            (part.action, part.piece) = ("call".into(), "king".into());
+        }
+        t.played = Some((9, Played::default()));
+        let live = t.clone();
+        assert!(t.begin_replay(7).is_empty(), "no such move");
+        assert_eq!(t.begin_replay(2), [1, 2]);
+        assert!(t.begin_replay(2).is_empty(), "already on");
+        assert_eq!(t.replaying(), None, "nothing is read yet");
+        t.show_frame(0, state(1, &[("a2", "red")]));
+        assert_eq!((t.replaying(), &t.played), (Some(0), &None));
+        assert!(!t.to_play());
+        t.show_frame(1, state(2, &[("b2", "red")]));
+        assert_eq!(t.replaying(), Some(1));
+        let (_, played) = t.played.clone().unwrap();
+        assert_eq!(
+            (played.action.as_str(), played.piece.as_str()),
+            ("call", "king")
+        );
+        assert_eq!((played.to.as_str(), played.seat), ("b2", Some(2)));
+        assert_eq!(marked(&t), marks(2, &[("b1", true), ("b2", false)]));
+        // Over, the game stands as it is, its own last move not told once more.
+        assert!(t.end_again());
+        assert_eq!((&t.state, &t.played), (&live.state, &None));
+        assert_eq!(t.replaying(), None);
     }
 
     #[test]

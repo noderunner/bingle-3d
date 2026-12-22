@@ -8,6 +8,11 @@
 //! (`Request::StateAt`, `GET …/state?at_ply=`, which is the player's own view). It ends an
 //! impulse's gap after the last frame, at a click or a key, when the game moves on (a move
 //! shown, the table read again) or when another game is watched.
+//!
+//! **One move alone** may be shown again too, from its row of the history ([`AgainRun::replay`]):
+//! the position before it, then the one after, told as it was when it was played, so that a piece
+//! that awakens in a scene of its own (`sea.rs`) does it again. That run lasts as long as the
+//! scene.
 
 use std::time::Instant;
 
@@ -165,14 +170,42 @@ impl AgainRun {
             let waited = paced.of(id).flush(Instant::now());
             super::show_events(watch, net, waited);
         }
-        let id = watch.id;
         let Some(table) = watch.bypass_change_detection().table.as_mut() else {
             return;
         };
         let frames = table.begin_again();
+        self.start(net, watch, frames);
+    }
+
+    /// Shows the move `ply` alone again, as it was played; ends the run on, if one is.
+    pub fn replay(
+        &mut self,
+        ply: u64,
+        net: &Net,
+        watch: &mut ResMut<WatchStatus>,
+        paced: Option<&mut Paced>,
+    ) {
+        if self.run.is_some() {
+            self.end(watch);
+        }
+        if let Some(paced) = paced {
+            let id = watch.id;
+            let waited = paced.of(id).flush(Instant::now());
+            super::show_events(watch, net, waited);
+        }
+        let Some(table) = watch.bypass_change_detection().table.as_mut() else {
+            return;
+        };
+        let frames = table.begin_replay(ply);
+        self.start(net, watch, frames);
+    }
+
+    /// Starts a run of `frames`, which the table has begun; none where there are none.
+    fn start(&mut self, net: &Net, watch: &mut ResMut<WatchStatus>, frames: Vec<u64>) {
         if frames.is_empty() {
             return;
         }
+        let id = watch.id;
         let turn = watch.turn.take();
         watch.set_changed();
         self.count += 1;
@@ -228,12 +261,13 @@ pub(super) enum Next {
 impl Run {
     /// Each frame comes when its position is read and `gap` has passed since the one before
     /// (the first at once); the run ends one gap after the last.
-    fn step(&mut self, now: Instant, gap: std::time::Duration) -> Next {
+    /// It does not end while a scene plays.
+    fn step(&mut self, now: Instant, gap: std::time::Duration, scene: bool) -> Next {
         if self.shown_at.is_some_and(|at| now < at + gap) {
             return Next::Wait;
         }
         if self.next == self.frames.len() {
-            return Next::End;
+            return if scene { Next::Wait } else { Next::End };
         }
         let Some(state) = self.read[self.next].take() else {
             return Next::Wait;
@@ -260,6 +294,7 @@ pub(super) fn advance(
     mut run: ResMut<AgainRun>,
     mut watch: ResMut<WatchStatus>,
     pace: Option<Res<super::MovePace>>,
+    scenes: Query<&crate::sea::Rising>,
 ) {
     let Some(on) = run.run.as_mut() else {
         return;
@@ -269,7 +304,8 @@ pub(super) fn advance(
     if on.watch != watch.id || !again_on || on.failed {
         return run.end(&mut watch);
     }
-    match on.step(Instant::now(), gap_of(pace.map_or(Pace::Off, |p| p.0))) {
+    let gap = gap_of(pace.map_or(Pace::Off, |p| p.0));
+    match on.step(Instant::now(), gap, !scenes.is_empty()) {
         Next::Wait => {}
         Next::End => run.end(&mut watch),
         Next::Show(k, state) => {
@@ -314,18 +350,29 @@ mod tests {
         let start = Instant::now();
         let mut r = run(3);
         // Nothing is read yet.
-        assert_eq!(r.step(start, gap), Next::Wait);
+        assert_eq!(r.step(start, gap, false), Next::Wait);
         for (k, slot) in r.read.iter_mut().enumerate() {
             *slot = Some(at(k as u64));
         }
-        assert_eq!(r.step(start, gap), Next::Show(0, Box::new(at(0))));
+        assert_eq!(r.step(start, gap, false), Next::Show(0, Box::new(at(0))));
         // Read, but the gap is not over.
-        assert_eq!(r.step(start + gap / 2, gap), Next::Wait);
-        assert_eq!(r.step(start + gap, gap), Next::Show(1, Box::new(at(1))));
-        assert_eq!(r.step(start + gap * 2, gap), Next::Show(2, Box::new(at(2))));
+        assert_eq!(r.step(start + gap / 2, gap, false), Next::Wait);
+        assert_eq!(
+            r.step(start + gap, gap, false),
+            Next::Show(1, Box::new(at(1)))
+        );
+        assert_eq!(
+            r.step(start + gap * 2, gap, false),
+            Next::Show(2, Box::new(at(2)))
+        );
         // The last frame stays one more gap, then the run ends.
-        assert_eq!(r.step(start + gap * 2 + gap / 2, gap), Next::Wait);
-        assert_eq!(r.step(start + gap * 3, gap), Next::End);
+        assert_eq!(r.step(start + gap * 2 + gap / 2, gap, false), Next::Wait);
+        assert_eq!(
+            r.step(start + gap * 3, gap, true),
+            Next::Wait,
+            "a scene it shows is seen out"
+        );
+        assert_eq!(r.step(start + gap * 3, gap, false), Next::End);
     }
 
     #[test]
@@ -334,11 +381,14 @@ mod tests {
         let start = Instant::now();
         let mut r = run(2);
         r.read[0] = Some(at(0));
-        assert!(matches!(r.step(start, gap), Next::Show(0, _)));
+        assert!(matches!(r.step(start, gap, false), Next::Show(0, _)));
         // The gap is over, the position is not: it waits, and shows it when it comes.
-        assert_eq!(r.step(start + gap * 5, gap), Next::Wait);
+        assert_eq!(r.step(start + gap * 5, gap, false), Next::Wait);
         r.read[1] = Some(at(1));
-        assert!(matches!(r.step(start + gap * 6, gap), Next::Show(1, _)));
+        assert!(matches!(
+            r.step(start + gap * 6, gap, false),
+            Next::Show(1, _)
+        ));
     }
 
     #[test]

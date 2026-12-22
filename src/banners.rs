@@ -72,6 +72,7 @@
 //! Bevy systems in them.
 
 mod art;
+pub mod fight;
 mod nouns;
 
 use std::collections::{BTreeMap, VecDeque};
@@ -84,7 +85,7 @@ use bevy::ui_widgets::{Activate, Button, observe};
 use bevy::window::PrimaryWindow;
 
 use crate::action_panel::Pictures;
-use crate::appearance::{Appearance, Appearances, BannerArt, BannerLook};
+use crate::appearance::{Appearance, Appearances, BannerArt, BannerLook, SceneLook};
 use crate::browser::{colors, seat_dot};
 use crate::camera::Room;
 use crate::codex::Library;
@@ -1229,6 +1230,11 @@ fn notice(
         });
         last_step(&mut moved.lines, silent.map(|(seq, _)| *seq));
     }
+    // How a battle's dice fell is its card's to say, where that is drawn under its banner's scene
+    // (`fight.rs`).
+    let card = of_game.and_then(|l| l.battle.as_ref()?.banner.as_ref());
+    let opened = opened.into_iter().filter(|o| Some(&o.value) != card);
+    let opened: Vec<Opened> = opened.collect();
     let says = watcher.look(Sight {
         watch: watch.id(),
         told,
@@ -1356,7 +1362,7 @@ const OK_LIFT: f32 = 1.1;
 /// What a banner in a look's art is made with, besides the banner: the table and what names
 /// things there, the pictures, and the room it has.
 #[derive(SystemParam)]
-struct Makings<'w, 's> {
+pub struct Makings<'w, 's> {
     watch: Res<'w, WatchStatus>,
     appearances: Option<Res<'w, Appearances>>,
     library: Option<Res<'w, Library>>,
@@ -1385,7 +1391,7 @@ impl Makings<'_, '_> {
 
     /// How large a banner in the look's art is drawn; 1 on a plain plate. In a headset the
     /// banner's panel is its room (`hung`).
-    fn scale(&self, hung: bool) -> f32 {
+    pub fn scale(&self, hung: bool) -> f32 {
         let Some((.., art)) = self.art() else {
             return 1.0;
         };
@@ -1398,6 +1404,30 @@ impl Makings<'_, '_> {
         art::scale(height, widest(width, sides), art)
     }
 
+    /// The scene a battle's card is drawn under, where the look has it so.
+    pub fn fight_scene(&self) -> Option<&SceneLook> {
+        let (_, _, look, art) = self.art()?;
+        art.scenes.get(look.battle.as_ref()?.banner.as_ref()?)
+    }
+
+    /// Draws a battle's card in the look's art (`fight.rs`), `shown` large and come so far, in a
+    /// window where a banner is `s` large: whether the look has one.
+    pub fn fight(
+        &mut self,
+        root: &mut ChildSpawnerCommands,
+        fonts: &UiFonts,
+        fight: &fight::Fight,
+        shown: &fight::Shown,
+        s: f32,
+    ) -> bool {
+        let Some(scene) = self.fight_scene().cloned() else {
+            return false;
+        };
+        self.with_kit(fonts, None, s, |kit| {
+            fight::draw(root, kit, fight, &scene, shown.size.at, shown.reach());
+        })
+    }
+
     /// Draws a banner in the look's art, `s` large: whether the look has any.
     fn draw(
         &mut self,
@@ -1405,6 +1435,18 @@ impl Makings<'_, '_> {
         fonts: &UiFonts,
         banner: &Banner,
         s: f32,
+    ) -> bool {
+        self.with_kit(fonts, Some(banner), s, |kit| art::draw(root, kit, banner))
+    }
+
+    /// Has `draw` draw something in the look's art, `s` large, with the icons and the emblem of
+    /// `banner` if it is one: whether the look has any.
+    fn with_kit(
+        &mut self,
+        fonts: &UiFonts,
+        banner: Option<&Banner>,
+        s: f32,
+        draw: impl FnOnce(&mut art::Kit),
     ) -> bool {
         // The look is read while the pictures are written: borrowed apart.
         let Makings {
@@ -1436,9 +1478,10 @@ impl Makings<'_, '_> {
             .zip(library.as_deref())
             .and_then(|(file, library)| library.of(game, file));
         let seat_of = |seat: u32| table.info.seats.iter().find(|d| d.seat == seat);
-        let icons = banner.lines.iter().map(|line| {
+        let whose = banner.and_then(|b| b.seat);
+        let icons = banner.into_iter().flat_map(|b| &b.lines).map(|line| {
             let deed = line.deed.as_ref()?;
-            let seat = line.by.or(banner.seat);
+            let seat = line.by.or(whose);
             let folio = seat.and_then(|seat| Some(codex?.folio_of(position, seat)?.0));
             let color = match (deed.color.as_str(), seat.and_then(seat_of)) {
                 ("", Some(seat)) => &seat.color,
@@ -1465,10 +1508,10 @@ impl Makings<'_, '_> {
                     .unwrap_or(Color::WHITE)
             },
             icons: icons.collect(),
-            color: banner.seat.and_then(seat_of).map(|def| def.color.clone()),
+            color: whose.and_then(seat_of).map(|def| def.color.clone()),
             s,
         };
-        art::draw(root, &mut kit, banner);
+        draw(&mut kit);
         true
     }
 }

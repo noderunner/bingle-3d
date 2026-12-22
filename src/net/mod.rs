@@ -304,6 +304,13 @@ pub enum Request {
         notation: String,
         ply: u64,
     },
+    /// When the seat `player_name` sits at is asked about its reactions (`reactions.rs`): read,
+    /// or changed.
+    Reactions {
+        watch: u64,
+        player_name: String,
+        change: Option<crate::reactions::ReactionChange>,
+    },
     /// Give up the watched game for the seat `player_name` sits at.
     Resign { watch: u64, player_name: String },
     /// Before the watched game starts, do this for the seat `player_name` sits at.
@@ -630,6 +637,12 @@ enum Reply {
     Resigned {
         watch: u64,
         result: Result<(), Problem>,
+    },
+    Reactions {
+        watch: u64,
+        /// It answers a change, rather than a reading.
+        changed: bool,
+        result: Result<crate::reactions::ReactionSettings, Problem>,
     },
     Lobby {
         watch: u64,
@@ -1448,6 +1461,18 @@ fn handle(
             let result = session.resign(&w.room_code, &player_name);
             Some(Reply::Resigned { watch, result })
         }
+        Request::Reactions {
+            watch,
+            player_name,
+            change,
+        } => {
+            let w = watching.as_ref().filter(|w| w.watch == watch)?;
+            Some(Reply::Reactions {
+                watch,
+                changed: change.is_some(),
+                result: session.reactions(&w.room_code, &player_name, change.as_ref()),
+            })
+        }
         Request::Lobby {
             watch,
             player_name,
@@ -1995,6 +2020,7 @@ type Beside<'w> = (
     Option<ResMut<'w, again::AgainRun>>,
     Option<ResMut<'w, crate::chat::GameChat>>,
     Option<ResMut<'w, LookBack>>,
+    Option<ResMut<'w, crate::reactions::Reactions>>,
 );
 
 /// What is said outside a game: the global chat, and with friends.
@@ -2062,7 +2088,7 @@ pub fn poll_network(
     (mut downloads, appearances, mut samples, mut library): Looks,
     mut update: Option<ResMut<crate::update::panel::UpdateState>>,
     (mut paced, pace, confirm): Pacing,
-    (mut again, mut chat, mut back): Beside,
+    (mut again, mut chat, mut back, mut reactions): Beside,
     (mut global, mut direct): Talking,
 ) {
     let pace = pace.map_or(Pace::Off, |p| p.0);
@@ -2204,6 +2230,15 @@ pub fn poll_network(
                     }
                 };
             }
+            Ok(Reply::Reactions {
+                watch: id,
+                changed,
+                result,
+            }) if id == watch.id => {
+                if let Some(reactions) = reactions.as_mut() {
+                    reactions.arrived(changed, result);
+                }
+            }
             Ok(Reply::Lobby {
                 watch: id,
                 call,
@@ -2234,6 +2269,7 @@ pub fn poll_network(
                 | Reply::Selections { .. }
                 | Reply::Played { .. }
                 | Reply::Resigned { .. }
+                | Reply::Reactions { .. }
                 | Reply::Lobby { .. },
             ) => {}
             Ok(Reply::Games { asked, result }) => {

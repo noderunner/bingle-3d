@@ -105,6 +105,8 @@ pub enum HistoryAction {
     Step(i64),
     /// The game as it stands.
     Now,
+    /// Show this move alone again, as it was played.
+    Replay(u64),
     /// The rows before or after those drawn.
     Page(i64),
 }
@@ -255,6 +257,17 @@ fn act(action: HistoryAction, going: &mut Going, page: &mut Page) {
         HistoryAction::Look(ply) => back.go(ply, net, watch, with),
         HistoryAction::Step(by) => back.step(by, net, watch, with),
         HistoryAction::Now => back.now(net, watch),
+        HistoryAction::Replay(ply) => {
+            // From the game as it stands, which is there again after it.
+            if back.target().is_some() {
+                back.now(net, watch);
+            }
+            let (Some(run), paced) = with else {
+                return;
+            };
+            run.replay(ply, net, watch, paced);
+            return;
+        }
     }
     // The row of the move looked at is drawn.
     let len = listed(watch).len();
@@ -561,6 +574,7 @@ fn draw_rows(
     fonts: Res<UiFonts>,
     list: Query<(Entity, Option<&RowArt>), With<RowList>>,
     told: Query<Entity, With<Told>>,
+    unfolded: Option<Res<history_page::Unfolded>>,
     mut rows: Query<(&Row, &mut Chosen, &mut BackgroundColor)>,
     mut drawn: Local<Drawn>,
 ) {
@@ -606,8 +620,12 @@ fn draw_rows(
                 match art {
                     Some(art) => {
                         let told: Vec<&str> = back.told(m.ply).collect();
-                        let words = history_page::row_words(m, &told);
-                        history_page::row(p, f, m, art, chosen, &words);
+                        let shows = history_page::RowShows {
+                            words: history_page::row_words(m, &told),
+                            unfolded: unfolded.as_ref().is_some_and(|u| u.has(false, m.ply)),
+                            replays: history_page::replays(m, appearances.for_game(&table.info.id)),
+                        };
+                        history_page::row(p, f, m, art, chosen, &shows);
                     }
                     None => draw_row(p, f, table, m, &appearances, chosen),
                 }

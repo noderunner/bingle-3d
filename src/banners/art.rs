@@ -298,11 +298,11 @@ pub(super) struct Kit<'a> {
 }
 
 impl Kit<'_> {
-    fn picture(&mut self, file: &str) -> Handle<Image> {
+    pub(super) fn picture(&mut self, file: &str) -> Handle<Image> {
         self.pictures.get(self.server, file)
     }
 
-    fn face(&self, size: f32) -> TextFont {
+    pub(super) fn face(&self, size: f32) -> TextFont {
         match self.art.face {
             Face::Sans => self.fonts.semibold(size),
             Face::Serif => self.fonts.serif(size),
@@ -351,9 +351,9 @@ pub(super) fn draw(root: &mut ChildSpawnerCommands, kit: &mut Kit, banner: &Bann
         Pickable::IGNORE,
     ))
     .with_children(|b| {
-        ground(b, kit, paint, line);
+        ground(b, kit, paint, line, None);
         match scene {
-            Some(look) => scenery(b, kit, look, paint, width),
+            Some(look) => scenery(b, kit, look, paint, width, None),
             None => {
                 border(b, kit, paint, vec2(width, border_height * s));
                 medallion(b, kit, banner, paint, ring);
@@ -363,8 +363,15 @@ pub(super) fn draw(root: &mut ChildSpawnerCommands, kit: &mut Kit, banner: &Bann
     });
 }
 
-/// The dark from the border's line down.
-fn ground(b: &mut ChildSpawnerCommands, kit: &mut Kit, paint: Color, line: f32) {
+/// The dark from the border's line down: a banner's, or one that stands (`stands`: how far of the
+/// way out of its middle it has come).
+pub(super) fn ground(
+    b: &mut ChildSpawnerCommands,
+    kit: &mut Kit,
+    paint: Color,
+    line: f32,
+    stands: Option<f32>,
+) {
     let s = kit.s;
     let place = Node {
         position_type: PositionType::Absolute,
@@ -382,10 +389,18 @@ fn ground(b: &mut ChildSpawnerCommands, kit: &mut Kit, paint: Color, line: f32) 
                 ground: GroundUniform {
                     ink: Vec4::new(ink.red, ink.green, ink.blue, DARK),
                     glow: Vec4::new(light.red, light.green, light.blue, GLOW_REACH * s),
-                    shape: Vec4::new(FEATHER * s, FEATHER_FOOT * s, 0.0, 0.0),
+                    shape: Vec4::new(
+                        FEATHER * s,
+                        FEATHER_FOOT * s,
+                        stands.unwrap_or(0.0),
+                        f32::from(stands.is_some()),
+                    ),
                 },
             });
-            b.spawn((place, MaterialNode(ground), Pickable::IGNORE));
+            let mut node = b.spawn((place, MaterialNode(ground), Pickable::IGNORE));
+            if stands.is_some() {
+                node.insert(Lasting);
+            }
         }
         // Nothing draws it (a test): the dark alone.
         None => {
@@ -437,13 +452,15 @@ fn border(b: &mut ChildSpawnerCommands, kit: &mut Kit, paint: Color, size: Vec2)
     ));
 }
 
-/// A phase's scene along the top, in the middle of a banner `width` wide.
-fn scenery(
+/// A phase's scene along the top, in the middle of a banner `width` wide, which fades and comes
+/// with it, or stands ([`ground`]).
+pub(super) fn scenery(
     b: &mut ChildSpawnerCommands,
     kit: &mut Kit,
     look: &SceneLook,
     paint: Color,
     width: f32,
+    stands: Option<f32>,
 ) {
     let size = Vec2::from(look.size) * kit.s;
     let place = Node {
@@ -462,12 +479,20 @@ fn scenery(
             let scene = scenes.add(Scene {
                 scene: SceneUniform {
                     light: light.to_vec4(),
-                    motion: Vec4::new(0.0, 0.0, f32::from(lights.is_some()), 0.0),
+                    motion: Vec4::new(
+                        stands.unwrap_or(0.0),
+                        f32::from(stands.is_some()),
+                        f32::from(lights.is_some()),
+                        0.0,
+                    ),
                 },
                 lights: lights.unwrap_or_else(|| picture.clone()),
                 picture,
             });
-            b.spawn((place, MaterialNode(scene), Pickable::IGNORE));
+            let mut node = b.spawn((place, MaterialNode(scene), Pickable::IGNORE));
+            if stands.is_some() {
+                node.insert(Lasting);
+            }
         }
         // Nothing draws it (a test): the picture alone.
         None => {
@@ -923,7 +948,13 @@ fn lettered(
 }
 
 /// The nodes of one of the art's shaders that are a banner's: not those kept warm.
-pub(super) type Drawn<'w, 's, M> = Query<'w, 's, &'static MaterialNode<M>, Without<Warm>>;
+pub(super) type Drawn<'w, 's, M> =
+    Query<'w, 's, &'static MaterialNode<M>, (Without<Warm>, Without<Lasting>)>;
+
+/// Something in the art that is no banner's and does not fade with one: a battle's card
+/// (`fight.rs`), which stands as long as it is wanted.
+#[derive(Component)]
+pub struct Lasting;
 
 /// Keeps a node of each of the art's shaders in the window, see-through, so that their pipelines
 /// are compiled before the first banner (`warm.rs`), whose border is there from the start.

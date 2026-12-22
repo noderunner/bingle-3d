@@ -179,7 +179,15 @@ pub fn stands(window: Vec2, board: f32, floor: f32) -> Stands {
     } else {
         scale
     };
-    let over = (CARD + BETWEEN + LEAF) * scale > room;
+    // A little smaller, where that is all it takes for both to have room.
+    let both = CARD + BETWEEN + LEAF;
+    let fits = step(room / both);
+    let scale = if both * scale > room && fits >= scale * 0.92 {
+        fits
+    } else {
+        scale
+    };
+    let over = both * scale > room;
     let top = COLUMN_TOP;
     let below = (floor + OVER_FLOOR).max(FROM_EDGE);
     let height = (window.y - top - below).min(TALLEST * scale).max(240.0);
