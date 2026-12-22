@@ -194,6 +194,9 @@ pub struct Entry {
     /// number.
     pub printed: BTreeMap<String, String>,
     pub short: BTreeMap<String, String>,
+    /// The lines its card prints for the book's lists, by their keys, shown while the position
+    /// gives none.
+    pub lists: BTreeMap<String, Vec<String>>,
     pub links: Vec<Links>,
     pub rulings: Vec<Ruling>,
     pub tips: Vec<Tip>,
@@ -431,6 +434,9 @@ impl Entry {
         self.tips.truncate(MOST_LISTED);
         shorten(&mut self.rules, |rule| &mut rule.lines);
         shorten(&mut self.links, |links| &mut links.entries);
+        for lines in self.lists.values_mut() {
+            lines.truncate(MOST_LISTED);
+        }
     }
 
     fn clean(&mut self) {
@@ -451,6 +457,7 @@ impl Entry {
         }
         self.printed.values_mut().for_each(tidy);
         self.short.values_mut().for_each(tidy);
+        self.lists.values_mut().flatten().for_each(tidy);
         for links in &mut self.links {
             tidy(&mut links.title);
         }
