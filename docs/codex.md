@@ -178,6 +178,10 @@ which lies across the head of it: a map, a diagram.
 
 A piece's portrait is the client's own drawing of the piece's model, as elsewhere on the status board.
 
+`[status] page` (format 68) is the id of a section set apart that a click on the status board's
+heading opens alone, in the card's place: what this table is played on and with, say. The heading is
+lit under the pointer (`heading_hover`).
+
 `[status.line]` (format 52, `appearance::StatusLine`) puts a line under the status board's heading,
 two halves that each open a page of the codex alone, in the card's place: at the left the entry whose
 id the view gives at `entry` (a path such as `map.0.id`, a number a place in a list), its words at

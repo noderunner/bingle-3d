@@ -107,7 +107,15 @@ impl Plugin for StatusBoardSystems {
                     update,
                     widen_column,
                     leave_room,
-                    (pop_figures, rise_deltas, slide_meters, breathe, light, dim),
+                    (
+                        pop_figures,
+                        rise_deltas,
+                        slide_meters,
+                        breathe,
+                        light,
+                        dim,
+                        light_heading,
+                    ),
                     tick_clocks,
                 )
                     .chain()
@@ -159,6 +167,8 @@ pub struct Heading {
     pub round: Option<i64>,
     pub phase: Option<String>,
     pub globals: Vec<Global>,
+    /// The section of the book a click on it opens, where the look names one.
+    pub page: Option<String>,
     /// The line under it, where the look has one.
     pub line: Option<Line>,
 }
@@ -425,6 +435,7 @@ pub fn sheet(
             round,
             phase,
             globals,
+            page: status.page.clone(),
             line,
         },
         plaques,
@@ -917,6 +928,7 @@ struct Shape {
     seats: Vec<SeatShape>,
     globals: Vec<String>,
     heading: bool,
+    page: Option<String>,
     line: Option<Line>,
     timed: bool,
     fit: (u32, bool),
@@ -957,6 +969,7 @@ impl Shape {
                 .map(|g| g.label.clone())
                 .collect(),
             heading: sheet.heading.any(),
+            page: sheet.heading.page.clone(),
             line: sheet.heading.line.clone(),
             timed: sheet.plaques.iter().any(|p| p.timed),
             fit: ((fit.scale * 1000.0).round() as u32, fit.compact),
@@ -1080,6 +1093,8 @@ struct Rising {
 const FIGURE: Color = BONE;
 const LABEL: Color = BONE;
 const TITLE: Color = GOLD;
+/// The heading under the pointer, where a click on it opens something.
+const TITLE_LIT: Color = Color::srgb(1.0, 0.92, 0.70);
 const PLAYER: Color = Color::srgb(0.698, 0.667, 0.596);
 const QUIET: Color = Color::srgb(0.60, 0.58, 0.54);
 const INK: Color = panel_art::INK;
@@ -1245,6 +1260,7 @@ fn build(
     let divider = look.divider.as_deref().map(&mut picture);
     let crest = look.crest.as_deref().map(&mut picture);
     let plate = look.heading.as_deref().map(&mut picture);
+    let plate_hover = look.heading_hover.as_deref().map(&mut picture);
     let ring = look.portrait_ring.as_deref().map(&mut picture);
     let first_mark = look.first_mark.as_deref().map(&mut picture);
     let plaque = look.plaque.as_deref().map(&mut picture);
@@ -1302,7 +1318,7 @@ fn build(
         }
         if sheet.heading.any() {
             let plate = plate.clone().map(|image| (image, look.heading_cut));
-            heading(b, sheet, s, plate.clone(), &face, &icon);
+            heading(b, sheet, s, plate.clone(), plate_hover, &face, &icon);
             b.spawn((
                 Node {
                     width: percent(100),
@@ -1487,10 +1503,10 @@ fn stand_at_foot(
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct PageOf(pub Tab);
 
-/// What a half of the line under the heading opens: an entry of the book, or a section it sets
-/// apart.
+/// What a click on the heading, or on a half of the line under it, opens: an entry of the book,
+/// or a section it sets apart.
 #[derive(Component, Debug, Clone, PartialEq)]
-enum LineHalf {
+enum Opens {
     Entry(String),
     Page(String),
 }
@@ -1535,7 +1551,7 @@ fn status_line(
         Pickable::IGNORE,
     ));
     row.with_children(|row| {
-        line_half(row, line.entry.clone().map(LineHalf::Entry), s, &plate).with_children(|h| {
+        line_half(row, line.entry.clone().map(Opens::Entry), s, &plate).with_children(|h| {
             picture(h, &line.picture);
             h.spawn((
                 Text::new(line.name.to_uppercase()),
@@ -1547,7 +1563,7 @@ fn status_line(
                 Pickable::IGNORE,
             ));
         });
-        line_half(row, line.page.clone().map(LineHalf::Page), s, &plate).with_children(|h| {
+        line_half(row, line.page.clone().map(Opens::Page), s, &plate).with_children(|h| {
             for count in &line.counts {
                 h.spawn((
                     Node {
@@ -1577,7 +1593,7 @@ fn status_line(
 /// somewhere.
 fn line_half<'a>(
     row: &'a mut ChildSpawnerCommands,
-    to: Option<LineHalf>,
+    to: Option<Opens>,
     s: f32,
     plate: &Option<(Handle<Image>, [f32; 4])>,
 ) -> EntityCommands<'a> {
@@ -1606,7 +1622,7 @@ fn line_half<'a>(
     }
     match to {
         Some(to) => {
-            node.insert((to, Button, observe(open_line_page)));
+            node.insert((to, Button, observe(open_page)));
         }
         None => {
             node.insert(Pickable::IGNORE);
@@ -1615,12 +1631,12 @@ fn line_half<'a>(
     node
 }
 
-/// A click on a half of the line under the heading: its page of the book, on its own beside
-/// the board, read as the player's seat would (the first seat's, for a spectator). The same
+/// A click on the heading or on a half of the line under it: its page of the book, on its own
+/// beside the board, read as the player's seat would (the first seat's, for a spectator). The same
 /// click again puts it away.
-fn open_line_page(
+fn open_page(
     activate: On<Activate>,
-    halves: Query<&LineHalf>,
+    opens: Query<&Opens>,
     (watch, board, library): (
         Res<WatchStatus>,
         Res<Board>,
@@ -1629,8 +1645,8 @@ fn open_line_page(
     mut cards: ResMut<SeatCards>,
     mut reading: ResMut<card::Reading>,
 ) {
-    let (Ok(half), Some(table), Some(sheet), Some(look), Some(shown)) = (
-        halves.get(activate.entity),
+    let (Ok(opens), Some(table), Some(sheet), Some(look), Some(shown)) = (
+        opens.get(activate.entity),
         watch.table.as_ref(),
         board.sheet.as_ref(),
         board.look.as_ref(),
@@ -1655,21 +1671,66 @@ fn open_line_page(
     else {
         return;
     };
-    let page = match half {
-        LineHalf::Entry(id) | LineHalf::Page(id) => id,
+    let page = match opens {
+        Opens::Entry(id) | Opens::Page(id) => id,
     };
     if let Some(place) = card::place_named(book, shown, seat, page) {
         card::read_alone(&mut cards, &mut reading, &table.room_code, seat, place);
     }
 }
 
+/// The heading where a click opens a page of the book (`Opens`): its plate, and the same under
+/// the pointer.
+#[derive(Component, Debug, Clone)]
+struct HeadingButton {
+    plate: Option<Handle<Image>>,
+    hover: Option<Handle<Image>>,
+}
+
+/// The heading as it stands: lit under the pointer where a click on it opens something, its
+/// words with it.
+#[allow(clippy::type_complexity)]
+fn light_heading(
+    mut headings: Query<
+        (
+            &HeadingButton,
+            &Hovered,
+            &Children,
+            Option<&mut ImageNode>,
+            &mut Outline,
+        ),
+        Changed<Hovered>,
+    >,
+    mut titles: Query<&mut TextColor, With<Title>>,
+) {
+    for (heading, hovered, children, image, mut outline) in &mut headings {
+        let lit = hovered.get();
+        let picture = heading.hover.as_ref().filter(|_| lit);
+        if let (Some(mut image), Some(plate)) = (image, picture.or(heading.plate.as_ref())) {
+            image.image = plate.clone();
+        }
+        // With no picture of its own for that, a line of gold round it.
+        outline.color = if lit && heading.hover.is_none() {
+            GOLD
+        } else {
+            Color::NONE
+        };
+        for child in children {
+            if let Ok(mut color) = titles.get_mut(*child) {
+                color.0 = if lit { TITLE_LIT } else { TITLE };
+            }
+        }
+    }
+}
+
 /// The board's heading: the round and the phase, and the look's globals at its right, on the
-/// look's plate where it has one.
+/// look's plate where it has one; a button where the look has a page for it to open.
 fn heading(
     b: &mut ChildSpawnerCommands,
     sheet: &Sheet,
     s: f32,
     plate: Option<(Handle<Image>, [f32; 4])>,
+    hover: Option<Handle<Image>>,
     face: &dyn Fn(f32) -> TextFont,
     icon: &dyn Fn(&Option<String>) -> Option<Handle<Image>>,
 ) {
@@ -1683,6 +1744,19 @@ fn heading(
         padding: UiRect::horizontal(px(inset * s)),
         ..default()
     });
+    if let Some(page) = &sheet.heading.page {
+        row.insert((
+            Opens::Page(page.clone()),
+            HeadingButton {
+                plate: plate.as_ref().map(|(image, _)| image.clone()),
+                hover,
+            },
+            Button,
+            Hovered::default(),
+            Outline::new(px(1.5 * s), px(0), Color::NONE),
+            observe(open_page),
+        ));
+    }
     if let Some((image, cut)) = plate {
         row.insert(sliced(image, cut, s, Color::WHITE));
     }
@@ -3717,6 +3791,41 @@ mod tests {
         assert!(!shows(&mut app));
     }
 
+    /// The heading of a look with a page for it is a button that opens it, lit with its words
+    /// under the pointer; of another it is none.
+    #[test]
+    fn a_heading_with_a_page_is_a_button_lit_under_the_pointer() {
+        let title = |app: &mut App| {
+            let mut titles = app.world_mut().query_filtered::<&TextColor, With<Title>>();
+            titles.single(app.world()).unwrap().0
+        };
+        let look = LOOK.replacen("[status]", "[status]\npage = \"extras\"", 1);
+        assert_ne!(look, LOOK);
+        let mut app = board_app(&look);
+        app.update();
+        let mut headings = app
+            .world_mut()
+            .query_filtered::<(Entity, &Opens), (With<HeadingButton>, With<Button>)>();
+        let (heading, opens) = headings.single(app.world()).unwrap();
+        assert_eq!(*opens, Opens::Page("extras".into()));
+        assert_eq!(title(&mut app), TITLE);
+        let outline = |app: &App| app.world().get::<Outline>(heading).unwrap().color;
+        assert_eq!(outline(&app), Color::NONE);
+
+        app.world_mut().entity_mut(heading).insert(Hovered(true));
+        app.update();
+        assert_eq!(title(&mut app), TITLE_LIT);
+        assert_eq!(outline(&app), GOLD, "with no picture of its own for it");
+        app.world_mut().entity_mut(heading).insert(Hovered(false));
+        app.update();
+        assert_eq!((title(&mut app), outline(&app)), (TITLE, Color::NONE));
+
+        let mut app = board_app(LOOK);
+        app.update();
+        let mut headings = app.world_mut().query::<&HeadingButton>();
+        assert_eq!(headings.iter(app.world()).count(), 0);
+    }
+
     /// The line under the heading: the entry the view names, its name and its picture at the
     /// left, the numbers at the right; each half opens a page, and the board is as much taller.
     #[test]
@@ -3782,15 +3891,12 @@ mod tests {
             view["ground"] = serde_json::json!([{"id": "meadow", "name": "The Meadow"}]);
         }
         app.update();
-        let mut halves = app.world_mut().query::<&LineHalf>();
-        let mut halves: Vec<LineHalf> = halves.iter(app.world()).cloned().collect();
+        let mut halves = app.world_mut().query::<&Opens>();
+        let mut halves: Vec<Opens> = halves.iter(app.world()).cloned().collect();
         halves.sort_by_key(|h| format!("{h:?}"));
         assert_eq!(
             halves,
-            [
-                LineHalf::Entry("meadow".into()),
-                LineHalf::Page("extras".into())
-            ]
+            [Opens::Entry("meadow".into()), Opens::Page("extras".into())]
         );
     }
 
