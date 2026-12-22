@@ -14,9 +14,9 @@
 //!   battle is. A battle seen first when a game is opened is shown where it is at once.
 //! - **The dice are thrown** onto the battle's position as the card comes to the part they are
 //!   rolled in (`BattleLook::roll`), and again if they change there (a reroll): each side's in
-//!   a row of its own, in its seat's paint, each tumbling down to show the face it rolled,
-//!   with a ring under it in the card's color of what the face means; each sounds as it lands
-//!   (`sounds::Cue::Roll`). Where the look pictures the dice's sides (`BattleLook::pictures`)
+//!   a row of its own, in its seat's paint, each tumbling down to show the face it rolled, clear
+//!   of the pieces and within the board's picture (`arrange`); each sounds as it lands
+//!   (`sounds::Cue::Roll`). What a face means is the card's to say. Where the look pictures the dice's sides (`BattleLook::pictures`)
 //!   they are blank dice with those pictures on them in place of pips, the rest blank.
 //! - **It reads the move being built**: once this client's seat has chosen something towards
 //!   its move (a hit assigned), the server's preview of it (`Turn::preview`), as the move after
@@ -71,7 +71,7 @@ impl Plugin for BattlePlugin {
                 Update,
                 (
                     warm_dice.run_if(crate::front::scene_wanted),
-                    follow,
+                    follow.in_set(Followed).after(crate::net::Released),
                     card,
                     dice,
                     tumble,
@@ -81,6 +81,10 @@ impl Plugin for BattlePlugin {
             .add_systems(Update, keep_in_room);
     }
 }
+
+/// Where what is shown of the battle is brought up to the move shown.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Followed;
 
 /// How long the card lights each part the battle passed, in seconds.
 pub const STEP: f64 = 0.9;
@@ -267,6 +271,10 @@ pub struct Follow {
     waits: bool,
     /// The move the one that waits was over in, if it is over.
     next_over: Option<u64>,
+    /// The battle shown last, over, and the move it ended in: kept while the view has none (the
+    /// server's preview of a move being built may leave it out), so that it is not taken for
+    /// another when the view has it again.
+    past: Option<(Battle, u64)>,
 }
 
 impl Follow {
@@ -308,8 +316,10 @@ impl Follow {
     ) {
         let opened = self.room.as_deref() != Some(room);
         let Some(battle) = battle else {
+            let past = self.past.take().filter(|_| !opened);
             *self = Follow {
                 room: Some(room.to_string()),
+                past,
                 ..Follow::default()
             };
             return;
@@ -326,6 +336,28 @@ impl Follow {
                     .rolled()
                     .then(|| (dice_of(&battle), f64::NEG_INFINITY)),
                 battle: Some(battle),
+                ..Follow::default()
+            };
+            return;
+        }
+        // One seen to its end before, in the view again: it lies there as it did, or is gone
+        // with a move made since, and is never fought again.
+        if self.battle.is_none()
+            && let Some((past, ended)) = self.past.take()
+            && past == battle
+        {
+            *self = Follow {
+                room: self.room.take(),
+                ended_at: Some(ended),
+                shown: look.parts.len(),
+                stepped_at: now,
+                thrown: battle
+                    .rolled()
+                    .then(|| (dice_of(&battle), f64::NEG_INFINITY)),
+                visible: seq <= ended,
+                rested_at: Some(f64::NEG_INFINITY),
+                battle: Some(battle),
+                past: Some((past, ended)),
                 ..Follow::default()
             };
             return;
@@ -383,6 +415,10 @@ impl Follow {
                 self.thrown = Some((dice, now));
             }
         }
+        self.past = self
+            .ended_at
+            .filter(|_| battle.resolved)
+            .map(|ended| (battle.clone(), ended));
         self.battle = Some(battle);
         if !self.over() || self.going(look, now) > 0.0 {
             self.rested_at = None;
@@ -438,6 +474,18 @@ impl Follow {
                 at + THROW + STAGGER * most.saturating_sub(1) as f64 - now
             });
         stepping.max(rolling).max(0.0)
+    }
+
+    /// What the battle shown is at, for whoever waits for it (`moment.rs`); none shown, none.
+    pub fn fight(&self, look: &BattleLook, now: f64) -> Option<crate::moment::Fight> {
+        self.battle.as_ref().filter(|_| self.visible)?;
+        Some(crate::moment::Fight {
+            busy: self.busy(look, now),
+            over_for: self
+                .over()
+                .then(|| self.rested_at.map_or(0.0, |at| now - at)),
+            on: !self.over(),
+        })
     }
 
     /// Whether the battle shown is over, in the position it ended in.
@@ -575,7 +623,7 @@ fn strip_edges(room: crate::camera::Room, aside: bool) -> (f32, f32) {
     (left, room.right + game_panel::MARGIN)
 }
 
-/// The paint a face is lit in on the card and ringed in on the table, by its place among the
+/// The paint a face is lit in on the card, by its place among the
 /// look's faces (the best is 0); none for one that gives nothing.
 fn face_paint(rank: Option<usize>) -> Option<Color> {
     match rank {
@@ -808,12 +856,6 @@ struct Thrown {
     at: f64,
 }
 
-/// The ring under a die, shown once it has landed.
-#[derive(Component)]
-struct Landed {
-    at: f64,
-}
-
 /// The dice drawn, so they are thrown again only when they change.
 #[derive(Resource, Default)]
 struct Drawn {
@@ -821,11 +863,13 @@ struct Drawn {
     things: Vec<Entity>,
 }
 
-/// Where each of a side's dice lands, in the board's space around `centre`: `ahead` of it
-/// towards the near edge, clear of what stands there, the first side's row to the left and the
-/// second's to the right, the rows' dice `apart` from one another. Each row reads from left to
-/// right in the order its dice were rolled, as the card lists them.
-pub fn landings(centre: Vec3, counts: &[usize], apart: f32, ahead: f32) -> Vec<Vec<Vec3>> {
+/// How the dice of a battle are laid, as a block round its own middle line (x 0, z 0 the middle
+/// of its first row): the first side's to the left, the second's to the right, the rows' dice
+/// `apart` from one another. Each row reads from left to right in the order its dice were rolled,
+/// as the card lists them; a side with more than `most` has them in several rows, one before the
+/// other.
+pub fn landings(counts: &[usize], apart: f32, most: usize) -> Vec<Vec<Vec2>> {
+    let most = most.max(1);
     counts
         .iter()
         .enumerate()
@@ -833,53 +877,108 @@ pub fn landings(centre: Vec3, counts: &[usize], apart: f32, ahead: f32) -> Vec<V
             let toward = if side == 0 { -1.0 } else { 1.0 };
             (0..n)
                 .map(|i| {
+                    let (row, place) = (i / most, i % most);
+                    let long = most.min(n - row * most);
                     // Each row starts a die's width out from the middle and goes outwards: the
                     // left one ends at the middle.
-                    let out = if side == 0 { n - 1 - i } else { i };
-                    let x = toward * apart * (0.75 + out as f32);
-                    centre + Vec3::new(x, 0.0, ahead)
+                    let out = if side == 0 { long - 1 - place } else { place };
+                    Vec2::new(toward * apart * (0.75 + out as f32), row as f32 * apart)
                 })
                 .collect()
         })
         .collect()
 }
 
-/// How far ahead of `centre` (x, z: towards the near edge) the dice's rows lie, clear of what
-/// stands on the table there: the rows reach `across` (left, right) from its middle and
-/// `half_deep` before and behind. The least of `from` and the places just past each box in
-/// `standing` the rows would meet, that meets none of them; `most` where none is clear sooner,
-/// so the dice stay by the battle.
-pub fn clear_ahead(
+/// Where the dice of a battle at `centre` (x, z) lie, side by side, each a cube `side` along:
+/// in front of what stands there (`standing`, the boxes of the pieces on the table), clear of
+/// it, no nearer than `from` and no further than `most` from the middle; **all of them within
+/// `bounds`**, where the board has any (a picture sunk in its slab has walls round it): a side's
+/// dice in more rows where one would be too long, the block moved along where the battle is
+/// close to a side, and behind what stands there where the near edge leaves no room in front.
+/// Where nothing is clear of everything, the place that covers the least.
+pub fn arrange(
     centre: Vec2,
-    (left, right): (f32, f32),
-    half_deep: f32,
+    counts: &[usize],
+    (side, apart): (f32, f32),
     (from, most): (f32, f32),
+    bounds: Option<Rect>,
     standing: &[Rect],
-) -> f32 {
-    let row = |ahead: f32| {
-        Rect::new(
-            centre.x - left,
-            centre.y + ahead - half_deep,
-            centre.x + right,
-            centre.y + ahead + half_deep,
-        )
+) -> Vec<Vec<Vec2>> {
+    // A die lies turned a little: this far from its middle there is nothing of it.
+    let half = side * 0.75;
+    let room = bounds.map(|b| b.inflate(-half)).filter(|b| !b.is_empty());
+    // As many in a row as both sides' rows and the gap between them leave room for.
+    let row = room.map_or(usize::MAX, |r| {
+        ((r.width() / 2.0 / apart + 0.25).floor() as usize).max(1)
+    });
+    let block = landings(counts, apart, row);
+    let all: Vec<Vec2> = block.concat();
+    let Some(first) = all.first() else {
+        return block;
     };
-    let meets = |ahead: f32| {
-        let row = row(ahead);
-        standing.iter().any(|b| !b.intersect(row).is_empty())
+    let reach = all
+        .iter()
+        .fold(Rect::from_corners(*first, *first), |r, p| r.union_point(*p));
+    // Kept within the bounds, as near as can be to where it was wanted.
+    let within = |at: Vec2| match room {
+        Some(r) => {
+            let (lo, hi) = (r.min - reach.min, r.max - reach.max);
+            at.max(lo).min(hi.max(lo))
+        }
+        None => at,
     };
-    // Just past a box's near side, with a little room.
-    let gap = half_deep * 0.25;
-    let mut places: Vec<f32> = std::iter::once(from)
-        .chain(
-            standing
-                .iter()
-                .map(|b| b.max.y - centre.y + half_deep + gap),
-        )
-        .filter(|a| *a >= from && *a <= most)
-        .collect();
-    places.sort_by(f32::total_cmp);
-    places.into_iter().find(|a| !meets(*a)).unwrap_or(most)
+    let covers = |at: Vec2| Rect {
+        min: at + reach.min - half,
+        max: at + reach.max + half,
+    };
+    let gap = side * 0.2;
+    // In front of what stands there and of each thing beyond it, then behind them.
+    let ahead = std::iter::once(from).chain(
+        standing
+            .iter()
+            .map(|b| b.max.y - centre.y - reach.min.y + half + gap),
+    );
+    let behind = standing
+        .iter()
+        .map(|b| b.min.y - centre.y - reach.max.y - half - gap)
+        .chain(std::iter::once(-from - reach.max.y));
+    let sorted = |places: Vec<f32>| {
+        let mut places = places;
+        places.sort_by(|a, b| a.abs().total_cmp(&b.abs()));
+        places
+    };
+    let mut places = sorted(ahead.filter(|a| (from..=most).contains(a)).collect());
+    places.push(most);
+    if room.is_some() {
+        places.extend(sorted(
+            behind.filter(|a| (-most..0.0).contains(a)).collect(),
+        ));
+    }
+    let covered = |at: Vec2| -> f32 {
+        let here = covers(at);
+        standing
+            .iter()
+            .map(|b| b.intersect(here))
+            .filter(|b| !b.is_empty())
+            .map(|b| b.width() * b.height())
+            .sum()
+    };
+    let mut best: Option<(f32, Vec2)> = None;
+    for place in places {
+        let at = within(centre + Vec2::Y * place);
+        let covered = covered(at);
+        if best.is_none_or(|(least, _)| covered < least) {
+            best = Some((covered, at));
+        }
+        if covered == 0.0 {
+            break;
+        }
+    }
+    let at = best.map_or(centre, |(_, at)| at);
+    block
+        .into_iter()
+        .map(|side| side.into_iter().map(|p| at + p).collect())
+        .collect()
 }
 
 /// A number from 0 to 1, the same for the same seed.
@@ -965,19 +1064,20 @@ fn dice(
         .filter(|r| r.is_finite() && *r > 0.0);
     let reach = room.map_or(footing.pitch * 0.8, |r| (r * 0.65).max(footing.pitch * 0.8));
     // Clear of what stands there (a crowd fills its room), and of anything else on the table
-    // they would land on: just in front of it, and no further than twice that from the middle.
-    let apart = side_len * 1.5;
-    let out = |n: usize| apart * (n.max(1) as f32 - 0.25) + side_len;
-    let across = (out(counts[0]), out(counts.get(1).copied().unwrap_or(0)));
-    let standing = standing.unwrap_or_default();
-    let ahead = clear_ahead(
+    // they would land on: just in front of it, and no further than twice that from the middle;
+    // within the picture, for one sunk in its slab has the slab round it.
+    let bounds = game_look
+        .and_then(|l| l.board.areas.as_ref())
+        .map(|areas| Rect::from_center_size(Vec2::ZERO, Vec2::from(areas.size)))
+        .filter(|picture| picture.contains(centre.xz()));
+    let rows = arrange(
         centre.xz(),
-        across,
-        side_len * 0.8,
+        &counts,
+        (side_len, side_len * 1.5),
         (side_len, reach * 2.0),
-        &standing,
+        bounds,
+        &standing.unwrap_or_default(),
     );
-    let rows = landings(*centre, &counts, apart, ahead);
     let pips_dark = materials.add(ink(&server, true));
     let pips_light = materials.add(ink(&server, false));
     // A blank die where the look pictures the sides, each picture in either ink.
@@ -999,7 +1099,6 @@ fn dice(
     };
     let sides_dark = sides(true);
     let sides_light = sides(false);
-    let ring = meshes.add(Torus::new(side_len * 0.62, side_len * 0.78));
     for (s, (faces, spots)) in dice.iter().zip(&rows).enumerate() {
         let seat = battle.sides.get(s).map_or(0, |side| side.seat);
         let paint = table
@@ -1026,7 +1125,7 @@ fn dice(
         let pictures = if dark { &sides_dark } else { &sides_light };
         for (i, (&face, &to)) in faces.iter().zip(spots).enumerate() {
             let seed = (s as u32) * 31 + i as u32 + face as u32 * 7;
-            let to = to + Vec3::Y * rest_y;
+            let to = to.extend(rest_y).xzy();
             let out = if s == 0 { -1.0 } else { 1.0 };
             let from = to + Vec3::new(out * side_len * 4.0, side_len * 9.0, side_len * 5.0);
             let lies =
@@ -1065,27 +1164,6 @@ fn dice(
                 ));
             }
             drawn.things.push(whole);
-            if let Some(paint) = face_paint(look.face(face).map(|(n, _)| n)) {
-                let mark = commands
-                    .spawn((
-                        Name::new("Die's result"),
-                        Landed { at: start + THROW },
-                        Mesh3d(ring.clone()),
-                        MeshMaterial3d(materials.add(StandardMaterial {
-                            base_color: paint,
-                            emissive: paint.to_linear() * 0.6,
-                            unlit: true,
-                            ..default()
-                        })),
-                        Transform::from_translation(to.with_y(footing.surface + 0.0008)),
-                        Visibility::Hidden,
-                        NotShadowCaster,
-                        Pickable::IGNORE,
-                        ChildOf(root),
-                    ))
-                    .id();
-                drawn.things.push(mark);
-            }
         }
     }
 }
@@ -1201,7 +1279,6 @@ fn lands(at: f64, before: f64, now: f64) -> bool {
 fn tumble(
     time: Res<Time>,
     mut dice: Query<(&Thrown, &mut Transform)>,
-    mut rings: Query<(&Landed, &mut Visibility)>,
     mut cues: MessageWriter<Cue>,
 ) {
     let now = time.elapsed_secs_f64();
@@ -1215,14 +1292,6 @@ fn tumble(
             transform.translation = at;
             transform.rotation = lies;
         }
-    }
-    for (landed, mut visibility) in &mut rings {
-        let shown = if now >= landed.at {
-            Visibility::Inherited
-        } else {
-            Visibility::Hidden
-        };
-        visibility.set_if_neq(shown);
     }
 }
 
@@ -1732,20 +1801,19 @@ mod tests {
 
     #[test]
     fn each_sides_dice_land_in_a_row_of_its_own_either_side_of_the_middle() {
-        let rows = landings(Vec3::ZERO, &[2, 1], 1.0, 3.0);
-        assert!(
-            rows.concat().iter().all(|p| p.z == 3.0),
-            "ahead of what stands there"
-        );
+        let rows = landings(&[2, 1], 1.0, usize::MAX);
+        assert!(rows.concat().iter().all(|p| p.y == 0.0), "one row each");
         assert_eq!(rows[0].len(), 2);
         assert!(rows[0].iter().all(|p| p.x < 0.0));
         assert!(rows[1].iter().all(|p| p.x > 0.0));
         // Each row in the order rolled, from left to right.
         assert!(rows[0][0].x < rows[0][1].x);
-        let rows = landings(Vec3::ZERO, &[1, 3], 1.0, 3.0);
+        let rows = landings(&[1, 3], 1.0, usize::MAX);
         assert!(rows[1][0].x < rows[1][1].x && rows[1][1].x < rows[1][2].x);
-        // Never two in one place.
-        let all: Vec<Vec3> = rows.concat();
+        // Too many for a row: in rows, never two in one place.
+        let rows = landings(&[7, 3], 1.0, 3);
+        assert_eq!(rows[0][6], Vec2::new(-0.75, 2.0), "the last, by the middle");
+        let all: Vec<Vec2> = rows.concat();
         for (i, a) in all.iter().enumerate() {
             for b in &all[i + 1..] {
                 assert!(a.distance(*b) >= 1.0);
@@ -1753,35 +1821,118 @@ mod tests {
         }
     }
 
+    /// The most a die laid at any of `rows` reaches: a cube of 1, turned as it may lie.
+    fn reach(rows: &[Vec<Vec2>]) -> Rect {
+        let all = rows.concat();
+        all.iter()
+            .fold(Rect::from_corners(all[0], all[0]), |r, p| r.union_point(*p))
+            .inflate(0.7)
+    }
+
+    fn holds(outer: Rect, inner: Rect) -> bool {
+        outer.contains(inner.min) && outer.contains(inner.max)
+    }
+
     #[test]
     fn the_dice_land_just_in_front_of_what_stands_there_and_never_far() {
-        let row = ((2.0, 2.0), 0.5);
+        let laid = |centre, standing: &[Rect]| {
+            arrange(centre, &[1, 1], (1.0, 1.5), (1.0, 10.0), None, standing)[0][0].y
+        };
         // Nothing there: where they start.
-        assert_eq!(clear_ahead(Vec2::ZERO, row.0, row.1, (1.0, 10.0), &[]), 1.0);
+        assert_eq!(laid(Vec2::ZERO, &[]), 1.0);
         // A crowd in the middle reaching 3 towards the near edge: just past it.
         let crowd = Rect::new(-1.0, -2.0, 1.0, 3.0);
-        let ahead = clear_ahead(Vec2::ZERO, row.0, row.1, (1.0, 10.0), &[crowd]);
-        assert!(ahead > 3.0 + row.1 && ahead < 3.0 + 2.0 * row.1, "{ahead}");
+        let ahead = laid(Vec2::ZERO, &[crowd]);
+        assert!(ahead > 3.5 && ahead < 4.5, "{ahead}");
         // Past what stands in front of it too, but not what stands beside the rows.
         let beside = Rect::new(5.0, 3.0, 6.0, 8.0);
         let before = Rect::new(-0.5, 3.6, 0.5, 4.0);
-        let ahead = clear_ahead(
-            Vec2::ZERO,
-            row.0,
-            row.1,
-            (1.0, 10.0),
-            &[crowd, beside, before],
-        );
-        assert!(ahead > 4.0 + row.1 && ahead < 4.0 + 2.0 * row.1, "{ahead}");
+        let ahead = laid(Vec2::ZERO, &[crowd, beside, before]);
+        assert!(ahead > 4.5 && ahead < 5.5, "{ahead}");
         // Never further than the most, clear or not.
-        let wall = Rect::new(-9.0, 0.0, 9.0, 20.0);
-        assert_eq!(
-            clear_ahead(Vec2::ZERO, row.0, row.1, (1.0, 10.0), &[wall]),
-            10.0
-        );
+        assert!(laid(Vec2::ZERO, &[Rect::new(-9.0, 0.0, 9.0, 20.0)]) <= 10.0);
         // From where the battle is, not the table's middle.
-        let there = clear_ahead(Vec2::new(4.0, 4.0), row.0, row.1, (1.0, 10.0), &[crowd]);
-        assert_eq!(there, 1.0, "the crowd is behind it");
+        assert_eq!(
+            laid(Vec2::splat(4.0), &[crowd]),
+            5.0,
+            "the crowd is behind it"
+        );
+    }
+
+    #[test]
+    fn the_dice_stay_within_the_picture_wherever_the_battle_is() {
+        let picture = Rect::new(-20.0, -10.0, 20.0, 10.0);
+        let crowd = |at: Vec2| Rect::from_center_half_size(at, Vec2::splat(2.0));
+        for counts in [[1, 1], [6, 2], [14, 11], [40, 0]] {
+            for centre in [
+                Vec2::ZERO,
+                Vec2::new(-19.0, 0.0),
+                Vec2::new(19.0, 9.0),
+                Vec2::new(-19.0, 9.5),
+                Vec2::new(0.0, -9.5),
+            ] {
+                let rows = arrange(
+                    centre,
+                    &counts,
+                    (1.0, 1.5),
+                    (1.0, 10.0),
+                    Some(picture),
+                    &[crowd(centre)],
+                );
+                assert_eq!([rows[0].len(), rows[1].len()], counts);
+                let covered = reach(&rows);
+                assert!(
+                    holds(picture, covered),
+                    "{counts:?} at {centre}: {covered:?}"
+                );
+            }
+        }
+        // By the near edge, where there is no room in front: behind what stands there.
+        let at = Vec2::new(0.0, 7.5);
+        let rows = arrange(
+            at,
+            &[2, 2],
+            (1.0, 1.5),
+            (1.0, 10.0),
+            Some(picture),
+            &[crowd(at)],
+        );
+        assert!(reach(&rows).intersect(crowd(at)).is_empty());
+        assert!(rows[0][0].y < 5.5);
+    }
+
+    /// A battle over is not fought again as the player begins a move: the server's preview of
+    /// one may have no battle in it, and the position it is taken back to has it again.
+    #[test]
+    fn a_battle_over_is_not_fought_again_as_a_move_is_built() {
+        let look = look();
+        let mut f = Follow::default();
+        f.update("R", 3, None, &look, 0.0);
+        let over = read(&ext("", true, [&[6, 6], &[2]]), &look);
+        for at in 1..30 {
+            f.update("R", 4, over.clone(), &look, f64::from(at));
+        }
+        assert!(f.over());
+        let lay = f.thrown.clone().map(|(dice, _)| dice);
+        // Something chosen, and taken back, twice.
+        for at in [30.0, 31.0] {
+            f.update("R", 5, None, &look, at);
+            assert!(!f.visible, "gone as the next move begins");
+            f.update("R", 4, over.clone(), &look, at + 0.5);
+            assert_eq!(f.shown, look.parts.len());
+            let (dice, thrown) = f.thrown.clone().unwrap();
+            assert_eq!((Some(dice), thrown), (lay.clone(), f64::NEG_INFINITY));
+            assert_eq!(f.busy(&look, at + 0.5), 0.0);
+        }
+        // A move made since: gone, whatever the previews of the next have.
+        f.update("R", 6, None, &look, 40.0);
+        f.update("R", 5, over.clone(), &look, 41.0);
+        assert!(!f.visible);
+        // Another battle, of the same seats in the same place, is fought from its start.
+        let next = read(&ext("", true, [&[1], &[5]]), &look);
+        f.update("R", 6, next, &look, 42.0);
+        assert!(f.visible);
+        assert_eq!((f.shown, f.thrown.is_none()), (0, true));
     }
 
     #[test]

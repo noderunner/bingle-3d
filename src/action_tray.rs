@@ -24,6 +24,7 @@ use bevy::prelude::*;
 
 use crate::appearance::{ActionTrayLook, Appearances};
 use crate::browser::colors;
+use crate::moment::Waits;
 use crate::net::api::{GameInfo, Gesture};
 use crate::net::{Net, WatchStatus};
 use crate::play::{self, Outcome, Turn};
@@ -142,10 +143,13 @@ fn follow(
     watching: Res<WatchStatus>,
     appearances: Option<Res<Appearances>>,
     in_hud: Option<Res<InHud>>,
+    waits: Waits,
     mut shown: ResMut<Shown>,
     mut open: ResMut<Open>,
 ) {
-    let table = watching.table.as_ref().filter(|t| t.to_play());
+    // Not before the move shown last has been seen.
+    let waits = waits.now().spread_waits();
+    let table = watching.table.as_ref().filter(|t| t.to_play() && !waits);
     let now = (|| {
         let table = table?;
         let look = appearances.as_ref()?.for_game(&table.info.id)?;

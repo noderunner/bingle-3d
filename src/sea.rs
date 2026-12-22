@@ -8,7 +8,8 @@
 //!
 //! The board says which piece, where and how large (`Rising`, which `board.rs` spawns on the
 //! board's root where the piece stands); this module does the rest and takes it away again. The
-//! next move waits until the piece has woken (`net::Paced::hold`), not for the storm to pass;
+//! next move waits until the storm has all but passed (`net::Paced::hold`), and so does whatever
+//! would be laid over it (`moment.rs`);
 //! one that comes sooner cuts it short (`Rising::cut`), and all of it fades at once.
 //!
 //! Drawn by three shaders of our own: the water (`sea/sea.wesl`, a `StandardMaterial` extended,
@@ -69,10 +70,11 @@ pub const RISE: f32 = 2.6;
 pub const WAKES: f32 = RISE_AT + RISE + 0.3;
 /// When the sea starts to drain.
 const EBBS: f32 = WAKES + 1.5;
-/// How long the next move waits for it.
-const HOLDS: f32 = WAKES + 1.0;
 /// How long the whole lasts.
 pub const LENGTH: f32 = 9.8;
+/// How long the next move waits for it, and whatever would be laid over it (`moment.rs`): until
+/// the last of the storm is on its way out.
+const HOLDS: f32 = LENGTH - 0.8;
 /// How long it takes to be gone when another move cuts it short.
 const CUT: f32 = 1.1;
 
@@ -277,7 +279,7 @@ impl Rising {
         Levels::at(self.secs, self.cut)
     }
 
-    /// Whether what rises is still to wake: what is worth waiting for is still to come.
+    /// Whether the scene is still to be waited for.
     pub fn sleeps(&self) -> bool {
         self.cut.is_none() && self.secs < HOLDS
     }
@@ -1006,7 +1008,7 @@ fn gather(
 }
 
 /// Goes on with each storm: how far it is, its sounds as they fall due, the room's light, and the
-/// next move held back until the piece has woken; and takes it away once it is over.
+/// next move held back until it has all but passed; and takes it away once it is over.
 #[allow(clippy::too_many_arguments)]
 fn pass(
     mut commands: Commands,

@@ -30,6 +30,7 @@ use bevy::prelude::*;
 
 use crate::appearance::{Appearances, MOST_WHEELS, Way, WheelsLook};
 use crate::browser::colors;
+use crate::moment::Waits;
 use crate::net::api::{GameInfo, Gesture, Position};
 use crate::net::{Net, WatchStatus};
 use crate::play::{self, Outcome, Turn};
@@ -187,12 +188,15 @@ fn heed(
 fn follow(
     watching: Res<WatchStatus>,
     appearances: Option<Res<Appearances>>,
+    waits: Waits,
     mut dismissed: ResMut<Dismissed>,
     mut shown: ResMut<Shown>,
     mut open: ResMut<Open>,
 ) {
+    // Not before the move shown last has been seen.
+    let waits = waits.now().spread_waits();
     let now = (|| {
-        let table = watching.table.as_ref().filter(|t| t.to_play())?;
+        let table = watching.table.as_ref().filter(|t| t.to_play() && !waits)?;
         let look = appearances.as_ref()?.for_game(&table.info.id)?;
         let turn = watching.turn.as_ref()?;
         Some(read(

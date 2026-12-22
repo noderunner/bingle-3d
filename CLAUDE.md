@@ -348,6 +348,12 @@ A game's own rules and its players' words keep their terms.
   themselves are never changed. A line is a node a word, so a picture is never parted from its
   word. The shaders are kept warm from the game's opening (`warm.rs`). `tones`, `scale`, `icon`,
   `Motion` and all of `nouns.rs` have no Bevy systems in them.
+- `src/moment.rs`: what the table is showing that nothing is laid over (`Moment`): a battle being
+  fought and read (`battle::Follow::fight`), a piece awakening (`sea::Rising::sleeps`), a move
+  shown this instant. **Whoever would ask the player something or tell them something waits for
+  it** (`Waits`): the banners, what a choice is spread as (`slates.rs`, `wheels.rs`,
+  `action_tray.rs`), the action panel and its plaque. A new scene on the table, or a new thing
+  laid over it, is told of here. `of`, which decides, has no Bevy in it.
 - `src/status_board.rs`: the seats at the table and what each has, in a panel of its own at
   the head of the column on the right (`side.rs`), for a game whose look has `[status]`
   (format 46); the game's panel then leaves its seats' lines out (`shows`). The look names the

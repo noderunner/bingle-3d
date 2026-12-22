@@ -100,7 +100,7 @@ pub const TIMED_CAP: Duration = Duration::from_millis(3000);
 /// A share of the cap shorter than this shows the rest at once.
 pub const LEAST_SHARE: Duration = Duration::from_millis(100);
 /// The longest what a move shows holds the next back (`Pacer::hold`).
-pub const MOST_HOLD: Duration = Duration::from_millis(7000);
+pub const MOST_HOLD: Duration = Duration::from_millis(10_000);
 
 /// How long a catch-up may last.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

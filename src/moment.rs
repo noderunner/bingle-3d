@@ -1,0 +1,214 @@
+//! What the table is showing of the move shown last that nothing is laid over: a battle as it is
+//! fought (`battle.rs`), and a piece rising out of its scene (`sea.rs`). While it lasts,
+//! whoever would ask the player something or tell them something waits ([`Moment`]): the
+//! banners (`banners.rs`), what a turn's choices are spread as (`slates.rs`, `wheels.rs`,
+//! `action_tray.rs`), and the action panel with its plaque (`action_panel.rs`). They come once
+//! it is over, as they would have.
+//!
+//! - **A battle** holds them until its card has caught up with it, its dice lie still and, once
+//!   it is over, there was a moment to read how it ended ([`READ`]). One that still waits for a
+//!   seat's choice keeps the banners back on its own, for the card says what is asked; but no
+//!   longer than [`ASKED_MOST`], so that a player who takes their time is named.
+//! - **What the player builds is theirs**: the card stepping on with the move being built holds
+//!   nothing back, or the panel would go away between two of their choices.
+//! - **A move just shown** holds back what opens over the window for an instant ([`FRESH`]): what
+//!   it starts is only known once the board has read it, a frame or two later.
+//!
+//! [`of`], which decides, has no Bevy in it.
+
+use bevy::ecs::system::SystemParam;
+use bevy::prelude::*;
+
+use crate::appearance::Appearances;
+use crate::battle::{self, Follow};
+use crate::net::WatchStatus;
+use crate::play::Turn;
+use crate::sea::Rising;
+
+pub struct MomentPlugin;
+
+impl Plugin for MomentPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<Moment>().add_systems(
+            Update,
+            look.in_set(Looked)
+                .after(battle::Followed)
+                .before(crate::spread::Waited),
+        );
+    }
+}
+
+/// Where it is worked out what the table is showing: whoever waits for it reads it after this.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Looked;
+
+/// How long how a battle ended is there to be read before anything is laid over the table.
+pub const READ: f64 = 1.2;
+/// The longest a battle that waits for a seat's choice keeps the banners back.
+pub const ASKED_MOST: f64 = 8.0;
+/// How long a move just shown keeps back what would open over the window.
+pub const FRESH: f64 = 0.12;
+
+/// What the table is showing, if it is something to be waited for.
+#[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Moment {
+    /// Something plays on the table: a battle's parts, its dice, a piece awakening.
+    pub plays: bool,
+    /// A move was shown this instant.
+    pub fresh: bool,
+    /// A battle is on, and waits for a seat to choose.
+    pub fought: bool,
+}
+
+impl Moment {
+    /// Whether the player's own choices wait: the action panel and its plaque.
+    pub fn panel_waits(self) -> bool {
+        self.plays
+    }
+
+    /// Whether what a choice is spread as over the window waits.
+    pub fn spread_waits(self) -> bool {
+        self.plays || self.fresh
+    }
+
+    /// Whether the banners wait.
+    pub fn banners_wait(self) -> bool {
+        self.plays || self.fresh || self.fought
+    }
+}
+
+/// [`Moment`] for whoever waits: nothing is waited for where there is none (a test of a module
+/// alone).
+#[derive(SystemParam)]
+pub struct Waits<'w>(Option<Res<'w, Moment>>);
+
+impl Waits<'_> {
+    pub fn now(&self) -> Moment {
+        self.0.as_deref().copied().unwrap_or_default()
+    }
+}
+
+/// What a battle is at, as [`of`] reads it.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub struct Fight {
+    /// How long its card and its dice still take, in seconds.
+    pub busy: f64,
+    /// How long it has lain there over, its card caught up: none while it is on.
+    pub over_for: Option<f64>,
+    /// Whether it is on.
+    pub on: bool,
+}
+
+/// What the table is showing: `since` a move was last shown, `fight` if a battle is shown,
+/// `scene` whether a piece is awakening, and `building` whether the player has chosen something
+/// towards their move.
+pub fn of(since: f64, fight: Option<Fight>, scene: bool, building: bool) -> Moment {
+    let fighting = fight.is_some_and(|f| f.busy > 0.0 || f.over_for.is_some_and(|t| t < READ));
+    Moment {
+        plays: scene || fighting && !building,
+        fresh: since < FRESH,
+        fought: fight.is_some_and(|f| f.on) && since < ASKED_MOST,
+    }
+}
+
+fn look(
+    watching: Res<WatchStatus>,
+    appearances: Option<Res<Appearances>>,
+    followed: Option<Res<Follow>>,
+    scenes: Query<&Rising>,
+    time: Res<Time>,
+    mut shown: Local<(Option<u64>, f64)>,
+    mut moment: ResMut<Moment>,
+) {
+    let now = time.elapsed_secs_f64();
+    // While an earlier position is looked at, nothing plays on the table.
+    let Some(table) = watching.table.as_ref().filter(|t| t.again.is_none()) else {
+        moment.set_if_neq(Moment::default());
+        return;
+    };
+    let told = table.played.as_ref().map(|(seq, _)| *seq);
+    if shown.0 != told {
+        // A table read rather than told by a move shows nothing new.
+        *shown = (
+            told,
+            if told.is_some() {
+                now
+            } else {
+                f64::NEG_INFINITY
+            },
+        );
+    }
+    let fight = appearances
+        .as_deref()
+        .and_then(|a| a.for_game(&table.info.id))
+        .and_then(|l| l.battle.as_ref())
+        .zip(followed.as_deref())
+        .and_then(|(look, followed)| followed.fight(look, now));
+    let building = watching.turn.as_ref().and_then(Turn::preview).is_some();
+    let scene = scenes.iter().any(Rising::sleeps);
+    moment.set_if_neq(of(now - shown.1, fight, scene, building));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LONG: f64 = 100.0;
+
+    #[test]
+    fn nothing_shown_holds_nothing_back() {
+        let calm = of(LONG, None, false, false);
+        assert_eq!(calm, Moment::default());
+        assert!(!calm.panel_waits() && !calm.spread_waits() && !calm.banners_wait());
+    }
+
+    #[test]
+    fn a_battle_is_seen_to_its_end_before_anything_is_asked_or_told() {
+        let at = |busy, over_for| {
+            let fight = Fight {
+                busy,
+                over_for,
+                on: over_for.is_none(),
+            };
+            of(3.0, Some(fight), false, false)
+        };
+        // Its parts and its dice.
+        let going = at(1.0, None);
+        assert!(going.panel_waits() && going.spread_waits() && going.banners_wait());
+        // It waits for a choice: the choice is asked, the banners wait on.
+        let asks = at(0.0, None);
+        assert!(!asks.panel_waits() && !asks.spread_waits() && asks.banners_wait());
+        // Over: once it was read.
+        assert!(at(0.0, Some(READ - 0.1)).spread_waits());
+        assert_eq!(at(0.0, Some(READ + 0.1)), Moment::default());
+    }
+
+    #[test]
+    fn a_seat_that_takes_its_time_in_a_battle_is_named() {
+        let fight = Some(Fight {
+            on: true,
+            ..default()
+        });
+        assert!(of(ASKED_MOST - 0.1, fight, false, false).banners_wait());
+        assert!(!of(ASKED_MOST + 0.1, fight, false, false).banners_wait());
+    }
+
+    #[test]
+    fn the_player_s_own_choices_are_not_taken_away_as_the_card_steps_on() {
+        let fight = Some(Fight {
+            busy: 0.5,
+            on: true,
+            ..default()
+        });
+        assert!(!of(LONG, fight, false, true).panel_waits());
+        // But an awakening is seen whoever is choosing.
+        assert!(of(LONG, None, true, true).panel_waits());
+    }
+
+    #[test]
+    fn a_move_just_shown_keeps_back_what_would_open_but_not_the_panel() {
+        let fresh = of(0.0, None, false, false);
+        assert!(fresh.spread_waits() && fresh.banners_wait() && !fresh.panel_waits());
+        assert_eq!(of(FRESH, None, false, false), Moment::default());
+    }
+}

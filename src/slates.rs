@@ -40,6 +40,7 @@ use crate::appearance::{Appearances, SlatesLook};
 use crate::browser::colors;
 use crate::cursor::{Feel, Sense, TableFeel, Under};
 use crate::highlight::{Lit, Outline};
+use crate::moment::Waits;
 use crate::net::api::{GameInfo, Gesture, Position, Tablet};
 use crate::net::{Net, WatchStatus};
 use crate::play::{self, Outcome, Turn};
@@ -440,11 +441,14 @@ fn heed(
 fn offer(
     watching: Res<WatchStatus>,
     appearances: Option<Res<Appearances>>,
+    waits: Waits,
     (mut dismissed, mut among): (ResMut<Dismissed>, ResMut<Among>),
     mut shown: ResMut<Shown>,
     mut open: ResMut<Open>,
 ) {
-    let table = watching.table.as_ref().filter(|t| t.to_play());
+    // Not before the move shown last has been seen.
+    let waits = waits.now().spread_waits();
+    let table = watching.table.as_ref().filter(|t| t.to_play() && !waits);
     if !among.0.is_empty() {
         let next = watching
             .turn
