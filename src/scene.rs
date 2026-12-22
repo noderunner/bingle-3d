@@ -53,7 +53,7 @@ use crate::environment::{self, BoardStand, Chosen, Environments, Stand};
 use crate::front::{changed_in_scene, scene_wanted};
 use crate::graphics::{AmbientOcclusion, AntiAliasing, Graphics, HeadsetRun};
 use crate::net::WatchStatus;
-use crate::{assets, look, sitters};
+use crate::{assets, limbs, look, sitters};
 
 pub struct ScenePlugin;
 
@@ -937,6 +937,7 @@ fn furnish(
     mut parts: Query<Replaced, MayBeReplaced>,
     mut room: RoomParts,
     mut figures: sitters::Figures,
+    mut growing: limbs::Growing,
 ) {
     let Some(env) = all.get(&built.id) else {
         return;
@@ -1006,7 +1007,18 @@ fn furnish(
                         ..piece.clone()
                     })
                     .collect();
-                let seat = put(&mut commands, format!("Seat {}", i + 1), at, &pieces);
+                // What of it is alive is not the stone's to draw.
+                let part = |piece: &Piece| said.alive.as_ref()?.part(&piece.name);
+                let (living, stone): (Vec<Piece>, Vec<Piece>) =
+                    pieces.into_iter().partition(|p| part(p).is_some());
+                let seat = put(&mut commands, format!("Seat {}", i + 1), at, &stone);
+                if let Some(alive) = &said.alive {
+                    let parts = living
+                        .iter()
+                        .filter_map(|p| Some((part(p)?, p.mesh.clone(), figures.of(&p.material)?)))
+                        .collect();
+                    limbs::grow(&mut commands, &mut growing, seat, side.seat, alive, parts);
+                }
                 commands.entity(seat).insert(StoneSeat {
                     taken: side.sitter.is_some(),
                 });
@@ -1284,6 +1296,9 @@ mod tests {
             .init_resource::<WatchStatus>()
             .init_resource::<Toons>()
             .init_resource::<Rigs>()
+            .init_asset::<bevy::mesh::skinning::SkinnedMeshInverseBindposes>()
+            .init_asset::<limbs::WetMaterial>()
+            .init_resource::<limbs::Bound>()
             .insert_resource(Chosen(chosen.into()));
         app
     }

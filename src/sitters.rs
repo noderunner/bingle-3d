@@ -43,6 +43,11 @@ pub struct Figures<'w> {
 }
 
 impl Figures<'_> {
+    /// A material as it is made, if it is.
+    pub fn of(&self, material: &Handle<StandardMaterial>) -> Option<StandardMaterial> {
+        self.materials.get(material).cloned()
+    }
+
     /// A copy of a material, its own color gone over to a player's paint by `share`; and what it
     /// reflects and the light it has of its own, if they have a color.
     pub fn painted(
@@ -214,7 +219,7 @@ pub fn sit(
 
 /// A number from 0 up to 1 that nobody could guess, the same each time it is asked for: the
 /// `which`th of what the `nth` gesture of a player needs.
-fn chance(player: u32, nth: u32, which: u32) -> f32 {
+pub fn chance(player: u32, nth: u32, which: u32) -> f32 {
     let mut x = player
         .wrapping_mul(0x9E37_79B9)
         .wrapping_add(nth.wrapping_mul(0x85EB_CA6B))
@@ -227,7 +232,7 @@ fn chance(player: u32, nth: u32, which: u32) -> f32 {
 }
 
 /// The gesture a player does as their `nth`, of so many: any, but never the one before again.
-fn gesture(player: u32, nth: u32, of: usize) -> usize {
+pub fn gesture(player: u32, nth: u32, of: usize) -> usize {
     let pick =
         |n: u32, among: usize| ((chance(player, n, 1) * among as f32) as usize).min(among - 1);
     if of < 2 {

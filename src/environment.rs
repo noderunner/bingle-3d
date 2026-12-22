@@ -35,6 +35,7 @@ use bevy::prelude::*;
 use serde::Deserialize;
 
 use crate::assets;
+use crate::limbs::Alive;
 use crate::look::MaterialSpec;
 
 /// The environment the client starts in, by id: the plain table.
@@ -277,6 +278,8 @@ pub struct Pedestal {
     /// (1 all of it, 0 none).
     #[serde(default)]
     pub paint: BTreeMap<String, f32>,
+    /// What of a seat lives: moves, and is wet (`limbs.rs`).
+    pub alive: Option<Alive>,
     /// Where a game's own piece may be laid in the floor (`EnvironmentLook::inlay`).
     pub inlay: Option<Inlay>,
     /// The box of a seat's high back, from its origin, two corners across from each other: the
@@ -571,6 +574,14 @@ impl Environment {
                     out.push(format!(
                         "the pedestal: no material {name} to paint by 0 to 1"
                     ));
+                }
+            }
+            if let Some(alive) = &p.alive {
+                out.extend(alive.problems().iter().map(|p| format!("the seat: {p}")));
+                for name in alive.materials() {
+                    if !self.materials.contains_key(name) {
+                        out.push(format!("the seat: no material {name}"));
+                    }
                 }
             }
             if p.inlay.as_ref().is_some_and(|i| i.reach <= 0.0) {
