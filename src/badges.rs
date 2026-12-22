@@ -12,6 +12,10 @@
 //! A badge's piece may go over another badge's (`covers` in the look: what buries a structure):
 //! drawn where that one is, and only there (`uncovered`, `covering`).
 //!
+//! A badge's piece may have a place of its own on a position (`at` in the look: a slot the picture
+//! has for it): it lies there at its full size, out of the way of the position's pieces, which
+//! stand as they would without it (`placed`).
+//!
 //! A move that puts a badge on the board may be news to everybody, the player who made it too
 //! (`heralded` in the look): `come` says where one has.
 //!
@@ -74,6 +78,23 @@ pub fn uncovered<'a>(
     laid.into_iter()
         .filter(|(key, _)| covers(key).is_none())
         .collect()
+}
+
+/// Those of `on` that have a place of their own, each with it, and the others.
+#[allow(clippy::type_complexity)]
+pub fn placed<'a, P>(
+    on: Vec<(&'a str, &'a str)>,
+    own: impl Fn(&str) -> Option<P>,
+) -> (Vec<(&'a str, P)>, Vec<(&'a str, &'a str)>) {
+    let mut among = Vec::new();
+    let mut apart = Vec::new();
+    for (key, piece) in on {
+        match own(key) {
+            Some(place) => apart.push((key, place)),
+            None => among.push((key, piece)),
+        }
+    }
+    (apart, among)
 }
 
 /// Those of `laid` that go over another's piece, each with the place among `on` (the ones that
@@ -237,6 +258,16 @@ mod tests {
         );
         assert!(laid(&badges, "b2", drawn).is_empty());
         assert!(laid(&badges, "c3", drawn).is_empty());
+    }
+
+    #[test]
+    fn a_badge_with_a_place_of_its_own_is_not_among_the_others() {
+        let on = vec![("tower", "rook"), ("book", "volume")];
+        let own = |key: &str| (key == "book").then_some(7);
+        assert_eq!(
+            placed(on, own),
+            (vec![("book", 7)], vec![("tower", "rook")])
+        );
     }
 
     #[test]

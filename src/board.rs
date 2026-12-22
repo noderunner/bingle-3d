@@ -1237,6 +1237,9 @@ struct BadgeKit {
     sounds: appearance::BadgeSounds,
     /// The badge whose piece it goes over (`appearance::BadgeLook::covers`).
     covers: Option<String>,
+    /// Where it lies on a position that has a place for it (`appearance::BadgeLook::at`): how far
+    /// from where the position's pieces stand, across and towards the front, in metres.
+    apart: BTreeMap<String, Vec2>,
 }
 
 /// The pieces of a position that stand side by side, with what its badges are drawn as
@@ -1647,9 +1650,21 @@ impl Kit {
 
     /// The badges on `cell` that the look draws as a piece of their own standing there, in the
     /// view's order, each key with its piece (`badges::laid`): without those that go over
-    /// another's.
+    /// another's, and those that lie in a place of their own.
     fn badges_at<'a>(&'a self, marks: &'a Marks, cell: &str) -> Vec<(&'a str, &'a str)> {
-        badges::uncovered(self.badges_laid(marks, cell), |key| self.covers(key))
+        self.badges_placed(marks, cell).1
+    }
+
+    /// Those that lie in a place of their own on `cell`, each with how far that is from where
+    /// its pieces stand, and those that stand there among them.
+    #[allow(clippy::type_complexity)]
+    fn badges_placed<'a>(
+        &'a self,
+        marks: &'a Marks,
+        cell: &str,
+    ) -> (Vec<(&'a str, Vec2)>, Vec<(&'a str, &'a str)>) {
+        let on = badges::uncovered(self.badges_laid(marks, cell), |key| self.covers(key));
+        badges::placed(on, |key| self.badges.get(key)?.apart.get(cell).copied())
     }
 
     /// All of them.
@@ -1675,12 +1690,20 @@ impl Kit {
         (cell, stack): (&str, &[PieceOnBoard]),
         scale: f32,
     ) -> Vec<BadgeAt> {
-        let drawn = self.badges_at(marks, cell);
-        if drawn.is_empty() {
-            return Vec::new();
-        }
+        let (placed, drawn) = self.badges_placed(marks, cell);
         let micro = |v: f32| (v * 1e6_f32).round();
         let mut under = self.tile(marks, cell);
+        let own = placed.into_iter().map(|(key, by)| BadgeAt {
+            cell: cell.to_string(),
+            key: key.to_string(),
+            under: micro(under) as u32,
+            aside: (micro(by.x) as i32, micro(by.y) as i32),
+            small: 10_000,
+        });
+        let mut out: Vec<BadgeAt> = own.collect();
+        if drawn.is_empty() {
+            return out;
+        }
         let stood = self
             .crowd
             .as_ref()
@@ -1688,7 +1711,7 @@ impl Kit {
         let over = badges::covering(self.badges_laid(marks, cell), &drawn, |key| {
             self.covers(key)
         });
-        let mut out: Vec<BadgeAt> = Vec::new();
+        let first = out.len();
         for (i, (key, piece)) in drawn.into_iter().enumerate() {
             let (aside, small) = match &stood {
                 Some(all) => (all.badges[i].0, all.crowd.scale),
@@ -1708,7 +1731,7 @@ impl Kit {
         for (key, i) in over {
             out.push(BadgeAt {
                 key: key.to_string(),
-                ..out[i].clone()
+                ..out[first + i].clone()
             });
         }
         out
@@ -2127,6 +2150,7 @@ impl Tools<'_> {
                 use crate::sea::Element;
                 let sea = l.sea.clone().map(Element::Sea);
                 sea.or_else(|| l.blizzard.clone().map(Element::Blizzard))
+                    .or_else(|| l.icebound.clone().map(Element::Icebound))
             }),
             eyes: look
                 .and_then(|l| l.blizzard.as_ref())
@@ -2878,7 +2902,7 @@ fn place_pieces(
             let depth = kind.height * s.y + PASSAGE_CLEAR;
             let across = (kind.high - kind.low).abs();
             let reach = 0.5 * across.x.max(across.z) * s.x;
-            // Out of a sea under a storm, or in a blizzard, if its look says so.
+            // Out of a sea under a storm, in a blizzard or out of the ice, if its look says so.
             let awakens = kind.awakens.clone().filter(|_| !still);
             let emergence = if let Some(element) = &awakens {
                 let (at, takes) = element.raises();
@@ -5205,6 +5229,19 @@ fn build_board(
                 carries,
                 sounds: said.sounds.clone(),
                 covers: said.covers.clone(),
+                apart: pictured
+                    .map(|areas| {
+                        let canvas = Canvas::of(areas);
+                        let from = |cell: &str| areas.stand_of(cell).map(Vec2::from_array);
+                        said.at
+                            .iter()
+                            .filter_map(|(cell, at)| {
+                                let by = Vec2::from_array(*at) - from(cell)?;
+                                Some((cell.clone(), by * canvas.size / canvas.units))
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default(),
             };
             (key.clone(), kit)
         })
@@ -10474,8 +10511,8 @@ fn pass_pieces(
     }
 }
 
-/// Raises each piece rising out of a portal, a sea or a blizzard (`Rising`) as its emergence says, playing
-/// its `rises` as it starts up, with a portal's sound (`Cue::Rise`; a sea has its own), and
+/// Raises each piece rising out of a portal, a sea, a blizzard or the ice (`Rising`) as its
+/// emergence says, playing its `rises` as it starts up, with a portal's sound (`Cue::Rise`; a sea has its own), and
 /// lays it where it lies once it is done, or at once when another move has been played since it
 /// began.
 #[allow(clippy::type_complexity)]
@@ -16005,6 +16042,51 @@ rises = ["call"]
             assert_eq!(how_many::<crate::sea::Rising>(&mut app), 0, "it has passed");
         }
 
+        #[test]
+        fn a_piece_whose_look_is_icebound_comes_up_as_the_ice_bursts() {
+            let mut app = with_a_beast_that_awakens(
+                false,
+                "icebound = { sounds = { forms = \"sounds/cheer.ogg\", cracks = \"sounds/thump.ogg\" } }",
+            );
+            let beast = beast(&mut app);
+            let rest = app.world().get::<Rising>(beast).unwrap().rest;
+            assert_eq!(how_many::<crate::portal::Portal>(&mut app), 0);
+            assert_eq!(how_many::<crate::sea::Rising>(&mut app), 1);
+            let mut heard = heard_of_the_sea(&mut app).0;
+            let mut secs = 0.0;
+            while secs < crate::icebound::BURSTS - 0.2 {
+                app.update();
+                secs += 0.05;
+                heard.extend(heard_of_the_sea(&mut app).0);
+                assert_eq!(
+                    app.world().get::<Visibility>(beast),
+                    Some(&Visibility::Hidden),
+                    "at {secs}"
+                );
+            }
+            // As it forms, and at each crack.
+            assert_eq!(
+                heard,
+                [
+                    "sounds/cheer.ogg",
+                    "sounds/thump.ogg",
+                    "sounds/thump.ogg",
+                    "sounds/thump.ogg"
+                ]
+            );
+            while secs < crate::icebound::THAWS {
+                app.update();
+                secs += 0.05;
+            }
+            assert!(app.world().get::<Rising>(beast).is_none());
+            assert_eq!(*app.world().get::<Transform>(beast).unwrap(), rest);
+            while secs < crate::icebound::LENGTH + 0.2 {
+                app.update();
+                secs += 0.05;
+            }
+            assert_eq!(how_many::<crate::sea::Rising>(&mut app), 0, "it has gone");
+        }
+
         /// A rigged app whose pawns fall (`taken`) and fight (`fights`), with a clock that moves
         /// 50 ms a frame.
         fn with_falling_pawns(id: &str, cells: &[(&str, &[(&str, &str)])]) -> App {
@@ -20256,6 +20338,52 @@ piece = "well"
             assert_eq!(bare[0].3.translation, tower);
             assert!((drift.xz() - tower.xz()).length() < 1e-5, "{drift} {tower}");
             assert_eq!(both[0].3.scale, both[1].3.scale);
+        }
+
+        /// One with a place of its own on the picture lies there at its full size, and the crowd
+        /// stands as it would without; on an area it has no place on, it is one of the crowd.
+        #[test]
+        fn a_badges_piece_with_a_place_of_its_own_lies_there_and_takes_no_room() {
+            let three: &[(&str, &str)] =
+                &[("stone", "white"), ("stone", "black"), ("stone", "grey")];
+            let stood = |badges: serde_json::Value| {
+                let mut app = app();
+                let look = Appearance::parse(&format!(
+                    "{}\n[pieces.book]\nmodel = \"models/chess/rook.glb\"\nstands = \"upright\"\n\
+                     [badges.book]\npiece = \"book\"\nat = {{ hook = [3.5, 0.5] }}\n",
+                    areas::MADE_UP
+                        .replace("format = 7", &format!("format = {}", appearance::FORMAT))
+                        .replace("on = \"areas\"", "on = \"areas\"\ngather = \"crowd\"")
+                        .replace("room = 1", "room = 0.2"),
+                ))
+                .unwrap();
+                assert!(look.problems().is_empty(), "{:?}", look.problems());
+                app.insert_resource(Appearances(vec![look]));
+                let mut table = map_table(&["hook", "isles"], &[("hook", three), ("isles", three)]);
+                table.state.state.ext = serde_json::json!({"view": {"badges": badges}});
+                app.world_mut().resource_mut::<WatchStatus>().table = Some(table);
+                app.update();
+                app.update();
+                let crowd = |app: &mut App| -> Vec<Transform> {
+                    let stones = stood_at(app, "hook");
+                    stones.iter().map(|s| s.rest).collect()
+                };
+                (crowd(&mut app), badges_drawn(&mut app))
+            };
+            let (bare, none) = stood(serde_json::json!({}));
+            assert!(none.is_empty());
+            let (round, own) = stood(serde_json::json!({"hook": ["book"]}));
+            assert_eq!(round, bare, "the crowd stands as it did");
+            let there = own[0].3;
+            assert!(
+                (there.translation.xz() - on_map(3.5, 0.5)).length() < 1e-5,
+                "{there:?}"
+            );
+            // Among the others, and as small as they are, where it has no place.
+            let (_, among) = stood(serde_json::json!({"isles": ["book"]}));
+            assert_eq!(among[0].0, "isles");
+            let (small, full) = (among[0].3.scale.x, there.scale.x);
+            assert!(small < 0.8 * full, "{small} {full}");
         }
 
         #[test]

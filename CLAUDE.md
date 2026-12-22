@@ -713,6 +713,8 @@ A game's own rules and its players' words keep their terms.
   drawn. Where a position's pieces stand side by side it is the first of their crowd
   (`Kit::crowded`: in the middle, the pieces round it, all as small together); where they are
   a stack it lies on the position, on a tint's tile, and the stack stands on it (`Kit::floor`).
+  One with a place of its own there (`at` in the look, by position: a slot of the picture's) is
+  neither: it lies in it at its full size, and the crowd is as without it (`badges::placed`).
   `laid` and `apart` have no Bevy in them; `board::show_badges` draws them (`BadgeAt`), each
   carried to where it stands as its crowd changes. **A badge's piece may carry one piece of
   its position** (the look's `carries`: whoever holds the structure): the one of the look's
@@ -1290,6 +1292,13 @@ A game's own rules and its players' words keep their terms.
   and is sorted a metre back among see-through things (`SORTED_BACK`), so the picture's layers
   (its names, its marks) are always over it; it leaves the picture's ink between areas clear, and
   is never picked. `field`, `reach` and `Sheet` have no Bevy systems in them.
+- `src/icebound.rs`: a piece that breaks out of a glacier as it is awakened (a piece's `icebound`,
+  format 69), one of the elements of `src/sea.rs`'s `Rising`, which has its clock, its sounds, its
+  light and its camera. The position's outline is cut into solid blocks (`blocks`), each a mesh of
+  its own, moved by a rule with no systems in it (`Block::placed`): grown from the outline in,
+  cracked, thrown off or sunk. Two shaders of ours: `src/icebound/floe.wesl` paints the ice, opaque
+  and in the depth prepass (out of it, it would take what lies behind it for its own surface), and
+  `src/icebound/frost.wesl` the mist and the flakes. Nothing in it flashes (tested).
 - `src/rig.rs`: a piece with a skeleton (`clips` in a look; the model's contract is
   `assets-src/README.md`, *A rigged piece*). **Built by hand, not by spawning the file's
   scene**: a kind is registered by its mesh (`Rigs::register`, in `board::Tools::piece_kit`),

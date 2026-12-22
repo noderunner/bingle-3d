@@ -72,8 +72,9 @@
 //!   map's name in the view), which stands on it and not among the others. Its piece plays its
 //!   `clips`' `arrives` as a move puts it there and `taken` as one takes it off, and may have a
 //!   sound for each (`sounds`, `{ arrives, taken }`). One that `covers` another badge goes
-//!   over that one's piece, where there is one, and only there; one `heralded` is told on a
-//!   banner and followed by the camera as a move puts it there, whoever plays it;
+//!   over that one's piece, where there is one, and only there; one with a place of its own on
+//!   a position's picture (`at`) lies there, and not among the pieces; one `heralded` is told on
+//!   a banner and followed by the camera as a move puts it there, whoever plays it;
 //! - `supply`: how what each seat has left to place lies beside the board (`lie`: on its
 //!   `edge`, the default for a flat piece, or `flat`, its face up to be seen), and, for a game
 //!   whose view counts it rather than its reserves, the view's `counter` and the choice that
@@ -374,7 +375,9 @@ use crate::net::api::SeatDef;
 /// - 67: `[banner] silent` (2026-12-22): a client that reads only 66 would refuse the key.
 /// - 68: `[status] page` and `heading_hover` (2026-12-22): a client that reads only 67 would
 ///   refuse the keys.
-pub const FORMAT: u32 = 68;
+/// - 69: a piece's `icebound`, and a badge's `at` (2026-12-22): a client that reads only 68 would
+///   refuse the keys.
+pub const FORMAT: u32 = 69;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -3000,6 +3003,11 @@ pub struct BadgeLook {
     /// it stands where that one does, on the same floor, taking no room of its own, and is not
     /// drawn where that one is not (format 62).
     pub covers: Option<String>,
+    /// Where its piece lies on a position that has a place for it, by the position's id: a point
+    /// of the picture's canvas, as an area's `stand` is (format 69). It lies there at its full
+    /// size, taking no room of the position's pieces.
+    #[serde(default)]
+    pub at: BTreeMap<String, [f32; 2]>,
     /// A move that puts this badge on the board is told on a banner and followed by the camera
     /// whoever plays it, the player's own too (format 62): what the rules do to the board then
     /// is more than the piece they clicked.
@@ -3138,6 +3146,62 @@ fn blizzard_problems(piece: &PieceLook) -> Vec<String> {
     }
     for file in look.sounds.files().filter(|f| !assets::exists(f)) {
         out.push(format!("blizzard: no sound {file}"));
+    }
+    out
+}
+
+/// The ice a piece awakens out of (`PieceLook::icebound`, `icebound.rs`).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IceboundLook {
+    /// The light in its cracks, sRGB as a material's `tint`; the client's own (a cold blue)
+    /// without.
+    pub glow: Option<[f32; 3]>,
+    #[serde(default)]
+    pub sounds: IceboundSounds,
+}
+
+/// The sounds of a piece awakening out of the ice, each a file of the client's: as the ice forms,
+/// at each of its three cracks, as it bursts, and as what is left of it goes. One not given is
+/// silent.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IceboundSounds {
+    pub forms: Option<String>,
+    pub cracks: Option<String>,
+    pub bursts: Option<String>,
+    pub thaws: Option<String>,
+}
+
+impl IceboundSounds {
+    /// The files it names.
+    pub fn files(&self) -> impl Iterator<Item = &String> {
+        [&self.forms, &self.cracks, &self.bursts, &self.thaws]
+            .into_iter()
+            .flatten()
+    }
+}
+
+/// What is wrong with the ice a piece awakens out of, if its look gives it any.
+fn icebound_problems(piece: &PieceLook) -> Vec<String> {
+    let Some(look) = &piece.icebound else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    if piece.rises.is_empty() {
+        out.push("icebound, but no action it rises by".to_string());
+    }
+    if piece.sea.is_some() || piece.blizzard.is_some() {
+        out.push("icebound, and a sea or a blizzard: it awakens in one of them".to_string());
+    }
+    if look
+        .glow
+        .is_some_and(|c| c.iter().any(|v| !(0.0..=1.0).contains(v)))
+    {
+        out.push("icebound: glow is three numbers from 0 to 1".to_string());
+    }
+    for file in look.sounds.files().filter(|f| !assets::exists(f)) {
+        out.push(format!("icebound: no sound {file}"));
     }
     out
 }
@@ -3846,6 +3910,13 @@ pub struct PieceLook {
     /// snow hides the board, its eyes burn in it, it laughs, and the snow blows away from it. As
     /// with a sea, not for a player whose pieces are still.
     pub blizzard: Option<BlizzardLook>,
+    /// (format 69) It awakens out of the ice (`icebound.rs`), in place of the portal, a sea and a
+    /// blizzard: a glacier grows over its area and heaps up where it is to stand, cracks, and
+    /// bursts, and it comes up out of the opening before what is left of the ice goes:
+    /// `{ glow = [r, g, b], sounds = { forms = <file>, cracks = <file>, bursts = <file>,
+    /// thaws = <file> } }`, all of it to be left out. Its `rises` clip begins as the ice bursts.
+    /// As with a sea, not for a player whose pieces are still.
+    pub icebound: Option<IceboundLook>,
     /// A dark line round it, as a comic or a cel inks one, drawn by the client (`outline.rs`):
     /// `{ width = <metres>, color = [r, g, b] }`, the width at the model's own size (so a piece
     /// drawn larger has a line in proportion), above 0 and at most 5 mm, the color sRGB as a
@@ -4260,6 +4331,14 @@ impl Appearance {
                 let s = &mut b.sounds;
                 out.extend([&mut s.gathers, &mut s.laughs].into_iter().flatten());
             }
+            if let Some(ice) = &mut piece.icebound {
+                let s = &mut ice.sounds;
+                out.extend(
+                    [&mut s.forms, &mut s.cracks, &mut s.bursts, &mut s.thaws]
+                        .into_iter()
+                        .flatten(),
+                );
+            }
             if let Some(sea) = &mut piece.sea {
                 let s = &mut sea.sounds;
                 out.extend(
@@ -4436,6 +4515,7 @@ impl Appearance {
                     .chain(piece.outline.iter().flat_map(|o| o.problems()))
                     .chain(sea_problems(piece))
                     .chain(blizzard_problems(piece))
+                    .chain(icebound_problems(piece))
                     .map(|p| format!("piece {id}: {p}")),
             );
         }
@@ -4665,6 +4745,21 @@ impl Appearance {
                 out.push(format!(
                     "badge {key}: covers {under}, which is no badge it can cover"
                 ));
+            }
+            for (cell, place) in &badge.at {
+                let on = self.board.areas().is_some_and(|a| {
+                    a.at.contains_key(cell)
+                        && place
+                            .iter()
+                            .zip(&a.canvas)
+                            .all(|(v, most)| (0.0..=*most).contains(v))
+                });
+                if !on || badge.covers.is_some() {
+                    out.push(format!(
+                        "badge {key}: at a point of {cell}, which is no area of the picture's \
+                         with room for it"
+                    ));
+                }
             }
             for file in badge.sounds.files().filter(|f| !assets::exists(f)) {
                 out.push(format!("badge {key}: no sound {file}"));
@@ -6930,6 +7025,45 @@ mod tests {
     }
 
     #[test]
+    fn a_piece_may_awaken_out_of_the_ice() {
+        let with = |rest: &str| {
+            Appearance::parse(&format!(
+                "games = [\"g\"]\n[pieces.beast]\nmodel = \"models/chess/rook.glb\"\n{rest}"
+            ))
+        };
+        let mut whole = with(
+            "rises = [\"call\"]\nicebound = { glow = [0.4, 0.8, 1.0], sounds = { \
+             forms = \"sounds/cheer.ogg\", cracks = \"sounds/thump.ogg\", \
+             bursts = \"sounds/cheer.ogg\", thaws = \"sounds/thump.ogg\" } }",
+        )
+        .unwrap();
+        assert!(whole.problems().is_empty(), "{:?}", whole.problems());
+        assert_eq!(
+            whole
+                .files_mut()
+                .iter()
+                .filter(|f| f.starts_with("sounds/"))
+                .count(),
+            4
+        );
+        assert_eq!(
+            with(
+                "blizzard = {}\nicebound = { glow = [2.0, 0.0, 0.0], \
+                 sounds = { thaws = \"sounds/none.ogg\" } }"
+            )
+            .unwrap()
+            .problems(),
+            [
+                "piece beast: a blizzard, but no action it rises by",
+                "piece beast: icebound, but no action it rises by",
+                "piece beast: icebound, and a sea or a blizzard: it awakens in one of them",
+                "piece beast: icebound: glow is three numbers from 0 to 1",
+                "piece beast: icebound: no sound sounds/none.ogg",
+            ]
+        );
+    }
+
+    #[test]
     fn a_piece_may_rise_out_of_a_sea() {
         let with = |sea: &str| {
             Appearance::parse(&format!(
@@ -7021,6 +7155,21 @@ mod tests {
                     "badge snow: covers {no}, which is no badge it can cover"
                 )]
             );
+        }
+        // It may have a place of its own on an area of a picture board, on the picture.
+        let apart = |cell: &str, x: f32| {
+            Appearance::parse(&format!(
+                "{}\n[pieces.tower]\nmodel = \"models/chess/rook.glb\"\n\
+                 [badges.tower-red]\npiece = \"tower\"\nat = {{ {cell} = [{x}, 1] }}",
+                crate::areas::MADE_UP
+            ))
+            .unwrap()
+        };
+        assert!(apart("hook", 3.5).problems().is_empty());
+        for no in [apart("shoal", 3.5), apart("hook", 8.5)] {
+            let problems = no.problems();
+            assert_eq!(problems.len(), 1, "{problems:?}");
+            assert!(problems[0].contains("which is no area of the picture's"));
         }
         // It may carry a piece of its position: the kind the view names, of a color.
         let carries = Appearance::parse(

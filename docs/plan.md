@@ -3658,6 +3658,22 @@ use, for what is read once or twice in a game. Look format 68.
 - **It is lit under the pointer**, its words with it: `[status] heading_hover`, or a line of gold.
 - `[status.line]` stays for a look that has it.
 
+### A piece breaks out of the ice, and a badge has a place of its own (2026-12-22)
+
+Asked for by the maintainer. Look format 69.
+
+- **A piece may awaken out of a glacier** (`[pieces.<id>] icebound`, `icebound.rs`), by the actions
+  its `rises` names, as others do out of a sea or a blizzard. **What is seen, in 10.6 s**: ice grows
+  over the position's area block by block and heaps up where the piece will stand (to 3 s); it
+  cracks three times (3.5, 4.3 and 5 s), further each time, with a light in the cracks; the heap
+  bursts (5.7 s), its blocks are thrown off, and the piece comes up out of the opening; from 8 s
+  the ice breaks up into floes and sinks away in a cold mist. The next move waits for that.
+- **Its light and its sounds are the look's** (`glow`; `sounds = { forms, cracks, bursts, thaws }`).
+- **A badge's piece may have a place of its own on a position** (`[badges.<key>] at = { <position> =
+  [x, y] }`, a point of the picture): a slot the board has printed for it. It lies there at its full
+  size, and the position's pieces stand as they would without it, where it was one of their crowd
+  and as small as they are. On a position it has no place on it still is.
+
 ### After that
 
 - The rest of a game: clocks, undo and take-back requests, draw offers, replay by itself and analysis;
@@ -4058,3 +4074,11 @@ Proposed 2026-12-20, for the maintainer to settle (issue #132, and a build after
     moved alike in all of them by Bevy, one mesh serves every seat, and what the joints do is
     plain Rust with tests. A strand of slime is held at each end by where it clings, so it is
     drawn out with nothing more said.
+
+26. **A piece may awaken out of the ice** (`icebound`, format 69, `icebound.rs`), the third of
+    `sea::Rising`'s elements. The ice is solid and not a sheet: the area's outline is cut into
+    blocks round a spiral of points, small over the piece and larger further off, each a mesh of
+    its own moved by a rule with no systems in it (`Block::placed`), so that it can crack, be
+    thrown and sink, and be tested for all of that. They are painted by where they lay in the ice
+    as it grew, so the paint goes on from block to block and stays with one that is thrown. The
+    light in the cracks comes up a step with each and dies away once: nothing flashes (tested).
