@@ -418,7 +418,11 @@ A game's own rules and its players' words keep their terms.
   `[action_panel]`, between the game's panel and the column on the right: an icon for each
   of the look's (`[[action_panel.icons]]`: the actions it stands for by a selection's `action`,
   its picture, the piece a choice of it stands for), opening a row of its choices where it has
-  several; a tile for each other choice the game's panel would offer (a picture where the look
+  several (more than the bar's room across holds go on lines about as long as each other,
+  `bar::wrapped`, by the tiles' own widths as laid out). **An icon may be a menu** (its `menu`,
+  format 59, with `choices` where the `action` does not tell its choices apart): it has words of
+  its own, is there only while one of its choices is open, and always opens a row, even of one.
+  A tile for each other choice the game's panel would offer (a picture where the look
   gives the choice one, `[action_panel.pictures]`, format 47), and *Submit* last once the move
   may be sent (the look's `submit`, the choice that ends a turn: Done). The icon pointed at or
   chosen lights its positions (`PanelAim`), and the turn prefers its actions for a click on the
@@ -456,6 +460,12 @@ A game's own rules and its players' words keep their terms.
   cover is `floor`, at the window's scale, which the camera frames the board above
   (`camera::Floor`): it never changes with the turn. `scale`, `lift`, `floor` and `strip` have
   no Bevy systems in them.
+  **A piece the seat gives up** (`[action_panel.gives]`, format 59) is chosen on the board alone
+  while every one that may be stands there (`picks::given_on_board`: the panel then has no tile
+  for it): each glows pale gold, a click turns that very figure red (`board::Given`,
+  `LastPicked`) and it stands there until *Submit*, a click on another taking its place
+  (`Turn::given`, `enter_picked`). A click on a piece that no click chooses by reaches the
+  nearest behind it that one does (`board::piece_aim`).
 - `src/panel_art.rs`: what the status board and the action bar draw alike: a picture cut in
   nine over a node's border box (`sliced`), a seat's paint made light, the lettering's bone,
   gold and ink, and a light running round something in a seat's paint (`RunningLight`,

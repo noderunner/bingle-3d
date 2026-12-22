@@ -3478,6 +3478,30 @@ instead (`[pieces.<id>] sea`, format 58; `sea.rs`), by the actions its `rises` n
   silent.
 - **With *Still pieces* on there is no sea**: the piece comes by a portal, as any other does.
 
+### Menus on the action bar, and a piece given up (2026-12-21)
+
+Look format 59. Nothing here knows a game.
+
+- **A menu** (`[[action_panel.icons]] menu = { label, hint }`): an icon that stands for choices of
+  several names, which it lists in the row it opens. `choices` names them by their value, or by
+  the start of it (`"trade-*"`), for a game whose selections all have the same `action`; an icon
+  that names a choice so has it before one that names its action. A menu is on the bar only while
+  it has something open, and opens its row even for one choice, so that nothing is done by the
+  click that asks what there is. A choice in it that stands for no piece the client draws has no
+  portrait and no coin of nothing.
+- **A row too long for the bar's room** takes as many lines as it needs, about as long as each
+  other (`bar::wrapped`). The widths are the tiles' own as laid out: words in two lines take the
+  widest a tile may be, which reckoning them by their letters had too narrow.
+- **A piece given up** (`[action_panel.gives]`): each that may be glows pale gold where it
+  stands, the panel offering none of them; the one clicked glows red, and *Submit* sends it. No
+  second click says where it goes, though the selection names a position: it goes nowhere. Of
+  several alike, the figure clicked is the one that glows and leaves. Where one of them stands
+  on a badge and the choices tell it apart (`post`), a click on it is that choice.
+- **A glow whose color changes** is drawn in the new one (`aura::repaint`); before, it kept the
+  first until it was taken off.
+- **A click reaches past a piece in front that no click chooses by**: a great one's wing over the
+  pieces to choose from took their clicks.
+
 ### After that
 
 - The rest of a game: clocks, undo and take-back requests, draw offers, replay by itself and analysis;

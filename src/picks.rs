@@ -17,6 +17,13 @@
 //! still needs is clicks on the board, at most one on a position and one on a kind of piece, and
 //! the piece is of that kind where the selection clicks, or else where it stands (`from`).
 //!
+//! A piece the seat must give up (`[action_panel] gives`: a selection of an action it chooses
+//! by) is chosen by a click on it, whatever its selection has clicked (an action, a kind of piece
+//! and where it stands), and glows pale gold; once chosen it glows red and stands there until the
+//! move is sent, and until then a click on another chooses that instead. Where the selections
+//! tell the one that stands on a badge from the others of its kind there (`gives.post`), each
+//! is chosen by the pieces it is of ([`Post`]).
+//!
 //! A piece of the seat's own that a selection names by its kind and where it stands (`from`),
 //! with no click on a position of its own (a hit a battle's side takes, assigned to a unit),
 //! is chosen by a click on one of that kind there ([`named_from`]), and glows in the seat's
@@ -33,7 +40,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::appearance::ActionPanelLook;
-use crate::net::api::{Gesture, LegalSelection, PieceOnBoard};
+use crate::net::api::{Gesture, LegalSelection, PieceOnBoard, Position};
 use crate::play::Turn;
 
 /// What a click on a piece would choose: a selection's position, the color and kinds of piece it
@@ -44,10 +51,40 @@ pub struct Pick {
     pub color: String,
     pub kinds: Vec<String>,
     pub gestures: Vec<Gesture>,
-    /// Whether it is a piece of the seat's own the move goes on with (one it moves by
-    /// `[action_panel] moves`, one that must fall back, one a hit is assigned to), not one an
-    /// action is against or offers up: it glows in the seat's paint.
-    pub moves: bool,
+    pub glow: Glow,
+    pub post: Post,
+}
+
+/// What a piece a click chooses by glows in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Glow {
+    /// Red: one an action is against, or offers up.
+    Against,
+    /// The seat's paint: a piece of its own the move goes on with (one it moves by
+    /// `[action_panel] moves`, one that must fall back, one a hit is assigned to).
+    Moves,
+    /// Pale gold: one that may be given up.
+    Gives,
+}
+
+/// Which of the pieces of a kind at a position a pick is of, where one of them stands on a
+/// badge there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Post {
+    Any,
+    On,
+    Off,
+}
+
+impl Post {
+    /// Whether it is of a piece that stands on a badge, or beside it.
+    pub fn is(self, on_badge: bool) -> bool {
+        match self {
+            Post::Any => true,
+            Post::On => on_badge,
+            Post::Off => !on_badge,
+        }
+    }
 }
 
 /// What a click on a piece would choose towards the selection being made: one for each selection
@@ -56,6 +93,9 @@ pub fn picks(turn: &Turn, look: &ActionPanelLook, mine: &str) -> Vec<Pick> {
     if !picks_any(look) || turn.taken().is_some() {
         return Vec::new();
     }
+    // One given up already: what may be instead.
+    let before = turn.before_given();
+    let turn = before.as_ref().unwrap_or(turn);
     let n = turn.gestures.len();
     let moving = moving(turn, look);
     let mut out: Vec<Pick> = falls_back(turn, mine).into_iter().collect();
@@ -77,13 +117,89 @@ pub fn picks(turn: &Turn, look: &ActionPanelLook, mine: &str) -> Vec<Pick> {
     };
     let all = out.clone();
     out.retain(|p| {
-        !p.moves
+        p.glow != Glow::Moves
             || own(p)
-            || !all
-                .iter()
-                .any(|q| q.moves && own(q) && (&q.cell, &q.kinds) == (&p.cell, &p.kinds))
+            || !all.iter().any(|q| {
+                q.glow == Glow::Moves && own(q) && (&q.cell, &q.kinds) == (&p.cell, &p.kinds)
+            })
     });
+    // One of a kind of which the badge's is another choice is one of the others.
+    let posted: Vec<(String, Vec<String>)> = out
+        .iter()
+        .filter(|p| p.post == Post::On)
+        .map(|p| (p.cell.clone(), p.kinds.clone()))
+        .collect();
+    for p in &mut out {
+        if p.post == Post::Any && posted.contains(&(p.cell.clone(), p.kinds.clone())) {
+            p.post = Post::Off;
+        }
+    }
     out
+}
+
+/// `picks`, those of pieces given up being of the color the position says they are of
+/// (`gives.of`), where it says one.
+pub fn picks_on(turn: &Turn, look: &ActionPanelLook, mine: &str, at: &Position) -> Vec<Pick> {
+    let mut out = picks(turn, look, mine);
+    if let Some(color) = given_color(look, at) {
+        for p in out.iter_mut().filter(|p| p.glow == Glow::Gives) {
+            p.color = color.to_string();
+        }
+    }
+    out
+}
+
+/// The color of the pieces given up, where the position says they are another seat's.
+pub fn given_color<'a>(look: &ActionPanelLook, at: &'a Position) -> Option<&'a str> {
+    let of = look.gives.as_ref()?.of.as_ref()?;
+    at.view_at(of).as_str().filter(|c| !c.is_empty())
+}
+
+/// The choices the panel leaves to the board: those next towards giving up a piece, where every
+/// piece that may be given up stands at `at`. None where one does not, so that nothing is asked
+/// that cannot be answered.
+pub fn given_on_board(
+    turn: &Turn,
+    look: &ActionPanelLook,
+    mine: &str,
+    at: &Position,
+) -> Vec<Gesture> {
+    let Some(gives) = &look.gives else {
+        return Vec::new();
+    };
+    let next: Vec<(&LegalSelection, &Gesture)> = turn
+        .next_gestures()
+        .into_iter()
+        .filter(|(o, _)| gives.choose.contains(&o.action))
+        .collect();
+    if next.is_empty() {
+        return Vec::new();
+    }
+    let picks: Vec<Pick> = picks_on(turn, look, mine, at)
+        .into_iter()
+        .filter(|p| p.glow == Glow::Gives)
+        .collect();
+    let stands = |p: &Pick| {
+        at.cells.get(&p.cell).is_some_and(|stack| {
+            stack.iter().any(|piece| {
+                piece.color == p.color && (p.kinds.is_empty() || p.kinds.contains(&piece.piece))
+            })
+        })
+    };
+    if picks.is_empty() || !picks.iter().all(stands) {
+        return Vec::new();
+    }
+    next.into_iter().map(|(_, g)| g.clone()).collect()
+}
+
+/// What a selection's name of a piece says: its kind, and whether it is the one on a badge
+/// (`gives.post`).
+pub fn posted<'a>(look: &ActionPanelLook, name: &'a str) -> (&'a str, Post) {
+    let post = look.gives.as_ref().and_then(|g| g.post.as_deref());
+    match post.and_then(|p| name.strip_prefix(p)) {
+        Some(kind) => (kind, Post::On),
+        None => (name, Post::Any),
+    }
 }
 
 /// The piece every click moves where the selections do not have it clicked
@@ -106,7 +222,8 @@ fn falls_back(turn: &Turn, mine: &str) -> Option<Pick> {
         color: mine.to_string(),
         kinds: vec![kind.to_string()],
         gestures: vec![Gesture::pos(from)],
-        moves: true,
+        glow: Glow::Moves,
+        post: Post::Any,
     })
 }
 
@@ -130,13 +247,14 @@ fn named_from(o: &LegalSelection, n: usize, mine: &str) -> Option<Pick> {
         color: mine.to_string(),
         kinds: vec![kind.clone()],
         gestures: rest.to_vec(),
-        moves: true,
+        glow: Glow::Moves,
+        post: Post::Any,
     })
 }
 
 /// Whether the look names any choice a click on a piece makes.
 fn picks_any(look: &ActionPanelLook) -> bool {
-    !look.picks.is_empty() || look.offer.is_some() || !look.moves.is_empty()
+    !look.picks.is_empty() || look.offer.is_some() || look.gives.is_some() || !look.moves.is_empty()
 }
 
 /// Whether the player is moving pieces by the look's `moves`: its icon chosen on the panel
@@ -147,15 +265,19 @@ pub fn moving(turn: &Turn, look: &ActionPanelLook) -> bool {
         || turn.gestures.is_empty() && turn.made.last().is_some_and(|s| of(&s.action))
 }
 
-/// Whether the pieces the move picks of `picks` at `cell` choose by include `piece`, which then
-/// glows in the seat's paint: every pick of it picks it up to move it.
-pub fn moves_piece(picks: &[Pick], cell: &str, piece: &PieceOnBoard) -> bool {
+/// What `piece` at `cell` glows in: what every pick of it does, or red where they differ.
+pub fn glow_of(picks: &[Pick], cell: &str, piece: &PieceOnBoard) -> Glow {
     let mut of = picks.iter().filter(|p| {
         p.cell == cell
             && p.color == piece.color
             && (p.kinds.is_empty() || p.kinds.contains(&piece.piece))
     });
-    of.next().is_some_and(|first| first.moves) && of.all(|p| p.moves)
+    let first = of.next().map_or(Glow::Against, |p| p.glow);
+    if of.all(|p| p.glow == first) {
+        first
+    } else {
+        Glow::Against
+    }
 }
 
 /// The positions whose clicks go on only towards selections a click on a piece chooses: lit on
@@ -207,6 +329,13 @@ fn pick_of(
     {
         return offered(o, rest, mine);
     }
+    if look
+        .gives
+        .as_ref()
+        .is_some_and(|gives| gives.choose.contains(&o.action))
+    {
+        return given(o, rest, look, mine);
+    }
     let (last, clicks) = rest.split_last()?;
     let color = look
         .picks
@@ -231,7 +360,8 @@ fn pick_of(
         color: color.clone(),
         kinds,
         gestures: rest.to_vec(),
-        moves: false,
+        glow: Glow::Against,
+        post: Post::Any,
     })
 }
 
@@ -251,7 +381,8 @@ fn moved(o: &LegalSelection, rest: &[Gesture], mine: &str) -> Option<Pick> {
         color: mine.to_string(),
         kinds: vec![o.piece.clone().unwrap_or_else(|| kind.value.clone())],
         gestures: rest[..2].to_vec(),
-        moves: true,
+        glow: Glow::Moves,
+        post: Post::Any,
     })
 }
 
@@ -282,7 +413,27 @@ fn offered(o: &LegalSelection, rest: &[Gesture], mine: &str) -> Option<Pick> {
         color: mine.to_string(),
         kinds,
         gestures: rest.to_vec(),
-        moves: false,
+        glow: Glow::Against,
+        post: Post::Any,
+    })
+}
+
+/// What a click on a piece chooses towards `o`, a selection that gives one up, whose gestures
+/// still to make are `rest`: all of them, at most one on a position and one on a kind of piece.
+fn given(o: &LegalSelection, rest: &[Gesture], look: &ActionPanelLook, mine: &str) -> Option<Pick> {
+    let count = |kind: &str| rest.iter().filter(|g| g.kind == kind).count();
+    if rest.is_empty() || rest.iter().filter(|g| g.is_pos()).count() > 1 || count("piece") > 1 {
+        return None;
+    }
+    let cell = o.to.clone().or_else(|| o.from.clone())?;
+    let (kind, post) = posted(look, o.piece.as_deref()?);
+    Some(Pick {
+        cell,
+        color: mine.to_string(),
+        kinds: vec![kind.to_string()],
+        gestures: rest.to_vec(),
+        glow: Glow::Gives,
+        post,
     })
 }
 
@@ -428,11 +579,12 @@ mod tests {
                 color: "teal".into(),
                 kinds: vec!["imp".into()],
                 gestures: vec![Gesture::pos("middle")],
-                moves: true,
+                glow: Glow::Moves,
+                post: Post::Any,
             }]
         );
-        assert!(moves_piece(&all, "middle", &piece("imp", "teal")));
-        assert!(!moves_piece(&all, "middle", &piece("ogre", "teal")));
+        assert_eq!(glow_of(&all, "middle", &piece("imp", "teal")), Glow::Moves);
+        assert_ne!(glow_of(&all, "middle", &piece("ogre", "teal")), Glow::Moves);
         // A click on it picks it up, and one where it may go takes it there.
         assert_eq!(t.gesture(&Gesture::pos("middle")), Outcome::Changed);
         assert_eq!(t.lifted(), Some("middle"));
@@ -676,8 +828,8 @@ mod tests {
             Some(Some(&[g("pos", "a1"), g("piece", "acolyte")][..])),
             "where it goes is left to the player"
         );
-        assert!(moves_piece(&all, "a1", &piece("acolyte", "red")));
-        assert!(moves_piece(&all, "d4", &piece("beast", "red")));
+        assert_eq!(glow_of(&all, "a1", &piece("acolyte", "red")), Glow::Moves);
+        assert_eq!(glow_of(&all, "d4", &piece("beast", "red")), Glow::Moves);
         assert_eq!(on_piece(&all, "a1", &piece("acolyte", "blue")), None);
         assert_eq!(
             only_picked(&t, &moves),
@@ -727,7 +879,8 @@ mod tests {
                 color: "teal".into(),
                 kinds: vec![kind.into()],
                 gestures: vec![g("piece", kind)],
-                moves: true,
+                glow: Glow::Moves,
+                post: Post::Any,
             })
         );
         // Only the seat's own, of that kind, there; each glows in the seat's paint.
@@ -737,7 +890,7 @@ mod tests {
         );
         assert_eq!(on_piece(&all, "hill", &piece("ogre", "red")), None);
         assert_eq!(on_piece(&all, "dale", &piece("ogre", "teal")), None);
-        assert!(moves_piece(&all, "hill", &piece("imp", "teal")));
+        assert_eq!(glow_of(&all, "hill", &piece("imp", "teal")), Glow::Moves);
         // The click makes the choice.
         assert_eq!(t.enter_picked(&[g("piece", "imp")]), Outcome::Ask);
         // Not where the selection does not say where they stand, nor where its choice names
@@ -761,5 +914,108 @@ mod tests {
     fn nothing_is_picked_without_the_looks_picks() {
         let t = turn(vec![capture("africa", "vs-cc")]);
         assert!(picks(&t, &ActionPanelLook::default(), "green").is_empty());
+    }
+
+    /// The seat gives up one of its pawns on the tower's hill: one beside the tower, or the one
+    /// that keeps it.
+    fn give(kind: &str) -> LegalSelection {
+        sel(
+            "yield",
+            "hill",
+            Some(kind),
+            vec![g("action", "yield"), g("piece", kind), g("pos", "hill")],
+        )
+    }
+
+    fn gives() -> ActionPanelLook {
+        ActionPanelLook {
+            gives: Some(crate::appearance::GivesLook {
+                choose: vec!["yield".into()],
+                post: Some("post:".into()),
+                of: Some("yields".into()),
+            }),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_piece_to_give_up_is_chosen_by_a_click_on_it_and_another_instead_until_the_move_is_sent() {
+        let (look, mut t) = (gives(), turn(vec![give("pawn"), give("post:pawn")]));
+        t.gives = vec!["yield".into()];
+        let all = picks(&t, &look, "teal");
+        let posts: Vec<(Post, &[String])> = all.iter().map(|p| (p.post, &p.kinds[..])).collect();
+        let pawn = ["pawn".to_string()];
+        assert_eq!(posts, [(Post::Off, &pawn[..]), (Post::On, &pawn[..])]);
+        assert!(
+            all.iter()
+                .all(|p| p.glow == Glow::Gives && p.cell == "hill")
+        );
+
+        // The one beside the tower: asked about, then whole.
+        assert_eq!(t.enter_picked(&all[0].gestures), Outcome::Ask);
+        assert_eq!(picks(&t, &look, "teal"), all, "while the server is asked");
+        let whole = || Selections {
+            seat: 1,
+            ply: 0,
+            made: vec!["x".into()],
+            options: vec![],
+            complete: true,
+            may_end: false,
+            state: None,
+        };
+        t.answered(whole());
+        assert!(t.can_send());
+        let given = |t: &Turn| -> Vec<String> {
+            let kinds = t.given().into_iter().filter_map(|o| o.piece);
+            kinds.map(String::from).collect()
+        };
+        assert_eq!(given(&t), ["pawn"]);
+        assert_eq!(t.placements().count(), 0, "nothing is put there");
+        assert!(t.arriving("hill").is_none() && t.landing_at("hill").next().is_none());
+
+        // A click where it stands sends nothing; one on the tower's keeper chooses that instead.
+        assert_eq!(t.gesture(&g("pos", "hill")), Outcome::Ignored);
+        let all = picks(&t, &look, "teal");
+        assert_eq!(t.enter_picked(&all[1].gestures), Outcome::Ask);
+        assert_eq!(given(&t), ["post:pawn"]);
+        t.answered(whole());
+        assert_eq!(t.made.len(), 1);
+        assert!(t.can_send());
+    }
+
+    #[test]
+    fn a_lone_piece_to_give_up_is_one_of_any_and_the_panel_asks_only_what_the_board_cannot() {
+        let look = gives();
+        let mut t = Turn::new(0);
+        t.choose_alone = true;
+        t.answered(Selections {
+            seat: 1,
+            ply: 0,
+            made: vec![],
+            options: vec![give("pawn")],
+            complete: false,
+            may_end: false,
+            state: None,
+        });
+        let all = picks(&t, &look, "teal");
+        assert_eq!((all.len(), all[0].post), (1, Post::Any));
+        assert_eq!(t.clone().enter_picked(&all[0].gestures), Outcome::Ask);
+        let t = turn(vec![give("pawn"), give("post:pawn")]);
+        let at = |color: &str, of: Option<&str>| -> Position {
+            serde_json::from_value(serde_json::json!({
+                "cells": {"hill": [{"piece": "pawn", "color": color}]},
+                "ext": {"view": {"yields": of}},
+            }))
+            .unwrap()
+        };
+        assert_eq!(
+            given_on_board(&t, &look, "teal", &at("teal", None)),
+            [g("piece", "pawn"), g("piece", "post:pawn")]
+        );
+        // Another seat's, where the view says so; else none there is seen to be meant.
+        assert_eq!(given_on_board(&t, &look, "teal", &at("plum", None)), []);
+        let theirs = at("plum", Some("plum"));
+        assert_eq!(given_on_board(&t, &look, "teal", &theirs).len(), 2);
+        assert_eq!(picks_on(&t, &look, "teal", &theirs)[0].color, "plum");
     }
 }

@@ -194,7 +194,10 @@
 //! - `action_panel.icons`: a card of icons along the window's bottom for the actions a seat may
 //!   take (`action_panel.rs`): each the `actions` it stands for (by a selection's `action`), its
 //!   `picture`, and the piece a choice of it stands for where its selections name none
-//!   (`pieces`); the rest of what may be chosen is a tile with its label.
+//!   (`pieces`); the rest of what may be chosen is a tile with its label. An icon may stand
+//!   for choices too (`choices`: a choice's value, or the start of several's, ending in `*`),
+//!   and be a `menu` (its `label` and `hint`): it is on the panel only while it has a choice
+//!   open, and always shows its choices beside it, even one.
 //! - `action_panel.pictures`: a picture for any choice the panel shows as a tile, by the
 //!   choice's value, which its tile shows in place of its words; `action_panel.marks`, a small
 //!   picture the bar draws beside a tile's words, which it keeps.
@@ -223,6 +226,13 @@
 //!   plays its `offers` moment, then goes round in its `offered` one. The choices that take
 //!   every piece offered off the board (`take`), which the player makes even when nothing else
 //!   may be chosen (a tile with the choice's label).
+//! - `action_panel.gives`: a piece the seat must give up (one captured, one lost), chosen on the
+//!   board: the selections that name one where it stands (`choose`: by a selection's `action`,
+//!   its piece at its `to` or `from`). Each piece one may name glows pale gold, a click on one
+//!   chooses it, and it glows red and stands there until the move is sent; until then a click
+//!   on another chooses that instead. `post`: what the name of a piece that stands on a badge
+//!   starts with, where the selections tell it from the others of its kind there; `of`: the
+//!   view's key that says whose pieces they are where they are not the seat's own (a color).
 //! - `battle`: a battle the view describes, shown while it is fought (`battle.rs`): the
 //!   view's battle (`view`), the card's heading (`title`), the battle's `parts` in order and
 //!   how each is said, the part the dice are rolled in (`roll`), what a die's `faces` mean,
@@ -336,7 +346,9 @@ use crate::net::api::SeatDef;
 ///   refuse the keys.
 /// - 57: a badge's `sounds` (2026-12-21): a client that reads only 56 would refuse the key.
 /// - 58: a piece's `sea` (2026-12-21): a client that reads only 57 would refuse the key.
-pub const FORMAT: u32 = 58;
+/// - 59: an action panel icon's `choices` and `menu`, and the panel's `gives` (2026-12-21): a
+///   client that reads only 58 would refuse the keys.
+pub const FORMAT: u32 = 59;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -1295,6 +1307,8 @@ pub struct ActionPanelLook {
     pub against: BTreeMap<String, Vec<String>>,
     /// A sacrifice: the seat's own pieces offered up, then taken off the board together.
     pub offer: Option<OfferLook>,
+    /// (format 59) A piece the seat must give up, chosen on the board.
+    pub gives: Option<GivesLook>,
     /// The selections that move one of the seat's own pieces from where it stands to another
     /// position, by a selection's `action`: once the panel's icon for them is chosen, or while
     /// the move goes on after one, each piece one may move glows, and a click on it picks it up
@@ -1497,6 +1511,22 @@ pub struct OfferLook {
     pub take: Vec<String>,
 }
 
+/// A piece the seat must give up (`picks.rs`, `play::Turn::given`): the selections that name
+/// one where it stands, by a selection's `action` (`choose`: its piece at its `to`, or its
+/// `from`). Each is chosen by a click on the piece, which then glows red and stands there until
+/// the move is sent.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GivesLook {
+    pub choose: Vec<String>,
+    /// What the name of the piece that stands on a badge starts with, where the selections tell
+    /// it from the others of its kind at its position ("post:" of "post:guard").
+    pub post: Option<String>,
+    /// The view's key (`ext.view.<of>`) that says the color of the pieces given up where they
+    /// are another seat's; the seat's own while the view does not say.
+    pub of: Option<String>,
+}
+
 /// What each choice of the panel costs now: the view's map of it (`ext.view.<view>`), a number
 /// by the choice's value, drawn on the choice's icon and said on its card in `words`, where
 /// `{}` stands for the number ("Cost: {}"). A choice the map leaves out costs nothing said.
@@ -1607,7 +1637,16 @@ impl BattleLook {
 #[serde(deny_unknown_fields)]
 pub struct ActionIcon {
     /// The actions whose selections it stands for (a selection's `action`).
+    #[serde(default)]
     pub actions: Vec<String>,
+    /// (format 59) The choices it stands for, by their value, or by the start of it where one
+    /// ends in `*`: for what the selections' `action` does not tell apart.
+    #[serde(default)]
+    pub choices: Vec<String>,
+    /// (format 59) Its own words, for one that stands for actions of several names. It is on
+    /// the panel only while one of its choices is open, and always shows them beside it, even
+    /// where there is one.
+    pub menu: Option<MenuWords>,
     /// Its picture (PNG, JPEG or KTX2). Without one, each choice its selections start with is
     /// an icon of its own on the panel, showing the piece it stands for; with one, a click shows
     /// those choices beside it, when there are several.
@@ -1616,6 +1655,25 @@ pub struct ActionIcon {
     /// one: its picture (`PieceLook::picture`) is the choice's.
     #[serde(default)]
     pub pieces: BTreeMap<String, String>,
+}
+
+/// What a menu on the action panel is called, and what its card says.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MenuWords {
+    pub label: String,
+    #[serde(default)]
+    pub hint: String,
+}
+
+impl ActionIcon {
+    /// Whether it stands for the choice of this value by its `choices`.
+    pub fn stands_for(&self, choice: &str) -> bool {
+        self.choices.iter().any(|c| match c.strip_suffix('*') {
+            Some(start) => choice.starts_with(start),
+            None => c == choice,
+        })
+    }
 }
 
 impl ActionPanelLook {
@@ -1630,8 +1688,13 @@ impl ActionPanelLook {
         }
         let mut seen = std::collections::BTreeSet::new();
         for (n, icon) in self.icons.iter().enumerate() {
-            if icon.actions.is_empty() {
+            if icon.actions.is_empty() && icon.choices.is_empty() {
                 out.push(format!("action_panel: icon {} stands for no action", n + 1));
+            }
+            if let Some(menu) = &icon.menu
+                && icon.picture.is_none()
+            {
+                out.push(format!("action_panel: {} has no picture", menu.label));
             }
             for action in &icon.actions {
                 if !seen.insert(action) {
@@ -5493,6 +5556,28 @@ mod tests {
 
     /// An action panel's bar (format 47): its pictures, every one a file of the look's, its
     /// lettering and its cuts; a picture for any choice; and what is wrong with one.
+    #[test]
+    fn an_action_panel_may_have_menus_and_say_what_is_given_up() {
+        let look = Appearance::parse(
+            r#"
+            games = ["t"]
+            [action_panel.gives]
+            choose = ["yield"]
+            post = "post:"
+            [[action_panel.icons]]
+            choices = ["hex", "curse-*"]
+            menu = { label = "Spells", hint = "What they do." }
+            "#,
+        )
+        .unwrap();
+        let panel = look.action_panel.as_ref().unwrap();
+        assert_eq!(panel.gives.as_ref().unwrap().choose, ["yield"]);
+        let icon = &panel.icons[0];
+        assert!(icon.stands_for("hex") && icon.stands_for("curse-red"));
+        assert!(!icon.stands_for("hexes") && !icon.stands_for("curse"));
+        assert_eq!(panel.problems(), ["action_panel: Spells has no picture"]);
+    }
+
     #[test]
     fn an_action_panel_may_be_drawn_as_a_bar_of_the_looks_own_and_picture_any_choice() {
         let mut look = Appearance::parse(

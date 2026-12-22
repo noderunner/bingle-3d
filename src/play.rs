@@ -219,6 +219,10 @@ pub struct Turn {
     /// The choices the player makes themselves, by their value, even when nothing else may be
     /// chosen (a sacrifice's: the game's look's `[action_panel] offer`): never taken for them.
     pub keep: Vec<String>,
+    /// The actions whose selections give up a piece (the game's look's `[action_panel] gives`):
+    /// the piece chosen stays on the board until the move is sent, and a click on another
+    /// chooses that instead (`Turn::given`, `Turn::before_given`).
+    pub gives: Vec<String>,
     /// Whether every selection is the player's to make, even where it is the only one (the
     /// game's look's `[play] choose_alone`): what would be taken for them is a choice of its
     /// own to click. Only what every selection begins with and the player still chooses after
@@ -259,6 +263,7 @@ impl Turn {
             prefer: Vec::new(),
             submit: Vec::new(),
             keep: Vec::new(),
+            gives: Vec::new(),
             choose_alone: false,
         }
     }
@@ -329,6 +334,33 @@ impl Turn {
             }
         }
         (offered, taken)
+    }
+
+    /// The pieces the selections made give up (those of an action of `gives`), each where it
+    /// stands: nothing takes them off the board until the move is sent.
+    pub fn given(&self) -> Vec<Offered<'_>> {
+        self.made
+            .iter()
+            .filter(|s| self.gives_up(s))
+            .filter_map(|s| {
+                Some(Offered {
+                    from: s.to.as_deref().or(s.from.as_deref())?,
+                    piece: s.piece.as_deref(),
+                })
+            })
+            .collect()
+    }
+
+    /// The turn as it was before the last selection made, where that gives up a piece and
+    /// nothing is chosen after it: what may be given up instead.
+    pub fn before_given(&self) -> Option<Turn> {
+        if !matches!(self.stage, Stage::Ready | Stage::Asking)
+            || !self.gives.contains(&self.made.last()?.action)
+        {
+            return None;
+        }
+        let mut before = self.clone();
+        before.back().then_some(before)
     }
 
     /// The pieces the move being built has put somewhere (`carried`, but not one still in hand),
@@ -869,11 +901,16 @@ impl Turn {
             })
     }
 
+    /// Whether a selection gives up a piece where it goes (`gives`), and so puts nothing there.
+    fn gives_up(&self, s: &LegalSelection) -> bool {
+        self.gives.contains(&s.action)
+    }
+
     /// What the selections made place (not move): where, and the kind of piece when they say.
     pub fn placements(&self) -> impl Iterator<Item = (&str, Option<&str>)> {
         self.made
             .iter()
-            .filter(|s| s.from.is_none())
+            .filter(|s| s.from.is_none() && !self.gives_up(s))
             .filter_map(|s| Some((s.to.as_deref()?, s.piece.as_deref())))
     }
 
@@ -900,11 +937,13 @@ impl Turn {
                 aimed: false,
             })
         }
-        if let Some(made) = self.made.iter().rev().find_map(|s| lands(s, cell, true)) {
+        let mut made = self.made.iter().rev().filter(|s| !self.gives_up(s));
+        if let Some(made) = made.find_map(|s| lands(s, cell, true)) {
             return Some(made);
         }
         let mut options = self
             .matching()
+            .filter(|s| !self.gives_up(s))
             .filter_map(|s| lands(s, cell, clicked(&s.to)));
         let mut out = options.next()?;
         for other in options {
@@ -926,7 +965,7 @@ impl Turn {
             .iter()
             .rev()
             .chain(self.matching())
-            .filter(move |s| s.to.as_deref() == Some(cell))
+            .filter(move |s| s.to.as_deref() == Some(cell) && !self.gives_up(s))
     }
 
     /// The position after the selections made, as the server previews it, while any are and
@@ -1049,6 +1088,7 @@ impl Turn {
             clicks_only: self.clicks_only,
             submit: self.submit.clone(),
             keep: self.keep.clone(),
+            gives: self.gives.clone(),
             choose_alone: self.choose_alone,
             ..Turn::new(self.asked_at)
         }
@@ -1074,7 +1114,9 @@ impl Turn {
             Stage::Ready => {
                 // A click on the preview plays it, as a second click does on the web page: where
                 // the last selection puts something, or on what it takes away (a piece removed).
+                // Not on a piece given up, which stands there still.
                 if gesture.is_pos()
+                    && self.before_given().is_none()
                     && self
                         .made
                         .last()
@@ -1151,7 +1193,17 @@ impl Turn {
     /// The gestures a click on a piece makes (`picks.rs`): a whole selection's, as
     /// [`Turn::enter_all`], or the first of one's, a piece picked up where it stands that the
     /// next click puts where it goes.
+    /// Where the last selection gave up a piece, another in its place.
     pub fn enter_picked(&mut self, gestures: &[Gesture]) -> Outcome {
+        if self.stage == Stage::Ready
+            && let Some(mut instead) = self.before_given()
+        {
+            let outcome = instead.enter_gestures(gestures, true);
+            if outcome != Outcome::Ignored {
+                *self = instead;
+            }
+            return outcome;
+        }
         self.enter_gestures(gestures, true)
     }
 
@@ -1957,6 +2009,10 @@ pub(crate) fn start_turn(
             turn.keep = panel
                 .and_then(|p| p.offer.as_ref())
                 .map(|o| o.take.clone())
+                .unwrap_or_default();
+            turn.gives = panel
+                .and_then(|p| p.gives.as_ref())
+                .map(|g| g.choose.clone())
                 .unwrap_or_default();
             // What a tablet of the player's own slab stands for is clicked there, never taken
             // for them (`slates.rs`).
