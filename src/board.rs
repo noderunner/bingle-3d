@@ -43,6 +43,8 @@ use bevy::gltf::GltfAssetLabel;
 use bevy::light::NotShadowCaster;
 use bevy::picking::Pickable;
 use bevy::picking::mesh_picking::ray_cast::SimplifiedMesh;
+use bevy::picking::mesh_picking::ray_cast::{MeshRayCast, MeshRayCastSettings, RayCastVisibility};
+use bevy::picking::pointer::PointerId;
 use bevy::prelude::*;
 
 use crate::action_panel::PanelAim;
@@ -63,6 +65,7 @@ use crate::net::api::{
     Board, BoardPosition, GameInfo, Gesture, LegalSelection, PieceOnBoard, Position, Tablet,
 };
 use crate::outline::Outlines;
+use crate::picks::Glow;
 use crate::play::{
     Choice, Hovering, LineAim, Moved, Offered, PieceAim, SideAim, Spot, Stage, TakeToPlace, TakeUp,
     Turn, moves_of,
@@ -176,7 +179,7 @@ impl Plugin for BoardPlugin {
                         show_captives,
                     )
                         .chain(),
-                    (show_offered, show_picks, glow_tinted).chain(),
+                    (show_offered, show_given, show_picks, glow_tinted).chain(),
                     piece_aim,
                     fence_aim,
                     hold_beside,
@@ -194,6 +197,7 @@ impl Plugin for BoardPlugin {
             .init_resource::<SideAim>()
             .init_resource::<LineAim>()
             .init_resource::<PieceAim>()
+            .init_resource::<LastPicked>()
             .init_resource::<crate::cursor::Under>()
             .init_resource::<PanelAim>()
             .init_resource::<Shifted>()
@@ -1074,6 +1078,9 @@ struct Kit {
     /// A sacrifice, as the game's look says on its action panel (`OfferLook`): the actions
     /// that offer up a piece of the seat's own, and the choices that take those offered.
     offer: crate::appearance::OfferLook,
+    /// What the game's look says of a piece given up (`GivesLook`), and nothing else of its
+    /// action panel.
+    panel: crate::appearance::ActionPanelLook,
     /// The piece a choice stands for where its selections name none, by the choice's value, as
     /// the game's look says on its action panel (`ActionIcon::pieces`): what a move of it is
     /// shown putting down.
@@ -3564,6 +3571,10 @@ fn crowd_cells_marked(
         if crowded && let Some((preview, made)) = turn.preview_of() {
             let mut known = crowd_after_marked(&table.state.state.cells, &moves_of(made), mover);
             take_offered(&mut known, &taken, mover);
+            // A piece given up stands there until the move is sent.
+            let given = turn.given();
+            let theirs = given_color(table, kit).unwrap_or(mover);
+            take_offered(&mut known, &named(&given, kit), theirs);
             take_previewed(&mut cells, &unmarked(known), &preview.cells);
         }
     }
@@ -3579,6 +3590,23 @@ fn crowd_cells_marked(
         }
     }
     cells
+}
+
+/// `given`, each piece by its kind alone where the look names the one on a badge apart
+/// (`picks::posted`).
+fn named<'a>(given: &[Offered<'a>], kit: &Kit) -> Vec<Offered<'a>> {
+    given
+        .iter()
+        .map(|o| Offered {
+            piece: o.piece.map(|p| crate::picks::posted(&kit.panel, p).0),
+            ..*o
+        })
+        .collect()
+}
+
+/// The color of the pieces given up, where the position says they are another seat's.
+fn given_color<'a>(table: &'a Table, kit: &Kit) -> Option<&'a str> {
+    crate::picks::given_color(&kit.panel, &table.state.state)
 }
 
 /// The pieces of `marked`, without their marks.
@@ -3763,6 +3791,108 @@ fn show_offered(
             }
             (false, true) => {
                 commands.entity(*entity).remove::<(Offering, rig::Holds)>();
+            }
+            _ => {}
+        }
+    }
+}
+
+/// A piece the move being built gives up (`Turn::given`): it glows red, and stands there until
+/// the move is sent.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+struct Given;
+
+/// The piece a click would last have chosen by (`piece_aim`): of several alike, the one the
+/// player gave up.
+#[derive(Resource, Debug, Default)]
+struct LastPicked(Option<PieceAt>);
+
+/// Which of the pieces drawn is the one a selection gives up: `clicked`, where it is one the
+/// selection may name, else one not on a badge before one that is, the last of them first; none
+/// that is given up already (`taken`). One of `shown`, by its place there.
+fn given_piece(
+    shown: &[&PieceAt],
+    (given, post): (&Offered, crate::picks::Post),
+    color: &str,
+    clicked: Option<&PieceAt>,
+    taken: &[PieceAt],
+) -> Option<usize> {
+    let mut of = shown
+        .iter()
+        .enumerate()
+        .filter(|(_, at)| {
+            at.cell == given.from
+                && at.piece.color == color
+                && given.piece.is_none_or(|k| at.piece.piece == k)
+                && post.is(at.on_badge)
+                && !taken.iter().any(|t| t.same_of_crowd(at))
+        })
+        .collect::<Vec<_>>();
+    of.sort_by_key(|(_, at)| {
+        let clicked = clicked.is_some_and(|c| c.same_of_crowd(at));
+        (clicked, !at.on_badge, at.layer, at.nth)
+    });
+    of.last().map(|(i, _)| *i)
+}
+
+/// Marks each piece the move being built gives up (`Given`), the one clicked where several are
+/// alike. Every frame, since a piece may be drawn again at any time; which ones they are is
+/// worked out again when the selections that give one up change, and for the last when it is
+/// made again (another like it clicked instead).
+fn show_given(
+    mut commands: Commands,
+    watch: Res<WatchStatus>,
+    roots: Query<&Kit, With<BoardRoot>>,
+    pieces: Query<(Entity, &PieceAt, Has<Given>), Without<Ghost>>,
+    clicked: Res<LastPicked>,
+    mut chosen: Local<Vec<PieceAt>>,
+    mut was: Local<(Vec<String>, bool)>,
+) {
+    let (Some(table), Ok(kit)) = (&watch.table, roots.single()) else {
+        return;
+    };
+    let turn = watch
+        .turn
+        .as_ref()
+        .filter(|t| t.asked_at == table.state.move_seq);
+    let given = turn.map(Turn::given).unwrap_or_default();
+    let asking = turn.is_some_and(|t| t.stage == Stage::Asking);
+    let now: (Vec<String>, bool) = (given.iter().map(|o| format!("{o:?}")).collect(), asking);
+    if *was != now {
+        let same = was.0.iter().zip(&now.0).take_while(|(a, b)| a == b).count();
+        // Asked about again: the last is chosen anew.
+        let keep = if asking && !was.1 {
+            same.min(now.0.len().saturating_sub(1))
+        } else {
+            same
+        };
+        chosen.truncate(keep);
+        let shown: Vec<&PieceAt> = pieces.iter().map(|(_, at, _)| at).collect();
+        let mover = table.yours().map_or("", |s| s.color.as_str());
+        let color = given_color(table, kit).unwrap_or(mover);
+        for o in &given[chosen.len().min(given.len())..] {
+            let (kind, post) = match o.piece {
+                Some(name) => {
+                    let (kind, post) = crate::picks::posted(&kit.panel, name);
+                    (Some(kind), post)
+                }
+                None => (None, crate::picks::Post::Any),
+            };
+            let o = Offered { piece: kind, ..*o };
+            let one = given_piece(&shown, (&o, post), color, clicked.0.as_ref(), &chosen);
+            if let Some(i) = one {
+                chosen.push(shown[i].clone());
+            }
+        }
+        *was = now;
+    }
+    for (entity, at, marked) in &pieces {
+        match (chosen.iter().any(|c| c.same_of_crowd(at)), marked) {
+            (true, false) => {
+                commands.entity(entity).insert(Given);
+            }
+            (false, true) => {
+                commands.entity(entity).remove::<Given>();
             }
             _ => {}
         }
@@ -5104,6 +5234,14 @@ fn build_board(
         aimed: tools.look.and_then(|l| l.aimed.clone()),
         always_lit: tools.look.map(|l| l.play.lit.clone()).unwrap_or_default(),
         lit_when_asked: tools.look.is_some_and(|l| l.play.asked),
+        panel: tools
+            .look
+            .and_then(|l| l.action_panel.as_ref())
+            .map(|p| crate::appearance::ActionPanelLook {
+                gives: p.gives.clone(),
+                ..default()
+            })
+            .unwrap_or_default(),
         offer: tools
             .look
             .and_then(|l| l.action_panel.as_ref()?.offer.clone())
@@ -6663,17 +6801,22 @@ fn line_aim(
 /// A piece a click on chooses whose pieces a selection is against (`picks.rs`): the gestures the
 /// click makes, or none where it is of several selections that want different ones (a click on
 /// it is then one on its position).
-/// And whether the click picks up a piece the seat moves (`picks::Pick::moves`).
+/// And what it glows in (`picks::Pick::glow`).
 #[derive(Component, Debug, Clone, PartialEq, Eq)]
-struct Picked(Option<Vec<Gesture>>, bool);
+struct Picked(Option<Vec<Gesture>>, Glow);
 
 /// What a click on each piece a click chooses by makes, by its position and its place there
-/// (`picks::by_piece`), and whether it picks it up to move it (`picks::moves_piece`).
-type PicksByPiece = BTreeMap<(String, usize), (Option<Vec<Gesture>>, bool)>;
+/// (`picks::by_piece`), and what it glows in (`picks::glow_of`): for a piece beside a badge, and
+/// for one that stands on it.
+type PicksByPiece = [BTreeMap<(String, usize), (Option<Vec<Gesture>>, Glow)>; 2];
 
 /// How far a picked piece's glow stands off it at its furthest, against the widest it reaches
 /// from its middle.
 const PICK_GLOW: f32 = 0.12;
+
+/// What a piece that may be given up glows in (sRGB): pale gold, which no red paint of a seat's
+/// is taken for, since the one given up turns red.
+const GIVES_PAINT: [f32; 3] = [1.0, 0.86, 0.5];
 
 /// How far a tint's glow stands off its piece (`glow_tinted`), as `PICK_GLOW`: wider, as it
 /// marks the one piece the move goes on with, and may be of the piece's own paint.
@@ -6686,6 +6829,7 @@ const TINT_GLOW: f32 = 0.3;
 /// changes, or the action chosen on the panel (`Turn::prefer`).
 #[expect(
     clippy::too_many_arguments,
+    clippy::type_complexity,
     reason = "a Bevy system takes what it reads as parameters"
 )]
 fn show_picks(
@@ -6693,7 +6837,15 @@ fn show_picks(
     watch: Res<WatchStatus>,
     appearances: Res<Appearances>,
     roots: Query<&Kit, With<BoardRoot>>,
-    pieces: Query<(Entity, &PieceAt, Option<&Picked>, Has<Offering>)>,
+    pieces: Query<(
+        Entity,
+        &PieceAt,
+        Option<&Picked>,
+        Has<Offering>,
+        Has<Given>,
+        Option<&crate::aura::Aura>,
+    )>,
+    mut ungiven: RemovedComponents<Given>,
     mut wanted: Local<PicksByPiece>,
     mut preferred: Local<Vec<String>>,
     mut paint: Local<Vec4>,
@@ -6701,6 +6853,7 @@ fn show_picks(
     let Ok(kit) = roots.single() else {
         return;
     };
+    let ungiven: Vec<Entity> = ungiven.read().collect();
     let prefer = watch.turn.as_ref().map(|t| &t.prefer);
     if watch.is_changed() || appearances.is_changed() || prefer != Some(&*preferred) {
         *preferred = prefer.cloned().unwrap_or_default();
@@ -6720,45 +6873,67 @@ fn show_picks(
                     .to_f32_array();
                 *paint = crate::aura::bright([r, g, b]);
             }
-            let picks = crate::picks::picks(turn, look, mover);
+            let picks = crate::picks::picks_on(turn, look, mover, &table.state.state);
             // The pieces as they are drawn, each by its place there (`wanted_pieces`).
             let cells = crowd_cells(table, kit, Some(turn), &[]);
-            Some(
+            Some([false, true].map(|on_badge| {
+                let picks: Vec<crate::picks::Pick> = picks
+                    .iter()
+                    .filter(|p| p.post.is(on_badge))
+                    .cloned()
+                    .collect();
                 crate::picks::by_piece(&picks, &cells)
                     .into_iter()
                     .map(|((cell, place), gestures)| {
-                        let moves = cells
+                        let glow = cells
                             .get(&cell)
                             .and_then(|s| s.get(place))
-                            .is_some_and(|piece| crate::picks::moves_piece(&picks, &cell, piece));
-                        ((cell, place), (gestures.map(<[Gesture]>::to_vec), moves))
+                            .map_or(Glow::Against, |p| crate::picks::glow_of(&picks, &cell, p));
+                        ((cell, place), (gestures.map(<[Gesture]>::to_vec), glow))
                     })
-                    .collect(),
-            )
+                    .collect()
+            }))
         })()
         .unwrap_or_default();
     }
-    for (entity, at, was, offering) in &pieces {
+    // In the model's own metres, as large as it is.
+    let aura = |at: &PieceAt, color: Vec4| {
+        let kind = kit.piece(&at.piece.piece);
+        let across = kind.low.xz().abs().max(kind.high.xz().abs()).max_element();
+        crate::aura::Aura {
+            width: across / kind.size * PICK_GLOW,
+            color,
+            inlays: true,
+        }
+    };
+    for (entity, at, was, offering, given, lit) in &pieces {
+        // One given up glows red whatever else may be chosen.
+        if given {
+            let red = aura(at, crate::aura::RED);
+            if was.is_some() || lit != Some(&red) {
+                commands.entity(entity).remove::<Picked>().insert(red);
+            }
+            continue;
+        }
         // A piece offered up already is chosen: another of its kind there is picked instead.
-        let now = wanted
+        let now = wanted[usize::from(at.on_badge)]
             .get(&(at.cell.clone(), at.layer))
             .filter(|_| !offering);
-        if now.map(|(g, m)| (g, *m)) == was.map(|p| (&p.0, p.1)) {
+        // One that was given up, and is not now, glows red still.
+        let stale = ungiven.contains(&entity);
+        if !stale && now.map(|(g, m)| (g, *m)) == was.map(|p| (&p.0, p.1)) {
             continue;
         }
         match now {
-            Some((gestures, moves)) => {
-                // In the model's own metres, as large as it is.
-                let kind = kit.piece(&at.piece.piece);
-                let across = kind.low.xz().abs().max(kind.high.xz().abs()).max_element();
-                commands.entity(entity).insert((
-                    Picked(gestures.clone(), *moves),
-                    crate::aura::Aura {
-                        width: across / kind.size * PICK_GLOW,
-                        color: if *moves { *paint } else { crate::aura::RED },
-                        inlays: true,
-                    },
-                ));
+            Some((gestures, glow)) => {
+                let color = match glow {
+                    Glow::Against => crate::aura::RED,
+                    Glow::Moves => *paint,
+                    Glow::Gives => crate::aura::bright(GIVES_PAINT),
+                };
+                commands
+                    .entity(entity)
+                    .insert((Picked(gestures.clone(), *glow), aura(at, color)));
             }
             None => {
                 commands
@@ -6850,17 +7025,50 @@ fn glow_tinted(
     }
 }
 
-/// The piece under the pointer that a click on chooses by (`Picked`), for `play::click_at`.
+/// The piece under the pointer that a click on chooses by (`Picked`), for `play::click_at`: the
+/// nearest thing there, or, where that is a piece no click chooses by (a great one's wing), the
+/// nearest behind it that one does.
 fn piece_aim(
     under: Res<crate::cursor::Under>,
-    picked: Query<(&Picked, &Spot)>,
+    rays: Option<Res<bevy::picking::backend::ray::RayMap>>,
+    mut ray_cast: MeshRayCast,
+    picked: Query<(&Picked, &Spot, Option<&PieceAt>)>,
+    (pieces, parents): (Query<(), With<PieceAt>>, Query<&ChildOf>),
     mut aim: ResMut<PieceAim>,
+    mut last: ResMut<LastPicked>,
 ) {
-    let wanted = under
+    let chosen_by = |e: Entity| {
+        std::iter::once(e)
+            .chain(parents.iter_ancestors(e))
+            .find_map(|e| picked.get(e).ok())
+    };
+    let found = under
         .chain
         .iter()
         .find_map(|e| picked.get(*e).ok())
-        .and_then(|(p, spot)| Some((spot.0.clone(), p.0.clone()?)));
+        .or_else(|| {
+            if under.ui || !under.chain.iter().any(|e| pieces.contains(*e)) {
+                return None;
+            }
+            let ray = rays
+                .as_ref()?
+                .iter()
+                .find(|(id, _)| id.pointer == PointerId::Mouse)?
+                .1;
+            let settings = MeshRayCastSettings {
+                visibility: RayCastVisibility::VisibleInView,
+                filter: &|e| chosen_by(e).is_some(),
+                early_exit_test: &|_| true,
+            };
+            let (e, _) = ray_cast.cast_ray(*ray, &settings).first()?;
+            chosen_by(*e)
+        });
+    if let Some((_, _, Some(at))) = found
+        && last.0.as_ref() != Some(at)
+    {
+        last.0 = Some(at.clone());
+    }
+    let wanted = found.and_then(|(p, spot, _)| Some((spot.0.clone(), p.0.clone()?)));
     aim.set_if_neq(PieceAim(wanted));
 }
 
@@ -10260,6 +10468,101 @@ mod tests {
             [0, 1, 2].into()
         );
         assert!(offered_pieces(&shown, &[one], "green").is_empty());
+    }
+
+    /// A great piece stands before a small one a click chooses by.
+    #[test]
+    fn a_click_reaches_the_piece_it_chooses_by_behind_one_it_does_not() {
+        use bevy::camera::primitives::Aabb;
+        use bevy::picking::backend::ray::{RayId, RayMap};
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Mesh>()
+            .init_resource::<PieceAim>()
+            .init_resource::<LastPicked>()
+            .init_resource::<crate::cursor::Under>()
+            .add_systems(Update, piece_aim);
+        let mesh = app
+            .world_mut()
+            .resource_mut::<Assets<Mesh>>()
+            .add(Cuboid::from_length(1.0));
+        let mut stand = |kind: &str, nth: u32, z: f32| {
+            app.world_mut()
+                .spawn((
+                    Mesh3d(mesh.clone()),
+                    Aabb::from_min_max(Vec3::splat(-0.5), Vec3::splat(0.5)),
+                    GlobalTransform::from_xyz(0.0, 0.0, z),
+                    InheritedVisibility::VISIBLE,
+                    ViewVisibility::VISIBLE,
+                    Spot("a1".into()),
+                    kneeler("a1", kind, "red", nth, false),
+                ))
+                .id()
+        };
+        let great = stand("giant", 0, 4.0);
+        let small = stand("acolyte", 1, 2.0);
+        let behind = stand("acolyte", 2, 0.0);
+        let choice = vec![Gesture {
+            kind: "piece".into(),
+            value: "acolyte".into(),
+        }];
+        for e in [small, behind] {
+            app.world_mut()
+                .entity_mut(e)
+                .insert(Picked(Some(choice.clone()), Glow::Gives));
+        }
+        let camera = app.world_mut().spawn_empty().id();
+        let ray = Ray3d::new(Vec3::new(0.0, 0.0, 9.0), Dir3::NEG_Z);
+        let mut rays = RayMap::default();
+        rays.map.insert(RayId::new(camera, PointerId::Mouse), ray);
+        app.insert_resource(rays);
+        let mut aim = |chain: Vec<Entity>, ui: bool| {
+            app.insert_resource(crate::cursor::Under { chain, ui });
+            app.update();
+            let last = app.world().resource::<LastPicked>().0.clone();
+            let aim = app.world().resource::<PieceAim>().0.clone();
+            (aim, last.map(|p| p.nth))
+        };
+        let wanted = Some(("a1".to_owned(), choice.clone()));
+        assert_eq!(aim(vec![camera], false), (None, None), "no piece there");
+        assert_eq!(aim(vec![great], true), (None, None), "the interface");
+        assert_eq!(aim(vec![great], false), (wanted.clone(), Some(1)));
+        assert_eq!(aim(vec![behind], false), (wanted, Some(2)));
+    }
+
+    #[test]
+    fn a_piece_given_up_is_the_one_clicked_or_the_last_beside_the_badge() {
+        use crate::picks::Post;
+        let shown = [
+            kneeler("a1", "acolyte", "red", 0, true),
+            kneeler("a1", "acolyte", "red", 1, false),
+            kneeler("a1", "acolyte", "red", 2, false),
+            kneeler("a1", "acolyte", "blue", 3, false),
+        ];
+        let shown: Vec<&PieceAt> = shown.iter().collect();
+        let one = Offered {
+            from: "a1",
+            piece: Some("acolyte"),
+        };
+        let which = |post, clicked: Option<usize>, taken: &[usize]| {
+            let taken: Vec<PieceAt> = taken.iter().map(|i| shown[*i].clone()).collect();
+            let clicked = clicked.map(|i| shown[i]);
+            given_piece(&shown, (&one, post), "red", clicked, &taken)
+        };
+        assert_eq!(which(Post::Off, None, &[]), Some(2));
+        assert_eq!(which(Post::Off, Some(1), &[]), Some(1));
+        assert_eq!(which(Post::On, Some(1), &[]), Some(0));
+        assert_eq!(
+            which(Post::Any, None, &[2]),
+            Some(1),
+            "one already given up"
+        );
+        assert_eq!(
+            which(Post::Any, Some(3), &[1, 2]),
+            Some(0),
+            "never another's"
+        );
+        assert_eq!(which(Post::Off, None, &[1, 2]), None);
     }
 
     #[test]

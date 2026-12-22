@@ -1212,14 +1212,21 @@ pub fn turn_words(table: &Table, turn: &Turn, appearances: &Appearances) -> Turn
             let mover = table.yours().map_or("", |s| s.color.as_str());
             crate::picks::picks(turn, look, mover)
                 .iter()
-                .any(|p| !p.moves)
+                .any(|p| p.glow == crate::picks::Glow::Against)
         });
     let told = Told {
         named: move_words(&table.info, &table.state.state, &turn.made),
         chosen: chosen_asks(&table.info, turn).map(String::from),
         opened: opened_asks(&table.info, turn).map(String::from),
     };
-    let hint = if picking && turn.stage == Stage::Choosing {
+    // A piece given up is still the player's to change: what they were asked stays.
+    let asked = turn.before_given().map(|before| {
+        let position = before.preview().unwrap_or(&table.state.state);
+        position.impulse_words().map(String::from)
+    });
+    let hint = if let Some(Some(asked)) = asked {
+        asked
+    } else if picking && turn.stage == Stage::Choosing {
         PICK_HINT.to_string()
     } else {
         hint(turn, said, &drawn, play, &told)

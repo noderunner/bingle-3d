@@ -79,7 +79,7 @@ impl Plugin for AuraPlugin {
             );
         app.add_plugins(MaterialPlugin::<AuraMaterial>::default())
             .init_resource::<Auras>()
-            .add_systems(PostUpdate, (fade, dress).chain());
+            .add_systems(PostUpdate, (fade, repaint, dress).chain());
     }
 }
 
@@ -137,6 +137,48 @@ struct Auras {
     materials: HashMap<(u32, [u32; 4]), Handle<AuraMaterial>>,
 }
 
+impl Auras {
+    /// The material a glow is drawn with.
+    fn material(
+        &mut self,
+        aura: &Aura,
+        materials: &mut Assets<AuraMaterial>,
+    ) -> Handle<AuraMaterial> {
+        let micrometres = (aura.width * 1e6).round().max(1.0) as u32;
+        self.materials
+            .entry((micrometres, aura.color.to_array().map(f32::to_bits)))
+            .or_insert_with(|| {
+                materials.add(AuraMaterial {
+                    aura: AuraUniform {
+                        color: aura.color,
+                        width: Vec4::new(micrometres as f32 * 1e-6, 0.0, 0.0, 0.0),
+                    },
+                })
+            })
+            .clone()
+    }
+}
+
+/// Draws the glow of an entity whose `Aura` was changed for another (another color) in that.
+fn repaint(
+    mut auras: ResMut<Auras>,
+    mut materials: ResMut<Assets<AuraMaterial>>,
+    roots: Query<(Entity, &Aura), Changed<Aura>>,
+    children: Query<&Children>,
+    mut shells: Query<&mut MeshMaterial3d<AuraMaterial>, With<AuraShell>>,
+) {
+    for (root, aura) in &roots {
+        for part in children.iter_descendants(root) {
+            if let Ok(mut shell) = shells.get_mut(part) {
+                let material = auras.material(aura, &mut materials);
+                if shell.0 != material {
+                    shell.0 = material;
+                }
+            }
+        }
+    }
+}
+
 /// Gives each part of an entity with an `Aura` (itself, and whatever under it draws a mesh) its
 /// glow, once its mesh is loaded and, for a rigged part, once it is skinned.
 #[expect(
@@ -186,19 +228,7 @@ fn dress(
             let Some(shell) = shell else {
                 continue;
             };
-            let micrometres = (aura.width * 1e6).round().max(1.0) as u32;
-            let material = auras
-                .materials
-                .entry((micrometres, aura.color.to_array().map(f32::to_bits)))
-                .or_insert_with(|| {
-                    materials.add(AuraMaterial {
-                        aura: AuraUniform {
-                            color: aura.color,
-                            width: Vec4::new(micrometres as f32 * 1e-6, 0.0, 0.0, 0.0),
-                        },
-                    })
-                })
-                .clone();
+            let material = auras.material(aura, &mut materials);
             let mut made = commands.spawn((
                 Name::new("Aura"),
                 AuraShell,
@@ -242,5 +272,46 @@ fn fade(
                 e.remove::<Glowing>();
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_glow_changes_color_in_place_and_goes_with_its_aura() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Mesh>()
+            .init_asset::<AuraMaterial>()
+            .init_resource::<Auras>()
+            .add_systems(PostUpdate, (fade, repaint, dress).chain());
+        let mesh = app
+            .world_mut()
+            .resource_mut::<Assets<Mesh>>()
+            .add(Cuboid::default());
+        let aura = |color| Aura {
+            width: 0.01,
+            color,
+            inlays: true,
+        };
+        let gold = bright([1.0, 0.8, 0.5]);
+        let piece = app.world_mut().spawn((Mesh3d(mesh), aura(gold))).id();
+        let glow = |app: &mut App| -> Vec<Vec4> {
+            app.update();
+            let mut shells = app
+                .world_mut()
+                .query_filtered::<&MeshMaterial3d<AuraMaterial>, With<AuraShell>>();
+            let shells: Vec<_> = shells.iter(app.world()).map(|m| m.id()).collect();
+            let materials = app.world().resource::<Assets<AuraMaterial>>();
+            let color = |id| materials.get(id).unwrap().aura.color;
+            shells.into_iter().map(color).collect()
+        };
+        assert_eq!(glow(&mut app), [gold]);
+        app.world_mut().entity_mut(piece).insert(aura(RED));
+        assert_eq!(glow(&mut app), [RED]);
+        app.world_mut().entity_mut(piece).remove::<Aura>();
+        assert_eq!(glow(&mut app), []);
     }
 }

@@ -221,6 +221,34 @@ pub fn ledge_left(middle: f32, ledge: f32, frame: f32) -> f32 {
     (middle - ledge / 2.0).clamp(0.0, frame - ledge)
 }
 
+/// How wide the row of choices is where its tiles, `widths` wide and `gap` apart, do not fit `room` in one line:
+/// the narrowest that takes no more lines than `room` would, so the lines are about as long as
+/// each other. None where they fit.
+pub fn wrapped(widths: &[f32], gap: f32, room: f32) -> Option<f32> {
+    let lines = |across: f32| {
+        let mut lines = 1;
+        let mut x = 0.0;
+        for w in widths {
+            if x > 0.0 && x + gap + w > across {
+                lines += 1;
+                x = 0.0;
+            }
+            x += if x > 0.0 { gap + w } else { *w };
+        }
+        lines
+    };
+    let least = lines(room);
+    if least == 1 {
+        return None;
+    }
+    let widest = widths.iter().copied().fold(0.0, f32::max);
+    let mut across = widest;
+    while across < room && lines(across) > least {
+        across += gap.max(1.0);
+    }
+    Some(across.min(room).max(widest))
+}
+
 /// How large the seal's word is lettered at scale 1, in capitals: smaller for a long word, so
 /// that it fits the seal's band.
 pub fn seal_type(word: &str) -> f32 {
@@ -1045,8 +1073,12 @@ fn skeleton(commands: &mut Commands, root: Entity, m: &mut Making) -> (Entity, E
             } else {
                 OVER_BAR * s
             })),
+            box_sizing: BoxSizing::ContentBox,
+            flex_wrap: FlexWrap::Wrap,
+            justify_content: JustifyContent::Center,
             align_items: AlignItems::Center,
             column_gap: px(GAP * s),
+            row_gap: px(GAP * s),
             padding: UiRect::new(left, right, top, bottom),
             border_radius: BorderRadius::all(px(12.0 * s)),
             ..default()
@@ -1757,11 +1789,13 @@ pub(super) fn move_bar(
     }
 }
 
-/// Puts the ledge over the tile that opened its row, within the bar (from where they were laid
-/// out the frame before).
+/// Puts the ledge over the tile that opened its row, within the bar, as wide as its tiles in one
+/// line, or in as many as the bar's room asks for ([`wrapped`]) (from how they were laid out the
+/// frame before).
 pub(super) fn place_ledge(
     opened: Res<Opened>,
-    tiles: Query<(&Tile, &UiGlobalTransform)>,
+    (built, room): (Res<Built>, Res<Room>),
+    tiles: Query<(&Tile, &UiGlobalTransform, &ComputedNode, Has<SlotOf>)>,
     frames: Query<(&ComputedNode, &UiGlobalTransform), With<Frame>>,
     mut ledges: Query<(&mut Node, &ComputedNode), With<Ledge>>,
 ) {
@@ -1772,13 +1806,33 @@ pub(super) fn place_ledge(
     else {
         return;
     };
-    let Some((_, tile_at)) = tiles
+    let Some((_, tile_at, ..)) = tiles
         .iter()
-        .find(|(t, _)| !t.row && t.key == Key::Icon(icon))
+        .find(|(t, ..)| !t.row && t.key == Key::Icon(icon))
     else {
         return;
     };
     let inverse = frame.inverse_scale_factor();
+    let gap = GAP * built.scale;
+    let widths: Vec<f32> = tiles
+        .iter()
+        .filter(|(t, .., stays)| t.row && *stays)
+        .map(|(_, _, laid, _)| laid.size().x * inverse)
+        .collect();
+    // Before they are laid out they have no width.
+    if !widths.is_empty() && widths.iter().all(|w| *w > 0.0) {
+        let line = widths.iter().sum::<f32>() + gap * (widths.len() - 1) as f32;
+        let insets = ledge.padding.min_inset.x + ledge.padding.max_inset.x;
+        let across = (room.width > 0.0)
+            .then_some(room.width - insets * inverse)
+            .and_then(|room| wrapped(&widths, gap, room))
+            .unwrap_or(line);
+        // A little over, for the pixels its tiles are rounded to.
+        let want = px(across.ceil() + 2.0);
+        if node.width != want {
+            node.width = want;
+        }
+    }
     let frame_left = frame_at.translation.x - frame.size().x / 2.0;
     let left = ledge_left(
         (tile_at.translation.x - frame_left) * inverse,
@@ -2187,6 +2241,19 @@ mod tests {
 
     /// A tile with no room takes none of its line, the line's first never standing out past
     /// its start.
+    #[test]
+    fn a_row_too_long_for_the_bars_room_takes_lines_about_as_long_as_each_other() {
+        let words = [200.0; 9];
+        assert_eq!(wrapped(&words[..5], 10.0, 1100.0), None, "all in one line");
+        // Nine at five to a line: five and four, no wider than five.
+        let across = wrapped(&words, 10.0, 1200.0).unwrap();
+        assert!((1040.0..1060.0).contains(&across), "{across}");
+        // Six at five to a line: three and three.
+        let across = wrapped(&words[..6], 10.0, 1100.0).unwrap();
+        assert!((620.0..640.0).contains(&across), "{across}");
+        assert_eq!(wrapped(&[300.0, 300.0], 10.0, 100.0), Some(300.0));
+    }
+
     #[test]
     fn a_tile_gives_up_its_room_within_its_line() {
         assert_eq!(room_margins(1.0, 76.0, 10.0, 0.0, false), (0.0, 0.0));
