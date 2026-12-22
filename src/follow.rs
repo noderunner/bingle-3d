@@ -27,8 +27,9 @@
 //!
 //! **As the player's own turn comes, the camera goes back to the board as it is framed**
 //! ([`Homeward`]), once what the last of the others did has been seen: when what the table shows
-//! of it is over (`net::Paced::held`), after [`HOME_MOST`] at the latest, or, where the player
-//! confirms each turn, when they have confirmed it. Not when they are asked something in
+//! of it is over (`net::Paced::held`, and a battle that asks them something, `moment.rs`), after
+//! [`HOME_MOST`] at the latest, or, where the player confirms each turn, when they have confirmed
+//! it. Not when they are asked something in
 //! another seat's turn (`banners::turn_of`): what they are asked about is where the camera is. The
 //! player's hand on the camera meanwhile leaves it where they put it.
 //!
@@ -542,7 +543,7 @@ fn follow(
     places: Where,
     (mut glide, mut showing): (ResMut<Glide>, Showing),
     (mut seen, mut homeward): (Local<Option<Seen>>, Local<Homeward>),
-    (time, paced): (Res<Time>, Option<Res<Paced>>),
+    (time, paced, waits): (Res<Time>, Option<Res<Paced>>, crate::moment::Waits),
     cameras: Query<&OrbitCamera>,
     (attends, scenes): (Res<Attends>, Query<&crate::sea::Rising>),
 ) {
@@ -576,7 +577,8 @@ fn follow(
             // Nor before what rises has woken.
             unconfirmed: paced.as_ref().is_some_and(|p| !p.confirmed())
                 || scenes.iter().any(crate::sea::Rising::sleeps),
-            held: paced.as_ref().is_some_and(|p| p.held()),
+            // A battle that asks the player something is what they are asked about.
+            held: paced.as_ref().is_some_and(|p| p.held()) || waits.now().banners_wait(),
             rests: cameras
                 .iter()
                 .next()

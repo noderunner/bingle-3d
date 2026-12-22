@@ -8,7 +8,8 @@
 //! - **A battle** holds them until its card has caught up with it, its dice lie still and, once
 //!   it is over, there was a moment to read how it ended ([`READ`]). One that still waits for a
 //!   seat's choice keeps the banners back on its own, for the card says what is asked; but no
-//!   longer than [`ASKED_MOST`], so that a player who takes their time is named.
+//!   longer than [`ASKED_MOST`], so that a player who takes their time is named. The next move
+//!   does not wait for a banner kept back so ([`Moment::next_waits`]): it is what was chosen.
 //! - **What the player builds is theirs**: the card stepping on with the move being built holds
 //!   nothing back, or the panel would go away between two of their choices.
 //! - **A move just shown** holds back what opens over the window for an instant ([`FRESH`]): what
@@ -74,6 +75,13 @@ impl Moment {
     /// Whether the banners wait.
     pub fn banners_wait(self) -> bool {
         self.plays || self.fresh || self.fought
+    }
+
+    /// Whether a banner that waits holds the next move back until it has been read. Not over a
+    /// battle that only waits for a seat to choose: the next move is that choice, and the banner
+    /// and it would wait for each other.
+    pub fn next_waits(self) -> bool {
+        self.plays || self.fresh
     }
 }
 
@@ -178,6 +186,8 @@ mod tests {
         // It waits for a choice: the choice is asked, the banners wait on.
         let asks = at(0.0, None);
         assert!(!asks.panel_waits() && !asks.spread_waits() && asks.banners_wait());
+        // And the choice itself, another seat's, is not kept waiting for a banner kept back.
+        assert!(going.next_waits() && !asks.next_waits());
         // Over: once it was read.
         assert!(at(0.0, Some(READ - 0.1)).spread_waits());
         assert_eq!(at(0.0, Some(READ + 0.1)), Moment::default());
