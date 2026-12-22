@@ -373,7 +373,7 @@ A game's own rules and its players' words keep their terms.
   (format 46); the game's panel then leaves its seats' lines out (`shows`). The look names the
   view's counters it shows (`[[status.values]]`: a figure, a slot for each up to its most, or
   a meter towards it), numbers of the view's own maps for its heading (`globals`; the round and
-  the phase are `[banner]`'s) or a track of the view's in a line under it (`track`, format 71:
+  the phase are `[banner]`'s) or a track of the view's under them on its plate (`track`, format 71:
   `track_line`), the view's key for the first seat (`first`), the pieces of a
   seat's detail shown as portraits, lit while some are on the table (`portraits`), its
   lettering (`face`: the interface's, or the serif compiled in) and its pictures (a frame, a

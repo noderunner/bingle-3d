@@ -172,8 +172,8 @@ pub struct Heading {
     pub page: Option<String>,
     /// The line under it, where the look has one.
     pub line: Option<Line>,
-    /// The line that tells a track, between the two, where the look has one and the view has
-    /// numbers for it.
+    /// The track told on the same plate, under the round and the phase, where the look has one
+    /// and the view has numbers for it.
     pub track: Option<TrackLine>,
 }
 
@@ -195,7 +195,7 @@ impl Heading {
             0.0
         };
         let track = if self.track.is_some() {
-            ABOVE_TRACK + TRACK_LINE
+            TRACK_LINE
         } else {
             0.0
         };
@@ -236,7 +236,7 @@ pub struct Line {
 /// row, and which of them the marker stands at.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TrackLine {
-    pub label: String,
+    pub label: Option<String>,
     pub icon: Option<String>,
     pub spaces: Vec<i64>,
     /// The place the marker stands at, from 0; as many as there are numbers is the one past them.
@@ -636,10 +636,10 @@ pub const UNDER_HEADING: f32 = 10.0;
 /// The line under the heading, its icons and its type, and the room under it.
 pub const STATUS_LINE: f32 = 30.0;
 pub const UNDER_LINE: f32 = 6.0;
-/// The line that tells a track: how far under the heading it is and how tall, its icon and its
-/// type, and the most numbers it tells.
-pub const ABOVE_TRACK: f32 = 4.0;
-pub const TRACK_LINE: f32 = 28.0;
+/// The line that tells a track: how much taller the heading is with it, the line of the round and
+/// the phase over it, its icon and its type, and the most numbers it tells.
+pub const TRACK_LINE: f32 = 24.0;
+const TITLE_LINE: f32 = 24.0;
 const TRACK_ICON: f32 = 22.0;
 const TRACK_LABEL: f32 = 12.0;
 const TRACK_TYPE: f32 = 14.0;
@@ -1344,7 +1344,15 @@ fn build(
     let divider = look.divider.as_deref().map(&mut picture);
     let crest = look.crest.as_deref().map(&mut picture);
     let plate = look.heading.as_deref().map(&mut picture);
-    let plate_hover = look.heading_hover.as_deref().map(&mut picture);
+    // The heading's own, or as tall as a track under its words makes it.
+    let tall = look
+        .track
+        .as_ref()
+        .filter(|t| sheet.heading.track.is_some() && t.plate.is_some());
+    let heading_plate = tall.map_or(&look.heading, |t| &t.plate);
+    let heading_plate = heading_plate.as_deref().map(&mut picture);
+    let plate_hover = tall.map_or(&look.heading_hover, |t| &t.plate_hover);
+    let plate_hover = plate_hover.as_deref().map(&mut picture);
     let ring = look.portrait_ring.as_deref().map(&mut picture);
     let first_mark = look.first_mark.as_deref().map(&mut picture);
     let plaque = look.plaque.as_deref().map(&mut picture);
@@ -1408,11 +1416,10 @@ fn build(
             ));
         }
         if sheet.heading.any() {
-            let plate = plate.clone().map(|image| (image, look.heading_cut));
-            heading(b, sheet, s, plate.clone(), plate_hover, &face, &icon);
-            if let Some(track) = &sheet.heading.track {
-                track_line(b, track, s, plate.clone(), &face, &icon);
-            }
+            let cut = |image| (image, look.heading_cut);
+            let plate = plate.clone().map(cut);
+            let heading_plate = heading_plate.clone().map(cut);
+            heading(b, sheet, s, heading_plate, plate_hover, &face, &icon);
             b.spawn((
                 Node {
                     width: percent(100),
@@ -1683,14 +1690,13 @@ fn status_line(
     });
 }
 
-/// The line under the heading that tells a track, on the heading's plate: its icon and its words,
-/// then its numbers, those the marker has passed dim and the one it stands at in a lit frame, and
-/// the picture for the place past them.
+/// The heading's second line, which tells a track: its icon and its words, then its numbers,
+/// those the marker has passed dim and the one it stands at in a lit frame, and the picture for
+/// the place past them.
 fn track_line(
     b: &mut ChildSpawnerCommands,
     track: &TrackLine,
     s: f32,
-    plate: Option<(Handle<Image>, [f32; 4])>,
     face: &dyn Fn(f32) -> TextFont,
     icon: &dyn Fn(&Option<String>) -> Option<Handle<Image>>,
 ) {
@@ -1698,33 +1704,20 @@ fn track_line(
         offset: Vec2::splat(1.5 * s),
         color: INK,
     };
-    let ends = if plate.is_some() {
-        HEADING_IN - 8.0
-    } else {
-        6.0
-    };
-    let mut row = b.spawn((
+    b.spawn((
         TrackRow,
         Node {
-            height: px(TRACK_LINE * s),
-            margin: UiRect::top(px(ABOVE_TRACK * s)),
+            width: percent(100),
+            height: px(TRACK_STEP * s),
             flex_shrink: 0.0,
             align_items: AlignItems::Center,
+            justify_content: JustifyContent::Center,
             column_gap: px(5.0 * s),
-            padding: UiRect::horizontal(px(ends * s)),
             ..default()
         },
         Pickable::IGNORE,
-    ));
-    match plate {
-        Some((image, cut)) => {
-            row.insert(sliced(image, cut, s, Color::WHITE));
-        }
-        None => {
-            row.insert(BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.06)));
-        }
-    }
-    row.with_children(|row| {
+    ))
+    .with_children(|row| {
         let picture = |p: &mut ChildSpawnerCommands, file: &Option<String>, size: f32, a: f32| {
             if let Some(image) = icon(file) {
                 p.spawn((
@@ -1740,20 +1733,22 @@ fn track_line(
             }
         };
         picture(row, &track.icon, TRACK_ICON, 1.0);
-        row.spawn((
-            Text::new(track.label.to_uppercase()),
-            face(TRACK_LABEL),
-            TextColor(TITLE),
-            TextLayout::no_wrap(),
-            bevy::text::LetterSpacing::Px(HEADING_SPACING * s),
-            shadow,
-            Node {
-                flex_shrink: 0.0,
-                margin: UiRect::right(px(3.0 * s)),
-                ..default()
-            },
-            Pickable::IGNORE,
-        ));
+        if let Some(label) = &track.label {
+            row.spawn((
+                Text::new(label.to_uppercase()),
+                face(TRACK_LABEL),
+                TextColor(TITLE),
+                TextLayout::no_wrap(),
+                bevy::text::LetterSpacing::Px(HEADING_SPACING * s),
+                shadow,
+                Node {
+                    flex_shrink: 0.0,
+                    margin: UiRect::right(px(3.0 * s)),
+                    ..default()
+                },
+                Pickable::IGNORE,
+            ));
+        }
         let steps = track.spaces.len() + usize::from(track.end.is_some());
         for index in 0..steps {
             let step = track.step(index);
@@ -1914,17 +1909,18 @@ struct HeadingButton {
 fn light_heading(
     mut headings: Query<
         (
+            Entity,
             &HeadingButton,
             &Hovered,
-            &Children,
             Option<&mut ImageNode>,
             &mut Outline,
         ),
         Changed<Hovered>,
     >,
+    children: Query<&Children>,
     mut titles: Query<&mut TextColor, With<Title>>,
 ) {
-    for (heading, hovered, children, image, mut outline) in &mut headings {
+    for (entity, heading, hovered, image, mut outline) in &mut headings {
         let lit = hovered.get();
         let picture = heading.hover.as_ref().filter(|_| lit);
         if let (Some(mut image), Some(plate)) = (image, picture.or(heading.plate.as_ref())) {
@@ -1936,16 +1932,17 @@ fn light_heading(
         } else {
             Color::NONE
         };
-        for child in children {
-            if let Ok(mut color) = titles.get_mut(*child) {
+        for child in children.iter_descendants(entity) {
+            if let Ok(mut color) = titles.get_mut(child) {
                 color.0 = if lit { TITLE_LIT } else { TITLE };
             }
         }
     }
 }
 
-/// The board's heading: the round and the phase, and the look's globals at its right, on the
-/// look's plate where it has one; a button where the look has a page for it to open.
+/// The board's heading: the round and the phase, and the look's globals at its right, the track
+/// it tells under them, on the look's plate where it has one; a button where the look has a page
+/// for it to open.
 fn heading(
     b: &mut ChildSpawnerCommands,
     sheet: &Sheet,
@@ -1956,17 +1953,20 @@ fn heading(
     icon: &dyn Fn(&Option<String>) -> Option<Handle<Image>>,
 ) {
     let inset = if plate.is_some() { HEADING_IN } else { 0.0 };
-    let mut row = b.spawn(Node {
-        height: px(HEADING * s),
+    let track = sheet.heading.track.as_ref();
+    let (tall, line) = match track {
+        Some(_) => (HEADING + TRACK_LINE, TITLE_LINE),
+        None => (HEADING, HEADING),
+    };
+    let mut whole = b.spawn(Node {
+        height: px(tall * s),
+        flex_direction: FlexDirection::Column,
+        justify_content: JustifyContent::Center,
         flex_shrink: 0.0,
-        align_items: AlignItems::Center,
-        justify_content: JustifyContent::SpaceBetween,
-        column_gap: px(8.0 * s),
-        padding: UiRect::horizontal(px(inset * s)),
         ..default()
     });
     if let Some(page) = &sheet.heading.page {
-        row.insert((
+        whole.insert((
             Opens::Page(page.clone()),
             HeadingButton {
                 plate: plate.as_ref().map(|(image, _)| image.clone()),
@@ -1979,62 +1979,77 @@ fn heading(
         ));
     }
     if let Some((image, cut)) = plate {
-        row.insert(sliced(image, cut, s, Color::WHITE));
+        whole.insert(sliced(image, cut, s, Color::WHITE));
     }
     let size = heading_type(&sheet.heading.title(), sheet.heading.globals.len());
-    row.with_children(|row| {
-        row.spawn((
-            Title,
-            Text::new(sheet.heading.title()),
-            face(size),
-            TextColor(TITLE),
-            TextLayout::no_wrap(),
-            bevy::text::LetterSpacing::Px(HEADING_SPACING * s),
-            TextShadow {
-                offset: Vec2::splat(1.5 * s),
-                color: INK,
-            },
-            Pickable::IGNORE,
-        ));
-        row.spawn(Node {
-            column_gap: px(10.0 * s),
-            align_items: AlignItems::Center,
-            ..default()
-        })
-        .with_children(|globals| {
-            for (i, g) in sheet.heading.globals.iter().enumerate() {
-                globals
-                    .spawn((Node {
-                        column_gap: px(4.0 * s),
-                        align_items: AlignItems::Center,
-                        ..default()
-                    },))
-                    .with_children(|spot| {
-                        if let Some(image) = icon(&g.icon) {
+    let words = Node {
+        height: px(line * s),
+        flex_shrink: 0.0,
+        align_items: AlignItems::Center,
+        justify_content: JustifyContent::SpaceBetween,
+        column_gap: px(8.0 * s),
+        padding: UiRect::horizontal(px(inset * s)),
+        ..default()
+    };
+    whole.with_children(|whole| {
+        let mut row = whole.spawn((words, Pickable::IGNORE));
+        row.with_children(|row| {
+            row.spawn((
+                Title,
+                Text::new(sheet.heading.title()),
+                face(size),
+                TextColor(TITLE),
+                TextLayout::no_wrap(),
+                bevy::text::LetterSpacing::Px(HEADING_SPACING * s),
+                TextShadow {
+                    offset: Vec2::splat(1.5 * s),
+                    color: INK,
+                },
+                Pickable::IGNORE,
+            ));
+            row.spawn(Node {
+                column_gap: px(10.0 * s),
+                align_items: AlignItems::Center,
+                ..default()
+            })
+            .with_children(|globals| {
+                for (i, g) in sheet.heading.globals.iter().enumerate() {
+                    globals
+                        .spawn((Node {
+                            column_gap: px(4.0 * s),
+                            align_items: AlignItems::Center,
+                            ..default()
+                        },))
+                        .with_children(|spot| {
+                            if let Some(image) = icon(&g.icon) {
+                                spot.spawn((
+                                    Node {
+                                        width: px(HEADING_ICON * s),
+                                        height: px(HEADING_ICON * s),
+                                        ..default()
+                                    },
+                                    ImageNode::new(image),
+                                    Pickable::IGNORE,
+                                ));
+                            }
                             spot.spawn((
-                                Node {
-                                    width: px(HEADING_ICON * s),
-                                    height: px(HEADING_ICON * s),
-                                    ..default()
+                                GlobalFigure(i),
+                                Text::new(g.value.to_string()),
+                                face(HEADING_FIGURE),
+                                TextColor(FIGURE),
+                                TextShadow {
+                                    offset: Vec2::splat(1.5 * s),
+                                    color: INK,
                                 },
-                                ImageNode::new(image),
                                 Pickable::IGNORE,
                             ));
-                        }
-                        spot.spawn((
-                            GlobalFigure(i),
-                            Text::new(g.value.to_string()),
-                            face(HEADING_FIGURE),
-                            TextColor(FIGURE),
-                            TextShadow {
-                                offset: Vec2::splat(1.5 * s),
-                                color: INK,
-                            },
-                            Pickable::IGNORE,
-                        ));
-                    });
-            }
+                        });
+                }
+            });
         });
+        if let Some(track) = track {
+            track_line(whole, track, s, face, icon);
+        }
     });
 }
 
@@ -4133,12 +4148,12 @@ mod tests {
 
     /// A track of the view's is told under the heading: its numbers, those the marker has
     /// passed, the one it stands at, and the place past the last where the look has a picture
-    /// for it. A view with no numbers for it has no such line.
+    /// for it. A view with no numbers for it has no such line. It is on the heading's own plate.
     #[test]
     fn a_track_is_told_under_the_heading_with_the_marker_where_it_stands() {
         let look = format!(
             "{LOOK}\n[status.track]\nview = \"market\"\nspaces = \"steps\"\nat = \"now\"\n\
-             label = \"Market\"\nicon = \"m.png\"\nend = \"end.png\"\nlit = [1.0, 0.7, 0.3]\n"
+             icon = \"m.png\"\nend = \"end.png\"\nlit = [1.0, 0.7, 0.3]\n"
         );
         let table = table(12);
         assert_eq!(sheet_of(&table, &looks(&look)).heading.track, None);
@@ -4155,6 +4170,11 @@ mod tests {
                 .world_mut()
                 .query_filtered::<&Children, With<TrackRow>>();
             let row: Vec<Entity> = rows.single(app.world()).unwrap().iter().collect();
+            let mut words = app.world_mut().query_filtered::<&ChildOf, With<Title>>();
+            let words = words.single(app.world()).unwrap().parent();
+            let mut tracks = app.world_mut().query_filtered::<&ChildOf, With<TrackRow>>();
+            let plate = tracks.single(app.world()).unwrap().parent();
+            assert_eq!(app.world().get::<ChildOf>(words).unwrap().parent(), plate);
             row.into_iter()
                 .filter_map(|e| app.world().get::<TrackStep>(e).map(|s| s.0))
                 .collect()
@@ -4166,7 +4186,7 @@ mod tests {
         assert_eq!(steps(&mut app, 3), [Passed, Passed, Passed, Here]);
         let watch = app.world().resource::<WatchStatus>();
         let told = sheet_of(watch.table.as_ref().unwrap(), &looks(&look)).heading;
-        assert_eq!(told.height() - plain, ABOVE_TRACK + TRACK_LINE);
+        assert_eq!(told.height() - plain, TRACK_LINE);
         let track = told.track.unwrap();
         assert_eq!((track.spaces, track.at), (vec![5, 6, 8], Some(3)));
     }
