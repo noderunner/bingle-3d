@@ -882,9 +882,10 @@ struct Passing {
 }
 
 /// A piece put on the board by an action its look says it rises by (`PieceLook::rises`): it
-/// rises out of a portal opened where it arrives (`portal::Emergence`), up from `depth` under
-/// `rest`, in place of its `Rest` until it is done, playing its `rises` as it starts up. It is
-/// done at once when another move has been played since (`seq`).
+/// rises out of a portal opened where it arrives (`portal::Emergence`), or out of a sea that
+/// floods its area (`by_sea`, `sea.rs`), up from `depth` under `rest`, in place of its `Rest`
+/// until it is done, playing its `rises` as it starts up. It is done at once when another move
+/// has been played since (`seq`).
 #[derive(Component, Debug, Clone)]
 struct Rising {
     emergence: portal::Emergence,
@@ -893,6 +894,7 @@ struct Rising {
     depth: f32,
     seq: u64,
     started: bool,
+    by_sea: bool,
 }
 
 /// How long after a move is shown the portal a piece rises out of starts opening: as long as
@@ -947,8 +949,10 @@ struct PieceKit {
     hit: Handle<Mesh>,
     /// Whether a stack of it is drawn as one die showing its count (`PieceLook::die`).
     die: bool,
-    /// The actions that put it on the board by a portal (`PieceLook::rises`).
+    /// The actions that put it on the board by a portal (`PieceLook::rises`), or out of a sea
+    /// (`PieceLook::sea`).
     rises: Vec<String>,
+    sea: Option<crate::appearance::SeaLook>,
     /// Whether its look gives it a clip for being taken (`rig::TAKEN`): taken off the table, it
     /// plays it where it stood before it goes (`Leaving`).
     falls: bool,
@@ -2067,6 +2071,7 @@ impl Tools<'_> {
             material: own.map(|spec| self.material(&spec)),
             die: look.is_some_and(|l| l.die),
             rises: look.map(|l| l.rises.clone()).unwrap_or_default(),
+            sea: look.and_then(|l| l.sea.clone()),
             falls: look.is_some_and(|l| l.clips.contains_key(rig::TAKEN)),
             second_uvs: assets::model_has_second_uvs(model),
         };
@@ -2218,6 +2223,8 @@ struct Drawing<'w> {
     wood: Res<'w, BoardWood>,
     /// Whether a timed game of two seats has a chess clock beside the board, for the camera.
     clock_on: Option<Res<'w, crate::chess_clock::ChessClockOn>>,
+    /// Whether the player has turned the pieces' motion off.
+    graphics: Option<Res<'w, crate::graphics::Graphics>>,
 }
 
 /// A piece the scene shows: what and where it is, whether the move being built holds it, and
@@ -2290,6 +2297,7 @@ fn sync_board(
             appearances,
             wood,
             clock_on,
+            ..
         } = &mut drawing;
         let mut tools = Tools {
             server,
@@ -2346,7 +2354,7 @@ fn sync_board(
             &layout,
             (table, &wanted),
             &[],
-            None,
+            (None, true),
             &[],
         );
         fill_trays(&mut commands, root, &kit.1, table, &[], &[]);
@@ -2389,6 +2397,7 @@ fn sync_board(
         })
         .copied()
         .collect();
+    let still = drawing.graphics.as_ref().is_some_and(|g| g.still_pieces);
     let held: Vec<(Entity, InTray)> = in_trays.iter().map(|(e, t)| (e, *t)).collect();
     let taken = fill_trays(&mut commands, root, kit, table, &gone, &held);
     place_pieces(
@@ -2398,7 +2407,7 @@ fn sync_board(
         layout,
         (table, &wanted),
         &shown,
-        (!at_once).then_some(&put),
+        ((!at_once).then_some(&put), still),
         &taken,
     );
     for (mut t, mut vis) in &mut marks {
@@ -2458,7 +2467,7 @@ pub(crate) fn lay_picture(
         &layout,
         (table, &wanted),
         &[],
-        None,
+        (None, true),
         &[],
     );
     fill_trays(commands, root, &kit, table, &[], &[]);
@@ -2541,6 +2550,8 @@ fn raise_cells(
 /// The pieces the position has and the scene does not are added, and those the scene has and the
 /// position does not are taken away, but those `kept` (gone to a tray). With `animate`, those
 /// added drop in, but on the positions it names, where the move being built showed them already.
+/// `still`, none comes out of a sea (`PieceLook::sea`): it is all motion, which the player has
+/// turned off, and their piece comes by a portal.
 #[allow(clippy::too_many_arguments)]
 fn place_pieces(
     commands: &mut Commands,
@@ -2549,7 +2560,7 @@ fn place_pieces(
     layout: &Layout,
     (table, wanted): (&Table, &[PieceAt]),
     shown: &[(Entity, &PieceAt)],
-    animate: Option<&[&str]>,
+    (animate, still): (Option<&[&str]>, bool),
     kept: &[Entity],
 ) {
     // A piece of two sides that changed hands is turned over where it lies, rather than taken
@@ -2729,11 +2740,24 @@ fn place_pieces(
             let s = rest.scale / kind.size;
             let depth = kind.height * s.y + PASSAGE_CLEAR;
             let across = (kind.high - kind.low).abs();
-            let r = 0.5 * across.x.max(across.z) * s.x * RISE_ROOM;
-            let emergence = portal::Emergence { lead: CALL_LEAD };
+            let reach = 0.5 * across.x.max(across.z) * s.x;
+            // Out of a sea under a storm, if its look says so.
+            let sea = kind.sea.clone().filter(|_| !still);
+            let emergence = if sea.is_some() {
+                portal::Emergence {
+                    lead: crate::sea::RISE_AT - portal::OPENING,
+                    takes: crate::sea::RISE,
+                }
+            } else {
+                portal::Emergence {
+                    lead: CALL_LEAD,
+                    takes: portal::EMERGE,
+                }
+            };
             let seq = table.state.move_seq;
             let mut under = rest;
             under.translation.y -= depth;
+            let at_cell = at.cell.clone();
             let mut piece = commands.spawn((
                 Name::new(format!("{} at {}", at.piece.piece, at.cell)),
                 Mesh3d(kind.mesh.clone()),
@@ -2752,17 +2776,28 @@ fn place_pieces(
                     depth,
                     seq,
                     started: false,
+                    by_sea: sea.is_some(),
                 },
             ));
             if let Some(counted) = counted {
                 piece.insert(counted);
             }
-            let (opens, stays) = emergence.portal();
             let mut place = rest.translation;
             place.y = kit.surface + portal::LIFT;
+            if let Some(look) = sea {
+                commands.spawn((
+                    Name::new(format!("Storm over {}", at_cell)),
+                    crate::sea::Rising::new(at_cell, reach, kind.height * s.y, look, seq),
+                    Transform::from_translation(place),
+                    Visibility::default(),
+                    ChildOf(root),
+                ));
+                continue;
+            }
+            let (opens, stays) = emergence.portal();
             commands.spawn((
                 Name::new("Portal"),
-                Portal::new(portal::round(r), opens, stays),
+                Portal::new(portal::round(reach * RISE_ROOM), opens, stays),
                 PassagePortal(seq),
                 Transform::from_translation(place),
                 ChildOf(root),
@@ -9910,9 +9945,10 @@ fn pass_pieces(
     }
 }
 
-/// Raises each piece rising out of a portal (`Rising`) as its emergence says, playing its
-/// `rises` as it starts up, with its sound (`Cue::Rise`), and lays it where it lies once it is
-/// done, or at once when another move has been played since it began.
+/// Raises each piece rising out of a portal or a sea (`Rising`) as its emergence says, playing
+/// its `rises` as it starts up, with a portal's sound (`Cue::Rise`; a sea has its own), and
+/// lays it where it lies once it is done, or at once when another move has been played since it
+/// began.
 #[allow(clippy::type_complexity)]
 fn rise_pieces(
     mut commands: Commands,
@@ -9949,7 +9985,9 @@ fn rise_pieces(
         }
         if matches!(stage, portal::Stage::Rising(_)) && !rising.started {
             rising.started = true;
-            cues.write(crate::sounds::Cue::Rise);
+            if !rising.by_sea {
+                cues.write(crate::sounds::Cue::Rise);
+            }
             if !still && rigs.has_moment(mesh.id(), rig::RISES) {
                 commands.entity(entity).insert(rig::Play(rig::RISES.into()));
             }
@@ -15085,6 +15123,206 @@ rises = ["call"]
                 .world_mut()
                 .query_filtered::<(), With<crate::portal::Portal>>();
             assert_eq!(q.iter(app.world()).count(), 0, "closed and gone");
+        }
+
+        /// A grid of a keeper on a1, after its seat called a beast up there whose look has it
+        /// rise out of a sea.
+        fn with_a_beast_out_of_a_sea(still_pieces: bool) -> App {
+            let mut app = app();
+            app.init_asset::<AnimationClip>()
+                .init_asset::<AnimationGraph>()
+                .init_asset::<bevy::mesh::skinning::SkinnedMeshInverseBindposes>()
+                .init_asset::<crate::portal::PortalMaterial>()
+                .add_plugins((
+                    rig::RigPlugin,
+                    crate::portal::PortalSystems,
+                    crate::sea::SeaSystems,
+                ))
+                .insert_resource(crate::graphics::Graphics {
+                    still_pieces,
+                    ..default()
+                })
+                .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+                    Duration::from_millis(50),
+                ));
+            let look = Appearance::parse(
+                r#"
+games = ["t-sea"]
+
+[pieces.keeper]
+model = "models/rigged_disc.glb"
+
+[pieces.beast]
+model = "models/rigged_pawn.glb"
+clips = { stands = "idle", rises = "arrive" }
+rises = ["call"]
+sea = { water = [0.1, 0.3, 0.3], sounds = { gathers = "sounds/cheer.ogg", wakes = "sounds/thump.ogg" } }
+"#,
+            )
+            .unwrap();
+            assert!(look.problems().is_empty(), "{:?}", look.problems());
+            app.insert_resource(Appearances(vec![look]));
+            app.world_mut().resource_mut::<WatchStatus>().table =
+                Some(grid_table("t-sea", &[("a1", &[("keeper", "white")])]));
+            for _ in 0..3 {
+                app.update();
+            }
+            play(
+                &mut app,
+                2,
+                "call",
+                "a1",
+                &[("a1", &[("keeper", "white"), ("beast", "white")])],
+            );
+            app.update();
+            app
+        }
+
+        /// White plays `action` with a beast to `to`, leaving these pieces.
+        fn play(
+            app: &mut App,
+            seq: u64,
+            action: &str,
+            to: &str,
+            cells: &[(&str, &[(&str, &str)])],
+        ) {
+            let mut watch = app.world_mut().resource_mut::<WatchStatus>();
+            watch.table.as_mut().unwrap().apply(&Event::Move {
+                by: None,
+                impulse: 0,
+                made_for: false,
+                played: crate::net::api::Played {
+                    action: action.into(),
+                    piece: "beast".into(),
+                    color: "white".into(),
+                    to: to.into(),
+                    ..Default::default()
+                },
+                seq,
+                state: stacks(seq, cells),
+            });
+        }
+
+        fn beast(app: &mut App) -> Entity {
+            let mut q = app.world_mut().query::<(Entity, &PieceAt)>();
+            q.iter(app.world())
+                .find(|(_, at)| at.piece.piece == "beast")
+                .map(|(e, _)| e)
+                .unwrap()
+        }
+
+        fn how_many<C: Component>(app: &mut App) -> usize {
+            app.world_mut().query::<&C>().iter(app.world()).count()
+        }
+
+        /// The look's own sounds, and whether the portal's, since last asked.
+        fn heard_of_the_sea(app: &mut App) -> (Vec<String>, bool) {
+            let own = app
+                .world_mut()
+                .resource_mut::<Messages<crate::sounds::Own>>()
+                .drain()
+                .map(|o| o.0)
+                .collect();
+            let rise = app
+                .world_mut()
+                .resource_mut::<Messages<crate::sounds::Cue>>()
+                .drain()
+                .any(|c| c == crate::sounds::Cue::Rise);
+            (own, rise)
+        }
+
+        #[test]
+        fn a_piece_whose_look_has_a_sea_rises_out_of_it_and_the_sea_goes() {
+            let mut app = with_a_beast_out_of_a_sea(false);
+            let beast = beast(&mut app);
+            let rest = app.world().get::<Rising>(beast).unwrap().rest;
+            assert_eq!(how_many::<crate::portal::Portal>(&mut app), 0);
+            let mut q = app.world_mut().query::<(&crate::sea::Rising, &Transform)>();
+            let (sea, foot) = q.single(app.world()).unwrap();
+            assert_eq!(sea.cell, "a1");
+            assert!(sea.reach > 0.0 && sea.tall > sea.reach);
+            assert!(foot.translation.xz().distance(rest.translation.xz()) < 1e-5);
+
+            let (mut own, mut portal, mut secs) = (Vec::new(), false, 0.0);
+            let mut hear = |app: &mut App| {
+                let (some, rise) = heard_of_the_sea(app);
+                own.extend(some);
+                portal |= rise;
+            };
+            // Nothing of it is seen before the sea has come.
+            while secs < crate::sea::RISE_AT - 0.2 {
+                app.update();
+                secs += 0.05;
+                hear(&mut app);
+                assert_eq!(
+                    app.world().get::<Visibility>(beast),
+                    Some(&Visibility::Hidden)
+                );
+            }
+            // Raised as it wakes.
+            while secs < crate::sea::WAKES + 0.1 {
+                app.update();
+                secs += 0.05;
+                hear(&mut app);
+            }
+            assert!(app.world().get::<Rising>(beast).is_none());
+            assert_eq!(*app.world().get::<Transform>(beast).unwrap(), rest);
+            assert_eq!(how_many::<crate::sea::Rising>(&mut app), 1, "still a storm");
+            while secs < crate::sea::LENGTH + 0.2 {
+                app.update();
+                secs += 0.05;
+                hear(&mut app);
+            }
+            assert_eq!(how_many::<crate::sea::Rising>(&mut app), 0, "it has passed");
+            assert_eq!(own, ["sounds/cheer.ogg", "sounds/thump.ogg"]);
+            assert!(!portal, "a sea sounds as its look says, not as a portal");
+        }
+
+        #[test]
+        fn another_move_cuts_a_sea_short_and_the_piece_stands_where_it_should() {
+            let mut app = with_a_beast_out_of_a_sea(false);
+            for _ in 0..60 {
+                app.update();
+            }
+            let risen = beast(&mut app);
+            let rest = app.world().get::<Rising>(risen).unwrap().rest;
+            app.world_mut()
+                .resource_mut::<Messages<crate::sounds::Hush>>()
+                .clear();
+            play(
+                &mut app,
+                3,
+                "wait",
+                "",
+                &[("a1", &[("keeper", "white"), ("beast", "white")])],
+            );
+            // A message is there for two frames.
+            let mut hushed: Vec<String> = Vec::new();
+            for _ in 0..3 {
+                app.update();
+                let mut said = app
+                    .world_mut()
+                    .resource_mut::<Messages<crate::sounds::Hush>>();
+                hushed.extend(said.drain().map(|h| h.0));
+            }
+            assert!(app.world().get::<Rising>(risen).is_none());
+            assert_eq!(
+                app.world().get::<Rest>(risen).unwrap().0.translation,
+                rest.translation
+            );
+            assert_eq!(hushed, ["sounds/cheer.ogg", "sounds/thump.ogg"]);
+            assert_eq!(how_many::<crate::sea::Rising>(&mut app), 1, "it fades");
+            for _ in 0..24 {
+                app.update();
+            }
+            assert_eq!(how_many::<crate::sea::Rising>(&mut app), 0);
+        }
+
+        #[test]
+        fn with_still_pieces_a_piece_comes_by_a_portal_and_not_out_of_its_sea() {
+            let mut app = with_a_beast_out_of_a_sea(true);
+            assert_eq!(how_many::<crate::sea::Rising>(&mut app), 0);
+            assert_eq!(how_many::<crate::portal::Portal>(&mut app), 1);
         }
 
         /// A rigged app whose pawns fall (`taken`) and fight (`fights`), with a clock that moves

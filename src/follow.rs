@@ -31,6 +31,12 @@
 //! another seat's turn (`banners::turn_of`): what they are asked about is where the camera is. The
 //! player's hand on the camera meanwhile leaves it where they put it.
 //!
+//! **A piece that rises out of a sea** (`sea.rs`) is a scene to be seen, whoever called it up: the
+//! camera goes low for it, so that the piece stands against the storm
+//! (`sea::Rising::seen_from`), and as it ends goes on to where it was going, or back to where
+//! it was ([`attend`]). Another selection followed takes it from there, from the angle the
+//! player looks from. The way back to the board waits for the piece to wake.
+//!
 //! Nothing here names a game or reads a key of a view by name: what a battle, a track or a slab
 //! is, is the look's, and what happened, the view's. Not at a table of only this client's seats,
 //! not for a move of its own (nor one made for it), not while an earlier position is shown, and
@@ -75,7 +81,11 @@ impl Plugin for FollowPlugin {
             .init_resource::<Asked>()
             .init_resource::<Pointed>()
             .init_resource::<Open>()
-            .add_systems(Update, follow.before(crate::camera::frame_board));
+            .init_resource::<Attends>()
+            .add_systems(
+                Update,
+                (follow, attend).chain().before(crate::camera::frame_board),
+            );
     }
 }
 
@@ -423,6 +433,69 @@ impl Showing<'_, '_> {
     }
 }
 
+/// How long after a scene begins the camera is still taken to it.
+const BEGINS: f32 = 0.3;
+
+/// A scene the camera has been taken to (a piece rising out of a sea), and where it is from.
+#[derive(Resource, Debug, Default, Clone, Copy, PartialEq)]
+struct Attends(Option<Attended>);
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Attended {
+    scene: Entity,
+    /// Where it was taken, and where it goes after: where it was, or was going, and whether that
+    /// is the board as it is framed.
+    to: OrbitCamera,
+    back: OrbitCamera,
+    home: bool,
+}
+
+/// Takes the camera to a piece rising out of a sea as it begins, and back as the scene ends. The
+/// player's hand on the camera meanwhile leaves it where they put it.
+fn attend(
+    on: Res<CameraFollows>,
+    (start, aimed, framed): (Res<StartView>, Res<StartAim>, Res<Framed>),
+    (mut attends, mut glide): (ResMut<Attends>, ResMut<Glide>),
+    scenes: Query<(Entity, &crate::sea::Rising, &GlobalTransform)>,
+    cameras: Query<&OrbitCamera>,
+) {
+    if let Some(at) = attends.0 {
+        let ours = glide.to == Some(at.to)
+            || (glide.to.is_none() && cameras.iter().next().is_some_and(|c| *c == at.to));
+        if !ours {
+            // Another selection followed, the board, or the player's hand.
+            attends.0 = None;
+        } else if !scenes.get(at.scene).is_ok_and(|(_, s, _)| s.plays()) {
+            if at.home {
+                glide.home(at.back);
+            } else {
+                glide.to(at.back);
+            }
+            attends.0 = None;
+        }
+        return;
+    }
+    if !on.0 || start.0.is_some() || !aimed.targets.is_empty() {
+        return;
+    }
+    let Some((scene, rising, foot)) = scenes.iter().find(|(_, s, _)| s.secs < BEGINS) else {
+        return;
+    };
+    let (back, home) = match (glide.to, cameras.iter().next()) {
+        (Some(to), _) => (to, glide.home),
+        (None, Some(now)) => (*now, framed.at == Some(*now)),
+        (None, None) => return,
+    };
+    let to = rising.seen_from(foot.translation(), back.yaw);
+    glide.to(to);
+    attends.0 = Some(Attended {
+        scene,
+        to,
+        back,
+        home,
+    });
+}
+
 /// As each selection of another seat is shown, sends the camera where it happened.
 #[expect(
     clippy::too_many_arguments,
@@ -439,6 +512,7 @@ fn follow(
     (mut seen, mut homeward): (Local<Option<Seen>>, Local<Homeward>),
     (time, paced): (Res<Time>, Option<Res<Paced>>),
     cameras: Query<&OrbitCamera>,
+    (attends, scenes): (Res<Attends>, Query<&crate::sea::Rising>),
 ) {
     showing.forget_if_gone();
     let Some(table) = watch.table.as_ref() else {
@@ -467,7 +541,9 @@ fn follow(
         time.delta_secs(),
         Sight {
             mine: table.to_play() && own_turn,
-            unconfirmed: paced.as_ref().is_some_and(|p| !p.confirmed()),
+            // Nor before what rises has woken.
+            unconfirmed: paced.as_ref().is_some_and(|p| !p.confirmed())
+                || scenes.iter().any(crate::sea::Rising::sleeps),
             held: paced.as_ref().is_some_and(|p| p.held()),
             rests: cameras
                 .iter()
@@ -540,7 +616,11 @@ fn follow(
                 "seat {:?}'s {:?} ({}): followed to {aim:?}",
                 played.seat, played.action, played.impulse
             );
-            let now = cameras.iter().next().copied().unwrap_or_default();
+            let mut now = cameras.iter().next().copied().unwrap_or_default();
+            if let Some(at) = attends.0 {
+                // From the player's own angle, not the one a scene is seen from.
+                (now.yaw, now.pitch) = (at.back.yaw, at.back.pitch);
+            }
             let window = places.windows.single().ok().map(Window::size);
             if !matches!(aim, Aim::Stay | Aim::Slate { .. }) {
                 showing.end();
@@ -719,6 +799,95 @@ mod tests {
             app.world().resource::<Asked>().0,
             app.world().resource::<Pointed>().0,
         )
+    }
+
+    /// A storm `secs` in, by a camera that stands where the board is framed, or not.
+    fn stormy_app(follows: bool, framed: bool) -> (App, Entity, OrbitCamera) {
+        let mut app = App::new();
+        let stands = OrbitCamera {
+            yaw: 0.4,
+            ..default()
+        };
+        app.insert_resource(CameraFollows(follows))
+            .init_resource::<StartView>()
+            .init_resource::<StartAim>()
+            .insert_resource(Framed {
+                board: None,
+                at: framed.then_some(stands),
+            })
+            .init_resource::<Glide>()
+            .init_resource::<Attends>()
+            .add_systems(Update, attend);
+        app.world_mut().spawn(stands);
+        let storm = app
+            .world_mut()
+            .spawn((
+                crate::sea::Rising::new("a1".into(), 0.02, 0.07, Default::default(), 2),
+                GlobalTransform::from_xyz(0.2, 0.0, 0.1),
+            ))
+            .id();
+        app.update();
+        (app, storm, stands)
+    }
+
+    fn glide_of(app: &App) -> Glide {
+        *app.world().resource::<Glide>()
+    }
+
+    /// Carries the camera to where it is going, as `camera::glide` does in the end.
+    fn arrive(app: &mut App) {
+        let to = app.world_mut().resource_mut::<Glide>().to.take().unwrap();
+        let mut q = app.world_mut().query::<&mut OrbitCamera>();
+        *q.single_mut(app.world_mut()).unwrap() = to;
+    }
+
+    fn storm_at(app: &mut App, storm: Entity, secs: f32) {
+        app.world_mut()
+            .get_mut::<crate::sea::Rising>(storm)
+            .unwrap()
+            .secs = secs;
+        app.update();
+    }
+
+    #[test]
+    fn the_camera_goes_to_a_piece_rising_out_of_a_sea_and_back_as_it_ends() {
+        for framed in [true, false] {
+            let (mut app, storm, stands) = stormy_app(true, framed);
+            let to = glide_of(&app).to.expect("it goes to it");
+            assert_eq!(to.yaw, stands.yaw, "from the player's side");
+            assert!(to.pitch < stands.pitch && to.radius < stands.radius);
+            assert!(to.focus.xz().distance(Vec2::new(0.2, 0.1)) < 1e-5);
+            arrive(&mut app);
+            storm_at(&mut app, storm, crate::sea::WAKES);
+            assert_eq!(
+                glide_of(&app).to,
+                None,
+                "it stays while there is much to see"
+            );
+            storm_at(&mut app, storm, crate::sea::LENGTH - 0.5);
+            assert_eq!(
+                glide_of(&app),
+                Glide {
+                    to: Some(stands),
+                    home: framed
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn a_camera_the_player_moves_or_keeps_to_themselves_is_not_taken_to_a_sea() {
+        let (app, ..) = stormy_app(false, true);
+        assert_eq!(glide_of(&app), Glide::default(), "it follows nothing");
+
+        // Moved while the storm is on, it is left where it was put.
+        let (mut app, storm, _) = stormy_app(true, true);
+        arrive(&mut app);
+        let mut q = app.world_mut().query::<&mut OrbitCamera>();
+        q.single_mut(app.world_mut()).unwrap().yaw += 0.3;
+        storm_at(&mut app, storm, crate::sea::WAKES);
+        storm_at(&mut app, storm, crate::sea::LENGTH - 0.5);
+        assert_eq!(glide_of(&app), Glide::default());
     }
 
     #[test]

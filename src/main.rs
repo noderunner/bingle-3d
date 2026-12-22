@@ -100,6 +100,7 @@ mod last_move;
 mod release_signature;
 mod run_limit;
 mod scene;
+mod sea;
 mod seat_boards;
 mod seat_markers;
 mod seating;
@@ -423,7 +424,7 @@ fn main() -> AppExit {
                 arcs::ArcsPlugin,
                 (last_move::LastMovePlugin, travel::TravelPlugin),
                 counts::CountsPlugin,
-                portal::PortalPlugin,
+                (portal::PortalPlugin, sea::SeaPlugin),
                 (
                     toon::ToonPlugin,
                     flame::FlamePlugin,

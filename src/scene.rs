@@ -65,6 +65,7 @@ impl Plugin for ScenePlugin {
         })
         .init_resource::<Built>()
         .init_resource::<BloomOn>()
+        .init_resource::<Weather>()
         .init_resource::<Graphics>()
         .init_resource::<DirectionalLightShadowMap>()
         .init_resource::<Skies>()
@@ -86,6 +87,8 @@ impl Plugin for ScenePlugin {
                 lay_seats,
                 drift,
                 flicker,
+                // After whatever else sets a light, so a storm that passes leaves none of it.
+                darken.run_if(resource_changed::<Weather>),
             )
                 .chain(),
         );
@@ -871,15 +874,17 @@ fn drift(time: Res<Time>, built: Res<Built>, mut materials: ResMut<Assets<Standa
 fn flicker(
     time: Res<Time>,
     built: Res<Built>,
+    weather: Res<Weather>,
     mut lamps: Query<(&LampLight, Option<&mut PointLight>, Option<&mut SpotLight>)>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     let t = time.elapsed_secs();
+    let lit = weather.lit(LAMPS_LEFT);
     for (lamp, point, spot) in &mut lamps {
         if lamp.flicker <= 0.0 {
             continue;
         }
-        let lumens = lamp.lumens * (1.0 + lamp.flicker * environment::flicker(t, lamp.seed));
+        let lumens = lamp.lumens * lit * (1.0 + lamp.flicker * environment::flicker(t, lamp.seed));
         if let Some(mut point) = point {
             point.intensity = lumens;
         }
@@ -895,6 +900,121 @@ fn flicker(
             }
         }
     }
+}
+
+/// A storm over the table (`sea.rs`), as the room's light is told of it: how dark it makes the
+/// room (0 not at all, 1 as dark as a storm does), and its lightning, how bright (0 to 1) and
+/// where it comes from. None of it, the room is as its environment says.
+#[derive(Resource, Debug, Clone, Copy, PartialEq, Default)]
+pub struct Weather {
+    pub dark: f32,
+    pub flash: f32,
+    pub from: Vec3,
+}
+
+/// How much is left in the darkest of a storm of the sun, of the lamps, of the sky's light on
+/// the table and of the sky and the mist behind it.
+const SUN_LEFT: f32 = 0.18;
+const LAMPS_LEFT: f32 = 0.34;
+const SKY_LEFT: f32 = 0.30;
+const BEHIND_LEFT: f32 = 0.22;
+/// How bright lightning is on the table at its brightest, against the environment's own light.
+const FLASH: f32 = 2.6;
+
+impl Weather {
+    /// How much is left of a light of which `left` is in the darkest of a storm.
+    fn lit(&self, left: f32) -> f32 {
+        1.0 - self.dark * (1.0 - left)
+    }
+}
+
+/// The light of the lightning, there while a storm is.
+#[derive(Component)]
+struct Lightning;
+
+/// What of a camera a storm darkens.
+type Darkened = (
+    &'static mut EnvironmentMapLight,
+    Option<&'static mut Skybox>,
+    Option<&'static mut DistanceFog>,
+);
+
+/// Darkens the room for a storm, and lights it with the lightning: every light of the
+/// environment is what the environment says it is, less what the storm takes, so nothing is
+/// left of a storm that has passed.
+#[allow(clippy::too_many_arguments)]
+fn darken(
+    mut commands: Commands,
+    weather: Res<Weather>,
+    chosen: Res<Chosen>,
+    all: Res<Environments>,
+    graphics: Res<Graphics>,
+    mut suns: Query<&mut DirectionalLight, (With<Part>, Without<Lightning>)>,
+    mut lamps: Query<(&LampLight, Option<&mut PointLight>, Option<&mut SpotLight>)>,
+    mut cameras: Query<Darkened, (With<Camera3d>, Without<Apart>)>,
+    mut lightning: Query<(Entity, &mut DirectionalLight, &mut Transform), With<Lightning>>,
+) {
+    let Some(env) = all.chosen(&chosen) else {
+        return;
+    };
+    for mut sun in &mut suns {
+        sun.illuminance = env.sun.illuminance * weather.lit(SUN_LEFT);
+    }
+    // A lamp that wavers is `flicker`'s.
+    for (lamp, point, spot) in lamps.iter_mut().filter(|(l, ..)| l.flicker <= 0.0) {
+        let lumens = lamp.lumens * weather.lit(LAMPS_LEFT);
+        if let Some(mut point) = point {
+            point.intensity = lumens;
+        }
+        if let Some(mut spot) = spot {
+            spot.intensity = lumens;
+        }
+    }
+    let behind = weather.lit(BEHIND_LEFT);
+    for (mut sky, backdrop, fog) in &mut cameras {
+        sky.intensity = env.sky.intensity * weather.lit(SKY_LEFT);
+        if let Some(mut backdrop) = backdrop {
+            backdrop.brightness = env.sky.backdrop_brightness * behind;
+        }
+        if let Some(mut fog) = fog {
+            let mist = srgb(env.fog.color).to_linear();
+            fog.color =
+                Color::linear_rgb(mist.red * behind, mist.green * behind, mist.blue * behind);
+        }
+    }
+    if *weather == Weather::default() {
+        for (light, ..) in &lightning {
+            commands.entity(light).despawn();
+        }
+        return;
+    }
+    let bright = env.key_light().illuminance * FLASH * weather.flash;
+    let aim = Transform::from_translation(weather.from.normalize_or(Vec3::Y))
+        .looking_at(Vec3::ZERO, Vec3::X);
+    if let Some((_, mut light, mut at)) = lightning.iter_mut().next() {
+        light.illuminance = bright;
+        *at = aim;
+        return;
+    }
+    commands.spawn((
+        Name::new("Lightning's light"),
+        Lightning,
+        DirectionalLight {
+            illuminance: bright,
+            color: Color::srgb(0.78, 0.87, 1.0),
+            shadow_maps_enabled: graphics.shadows.map_size().is_some(),
+            shadow_depth_bias: 0.002,
+            ..default()
+        },
+        CascadeShadowConfigBuilder {
+            num_cascades: 1,
+            minimum_distance: 0.05,
+            maximum_distance: 3.0,
+            ..default()
+        }
+        .build(),
+        aim,
+    ));
 }
 
 /// The environment a camera is lit for, for tests elsewhere.
@@ -984,6 +1104,61 @@ mod tests {
 
     fn count<C: Component>(app: &mut App) -> usize {
         app.world_mut().query::<&C>().iter(app.world()).count()
+    }
+
+    /// How bright each of the room's lights is, by its entity: the sun and the lamps.
+    fn lights(app: &mut App) -> Vec<(Entity, f32)> {
+        let mut suns = app
+            .world_mut()
+            .query_filtered::<(Entity, &DirectionalLight), Without<Lightning>>();
+        let mut all: Vec<_> = suns
+            .iter(app.world())
+            .map(|(e, l)| (e, l.illuminance))
+            .collect();
+        let mut lamps = app.world_mut().query::<(Entity, &PointLight)>();
+        all.extend(lamps.iter(app.world()).map(|(e, l)| (e, l.intensity)));
+        let mut lamps = app.world_mut().query::<(Entity, &SpotLight)>();
+        all.extend(lamps.iter(app.world()).map(|(e, l)| (e, l.intensity)));
+        let mut skies = app.world_mut().query::<(Entity, &EnvironmentMapLight)>();
+        all.extend(skies.iter(app.world()).map(|(e, l)| (e, l.intensity)));
+        all.sort_by_key(|(e, _)| *e);
+        all
+    }
+
+    #[test]
+    fn a_storm_darkens_every_place_lights_it_with_lightning_and_leaves_nothing_behind() {
+        for env in Environments::built_in().0 {
+            // A light that wavers is never the same twice.
+            if env.lamps.iter().any(|l| l.flicker > 0.0) {
+                continue;
+            }
+            let id = env.id.clone();
+            let mut app = app(&id);
+            app.world_mut().spawn(Camera3d::default());
+            app.update();
+            app.update();
+            let before = lights(&mut app);
+            assert!(before.iter().any(|(_, l)| *l > 0.0), "{id}");
+
+            *app.world_mut().resource_mut::<Weather>() = Weather {
+                dark: 1.0,
+                flash: 0.5,
+                from: Vec3::new(0.1, 0.3, -0.1),
+            };
+            app.update();
+            for ((_, was), (_, is)) in before.iter().zip(lights(&mut app)) {
+                assert!(is < *was || *was == 0.0, "{id}: {is} against {was}");
+            }
+            let mut q = app
+                .world_mut()
+                .query_filtered::<&DirectionalLight, With<Lightning>>();
+            assert!(q.single(app.world()).unwrap().illuminance > 0.0, "{id}");
+
+            *app.world_mut().resource_mut::<Weather>() = Weather::default();
+            app.update();
+            assert_eq!(lights(&mut app), before, "{id}: as it was");
+            assert_eq!(count::<Lightning>(&mut app), 0, "{id}");
+        }
     }
 
     #[test]

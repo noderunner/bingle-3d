@@ -1,0 +1,1340 @@
+//! A piece that rises out of a sea, under a storm, for a piece whose look says `sea` (format 58),
+//! in place of the portal the others its look says it `rises` by come out of (`portal.rs`):
+//! storm clouds gather over the board, the room darkens and rain falls; the area it is called up
+//! in floods from its middle out to its outline, and the water is wild; the piece is raised out
+//! of it (`RISE_AT`, for `RISE` seconds) while its own `rises` clip plays, throwing up spray,
+//! water running off it; it wakes (`WAKES`) under lightning; then the sea drains back, the rain
+//! stops, the clouds thin and the light returns, and nothing of it is left (`LENGTH`).
+//!
+//! The board says which piece, where and how large (`Rising`, which `board.rs` spawns on the
+//! board's root where the piece stands); this module does the rest and takes it away again. The
+//! next move waits until the piece has woken (`net::Paced::hold`), not for the storm to pass;
+//! one that comes sooner cuts it short (`Rising::cut`), and all of it fades at once.
+//!
+//! Drawn by three shaders of our own: the water (`sea/sea.wesl`, a `StandardMaterial` extended,
+//! so the room's light and the lightning's fall on it), on a grid over each polygon of the area
+//! that is told how far each point is from the outline (`ice::field`); the clouds
+//! (`sea/clouds.wesl`), marched through a box over the board, clear wherever they would hide the
+//! piece; and all that falls and flies (`sea/storm.wesl`), one mesh. Their noise is one small
+//! picture in three dimensions, made as the client starts. The room's light is `scene.rs`'s, told
+//! how dark it is and how bright the lightning (`scene::Weather`).
+//!
+//! **The lightning never flashes more than three times in a second**, the most that is safe for
+//! those whom flashes harm (`STRIKES`, tested), and a player who has turned the pieces' motion
+//! off (`Graphics::still_pieces`) sees none of this: their piece comes by a portal.
+//!
+//! What is how strong when (`Levels`), the lightning's shape (`bolt`), the noise and the meshes
+//! have no systems in them.
+
+use std::f32::consts::TAU;
+
+use bevy::asset::RenderAssetUsages;
+use bevy::asset::io::embedded::EmbeddedAssetRegistry;
+use bevy::camera::visibility::NoFrustumCulling;
+use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
+use bevy::light::NotShadowCaster;
+use bevy::mesh::{Indices, MeshVertexBufferLayoutRef, PrimitiveTopology};
+use bevy::pbr::{ExtendedMaterial, MaterialExtension, MaterialPipeline, MaterialPipelineKey};
+use bevy::picking::Pickable;
+use bevy::prelude::*;
+use bevy::render::render_resource::{
+    AsBindGroup, Extent3d, Face, RenderPipelineDescriptor, ShaderType,
+    SpecializedMeshPipelineError, TextureDimension, TextureFormat,
+};
+use bevy::shader::ShaderRef;
+
+use crate::appearance::SeaLook;
+use crate::board::BoardOutline;
+use crate::camera::OrbitCamera;
+use crate::environment::{Chosen, Environments};
+use crate::highlight::{Outline, Trace};
+use crate::net::{MovePace, Paced, WatchStatus};
+use crate::pace::Pace;
+use crate::play::Spot;
+use crate::scene::Weather;
+use crate::sounds::{Hush, Own};
+
+/// Where the shaders are loaded from: compiled in, as every file the scene uses is.
+const SEA_SHADER: &str = "shaders/sea.wesl";
+const CLOUDS_SHADER: &str = "shaders/clouds.wesl";
+const STORM_SHADER: &str = "shaders/storm.wesl";
+
+// --- When ------------------------------------------------------------------------------------
+
+/// When the piece starts to be raised, after the move is shown, and how long that takes: a
+/// look's `rises` clip is made to it (the piece folded on itself until it is raised).
+pub const RISE_AT: f32 = 2.4;
+pub const RISE: f32 = 2.6;
+/// When it wakes: a moment after it is raised.
+pub const WAKES: f32 = RISE_AT + RISE + 0.3;
+/// When the sea starts to drain.
+const EBBS: f32 = WAKES + 1.5;
+/// How long the next move waits for it.
+const HOLDS: f32 = WAKES + 1.0;
+/// How long the whole lasts.
+pub const LENGTH: f32 = 9.8;
+/// How long it takes to be gone when another move cuts it short.
+const CUT: f32 = 1.1;
+
+/// Something that comes, stays and goes: when it starts to come, is all there, starts to go and
+/// is gone.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Swell(f32, f32, f32, f32);
+
+fn smooth(from: f32, to: f32, at: f32) -> f32 {
+    let f = ((at - from) / (to - from)).clamp(0.0, 1.0);
+    f * f * (3.0 - 2.0 * f)
+}
+
+impl Swell {
+    fn at(self, secs: f32) -> f32 {
+        smooth(self.0, self.1, secs) * (1.0 - smooth(self.2, self.3, secs))
+    }
+}
+
+const CLOUDS: Swell = Swell(0.0, 1.9, EBBS + 0.5, LENGTH);
+const DARK: Swell = Swell(0.1, 1.7, EBBS + 0.4, LENGTH - 0.2);
+const RAIN: Swell = Swell(0.6, 2.0, EBBS + 0.2, LENGTH - 1.2);
+const FLOOD: Swell = Swell(1.0, 2.5, EBBS, EBBS + 2.2);
+const WILD: Swell = Swell(1.4, 2.7, WAKES + 0.6, EBBS + 1.6);
+const DOME: Swell = Swell(
+    RISE_AT - 0.7,
+    RISE_AT + 0.35,
+    RISE_AT + 1.1,
+    RISE_AT + RISE + 0.6,
+);
+const GLOW: Swell = Swell(RISE_AT - 1.0, RISE_AT + 0.1, RISE_AT + 1.4, WAKES + 0.4);
+const SHINE: Swell = Swell(RISE_AT - 0.6, RISE_AT + 0.8, EBBS + 0.1, EBBS + 1.7);
+const MIST: Swell = Swell(1.6, 3.2, EBBS + 0.2, LENGTH - 0.8);
+
+/// How strong each part of the scene is at a moment, each from 0 to 1.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Levels {
+    pub clouds: f32,
+    pub dark: f32,
+    pub rain: f32,
+    /// How far out the water has come.
+    pub flood: f32,
+    /// How wild it is, and how far it domes up over the piece coming.
+    pub wild: f32,
+    pub dome: f32,
+    /// The light from under it, and what of that falls on the piece.
+    pub glow: f32,
+    pub shine: f32,
+    pub mist: f32,
+    /// The spray, all there until it is cut short.
+    pub spray: f32,
+    /// The lightning.
+    pub flash: f32,
+}
+
+impl Levels {
+    /// `secs` after the move was shown, having been cut short at `cut`, if it was.
+    pub fn at(secs: f32, cut: Option<f32>) -> Levels {
+        // Cut short, it stays as it was and fades.
+        let (then, left) = match cut {
+            Some(cut) => (cut, 1.0 - smooth(0.0, CUT, secs - cut)),
+            None => (secs, 1.0),
+        };
+        let level = |swell: Swell| swell.at(then) * left;
+        Levels {
+            clouds: level(CLOUDS),
+            dark: level(DARK),
+            rain: level(RAIN),
+            flood: level(FLOOD),
+            wild: level(WILD),
+            dome: level(DOME),
+            glow: level(GLOW),
+            shine: level(SHINE),
+            mist: level(MIST),
+            spray: left,
+            flash: if cut.is_some_and(|cut| secs > cut) {
+                0.0
+            } else {
+                strikes(secs).map_or(0.0, |(strike, since)| strike.power * flash(since))
+            },
+        }
+    }
+}
+
+/// A stroke of lightning: when, which way from the piece (radians, 0 to its right, a quarter
+/// turn behind it) and how far (in its own reaches), how bright, and whether it comes down to
+/// the water or stays in the clouds.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Strike {
+    at: f32,
+    way: f32,
+    far: f32,
+    power: f32,
+    lands: bool,
+}
+
+const STRIKES: [Strike; 4] = [
+    Strike {
+        at: 1.15,
+        way: 2.5,
+        far: 4.0,
+        power: 0.4,
+        lands: false,
+    },
+    Strike {
+        at: RISE_AT + 0.25,
+        way: 0.55,
+        far: 2.3,
+        power: 0.75,
+        lands: true,
+    },
+    Strike {
+        at: RISE_AT + 1.65,
+        way: 2.7,
+        far: 2.5,
+        power: 0.6,
+        lands: true,
+    },
+    // As it wakes, right behind it.
+    Strike {
+        at: WAKES,
+        way: 1.45,
+        far: 1.25,
+        power: 1.0,
+        lands: true,
+    },
+];
+
+/// How long a stroke is seen, and when in that it flares again.
+const STROKE: f32 = 0.5;
+const AGAIN: f32 = 0.16;
+
+/// How bright a stroke is `since` it struck: a flash, and a second as it strikes again.
+fn flash(since: f32) -> f32 {
+    if !(0.0..STROKE).contains(&since) {
+        return 0.0;
+    }
+    let first = (-since * 26.0).exp();
+    let second = if since < AGAIN {
+        0.0
+    } else {
+        0.8 * (-(since - AGAIN) * 11.0).exp()
+    };
+    first.max(second) * (1.0 - smooth(STROKE - 0.12, STROKE, since))
+}
+
+/// The stroke seen at a moment, and how long since it struck.
+fn strikes(secs: f32) -> Option<(&'static Strike, f32)> {
+    STRIKES
+        .iter()
+        .map(|s| (s, secs - s.at))
+        .find(|(_, since)| (0.0..STROKE).contains(since))
+}
+
+// --- What ------------------------------------------------------------------------------------
+
+/// A piece being raised out of a sea: spawned on the board's root where the piece is to stand
+/// (its `Transform`, on the surface), and gone once the storm has passed.
+#[derive(Component, Debug, Clone)]
+pub struct Rising {
+    /// The position it rises on, whose polygons flood; a round patch where the board draws
+    /// none.
+    pub cell: String,
+    /// How far the piece reaches from its middle, and how tall it is, as drawn (metres).
+    pub reach: f32,
+    pub tall: f32,
+    pub look: SeaLook,
+    /// The moves played when it began: another cuts it short.
+    pub seq: u64,
+    pub secs: f32,
+    pub cut: Option<f32>,
+    /// How many of its sounds have been played (`Rising::sounds`).
+    told: usize,
+}
+
+impl Rising {
+    pub fn new(cell: String, reach: f32, tall: f32, look: SeaLook, seq: u64) -> Rising {
+        Rising {
+            cell,
+            reach,
+            tall,
+            look,
+            seq,
+            secs: 0.0,
+            cut: None,
+            told: 0,
+        }
+    }
+
+    /// Its look's sounds, each when it is played.
+    fn sounds(&self) -> [(f32, Option<&String>); 4] {
+        let s = &self.look.sounds;
+        [
+            (0.0, s.gathers.as_ref()),
+            (RISE_AT, s.rises.as_ref()),
+            (WAKES, s.wakes.as_ref()),
+            (EBBS, s.ebbs.as_ref()),
+        ]
+    }
+
+    fn levels(&self) -> Levels {
+        Levels::at(self.secs, self.cut)
+    }
+
+    /// Whether what rises is still to wake: what is worth waiting for is still to come.
+    pub fn sleeps(&self) -> bool {
+        self.cut.is_none() && self.secs < HOLDS
+    }
+
+    /// Whether the scene is still to be looked at: until the sea is well on its way out.
+    pub fn plays(&self) -> bool {
+        self.cut.is_none() && self.secs < EBBS + 0.9
+    }
+
+    /// Where the scene is best seen from, for a camera carried to what others play
+    /// (`follow.rs`): low, so that what rises stands against the storm, from the side `yaw`
+    /// looks from, `foot` being where it stands.
+    pub fn seen_from(&self, foot: Vec3, yaw: f32) -> OrbitCamera {
+        OrbitCamera {
+            focus: foot + Vec3::Y * self.tall * 0.95,
+            radius: (self.tall * 3.1)
+                .max(self.reach * 4.6)
+                .clamp(OrbitCamera::MIN_RADIUS, 1.2),
+            yaw,
+            pitch: 0.21,
+        }
+    }
+
+    fn over(&self) -> bool {
+        self.secs >= self.cut.map_or(LENGTH, |cut| (cut + CUT).min(LENGTH))
+    }
+}
+
+/// How high the still water stands for a piece so tall in an area so deep (`Field::deepest`): to
+/// its ankles, and no steeper at the outline than water can stand.
+fn stands(tall: f32, deepest: f32) -> f32 {
+    (tall * 0.11).min(deepest * 0.4).clamp(0.002, 0.012)
+}
+
+// --- Materials -------------------------------------------------------------------------------
+
+/// The water's material.
+pub type SeaMaterial = ExtendedMaterial<StandardMaterial, Sea>;
+
+/// What it adds to a `StandardMaterial` (`sea.wesl` says what each means).
+#[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
+pub struct Sea {
+    #[uniform(100)]
+    pub water: Water,
+    #[texture(101)]
+    #[sampler(102)]
+    pub field: Handle<Image>,
+    #[texture(103, dimension = "3d")]
+    #[sampler(104)]
+    pub noise: Handle<Image>,
+}
+
+#[derive(ShaderType, Reflect, Debug, Clone, Copy, PartialEq)]
+pub struct Water {
+    pub level: Vec4,
+    pub size: Vec4,
+    pub deep: Vec4,
+    pub glow: Vec4,
+}
+
+impl MaterialExtension for Sea {
+    fn vertex_shader() -> ShaderRef {
+        ShaderRef::Path(crate::assets::path(SEA_SHADER).into())
+    }
+
+    fn fragment_shader() -> ShaderRef {
+        ShaderRef::Path(crate::assets::path(SEA_SHADER).into())
+    }
+
+    // It is moved in the vertex shader, which a prepass of Bevy's own would not know.
+    fn enable_prepass() -> bool {
+        false
+    }
+
+    fn enable_shadows() -> bool {
+        false
+    }
+}
+
+/// The clouds' material.
+#[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
+pub struct CloudsMaterial {
+    #[uniform(0)]
+    pub clouds: Clouds,
+    #[texture(1, dimension = "3d")]
+    #[sampler(2)]
+    pub noise: Handle<Image>,
+}
+
+#[derive(ShaderType, Debug, Clone, Copy, PartialEq)]
+pub struct Clouds {
+    pub foot: Vec4,
+    pub spread: Vec4,
+    pub deck: Vec4,
+    pub keeps: Vec4,
+    pub flash: Vec4,
+    pub light: Vec4,
+}
+
+impl Material for CloudsMaterial {
+    fn fragment_shader() -> ShaderRef {
+        ShaderRef::Path(crate::assets::path(CLOUDS_SHADER).into())
+    }
+
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Premultiplied
+    }
+
+    fn enable_prepass() -> bool {
+        false
+    }
+
+    fn enable_shadows() -> bool {
+        false
+    }
+
+    fn depth_bias(&self) -> f32 {
+        // The curtain hangs behind the clouds, whichever of the two boxes lies nearer.
+        -self.clouds.light.w
+    }
+
+    fn specialize(
+        _pipeline: &MaterialPipeline,
+        descriptor: &mut RenderPipelineDescriptor,
+        _layout: &MeshVertexBufferLayoutRef,
+        _key: MaterialPipelineKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        // The box's far sides, which are seen from inside it too.
+        descriptor.primitive.cull_mode = Some(Face::Front);
+        Ok(())
+    }
+}
+
+/// The material of the rain, the spray and the mist.
+#[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
+pub struct StormMaterial {
+    #[uniform(0)]
+    pub storm: Storm,
+}
+
+#[derive(ShaderType, Debug, Clone, Copy, PartialEq)]
+pub struct Storm {
+    pub now: Vec4,
+    pub falls: Vec4,
+    pub middle: Vec4,
+    pub rises: Vec4,
+    pub light: Vec4,
+}
+
+impl Material for StormMaterial {
+    fn vertex_shader() -> ShaderRef {
+        ShaderRef::Path(crate::assets::path(STORM_SHADER).into())
+    }
+
+    fn fragment_shader() -> ShaderRef {
+        ShaderRef::Path(crate::assets::path(STORM_SHADER).into())
+    }
+
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Premultiplied
+    }
+
+    fn enable_prepass() -> bool {
+        false
+    }
+
+    fn enable_shadows() -> bool {
+        false
+    }
+
+    fn specialize(
+        _pipeline: &MaterialPipeline,
+        descriptor: &mut RenderPipelineDescriptor,
+        _layout: &MeshVertexBufferLayoutRef,
+        _key: MaterialPipelineKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        descriptor.primitive.cull_mode = None;
+        Ok(())
+    }
+}
+
+// --- Shapes ----------------------------------------------------------------------------------
+
+/// A number from 0 to 1 of a whole number's own, the same every time.
+fn chance(n: u32) -> f32 {
+    let mut x = n.wrapping_mul(0x9E37_79B9) ^ 0x5bd1_e995;
+    x ^= x >> 15;
+    x = x.wrapping_mul(0x85EB_CA6B);
+    x ^= x >> 13;
+    x = x.wrapping_mul(0xC2B2_AE35);
+    x ^= x >> 16;
+    (x & 0x00FF_FFFF) as f32 / 0x0100_0000 as f32
+}
+
+/// How many texels the noise has each way.
+const NOISE: usize = 48;
+
+/// Clouds of noise in a cube that goes on into itself on every side: four octaves, from four
+/// blobs across, stretched to go from 0 to 255.
+fn noise(side: usize) -> Vec<u8> {
+    let mut sum = vec![0.0f32; side * side * side];
+    let mut strength = 1.0;
+    for octave in 0..4u32 {
+        let cells = 4usize << octave;
+        let corner = |x: usize, y: usize, z: usize| {
+            let n = (x % cells) + cells * ((y % cells) + cells * (z % cells));
+            chance(n as u32 + 100_003 * octave)
+        };
+        // Where each texel lies among the cells, the same each way.
+        let along: Vec<(usize, f32)> = (0..side)
+            .map(|i| {
+                let at = (i as f32 + 0.5) * cells as f32 / side as f32;
+                let f = at.fract();
+                (at as usize, f * f * (3.0 - 2.0 * f))
+            })
+            .collect();
+        for (iz, &(z, fz)) in along.iter().enumerate() {
+            for (iy, &(y, fy)) in along.iter().enumerate() {
+                for (ix, &(x, fx)) in along.iter().enumerate() {
+                    let row = |y: usize, z: usize| {
+                        corner(x, y, z) * (1.0 - fx) + corner(x + 1, y, z) * fx
+                    };
+                    let sheet = |z: usize| row(y, z) * (1.0 - fy) + row(y + 1, z) * fy;
+                    sum[ix + side * (iy + side * iz)] +=
+                        strength * (sheet(z) * (1.0 - fz) + sheet(z + 1) * fz);
+                }
+            }
+        }
+        strength *= 0.5;
+    }
+    let (lo, hi) = sum
+        .iter()
+        .fold((f32::MAX, f32::MIN), |(lo, hi), v| (lo.min(*v), hi.max(*v)));
+    sum.iter()
+        .map(|v| ((v - lo) / (hi - lo) * 255.0).round() as u8)
+        .collect()
+}
+
+fn noise_image() -> Image {
+    let mut image = Image::new(
+        Extent3d {
+            width: NOISE as u32,
+            height: NOISE as u32,
+            depth_or_array_layers: NOISE as u32,
+        },
+        TextureDimension::D3,
+        noise(NOISE),
+        TextureFormat::R8Unorm,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+        address_mode_u: ImageAddressMode::Repeat,
+        address_mode_v: ImageAddressMode::Repeat,
+        address_mode_w: ImageAddressMode::Repeat,
+        mag_filter: ImageFilterMode::Linear,
+        min_filter: ImageFilterMode::Linear,
+        ..default()
+    });
+    image
+}
+
+/// How far apart the water's grid's points are, and the most of them either way.
+const GRID: f32 = 0.0022;
+const MOST_GRID: u32 = 140;
+
+/// The water's grid over a polygon (x, z from the piece's middle), facing up: its first texture
+/// coordinates where each point is, its second where that is on the polygon's field. Squares
+/// wholly outside the polygon are left out.
+fn grid(field: &crate::ice::Field) -> Mesh {
+    let span = Vec2::new(field.size[0] as f32, field.size[1] as f32) * field.texel;
+    let step = GRID.max(span.max_element() / MOST_GRID as f32);
+    let across = [
+        (span.x / step).ceil() as usize + 1,
+        (span.y / step).ceil() as usize + 1,
+    ];
+    let mut positions = Vec::with_capacity(across[0] * across[1]);
+    let mut fields = Vec::with_capacity(across[0] * across[1]);
+    for z in 0..across[1] {
+        for x in 0..across[0] {
+            let p = field.origin + (Vec2::new(x as f32, z as f32) * step).min(span);
+            positions.push(p);
+            fields.push(field.uv(p));
+        }
+    }
+    // Whether any of a square of the field is inside the polygon.
+    let wet = |x: usize, z: usize| {
+        let texel = |i: usize, n: u32| ((i as f32 * step / field.texel) as usize).min(n as usize);
+        let (x0, x1) = (texel(x, field.size[0]), texel(x + 1, field.size[0] - 1));
+        let (z0, z1) = (texel(z, field.size[1]), texel(z + 1, field.size[1] - 1));
+        (z0..=z1).any(|row| {
+            (x0..=x1).any(|col| {
+                field
+                    .texels
+                    .get(row * field.size[0] as usize + col)
+                    .is_some_and(|d| *d > 0)
+            })
+        })
+    };
+    let mut indices = Vec::new();
+    for z in 0..across[1] - 1 {
+        for x in 0..across[0] - 1 {
+            if wet(x, z) {
+                let a = (z * across[0] + x) as u32;
+                let (b, c, d) = (a + 1, a + across[0] as u32, a + across[0] as u32 + 1);
+                indices.extend([a, c, b, b, c, d]);
+            }
+        }
+    }
+    Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::RENDER_WORLD,
+    )
+    .with_inserted_attribute(
+        Mesh::ATTRIBUTE_POSITION,
+        positions
+            .iter()
+            .map(|p| [p.x, 0.0, p.y])
+            .collect::<Vec<_>>(),
+    )
+    .with_inserted_attribute(
+        Mesh::ATTRIBUTE_NORMAL,
+        vec![[0.0, 1.0, 0.0]; positions.len()],
+    )
+    .with_inserted_attribute(
+        Mesh::ATTRIBUTE_UV_0,
+        positions.iter().map(|p| p.to_array()).collect::<Vec<_>>(),
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_UV_1, fields)
+    .with_inserted_indices(Indices::U32(indices))
+}
+
+/// How many quads there are of each kind of thing that falls and flies, in the order of
+/// `storm.wesl`'s kinds: rain, where it lands, spray, water running off, drops flung, mist.
+const DROPS: [u32; 6] = [2600, 700, 620, 260, 420, 34];
+
+/// Their mesh: each quad's four corners alike but for which corner each is, with four numbers of
+/// the quad's own, from which the shader places it.
+fn drops() -> Mesh {
+    let count: u32 = DROPS.iter().sum();
+    let mut own = Vec::with_capacity(4 * count as usize);
+    let mut corners = Vec::with_capacity(own.capacity());
+    let mut kinds = Vec::with_capacity(own.capacity());
+    let mut indices = Vec::with_capacity(6 * count as usize);
+    let mut n = 0;
+    for (kind, many) in DROPS.iter().enumerate() {
+        for _ in 0..*many {
+            let numbers = [0, 1, 2].map(|i| chance(4 * n + i));
+            let first = 4 * n;
+            for corner in [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]] {
+                own.push(numbers);
+                corners.push(corner);
+                kinds.push([kind as f32, chance(4 * n + 3)]);
+            }
+            indices.extend([0, 1, 2, 0, 2, 3].map(|i| first + i));
+            n += 1;
+        }
+    }
+    Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::RENDER_WORLD,
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, own)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, corners)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_UV_1, kinds)
+    .with_inserted_indices(Indices::U32(indices))
+}
+
+/// The crooked line a stroke of lightning takes from `from` down to `to`, halved `HALVINGS`
+/// times, each middle thrown aside by a share of what it halves.
+fn crooked(from: Vec3, to: Vec3, seed: u32) -> Vec<Vec3> {
+    const HALVINGS: u32 = 5;
+    let mut line = vec![from, to];
+    for turn in 0..HALVINGS {
+        let mut finer = Vec::with_capacity(line.len() * 2);
+        for (i, pair) in line.windows(2).enumerate() {
+            let aside = pair[0].distance(pair[1]) * 0.24;
+            let n = seed.wrapping_mul(1009) + 97 * turn + 3 * i as u32;
+            let by = Vec3::new(
+                chance(n) - 0.5,
+                (chance(n + 1) - 0.5) * 0.4,
+                chance(n + 2) - 0.5,
+            );
+            finer.push(pair[0]);
+            finer.push((pair[0] + pair[1]) / 2.0 + by * 2.0 * aside);
+        }
+        finer.push(to);
+        line = finer;
+    }
+    line
+}
+
+/// A stroke of lightning from `from` down to `to` as a mesh: its channel, and three that fork
+/// off it and end in the air, each a thread of three sides that thins to its end.
+fn bolt(from: Vec3, to: Vec3, thick: f32, seed: u32) -> Mesh {
+    let main = crooked(from, to, seed);
+    let mut threads = vec![(main.clone(), thick, thick * 0.55)];
+    for fork in 0..3u32 {
+        let n = seed.wrapping_mul(31) + 7 * fork;
+        let at = main[(main.len() as f32 * (0.2 + 0.2 * fork as f32 + 0.1 * chance(n))) as usize];
+        let turn = chance(n + 1) * TAU;
+        let long = from.distance(to) * (0.22 + 0.16 * chance(n + 2));
+        let end = at + Vec3::new(turn.cos() * 0.7, -0.75, turn.sin() * 0.7) * long;
+        threads.push((crooked(at, end, n + 3), thick * 0.5, 0.0));
+    }
+    let mut positions: Vec<[f32; 3]> = Vec::new();
+    let mut indices: Vec<u32> = Vec::new();
+    for (line, first, last) in threads {
+        let start = positions.len() as u32;
+        for (i, p) in line.iter().enumerate() {
+            let r = first + (last - first) * i as f32 / (line.len() - 1) as f32;
+            positions.extend((0..3).map(|side| {
+                let a = side as f32 * TAU / 3.0;
+                (*p + Vec3::new(a.cos(), 0.0, a.sin()) * r).to_array()
+            }));
+        }
+        for i in 0..line.len() as u32 - 1 {
+            for side in 0..3 {
+                let next = (side + 1) % 3;
+                let [a, b] = [side, next].map(|s| start + 3 * i + s);
+                indices.extend([a, b, a + 3, b, b + 3, a + 3]);
+            }
+        }
+    }
+    let up = vec![[0.0, 1.0, 0.0]; positions.len()];
+    Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::RENDER_WORLD,
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, up)
+    .with_inserted_indices(Indices::U32(indices))
+}
+
+// --- The scene ---------------------------------------------------------------------------------
+
+/// How far the storm reaches beyond the board, and how high over it the clouds hang: well over
+/// the piece, and never lower than this.
+const BEYOND: f32 = 0.16;
+const DECK_LEAST: f32 = 0.11;
+const DECK_THICK: f32 = 0.13;
+/// How much of the board the clouds may hide at most.
+const VEIL: f32 = 0.36;
+/// The clouds' color where light falls on them, the rain's, the water's where a look gives none
+/// and the light from under it (linear).
+const CLOUD: Vec3 = Vec3::new(0.115, 0.13, 0.15);
+const RAIN_LIGHT: Vec3 = Vec3::new(0.62, 0.72, 0.80);
+const DEEP: [f32; 3] = [0.03, 0.23, 0.26];
+const UNDER: [f32; 3] = [0.25, 0.95, 0.62];
+/// The lightning's own light, brighter than white: it blooms where the camera blooms.
+const BOLT: LinearRgba = LinearRgba::new(5.0, 6.6, 9.0, 1.0);
+/// How bright the sea's own light is on the piece at its brightest, from each of so many places
+/// round it, against the environment's own light on the table.
+const SHINES: f32 = 0.10;
+const SHINE_FROM: usize = 3;
+/// A stroke of lightning's size while it is not seen: too small to be, but drawn, so that what it
+/// is drawn with is ready as it strikes.
+const UNSEEN: f32 = 1e-4;
+
+/// What every storm is drawn with, made as the client starts.
+#[derive(Resource)]
+struct Shared {
+    noise: Handle<Image>,
+    drops: Handle<Mesh>,
+}
+
+/// A part of a storm, under its `Rising`: the water over one polygon (how deep the still water
+/// stands there), the clouds or the curtain of rain beyond the board, all that falls and flies, a
+/// stroke of lightning, or one of the lamps that are the sea's light on the piece, with its
+/// intensity at its brightest.
+#[derive(Component, Debug, Clone)]
+enum Part {
+    Water(Handle<SeaMaterial>),
+    Clouds(Handle<CloudsMaterial>),
+    Drops(Handle<StormMaterial>),
+    Bolt(usize),
+    Lamp(f32),
+}
+
+/// How the storm's box lies about the piece's foot: its middle (x, z) from there, half its size,
+/// how high its underside and its top are, and half the board's size.
+#[derive(Component, Debug, Clone, Copy, PartialEq)]
+struct Spread {
+    middle: Vec2,
+    half: Vec2,
+    deck: (f32, f32),
+    board: Vec2,
+}
+
+impl Spread {
+    /// Over a board of this outline (on the table), for a piece so tall at `foot`.
+    fn over(outline: &[Vec2], foot: Vec2, tall: f32) -> Spread {
+        let (lo, hi) = outline
+            .iter()
+            .fold((foot - 0.1, foot + 0.1), |(lo, hi), p| {
+                (lo.min(*p), hi.max(*p))
+            });
+        let board = (hi - lo) / 2.0;
+        let base = DECK_LEAST.max(tall * 1.5);
+        Spread {
+            middle: (lo + hi) / 2.0 - foot,
+            half: board + BEYOND,
+            deck: (base, base + DECK_THICK),
+            board,
+        }
+    }
+
+    /// Where a stroke comes down from and to, from the piece's foot.
+    fn stroke(&self, strike: &Strike, reach: f32, water: f32) -> (Vec3, Vec3) {
+        let way = Vec2::new(strike.way.cos(), -strike.way.sin());
+        let far = way * reach * strike.far;
+        let to = Vec3::new(far.x, water, far.y);
+        let from = Vec3::new(far.x * 1.12, self.deck.0 + 0.03, far.y * 1.12 - 0.02);
+        (from, if strike.lands { to } else { from })
+    }
+}
+
+fn make_shared(
+    mut commands: Commands,
+    mut images: ResMut<Assets<Image>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+) {
+    commands.insert_resource(Shared {
+        noise: images.add(noise_image()),
+        drops: meshes.add(drops()),
+    });
+}
+
+fn linear(srgb: [f32; 3]) -> Vec3 {
+    let c = Color::srgb(srgb[0], srgb[1], srgb[2]).to_linear();
+    Vec3::new(c.red, c.green, c.blue)
+}
+
+/// What the storm's parts are made with, as one system parameter.
+#[derive(bevy::ecs::system::SystemParam)]
+struct Makers<'w> {
+    meshes: ResMut<'w, Assets<Mesh>>,
+    images: ResMut<'w, Assets<Image>>,
+    plain: ResMut<'w, Assets<StandardMaterial>>,
+    seas: ResMut<'w, Assets<SeaMaterial>>,
+    clouds: ResMut<'w, Assets<CloudsMaterial>>,
+    storms: ResMut<'w, Assets<StormMaterial>>,
+}
+
+/// Gives a storm just begun its parts, nothing of them to be seen yet, so that what they are
+/// drawn with is ready when they are.
+fn gather(
+    mut commands: Commands,
+    shared: Option<Res<Shared>>,
+    makers: Option<Makers>,
+    outline: Res<BoardOutline>,
+    begun: Query<(Entity, &Rising, &Transform, &ChildOf), Added<Rising>>,
+    areas: Query<(&Spot, &Outline, &Transform, &ChildOf)>,
+    (rooms, room): (Option<Res<Environments>>, Option<Res<Chosen>>),
+) {
+    let (Some(shared), Some(mut makers)) = (shared, makers) else {
+        return;
+    };
+    for (entity, rising, foot, parent) in &begun {
+        let middle = foot.translation.xz();
+        let spread = Spread::over(&outline.0, middle, rising.tall);
+        commands.entity(entity).insert(spread);
+        let mut polygons: Vec<Vec<Vec2>> = areas
+            .iter()
+            .filter(|(spot, outline, _, of)| {
+                spot.0 == rising.cell && outline.trace == Trace::Area && of.0 == parent.0
+            })
+            .map(|(_, outline, at, _)| {
+                let by = at.translation.xz() - middle;
+                outline.corners.iter().map(|p| *p + by).collect()
+            })
+            .collect();
+        if polygons.is_empty() {
+            polygons.push(crate::portal::round(rising.reach * 2.2));
+        }
+        let unseen = (NotShadowCaster, NoFrustumCulling, Pickable::IGNORE);
+        let mut water = 0.0f32;
+        for polygon in &polygons {
+            let field = crate::ice::field(polygon);
+            let still = stands(rising.tall, field.deepest);
+            water = water.max(still);
+            let farthest = polygon.iter().map(|p| p.length()).fold(0.0, f32::max);
+            let deep = linear(rising.look.water.unwrap_or(DEEP));
+            let glow = linear(rising.look.glow.unwrap_or(UNDER));
+            let material = makers.seas.add(SeaMaterial {
+                base: StandardMaterial {
+                    base_color: Color::WHITE,
+                    alpha_mode: AlphaMode::Blend,
+                    reflectance: 0.5,
+                    ..default()
+                },
+                extension: Sea {
+                    water: Water {
+                        level: Vec4::ZERO,
+                        size: Vec4::new(field.deepest, farthest, rising.reach, still),
+                        deep: deep.extend(0.0),
+                        glow: glow.extend(0.0),
+                    },
+                    field: makers.images.add(crate::ice::field_image(&field)),
+                    noise: shared.noise.clone(),
+                },
+            });
+            commands.spawn((
+                Name::new(format!("Sea {}", rising.cell)),
+                Part::Water(material.clone()),
+                Mesh3d(makers.meshes.add(grid(&field))),
+                MeshMaterial3d(material),
+                Transform::default(),
+                unseen.clone(),
+                ChildOf(entity),
+            ));
+        }
+        let clouds = CloudsMaterial {
+            clouds: Clouds {
+                foot: Vec4::ZERO,
+                spread: Vec4::new(
+                    spread.middle.x,
+                    spread.middle.y,
+                    spread.half.x,
+                    spread.half.y,
+                ),
+                deck: Vec4::new(spread.deck.0, spread.deck.1, 0.0, VEIL),
+                keeps: Vec4::new(rising.reach, rising.tall, spread.board.x, spread.board.y),
+                flash: Vec4::ZERO,
+                light: CLOUD.extend(0.0),
+            },
+            noise: shared.noise.clone(),
+        };
+        let mut curtain = clouds.clone();
+        curtain.clouds.light.w = 1.0;
+        let (clouds, curtain) = (makers.clouds.add(clouds), makers.clouds.add(curtain));
+        let (base, top) = spread.deck;
+        commands.spawn((
+            Name::new("Curtain of rain"),
+            Part::Clouds(curtain.clone()),
+            Mesh3d(
+                makers
+                    .meshes
+                    .add(Cuboid::new(2.0 * spread.half.x, top, 2.0 * spread.half.y)),
+            ),
+            MeshMaterial3d(curtain),
+            Transform::from_xyz(spread.middle.x, top / 2.0, spread.middle.y),
+            unseen.clone(),
+            ChildOf(entity),
+        ));
+        commands.spawn((
+            Name::new("Storm clouds"),
+            Part::Clouds(clouds.clone()),
+            Mesh3d(makers.meshes.add(Cuboid::new(
+                2.0 * spread.half.x,
+                top - base,
+                2.0 * spread.half.y,
+            ))),
+            MeshMaterial3d(clouds),
+            Transform::from_xyz(spread.middle.x, (base + top) / 2.0, spread.middle.y),
+            unseen.clone(),
+            ChildOf(entity),
+        ));
+        let storm = makers.storms.add(StormMaterial {
+            storm: Storm {
+                now: Vec4::ZERO,
+                falls: Vec4::new(spread.half.x, spread.half.y, base + 0.03, 0.05),
+                middle: Vec4::new(spread.middle.x, spread.middle.y, rising.reach, rising.tall),
+                rises: Vec4::new(water, RISE_AT, RISE_AT + RISE, WAKES),
+                light: RAIN_LIGHT.extend(1.0),
+            },
+        });
+        commands.spawn((
+            Name::new("Rain"),
+            Part::Drops(storm.clone()),
+            Mesh3d(shared.drops.clone()),
+            MeshMaterial3d(storm),
+            Transform::default(),
+            unseen.clone(),
+            ChildOf(entity),
+        ));
+        let bright = makers.plain.add(StandardMaterial {
+            base_color: BOLT.into(),
+            unlit: true,
+            fog_enabled: false,
+            cull_mode: None,
+            alpha_mode: AlphaMode::Add,
+            ..default()
+        });
+        for (i, strike) in STRIKES.iter().enumerate().filter(|(_, s)| s.lands) {
+            let (from, to) = spread.stroke(strike, rising.reach, water);
+            let thick = 0.0007 + 0.0006 * strike.power;
+            commands.spawn((
+                Name::new("Lightning"),
+                Part::Bolt(i),
+                Mesh3d(makers.meshes.add(bolt(from, to, thick, i as u32 + 1))),
+                MeshMaterial3d(bright.clone()),
+                Transform::from_scale(Vec3::splat(UNSEEN)),
+                unseen.clone(),
+                ChildOf(entity),
+            ));
+        }
+        // The sea's light, from low round the piece. A lamp of so many lumens gives so many
+        // lux at a distance: 1 / 4π of them over its square.
+        let lux = rooms
+            .as_ref()
+            .zip(room.as_ref())
+            .and_then(|(all, one)| all.chosen(one))
+            .map_or(0.0, |room| room.key_light().illuminance);
+        let away = (rising.reach * 2.0).max(rising.tall * 0.6);
+        let color = rising.look.glow.unwrap_or(UNDER);
+        for i in 0..SHINE_FROM {
+            let way = TAU * (i as f32 + 0.75) / SHINE_FROM as f32;
+            commands.spawn((
+                Name::new("The sea's light"),
+                Part::Lamp(lux * SHINES * 2.0 * TAU * away * away),
+                PointLight {
+                    color: Color::srgb(color[0], color[1], color[2]),
+                    intensity: 0.0,
+                    range: away * 3.0,
+                    ..default()
+                },
+                Transform::from_xyz(
+                    way.cos() * away,
+                    water + rising.tall * 0.06,
+                    -way.sin() * away,
+                ),
+                ChildOf(entity),
+            ));
+        }
+    }
+}
+
+/// Goes on with each storm: how far it is, its sounds as they fall due, the room's light, and the
+/// next move held back until the piece has woken; and takes it away once it is over.
+#[allow(clippy::too_many_arguments)]
+fn pass(
+    mut commands: Commands,
+    time: Res<Time>,
+    watch: Res<WatchStatus>,
+    pace: Option<Res<MovePace>>,
+    paced: Option<ResMut<Paced>>,
+    weather: Option<ResMut<Weather>>,
+    mut storms: Query<(Entity, &mut Rising, Option<&Spread>)>,
+    (mut sounds, mut hushed): (MessageWriter<Own>, MessageWriter<Hush>),
+) {
+    let seq = watch.table.as_ref().map(|t| t.state.move_seq);
+    let mut now = Weather::default();
+    let mut left: f32 = 0.0;
+    for (entity, mut rising, spread) in &mut storms {
+        rising.secs += time.delta_secs();
+        if rising.cut.is_none() && Some(rising.seq) != seq && rising.secs < EBBS {
+            rising.cut = Some(rising.secs);
+            for file in rising.look.sounds.files() {
+                hushed.write(Hush(file.clone()));
+            }
+        }
+        if rising.over() {
+            commands.entity(entity).despawn();
+            continue;
+        }
+        let due: Vec<(f32, Option<String>)> = rising
+            .sounds()
+            .into_iter()
+            .map(|(at, file)| (at, file.cloned()))
+            .collect();
+        while rising.cut.is_none()
+            && let Some((at, file)) = due.get(rising.told)
+            && *at <= rising.secs
+        {
+            if let Some(file) = file {
+                sounds.write(Own(file.clone()));
+            }
+            rising.told += 1;
+        }
+        if rising.cut.is_none() {
+            left = left.max(HOLDS - rising.secs);
+        }
+        let levels = rising.levels();
+        now.dark = now.dark.max(levels.dark);
+        if levels.flash > now.flash
+            && let Some((strike, _)) = strikes(rising.secs)
+        {
+            now.flash = levels.flash;
+            if let Some(spread) = spread {
+                now.from = spread.stroke(strike, rising.reach, 0.0).0;
+            }
+        }
+    }
+    if let Some(mut weather) = weather {
+        weather.set_if_neq(now);
+    }
+    // Moves shown at once wait for nothing.
+    if left > 0.0
+        && pace.map_or(Pace::Normal, |p| p.0) != Pace::Off
+        && let Some(mut paced) = paced
+    {
+        paced.hold(left);
+    }
+}
+
+/// Draws each storm as it is now.
+#[allow(clippy::type_complexity)]
+fn draw(
+    makers: Option<Makers>,
+    storms: Query<(&Rising, &Spread, &GlobalTransform)>,
+    mut parts: Query<(&Part, &ChildOf, &mut Transform, Option<&mut PointLight>)>,
+) {
+    let Some(mut makers) = makers else {
+        return;
+    };
+    for (part, of, mut at, lamp) in &mut parts {
+        let Ok((rising, spread, foot)) = storms.get(of.0) else {
+            continue;
+        };
+        let levels = rising.levels();
+        let stroke = strikes(rising.secs).filter(|_| levels.flash > 0.0);
+        match part {
+            Part::Water(handle) => {
+                if let Some(mut m) = makers.seas.get_mut(handle) {
+                    let water = &mut m.extension.water;
+                    water.level = Vec4::new(levels.flood, levels.wild, levels.dome, rising.secs);
+                    water.deep.w = levels.glow;
+                    water.glow.w = levels.flash;
+                }
+            }
+            Part::Clouds(handle) => {
+                if let Some(mut m) = makers.clouds.get_mut(handle) {
+                    let clouds = &mut m.clouds;
+                    clouds.foot = foot.translation().extend(rising.secs);
+                    clouds.deck.z = levels.clouds;
+                    clouds.flash = stroke.map_or(Vec4::ZERO, |(strike, _)| {
+                        let from = spread.stroke(strike, rising.reach, 0.0).0;
+                        from.extend(levels.flash * 2.4)
+                    });
+                }
+            }
+            Part::Drops(handle) => {
+                if let Some(mut m) = makers.storms.get_mut(handle) {
+                    let storm = &mut m.storm;
+                    storm.now = Vec4::new(rising.secs, levels.rain, levels.mist, levels.flash);
+                    storm.light.w = levels.spray;
+                }
+            }
+            Part::Bolt(i) => {
+                let struck = stroke.is_some_and(|(strike, _)| *strike == STRIKES[*i]);
+                let size = if struck && levels.flash > 0.12 {
+                    1.0
+                } else {
+                    UNSEEN
+                };
+                at.set_if_neq(Transform::from_scale(Vec3::splat(size)));
+            }
+            Part::Lamp(lumens) => {
+                if let Some(mut lamp) = lamp {
+                    // Never quite steady: it comes up through moving water.
+                    let wavers = 1.0 + 0.12 * (rising.secs * 9.0).sin();
+                    lamp.intensity = lumens * levels.shine * wavers;
+                }
+            }
+        }
+    }
+}
+
+pub struct SeaPlugin;
+
+impl Plugin for SeaPlugin {
+    fn build(&self, app: &mut App) {
+        let files = app.world_mut().resource_mut::<EmbeddedAssetRegistry>();
+        for (path, shader) in [
+            (SEA_SHADER, include_bytes!("sea/sea.wesl").as_slice()),
+            (CLOUDS_SHADER, include_bytes!("sea/clouds.wesl").as_slice()),
+            (STORM_SHADER, include_bytes!("sea/storm.wesl").as_slice()),
+        ] {
+            files.insert_asset(
+                std::path::PathBuf::new(),
+                std::path::Path::new(path),
+                shader,
+            );
+        }
+        app.add_plugins((
+            MaterialPlugin::<SeaMaterial>::default(),
+            MaterialPlugin::<CloudsMaterial>::default(),
+            MaterialPlugin::<StormMaterial>::default(),
+        ))
+        .add_systems(Startup, make_shared)
+        .add_plugins(SeaSystems);
+    }
+}
+
+/// The systems alone, without the shaders and their materials' renderer: what a test with no
+/// window adds.
+pub struct SeaSystems;
+
+impl Plugin for SeaSystems {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<Weather>()
+            .init_resource::<BoardOutline>()
+            .add_message::<Own>()
+            .add_message::<Hush>()
+            .add_systems(Update, (gather, pass, draw).chain());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::mesh::VertexAttributeValues;
+
+    /// Every moment of a storm, a hundredth of a second apart.
+    fn moments() -> impl Iterator<Item = f32> {
+        (0..=(LENGTH * 100.0) as u32).map(|i| i as f32 / 100.0)
+    }
+
+    #[test]
+    fn a_storm_gathers_floods_wakes_what_rises_and_leaves_nothing() {
+        assert_eq!(
+            Levels::at(0.0, None),
+            Levels {
+                spray: 1.0,
+                ..default()
+            }
+        );
+        assert_eq!(
+            Levels::at(LENGTH, None),
+            Levels {
+                spray: 1.0,
+                ..default()
+            }
+        );
+        // The storm comes before the sea, and the sea covers the area before the piece breaks
+        // it.
+        let first = |of: fn(&Levels) -> f32| {
+            moments()
+                .find(|t| of(&Levels::at(*t, None)) > 0.05)
+                .unwrap()
+        };
+        assert!(first(|l| l.clouds) < first(|l| l.rain));
+        assert!(first(|l| l.rain) < first(|l| l.flood));
+        assert!(first(|l| l.flood) < RISE_AT);
+        assert!(Levels::at(RISE_AT + 0.1, None).flood > 0.99);
+        // All of it is there as the piece wakes.
+        let woken = Levels::at(WAKES, None);
+        assert!(woken.clouds == 1.0 && woken.dark == 1.0 && woken.rain == 1.0);
+        assert!(woken.flood == 1.0 && woken.flash == 1.0);
+        // The sea is gone before the light is back.
+        let gone = moments()
+            .filter(|t| *t > WAKES)
+            .find(|t| Levels::at(*t, None).flood == 0.0)
+            .unwrap();
+        assert!(Levels::at(gone, None).dark > 0.0, "{gone}");
+    }
+
+    #[test]
+    fn a_storm_cut_short_fades_from_where_it_was() {
+        let cut = 3.0;
+        let (before, at) = (Levels::at(cut, None), Levels::at(cut, Some(cut)));
+        assert_eq!((before.flood, before.dark), (at.flood, at.dark));
+        let mut last = at;
+        for i in 1..=20 {
+            let now = Levels::at(cut + CUT * i as f32 / 20.0, Some(cut));
+            assert!(now.flood <= last.flood && now.dark <= last.dark && now.flash == 0.0);
+            last = now;
+        }
+        assert_eq!(last, Levels::default());
+    }
+
+    #[test]
+    fn lightning_never_flashes_more_than_three_times_in_a_second() {
+        // Each time it grows brighter again is a flash.
+        let mut flashes = Vec::new();
+        let mut last = 0.0;
+        let mut rising = false;
+        for i in 0..(LENGTH * 1000.0) as u32 {
+            let t = i as f32 / 1000.0;
+            let now = Levels::at(t, None).flash;
+            if now > last && !rising {
+                flashes.push(t);
+            }
+            rising = now > last;
+            last = now;
+        }
+        assert_eq!(flashes.len(), 2 * STRIKES.len(), "{flashes:?}");
+        for from in &flashes {
+            let within = flashes
+                .iter()
+                .filter(|t| (*from..*from + 1.0).contains(*t))
+                .count();
+            assert!(within <= 3, "{within} from {from}");
+        }
+    }
+
+    #[test]
+    fn the_noise_goes_on_into_itself_and_uses_all_its_range() {
+        let side = 16;
+        let n = noise(side);
+        assert_eq!(n.len(), side * side * side);
+        assert_eq!((n.iter().min(), n.iter().max()), (Some(&0), Some(&255)));
+        // Across the seam texels differ no more than they do inside.
+        let at = |x: usize, y: usize, z: usize| n[x + side * (y + side * z)] as i32;
+        let (mut inside, mut seam) = (0, 0);
+        for y in 0..side {
+            for z in 0..side {
+                inside = inside.max((at(7, y, z) - at(8, y, z)).abs());
+                seam = seam.max((at(side - 1, y, z) - at(0, y, z)).abs());
+            }
+        }
+        assert!(seam <= inside * 2, "{seam} against {inside}");
+    }
+
+    #[test]
+    fn the_waters_grid_covers_its_area_and_little_else() {
+        // An L: its box is half empty.
+        let l = [
+            Vec2::new(0.0, 0.0),
+            Vec2::new(0.1, 0.0),
+            Vec2::new(0.1, 0.03),
+            Vec2::new(0.03, 0.03),
+            Vec2::new(0.03, 0.1),
+            Vec2::new(0.0, 0.1),
+        ];
+        let field = crate::ice::field(&l);
+        let mesh = grid(&field);
+        let Some(VertexAttributeValues::Float32x3(at)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+        else {
+            panic!("no positions");
+        };
+        let mut area = 0.0;
+        for t in mesh.indices().unwrap().iter().collect::<Vec<_>>().chunks(3) {
+            let [a, b, c] = [t[0], t[1], t[2]].map(|i| Vec3::from_array(at[i]));
+            let n = (b - a).cross(c - a);
+            assert!(n.y >= 0.0, "it faces up");
+            area += n.length() / 2.0;
+        }
+        let whole = 0.1 * 0.03 + 0.03 * 0.07;
+        assert!((whole..whole * 1.35).contains(&area), "{area} of {whole}");
+    }
+
+    #[test]
+    fn a_stroke_of_lightning_goes_from_the_clouds_to_the_water() {
+        let (from, to) = (Vec3::new(0.01, 0.3, -0.02), Vec3::new(0.0, 0.005, 0.0));
+        let line = crooked(from, to, 4);
+        assert_eq!((line[0], *line.last().unwrap()), (from, to));
+        assert_eq!(line.len(), 33);
+        assert!(
+            line.iter().any(|p| p.xz().distance(from.xz()) > 0.02),
+            "it is crooked"
+        );
+        assert_eq!(line, crooked(from, to, 4), "the same every time");
+        assert!(bolt(from, to, 0.001, 4).count_vertices() > 3 * line.len());
+    }
+
+    #[test]
+    fn the_storm_hangs_over_the_whole_board_and_clear_of_the_piece() {
+        let board = [Vec2::new(-0.4, -0.2), Vec2::new(0.4, 0.2)];
+        let foot = Vec2::new(0.3, 0.1);
+        let s = Spread::over(&board, foot, 0.14);
+        assert!(s.deck.0 > 0.14 * 1.4 && s.deck.1 > s.deck.0);
+        for corner in board {
+            let from = (corner - foot - s.middle).abs();
+            assert!(from.x < s.half.x && from.y < s.half.y);
+        }
+        // Water no deeper than an area takes, nor than the piece's ankles.
+        assert!(stands(0.12, 0.03) <= 0.012 && stands(0.12, 0.006) < 0.003);
+    }
+}

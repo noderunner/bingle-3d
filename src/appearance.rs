@@ -335,7 +335,8 @@ use crate::net::api::SeatDef;
 /// - 56: `[banner] turn` and `[banner.art] ok` (2026-12-21): a client that reads only 55 would
 ///   refuse the keys.
 /// - 57: a badge's `sounds` (2026-12-21): a client that reads only 56 would refuse the key.
-pub const FORMAT: u32 = 57;
+/// - 58: a piece's `sea` (2026-12-21): a client that reads only 57 would refuse the key.
+pub const FORMAT: u32 = 58;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -2682,6 +2683,59 @@ impl BadgeSounds {
     }
 }
 
+/// How the sea a piece rises out of looks and sounds (`PieceLook::sea`).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SeaLook {
+    /// The water's color and that of the light that comes up from under it, sRGB as a
+    /// material's `tint`; the client's own (a deep teal, a pale green) where not given.
+    pub water: Option<[f32; 3]>,
+    pub glow: Option<[f32; 3]>,
+    #[serde(default)]
+    pub sounds: SeaSounds,
+}
+
+/// The sounds of a piece rising out of a sea, each a file of the client's: as the storm gathers
+/// (the rain and the wind, as long as they last), as the piece starts to rise, as it wakes, and
+/// as the sea drains. One not given is silent.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SeaSounds {
+    pub gathers: Option<String>,
+    pub rises: Option<String>,
+    pub wakes: Option<String>,
+    pub ebbs: Option<String>,
+}
+
+impl SeaSounds {
+    /// The files it names.
+    pub fn files(&self) -> impl Iterator<Item = &String> {
+        [&self.gathers, &self.rises, &self.wakes, &self.ebbs]
+            .into_iter()
+            .flatten()
+    }
+}
+
+/// What is wrong with the sea a piece rises out of, if its look gives it one.
+fn sea_problems(piece: &PieceLook) -> Vec<String> {
+    let Some(sea) = &piece.sea else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    if piece.rises.is_empty() {
+        out.push("a sea, but no action it rises by".to_string());
+    }
+    for (what, color) in [("water", sea.water), ("glow", sea.glow)] {
+        if color.is_some_and(|c| c.iter().any(|v| !(0.0..=1.0).contains(v))) {
+            out.push(format!("sea: {what} is three numbers from 0 to 1"));
+        }
+    }
+    for file in sea.sounds.files().filter(|f| !assets::exists(f)) {
+        out.push(format!("sea: no sound {file}"));
+    }
+    out
+}
+
 /// The piece of a position that stands on the piece a badge there is drawn as (whoever holds
 /// the structure), and not among the position's others: which one is the game's to say, in
 /// its view.
@@ -3338,6 +3392,14 @@ pub struct PieceLook {
     /// portal opens where it arrives and it rises out of it, in place of being set down.
     #[serde(default)]
     pub rises: Vec<String>,
+    /// It rises out of a sea that floods its area under a storm (`sea.rs`), in place of the
+    /// portal, by the actions `rises` names: `{ water = [r, g, b], glow = [r, g, b],
+    /// sounds = { gathers = <file>, rises = <file>, wakes = <file>, ebbs = <file> } }`, all of
+    /// it to be left out. Its `rises` clip then plays for as long as the sea has it
+    /// (`sea::RISE` seconds being raised, and it wakes `sea::WAKES` - `sea::RISE_AT` in).
+    /// Format 58.
+    #[serde(default)]
+    pub sea: Option<SeaLook>,
     /// A dark line round it, as a comic or a cel inks one, drawn by the client (`outline.rs`):
     /// `{ width = <metres>, color = [r, g, b] }`, the width at the model's own size (so a piece
     /// drawn larger has a line in proportion), above 0 and at most 5 mm, the color sRGB as a
@@ -3713,6 +3775,14 @@ impl Appearance {
             out.push(&mut piece.model);
             out.extend(piece.picture.iter_mut());
             out.extend(piece.pictures.values_mut());
+            if let Some(sea) = &mut piece.sea {
+                let s = &mut sea.sounds;
+                out.extend(
+                    [&mut s.gathers, &mut s.rises, &mut s.wakes, &mut s.ebbs]
+                        .into_iter()
+                        .flatten(),
+                );
+            }
         }
         out.extend(self.card.pictures.values_mut());
         if let Some(b) = &mut self.bowls {
@@ -3875,6 +3945,7 @@ impl Appearance {
                         piece.die,
                     ))
                     .chain(piece.outline.iter().flat_map(|o| o.problems()))
+                    .chain(sea_problems(piece))
                     .map(|p| format!("piece {id}: {p}")),
             );
         }
@@ -6256,6 +6327,62 @@ mod tests {
     fn said_sounds<'a>(look: &'a Appearance, badge: &str) -> [Option<&'a str>; 2] {
         let sounds = &look.badges[badge].sounds;
         [sounds.arrives.as_deref(), sounds.taken.as_deref()]
+    }
+
+    #[test]
+    fn a_piece_may_rise_out_of_a_sea() {
+        let with = |sea: &str| {
+            Appearance::parse(&format!(
+                "games = [\"g\"]\n[pieces.beast]\nmodel = \"models/chess/rook.glb\"\n{sea}"
+            ))
+        };
+        assert!(with("").unwrap().pieces["beast"].sea.is_none());
+        // Every part of it may be left out.
+        let plain = with("rises = [\"call\"]\nsea = {}").unwrap();
+        assert_eq!(plain.pieces["beast"].sea, Some(SeaLook::default()));
+        assert!(plain.problems().is_empty(), "{:?}", plain.problems());
+        let whole = with(
+            "rises = [\"call\"]\nsea = { water = [0.0, 0.2, 0.3], glow = [0.4, 1.0, 0.7], \
+             sounds = { gathers = \"sounds/tick.ogg\", ebbs = \"sounds/tock.ogg\" } }",
+        )
+        .unwrap();
+        assert!(whole.problems().is_empty(), "{:?}", whole.problems());
+        let sea = whole.pieces["beast"].sea.as_ref().unwrap();
+        assert_eq!(sea.water, Some([0.0, 0.2, 0.3]));
+        assert_eq!(
+            sea.sounds.files().collect::<Vec<_>>(),
+            ["sounds/tick.ogg", "sounds/tock.ogg"]
+        );
+        // They are among the files it names, as a server's look that brings its own needs.
+        let mut brought = whole.clone();
+        for file in brought.files_mut() {
+            *file = format!("downloads/{file}");
+        }
+        assert_eq!(
+            brought.pieces["beast"]
+                .sea
+                .as_ref()
+                .unwrap()
+                .sounds
+                .files()
+                .collect::<Vec<_>>(),
+            ["downloads/sounds/tick.ogg", "downloads/sounds/tock.ogg"]
+        );
+        let wrong =
+            with("sea = { glow = [0.4, 1.5, 0.7], sounds = { wakes = \"sounds/none.ogg\" } }")
+                .unwrap();
+        assert_eq!(
+            wrong.problems(),
+            [
+                "piece beast: a sea, but no action it rises by",
+                "piece beast: sea: glow is three numbers from 0 to 1",
+                "piece beast: sea: no sound sounds/none.ogg",
+            ]
+        );
+        assert!(
+            with("sea = { waves = 3 }").is_err(),
+            "a key it does not have"
+        );
     }
 
     #[test]
