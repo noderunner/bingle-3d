@@ -631,12 +631,22 @@ A game's own rules and its players' words keep their terms.
   `ambience` (a loop of the place's sound, `src/ambience.rs`), and the
   materials its model's parts are named for. A place may have a pedestal and a seat to go with it
   (`Pedestal`), drawn in place of its table for a look with `[environment] pedestal`: the board
-  says how large its slab is and where the players sit (`BoardStand`, `Stand`). The place the table is in (`Chosen`), and the
+  says how large its slab is and where the players sit (`BoardStand`, `Stand`); what of a seat is
+  alive (`[pedestal.alive]`) is `src/limbs.rs`'s. The place the table is in (`Chosen`), and the
   player's own choice (`Own`; the escape menu's *Game Options*, through
   `environment_choice::choose`, kept as `environment` in `config.toml`), which the server knows
   nothing of. Until the player chooses, or once they leave it to the game again (*As the game
   suggests*), the watched game's look may suggest a place (`[environment] suggests`, `place_for`,
   `environment_choice::follow_look`). No Bevy systems in it.
+- `src/limbs.rs`: the living parts of the seats beside a pedestal (`environment::Pedestal::alive`):
+  the limb at each one's back, its roots, its suckers and the slime about them. The model says of
+  each vertex how far along which limb it is (its second texture coordinates); `Anatomy` finds the
+  joints from that and binds the mesh to them as it is laid, so shadows, the depth prepass and
+  motion vectors are Bevy's own for a skinned mesh. `pose` (what every joint does at a moment, and
+  the `Act`s it does now and then, each seat in its own time) and `drop_at` (a drop that gathers,
+  stretches its thread and falls) have no Bevy systems in them. `limbs/wet.wesl` draws them wet: a
+  film creeping down, and hard glints of the nearest lamps on it (`shine` says where they are).
+  Still while the pieces are (`Graphics::still_pieces`).
 - `src/scene.rs`: builds the environment chosen and takes the last one down: a sun for shadows
   and the sky's light (`EnvironmentMapLight`), and on every 3D camera SSAO, TAA (both need
   `Msaa::Off`), bloom on highlights only (`BloomOn`), depth of field focused by the orbit

@@ -65,6 +65,7 @@ mod ice;
 mod inscriptions;
 mod kept_pictures;
 mod key_bindings;
+mod limbs;
 mod link;
 mod link_channel;
 mod link_handler;
@@ -458,6 +459,7 @@ fn main() -> AppExit {
                     toon::ToonPlugin,
                     flame::FlamePlugin,
                     waves::WavesPlugin,
+                    limbs::LimbsPlugin,
                     pools::PoolsPlugin,
                     ice::IcePlugin,
                 ),

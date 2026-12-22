@@ -72,7 +72,23 @@ footprint = [0.27, 0.26, 0.50]
 # Where whoever sits there sits.
 sits = [0.0, 0.452, 0.0]
 # The tentacle at its back is alive, and the color of whoever sits there.
-paint = { hide = 1.0, hide_cups = 0.45 }
+paint = { hide = 1.0, hide_cups = 0.45, slime = 0.35 }
+
+# How it lives (`limbs.rs`): the materials of its skin, its suckers and the slime about it, and
+# where a drop gathers and falls: from where, how far along the back that is (0 for the stone),
+# how long its thread is drawn before it lets go, and the height it falls to.
+[pedestal.alive]
+limbs = "hide"
+cups = "hide_cups"
+slime = "slime"
+drips = [
+    { at = [-0.006, 1.078, 0.155], along = 1.0, long = 0.17, falls = 0.45 },
+    { at = [0.044, 1.182, 0.172], along = 0.79, long = 0.12, falls = 0.45 },
+    { at = [-0.062, 1.172, 0.200], along = 0.76, long = 0.15, falls = 0.45 },
+    { at = [0.261, 0.405, 0.135], along = 0.0, long = 0.15, falls = 0.06 },
+    { at = [-0.261, 0.405, 0.110], along = 0.0, long = 0.17, falls = 0.06 },
+    { at = [-0.261, 0.405, 0.185], along = 0.0, long = 0.10, falls = 0.06 },
+]
 
 # A piece of the game's own laid in the floor in place of the dais, for a look that has one.
 [pedestal.inlay]
@@ -263,30 +279,16 @@ glow = [0.006, 0.014, 0.007]
 clearcoat = 0.22
 clearcoat_roughness = 0.10
 
-# The tentacles that grow about the pedestal: green, and as wet, and in the shade of its slab.
-[materials.kelp]
-tint = [0.22, 0.66, 0.26]
-albedo = "textures/sanctum/hide_albedo.jpg"
-normal = "textures/sanctum/hide_normal.jpg"
-arm = "textures/sanctum/hide_arm.jpg"
-roughness = 0.62
-reflectance = 0.6
-reflects = [0.35, 0.95, 0.45]
-glow = [0.004, 0.030, 0.009]
-clearcoat = 0.22
-clearcoat_roughness = 0.10
-
-# Their suckers.
-[materials.kelp_cups]
-tint = [0.52, 0.74, 0.42]
-albedo = "textures/sanctum/cup_albedo.jpg"
-normal = "textures/sanctum/cup_normal.jpg"
-roughness = 0.28
-reflectance = 0.5
-reflects = [0.6, 0.95, 0.6]
-glow = [0.012, 0.030, 0.012]
-clearcoat = 0.22
-clearcoat_roughness = 0.10
+# The slime that hangs about it, in the same paint, paler: seen through where it is thin.
+[materials.slime]
+tint = [0.60, 0.80, 0.56]
+opacity = 0.46
+roughness = 0.10
+reflectance = 0.7
+reflects = [0.75, 0.95, 0.75]
+glow = [0.010, 0.020, 0.010]
+clearcoat = 0.6
+clearcoat_roughness = 0.05
 
 # Wrought iron: the ring of candles, the candlesticks, the braziers, the door's straps.
 [materials.iron]

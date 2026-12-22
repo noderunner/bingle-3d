@@ -1097,9 +1097,10 @@ nothing of (decision 9). First draft, for the maintainer's eye.
   (`Environment::key_light`), as the board is.
 - **Its pedestal and seats** (2026-12-21, `[environment] pedestal`, look format 60): a game that
   lays nothing beside its board may have it stand on a pedestal of carved stone as large as the
-  board's own slab, an eye in its front and green tentacles up its corners, wet and alive, with
-  no table round it; and a seat of the same stone at each player's side of the board, where their
-  emblem lies and turned to it, its back a living tentacle in that player's color. The place's file says which nodes they are and
+  board's own slab, an eye in its front and tentacles up its corners, carved of the same stone,
+  with no table round it; and a seat of that stone at each player's side of the board, where their
+  emblem lies and turned to it, its back a living tentacle in that player's color. The place's
+  file says which nodes they are and
   what they stand in place of (`[pedestal]`, `environment::Pedestal`); a place without one keeps
   its table. The board says how large its slab is and where the players sit
   (`environment::BoardStand`, set by `board::build`), and `scene::furnish` stretches the one
@@ -1112,6 +1113,16 @@ nothing of (decision 9). First draft, for the maintainer's eye.
   as the dais, whose light goes over to the color of whoever's turn it is; and seat a figure of
   its own in every seat but the player's, made sitting, in that seat's cloth. It breathes, and
   each at moments of its own (9 to 26 seconds apart) plays one of the clips the look names.
+- **The seats live** (2026-12-22, `[pedestal.alive]`, `limbs.rs`): the limb at each seat's back
+  sways a little all the time, and every few seconds does one of six things: draws its tip in,
+  lifts it and tastes the air, leans round one side of whoever sits there and then the other,
+  swallows, flexes its suckers one after another, or stirs its roots. No two seats keep time, and
+  none does the same twice running. It is wet: a film of slime creeps down it in rivulets that
+  the lamps glint on in hard strokes, strands and films of slime hang between its tip, its neck
+  and the stone and are drawn out as it moves, and drops gather, stretch their threads and fall.
+  The place says all of it, so no look has to, and it needs no format. The pedestal's own
+  tentacles, for a while green and wet as these, are carved stone again (the maintainer's
+  choice): what is alive is the player's, and the board stands on stone.
 - **Room for every seat** (`Stand::larger`): where the seats round a board would stand into each
   other, the board and its pedestal are larger against the room, by as little as clears them. The
   board is the measure of everything on the table, so it is the room, its seats and its lamps
@@ -4039,3 +4050,11 @@ Proposed 2026-12-20, for the maintainer to settle (issue #132, and a build after
     board's pieces in their parts pass them by, and they go when the room does. Paint
     goes on a living thing by its reflections too (`reflects`): a wet skin under candles gives
     back mostly the candles' orange, whatever color it is itself.
+
+25. **What grows in a place is bound to joints by the client** (`limbs.rs`). The place's file has
+    it at rest with no skeleton: each vertex says how far along its limb it is, and the joints
+    are found from that as the room is furnished. A vertex shader of our own would have had to
+    move it alike in the depth prepass, the shadows and the motion vectors; a skinned mesh is
+    moved alike in all of them by Bevy, one mesh serves every seat, and what the joints do is
+    plain Rust with tests. A strand of slime is held at each end by where it clings, so it is
+    drawn out with nothing more said.
