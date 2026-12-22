@@ -19,10 +19,11 @@
 //!   gallery fills first; each member has its own, so the picture changes with the size chip.
 //!   The pictures are of one server's games: another server's are drawn anew.
 //! - **Kept between starts** (`kept_pictures.rs`): a picture drawn is read back from the graphics
-//!   card and kept on disk. At the next start the kept ones are shown at once, off the main thread
-//!   until they are here, and only for the games to draw; then each game's definition is asked
-//!   for as before, and only one drawn from another sample is drawn again. Those with none kept
-//!   come first.
+//!   card and kept on disk. At the next start, of this version or a later one, the kept ones are
+//!   shown at once, off the main thread until they are here. One whose definition the server's
+//!   list says is the one it was drawn from (`GameDef::digest`) is done with that; for another
+//!   (or from an older server, which does not say) the definition is asked for, and only one
+//!   drawn from another sample is drawn again. Those with none kept come first.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::f32::consts::PI;
@@ -49,7 +50,7 @@ use crate::browser::CardPictures;
 use crate::camera::OrbitCamera;
 use crate::environment::{Chosen, Environments};
 use crate::families::families;
-use crate::kept_pictures::{self, Facts, Folder};
+use crate::kept_pictures::{self, Drawn as DrawnFrom, Facts, Folder};
 use crate::net::api::{GameDef, GameInfo, GameState, Position};
 use crate::net::server_url::ServerUrl;
 use crate::net::session::Problem;
@@ -72,13 +73,10 @@ impl Plugin for CardPicturesPlugin {
         app.init_resource::<crate::toon::Toons>()
             .init_resource::<crate::rig::Rigs>()
             .init_resource::<crate::outline::Outlines>();
-        if let (Some(folder), Some(build)) = (
-            Folder::of_run(self.scripted, kept_pictures::folder_named()),
-            kept_pictures::build(),
-        ) {
+        if let Some(folder) = Folder::of_run(self.scripted, kept_pictures::folder_named()) {
             app.insert_resource(Keeping {
                 folder,
-                build,
+                drawn: kept_pictures::drawn(),
                 gpu: None,
             })
             .add_systems(Startup, name_card);
@@ -137,6 +135,8 @@ pub struct Samples {
     /// The games whose kept pictures were looked for, and the readings under way.
     looked_for: HashSet<String>,
     reading: Vec<Mutex<Receiver<Kept>>>,
+    /// The digest of each game's definition, as the server's list has it (`GameDef::digest`).
+    digests: HashMap<String, String>,
     /// The games whose cards show a kept picture, and the digest of the sample it was drawn from,
     /// until it is known whether the sample is still that.
     unchecked: HashMap<String, String>,
@@ -151,6 +151,25 @@ pub struct Samples {
 }
 
 impl Samples {
+    /// Whether every game of the server's list has its picture, or has none to have.
+    pub fn is_done(&self) -> bool {
+        !self.tried.is_empty()
+            && self.queue.is_empty()
+            && self.asked.is_none()
+            && self.answers.is_empty()
+            && self.drawing.is_none()
+            && self.reading.is_empty()
+    }
+
+    /// As it is once all are.
+    #[cfg(test)]
+    pub fn done() -> Self {
+        Samples {
+            tried: HashSet::from(["x-1".to_string()]),
+            ..Self::default()
+        }
+    }
+
     /// The games with no kept picture first, as they were otherwise.
     fn kept_last(&mut self) {
         let Samples {
@@ -170,11 +189,11 @@ impl Samples {
     }
 }
 
-/// Where this run keeps its pictures, and the program it is.
+/// Where this run keeps its pictures, and how it draws them.
 #[derive(Resource)]
 struct Keeping {
     folder: Folder,
-    build: String,
+    drawn: String,
     /// The graphics card pictures are drawn with; nothing is kept when it is not known.
     gpu: Option<String>,
 }
@@ -183,10 +202,10 @@ fn name_card(mut keeping: ResMut<Keeping>, gpu: Option<Res<RenderAdapterInfo>>) 
     keeping.gpu = gpu.map(|gpu| format!("{:?}", **gpu));
 }
 
-/// A kept picture, read: its game, the digest of the sample it was drawn from, and the picture.
+/// A kept picture, read: its game, what it was drawn from, and the picture.
 struct Kept {
     game: String,
-    sample: String,
+    from: DrawnFrom,
     image: Image,
 }
 
@@ -214,11 +233,11 @@ impl Depends<'_> {
             origin: ServerUrl::parse(server).ok()?.origin(),
             game: game.into(),
             version: version.into(),
-            build: keeping.build.clone(),
+            drawn: keeping.drawn.clone(),
             gpu: keeping.gpu.clone()?,
             wood: self.wood.as_ref()?.0,
-            environment: format!("{:?}", environments.chosen(self.chosen.as_ref()?)?),
-            look: format!("{look:?}"),
+            environment: crate::scene::picture_light(environments.chosen(self.chosen.as_ref()?)?),
+            look: look.map_or_else(String::new, Appearance::digest),
             private: look.is_some_and(|l| l.private),
         })
     }
@@ -234,6 +253,8 @@ struct Drawing {
     /// What it depends on, and the digest of the sample it is drawn from.
     facts: Option<Facts>,
     sample: String,
+    /// The server's own digest of the definition that is in.
+    said: String,
     frames: u32,
     settled: u32,
     began: Instant,
@@ -241,7 +262,13 @@ struct Drawing {
 
 /// How many pipelines the renderer is still compiling, as its last frame left them.
 #[derive(Resource, Clone, Default)]
-struct Waiting(Arc<AtomicUsize>);
+pub struct Waiting(Arc<AtomicUsize>);
+
+impl Waiting {
+    pub fn any(&self) -> bool {
+        self.0.load(Ordering::Relaxed) > 0
+    }
+}
 
 fn count_waiting(cache: Res<PipelineCache>, waiting: Res<Waiting>) {
     waiting
@@ -422,16 +449,23 @@ fn queue_games(
         };
         pictures.forget_drawn();
     }
+    samples.digests = snap
+        .defs
+        .iter()
+        .map(|d| (d.id.clone(), d.digest.clone()))
+        .collect();
     let Samples {
         queue,
         tried,
         asked,
+        answers,
         drawing,
         ..
     } = &mut *samples;
     let busy: Vec<&str> = asked
         .iter()
         .map(String::as_str)
+        .chain(answers.iter().map(|(game, _)| game.as_str()))
         .chain(drawing.iter().map(|d| d.game.as_str()))
         .collect();
     let wanted: Vec<String> = order(&snap.defs, &appearances)
@@ -488,16 +522,11 @@ fn read_kept(folder: Folder, facts: Vec<Facts>) -> Mutex<Receiver<Kept>> {
     let (send, receive) = channel();
     let read = move || {
         for facts in facts {
-            let Some((sample, image)) = folder.read(&facts.key(crate::assets::private_digest))
-            else {
+            let Some((from, image)) = folder.read(&facts.key(crate::assets::private_digest)) else {
                 continue;
             };
             let game = facts.game;
-            let kept = Kept {
-                game,
-                sample,
-                image,
-            };
+            let kept = Kept { game, from, image };
             // Nobody takes them any more: another server's are shown.
             if send.send(kept).is_err() {
                 return;
@@ -540,8 +569,15 @@ fn take_kept(
     debug!("{} kept pictures are here", came.len());
     for kept in came {
         pictures.drawn(kept.game.clone(), images.add(kept.image));
-        samples.unchecked.insert(kept.game, kept.sample);
+        let said = samples.digests.get(&kept.game);
+        if said.is_some_and(|said| kept.from.is_of(said)) {
+            samples.tried.insert(kept.game);
+        } else {
+            samples.unchecked.insert(kept.game, kept.from.sample);
+        }
     }
+    let Samples { queue, tried, .. } = &mut *samples;
+    queue.retain(|game| !tried.contains(game));
     samples.kept_last();
 }
 
@@ -616,19 +652,8 @@ fn start_drawing(
         }
     };
     let digest = kept_pictures::sample_of(&info);
-    let shown = samples.unchecked.remove(&game);
-    if shown.as_deref() == Some(digest.as_str()) {
-        samples.tried.insert(game);
-        return;
-    }
+    let said = samples.digests.get(&game).cloned().unwrap_or_default();
     let look = appearances.for_game(&info.id);
-    let (Some(position), Some(env)) = (sample(&info, look), environments.chosen(&chosen)) else {
-        if shown.is_some() {
-            pictures.forget(&game);
-        }
-        samples.tried.insert(game);
-        return;
-    };
     let facts = match &status.connection {
         Connection::Ready(snap) => snap
             .defs
@@ -636,6 +661,23 @@ fn start_drawing(
             .find(|d| d.id == game)
             .and_then(|d| depends.facts(&snap.server, &game, &d.version, look)),
         _ => None,
+    };
+    let shown = samples.unchecked.remove(&game);
+    if shown.as_deref() == Some(digest.as_str()) {
+        samples.tried.insert(game);
+        if let (Some(keeping), Some(facts)) = (&depends.keeping, facts)
+            && !said.is_empty()
+        {
+            note(keeping.folder.clone(), facts, said);
+        }
+        return;
+    }
+    let (Some(position), Some(env)) = (sample(&info, look), environments.chosen(&chosen)) else {
+        if shown.is_some() {
+            pictures.forget(&game);
+        }
+        samples.tried.insert(game);
+        return;
     };
     let cards = crate::card_table::on_table(&info, look);
     let table = table_of(info, position);
@@ -696,6 +738,7 @@ fn start_drawing(
         image,
         facts,
         sample: digest,
+        said,
         frames: 0,
         settled: 0,
         began: Instant::now(),
@@ -772,7 +815,7 @@ fn finish_drawing(
             images.contains(&sky.diffuse_map) && images.contains(&sky.specular_map)
         });
     // A few frames first: what is new is only queued for compiling once it is drawn.
-    let compiled = drawing.frames > 3 && waiting.0.load(Ordering::Relaxed) == 0;
+    let compiled = drawing.frames > 3 && !waiting.any();
     if loaded && compiled {
         drawing.settled += 1;
     } else {
@@ -808,11 +851,24 @@ fn finish_drawing(
     samples.tried.insert(drawing.game);
 }
 
+/// Notes, off the main thread, that a kept picture's sample is still in the definition the server
+/// has now (`Folder::still_of`).
+fn note(folder: Folder, facts: Facts, said: String) {
+    bevy::tasks::IoTaskPool::get()
+        .spawn(async move {
+            let key = facts.key(crate::assets::private_digest);
+            if let Err(e) = folder.still_of(&key, &said) {
+                debug!("a kept picture is not noted as the definition's: {e}");
+            }
+        })
+        .detach();
+}
+
 /// Keeps a picture drawn: the image is read back from the graphics card, which takes a few frames
 /// and holds up none, then packed and written off the main thread.
 fn keep(commands: &mut Commands, folder: &Folder, facts: Facts, drawing: &Drawing) {
-    let (folder, sample) = (folder.clone(), drawing.sample.clone());
-    let mut work = Some((folder, facts, sample));
+    let from = (drawing.sample.clone(), drawing.said.clone());
+    let mut work = Some((folder.clone(), facts, from));
     commands
         .spawn((
             Name::new(format!("The picture of {} read back", drawing.game)),
@@ -820,7 +876,7 @@ fn keep(commands: &mut Commands, folder: &Folder, facts: Facts, drawing: &Drawin
         ))
         .observe(move |read: On<ReadbackComplete>, mut commands: Commands| {
             commands.entity(read.entity).try_despawn();
-            let Some((folder, facts, sample)) = work.take() else {
+            let Some((folder, facts, (sample, said))) = work.take() else {
                 return;
             };
             let data = read.data.clone();
@@ -830,7 +886,7 @@ fn keep(commands: &mut Commands, folder: &Folder, facts: Facts, drawing: &Drawin
                         .ok_or_else(|| "its size is another".to_string())
                         .and_then(|pixels| {
                             let key = facts.key(crate::assets::private_digest);
-                            folder.write(&key, &sample, pixels)
+                            folder.write(&key, (&sample, &said), pixels)
                         });
                     if let Err(e) = kept {
                         warn_once!("a game's picture is not kept: {e}");
@@ -927,6 +983,7 @@ mod tests {
             private: false,
             clients: clients.iter().map(|c| c.to_string()).collect(),
             withdrawn: false,
+            digest: String::new(),
         }
     }
 
@@ -1043,7 +1100,7 @@ mod tests {
             .init_resource::<crate::outline::Outlines>()
             .insert_resource(Keeping {
                 folder: folder.clone(),
-                build: "this build".into(),
+                drawn: "this way".into(),
                 gpu: Some("this card".into()),
             })
             .insert_resource(ready(server, defs))
@@ -1092,13 +1149,60 @@ mod tests {
         folder
             .write(
                 &key,
-                &kept_pictures::sample_of(info),
+                (&kept_pictures::sample_of(info), "a digest"),
                 kept_pictures::tests::pixels(3),
             )
             .unwrap();
     }
 
     const SERVER: &str = "http://127.0.0.1:1";
+
+    #[test]
+    fn a_kept_picture_of_the_definition_the_list_names_is_not_asked_about() {
+        let folder = kept_pictures::tests::scratch("digest");
+        let named = |id: &str, digest: &str| GameDef {
+            digest: digest.into(),
+            ..def(id, None, &[])
+        };
+        // `keep_one` keeps a picture of the definition whose digest is "a digest".
+        let defs = vec![
+            named("a", "a digest"),
+            named("b", "another"),
+            named("c", ""),
+        ];
+        let (mut app, requests) = keeping(&folder, SERVER, defs.clone());
+        for id in ["a", "b", "c"] {
+            keep_one(&mut app, &folder, SERVER, &game(id, "a1"));
+        }
+        // Which of the two is first is as their files are read.
+        let mut both = Vec::new();
+        for _ in 0..2 {
+            let asked = first_asked(&mut app, &requests);
+            answer(&mut app, game(&asked[0], "a1"));
+            both.extend(asked);
+        }
+        both.sort();
+        assert_eq!(
+            both,
+            ["b", "c"],
+            "another definition, and an older server's"
+        );
+        assert!(app.world().resource::<CardPictures>().has("a"));
+        assert!(app.world().resource::<Samples>().is_done());
+        // Their samples are the same after all. That is noted of `b`, off the main thread, so a
+        // later start asks nothing of it; of `c` nothing can be.
+        for _ in 0..500 {
+            let (mut app, requests) = keeping(&folder, SERVER, defs.clone());
+            if first_asked(&mut app, &requests) == ["c"] {
+                answer(&mut app, game("c", "a1"));
+                if app.world().resource::<Samples>().is_done() {
+                    return;
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        panic!("b is asked about at every start");
+    }
 
     #[test]
     fn a_kept_picture_is_shown_before_anything_is_asked_for_and_stays_while_its_sample_does() {

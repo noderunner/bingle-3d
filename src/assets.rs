@@ -14,6 +14,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{OnceLock, RwLock};
 
+use bevy::app::{TaskPoolOptions, TaskPoolPlugin};
 use bevy::asset::io::embedded::EmbeddedAssetRegistry;
 use bevy::prelude::*;
 
@@ -649,6 +650,23 @@ pub fn model_animations(file: &str) -> Vec<String> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// Bevy's threads, with more of them for reading files than the four at most it has: half the
+/// cores, up to eight. A game's pictures and models are many, and each is unpacked, and a
+/// picture's mipmaps made (`textures.rs`), on the thread that reads it. The threads that run the
+/// systems are as many as they were.
+pub fn threads() -> TaskPoolPlugin {
+    let mut options = TaskPoolOptions::default();
+    let cores = bevy::tasks::available_parallelism();
+    let usual = (cores / 4).clamp(1, options.io.max_threads);
+    let reading = (cores / 2).clamp(2, 8).max(usual);
+    options.min_total_threads = cores + reading - usual;
+    options.io.min_threads = reading;
+    options.io.max_threads = reading;
+    TaskPoolPlugin {
+        task_pool_options: options,
+    }
 }
 
 pub struct AssetsPlugin {

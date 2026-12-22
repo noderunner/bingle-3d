@@ -698,6 +698,7 @@ albedo = "textures/jade.png"
             private: true,
             clients: clients.iter().map(|c| c.to_string()).collect(),
             withdrawn: false,
+            digest: String::new(),
         };
         let defs = [
             def("hex-11", None, &["bingle-3d"]),

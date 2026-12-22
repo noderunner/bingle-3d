@@ -10321,7 +10321,7 @@ pub struct WarmBoardsPlugin;
 
 impl Plugin for WarmBoardsPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Update, warm_boards);
+        app.add_systems(Update, warm_boards.run_if(crate::front::scene_wanted));
     }
 }
 

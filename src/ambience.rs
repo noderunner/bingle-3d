@@ -124,13 +124,15 @@ impl Plugin for AmbiencePlugin {
     }
 }
 
-/// Plays the ambience of the place chosen at the player's level, crossfading as either changes,
-/// and takes away a loop once it has gone.
+/// Plays the ambience of the place chosen, while it is seen (`front.rs`), at the player's level,
+/// crossfading as either changes, and takes away a loop once it has gone.
+#[allow(clippy::too_many_arguments)]
 fn follow(
     mut commands: Commands,
     chosen: Res<Chosen>,
     all: Res<Environments>,
     level: Res<Ambience>,
+    front: Option<Res<crate::front::Front>>,
     server: Res<AssetServer>,
     time: Res<Time>,
     mut playing: Query<(Entity, &mut Loop, Option<&mut AudioSink>)>,
@@ -138,7 +140,7 @@ fn follow(
     let wanted = all
         .chosen(&chosen)
         .and_then(|e| e.ambience.as_deref())
-        .filter(|_| level.0 != Level::Off);
+        .filter(|_| level.0 != Level::Off && front.is_none_or(|f| !f.shown));
     let mut loops: Vec<Loop> = playing.iter().map(|(_, l, _)| l.clone()).collect();
     let start = step(&mut loops, wanted, level.0, time.delta_secs());
     for ((entity, mut l, sink), now) in playing.iter_mut().zip(loops) {

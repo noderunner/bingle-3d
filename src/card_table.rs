@@ -92,7 +92,10 @@ impl Plugin for CardTablePlugin {
             .init_resource::<Under>()
             .init_resource::<TableFeel>()
             .add_systems(Update, sense.in_set(Sense))
-            .add_systems(Update, warm_cards.run_if(resource_changed::<Appearances>))
+            .add_systems(
+                Update,
+                warm_cards.run_if(crate::front::changed_in_scene::<Appearances>),
+            )
             .add_systems(
                 Update,
                 (

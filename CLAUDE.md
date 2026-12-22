@@ -265,6 +265,14 @@ A game's own rules and its players' words keep their terms.
   Only a link's text crosses it; the running copy (`listens`: a player's start, never a
   script's) reads once, bounded, and puts it through `Link::parse` and `link_open`'s questions
   (`take_handed`: a game being played is asked about before it is left).
+- `src/front.rs`: what stands behind the main screen, the login screen and the lobby: a plain
+  background, one node (`Front::shown`), and not the place the table is in. The scene (the place,
+  its light and sounds, the cameras' effects, what is kept warm) waits for a game to be opened, or
+  for the main screen to have all its pictures and a second of calm (`Front::scene`). **A system
+  that builds or warms something of the scene runs under `front::scene_wanted`**, and one that
+  waits for a resource to change under `front::changed_in_scene` (stacked `run_if`s each see the
+  change and lose it). The window's camera rests while the background covers it. Not in a headset,
+  nor where a run shows the scene with no game (`--showcase`, `--view` and the like).
 - `src/browser.rs`: the main screen: the server's status, the web page's tabs (only *Games* built),
   and in *Games* the cards of the games to start (*New*, with a game's setup when one is picked)
   or the games being played (*Active*). Its `Action` is what every panel's buttons do. The
@@ -278,7 +286,11 @@ A game's own rules and its players' words keep their terms.
   pieces where the look says `[card] frame = "pieces"`) into an image; the camera, its sun and the board go once it has settled. A picture drawn is kept on
   disk and shown from there at the next start (`src/kept_pictures.rs`: its key, its file, its
   folder, no Bevy systems). **Whatever a picture comes to depend on goes into
-  `kept_pictures::Facts`** (or is in the game's definition), else a kept one is wrong. Two
+  `kept_pictures::Facts`** (or is in the game's definition), else a kept one is wrong, and **a
+  change to how one is drawn, or to what is read of a definition, raises `kept_pictures::DRAWN`**:
+  the program's version is not in the key, so that an update draws none of them again. A
+  definition whose digest in the server's list (`GameDef::digest`, API 1.51) is the one a kept
+  picture was drawn from is not asked for. Two
   drawings of a game are never the same bytes, so pictures are not compared. A run a script
   limits keeps none unless `BINGLE3D_CACHE_DIR` is set.
   `src/families.rs`: the games to start grouped by family (a withdrawn one in none, API 1.42), the names of a family and its
@@ -719,8 +731,8 @@ A game's own rules and its players' words keep their terms.
   (`read_private`) are read at start-up and found by the same paths (`all`), never in place
   of ours. It also reads a model's
   height and its parts' names from the file's own JSON. `src/textures.rs`: mipmaps for
-  our JPEG textures when they load (Bevy 0.20 makes none), and the materials using them built
-  again. The files are made by the asset pipeline: **Blender 5.3 headless, run from scripts in
+  our JPEG textures when they load (Bevy 0.20 makes none), on the thread that reads each and never
+  the main one (its `Loader` takes the place of Bevy's for PNG and JPEG). The files are made by the asset pipeline: **Blender 5.3 headless, run from scripts in
   `assets-src/`** (its README), on the host, never by hand; CC0 sources only, listed with their
   hashes. Look at its Cycles previews (`bash scripts/assets.sh previews`) and at the client's
   screenshot before calling an asset done. A face is seen from one side in the client and

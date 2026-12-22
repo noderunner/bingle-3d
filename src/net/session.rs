@@ -2228,6 +2228,7 @@ pub(crate) mod tests {
             private,
             clients: Vec::new(),
             withdrawn: false,
+            digest: String::new(),
         };
         let none = HashSet::new();
         let defs = || vec![def("hex", false), def("p", true), def("go", false)];

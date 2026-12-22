@@ -50,6 +50,7 @@ use bevy::render::camera::{MipBias, TemporalJitter};
 
 use crate::camera::{OrbitCamera, Reach};
 use crate::environment::{self, BoardStand, Chosen, Environments, Stand};
+use crate::front::{changed_in_scene, scene_wanted};
 use crate::graphics::{AmbientOcclusion, AntiAliasing, Graphics, HeadsetRun};
 use crate::net::WatchStatus;
 use crate::{assets, look};
@@ -73,8 +74,8 @@ impl Plugin for ScenePlugin {
         .add_systems(
             Update,
             (
-                keep_skies.run_if(resource_changed::<Environments>),
-                build_environment.run_if(resource_changed::<Chosen>),
+                keep_skies.run_if(changed_in_scene::<Environments>),
+                build_environment.run_if(changed_in_scene::<Chosen>),
                 light_cameras,
                 (
                     retune,
@@ -82,7 +83,7 @@ impl Plugin for ScenePlugin {
                     // A headset's eyes never bloom, whatever was chosen.
                     sync_bloom.run_if(not(resource_exists::<HeadsetRun>)),
                 )
-                    .run_if(resource_changed::<Graphics>),
+                    .run_if(changed_in_scene::<Graphics>),
                 focus_on_orbit,
                 spawn_model,
                 furnish,
@@ -90,14 +91,15 @@ impl Plugin for ScenePlugin {
                 drift,
                 flicker,
                 // After whatever else sets a light, so a storm that passes leaves none of it.
-                darken.run_if(resource_changed::<Weather>),
+                darken.run_if(changed_in_scene::<Weather>),
             )
-                .chain(),
+                .chain()
+                .run_if(scene_wanted),
         );
     }
 }
 
-/// The sky's light of every place the table may stand, loaded from the start and kept: a camera
+/// The sky's light of every place the table may stand, loaded with the first scene and kept: a camera
 /// moved to another place (the one a game's look suggests, as the game opens) has its light at
 /// once. A pipeline is made for a view with the sky's light or without it, so a camera whose
 /// new light is still loading has everything on the table made again without it, and drawn
@@ -470,6 +472,25 @@ pub(crate) fn light_picture(
         f_stops(env),
     );
     layer_sun(commands, "Sun of a card's picture", env, layer)
+}
+
+/// Everything of an environment that `light_picture` reads, for the key of a kept picture: the
+/// rest of a place may change without its pictures being drawn again.
+pub fn picture_light(env: &environment::Environment) -> String {
+    let files = [&env.sky.diffuse, &env.sky.specular].map(|f| {
+        let bytes = assets::FILES.iter().find(|(name, _)| name == f);
+        (f, bytes.map(|(_, b)| b.len()))
+    });
+    format!(
+        "{files:?} {} {:?} {:?} {:?} {:?} {:?} {}",
+        env.sky.intensity,
+        env.sky_rotation(),
+        env.sun,
+        env.sun_from(),
+        env.key_light(),
+        env.exposure,
+        f_stops(env)
+    )
 }
 
 /// Lights a camera that draws pieces of the table over the interface (`wheels.rs`, marked

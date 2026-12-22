@@ -1,18 +1,18 @@
 //! Textures with mipmaps. Bevy reads a PNG or a JPEG as a single level, and a board's grain seen
 //! from across the table, or at a slant, then shimmers. Each of our textures (an `embedded://`
-//! file under `textures/`) gets its smaller levels made here when it has loaded, and a sampler
+//! file under `textures/`) gets its smaller levels made here as it is read (`Loader`), and a sampler
 //! that filters between them and across them at a slant.
 //!
 //! A color texture (`…_albedo`) is averaged in linear light, as the GPU reads it; the others
 //! (normals, roughness) as stored.
-//!
-//! Bevy builds a material's GPU side once, from the images it had then, and does not build it
-//! again when one of them changes; so each material using a texture given mipmaps here is marked
-//! changed too.
 
-use bevy::asset::AssetPath;
+use std::sync::LazyLock;
+
+use bevy::asset::io::Reader;
+use bevy::asset::{AssetLoader, AssetPath, LoadContext};
 use bevy::image::{
-    ImageAddressMode, ImageFilterMode, ImageLoaderSettings, ImageSampler, ImageSamplerDescriptor,
+    CompressedImageFormats, ImageAddressMode, ImageFilterMode, ImageLoader, ImageLoaderError,
+    ImageLoaderSettings, ImageSampler, ImageSamplerDescriptor,
 };
 use bevy::prelude::*;
 use bevy::render::render_resource::TextureFormat;
@@ -23,7 +23,9 @@ pub struct TexturesPlugin;
 
 impl Plugin for TexturesPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(PreUpdate, add_mipmaps);
+        // After Bevy's own (its plugins come first), so an image in one of these formats is this
+        // one's: the last to be registered for an extension is asked.
+        app.register_asset_loader(Loader(ImageLoader::new(CompressedImageFormats::NONE)));
     }
 }
 
@@ -44,90 +46,68 @@ pub fn is_color(file: &str) -> bool {
         .is_some_and(|(stem, _)| stem.ends_with("_albedo"))
 }
 
-fn add_mipmaps(
-    mut events: MessageReader<AssetEvent<Image>>,
-    server: Res<AssetServer>,
-    mut images: ResMut<Assets<Image>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-) {
-    let mut done = Vec::new();
-    for event in events.read() {
-        let AssetEvent::LoadedWithDependencies { id } = event else {
-            continue;
-        };
-        let Some(path) = server.get_path(*id) else {
-            continue;
-        };
-        if !is_ours(&path) {
-            continue;
+/// Reads an image as Bevy does, and gives one of ours its mipmaps and its sampler before it is
+/// handed on: on the thread that reads it, so a large one holds up no frame.
+#[derive(TypePath)]
+struct Loader(ImageLoader);
+
+impl AssetLoader for Loader {
+    type Asset = Image;
+    type Settings = ImageLoaderSettings;
+    type Error = ImageLoaderError;
+
+    async fn load(
+        &self,
+        reader: &mut dyn Reader,
+        settings: &ImageLoaderSettings,
+        context: &mut LoadContext<'_>,
+    ) -> Result<Image, ImageLoaderError> {
+        let mut image = self.0.load(reader, settings, context).await?;
+        if is_ours(context.path()) {
+            add_mipmaps(&mut image);
         }
-        let Some(image) = images.get(*id) else {
-            continue;
-        };
-        let format = image.texture_descriptor.format;
-        let size = image.texture_descriptor.size;
-        if image.texture_descriptor.mip_level_count > 1
-            || !matches!(
-                format,
-                TextureFormat::Rgba8Unorm | TextureFormat::Rgba8UnormSrgb
-            )
-            || size.depth_or_array_layers != 1
-        {
-            continue;
-        }
-        let Some(data) = image.data.as_deref() else {
-            continue;
-        };
-        let (data, levels) = mip_chain(
-            data,
-            size.width,
-            size.height,
-            format == TextureFormat::Rgba8UnormSrgb,
-        );
-        let Some(mut image) = images.get_mut(*id) else {
-            continue;
-        };
-        image.data = Some(data);
-        image.texture_descriptor.mip_level_count = levels;
-        image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
-            address_mode_u: ImageAddressMode::Repeat,
-            address_mode_v: ImageAddressMode::Repeat,
-            mag_filter: ImageFilterMode::Linear,
-            min_filter: ImageFilterMode::Linear,
-            mipmap_filter: ImageFilterMode::Linear,
-            anisotropy_clamp: 16,
-            ..default()
-        });
-        done.push(*id);
+        Ok(image)
     }
-    if done.is_empty() {
-        return;
-    }
-    let stale: Vec<AssetId<StandardMaterial>> = materials
-        .iter()
-        .filter(|(_, m)| uses_any(m, &done))
-        .map(|(id, _)| id)
-        .collect();
-    for id in stale {
-        // Marked changed, its GPU side is built again from the new images.
-        if let Some(material) = materials.get_mut(id) {
-            material.into_inner();
-        }
+
+    fn extensions(&self) -> &[&str] {
+        &["png", "jpg", "jpeg"]
     }
 }
 
-/// Whether a material uses any of these images.
-fn uses_any(material: &StandardMaterial, images: &[AssetId<Image>]) -> bool {
-    [
-        &material.base_color_texture,
-        &material.normal_map_texture,
-        &material.metallic_roughness_texture,
-        &material.occlusion_texture,
-        &material.emissive_texture,
-    ]
-    .into_iter()
-    .flatten()
-    .any(|h| images.contains(&h.id()))
+/// Gives an image of one level its smaller ones, and a sampler that filters between them. One in
+/// a format other than ours, or in layers, stays as it is.
+fn add_mipmaps(image: &mut Image) {
+    let format = image.texture_descriptor.format;
+    let size = image.texture_descriptor.size;
+    if image.texture_descriptor.mip_level_count > 1
+        || !matches!(
+            format,
+            TextureFormat::Rgba8Unorm | TextureFormat::Rgba8UnormSrgb
+        )
+        || size.depth_or_array_layers != 1
+    {
+        return;
+    }
+    let Some(data) = image.data.as_deref() else {
+        return;
+    };
+    let (data, levels) = mip_chain(
+        data,
+        size.width,
+        size.height,
+        format == TextureFormat::Rgba8UnormSrgb,
+    );
+    image.data = Some(data);
+    image.texture_descriptor.mip_level_count = levels;
+    image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+        address_mode_u: ImageAddressMode::Repeat,
+        address_mode_v: ImageAddressMode::Repeat,
+        mag_filter: ImageFilterMode::Linear,
+        min_filter: ImageFilterMode::Linear,
+        mipmap_filter: ImageFilterMode::Linear,
+        anisotropy_clamp: 16,
+        ..default()
+    });
 }
 
 fn is_ours(path: &AssetPath) -> bool {
@@ -135,67 +115,88 @@ fn is_ours(path: &AssetPath) -> bool {
         && path.path().starts_with("textures")
 }
 
+/// How finely linear light is told apart between sRGB and back (`mip_chain`): no two of the
+/// 256 values sRGB has are one in it.
+const STEPS: usize = 1 << 14;
+
+/// sRGB's 256 values in linear light, of [`STEPS`], and the way back.
+struct Light {
+    linear: [u16; 256],
+    srgb: Vec<u8>,
+}
+
+static LIGHT: LazyLock<Light> = LazyLock::new(|| {
+    let top = (STEPS - 1) as f32;
+    let linear = std::array::from_fn(|v| {
+        let c = v as f32 / 255.0;
+        let c = if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        };
+        (c * top).round() as u16
+    });
+    let srgb = (0..STEPS)
+        .map(|i| {
+            let c = i as f32 / top;
+            let e = if c <= 0.003_130_8 {
+                c * 12.92
+            } else {
+                1.055 * c.powf(1.0 / 2.4) - 0.055
+            };
+            (e * 255.0).round() as u8
+        })
+        .collect();
+    Light { linear, srgb }
+});
+
 /// An RGBA8 image and every smaller level after it, each half the size of the one before (and
 /// at least 1) down to 1×1, each texel the average of the two by two above it. With `srgb`, the
 /// average is taken in linear light and alpha as it is. Returns the data and the level count.
 pub fn mip_chain(rgba: &[u8], width: u32, height: u32, srgb: bool) -> (Vec<u8>, u32) {
-    let to_linear: Vec<f32> = (0..=255u8)
-        .map(|v| {
-            let c = v as f32 / 255.0;
-            if srgb {
-                if c <= 0.04045 {
-                    c / 12.92
-                } else {
-                    ((c + 0.055) / 1.055).powf(2.4)
-                }
-            } else {
-                c
-            }
-        })
-        .collect();
-    let from_linear = |c: f32| -> u8 {
-        let c = c.clamp(0.0, 1.0);
-        let e = if srgb {
-            if c <= 0.003_130_8 {
-                c * 12.92
-            } else {
-                1.055 * c.powf(1.0 / 2.4) - 0.055
-            }
-        } else {
-            c
-        };
-        (e * 255.0).round() as u8
+    let light = &*LIGHT;
+    let plain = |[a, b, c, d]: [u8; 4]| {
+        ((u32::from(a) + u32::from(b) + u32::from(c) + u32::from(d) + 2) / 4) as u8
     };
-
-    let mut out = rgba.to_vec();
+    let lit = |four: [u8; 4]| {
+        let sum: u32 = four
+            .iter()
+            .map(|&v| u32::from(light.linear[usize::from(v)]))
+            .sum();
+        light.srgb[((sum + 2) / 4) as usize]
+    };
+    // All the smaller levels together are a third of the first, and a few texels.
+    let mut out = Vec::with_capacity(rgba.len() * 4 / 3 + 256);
+    out.extend_from_slice(rgba);
     let (mut w, mut h) = (width as usize, height as usize);
     let mut start = 0;
     let mut levels = 1;
     while w > 1 || h > 1 {
         let (nw, nh) = ((w / 2).max(1), (h / 2).max(1));
-        let mut next = Vec::with_capacity(nw * nh * 4);
-        for y in 0..nh {
-            for x in 0..nw {
-                let (x0, y0) = (x * 2, y * 2);
-                let (x1, y1) = ((x0 + 1).min(w - 1), (y0 + 1).min(h - 1));
-                let texel = |xx: usize, yy: usize, c: usize| out[start + (yy * w + xx) * 4 + c];
-                for c in 0..4 {
-                    let at = [(x0, y0), (x1, y0), (x0, y1), (x1, y1)];
-                    if c == 3 || !srgb {
-                        let sum: u32 = at.iter().map(|&(a, b)| texel(a, b, c) as u32).sum();
-                        next.push(((sum + 2) / 4) as u8);
+        let end = out.len();
+        out.resize(end + nw * nh * 4, 0);
+        let (above, next) = out.split_at_mut(end);
+        let above = &above[start..];
+        // The texel to the right, where there is one.
+        let right = if w > 1 { 4 } else { 0 };
+        for (y, row) in next.chunks_exact_mut(nw * 4).enumerate() {
+            let y1 = (y * 2 + 1).min(h - 1);
+            let top = &above[y * 2 * w * 4..][..w * 4];
+            let low = &above[y1 * w * 4..][..w * 4];
+            for (x, texel) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                let a = &top[x * 8..][..right + 4];
+                let b = &low[x * 8..][..right + 4];
+                for (c, value) in texel.iter_mut().enumerate() {
+                    let four = [a[c], a[right + c], b[c], b[right + c]];
+                    *value = if srgb && c < 3 {
+                        lit(four)
                     } else {
-                        let sum: f32 = at
-                            .iter()
-                            .map(|&(a, b)| to_linear[texel(a, b, c) as usize])
-                            .sum();
-                        next.push(from_linear(sum / 4.0));
-                    }
+                        plain(four)
+                    };
                 }
             }
         }
-        start = out.len();
-        out.extend_from_slice(&next);
+        start = end;
         w = nw;
         h = nh;
         levels += 1;
@@ -242,86 +243,46 @@ mod tests {
         assert_eq!(&data[36..], &[200, 200, 200, 200]);
     }
 
+    /// Bevy's loader is there too, as in the client, and ours is the one asked.
     #[test]
-    fn a_material_is_known_to_use_its_textures() {
-        let mut images = Assets::<Image>::default();
-        let a = images.add(Image::default());
-        let b = images.add(Image::default());
-        let m = StandardMaterial {
-            normal_map_texture: Some(a.clone()),
-            ..default()
+    fn a_texture_of_ours_has_its_mipmaps_when_it_has_loaded() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Image>()
+            .register_asset_loader(ImageLoader::new(CompressedImageFormats::NONE))
+            .add_plugins(TexturesPlugin);
+        crate::assets::AssetsPlugin { private_dir: None }.build(&mut app);
+        let handle: Handle<Image> = load(
+            app.world().resource::<AssetServer>(),
+            "textures/stone/slate_albedo.jpg",
+        );
+        let started = std::time::Instant::now();
+        while !app.world().resource::<Assets<Image>>().contains(&handle) {
+            assert!(started.elapsed().as_secs() < 60, "it never loaded");
+            app.update();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        let images = app.world().resource::<Assets<Image>>();
+        let image = images.get(&handle).unwrap();
+        let size = image.texture_descriptor.size;
+        let levels = size.width.max(size.height).ilog2() + 1;
+        assert!(levels > 1);
+        assert_eq!(image.texture_descriptor.mip_level_count, levels);
+        assert_eq!(
+            image.texture_descriptor.format,
+            TextureFormat::Rgba8UnormSrgb
+        );
+        let ImageSampler::Descriptor(sampler) = &image.sampler else {
+            panic!("a sampler of its own");
         };
-        assert!(uses_any(&m, &[b.id(), a.id()]));
-        assert!(!uses_any(&m, &[b.id()]));
-        assert!(!uses_any(&StandardMaterial::default(), &[a.id()]));
+        assert_eq!(sampler.address_mode_u, ImageAddressMode::Repeat);
     }
 
-    mod systems {
-        use super::*;
-
-        /// An app that has loaded one of our textures and a material using it, as the asset
-        /// server would leave them.
-        #[test]
-        fn a_loaded_texture_gets_mipmaps_and_its_material_is_built_again() {
-            let mut app = App::new();
-            app.add_plugins((MinimalPlugins, AssetPlugin::default(), TexturesPlugin))
-                .init_asset::<Image>()
-                .init_asset::<StandardMaterial>();
-            crate::assets::AssetsPlugin { private_dir: None }.build(&mut app);
-            let handle: Handle<Image> = load(
-                app.world().resource::<AssetServer>(),
-                "textures/stone/slate_albedo.jpg",
-            );
-            let material = app
-                .world_mut()
-                .resource_mut::<Assets<StandardMaterial>>()
-                .add(StandardMaterial {
-                    base_color_texture: Some(handle.clone()),
-                    ..default()
-                });
-            // No image loader here (that is the render plugins'): put in the image the loader
-            // would, under the handle the server gave, and say it has loaded.
-            let image = Image::new_fill(
-                bevy::render::render_resource::Extent3d {
-                    width: 4,
-                    height: 4,
-                    depth_or_array_layers: 1,
-                },
-                bevy::render::render_resource::TextureDimension::D2,
-                &[10, 20, 30, 255],
-                TextureFormat::Rgba8UnormSrgb,
-                bevy::asset::RenderAssetUsages::default(),
-            );
-            app.world_mut()
-                .resource_mut::<Assets<Image>>()
-                .insert(handle.id(), image)
-                .unwrap();
-            app.world_mut()
-                .resource_mut::<Messages<AssetEvent<Image>>>()
-                .write(AssetEvent::LoadedWithDependencies { id: handle.id() });
-            app.world_mut()
-                .resource_mut::<Messages<AssetEvent<StandardMaterial>>>()
-                .clear();
-            app.update();
-
-            let images = app.world().resource::<Assets<Image>>();
-            let image = images.get(&handle).unwrap();
-            assert_eq!(image.texture_descriptor.mip_level_count, 3, "4×4, 2×2, 1×1");
-            let ImageSampler::Descriptor(sampler) = &image.sampler else {
-                panic!("a sampler of its own");
-            };
-            assert_eq!(sampler.address_mode_u, ImageAddressMode::Repeat);
-            let changed: Vec<_> = app
-                .world_mut()
-                .resource_mut::<Messages<AssetEvent<StandardMaterial>>>()
-                .drain()
-                .collect();
-            assert!(
-                changed
-                    .iter()
-                    .any(|e| *e == AssetEvent::Modified { id: material.id() }),
-                "{changed:?}"
-            );
+    #[test]
+    fn every_color_comes_back_from_linear_light_as_it_was() {
+        for v in 0..=255u8 {
+            let (data, _) = mip_chain(&[v; 16], 2, 2, true);
+            assert_eq!(data[16..], [v; 4]);
         }
     }
 

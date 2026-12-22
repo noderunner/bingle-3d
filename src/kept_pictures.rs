@@ -2,14 +2,18 @@
 //! the folder they are in. `card_pictures.rs` draws the pictures, and shows the kept ones.
 //!
 //! - **The key** (`Facts::key`) is all a picture depends on that is known before its game's
-//!   definition is asked for: the server, the game and its version, this program, the graphics
-//!   card and its driver, the board's wood, the place, and the game's look with its files. It is
-//!   the file's name, so a changed one is a miss, never a wrong picture.
-//! - **The sample** the server sends is known only once the definition is asked for, so its digest
-//!   is in the file (`sample_of`): the picture is shown at once, and drawn again when the
+//!   definition is asked for: the server, the game and its version, how this program draws one
+//!   ([`DRAWN`], and its own models and textures), the graphics card and its driver, the board's
+//!   wood, the light of the place, and the game's look with its files. It is the file's name, so a
+//!   changed one is a miss, never a wrong picture. Not the program's version nor its build: an
+//!   update would have every picture drawn again.
+//! - **The sample** the server sends is known only once the definition is asked for, so two
+//!   digests are in the file: the server's own of the definition (`GameDef::digest`, in its list
+//!   of games), and this client's of what it reads there (`sample_of`). While the server's is the
+//!   same, nothing is asked for. Otherwise the picture is shown at once, and drawn again when the
 //!   definition that comes is another.
-//! - **The file** is a header (what it is, the sample's digest, and a digest of the key, the sample
-//!   and the picture) and a PNG. It is data, not trusted: one that is damaged, cut short, too large
+//! - **The file** is a header (what it is, the two digests, and a digest of the key, those and the
+//!   picture) and a PNG. It is data, not trusted: one that is damaged, cut short, too large
 //!   or not a picture of the right size is deleted, before anything is decoded.
 //! - **The folder** is `<cache>/pictures`, each file written beside its place and moved there whole,
 //!   with a cap: what was used longest ago goes first. Several clients may use it at once.
@@ -18,7 +22,7 @@ use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use bevy::asset::RenderAssetUsages;
 use bevy::image::{CompressedImageFormats, ImageFormat, ImageSampler, ImageType};
@@ -34,8 +38,13 @@ use crate::net::api::GameInfo;
 pub const CAP: u64 = 64 << 20;
 /// The most bytes a picture's file may have; one is about a quarter of this.
 const LIMIT: u64 = 1 << 20;
+/// How this program draws a game's picture. **Raise it** when what draws one changes: how a board,
+/// its pieces or cards are laid, framed or lit (`card_pictures.rs`, `board::lay_picture`,
+/// `card_table::lay_picture`, the shaders they use), or what is read of a game's definition. Every
+/// client then draws every picture once more.
+pub const DRAWN: u32 = 1;
 /// What every file starts with. Another format says another number.
-const MAGIC: &[u8] = b"bingle-3d picture 1\n";
+const MAGIC: &[u8] = b"bingle-3d picture 2\n";
 /// A SHA-256 in hex, and the line's end.
 const LINE: usize = 65;
 /// How old a file still being written must be to be what a client that quit left behind.
@@ -48,14 +57,13 @@ pub struct Facts {
     pub origin: String,
     pub game: String,
     pub version: String,
-    /// This program (`build`).
-    pub build: String,
+    /// How this program draws (`drawn`).
+    pub drawn: String,
     /// The graphics card, its driver and what is spoken to it: a picture drawn in software is
     /// not a card's.
     pub gpu: String,
     pub wood: &'static str,
-    /// The environment it is lit as, and the game's look, as they were loaded. A look a server
-    /// offered names its files by their hashes.
+    /// The light it is in (`scene::picture_light`), and the game's look (`Appearance::digest`).
     pub environment: String,
     pub look: String,
     /// Whether the look is the private folder's, whose files it names by paths alone.
@@ -78,22 +86,40 @@ pub fn sample_of(info: &GameInfo) -> String {
     sha256(format!("{info:?}").as_bytes())
 }
 
-/// This program, so that a build of other code has pictures of its own: its version, and its
-/// file's length and time, since every build from source says the same version. None when the
-/// file cannot be read. Asked as the program starts, before an update may replace it.
-pub fn build() -> Option<String> {
-    let file = fs::metadata(std::env::current_exe().ok()?).ok()?;
-    let when = file
-        .modified()
-        .ok()?
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .ok()?;
-    Some(format!(
-        "{} {} {}",
-        crate::version::SHOWN,
-        file.len(),
-        when.as_nanos()
-    ))
+/// How this program draws a picture ([`DRAWN`]) and what of its own it draws one with: its models
+/// and its textures, but those of the places. By their names and lengths, which another file in
+/// one's place hardly has: their bytes are a hundred megabytes and more.
+pub fn drawn() -> String {
+    let own = crate::assets::FILES.iter().filter(|(f, _)| {
+        let place = ["textures/garden/", "textures/sanctum/"];
+        (f.starts_with("models/") || f.starts_with("textures/"))
+            && !place.iter().any(|p| f.starts_with(p))
+    });
+    let own: Vec<String> = own.map(|(f, b)| format!("{f} {}", b.len())).collect();
+    format!("{DRAWN} {}", sha256(own.join("\n").as_bytes()))
+}
+
+/// What a kept picture was drawn from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Drawn {
+    /// The digest of the sample (`sample_of`).
+    pub sample: String,
+    /// The server's own of the definition it was in (`GameDef::digest`); empty from an older one.
+    pub said: String,
+}
+
+impl Drawn {
+    /// The server's digest as a line of the file: a digest of it, which has a length known
+    /// whatever a server sends.
+    fn line_of(said: &str) -> String {
+        sha256(said.as_bytes())
+    }
+
+    /// Whether the definition the server has now is the one this was drawn from, going by the
+    /// server's digest: never when it gives none.
+    pub fn is_of(&self, said: &str) -> bool {
+        !said.is_empty() && self.said == Self::line_of(said)
+    }
 }
 
 /// Whether `BINGLE3D_CACHE_DIR` names the cache's folder.
@@ -119,9 +145,9 @@ impl Folder {
         Folder { dir, cap }
     }
 
-    /// The picture kept under this key, if it is whole and of the right size, and the digest of
-    /// the sample it was drawn from. It counts as used now. One that is not is deleted.
-    pub fn read(&self, key: &str) -> Option<(String, Image)> {
+    /// The picture kept under this key, if it is whole and of the right size, and what it was
+    /// drawn from. It counts as used now. One that is not is deleted.
+    pub fn read(&self, key: &str) -> Option<(Drawn, Image)> {
         let path = self.dir.join(key);
         // Only a file: a pipe of that name would be waited on for ever.
         if !fs::metadata(&path).ok()?.is_file() {
@@ -148,8 +174,24 @@ impl Folder {
 
     /// Keeps a picture (its pixels, as red, green, blue and alpha), whole or not at all, and drops
     /// what was used longest ago if there are now too many.
-    pub fn write(&self, key: &str, sample: &str, pixels: Vec<u8>) -> Result<(), String> {
-        let bytes = pack(key, sample, pixels)?;
+    pub fn write(
+        &self,
+        key: &str,
+        (sample, said): (&str, &str),
+        pixels: Vec<u8>,
+    ) -> Result<(), String> {
+        self.put(key, &pack(key, sample, &Drawn::line_of(said), pixels)?)
+    }
+
+    /// Notes that the kept picture's sample is still the server's, whose definition is another:
+    /// it is not asked for again while that stays.
+    pub fn still_of(&self, key: &str, said: &str) -> Result<(), String> {
+        let bytes = read_at_most(&self.dir.join(key), LIMIT).map_err(|e| e.to_string())?;
+        let (sample, _, png) = parts(key, &bytes)?;
+        self.put(key, &whole(key, sample, &Drawn::line_of(said), png)?)
+    }
+
+    fn put(&self, key: &str, bytes: &[u8]) -> Result<(), String> {
         fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
         static NTH: AtomicU64 = AtomicU64::new(0);
         // A name of its own: another client, or another server's game, may be writing too.
@@ -159,7 +201,7 @@ impl Folder {
             NTH.fetch_add(1, Ordering::Relaxed)
         ));
         let written = File::create(&part)
-            .and_then(|mut f| f.write_all(&bytes))
+            .and_then(|mut f| f.write_all(bytes))
             .and_then(|()| fs::rename(&part, self.dir.join(key)));
         if let Err(e) = written {
             let _ = fs::remove_file(&part);
@@ -201,12 +243,40 @@ impl Folder {
 
 /// A digest over all a file says, so that none of it is believed once any of it is changed, nor a
 /// file under another's name.
-fn seal(key: &str, sample: &str, png: &[u8]) -> String {
-    sha256(&[key.as_bytes(), sample.as_bytes(), png].concat())
+fn seal(key: &str, sample: &str, said: &str, png: &[u8]) -> String {
+    sha256(&[key.as_bytes(), sample.as_bytes(), said.as_bytes(), png].concat())
+}
+
+/// A file of these.
+fn whole(key: &str, sample: &str, said: &str, png: &[u8]) -> Result<Vec<u8>, String> {
+    let seal = seal(key, sample, said, png);
+    let out = [MAGIC, format!("{sample}\n{said}\n{seal}\n").as_bytes(), png].concat();
+    if out.len() as u64 > LIMIT {
+        return Err(format!("{} bytes", out.len()));
+    }
+    Ok(out)
+}
+
+/// The sample's digest, the server's and the picture in a file, if it is as it was written.
+fn parts<'a>(key: &str, bytes: &'a [u8]) -> Result<(&'a str, &'a str, &'a [u8]), String> {
+    let header = MAGIC.len() + 3 * LINE;
+    if bytes.len() < header || !bytes.starts_with(MAGIC) {
+        return Err("not a kept picture".into());
+    }
+    let line = |n: usize| {
+        let from = MAGIC.len() + n * LINE;
+        std::str::from_utf8(&bytes[from..from + LINE - 1]).map_err(|_| "not a kept picture")
+    };
+    let (sample, said, sealed) = (line(0)?, line(1)?, line(2)?);
+    let png = &bytes[header..];
+    if seal(key, sample, said, png) != sealed {
+        return Err("not what was written".into());
+    }
+    Ok((sample, said, png))
 }
 
 /// A picture's file.
-fn pack(key: &str, sample: &str, pixels: Vec<u8>) -> Result<Vec<u8>, String> {
+fn pack(key: &str, sample: &str, said: &str, pixels: Vec<u8>) -> Result<Vec<u8>, String> {
     if pixels.len() != (PIXELS * PIXELS * 4) as usize {
         return Err(format!("{} bytes of pixels", pixels.len()));
     }
@@ -230,29 +300,13 @@ fn pack(key: &str, sample: &str, pixels: Vec<u8>) -> Result<Vec<u8>, String> {
         .ok_or("no PNG in this build")?;
     let mut png = io::Cursor::new(Vec::new());
     rgb.write_to(&mut png, format).map_err(|e| e.to_string())?;
-    let png = png.into_inner();
-    let seal = seal(key, sample, &png);
-    let out = [MAGIC, format!("{sample}\n{seal}\n").as_bytes(), &png].concat();
-    if out.len() as u64 > LIMIT {
-        return Err(format!("{} bytes", out.len()));
-    }
-    Ok(out)
+    whole(key, sample, said, &png.into_inner())
 }
 
-/// What a picture's file holds: the sample's digest and the picture, checked before it is decoded.
-fn unpack(key: &str, bytes: &[u8]) -> Result<(String, Image), String> {
-    let header = MAGIC.len() + 2 * LINE;
-    if bytes.len() < header || !bytes.starts_with(MAGIC) {
-        return Err("not a kept picture".into());
-    }
-    let line = |n: usize| {
-        let from = MAGIC.len() + n * LINE;
-        std::str::from_utf8(&bytes[from..from + LINE - 1]).map_err(|_| "not a kept picture")
-    };
-    let (sample, sealed, png) = (line(0)?, line(1)?, &bytes[header..]);
-    if seal(key, sample, png) != sealed {
-        return Err("not what was written".into());
-    }
+/// What a picture's file holds: what it was drawn from and the picture, checked before it is
+/// decoded.
+fn unpack(key: &str, bytes: &[u8]) -> Result<(Drawn, Image), String> {
+    let (sample, said, png) = parts(key, bytes)?;
     if check::png_size(png) != Some((PIXELS, PIXELS)) {
         return Err("not a picture of the right size".into());
     }
@@ -265,7 +319,11 @@ fn unpack(key: &str, bytes: &[u8]) -> Result<(String, Image), String> {
         RenderAssetUsages::RENDER_WORLD,
     )
     .map_err(|e| e.to_string())?;
-    Ok((sample.to_string(), image))
+    let drawn = Drawn {
+        sample: sample.into(),
+        said: said.into(),
+    };
+    Ok((drawn, image))
 }
 
 /// The rows of a picture read back from the graphics card, without what pads each to the length
@@ -284,6 +342,7 @@ pub fn rows(read: &[u8]) -> Option<Vec<u8>> {
 #[cfg(test)]
 pub(crate) mod tests {
     use std::path::Path;
+    use std::time::SystemTime;
 
     use super::*;
 
@@ -304,7 +363,7 @@ pub(crate) mod tests {
             origin: "https://a:443".into(),
             game: "g".into(),
             version: "1.0.0".into(),
-            build: "b".into(),
+            drawn: "1".into(),
             gpu: "card".into(),
             wood: "teak",
             environment: "room".into(),
@@ -347,7 +406,7 @@ pub(crate) mod tests {
             |f| f.origin = "https://b:443".into(),
             |f| f.game = "h".into(),
             |f| f.version = "1.0.1".into(),
-            |f| f.build = "c".into(),
+            |f| f.drawn = "2".into(),
             |f| f.gpu = "software".into(),
             |f| f.wood = "cherry",
             |f| f.environment = "garden".into(),
@@ -397,9 +456,12 @@ pub(crate) mod tests {
         assert!(folder.read(&key(1)).is_none());
         let mut drawn = pixels(7);
         drawn[0] = 200;
-        folder.write(&key(1), &key(9), drawn.clone()).unwrap();
-        let (sample, image) = folder.read(&key(1)).unwrap();
-        assert_eq!(sample, key(9));
+        folder
+            .write(&key(1), (&key(9), "one"), drawn.clone())
+            .unwrap();
+        let (from, image) = folder.read(&key(1)).unwrap();
+        assert_eq!(from.sample, key(9));
+        assert!(from.is_of("one") && !from.is_of("two") && !from.is_of(""));
         assert_eq!(
             image.texture_descriptor.format,
             TextureFormat::Rgba8UnormSrgb
@@ -407,14 +469,32 @@ pub(crate) mod tests {
         assert_eq!(image.data, Some(drawn));
         assert_eq!(files(&folder), [key(1)], "nothing is left beside it");
         // Pixels that are no picture are not kept.
-        assert!(folder.write(&key(2), &key(9), vec![0; 12]).is_err());
+        assert!(
+            folder
+                .write(&key(2), (&key(9), "one"), vec![0; 12])
+                .is_err()
+        );
         assert_eq!(files(&folder), [key(1)]);
+    }
+
+    #[test]
+    fn a_picture_still_of_its_sample_is_noted_as_the_servers_new_definitions() {
+        let folder = scratch("still");
+        folder.write(&key(1), (&key(9), ""), pixels(7)).unwrap();
+        let (from, _) = folder.read(&key(1)).unwrap();
+        assert!(!from.is_of(""), "an older server says nothing");
+        folder.still_of(&key(1), "two").unwrap();
+        let (from, image) = folder.read(&key(1)).unwrap();
+        assert!(from.is_of("two"));
+        assert_eq!(from.sample, key(9));
+        assert_eq!(image.data, Some(pixels(7)));
+        assert!(folder.still_of(&key(2), "two").is_err(), "none is kept");
     }
 
     #[test]
     fn what_is_not_the_file_written_is_thrown_away() {
         let folder = scratch("damage");
-        folder.write(&key(1), &key(9), pixels(1)).unwrap();
+        folder.write(&key(1), (&key(9), "one"), pixels(1)).unwrap();
         let good = fs::read(folder.path(&key(1))).unwrap();
         let changed = |at: usize| {
             let mut bytes = good.clone();
@@ -423,7 +503,9 @@ pub(crate) mod tests {
         };
         // A whole file, sealed, of something that is not a picture of the right size.
         let sealed = |png: &[u8]| {
-            let head = format!("{}\n{}\n", key(9), seal(&key(1), &key(9), png));
+            let said = key(8);
+            let seal = seal(&key(1), &key(9), &said, png);
+            let head = format!("{}\n{said}\n{seal}\n", key(9));
             [MAGIC, head.as_bytes(), png].concat()
         };
         let small = {
@@ -469,7 +551,7 @@ pub(crate) mod tests {
         assert!(folder.read(&key(3)).is_none());
         // And it is written again over what was there.
         fs::write(folder.path(&key(1)), b"hello").unwrap();
-        folder.write(&key(1), &key(9), pixels(1)).unwrap();
+        folder.write(&key(1), (&key(9), "one"), pixels(1)).unwrap();
         assert!(folder.read(&key(1)).is_some());
     }
 
@@ -477,12 +559,12 @@ pub(crate) mod tests {
     fn a_picture_that_cannot_be_written_leaves_nothing() {
         let folder = scratch("fails");
         fs::create_dir_all(folder.path(&key(1)).join("in the way")).unwrap();
-        assert!(folder.write(&key(1), &key(9), pixels(1)).is_err());
+        assert!(folder.write(&key(1), (&key(9), "one"), pixels(1)).is_err());
         assert_eq!(files(&folder), [key(1)], "no part is left");
         // A file where the folder should be.
         let inside = Folder::new(folder.dir.join("file"), CAP);
         fs::write(&inside.dir, b"").unwrap();
-        assert!(inside.write(&key(1), &key(9), pixels(1)).is_err());
+        assert!(inside.write(&key(1), (&key(9), ""), pixels(1)).is_err());
         assert!(inside.read(&key(1)).is_none());
     }
 
@@ -490,7 +572,7 @@ pub(crate) mod tests {
     fn past_the_cap_what_was_used_longest_ago_goes() {
         let mut folder = scratch("cap");
         for (n, old) in [(1, 300), (2, 200), (3, 100)] {
-            folder.write(&key(n), &key(9), pixels(1)).unwrap();
+            folder.write(&key(n), (&key(9), "one"), pixels(1)).unwrap();
             age(&folder.path(&key(n)), old);
         }
         let one = fs::metadata(folder.path(&key(1))).unwrap().len();
@@ -502,7 +584,7 @@ pub(crate) mod tests {
         fs::write(&left, b"x").unwrap();
         age(&left, 2 * ABANDONED.as_secs());
         folder.cap = one * 3 + one / 2;
-        folder.write(&key(4), &key(9), pixels(1)).unwrap();
+        folder.write(&key(4), (&key(9), "one"), pixels(1)).unwrap();
         let mut want = vec![key(1), key(3), key(4), "a.part".into()];
         want.sort();
         assert_eq!(files(&folder), want);
@@ -517,7 +599,7 @@ pub(crate) mod tests {
                 std::thread::spawn(move || {
                     for _ in 0..8 {
                         // One may find its file held by another for a moment (on Windows).
-                        let _ = folder.write(&key(1), &key(9), pixels(shade));
+                        let _ = folder.write(&key(1), (&key(9), "one"), pixels(shade));
                         if let Some((_, image)) = folder.read(&key(1)) {
                             let data = image.data.unwrap();
                             assert_eq!(data, pixels(data[0]), "whole, whoever wrote it");
@@ -533,7 +615,7 @@ pub(crate) mod tests {
             files(&folder).iter().all(|f| *f == key(1)),
             "no part is left"
         );
-        folder.write(&key(1), &key(9), pixels(5)).unwrap();
+        folder.write(&key(1), (&key(9), "one"), pixels(5)).unwrap();
         assert!(folder.read(&key(1)).is_some());
     }
 
@@ -559,9 +641,14 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn this_program_is_told_from_another_build() {
-        let build = build().expect("the test's own file");
-        assert!(build.starts_with(crate::version::SHOWN));
-        assert!(build.len() > crate::version::SHOWN.len() + 4);
+    fn another_version_that_draws_alike_has_the_same_pictures() {
+        let drawn = drawn();
+        assert!(drawn.starts_with(&format!("{DRAWN} ")));
+        assert!(!drawn.contains(crate::version::SHOWN));
+        // A look says the same of itself however many keys looks may have by then.
+        let look = "games = [\"g\"]\n[board]\n";
+        let digest = |text: &str| crate::appearance::Appearance::parse(text).unwrap().digest();
+        assert_eq!(digest(look), digest(look));
+        assert_ne!(digest(look), digest(&format!("{look}# another\n")));
     }
 }
