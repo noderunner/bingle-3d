@@ -13,6 +13,9 @@ Drawn here:
   that drift over the floor;
 - `carved`: the dark stone the pedestal and its seats are cut from, which repeats: basalt worked
   with a point, veined, a bloom of green in its hollows (albedo, relief and arm);
+- `hide`: a tentacle's skin, grey for what tints it: pale and creased underneath, warty and
+  blotched on its back (albedo, relief and arm);
+- `cup`: a sucker of it, from its root over its lip into its cup;
 - `beam`: the moonlight seen in the air: bright down its middle and fading to each side, and in
   at its ends.
 
@@ -181,6 +184,67 @@ def carved():
     common.write_jpeg(out("carved", "arm"), common.resize(np.clip(arm, 0.0, 1.0), 512), 88)
 
 
+def hide():
+    """A tentacle's skin, grey for the client to color: across (u) once round it, from the
+    middle of its underside; up (v) as far along it as it is round, the same again at each edge.
+    Pale and creased across underneath; warty, blotched and ringed on its back."""
+    rng = np.random.default_rng(53)
+    size = 1024
+    v, u = np.mgrid[0:size, 0:size] / size
+    back = np.clip(0.5 - 0.62 * np.cos(2 * math.pi * u) + 0.10 * periodic_noise(rng, size, [(2, 6, 1.0, 16)]), 0.0, 1.0)
+    back = back * back * (3.0 - 2.0 * back)
+    broad = periodic_noise(rng, size, [(2, 6, 1.0, 18), (6, 14, 0.5, 40)])
+    fine = periodic_noise(rng, size, [(24, 60, 1.0, 80), (60, 140, 0.6, 90)])
+    # Creases across it, bent and broken, closer and deeper underneath and at the flanks.
+    bend = 0.012 * periodic_noise(rng, size, [(1, 5, 1.0, 16)]) + 0.004 * periodic_noise(rng, size, [(8, 18, 1.0, 40)])
+    crease = np.zeros((size, size))
+    for count, deep in ((23, 1.0), (41, 0.55)):
+        wave = np.abs(np.sin(math.pi * count * (v + bend) + 0.9 * broad))
+        crease = np.maximum(crease, deep * np.exp(-((wave / 0.17) ** 2)))
+    crease *= (0.95 - 0.60 * back) * np.clip(0.75 + 0.6 * broad, 0.2, 1.0)
+    # Warts, round and raised, scattered over the back; a pale ring about the larger.
+    warts, rings = np.zeros((size, size)), np.zeros((size, size))
+    span = 44
+    dy, dx = np.mgrid[-span : span + 1, -span : span + 1].astype(float)
+    far = np.hypot(dx, dy)
+    for _ in range(2100):
+        y, x = rng.integers(0, size, 2)
+        if rng.random() > back[y, x] ** 1.5:
+            continue
+        r = rng.choice((4.0, 6.0, 8.0, 13.0), p=(0.45, 0.32, 0.17, 0.06)) * rng.uniform(0.8, 1.2)
+        at = np.ix_((y + np.arange(-span, span + 1)) % size, (x + np.arange(-span, span + 1)) % size)
+        warts[at] = np.maximum(warts[at], np.sqrt(np.clip(1.0 - (far / r) ** 2, 0.0, 1.0)) * min(r / 9.0, 1.0))
+        if r > 7.0:
+            rings[at] = np.maximum(rings[at], np.exp(-(((far - 1.9 * r) / (0.32 * r)) ** 2)))
+    pores = np.clip(fine - 0.45, 0.0, 1.0)
+    # How it stands, for a piece of it a quarter of a metre round.
+    height = 0.0022 * broad + 0.0026 * warts - 0.0030 * crease - 0.0009 * pores + 0.00035 * fine
+    common.write_jpeg(out("hide", "normal"), encode(normal_from_height(height, 0.5)), 90)
+    blotch = 1.0 / (1.0 + np.exp(-(broad + 0.25 * fine - 0.12) / 0.10))
+    top = 0.52 - 0.32 * blotch + 0.10 * fine + 0.14 * warts + 0.12 * rings * (1.0 - warts)
+    # Freckles that run down off the back and thin out underneath.
+    freckle = 1.0 / (1.0 + np.exp(-(periodic_noise(rng, size, [(14, 40, 1.0, 110)]) - 0.22 + 0.10 * broad - 0.10 * back) / 0.035))
+    under = 0.86 + 0.06 * fine + 0.10 * broad - 0.40 * freckle * (0.35 + 0.65 * np.sqrt(back))
+    grey = (under + (top - under) * back) * (1.0 - 0.42 * crease) * (1.0 - 0.25 * pores)
+    # Underneath it is fleshier, on its back a little colder.
+    rgb = grey[..., None] * (np.array([1.0, 0.95, 0.92]) + (np.array([0.94, 1.0, 1.0]) - np.array([1.0, 0.95, 0.92])) * back[..., None])
+    common.write_jpeg(out("hide", "albedo"), common.linear_to_srgb(np.clip(rgb, 0.0, 1.0)), 90)
+    rough = 0.36 + 0.10 * broad + 0.10 * crease - 0.08 * warts + 0.06 * fine
+    arm = np.stack([1.0 - 0.55 * crease - 0.2 * pores, np.clip(rough, 0.16, 0.7), np.zeros((size, size))], -1)
+    common.write_jpeg(out("hide", "arm"), common.resize(np.clip(arm, 0.0, 1.0), 512), 88)
+    # Its suckers: across (u) once round one, up (v) from its root over its lip into its cup.
+    size = 256
+    v, u = np.mgrid[0:size, 0:size] / size
+    v = 1.0 - v
+    ribs = 0.5 + 0.5 * np.cos(2 * math.pi * 22 * u + 0.5 * np.sin(2 * math.pi * 3 * u))
+    lip = np.exp(-(((v - 0.52) / 0.16) ** 2))
+    inside = np.clip((v - 0.62) / 0.25, 0.0, 1.0)
+    grey = 0.50 + 0.45 * lip - 0.34 * inside + 0.10 * (ribs - 0.5) * (1.0 - np.clip((v - 0.8) / 0.2, 0.0, 1.0))
+    grey += 0.05 * periodic_noise(rng, size, [(3, 12, 1.0, 40)])
+    common.write_jpeg(out("cup", "albedo"), common.linear_to_srgb(np.clip(grey[..., None] * np.array([1.0, 0.94, 0.90]), 0.0, 1.0)), 90)
+    common.write_jpeg(out("cup", "normal"), encode(normal_from_height(0.0035 * ribs * np.sin(math.pi * np.clip(v * 1.15, 0.0, 1.0)), 0.9)), 90)
+
+
 def beam():
     """Across (u) and along (v, from the window to the floor): bright down the middle, fading
     to the sides and in at each end, with motes."""
@@ -202,4 +266,5 @@ def run():
     lattice()
     mist()
     carved()
+    hide()
     beam()

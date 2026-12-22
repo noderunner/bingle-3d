@@ -1097,9 +1097,9 @@ nothing of (decision 9). First draft, for the maintainer's eye.
   (`Environment::key_light`), as the board is.
 - **Its pedestal and seats** (2026-12-21, `[environment] pedestal`, look format 60): a game that
   lays nothing beside its board may have it stand on a pedestal of carved stone as large as the
-  board's own slab, an eye in its front and tentacles up its corners, with no table round it; and
-  a high-backed seat of the same stone, its back a tentacle rising, at each player's side of the
-  board, where their emblem lies and turned to it. The place's file says which nodes they are and
+  board's own slab, an eye in its front and green tentacles up its corners, wet and alive, with
+  no table round it; and a seat of the same stone at each player's side of the board, where their
+  emblem lies and turned to it, its back a living tentacle in that player's color. The place's file says which nodes they are and
   what they stand in place of (`[pedestal]`, `environment::Pedestal`); a place without one keeps
   its table. The board says how large its slab is and where the players sit
   (`environment::BoardStand`, set by `board::build`), and `scene::furnish` stretches the one
@@ -1107,6 +1107,16 @@ nothing of (decision 9). First draft, for the maintainer's eye.
   not drawn while it does (`scene::clear_the_view`): looking low across the board from one's own
   side shows the board. Other games there keep the round table and its stools, since cards,
   bowls and trays lie beside their boards.
+- **Who sits there, and the floor** (2026-12-22, `[environment] inlay` and `sitter`, look format
+  66, `sitters.rs`): a look may lay a piece of its game in the floor under the pedestal, as wide
+  as the dais, whose light goes over to the color of whoever's turn it is; and seat a figure of
+  its own in every seat but the player's, made sitting, in that seat's cloth. It breathes, and
+  each at moments of its own (9 to 26 seconds apart) plays one of the clips the look names.
+- **Room for every seat** (`Stand::larger`): where the seats round a board would stand into each
+  other, the board and its pedestal are larger against the room, by as little as clears them. The
+  board is the measure of everything on the table, so it is the room, its seats and its lamps
+  that are drawn smaller about the table's top, the lamps' power with the square of it, and the
+  light on the board is the same.
 - **A game's look may suggest it** (`[environment] suggests`, look format 37; decision 9's
   amendment): until the player chooses a place, a game whose look suggests one is watched there,
   and the plain table comes back when it is left.
@@ -3988,3 +3998,9 @@ Proposed 2026-12-20, for the maintainer to settle (issue #132, and a build after
     each has its own module for what is drawn. Snow hides the board, eyes burn where the piece's
     will be, it laughs, and the snow is torn open round it. Nothing in it flashes (tested), and
     whoever keeps the pieces still sees a portal instead.
+
+24. **What a look puts in the room is the room's, not the board's** (`inlay`, `sitter`, format 66,
+    `sitters.rs`). They are pieces of the look, but marked `OfRoom`: the systems that dress the
+    board's pieces in their parts pass them by, and they go when the room does. Paint
+    goes on a living thing by its reflections too (`reflects`): a wet skin under candles gives
+    back mostly the candles' orange, whatever color it is itself.

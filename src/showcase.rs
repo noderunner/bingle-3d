@@ -125,56 +125,68 @@ pub fn pieces_where(
 ) -> Vec<Shown> {
     let mut out: Vec<Shown> = Vec::new();
     for look in &all.0 {
-        for (word, seat) in &look.seats {
-            let Some(theirs) = look.material(seat.pieces.as_ref()) else {
-                continue;
-            };
+        for word in look.seats.keys() {
             for (name, piece) in &look.pieces {
                 if !keep(name, piece, word) {
                     continue;
                 }
-                let sides = two_sides(look, piece, word);
-                let material = match &sides {
-                    Some((parts, turned)) => &parts[usize::from(*turned)].1,
-                    None => look.material(piece.material.as_ref()).unwrap_or(theirs),
+                let Some(shown) = shown(look, piece, word) else {
+                    continue;
                 };
-                let parts = match &sides {
-                    Some(_) => Vec::new(),
-                    None => assets::model_parts(&piece.model)
-                        .into_iter()
-                        .skip(1)
-                        .filter_map(|part| {
-                            let spec = look.part_material(piece, word, &part)?.clone();
-                            Some((part, spec))
-                        })
-                        .collect(),
-                };
+                // The same but for its clips and its line is the same to look at.
                 if out.iter().any(|s| {
-                    s.model == piece.model
-                        && s.material == *material
-                        && s.size == piece.scale()
-                        && s.parts == parts
+                    s.model == shown.model
+                        && s.material == shown.material
+                        && s.size == shown.size
+                        && s.parts == shown.parts
                 }) {
                     continue;
                 }
-                out.push(Shown {
-                    model: piece.model.clone(),
-                    material: material.clone(),
-                    stands: piece.stands,
-                    size: piece.scale(),
-                    clips: if sides.is_some() {
-                        Default::default()
-                    } else {
-                        piece.clips.clone()
-                    },
-                    sides,
-                    parts,
-                    outline: piece.outline,
-                });
+                out.push(shown);
             }
         }
     }
     out
+}
+
+/// A piece as its look draws the one of the seat with this color word. None for a seat whose
+/// pieces have no material.
+pub fn shown(
+    look: &crate::appearance::Appearance,
+    piece: &crate::appearance::PieceLook,
+    word: &str,
+) -> Option<Shown> {
+    let theirs = look.material(look.seats.get(word)?.pieces.as_ref())?;
+    let sides = two_sides(look, piece, word);
+    let material = match &sides {
+        Some((parts, turned)) => &parts[usize::from(*turned)].1,
+        None => look.material(piece.material.as_ref()).unwrap_or(theirs),
+    };
+    let parts = match &sides {
+        Some(_) => Vec::new(),
+        None => assets::model_parts(&piece.model)
+            .into_iter()
+            .skip(1)
+            .filter_map(|part| {
+                let spec = look.part_material(piece, word, &part)?.clone();
+                Some((part, spec))
+            })
+            .collect(),
+    };
+    Some(Shown {
+        model: piece.model.clone(),
+        material: material.clone(),
+        stands: piece.stands,
+        size: piece.scale(),
+        clips: if sides.is_some() {
+            Default::default()
+        } else {
+            piece.clips.clone()
+        },
+        sides,
+        parts,
+        outline: piece.outline,
+    })
 }
 
 /// A piece of two sides as a seat's lie: its model's parts with their materials, and whether its

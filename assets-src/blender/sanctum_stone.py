@@ -4,15 +4,18 @@ a pedestal cut to the board, which then has no table round it, and a seat for ea
 `pedestal` stands in its place, its top at height 0: the client draws it as wide and as deep as
 the board's slab (`[pedestal] size` in `assets/environments/sanctum.toml` is what it is modelled
 at). A slab moulded round its edge over a studded band; a body drawn in under it, on each long
-side a lidded eye among its feelers in a carved frame and on each end a feeler coiled up; a stepped foot; and at
-each corner a tentacle that climbs from the foot and takes the slab's weight.
+side a lidded eye among its feelers in a carved frame and on each end a feeler coiled up; a stepped foot; at
+each corner a tentacle that climbs from the foot and takes the slab's weight, and more that sprawl
+along the foot. The stone is stone, and what grows on it alive: green, and wet (`kelp`).
 
 `seat` stands on z = 0 about the origin, its sitter looking along +y (to the table): a block of
-stone on a step, its back one great tentacle that comes out of the floor behind it, rises over
-the sitter's head and curls forward, suckers down its front, and an arm at each side, a lesser one.
+stone on a step, its back one great living tentacle that comes out of the floor behind it, rises
+over the sitter's head and curls forward, suckers down its front (`hide`, which the client draws in
+the paint of whoever sits there).
 
-All of it is the stone `carved` (`sanctum_surfaces.py`), as three materials that
-`assets/environments/sanctum.toml` tints: the seats, the pedestal, and the pedestal's relief."""
+The stone is `carved` (`sanctum_surfaces.py`), as three materials that
+`assets/environments/sanctum.toml` tints: the seats, the pedestal, and the pedestal's relief; the
+tentacles are its `hide`, mapped round and along each (`limb`'s `belly`)."""
 
 import math
 
@@ -69,9 +72,11 @@ def loft(shape, rings, cap_first=False, cap_last=False):
     shape.add(verts, faces)
 
 
-def limb(shape, points, sizes, steps=6, sides=12, flat=1.0, across=None, wrinkle=0.03):
+def limb(shape, points, sizes, steps=6, sides=12, flat=1.0, across=None, wrinkle=0.03, belly=None):
     """A tentacle along a smooth line: `sizes` its half width at each point, `flat` its depth
-    against that; `across` the way its width lies, else any. It ends in a point."""
+    against that; `across` the way its width lies, else any. It ends in a point. With `belly`
+    (which way its underside looks, or a function of the point that says) it is mapped for the
+    skin `hide`: u once round from the middle of its underside, v along it at the same scale."""
     line = meshkit.spline([(*p, s) for p, s in zip(points, sizes)], steps)
     at = [Vector(p[:3]) for p in line]
     half = [p[3] for p in line]
@@ -85,20 +90,59 @@ def limb(shape, points, sizes, steps=6, sides=12, flat=1.0, across=None, wrinkle
         rings.append([tuple(p + (side * math.cos(a) + up * math.sin(a) * flat) * r) for a in (2 * math.pi * s / sides for s in range(sides))])
         frames.append((p, side.copy(), up.copy(), way, r))
     tip = at[-1] + (at[-1] - at[-2]) * 0.5
-    loft(shape, rings, cap_first=True)
+    if belly is None:
+        loft(shape, rings, cap_first=True)
+        uvs = None
+    else:
+        skin(shape, rings, frames, belly, flat)
+        uvs = [[(s / sides, 0.0), ((s + 1) / sides, 0.0), ((s + 0.5) / sides, 0.1)] for s in range(sides)]
     base = len(shape.verts)
     last = rings[-1]
-    shape.add([*last, tuple(tip)], [(s, (s + 1) % sides, sides) for s in range(sides)])
+    shape.add([*last, tuple(tip)], [(s, (s + 1) % sides, sides) for s in range(sides)], uvs)
     assert len(shape.verts) == base + sides + 1
     return frames
 
 
-def sucker(shape, at, out, size, segments=9):
-    """A cup with a raised rim, on a surface at `at` that looks `out`."""
-    profile = [(1.0, -0.30), (1.02, 0.14), (0.78, 0.34), (0.42, 0.04), (0.0, -0.02)]
-    turned = meshkit.lathe([(r * size, z * size) for r, z in profile], segments)
+def skin(shape, rings, frames, belly, flat):
+    """Skins a tentacle's rings as `loft` does, mapped for `hide`."""
+    n = len(rings[0])
+    faces, uvs = [], []
+    # Where round each ring its underside is, and how far along it is, in turns of its own girth.
+    turns, along = [], [0.0]
+    for i, (p, side, up, _, r) in enumerate(frames):
+        out = Vector(belly(p) if callable(belly) else belly)
+        a = math.atan2(out.dot(up) / flat, out.dot(side)) / (2 * math.pi)
+        if turns:
+            a += round(turns[-1] - a)
+            q, _, _, _, r0 = frames[i - 1]
+            along.append(along[-1] + (p - q).length / (math.pi * (r + r0) * (1 + flat) / 2))
+        turns.append(a)
+    for i in range(len(rings) - 1):
+        for s in range(n):
+            t = (s + 1) % n
+            faces.append((i * n + s, i * n + t, (i + 1) * n + t, (i + 1) * n + s))
+            u0, u1 = s / n, (s + 1) / n
+            a, b = turns[i], turns[i + 1]
+            uvs.append([(u0 - a, along[i]), (u1 - a, along[i]), (u1 - b, along[i + 1]), (u0 - b, along[i + 1])])
+    shape.add([p for ring in rings for p in ring], faces, uvs)
+
+
+# A sucker: from where it grows out of the skin, over its lip and down into its cup, by its size.
+SUCKER = [(1.22, -0.16), (1.05, 0.16), (0.95, 0.36), (0.80, 0.44), (0.66, 0.38), (0.56, 0.22), (0.0, 0.12)]
+
+
+def sucker(shape, at, out, size, segments=12):
+    """A fleshy cup on a surface at `at` that looks `out`, mapped for the skin `cup`: u once round
+    it, v from its root to its middle."""
+    turned = meshkit.lathe([(r * size, z * size) for r, z in SUCKER], segments)
     turn = Vector(out).to_track_quat("Z", "Y").to_matrix().to_4x4()
-    shape.add(turned[0], turned[1], None, Matrix.Translation(Vector(at)) @ turn)
+    top = len(SUCKER) - 1
+    uvs = []
+    for i in range(top):
+        for s in range(segments):
+            u0, u1, v0, v1 = s / segments, (s + 1) / segments, i / top, (i + 1) / top
+            uvs.append([(u0, v0), (u1, v0), (u1, v1), (u0, v1)])
+    shape.add(turned[0], turned[1], uvs, Matrix.Translation(Vector(at)) @ turn)
 
 
 def ball(shape, at, size, segments=10, rings=6):
@@ -130,7 +174,7 @@ PROFILE = [
 ]  # fmt: skip
 
 
-def eye(shape, side):
+def eye(shape, feelers, side):
     """A lidded eye on a long side (`side` -1 the player's, 1 the far one), feelers round it."""
     y = side * (SIZE[1] / 2 - 0.124)
     z = -0.355
@@ -165,7 +209,7 @@ def eye(shape, side):
                     p = p + Vector((math.cos(a), math.sin(a))) * 0.030 * reach * (1.0 - 0.50 * t)
                 points.append((hand * p.x, y + side * (0.004 - 0.006 * t), z + p.y))
                 sizes.append(0.013 * (1.0 - 0.72 * t))
-            limb(shape, points, sizes, 2, 6)
+            limb(feelers, points, sizes, 3, 9, belly=(0, side, 0))
 
 
 def inset_at(z):
@@ -213,10 +257,10 @@ def coil(shape, side):
         sizes.append(0.018 * (1.0 - 0.62 * t))
     # Its root, out of the foot.
     root = [(x - side * 0.004, -side * 0.09, -0.55), (x + side * 0.006, -side * 0.06, -0.475)]
-    limb(shape, root + points, [0.026, 0.021, *sizes], 2, 7)
+    limb(shape, root + points, [0.026, 0.021, *sizes], 3, 12, belly=(side, 0, 0))
 
 
-def climber(shape, sx, sy):
+def climber(shape, cups, sx, sy):
     """A tentacle at a corner: out of the foot, up the body, under the slab, its tip curled."""
     hx, hy = SIZE[0] / 2, SIZE[1] / 2
     way = Vector((sx, sy, 0)).normalized()
@@ -233,14 +277,30 @@ def climber(shape, sx, sy):
         at(0.040, -0.088, 0.075), at(0.034, -0.118, 0.105), at(0.036, -0.146, 0.088), at(0.040, -0.138, 0.062),
     ]  # fmt: skip
     sizes = [0.060, 0.056, 0.050, 0.044, 0.041, 0.039, 0.036, 0.033, 0.030, 0.025, 0.020, 0.015, 0.011, 0.007]
-    frames = limb(shape, points, sizes, 3, 9)
+    frames = limb(shape, points, sizes, 5, 16, belly=way)
     # Suckers up its face, in two rows by turns.
-    for k, i in enumerate(range(2, 24)):
-        p, _, _, up, r = frames[i]
-        out = (way - up * way.dot(up)).normalized()
-        turn = Matrix.Rotation(0.42 * (1 if k % 2 else -1), 4, up)
-        look = (turn @ out.to_4d()).to_3d()
-        sucker(shape, p + look * r * 0.94, look, r * 0.36, 6)
+    cupped(cups, frames, way, 3, 40, 0.42, 0.40)
+
+
+def cupped(cups, frames, belly, first, last, apart, size, segments=10, flat=1.0):
+    """Suckers down a tentacle's underside, in two rows by turns, each as far from the next as
+    they are wide: `apart` each row from the middle (radians), `size` against its half width."""
+    since, hand = 0.0, 1
+    for (q, *_), (p, side, up, way, r) in zip(frames[first - 1 : last], frames[first : last + 1]):
+        since += (p - q).length
+        if since < r * size * 1.12:
+            continue
+        since, hand = 0.0, -hand
+        out = Vector(belly(p) if callable(belly) else belly)
+        a = math.atan2(out.dot(up), out.dot(side)) + apart * hand
+        look = (side * math.cos(a) * flat + up * math.sin(a)).normalized()
+        sucker(cups, p + (side * math.cos(a) + up * math.sin(a) * flat) * r * 0.99, look, r * size, segments)
+
+
+def sprawler(shape, cups, points, sizes):
+    """A tentacle that lies along the pedestal's foot and lifts its tip off it."""
+    frames = limb(shape, points, sizes, 5, 14, belly=lambda p: (p.x * 0.2, p.y * 0.2, 1.0))
+    cupped(cups, frames, lambda p: (p.x * 0.8, p.y * 0.8, 0.6), 4, len(frames) - 4, 0.40, 0.38)
 
 
 def pedestal():
@@ -253,15 +313,39 @@ def pedestal():
     band = outline(0.074, -0.126, 16, 9, 2)
     for x, y, z in band:
         ball(carved, (x, y, z), (0.0095, 0.0095, 0.0095), 6, 3)
+    kelp, cups = Shape(), Shape()
     for side in (-1, 1):
-        eye(carved, side)
+        eye(carved, kelp, side)
         frame(carved, side)
-        coil(carved, side)
+        coil(kelp, side)
         for other in (-1, 1):
-            climber(carved, side, other)
+            climber(kelp, cups, side, other)
+    hx, hy = SIZE[0] / 2, SIZE[1] / 2
+    foot, lies = -0.735, 0.012
+    # Along each side's foot, from beside a corner towards the middle, and up over its steps.
+    for side in (-1, 1):
+        for hand, reach in ((-1, 1.0), (1, 0.82)):
+            x = lambda t: hand * side * (hx - 0.12 - t * reach)  # noqa: E731, B023
+            y = lambda out: side * (hy + out)  # noqa: E731, B023
+            points = [
+                (x(-0.02), y(-0.17), -0.64), (x(0.02), y(-0.035), foot + 0.045), (x(0.09), y(lies + 0.012), foot), (x(0.16), y(lies + 0.004), foot + 0.004),
+                (x(0.23), y(lies + 0.020), foot + 0.002), (x(0.30), y(lies), foot + 0.030), (x(0.355), y(-0.022), foot + 0.082),
+                (x(0.385), y(-0.050), foot + 0.150), (x(0.370), y(-0.052), foot + 0.205), (x(0.335), y(-0.044), foot + 0.210), (x(0.325), y(-0.040), foot + 0.180),
+            ]  # fmt: skip
+            sprawler(kelp, cups, points, [0.050, 0.047, 0.043, 0.040, 0.036, 0.031, 0.026, 0.021, 0.016, 0.011, 0.006])
+        # And one along each end.
+        x = lambda out: side * (hx + out)  # noqa: E731, B023
+        points = [
+            (x(-0.17), side * 0.21, -0.64), (x(-0.035), side * 0.17, foot + 0.045), (x(0.026), side * 0.10, foot), (x(0.016), side * 0.03, foot + 0.004),
+            (x(0.028), -side * 0.04, foot + 0.004), (x(0.008), -side * 0.10, foot + 0.040), (x(-0.020), -side * 0.135, foot + 0.100),
+            (x(-0.044), -side * 0.13, foot + 0.150), (x(-0.040), -side * 0.10, foot + 0.165), (x(-0.036), -side * 0.092, foot + 0.140),
+        ]  # fmt: skip
+        sprawler(kelp, cups, points, [0.048, 0.045, 0.041, 0.037, 0.033, 0.028, 0.022, 0.016, 0.011, 0.006])
     relief = carved.build("Relief", "relief", sharp=60)
-    obj = meshkit.join([stone, relief], "Pedestal")
-    return meshkit.box_uv(obj, 1.0)
+    obj = meshkit.box_uv(meshkit.join([stone, relief], "Pedestal"), 1.0)
+    grown = kelp.build("Kelp", "kelp", sharp=None)
+    suckers = cups.build("Cups", "kelp_cups", sharp=None)
+    return meshkit.join([obj, grown, suckers], "Pedestal")
 
 
 # --- the seat -------------------------------------------------------------------------------------
@@ -302,7 +386,7 @@ def seat():
     body = stone.build("Seat", "carved", sharp=48)
     rough(body, 0.003)
 
-    limbs = Shape()
+    limbs, cups = Shape(), Shape()
     # The back.
     points = [
         (0.0, -0.330, -0.03), (0.0, -0.325, 0.12), (0.0, -0.300, 0.30), (0.0, -0.272, 0.47), (0.0, -0.268, 0.64),
@@ -310,31 +394,12 @@ def seat():
         (-0.014, -0.130, 1.180), (-0.012, -0.120, 1.120), (-0.006, -0.155, 1.090),
     ]  # fmt: skip
     sizes = [0.250, 0.232, 0.212, 0.200, 0.186, 0.166, 0.142, 0.116, 0.088, 0.064, 0.045, 0.030, 0.016]
-    frames = limb(limbs, points, sizes, 4, 18, flat=0.46, across=(1, 0, 0), wrinkle=0.014)
-    # Suckers down its front, two rows that close up towards the tip.
-    for i in range(14, 47, 2):
-        p, side, up, way, r = frames[i]
-        # `across` is x and the line climbs, so its front is the way `up` looks, or the other.
-        front = up * FRONT
-        for hand in (-1, 1):
-            a = 0.46 * hand
-            on = p + side * math.sin(a) * r + front * math.cos(a) * r * 0.46
-            look = (side * math.sin(a) * 0.46 + front * math.cos(a)).normalized()
-            sucker(limbs, on, look, r * 0.225, 8)
-    # An arm at each side, out of the back and round to the front.
-    for hand in (-1, 1):
-        points = [
-            (hand * 0.120, -0.290, 0.34), (hand * 0.205, -0.250, 0.47), (hand * 0.262, -0.160, 0.575), (hand * 0.276, -0.040, 0.612),
-            (hand * 0.270, 0.080, 0.606), (hand * 0.262, 0.180, 0.580), (hand * 0.256, 0.240, 0.525), (hand * 0.250, 0.238, 0.465),
-            (hand * 0.246, 0.195, 0.462), (hand * 0.246, 0.180, 0.495),
-        ]  # fmt: skip
-        sizes = [0.062, 0.058, 0.051, 0.046, 0.042, 0.037, 0.031, 0.024, 0.017, 0.010]
-        arm = limb(limbs, points, sizes, 3, 9)
-        for i in range(7, 25, 2):
-            p, _, _, way, r = arm[i]
-            out = Vector((hand, 0, 0.12))
-            out = (out - way * out.dot(way)).normalized()
-            sucker(limbs, p + out * r * 0.93, out, r * 0.42, 6)
+    frames = limb(limbs, points, sizes, 7, 30, flat=0.52, across=(1, 0, 0), wrinkle=0.010, belly=lambda p: (0, 1, 0) if p.z < 1.0 else (0, 0.4, -1))
+    # Suckers down its front, two rows that close up towards the tip: the way `up` looks, as
+    # `across` is x and the line climbs.
+    fronts = {tuple(p): up * FRONT for p, _, up, _, _ in frames}
+    front = lambda p: fronts[tuple(p)]  # noqa: E731
+    cupped(cups, frames, front, 22, 78, 0.44, 0.27, 20, flat=0.52)
     # Roots, spread over the floor from behind it.
     for hand in (-1, 1):
         for x, y, reach, bend in ((0.20, -0.33, 0.30, 1.0), (0.09, -0.39, 0.24, 0.8)):
@@ -347,7 +412,7 @@ def seat():
                 sizes.append(0.052 * (1.0 - 0.82 * t))
                 p = p + Vector((hand * math.cos(a), math.sin(a))) * reach / 7
                 a += bend * 2.6 * t / 7 * 2.2
-            limb(limbs, points, sizes, 2, 7)
-    grown = limbs.build("Limbs", "carved", sharp=62)
-    obj = meshkit.join([body, grown], "Seat")
-    return meshkit.box_uv(obj, 1.0)
+            limb(limbs, points, sizes, 4, 14, belly=(0, 0, -1))
+    grown = limbs.build("Limbs", "hide", sharp=None)
+    rims = cups.build("Cups", "hide_cups", sharp=None)
+    return meshkit.join([meshkit.box_uv(body, 1.0), grown, rims], "Seat")

@@ -67,6 +67,18 @@ seat = "Seat"
 beside = 0.42
 floor = -0.76
 back = [[-0.25, 0.0, 0.06], [0.25, 1.25, 0.45]]
+# The floor a seat takes: half its width, and from its middle towards the board and away.
+footprint = [0.27, 0.26, 0.50]
+# Where whoever sits there sits.
+sits = [0.0, 0.452, 0.0]
+# The tentacle at its back is alive, and the color of whoever sits there.
+paint = { hide = 1.0, hide_cups = 0.45 }
+
+# A piece of the game's own laid in the floor in place of the dais, for a look that has one.
+[pedestal.inlay]
+replaces = ["Dais"]
+floor = -0.76
+reach = 2.75
 
 # Lights beside the sun, where they stand (x to the right, y up, z towards the player), in
 # lumens, as Bevy counts a light's power. One with `aim` is a spot, lit within `cone` (where it
@@ -224,6 +236,57 @@ normal = "textures/sanctum/carved_normal.jpg"
 arm = "textures/sanctum/carved_arm.jpg"
 metres = 1.0
 reflectance = 0.45
+
+# The tentacle at a seat's back, alive and wet. The room's light is a flame's orange: what a wet
+# skin gives back of it is tinted, and a little light of its own keeps its color in the shade.
+[materials.hide]
+tint = [0.42, 0.62, 0.36]
+albedo = "textures/sanctum/hide_albedo.jpg"
+normal = "textures/sanctum/hide_normal.jpg"
+arm = "textures/sanctum/hide_arm.jpg"
+roughness = 0.62
+reflectance = 0.6
+reflects = [0.55, 0.95, 0.60]
+glow = [0.004, 0.016, 0.006]
+clearcoat = 0.22
+clearcoat_roughness = 0.10
+
+# Its suckers, paler.
+[materials.hide_cups]
+tint = [0.62, 0.72, 0.54]
+albedo = "textures/sanctum/cup_albedo.jpg"
+normal = "textures/sanctum/cup_normal.jpg"
+roughness = 0.28
+reflectance = 0.5
+reflects = [0.75, 0.95, 0.75]
+glow = [0.006, 0.014, 0.007]
+clearcoat = 0.22
+clearcoat_roughness = 0.10
+
+# The tentacles that grow about the pedestal: green, and as wet, and in the shade of its slab.
+[materials.kelp]
+tint = [0.22, 0.66, 0.26]
+albedo = "textures/sanctum/hide_albedo.jpg"
+normal = "textures/sanctum/hide_normal.jpg"
+arm = "textures/sanctum/hide_arm.jpg"
+roughness = 0.62
+reflectance = 0.6
+reflects = [0.35, 0.95, 0.45]
+glow = [0.004, 0.030, 0.009]
+clearcoat = 0.22
+clearcoat_roughness = 0.10
+
+# Their suckers.
+[materials.kelp_cups]
+tint = [0.52, 0.74, 0.42]
+albedo = "textures/sanctum/cup_albedo.jpg"
+normal = "textures/sanctum/cup_normal.jpg"
+roughness = 0.28
+reflectance = 0.5
+reflects = [0.6, 0.95, 0.6]
+glow = [0.012, 0.030, 0.012]
+clearcoat = 0.22
+clearcoat_roughness = 0.10
 
 # Wrought iron: the ring of candles, the candlesticks, the braziers, the door's straps.
 [materials.iron]

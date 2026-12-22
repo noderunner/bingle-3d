@@ -369,7 +369,9 @@ use crate::net::api::SeatDef;
 /// - 64: `[banner] opens`, `[banner.art.scenes]` and a map layer's `sheet` and `patches`
 ///   (2026-12-22): a client that reads only 63 would refuse the keys.
 /// - 65: a piece's `blizzard` (2026-12-22): a client that reads only 64 would refuse the key.
-pub const FORMAT: u32 = 65;
+/// - 66: the environment's `inlay` and `sitter` (2026-12-22): a client that reads only 65 would
+///   refuse the keys.
+pub const FORMAT: u32 = 66;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -2776,6 +2778,82 @@ pub struct EnvironmentLook {
     /// the place's table: for a game that lays nothing beside its board.
     #[serde(default)]
     pub pedestal: bool,
+    /// (format 66) With `pedestal`: a piece laid in the floor under it, where the place has room
+    /// for one (`environment::Pedestal::inlay`).
+    pub inlay: Option<InlayLook>,
+    /// (format 66) With `pedestal`: who sits in the seats of everyone but the player.
+    pub sitter: Option<SitterLook>,
+}
+
+/// A piece of the game's drawn as large as the floor round a pedestal and sunk in it
+/// (`sitters.rs`): the dais the board and its players are on.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InlayLook {
+    /// The piece (`[pieces]`) while nobody is to play. What rests on it, rests where its
+    /// `rests_at` says, which is laid level with the floor there.
+    pub piece: String,
+    /// For the seat to play, by its color word, the piece whose parts after the first it then
+    /// has the look of: a light in it turns to the seat's color. Pieces of the same model.
+    #[serde(default)]
+    pub seats: BTreeMap<String, String>,
+}
+
+/// A figure in each seat but the player's own (`sitters.rs`): a piece with a skeleton, made
+/// sitting, drawn as its seat's are (`SeatLook::parts`) and as large as a person.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SitterLook {
+    /// The piece (`[pieces]`). It goes round in its `stands` clip.
+    pub piece: String,
+    /// How many times larger than its model it is drawn.
+    pub scale: f32,
+    /// The height in its model (in metres) of what it sits on.
+    pub sits_at: f32,
+    /// The clips of it (by their names in the piece's `clips`) it plays now and then, one at a
+    /// time, in no order: each from where `stands` begins and back to there.
+    #[serde(default)]
+    pub gestures: Vec<String>,
+}
+
+impl EnvironmentLook {
+    /// What is wrong with what it puts in the room, against the look's pieces.
+    fn problems(&self, pieces: &BTreeMap<String, PieceLook>) -> Vec<String> {
+        let mut out = Vec::new();
+        if !self.pedestal && (self.inlay.is_some() || self.sitter.is_some()) {
+            out.push("environment: an inlay or a sitter, and no pedestal".into());
+        }
+        if let Some(inlay) = &self.inlay {
+            let model = |name: &String| pieces.get(name).map(|p| &p.model);
+            let own = model(&inlay.piece);
+            if own.is_none() {
+                out.push(format!("environment inlay: no piece {}", inlay.piece));
+            }
+            for (word, piece) in &inlay.seats {
+                if model(piece).is_none() || model(piece) != own {
+                    out.push(format!(
+                        "environment inlay: {word}'s piece {piece} is none of its model"
+                    ));
+                }
+            }
+        }
+        if let Some(sitter) = &self.sitter {
+            match pieces.get(&sitter.piece) {
+                None => out.push(format!("environment sitter: no piece {}", sitter.piece)),
+                Some(piece) => out.extend(
+                    sitter
+                        .gestures
+                        .iter()
+                        .filter(|g| !piece.clips.contains_key(*g))
+                        .map(|g| format!("environment sitter: no clip {g} on {}", sitter.piece)),
+                ),
+            }
+            if !(sitter.scale.is_finite() && sitter.scale > 0.0) || !sitter.sits_at.is_finite() {
+                out.push("environment sitter: a scale over 0, and a height to sit at".into());
+            }
+        }
+        out
+    }
 }
 
 /// How playing a seat is shown: the actions whose selections' positions are always lit (by
@@ -4241,7 +4319,7 @@ impl Appearance {
     /// What is wrong with it: names of materials it does not define, and files the client does
     /// not have.
     pub fn problems(&self) -> Vec<String> {
-        let mut out = Vec::new();
+        let mut out = self.environment.problems(&self.pieces);
         if let Some(panel) = &self.action_panel {
             out.extend(panel.problems());
         }
@@ -6757,6 +6835,39 @@ mod tests {
     fn said_sounds<'a>(look: &'a Appearance, badge: &str) -> [Option<&'a str>; 2] {
         let sounds = &look.badges[badge].sounds;
         [sounds.arrives.as_deref(), sounds.taken.as_deref()]
+    }
+
+    #[test]
+    fn a_look_may_furnish_the_room_with_its_pieces() {
+        let with = |environment: &str| {
+            Appearance::parse(&format!(
+                "games = [\"g\"]\n[environment]\n{environment}\n\
+                 [pieces.ring]\nmodel = \"models/chess/rook.glb\"\n\
+                 [pieces.ring-red]\nmodel = \"models/chess/rook.glb\"\n\
+                 [pieces.guest]\nmodel = \"models/chess/king.glb\"\n"
+            ))
+            .unwrap()
+        };
+        let plain = with("pedestal = true");
+        assert!(plain.environment.inlay.is_none() && plain.environment.sitter.is_none());
+        let whole = with(
+            "pedestal = true\ninlay = { piece = \"ring\", seats = { red = \"ring-red\" } }\n\
+             sitter = { piece = \"guest\", scale = 40.0, sits_at = 0.01 }",
+        );
+        assert!(whole.problems().is_empty(), "{:?}", whole.problems());
+        assert_eq!(
+            with(
+                "inlay = { piece = \"ring\", seats = { red = \"guest\" } }\n\
+                 sitter = { piece = \"guest\", scale = 0.0, sits_at = 0.01, gestures = [\"nod\"] }"
+            )
+            .problems(),
+            [
+                "environment: an inlay or a sitter, and no pedestal",
+                "environment inlay: red's piece guest is none of its model",
+                "environment sitter: no clip nod on guest",
+                "environment sitter: a scale over 0, and a height to sit at",
+            ]
+        );
     }
 
     #[test]
