@@ -136,6 +136,11 @@
 //!   (`captives.rs`): the detail (`detail`, by its id), the piece the pen is (`pen`), where it
 //!   lies (`at`), and its floor on the pen's model (`floor`, and `room`, where they stand on
 //!   it). A click on a pen shows it large to anybody.
+//! - `pool`: a pool of water beside a seat's emblem, there while the pieces of one of its
+//!   details (`detail`) stand in it (`pools.rs`): the colors of the seats that may have one
+//!   (`seats`), the piece round it (`rim`), where it lies (`at`), the water on the rim's model
+//!   (`level`, `water`), how deep and where they stand in it (`deep`, `room`), and its paint
+//!   (`color`, `light`).
 //! - `track`: a row of round spaces cut into the board's margin, where its sides leave room
 //!   (`track.rs`): one for each number of a list in the view (`view`, `spaces`), the number
 //!   engraved on its floor in `ink` with a line round it in `rim`, and one more past them with
@@ -359,7 +364,9 @@ use crate::net::api::SeatDef;
 ///   reads only 60 would refuse the keys.
 /// - 62: a badge's `covers` and `heralded`, the `sound` of a picture board's `ice`, and
 ///   `[play] at_once` (2026-12-22): a client that reads only 61 would refuse the keys.
-pub const FORMAT: u32 = 62;
+/// - 63: `[pool]` and `[action_panel] named` (2026-12-22): a client that reads only 62 would
+///   refuse the keys.
+pub const FORMAT: u32 = 63;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -445,6 +452,8 @@ pub struct Appearance {
     pub slates: Option<SlatesLook>,
     /// A pen beside each seat's emblem where the pieces it holds stand (`captives.rs`).
     pub captives: Option<CaptivesLook>,
+    /// A pool of water beside a seat's emblem, there while something stands in it (`pools.rs`).
+    pub pool: Option<PoolLook>,
     /// A row of round spaces cut into the board's margin, and a marker in one (`track.rs`).
     pub track: Option<TrackLook>,
     /// A card of icons for the actions a seat may take (`action_panel.rs`).
@@ -1154,6 +1163,65 @@ impl CaptivesLook {
     }
 }
 
+/// A pool of water beside a seat's emblem (`pools.rs`), for a game whose look has `[emblems]`:
+/// there only while one of the seat's details holds pieces, which stand in it to their feet,
+/// each a model of its own. Where it lies is said from the emblem's middle as its seat sees it,
+/// as a tally's is; the rest in metres of the rim's model.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PoolLook {
+    /// The seat's detail of kind `pieces` (`ext.view.seats.<seat>.details`, by its `id`) whose
+    /// pieces stand in the pool: each kind in its own color, as many as it counts.
+    pub detail: String,
+    /// The colors of the seats that may have one: room is kept for it beside their emblems.
+    pub seats: Vec<String>,
+    /// What lies round the water: its id in `pieces`. Nobody's: it wears its own material.
+    pub rim: String,
+    /// Where the pool's middle lies, from the emblem's middle: to the seat's right, towards
+    /// the seat.
+    pub at: [f32; 2],
+    /// The water: how high its surface is on the rim's model, and how far it reaches across and
+    /// from the side away from the seat to the side towards it, a level oval about the middle
+    /// whose edge the rim hides.
+    pub level: f32,
+    pub water: [f32; 2],
+    /// How deep the pieces stand in it, and the oval they stand in.
+    pub deep: f32,
+    pub room: [f32; 2],
+    /// The water's paint and that of the light on it (sRGB).
+    pub color: [f32; 3],
+    pub light: [f32; 3],
+}
+
+impl PoolLook {
+    fn problems(&self, pieces: &BTreeMap<String, PieceLook>, emblems: bool) -> Vec<String> {
+        let mut out = Vec::new();
+        if !emblems {
+            out.push("pool: it lies beside a seat's emblem, and there are none".into());
+        }
+        if self.detail.is_empty() || self.seats.is_empty() {
+            out.push("pool: detail names a seat's detail, and seats whose it may be".into());
+        }
+        if !pieces.contains_key(&self.rim) {
+            out.push(format!("pool: no piece {}", self.rim));
+        }
+        let near = |x: &f32| x.is_finite() && x.abs() <= 1.0;
+        if !self.at.iter().all(near) || !near(&self.level) {
+            out.push("pool: it is placed, and its water, within a metre".into());
+        }
+        if !(self.deep >= 0.0 && self.deep <= 1.0) {
+            out.push("pool: the pieces stand in it no more than a metre deep".into());
+        }
+        if !(self.water.iter().chain(&self.room)).all(|x| near(x) && *x > 0.0) {
+            out.push("pool: its water and its room are more than nothing, within a metre".into());
+        }
+        if !(self.color.iter().chain(&self.light)).all(|x| (0.0..=1.0).contains(x)) {
+            out.push("pool: a color is three numbers from 0 to 1".into());
+        }
+        out
+    }
+}
+
 /// A row of round spaces cut into the board's margin (`track.rs`), where its sides leave room:
 /// one for each number of a list the view keeps, the number engraved on the space's floor, and
 /// one more past the last with a piece lying in it; a marker rising round the space the view
@@ -1345,6 +1413,11 @@ pub struct ActionPanelLook {
     /// (`picks.rs`).
     #[serde(default)]
     pub moves: Vec<String>,
+    /// (format 63) The selections, by their `action`, whose piece is chosen on the board alone:
+    /// each names one of the seat's own by its kind and where it stands, which glows, and the
+    /// panel has no tile for it while one stands there to be clicked (`picks::named_on_board`).
+    #[serde(default)]
+    pub named: Vec<String>,
     /// A picture for any choice the panel shows as a tile of its own, by the choice's value
     /// (the id its label is read by): its tile shows the picture in place of its words.
     #[serde(default)]
@@ -4241,6 +4314,9 @@ impl Appearance {
         }
         if let Some(captives) = &self.captives {
             out.extend(captives.problems(&self.pieces, self.emblems.is_some()));
+        }
+        if let Some(pool) = &self.pool {
+            out.extend(pool.problems(&self.pieces, self.emblems.is_some()));
         }
         if let Some(track) = &self.track {
             out.extend(track.problems(&self.pieces));
@@ -7253,6 +7329,64 @@ mod tests {
             assert!(problems.iter().any(|p| p == said), "{said}: {problems:?}");
         }
         assert!(Appearance::parse("[captives]\ncage = \"x\"").is_err());
+    }
+
+    #[test]
+    fn a_look_may_lay_a_pool_beside_the_emblems_of_the_seats_it_names() {
+        let look = Appearance::parse(
+            r#"
+            games = ["g"]
+            [pieces.dais]
+            model = "models/ring.glb"
+            [pieces.stones]
+            model = "models/ring.glb"
+            [emblems.seats.green]
+            base = "dais"
+            [pool]
+            detail = "under"
+            seats = ["green"]
+            rim = "stones"
+            at = [0.09, 0.0]
+            level = 0.0034
+            water = [0.062, 0.042]
+            deep = 0.001
+            room = [0.05, 0.03]
+            color = [0.0, 0.2, 0.2]
+            light = [0.5, 1.0, 0.9]
+            "#,
+        )
+        .unwrap();
+        assert!(look.problems().is_empty(), "{:?}", look.problems());
+        assert_eq!(look.pool.as_ref().unwrap().seats, ["green"]);
+        let wrong = Appearance::parse(
+            r#"
+            games = ["g"]
+            [pool]
+            detail = "under"
+            seats = []
+            rim = "reeds"
+            at = [2.0, 0.0]
+            level = 0.0
+            water = [0.0, 0.042]
+            deep = -1.0
+            room = [0.05, 0.03]
+            color = [0.0, 0.2, 2.0]
+            light = [0.5, 1.0, 0.9]
+            "#,
+        )
+        .unwrap();
+        let problems = wrong.problems();
+        for said in [
+            "pool: it lies beside a seat's emblem, and there are none",
+            "pool: detail names a seat's detail, and seats whose it may be",
+            "pool: no piece reeds",
+            "pool: it is placed, and its water, within a metre",
+            "pool: the pieces stand in it no more than a metre deep",
+            "pool: its water and its room are more than nothing, within a metre",
+            "pool: a color is three numbers from 0 to 1",
+        ] {
+            assert!(problems.iter().any(|p| p == said), "{said}: {problems:?}");
+        }
     }
 
     #[test]

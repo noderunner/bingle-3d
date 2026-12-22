@@ -192,6 +192,35 @@ pub fn given_on_board(
     next.into_iter().map(|(_, g)| g.clone()).collect()
 }
 
+/// The choices of one of the seat's own pieces that the panel leaves to the board
+/// (`[action_panel] named`): those of a selection that names it by its kind and where it stands,
+/// where one of that kind stands there at `at`, the position with what is chosen already done.
+pub fn named_on_board(
+    turn: &Turn,
+    look: &ActionPanelLook,
+    mine: &str,
+    at: &Position,
+) -> Vec<Gesture> {
+    if turn.taken().is_some() {
+        return Vec::new();
+    }
+    let n = turn.gestures.len();
+    turn.next_gestures()
+        .into_iter()
+        .filter(|(o, _)| look.named.contains(&o.action))
+        .filter(|(o, _)| {
+            named_from(o, n, mine).is_some_and(|p| {
+                at.cells.get(&p.cell).is_some_and(|stack| {
+                    stack
+                        .iter()
+                        .any(|piece| piece.color == p.color && p.kinds.contains(&piece.piece))
+                })
+            })
+        })
+        .map(|(_, g)| g.clone())
+        .collect()
+}
+
 /// What a selection's name of a piece says: its kind, and whether it is the one on a badge
 /// (`gives.post`).
 pub fn posted<'a>(look: &ActionPanelLook, name: &'a str) -> (&'a str, Post) {
@@ -891,6 +920,23 @@ mod tests {
         assert_eq!(on_piece(&all, "hill", &piece("ogre", "red")), None);
         assert_eq!(on_piece(&all, "dale", &piece("ogre", "teal")), None);
         assert_eq!(glow_of(&all, "hill", &piece("imp", "teal")), Glow::Moves);
+        // The panel leaves it to the board where the look says so, and one stands there.
+        let there = |kind: &str| -> Position {
+            serde_json::from_value(serde_json::json!({
+                "cells": {"hill": [{"piece": kind, "color": "teal"}]}
+            }))
+            .unwrap()
+        };
+        assert_eq!(named_on_board(&t, &look, "teal", &there("imp")), []);
+        let named = ActionPanelLook {
+            named: vec!["hit".into()],
+            ..Default::default()
+        };
+        assert_eq!(
+            named_on_board(&t, &named, "teal", &there("imp")),
+            [g("piece", "imp")]
+        );
+        assert_eq!(named_on_board(&t, &named, "red", &there("imp")), []);
         // The click makes the choice.
         assert_eq!(t.enter_picked(&[g("piece", "imp")]), Outcome::Ask);
         // Not where the selection does not say where they stand, nor where its choice names

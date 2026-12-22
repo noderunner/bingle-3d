@@ -854,10 +854,16 @@ fn read(
         };
         let cost_words = look.costs.as_ref().map(|c| c.words.as_str());
         priced(&mut shown, &cost, cost_words, &facts);
-        // A piece given up is chosen by a click on it, not on the panel.
-        let on_board = turn
-            .map(|t| picks::given_on_board(t, look, &color, &table.state.state))
-            .unwrap_or_default();
+        // A piece given up is chosen by a click on it, not on the panel, and so is one the look
+        // says is.
+        let on_board: Vec<Gesture> = turn
+            .into_iter()
+            .flat_map(|t| {
+                let mut on = picks::given_on_board(t, look, &color, &table.state.state);
+                on.extend(picks::named_on_board(t, look, &color, position));
+                on
+            })
+            .collect();
         let on_panel = |g: &Gesture| !on_board.contains(g);
         shown
             .slots
