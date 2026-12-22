@@ -105,6 +105,7 @@ impl Plugin for BoardPlugin {
             )
             .add_message::<BoardBuilt>()
             .add_message::<crate::sounds::Cue>()
+            .add_message::<crate::sounds::Own>()
             // After everything that makes or changes a piece, and before where its parts are
             // drawn is worked out, so a piece is never seen undressed.
             .add_systems(
@@ -1208,11 +1209,12 @@ impl<'a> Marks<'a> {
 
 /// How a badge of the view's is drawn: the piece of the look it is, and, where one piece of
 /// its position stands on that, the name of the view's map that says its kind by position,
-/// and its color (`appearance::CarriesLook`).
+/// and its color (`appearance::CarriesLook`); and what is heard as it comes and goes.
 #[derive(Debug, Clone)]
 struct BadgeKit {
     piece: String,
     carries: Option<(String, String)>,
+    sounds: appearance::BadgeSounds,
 }
 
 /// The pieces of a position that stand side by side, with what its badges are drawn as
@@ -4896,8 +4898,12 @@ fn build_board(
                 .carries
                 .as_ref()
                 .map(|c| (c.kinds.clone(), c.color.clone()));
-            let piece = said.piece.clone();
-            (key.clone(), BadgeKit { piece, carries })
+            let kit = BadgeKit {
+                piece: said.piece.clone(),
+                carries,
+                sounds: said.sounds.clone(),
+            };
+            (key.clone(), kit)
         })
         .collect();
     // What both seats have still to place, beside the board to the first seat's left, beyond
@@ -8813,12 +8819,19 @@ fn lay_wheels(
 /// side, or lying under them where they are a stack (`Kit::badges_stand`). The board's own,
 /// as a tile a tint lays is: the move being built does not change them. One whose position
 /// gains or loses a piece goes where it now stands by itself (`hand::carry`, to its `Rest`).
+///
+/// One a move just shown put there (`badges::Told`) plays its piece's `arrives` from the first
+/// frame it is drawn, and one a move took off plays its `taken` where it stood and is gone
+/// (`Leaving`), as any piece taken off the table does; each is heard, where the look gives it a
+/// sound. Otherwise they are there, or gone, at once and silently.
 fn show_badges(
     mut commands: Commands,
-    watch: Res<WatchStatus>,
-    hovering: Res<Hovering>,
+    (watch, hovering): (Res<WatchStatus>, Res<Hovering>),
+    (rigs, graphics): (Res<Rigs>, Option<Res<crate::graphics::Graphics>>),
     roots: Query<(Entity, &Kit), With<BoardRoot>>,
     (drawn, in_flight): (Query<(Entity, &BadgeAt)>, Query<&FromBowl>),
+    mut told: Local<crate::badges::Told>,
+    mut heard: MessageWriter<crate::sounds::Own>,
 ) {
     let (Some(table), Ok((root, kit))) = (&watch.table, roots.single()) else {
         return;
@@ -8826,6 +8839,11 @@ fn show_badges(
     if kit.badges.is_empty() {
         return;
     }
+    // Nothing is told while an earlier position is shown (*Show again*, the history).
+    let seq = table.played.as_ref().filter(|_| table.again.is_none());
+    let played = told.just_played(&table.room_code, seq.map(|(seq, _)| *seq));
+    let still = graphics.is_some_and(|g| g.still_pieces);
+    let mut sounds: Vec<&String> = Vec::new();
     let position = &table.state.state;
     let marks = Marks::of(position);
     // Among the pieces as the move being built leaves them, as they are drawn (`wanted_pieces`).
@@ -8860,7 +8878,20 @@ fn show_badges(
                 commands.entity(entity).insert((Rest(rest), now.clone()));
             }
             None => {
-                commands.entity(entity).despawn();
+                let badge = kit.badges.get(&at.key).filter(|_| played);
+                sounds.extend(badge.and_then(|b| b.sounds.taken.as_ref()));
+                if badge.is_some_and(|b| kit.piece(&b.piece).falls) {
+                    commands
+                        .entity(entity)
+                        .remove::<(BadgeAt, Spot, Rest, Carry)>()
+                        .insert((
+                            Name::new(format!("{} leaving {}", at.key, at.cell)),
+                            Pickable::IGNORE,
+                            Leaving::default(),
+                        ));
+                } else {
+                    commands.entity(entity).despawn();
+                }
                 continue;
             }
         }
@@ -8878,7 +8909,7 @@ fn show_badges(
         }
         let kind = kit.piece(piece);
         let rest = kit.badge_rest(&at, *centre);
-        commands.spawn((
+        let mut made = commands.spawn((
             Name::new(format!("{} at {}", at.key, at.cell)),
             Mesh3d(kind.mesh.clone()),
             MeshMaterial3d(kind.material.clone().unwrap_or_default()),
@@ -8891,7 +8922,19 @@ fn show_badges(
             at,
             ChildOf(root),
         ));
+        if played {
+            sounds.extend(&badge.sounds.arrives);
+            // Given before it is dressed, so its clip is the first thing it does: it is not
+            // seen whole, and then coming.
+            if !still && rigs.has_moment(kind.mesh.id(), rig::ARRIVES) {
+                made.insert(rig::Play(rig::ARRIVES.into()));
+            }
+        }
     }
+    // Several of a kind that come or go by one move are heard once.
+    sounds.sort_unstable();
+    sounds.dedup();
+    heard.write_batch(sounds.into_iter().cloned().map(crate::sounds::Own));
 }
 
 /// What `show_tints` keeps of the stock: the pieces in it, and the one taken from it.
@@ -19101,6 +19144,157 @@ tint = [0.7, 0.6, 0.4]
             );
             let last_trim = trim(&app, last[0].2);
             assert!(last_trim.blue > last_trim.red, "{last_trim:?}");
+        }
+
+        /// A made-up game whose view marks positions with a shrine, a rigged piece with a clip
+        /// and a sound for coming and for going, and with a well, which has neither: this many
+        /// marked as it is opened. Its clock moves 50 ms a frame.
+        fn with_shrines(marks: serde_json::Value) -> App {
+            let mut app = app();
+            app.init_asset::<AnimationClip>()
+                .init_asset::<AnimationGraph>()
+                .init_asset::<bevy::mesh::skinning::SkinnedMeshInverseBindposes>()
+                .add_plugins(rig::RigPlugin)
+                .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+                    Duration::from_millis(50),
+                ));
+            let look = Appearance::parse(
+                r#"
+games = ["t-badges"]
+
+[board]
+gather = "crowd"
+
+[pieces.shrine]
+model = "models/rigged_pawn.glb"
+clips = { arrives = "arrive", taken = "spin" }
+
+[pieces.well]
+model = "models/ring.glb"
+
+[badges.shrine]
+piece = "shrine"
+sounds = { arrives = "sounds/thump.ogg", taken = "sounds/taken.ogg" }
+
+[badges.well]
+piece = "well"
+"#,
+            )
+            .unwrap();
+            assert!(look.problems().is_empty(), "{:?}", look.problems());
+            app.insert_resource(Appearances(vec![look]));
+            app.world_mut().resource_mut::<WatchStatus>().table = Some(badged(&[], marks));
+            for _ in 0..3 {
+                app.update();
+            }
+            app
+        }
+
+        /// The position with these badges, told as a move's (`seq`), or read, with none.
+        fn marked(app: &mut App, seq: Option<u64>, marks: serde_json::Value) {
+            let mut state = stacks(seq.unwrap_or(1), &[]);
+            state.state.ext = serde_json::json!({"view": {"badges": marks}});
+            let mut watch = app.world_mut().resource_mut::<WatchStatus>();
+            let table = watch.table.as_mut().unwrap();
+            match seq {
+                Some(seq) => {
+                    table.apply(&Event::Move {
+                        by: None,
+                        impulse: 0,
+                        made_for: false,
+                        played: Default::default(),
+                        seq,
+                        state,
+                    });
+                }
+                None => table.state = state,
+            }
+            app.update();
+        }
+
+        /// The look's own sounds asked for since this was last called.
+        fn heard(app: &mut App) -> Vec<String> {
+            app.world_mut()
+                .resource_mut::<Messages<crate::sounds::Own>>()
+                .drain()
+                .map(|own| own.0)
+                .collect()
+        }
+
+        #[test]
+        fn a_badges_piece_comes_and_goes_by_its_clips_and_is_heard_as_a_move_does_it() {
+            let mut app = with_shrines(serde_json::json!({"a1": ["shrine"]}));
+            let shrine = |app: &mut App, cell: &str| {
+                let found = badges_drawn(app);
+                found.iter().find(|b| b.0 == cell).map(|b| b.2)
+            };
+            // There as the game is opened: at rest, and nothing is heard.
+            let first = shrine(&mut app, "a1").unwrap();
+            assert_ne!(main_clip(&app, first), None, "dressed");
+            assert_ne!(main_clip(&app, first), clip_node(&app, first, rig::ARRIVES));
+            assert!(heard(&mut app).is_empty());
+
+            // A move puts two more there, and a well: each shrine comes, from the first frame it
+            // is drawn, with no other clip to fade from; heard once.
+            let marks = serde_json::json!({
+                "a1": ["shrine"], "b2": ["shrine"], "c3": ["shrine"], "c1": ["well"],
+            });
+            marked(&mut app, Some(2), marks.clone());
+            for cell in ["b2", "c3"] {
+                let new = shrine(&mut app, cell).unwrap();
+                let arrives = clip_node(&app, new, rig::ARRIVES);
+                assert!(arrives.is_some());
+                assert_eq!(main_clip(&app, new), arrives, "{cell}");
+                let player = app.world().get::<AnimationPlayer>(new).unwrap();
+                assert_eq!(player.playing_animations().count(), 1, "{cell}");
+            }
+            assert_ne!(
+                main_clip(&app, first),
+                clip_node(&app, first, rig::ARRIVES),
+                "the one that stood there does not come again"
+            );
+            assert_eq!(heard(&mut app), ["sounds/thump.ogg"]);
+
+            // A move takes one off, and the well: the shrine falls where it stood, nothing of
+            // the game's any longer, then is gone; the well is gone at once.
+            let going = shrine(&mut app, "b2").unwrap();
+            let well = shrine(&mut app, "c1").unwrap();
+            let marks = serde_json::json!({"a1": ["shrine"], "c3": ["shrine"]});
+            marked(&mut app, Some(3), marks);
+            app.update();
+            assert_eq!(heard(&mut app), ["sounds/taken.ogg"]);
+            assert!(app.world().get_entity(well).is_err());
+            assert_eq!(badges_drawn(&mut app).len(), 2);
+            assert!(app.world().get::<Leaving>(going).is_some());
+            assert!(app.world().get::<Spot>(going).is_none());
+            assert_eq!(app.world().get::<Pickable>(going), Some(&Pickable::IGNORE));
+            assert_eq!(main_clip(&app, going), clip_node(&app, going, rig::TAKEN));
+            for _ in 0..120 {
+                app.update();
+            }
+            assert!(app.world().get_entity(going).is_err(), "and is gone");
+
+            // A position read rather than told: there and gone at once, and silent.
+            let last = shrine(&mut app, "c3").unwrap();
+            let marks = serde_json::json!({"a1": ["shrine"], "b1": ["shrine"]});
+            marked(&mut app, None, marks);
+            assert!(app.world().get_entity(last).is_err());
+            let read = shrine(&mut app, "b1").unwrap();
+            assert_ne!(main_clip(&app, read), clip_node(&app, read, rig::ARRIVES));
+            assert!(heard(&mut app).is_empty());
+        }
+
+        #[test]
+        fn with_still_pieces_a_badges_piece_is_heard_and_does_not_play_its_clips() {
+            let mut app = with_shrines(serde_json::json!({}));
+            app.insert_resource(crate::graphics::Graphics {
+                still_pieces: true,
+                ..default()
+            });
+            marked(&mut app, Some(2), serde_json::json!({"b2": ["shrine"]}));
+            let new = badges_drawn(&mut app)[0].2;
+            assert_ne!(main_clip(&app, new), clip_node(&app, new, rig::ARRIVES));
+            assert_eq!(heard(&mut app), ["sounds/thump.ogg"]);
         }
 
         #[test]

@@ -3435,6 +3435,21 @@ Asked for by the maintainer, after playing with the banners and the camera above
   since what they are asked about is what the camera is at; nor once they have moved the camera
   themselves meanwhile.
 
+### A structure comes and goes as a piece does (2026-12-21)
+
+A badge the view marks a position with is drawn as a piece of the look (`badges.rs`), and was
+there, or gone, from one frame to the next, whatever its model could do. Now it comes and goes as
+a piece put on the table or taken off it does:
+
+- **Its piece's own clips.** One a move puts there plays `arrives`, from the first frame it is
+  drawn; one a move takes off plays `taken` where it stood, then shrinks away. A look says so as
+  for any piece (`clips`); one whose piece has no such clip comes and goes at once, as before.
+- **A sound for each, only if its look has one** (`[badges.<key>] sounds = { arrives, taken }`,
+  format 57; `sounds::Own`). There is none of every game's: most marks come and go often, and
+  mean something different in each game.
+- **Only as a move is shown** (`badges::Told`): not as a game is opened or read again, nor while
+  an earlier position is looked at, nor on the way back from one.
+
 ### After that
 
 - The rest of a game: clocks, undo and take-back requests, draw offers, replay by itself and analysis;
