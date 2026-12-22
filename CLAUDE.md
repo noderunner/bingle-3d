@@ -600,7 +600,9 @@ A game's own rules and its players' words keep their terms.
   Its sun, its sky's light, mist, exposure, the camera's reach, cushions, lamps beside the sun
   (`Lamp`: a flame, or a spot whose pool the board lies in, `flicker` and `flames`), its
   `ambience` (a loop of the place's sound, `src/ambience.rs`), and the
-  materials its model's parts are named for. The place the table is in (`Chosen`), and the
+  materials its model's parts are named for. A place may have a pedestal and a seat to go with it
+  (`Pedestal`), drawn in place of its table for a look with `[environment] pedestal`: the board
+  says how large its slab is and where the players sit (`BoardStand`, `Stand`). The place the table is in (`Chosen`), and the
   player's own choice (`Own`; the escape menu's *Game Options*, through
   `environment_choice::choose`, kept as `environment` in `config.toml`), which the server knows
   nothing of. Until the player chooses, or once they leave it to the game again (*As the game

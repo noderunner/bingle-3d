@@ -12,6 +12,8 @@
 //!   or the plain `background`); `fog`; `exposure`;
 //! - `camera`: how far back the orbit camera may go there;
 //! - `seating`: the node of the model that is a cushion, laid out once for each seat of the game;
+//! - `pedestal`: the nodes that are a pedestal and a seat beside it, drawn in place of the table
+//!   and the cushions for a game whose look asks for them (`[environment] pedestal`);
 //! - `shadows.none`: materials whose parts cast no shadow; `drift`: materials whose texture
 //!   moves, as water's does;
 //! - `lamps`: lights beside the sun, each where it stands: a flame's, or a spot's pool of light
@@ -62,6 +64,7 @@ pub struct Environment {
     #[serde(default)]
     pub camera: CameraLimits,
     pub seating: Option<Seating>,
+    pub pedestal: Option<Pedestal>,
     #[serde(default)]
     pub shadows: Shadows,
     /// How far a material's texture moves a second, in its texture coordinates.
@@ -246,6 +249,99 @@ pub struct Seating {
     pub floor: f32,
 }
 
+/// What a board stands on in place of the table, for a game whose look asks for it: a pedestal
+/// as large as the board's slab, so there is no table round it, and a seat for each player at
+/// their side of it (`scene.rs`).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Pedestal {
+    /// The node of the model that is the pedestal, its top at the table's height about the
+    /// origin, and how large that top is modelled (x, z): it is drawn as large as the board.
+    pub node: String,
+    pub size: [f32; 2],
+    /// The nodes that are not drawn while it is: the table.
+    pub replaces: Vec<String>,
+    /// The node that is a seat, standing on y = 0 about the origin, its sitter looking along
+    /// -z; how far its middle stands from the board's edge, and the floor's height.
+    pub seat: String,
+    pub beside: f32,
+    pub floor: f32,
+    /// The box of a seat's high back, from its origin, two corners across from each other: the
+    /// seat is not drawn while that stands between a camera and the board (`in_the_way`).
+    pub back: [[f32; 3]; 2],
+}
+
+/// What the board being shown stands on, for a look that asks for a pedestal: the box of its
+/// slab on the table (x, z), and where each seat's side of it is, in the order they sit: a
+/// point on the slab's edge, and the turn about the vertical of the way out from it. None for
+/// any other game, or with no board.
+#[derive(Resource, Debug, Default, Clone, PartialEq)]
+pub struct BoardStand(pub Option<Stand>);
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Stand {
+    pub slab: Rect,
+    pub sides: Vec<(Vec2, f32)>,
+}
+
+impl Stand {
+    /// Where the pedestal stands, and how much larger than modelled: its top is the slab's box.
+    pub fn pedestal(&self, said: &Pedestal) -> Transform {
+        let (middle, size) = (self.slab.center(), self.slab.size());
+        Transform::from_xyz(middle.x, 0.0, middle.y).with_scale(Vec3::new(
+            size.x / said.size[0],
+            1.0,
+            size.y / said.size[1],
+        ))
+    }
+
+    /// Where each seat stands: beside the slab at its player's side, looking at the board.
+    pub fn seats(&self, said: &Pedestal) -> Vec<Transform> {
+        self.sides
+            .iter()
+            .map(|(at, turn)| {
+                let at = *at + Vec2::new(turn.sin(), turn.cos()) * said.beside;
+                Transform::from_xyz(at.x, said.floor, at.y)
+                    .with_rotation(Quat::from_rotation_y(*turn))
+            })
+            .collect()
+    }
+
+    /// Whether the back of a seat standing at `seat` hides any of the board from an eye at `eye`,
+    /// or the eye is in it.
+    pub fn in_the_way(&self, said: &Pedestal, seat: &Transform, eye: Vec3) -> bool {
+        let [a, b] = said.back.map(Vec3::from_array);
+        let (low, high) = (a.min(b), a.max(b));
+        let local = |p: Vec3| seat.rotation.inverse() * (p - seat.translation);
+        let from = local(eye);
+        (0..=4).any(|i| {
+            (0..=2).any(|k| {
+                let share = Vec2::new(i as f32 / 4.0, k as f32 / 2.0);
+                let on = self.slab.min + self.slab.size() * share;
+                crosses(from, local(Vec3::new(on.x, 0.0, on.y)), low, high)
+            })
+        })
+    }
+}
+
+/// Whether the line from `a` to `b` passes through the box from `low` to `high`, or begins in it.
+fn crosses(a: Vec3, b: Vec3, low: Vec3, high: Vec3) -> bool {
+    let (mut first, mut last) = (0.0f32, 1.0f32);
+    for axis in 0..3 {
+        let (from, way) = (a[axis], b[axis] - a[axis]);
+        if way.abs() < 1e-6 {
+            if from < low[axis] || from > high[axis] {
+                return false;
+            }
+            continue;
+        }
+        let (s, t) = ((low[axis] - from) / way, (high[axis] - from) / way);
+        first = first.max(s.min(t));
+        last = last.min(s.max(t));
+    }
+    first <= last
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Shadows {
@@ -273,6 +369,7 @@ impl Environment {
                 ..self.sky.clone()
             },
             seating: None,
+            pedestal: None,
             shadows: Shadows::default(),
             drift: BTreeMap::new(),
             flames: Vec::new(),
@@ -325,6 +422,11 @@ impl Environment {
             if !self.materials.contains_key(name) {
                 out.push(format!("no material {name}"));
             }
+        }
+        if let Some(p) = &self.pedestal
+            && !p.size.iter().all(|v| v.is_finite() && *v > 0.0)
+        {
+            out.push("the pedestal: a size that is no length".into());
         }
         if self.model.is_none() && self.ground.is_none() {
             out.push("neither a model nor a ground".into());
@@ -703,6 +805,44 @@ mod tests {
         assert!(four[3].0.distance(Vec2::new(-1.0, 0.0)) < 1e-5);
         assert!(four.iter().all(|(p, _)| (p.length() - 1.0).abs() < 1e-5));
         assert!(seat_places(0, 1.0).is_empty());
+    }
+
+    #[test]
+    fn a_pedestal_is_as_large_as_the_board_with_a_seat_at_each_players_side() {
+        let all = Environments::built_in();
+        let said = all.get("sanctum").unwrap().pedestal.clone().unwrap();
+        let stand = Stand {
+            slab: Rect::from_corners(Vec2::new(-0.6, -0.4), Vec2::new(0.6, 0.2)),
+            sides: vec![
+                (Vec2::new(0.1, 0.2), 0.0),
+                (Vec2::new(0.6, -0.1), TAU / 4.0),
+            ],
+        };
+        let top = stand.pedestal(&said);
+        let corner = Vec3::new(said.size[0] / 2.0, 0.0, said.size[1] / 2.0);
+        assert!((top * corner).distance(Vec3::new(0.6, 0.0, 0.2)) < 1e-5);
+        assert!((top * -corner).distance(Vec3::new(-0.6, 0.0, -0.4)) < 1e-5);
+        assert_eq!(top.scale.y, 1.0);
+
+        let seats = stand.seats(&said);
+        let front = Vec3::new(0.1, said.floor, 0.2 + said.beside);
+        assert!(seats[0].translation.distance(front) < 1e-5);
+        let right = Vec3::new(0.6 + said.beside, said.floor, -0.1);
+        assert!(seats[1].translation.distance(right) < 1e-5);
+        // Each looks at the board.
+        assert!((seats[1].rotation * Vec3::NEG_Z).distance(Vec3::NEG_X) < 1e-5);
+
+        // From high over the player's side nothing hides the board; from low behind the front
+        // seat it does, and the other does not.
+        let way = |eye: Vec3| -> Vec<bool> {
+            let of = |s: &Transform| stand.in_the_way(&said, s, eye);
+            seats.iter().map(of).collect()
+        };
+        assert_eq!(way(Vec3::new(0.0, 1.3, 1.0)), [false, false]);
+        assert_eq!(way(Vec3::new(0.1, 0.4, 2.2)), [true, false]);
+        assert_eq!(way(Vec3::new(2.4, 0.4, 0.0)), [false, true]);
+        let within = seats[0].translation + Vec3::new(0.0, 0.5, 0.3);
+        assert_eq!(way(within), [true, false], "an eye in the seat");
     }
 
     #[test]

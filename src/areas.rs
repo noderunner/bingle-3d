@@ -214,6 +214,25 @@ pub fn flat(polygons: &[Vec<Vec2>], height: f32) -> Mesh {
     .with_inserted_indices(Indices::U32(indices))
 }
 
+/// Lays a picture once over an area's plate, `outline` being all its polygons on the table: the
+/// box round them is the picture, its top edge the far side, its left on the left.
+pub fn pictured(mesh: Mesh, outline: &[Vec<Vec2>]) -> Mesh {
+    use bevy::mesh::VertexAttributeValues;
+    let corners = || outline.iter().flatten().copied();
+    let low = corners().reduce(Vec2::min).unwrap_or_default();
+    let size = corners().reduce(Vec2::max).unwrap_or_default() - low;
+    let Some(VertexAttributeValues::Float32x3(positions)) =
+        mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+    else {
+        return mesh;
+    };
+    let uvs: Vec<[f32; 2]> = positions
+        .iter()
+        .map(|[x, _, z]| ((Vec2::new(*x, *z) - low) / size.max(Vec2::splat(1e-6))).to_array())
+        .collect();
+    mesh.with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
+}
+
 /// The picture, flat on the table's middle at `height` and facing up: its top edge along the
 /// far side, its left on the left, the whole of it across the canvas.
 pub fn picture(canvas: &Canvas, height: f32) -> Mesh {
@@ -351,6 +370,32 @@ mod tests {
 
     fn plain() -> Vec<Vec<Vec2>> {
         made_up("nowhere")
+    }
+
+    #[test]
+    fn a_picture_of_an_area_is_laid_once_over_all_of_its_outline() {
+        use bevy::mesh::VertexAttributeValues;
+        let square = |x: f32| {
+            [(0.0, 0.0), (1.0, 0.0), (1.0, 2.0), (0.0, 2.0)].map(|(a, z)| Vec2::new(x + a, z - 1.0))
+        };
+        // Two parts, a gap between them: one picture across both.
+        let outline = vec![square(1.0).to_vec(), square(4.0).to_vec()];
+        let of = |part: usize| -> Vec<([f32; 3], [f32; 2])> {
+            let mesh = pictured(flat(&outline[part..=part], 0.01), &outline);
+            let Some(VertexAttributeValues::Float32x3(at)) =
+                mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+            else {
+                panic!("no positions");
+            };
+            let Some(VertexAttributeValues::Float32x2(uv)) = mesh.attribute(Mesh::ATTRIBUTE_UV_0)
+            else {
+                panic!("no uvs");
+            };
+            at.iter().copied().zip(uv.iter().copied()).collect()
+        };
+        for ([x, _, z], [u, v]) in of(0).into_iter().chain(of(1)) {
+            assert!((u - (x - 1.0) / 4.0).abs() < 1e-5 && (v - (z + 1.0) / 2.0).abs() < 1e-5);
+        }
     }
 
     #[test]

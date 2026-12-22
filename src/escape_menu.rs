@@ -47,6 +47,7 @@ use crate::coordinates::ShowCoordinates;
 use crate::direct_messages::TalkSummary;
 use crate::display::{self, DisplaySettings};
 use crate::environment::{Chosen, Environments, Own};
+use crate::families::plain_name;
 use crate::follow::CameraFollows;
 use crate::fonts::UiFonts;
 use crate::frame_pace::{self, FrameTime};
@@ -1138,7 +1139,7 @@ fn show(
                 match watching.table.as_ref() {
                     Some(table) => {
                         list.spawn((
-                            Text::new(&table.info.name),
+                            Text::new(plain_name(&table.info.name)),
                             f.semibold(18.0),
                             TextColor(colors::TEXT),
                         ));
@@ -2418,7 +2419,7 @@ pub(crate) mod tests {
         press_escape(&mut app);
         let shown = texts(&mut app);
         let table = app.world().resource::<WatchStatus>().table.clone().unwrap();
-        assert_eq!(shown[0], table.info.name);
+        assert_eq!(shown[0], plain_name(&table.info.name));
         assert_eq!(shown[1], room_line(&table.room_code));
         assert_eq!(shown[2], "Copy");
         assert_eq!(room_line("ABC123"), "Room ABC123");

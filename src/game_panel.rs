@@ -33,6 +33,7 @@ use crate::browser::{
 use crate::chat::{self, ChatButton};
 use crate::clock;
 use crate::downloads::Downloads;
+use crate::families::plain_name;
 use crate::fonts::UiFonts;
 use crate::history::{self, Steps};
 use crate::lobby;
@@ -569,7 +570,11 @@ fn game(
     cards: &SeatCards,
     picture: &mut dyn FnMut(&str) -> Handle<Image>,
 ) {
-    p.spawn(line(f.semibold(20.0), colors::TEXT, &table.info.name));
+    p.spawn(line(
+        f.semibold(20.0),
+        colors::TEXT,
+        plain_name(&table.info.name),
+    ));
     let doing = if table.yours().is_some() {
         "playing"
     } else {

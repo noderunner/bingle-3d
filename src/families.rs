@@ -102,6 +102,16 @@ pub fn is_beta(version: &str) -> bool {
         .is_none_or(|major| major < 1)
 }
 
+/// A game's name as a session of it is called: without its options, which the server puts after it
+/// in parentheses, with the seats' names and what else is on ("Dots (15×15)", "Isles (3 players):
+/// Reds, Blues + Storms").
+pub fn plain_name(name: &str) -> &str {
+    match name.split_once('(') {
+        Some((plain, _)) if !plain.trim().is_empty() => plain.trim_end(),
+        _ => name,
+    }
+}
+
 /// The definitions grouped into families, in natural order of their titles. A game no longer
 /// offered for a new game (`GameDef::withdrawn`) is in none: it stays among the definitions only
 /// to name the games already made of it.
@@ -218,6 +228,20 @@ mod tests {
             private: false,
             clients: Vec::new(),
             withdrawn: false,
+        }
+    }
+
+    #[test]
+    fn a_sessions_name_is_the_games_without_its_options() {
+        for (name, plain) in [
+            ("Dots (15×15)", "Dots"),
+            ("Isles (3 players): Reds, Blues + Storms (large)", "Isles"),
+            ("Isles", "Isles"),
+            ("Isles of Red: The Return", "Isles of Red: The Return"),
+            ("(untitled)", "(untitled)"),
+            ("", ""),
+        ] {
+            assert_eq!(plain_name(name), plain, "{name:?}");
         }
     }
 
