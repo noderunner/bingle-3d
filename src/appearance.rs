@@ -394,7 +394,9 @@ use crate::net::api::SeatDef;
 /// - 71: `[waiting]`, `[status.track]`, `[track] corner = "right"`, the pictures of the rest of the
 ///   voice chat in `[status.chat]`, `[status.history] replay` and `whole`, and `[battle] banner`
 ///   (2026-12-22): a client that reads only 70 would refuse the keys.
-pub const FORMAT: u32 = 71;
+/// - 72: `[status.track] plate` and `plate_hover`, and a track with no `label` (2026-12-22): a
+///   client that reads only 71 would refuse the keys, and a track without one.
+pub const FORMAT: u32 = 72;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -2299,7 +2301,7 @@ pub struct StatusLook {
     /// A line under the heading, in two halves: what the game is played on, and how many of
     /// what else it is played with (format 52).
     pub line: Option<StatusLine>,
-    /// A line under the heading that tells a track of the view's (format 71).
+    /// A line of the heading, under its words, that tells a track of the view's (format 71).
     pub track: Option<StatusTrack>,
 }
 
@@ -2314,9 +2316,14 @@ pub struct StatusTrack {
     pub view: String,
     pub spaces: String,
     pub at: String,
-    /// The words before the numbers, and the icon before those.
-    pub label: String,
+    /// The words before the numbers, if any (needed until format 72), and the icon before those.
+    pub label: Option<String>,
     pub icon: Option<String>,
+    /// The heading's plate as tall as its words and the track, and the same under the pointer,
+    /// both cut as the heading's own (`heading_cut`), for a plate whose ornament would not bear
+    /// stretching (format 72). The heading's own, stretched, without.
+    pub plate: Option<String>,
+    pub plate_hover: Option<String>,
     /// The picture of the place past the last number; no place is shown there without one.
     pub end: Option<String>,
     /// The paint of the place the marker stands at, sRGB.
@@ -2759,6 +2766,14 @@ impl StatusLook {
                 self.track.as_ref().map_or(&None, |t| &t.icon),
             ),
             ("track's end", self.track.as_ref().map_or(&None, |t| &t.end)),
+            (
+                "track's plate",
+                self.track.as_ref().map_or(&None, |t| &t.plate),
+            ),
+            (
+                "track's plate under the pointer",
+                self.track.as_ref().map_or(&None, |t| &t.plate_hover),
+            ),
         ] {
             picture(what, file);
         }
@@ -2800,8 +2815,10 @@ impl StatusLook {
             }
         }
         if let Some(track) = &self.track {
-            if [&track.view, &track.spaces, &track.at, &track.label]
-                .iter()
+            let named = [&track.view, &track.spaces, &track.at];
+            if named
+                .into_iter()
+                .chain(&track.label)
                 .any(|s| s.trim().is_empty())
             {
                 out.push("status: a track of no part of the view, or with no words".into());
@@ -2984,7 +3001,14 @@ impl StatusLook {
             .flatten(),
         );
         if let Some(track) = &mut self.track {
-            out.extend([&mut track.icon, &mut track.end].into_iter().flatten());
+            let StatusTrack {
+                icon,
+                end,
+                plate,
+                plate_hover,
+                ..
+            } = track;
+            out.extend([icon, end, plate, plate_hover].into_iter().flatten());
         }
         out.extend(self.card.files_mut());
         out.extend(self.emblems.values_mut());
@@ -8150,12 +8174,15 @@ mod tests {
             Appearance::parse(&format!(
                 "games = [\"g\"]\n[waiting]\npicture = \"icon/layers.png\"\n{waiting}\n\
                  [status]\n[status.track]\nview = \"rite\"\nspaces = \"costs\"\nat = \"now\"\n\
-                 label = \"Rite\"\n{track}"
+                 {track}"
             ))
             .unwrap()
         };
         let good = "columns = 8\nrows = 5\nsize = 48.0\nseconds = 3.2";
-        let mut look = read(good, "end = \"end.png\"\nlit = [1.0, 0.7, 0.3]");
+        let mut look = read(
+            good,
+            "end = \"end.png\"\nplate = \"tall.png\"\nlit = [1.0, 0.7, 0.3]",
+        );
         assert!(look.waiting.is_some());
         let problems = look.problems();
         assert!(
@@ -8164,7 +8191,7 @@ mod tests {
         );
         assert!(!problems.iter().any(|p| p.starts_with("waiting: from")));
         let files: Vec<String> = look.files_mut().into_iter().map(|f| f.clone()).collect();
-        for file in ["icon/layers.png", "end.png"] {
+        for file in ["icon/layers.png", "end.png", "tall.png"] {
             assert!(files.iter().any(|f| f == file), "{files:?}");
         }
         let bad = "columns = 0\nrows = 5\nsize = 4.0\nseconds = 0.1";

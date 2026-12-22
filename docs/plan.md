@@ -3703,8 +3703,10 @@ From the same play-through, and what the maintainer said of the first of it. Loo
   is **in place of** the plain card and of that banner, not beside them: the two said the same dice
   twice. It is as large as a banner for a moment once the dice lie still, and smaller while the
   battle goes on, since what is chosen in it is chosen on the board it stands over.
-- **A track may be told under the heading** (`[status.track]`): its label and icon, its numbers in a
-  row with the one the marker stands at lit, and its end. The track cut into the margin may keep to
+- **A track may be told in the heading** (`[status.track]`), on its plate under the round and the
+  phase: its icon, its numbers in a row with the one the marker stands at lit, and its end; a label
+  only where the look has one. A plate with ornament at its ends has a taller picture for it (`plate`,
+  `plate_hover`, format 72), since cut in nine it would stretch. The track cut into the margin may keep to
   the corner at the player's right hand, whoever plays (`[track] corner = "right"`).
 - **Something moves in the crests while the server is waited for** (`[waiting]`, `crest_wait.rs`): a
   sheet of pictures, over the status board's crest and the action panel's, once a move has been on
