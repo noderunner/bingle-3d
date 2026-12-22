@@ -188,6 +188,7 @@ fn follow(
             .0
             .iter()
             .map(|c| Item {
+                paint: None,
                 label: c.label.clone(),
                 hint: c.hint.clone(),
                 on_it: true,

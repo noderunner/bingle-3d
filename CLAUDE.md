@@ -354,6 +354,12 @@ A game's own rules and its players' words keep their terms.
   it** (`Waits`): the banners, what a choice is spread as (`slates.rs`, `wheels.rs`,
   `action_tray.rs`), the action panel and its plaque. A new scene on the table, or a new thing
   laid over it, is told of here. `of`, which decides, has no Bevy in it.
+- `src/quick_row.rs`: a row of small buttons under the status board while it shows: the map's
+  layers (`board::MapLayers`; the button brings out one for each label, with the look's `icon` for
+  it, format 61, or its first letters), the camera's following (`follow::CameraFollows`) and the
+  confirming of others' turns (`banners::ConfirmTurns`), turned on and off and kept as the escape
+  menu does. The status board leaves it its height (`TALL`). Its icons are drawn by
+  `assets-src/icons/quick.py`. `buttons` and `letters` have no Bevy systems in them.
 - `src/status_board.rs`: the seats at the table and what each has, in a panel of its own at
   the head of the column on the right (`side.rs`), for a game whose look has `[status]`
   (format 46); the game's panel then leaves its seats' lines out (`shows`). The look names the
@@ -841,7 +847,9 @@ A game's own rules and its players' words keep their terms.
   look's and no click on the board is, the window is darkened and a wheel for each stands side
   by side over it, a piece of the look with each seat's piece lying on it in the order the view
   lists for that choice (`Position::view_seats`), the first at the top, the way round the look
-  says. A click on one makes its choice, and sends the move where that is the whole of it
+  says. A choice of one of the seats (`[wheels.picks]`, format 61: which color each choice names)
+  is shown the same way, as the piece of each such seat's emblem, lit in its paint.
+  A click on one makes its choice, and sends the move where that is the whole of it
   (`Turn::end_with`); *Look at the table first* takes them away for the turn. The wheels are
   pieces of the board's kit, laid by `board::show_spread`, and shown by `spread.rs`. `read`,
   `places` and `fit` have no Bevy systems in them. **Which way a wheel runs, and what shows

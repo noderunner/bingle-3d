@@ -159,7 +159,9 @@
 //!   (`wheels.rs`): `order`, the view's map of the orders, by the choice's value; for each of
 //!   the `choices` its `base`, a piece of this file, and the `way` its order runs round it;
 //!   and each seat's piece by its color word (`seats`), lying on the wheel `radius` from its
-//!   middle, `size` times as large as on the board;
+//!   middle, `size` times as large as on the board; and `picks`, the choices that name a seat
+//!   (which plays first), each by the seat's color word, shown as the piece of that seat's emblem
+//!   (format 61);
 //! - `panel.counters`: the view's counters of each seat shown under its name in the game's
 //!   panel (a score, tricks taken).
 //! - `status`: a board of the seats at the table and what each has, in a panel of its own
@@ -351,7 +353,9 @@ use crate::net::api::SeatDef;
 ///   client that reads only 58 would refuse the keys.
 /// - 60: an area's `pictured` plate, and the environment's `pedestal` (2026-12-21): a client
 ///   that reads only 59 would refuse the keys.
-pub const FORMAT: u32 = 60;
+/// - 61: a picture board's layer's `icon`, and `[wheels.picks]` (2026-12-22): a client that
+///   reads only 60 would refuse the keys.
+pub const FORMAT: u32 = 61;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -707,6 +711,11 @@ pub struct WheelsLook {
     /// is not named has its place left empty.
     #[serde(default)]
     pub seats: BTreeMap<String, String>,
+    /// A choice of one of the seats, shown the same way: each choice of the turn's that names a
+    /// seat, by its value, and the color word of the seat it names. While every choice the turn
+    /// offers is one of these, each is that seat's emblem (`[emblems]`), large.
+    #[serde(default)]
+    pub picks: BTreeMap<String, String>,
     /// How far from a wheel's middle the seats' pieces lie, in metres at its model's size, as
     /// a piece's `rests_at` is said (which says how high on it they lie).
     pub radius: f32,
@@ -753,8 +762,19 @@ impl WheelsLook {
         }
     }
 
-    fn problems(&self, pieces: &BTreeMap<String, PieceLook>) -> Vec<String> {
+    fn problems(
+        &self,
+        pieces: &BTreeMap<String, PieceLook>,
+        emblems: Option<&EmblemsLook>,
+    ) -> Vec<String> {
         let mut out = Vec::new();
+        for (choice, color) in &self.picks {
+            if !emblems.is_some_and(|e| e.seats.contains_key(color)) {
+                out.push(format!(
+                    "wheels: no emblem for {color}, which {choice} picks"
+                ));
+            }
+        }
         if self.order.is_empty() {
             out.push("wheels: order names the view's map of the orders".into());
         }
@@ -3238,6 +3258,9 @@ pub struct AreaLayer {
     pub material: String,
     /// What *Game Options* calls it: the layers of one label are shown and hidden together.
     pub label: String,
+    /// The picture on the button that shows and hides the layers of its label (`quick_row.rs`):
+    /// the first of them that has one says. Without, the label's first letters.
+    pub icon: Option<String>,
 }
 
 /// The least and the most a picture board may measure either way on the table, in metres.
@@ -3641,6 +3664,12 @@ fn areas_problems(board: &BoardLook, materials: &BTreeMap<String, MaterialSpec>)
             }
             Some(_) => {}
         }
+        if let Some(icon) = layer.icon.as_ref().filter(|i| !assets::exists(i)) {
+            out.push(format!(
+                "board: no icon {icon} for the layer {}",
+                layer.label
+            ));
+        }
     }
     if let Some(ice) = &areas.ice {
         out.extend(ice_problems(ice, areas));
@@ -3934,6 +3963,9 @@ impl Appearance {
         if let Some(s) = &mut self.status {
             out.extend(s.files_mut());
         }
+        if let Some(areas) = &mut self.board.areas {
+            out.extend(areas.layers.iter_mut().filter_map(|l| l.icon.as_mut()));
+        }
         for m in self.materials.values_mut() {
             out.extend(
                 [&mut m.albedo, &mut m.normal, &mut m.arm, &mut m.waves]
@@ -4176,7 +4208,7 @@ impl Appearance {
             out.extend(tallies.problems(&self.pieces, self.emblems.is_some()));
         }
         if let Some(wheels) = &self.wheels {
-            out.extend(wheels.problems(&self.pieces));
+            out.extend(wheels.problems(&self.pieces, self.emblems.as_ref()));
         }
         if let Some(tray) = &self.action_tray {
             out.extend(tray.problems(&self.pieces));
@@ -6846,6 +6878,65 @@ mod tests {
                  [wheels.choices.a]\nbase = \"b\"\nway = \"widdershins\""
             )
             .is_err()
+        );
+    }
+
+    /// The choices that name a seat are shown by its emblem, and a layer's button by an icon.
+    #[test]
+    fn a_choice_may_pick_a_seat_and_a_layer_have_an_icon() {
+        let parse = |color: &str, icon: &str| {
+            Appearance::parse(&format!(
+                r#"
+                format = 61
+                games = ["g"]
+                [pieces.dial]
+                model = "models/ring.glb"
+                [emblems.seats.green]
+                base = "dial"
+                [wheels]
+                order = "ways"
+                radius = 0.012
+                [wheels.picks]
+                first-green = "{color}"
+                [wheels.choices.left]
+                base = "dial"
+                [materials.map]
+                albedo = "textures/wood/teak_albedo.jpg"
+                [board]
+                on = "areas"
+                [board.areas]
+                picture = "map"
+                size = [0.6, 0.4]
+                canvas = [600, 400]
+                [[board.areas.layers]]
+                material = "map"
+                label = "Names"
+                icon = "{icon}"
+                "#
+            ))
+            .unwrap()
+        };
+        let mut good = parse("green", "textures/icons/layers_albedo.png");
+        assert_eq!(good.wheels.as_ref().unwrap().picks["first-green"], "green");
+        let named = good.files_mut();
+        assert!(
+            named
+                .iter()
+                .any(|f| *f == "textures/icons/layers_albedo.png")
+        );
+        let said = parse("blue", "nowhere.png").problems();
+        for wrong in [
+            "wheels: no emblem for blue, which first-green picks",
+            "board: no icon nowhere.png for the layer Names",
+        ] {
+            assert!(said.iter().any(|p| p == wrong), "{wrong}: {said:?}");
+        }
+        let good = good.problems();
+        assert!(
+            !good
+                .iter()
+                .any(|p| p.contains("wheels") || p.contains("icon")),
+            "{good:?}"
         );
     }
 
