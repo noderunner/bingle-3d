@@ -62,6 +62,7 @@ mod highlight;
 mod history;
 mod hud;
 mod ice;
+mod icebound;
 mod inscriptions;
 mod kept_pictures;
 mod key_bindings;
@@ -454,6 +455,7 @@ fn main() -> AppExit {
                     portal::PortalPlugin,
                     sea::SeaPlugin,
                     blizzard::BlizzardPlugin,
+                    icebound::IceboundPlugin,
                 ),
                 (
                     toon::ToonPlugin,

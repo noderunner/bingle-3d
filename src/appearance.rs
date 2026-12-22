@@ -374,7 +374,8 @@ use crate::net::api::SeatDef;
 /// - 67: `[banner] silent` (2026-12-22): a client that reads only 66 would refuse the key.
 /// - 68: `[status] page` and `heading_hover` (2026-12-22): a client that reads only 67 would
 ///   refuse the keys.
-pub const FORMAT: u32 = 68;
+/// - 69: a piece's `icebound` (2026-12-22): a client that reads only 68 would refuse the key.
+pub const FORMAT: u32 = 69;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -3142,6 +3143,62 @@ fn blizzard_problems(piece: &PieceLook) -> Vec<String> {
     out
 }
 
+/// The ice a piece awakens out of (`PieceLook::icebound`, `icebound.rs`).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IceboundLook {
+    /// The light in its cracks, sRGB as a material's `tint`; the client's own (a cold blue)
+    /// without.
+    pub glow: Option<[f32; 3]>,
+    #[serde(default)]
+    pub sounds: IceboundSounds,
+}
+
+/// The sounds of a piece awakening out of the ice, each a file of the client's: as the ice forms,
+/// at each of its three cracks, as it bursts, and as what is left of it goes. One not given is
+/// silent.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IceboundSounds {
+    pub forms: Option<String>,
+    pub cracks: Option<String>,
+    pub bursts: Option<String>,
+    pub thaws: Option<String>,
+}
+
+impl IceboundSounds {
+    /// The files it names.
+    pub fn files(&self) -> impl Iterator<Item = &String> {
+        [&self.forms, &self.cracks, &self.bursts, &self.thaws]
+            .into_iter()
+            .flatten()
+    }
+}
+
+/// What is wrong with the ice a piece awakens out of, if its look gives it any.
+fn icebound_problems(piece: &PieceLook) -> Vec<String> {
+    let Some(look) = &piece.icebound else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    if piece.rises.is_empty() {
+        out.push("icebound, but no action it rises by".to_string());
+    }
+    if piece.sea.is_some() || piece.blizzard.is_some() {
+        out.push("icebound, and a sea or a blizzard: it awakens in one of them".to_string());
+    }
+    if look
+        .glow
+        .is_some_and(|c| c.iter().any(|v| !(0.0..=1.0).contains(v)))
+    {
+        out.push("icebound: glow is three numbers from 0 to 1".to_string());
+    }
+    for file in look.sounds.files().filter(|f| !assets::exists(f)) {
+        out.push(format!("icebound: no sound {file}"));
+    }
+    out
+}
+
 /// The piece of a position that stands on the piece a badge there is drawn as (whoever holds
 /// the structure), and not among the position's others: which one is the game's to say, in
 /// its view.
@@ -3846,6 +3903,13 @@ pub struct PieceLook {
     /// snow hides the board, its eyes burn in it, it laughs, and the snow blows away from it. As
     /// with a sea, not for a player whose pieces are still.
     pub blizzard: Option<BlizzardLook>,
+    /// (format 69) It awakens out of the ice (`icebound.rs`), in place of the portal, a sea and a
+    /// blizzard: a glacier grows over its area and heaps up where it is to stand, cracks, and
+    /// bursts, and it comes up out of the opening before what is left of the ice goes:
+    /// `{ glow = [r, g, b], sounds = { forms = <file>, cracks = <file>, bursts = <file>,
+    /// thaws = <file> } }`, all of it to be left out. Its `rises` clip begins as the ice bursts.
+    /// As with a sea, not for a player whose pieces are still.
+    pub icebound: Option<IceboundLook>,
     /// A dark line round it, as a comic or a cel inks one, drawn by the client (`outline.rs`):
     /// `{ width = <metres>, color = [r, g, b] }`, the width at the model's own size (so a piece
     /// drawn larger has a line in proportion), above 0 and at most 5 mm, the color sRGB as a
@@ -4260,6 +4324,14 @@ impl Appearance {
                 let s = &mut b.sounds;
                 out.extend([&mut s.gathers, &mut s.laughs].into_iter().flatten());
             }
+            if let Some(ice) = &mut piece.icebound {
+                let s = &mut ice.sounds;
+                out.extend(
+                    [&mut s.forms, &mut s.cracks, &mut s.bursts, &mut s.thaws]
+                        .into_iter()
+                        .flatten(),
+                );
+            }
             if let Some(sea) = &mut piece.sea {
                 let s = &mut sea.sounds;
                 out.extend(
@@ -4436,6 +4508,7 @@ impl Appearance {
                     .chain(piece.outline.iter().flat_map(|o| o.problems()))
                     .chain(sea_problems(piece))
                     .chain(blizzard_problems(piece))
+                    .chain(icebound_problems(piece))
                     .map(|p| format!("piece {id}: {p}")),
             );
         }
@@ -6925,6 +6998,45 @@ mod tests {
                 "piece beast: blizzard: an eye is not on the model",
                 "piece beast: blizzard: glow is three numbers from 0 to 1",
                 "piece beast: blizzard: no sound sounds/none.ogg",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_piece_may_awaken_out_of_the_ice() {
+        let with = |rest: &str| {
+            Appearance::parse(&format!(
+                "games = [\"g\"]\n[pieces.beast]\nmodel = \"models/chess/rook.glb\"\n{rest}"
+            ))
+        };
+        let mut whole = with(
+            "rises = [\"call\"]\nicebound = { glow = [0.4, 0.8, 1.0], sounds = { \
+             forms = \"sounds/cheer.ogg\", cracks = \"sounds/thump.ogg\", \
+             bursts = \"sounds/cheer.ogg\", thaws = \"sounds/thump.ogg\" } }",
+        )
+        .unwrap();
+        assert!(whole.problems().is_empty(), "{:?}", whole.problems());
+        assert_eq!(
+            whole
+                .files_mut()
+                .iter()
+                .filter(|f| f.starts_with("sounds/"))
+                .count(),
+            4
+        );
+        assert_eq!(
+            with(
+                "blizzard = {}\nicebound = { glow = [2.0, 0.0, 0.0], \
+                 sounds = { thaws = \"sounds/none.ogg\" } }"
+            )
+            .unwrap()
+            .problems(),
+            [
+                "piece beast: a blizzard, but no action it rises by",
+                "piece beast: icebound, but no action it rises by",
+                "piece beast: icebound, and a sea or a blizzard: it awakens in one of them",
+                "piece beast: icebound: glow is three numbers from 0 to 1",
+                "piece beast: icebound: no sound sounds/none.ogg",
             ]
         );
     }

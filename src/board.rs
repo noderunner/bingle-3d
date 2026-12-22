@@ -2127,6 +2127,7 @@ impl Tools<'_> {
                 use crate::sea::Element;
                 let sea = l.sea.clone().map(Element::Sea);
                 sea.or_else(|| l.blizzard.clone().map(Element::Blizzard))
+                    .or_else(|| l.icebound.clone().map(Element::Icebound))
             }),
             eyes: look
                 .and_then(|l| l.blizzard.as_ref())
@@ -2878,7 +2879,7 @@ fn place_pieces(
             let depth = kind.height * s.y + PASSAGE_CLEAR;
             let across = (kind.high - kind.low).abs();
             let reach = 0.5 * across.x.max(across.z) * s.x;
-            // Out of a sea under a storm, or in a blizzard, if its look says so.
+            // Out of a sea under a storm, in a blizzard or out of the ice, if its look says so.
             let awakens = kind.awakens.clone().filter(|_| !still);
             let emergence = if let Some(element) = &awakens {
                 let (at, takes) = element.raises();
@@ -10474,8 +10475,8 @@ fn pass_pieces(
     }
 }
 
-/// Raises each piece rising out of a portal, a sea or a blizzard (`Rising`) as its emergence says, playing
-/// its `rises` as it starts up, with a portal's sound (`Cue::Rise`; a sea has its own), and
+/// Raises each piece rising out of a portal, a sea, a blizzard or the ice (`Rising`) as its
+/// emergence says, playing its `rises` as it starts up, with a portal's sound (`Cue::Rise`; a sea has its own), and
 /// lays it where it lies once it is done, or at once when another move has been played since it
 /// began.
 #[allow(clippy::type_complexity)]
@@ -16003,6 +16004,51 @@ rises = ["call"]
                 secs += 0.05;
             }
             assert_eq!(how_many::<crate::sea::Rising>(&mut app), 0, "it has passed");
+        }
+
+        #[test]
+        fn a_piece_whose_look_is_icebound_comes_up_as_the_ice_bursts() {
+            let mut app = with_a_beast_that_awakens(
+                false,
+                "icebound = { sounds = { forms = \"sounds/cheer.ogg\", cracks = \"sounds/thump.ogg\" } }",
+            );
+            let beast = beast(&mut app);
+            let rest = app.world().get::<Rising>(beast).unwrap().rest;
+            assert_eq!(how_many::<crate::portal::Portal>(&mut app), 0);
+            assert_eq!(how_many::<crate::sea::Rising>(&mut app), 1);
+            let mut heard = heard_of_the_sea(&mut app).0;
+            let mut secs = 0.0;
+            while secs < crate::icebound::BURSTS - 0.2 {
+                app.update();
+                secs += 0.05;
+                heard.extend(heard_of_the_sea(&mut app).0);
+                assert_eq!(
+                    app.world().get::<Visibility>(beast),
+                    Some(&Visibility::Hidden),
+                    "at {secs}"
+                );
+            }
+            // As it forms, and at each crack.
+            assert_eq!(
+                heard,
+                [
+                    "sounds/cheer.ogg",
+                    "sounds/thump.ogg",
+                    "sounds/thump.ogg",
+                    "sounds/thump.ogg"
+                ]
+            );
+            while secs < crate::icebound::THAWS {
+                app.update();
+                secs += 0.05;
+            }
+            assert!(app.world().get::<Rising>(beast).is_none());
+            assert_eq!(*app.world().get::<Transform>(beast).unwrap(), rest);
+            while secs < crate::icebound::LENGTH + 0.2 {
+                app.update();
+                secs += 0.05;
+            }
+            assert_eq!(how_many::<crate::sea::Rising>(&mut app), 0, "it has gone");
         }
 
         /// A rigged app whose pawns fall (`taken`) and fight (`fights`), with a clock that moves

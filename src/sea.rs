@@ -45,8 +45,7 @@ use bevy::render::render_resource::{
 };
 use bevy::shader::ShaderRef;
 
-use crate::appearance::{BlizzardLook, SeaLook};
-use crate::blizzard;
+use crate::appearance::{BlizzardLook, IceboundLook, SeaLook};
 use crate::board::BoardOutline;
 use crate::camera::OrbitCamera;
 use crate::environment::{Chosen, Environments};
@@ -56,6 +55,7 @@ use crate::pace::Pace;
 use crate::play::Spot;
 use crate::scene::Weather;
 use crate::sounds::{Hush, Own};
+use crate::{blizzard, icebound};
 
 /// Where the shaders are loaded from: compiled in, as every file the scene uses is.
 const SEA_SHADER: &str = "shaders/sea.wesl";
@@ -233,12 +233,13 @@ fn strikes(secs: f32) -> Option<(&'static Strike, f32)> {
 
 // --- What ------------------------------------------------------------------------------------
 
-/// What a piece awakens in, as its look says: a sea under a storm (this module's), or a blizzard
-/// (`blizzard.rs`).
+/// What a piece awakens in, as its look says: a sea under a storm (this module's), a blizzard
+/// (`blizzard.rs`), or a glacier it breaks out of (`icebound.rs`).
 #[derive(Debug, Clone)]
 pub enum Element {
     Sea(SeaLook),
     Blizzard(BlizzardLook),
+    Icebound(IceboundLook),
 }
 
 impl Element {
@@ -247,6 +248,7 @@ impl Element {
         match self {
             Element::Sea(_) => (RISE_AT, RISE),
             Element::Blizzard(_) => (blizzard::RISE_AT, blizzard::RISE),
+            Element::Icebound(_) => (icebound::RISE_AT, icebound::RISE),
         }
     }
 
@@ -256,6 +258,7 @@ impl Element {
         match self {
             Element::Sea(_) => (EBBS, HOLDS, LENGTH),
             Element::Blizzard(_) => (blizzard::CLEARS, blizzard::HOLDS, blizzard::LENGTH),
+            Element::Icebound(_) => (icebound::THAWS, icebound::HOLDS, icebound::LENGTH),
         }
     }
 
@@ -275,6 +278,15 @@ impl Element {
                 (0.0, look.sounds.gathers.as_ref()),
                 (blizzard::LAUGHS, look.sounds.laughs.as_ref()),
             ],
+            Element::Icebound(look) => {
+                let s = &look.sounds;
+                let cracks = icebound::CRACKS.map(|at| (at, s.cracks.as_ref()));
+                let mut out = vec![(0.0, s.forms.as_ref())];
+                out.extend(cracks);
+                out.push((icebound::BURSTS, s.bursts.as_ref()));
+                out.push((icebound::THAWS, s.thaws.as_ref()));
+                out
+            }
         }
     }
 }
@@ -340,6 +352,7 @@ impl Rising {
                 < match self.element {
                     Element::Sea(_) => EBBS + 0.9,
                     Element::Blizzard(_) => blizzard::PLAYS,
+                    Element::Icebound(_) => icebound::PLAYS,
                 }
     }
 
@@ -351,6 +364,7 @@ impl Rising {
         let (up, tall, reach, least) = match self.element {
             Element::Sea(_) => (0.95, 3.1, 4.6, OrbitCamera::MIN_RADIUS),
             Element::Blizzard(_) => (0.72, 2.1, 2.9, 0.12),
+            Element::Icebound(_) => (0.45, 3.0, 5.2, 0.14),
         };
         OrbitCamera {
             focus: foot + Vec3::Y * self.tall * up,
@@ -1124,10 +1138,14 @@ fn pass(
         if rising.cut.is_none() {
             left = left.max(rising.element.passes().1 - rising.secs);
         }
-        if let Element::Blizzard(_) = rising.element {
-            now.dark = now
-                .dark
-                .max(blizzard::Snow::at(rising.secs, rising.cut).dark);
+        let dark = match rising.element {
+            Element::Sea(_) => None,
+            Element::Blizzard(_) => Some(blizzard::Snow::at(rising.secs, rising.cut).dark),
+            // Dimmed, for the light in the ice, and no darker than the ice can be seen in.
+            Element::Icebound(_) => Some(0.6 * icebound::Frost::at(rising.secs, rising.cut).dark),
+        };
+        if let Some(dark) = dark {
+            now.dark = now.dark.max(dark);
             continue;
         }
         let levels = rising.levels();
