@@ -228,6 +228,7 @@ mod tests {
             private: false,
             clients: Vec::new(),
             withdrawn: false,
+            digest: String::new(),
         }
     }
 

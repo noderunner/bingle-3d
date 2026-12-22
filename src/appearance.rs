@@ -464,6 +464,9 @@ pub struct Appearance {
     /// Offered by the server, fetched and checked (`downloads.rs`).
     #[serde(skip)]
     pub downloaded: bool,
+    /// The digest of the text it was read from.
+    #[serde(skip)]
+    pub text: String,
 }
 
 /// The view's board of choices (`ext.view.<view>`: `lines`, each with an `id`, an `icon` and
@@ -3761,7 +3764,19 @@ impl Appearance {
                 _ => return Err(format!("format {format} is not a format")),
             }
         }
-        toml::from_str(text).map_err(|e| e.to_string())
+        let mut look: Self = toml::from_str(text).map_err(|e| e.to_string())?;
+        look.text = crate::downloads::cache::sha256(text.as_bytes());
+        Ok(look)
+    }
+
+    /// A digest of this look: of the text it was read from, and of the names of its files, which
+    /// for a look a server offered are their hashes. The same from one version of this client to
+    /// the next, whatever a look can say by then.
+    pub fn digest(&self) -> String {
+        let mut look = self.clone();
+        let mut names: Vec<String> = look.files_mut().into_iter().map(|f| f.clone()).collect();
+        names.sort();
+        crate::downloads::cache::sha256(format!("{} {names:?}", self.text).as_bytes())
     }
 
     /// A look a server offers for this game: read from its appearance files (by their paths),

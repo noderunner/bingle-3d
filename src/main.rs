@@ -50,6 +50,7 @@ mod fences;
 mod fonts;
 mod frame_pace;
 mod friends;
+mod front;
 mod game_panel;
 mod global_chat;
 mod gpu_memory;
@@ -285,6 +286,15 @@ fn main() -> AppExit {
             }),
             ..default()
         })
+        .set(assets::threads())
+        // Bevy warns that `textures.rs` reads images in place of its own loader, as is meant.
+        .set(bevy::log::LogPlugin {
+            filter: format!(
+                "{},bevy_asset::server::loaders=error",
+                bevy::log::DEFAULT_FILTER
+            ),
+            ..default()
+        })
         // Uploads wait in system memory, never in a small window into the card's.
         .set(gpu_memory::render_plugin());
     // Bevy's audio opens the speaker as it starts: not in a run that keeps the devices off.
@@ -369,7 +379,17 @@ fn main() -> AppExit {
             environment_choice::EnvironmentChoicePlugin,
         ))
         .add_plugins((
-            fonts::FontsPlugin,
+            (
+                fonts::FontsPlugin,
+                front::FrontPlugin {
+                    // These show the scene with no game in it.
+                    on: !(opts.showcase
+                        || opts.models.is_some()
+                        || opts.test_hand.is_some()
+                        || opts.view.is_some()
+                        || opts.no_panels),
+                },
+            ),
             scene::ScenePlugin,
             (
                 camera::OrbitCameraPlugin,

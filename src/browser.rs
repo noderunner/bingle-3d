@@ -1621,6 +1621,7 @@ mod tests {
             private: false,
             clients: Vec::new(),
             withdrawn: false,
+            digest: String::new(),
         };
         let labels = |def: &GameDef| -> Vec<&str> {
             let family = &crate::families::families(std::slice::from_ref(def))[0];
@@ -1812,6 +1813,7 @@ mod tests {
             private: false,
             clients: Vec::new(),
             withdrawn: false,
+            digest: String::new(),
         };
         let defs = [def("a"), def("b")];
         let family = &families(&defs)[0];
@@ -2011,6 +2013,7 @@ mod tests {
             private: false,
             clients: Vec::new(),
             withdrawn: false,
+            digest: String::new(),
         };
         assert_eq!(
             describe_def("Solitaire", &def),

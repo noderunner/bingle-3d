@@ -1699,6 +1699,33 @@ setup) show each game in play, drawn by the client with its own models and mater
   minerals, the card faces) still holds one frame up by 0.2 to 0.65 s while its mipmaps are made
   (`textures.rs`), as opening that game would. So the fallback, a pipeline step, is not needed.
 
+#### The main screen stands before a plain background, and starts sooner (2026-12-21)
+
+- **No place behind the menus.** The main screen, the login screen and the lobby stand before one
+  plain dark node (`front.rs`). The room was built and lit at every start, and its textures, those
+  of what is kept warm and the skies of every place were loaded, before anybody had opened a game.
+  They wait now for a game, or for a second of calm once the main screen has all its pictures; the
+  camera then draws them behind the background until no pipeline is waiting, and rests.
+- **Mipmaps are made where a texture is read** (`textures.rs`'s loader), not on the main thread
+  between two frames: with a faster `mip_chain` (tables for sRGB's light both ways) and half the
+  machine's cores to read with, from two to eight.
+- **An update draws no picture again**, which reverses what #198 decided below. With a release for
+  every merge, "every update draws the gallery once" was nearly every start. The key names what
+  draws a picture in the program's place: `kept_pictures::DRAWN`, a number raised by hand when the
+  drawing changes, and the names and lengths of the program's own models and textures. The number
+  can be forgotten, as #198 says; a picture then shows a game as an earlier client drew it, until
+  its look, its version or its definition changes.
+- **A definition that has not changed is not asked for.** The server's list says a digest of each
+  (Bingle API 1.51), and a kept picture's file holds the one it was drawn from. A server before
+  that is asked for each definition as before.
+- **Measured** (release builds before and after, on the maintainer's GPU, a loopback server's 61
+  games, gamescope's headless backend at 1920 × 1080): from the list being read, a later start
+  shows every picture in 0.03 s where it took 3.3 s to have asked about each, and so does the
+  first start of another build, which drew 60 pictures in 11 s. The first start of all still
+  draws them, in 10 s. The first frame comes after 0.32 to 0.35 s, as before; the fourth no
+  longer takes 0.48 s, and the longest of the start is one of about 0.1 s, as the scene is built
+  behind the background.
+
 #### Kept between starts (2026-12-03, #198)
 
 A picture drawn is kept on disk (`kept_pictures.rs`), and at the next start the gallery is filled
@@ -1710,6 +1737,7 @@ from there before anything of a game is asked for, loaded or drawn. As decided o
   environment and the game's look as loaded, and, for a look of the private folder, a digest of all
   that folder's files. A changed one is a miss. The graphics settings are not in it: a picture has
   the defaults. Every update draws the gallery once; a hand-raised version would be forgotten.
+  (Changed 2026-12-21, above.)
 - **Shown at once and checked after.** The file holds a digest of the sample it was drawn from
   (`sample_of`: the `GameInfo` the client reads, never the server's raw answer, of which an example
   move changes each time). Each definition is asked for as before, one at a time; another sample is

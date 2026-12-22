@@ -533,6 +533,10 @@ pub struct GameDef {
     /// play on, so it is listed to name them, and left out of the games to start.
     #[serde(default)]
     pub withdrawn: bool,
+    /// A digest of the game's definition as the server gives it (`GET /api/game-defs/{id}`; API
+    /// 1.51): while it is the same, so is everything read from there. Empty from an older one.
+    #[serde(default)]
+    pub digest: String,
 }
 
 impl GameDef {

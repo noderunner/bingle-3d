@@ -67,7 +67,17 @@ impl Plugin for BattlePlugin {
             .init_resource::<Drawn>()
             .add_message::<Cue>()
             .add_systems(Startup, spawn_card)
-            .add_systems(Update, (warm_dice, follow, card, dice, tumble).chain())
+            .add_systems(
+                Update,
+                (
+                    warm_dice.run_if(crate::front::scene_wanted),
+                    follow,
+                    card,
+                    dice,
+                    tumble,
+                )
+                    .chain(),
+            )
             .add_systems(Update, keep_in_room);
     }
 }
