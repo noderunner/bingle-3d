@@ -606,10 +606,12 @@ fn words(b: &mut ChildSpawnerCommands, kit: &mut Kit, banner: &Banner, paint: Co
         let font = kit.face(UNDER * s);
         plain(b, over.to_uppercase(), font, muted, 2.0);
     }
-    let title = if banner.large { TITLE_LARGE } else { TITLE };
-    let font = kit.face(title * s);
-    let color = made_light_color(paint);
-    plain(b, banner.words.to_uppercase(), font, color, -3.0);
+    if !banner.words.is_empty() {
+        let title = if banner.large { TITLE_LARGE } else { TITLE };
+        let font = kit.face(title * s);
+        let color = made_light_color(paint);
+        plain(b, banner.words.to_uppercase(), font, color, -3.0);
+    }
     if let Some(under) = &banner.under {
         plain(b, under.clone(), kit.fonts.regular(UNDER * s), muted, -2.0);
     }

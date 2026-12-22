@@ -3429,7 +3429,7 @@ who had moved the camera: here the player's hand wins.
   (`[battle]`, `[track]`, `[slates]`), and what happened the view's.
 - **How close**: positions as `--center-on` frames them; a track no nearer than 0.3 m, whole and
   clear of the banners.
-- **A slab is shown, not gone to.** The camera stays where it is, and the seat's slab is
+- **A slab is shown, not gone to** (until 2026-12-22, below: *Banners that say one thing*). The camera stays where it is, and the seat's slab is
   shown large over the darkened window, as a click on it shows it, facing the player whichever
   side of the table it lies on, the place the selection had to do with lit (`slates::Pointed`).
   There is no button to leave by: it goes by itself as a later selection is followed anywhere
@@ -3615,6 +3615,26 @@ ice crept in without a sound.
   whole.
 - **The ice is heard** (`[board.areas.ice] sound`) as a move brings it, once however many areas it
   comes to.
+
+### Banners that say one thing (2026-12-22)
+
+Asked for by the maintainer, after more games with the banners of the day before. Look format 67.
+
+- **One selection at a time.** Each one's words take the place of the last one's, where they were
+  added under them; what is left at the end of the turn, over its button, is what was done last.
+  Each is held until it has been read, a long line longer (`banners::reading`).
+- **No name over the words** where the banner has the seat's emblem (`banners::by_emblem`): not the
+  seat's label nor its player's name. "Your turn" stays, and so does the label on a plain plate,
+  which has nothing else to say whose it is.
+- **No banner where nothing is done.** The look names the actions that are nothing to tell
+  (`[banner] silent`); a turn of only those has no banner and nothing to confirm. So a banner with an
+  emblem waits for the seat's first selection, where it came as the turn passed, and does not say
+  what the seat is asked in its own turn: the status board's light says who is to play.
+- **No slab over the window for what another seat does.** Showing it large as they gained a tablet
+  or met a requirement was too distracting: the camera stays where it is, and the banner tells.
+- **The ice is heard.** Its sound was asked for and never loaded (`sounds::files_of` left it out), so it
+  was silent. A look's own sound that is not listed there is now loaded as it is wanted, late
+  rather than never.
 
 ### After that
 

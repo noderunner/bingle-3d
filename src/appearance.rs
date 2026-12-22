@@ -371,7 +371,8 @@ use crate::net::api::SeatDef;
 /// - 65: a piece's `blizzard` (2026-12-22): a client that reads only 64 would refuse the key.
 /// - 66: the environment's `inlay` and `sitter` (2026-12-22): a client that reads only 65 would
 ///   refuse the keys.
-pub const FORMAT: u32 = 66;
+/// - 67: `[banner] silent` (2026-12-22): a client that reads only 66 would refuse the key.
+pub const FORMAT: u32 = 67;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -1866,6 +1867,10 @@ pub struct BannerLook {
     /// says, over as it begins, has its banner by this alone.
     #[serde(default)]
     pub opens: BTreeMap<String, String>,
+    /// (format 67) The game's actions that are nothing to tell (a turn passed): no banner says
+    /// that another seat chose one.
+    #[serde(default)]
+    pub silent: Vec<String>,
     /// (format 55) Every banner drawn in the look's own art, a seat's too; without it, on a
     /// plain dark plate.
     pub art: Option<BannerArt>,
