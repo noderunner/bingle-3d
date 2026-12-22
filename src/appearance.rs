@@ -381,8 +381,9 @@ use crate::net::api::SeatDef;
 ///   refuse the keys.
 /// - 69: a piece's `icebound`, and a badge's `at` (2026-12-22): a client that reads only 68 would
 ///   refuse the keys.
-/// - 70: an action panel icon's `stays`, and `[action_panel] named` for a piece that then goes
-///   somewhere (2026-12-22): a client that reads only 69 would refuse the key.
+/// - 70: an action panel icon's `stays`, `[action_panel] named` for a piece that then goes
+///   somewhere, a heading of `[banner] opens` that ends in `*`, a banner scene's `paint` and
+///   `[sounds] fight` (2026-12-22): a client that reads only 69 would refuse the keys.
 pub const FORMAT: u32 = 70;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
@@ -1904,7 +1905,10 @@ pub struct BannerLook {
     /// (format 64) The heading in the game's log that opens a phase, by the phase, without its
     /// dashes ("Second phase" for "— Second phase —"): the lines under it are told on the
     /// phase's banner, not on that of the seat whose move brought it. A phase the view never
-    /// says, over as it begins, has its banner by this alone.
+    /// says, over as it begins, has its banner by this alone. (format 70) One that ends in `*`
+    /// opens at any heading that starts so, and its banner is called what the heading says, no
+    /// round over it: something that happens within a phase, not one ("Joust: *" for
+    /// "— Joust: the long meadow —"). It needs no words in `phases`.
     #[serde(default)]
     pub opens: BTreeMap<String, String>,
     /// (format 67) The game's actions that are nothing to tell (a turn passed): no banner says
@@ -1981,6 +1985,9 @@ pub struct SceneLook {
     pub lights: Option<String>,
     pub size: [f32; 2],
     pub line: f32,
+    /// (format 70) What this one's lights, its heading and its line are painted in, sRGB, in
+    /// place of `[banner.art] paint`.
+    pub paint: Option<[f32; 3]>,
 }
 
 impl BannerArt {
@@ -2040,6 +2047,11 @@ impl BannerArt {
                     "banner: the scene {phase} from 200 to 1600 wide, up to 500 tall, its line on it"
                 ));
             }
+            if (scene.paint.iter().flatten()).any(|v| !(0.0..=1.0).contains(v)) {
+                out.push(format!(
+                    "banner: the paint of the scene {phase} is three numbers from 0 to 1"
+                ));
+            }
         }
         let [width, height] = self.border_size;
         if !(200.0..=1600.0).contains(&width) || !(1.0..=400.0).contains(&height) {
@@ -2080,25 +2092,51 @@ impl BannerLook {
         }
         if let Some(art) = &self.art {
             out.extend(art.problems());
-            for phase in art.phases.keys().filter(|p| !self.phases.contains_key(*p)) {
+            let unsaid = |p: &&String| !self.phases.contains_key(*p) && !self.starts(p);
+            for phase in art.phases.keys().filter(unsaid) {
                 out.push(format!(
                     "banner: an emblem for the phase {phase}, which has no words"
                 ));
             }
-            for phase in art.scenes.keys().filter(|p| !self.phases.contains_key(*p)) {
+            for phase in art.scenes.keys().filter(unsaid) {
                 out.push(format!(
                     "banner: a scene for the phase {phase}, which has no words"
                 ));
             }
         }
         for (phase, heading) in &self.opens {
-            if heading.trim().is_empty() || self.words(phase).is_none() {
+            if heading.trim_end_matches('*').trim().is_empty()
+                || self.words(phase).is_none() && !self.starts(phase)
+            {
                 out.push(format!(
                     "banner: {phase} opens at a heading, and has words of its own"
                 ));
             }
         }
         out
+    }
+
+    /// Whether what this opens at is only how a heading starts (`opens`, one that ends in `*`).
+    fn starts(&self, phase: &str) -> bool {
+        self.opens
+            .get(phase)
+            .is_some_and(|h| h.trim().ends_with('*'))
+    }
+
+    /// What a heading of the game's log opens, if the look says it opens anything: its name in
+    /// `opens`, what its banner is called, and whether it is a phase, which its round is said of.
+    pub fn opened_by<'a>(&'a self, heading: &'a str) -> Option<(&'a str, &'a str, bool)> {
+        self.opens
+            .iter()
+            .find_map(|(value, h)| match h.trim().strip_suffix('*') {
+                Some(start) => {
+                    heading
+                        .starts_with(start)
+                        .then_some((value.as_str(), heading, false))
+                }
+                None if h.trim() == heading => Some((value.as_str(), self.words(value)?, true)),
+                None => None,
+            })
     }
 
     /// The words for a phase, if the look has any.
@@ -3304,6 +3342,8 @@ pub struct SoundLook {
     pub rise: Option<String>,
     /// A piece taken off the board by a move shown, where no tray keeps it.
     pub taken: Option<String>,
+    /// (format 70) A battle beginning (`[battle]`). One not given is silent.
+    pub fight: Option<String>,
 }
 
 /// The bowls the seats keep their stones in (`bowls.rs`).
@@ -4408,6 +4448,7 @@ impl Appearance {
                 &mut s.roll,
                 &mut s.rise,
                 &mut s.taken,
+                &mut s.fight,
             ]
             .into_iter()
             .flatten(),
@@ -4635,6 +4676,7 @@ impl Appearance {
             &sounds.roll,
             &sounds.rise,
             &sounds.taken,
+            &sounds.fight,
         ]
         .into_iter()
         .flatten()
@@ -8239,8 +8281,12 @@ lane = \"x\""
             picture = "fields.png"
             size = [780, 200]
             line = 220
+            paint = [1.0, 2.0, 0.0]
             [banner.opens]
             reap = "Reaping"
+            joust = "*"
+            [sounds]
+            fight = "none.ogg"
             "#,
         )
         .unwrap();
@@ -8259,6 +8305,9 @@ lane = \"x\""
             "banner: no picture fields.png for its scene reap",
             "banner: the scene reap from 200 to 1600 wide, up to 500 tall, its line on it",
             "banner: reap opens at a heading, and has words of its own",
+            "banner: joust opens at a heading, and has words of its own",
+            "banner: the paint of the scene reap is three numbers from 0 to 1",
+            "sounds: no file none.ogg",
         ] {
             assert!(problems.iter().any(|p| p == said), "{said}: {problems:?}");
         }

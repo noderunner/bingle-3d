@@ -28,6 +28,8 @@
 //!   one move decided both, and may say what it came about by ([`Battle::by`], on the card after
 //!   the title). Each is shown from its start to its end, the second once the first has lain
 //!   there to be read ([`OVER_READ`]).
+//! - **One that begins is heard**, where the look has a sound for it (`[sounds] fight`,
+//!   `sounds::Cue::Fight`): as the card comes up, not for one a game was opened in the middle of.
 //! - **It is not hurried.** While the card steps through the parts, the dice tumble, and for a
 //!   moment once it is over, the next move waits (`net::Paced::hold`, `Follow::busy`): a bot's
 //!   battle is seen part by part, its dice landing and what each side took, before play goes on.
@@ -267,6 +269,9 @@ pub struct Follow {
     pub visible: bool,
     /// When the battle shown, over, had been shown to its end; none before.
     rested_at: Option<f64>,
+    /// When the battle shown began, where it was seen to: not of one a game was opened in the
+    /// middle of.
+    begun: Option<f64>,
     /// Whether the battle after the one shown waits for it to be read.
     waits: bool,
     /// The move the one that waits was over in, if it is over.
@@ -385,6 +390,7 @@ impl Follow {
             self.thrown = None;
             self.rested_at = None;
             self.visible = true;
+            self.begun = Some(now);
         }
         self.next_over = if self.waits && next_resolved {
             self.next_over.or(Some(seq))
@@ -528,6 +534,7 @@ fn follow(
     time: Res<Time>,
     mut followed: ResMut<Follow>,
     (paced, pace): (Option<ResMut<Paced>>, Option<Res<MovePace>>),
+    mut cues: MessageWriter<Cue>,
 ) {
     let Some(table) = watching.table.as_ref() else {
         if followed.room.is_some() {
@@ -540,6 +547,7 @@ fn follow(
     };
     let (position, seq) = source(table, watching.turn.as_ref());
     let battle = read(&position.ext, look);
+    let begun = followed.begun;
     // Its clock moves every frame; only what is shown changing is a change.
     let changed = followed.bypass_change_detection().update(
         &table.room_code,
@@ -548,6 +556,14 @@ fn follow(
         look,
         time.elapsed_secs_f64(),
     );
+    let sounds = appearances.for_game(&table.info.id).map(|l| &l.sounds);
+    if followed.visible
+        && followed.begun.is_some()
+        && followed.begun != begun
+        && sounds.is_some_and(|s| s.fight.is_some())
+    {
+        cues.write(Cue::Fight);
+    }
     if changed {
         followed.set_changed();
         // The next move waits until it has been seen: the parts, the dice, and how it ended.
@@ -1649,6 +1665,8 @@ mod tests {
         let b = read(&ext("after", false, [&[6], &[1]]), &look).unwrap();
         f.update("R", 12, Some(b), &look, 0.0);
         assert!(f.visible);
+        // Its beginning was not seen, so it is not heard.
+        assert_eq!(f.begun, None);
         assert_eq!(f.shown, 3);
         assert_eq!(f.thrown, Some((vec![vec![6], vec![1]], f64::NEG_INFINITY)));
         // One over before it was opened is not shown.
@@ -1666,9 +1684,11 @@ mod tests {
         let over = read(&ext("", true, [&[6, 6], &[2]]), &look).unwrap();
         f.update("R", 4, Some(over.clone()), &look, 1.0);
         assert!(f.visible);
+        assert_eq!(f.begun, Some(1.0));
         assert_eq!(f.shown, 0);
         f.update("R", 4, Some(over.clone()), &look, 1.0 + STEP);
         assert!(f.thrown.is_some());
+        assert_eq!(f.begun, Some(1.0));
         // The same battle again, as the view keeps it, is not another.
         f.update("R", 4, Some(over), &look, 1.0 + 2.0 * STEP);
         assert_eq!(f.shown, 2);

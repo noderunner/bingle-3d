@@ -48,6 +48,8 @@ pub enum Cue {
     Rise,
     /// A piece taken off the board by a move shown, where no tray keeps it ([`taken`]).
     Taken,
+    /// A battle beginning (`battle.rs`), in a game whose look has a sound for it.
+    Fight,
 }
 
 /// A sound of the look's own, by its file: of something that is no moment every game has (a
@@ -72,7 +74,7 @@ struct Playing {
 const HUSH: f32 = 0.9;
 
 impl Cue {
-    const ALL: [Cue; 11] = [
+    const ALL: [Cue; 12] = [
         Cue::Lift,
         Cue::Put,
         Cue::Play,
@@ -82,6 +84,7 @@ impl Cue {
         Cue::Roll,
         Cue::Rise,
         Cue::Taken,
+        Cue::Fight,
         Cue::Point,
         Cue::Choose,
     ];
@@ -101,6 +104,8 @@ impl Cue {
             Cue::Roll => "sounds/roll.ogg",
             Cue::Rise => "sounds/rise.ogg",
             Cue::Taken => "sounds/taken.ogg",
+            // Only a look's own is played (`battle.rs`).
+            Cue::Fight => "sounds/thump.ogg",
         }
     }
 
@@ -122,6 +127,7 @@ impl Cue {
             Cue::Roll => sounds.roll.as_deref(),
             Cue::Rise => sounds.rise.as_deref(),
             Cue::Taken => sounds.taken.as_deref(),
+            Cue::Fight => sounds.fight.as_deref(),
             Cue::Point | Cue::Choose => None,
         }
     }

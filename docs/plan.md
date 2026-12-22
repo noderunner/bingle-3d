@@ -2826,6 +2826,7 @@ that ends the round. Nothing here knows any game.
   (`battle.rs`, varied in pitch as captures are), a piece as it starts up out of a portal
   (`board::rise_pieces`), and a piece taken off the board by a move shown, where no tray keeps
   it (`sounds::taken`: fewer of a color than before, or fewer in all where pieces turn over).
+  A battle that begins has one only where the look gives it (`fight`, format 70).
 - **Not done**: nobody has listened yet (an agent cannot); sound placed in the room (a stereo
   field, the brazier to one side); a different loop by night or day; the win and loss crowd,
   still the synthesised placeholders.
@@ -2950,6 +2951,9 @@ phase the look gives no words for (a game's end) has none.
   (`banners::PhaseTold`, which `wheels.rs` waits for). `[banner.art.scenes]` gives it a picture
   over its words in place of a seat's emblem, with a second one of where its light is, which
   breathes and runs along it (`banners/scene.wesl`).
+- **What happens within a phase may have one too** (format 70): a heading of `opens` that ends in
+  `*` opens at any heading that starts so, and its banner is called what the heading says, no round
+  over it. A scene may have a `paint` of its own.
 - **Not done**: a sound with the banner; words of the client's own for a phase (the look's only).
 
 ### The player's seat in front of the board (2026-12-13)
@@ -3673,6 +3677,21 @@ Asked for by the maintainer. Look format 69.
   [x, y] }`, a point of the picture): a slot the board has printed for it. It lies there at its full
   size, and the position's pieces stand as they would without it, where it was one of their crowd
   and as small as they are. On a position it has no place on it still is.
+
+### A piece chosen where it stands (2026-12-22)
+
+From a play-through: what is done with a piece without moving it, and which piece must flee, were
+asked for by tiles and a confirmation. Look format 70.
+
+- **An action panel's menu may offer what is done with a piece where it stands** (an icon's
+  `stays`): a gesture that ends where it began, on the piece it lifted. Opened, the pieces it may
+  be done with glow, and a click on one is the whole choice: it goes on at once
+  (`LegalSelection::stays`, `Turn::in_place`). One nothing allows now is there, faint, and says so.
+- **A piece named by a choice may then have to go somewhere** (`[action_panel] named`,
+  `picks::sent`): the pieces that may be named glow on the board in place of tiles, another seat's
+  among them, and once one is clicked the positions it may go to do. One kind only is chosen
+  already, and glows with where it may go.
+- **Not done**: the piece chosen drawn on its way before the move is sent.
 
 ### After that
 

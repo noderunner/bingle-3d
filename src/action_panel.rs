@@ -811,8 +811,12 @@ fn prefer(
             return Some((vec![icon.stays.get(stay)?.action.clone()], true));
         }
         // A menu of several things to do is no choice of one yet.
-        let one = icon.stays.is_empty();
-        Some((one.then(|| icon.actions.clone()).unwrap_or_default(), false))
+        let actions = if icon.stays.is_empty() {
+            icon.actions.clone()
+        } else {
+            Vec::new()
+        };
+        Some((actions, false))
     })()
     .unwrap_or_default();
     // The turn reads it on the next click; the board, by what it lights.

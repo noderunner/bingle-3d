@@ -10,6 +10,8 @@
 //!   seat's choice keeps the banners back on its own, for the card says what is asked; but no
 //!   longer than [`ASKED_MOST`], so that a player who takes their time is named. The next move
 //!   does not wait for a banner kept back so ([`Moment::next_waits`]): it is what was chosen.
+//!   What the log tells under a heading (how the dice fell) comes all the same once they lie
+//!   still ([`Moment::banner_waits`]).
 //! - **What the player builds is theirs**: the card stepping on with the move being built holds
 //!   nothing back, or the panel would go away between two of their choices.
 //! - **A move just shown** holds back what opens over the window for an instant ([`FRESH`]): what
@@ -75,6 +77,17 @@ impl Moment {
     /// Whether the banners wait.
     pub fn banners_wait(self) -> bool {
         self.plays || self.fresh || self.fought
+    }
+
+    /// Whether the banners wait, where one of them tells what the game's log has a heading for
+    /// (`told`: a phase, how a battle's dice fell). That one says what happened, which a battle
+    /// that goes on to ask for a choice does not say again: it comes once the dice lie still.
+    pub fn banner_waits(self, told: bool) -> bool {
+        if told {
+            self.next_waits()
+        } else {
+            self.banners_wait()
+        }
     }
 
     /// Whether a banner that waits holds the next move back until it has been read. Not over a
@@ -188,6 +201,9 @@ mod tests {
         assert!(!asks.panel_waits() && !asks.spread_waits() && asks.banners_wait());
         // And the choice itself, another seat's, is not kept waiting for a banner kept back.
         assert!(going.next_waits() && !asks.next_waits());
+        // Nor is how its dice fell, once they have: the card does not say that again.
+        assert!(going.banner_waits(true) && !asks.banner_waits(true));
+        assert!(asks.banner_waits(false));
         // Over: once it was read.
         assert!(at(0.0, Some(READ - 0.1)).spread_waits());
         assert_eq!(at(0.0, Some(READ + 0.1)), Moment::default());
