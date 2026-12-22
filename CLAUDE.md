@@ -428,9 +428,10 @@ A game's own rules and its players' words keep their terms.
   both. Each of the two is **drawn again only when what it says changes**: whatever comes to be
   shown goes into the `Card` or the `Page`, never read from the position while drawing. Without a
   codex it shows the seat's details alone. `--card SEAT[,PAGE]` opens one at start (`OpenAtStart`).
-  **A page read alone**: the line under the board's heading (format 52, `[status.line]`: an
-  entry the view names with its picture, numbers of the view's by kind) opens its halves' pages
-  in the card's place with no card beside it, whichever tab is chosen (`SeatCards::alone`, `card::read_alone`,
+  **A page read alone**: the board's heading is a button where the look has a `page` for it
+  (format 68, `Opens`; under the pointer its plate is `heading_hover`), and the line under it
+  (format 52, `[status.line]`: an entry the view names with its picture, numbers of the view's by
+  kind) is two; each opens its page in the card's place with no card beside it, whichever tab is chosen (`SeatCards::alone`, `card::read_alone`,
   `card::place_named`, the one lookup of a page by name, which `--card` uses too).
   `stands`, `columns`, `Reading`, `rest`, `tile_type`, `abreast` and `brief` have no Bevy systems
   in them.

@@ -372,7 +372,9 @@ use crate::net::api::SeatDef;
 /// - 66: the environment's `inlay` and `sitter` (2026-12-22): a client that reads only 65 would
 ///   refuse the keys.
 /// - 67: `[banner] silent` (2026-12-22): a client that reads only 66 would refuse the key.
-pub const FORMAT: u32 = 67;
+/// - 68: `[status] page` and `heading_hover` (2026-12-22): a client that reads only 67 would
+///   refuse the keys.
+pub const FORMAT: u32 = 68;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -2090,10 +2092,17 @@ pub struct StatusLook {
     pub frame_cut: [f32; 4],
     /// A picture over the middle of the frame's top edge, standing out above it: a crest.
     pub crest: Option<String>,
+    /// The id of the section the card's book sets apart (`[status.card] codex`) that a click on
+    /// the heading opens, on its own beside the board (format 68). Without one the heading only
+    /// says the round and the phase.
+    pub page: Option<String>,
     /// A plate behind the heading's line, cut in nine (`heading_cut`).
     pub heading: Option<String>,
     #[serde(default)]
     pub heading_cut: [f32; 4],
+    /// The same plate under the pointer, of its size and cut, where the heading opens a `page`
+    /// (format 68); lit a little without one.
+    pub heading_hover: Option<String>,
     /// A picture under the heading, as wide as the plaques and as tall as its shape says.
     pub divider: Option<String>,
     /// Each seat's plaque, cut in nine (`plaque_cut`).
@@ -2513,6 +2522,7 @@ impl StatusLook {
         picture("frame", &self.frame);
         picture("crest", &self.crest);
         picture("heading", &self.heading);
+        picture("heading under the pointer", &self.heading_hover);
         picture("divider", &self.divider);
         picture("plaque", &self.plaque);
         picture("plaque's paint", &self.plaque_paint);
@@ -2594,6 +2604,11 @@ impl StatusLook {
         }
         // A picture of a state with none for the thing at rest.
         for (what, state, rest) in [
+            (
+                "a heading under the pointer, with none at rest",
+                &self.heading_hover,
+                &self.heading,
+            ),
             (
                 "a tab's plate under the pointer, with none at rest",
                 &tabs.plate_hover,
@@ -2701,6 +2716,7 @@ impl StatusLook {
                 &mut self.frame,
                 &mut self.crest,
                 &mut self.heading,
+                &mut self.heading_hover,
                 &mut self.divider,
                 &mut self.plaque,
                 &mut self.plaque_paint,
@@ -8067,10 +8083,12 @@ lane = \"x\""
     fn a_status_board_names_the_views_values_and_its_pictures() {
         let mut look = Appearance::parse(
             r#"
-            format = 46
+            format = 68
             games = ["g"]
             [status]
             face = "serif"
+            page = "extras"
+            heading_hover = "r"
             frame = "a"
             frame_cut = [8, 8, 8, 8]
             divider = "b"
@@ -8116,6 +8134,7 @@ lane = \"x\""
         assert_eq!(status.face, Face::Serif);
         assert_eq!(status.plaque_cut, [4.0, 5.0, 6.0, 7.0]);
         assert_eq!(status.first.as_deref(), Some("lead"));
+        assert_eq!(status.page.as_deref(), Some("extras"));
         assert_eq!(status.emblems["red"], "h");
         let shows: Vec<(&str, Shows)> = status
             .values
@@ -8155,7 +8174,7 @@ lane = \"x\""
         );
         let mut names: Vec<String> = look.files_mut().into_iter().map(|f| f.clone()).collect();
         names.sort();
-        let all: Vec<String> = "abcdefghijklmnopq".chars().map(String::from).collect();
+        let all: Vec<String> = "abcdefghijklmnopqr".chars().map(String::from).collect();
         assert_eq!(names, all, "every picture is a file of the look's");
 
         let wrong = Appearance::parse(

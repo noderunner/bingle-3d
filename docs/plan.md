@@ -3636,6 +3636,17 @@ Asked for by the maintainer, after more games with the banners of the day before
   was silent. A look's own sound that is not listed there is now loaded as it is wanted, late
   rather than never.
 
+### The heading opens the book (2026-12-22)
+
+Asked for by the maintainer: the line under the status board's heading took room the seats could
+use, for what is read once or twice in a game. Look format 68.
+
+- **A click on the heading opens a page of the book** (`[status] page`: a section set apart), alone
+  beside the board as the line's halves did (`status_board::Opens`). A list the view gives can hold
+  what the line's left half opened as one more entry.
+- **It is lit under the pointer**, its words with it: `[status] heading_hover`, or a line of gold.
+- `[status.line]` stays for a look that has it.
+
 ### After that
 
 - The rest of a game: clocks, undo and take-back requests, draw offers, replay by itself and analysis;
