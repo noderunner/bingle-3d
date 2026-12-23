@@ -197,6 +197,8 @@ pub struct Link {
     pub picture: Option<Picture>,
     pub done: Option<bool>,
     pub note: String,
+    /// For a piece the position counts, how many are out and left.
+    pub pips: Option<Pips>,
 }
 
 /// A page beside the card.
@@ -206,6 +208,8 @@ pub struct Page {
     pub name: String,
     pub kind: String,
     pub art: Art,
+    /// For a piece the position counts, how many are out and left: under its portrait.
+    pub pips: Option<Pips>,
     /// How it stands, in a word or two: "Earned" or "Not yet earned", and whether it is; or
     /// where it is ("Available", the places it stands), which is neither.
     pub state: Option<(String, Option<bool>)>,
@@ -447,6 +451,7 @@ impl<'a> Reader<'a> {
                 picture: None,
                 done: None,
                 note: String::new(),
+                pips: None,
             })
             .collect();
         let rulings: usize = self
@@ -463,6 +468,7 @@ impl<'a> Reader<'a> {
                 picture: None,
                 done: None,
                 note: rulings.to_string(),
+                pips: None,
             });
         }
         if !on.is_empty() {
@@ -734,6 +740,7 @@ impl<'a> Reader<'a> {
             picture: self.picture(seat, &i.id, i.entry),
             done: None,
             note: said(i.live, section.note()),
+            pips: self.pips(i.live),
         }
     }
 
@@ -846,6 +853,7 @@ impl<'a> Reader<'a> {
                     name: section.title.clone(),
                     kind: folio.title.clone(),
                     art: Art::None,
+                    pips: None,
                     state: None,
                     note: String::new(),
                     timing: String::new(),
@@ -871,6 +879,7 @@ impl<'a> Reader<'a> {
                                 picture: self.picture(seat, &id, entry),
                                 done: None,
                                 note: String::new(),
+                                pips: None,
                                 to: Place::Entry(id),
                             }),
                         }
@@ -881,6 +890,7 @@ impl<'a> Reader<'a> {
                     name: ALL_RULINGS.into(),
                     kind: folio.title.clone(),
                     art: Art::None,
+                    pips: None,
                     state: None,
                     note: String::new(),
                     timing: String::new(),
@@ -1071,6 +1081,7 @@ impl<'a> Reader<'a> {
                     picture: laid.picture,
                     done: None,
                     note: String::new(),
+                    pips: None,
                 }],
             });
         }
@@ -1097,6 +1108,7 @@ impl<'a> Reader<'a> {
                                 _ => None,
                             },
                             note: String::new(),
+                            pips: self.pips(live),
                             to: Place::Entry(to),
                         }
                     })
@@ -1130,6 +1142,7 @@ impl<'a> Reader<'a> {
             name: entry.name.clone(),
             kind: entry.kind.clone(),
             art,
+            pips: self.pips(live),
             state,
             note: found.map_or_else(String::new, |(section, live)| {
                 said(Some(live), section.note())
@@ -1779,6 +1792,7 @@ pub(super) mod tests {
                         picture: Some(Picture::Portrait("knight.png".into())),
                         done: Some(true),
                         note: String::new(),
+                        pips: None,
                     }]
                 },
             ]
@@ -1901,6 +1915,38 @@ pub(super) mod tests {
         assert_eq!(page.name, "For sale");
     }
 
+    /// What nobody has yet has its pips on its line of a page set apart, and under its portrait.
+    #[test]
+    fn a_piece_nobody_has_is_counted_too() {
+        let mut made = made();
+        made.table.state.state.ext["view"]["shop"]["wares"] =
+            json!([{"id": "servants"}, {"id": "knight", "price": "5 coins", "left": 2, "all": 3}]);
+        made.table.state.state.ext["view"]["seats"]["1"]["pieces"] = json!([]);
+        let none = BTreeSet::new();
+        let shop = made
+            .reader(true)
+            .page(1, &Place::Section("shop".into()), &none)
+            .unwrap();
+        let links = || {
+            let blocks = shop.blocks.iter().filter_map(|b| match b {
+                Block::Links { links, .. } => Some(links),
+                _ => None,
+            });
+            blocks.flatten()
+        };
+        let of = |name: &str| links().find(|l| l.name == name).unwrap();
+        let counted = Some(Pips {
+            out: 1,
+            lost: 0,
+            left: 2,
+        });
+        assert_eq!(of("Knight of Ash").pips, counted);
+        assert_eq!(of("Servants").pips, None);
+        let to = &of("Knight of Ash").to;
+        let knight = made.reader(true).page(1, to, &none).unwrap();
+        assert_eq!(knight.pips, counted);
+    }
+
     /// The pages set apart: what nobody has, by kind, with what is said of each; and every
     /// ruling, entry by entry, each folded on its own.
     #[test]
@@ -1933,6 +1979,7 @@ pub(super) mod tests {
             (links[0].name.as_str(), links[0].note.as_str()),
             ("Ink", "2 coins")
         );
+        assert_eq!(links[0].pips, None, "nothing counts a book");
         // The page of one of them says that nobody has it, and for how much it can be had.
         let ink = made.reader(true).page(1, &links[0].to, &none).unwrap();
         assert_eq!(ink.state, Some(("For sale".into(), None)));

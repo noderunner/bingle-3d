@@ -37,7 +37,7 @@ use std::f32::consts::{FRAC_PI_2, PI, TAU};
 use std::time::Duration;
 
 use bevy::app::Propagate;
-use bevy::camera::visibility::RenderLayers;
+use bevy::camera::visibility::{RenderLayers, VisibilitySystems};
 use bevy::ecs::system::SystemParam;
 use bevy::gltf::GltfAssetLabel;
 use bevy::light::NotShadowCaster;
@@ -221,7 +221,13 @@ impl Plugin for BoardPlugin {
             .init_resource::<ShowLegalMoves>()
             .init_resource::<TableOptions>()
             .init_resource::<MapLayers>()
-            .add_systems(Update, (offer_options, show_layers).after(sync_board));
+            .add_systems(Update, (offer_options, show_layers).after(sync_board))
+            .add_systems(
+                PostUpdate,
+                hide_pieces
+                    .after(VisibilitySystems::VisibilityPropagate)
+                    .before(VisibilitySystems::CheckVisibility),
+            );
     }
 }
 
@@ -397,11 +403,14 @@ impl Default for TableOptions {
     }
 }
 
-/// The layers over a picture board (`AreaLayer`) the player may hide, by label, as *Game Options*
-/// offers them (those of the board watched), and the labels hidden, for the run.
+/// The layers over a picture board (`AreaLayer`) and the pieces on it (`PiecesLayer`) the player
+/// may hide, by label, as *Game Options* offers them (those of the board watched), and the labels
+/// hidden, for the run.
 #[derive(Resource, Debug, Default, Clone, PartialEq, Eq)]
 pub struct MapLayers {
     pub offered: Vec<String>,
+    /// Which of those is the pieces'.
+    pub pieces: Option<String>,
     pub hidden: std::collections::BTreeSet<String>,
 }
 
@@ -415,6 +424,41 @@ impl MapLayers {
     pub fn flip(&mut self, label: &str) {
         if !self.hidden.remove(label) {
             self.hidden.insert(label.to_string());
+        }
+    }
+
+    /// Whether the pieces on the board show.
+    pub fn shows_pieces(&self) -> bool {
+        self.pieces.as_ref().is_none_or(|label| self.shows(label))
+    }
+}
+
+/// The pieces on the board are not drawn while the player has their layer hidden, whatever else
+/// shows or hides one (a move being built, a scene): it is settled after Bevy has worked out what
+/// is seen, and before what is drawn is chosen, so that a click goes through one too. Their
+/// `Visibility` is left as it is, and marked changed once the layer is back, for Bevy to work it
+/// out again.
+fn hide_pieces(
+    layers: Res<MapLayers>,
+    mut pieces: Query<(Entity, &mut Visibility), With<PieceAt>>,
+    children: Query<&Children>,
+    mut seen: Query<&mut InheritedVisibility>,
+    mut hidden: Local<bool>,
+) {
+    let hide = !layers.shows_pieces();
+    if !hide && !*hidden {
+        return;
+    }
+    *hidden = hide;
+    for (piece, mut visibility) in &mut pieces {
+        if !hide {
+            visibility.set_changed();
+            continue;
+        }
+        for entity in std::iter::once(piece).chain(children.iter_descendants(piece)) {
+            if let Ok(mut seen) = seen.get_mut(entity) {
+                seen.set_if_neq(InheritedVisibility::HIDDEN);
+            }
         }
     }
 }
@@ -470,7 +514,6 @@ fn offer_options(
         _ => TableOptions::default(),
     };
     options.set_if_neq(now);
-    let mut offered: Vec<String> = Vec::new();
     let built = roots.iter().any(|(r, _)| {
         watch
             .table
@@ -483,13 +526,15 @@ fn offer_options(
         .filter(|_| built)
         .and_then(|t| appearances.for_game(&t.info.id))
         .and_then(|look| look.board.areas());
-    for layer in areas.iter().flat_map(|a| &a.layers) {
-        if !offered.contains(&layer.label) {
-            offered.push(layer.label.clone());
-        }
-    }
-    if layers.offered != offered {
+    let offered: Vec<String> = areas
+        .iter()
+        .flat_map(|a| a.hideable())
+        .map(|(label, _)| label)
+        .collect();
+    let pieces = areas.and_then(|a| Some(a.pieces.as_ref()?.label.clone()));
+    if layers.offered != offered || layers.pieces != pieces {
         layers.offered = offered;
+        layers.pieces = pieces;
     }
 }
 
@@ -13484,6 +13529,65 @@ wood = "contrast"
                 !map.world().resource::<MapLayers>().shows("Words"),
                 "for the run"
             );
+        }
+
+        /// The pieces on the map are a layer too, the last offered: hidden, none is seen, nor a
+        /// part of one, though each is still where it was; and shown again, all are.
+        #[test]
+        fn the_pieces_on_a_map_hide_by_their_layers_label() {
+            use bevy::camera::visibility::VisibilityPlugin;
+            let mut map = app();
+            map.init_asset::<bevy::mesh::skinning::SkinnedMeshInverseBindposes>()
+                .add_plugins(VisibilityPlugin);
+            let look = areas::MADE_UP.replace(
+                "[board.areas.at.hook]",
+                "[board.areas.pieces]\nlabel = \"Men\"\nicon = \"men.png\"\n\n\
+                 [board.areas.at.hook]",
+            );
+            let look = Appearance::parse(&look).unwrap();
+            assert!(look.problems().is_empty(), "{:?}", look.problems());
+            map.insert_resource(Appearances(vec![look]));
+            map.world_mut().resource_mut::<WatchStatus>().table = Some(map_table(
+                &["hook", "isles"],
+                &[("hook", &[("man", "red")]), ("isles", &[("man", "red")])],
+            ));
+            for _ in 0..3 {
+                map.update();
+            }
+            let layers = map.world().resource::<MapLayers>();
+            assert_eq!(layers.offered, ["Men"]);
+            assert_eq!(layers.pieces.as_deref(), Some("Men"));
+            let seen = |app: &mut App| -> (usize, usize) {
+                let mut q = app.world_mut().query_filtered::<Entity, With<PieceAt>>();
+                let all: Vec<Entity> = q.iter(app.world()).collect();
+                let mut parts = Vec::new();
+                for piece in &all {
+                    parts.push(*piece);
+                    let mut at = parts.len() - 1;
+                    while at < parts.len() {
+                        if let Some(children) = app.world().get::<Children>(parts[at]) {
+                            parts.extend(children.iter());
+                        }
+                        at += 1;
+                    }
+                }
+                let shown = parts
+                    .iter()
+                    .filter_map(|e| app.world().get::<InheritedVisibility>(*e))
+                    .filter(|v| v.get())
+                    .count();
+                (all.len(), shown)
+            };
+            let (pieces, shown) = seen(&mut map);
+            assert_eq!(pieces, 2);
+            assert!(shown >= 2);
+            map.world_mut().resource_mut::<MapLayers>().flip("Men");
+            map.update();
+            assert_eq!(seen(&mut map), (2, 0));
+            map.world_mut().resource_mut::<MapLayers>().flip("Men");
+            map.update();
+            map.update();
+            assert_eq!(seen(&mut map), (2, shown));
         }
 
         /// Where the look says ice may come, an area's sheet of ice is frost along its rim; the

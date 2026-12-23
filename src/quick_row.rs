@@ -3,9 +3,9 @@
 //! which keep the same settings.
 //!
 //! - **Map layers** opens beside itself a button for each kind of layer the board's picture has
-//!   (`board::MapLayers`: its names, its marks), with the look's icon for it
-//!   (`[[board.areas.layers]] icon`, look format 61) or the first letters of its label; a click
-//!   on one shows or hides it. There is no such button where the picture has no layers.
+//!   (`board::MapLayers`: its names, its marks, and the pieces that stand on it), with the look's
+//!   icon for it (`[[board.areas.layers]] icon`, look format 61, `[board.areas.pieces]`, 80) or
+//!   the first letters of its label; a click on one shows or hides it. There is no such button where the picture has no layers.
 //! - **Camera follows** and **confirm** turn the camera's following of the other seats' moves
 //!   (`follow::CameraFollows`) and the confirming of their turns (`banners::ConfirmTurns`) on
 //!   and off, and keep it as the menu does.
@@ -170,16 +170,12 @@ fn rebuild(
             .as_ref()
             .zip(appearances.as_deref())
             .and_then(|(t, a)| a.for_game(&t.info.id)?.board.areas());
-        let offered: Vec<(String, Option<String>)> = layers
-            .iter()
-            .flat_map(|l| &l.offered)
-            .map(|label| {
-                let icon = look
-                    .iter()
-                    .flat_map(|a| &a.layers)
-                    .find(|l| l.label == *label && l.icon.is_some());
-                (label.clone(), icon.and_then(|l| l.icon.clone()))
-            })
+        // Only what the board built has: `MapLayers` says.
+        let offered: Vec<(String, Option<String>)> = look
+            .map(|a| a.hideable())
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|(label, _)| layers.iter().any(|l| l.offered.contains(label)))
             .collect();
         Built {
             buttons: buttons(&offered, open.0),

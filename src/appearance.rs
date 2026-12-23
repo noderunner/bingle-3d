@@ -421,7 +421,9 @@ use crate::net::api::SeatDef;
 ///   that reads only 77 would refuse the keys.
 /// - 79: `[action_panel.end]` and an action bar's `end_seal` (2026-12-23): a client that reads
 ///   only 78 would refuse the keys.
-pub const FORMAT: u32 = 79;
+/// - 80: a picture board's `pieces`, its layer of them (2026-12-23): a client that reads only 79
+///   would refuse the key.
+pub const FORMAT: u32 = 80;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -4370,12 +4372,42 @@ pub struct AreasLook {
     /// (format 53).
     #[serde(default)]
     pub layers: Vec<AreaLayer>,
+    /// (format 80) The pieces that stand on it are a layer the player may hide as well, to see
+    /// what they cover; what the view's badges put there (a building, a token) stays.
+    pub pieces: Option<PiecesLayer>,
     /// Areas that ice over (`ice.rs`, format 54): frost along the inside of the edges of those
     /// where the ice may come, and the whole of one the view marks iced over.
     pub ice: Option<AreaIce>,
     /// Areas that burn away (`pit.rs`, format 75): each the view marks so is a pit eaten through
     /// the board, seen into, its edge charred.
     pub pit: Option<AreaPit>,
+}
+
+impl AreasLook {
+    /// What the player may show and hide: each label once, the layers' in their order and then
+    /// the pieces', with the first icon any of its layers has.
+    pub fn hideable(&self) -> Vec<(String, Option<String>)> {
+        let layers = self.layers.iter().map(|l| (&l.label, &l.icon));
+        let pieces = self.pieces.iter().map(|p| (&p.label, &p.icon));
+        let mut out: Vec<(String, Option<String>)> = Vec::new();
+        for (label, icon) in layers.chain(pieces) {
+            match out.iter_mut().find(|(l, _)| l == label) {
+                Some((_, had)) => *had = had.take().or_else(|| icon.clone()),
+                None => out.push((label.clone(), icon.clone())),
+            }
+        }
+        out
+    }
+}
+
+/// The pieces on a picture board as a layer the player may hide (`AreasLook::pieces`): what it
+/// is called and the picture on its button, as an [`AreaLayer`]'s. One of a picture layer's
+/// label is hidden with it.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PiecesLayer {
+    pub label: String,
+    pub icon: Option<String>,
 }
 
 /// Where a picture board's areas ice over (`AreasLook::ice`). Which areas are iced over is the
@@ -4946,6 +4978,9 @@ fn areas_problems(board: &BoardLook, materials: &BTreeMap<String, MaterialSpec>)
         }
         Some(_) => {}
     }
+    if (areas.pieces.as_ref()).is_some_and(|p| p.label.trim().is_empty()) {
+        out.push("board: the layer of the pieces has no label".into());
+    }
     for layer in &areas.layers {
         match materials.get(&layer.material) {
             None => out.push(format!("board: no material {} for a layer", layer.material)),
@@ -5347,6 +5382,7 @@ impl Appearance {
         }
         if let Some(areas) = &mut self.board.areas {
             out.extend(areas.layers.iter_mut().filter_map(|l| l.icon.as_mut()));
+            out.extend(areas.pieces.iter_mut().filter_map(|p| p.icon.as_mut()));
             out.extend(areas.ice.as_mut().and_then(|i| i.sound.as_mut()));
             out.extend(areas.pit.as_mut().and_then(|p| p.sound.as_mut()));
         }

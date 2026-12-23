@@ -3900,6 +3900,19 @@ format 79 (`[action_panel.end]`, and the bar's `end_seal`).
   controller, and of a headset's, that plays the move.
 - The question before a move is sent leaves out the choices that only end a part of it.
 
+### The pieces as a layer of the map, and how many there are of each (2026-12-23)
+
+Asked for by the maintainer: to see the map without what stands in the way of it, and to read in the
+codex how many of a kind of piece are left.
+
+- **The pieces are one more of the map's layers** (`[board.areas.pieces]`, look format 80: its `label`
+  and its button's `icon`), hidden and shown as the drawings are. Hidden, they are
+  not drawn and a click goes through them to the place they stand in; the game is as it was. What the view's badges put on the map
+  stays, which is the point: the places and what is built on them are what is left to read.
+- **A piece the position counts has its dots on its own page and on a row that leads to it**, not
+  only on its tile on a seat's card: so those nobody has yet are counted too, where the view says how
+  many there are of them.
+
 ### After that
 
 - The rest of a game: clocks, undo and take-back requests, draw offers, replay by itself and analysis;

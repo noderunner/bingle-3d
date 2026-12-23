@@ -2851,7 +2851,7 @@ fn page_head(c: &mut ChildSpawnerCommands, pen: &mut Pen, page: &Page) {
                     portrait: Some(file.clone()),
                     cost: None,
                     strength: None,
-                    pips: None,
+                    pips: page.pips,
                 };
                 large_portrait(row, pen, &tile);
             }
@@ -3296,6 +3296,9 @@ fn draw_link(c: &mut ChildSpawnerCommands, pen: &mut Pen, link: &Link) {
         });
         if let Some(done) = link.done {
             draw_mark(n, pen, done, 24.0);
+        }
+        if let Some(pips) = link.pips {
+            draw_pips(n, pen, pips);
         }
         n.spawn((
             Text::new("\u{203a}"),
