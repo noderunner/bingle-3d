@@ -157,11 +157,20 @@ pub struct PanelAim(pub BTreeSet<String>);
 /// Which icon the player opened (its choices shown, or its positions lit) towards the selection
 /// being made. Forgotten once a gesture is made, or the turn moves on.
 #[derive(Resource, Debug, Default)]
-struct Opened {
+pub struct Opened {
     at: Option<At>,
     icon: Option<usize>,
     /// Which of its `stays` is chosen.
     stay: Option<usize>,
+}
+
+impl Opened {
+    /// Closes what is opened, and whether anything was: a controller's way back from it
+    /// (`gamepad.rs`), where the mouse clicks the icon again.
+    pub fn shut(&mut self) -> bool {
+        self.stay = None;
+        self.icon.take().is_some()
+    }
 }
 
 /// Where a turn stands: its room, the move it began at, the selections made and the gestures

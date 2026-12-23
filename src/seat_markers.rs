@@ -27,7 +27,7 @@ use crate::assets;
 use crate::board::BoardWood;
 use crate::card_layout;
 use crate::card_table;
-use crate::cursor::{Feel, Sense, TableFeel, Under};
+use crate::cursor::{Feel, Locate, Located, Sense, TableFeel, Under, asked};
 use crate::hand::{Carry, Hands, Rest};
 use crate::look::{self, MaterialSpec};
 use crate::net::api::{Gesture, Position};
@@ -46,7 +46,10 @@ impl Plugin for SeatMarkersPlugin {
             .init_resource::<Under>()
             .init_resource::<TableFeel>()
             .add_observer(on_click)
-            .add_systems(Update, sense.in_set(Sense))
+            .add_systems(
+                Update,
+                (sense.in_set(Sense), locate.in_set(Locate).run_if(asked)),
+            )
             .add_systems(
                 Update,
                 (
@@ -525,6 +528,22 @@ fn sense(
         Click::Play(_) | Click::Choose(_) => Feel::Point,
     };
     table.set_if_neq(TableFeel(feel));
+}
+
+/// Says where the markers are that a click would do something on (`cursor::Locate`).
+fn locate(
+    markers: Query<(&Marker, &GlobalTransform)>,
+    (watch, appearances, picked): (Res<WatchStatus>, Res<Appearances>, Res<Picked>),
+    mut located: ResMut<Located>,
+) {
+    for (marker, at) in markers.iter().filter(|(m, _)| !m.small) {
+        if !matches!(
+            click_now(&watch, &appearances, &picked, marker.seat),
+            Click::Nothing
+        ) {
+            located.at.push(at.translation());
+        }
+    }
 }
 
 /// Backspace lets go of the seats chosen.

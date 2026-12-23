@@ -50,6 +50,8 @@ end = 150.0
 max_radius = 2.2
 # A small aperture: the garden is to be seen, not only the board.
 f_stops = 16.0
+# Where the free camera may fly: within the fence, over the gravel, up to the bamboo's tops.
+roam = { from = [-10.2, -0.76, -10.2], to = [10.2, 8.0, 10.2] }
 
 # A cushion for each seat of the game, on the floor round the table: the node of the model that
 # is one, how far from the table's middle it lies, and the floor's height (the table top is 0).

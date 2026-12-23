@@ -10,7 +10,7 @@
 //! - `sun`: the light that casts the shadows; `sky`: the light from all round, as the two
 //!   cubemaps Bevy's `EnvironmentMapLight` reads, and what is seen behind everything (a cubemap,
 //!   or the plain `background`); `fog`; `exposure`;
-//! - `camera`: how far back the orbit camera may go there;
+//! - `camera`: how far back the orbit camera may go there, and how far about the free camera;
 //! - `seating`: the node of the model that is a cushion, laid out once for each seat of the game;
 //! - `pedestal`: the nodes that are a pedestal and a seat beside it, drawn in place of the table
 //!   and the cushions for a game whose look asks for them (`[environment] pedestal`);
@@ -222,6 +222,45 @@ pub struct CameraLimits {
     pub max_radius: f32,
     /// The lens's aperture: a larger number keeps more than the board sharp.
     pub f_stops: Option<f32>,
+    /// Where the free camera may fly (`free_camera.rs`).
+    #[serde(default)]
+    pub roam: Roam,
+}
+
+/// The room a free camera has in a place: a box, from its corner lowest, furthest to the left
+/// and furthest from the player to the one across it, in metres, the table's top at 0. Within
+/// the walls and over the floor; what stands there is flown through.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Roam {
+    pub from: [f32; 3],
+    pub to: [f32; 3],
+}
+
+impl Default for Roam {
+    /// Over a table that goes on as far as there is anything to see.
+    fn default() -> Self {
+        Roam {
+            from: [-2.5, 0.02, -2.5],
+            to: [2.5, 2.5, 2.5],
+        }
+    }
+}
+
+impl Roam {
+    /// The nearest place to `at` within it.
+    pub fn within(&self, at: Vec3) -> Vec3 {
+        let (from, to) = (Vec3::from_array(self.from), Vec3::from_array(self.to));
+        at.clamp(from.min(to), from.max(to))
+    }
+
+    /// As it is in a place drawn `by` times its size about the table's middle.
+    pub fn scaled(&self, by: f32) -> Roam {
+        Roam {
+            from: self.from.map(|x| x * by),
+            to: self.to.map(|x| x * by),
+        }
+    }
 }
 
 impl CameraLimits {
@@ -235,6 +274,7 @@ impl Default for CameraLimits {
         CameraLimits {
             max_radius: Self::default_radius(),
             f_stops: None,
+            roam: Roam::default(),
         }
     }
 }

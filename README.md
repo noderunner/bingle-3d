@@ -75,8 +75,9 @@ cargo clippy --all-targets -- -D warnings   # as CI runs it
 Right-drag (or the arrow keys) orbits the camera, middle-drag or Shift with right-drag (or W, A,
 S, D) pans it across the table, and the wheel zooms (or scrolls the panel, over it). C (or
 *Coordinates* in the escape menu's *Game Options*) shows the board's coordinates, engraved along
-its edges. F5 connects again. Every key and gesture is listed in the escape menu, *Settings*,
-*Key Bindings*.
+its edges. F5 connects again. G flies a free camera anywhere about the place (W, A, S, D, Q and E
+move it, Shift faster, right-drag looks), and G or Esc goes back to the table. Every key and
+gesture is listed in the escape menu, *Settings*, *Key Bindings*.
 
 The client starts on a login screen: the server's address, with a light beside it once it has
 been checked (when you leave the field, or press Enter): green when the client can use the
@@ -145,7 +146,7 @@ cargo run -- --join 7ZKMXP                 # a free seat in this room's game (or
 cargo run -- --new-game hex-7              # the form that sets up a new game of Hex (7×7)
 cargo run -- --sign-in                     # the login screen, even with auto-login on
 cargo run -- --menu keys                   # the menu open at a page: menu, settings, graphics,
-                                           # keys, options, profile or friends
+                                           # keys, controller, options, profile or friends
 cargo run -- --friends                     # the menu open at Profile, Friends (signed in)
 cargo run -- --talk ana                    # the conversation with the friend @ana
 ```
@@ -350,6 +351,36 @@ from frame 60 to 90, the deal after it.
 ```sh
 cargo run -- --test-hand 13 --test-deal --server http://127.0.0.1:9 --frames 75 --screenshot riffle.png
 ```
+
+**With a controller**: an Xbox one, a Steam Controller, or any other gamepad the system shows
+plays everything the mouse does. As it comes:
+
+| | |
+|---|---|
+| Left stick | the pointer; pushed past the window's edge, it slides the table |
+| D-pad | jumps the pointer to the next thing you can choose: a button, a place on the board, a piece |
+| Right stick | turns the camera; over a list, scrolls it |
+| LT, RT | the camera further and closer |
+| LB, RB | the panel before and the next, or fewer and more while you choose how many |
+| A | clicks; held, drags |
+| B | goes back a step from what is open, or in the move you are making |
+| X | plays the move, or says OK to what is shown |
+| Y | looks at the place you point at |
+| Left stick pressed | the free camera: the left stick moves, the right looks, LT and RT go down and up, RB is faster, LB slower; B goes back to the table |
+| Right stick pressed | the camera back to the board |
+| Menu | the escape menu |
+| View | your seat's card |
+
+*Settings*, *Controller* gives each button another action (*The chat* and *The moves so far* have
+none at first), sets how fast the pointer and the camera go, inverts up and down and swaps the
+sticks. It is kept in `config.toml` (`[controller]`).
+
+**While Steam runs, it holds a Steam Controller for itself**, and other programs see none: add the
+client to Steam (*Games*, *Add a Non-Steam Game to My Library*) and start it from there, with a
+gamepad layout in Steam's controller settings. Steam then shows the client an Xbox controller, so
+its buttons are named as an Xbox one's are. With Steam closed, a Linux kernel with the
+controller's driver shows the client the controller itself. An Xbox controller needs none of
+this.
 
 **In a headset**: the place and the table at their real size, controllers that point and click,
 the login and main screens on a screen across the table, the game's panel beside it, a menu,

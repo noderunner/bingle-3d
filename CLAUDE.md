@@ -534,7 +534,8 @@ A game's own rules and its players' words keep their terms.
   `sign_in::TakesTyping`, which the pointer and a headset's keyboard read too. **Its pages
   are `Page`s, each going back to the one it came from (`Page::back`: Esc, and *Back*)**: *Settings*
   (the display, the chess clock and more), leading to *Graphics* (`Page::Graphics`, a row for each
-  effect that steps to its next value, and the frame limit) and *Key Bindings* (`key_bindings.rs`);
+  effect that steps to its next value, and the frame limit), *Key Bindings* (`key_bindings.rs`) and,
+  in the window, *Controller* (`gamepad.rs`);
   *Game Options* (in a game with reactions, when the player is asked about each of theirs,
   `reactions.rs`; the place, the board's wood, whether the camera follows the other seats
   (`follow.rs`), whether each of their turns is confirmed (`banners.rs`), the coordinates and the legal moves lit: of the wood and those two, only what
@@ -1424,6 +1425,27 @@ A game's own rules and its players' words keep their terms.
   and where a camera framing it was put are `Framed`. A camera may be carried somewhere by
   itself (`Glide`, `glide_step`: eased, the shorter way round), and anything the player does
   with it stops that where it is; carried home to the board's framing, it follows the room again.
+- `src/free_camera.rs`: the free camera (G, or a controller's button; Esc ends it): the player
+  flies anywhere within the place's bounds (`environment::Roam`, `[camera] roam`) and looks any
+  way. **It is laid over the orbit camera, which goes on unseen**: it writes the camera's
+  transform after everything of `camera.rs` (`camera::Orbited`), and `FreeCamera::flies` is why
+  the orbit camera takes nothing from the player then. The nearer the table, the slower
+  (`slowed`); the depth of field is focused on what is looked at. `Flight`, `slowed`, `landed` and
+  `far_off` have no Bevy systems in them.
+- `src/gamepad.rs`: a controller (an Xbox one, a Steam Controller), read by bevy_gilrs. **A device
+  like the mouse, not another way to play**: it becomes what the mouse and the keys send
+  (`Device`: Bevy reads each from the window's events and from its own, so both are written),
+  and what has no such event is asked for where it is done (`camera::Steer`, `FreeCamera`,
+  `EscapeMenu`). Nothing else reads a gamepad. `gamepad/bindings.rs` is what each button does and
+  how the sticks feel (`Controller`: `[controller]` in `config.toml`, the *Controller* page under
+  *Settings*; **a new action is an `Action` and its arm in `act`**), with no Bevy systems in it.
+  `gamepad/jump.rs` is where the directional pad takes the pointer: to the next `Button` or field
+  of the interface that way, or the next place on the table a click does something to, which **each
+  module of the table says for its own things** in `cursor::Locate`, beside its `cursor::Sense`:
+  a new thing to click on the table needs both. `score`, `toward`, `nearest` and `first` have no
+  Bevy systems in them. A test of it needs no controller: insert a `Gamepad`. **A virtual one
+  (uinput) reaches the maintainer's whole desktop**, where Steam may turn it into clicks: send
+  Bevy's `RawGamepadEvent`s inside the client instead.
 - `src/follow.rs`: the camera follows what the other seats play (*Game Options*' *Camera
   Follows Opponents*, `CameraFollows`, `camera_follows` in `config.toml`, on when nothing is
   kept). As each selection of another seat is shown (`Table::played`, after the pace), `aim`

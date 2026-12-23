@@ -38,7 +38,7 @@ use bevy::prelude::*;
 
 use crate::appearance::{Appearances, SlatesLook};
 use crate::browser::colors;
-use crate::cursor::{Feel, Sense, TableFeel, Under};
+use crate::cursor::{Feel, Locate, Located, Sense, TableFeel, Under, asked};
 use crate::highlight::{Lit, Outline};
 use crate::moment::Waits;
 use crate::net::api::{GameInfo, Gesture, Position, Tablet};
@@ -71,7 +71,10 @@ impl Plugin for SlatesPlugin {
                     light,
                 ),
             )
-            .add_systems(Update, sense.in_set(Sense));
+            .add_systems(
+                Update,
+                (sense.in_set(Sense), locate.in_set(Locate).run_if(asked)),
+            );
     }
 }
 
@@ -579,6 +582,13 @@ fn sense(under: Res<Under>, slates: Query<(), With<Slate>>, mut table: ResMut<Ta
     if under.chain.iter().any(|e| slates.contains(*e)) {
         table.set_if_neq(TableFeel(Feel::Point));
     }
+}
+
+/// Says where the places of the slabs on the table are that make a choice (`cursor::Locate`):
+/// those lit.
+fn locate(lamps: Query<(&Lamp, &GlobalTransform), With<Lit>>, mut located: ResMut<Located>) {
+    let lit = lamps.iter().filter(|(lamp, _)| !lamp.looked);
+    located.at.extend(lit.map(|(_, at)| at.translation()));
 }
 
 /// A square lying flat for words to be written on, `size` across and from top to bottom,

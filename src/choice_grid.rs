@@ -23,7 +23,7 @@ use serde_json::Value;
 use crate::appearance::{Appearances, GridLook};
 use crate::board::{BoardWood, CellShape, ShowLegalMoves};
 use crate::card_table::CLOTH;
-use crate::cursor::{Feel, Sense, TableFeel, Under};
+use crate::cursor::{Feel, Locate, Located, Sense, TableFeel, Under, asked};
 use crate::hand::{Carry, Hands, Rest, Route};
 use crate::highlight::{Lit, Outline};
 use crate::look::{self, MaterialSpec};
@@ -45,7 +45,14 @@ impl Plugin for ChoiceGridPlugin {
             .init_resource::<TableFeel>()
             .init_resource::<Saying>()
             .add_observer(on_click)
-            .add_systems(Update, (sense.in_set(Sense), explain.in_set(Say)))
+            .add_systems(
+                Update,
+                (
+                    sense.in_set(Sense),
+                    locate.in_set(Locate).run_if(asked),
+                    explain.in_set(Say),
+                ),
+            )
             .add_systems(
                 Update,
                 (
@@ -611,6 +618,17 @@ fn sense(
         Feel::Open
     };
     table.set_if_neq(TableFeel(feel));
+}
+
+/// Says where the boxes are that may be crossed (`cursor::Locate`).
+fn locate(
+    tiles: Query<(&Pick, &GlobalTransform), With<Tile>>,
+    watch: Res<WatchStatus>,
+    mut located: ResMut<Located>,
+) {
+    let legal = legal(&watch);
+    let open = tiles.iter().filter(|(pick, _)| legal.contains(&pick.0));
+    located.at.extend(open.map(|(_, at)| at.translation()));
 }
 
 /// What words are shown of: a box's tile, or a line's head.

@@ -167,6 +167,11 @@ impl Plugin for NetPlugin {
         for problem in &problems {
             warn!("{problem}");
         }
+        let (controller, problems) = crate::gamepad::Controller::read(&c.controller);
+        for problem in &problems {
+            warn!("config.toml: {problem}");
+        }
+        app.insert_resource(controller);
         app.insert_resource(crate::graphics::Kept(graphics))
             .insert_resource(crate::chess_clock::Kept(store.config.chess_clock))
             .insert_resource(crate::banners::Kept(store.config.banners))
@@ -393,6 +398,8 @@ pub enum Request {
     RememberMovePace(&'static str),
     /// How loud the place's ambience is (`ambience.rs`), kept in the config.
     RememberAmbience(&'static str),
+    /// What a controller's buttons do and how its sticks feel (`gamepad.rs`), kept in the config.
+    RememberController(crate::gamepad::Kept),
     /// Whether a headset's HUD is shown, and where its gadgets stand (`vr_hud.rs`), kept in
     /// the config.
     RememberHud {
@@ -1317,6 +1324,10 @@ fn handle(
         }
         Request::RememberAmbience(level) => {
             session.remember_ambience(level);
+            None
+        }
+        Request::RememberController(kept) => {
+            session.remember_controller(kept);
             None
         }
         Request::RememberHud { shown, reach } => {
