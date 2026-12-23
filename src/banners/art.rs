@@ -34,7 +34,9 @@ use crate::warm::Warm;
 /// there, the game's words, and what the seat is asked.
 const TITLE: f32 = 27.0;
 const TITLE_LARGE: f32 = 34.0;
+const TITLE_GREAT: f32 = 54.0;
 const UNDER: f32 = 15.0;
+const UNDER_GREAT: f32 = 19.0;
 const LINE: f32 = 17.5;
 const ASKED: f32 = 16.0;
 /// The button under a turn that is over: its picture, its word, and how far under the words.
@@ -634,12 +636,19 @@ fn words(b: &mut ChildSpawnerCommands, kit: &mut Kit, banner: &Banner, paint: Co
         plain(b, over.to_uppercase(), font, muted, 2.0);
     }
     if !banner.words.is_empty() {
-        let title = if banner.large { TITLE_LARGE } else { TITLE };
+        let title = match (banner.great, banner.large) {
+            (true, _) => TITLE_GREAT,
+            (_, true) => TITLE_LARGE,
+            _ => TITLE,
+        };
         let font = kit.face(title * s);
         let color = made_light_color(paint);
         plain(b, banner.words.to_uppercase(), font, color, -3.0);
     }
-    if let Some(under) = &banner.under {
+    if let Some(under) = banner.under.as_ref().filter(|_| banner.great) {
+        let color = made_light_color(paint);
+        ruled(b, kit, under, color, shadow);
+    } else if let Some(under) = &banner.under {
         plain(b, under.clone(), kit.fonts.regular(UNDER * s), muted, -2.0);
     }
     if !banner.lines.is_empty() {
@@ -716,6 +725,61 @@ fn words(b: &mut ChildSpawnerCommands, kit: &mut Kit, banner: &Banner, paint: Co
     if banner.ok {
         ok(b, kit, paint, ok_button(), false);
     }
+}
+
+/// What stands under a great heading: its words between two rules, each with a gem at its inner
+/// end.
+fn ruled(b: &mut ChildSpawnerCommands, kit: &Kit, words: &str, color: Color, shadow: TextShadow) {
+    let s = kit.s;
+    let rule = |row: &mut ChildSpawnerCommands| {
+        row.spawn((
+            Node {
+                width: px(96.0 * s),
+                height: px((1.6 * s).max(1.0)),
+                ..default()
+            },
+            BackgroundColor(color.with_alpha(0.55)),
+            Faded::default(),
+            Pickable::IGNORE,
+        ));
+    };
+    let gem = |row: &mut ChildSpawnerCommands| {
+        row.spawn((
+            Node {
+                width: px(7.0 * s),
+                height: px(7.0 * s),
+                ..default()
+            },
+            UiTransform::from_rotation(Rot2::degrees(45.0)),
+            BackgroundColor(color),
+            Faded::default(),
+            Pickable::IGNORE,
+        ));
+    };
+    b.spawn((
+        Node {
+            align_items: AlignItems::Center,
+            column_gap: px(10.0 * s),
+            margin: UiRect::top(px(-6.0 * s)),
+            ..default()
+        },
+        Pickable::IGNORE,
+    ))
+    .with_children(|row| {
+        rule(row);
+        gem(row);
+        row.spawn((
+            Text::new(words.to_uppercase()),
+            kit.face(UNDER_GREAT * s),
+            TextColor(BONE),
+            TextLayout::no_wrap(),
+            shadow,
+            Faded::default(),
+            Pickable::IGNORE,
+        ));
+        gem(row);
+        rule(row);
+    });
 }
 
 /// The button that says it has been read: the look's picture with its word beside it. It fades

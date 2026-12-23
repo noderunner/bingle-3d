@@ -354,7 +354,11 @@ A game's own rules and its players' words keep their terms.
   themselves are never changed. A line is a node a word, so a picture is never parted from its
   word. **What the game's log has a heading for has a banner of its own** (`[banner] opens`,
   `opened`, format 64; a heading that only starts so, `BannerLook::opened_by`, format 70), with a
-  scene in place of the border (`[banner.art.scenes]`, `banners/scene.wesl`). The shaders are kept warm from the game's opening (`warm.rs`). `tones`, `scale`, `icon`,
+  scene in place of the border (`[banner.art.scenes]`, `banners/scene.wesl`), which may name the
+  banner by the round (`title`, format 73). **How a game ended is its last banner**
+  (`[banner.end]`, format 73, `src/banners/standings.rs`): who won, and every seat in the order it
+  finished (`order`: the winner, those that could have won, the others, each by what they are
+  ranked by), with its counters and its tokens; it stands until it is clicked away. The shaders are kept warm from the game's opening (`warm.rs`). `tones`, `scale`, `icon`,
   `Motion` and all of `nouns.rs` have no Bevy systems in them.
 - `src/moment.rs`: what the table is showing that nothing is laid over (`Moment`): a battle being
   fought and read (`battle::Follow::fight`), a piece awakening (`sea::Rising::sleeps`), a move

@@ -69,12 +69,19 @@
 //! is a banner only once there is something to say: not as a turn passes to another seat, nor for
 //! what that seat is asked in its own turn.
 //!
+//! **How a game ended is its last banner** (`[banner.end]`, look format 73, `banners/standings.rs`):
+//! who won, and every seat in the order it finished, until the player clicks its *OK*. It comes
+//! after the last battle's card, as every banner does, and once for each time the table is
+//! opened. A phase's scene may name its banner itself, by the round (`title`, "Round {}"), for the
+//! phase a round begins with.
+//!
 //! [`Watcher`], [`Fade`], [`alpha`], [`glance`], [`dwell`], [`edges`] and [`widest`] have no
 //! Bevy systems in them.
 
 mod art;
 pub mod fight;
 mod nouns;
+mod standings;
 
 use std::collections::{BTreeMap, VecDeque};
 
@@ -98,6 +105,7 @@ use crate::table::Table;
 use crate::warm::{self, Warm};
 
 use nouns::Nouns;
+use standings::Standings;
 
 /// How long a banner takes to fade in, in seconds.
 pub const FADE_IN: f32 = 0.25;
@@ -784,6 +792,8 @@ impl<T> Fade<T> {
 /// says which, and the move it tells of once it tells of one; a phase's, its value in the view.
 /// Another seat's says the turn it is of (`turn`), what the server asks somebody else in it
 /// (`asked_of`, their label), and whether that turn is over and waits to be confirmed (`ok`).
+/// A phase whose scene has a title is called that, large, and its own words are under it (`great`).
+/// The last one of a game says how it ended (`ended`).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Banner {
     pub over: Option<String>,
@@ -799,6 +809,8 @@ pub struct Banner {
     pub turn: Option<Turn>,
     pub asked_of: Option<String>,
     pub ok: bool,
+    pub great: bool,
+    pub ended: Option<Standings>,
 }
 
 impl Banner {
@@ -922,14 +934,31 @@ pub fn banner(
             words,
             round,
             lines,
-        } => Banner {
-            over: round.map(|r| format!("Round {r}")),
-            words: words.clone(),
-            lines: lines.iter().take(LINES_MOST_PHASE).cloned().collect(),
-            large: true,
-            phase: Some(value.clone()),
-            ..default()
-        },
+        } => {
+            let look = appearances.and_then(|a| a.for_game(&table.info.id));
+            let art = look.and_then(|l| l.banner.as_ref()?.art.as_ref());
+            let title = art.and_then(|a| a.scenes.get(value)?.title.as_ref());
+            let title = title.filter(|t| round.is_some() || !t.contains("{}"));
+            let round = round.map(|r| r.to_string());
+            let great = title.map(|t| t.replace("{}", round.as_deref().unwrap_or_default()));
+            let (over, words, under, great) = match great {
+                Some(title) => (None, title, Some(words.clone()), true),
+                None => {
+                    let over = round.map(|r| format!("Round {r}"));
+                    (over, words.clone(), None, false)
+                }
+            };
+            Banner {
+                over,
+                words,
+                under,
+                lines: lines.iter().take(LINES_MOST_PHASE).cloned().collect(),
+                large: true,
+                phase: Some(value.clone()),
+                great,
+                ..default()
+            }
+        }
     }
 }
 
@@ -1078,6 +1107,40 @@ struct Telling<'a> {
     confirm: bool,
 }
 
+/// The game is over: how it ended is said after whatever else is to be read, until the player
+/// clicks its button. `told` is the watch it was said in, so that it is said once; a game that goes
+/// on again (a move taken back) has it no more.
+fn end_game(
+    fade: &mut Fade<Banner>,
+    told: &mut Option<u64>,
+    watch: u64,
+    table: &Table,
+    look: Option<&BannerLook>,
+) {
+    let end = look.filter(|l| l.art.is_some());
+    let ended = end.and_then(|l| Standings::of(table, l.end.as_ref()?));
+    let Some(ended) = ended else {
+        if told.take().is_some() {
+            fade.forget(|b| b.ended.is_some());
+            if matches!(&fade.now, Some((b, ..)) if b.ended.is_some()) {
+                fade.end();
+            }
+        }
+        return;
+    };
+    if told.replace(watch) == Some(watch) {
+        return;
+    }
+    let banner = Banner {
+        words: ended.title.clone(),
+        large: true,
+        ok: true,
+        ended: Some(ended),
+        ..default()
+    };
+    fade.then(vec![(banner, f32::INFINITY)]);
+}
+
 /// The last banner's turn is over, where it is another seat's and not the one the table shows: it
 /// waits to be confirmed, if it says what was done in it.
 fn end_turn(fade: &mut Fade<Banner>, how: Telling) {
@@ -1100,7 +1163,8 @@ fn end_turn(fade: &mut Fade<Banner>, how: Telling) {
 /// hold as any other.
 fn let_go(fade: &mut Fade<Banner>, scale: f32) {
     let mut changed = false;
-    for (banner, held) in fade.all_mut().filter(|(_, held)| held.is_infinite()) {
+    let confirmed = |b: &Banner, held: f32| held.is_infinite() && b.ended.is_none();
+    for (banner, held) in fade.all_mut().filter(|(b, held)| confirmed(b, **held)) {
         banner.ok = false;
         *held = hold(banner, scale);
         changed = true;
@@ -1115,6 +1179,7 @@ fn let_go(fade: &mut Fade<Banner>, scale: f32) {
 #[derive(Resource, Default)]
 struct Shown {
     fade: Fade<Banner>,
+    ended: Option<u64>,
     drawn: Option<(u64, f32)>,
     motion: art::Motion,
 }
@@ -1211,6 +1276,7 @@ fn notice(
         watcher.forget();
         *marked = Marked::default();
         shown.fade.clear();
+        shown.ended = None;
         if let Some(paced) = &mut paced {
             paced.looked(false);
         }
@@ -1268,7 +1334,7 @@ fn notice(
         turn: turn_of(table, look),
         confirm: confirms.0 && crate::net::confirms_at(table),
     };
-    let fade = &mut shown.fade;
+    let Shown { fade, ended, .. } = &mut *shown;
     if !how.confirm {
         let_go(fade, how.scale);
     } else if told != before
@@ -1300,6 +1366,9 @@ fn notice(
     }
     for s in rest {
         tell(fade, s, table, how);
+    }
+    if on.0 || how.confirm {
+        end_game(fade, ended, watch.id(), table, look);
     }
     // "Your turn" that waited behind a phase's banner until the player had played it is late.
     fade.forget(|b| {
@@ -1455,7 +1524,21 @@ impl Makings<'_, '_> {
         banner: &Banner,
         s: f32,
     ) -> bool {
-        self.with_kit(fonts, Some(banner), s, |kit| art::draw(root, kit, banner))
+        let Some(ended) = &banner.ended else {
+            return self.with_kit(fonts, Some(banner), s, |kit| art::draw(root, kit, banner));
+        };
+        let Some(end) = (self.art()).and_then(|(_, _, look, _)| look.banner.as_ref()?.end.clone())
+        else {
+            return false;
+        };
+        let window = self.windows.single();
+        let (width, height) = window.map_or((1920.0, 1080.0), |w| (w.width(), w.height()));
+        let sides = edges(self.room.as_deref().copied().unwrap_or_default());
+        let room = vec2(widest(width, sides), height - 2.0 * TOP);
+        let s = ended.scale(s, end.scene.line, room);
+        self.with_kit(fonts, Some(banner), s, |kit| {
+            standings::draw(root, kit, ended, &end, banner.ok);
+        })
     }
 
     /// Has `draw` draw something in the look's art, `s` large, with the icons and the emblem of
@@ -1573,6 +1656,7 @@ fn load_art(
         )
         .chain(art.marks.values())
         .chain(art.icons.values())
+        .chain((look.banner.iter()).flat_map(|b| b.end.iter().flat_map(|e| e.files())))
         .chain(actions.filter_map(|icon| icon.picture.as_ref()))
         .cloned()
         .collect();
@@ -3129,5 +3213,117 @@ mod tests {
             app.update();
             assert!(!gated(&app));
         }
+    }
+    /// A phase whose scene has a title is called that, with the round in it, its own words under it.
+    #[test]
+    fn a_phase_that_begins_a_round_is_called_by_it() {
+        let look = crate::appearance::Appearance::parse(
+            r#"
+            games = ["g"]
+            [banner]
+            phase = "step"
+            [banner.phases]
+            sow = "Sowing"
+            [banner.art.scenes.sow]
+            picture = "sow.png"
+            size = [780, 200]
+            line = 180
+            title = "Year {}"
+            "#,
+        )
+        .unwrap();
+        let app = app();
+        let table = app.world().resource::<WatchStatus>().table.as_ref();
+        let looks = Appearances(vec![look]);
+        let said = |round| {
+            let says = Says::Phase {
+                value: "sow".into(),
+                words: "Sowing".into(),
+                round,
+                lines: Vec::new(),
+            };
+            let b = banner(&says, table.unwrap(), Some(&looks), None, LINES_MOST);
+            (b.words, b.under, b.over, b.great)
+        };
+        let under = Some("Sowing".to_string());
+        assert_eq!(said(Some(4)), ("Year 4".into(), under, None, true));
+        // A round that is not said is not called by its number.
+        assert_eq!(said(None), ("Sowing".into(), None, None, false));
+    }
+
+    /// How a game ended stands until it is clicked away, whatever the player confirms, and is
+    /// said once; a game that goes on again has it no more.
+    #[test]
+    fn how_a_game_ended_stands_until_it_is_clicked_away() {
+        let mut app = app();
+        let look = crate::appearance::Appearance::parse(
+            r#"
+            games = ["g"]
+            [banner]
+            phase = "step"
+            [banner.phases]
+            sow = "Sowing"
+            [banner.art]
+            [banner.end]
+            qualify = "sheaves"
+            rank = "grain"
+            apart = "Without all the sheaves"
+            scene = { picture = "end.png", size = [780, 200], line = 180 }
+            values = [{ counter = "grain" }, { counter = "sheaves", of_most = true }]
+            tokens = [{ picture = "coin.png", worth = "coins" }]
+            "#,
+        )
+        .unwrap();
+        app.insert_resource(Appearances(vec![look]));
+        app.update();
+        fn table(app: &mut App) -> &mut Table {
+            let watch = app.world_mut().resource_mut::<WatchStatus>();
+            watch.into_inner().table.as_mut().unwrap()
+        }
+        let seat = |grain: u32, sheaves: u32, coins: &[i64]| {
+            serde_json::json!({
+                "counters": [
+                    { "id": "grain", "label": "Grain", "value": grain },
+                    { "id": "sheaves", "label": "Sheaves", "value": sheaves, "max": 6 },
+                ],
+                "coins": coins,
+            })
+        };
+        let over = |table: &mut Table| {
+            table.state.status = "finished".into();
+            table.state.winner_seat = Some(2);
+            table.state.state.ext["view"]["seats"] =
+                serde_json::json!({ "1": seat(41, 5, &[]), "2": seat(30, 6, &[1, 4]) });
+        };
+        over(table(&mut app));
+        app.update();
+        app.world_mut().resource_mut::<Shown>().fade.step(500.0);
+        app.update();
+        let said = words(&mut app);
+        assert!(said.contains(&"SEAT 2 WINS".to_string()), "{said:?}");
+        assert!(said.contains(&"6/6".to_string()), "{said:?}");
+        assert!(said.contains(&"WITHOUT ALL THE SHEAVES".to_string()));
+        // The seat with more, but not all of what it takes, is under the one that won.
+        let shown = app.world().resource::<Shown>();
+        let ended = shown.fade.now.as_ref().unwrap().0.ended.as_ref().unwrap();
+        let rows: Vec<_> = (ended.rows.iter())
+            .map(|r| (r.place, r.seat, r.values[0].1.as_str()))
+            .collect();
+        assert_eq!(rows[..2], [(1, 2, "30"), (2, 1, "41")]);
+        // The dearest token first.
+        let coin = |n| standings::Token::Worth("coin.png".into(), n);
+        assert_eq!(ended.rows[0].tokens, [coin(4), coin(1)]);
+        let entity = the_button(&mut app).expect("a button");
+        app.world_mut().trigger(Activate { entity });
+        app.world_mut().resource_mut::<Shown>().fade.step(5.0);
+        app.update();
+        app.update();
+        assert!(app.world().resource::<Shown>().fade.now.is_none());
+        // Taken back, and over again.
+        table(&mut app).state.status = "active".into();
+        app.update();
+        over(table(&mut app));
+        app.update();
+        assert!(app.world().resource::<Shown>().fade.now.is_some());
     }
 }

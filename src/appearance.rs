@@ -164,6 +164,11 @@
 //!   phase's is painted in (`paint`) and its emblem (`phases`), a small picture before a word of
 //!   the game's (`marks`), icons for actions the action panel has none for (`icons`), and the
 //!   picture of the button that says a turn has been read (`ok`, format 56).
+//! - `banner.end`: how the game ended, on a banner of its own (`banners/standings.rs`, format
+//!   73): its scene (`scene`), the counters of the view that say who could have won (`qualify`,
+//!   at its most) and by what they are placed (`rank`), the words over those that could not have
+//!   (`apart`) and for a game everybody lost (`lost`), the counters shown of each seat (`values`)
+//!   and its tokens (`tokens`).
 //! - `wheels`: a choice among orders the seats may play in, shown as a wheel for each
 //!   (`wheels.rs`): `order`, the view's map of the orders, by the choice's value; for each of
 //!   the `choices` its `base`, a piece of this file, and the `way` its order runs round it;
@@ -396,7 +401,9 @@ use crate::net::api::SeatDef;
 ///   (2026-12-22): a client that reads only 70 would refuse the keys.
 /// - 72: `[status.track] plate` and `plate_hover`, and a track with no `label` (2026-12-22): a
 ///   client that reads only 71 would refuse the keys, and a track without one.
-pub const FORMAT: u32 = 72;
+/// - 73: `[banner.end]` and a banner scene's `title` (2026-12-22): a client that reads only 72
+///   would refuse the keys.
+pub const FORMAT: u32 = 73;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -1992,6 +1999,94 @@ pub struct BannerLook {
     /// (format 55) Every banner drawn in the look's own art, a seat's too; without it, on a
     /// plain dark plate.
     pub art: Option<BannerArt>,
+    /// (format 73) How the game ended, on a banner of its own; it needs `art`.
+    pub end: Option<EndLook>,
+}
+
+/// (format 73) The banner that says how a game ended (`banners/standings.rs`): who won, and every
+/// seat in the order it finished: the winner, then the seats that could have won, then the others,
+/// each by what they are ranked by.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EndLook {
+    /// The scene along its top. Without a paint of its own its lights are the winner's.
+    pub scene: SceneLook,
+    /// The view's counter that says who could have won: a seat whose number is at its most.
+    pub qualify: String,
+    /// The view's counter the seats are ranked by, the most first.
+    pub rank: String,
+    /// What is said over the seats that could not have won.
+    #[serde(default)]
+    pub apart: String,
+    /// What is said where everybody lost, in place of the client's own words.
+    pub lost: Option<String>,
+    /// The counters shown of each seat, a column each.
+    #[serde(default)]
+    pub values: Vec<EndValue>,
+    /// The tokens shown of each seat, in this order.
+    #[serde(default)]
+    pub tokens: Vec<TokenLook>,
+}
+
+/// A counter of each seat on the banner of a game's end.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EndValue {
+    pub counter: String,
+    pub icon: Option<String>,
+    /// Whether it says the most there is as well ("4/6").
+    #[serde(default)]
+    pub of_most: bool,
+}
+
+/// A kind of token on the banner of a game's end: one for each number the view says of the seat
+/// under `worth` (`ext.view.seats.<seat>.<worth>`, a list), that number on it; or, by a
+/// `counter`, its picture and how many there are, where there are any.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TokenLook {
+    pub picture: String,
+    pub worth: Option<String>,
+    pub counter: Option<String>,
+}
+
+impl EndLook {
+    /// Every file it names: its pictures.
+    fn files_mut(&mut self) -> impl Iterator<Item = &mut String> {
+        let scene = std::iter::once(&mut self.scene.picture).chain(&mut self.scene.lights);
+        let icons = self.values.iter_mut().filter_map(|v| v.icon.as_mut());
+        scene
+            .chain(icons)
+            .chain(self.tokens.iter_mut().map(|t| &mut t.picture))
+    }
+
+    /// Every file it names.
+    pub fn files(&self) -> impl Iterator<Item = &String> {
+        let scene = std::iter::once(&self.scene.picture).chain(&self.scene.lights);
+        let icons = self.values.iter().filter_map(|v| v.icon.as_ref());
+        scene
+            .chain(icons)
+            .chain(self.tokens.iter().map(|t| &t.picture))
+    }
+
+    /// What is wrong with it.
+    fn problems(&self) -> Vec<String> {
+        let mut out = self.scene.problems("of the game's end");
+        for file in self.files().filter(|f| !assets::exists(f)) {
+            out.push(format!("banner: no picture {file} for the game's end"));
+        }
+        let ids = [&self.qualify, &self.rank].into_iter();
+        if (ids.chain(self.values.iter().map(|v| &v.counter))).any(|id| id.trim().is_empty()) {
+            out.push("banner: the game's end names no counter".into());
+        }
+        if self.values.len() > 3 {
+            out.push("banner: more than 3 values at the game's end".into());
+        }
+        if (self.tokens.iter()).any(|t| t.worth.is_some() == t.counter.is_some()) {
+            out.push("banner: a token at the game's end has its worth, or a counter".into());
+        }
+        out
+    }
 }
 
 /// The banners over the table drawn in a look's own art (`banners/art.rs`, format 55): along the
@@ -2062,6 +2157,34 @@ pub struct SceneLook {
     /// (format 70) What this one's lights, its heading and its line are painted in, sRGB, in
     /// place of `[banner.art] paint`.
     pub paint: Option<[f32; 3]>,
+    /// (format 73) What this phase's banner is called, large, `{}` the round ("Round {}"): the
+    /// phase's own words then stand under it, between two rules.
+    pub title: Option<String>,
+}
+
+impl SceneLook {
+    /// What is wrong with it, `which` it is.
+    fn problems(&self, which: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        let [wide, tall] = self.size;
+        if !(200.0..=1600.0).contains(&wide)
+            || !(1.0..=500.0).contains(&tall)
+            || !(0.0..=tall).contains(&self.line)
+        {
+            out.push(format!(
+                "banner: the scene {which} from 200 to 1600 wide, up to 500 tall, its line on it"
+            ));
+        }
+        if (self.paint.iter().flatten()).any(|v| !(0.0..=1.0).contains(v)) {
+            out.push(format!(
+                "banner: the paint of the scene {which} is three numbers from 0 to 1"
+            ));
+        }
+        if (self.title.as_ref()).is_some_and(|t| t.trim().is_empty()) {
+            out.push(format!("banner: the scene {which} is called nothing"));
+        }
+        out
+    }
 }
 
 impl BannerArt {
@@ -2112,20 +2235,7 @@ impl BannerArt {
             }
         }
         for (phase, scene) in &self.scenes {
-            let [wide, tall] = scene.size;
-            if !(200.0..=1600.0).contains(&wide)
-                || !(1.0..=500.0).contains(&tall)
-                || !(0.0..=tall).contains(&scene.line)
-            {
-                out.push(format!(
-                    "banner: the scene {phase} from 200 to 1600 wide, up to 500 tall, its line on it"
-                ));
-            }
-            if (scene.paint.iter().flatten()).any(|v| !(0.0..=1.0).contains(v)) {
-                out.push(format!(
-                    "banner: the paint of the scene {phase} is three numbers from 0 to 1"
-                ));
-            }
+            out.extend(scene.problems(phase));
         }
         let [width, height] = self.border_size;
         if !(200.0..=1600.0).contains(&width) || !(1.0..=400.0).contains(&height) {
@@ -2177,6 +2287,12 @@ impl BannerLook {
                     "banner: a scene for the phase {phase}, which has no words"
                 ));
             }
+        }
+        if let Some(end) = &self.end {
+            if self.art.is_none() {
+                out.push("banner: a game's end needs the banners' art".into());
+            }
+            out.extend(end.problems());
         }
         for (phase, heading) in &self.opens {
             if heading.trim_end_matches('*').trim().is_empty()
@@ -4649,8 +4765,9 @@ impl Appearance {
             out.extend(b.pictures.values_mut());
         }
         out.extend(self.waiting.iter_mut().map(|w| &mut w.picture));
-        if let Some(a) = self.banner.as_mut().and_then(|b| b.art.as_mut()) {
-            out.extend(a.files_mut());
+        if let Some(b) = &mut self.banner {
+            out.extend(b.art.iter_mut().flat_map(|a| a.files_mut()));
+            out.extend(b.end.iter_mut().flat_map(|e| e.files_mut()));
         }
         if let Some(s) = &mut self.status {
             out.extend(s.files_mut());
@@ -6282,6 +6399,43 @@ mod tests {
         };
         assert!(about(look("fought")).is_empty());
         assert_eq!(about(look("won")), ["battle: no banner's scene \"won\""]);
+    }
+
+    /// How a game ended is said in the banners' art, by counters, each token by its worth or its
+    /// count.
+    #[test]
+    fn a_games_end_names_its_counters_and_its_tokens() {
+        let look = |art: &str, end: &str| {
+            let look = Appearance::parse(&format!(
+                r#"games = ["g"]
+                [banner]
+                phase = "step"
+                [banner.phases]
+                sow = "Sowing"
+                {art}
+                [banner.end]
+                {end}
+                [banner.end.scene]
+                picture = "end.png"
+                size = [780, 200]
+                line = 180"#,
+            ))
+            .unwrap();
+            let all = look.problems().into_iter();
+            // Its pictures are not there.
+            let about = all.filter(|p| p.starts_with("banner") && !p.contains("no picture"));
+            about.collect::<Vec<_>>()
+        };
+        let fine = "qualify = \"sheaves\"\nrank = \"grain\"\n\
+                    values = [{ counter = \"grain\", icon = \"icon/layers.png\" }]\n\
+                    tokens = [{ picture = \"icon/layers.png\", worth = \"coins\" }]";
+        assert_eq!(look("[banner.art]", fine), [""; 0]);
+        let unsaid = look("", fine);
+        assert_eq!(unsaid, ["banner: a game's end needs the banners' art"]);
+        let both = fine.replace("worth =", "counter = \"coins\", worth =");
+        assert_eq!(look("[banner.art]", &both).len(), 1);
+        let none = fine.replace("\"sheaves\"", "\"\"");
+        assert_eq!(look("[banner.art]", &none).len(), 1);
     }
 
     /// A battle's look: its parts, what its dice's faces mean, and what is wrong with one.
