@@ -6,7 +6,7 @@
 //! it is over, as they would have.
 //!
 //! - **A battle** holds them until its card has caught up with it, its dice lie still and, once
-//!   it is over, there was a moment to read how it ended ([`READ`]). One that still waits for a
+//!   it is over, how it ended was read and card and dice are off the table (`battle::Reads`). One that still waits for a
 //!   seat's choice keeps the banners back on its own, for the card says what is asked; but no
 //!   longer than [`ASKED_MOST`], so that a player who takes their time is named. The next move
 //!   does not wait for a banner kept back so ([`Moment::next_waits`]): it is what was chosen.
@@ -45,8 +45,6 @@ impl Plugin for MomentPlugin {
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Looked;
 
-/// How long how a battle ended is there to be read before anything is laid over the table.
-pub const READ: f64 = 1.2;
 /// The longest a battle that waits for a seat's choice keeps the banners back.
 pub const ASKED_MOST: f64 = 8.0;
 /// How long a move just shown keeps back what would open over the window.
@@ -114,9 +112,7 @@ impl Waits<'_> {
 pub struct Fight {
     /// How long its card and its dice still take, in seconds.
     pub busy: f64,
-    /// How long it has lain there over, its card caught up: none while it is on.
-    pub over_for: Option<f64>,
-    /// Whether it is on.
+    /// Whether it is on: else it is over, and there to be read.
     pub on: bool,
 }
 
@@ -124,7 +120,7 @@ pub struct Fight {
 /// `scene` whether a piece is awakening, and `building` whether the player has chosen something
 /// towards their move.
 pub fn of(since: f64, fight: Option<Fight>, scene: bool, building: bool) -> Moment {
-    let fighting = fight.is_some_and(|f| f.busy > 0.0 || f.over_for.is_some_and(|t| t < READ));
+    let fighting = fight.is_some_and(|f| f.busy > 0.0 || !f.on);
     Moment {
         plays: scene || fighting && !building,
         fresh: since < FRESH,
@@ -185,28 +181,21 @@ mod tests {
 
     #[test]
     fn a_battle_is_seen_to_its_end_before_anything_is_asked_or_told() {
-        let at = |busy, over_for| {
-            let fight = Fight {
-                busy,
-                over_for,
-                on: over_for.is_none(),
-            };
-            of(3.0, Some(fight), false, false)
-        };
+        let at = |busy, on| of(3.0, Some(Fight { busy, on }), false, false);
         // Its parts and its dice.
-        let going = at(1.0, None);
+        let going = at(1.0, true);
         assert!(going.panel_waits() && going.spread_waits() && going.banners_wait());
         // It waits for a choice: the choice is asked, the banners wait on.
-        let asks = at(0.0, None);
+        let asks = at(0.0, true);
         assert!(!asks.panel_waits() && !asks.spread_waits() && asks.banners_wait());
         // And the choice itself, another seat's, is not kept waiting for a banner kept back.
         assert!(going.next_waits() && !asks.next_waits());
         // Nor is how its dice fell, once they have: the card does not say that again.
         assert!(going.banner_waits(true) && !asks.banner_waits(true));
         assert!(asks.banner_waits(false));
-        // Over: once it was read.
-        assert!(at(0.0, Some(READ - 0.1)).spread_waits());
-        assert_eq!(at(0.0, Some(READ + 0.1)), Moment::default());
+        // Over: as long as it is there to be read.
+        let over = at(0.0, false);
+        assert!(over.panel_waits() && over.spread_waits() && over.banner_waits(true));
     }
 
     #[test]
@@ -224,7 +213,6 @@ mod tests {
         let fight = Some(Fight {
             busy: 0.5,
             on: true,
-            ..default()
         });
         assert!(!of(LONG, fight, false, true).panel_waits());
         // But an awakening is seen whoever is choosing.

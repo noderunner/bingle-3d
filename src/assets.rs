@@ -12,7 +12,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::{OnceLock, RwLock};
+use std::sync::{Arc, OnceLock, RwLock};
 
 use bevy::app::{TaskPoolOptions, TaskPoolPlugin};
 use bevy::asset::io::embedded::EmbeddedAssetRegistry;
@@ -411,13 +411,30 @@ pub fn text(file: &str) -> Option<&'static str> {
 
 /// The JSON part of one of our models: a binary glTF file is a 12-byte header, then chunks,
 /// each its length, its kind and its bytes, the JSON first.
-fn model_json(file: &str) -> Option<serde_json::Value> {
+///
+/// Each is read once and kept: every look that names a model asks after it several times as the
+/// client starts, and a private folder may have dozens of looks of the same models, which took
+/// half a minute.
+fn model_json(file: &str) -> Option<Arc<serde_json::Value>> {
+    /// By where the file's bytes lie, which are never let go: a file fetched anew is another.
+    static READ: RwLock<BTreeMap<(usize, usize), Arc<serde_json::Value>>> =
+        RwLock::new(BTreeMap::new());
     let bytes = find(file)?;
+    let key = (bytes.as_ptr() as usize, bytes.len());
+    let read = READ.read().ok().and_then(|read| read.get(&key).cloned());
+    if read.is_some() {
+        return read;
+    }
     if bytes.get(..4)? != b"glTF" || bytes.get(16..20)? != b"JSON" {
         return None;
     }
     let length = u32::from_le_bytes(bytes.get(12..16)?.try_into().ok()?) as usize;
-    serde_json::from_slice(bytes.get(20..20 + length)?).ok()
+    let doc: serde_json::Value = serde_json::from_slice(bytes.get(20..20 + length)?).ok()?;
+    let doc = Arc::new(doc);
+    if let Ok(mut read) = READ.write() {
+        read.insert(key, doc.clone());
+    }
+    Some(doc)
 }
 
 /// How low and how high a model's first mesh reaches (y), in metres: where its foot is, to

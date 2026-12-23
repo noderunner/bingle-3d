@@ -5,7 +5,8 @@
 //! plain card and that banner, which has none of its own then.
 //!
 //! It shows how the dice fell as large as a banner, once they lie still, for [`READ`] seconds, and
-//! is otherwise [`SMALL`]: a battle asks the players for choices on the board, which it stands over.
+//! so how the battle ended, with a button where the player confirms it (`battle::Reads`); it is
+//! otherwise [`SMALL`]: a battle asks the players for choices on the board, which it stands over.
 //! It goes from the one size to the other ([`Size`]), its top edge where it is.
 
 use std::cmp::Ordering;
@@ -51,6 +52,8 @@ pub struct Fight {
     /// The abilities that ask for a choice: whose, its name, and whether the game waits on it.
     pub asks: Vec<(u32, String, bool)>,
     pub sides: Vec<FightSide>,
+    /// It is over and waits for the player to say that they read it: it has a button.
+    pub ok: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -259,6 +262,9 @@ pub(super) fn draw(
                 });
             }
         });
+        if fight.ok {
+            art::ok(b, kit, paint, crate::battle::ok_button(), true);
+        }
     });
     kit.s = window;
 }
