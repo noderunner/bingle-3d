@@ -24,8 +24,12 @@
 //! - **It reads the move being built**: once this client's seat has chosen something towards
 //!   its move (a hit assigned), the server's preview of it (`Turn::preview`), as the move after
 //!   the game's ([`source`]), so the card is on to what the panel then asks for.
-//! - **Once the battle is over** the card and the dice stay for the position it ended in and
-//!   are gone with the next move. A battle over before this client saw it is not shown.
+//! - **Once the battle is over** the card grows to a banner's size to say how it ended, is there
+//!   to be read ([`OVER_READ`]), and is then taken off the table with its dice, before anything
+//!   else is told or asked (`moment.rs`), or gone with the next move, if that comes first. Where
+//!   the player confirms each turn (`banners::ConfirmTurns`) it has a button, *OK*, and stays,
+//!   and the game with it (`net::Paced::fought`), until that is clicked ([`Reads`]). A battle over
+//!   before this client saw it is not shown.
 //! - **One battle may come before another** (an ability that has a battle of its own fought
 //!   first): the view then keeps the first beside the second ([`Battle::earlier`]), also where
 //!   one move decided both, and may say what it came about by ([`Battle::by`], on the card after
@@ -47,17 +51,18 @@ use bevy::light::NotShadowCaster;
 use bevy::picking::Pickable;
 use bevy::picking::mesh_picking::ray_cast::SimplifiedMesh;
 use bevy::prelude::*;
+use bevy::ui_widgets::{Activate, observe};
 
 use crate::appearance::{Appearances, BattleLook};
 use crate::banners::fight::{self, Fight, FightSide};
-use crate::banners::{BannersOn, Makings};
+use crate::banners::{BannersOn, ConfirmTurns, Makings, button_ok, pace_scale};
 use crate::board::{Footing, Layout, PieceAt};
 use crate::browser::{self, colors};
 use crate::fonts::UiFonts;
 use crate::game_panel;
 use crate::look;
 use crate::net::api::Position;
-use crate::net::{MovePace, Paced, WatchStatus};
+use crate::net::{MovePace, Paced, WatchStatus, confirms_at};
 use crate::pace::Pace;
 use crate::play::Turn;
 use crate::props;
@@ -97,8 +102,8 @@ pub struct Followed;
 
 /// How long the card lights each part the battle passed, in seconds.
 pub const STEP: f64 = 0.9;
-/// How long the next move waits once the card has caught up with a battle just over, at
-/// *Normal*: to read what each side took.
+/// How long a battle just over is there to be read once the card has caught up with it, at
+/// *Normal*, before it is taken off the table: what each side took. The next move waits for it.
 pub const OVER_READ: f64 = 2.0;
 /// How long a die takes to come to rest, in seconds, and how much later than the one before
 /// it the next of its row is thrown.
@@ -271,6 +276,17 @@ impl Battle {
     }
 }
 
+/// How a battle that is over leaves the table.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Reads {
+    /// Not by itself: it is over only in the server's preview of the move being built.
+    Never,
+    /// Once it has been there to be read for this long, in seconds.
+    After(f64),
+    /// Once the player has said that they read it (*OK* on its card).
+    Asked,
+}
+
 /// What is shown of the battle of the game watched, from what the view says, move by move.
 #[derive(Resource, Debug, Default, Clone)]
 pub struct Follow {
@@ -288,6 +304,10 @@ pub struct Follow {
     pub visible: bool,
     /// When the battle shown, over, had been shown to its end; none before.
     rested_at: Option<f64>,
+    /// Whether the battle shown, over, is there until the player says that they read it.
+    pub asks: bool,
+    /// Whether they have.
+    confirmed: bool,
     /// When the battle shown began, where it was seen to: not of one a game was opened in the
     /// middle of.
     begun: Option<f64>,
@@ -299,6 +319,8 @@ pub struct Follow {
     /// server's preview of a move being built may leave it out), so that it is not taken for
     /// another when the view has it again.
     past: Option<(Battle, u64)>,
+    /// Whether the battle followed was read and taken off the table.
+    read: bool,
 }
 
 impl Follow {
@@ -311,23 +333,43 @@ impl Follow {
         battle: Option<Battle>,
         look: &BattleLook,
         now: f64,
+        reads: Reads,
     ) -> bool {
-        let before = (
-            self.room.clone(),
-            self.battle.clone(),
-            self.shown,
-            self.thrown.clone(),
-            self.visible,
-        );
-        self.follow(room, seq, battle, look, now);
-        before
-            != (
-                self.room.clone(),
-                self.battle.clone(),
-                self.shown,
-                self.thrown.clone(),
-                self.visible,
+        let seen = |f: &Follow| {
+            (
+                f.room.clone(),
+                f.battle.clone(),
+                f.shown,
+                f.thrown.clone(),
+                f.visible,
+                f.asks,
             )
+        };
+        let before = seen(self);
+        self.follow(room, seq, battle, look, now, reads);
+        self.leave(now, reads);
+        before != seen(self)
+    }
+
+    /// Takes a battle that is over off the table once it has been read, or asks the player
+    /// whether they have. The battle before another gives way to that one instead (`read_out`).
+    fn leave(&mut self, now: f64, reads: Reads) {
+        let rested = self.rested_at.filter(|_| self.over());
+        self.asks = reads == Reads::Asked && rested.is_some() && !self.confirmed;
+        let read = match reads {
+            Reads::Never => false,
+            Reads::After(secs) => rested.is_some_and(|at| now - at >= secs - 1e-6),
+            Reads::Asked => rested.is_some() && self.confirmed,
+        };
+        if read && !self.waits {
+            self.visible = false;
+            self.read = true;
+        }
+    }
+
+    /// The player says that they read how the battle shown ended.
+    pub fn confirm(&mut self) {
+        self.confirmed = self.asks;
     }
 
     fn follow(
@@ -337,13 +379,16 @@ impl Follow {
         battle: Option<Battle>,
         look: &BattleLook,
         now: f64,
+        reads: Reads,
     ) {
         let opened = self.room.as_deref() != Some(room);
         let Some(battle) = battle else {
             let past = self.past.take().filter(|_| !opened);
+            let read = self.read && past.is_some();
             *self = Follow {
                 room: Some(room.to_string()),
                 past,
+                read,
                 ..Follow::default()
             };
             return;
@@ -378,7 +423,8 @@ impl Follow {
                 thrown: battle
                     .rolled()
                     .then(|| (dice_of(&battle), f64::NEG_INFINITY)),
-                visible: seq <= ended,
+                visible: seq <= ended && !self.read,
+                read: self.read,
                 rested_at: Some(f64::NEG_INFINITY),
                 battle: Some(battle),
                 past: Some((past, ended)),
@@ -388,10 +434,9 @@ impl Follow {
         }
         // The battle fought just before it is shown to its end first.
         let next_resolved = battle.resolved;
-        let first = battle
-            .earlier
-            .clone()
-            .filter(|earlier| !self.went_on_to(&battle) && !self.read_out(earlier, seq, now));
+        let first = battle.earlier.clone().filter(|earlier| {
+            !self.went_on_to(&battle) && !self.read_out(earlier, seq, now, reads)
+        });
         self.waits = first.is_some();
         let battle = first.map_or(battle, |earlier| *earlier);
         let target = battle.reached(look);
@@ -408,6 +453,8 @@ impl Follow {
             self.stepped_at = now;
             self.thrown = None;
             self.rested_at = None;
+            self.confirmed = false;
+            self.read = false;
             self.visible = true;
             self.begun = Some(now);
         }
@@ -416,7 +463,10 @@ impl Follow {
         } else {
             None
         };
-        if battle.resolved && self.ended_at.is_none() {
+        if !battle.resolved {
+            // Over in a preview of a move taken back since.
+            self.ended_at = None;
+        } else if self.ended_at.is_none() {
             self.ended_at = Some(seq);
         }
         if self.ended_at.is_some_and(|ended| seq > ended) {
@@ -445,7 +495,8 @@ impl Follow {
             .filter(|_| battle.resolved)
             .map(|ended| (battle.clone(), ended));
         self.battle = Some(battle);
-        if !self.over() || self.going(look, now) > 0.0 {
+        let previewed = reads == Reads::Never && !self.waits;
+        if !self.over() || self.going(look, now) > 0.0 || previewed {
             self.rested_at = None;
         } else if self.rested_at.is_none() {
             self.rested_at = Some(now);
@@ -459,14 +510,15 @@ impl Follow {
             .is_some_and(|b| b.earlier == later.earlier && later.goes_on_from(b))
     }
 
-    /// Whether `battle`, which is over, has been shown to its end and there been to read for a
-    /// moment; or a move has been made since.
-    fn read_out(&self, battle: &Battle, seq: u64, now: f64) -> bool {
+    /// Whether `battle`, which is over, has been shown to its end and read (for a moment, or as
+    /// the player says where they are asked); or a move has been made since.
+    fn read_out(&self, battle: &Battle, seq: u64, now: f64, reads: Reads) -> bool {
+        let read = |at: f64| match reads {
+            Reads::Asked => self.confirmed,
+            _ => now - at >= OVER_READ - 1e-6,
+        };
         self.battle.as_ref() == Some(battle)
-            && (self
-                .rested_at
-                .is_some_and(|at| now - at >= OVER_READ - 1e-6)
-                || self.ended_at.is_some_and(|ended| seq > ended))
+            && (self.rested_at.is_some_and(read) || self.ended_at.is_some_and(|ended| seq > ended))
     }
 
     /// How long what is shown still takes at `now`, in seconds: the battle shown (`going`),
@@ -499,9 +551,6 @@ impl Follow {
         self.battle.as_ref().filter(|_| self.visible)?;
         Some(crate::moment::Fight {
             busy: self.busy(look, now),
-            over_for: self
-                .over()
-                .then(|| self.rested_at.map_or(0.0, |at| now - at)),
             on: !self.over(),
         })
     }
@@ -560,20 +609,30 @@ fn follow(
     appearances: Res<Appearances>,
     time: Res<Time>,
     mut followed: ResMut<Follow>,
-    (paced, pace): (Option<ResMut<Paced>>, Option<Res<MovePace>>),
+    (mut paced, pace): (Option<ResMut<Paced>>, Option<Res<MovePace>>),
+    confirms: Option<Res<ConfirmTurns>>,
     mut cues: MessageWriter<Cue>,
 ) {
-    let Some(table) = watching.table.as_ref() else {
+    let table = watching.table.as_ref();
+    let Some((table, look)) = table.and_then(|t| Some((t, look_of(&appearances, t)?))) else {
         if followed.room.is_some() {
             *followed = Follow::default();
         }
+        if let Some(paced) = &mut paced {
+            paced.fought(false);
+        }
         return;
     };
-    let Some(look) = look_of(&appearances, table) else {
-        return;
-    };
+    let pace = pace.map_or(Pace::Normal, |p| p.0);
     let (position, seq) = source(table, watching.turn.as_ref());
     let battle = read(&position.ext, look);
+    let reads = if seq > table.state.move_seq {
+        Reads::Never
+    } else if confirms.is_some_and(|c| c.0) && confirms_at(table) && table.again.is_none() {
+        Reads::Asked
+    } else {
+        Reads::After(OVER_READ * f64::from(pace_scale(pace)))
+    };
     let begun = followed.begun;
     let thrown = followed.thrown.as_ref().map(|(_, at)| *at);
     // Its clock moves every frame; only what is shown changing is a change.
@@ -583,7 +642,11 @@ fn follow(
         battle,
         look,
         time.elapsed_secs_f64(),
+        reads,
     );
+    if let Some(paced) = &mut paced {
+        paced.fought(followed.asks);
+    }
     let sounds = appearances.for_game(&table.info.id).map(|l| &l.sounds);
     if followed.visible
         && followed.begun.is_some()
@@ -597,7 +660,7 @@ fn follow(
         // The next move waits until it has been seen: the parts, the dice, and how it ended.
         let now = time.elapsed_secs_f64();
         let mut busy = followed.busy(look, now);
-        let dwell = f64::from(pace.map_or(Pace::Normal, |p| p.0).dwell());
+        let dwell = f64::from(pace.dwell());
         let told = followed.still_at().filter(|_| look.banner.is_some());
         if let Some(at) = told.filter(|_| followed.thrown.as_ref().map(|(_, at)| *at) != thrown) {
             // How the dice fell is there to be read, as a banner is.
@@ -705,6 +768,7 @@ struct CardKey {
     shown: usize,
     landed: bool,
     thrown: bool,
+    asks: bool,
     /// How large it is drawn in the look's art, and how large a banner is in this window; 0 as a
     /// plain panel.
     size: (f32, f32),
@@ -730,8 +794,8 @@ fn card(
         .thrown
         .as_ref()
         .is_some_and(|(_, at)| time.elapsed_secs_f64() - at >= THROW);
-    // In the look's art it is as large as a banner while it says how the dice fell, unless the
-    // player goes on or wants no banners.
+    // In the look's art it is as large as a banner while it says how the dice fell and how the
+    // battle ended, unless the player goes on or wants no banners.
     let drawn = makings.fight_scene().is_some();
     let size = if drawn {
         let building = watching
@@ -739,7 +803,7 @@ fn card(
             .as_ref()
             .is_some_and(|t| t.preview().is_some());
         let large = !building && on.is_none_or(|on| on.0);
-        let large = large && followed.told(time.elapsed_secs_f64());
+        let large = large && (followed.over() || followed.told(time.elapsed_secs_f64()));
         art.size.go(if large { 1.0 } else { fight::SMALL });
         art.step(time.delta_secs(), followed.visible);
         (art.size.at, makings.scale(false))
@@ -753,6 +817,7 @@ fn card(
         shown: followed.shown,
         landed,
         thrown: followed.thrown.is_some(),
+        asks: followed.asks,
     };
     if built.as_ref() == Some(&key) {
         return;
@@ -833,6 +898,7 @@ fn card(
                 .map(|a| (a.seat, a.name.clone(), a.current))
                 .collect(),
             sides: sides.collect(),
+            ok: followed.asks,
         };
         let mut done = false;
         commands.entity(strip).with_children(|p| {
@@ -973,8 +1039,35 @@ fn card(
                     }
                 });
             }
+            if followed.asks {
+                c.spawn((
+                    ok_button(),
+                    Node {
+                        align_self: AlignSelf::Center,
+                        padding: UiRect::axes(px(22), px(5)),
+                        border_radius: BorderRadius::all(px(6)),
+                        ..default()
+                    },
+                    BackgroundColor(colors::BUTTON),
+                ))
+                .with_child((
+                    browser::line(f.semibold(16.0), colors::TEXT, "OK"),
+                    Pickable::IGNORE,
+                ));
+            }
         });
     });
+}
+
+/// The button of a battle that is over, which the player says with that they read it.
+pub fn ok_button() -> impl Bundle {
+    (button_ok(), observe(on_ok))
+}
+
+/// It is clicked: the card and the dice go, and the game goes on once the banner that waited for
+/// them, if there is one, has been read (it holds the next move: `banners.rs`).
+fn on_ok(_: On<Activate>, mut followed: ResMut<Follow>) {
+    followed.confirm();
 }
 
 // ---- the dice on the table -------------------------------------------------------------------
@@ -1574,26 +1667,33 @@ mod tests {
     fn the_parts_a_battle_went_through_in_one_move_are_lit_one_at_a_time() {
         let look = look();
         let mut f = Follow::default();
-        f.update("R", 4, None, &look, 0.0);
+        f.update("R", 4, None, &look, 0.0, Reads::Never);
         assert!(!f.visible);
         // The battle is declared and goes straight on to the hits.
         let b = read(&ext("hits", false, [&[6, 2], &[4]]), &look).unwrap();
-        f.update("R", 5, Some(b.clone()), &look, 1.0);
+        f.update("R", 5, Some(b.clone()), &look, 1.0, Reads::Never);
         assert!(f.visible);
         assert_eq!(
             (f.shown, f.thrown.is_none()),
             (0, true),
             "before comes first"
         );
-        f.update("R", 5, Some(b.clone()), &look, 1.5);
+        f.update("R", 5, Some(b.clone()), &look, 1.5, Reads::Never);
         assert_eq!(f.shown, 0, "a moment for each");
-        f.update("R", 5, Some(b.clone()), &look, 1.0 + STEP);
+        f.update("R", 5, Some(b.clone()), &look, 1.0 + STEP, Reads::Never);
         assert_eq!(f.shown, 1);
         // The dice are thrown as the card comes to the roll.
         assert_eq!(f.thrown, Some((vec![vec![6, 2], vec![4]], 1.0 + STEP)));
-        f.update("R", 5, Some(b.clone()), &look, 1.0 + 2.0 * STEP);
+        f.update(
+            "R",
+            5,
+            Some(b.clone()),
+            &look,
+            1.0 + 2.0 * STEP,
+            Reads::Never,
+        );
         assert_eq!(f.shown, 2);
-        f.update("R", 5, Some(b.clone()), &look, 10.0);
+        f.update("R", 5, Some(b.clone()), &look, 10.0, Reads::Never);
         assert_eq!(f.shown, 2, "it stops where the battle is");
         assert!(f.caught_up(&look));
         // Thrown once only.
@@ -1601,15 +1701,15 @@ mod tests {
 
         // It goes on and ends: shown for the position it ended in, gone with the next move.
         let over = read(&ext("", true, [&[6, 2], &[4]]), &look).unwrap();
-        f.update("R", 6, Some(over.clone()), &look, 11.0);
+        f.update("R", 6, Some(over.clone()), &look, 11.0, Reads::Never);
         assert!(f.visible);
-        f.update("R", 6, Some(over.clone()), &look, 30.0);
+        f.update("R", 6, Some(over.clone()), &look, 30.0, Reads::Never);
         assert_eq!(f.shown, 5);
-        f.update("R", 7, Some(over.clone()), &look, 31.0);
+        f.update("R", 7, Some(over.clone()), &look, 31.0, Reads::Never);
         assert!(!f.visible);
         // The next battle at the same place, between the same seats, is another.
         let next = read(&ext("before", false, [&[], &[]]), &look).unwrap();
-        f.update("R", 9, Some(next), &look, 40.0);
+        f.update("R", 9, Some(next), &look, 40.0, Reads::Never);
         assert!(f.visible);
         assert_eq!((f.shown, f.thrown.is_none()), (0, true));
     }
@@ -1618,26 +1718,26 @@ mod tests {
     fn the_next_move_waits_while_the_card_and_the_dice_are_still_going() {
         let look = look();
         let mut f = Follow::default();
-        f.update("R", 4, None, &look, 0.0);
+        f.update("R", 4, None, &look, 0.0, Reads::Never);
         assert_eq!(f.busy(&look, 0.0), 0.0, "no battle");
         // Declared, and on to the hits in one move: two parts still to light.
         let b = read(&ext("hits", false, [&[6, 2], &[4]]), &look).unwrap();
-        f.update("R", 5, Some(b.clone()), &look, 1.0);
+        f.update("R", 5, Some(b.clone()), &look, 1.0, Reads::Never);
         assert!((f.busy(&look, 1.0) - 2.0 * STEP).abs() < 1e-9);
         // The dice thrown as the card comes to the roll: their rest is the longer.
-        f.update("R", 5, Some(b.clone()), &look, 1.0 + STEP);
+        f.update("R", 5, Some(b.clone()), &look, 1.0 + STEP, Reads::Never);
         let rest = THROW + STAGGER;
         assert!((f.busy(&look, 1.0 + STEP) - rest.max(STEP)).abs() < 1e-9);
-        f.update("R", 5, Some(b.clone()), &look, 10.0);
+        f.update("R", 5, Some(b.clone()), &look, 10.0, Reads::Never);
         assert_eq!(f.busy(&look, 10.0), 0.0, "caught up, the dice at rest");
         assert!(!f.over());
         // A frame later, still where the battle is.
-        f.update("R", 5, Some(b.clone()), &look, 10.0);
+        f.update("R", 5, Some(b.clone()), &look, 10.0, Reads::Never);
         let over = read(&ext("", true, [&[6, 2], &[4]]), &look).unwrap();
-        f.update("R", 6, Some(over.clone()), &look, 10.0);
+        f.update("R", 6, Some(over.clone()), &look, 10.0, Reads::Never);
         assert!(f.over(), "over, in the position it ended in");
         assert!(f.busy(&look, 10.0) > 0.0, "its last parts to light");
-        f.update("R", 7, Some(over), &look, 31.0);
+        f.update("R", 7, Some(over), &look, 31.0, Reads::Never);
         assert!(!f.over());
         assert_eq!(f.busy(&look, 31.0), 0.0, "gone with the next move");
     }
@@ -1648,23 +1748,30 @@ mod tests {
     fn a_battle_that_goes_on_after_a_wait_passes_its_parts_one_at_a_time() {
         let look = look();
         let mut f = Follow::default();
-        f.update("R", 1, None, &look, 0.0);
+        f.update("R", 1, None, &look, 0.0, Reads::Never);
         let waits = read(&ext("hits", false, [&[6], &[4]]), &look).unwrap();
         // Frames of a sixtieth of a second.
         for frame in 0..3600 {
-            f.update("R", 2, Some(waits.clone()), &look, frame as f64 / 60.0);
+            f.update(
+                "R",
+                2,
+                Some(waits.clone()),
+                &look,
+                frame as f64 / 60.0,
+                Reads::Never,
+            );
         }
         assert_eq!(f.shown, 2);
         let over = read(&ext("", true, [&[6], &[4]]), &look).unwrap();
-        f.update("R", 3, Some(over.clone()), &look, 60.0);
+        f.update("R", 3, Some(over.clone()), &look, 60.0, Reads::Never);
         assert_eq!(f.shown, 2, "not yet");
         assert!(
-            !f.update("R", 3, Some(over.clone()), &look, 60.5),
+            !f.update("R", 3, Some(over.clone()), &look, 60.5, Reads::Never),
             "nothing new to show"
         );
-        assert!(f.update("R", 3, Some(over.clone()), &look, 60.0 + STEP));
+        assert!(f.update("R", 3, Some(over.clone()), &look, 60.0 + STEP, Reads::Never));
         assert_eq!(f.shown, 3, "one part");
-        f.update("R", 3, Some(over), &look, 60.0 + 2.0 * STEP);
+        f.update("R", 3, Some(over), &look, 60.0 + 2.0 * STEP, Reads::Never);
         assert_eq!(f.shown, 4);
     }
 
@@ -1744,7 +1851,14 @@ mod tests {
             (Some("hits".into()), 5)
         );
         let mut f = Follow::default();
-        f.update("R", seq, read(&position.ext, &look), &look, 0.0);
+        f.update(
+            "R",
+            seq,
+            read(&position.ext, &look),
+            &look,
+            0.0,
+            Reads::Never,
+        );
         assert_eq!(f.shown, 2);
         // The hit assigned: the preview's battle, as the move after this one.
         turn.gesture(&hit.gestures[0]);
@@ -1762,9 +1876,16 @@ mod tests {
         assert_eq!(seq, 6);
         let previewed = read(&position.ext, &look);
         assert_eq!(previewed.as_ref().unwrap().part.as_deref(), Some("away"));
-        f.update("R", seq, previewed.clone(), &look, 1.0);
-        f.update("R", seq, previewed.clone(), &look, 1.0 + STEP);
-        f.update("R", seq, previewed.clone(), &look, 1.0 + 2.0 * STEP);
+        f.update("R", seq, previewed.clone(), &look, 1.0, Reads::Never);
+        f.update("R", seq, previewed.clone(), &look, 1.0 + STEP, Reads::Never);
+        f.update(
+            "R",
+            seq,
+            previewed.clone(),
+            &look,
+            1.0 + 2.0 * STEP,
+            Reads::Never,
+        );
         assert_eq!(
             f.shown, 4,
             "on to the part the preview is at, one at a time"
@@ -1775,7 +1896,7 @@ mod tests {
         stale.asked_at = 4;
         assert_eq!(source(&game, Some(&stale)).1, 5);
         // The move played: the game's position is the preview's, and nothing starts again.
-        f.update("R", 6, previewed, &look, 5.0);
+        f.update("R", 6, previewed, &look, 5.0, Reads::Never);
         assert_eq!((f.shown, f.visible), (4, true));
     }
 
@@ -1785,16 +1906,95 @@ mod tests {
         let look = look();
         let mut f = Follow::default();
         let on = read(&ext("away", false, [&[6], &[4]]), &look);
-        f.update("R", 5, on, &look, 0.0);
+        f.update("R", 5, on, &look, 0.0, Reads::Never);
         // Previewed over, as the move after the game's.
         let over = read(&ext("", true, [&[6], &[4]]), &look);
-        f.update("R", 6, over.clone(), &look, 1.0);
+        f.update("R", 6, over.clone(), &look, 1.0, Reads::Never);
         assert!(f.visible);
         // Played: the game's own position is at that move.
-        f.update("R", 6, over.clone(), &look, 2.0);
+        f.update("R", 6, over.clone(), &look, 2.0, Reads::Never);
         assert!(f.visible, "shown for the move it ended in");
-        f.update("R", 7, over, &look, 3.0);
+        f.update("R", 7, over, &look, 3.0, Reads::Never);
         assert!(!f.visible, "gone with the next");
+    }
+
+    /// A battle over, shown to its end `rested` seconds in, as `reads` says it leaves.
+    fn ended(reads: Reads) -> (Follow, Option<Battle>, f64) {
+        let (look, mut f) = (look(), Follow::default());
+        f.update("R", 4, None, &look, 0.0, reads);
+        let over = read(&ext("", true, [&[6], &[4]]), &look);
+        let mut now = 1.0;
+        while f.fight(&look, now).is_none_or(|b| b.busy > 0.0) {
+            now += 0.1;
+            f.update("R", 5, over.clone(), &look, now, reads);
+        }
+        f.update("R", 5, over.clone(), &look, now, reads);
+        (f, over, now)
+    }
+
+    #[test]
+    fn a_battle_over_is_read_and_leaves_the_table_without_another_move() {
+        let (look, reads) = (look(), Reads::After(2.0));
+        let (mut f, over, now) = ended(reads);
+        f.update("R", 5, over.clone(), &look, now + 1.8, reads);
+        assert!(f.over() && !f.asks, "there to be read");
+        assert!(f.update("R", 5, over.clone(), &look, now + 2.1, reads));
+        assert!(!f.visible, "card and dice are gone");
+        assert_eq!(f.fight(&look, now + 2.1), None, "nothing waits for it");
+        // Nor does it come back, whatever a preview has of it.
+        f.update("R", 6, None, &look, now + 3.0, Reads::Never);
+        f.update("R", 5, over.clone(), &look, now + 4.0, reads);
+        f.update("R", 5, over, &look, now + 9.0, reads);
+        assert!(!f.visible);
+    }
+
+    #[test]
+    fn a_battle_over_waits_for_the_player_where_they_confirm() {
+        let (look, reads) = (look(), Reads::Asked);
+        let (mut f, over, now) = ended(reads);
+        f.update("R", 5, over.clone(), &look, now + 500.0, reads);
+        assert!(f.over() && f.asks, "however long it takes");
+        f.confirm();
+        assert!(f.update("R", 5, over.clone(), &look, now + 500.1, reads));
+        assert!(!f.visible && !f.asks);
+        // Turned off meanwhile, it goes as any other.
+        let (mut f, over, now) = ended(reads);
+        f.update("R", 5, over, &look, now + 5.0, Reads::After(2.0));
+        assert!(!f.visible && !f.asks);
+    }
+
+    #[test]
+    fn a_battle_over_only_in_a_preview_taken_back_goes_on() {
+        let (look, mut f) = (look(), Follow::default());
+        let on = read(&ext("away", false, [&[6], &[4]]), &look);
+        let over = read(&ext("", true, [&[6], &[4]]), &look);
+        let reads = Reads::After(2.0);
+        f.update("R", 5, on.clone(), &look, 0.0, reads);
+        f.update("R", 6, over, &look, 1.0, Reads::Never);
+        f.update("R", 6, f.battle.clone(), &look, 60.0, Reads::Never);
+        assert!(f.visible && !f.asks, "the player may take their time");
+        f.update("R", 5, on.clone(), &look, 61.0, reads);
+        f.update("R", 8, on, &look, 62.0, reads);
+        assert!(f.visible, "still on some moves later");
+    }
+
+    #[test]
+    fn a_battle_before_another_is_confirmed_on_its_own() {
+        let (look, mut f) = (look(), Follow::default());
+        let both = two(
+            ext("", true, [&[6], &[4]]),
+            ext("away", false, [&[5], &[1]]),
+        );
+        let both = read(&both, &look);
+        f.update("R", 4, None, &look, 0.0, Reads::Asked);
+        for tenth in 0..200 {
+            let now = 1.0 + f64::from(tenth) / 10.0;
+            f.update("R", 5, both.clone(), &look, now, Reads::Asked);
+        }
+        assert!(f.asks && f.over(), "the first is still there");
+        f.confirm();
+        f.update("R", 5, both, &look, 22.0, Reads::Asked);
+        assert!(f.visible && !f.over() && !f.asks, "the second, still on");
     }
 
     #[test]
@@ -1802,7 +2002,7 @@ mod tests {
         let look = look();
         let mut f = Follow::default();
         let b = read(&ext("after", false, [&[6], &[1]]), &look).unwrap();
-        f.update("R", 12, Some(b), &look, 0.0);
+        f.update("R", 12, Some(b), &look, 0.0, Reads::Never);
         assert!(f.visible);
         // Its beginning was not seen, so it is not heard.
         assert_eq!(f.begun, None);
@@ -1811,7 +2011,7 @@ mod tests {
         // One over before it was opened is not shown.
         let mut g = Follow::default();
         let over = read(&ext("", true, [&[6], &[1]]), &look).unwrap();
-        g.update("Q", 12, Some(over), &look, 0.0);
+        g.update("Q", 12, Some(over), &look, 0.0, Reads::Never);
         assert!(!g.visible);
     }
 
@@ -1819,17 +2019,17 @@ mod tests {
     fn a_battle_fought_whole_in_one_move_is_shown_from_its_start() {
         let look = look();
         let mut f = Follow::default();
-        f.update("R", 3, None, &look, 0.0);
+        f.update("R", 3, None, &look, 0.0, Reads::Never);
         let over = read(&ext("", true, [&[6, 6], &[2]]), &look).unwrap();
-        f.update("R", 4, Some(over.clone()), &look, 1.0);
+        f.update("R", 4, Some(over.clone()), &look, 1.0, Reads::Never);
         assert!(f.visible);
         assert_eq!(f.begun, Some(1.0));
         assert_eq!(f.shown, 0);
-        f.update("R", 4, Some(over.clone()), &look, 1.0 + STEP);
+        f.update("R", 4, Some(over.clone()), &look, 1.0 + STEP, Reads::Never);
         assert!(f.thrown.is_some());
         assert_eq!(f.begun, Some(1.0));
         // The same battle again, as the view keeps it, is not another.
-        f.update("R", 4, Some(over), &look, 1.0 + 2.0 * STEP);
+        f.update("R", 4, Some(over), &look, 1.0 + 2.0 * STEP, Reads::Never);
         assert_eq!(f.shown, 2);
     }
 
@@ -1851,15 +2051,15 @@ mod tests {
         let ambush = read(&by, &look).unwrap();
         assert_eq!(ambush.title(&look), "Fight at The Hill by Ambush");
         let mut f = Follow::default();
-        f.update("R", 4, None, &look, 0.0);
-        f.update("R", 5, Some(ambush), &look, 1.0);
+        f.update("R", 4, None, &look, 0.0, Reads::Never);
+        f.update("R", 5, Some(ambush), &look, 1.0, Reads::Never);
         for at in [10.0, 20.0] {
-            f.update("R", 5, f.battle.clone(), &look, at);
+            f.update("R", 5, f.battle.clone(), &look, at, Reads::Never);
         }
         assert_eq!(f.shown, 4);
         let plain = read(&ext("hits", false, [&[1], &[6]]), &look).unwrap();
         assert_eq!(plain.title(&look), "Fight at The Hill");
-        f.update("R", 6, Some(plain), &look, 21.0);
+        f.update("R", 6, Some(plain), &look, 21.0, Reads::Never);
         assert_eq!((f.shown, f.thrown.is_none()), (0, true), "from its start");
         // Blank words are none.
         by["view"]["fight"]["by"] = json!(" ");
@@ -1876,11 +2076,11 @@ mod tests {
         let both = two(ext("", true, [&[5], &[2]]), ext("", true, [&[1, 4], &[6]]));
         let both = read(&both, &look).unwrap();
         let mut f = Follow::default();
-        f.update("R", 4, None, &look, 0.0);
-        f.update("R", 5, Some(declared), &look, 1.0);
+        f.update("R", 4, None, &look, 0.0, Reads::Never);
+        f.update("R", 5, Some(declared), &look, 1.0, Reads::Never);
         assert!(f.visible);
         let mut at = 2.0;
-        f.update("R", 6, Some(both.clone()), &look, at);
+        f.update("R", 6, Some(both.clone()), &look, at, Reads::Never);
         let shows = |f: &Follow| f.battle.as_ref().unwrap().by.clone();
         assert_eq!((shows(&f).as_deref(), f.shown), (Some("Ambush"), 0));
         let mut seen = Vec::new();
@@ -1888,7 +2088,7 @@ mod tests {
         while at < 30.0 {
             at += 0.1;
             let held = f.busy(&look, at);
-            f.update("R", 6, Some(both.clone()), &look, at);
+            f.update("R", 6, Some(both.clone()), &look, at, Reads::Never);
             if let Some((dice, _)) = &f.thrown
                 && seen.last() != Some(dice)
             {
@@ -1909,7 +2109,7 @@ mod tests {
         );
         assert_eq!(seen, [vec![vec![5], vec![2]], vec![vec![1, 4], vec![6]]]);
         assert!(f.over() && f.busy(&look, at) == 0.0);
-        f.update("R", 7, Some(both), &look, at + 1.0);
+        f.update("R", 7, Some(both), &look, at + 1.0, Reads::Never);
         assert!(!f.visible, "gone with the next move");
     }
 
@@ -1925,22 +2125,22 @@ mod tests {
         ] {
             let both = read(&two(first(), second), &look).unwrap();
             let mut f = Follow::default();
-            f.update("R", 4, None, &look, 0.0);
-            f.update("R", 5, Some(both.clone()), &look, 1.0);
+            f.update("R", 4, None, &look, 0.0, Reads::Never);
+            f.update("R", 5, Some(both.clone()), &look, 1.0, Reads::Never);
             assert_eq!(
                 f.battle.as_ref().unwrap().by.as_deref(),
                 Some("Ambush"),
                 "the first comes first"
             );
-            f.update("R", 6, Some(both.clone()), &look, 1.5);
+            f.update("R", 6, Some(both.clone()), &look, 1.5, Reads::Never);
             assert_eq!(f.battle.as_ref(), Some(&both), "on to the second");
             assert_eq!(f.visible, visible);
         }
         // A game opened then shows the second at once, where it is.
         let both = read(&two(first(), ext("hits", false, [&[1], &[6]])), &look).unwrap();
         let mut f = Follow::default();
-        f.update("R", 5, Some(both.clone()), &look, 1.0);
-        f.update("R", 5, Some(both.clone()), &look, 1.1);
+        f.update("R", 5, Some(both.clone()), &look, 1.0, Reads::Never);
+        f.update("R", 5, Some(both.clone()), &look, 1.1, Reads::Never);
         assert_eq!((f.battle.as_ref(), f.shown), (Some(&both), 2));
     }
 
@@ -1948,13 +2148,13 @@ mod tests {
     fn dice_rolled_again_are_thrown_again() {
         let look = look();
         let mut f = Follow::default();
-        f.update("R", 1, None, &look, 0.0);
+        f.update("R", 1, None, &look, 0.0, Reads::Never);
         let first = read(&ext("throw", false, [&[1, 2], &[3]]), &look).unwrap();
-        f.update("R", 2, Some(first), &look, 0.0);
-        f.update("R", 2, f.battle.clone(), &look, STEP);
+        f.update("R", 2, Some(first), &look, 0.0, Reads::Never);
+        f.update("R", 2, f.battle.clone(), &look, STEP, Reads::Never);
         assert_eq!(f.thrown.as_ref().unwrap().1, STEP);
         let again = read(&ext("throw", false, [&[6, 2], &[3]]), &look).unwrap();
-        f.update("R", 3, Some(again), &look, 5.0);
+        f.update("R", 3, Some(again), &look, 5.0, Reads::Never);
         assert_eq!(f.thrown, Some((vec![vec![6, 2], vec![3]], 5.0)));
     }
 
@@ -1962,10 +2162,10 @@ mod tests {
     fn how_the_dice_fell_is_told_large_once_they_lie_still_and_for_a_moment() {
         let look = look();
         let mut f = Follow::default();
-        f.update("R", 1, None, &look, 0.0);
+        f.update("R", 1, None, &look, 0.0, Reads::Never);
         let thrown = read(&ext("throw", false, [&[1, 2], &[3]]), &look).unwrap();
-        f.update("R", 2, Some(thrown), &look, 0.0);
-        f.update("R", 2, f.battle.clone(), &look, STEP);
+        f.update("R", 2, Some(thrown), &look, 0.0, Reads::Never);
+        f.update("R", 2, f.battle.clone(), &look, STEP, Reads::Never);
         let still = STEP + THROW + STAGGER;
         assert!(!f.told(still - 0.01), "while they tumble the board is seen");
         assert!(f.told(still) && f.told(still + fight::READ - 0.01));
@@ -1973,7 +2173,7 @@ mod tests {
         // One a game was opened in the middle of has its dice lying there.
         let mut f = Follow::default();
         let lain = read(&ext("hits", false, [&[6], &[4]]), &look).unwrap();
-        f.update("R", 9, Some(lain), &look, 50.0);
+        f.update("R", 9, Some(lain), &look, 50.0, Reads::Never);
         assert!(f.visible && !f.told(50.5));
     }
 
@@ -2085,30 +2285,30 @@ mod tests {
     fn a_battle_over_is_not_fought_again_as_a_move_is_built() {
         let look = look();
         let mut f = Follow::default();
-        f.update("R", 3, None, &look, 0.0);
+        f.update("R", 3, None, &look, 0.0, Reads::Never);
         let over = read(&ext("", true, [&[6, 6], &[2]]), &look);
         for at in 1..30 {
-            f.update("R", 4, over.clone(), &look, f64::from(at));
+            f.update("R", 4, over.clone(), &look, f64::from(at), Reads::Never);
         }
         assert!(f.over());
         let lay = f.thrown.clone().map(|(dice, _)| dice);
         // Something chosen, and taken back, twice.
         for at in [30.0, 31.0] {
-            f.update("R", 5, None, &look, at);
+            f.update("R", 5, None, &look, at, Reads::Never);
             assert!(!f.visible, "gone as the next move begins");
-            f.update("R", 4, over.clone(), &look, at + 0.5);
+            f.update("R", 4, over.clone(), &look, at + 0.5, Reads::Never);
             assert_eq!(f.shown, look.parts.len());
             let (dice, thrown) = f.thrown.clone().unwrap();
             assert_eq!((Some(dice), thrown), (lay.clone(), f64::NEG_INFINITY));
             assert_eq!(f.busy(&look, at + 0.5), 0.0);
         }
         // A move made since: gone, whatever the previews of the next have.
-        f.update("R", 6, None, &look, 40.0);
-        f.update("R", 5, over.clone(), &look, 41.0);
+        f.update("R", 6, None, &look, 40.0, Reads::Never);
+        f.update("R", 5, over.clone(), &look, 41.0, Reads::Never);
         assert!(!f.visible);
         // Another battle, of the same seats in the same place, is fought from its start.
         let next = read(&ext("", true, [&[1], &[5]]), &look);
-        f.update("R", 6, next, &look, 42.0);
+        f.update("R", 6, next, &look, 42.0, Reads::Never);
         assert!(f.visible);
         assert_eq!((f.shown, f.thrown.is_none()), (0, true));
     }

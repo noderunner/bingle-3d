@@ -44,7 +44,8 @@
 //! seat's turn, nor "Your turn", for which the camera waits too (`follow.rs`). A move the player
 //! makes before clicking it says as much, and while they are asked something in the turn its
 //! banner goes as any other, since it is over what they choose from. Only at a table where this client has one seat, and
-//! whatever *Settings* says of the other banners.
+//! whatever *Settings* says of the other banners. **A phase's banner waits for its *OK* as well**,
+//! whoever's move brought it, and so does the card of a battle that is over (`battle::Reads`).
 //!
 //! The phase is the look's to name (`[banner]`: the view's key that says it, the one that counts
 //! the rounds, and the words for each phase); a game whose look names none has turn banners only.
@@ -996,7 +997,7 @@ pub fn pace_scale(pace: Pace) -> f32 {
 /// begins with something done, and says of what is asked only what somebody else is.
 fn tell(fade: &mut Fade<Banner>, says: &Says, table: &Table, how: Telling) {
     let holds = |banner: &Banner| {
-        if how.confirm && banner.turn.is_some() {
+        if how.confirm && (banner.turn.is_some() || banner.large) {
             f32::INFINITY
         } else {
             hold(banner, how.scale)
@@ -1056,7 +1057,9 @@ fn tell(fade: &mut Fade<Banner>, says: &Says, table: &Table, how: Telling) {
     if unnamed && nothing_to_say {
         return;
     }
-    let banner = banner(says, table, how.appearances, how.turn, most);
+    let mut banner = banner(says, table, how.appearances, how.turn, most);
+    // A phase's is read, and not over anything, as soon as it is there.
+    banner.ok = how.confirm && banner.large;
     let held = holds(&banner);
     let waits = fade.all_mut().any(|(b, _)| b.ok);
     match says {
@@ -1277,13 +1280,13 @@ fn notice(
         // The player went on without a click: the turn before was read.
         fade.clear();
     }
-    // Whatever *Settings* says of banners, a turn to confirm has one: what others do.
+    // Whatever *Settings* says of banners, what is to be confirmed has one: what others do, and
+    // the phases.
     let says = says.iter().filter(|s| {
         on.0 || how.confirm
             && match s {
-                Says::Phase { .. } => false,
                 Says::Turn(seat) => !yours(table, *seat),
-                Says::Move(_) | Says::Asked { .. } => true,
+                Says::Phase { .. } | Says::Move(_) | Says::Asked { .. } => true,
             }
     });
     let (moves, rest): (Vec<_>, Vec<_>) = says.partition(|s| matches!(s, Says::Move(_)));
@@ -1348,13 +1351,17 @@ fn on_ok(
 
 /// What the button is made of beside what shows it: it is clicked, by the mouse or a headset's ray.
 fn ok_button() -> impl Bundle {
+    (button_ok(), observe(on_ok))
+}
+
+/// A button that says something has been read, without what a click on it does.
+pub fn button_ok() -> impl Bundle {
     (
         OkButton,
         Name::new("OK"),
         Button,
         Hovered::default(),
         UiTransform::default(),
-        observe(on_ok),
     )
 }
 
@@ -3082,5 +3089,45 @@ mod tests {
             .step(FADE_OUT + 0.1);
         app.update();
         assert!(!app.world().resource::<BannerShowing>().0);
+    }
+
+    /// A phase's banner waits for its button too, whatever *Settings* says; not where nothing is
+    /// confirmed.
+    #[test]
+    fn a_phase_waits_to_be_confirmed() {
+        for confirm in [true, false] {
+            let mut app = turns_app(confirm);
+            app.insert_resource(BannersOn(!confirm));
+            play(&mut app, 4, 1, (1, 1), 1, "");
+            // The player's own move brings the phase.
+            {
+                let mut watch = app.world_mut().resource_mut::<WatchStatus>();
+                let table = watch.table.as_mut().unwrap();
+                let mut state = table.state.clone();
+                state.move_seq += 1;
+                state.state.ext["view"]["step"] = "sow".into();
+                table.apply(&Event::Move {
+                    seq: 5,
+                    state,
+                    by: Some(1),
+                    impulse: 5,
+                    made_for: false,
+                    played: Played::default(),
+                });
+            }
+            app.update();
+            assert!(words(&mut app).contains(&"Sowing".to_string()));
+            let gated = |app: &App| !app.world().resource::<Paced>().confirmed();
+            assert_eq!(gated(&app), confirm);
+            let button = the_button(&mut app);
+            assert_eq!(button.is_some(), confirm);
+            let Some(entity) = button else { continue };
+            app.world_mut().resource_mut::<Shown>().fade.step(500.0);
+            app.update();
+            assert!(gated(&app), "however long it takes");
+            app.world_mut().trigger(Activate { entity });
+            app.update();
+            assert!(!gated(&app));
+        }
     }
 }

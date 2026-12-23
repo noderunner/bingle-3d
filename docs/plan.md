@@ -3747,6 +3747,23 @@ From the same play-through, and what the maintainer said of the first of it. Loo
   player's action, or after chosen players'. The server keeps the choice, and the client none of it.
 - A plaque has more room at its right, and the board is a little wider for it.
 
+### A battle that is over leaves the table (2026-12-22)
+
+Nothing here knows a game, and no look changes.
+
+- **Its card and its dice go once they have been read** (`battle::Reads`, `Follow::leave`): two
+  seconds after the card has caught up, at *Normal*. They stayed for the position the battle ended
+  in, until the next move: into the next player's turn, for as long as that player thought. The
+  banners, the action panel and what a choice is spread as wait until they are gone, and the
+  camera stays with the battle until then. As it ends the card is as large as a banner again, to
+  say what each side took.
+- **What is confirmed is more than turns** (*Confirm Opponents Actions*): the card of a battle that
+  is over and the banner of a phase have the button too, whoever's move brought them, and nothing
+  more is shown until it is clicked.
+- **The client starts in 2 seconds where it took 34** with a private folder of 35 looks (a debug
+  build): the JSON of each model was read again for each look that names it, several times
+  (`assets::model_json`). It is read once and kept.
+
 ### After that
 
 - The rest of a game: clocks, undo and take-back requests, draw offers, replay by itself and analysis;

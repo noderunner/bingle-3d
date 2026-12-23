@@ -714,17 +714,29 @@ fn words(b: &mut ChildSpawnerCommands, kit: &mut Kit, banner: &Banner, paint: Co
         lettered(b, kit, &runs, look, LINES_WIDTH * s, 7.0 * s);
     }
     if banner.ok {
-        ok(b, kit, paint);
+        ok(b, kit, paint, ok_button(), false);
     }
 }
 
-/// The button that says the turn has been read: the look's picture with its word beside it.
-fn ok(b: &mut ChildSpawnerCommands, kit: &mut Kit, paint: Color) {
+/// The button that says it has been read: the look's picture with its word beside it. It fades
+/// with its banner, unless what it is on stands ([`ground`]).
+pub(super) fn ok(
+    b: &mut ChildSpawnerCommands,
+    kit: &mut Kit,
+    paint: Color,
+    button: impl Bundle,
+    stands: bool,
+) {
     let s = kit.s;
     let picture = kit.art.ok.as_deref().map(|file| kit.picture(file));
     let font = kit.face(OK_WORD * s);
+    let fades = |mut part: EntityCommands| {
+        if !stands {
+            part.insert(Faded::default());
+        }
+    };
     b.spawn((
-        ok_button(),
+        button,
         Node {
             align_items: AlignItems::Center,
             column_gap: px(9.0 * s),
@@ -736,7 +748,7 @@ fn ok(b: &mut ChildSpawnerCommands, kit: &mut Kit, paint: Color) {
     ))
     .with_children(|button| {
         if let Some(picture) = picture {
-            button.spawn((
+            fades(button.spawn((
                 Node {
                     width: px(OK * s),
                     height: px(OK * s),
@@ -744,11 +756,10 @@ fn ok(b: &mut ChildSpawnerCommands, kit: &mut Kit, paint: Color) {
                     ..default()
                 },
                 ImageNode::new(picture),
-                Faded::default(),
                 Pickable::IGNORE,
-            ));
+            )));
         }
-        button.spawn((
+        fades(button.spawn((
             Text::new("OK"),
             font,
             TextColor(made_light_color(paint)),
@@ -756,9 +767,8 @@ fn ok(b: &mut ChildSpawnerCommands, kit: &mut Kit, paint: Color) {
                 offset: Vec2::splat(1.5 * s),
                 color: INK,
             },
-            Faded::default(),
             Pickable::IGNORE,
-        ));
+        )));
     });
 }
 

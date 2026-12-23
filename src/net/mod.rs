@@ -1732,6 +1732,8 @@ pub struct Paced {
     /// Another seat's turn is over and waits to be confirmed on its banner: nothing more is
     /// shown until it is.
     gated: bool,
+    /// So does a battle that is over, on its card.
+    fought: bool,
     /// A move was shown that the banners have not looked at yet: the next waits, since it may
     /// have ended a turn. Only where turns are confirmed.
     unlooked: bool,
@@ -1779,9 +1781,17 @@ impl Paced {
         self.hurried &= !gated;
     }
 
-    /// Whether no turn waits to be confirmed, nor may yet (`looked`).
+    /// Whether a battle that is over waits to be confirmed on its card.
+    pub fn fought(&mut self, waits: bool) {
+        if self.fought != waits {
+            self.fought = waits;
+            self.hurried &= !waits;
+        }
+    }
+
+    /// Whether neither a turn nor a battle waits to be confirmed, nor may yet (`looked`).
     pub fn confirmed(&self) -> bool {
-        !self.gated && !self.unlooked
+        !self.gated && !self.fought && !self.unlooked
     }
 
     /// The turn waiting is confirmed: the next waits its gap from now, and `secs` for what the
@@ -1989,7 +1999,7 @@ fn show_the_rest(
     }
     if confirm.is_some_and(|c| c.0) && watch.table.as_ref().is_some_and(confirms_at) {
         // The rest of this turn, and no further.
-        paced.hurried = !paced.gated;
+        paced.hurried = !paced.gated && !paced.fought;
         return;
     }
     let id = watch.id;

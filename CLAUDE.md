@@ -337,7 +337,8 @@ A game's own rules and its players' words keep their terms.
   **Each turn confirmed** (`ConfirmTurns`, *Game Options*' row, `confirm_turns` in `config.toml`,
   off when nothing is kept): another seat's banner holds until its turn is over, then has a button
   (`OkButton`, `end_turn`, `on_ok`), and `Paced::looked` keeps the next move back until it is
-  clicked. `Watcher`, `Fade`, `alpha`, `glance`, `dwell` and `turn_of` have no Bevy systems in
+  clicked. A phase's banner has the button as soon as it is there, and so has the card of a battle
+  that is over (`battle::Reads`, `Paced::fought`). `Watcher`, `Fade`, `alpha`, `glance`, `dwell` and `turn_of` have no Bevy systems in
   them.
   `BannersOn` (*Settings*' row, `banners` in `config.toml`; on in a scripted run). In a headset,
   a panel of its own over the table (`vr_panels.rs`).
@@ -360,7 +361,8 @@ A game's own rules and its players' words keep their terms.
   shown this instant. **Whoever would ask the player something or tell them something waits for
   it** (`Waits`): the banners, what a choice is spread as (`slates.rs`, `wheels.rs`,
   `action_tray.rs`), the action panel and its plaque. What the log tells under a heading waits only
-  while something moves (`banner_waits`). A new scene on the table, or a new thing
+  while something moves (`banner_waits`). A battle that is over is something shown until its card
+  and dice are off the table, which they are once read, without another move (`Follow::leave`). A new scene on the table, or a new thing
   laid over it, is told of here. `of`, which decides, has no Bevy in it.
 - `src/quick_row.rs`: a row of small buttons under the status board while it shows: the map's
   layers (`board::MapLayers`; the button brings out one for each label, with the look's `icon` for

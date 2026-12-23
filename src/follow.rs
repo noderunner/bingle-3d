@@ -494,6 +494,8 @@ fn follow(
             mine: table.to_play() && own_turn,
             // Nor before what rises has woken.
             unconfirmed: paced.as_ref().is_some_and(|p| !p.confirmed())
+                // Nor from a battle before it is read and off the table.
+                || waits.now().plays
                 || scenes.iter().any(crate::sea::Rising::sleeps),
             // A battle that asks the player something is what they are asked about.
             held: paced.as_ref().is_some_and(|p| p.held()) || waits.now().banners_wait(),
