@@ -176,13 +176,16 @@ pub struct Umbra {
     pub rim: Vec4,
 }
 
-macro_rules! umbra_material {
-    ($(#[$said:meta])* $name:ident, $vertex:expr, $shader:expr, $bias:expr, $face:expr, $solid:expr) => {
+/// A material of a scene's own shader, told `$told` in its field `$field` and given the shared noise:
+/// whether the shader has a vertex stage of its own, where it is, its place in the order they are
+/// drawn in, the faces not drawn, and whether it is written into the depth buffer.
+macro_rules! scene_material {
+    ($(#[$said:meta])* $name:ident, $field:ident: $told:ty, $vertex:expr, $shader:expr, $bias:expr, $face:expr, $solid:expr) => {
         $(#[$said])*
         #[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
         pub struct $name {
             #[uniform(0)]
-            pub umbra: Umbra,
+            pub $field: $told,
             #[texture(1, dimension = "3d")]
             #[sampler(2)]
             pub noise: Handle<Image>,
@@ -233,46 +236,53 @@ macro_rules! umbra_material {
     };
 }
 
-umbra_material!(
+pub(crate) use scene_material;
+
+scene_material!(
     /// The dark round the board's, drawn on walls seen from within alone.
     VeilMaterial,
+    umbra: Umbra,
     false,
     VEIL_SHADER,
     2.0,
     Some(Face::Back),
     false
 );
-umbra_material!(
+scene_material!(
     /// The dark on the board's, and the pool's.
     PoolMaterial,
+    umbra: Umbra,
     false,
     POOL_SHADER,
     3.0,
     None,
     false
 );
-umbra_material!(
+scene_material!(
     /// The arms': solid, so drawn first of them all and into the depth buffer, whichever of its
     /// tubes lies before the others.
     ArmsMaterial,
+    umbra: Umbra,
     true,
     ARMS_SHADER,
     1.0,
     Some(Face::Back),
     true
 );
-umbra_material!(
+scene_material!(
     /// The eyes'.
     EyesMaterial,
+    umbra: Umbra,
     true,
     EYES_SHADER,
     4.0,
     None,
     false
 );
-umbra_material!(
+scene_material!(
     /// The smoke's, the motes' and the embers'.
     MotesMaterial,
+    umbra: Umbra,
     true,
     MOTES_SHADER,
     5.0,
@@ -337,12 +347,22 @@ const SHELLS: u32 = 8;
 /// How many points there are round each.
 const ROUND: u32 = 72;
 
+/// How far the box over the board (`middle` and `half`, from what awakens) reaches that way.
+pub fn edge(middle: Vec2, half: Vec2, way: Vec2) -> f32 {
+    let ends = (middle + way.signum() * half) / way;
+    [(way.x, ends.x), (way.y, ends.y)]
+        .into_iter()
+        .filter(|(along, _)| along.abs() > 1e-3)
+        .map(|(_, end)| end.abs())
+        .fold(f32::MAX, f32::min)
+}
+
 /// The dark round the board: the far wall, then shells of smoke nearer and nearer to the foot of
 /// what awakens, each a wall round it as the box over the board is shaped (`middle` and `half`,
 /// x and z from that foot), scaled down to it; so that what stands behind it is lost, the more the
 /// farther off. Drawn in this order, farthest first. Its second texture coordinates are which wall
 /// this is (0 the farthest, to 1) and how far up it.
-fn walls(middle: Vec2, half: Vec2, high: f32) -> Mesh {
+pub fn walls(middle: Vec2, half: Vec2, high: f32) -> Mesh {
     let (mut at, mut lies, mut which, mut indices) = (vec![], vec![], vec![], vec![]);
     for shell in 0..=SHELLS {
         let f = shell as f32 / SHELLS as f32;
@@ -350,12 +370,7 @@ fn walls(middle: Vec2, half: Vec2, high: f32) -> Mesh {
         let first = at.len() as u32;
         for i in 0..=ROUND {
             let way = Vec2::from_angle(TAU * i as f32 / ROUND as f32);
-            let ends = (middle + way.signum() * half) / way;
-            let edge = [(way.x, ends.x), (way.y, ends.y)]
-                .into_iter()
-                .filter(|(along, _)| along.abs() > 1e-3)
-                .map(|(_, end)| end.abs())
-                .fold(f32::MAX, f32::min);
+            let edge = edge(middle, half, way);
             for up in [0.0, 1.0] {
                 let p = way * edge * size;
                 at.push([p.x, up * high, p.y]);
@@ -434,7 +449,7 @@ struct Makers<'w> {
 }
 
 /// The way from a place on the board to whoever looks at it, level.
-fn toward(camera: Option<&GlobalTransform>, foot: Vec3) -> Vec2 {
+pub fn toward(camera: Option<&GlobalTransform>, foot: Vec3) -> Vec2 {
     camera
         .map(|c| (c.translation() - foot).xz())
         .and_then(|d| d.try_normalize())

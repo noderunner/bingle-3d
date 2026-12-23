@@ -385,6 +385,10 @@ fn files_of<'a>(watch: &WatchStatus, appearances: &'a Appearances) -> Vec<&'a st
         .into_iter()
         .flat_map(|l| l.pieces.values())
         .filter_map(|p| p.umbra.as_ref());
+    let mires = look
+        .into_iter()
+        .flat_map(|l| l.pieces.values())
+        .filter_map(|p| p.mire.as_ref());
     let areas = look.and_then(|l| l.board.areas.as_ref());
     let ice = areas.and_then(|a| a.ice.as_ref());
     let pit = areas.and_then(|a| a.pit.as_ref());
@@ -396,6 +400,7 @@ fn files_of<'a>(watch: &WatchStatus, appearances: &'a Appearances) -> Vec<&'a st
         .chain(snows.flat_map(|s| s.sounds.files().map(String::as_str)))
         .chain(bound.flat_map(|s| s.sounds.files().map(String::as_str)))
         .chain(darks.flat_map(|s| s.sounds.files().map(String::as_str)))
+        .chain(mires.flat_map(|s| s.sounds.files().map(String::as_str)))
         .chain(ice.and_then(|i| i.sound.as_deref()))
         .chain(pit.and_then(|p| p.sound.as_deref()))
         .collect()
