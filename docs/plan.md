@@ -3813,6 +3813,23 @@ looked like painted board. The shader is made again (`src/waves/waves.wesl`), an
   player confirms the others' turns, and comes once for each time the table is opened, a game
   opened after its end too.
 
+### A piece awakens out of the dark (2026-12-22)
+
+Asked for by the maintainer. Look format 74.
+
+- **A piece may awaken out of the dark** (`[pieces.<id>] umbra`, `umbra.rs`), by the actions its
+  `rises` names, as others do out of a sea, a blizzard or a glacier. **What is seen, in 11.3 s**: the
+  room's light goes down, and shadow creeps in over the board from its edges in fingers, drinking
+  the light; pale eyes open in the dark round it, a pair at a time, and look about; a black pool
+  opens where the piece will stand, arms of shadow stand up round it, and it is drawn up among them
+  (3.2 to 5.7 s) with a cold light behind it. All the eyes shut; and a great burning eye of three
+  lobes opens behind it (6.1 s), a wave of fire goes out over the board, the piece throws its arms
+  wide, and every eye opens again, alight. The great eye sinks into the piece's own (8.5 s) and
+  goes out in it, and the dark is drawn down into the pool, turning (from 8.9 s). The next move
+  waits for most of that.
+- **Where the piece's own eye is, its light and its sounds are the look's** (`eye`, in the model's
+  metres; `fire`, `rim`; `sounds = { gathers, rises, wakes, drains }`).
+
 ### After that
 
 - The rest of a game: clocks, undo and take-back requests, draw offers, replay by itself and analysis;
@@ -4221,3 +4238,13 @@ Proposed 2026-12-20, for the maintainer to settle (issue #132, and a build after
     thrown and sink, and be tested for all of that. They are painted by where they lay in the ice
     as it grew, so the paint goes on from block to block and stays with one that is thrown. The
     light in the cracks comes up a step with each and dies away once: nothing flashes (tested).
+
+27. **A piece may awaken out of the dark** (`umbra`, format 74, `umbra.rs`), the fourth of
+    `sea::Rising`'s elements. The dark round the board is a far wall and eight shells of smoke
+    inside it, each drawn only from within: one box of dark, tried first, hid the room and left
+    whatever stands on the board as clear as before, and the piece did not stand out. The arms are
+    one mesh of tubes that its vertex shader bends, so a hundred cost one draw; they write depth, or
+    an arm behind showed through one before it. The great eye is placed from where the camera is, so
+    it is behind the piece for whoever looks. It opens in half a second, once, and only wavers after:
+    nothing flashes (tested). At 2560 × 1440 the scene kept to the 60 frames a second it was held to,
+    on the maintainer's desktop.

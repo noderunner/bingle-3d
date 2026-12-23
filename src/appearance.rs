@@ -403,7 +403,8 @@ use crate::net::api::SeatDef;
 ///   client that reads only 71 would refuse the keys, and a track without one.
 /// - 73: `[banner.end]` and a banner scene's `title` (2026-12-22): a client that reads only 72
 ///   would refuse the keys.
-pub const FORMAT: u32 = 73;
+/// - 74: a piece's `umbra` (2026-12-22): a client that reads only 73 would refuse the key.
+pub const FORMAT: u32 = 74;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -2739,7 +2740,7 @@ pub struct StatusHistory {
     pub again: Option<String>,
     pub stop: Option<String>,
     /// (format 71) The button on a row whose move put a piece on the board in a scene of its own
-    /// (a sea, a blizzard, the ice), which plays it again; and the one on a row whose words are
+    /// (a sea, a blizzard, the ice, the dark), which plays it again; and the one on a row whose words are
     /// longer than it shows, which shows all of them.
     pub replay: Option<String>,
     pub whole: Option<String>,
@@ -3568,6 +3569,74 @@ fn icebound_problems(piece: &PieceLook) -> Vec<String> {
     out
 }
 
+/// The dark a piece awakens out of (`PieceLook::umbra`, `umbra.rs`).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UmbraLook {
+    /// Where the piece's own eye is on its model, in its own metres: what the great eye sinks into
+    /// at the last. Halfway up it and more without.
+    pub eye: Option<[f32; 3]>,
+    /// The great eye's fire, sRGB as a material's `tint`; the client's own (an orange) without.
+    pub fire: Option<[f32; 3]>,
+    /// The light along the edges of the shadow, and on the piece before the eye opens; the
+    /// client's own (a cold violet blue) without.
+    pub rim: Option<[f32; 3]>,
+    #[serde(default)]
+    pub sounds: UmbraSounds,
+}
+
+/// The sounds of a piece awakening out of the dark, each a file of the client's: as the dark
+/// gathers, as the piece is drawn up out of it, as the great eye opens, and as the dark drains
+/// away. One not given is silent.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UmbraSounds {
+    pub gathers: Option<String>,
+    pub rises: Option<String>,
+    pub wakes: Option<String>,
+    pub drains: Option<String>,
+}
+
+impl UmbraSounds {
+    /// The files it names.
+    pub fn files(&self) -> impl Iterator<Item = &String> {
+        [&self.gathers, &self.rises, &self.wakes, &self.drains]
+            .into_iter()
+            .flatten()
+    }
+}
+
+/// What is wrong with the dark a piece awakens out of, if its look gives it any.
+fn umbra_problems(piece: &PieceLook) -> Vec<String> {
+    let Some(look) = &piece.umbra else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    if piece.rises.is_empty() {
+        out.push("an umbra, but no action it rises by".to_string());
+    }
+    if piece.sea.is_some() || piece.blizzard.is_some() || piece.icebound.is_some() {
+        out.push(
+            "an umbra, and a sea, a blizzard or the ice: it awakens in one of them".to_string(),
+        );
+    }
+    if look
+        .eye
+        .is_some_and(|e| e.iter().any(|v| !v.is_finite() || v.abs() > 0.5))
+    {
+        out.push("umbra: the eye is not on the model".to_string());
+    }
+    for (what, color) in [("fire", look.fire), ("rim", look.rim)] {
+        if color.is_some_and(|c| c.iter().any(|v| !(0.0..=1.0).contains(v))) {
+            out.push(format!("umbra: {what} is three numbers from 0 to 1"));
+        }
+    }
+    for file in look.sounds.files().filter(|f| !assets::exists(f)) {
+        out.push(format!("umbra: no sound {file}"));
+    }
+    out
+}
+
 /// The piece of a position that stands on the piece a badge there is drawn as (whoever holds
 /// the structure), and not among the position's others: which one is the game's to say, in
 /// its view.
@@ -4281,6 +4350,15 @@ pub struct PieceLook {
     /// thaws = <file> } }`, all of it to be left out. Its `rises` clip begins as the ice bursts.
     /// As with a sea, not for a player whose pieces are still.
     pub icebound: Option<IceboundLook>,
+    /// (format 74) It awakens out of the dark (`umbra.rs`), in place of the portal and of the
+    /// others: shadow creeps in over the board, eyes open in it, and the piece is drawn up out of a
+    /// black pool among arms of it before a great burning eye of three lobes opens behind it, which
+    /// sinks into the piece's own as the dark drains away: `{ eye = [x, y, z], fire = [r, g, b],
+    /// rim = [r, g, b], sounds = { gathers = <file>, rises = <file>, wakes = <file>,
+    /// drains = <file> } }`, all of it to be left out. Its `rises` clip begins as it is drawn up
+    /// (`umbra::RISE` seconds of it), and the eye opens `umbra::WAKES` - `umbra::RISE_AT` in. As
+    /// with a sea, not for a player whose pieces are still.
+    pub umbra: Option<UmbraLook>,
     /// A dark line round it, as a comic or a cel inks one, drawn by the client (`outline.rs`):
     /// `{ width = <metres>, color = [r, g, b] }`, the width at the model's own size (so a piece
     /// drawn larger has a line in proportion), above 0 and at most 5 mm, the color sRGB as a
@@ -4307,6 +4385,14 @@ impl PieceLook {
             Some(size) if size.is_finite() => size.clamp(*SIZES.start(), *SIZES.end()),
             _ => 1.0,
         }
+    }
+
+    /// Where its eyes are on its model, in its own metres, for the scene it awakens in: a
+    /// blizzard they burn in, or the dark whose great eye sinks into one.
+    pub fn eyes(&self) -> Vec<Vec3> {
+        let snow = self.blizzard.iter().flat_map(|b| b.eyes.iter());
+        let dark = self.umbra.iter().flat_map(|u| u.eye.iter());
+        snow.chain(dark).map(|e| Vec3::from_array(*e)).collect()
     }
 }
 
@@ -4703,6 +4789,14 @@ impl Appearance {
                         .flatten(),
                 );
             }
+            if let Some(umbra) = &mut piece.umbra {
+                let s = &mut umbra.sounds;
+                out.extend(
+                    [&mut s.gathers, &mut s.rises, &mut s.wakes, &mut s.drains]
+                        .into_iter()
+                        .flatten(),
+                );
+            }
             if let Some(sea) = &mut piece.sea {
                 let s = &mut sea.sounds;
                 out.extend(
@@ -4895,6 +4989,7 @@ impl Appearance {
                     .chain(sea_problems(piece))
                     .chain(blizzard_problems(piece))
                     .chain(icebound_problems(piece))
+                    .chain(umbra_problems(piece))
                     .map(|p| format!("piece {id}: {p}")),
             );
         }
@@ -7506,6 +7601,48 @@ mod tests {
                 "piece beast: icebound, and a sea or a blizzard: it awakens in one of them",
                 "piece beast: icebound: glow is three numbers from 0 to 1",
                 "piece beast: icebound: no sound sounds/none.ogg",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_piece_may_awaken_out_of_the_dark() {
+        let with = |rest: &str| {
+            Appearance::parse(&format!(
+                "games = [\"g\"]\n[pieces.beast]\nmodel = \"models/chess/rook.glb\"\n{rest}"
+            ))
+        };
+        let mut whole = with(
+            "rises = [\"call\"]\numbra = { eye = [0.0, 0.05, 0.01], fire = [1.0, 0.4, 0.1], \
+             rim = [0.3, 0.3, 0.9], sounds = { gathers = \"sounds/cheer.ogg\", \
+             rises = \"sounds/thump.ogg\", wakes = \"sounds/cheer.ogg\", \
+             drains = \"sounds/thump.ogg\" } }",
+        )
+        .unwrap();
+        assert!(whole.problems().is_empty(), "{:?}", whole.problems());
+        assert_eq!(whole.pieces["beast"].eyes(), [Vec3::new(0.0, 0.05, 0.01)]);
+        assert_eq!(
+            whole
+                .files_mut()
+                .iter()
+                .filter(|f| f.starts_with("sounds/"))
+                .count(),
+            4
+        );
+        assert_eq!(
+            with(
+                "icebound = {}\numbra = { eye = [0.0, 3.0, 0.0], rim = [2.0, 0.0, 0.0], \
+                 sounds = { drains = \"sounds/none.ogg\" } }"
+            )
+            .unwrap()
+            .problems(),
+            [
+                "piece beast: icebound, but no action it rises by",
+                "piece beast: an umbra, but no action it rises by",
+                "piece beast: an umbra, and a sea, a blizzard or the ice: it awakens in one of them",
+                "piece beast: umbra: the eye is not on the model",
+                "piece beast: umbra: rim is three numbers from 0 to 1",
+                "piece beast: umbra: no sound sounds/none.ogg",
             ]
         );
     }

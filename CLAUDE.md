@@ -1327,6 +1327,16 @@ A game's own rules and its players' words keep their terms.
   cracked, thrown off or sunk. Two shaders of ours: `src/icebound/floe.wesl` paints the ice, opaque
   and in the depth prepass (out of it, it would take what lies behind it for its own surface), and
   `src/icebound/frost.wesl` the mist and the flakes. Nothing in it flashes (tested).
+- `src/umbra.rs`: a piece that is drawn up out of the dark as it is awakened (a piece's `umbra`,
+  format 74), another of `Rising`'s elements. `Gloom::at` says how strong each part of it is at a
+  moment and `great_eye` where the great eye is and how large; neither has Bevy systems in it. Every
+  part is a mesh spawned as the scene starts and moved by its shader from one uniform (`Umbra`):
+  `src/umbra/veil.wesl` the dark round the board (a far wall and shells of smoke within it, seen from
+  inside alone, so none is ever before the piece), `pool.wesl` the shadow that creeps over the board
+  and the pool, `arms.wesl` the arms (tubes, opaque and depth-written, whose curve is worked out in
+  the vertex shader), `eyes.wesl` the eyes that watch and the great one, `motes.wesl` smoke, motes and
+  embers. They are drawn in that order by their depth bias. What is behind the piece is behind it
+  from where the camera is (`toward`), whoever looks from wherever. Nothing in it flashes (tested).
 - `src/rig.rs`: a piece with a skeleton (`clips` in a look; the model's contract is
   `assets-src/README.md`, *A rigged piece*). **Built by hand, not by spawning the file's
   scene**: a kind is registered by its mesh (`Rigs::register`, in `board::Tools::piece_kit`),
