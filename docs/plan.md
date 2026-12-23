@@ -3436,6 +3436,16 @@ what the rulebook has settled about it, and so on. It had listed the seat's deta
   creeping in from its rim as it comes. Which areas are iced over is the server's; how ice looks
   is the client's (`ice.rs`, a shader of ours). A printed glyph that says the same is a layer of
   the look's like any other, so a player may hide it and go by the ice alone.
+- **Areas that burn away** (2026-12-23, asked for by the maintainer: "a special shader effect" for
+  spaces a map loses for good): the look says the view's badge of an area that is gone and how deep
+  the pit it leaves is (`[board.areas.pit]`, format 75). Under the badge the area is a hole burnt
+  through the board, seen into from wherever the camera is: broken rock cracked with fire down its
+  sides, molten where they end, pieces of the crust hanging in it, sparks rising, and far below a
+  slow cloud of embers and stars. Nothing is cut out of the board: a sheet over the area follows
+  each line of sight down through the pit (`pit.rs`, `pit.wesl`), from how far each point of the
+  area lies from its outline, as the ice's does. As the badge comes, the pit opens from the area's
+  middle in three seconds, the ground blackening and cracking ahead of its edge, with the look's
+  sound; its fire then cools to a glow. A piece the badge has (`[badges]`) stands at its mouth.
 - **Not done**: a search over the codex; the codex anywhere but on a seat's card or that line (the action panel's
   card of words could lead to a page); a game without a status board, whose panel keeps its plain
   card; a headset, where the card is with the board on the screen across the table, unseen during
@@ -4248,3 +4258,13 @@ Proposed 2026-12-20, for the maintainer to settle (issue #132, and a build after
     it is behind the piece for whoever looks. It opens in half a second, once, and only wavers after:
     nothing flashes (tested). At 2560 × 1440 the scene kept to the 60 frames a second it was held to,
     on the maintainer's desktop.
+
+28. **An area may burn away** (`[board.areas.pit]`, format 75, `pit.rs`). The pit is a sheet over
+    the area and a shader that follows the line of sight down through it, not a hole cut in the
+    board and a model under it: the board is one picture with a table under it, an area's outline
+    is any polygon, and what is under the table would have had to be hidden from every side. The
+    walls are found in 26 steps by how far a point lies from the outline, which the ice's picture
+    of that already says, so a pit costs its own pixels and nothing where there is none; each eye
+    of a headset looks into it from its own place. At 1920 × 1080 with three pits and a board of
+    pieces the client kept to 60 frames a second in a debug build, on the maintainer's desktop.
+    Its light opens with it and dies down once: nothing flashes (tested).

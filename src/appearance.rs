@@ -404,7 +404,8 @@ use crate::net::api::SeatDef;
 /// - 73: `[banner.end]` and a banner scene's `title` (2026-12-22): a client that reads only 72
 ///   would refuse the keys.
 /// - 74: a piece's `umbra` (2026-12-22): a client that reads only 73 would refuse the key.
-pub const FORMAT: u32 = 74;
+/// - 75: a picture board's `pit` (2026-12-23): a client that reads only 74 would refuse the key.
+pub const FORMAT: u32 = 75;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -4026,6 +4027,9 @@ pub struct AreasLook {
     /// Areas that ice over (`ice.rs`, format 54): frost along the inside of the edges of those
     /// where the ice may come, and the whole of one the view marks iced over.
     pub ice: Option<AreaIce>,
+    /// Areas that burn away (`pit.rs`, format 75): each the view marks so is a pit eaten through
+    /// the board, seen into, its edge charred.
+    pub pit: Option<AreaPit>,
 }
 
 /// Where a picture board's areas ice over (`AreasLook::ice`). Which areas are iced over is the
@@ -4054,6 +4058,35 @@ impl AreaIce {
         self.rim.map_or(RIM, |r| r * scale)
     }
 }
+
+/// Where a picture board's areas burn away (`AreasLook::pit`). Which have is the server's (a
+/// badge of the view's); how that looks is this client's (Bingle's ADR 0124).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AreaPit {
+    /// The view's badge of an area burnt away: a pit opens from its middle to its rim as it
+    /// comes, and is there while the view marks it.
+    pub badge: String,
+    /// How deep the pit is to where its walls end, in the canvas's units: [`PIT`] metres as the
+    /// picture lies where it does not say, and within [`PITS`].
+    pub deep: Option<f32>,
+    /// What is heard as a move burns an area away; silent without.
+    pub sound: Option<String>,
+}
+
+impl AreaPit {
+    /// How deep the pit is, in metres on the table, for a picture `scale` metres to a unit of
+    /// its canvas: what the look says, else [`PIT`].
+    pub fn deep_metres(&self, scale: f32) -> f32 {
+        self.deep.map_or(PIT, |d| d * scale)
+    }
+}
+
+/// How deep a pit is where the look does not say, and how deep it may be, in metres on the
+/// table (`AreaPit::deep`): enough to see into, and not so much that its walls hide the rest
+/// from wherever a player sits.
+pub const PIT: f32 = 0.055;
+pub const PITS: std::ops::RangeInclusive<f32> = 0.01..=0.2;
 
 /// How far in from an area's outline its frost reaches where the look does not say, and the
 /// most it may, in metres on the table (`AreaIce::rim`): a rim, not the area.
@@ -4548,6 +4581,9 @@ fn areas_problems(board: &BoardLook, materials: &BTreeMap<String, MaterialSpec>)
     if let Some(ice) = &areas.ice {
         out.extend(ice_problems(ice, areas));
     }
+    if let Some(pit) = &areas.pit {
+        out.extend(pit_problems(pit, areas));
+    }
     let [wide, deep] = areas.size;
     let [across, down] = areas.canvas;
     let sized = AREA_SIZES.contains(&wide) && AREA_SIZES.contains(&deep);
@@ -4643,6 +4679,27 @@ fn ice_problems(ice: &AreaIce, areas: &AreasLook) -> Vec<String> {
                 "board: ice's rim above nothing and at most {RIM_MOST} metres as the picture lies"
             ));
         }
+    }
+    out
+}
+
+/// What is wrong with how a picture board's areas burn away: a badge, a sound there is, and a
+/// pit of a depth.
+fn pit_problems(pit: &AreaPit, areas: &AreasLook) -> Vec<String> {
+    let mut out = Vec::new();
+    if pit.badge.trim().is_empty() {
+        out.push("board: a pit with no badge".into());
+    }
+    if let Some(file) = pit.sound.as_ref().filter(|f| !assets::exists(f)) {
+        out.push(format!("board: a pit: no sound {file}"));
+    }
+    let metres = pit.deep_metres(areas.size[0] / areas.canvas[0]);
+    if !PITS.contains(&metres) {
+        out.push(format!(
+            "board: a pit from {} to {} metres deep as the picture lies",
+            PITS.start(),
+            PITS.end()
+        ));
     }
     out
 }
@@ -4869,6 +4926,7 @@ impl Appearance {
         if let Some(areas) = &mut self.board.areas {
             out.extend(areas.layers.iter_mut().filter_map(|l| l.icon.as_mut()));
             out.extend(areas.ice.as_mut().and_then(|i| i.sound.as_mut()));
+            out.extend(areas.pit.as_mut().and_then(|p| p.sound.as_mut()));
         }
         for m in self.materials.values_mut() {
             out.extend(
@@ -5825,6 +5883,50 @@ mod tests {
             ))
             .is_err()
         );
+    }
+
+    #[test]
+    fn a_picture_boards_areas_may_burn_away_by_a_badge_of_the_view() {
+        let unsaid = Appearance::parse(crate::areas::MADE_UP).unwrap();
+        assert_eq!(unsaid.board.areas().unwrap().pit, None);
+        let burnt = |said: &str| {
+            Appearance::parse(&crate::areas::MADE_UP.replace(
+                "[board.areas.at.hook]",
+                &format!("[board.areas.pit]\n{said}\n\n[board.areas.at.hook]"),
+            ))
+        };
+        let look = burnt("badge = \"burnt\"").unwrap();
+        assert!(look.problems().is_empty(), "{:?}", look.problems());
+        // The made-up picture lies 0.8 m across a canvas 8 wide: 0.1 m to a unit.
+        let pit = look.board.areas().unwrap().pit.clone().unwrap();
+        assert_eq!((pit.badge.as_str(), pit.deep_metres(0.1)), ("burnt", PIT));
+        let deeper = burnt("badge = \"burnt\"\ndeep = 0.8").unwrap();
+        assert!(deeper.problems().is_empty(), "{:?}", deeper.problems());
+        let pit = deeper.board.areas().unwrap().pit.clone().unwrap();
+        assert!((pit.deep_metres(0.1) - 0.08).abs() < 1e-7);
+        // It may be heard as it opens: a file of the client's, fetched as every other is.
+        let mut heard = burnt("badge = \"burnt\"\nsound = \"sounds/none.ogg\"").unwrap();
+        assert_eq!(heard.problems(), ["board: a pit: no sound sounds/none.ogg"]);
+        assert!(heard.files_mut().iter().any(|f| *f == "sounds/none.ogg"));
+        assert_eq!(
+            burnt("badge = \" \"").unwrap().problems(),
+            ["board: a pit with no badge"]
+        );
+        for wrong in ["0", "-0.5", "0.05", "2.1", "nan"] {
+            assert_eq!(
+                burnt(&format!("badge = \"burnt\"\ndeep = {wrong}"))
+                    .unwrap()
+                    .problems(),
+                [format!(
+                    "board: a pit from {} to {} metres deep as the picture lies",
+                    PITS.start(),
+                    PITS.end()
+                )],
+                "{wrong}"
+            );
+        }
+        // A key it has not is refused, as anywhere in the file.
+        assert!(burnt("badge = \"burnt\"\ncolor = \"red\"").is_err());
     }
 
     #[test]

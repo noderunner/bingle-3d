@@ -90,6 +90,7 @@ mod panel_grip;
 mod patience;
 mod picks;
 mod piece_words;
+mod pit;
 mod play;
 mod pools;
 mod portal;
@@ -468,6 +469,7 @@ fn main() -> AppExit {
                     limbs::LimbsPlugin,
                     pools::PoolsPlugin,
                     ice::IcePlugin,
+                    pit::PitPlugin,
                 ),
                 rig::RigPlugin,
                 (
