@@ -260,6 +260,9 @@
 //!   on another chooses that instead. `post`: what the name of a piece that stands on a badge
 //!   starts with, where the selections tell it from the others of its kind there; `of`: the
 //!   view's key that says whose pieces they are where they are not the seat's own (a color).
+//! - `action_panel.unseen` (format 78): the selections (by `action`) that put a piece down which
+//!   is seen only once the move is played (one that arrives with a scene of its own): nothing
+//!   stands see-through where it would go.
 //! - `battle`: a battle the view describes, shown while it is fought (`battle.rs`): the
 //!   view's battle (`view`), the card's heading (`title`), the battle's `parts` in order and
 //!   how each is said, the part the dice are rolled in (`roll`), what a die's `faces` mean,
@@ -408,7 +411,9 @@ use crate::net::api::SeatDef;
 /// - 76: a piece's `mire` (2026-12-23): a client that reads only 75 would refuse the key.
 /// - 77: a piece's `masque` and `abyss` (2026-12-23): a client that reads only 76 would refuse the
 ///   keys.
-pub const FORMAT: u32 = 77;
+/// - 78: `[action_panel] unseen`, and a tallies pile's `turned` and `sum` (2026-12-23): a client
+///   that reads only 77 would refuse the keys.
+pub const FORMAT: u32 = 78;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -1014,6 +1019,12 @@ pub struct StacksLook {
     /// its id in `pieces`. One whose worth is not named is shown as it lies face down.
     #[serde(default)]
     pub faces: BTreeMap<String, String>,
+    /// (format 78) What each of `shown` is said to be when looked at ("Counted already"): "Face
+    /// up", beside others that are not, without.
+    pub turned: Option<String>,
+    /// (format 78) What is said of what those of `values` are worth together, in the heading of
+    /// a look at them, `{}` the number ("{} still to count"). Nothing without.
+    pub sum: Option<String>,
 }
 
 /// How large a number of a tally is when its look does not say, and what a look may say
@@ -1507,6 +1518,11 @@ pub struct ActionPanelLook {
     pub offer: Option<OfferLook>,
     /// (format 59) A piece the seat must give up, chosen on the board.
     pub gives: Option<GivesLook>,
+    /// (format 78) The selections that put a piece down which is seen only once the move is
+    /// played, by a selection's `action`: nothing stands see-through where it would go, neither
+    /// under the pointer nor once it is chosen.
+    #[serde(default)]
+    pub unseen: Vec<String>,
     /// The selections that move one of the seat's own pieces from where it stands to another
     /// position, by a selection's `action`: once the panel's icon for them is chosen, or while
     /// the move goes on after one, each piece one may move glows, and a click on it picks it up

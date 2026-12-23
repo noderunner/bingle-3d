@@ -160,7 +160,6 @@ mod warm;
 mod waves;
 mod wheels;
 mod wood_choice;
-#[cfg_attr(not(feature = "vr"), allow(dead_code))]
 mod words_card;
 mod world_panel;
 

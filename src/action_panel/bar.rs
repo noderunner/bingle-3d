@@ -1821,7 +1821,9 @@ pub(super) fn place_ledge(
     let widths: Vec<f32> = tiles
         .iter()
         .filter(|(t, .., stays)| t.row && *stays)
-        .map(|(_, _, laid, _)| laid.size().x * inverse)
+        // Not `size`: what a tile is rounded to follows from where the ledge stands, and where it
+        // stands from this, so the row would shift to and fro by a pixel at every frame.
+        .map(|(_, _, laid, _)| laid.unrounded_size().x * inverse)
         .collect();
     // Before they are laid out they have no width.
     if !widths.is_empty() && widths.iter().all(|w| *w > 0.0) {
@@ -1837,11 +1839,11 @@ pub(super) fn place_ledge(
             node.width = want;
         }
     }
-    let frame_left = frame_at.translation.x - frame.size().x / 2.0;
+    let frame_left = frame_at.translation.x - frame.unrounded_size().x / 2.0;
     let left = ledge_left(
         (tile_at.translation.x - frame_left) * inverse,
-        ledge.size().x * inverse,
-        frame.size().x * inverse,
+        ledge.unrounded_size().x * inverse,
+        frame.unrounded_size().x * inverse,
     );
     let want = px(left.round());
     if node.left != want {
