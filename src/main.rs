@@ -137,6 +137,7 @@ mod toon;
 mod track;
 mod travel;
 mod trays;
+mod umbra;
 mod update;
 mod version;
 mod voice;
@@ -458,6 +459,7 @@ fn main() -> AppExit {
                     sea::SeaPlugin,
                     blizzard::BlizzardPlugin,
                     icebound::IceboundPlugin,
+                    umbra::UmbraPlugin,
                 ),
                 (
                     toon::ToonPlugin,

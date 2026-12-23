@@ -1,5 +1,6 @@
-//! A piece that rises out of a sea, under a storm (or awakens in a blizzard, which `blizzard.rs`
-//! draws and this module tells the time of: [`Element`]), for a piece whose look says `sea` (format 58),
+//! A piece that rises out of a sea, under a storm (or awakens in a blizzard, out of the ice or out of
+//! the dark, which `blizzard.rs`, `icebound.rs` and `umbra.rs` draw and this module tells the time of:
+//! [`Element`]), for a piece whose look says `sea` (format 58),
 //! in place of the portal the others its look says it `rises` by come out of (`portal.rs`):
 //! storm clouds gather over the board, the room darkens and rain falls; the area it is called up
 //! in floods from its middle out to its outline, and the water is wild; the piece is raised out
@@ -45,7 +46,7 @@ use bevy::render::render_resource::{
 };
 use bevy::shader::ShaderRef;
 
-use crate::appearance::{BlizzardLook, IceboundLook, SeaLook};
+use crate::appearance::{BlizzardLook, IceboundLook, SeaLook, UmbraLook};
 use crate::board::BoardOutline;
 use crate::camera::OrbitCamera;
 use crate::environment::{Chosen, Environments};
@@ -55,7 +56,7 @@ use crate::pace::Pace;
 use crate::play::Spot;
 use crate::scene::Weather;
 use crate::sounds::{Hush, Own};
-use crate::{blizzard, icebound};
+use crate::{blizzard, icebound, umbra};
 
 /// Where the shaders are loaded from: compiled in, as every file the scene uses is.
 const SEA_SHADER: &str = "shaders/sea.wesl";
@@ -234,12 +235,13 @@ fn strikes(secs: f32) -> Option<(&'static Strike, f32)> {
 // --- What ------------------------------------------------------------------------------------
 
 /// What a piece awakens in, as its look says: a sea under a storm (this module's), a blizzard
-/// (`blizzard.rs`), or a glacier it breaks out of (`icebound.rs`).
+/// (`blizzard.rs`), a glacier it breaks out of (`icebound.rs`), or the dark (`umbra.rs`).
 #[derive(Debug, Clone)]
 pub enum Element {
     Sea(SeaLook),
     Blizzard(BlizzardLook),
     Icebound(IceboundLook),
+    Umbra(UmbraLook),
 }
 
 impl Element {
@@ -249,6 +251,7 @@ impl Element {
             Element::Sea(_) => (RISE_AT, RISE),
             Element::Blizzard(_) => (blizzard::RISE_AT, blizzard::RISE),
             Element::Icebound(_) => (icebound::RISE_AT, icebound::RISE),
+            Element::Umbra(_) => (umbra::RISE_AT, umbra::RISE),
         }
     }
 
@@ -259,6 +262,7 @@ impl Element {
             Element::Sea(_) => (EBBS, HOLDS, LENGTH),
             Element::Blizzard(_) => (blizzard::CLEARS, blizzard::HOLDS, blizzard::LENGTH),
             Element::Icebound(_) => (icebound::THAWS, icebound::HOLDS, icebound::LENGTH),
+            Element::Umbra(_) => (umbra::DRAINS, umbra::HOLDS, umbra::LENGTH),
         }
     }
 
@@ -287,11 +291,20 @@ impl Element {
                 out.push((icebound::THAWS, s.thaws.as_ref()));
                 out
             }
+            Element::Umbra(look) => {
+                let s = &look.sounds;
+                vec![
+                    (0.0, s.gathers.as_ref()),
+                    (umbra::RISE_AT, s.rises.as_ref()),
+                    (umbra::WAKES, s.wakes.as_ref()),
+                    (umbra::DRAINS, s.drains.as_ref()),
+                ]
+            }
         }
     }
 }
 
-/// A piece awakening, out of a sea or in a blizzard: spawned on the board's root where the piece is to stand
+/// A piece awakening, in any [`Element`]: spawned on the board's root where the piece is to stand
 /// (its `Transform`, on the surface), and gone once the storm has passed.
 #[derive(Component, Debug, Clone)]
 pub struct Rising {
@@ -302,7 +315,8 @@ pub struct Rising {
     pub reach: f32,
     pub tall: f32,
     pub element: Element,
-    /// Where its eyes are, from its foot, for a blizzard that shows them first.
+    /// Where its eyes are, from its foot, for a blizzard that shows them first, and the dark's great
+    /// eye that sinks into one.
     pub eyes: Vec<Vec3>,
     /// The moves played when it began: another cuts it short.
     pub seq: u64,
@@ -318,6 +332,7 @@ impl Element {
         let sea = look.sea.clone().map(Element::Sea);
         sea.or_else(|| look.blizzard.clone().map(Element::Blizzard))
             .or_else(|| look.icebound.clone().map(Element::Icebound))
+            .or_else(|| look.umbra.clone().map(Element::Umbra))
     }
 }
 
@@ -362,6 +377,7 @@ impl Rising {
                     Element::Sea(_) => EBBS + 0.9,
                     Element::Blizzard(_) => blizzard::PLAYS,
                     Element::Icebound(_) => icebound::PLAYS,
+                    Element::Umbra(_) => umbra::PLAYS,
                 }
     }
 
@@ -369,11 +385,13 @@ impl Rising {
     /// (`follow.rs`): low, so that what rises stands against the storm, from the side `yaw`
     /// looks from, `foot` being where it stands.
     pub fn seen_from(&self, foot: Vec3, yaw: f32) -> OrbitCamera {
-        // How far up it, and from how far off: nearer in a blizzard, for its eyes.
+        // How far up it, and from how far off: nearer in a blizzard, for its eyes, and farther in
+        // the dark, for the great one over it.
         let (up, tall, reach, least) = match self.element {
             Element::Sea(_) => (0.95, 3.1, 4.6, 0.06),
             Element::Blizzard(_) => (0.72, 2.1, 2.9, 0.05),
             Element::Icebound(_) => (0.45, 3.0, 5.2, 0.05),
+            Element::Umbra(_) => (0.90, 2.6, 3.5, 0.06),
         };
         OrbitCamera {
             focus: foot + Vec3::Y * self.tall * up,
@@ -1152,6 +1170,7 @@ fn pass(
             Element::Blizzard(_) => Some(blizzard::Snow::at(rising.secs, rising.cut).dark),
             // Dimmed, for the light in the ice, and no darker than the ice can be seen in.
             Element::Icebound(_) => Some(0.6 * icebound::Frost::at(rising.secs, rising.cut).dark),
+            Element::Umbra(_) => Some(umbra::Gloom::at(rising.secs, rising.cut).dark),
         };
         if let Some(dark) = dark {
             now.dark = now.dark.max(dark);
