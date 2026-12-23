@@ -370,7 +370,8 @@ A game's own rules and its players' words keep their terms.
   laid over it, is told of here. `of`, which decides, has no Bevy in it.
 - `src/quick_row.rs`: a row of small buttons under the status board while it shows: the map's
   layers (`board::MapLayers`; the button brings out one for each label, with the look's `icon` for
-  it, format 61, or its first letters), the camera's following (`follow::CameraFollows`) and the
+  it, format 61, or its first letters; the pieces are one where the look calls them so,
+  `[board.areas.pieces]`, format 80, and what badges put on the map stays), the camera's following (`follow::CameraFollows`) and the
   confirming of others' turns (`banners::ConfirmTurns`), turned on and off and kept as the escape
   menu does. The status board leaves it its height (`TALL`). Its icons are drawn by
   `assets-src/icons/quick.py`. `buttons` and `letters` have no Bevy systems in them.
