@@ -53,9 +53,11 @@ mod families;
 mod fences;
 mod fonts;
 mod frame_pace;
+mod free_camera;
 mod friends;
 mod front;
 mod game_panel;
+mod gamepad;
 mod global_chat;
 mod gpu_memory;
 mod graphics;
@@ -535,6 +537,8 @@ fn main() -> AppExit {
     // controllers' rays.
     if !in_headset {
         app.add_plugins(cursor::CursorPlugin);
+        // Nor has it this: its controllers move the player about by themselves (`vr.rs`).
+        app.add_plugins((free_camera::FreeCameraPlugin, gamepad::GamepadPlugin));
     }
     // The headset's HUD in the window, to look at it there (`--hud`); a headset has its own.
     if opts.hud && !in_headset {

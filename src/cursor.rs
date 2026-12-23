@@ -11,9 +11,12 @@
 //!
 //! What a click on the table would do is the table's to say: the board's (`play.rs`) and the
 //! cards' (`card_table.rs`) systems in [`Sense`] read what the pointer is over ([`Under`]) and
-//! write [`TableFeel`]. A button of the interface is pointed at here. The hand is drawn by a
-//! camera of its own into a small image, shown as the topmost node of the interface at the
-//! pointer; its pose and where it is are plain functions (`pose`, `bones`, `placed`).
+//! write [`TableFeel`]. A button of the interface is pointed at here. Where on the table a click
+//! would do something, wherever the pointer is, is said the same way when it is asked
+//! ([`Locate`], [`Located`]): a controller's pad takes the pointer there (`gamepad.rs`). The hand
+//! is drawn by a camera of its own into a small image, shown as the topmost node of the
+//! interface at the pointer; its pose and where it is are plain functions (`pose`, `bones`,
+//! `placed`).
 
 use std::f32::consts::FRAC_PI_2;
 
@@ -31,6 +34,7 @@ use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::Button;
 use bevy::window::{CursorOptions, PrimaryWindow};
 
+use crate::free_camera::FreeCamera;
 use crate::hand::{Held, PointerOnBoard, approach};
 use crate::sign_in::TakesTyping;
 
@@ -55,6 +59,7 @@ impl Plugin for SensePlugin {
             .init_resource::<PointerOnBoard>()
             .init_resource::<HoverMap>()
             .init_resource::<HandShown>()
+            .init_resource::<Located>()
             .configure_sets(Update, (Sense.after(find_under), Decide.after(Sense)))
             .add_systems(Update, (find_under, decide.in_set(Decide)));
     }
@@ -63,6 +68,25 @@ impl Plugin for SensePlugin {
 /// The systems that say what a click on the table under the pointer would do.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Sense;
+
+/// The systems that say where on the table a click would do something, each of its own module's
+/// things; run only when it is [`asked`].
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Locate;
+
+/// Where on the table a click would do something, in the world, once `asked`: what the systems
+/// in [`Locate`] add to, and whoever asked takes.
+#[derive(Resource, Debug, Default, Clone, PartialEq)]
+pub struct Located {
+    pub asked: bool,
+    pub at: Vec<Vec3>,
+}
+
+/// Whether it is asked: what each system in [`Locate`] runs under. Never in a headset, which has
+/// no such pointer to take anywhere.
+pub fn asked(located: Option<Res<Located>>) -> bool {
+    located.is_some_and(|l| l.asked)
+}
 
 /// Where the hand's pose and place are decided, once [`Sense`] has said.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
@@ -151,7 +175,11 @@ fn decide(
     buttons: Query<Has<InteractionDisabled>, With<Button>>,
     fields: Query<(), TakesTyping>,
     mut windows: Query<(&Window, &mut CursorOptions), With<PrimaryWindow>>,
-    (mut shown, none): (ResMut<HandShown>, Option<Res<NoHand>>),
+    (mut shown, none, free): (
+        ResMut<HandShown>,
+        Option<Res<NoHand>>,
+        Option<Res<FreeCamera>>,
+    ),
 ) {
     let Ok((window, mut cursor)) = windows.single_mut() else {
         return;
@@ -174,11 +202,13 @@ fn decide(
     } else {
         table.0
     };
+    // In the middle of the free camera's view, it shows only over what a click takes.
+    let resting = feel == Feel::Open && free.is_some_and(|f| f.parked);
     shown.set_if_neq(HandShown {
         feel,
         at: window
             .cursor_position()
-            .filter(|_| !holding && none.is_none()),
+            .filter(|_| !holding && !resting && none.is_none()),
     });
 }
 

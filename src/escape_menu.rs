@@ -10,8 +10,10 @@
 //! Its pages ([`Page`]):
 //! - *Settings*: fullscreen or a window and the resolution (`display.rs`), the chess clock,
 //!   banners, the move pace, the ambience and game links; and two pages of its own: *Graphics*
-//!   (the effects drawn, `graphics.rs`; in a headset, *Adjust HUD*, `vr_hud.rs`, instead) and
-//!   *Key Bindings* (what every key and gesture does, `key_bindings.rs`).
+//!   (the effects drawn, `graphics.rs`; in a headset, *Adjust HUD*, `vr_hud.rs`, instead),
+//!   *Key Bindings* (what every key and gesture does, `key_bindings.rs`) and, not in a headset,
+//!   *Controller* (what each button of a gamepad does and how its sticks feel, the player's to
+//!   change: `gamepad.rs`).
 //! - *Game Options*: in a game with reactions, when the player is asked about each of theirs
 //!   (`reactions.rs`); where the table stands (a place of the player's own, kept, or as the game's
 //!   look suggests: `environment_choice.rs`), the board's wood (`wood_choice.rs`), and the
@@ -52,8 +54,10 @@ use crate::families::plain_name;
 use crate::follow::CameraFollows;
 use crate::fonts::UiFonts;
 use crate::frame_pace::{self, FrameTime};
+use crate::free_camera::FreeCamera;
 use crate::friends::Friends;
 use crate::game_panel::SeatCards;
+use crate::gamepad::{self, Controller, Pad, Rebinding};
 use crate::graphics::{
     AmbientOcclusion, AntiAliasing, Graphics, HeadsetRun, HeldOff, Setting, Shadows,
 };
@@ -132,6 +136,8 @@ pub enum Page {
     Graphics,
     /// What the keys, the mouse and the controllers do, under *Settings*.
     KeyBindings,
+    /// What a gamepad's buttons do, under *Settings*.
+    Controller,
     GameOptions,
     Profile,
     /// The friends and a conversation, under *Profile*.
@@ -140,11 +146,12 @@ pub enum Page {
 
 impl Page {
     /// Every page, with the name `--menu` knows it by.
-    pub const NAMED: [(&'static str, Page); 7] = [
+    pub const NAMED: [(&'static str, Page); 8] = [
         ("menu", Page::Menu),
         ("settings", Page::Settings),
         ("graphics", Page::Graphics),
         ("keys", Page::KeyBindings),
+        ("controller", Page::Controller),
         ("options", Page::GameOptions),
         ("profile", Page::Profile),
         ("friends", Page::Friends),
@@ -163,7 +170,7 @@ impl Page {
         match self {
             Page::Menu => None,
             Page::Settings | Page::GameOptions | Page::Profile => Some(Page::Menu),
-            Page::Graphics | Page::KeyBindings => Some(Page::Settings),
+            Page::Graphics | Page::KeyBindings | Page::Controller => Some(Page::Settings),
             Page::Friends => Some(Page::Profile),
         }
     }
@@ -173,6 +180,7 @@ impl Page {
     pub fn width(self) -> f32 {
         match self {
             Page::KeyBindings => 1000.0,
+            Page::Controller => 860.0,
             Page::Friends => 480.0,
             Page::GameOptions => 360.0,
             _ => 320.0,
@@ -206,6 +214,10 @@ pub enum MenuAction {
     Graphics,
     /// The page of the keys and gestures.
     KeyBindings,
+    /// The page of a gamepad's buttons.
+    Controller,
+    /// Something of a gamepad: a button to choose, a stick's feel (`gamepad.rs`).
+    Gamepad(gamepad::Change),
     /// An effect, to its next value.
     Effect(Setting),
     /// The frame limit, to its next value.
@@ -489,7 +501,7 @@ fn heading(f: &UiFonts, text: &str) -> impl Bundle {
 }
 
 /// What the settings' other rows change: the frame limit, what the run holds off, the chess
-/// clock, banners, game links, the move pace and the ambience.
+/// clock, banners, game links, the move pace, the ambience and the controller.
 type Rows<'w> = (
     Option<ResMut<'w, FrameTime>>,
     Option<ResMut<'w, HeldOff>>,
@@ -498,6 +510,8 @@ type Rows<'w> = (
     Option<ResMut<'w, LinkSetting>>,
     Option<ResMut<'w, MovePace>>,
     Option<ResMut<'w, Ambience>>,
+    Option<ResMut<'w, Controller>>,
+    Option<ResMut<'w, Rebinding>>,
 );
 
 /// What leaving changes: back to the main screen, to the login screen, or out.
@@ -538,7 +552,7 @@ fn on_item(
     mut leaving: Leaving,
     display: Option<ResMut<DisplaySettings>>,
     graphics: Option<ResMut<Graphics>>,
-    (frame_time, held_off, clock, banners, links, pace, ambience): Rows,
+    (frame_time, held_off, clock, banners, links, pace, ambience, controller, rebinding): Rows,
     hud: Option<ResMut<HudAdjust>>,
     mut options: Options,
 ) {
@@ -566,6 +580,12 @@ fn on_item(
         MenuAction::Back => menu.page = menu.page.back().unwrap_or_default(),
         MenuAction::Graphics => menu.page = Page::Graphics,
         MenuAction::KeyBindings => menu.page = Page::KeyBindings,
+        MenuAction::Controller => menu.page = Page::Controller,
+        MenuAction::Gamepad(change) => {
+            if let (Some(mut controller), Some(mut rebinding)) = (controller, rebinding) {
+                gamepad::change(*change, &mut controller, &mut rebinding, &net);
+            }
+        }
         MenuAction::Effect(setting) => {
             if let Some(mut graphics) = graphics {
                 graphics.cycle(*setting);
@@ -801,7 +821,8 @@ type SeatCard<'w> = (Option<ResMut<'w, Reading>>, Option<ResMut<'w, SeatCards>>)
 
 /// Esc opens the menu, over a game or the main screen, goes back a page, and closes it from the
 /// first. A past position is left first (`net::past`), then a seat's card open beside the status
-/// board is closed, the page beside it before it, and a field that takes typing gives up the
+/// board is closed, the page beside it before it, then the free camera is left (what goes back
+/// so is what a controller's *Back* goes back from: `gamepad.rs`), and a field that takes typing gives up the
 /// keyboard before this sees the key (`escape_gives_up_field`). Not on the login screen.
 fn toggle_on_escape(
     keys: Res<ButtonInput<KeyCode>>,
@@ -809,6 +830,7 @@ fn toggle_on_escape(
     mut menu: ResMut<EscapeMenu>,
     (net, back, watch): LookingBack,
     (reading, cards): SeatCard,
+    free: Option<ResMut<FreeCamera>>,
 ) {
     if !keys.just_pressed(KeyCode::Escape) || screen.as_deref() == Some(&Screen::Login) {
         return;
@@ -822,6 +844,12 @@ fn toggle_on_escape(
     if let (false, Some(mut reading), Some(mut cards)) = (menu.open, reading, cards)
         && reading.escape(&mut cards)
     {
+        return;
+    }
+    if !menu.open
+        && let Some(mut free) = free.filter(|f| f.flies())
+    {
+        free.land();
         return;
     }
     if menu.open
@@ -895,6 +923,9 @@ struct SettingsShown<'w> {
     pace: Option<Res<'w, MovePace>>,
     ambience: Option<Res<'w, Ambience>>,
     headset: Option<Res<'w, HeadsetRun>>,
+    controller: Option<Res<'w, Controller>>,
+    rebinding: Option<Res<'w, Rebinding>>,
+    pad: Option<Res<'w, Pad>>,
 }
 
 /// What *Game Options* and *Profile* show.
@@ -933,6 +964,8 @@ impl SettingsShown<'_> {
             || changed(&self.pace)
             || changed(&self.ambience)
             || changed(&self.headset)
+            || changed(&self.controller)
+            || changed(&self.rebinding)
     }
 }
 
@@ -1095,6 +1128,15 @@ fn show(
                     bindings_column(columns, f, controllers.into_iter().chain(first));
                     bindings_column(columns, f, second.iter());
                 });
+            });
+        }
+        Page::Controller => {
+            let bound = settings.controller.as_deref().cloned().unwrap_or_default();
+            let rebinding = settings.rebinding.as_deref().cloned().unwrap_or_default();
+            let family = settings.pad.as_deref().and_then(|p| p.family);
+            list.with_children(|list| {
+                title(list, "Controller");
+                controller_rows(list, f, &bound, &rebinding, family);
             });
         }
         Page::Settings => {
@@ -1632,6 +1674,191 @@ fn settings(
         list.spawn(item(f, "Adjust HUD", MenuAction::AdjustHud));
     }
     list.spawn(item(f, "Key Bindings", MenuAction::KeyBindings));
+    // A headset's controllers are the runtime's to give out.
+    if flat {
+        list.spawn(item(f, "Controller", MenuAction::Controller));
+    }
+}
+
+/// The line over the *Controller* page's rows. There is always one: a line that came and went
+/// would move the rows from under the pointer, which the directional pad leaves on one of them.
+fn controller_says(rebinding: &Rebinding) -> (Color, String) {
+    match (rebinding.action, rebinding.refused) {
+        (Some(action), _) => (
+            colors::TEXT,
+            format!(
+                "{}: press its button, or the directional pad to leave it.",
+                action.does()
+            ),
+        ),
+        (None, Some(gamepad::Needed(action))) => (
+            colors::WARN,
+            format!(
+                "That button is needed for \u{201c}{}\u{201d}: give that another first.",
+                action.does()
+            ),
+        ),
+        (None, None) => (
+            colors::MUTED,
+            "Choose what a button does, then press the button for it.".into(),
+        ),
+    }
+}
+
+/// How wide a column of the controller's page is at the least: two side by side where the menu
+/// has room.
+const CONTROLLER_COLUMN: f32 = 360.0;
+
+/// *Controller*: each action beside the button that does it, which a click chooses another for;
+/// what the sticks and the directional pad do; and how the sticks feel.
+fn controller_rows(
+    list: &mut ChildSpawnerCommands,
+    f: &UiFonts,
+    bound: &Controller,
+    rebinding: &Rebinding,
+    family: Option<gamepad::Family>,
+) {
+    if family.is_none() {
+        list.spawn(line(
+            f.regular(14.0),
+            colors::MUTED,
+            "No controller is connected. One held by Steam reaches a game only when Steam starts it.",
+        ));
+    }
+    let family = family.unwrap_or_default();
+    let (color, words) = controller_says(rebinding);
+    list.spawn(line(f.semibold(14.0), color, &words));
+    let columns = Node {
+        flex_wrap: FlexWrap::Wrap,
+        column_gap: px(28),
+        row_gap: px(6),
+        ..default()
+    };
+    let column = || Node {
+        flex_direction: FlexDirection::Column,
+        row_gap: px(6),
+        flex_grow: 1.0,
+        flex_basis: px(CONTROLLER_COLUMN),
+        ..default()
+    };
+    list.spawn(columns).with_children(|columns| {
+        columns.spawn(column()).with_children(|column| {
+            column.spawn(heading(f, "Buttons"));
+            for action in gamepad::Action::ALL {
+                let waits = rebinding.action == Some(action);
+                let button = bound.button(action);
+                let label = match button {
+                    _ if waits => "Press a button\u{2026}",
+                    Some(button) => button.label(family),
+                    None => "None",
+                };
+                let change = MenuAction::Gamepad(gamepad::Change::Button(action));
+                controller_row(column, f, action.does(), label, change, waits);
+            }
+        });
+        columns.spawn(column()).with_children(|column| {
+            let on = |on: bool| if on { "On" } else { "Off" };
+            column.spawn(heading(f, "Sticks"));
+            for (does, value, change, lit) in [
+                (
+                    "Pointer speed",
+                    bound.pointer.label(),
+                    gamepad::Change::PointerSpeed,
+                    false,
+                ),
+                (
+                    "Camera speed",
+                    bound.camera.label(),
+                    gamepad::Change::CameraSpeed,
+                    false,
+                ),
+                (
+                    "Invert camera up and down",
+                    on(bound.invert),
+                    gamepad::Change::Invert,
+                    bound.invert,
+                ),
+                (
+                    "Swap the sticks",
+                    on(bound.swap),
+                    gamepad::Change::Swap,
+                    bound.swap,
+                ),
+            ] {
+                controller_row(column, f, does, value, MenuAction::Gamepad(change), lit);
+            }
+            column.spawn(heading(f, "Always there"));
+            for (keys, does) in gamepad::always(bound) {
+                column
+                    .spawn(Node {
+                        column_gap: px(12),
+                        ..default()
+                    })
+                    .with_children(|row| {
+                        row.spawn((
+                            Text::new(keys),
+                            f.semibold(14.0),
+                            TextColor(colors::TEXT),
+                            Node {
+                                width: px(110),
+                                flex_shrink: 0.0,
+                                ..default()
+                            },
+                        ));
+                        row.spawn((
+                            Text::new(does),
+                            f.regular(14.0),
+                            TextColor(colors::TEXT),
+                            Node {
+                                flex_shrink: 1.0,
+                                ..default()
+                            },
+                        ));
+                    });
+            }
+            column.spawn(item(
+                f,
+                "Reset to defaults",
+                MenuAction::Gamepad(gamepad::Change::Reset),
+            ));
+        });
+    });
+}
+
+/// A row of the controller's page: what is done, and beside it the button or the value a click
+/// changes.
+fn controller_row(
+    column: &mut ChildSpawnerCommands,
+    f: &UiFonts,
+    does: &str,
+    value: &str,
+    action: MenuAction,
+    lit: bool,
+) {
+    column
+        .spawn(Node {
+            align_items: AlignItems::Center,
+            justify_content: JustifyContent::SpaceBetween,
+            column_gap: px(12),
+            ..default()
+        })
+        .with_children(|row| {
+            row.spawn(line(f.regular(14.0), colors::TEXT, does));
+            row.spawn(labelled(
+                f.semibold(14.0),
+                value,
+                action,
+                lit,
+                Node {
+                    width: px(170),
+                    flex_shrink: 0.0,
+                    padding: UiRect::axes(px(10), px(5)),
+                    border_radius: BorderRadius::all(px(6)),
+                    justify_content: JustifyContent::Center,
+                    ..default()
+                },
+            ));
+        });
 }
 
 /// How a setting's value reads on its row.
@@ -1774,6 +2001,24 @@ pub(crate) mod tests {
                     .chain(),
             );
         (app, requests)
+    }
+
+    /// The controller's page has its line whatever there is to say: were one added as a button
+    /// is refused, the rows would move and the next press reach none of them.
+    #[test]
+    fn the_controllers_page_always_has_its_line() {
+        let (click, chat) = (gamepad::Action::Click, gamepad::Action::Chat);
+        let mut said = Vec::new();
+        for (action, refused) in [
+            (None, None),
+            (Some(chat), None),
+            (None, Some(gamepad::Needed(click))),
+        ] {
+            let (_, words) = controller_says(&Rebinding { action, refused });
+            assert!(!words.is_empty() && !words.contains('\n'), "{words:?}");
+            said.push(words);
+        }
+        assert!(said[1].contains(chat.does()) && said[2].contains(click.does()));
     }
 
     /// The menu drawn as well: its parts spawned, and drawn again as it changes.

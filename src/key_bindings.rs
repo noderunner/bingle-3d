@@ -129,6 +129,16 @@ pub const GROUPS: &[Group] = &[
             ),
             line("Wheel", "Closer and further; over a panel, scroll it"),
             keys("F", "Look at the place under the pointer", &[KeyCode::KeyF]),
+            keys(
+                "G",
+                "The free camera, begun or ended: fly anywhere, look any way",
+                &[KeyCode::KeyG],
+            ),
+            keys(
+                "Flying: W A S D, Q, E",
+                "Move, down and up; with Shift faster. Right-drag or arrow keys: look",
+                &[KeyCode::KeyQ, KeyCode::KeyE],
+            ),
         ],
     },
     Group {
@@ -175,7 +185,8 @@ pub const GROUPS: &[Group] = &[
         bindings: &[
             keys(
                 "Esc",
-                "This menu, and back a page; first, let go of a field, a past move or a seat's card",
+                "This menu, and back a page; first, let go of a field, a past move, a seat's card \
+                 or the free camera",
                 &[KeyCode::Escape],
             ),
             keys("F5", "Connect to the server again", &[KeyCode::F5]),

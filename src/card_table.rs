@@ -47,7 +47,7 @@ use crate::appearance::{Appearance, Appearances, CardsLook, DealingLook};
 use crate::assets;
 use crate::board::BoardBuilt;
 use crate::card_layout::{self, Layout, Placed};
-use crate::cursor::{Feel, Sense, TableFeel, Under};
+use crate::cursor::{Feel, Locate, Located, Sense, TableFeel, Under, asked};
 use crate::deal::{self, Dealing, Dealt, Deck};
 use crate::drag::{self, CardPress, Drag, LetGo};
 use crate::escape_menu::{self, EscapeMenu};
@@ -91,7 +91,10 @@ impl Plugin for CardTablePlugin {
             .add_observer(on_out)
             .init_resource::<Under>()
             .init_resource::<TableFeel>()
-            .add_systems(Update, sense.in_set(Sense))
+            .add_systems(
+                Update,
+                (sense.in_set(Sense), locate.in_set(Locate).run_if(asked)),
+            )
             .add_systems(
                 Update,
                 warm_cards.run_if(crate::front::changed_in_scene::<Appearances>),
@@ -2244,6 +2247,39 @@ fn sense(
         &together.at(seq),
         known,
     )));
+}
+
+/// Says which cards and which piles' places a click would do something on (`cursor::Locate`), as
+/// `sense` does of the one under the pointer.
+fn locate(
+    cards: Query<(&CardAt, &GlobalTransform)>,
+    places: Query<(&PileOf, &GlobalTransform), With<Place>>,
+    roots: Query<&CardRoot>,
+    (watch, together): (Res<WatchStatus>, Res<Together>),
+    mut located: ResMut<Located>,
+) {
+    let Some(table) = watch.table.as_ref() else {
+        return;
+    };
+    let by_look = roots
+        .iter()
+        .find(|r| r.room_code == table.room_code)
+        .and_then(|r| r.by_look.as_ref());
+    let chosen = together.at(table.state.move_seq);
+    let takes = |zone: &str, from_top, known| {
+        feel(zone, from_top, watch.turn.as_ref(), by_look, &chosen, known) != Feel::Open
+    };
+    for (card, at) in &cards {
+        let from_top = card.shown.then_some(card.from_top);
+        if takes(&card.zone, from_top, card.known.then_some(&*card.key)) {
+            located.at.push(at.translation());
+        }
+    }
+    for (pile, at) in &places {
+        if takes(&pile.0, None, None) {
+            located.at.push(at.translation());
+        }
+    }
 }
 
 /// In a game whose look has a click on a card play it: the cards that may be played stand a

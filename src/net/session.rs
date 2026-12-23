@@ -405,6 +405,12 @@ impl Session {
         }
     }
 
+    pub fn remember_controller(&mut self, kept: crate::gamepad::Kept) {
+        if let Err(e) = self.store.remember_controller(kept) {
+            bevy::log::warn!("could not save the config: {e}");
+        }
+    }
+
     pub fn remember_open_links(&mut self, on: bool) {
         if let Err(e) = self.store.remember_open_links(on) {
             bevy::log::warn!("could not save the config: {e}");

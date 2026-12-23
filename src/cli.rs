@@ -18,7 +18,7 @@ Options:
   --new-game GAME    open the form that sets up a new game of GAME
   --sign-in          start on the login screen, even with auto-login on
   --menu PAGE        open the escape menu at PAGE once connected: menu, settings,
-                     graphics, keys, options, profile or friends
+                     graphics, keys, controller, options, profile or friends
   --friends          open the menu at Profile, Friends (signed in)
   --talk HANDLE      open the conversation with this friend there (signed in)
   --chat             open the chat of the game watched or played

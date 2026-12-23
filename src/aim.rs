@@ -8,7 +8,7 @@
 //!   them. With `--view`, its angles, and its distance unless that is 0. A piece that is not
 //!   there yet (the board is put down before its pieces) is waited for, a few seconds at most.
 //! - **F** centres the camera on the position under the pointer, keeping its angle and its
-//!   distance.
+//!   distance; from the free camera (`free_camera.rs`), it goes back to the table looking there.
 //! - `--no-panels` ([`NoPanels`]): every panel hidden, for a picture of the table alone.
 //!
 //! The camera itself, and how it is moved by hand, is `camera.rs`.
@@ -18,6 +18,7 @@ use bevy::prelude::*;
 
 use crate::board::{BoardBuilt, Places};
 use crate::camera::{Closest, OrbitCamera, Reach};
+use crate::free_camera::FreeCamera;
 use crate::play::Hovering;
 
 pub struct AimPlugin;
@@ -182,7 +183,8 @@ pub(crate) fn framing(
     orbit
 }
 
-/// **F**: the camera looks at the position under the pointer, from where it is.
+/// **F**: the camera looks at the position under the pointer, from where it is. The free camera
+/// is left for it.
 pub(crate) fn centre_on_pointer(
     keys: Res<ButtonInput<KeyCode>>,
     hovering: Res<Hovering>,
@@ -190,6 +192,7 @@ pub(crate) fn centre_on_pointer(
     menu: Option<Res<crate::escape_menu::EscapeMenu>>,
     places: Places,
     mut cameras: Query<&mut OrbitCamera>,
+    free: Option<ResMut<FreeCamera>>,
 ) {
     let typing = focus.is_some_and(|f| f.get().is_some());
     if !keys.just_pressed(KeyCode::KeyF) || typing || !crate::escape_menu::closed(menu.as_deref()) {
@@ -200,6 +203,9 @@ pub(crate) fn centre_on_pointer(
     };
     for mut camera in &mut cameras {
         camera.focus = at;
+    }
+    if let Some(mut free) = free.filter(|f| f.flies()) {
+        free.land();
     }
 }
 

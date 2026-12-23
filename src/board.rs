@@ -183,7 +183,13 @@ impl Plugin for BoardPlugin {
                     )
                         .chain(),
                     (show_offered, show_given, show_picks, glow_tinted).chain(),
-                    piece_aim,
+                    (
+                        piece_aim,
+                        locate_picked
+                            .in_set(crate::cursor::Locate)
+                            .run_if(crate::cursor::asked),
+                    )
+                        .chain(),
                     fence_aim,
                     hold_beside,
                     drop_pieces,
@@ -7477,6 +7483,24 @@ fn piece_aim(
     }
     let wanted = found.and_then(|(p, spot, _)| Some((spot.0.clone(), p.0.clone()?)));
     aim.set_if_neq(PieceAim(wanted));
+}
+
+/// Says where the pieces are that a click on chooses by (`Picked`): halfway up each, for a
+/// controller's pad (`cursor::Locate`).
+fn locate_picked(
+    picked: Query<(&PieceAt, &GlobalTransform), With<Picked>>,
+    kits: Query<&Kit, With<BoardRoot>>,
+    mut located: ResMut<crate::cursor::Located>,
+) {
+    let Ok(kit) = kits.single() else {
+        return;
+    };
+    for (piece, place) in &picked {
+        let drawn = kit.piece(&piece.piece.piece);
+        let scale = place.scale().y / drawn.size;
+        let up = (drawn.foot + drawn.height / 2.0) * scale;
+        located.at.push(place.translation() + Vec3::Y * up);
+    }
 }
 
 /// What `show_turn` lights by, besides the turn: the position under the pointer, the player's

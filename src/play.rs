@@ -24,7 +24,7 @@ use bevy::picking::pointer::PointerButton;
 use bevy::prelude::*;
 
 use crate::camera::{PIXELS_PER_LINE, PointerOverUi, WheelTaken};
-use crate::cursor::{Feel, Sense, TableFeel, Under};
+use crate::cursor::{Feel, Locate, Located, Sense, TableFeel, Under, asked};
 use crate::drag::{self, Drag};
 use crate::escape_menu::{self, EscapeMenu};
 use crate::net::api::{Gesture, LegalSelection, PieceOnBoard, Position, Selections};
@@ -55,6 +55,7 @@ impl Plugin for PlayPlugin {
                     take_wheel.run_if(resource_changed::<WatchStatus>),
                     wheel,
                     sense.in_set(Sense),
+                    locate.in_set(Locate).run_if(asked),
                 ),
             );
     }
@@ -2408,6 +2409,44 @@ fn sense(
             feel => feel,
         };
         table.set_if_neq(TableFeel(feel));
+    }
+}
+
+/// What lies beside the board and is clicked for a gesture of its own.
+type Beside = (
+    &'static GlobalTransform,
+    Option<&'static Choice>,
+    Option<&'static TakeUp>,
+    Option<&'static TakeToPlace>,
+);
+type IsBeside = Or<(With<Choice>, With<TakeUp>, With<TakeToPlace>)>;
+
+/// Says where a click on the board, or on what lies beside it, would do something
+/// (`cursor::Locate`): the positions one is taken on, and each thing whose gesture is.
+fn locate(
+    watch: Res<WatchStatus>,
+    aim: Res<SideAim>,
+    places: crate::board::Places,
+    beside: Query<Beside, IsBeside>,
+    mut located: ResMut<Located>,
+) {
+    let Some(turn) = watch.turn.as_ref().filter(|t| t.stage == Stage::Choosing) else {
+        return;
+    };
+    let mut at = turn.targets();
+    at.extend(turn.in_hand_at().map(str::to_string));
+    let on_board = at.iter().filter_map(|id| Some(places.position(id)?.0));
+    located.at.extend(on_board);
+    for (place, choice, take, to_place) in &beside {
+        let what = match (choice, take, to_place) {
+            (Some(g), _, _) => Clickable::Choice(&g.0),
+            (_, Some(g), _) => Clickable::TakeUp(&g.0),
+            (_, _, Some(g)) => Clickable::TakeToPlace(&g.0),
+            _ => continue,
+        };
+        if feel(Some(turn), what, aim.choice.is_some()) != Feel::Open {
+            located.at.push(place.translation());
+        }
     }
 }
 

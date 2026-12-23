@@ -283,6 +283,11 @@ impl Reading {
         self.trail.pop();
     }
 
+    /// Whether a card is on the screen, which `escape` would go a step back in.
+    pub fn is_shown(&self) -> bool {
+        self.shown
+    }
+
     /// Closes the leaf.
     pub fn shut(&mut self) {
         self.trail.clear();

@@ -15,6 +15,10 @@
 //!
 //! The camera may also be carried somewhere by itself (`Glide`: to what another seat played,
 //! `follow.rs`), easing there; anything the player does with it stops that where it is.
+//!
+//! What a controller's sticks and triggers do with the camera comes as [`Steer`] (`gamepad.rs`
+//! writes it): this camera's, or the free camera's while the player flies it (`free_camera.rs`),
+//! when nothing the player does here moves this one.
 
 use std::f32::consts::{FRAC_PI_2, TAU};
 
@@ -31,6 +35,7 @@ use bevy::shape::ViewFrustum;
 use bevy::window::PrimaryWindow;
 
 use crate::board::BoardBuilt;
+use crate::free_camera::FreeCamera;
 
 pub struct OrbitCameraPlugin;
 
@@ -45,6 +50,7 @@ impl Plugin for OrbitCameraPlugin {
             .init_resource::<Lens>()
             .init_resource::<Framed>()
             .init_resource::<Glide>()
+            .init_resource::<Steer>()
             .add_systems(Startup, spawn_camera)
             .add_systems(
                 Update,
@@ -56,7 +62,8 @@ impl Plugin for OrbitCameraPlugin {
                     apply_orbit,
                     shift_lens,
                 )
-                    .chain(),
+                    .chain()
+                    .in_set(Orbited),
             )
             .add_systems(
                 PostUpdate,
@@ -67,9 +74,30 @@ impl Plugin for OrbitCameraPlugin {
     }
 }
 
-/// The keys that move the camera: round the table, and across it. Pressing one does nothing
-/// else (moves waiting to be shown keep their pace: `net::show_the_rest`).
-pub const KEYS: [KeyCode; 10] = [
+/// Where the orbit camera is put each frame; the free camera takes its place after
+/// (`free_camera.rs`).
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Orbited;
+
+/// What the player asks of the camera this frame other than by the mouse and the keys: a
+/// controller's sticks and triggers, each from -1 to 1 (`gamepad.rs`). Whichever camera the
+/// player has reads it: round the table and across it, or the free camera's way.
+#[derive(Resource, Debug, Default, Clone, Copy, PartialEq)]
+pub struct Steer {
+    /// To look: right, and up.
+    pub look: Vec2,
+    /// To go: right, and ahead.
+    pub go: Vec2,
+    /// Closer; the free camera's way up.
+    pub closer: f32,
+    /// How many times faster than usual the free camera goes.
+    pub pace: f32,
+}
+
+/// The keys that move the camera: round the table, across it, and the free camera's up and
+/// down. Pressing one does nothing else (moves waiting to be shown keep their pace:
+/// `net::show_the_rest`).
+pub const KEYS: [KeyCode; 13] = [
     KeyCode::ArrowLeft,
     KeyCode::ArrowRight,
     KeyCode::ArrowUp,
@@ -80,6 +108,9 @@ pub const KEYS: [KeyCode; 10] = [
     KeyCode::KeyD,
     KeyCode::ShiftLeft,
     KeyCode::ShiftRight,
+    KeyCode::KeyQ,
+    KeyCode::KeyE,
+    KeyCode::KeyG,
 ];
 
 /// How far from what it looks at the camera may go, in metres: the environment's
@@ -344,6 +375,12 @@ const PAN_KEY_SPEED: f32 = 0.8;
 const KEY_SPEED: f32 = 1.5;
 /// How much one wheel notch brings the camera in.
 const ZOOM_PER_LINE: f32 = 0.9;
+/// Radians turned, wheel notches brought in and the share of the distance to the focus slid per
+/// second with a stick or a trigger all the way.
+const STICK_SPEED: f32 = 2.2;
+const TRIGGER_LINES: f32 = 9.0;
+const PAN_STICK_SPEED: f32 = 0.8;
+
 /// The wheel is the move's while it changes something there (how many of a stack are carried,
 /// a flat stone or a standing one): the camera does not zoom with it then (`play.rs`).
 #[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -493,9 +530,11 @@ fn orbit_input(
     (reach, closest): (Res<Reach>, Option<Res<Closest>>),
     (taken, mut cameras): (Option<Res<WheelTaken>>, Query<&mut OrbitCamera>),
     glide: Option<ResMut<Glide>>,
+    (steer, free): (Option<Res<Steer>>, Option<Res<FreeCamera>>),
 ) {
-    // The escape menu covers the table: the table stays as it is behind it.
-    if !crate::escape_menu::closed(menu.as_deref()) {
+    // The escape menu covers the table: the table stays as it is behind it. While the player
+    // flies the free camera, all this is that one's.
+    if !crate::escape_menu::closed(menu.as_deref()) || free.is_some_and(|f| f.flies()) {
         return;
     }
     let mut turn = Vec2::ZERO;
@@ -529,6 +568,11 @@ fn orbit_input(
         MouseScrollUnit::Line => scroll.delta.y,
         MouseScrollUnit::Pixel => scroll.delta.y / PIXELS_PER_LINE,
     };
+    let steer = steer.as_deref().copied().unwrap_or_default();
+    // To look right is to go round the table to the left, as if the table were turned.
+    turn += Vec2::new(-steer.look.x, steer.look.y) * STICK_SPEED * time.delta_secs();
+    slide += steer.go * PAN_STICK_SPEED * time.delta_secs();
+    let lines = lines + steer.closer * TRIGGER_LINES * time.delta_secs();
     let zoom = ZOOM_PER_LINE.powf(lines);
 
     if turn == Vec2::ZERO && slide == Vec2::ZERO && lines == 0.0 {

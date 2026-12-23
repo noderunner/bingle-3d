@@ -118,6 +118,10 @@ pub struct Config {
     /// changed in *Settings*. While it is on, a copy started elsewhere takes the links over.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub open_links: Option<bool>,
+    /// What a controller's buttons do and how its sticks feel, where the player changed them
+    /// (`gamepad.rs`, *Controller*).
+    #[serde(skip_serializing_if = "crate::gamepad::Kept::is_usual")]
+    pub controller: crate::gamepad::Kept,
     /// The newest line of the global chat shown, per server origin: what is newer counts as
     /// unread at the next start. Not a secret, so here and not in `keys.toml`.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -370,6 +374,15 @@ impl Store {
             return Ok(());
         }
         self.config.ambience = Some(level.to_string());
+        self.save_config()
+    }
+
+    /// Remembers what a controller's buttons do and how its sticks feel (`gamepad.rs`).
+    pub fn remember_controller(&mut self, kept: crate::gamepad::Kept) -> io::Result<()> {
+        if self.config.controller == kept {
+            return Ok(());
+        }
+        self.config.controller = kept;
         self.save_config()
     }
 

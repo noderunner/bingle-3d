@@ -118,6 +118,15 @@ impl Open {
         self.0.as_ref().is_some_and(|s| !s.items.is_empty())
     }
 
+    /// Whether the player may take away what is spread without choosing any of it.
+    pub fn may_leave(&self) -> bool {
+        self.shown()
+            && self
+                .0
+                .as_ref()
+                .is_some_and(|s| s.any_click_ends || s.leave.is_some())
+    }
+
     /// Whether what is spread darkens the window (anything but a tray): what lies under it
     /// to be chosen gives way to it.
     pub fn darkens(&self) -> bool {
@@ -770,8 +779,9 @@ fn explain(pointed: Res<Pointed>, open: Res<Open>, mut saying: ResMut<Saying>) {
     }
 }
 
-/// Takes the spread away and says so.
-fn leave(open: &mut Open, left: &mut MessageWriter<Left>) {
+/// Takes the spread away and says so: its button, a click where any click does, or a
+/// controller's button to go back.
+pub fn leave(open: &mut Open, left: &mut MessageWriter<Left>) {
     if let Some(spread) = open.0.take() {
         left.write(Left(spread.who));
     }
