@@ -1220,9 +1220,14 @@ pub fn turn_words(table: &Table, turn: &Turn, appearances: &Appearances) -> Turn
                 .any(|p| p.glow == crate::picks::Glow::Against)
         });
     let told = Told {
-        named: move_words(&table.info, &table.state.state, &turn.made),
+        named: move_words(&table.info, &table.state.state, &turn.made, &turn.submit),
         chosen: chosen_asks(&table.info, turn).map(String::from),
         opened: opened_asks(&table.info, turn).map(String::from),
+        ends: appearances
+            .for_game(&table.info.id)
+            .and_then(|l| l.action_panel.as_ref()?.end.as_ref())
+            .filter(|_| turn.may_end_turn() && !turn.may_submit())
+            .map(|end| end.label.clone()),
     };
     // A piece given up is still the player's to change: what they were asked stays.
     let asked = turn.before_given().map(|before| {
@@ -1335,13 +1340,25 @@ struct Told {
     /// What the actions opened on the action panel ask, before anything is clicked
     /// (`opened_asks`).
     opened: Option<String>,
+    /// What the tile that ends the seat's turn is called, where nothing else sends the move
+    /// (`Turn::may_end_turn`).
+    ends: Option<String>,
 }
 
 /// The move made so far in the words of the game's definition and view, for the panel's
 /// question before it is sent: each selection's (`selection_words`), joined as the notation
-/// joins them.
-fn move_words(info: &GameInfo, position: &Position, made: &[LegalSelection]) -> String {
+/// joins them. A choice that only ends a part of it (one of the look's `submit`: Done) is not
+/// said among others.
+fn move_words(
+    info: &GameInfo,
+    position: &Position,
+    made: &[LegalSelection],
+    submit: &[String],
+) -> String {
+    let ends = |s: &&LegalSelection| matches!(&s.gestures[..], [g] if submit.contains(&g.value));
+    let all_end = made.iter().all(|s| ends(&s));
     made.iter()
+        .filter(|s| all_end || !ends(s))
         .map(|s| selection_words(info, position, s))
         .collect::<Vec<_>>()
         .join("; ")
@@ -1393,7 +1410,7 @@ fn selection_words(info: &GameInfo, position: &Position, s: &LegalSelection) -> 
         })
         .filter(|label| s.from.is_some() || last_word(label) != last_word(&head));
     let places = match (s.from.as_deref(), s.to.as_deref()) {
-        (Some(from), Some(to)) if from != to => Some(format!("{} → {}", place(from), place(to))),
+        (Some(from), Some(to)) if from != to => Some(format!("{} to {}", place(from), place(to))),
         (Some(at), _) | (None, Some(at)) => Some(place(at)),
         (None, None) => None,
     };
@@ -1497,6 +1514,10 @@ fn hint(turn: &Turn, said: Option<&str>, drawn: &[&str], play: &str, told: &Told
             "Click where it goes; a right-click puts it back.".into()
         }
         Stage::Choosing if on_table && buttons.is_empty() => "Click what to move.".into(),
+        // The turn is the seat's to end, and may go on.
+        Stage::Choosing if let Some(end) = &told.ends => {
+            format!("Go on, or {end} (Enter).")
+        }
         Stage::Choosing if turn.ending_choice().is_some() => {
             if turn.targets().is_empty() {
                 format!("{play} (Enter) ends the move.")
@@ -1533,6 +1554,7 @@ fn hint(turn: &Turn, said: Option<&str>, drawn: &[&str], play: &str, told: &Told
         Stage::Choosing if !buttons.is_empty() => "Choose below.".into(),
         Stage::Choosing => "There is nothing to play.".into(),
         // What Enter, a right-click and Backspace do is the key bindings' to say.
+        Stage::Ready if let Some(end) = &told.ends => format!("{named}. {end}?"),
         Stage::Ready => format!("{play} {named}?"),
         Stage::Sending => format!("Playing {named}…"),
         Stage::Failed => "The server could not say what may be played.".into(),
@@ -1690,7 +1712,7 @@ mod tests {
                 g("pos", "south-vale"),
             ],
         );
-        assert_eq!(said(&moved), "Move: Foot Soldier, North Vale → South Vale");
+        assert_eq!(said(&moved), "Move: Foot Soldier, North Vale to South Vale");
         // Placed by an action whose label names it already: the choice's label, not the action's.
         let called = sel(
             "call",
@@ -1753,9 +1775,16 @@ mod tests {
         let team = sel("team", None, None, None, vec![g("action", "team-2")]);
         assert_eq!(selection_words(&info, &viewed, &team), "Ann and Bo");
         assert_eq!(
-            move_words(&info, &position, &[moved, done]),
-            "Move: Foot Soldier, North Vale → South Vale; Done"
+            move_words(&info, &position, &[moved.clone(), done.clone()], &[]),
+            "Move: Foot Soldier, North Vale to South Vale; Done"
         );
+        // A choice that only ends a part of the move is not said among the rest of it.
+        let ends = [done.gestures[0].value.clone()];
+        assert_eq!(
+            move_words(&info, &position, &[moved, done.clone()], &ends),
+            "Move: Foot Soldier, North Vale to South Vale"
+        );
+        assert_eq!(move_words(&info, &position, &[done], &ends), "Done");
     }
 
     #[test]
@@ -1803,6 +1832,7 @@ mod tests {
             named: String::new(),
             chosen: chosen_asks(&info, &turn).map(String::from),
             opened: None,
+            ends: None,
         };
         assert_eq!(told.chosen.as_deref(), Some("Choose a vale to raid."));
         assert_eq!(
@@ -1827,9 +1857,10 @@ mod tests {
         });
         assert_eq!(turn.stage, Stage::Ready);
         let told = Told {
-            named: move_words(&info, &Position::default(), &turn.made),
+            named: move_words(&info, &Position::default(), &turn.made, &[]),
             chosen: chosen_asks(&info, &turn).map(String::from),
             opened: None,
+            ends: None,
         };
         assert_eq!(
             hint(&turn, None, &[], "Submit", &told),
@@ -1839,6 +1870,15 @@ mod tests {
             hint(&turn, None, &[], "Submit", &Told::default()),
             "Submit raid@south-vale?",
             "the notation where there are no words"
+        );
+        // Sent by the tile that ends the turn, where it is that one's to send.
+        let told = Told {
+            ends: Some("End Turn".into()),
+            ..told
+        };
+        assert_eq!(
+            hint(&turn, None, &[], "Submit", &told),
+            "Raid: South Vale. End Turn?"
         );
     }
 

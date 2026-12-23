@@ -23,6 +23,7 @@ use bevy::picking::events::{PointerClick, PointerOut, PointerOver};
 use bevy::picking::pointer::PointerButton;
 use bevy::prelude::*;
 
+use crate::appearance::EndingLook;
 use crate::camera::{PIXELS_PER_LINE, PointerOverUi, WheelTaken};
 use crate::cursor::{Feel, Locate, Located, Sense, TableFeel, Under, asked};
 use crate::drag::{self, Drag};
@@ -221,6 +222,13 @@ pub struct Turn {
     /// `[action_panel] submit`: Done): *Play* makes one where it is offered as a selection
     /// of its own (`Turn::ending_choice`).
     pub submit: Vec<String>,
+    /// How this turn ends, where the seat ends it by a tile of its own (the game's look's
+    /// `[action_panel.end]`); `None` in any other game, or while the seat is asked something in
+    /// another's turn.
+    pub ending: Option<Ending>,
+    /// Whether the turn is being ended (`Turn::end_turn`): the choice that ends a part of it is
+    /// followed by the one that ends it.
+    ends_turn: bool,
     /// The choices the player makes themselves, by their value, even when nothing else may be
     /// chosen (a sacrifice's: the game's look's `[action_panel] offer`): never taken for them.
     pub keep: Vec<String>,
@@ -242,6 +250,34 @@ pub struct Turn {
     /// The menus of the game's look's action panel (`ActionIcon::menu`): a piece one of their
     /// `choices` would put on the board is chosen there first (`Turn::in_a_menu`).
     pub menus: Vec<crate::appearance::ActionIcon>,
+}
+
+/// A turn that the seat ends itself: how the look tells (`EndingLook`), and what the position
+/// the move begins from says.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Ending {
+    look: EndingLook,
+    /// What a choice of `submit` does in that position.
+    says: String,
+}
+
+impl Ending {
+    /// Of a move that begins from `position`; `None` where the seat takes no such turn.
+    pub fn of(look: &EndingLook, position: &Position) -> Option<Self> {
+        Some(Ending {
+            says: position.ext["view"][&look.says].as_str()?.into(),
+            look: look.clone(),
+        })
+    }
+
+    /// What the choice does in `after`, the position some of the move leaves; none for the one
+    /// it begins from.
+    fn says<'a>(&'a self, after: Option<&'a Position>) -> Option<&'a str> {
+        match after {
+            Some(after) => after.ext["view"][&self.look.says].as_str(),
+            None => Some(&self.says),
+        }
+    }
 }
 
 /// A piece of the seat's own the move being built offers up (`Turn::offered`): where it
@@ -277,6 +313,8 @@ impl Turn {
             prefer: Vec::new(),
             in_place: false,
             submit: Vec::new(),
+            ending: None,
+            ends_turn: false,
             keep: Vec::new(),
             gives: Vec::new(),
             unseen: Vec::new(),
@@ -1084,6 +1122,7 @@ impl Turn {
             return Outcome::Ignored;
         }
         let ends = std::mem::take(&mut self.ends);
+        let ends_turn = std::mem::take(&mut self.ends_turn);
         self.ply = Some(selections.ply);
         self.problem = None;
         self.after = selections.state;
@@ -1107,7 +1146,16 @@ impl Turn {
         self.options = selections.options;
         self.stage = Stage::Choosing;
         self.start_selection();
-        self.settle()
+        let settled = self.settle();
+        if ends_turn && settled == Outcome::Changed {
+            // A part of the turn is ended: now the turn.
+            match self.end_turn() {
+                Outcome::Ignored => settled,
+                ended => ended,
+            }
+        } else {
+            settled
+        }
     }
 
     /// Whether the last selection made is one the look says is sent as it completes the move.
@@ -1138,6 +1186,7 @@ impl Turn {
             auto_take: self.auto_take.clone(),
             clicks_only: self.clicks_only,
             submit: self.submit.clone(),
+            ending: self.ending.clone(),
             keep: self.keep.clone(),
             gives: self.gives.clone(),
             unseen: self.unseen.clone(),
@@ -1297,6 +1346,7 @@ impl Turn {
     /// its arrow not yet shot). Nothing is sent, so nothing needs undoing on the server.
     pub fn back(&mut self) -> bool {
         self.ends = false;
+        self.ends_turn = false;
         self.sends = false;
         // What is taken up, or picked up, goes back first.
         if self.taken.take().is_some() {
@@ -1419,6 +1469,71 @@ impl Turn {
             .map(|o| &o.gestures[n])
             .find(|g| g.kind == "action" && self.submit.contains(&g.value))
             .cloned()
+    }
+
+    /// What a choice of `submit` does now, as the view says (`EndingLook::says`): nothing where
+    /// the seat does not end its turn itself, or while the server is asked.
+    fn submit_does(&self) -> Option<&str> {
+        let ending = self.ending.as_ref()?;
+        let known = self.made.is_empty() || self.preview().is_some();
+        ending.says(self.preview()).filter(|_| known)
+    }
+
+    /// Whether the move, whole as it is, ends the turn the seat would end itself: its last
+    /// selection is one that ends it (a pass), or the choice that did where it was made. What
+    /// the move leaves is not asked: a game with secrets does not tell it before it is played.
+    fn leaves_turn(&self) -> bool {
+        let (Some(ending), Some(last)) = (&self.ending, self.made.last()) else {
+            return false;
+        };
+        let before = self.before.last().and_then(|(_, _, p)| p.as_ref());
+        ending.look.ends.contains(&last.action)
+            || (matches!(&last.gestures[..], [g] if self.submit.contains(&g.value))
+                && ending.says(before) == Some(&ending.look.whole))
+    }
+
+    /// Whether *Submit* may be pressed: it sends the move, or makes the choice that makes it
+    /// whole, and does not end a turn that is ended by a tile of its own (`may_end_turn`).
+    pub fn may_submit(&self) -> bool {
+        if self.can_send() {
+            return !self.leaves_turn();
+        }
+        self.ending_choice().is_some_and(|g| {
+            !self.submit.contains(&g.value)
+                || !self
+                    .ending
+                    .as_ref()
+                    .is_some_and(|e| self.submit_does() == Some(&e.look.whole))
+        })
+    }
+
+    /// Whether the seat may end its turn here (*End Turn*), in a game whose look has a tile for
+    /// that: by the move as it is, or by the choice that ends the turn, or a part of it first.
+    pub fn may_end_turn(&self) -> bool {
+        if self.can_send() {
+            return self.leaves_turn();
+        }
+        let Some(ending) = &self.ending else {
+            return false;
+        };
+        let does = self.submit_does();
+        (does == Some(&ending.look.whole) || does == Some(&ending.look.part))
+            && self
+                .ending_choice()
+                .is_some_and(|g| self.submit.contains(&g.value))
+    }
+
+    /// *End Turn* where a choice ends the turn: makes it, after the one that ends the part of
+    /// the turn under way where there is one, and the move is sent once whole. Where the seat
+    /// must choose something else first, the turn goes on from there.
+    pub fn end_turn(&mut self) -> Outcome {
+        if self.can_send() || !self.may_end_turn() {
+            return Outcome::Ignored;
+        }
+        let more = self.ending.as_ref().map(|e| e.look.part.as_str()) == self.submit_does();
+        let outcome = self.end();
+        self.ends_turn = more && outcome == Outcome::Ask;
+        outcome
     }
 
     /// *Play* where it ends the selection: makes the choice `ending_choice` names, and the move
@@ -2119,6 +2234,10 @@ pub(crate) fn start_turn(
                     .as_ref()
             });
             turn.submit = panel.map(|p| p.submit.clone()).unwrap_or_default();
+            turn.ending = panel
+                .and_then(|p| p.end.as_ref())
+                .zip(watch.table.as_ref())
+                .and_then(|(end, t)| Ending::of(end, &t.state.state));
             turn.menus = panel
                 .map(|p| p.icons.iter().filter(|i| i.menu.is_some()))
                 .into_iter()
@@ -2312,13 +2431,33 @@ pub fn standing_in(watch: &WatchStatus) -> BTreeMap<String, String> {
     crate::alike::stand_ins(&turn.targets(), &turn.options, &board.regions, cells)
 }
 
-/// The player confirms the move.
+/// The player confirms the move. Where nothing is left to a turn but to end it
+/// (`Turn::may_end_turn`), it ends it: what Enter does, and the one button of a controller that
+/// plays the move.
 pub fn submit(net: &Net, watch: &mut ResMut<WatchStatus>) {
+    let turn = watch.turn.as_ref();
+    let only_ends = turn.is_some_and(|t| !t.may_submit() && t.may_end_turn());
+    // Where one choice ends the selection, *Play* makes it, and the move goes once whole.
+    send(
+        net,
+        watch,
+        if only_ends { Turn::end_turn } else { Turn::end },
+    );
+}
+
+/// Ends the seat's turn, and sends the move (the action panel's *End Turn*).
+pub fn end_turn(net: &Net, watch: &mut ResMut<WatchStatus>) {
+    if watch.turn.as_ref().is_some_and(Turn::may_end_turn) {
+        send(net, watch, Turn::end_turn);
+    }
+}
+
+/// Makes the choice that ends the move, with `end`, or sends the move where it is whole.
+fn send(net: &Net, watch: &mut ResMut<WatchStatus>, end: fn(&mut Turn) -> Outcome) {
     let Some(turn) = watch.bypass_change_detection().turn.as_mut() else {
         return;
     };
-    // Where one choice ends the selection, *Play* makes it, and the move goes once whole.
-    let ended = turn.end();
+    let ended = end(turn);
     if ended != Outcome::Ignored {
         watch.set_changed();
         return follow(net, watch, ended);
@@ -4478,6 +4617,132 @@ mod tests {
         assert_eq!(t.targets().len(), 2);
         assert_eq!(t.gesture(&g("pos", "a1")), Outcome::Ask);
         assert_eq!(t.made_notations(), ["call/a1"]);
+    }
+
+    /// A position whose view says what the choice that ends a part of the turn does.
+    fn in_turn(says: &str) -> Position {
+        let ext = serde_json::json!({"view": {"ending": says}});
+        serde_json::from_value(serde_json::json!({"ext": ext})).unwrap()
+    }
+
+    /// A turn that the seat ends itself, as it begins in a position that says `says`.
+    fn own_turn(says: &str) -> Turn {
+        let look = EndingLook {
+            label: "End Turn".into(),
+            says: "ending".into(),
+            whole: "turn".into(),
+            part: "part".into(),
+            ends: vec!["pass".into()],
+            ..default()
+        };
+        let mut t = Turn::new(1);
+        t.submit = vec!["done".into()];
+        t.choose_alone = true;
+        t.ending = Ending::of(&look, &in_turn(says));
+        assert!(t.ending.is_some());
+        t
+    }
+
+    /// The server's answer after `made`, with what the position it leaves says.
+    fn left(says: &str, of: Vec<LegalSelection>) -> Selections {
+        Selections {
+            state: Some(in_turn(says)),
+            made: vec!["x".into()],
+            ..answer(1, of)
+        }
+    }
+
+    #[test]
+    fn a_turn_the_seat_ends_itself_goes_on_until_it_does() {
+        let hire = || sel("hire@a1", Some("a1"), &[("action", "hire"), ("pos", "a1")]);
+        let done = || sel("done", None, &[("action", "done")]);
+        let both = |t: &Turn| (t.may_submit(), t.may_end_turn());
+        // At its start there is nothing to send and nothing to end.
+        let mut t = own_turn("not-yet");
+        t.answered(answer(
+            1,
+            vec![hire(), sel("pass", None, &[("action", "pass")])],
+        ));
+        assert_eq!(both(&t), (false, false));
+        // Its action taken, it may go on or end; only ending it sends it.
+        t.gesture(&g("action", "hire"));
+        assert_eq!(t.gesture(&g("pos", "a1")), Outcome::Ask);
+        t.answered(left("turn", vec![hire(), done()]));
+        assert_eq!(both(&t), (false, true));
+        assert!(!t.panel_choices().contains(&g("action", "done")));
+        assert_eq!(t.end_turn(), Outcome::Ask);
+        assert_eq!(t.answered(complete(1)), Outcome::Submit);
+        assert_eq!(t.submit(), Some(("hire@a1; done".to_string(), 1)));
+        // A move that must be sent before the turn is over (a fight) is sent, no more.
+        let mut t = own_turn("not-yet");
+        t.answered(answer(1, vec![sel("fight", None, &[("action", "fight")])]));
+        t.gesture(&g("action", "fight"));
+        t.answered(complete(1));
+        assert_eq!(both(&t), (true, false));
+        assert_eq!(t.end_turn(), Outcome::Ignored);
+        // And one that ends the turn as it is (a pass) ends it.
+        let mut t = own_turn("not-yet");
+        let pass = LegalSelection {
+            action: "pass".into(),
+            ..sel("pass", None, &[("action", "pass")])
+        };
+        t.answered(answer(1, vec![pass]));
+        t.gesture(&g("action", "pass"));
+        t.answered(complete(1));
+        assert_eq!(both(&t), (false, true));
+        assert_eq!(t.end_turn(), Outcome::Ignored, "sent as it is");
+        // So does the choice that ends it, made by its own tile.
+        let mut t = own_turn("turn");
+        t.answered(answer(1, vec![hire(), done()]));
+        assert_eq!(t.gesture(&g("action", "done")), Outcome::Ask);
+        t.answered(complete(1));
+        assert_eq!(both(&t), (false, true));
+        // Asked something in another's turn, the seat has only a move to send.
+        let mut t = own_turn("turn");
+        t.ending = None;
+        t.answered(answer(1, vec![hire(), done()]));
+        assert_eq!(both(&t), (true, false));
+    }
+
+    #[test]
+    fn a_part_of_the_turn_ends_alone_or_with_the_turn() {
+        let done = || sel("done", None, &[("action", "done")]);
+        let walk = || sel("walk", None, &[("action", "walk")]);
+        let walking = || {
+            let mut t = own_turn("part");
+            t.answered(answer(1, vec![walk(), done()]));
+            assert_eq!((t.may_submit(), t.may_end_turn()), (true, true));
+            t
+        };
+        // *Submit* ends the walk, and the turn goes on.
+        let mut t = walking();
+        assert_eq!(t.end(), Outcome::Ask);
+        let over = || left("turn", vec![walk(), done()]);
+        assert_eq!(t.answered(over()), Outcome::Changed);
+        assert_eq!((t.may_submit(), t.may_end_turn()), (false, true));
+        // *End Turn* ends the walk and then the turn, and sends both.
+        let mut t = walking();
+        assert_eq!(t.end_turn(), Outcome::Ask);
+        assert_eq!(t.answered(over()), Outcome::Ask, "and the turn");
+        assert_eq!(t.answered(complete(1)), Outcome::Submit);
+        assert_eq!(t.submit(), Some(("done; done".to_string(), 1)));
+        // Where the walk's end asks something first, the player answers it.
+        let mut t = walking();
+        t.end_turn();
+        let asked = vec![
+            sel("lose/a", None, &[("action", "lose-a")]),
+            sel("lose/b", None, &[("action", "lose-b")]),
+        ];
+        assert_eq!(t.answered(left("", asked)), Outcome::Changed);
+        assert_eq!((t.may_submit(), t.may_end_turn()), (false, false));
+        assert_eq!(t.gesture(&g("action", "lose-a")), Outcome::Ask);
+        assert_eq!(t.answered(over()), Outcome::Changed, "forgotten");
+        // Going back forgets it too, and a turn begun again keeps how it ends.
+        let mut t = walking();
+        t.end_turn();
+        t.back();
+        assert!(!t.ends_turn && !t.ends);
+        assert_eq!(t.afresh().ending, t.ending);
     }
 
     #[test]

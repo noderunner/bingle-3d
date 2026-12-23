@@ -82,7 +82,7 @@ pub const GROUPS: &[Group] = &[
             ),
             keys(
                 "Enter",
-                "Play the move built",
+                "Play the move built, or end the turn where only that is left",
                 &[KeyCode::Enter, KeyCode::NumpadEnter],
             ),
             mouse(

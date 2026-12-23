@@ -469,7 +469,12 @@ A game's own rules and its players' words keep their terms.
   (`Turn::in_place`); faint where nothing allows it.
   A tile for each other choice the game's panel would offer (a picture where the look
   gives the choice one, `[action_panel.pictures]`, format 47), and *Submit* last once the move
-  may be sent (the look's `submit`, the choice that ends a turn: Done). The icon pointed at or
+  may be sent (the look's `submit`, the choice that ends a turn: Done). **A turn may be ended by a
+  tile of its own** (`[action_panel.end]`, format 79), last, beside *Submit*, in a game where a seat
+  that has made its move may go on: the view says what a choice of `submit` does (`Turn::ending`),
+  *Submit* sends what does not end the turn or ends a part of it (`Turn::may_submit`), and *End
+  Turn* ends it, the part under way first (`Turn::may_end_turn`, `Turn::end_turn`); Enter is the
+  one that may be pressed, *Submit* before the other. The icon pointed at or
   chosen lights its positions (`PanelAim`), and the turn prefers its actions for a click on the
   board (`Turn::prefer`); a cost on each where the view says (`costs`), what the view says of a
   piece on its card (`facts`). `shown` (`Shown`, `Slot`) has no Bevy in it; `read` puts what

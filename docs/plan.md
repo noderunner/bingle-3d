@@ -3883,6 +3883,23 @@ Asked for by the maintainer. Look format 77, for both.
   the piece's eyes are (`eyes`), the colors (`cloth`, `sign`; `hot`, `cold`, `gaze`) and the sounds
   (`sounds = { gathers, rises, wakes, closes }`). Every one may be left out.
 
+### A turn ended by a tile of its own (2026-12-23)
+
+Asked for by the maintainer: *Submit* and *End Turn* in place of the one seal, so that a seat may go
+on after what must be sent (a fight, what others answer) and its turn ends only when it says so. Look
+format 79 (`[action_panel.end]`, and the bar's `end_seal`).
+
+- **Which one may be pressed is read from the view** (`Turn::may_submit`, `Turn::may_end_turn`): a key
+  of it says whether the choice that ends a move ends the turn, or a part of it. A game with secrets
+  does not tell what a whole move leaves, so that is not asked: a move ends the turn where its last
+  selection is that choice, or one the look names (a pass).
+- **One click ends the turn from the middle of a part of it**: the part is ended, then the turn, and
+  all of it is sent. Where the part's end asks something first, the player answers it and presses
+  again.
+- **Enter is the seal that may be pressed**, *Submit* before *End Turn*: so is the one button of a
+  controller, and of a headset's, that plays the move.
+- The question before a move is sent leaves out the choices that only end a part of it.
+
 ### After that
 
 - The rest of a game: clocks, undo and take-back requests, draw offers, replay by itself and analysis;

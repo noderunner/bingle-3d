@@ -141,7 +141,7 @@ impl Kind {
     /// What `slot` is drawn as, with `mark` beside its words where it has one.
     pub fn of(slot: &Slot, mark: Option<&str>) -> Self {
         match (&slot.key, &slot.picture) {
-            (Key::Submit, _) => Kind::Seal,
+            (Key::Submit | Key::End, _) => Kind::Seal,
             (_, Some(_)) if slot.portrait => Kind::Portrait,
             (_, Some(_)) => Kind::Icon,
             (_, None) if mark.is_some() => Kind::Marked,
@@ -202,7 +202,7 @@ pub fn room_of(kind: Kind, label: &str, labels: bool, apart: bool) -> f32 {
 }
 
 /// Whether the bar's slot `i` of `slots` stands apart from the choices before it, with more
-/// room before it: *Back* (its pair, the seal, then close beside it), else the seal.
+/// room before it: *Back* (its pair, the seal, then close beside it), else the first seal.
 pub fn apart(slots: &[Slot], i: usize) -> bool {
     match slots.get(i).map(|s| &s.key) {
         Some(Key::Back) => true,
@@ -249,10 +249,18 @@ pub fn wrapped(widths: &[f32], gap: f32, room: f32) -> Option<f32> {
     Some(across.min(room).max(widest))
 }
 
+/// A seal's words as they are lettered: in capitals, two words in two lines.
+pub fn seal_lines(label: &str) -> String {
+    let words: Vec<String> = label.split_whitespace().map(str::to_uppercase).collect();
+    words.join(if words.len() == 2 { "\n" } else { " " })
+}
+
 /// How large the seal's word is lettered at scale 1, in capitals: smaller for a long word, so
 /// that it fits the seal's band.
 pub fn seal_type(word: &str) -> f32 {
-    let wide = word.chars().count() as f32 * SEAL_TYPE * CAPS_WIDTH;
+    let lines = seal_lines(word);
+    let longest = lines.lines().map(|l| l.chars().count()).max();
+    let wide = longest.unwrap_or(0) as f32 * SEAL_TYPE * CAPS_WIDTH;
     if wide <= SEAL_BAND {
         SEAL_TYPE
     } else {
@@ -697,19 +705,26 @@ pub(super) fn spawn_root(mut commands: Commands) {
     ));
 }
 
-/// The slots the bar shows: the panel's, and the seal last, quiet while there is no *Submit*,
-/// with one word whether the move may be sent or not (`Showing::seal`).
+/// The slots the bar shows: the panel's, and the seals last (*Submit*, and *End Turn* where the
+/// look has one), each quiet while it may not be pressed, with one word whether it may or not
+/// (`Showing::seal`, `Showing::end`).
 fn bar_slots(showing: &Showing) -> Vec<Slot> {
     let mut slots = showing.shown.slots.clone();
-    if let Some(seal) = slots.iter_mut().find(|s| s.key == Key::Submit) {
-        seal.label = showing.seal.0.clone();
-    } else {
-        slots.push(Slot {
-            key: Key::Submit,
+    let seals = [
+        (Key::Submit, Some(&showing.seal)),
+        (Key::End, showing.end.as_ref()),
+    ];
+    for (key, words) in seals {
+        let Some((label, hint)) = words else {
+            continue;
+        };
+        let at = slots.iter().position(|s| s.key == key);
+        let mut seal = at.map(|i| slots.remove(i)).unwrap_or_else(|| Slot {
+            key,
             picture: None,
             portrait: false,
-            label: showing.seal.0.clone(),
-            hint: showing.seal.1.clone(),
+            label: String::new(),
+            hint: hint.clone(),
             press: Press::Nothing,
             on: false,
             aims: Default::default(),
@@ -718,6 +733,8 @@ fn bar_slots(showing: &Showing) -> Vec<Slot> {
             note: String::new(),
             paint: None,
         });
+        seal.label = label.clone();
+        slots.push(seal);
     }
     slots
 }
@@ -1424,7 +1441,11 @@ fn fill_tile(
             }
             let mut seal =
                 commands.spawn((full(), Part::Stone, PartOf(e), Pickable::IGNORE, ChildOf(e)));
-            match &look.seal {
+            let picture = match slot.key {
+                Key::End => look.end_seal.as_ref().or(look.seal.as_ref()),
+                _ => look.seal.as_ref(),
+            };
+            match picture {
                 Some(file) => {
                     seal.insert(ImageNode::new((m.picture)(file)));
                 }
@@ -1454,7 +1475,7 @@ fn fill_tile(
                 Pickable::IGNORE,
                 ChildOf(e),
                 children![(
-                    Text::new(slot.label.to_uppercase()),
+                    Text::new(seal_lines(&slot.label)),
                     m.font(seal_type(&slot.label)),
                     TextColor(BONE),
                     TextLayout::new(Justify::Center, LineBreak::WordBoundary),
@@ -1668,7 +1689,7 @@ fn fill_tile(
 /// The seal pressed: it flashes as the move goes.
 fn on_seal(activate: On<Activate>, mut tiles: Query<(&mut Motion, &SlotOf)>) {
     if let Ok((mut motion, of)) = tiles.get_mut(activate.entity)
-        && of.press == Press::Submit
+        && matches!(of.press, Press::Submit | Press::End)
     {
         motion.flash = Some(0.0);
     }
@@ -2283,6 +2304,7 @@ mod tests {
             marks: BTreeMap::new(),
             playing: true,
             seal: ("Done".into(), "Ends the turn.".into()),
+            end: None,
         };
         let quiet = bar_slots(&showing);
         let seal = quiet.last().unwrap();
@@ -2296,6 +2318,26 @@ mod tests {
         assert_eq!(ready.len(), 2);
         let seal = ready.last().unwrap();
         assert_eq!((seal.label.as_str(), &seal.press), ("Done", &Press::Submit));
+        // With another that ends the turn, that is the last, and both are always there.
+        showing.end = Some(("End Turn".into(), "Ends the turn.".into()));
+        let two = |showing: &Showing| -> Vec<(Key, Press)> {
+            let slots = bar_slots(showing).into_iter().skip(1);
+            slots.map(|s| (s.key, s.press)).collect()
+        };
+        assert_eq!(
+            two(&showing),
+            [(Key::Submit, Press::Submit), (Key::End, Press::Nothing)]
+        );
+        let mut end = slot(Key::End, None);
+        end.press = Press::End;
+        showing.shown.slots[1] = end;
+        assert_eq!(
+            two(&showing),
+            [(Key::Submit, Press::Nothing), (Key::End, Press::End)]
+        );
+        let slots = bar_slots(&showing);
+        assert_eq!(Kind::of(&slots[2], None), Kind::Seal);
+        assert_eq!([apart(&slots, 1), apart(&slots, 2)], [true, false]);
     }
 
     /// The seal's word is lettered as large as its band lets it be.
@@ -2307,6 +2349,8 @@ mod tests {
             long < SEAL_TYPE && 6.0 * long * CAPS_WIDTH <= SEAL_BAND + 0.01,
             "{long}"
         );
+        assert_eq!(seal_type("End Turn"), SEAL_TYPE, "in two lines");
+        assert_eq!(seal_lines("End Turn"), "END\nTURN");
         assert_eq!(
             seal_type("A very long word"),
             SEAL_TYPE * 0.6,
