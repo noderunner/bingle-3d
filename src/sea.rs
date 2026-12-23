@@ -371,9 +371,9 @@ impl Rising {
     pub fn seen_from(&self, foot: Vec3, yaw: f32) -> OrbitCamera {
         // How far up it, and from how far off: nearer in a blizzard, for its eyes.
         let (up, tall, reach, least) = match self.element {
-            Element::Sea(_) => (0.95, 3.1, 4.6, OrbitCamera::MIN_RADIUS),
-            Element::Blizzard(_) => (0.72, 2.1, 2.9, 0.12),
-            Element::Icebound(_) => (0.45, 3.0, 5.2, 0.14),
+            Element::Sea(_) => (0.95, 3.1, 4.6, 0.06),
+            Element::Blizzard(_) => (0.72, 2.1, 2.9, 0.05),
+            Element::Icebound(_) => (0.45, 3.0, 5.2, 0.05),
         };
         OrbitCamera {
             focus: foot + Vec3::Y * self.tall * up,

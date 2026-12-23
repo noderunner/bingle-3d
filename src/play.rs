@@ -235,6 +235,9 @@ pub struct Turn {
     /// The first choices of the selections that are sent as soon as they make a whole move (the
     /// game's look's `[play] at_once`).
     pub at_once: Vec<String>,
+    /// The menus of the game's look's action panel (`ActionIcon::menu`): a piece one of their
+    /// `choices` would put on the board is chosen there first (`Turn::in_a_menu`).
+    pub menus: Vec<crate::appearance::ActionIcon>,
 }
 
 /// A piece of the seat's own the move being built offers up (`Turn::offered`): where it
@@ -274,6 +277,7 @@ impl Turn {
             gives: Vec::new(),
             choose_alone: false,
             at_once: Vec::new(),
+            menus: Vec::new(),
         }
     }
 
@@ -769,7 +773,7 @@ impl Turn {
             let Some(click) = rest.iter().position(Gesture::is_pos) else {
                 continue;
             };
-            if click + 1 != rest.len() || o.from.is_some() || o.to.is_none() {
+            if click + 1 != rest.len() || o.from.is_some() || o.to.is_none() || self.in_a_menu(o) {
                 return None;
             }
             if before.is_some_and(|b| b != &rest[..click]) {
@@ -952,7 +956,7 @@ impl Turn {
         }
         let mut options = self
             .matching()
-            .filter(|s| !self.gives_up(s))
+            .filter(|s| !self.gives_up(s) && !self.in_a_menu(s))
             .filter_map(|s| lands(s, cell, clicked(&s.to)));
         let mut out = options.next()?;
         for other in options {
@@ -1108,6 +1112,7 @@ impl Turn {
             gives: self.gives.clone(),
             choose_alone: self.choose_alone,
             at_once: self.at_once.clone(),
+            menus: self.menus.clone(),
             ..Turn::new(self.asked_at)
         }
     }
@@ -1673,6 +1678,19 @@ impl Turn {
             .filter(|o| o.gestures.starts_with(&self.gestures))
     }
 
+    /// Whether a selection puts a new piece on the board by a choice of a menu on the action
+    /// panel that the player has not made there. An empty position says nothing of such a
+    /// piece: neither the pointer over it nor a click on it begins the selection.
+    fn in_a_menu(&self, o: &LegalSelection) -> bool {
+        o.from.is_none()
+            && o.to.is_some()
+            && o.piece.is_some()
+            && o.gestures[self.gestures.len()..]
+                .iter()
+                .take_while(|g| !g.is_pos())
+                .any(|g| self.menus.iter().any(|m| m.stands_for(&g.value)))
+    }
+
     /// The gestures `gesture` stands for, from here: itself, after any choices that are not
     /// positions which the one way to reach it needs. `None` when no selection goes that way, or
     /// when several would by different choices (then the player makes the choice first).
@@ -1695,7 +1713,11 @@ impl Turn {
     ) -> Option<Vec<Gesture>> {
         let n = self.gestures.len();
         let mut found: Option<&[Gesture]> = None;
-        for o in self.matching().filter(|o| keep(o)) {
+        let on_board = gesture.is_pos();
+        for o in self
+            .matching()
+            .filter(|o| keep(o) && !(on_board && self.in_a_menu(o)))
+        {
             let rest = &o.gestures[n..];
             let Some(i) = rest.iter().position(|g| g == gesture) else {
                 continue;
@@ -2044,6 +2066,12 @@ pub(crate) fn start_turn(
                     .as_ref()
             });
             turn.submit = panel.map(|p| p.submit.clone()).unwrap_or_default();
+            turn.menus = panel
+                .map(|p| p.icons.iter().filter(|i| i.menu.is_some()))
+                .into_iter()
+                .flatten()
+                .cloned()
+                .collect();
             // Every selection the player's own to make, where the look says so.
             let play = watch
                 .table
@@ -4246,6 +4274,49 @@ mod tests {
         t.answered(answer(1, options()));
         assert_eq!(t.gesture(&g("action", "left")), Outcome::Ask);
         assert_eq!(t.answered(complete(1)), Outcome::Changed);
+    }
+
+    #[test]
+    fn a_piece_a_menu_puts_on_the_board_is_chosen_there_before_where_it_goes() {
+        let guard = |at: &str| LegalSelection {
+            piece: Some("guard".into()),
+            ..sel(
+                &format!("call/{at}"),
+                Some(at),
+                &[("action", "call-guard"), ("pos", at)],
+            )
+        };
+        let options = || {
+            vec![
+                guard("a1"),
+                guard("b2"),
+                sel("done", None, &[("action", "done")]),
+            ]
+        };
+        // With no menu for it, the only thing a click on a position could begin is begun by it.
+        let mut t = Turn::new(1);
+        t.answered(answer(1, options()));
+        assert_eq!(t.arriving("a1").and_then(|a| a.piece), Some("guard"));
+        assert_eq!(t.targets().len(), 2);
+        // In a menu, a position says nothing of it: nothing arrives there under the pointer,
+        // it is not lit, and a click on it begins nothing.
+        let mut t = Turn::new(1);
+        t.menus = vec![crate::appearance::ActionIcon {
+            choices: vec!["call-*".into()],
+            ..Default::default()
+        }];
+        let mut t = t.afresh();
+        t.answered(answer(1, options()));
+        assert!(t.arriving("a1").is_none() && t.targets().is_empty());
+        assert!(t.auto_hand().is_none());
+        assert_eq!(t.gesture(&g("pos", "a1")), Outcome::Ignored);
+        // Chosen there, it is in hand, and goes where the player clicks.
+        assert_eq!(t.gesture(&g("action", "call-guard")), Outcome::Changed);
+        assert_eq!(t.in_hand(), Some("call-guard"));
+        assert_eq!(t.arriving("a1").and_then(|a| a.piece), Some("guard"));
+        assert_eq!(t.targets().len(), 2);
+        assert_eq!(t.gesture(&g("pos", "a1")), Outcome::Ask);
+        assert_eq!(t.made_notations(), ["call/a1"]);
     }
 
     #[test]

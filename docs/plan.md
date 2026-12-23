@@ -3764,6 +3764,23 @@ Nothing here knows a game, and no look changes.
   build): the JSON of each model was read again for each look that names it, several times
   (`assets::model_json`). It is read once and kept.
 
+### As near as the pieces are small (2026-12-22)
+
+Nothing here knows a game, and no look changes.
+
+- **The nearest the camera comes follows the pieces** (`follow::come_closer`, `camera::Closest`): four
+  times as far as the smallest kind of piece on the board is large as it is drawn, which then fills
+  about a third of the window's height; no nearer than 3 cm, and never held further off than the
+  20 cm it was. A crowd's pieces are drawn smaller as the board fills (`Kit::crowd_scale`), so the
+  same 20 cm showed less and less of them.
+- **The camera that follows the others' play comes as near**: where pieces stand side by side it
+  frames what stands there (`Places::crowd`), no wider than it framed a position before, and looks
+  over the crowd's middle, so that heads are clear of the banners. A piece that rises out of a sea,
+  a blizzard or a glacier is seen from as near as it is small, too.
+- **A piece a menu of the action panel puts on the board is chosen in the menu first**
+  (`Turn::in_a_menu`): with nothing chosen, an empty position showed such a piece see-through under
+  the pointer, and a click there put it down, wherever that was all a click could begin.
+
 ### After that
 
 - The rest of a game: clocks, undo and take-back requests, draw offers, replay by itself and analysis;
