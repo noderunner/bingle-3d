@@ -58,13 +58,6 @@ impl Words {
             note: String::new(),
         }
     }
-
-    /// There is nothing in it to show.
-    pub fn is_empty(&self) -> bool {
-        self.heading.iter().all(|run| run.words.is_empty())
-            && self.meaning.is_empty()
-            && self.note.is_empty()
-    }
 }
 
 /// What is said this frame: nothing, unless a system in [`Say`] says it.

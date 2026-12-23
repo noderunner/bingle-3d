@@ -511,6 +511,9 @@ A game's own rules and its players' words keep their terms.
   `LastPicked`) and it stands there until *Submit*, a click on another taking its place
   (`Turn::given`, `enter_picked`). A click on a piece that no click chooses by reaches the
   nearest behind it that one does (`board::piece_aim`).
+  The ledge is placed by the **unrounded** sizes of its tiles (`place_ledge`): what a node is
+  rounded to follows from where it stands, so a node placed by the rounded size of what is in it
+  shifts by a pixel at every frame.
 - `src/panel_art.rs`: what the status board and the action bar draw alike: a picture cut in
   nine over a node's border box (`sliced`), a seat's paint made light, the lettering's bone,
   gold and ink, and a light running round something in a seat's paint (`RunningLight`,
@@ -931,7 +934,8 @@ A game's own rules and its players' words keep their terms.
   back. **Pieces a seat has turned face up** (`shown`: a list the view gives everybody) lie
   in the pile as their worths' pieces, first and in stacks of their own (`Heap`, `heap`,
   `Heap::laid`), and anybody's click looks at them; a seat's own look has those it still
-  holds after them, labelled. The board lays the pieces (`board::lay_tallies`, `show_tallies`, `lay_looked`);
+  holds first, and each says which it is (`Heap::lies`: the look's `turned` for one face up), the
+  heading what those still face down come to (`sum`, format 78). The board lays the pieces (`board::lay_tallies`, `show_tallies`, `lay_looked`);
   `figures`, `lies`, `heap`, `worths`, `faces` and `within` have no Bevy systems in them. **Which counters,
   and what stands for them, is the look's**: nothing here reads a counter's name.
 - `src/slates.rs`: a slab beside each seat's emblem with places cut in it, for a game whose
@@ -1048,7 +1052,12 @@ A game's own rules and its players' words keep their terms.
   hand, and where the look says `[play] asked`, whenever a click on a position is all the turn
   can go on by: `Turn::asks_for_a_position`), each with its `Outline`, and shows the
   move being built: what it places as see-through pieces (solid once the move is sent), and a
-  piece it moves held over its space or carried to where it goes. **Anything in hand is lifted
+  piece it moves held over its space or carried to where it goes. Under the pointer it shows only
+  what a click there would put there (`Turn::arriving_by_click`), never what could move there
+  from elsewhere; nothing at all for an action the look says is `unseen` (`[action_panel]`, format
+  78). A piece that goes onto a badge's piece where it stands, or steps off it
+  (`LegalSelection::stays`), is drawn so at once, solid, by the preview's badges
+  (`Marks::during`). **Anything in hand is lifted
   over where it came from and bobs there, and the pointer stays a hand; a click never puts
   anything under the pointer** (plan, 2026-11-27): what a move aims (Amazons' arrow) is only
   shown see-through where it would land. `src/hand.rs` moves them every frame (a piece held

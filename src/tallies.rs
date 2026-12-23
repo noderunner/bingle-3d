@@ -60,8 +60,9 @@ impl Plugin for TalliesPlugin {
     }
 }
 
-/// What a piece looked at is labelled where others of its pile lie face up and it does not.
+/// What a piece looked at is labelled where some of its pile lie face up and others do not.
 pub const FACE_DOWN: &str = "Face down";
+pub const FACE_UP: &str = "Face up";
 
 /// The tallies' name for their spread (`spread::Spread::who`).
 pub const WHO: &str = "tallies";
@@ -211,9 +212,34 @@ impl Heap {
     }
 
     /// What a look at it shows: what each piece is worth whose worth this client is told,
-    /// those face up first. Empty where it is told of none: nothing to look at.
+    /// those still face down first, which are the ones that still count for something. Empty
+    /// where it is told of none: nothing to look at.
     pub fn seen(&self) -> Vec<i64> {
-        self.up.iter().chain(&self.known).copied().collect()
+        self.known.iter().chain(&self.up).copied().collect()
+    }
+
+    /// What is said of the `i`th of those `seen`, where some lie face up and some do not:
+    /// which of the two it is, in the look's words for one face up, where it has any.
+    pub fn lies<'a>(&self, pile: &'a StacksLook, i: usize) -> Option<&'a str> {
+        let mixed = !self.up.is_empty() && !self.known.is_empty();
+        let up = i >= self.known.len();
+        if up {
+            pile.turned.as_deref().or(mixed.then_some(FACE_UP))
+        } else {
+            mixed.then_some(FACE_DOWN)
+        }
+    }
+
+    /// The heading of a look at it: `label`, and what those face down are worth together, in
+    /// the look's words for it (`{}` the number), where this client is told.
+    pub fn heading(&self, pile: &StacksLook, label: &str) -> String {
+        match &pile.sum {
+            Some(words) if !self.known.is_empty() => {
+                let sum: i64 = self.known.iter().sum();
+                format!("{label} · {}", words.replace("{}", &sum.to_string()))
+            }
+            _ => label.to_string(),
+        }
     }
 }
 
@@ -404,20 +430,20 @@ fn follow(
         let of = table.info.seats.iter().find(|s| s.seat == seat)?;
         let title = position
             .view_count(seat, &said.counter)
-            .map_or(String::new(), |(label, _)| label.to_string());
+            .map_or(String::new(), |(label, _)| heap.heading(said, label));
         let items = worth
             .iter()
             .zip(&pieces)
             .enumerate()
             .map(|(i, (worth, piece))| {
                 // One with no face of its own for what it is worth says so in words; and
-                // among pieces turned face up, one the seat still holds face down says that.
+                // where some lie face up and some do not, each says which.
                 let said_worth = (*piece == said.piece).then(|| worth.to_string());
-                let down = (!heap.up.is_empty() && i >= heap.up.len()).then(|| FACE_DOWN.into());
+                let lies = heap.lies(said, i).map(String::from);
                 Item {
                     label: said_worth
                         .into_iter()
-                        .chain(down)
+                        .chain(lies)
                         .collect::<Vec<_>>()
                         .join(" · "),
                     ..default()
@@ -479,6 +505,7 @@ mod tests {
             values: Some("worth".into()),
             shown: None,
             faces: [("2".to_string(), "coin-two".to_string())].into(),
+            ..Default::default()
         }
     }
 
@@ -558,13 +585,13 @@ mod tests {
         for ((at, piece), (wanted_at, wanted_piece)) in laid.iter().zip(wanted) {
             assert_eq!((*at, piece.as_str()), (wanted_at, wanted_piece));
         }
-        // A seat's own, told of both: those face up first, then its own.
+        // A seat's own, told of both: those still face down first, then those face up.
         let own = position(
             r#"{"seats":{"1":{"counters":[{"id":"coins","label":"Coins","value":2}],
                 "worth":[1,2],"open":[2,2,2]}}}"#,
         );
         let mine = heap(&pile, &own, 1);
-        assert_eq!(mine.seen(), [2, 2, 2, 1, 2]);
+        assert_eq!(mine.seen(), [1, 2, 2, 2, 2]);
         let at: Vec<usize> = mine.laid(&pile).iter().map(|(at, _)| *at).collect();
         assert_eq!(
             at,
@@ -736,14 +763,28 @@ mod tests {
             open.items.into_iter().map(|i| i.label).collect()
         };
         assert_eq!(labels(&app), ["", "5"]);
-        // This client's own seat: the one turned up, then its three, said to be face down.
+        // This client's own seat: its three, said to be face down, then the one turned up.
         app.world_mut().resource_mut::<Asked>().0 = Some((1, 0));
         app.update();
         assert_eq!(spread::tests::shown(&mut app), (Display::Flex, 4));
         assert_eq!(
             labels(&app),
-            ["", "Face down", "1 · Face down", "Face down"]
+            ["Face down", "1 · Face down", "Face down", "Face up"]
         );
+        // In the look's own words, with what those face down are worth together.
+        let mut said = app.world_mut().resource_mut::<Appearances>();
+        let pile = &mut said.0[0].tallies.as_mut().unwrap().piles[0];
+        pile.turned = Some("Counted".into());
+        pile.sum = Some("{} to count".into());
+        app.update();
+        assert_eq!(labels(&app)[3], "Counted");
+        let title = |app: &App| app.world().resource::<Open>().0.clone().unwrap().title;
+        assert_eq!(title(&app), "Coins · 5 to count");
+        // Another seat's, all of them face up: what they are, and no sum of what is not known.
+        app.world_mut().resource_mut::<Asked>().0 = Some((2, 0));
+        app.update();
+        assert_eq!(labels(&app), ["Counted", "5 · Counted"]);
+        assert_eq!(title(&app), "Coins");
     }
 
     #[test]

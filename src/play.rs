@@ -228,6 +228,9 @@ pub struct Turn {
     /// the piece chosen stays on the board until the move is sent, and a click on another
     /// chooses that instead (`Turn::given`, `Turn::before_given`).
     pub gives: Vec<String>,
+    /// The actions whose selections put a piece down that the board shows only once the move is
+    /// played (the game's look's `[action_panel] unseen`): never see-through where it would go.
+    pub unseen: Vec<String>,
     /// Whether every selection is the player's to make, even where it is the only one (the
     /// game's look's `[play] choose_alone`): what would be taken for them is a choice of its
     /// own to click. Only what every selection begins with and the player still chooses after
@@ -276,6 +279,7 @@ impl Turn {
             submit: Vec::new(),
             keep: Vec::new(),
             gives: Vec::new(),
+            unseen: Vec::new(),
             choose_alone: false,
             at_once: Vec::new(),
             menus: Vec::new(),
@@ -295,10 +299,12 @@ impl Turn {
     /// Where the selections made put something new (a piece placed, an arrow shot), to show it
     /// there before it is sent. A piece moved is [`Turn::carried`].
     pub fn placed(&self) -> impl Iterator<Item = &str> {
-        self.made.iter().flat_map(|s| {
-            let put = s.to.as_deref().filter(|_| s.from.is_none());
-            put.into_iter().chain(s.aim.as_deref())
-        })
+        self.made.iter().flat_map(new_at)
+    }
+
+    /// Those of [`Turn::placed`] that the board shows there before the move is sent (`puts`).
+    pub fn shown_placed(&self) -> impl Iterator<Item = &str> {
+        self.made.iter().filter(|s| self.puts(s)).flat_map(new_at)
     }
 
     /// The pieces the move being built picks up, so the board can show them in the player's
@@ -932,31 +938,46 @@ impl Turn {
     /// something there, else by the selections a click there could still become, as far as they
     /// agree. `None` when it would put nothing there (a click that picks a piece up, say).
     pub fn arriving(&self, cell: &str) -> Option<Arriving<'_>> {
+        let mut made = self.made.iter().rev().filter(|s| self.puts(s));
+        if let Some(made) = made.find_map(|s| lands(s, cell, true)) {
+            return Some(made);
+        }
+        self.arriving_by(self.matching(), cell)
+    }
+
+    /// What a click on `cell` would put there: by the selections that click goes on to, and not
+    /// by those that begin with another (a piece elsewhere that could move there, not picked
+    /// up). `None` when it would put nothing there.
+    pub fn arriving_by_click(&self, cell: &str) -> Option<Arriving<'_>> {
+        self.arriving_by(self.begun_by_click(cell).into_iter(), cell)
+    }
+
+    /// The selections a click on `cell` goes on to that put a piece down (`puts`).
+    pub fn begun_by_click(&self, cell: &str) -> Vec<&LegalSelection> {
+        let mut so_far = self.gestures.clone();
+        // What is taken up is put down there, its choice made after the click.
+        if !self.taken_after_click() {
+            match self.path_to(&Gesture::pos(cell)) {
+                Some(path) => so_far.extend(path),
+                None => return Vec::new(),
+            }
+        }
+        self.matching()
+            .filter(|s| s.gestures.starts_with(&so_far) && self.puts(s))
+            .collect()
+    }
+
+    /// What `options` would put on `cell`, as far as they agree.
+    fn arriving_by<'s>(
+        &self,
+        options: impl Iterator<Item = &'s LegalSelection>,
+        cell: &str,
+    ) -> Option<Arriving<'s>> {
         let clicked = |at: &Option<String>| {
             at.as_ref()
                 .is_some_and(|at| self.gestures.contains(&Gesture::pos(at)))
         };
-        // What lands there by `s`: what follows its move, once the move has been clicked (or
-        // made), or what it moves or places.
-        fn lands<'s>(s: &'s LegalSelection, cell: &str, moved: bool) -> Option<Arriving<'s>> {
-            if s.aim.as_deref() == Some(cell) && moved {
-                return Some(Arriving {
-                    aimed: true,
-                    ..Arriving::default()
-                });
-            }
-            (s.to.as_deref() == Some(cell)).then_some(Arriving {
-                piece: s.piece.as_deref(),
-                from: s.from.as_deref(),
-                aimed: false,
-            })
-        }
-        let mut made = self.made.iter().rev().filter(|s| !self.gives_up(s));
-        if let Some(made) = made.find_map(|s| lands(s, cell, true)) {
-            return Some(made);
-        }
-        let mut options = self
-            .matching()
+        let mut options = options
             .filter(|s| !self.gives_up(s) && !self.in_a_menu(s))
             .filter_map(|s| lands(s, cell, clicked(&s.to)));
         let mut out = options.next()?;
@@ -970,6 +991,14 @@ impl Turn {
             out.aimed &= other.aimed;
         }
         Some(out)
+    }
+
+    /// Whether a selection puts a piece down that the board is to show before the move is sent:
+    /// not one that gives a piece up, nor one done with a piece where it stands (it goes onto a
+    /// post there: `LegalSelection::stays`), nor one of an action the look says is not shown
+    /// (`unseen`).
+    fn puts(&self, s: &LegalSelection) -> bool {
+        !self.gives_up(s) && !s.stays() && !self.unseen.contains(&s.action)
     }
 
     /// The selections that put something at `cell`: those made, the latest first, then those
@@ -1111,6 +1140,7 @@ impl Turn {
             submit: self.submit.clone(),
             keep: self.keep.clone(),
             gives: self.gives.clone(),
+            unseen: self.unseen.clone(),
             choose_alone: self.choose_alone,
             at_once: self.at_once.clone(),
             menus: self.menus.clone(),
@@ -1936,6 +1966,28 @@ impl Turn {
     }
 }
 
+/// Where a selection puts something new: a piece placed, and an arrow shot.
+fn new_at(s: &LegalSelection) -> impl Iterator<Item = &str> {
+    let put = s.to.as_deref().filter(|_| s.from.is_none());
+    put.into_iter().chain(s.aim.as_deref())
+}
+
+/// What lands on `cell` by `s`: what follows its move, once the move has been clicked (or made:
+/// `moved`), or what it moves or places.
+fn lands<'s>(s: &'s LegalSelection, cell: &str, moved: bool) -> Option<Arriving<'s>> {
+    if s.aim.as_deref() == Some(cell) && moved {
+        return Some(Arriving {
+            aimed: true,
+            ..Arriving::default()
+        });
+    }
+    (s.to.as_deref() == Some(cell)).then_some(Arriving {
+        piece: s.piece.as_deref(),
+        from: s.from.as_deref(),
+        aimed: false,
+    })
+}
+
 /// How `option` takes up one of `choices` from its gesture `n`: that choice next, or (for a
 /// piece taken `to_place`) a click and then that choice. The click, if any, and the choice.
 fn taking<'o>(
@@ -2088,6 +2140,7 @@ pub(crate) fn start_turn(
                 .and_then(|p| p.gives.as_ref())
                 .map(|g| g.choose.clone())
                 .unwrap_or_default();
+            turn.unseen = panel.map(|p| p.unseen.clone()).unwrap_or_default();
             // What a tablet of the player's own slab stands for is clicked there, never taken
             // for them (`slates.rs`).
             if let Some(t) = &watch.table
@@ -2908,6 +2961,75 @@ mod tests {
         t.gesture(&g("pos", "a2"));
         assert!(t.takes_at("b3"));
         assert!(!t.takes_at("a2"));
+    }
+
+    #[test]
+    fn a_click_puts_down_only_what_it_goes_on_to() {
+        let action = |mut s: LegalSelection, of: &str| {
+            s.action = of.into();
+            s.piece = None;
+            s
+        };
+        // A guard at a1 could go to b2; an action of its own is aimed at b2 (its button, then
+        // the click); and a worker is hired at c3 by a button.
+        let go = LegalSelection {
+            piece: Some("guard".into()),
+            ..step("a1", "b2")
+        };
+        let call = action(
+            sel("call b2", Some("b2"), &[("action", "call"), ("pos", "b2")]),
+            "call",
+        );
+        let hire = LegalSelection {
+            piece: Some("worker".into()),
+            ..action(
+                sel("hire c3", Some("c3"), &[("action", "hire"), ("pos", "c3")]),
+                "hire",
+            )
+        };
+        let post = action(
+            sel(
+                "post a1",
+                Some("a1"),
+                &[("pos", "a1"), ("piece", "guard"), ("pos", "a1")],
+            ),
+            "post",
+        );
+        let mut t = Turn::new(1);
+        t.answered(answer(
+            1,
+            vec![go, call.clone(), hire.clone(), post.clone()],
+        ));
+        // A click on b2 begins the call, which names no piece: the guard is not picked up.
+        assert!(t.targets().contains("b2"));
+        assert_eq!(t.arriving_by_click("b2"), Some(Arriving::default()));
+        assert_eq!(t.arriving_by_click("c3").unwrap().piece, Some("worker"));
+        assert_eq!(t.arriving_by_click("a1"), None, "it picks the guard up");
+        // Picked up, it would go there.
+        t.gesture(&g("pos", "a1"));
+        let there = t.arriving_by_click("b2").unwrap();
+        assert_eq!((there.piece, there.from), (Some("guard"), Some("a1")));
+
+        // What the look says is not seen before it is played is not shown, before it is chosen
+        // or after; nor is a piece that goes onto a post where it stands.
+        let mut t = Turn::new(1);
+        t.unseen = vec!["hire".into()];
+        t.answered(answer(1, vec![hire.clone(), call]));
+        assert!(t.targets().contains("c3"));
+        assert_eq!(t.arriving_by_click("c3"), None);
+        t.gesture(&g("action", "hire"));
+        assert_eq!(t.arriving_by_click("c3"), None);
+        t.gesture(&g("pos", "c3"));
+        assert_eq!(t.made_notations(), ["hire c3"]);
+        assert_eq!(t.placed().collect::<Vec<_>>(), ["c3"]);
+        assert_eq!(t.shown_placed().count(), 0);
+        let mut t = Turn::new(1);
+        t.answered(answer(1, vec![post, hire]));
+        for (kind, value) in [("pos", "a1"), ("piece", "guard"), ("pos", "a1")] {
+            t.gesture(&g(kind, value));
+        }
+        assert_eq!(t.made_notations(), ["post a1"]);
+        assert_eq!((t.shown_placed().count(), t.arriving("a1")), (0, None));
     }
 
     #[test]
