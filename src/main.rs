@@ -3,6 +3,7 @@
 //! A main screen that connects to a Bingle server and lists its games, and a table in 3D on which
 //! a game can be watched or played, from the API alone (docs/plan.md).
 
+mod abyss;
 mod action_panel;
 mod action_tray;
 mod aim;
@@ -26,6 +27,7 @@ mod camera;
 mod card_layout;
 mod card_pictures;
 mod card_table;
+mod cast;
 mod chat;
 mod chess_clock;
 mod choice_grid;
@@ -75,6 +77,7 @@ mod link_open;
 mod lobby;
 mod login;
 mod look;
+mod masque;
 mod mire;
 mod model_view;
 mod moment;
@@ -462,7 +465,10 @@ fn main() -> AppExit {
                     blizzard::BlizzardPlugin,
                     icebound::IceboundPlugin,
                     umbra::UmbraPlugin,
+                    cast::CastPlugin,
                     mire::MirePlugin,
+                    masque::MasquePlugin,
+                    abyss::AbyssPlugin,
                 ),
                 (
                     toon::ToonPlugin,

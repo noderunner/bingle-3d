@@ -406,7 +406,9 @@ use crate::net::api::SeatDef;
 /// - 74: a piece's `umbra` (2026-12-22): a client that reads only 73 would refuse the key.
 /// - 75: a picture board's `pit` (2026-12-23): a client that reads only 74 would refuse the key.
 /// - 76: a piece's `mire` (2026-12-23): a client that reads only 75 would refuse the key.
-pub const FORMAT: u32 = 76;
+/// - 77: a piece's `masque` and `abyss` (2026-12-23): a client that reads only 76 would refuse the
+///   keys.
+pub const FORMAT: u32 = 77;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -2742,7 +2744,7 @@ pub struct StatusHistory {
     pub again: Option<String>,
     pub stop: Option<String>,
     /// (format 71) The button on a row whose move put a piece on the board in a scene of its own
-    /// (a sea, a blizzard, the ice, the dark, a mire), which plays it again; and the one on a row whose words are
+    /// (a sea, a blizzard, the ice, the dark, a mire, a masque, an abyss), which plays it again; and the one on a row whose words are
     /// longer than it shows, which shows all of them.
     pub replay: Option<String>,
     pub whole: Option<String>,
@@ -3652,17 +3654,18 @@ pub struct MireLook {
     /// red) without.
     pub glow: Option<[f32; 3]>,
     /// What stands round the mire: dead trees, until it bellows. None without: a bare mire.
-    pub young: Option<YoungLook>,
+    pub young: Option<ActorLook>,
     #[serde(default)]
     pub sounds: MireSounds,
 }
 
-/// What stands round a mire (`MireLook::young`): a model with a skeleton, looking out of the
-/// picture's front as a piece does, and the one clip it plays through the scene, made to
-/// `mire.rs`'s times.
+/// What stands in a scene a piece awakens in, beside the piece (`cast.rs`): a model with a
+/// skeleton, looking out of the picture's front as a piece does, and the one clip it plays through
+/// the scene, made to that scene's times: what stands round a mire (`MireLook::young`), a masque's
+/// stage (`MasqueLook::stage`), an abyss's wreckage (`AbyssLook::wrack`).
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct YoungLook {
+pub struct ActorLook {
     pub model: String,
     /// The look's name for what it is made of, and for what the parts of its model after the
     /// first are, by their names in it (`PieceLook::parts`).
@@ -3725,28 +3728,205 @@ fn mire_problems(piece: &PieceLook, materials: &BTreeMap<String, MaterialSpec>) 
         }
     }
     if let Some(young) = &look.young {
-        for name in young.material.iter().chain(young.parts.values()) {
-            if !materials.contains_key(name) {
-                out.push(format!("mire: no material {name}"));
-            }
-        }
-        if !assets::exists(&young.model) {
-            out.push(format!("mire: no model {}", young.model));
-        } else {
-            let parts = assets::model_parts(&young.model);
-            for part in young.parts.keys().filter(|p| !parts.contains(p)) {
-                out.push(format!("mire: {} has no part {part}", young.model));
-            }
-            if assets::model_skin(&young.model).is_none() {
-                out.push(format!("mire: {} has no skeleton", young.model));
-            }
-            if !assets::model_animations(&young.model).contains(&young.clip) {
-                out.push(format!("mire: {} has no clip {}", young.model, young.clip));
-            }
-        }
+        out.extend(actor_problems("mire", young, materials));
     }
     for file in look.sounds.files().filter(|f| !assets::exists(f)) {
         out.push(format!("mire: no sound {file}"));
+    }
+    out
+}
+
+/// What is wrong with what stands in a scene (`scene`, the look's key for it).
+fn actor_problems(
+    scene: &str,
+    actor: &ActorLook,
+    materials: &BTreeMap<String, MaterialSpec>,
+) -> Vec<String> {
+    let model = &actor.model;
+    let mut out: Vec<String> = actor
+        .material
+        .iter()
+        .chain(actor.parts.values())
+        .filter(|name| !materials.contains_key(*name))
+        .map(|name| format!("{scene}: no material {name}"))
+        .collect();
+    if !assets::exists(model) {
+        out.push(format!("{scene}: no model {model}"));
+        return out;
+    }
+    let parts = assets::model_parts(model);
+    for part in actor.parts.keys().filter(|p| !parts.contains(p)) {
+        out.push(format!("{scene}: {model} has no part {part}"));
+    }
+    if assets::model_skin(model).is_none() {
+        out.push(format!("{scene}: {model} has no skeleton"));
+    }
+    if !assets::model_animations(model).contains(&actor.clip) {
+        out.push(format!("{scene}: {model} has no clip {}", actor.clip));
+    }
+    out
+}
+
+/// The masque a piece awakens in (`PieceLook::masque`, `masque.rs`).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MasqueLook {
+    /// Where the piece's eyes are on its model, in its own metres, as it stands there awake: they
+    /// light as the sign does. Two at the most; none without.
+    #[serde(default)]
+    pub eyes: Vec<[f32; 3]>,
+    /// The curtain's cloth, sRGB as a material's `tint`; the client's own (a tarnished ochre)
+    /// without.
+    pub cloth: Option<[f32; 3]>,
+    /// The light of the sign that burns behind it, and of its eyes; the client's own (a yellow)
+    /// without.
+    pub sign: Option<[f32; 3]>,
+    /// The stage: what the curtain hangs in, the footlights and the sign. None without: a curtain
+    /// that hangs from nothing, and no more behind the piece than a glow.
+    pub stage: Option<ActorLook>,
+    #[serde(default)]
+    pub sounds: MasqueSounds,
+}
+
+/// The sounds of a piece awakening in a masque, each a file of the client's: as the house goes
+/// dark and the curtain parts, as the piece is raised through the trap, as the sign burns, and as
+/// the curtain closes. One not given is silent.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MasqueSounds {
+    pub gathers: Option<String>,
+    pub rises: Option<String>,
+    pub wakes: Option<String>,
+    pub closes: Option<String>,
+}
+
+impl MasqueSounds {
+    /// The files it names.
+    pub fn files(&self) -> impl Iterator<Item = &String> {
+        [&self.gathers, &self.rises, &self.wakes, &self.closes]
+            .into_iter()
+            .flatten()
+    }
+}
+
+/// The abyss a piece awakens out of (`PieceLook::abyss`, `abyss.rs`).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AbyssLook {
+    /// Where the piece's eyes are on its model, in its own metres, as it stands there awake: they
+    /// are seen far down before it is, and burn as it wakes. Three at the most; none without.
+    #[serde(default)]
+    pub eyes: Vec<[f32; 3]>,
+    /// The light of what is drawn into the abyss, near it and far off, sRGB as a material's `tint`;
+    /// the client's own (a gold, and a violet) without.
+    pub hot: Option<[f32; 3]>,
+    pub cold: Option<[f32; 3]>,
+    /// The light of its eyes; the client's own (a green) without.
+    pub gaze: Option<[f32; 3]>,
+    /// What wheels round it: the wreckage of somewhere else. None without.
+    pub wrack: Option<ActorLook>,
+    #[serde(default)]
+    pub sounds: AbyssSounds,
+}
+
+/// The sounds of a piece awakening out of an abyss, each a file of the client's: as the board falls
+/// away, as the piece hauls itself up over the edge, as it wakes, and as the abyss closes. One not
+/// given is silent.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AbyssSounds {
+    pub gathers: Option<String>,
+    pub rises: Option<String>,
+    pub wakes: Option<String>,
+    pub closes: Option<String>,
+}
+
+impl AbyssSounds {
+    /// The files it names.
+    pub fn files(&self) -> impl Iterator<Item = &String> {
+        [&self.gathers, &self.rises, &self.wakes, &self.closes]
+            .into_iter()
+            .flatten()
+    }
+}
+
+/// What is wrong with a scene's eyes, colors, model and sounds, for the scenes that have them alike.
+fn scene_problems(
+    scene: &str,
+    (eyes, most): (&[[f32; 3]], usize),
+    colors: &[(&str, Option<[f32; 3]>)],
+    actor: Option<&ActorLook>,
+    sounds: impl Iterator<Item = String>,
+    materials: &BTreeMap<String, MaterialSpec>,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    if eyes.len() > most {
+        out.push(format!("{scene}: more than {most} eyes"));
+    }
+    if eyes
+        .iter()
+        .flatten()
+        .any(|v| !v.is_finite() || v.abs() > 0.5)
+    {
+        out.push(format!("{scene}: its eyes are not on the model"));
+    }
+    for (what, color) in colors {
+        if color.is_some_and(|c| c.iter().any(|v| !(0.0..=1.0).contains(v))) {
+            out.push(format!("{scene}: {what} is three numbers from 0 to 1"));
+        }
+    }
+    if let Some(actor) = actor {
+        out.extend(actor_problems(scene, actor, materials));
+    }
+    for file in sounds.filter(|f| !assets::exists(f)) {
+        out.push(format!("{scene}: no sound {file}"));
+    }
+    out
+}
+
+/// What is wrong with the masque or the abyss a piece awakens in, if its look gives it one.
+fn masque_or_abyss_problems(
+    piece: &PieceLook,
+    materials: &BTreeMap<String, MaterialSpec>,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    let others = piece.sea.is_some()
+        || piece.blizzard.is_some()
+        || piece.icebound.is_some()
+        || piece.umbra.is_some()
+        || piece.mire.is_some();
+    for (there, what, more) in [
+        (piece.masque.is_some(), "a masque", piece.abyss.is_some()),
+        (piece.abyss.is_some(), "an abyss", false),
+    ] {
+        if there && piece.rises.is_empty() {
+            out.push(format!("{what}, but no action it rises by"));
+        }
+        if there && (others || more) {
+            out.push(format!(
+                "{what}, and another scene: it awakens in one of them"
+            ));
+        }
+    }
+    if let Some(look) = &piece.masque {
+        out.extend(scene_problems(
+            "masque",
+            (&look.eyes, crate::masque::EYES),
+            &[("cloth", look.cloth), ("sign", look.sign)],
+            look.stage.as_ref(),
+            look.sounds.files().cloned(),
+            materials,
+        ));
+    }
+    if let Some(look) = &piece.abyss {
+        out.extend(scene_problems(
+            "abyss",
+            (&look.eyes, crate::abyss::EYES),
+            &[("hot", look.hot), ("cold", look.cold), ("gaze", look.gaze)],
+            look.wrack.as_ref(),
+            look.sounds.files().cloned(),
+            materials,
+        ));
     }
     out
 }
@@ -4516,6 +4696,27 @@ pub struct PieceLook {
     /// `mire::STAMPS` - `mire::RISE_AT` in. As with a sea, not for a player whose pieces are
     /// still.
     pub mire: Option<MireLook>,
+    /// (format 77) It awakens in a masque (`masque.rs`), in place of the portal and of the others: a
+    /// rotting stage comes up out of the dark, its footlights catch, its curtain parts on another
+    /// country, and the piece is raised through the trap; as it stands there a sign burns behind it
+    /// and the house looks up; and the curtain closes: `{ eyes = [[x, y, z], ...], cloth = [r, g,
+    /// b], sign = [r, g, b], stage = { model = <file>, material = <name>, parts = { <part> = <name>
+    /// }, clip = <name> }, sounds = { gathers = <file>, rises = <file>, wakes = <file>, closes =
+    /// <file> } }`, all of it to be left out. Its `rises` clip begins as it is raised
+    /// (`masque::RISE` seconds of it), and the sign burns `masque::WAKES` - `masque::RISE_AT` in. The
+    /// stage is made for a piece 40 mm tall (`masque::OPENING` says where its curtain hangs). As with
+    /// a sea, not for a player whose pieces are still.
+    pub masque: Option<MasqueLook>,
+    /// (format 77) It awakens out of an abyss (`abyss.rs`), in place of the portal and of the others:
+    /// the board falls away into a well among the stars, what there is wheels down into it, eyes come
+    /// up from very far down, and the piece hauls itself over the edge and wakes; and it closes:
+    /// `{ eyes = [[x, y, z], ...], hot = [r, g, b], cold = [r, g, b], gaze = [r, g, b], wrack = {
+    /// model = <file>, material = <name>, parts = { <part> = <name> }, clip = <name> }, sounds = {
+    /// gathers = <file>, rises = <file>, wakes = <file>, closes = <file> } }`, all of it to be left
+    /// out. Its `rises` clip begins as it comes over the edge (`abyss::RISE` seconds of it), and it
+    /// wakes `abyss::WAKES` - `abyss::RISE_AT` in. The wreckage is made for a piece 40 mm tall. As
+    /// with a sea, not for a player whose pieces are still.
+    pub abyss: Option<AbyssLook>,
     /// A dark line round it, as a comic or a cel inks one, drawn by the client (`outline.rs`):
     /// `{ width = <metres>, color = [r, g, b] }`, the width at the model's own size (so a piece
     /// drawn larger has a line in proportion), above 0 and at most 5 mm, the color sRGB as a
@@ -4545,16 +4746,28 @@ impl PieceLook {
     }
 
     /// Where its eyes are on its model, in its own metres, for the scene it awakens in: a
-    /// blizzard they burn in, or the dark whose great eye sinks into one; and its maw, for a mire
-    /// it bellows out of.
+    /// blizzard they burn in, the dark whose great eye sinks into one, a masque or an abyss they
+    /// light in; and its maw, for a mire it bellows out of.
     pub fn eyes(&self) -> Vec<Vec3> {
         let snow = self.blizzard.iter().flat_map(|b| b.eyes.iter());
         let dark = self.umbra.iter().flat_map(|u| u.eye.iter());
         let mire = self.mire.iter().flat_map(|m| m.maw.iter());
+        let masque = self.masque.iter().flat_map(|m| m.eyes.iter());
+        let abyss = self.abyss.iter().flat_map(|a| a.eyes.iter());
         snow.chain(dark)
             .chain(mire)
+            .chain(masque)
+            .chain(abyss)
             .map(|e| Vec3::from_array(*e))
             .collect()
+    }
+
+    /// The models that stand in the scene it awakens in beside it (`cast.rs`).
+    pub fn actors(&self) -> impl Iterator<Item = &ActorLook> {
+        let young = self.mire.iter().filter_map(|m| m.young.as_ref());
+        let stage = self.masque.iter().filter_map(|m| m.stage.as_ref());
+        let wrack = self.abyss.iter().filter_map(|a| a.wrack.as_ref());
+        young.chain(stage).chain(wrack)
     }
 }
 
@@ -4992,6 +5205,24 @@ impl Appearance {
                 );
                 out.extend(mire.young.iter_mut().map(|y| &mut y.model));
             }
+            if let Some(masque) = &mut piece.masque {
+                let s = &mut masque.sounds;
+                out.extend(
+                    [&mut s.gathers, &mut s.rises, &mut s.wakes, &mut s.closes]
+                        .into_iter()
+                        .flatten(),
+                );
+                out.extend(masque.stage.iter_mut().map(|a| &mut a.model));
+            }
+            if let Some(abyss) = &mut piece.abyss {
+                let s = &mut abyss.sounds;
+                out.extend(
+                    [&mut s.gathers, &mut s.rises, &mut s.wakes, &mut s.closes]
+                        .into_iter()
+                        .flatten(),
+                );
+                out.extend(abyss.wrack.iter_mut().map(|a| &mut a.model));
+            }
             if let Some(sea) = &mut piece.sea {
                 let s = &mut sea.sounds;
                 out.extend(
@@ -5187,6 +5418,7 @@ impl Appearance {
                     .chain(icebound_problems(piece))
                     .chain(umbra_problems(piece))
                     .chain(mire_problems(piece, &self.materials))
+                    .chain(masque_or_abyss_problems(piece, &self.materials))
                     .map(|p| format!("piece {id}: {p}")),
             );
         }
@@ -7937,6 +8169,67 @@ mod tests {
             .unwrap()
             .problems(),
             ["piece beast: mire: no model models/none.glb"]
+        );
+    }
+
+    #[test]
+    fn a_piece_may_awaken_in_a_masque_or_out_of_an_abyss() {
+        let with = |rest: &str| {
+            Appearance::parse(&format!(
+                "games = [\"g\"]\n[materials.stone]\n[pieces.beast]\nmodel = \"models/chess/rook.glb\"\n{rest}"
+            ))
+        };
+        let actor = "{ model = \"models/rigged_pawn.glb\", material = \"stone\", clip = \"spin\" }";
+        let sounds = "{ gathers = \"sounds/cheer.ogg\", rises = \"sounds/thump.ogg\", \
+                      wakes = \"sounds/cheer.ogg\", closes = \"sounds/thump.ogg\" }";
+        for scene in [
+            format!(
+                "masque = {{ eyes = [[0.01, 0.03, 0.02]], cloth = [0.7, 0.5, 0.1], \
+                 sign = [1.0, 0.8, 0.2], stage = {actor}, sounds = {sounds} }}"
+            ),
+            format!(
+                "abyss = {{ eyes = [[0.01, 0.03, 0.02]], hot = [1.0, 0.6, 0.2], \
+                 cold = [0.3, 0.1, 0.6], gaze = [0.2, 1.0, 0.4], wrack = {actor}, sounds = {sounds} }}"
+            ),
+        ] {
+            let mut whole = with(&format!("rises = [\"call\"]\n{scene}")).unwrap();
+            assert!(whole.problems().is_empty(), "{:?}", whole.problems());
+            let beast = &whole.pieces["beast"];
+            assert_eq!(beast.eyes(), [Vec3::new(0.01, 0.03, 0.02)]);
+            assert_eq!(beast.actors().count(), 1);
+            let files = whole.files_mut();
+            assert_eq!(files.iter().filter(|f| f.starts_with("sounds/")).count(), 4);
+            assert!(files.iter().any(|f| *f == "models/rigged_pawn.glb"));
+        }
+        // Every part of either may be left out.
+        for scene in ["masque", "abyss"] {
+            let plain = with(&format!("rises = [\"call\"]\n{scene} = {{}}")).unwrap();
+            assert!(plain.problems().is_empty(), "{:?}", plain.problems());
+        }
+        assert_eq!(
+            with(
+                "sea = {}\nmasque = { eyes = [[0.0, 0.1, 0.0], [0.0, 0.1, 0.0], [0.0, 3.0, 0.0]], \
+                 sign = [2.0, 0.0, 0.0], stage = { model = \"models/chess/pawn.glb\", clip = \"plays\" } }\n\
+                 abyss = { gaze = [0.0, -1.0, 0.0], wrack = { model = \"models/none.glb\", clip = \"wheels\" }, \
+                 sounds = { closes = \"sounds/none.ogg\" } }"
+            )
+            .unwrap()
+            .problems(),
+            [
+                "piece beast: a sea, but no action it rises by",
+                "piece beast: a masque, but no action it rises by",
+                "piece beast: a masque, and another scene: it awakens in one of them",
+                "piece beast: an abyss, but no action it rises by",
+                "piece beast: an abyss, and another scene: it awakens in one of them",
+                "piece beast: masque: more than 2 eyes",
+                "piece beast: masque: its eyes are not on the model",
+                "piece beast: masque: sign is three numbers from 0 to 1",
+                "piece beast: masque: models/chess/pawn.glb has no skeleton",
+                "piece beast: masque: models/chess/pawn.glb has no clip plays",
+                "piece beast: abyss: gaze is three numbers from 0 to 1",
+                "piece beast: abyss: no model models/none.glb",
+                "piece beast: abyss: no sound sounds/none.ogg",
+            ]
         );
     }
 

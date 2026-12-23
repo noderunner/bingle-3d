@@ -11,7 +11,7 @@
 //! carried to it where it follows what is played, and a player who has turned the pieces' motion
 //! off sees none of it.
 //!
-//! What stands round the mire is a model of the look's (`YoungLook`), as a piece's is, with a
+//! What stands round the mire is a model of the look's (`cast.rs`), as a piece's is, with a
 //! skeleton and one clip made to the times here: each plays it from `YOUNG_AT` on, a little later
 //! the farther off it stands. The rest is drawn by three shaders of our own: the night round the
 //! board, with the moon and a dead wood against it (`mire/night.wesl`); the water, a sheet raised in
@@ -24,7 +24,6 @@
 //! What is how strong when ([`Night`]), where the moon is ([`moon`]) and where what stands round it
 //! stands ([`places`]) have no systems in them.
 
-use std::collections::BTreeMap;
 use std::f32::consts::TAU;
 
 use bevy::asset::RenderAssetUsages;
@@ -40,17 +39,12 @@ use bevy::render::render_resource::{
 };
 use bevy::shader::ShaderRef;
 
-use crate::appearance::{Appearance, Appearances, YoungLook};
 use crate::board::{BoardOutline, PieceAt};
 use crate::camera::OrbitCamera;
+use crate::cast::{self, Cast, UNSEEN};
 use crate::environment::{Chosen, Environments};
-use crate::look::MaterialSpec;
-use crate::net::WatchStatus;
-use crate::rig::{self, Rigs};
 use crate::sea::{CUT, Element, Rising, Shared, Spread, Swell, chance, linear, quads, smooth};
-use crate::toon::Toons;
 use crate::umbra::{edge, scene_material, toward, walls};
-use crate::{assets, props};
 
 const NIGHT_SHADER: &str = "shaders/mire_night.wesl";
 const WATER_SHADER: &str = "shaders/mire_water.wesl";
@@ -238,77 +232,6 @@ pub fn places(
     all
 }
 
-/// The model of what stands round the mire, ready before it is needed: read as soon as the game's
-/// look is known, so that nothing is waited for when the scene begins.
-#[derive(Resource, Default)]
-struct Young {
-    look: Option<YoungLook>,
-    parts: Vec<(Handle<Mesh>, Handle<StandardMaterial>)>,
-    /// How tall the model is, and how long its clip.
-    tall: f32,
-    clip: Handle<AnimationClip>,
-}
-
-/// The moment its clip is played as.
-const MOMENT: &str = "mire";
-
-/// The first of a look's pieces that awakens in a mire with something standing round it: a look
-/// with several is given the one model, as they never play together.
-fn young_of(look: &Appearance) -> Option<&YoungLook> {
-    look.pieces
-        .values()
-        .find_map(|p| p.mire.as_ref()?.young.as_ref())
-}
-
-fn make_ready(
-    watch: Res<WatchStatus>,
-    appearances: Res<Appearances>,
-    server: Res<AssetServer>,
-    materials: Option<ResMut<Assets<StandardMaterial>>>,
-    (mut toons, mut rigs, mut young): (ResMut<Toons>, ResMut<Rigs>, ResMut<Young>),
-) {
-    let look = (watch.table.as_ref()).and_then(|t| appearances.for_game(&t.info.id));
-    let wanted = look.and_then(young_of);
-    if young.look.as_ref() == wanted {
-        return;
-    }
-    let (Some(look), Some(wanted), Some(mut materials)) = (look, wanted, materials) else {
-        *young = Young::default();
-        return;
-    };
-    let plain = MaterialSpec::default();
-    let of = |name: Option<&String>| look.material(name);
-    let parts: Vec<_> = assets::model_parts(&wanted.model)
-        .iter()
-        .enumerate()
-        .map(|(i, part)| {
-            let spec = of(wanted.parts.get(part))
-                .or_else(|| of(wanted.material.as_ref()))
-                .unwrap_or(&plain);
-            (
-                props::part(&server, &wanted.model, i),
-                toons.add(&mut materials, &server, spec),
-            )
-        })
-        .collect();
-    let clips = BTreeMap::from([(MOMENT.to_string(), wanted.clip.clone())]);
-    if let Some((first, others)) = parts.split_first() {
-        let others: Vec<Handle<Mesh>> = others.iter().map(|(mesh, _)| mesh.clone()).collect();
-        rigs.register(&server, &wanted.model, &first.0, &others, &clips);
-    }
-    let clip = assets::model_animations(&wanted.model)
-        .iter()
-        .position(|c| *c == wanted.clip)
-        .map(|i| server.load(GltfAssetLabel::Animation(i).from_asset(assets::path(&wanted.model))))
-        .unwrap_or_default();
-    *young = Young {
-        look: Some(wanted.clone()),
-        parts,
-        tall: assets::model_span(&wanted.model).map_or(0.0, |(low, high)| high - low),
-        clip,
-    };
-}
-
 // --- Materials -------------------------------------------------------------------------------
 
 /// What every one of the shaders is told (each says what it reads of it).
@@ -429,9 +352,6 @@ const GLOW: [f32; 3] = [1.0, 0.13, 0.05];
 const MOONLIT: f32 = 0.95;
 const SKY: f32 = 0.30;
 const BURNS: f32 = 0.62;
-/// How large what stands round it is while it is not to be seen: drawn all the same, so that it is
-/// ready when it is.
-const UNSEEN: f32 = 0.004;
 
 /// A part of the mire, under its `Rising`.
 #[derive(Component, Debug, Clone)]
@@ -472,7 +392,7 @@ fn gather(
     shared: Option<Res<Shared>>,
     (makers, meshes): (Option<Makers>, Option<ResMut<Assets<Mesh>>>),
     outline: Res<BoardOutline>,
-    young: Res<Young>,
+    cast: Res<Cast>,
     begun: Query<(Entity, &Rising, &Transform), Added<Rising>>,
     cameras: Query<&GlobalTransform, With<OrbitCamera>>,
     pieces: Query<&Transform, With<PieceAt>>,
@@ -490,8 +410,9 @@ fn gather(
         let (reach, tall) = (rising.reach, rising.tall);
         let high = HIGH_LEAST.max(tall * 2.8);
         let toward = toward(cameras.iter().next(), foot.translation);
-        let stand = match (&look.young, &young.look) {
-            (Some(asked), Some(ready)) if asked == ready && young.tall > 0.0 => {
+        let young = look.young.as_ref().and_then(|asked| cast.of(asked));
+        let stand = match young {
+            Some(young) if young.tall > 0.0 => {
                 let foot = foot.translation;
                 let others: Vec<Vec2> = pieces
                     .iter()
@@ -564,30 +485,17 @@ fn gather(
             unseen.clone(),
             ChildOf(entity),
         ));
-        for place in stand {
-            let Some((first, others)) = young.parts.split_first() else {
-                break;
-            };
-            let one = commands
-                .spawn((
-                    Name::new("One of what stands round the mire"),
-                    Part::Young(place, place.tall / young.tall, false),
-                    Mesh3d(first.0.clone()),
-                    MeshMaterial3d(first.1.clone()),
-                    hidden(&place),
-                    rig::Stand(false),
-                    unseen.clone(),
-                    ChildOf(entity),
-                ))
-                .id();
-            for (mesh, material) in others {
-                commands.spawn((
-                    Mesh3d(mesh.clone()),
-                    MeshMaterial3d(material.clone()),
-                    unseen.clone(),
-                    ChildOf(one),
-                ));
-            }
+        for (young, place) in young
+            .iter()
+            .flat_map(|y| stand.iter().map(move |p| (y, *p)))
+        {
+            young.spawn(
+                &mut commands,
+                "One of what stands round the mire",
+                Part::Young(place, place.tall / young.tall, false),
+                hidden(&place),
+                entity,
+            );
         }
         // A lamp of so many lumens gives so many lux at a distance: 1 / 4π of them over its square.
         let lux = rooms
@@ -640,7 +548,7 @@ fn hidden(place: &Place) -> Transform {
 fn draw(
     mut commands: Commands,
     makers: Option<Makers>,
-    (young, clips): (Res<Young>, Option<Res<Assets<AnimationClip>>>),
+    (cast, clips): (Res<Cast>, Option<Res<Assets<AnimationClip>>>),
     scenes: Query<(&Rising, &GlobalTransform)>,
     cameras: Query<&GlobalTransform, With<OrbitCamera>>,
     mut parts: Query<(
@@ -698,21 +606,13 @@ fn draw(
                 }
             }
             Part::Young(place, size, begun) => {
-                let length = clips
-                    .as_ref()
-                    .and_then(|c| c.get(&young.clip))
-                    .map_or(0.0, AnimationClip::duration);
                 let since = rising.secs - YOUNG_AT - place.late;
-                if since >= 0.0 && !*begun && length > 0.0 && rising.cut.is_none() {
-                    *begun = true;
-                    commands
-                        .entity(entity)
-                        .insert(rig::Play(MOMENT.to_string()));
-                }
-                // Seen once the clip is faded into, and not as it is faded out of: it is under the
-                // board as it begins and as it ends.
-                let fade = rig::FADE.as_secs_f32() + 0.05;
-                *at = if *begun && since > fade && since < length - 0.1 {
+                let young = look.young.as_ref().and_then(|asked| cast.of(asked));
+                // It is under the board as its clip begins and as it ends.
+                let seen = young.is_some_and(|young| {
+                    young.plays(&mut commands, clips.as_deref(), entity, begun, since)
+                });
+                *at = if seen {
                     Transform::from_xyz(
                         place.at.x,
                         -place.tall * 1.2 * (1.0 - night.left),
@@ -770,13 +670,12 @@ impl Plugin for MirePlugin {
                 shader,
             );
         }
-        app.init_resource::<Young>()
-            .add_plugins((
-                MaterialPlugin::<NightMaterial>::default(),
-                MaterialPlugin::<WaterMaterial>::default(),
-                MaterialPlugin::<MotesMaterial>::default(),
-            ))
-            .add_systems(Update, (make_ready, gather, draw).chain());
+        app.add_plugins((
+            MaterialPlugin::<NightMaterial>::default(),
+            MaterialPlugin::<WaterMaterial>::default(),
+            MaterialPlugin::<MotesMaterial>::default(),
+        ))
+        .add_systems(Update, (gather, draw).chain().after(cast::Ready));
     }
 }
 
