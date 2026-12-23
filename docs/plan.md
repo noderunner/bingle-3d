@@ -3797,6 +3797,22 @@ looked like painted board. The shader is made again (`src/waves/waves.wesl`), an
 - Every length is a share of the picture's width, so the water is as large on every map. What
   would be finer than a pixel fades out.
 
+### A round's banner, and the game's end (2026-12-22)
+
+- **A phase's scene may name its banner** (`title` of a `[banner.art.scenes]`, format 73, `{}` the
+  round). A round begins with a phase, whose banner was that phase's with the round small over it;
+  now the round is its heading, large, and the phase's words stand under it between two rules.
+- **How a game ended is a banner of its own** (`[banner.end]`, format 73, `banners/standings.rs`). It
+  was a line in the game's panel. Who won and how, what the winner's number is made of, and every
+  seat in the order it finished. The look names what a seat must have to win at all (`qualify`, a
+  counter at its most) and what the seats are ranked by (`rank`); the server says who won, and that
+  seat is first whatever the counters say. Each seat has the look's counters and its tokens: one for
+  each number a list in the view has, that number on it, or how many of a kind.
+- It is one more banner in the queue and not a window: it comes after the last battle's card, hangs
+  where the banners do in a headset, and has their *OK*. It waits for a click whether or not the
+  player confirms the others' turns, and comes once for each time the table is opened, a game
+  opened after its end too.
+
 ### After that
 
 - The rest of a game: clocks, undo and take-back requests, draw offers, replay by itself and analysis;
