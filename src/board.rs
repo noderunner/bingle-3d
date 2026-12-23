@@ -13497,6 +13497,110 @@ wood = "contrast"
             assert!(sheets(&mut map).is_empty());
         }
 
+        /// An area the view marks burnt away has a pit in each of its polygons: open and cooled
+        /// on the board as it is built, opening from its middle once a move burns it, heard then,
+        /// lighting what is near; and closed again, its sheet gone, where the mark is taken back.
+        #[test]
+        fn an_area_burns_away_by_the_views_badge_and_closes_where_that_is_taken_back() {
+            use crate::pit::{Mouth, OPENS, PitMaterial};
+            let mut map = app();
+            crate::pit::draw_in_test(&mut map);
+            let burnt = areas::MADE_UP.replace(
+                "[board.areas.at.hook]",
+                "[board.areas.pit]\nbadge = \"burnt\"\n\
+                 sound = \"sounds/thump.ogg\"\n\n[board.areas.at.hook]",
+            );
+            let look = Appearance::parse(&burnt).unwrap();
+            assert!(look.problems().is_empty(), "{:?}", look.problems());
+            map.insert_resource(Appearances(vec![look]));
+            let badges = |list: serde_json::Value| serde_json::json!({"view": {"badges": list}});
+            let mut table = map_table(&["hook", "isles"], &[]);
+            table.state.state.ext = badges(serde_json::json!({"isles": ["burnt"]}));
+            map.world_mut().resource_mut::<WatchStatus>().table = Some(table);
+            map.update();
+            map.update();
+            // Each pit, how far it is going to open and has, how hot it is, and whether it is
+            // out of a click's way.
+            let pits = |app: &mut App| {
+                let mut q = app
+                    .world_mut()
+                    .query::<(&Name, &Mouth, &MeshMaterial3d<PitMaterial>, &Pickable)>();
+                let materials = app.world().resource::<Assets<PitMaterial>>();
+                let mut out: Vec<(String, f32, f32, f32, bool)> = q
+                    .iter(app.world())
+                    .map(|(name, m, material, pick)| {
+                        let now = materials.get(&material.0).unwrap().extension.now;
+                        let spot = name.as_str().trim_start_matches("Pit ").to_string();
+                        (spot, m.to, now.x, now.y, *pick == Pickable::IGNORE)
+                    })
+                    .collect();
+                out.sort_by(|a, b| a.0.cmp(&b.0).then(a.2.total_cmp(&b.2)));
+                out
+            };
+            let found = pits(&mut map);
+            assert_eq!(found.len(), 2, "one in each of the isles: {found:?}");
+            for (spot, to, open, hot, out_of_the_way) in &found {
+                assert_eq!((spot.as_str(), *to, *open), ("isles", 1.0, 1.0));
+                assert!(*hot < 0.5 && *out_of_the_way, "{found:?}");
+            }
+            let lamps = |app: &mut App| {
+                let mut q = app.world_mut().query::<(&Name, &PointLight)>();
+                q.iter(app.world())
+                    .filter(|(name, _)| name.as_str() == "The pit's light")
+                    .map(|(_, light)| light.intensity)
+                    .collect::<Vec<f32>>()
+            };
+            assert!(lamps(&mut map).iter().all(|lumens| *lumens > 0.0));
+            assert_eq!(lamps(&mut map).len(), 2);
+            assert!(heard(&mut map).is_empty());
+            // A move burns the hook, too: it opens from nothing, at its hottest, and is heard.
+            let burn = |app: &mut App, list: serde_json::Value, seq: u64| {
+                let mut status = app.world_mut().resource_mut::<WatchStatus>();
+                let table = status.table.as_mut().unwrap();
+                table.state.state.ext = badges(list);
+                table.played = Some((seq, default()));
+            };
+            burn(
+                &mut map,
+                serde_json::json!({"isles": ["burnt"], "hook": ["burnt"]}),
+                2,
+            );
+            map.update();
+            assert_eq!(heard(&mut map), ["sounds/thump.ogg"]);
+            let found = pits(&mut map);
+            assert_eq!(
+                (found.len(), found[0].0.as_str(), found[0].1),
+                (3, "hook", 1.0)
+            );
+            assert!(found[0].2 < 0.5 && found[0].3 == 1.0, "{found:?}");
+            let hurry = |app: &mut App| {
+                let mut q = app.world_mut().query::<&mut Mouth>();
+                for mut mouth in q.iter_mut(app.world_mut()) {
+                    mouth.hurry(OPENS);
+                }
+            };
+            hurry(&mut map);
+            map.update();
+            assert_eq!(pits(&mut map)[0].2, 1.0);
+            // An earlier position without it: it closes, its sheet kept until it has, and then
+            // gone, with its light.
+            burn(&mut map, serde_json::json!({"isles": ["burnt"]}), 3);
+            map.update();
+            let found = pits(&mut map);
+            assert_eq!((found.len(), found[0].1), (3, 0.0), "{found:?}");
+            hurry(&mut map);
+            map.update();
+            map.update();
+            let found = pits(&mut map);
+            assert!(found.iter().all(|p| p.0 == "isles"), "{found:?}");
+            assert_eq!((found.len(), lamps(&mut map).len()), (2, 2));
+            assert!(heard(&mut map).is_empty(), "closing makes no sound");
+            // Another watch takes it all away.
+            map.world_mut().resource_mut::<WatchStatus>().table = None;
+            map.update();
+            assert!(pits(&mut map).is_empty() && lamps(&mut map).is_empty());
+        }
+
         #[test]
         fn a_mark_is_a_dot_of_its_own_material_and_may_have_a_ring() {
             let named = |app: &mut App| {
