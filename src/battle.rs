@@ -129,6 +129,10 @@ pub struct Battle {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Side {
     pub seat: u32,
+    /// The view's own name and color for it, where it gives them: how a side no seat plays (the
+    /// board's own pieces, fighting back) is told and painted. A seat's are the game's.
+    pub name: Option<String>,
+    pub color: Option<String>,
     /// The faces it rolled, in order.
     pub dice: Vec<u8>,
     /// What it takes, each as the look says it (`BattleLook::results`): only those not none.
@@ -159,12 +163,15 @@ pub fn read(ext: &serde_json::Value, look: &BattleLook) -> Option<Battle> {
 fn read_one(b: &serde_json::Value, look: &BattleLook) -> Option<Battle> {
     let area = b["area"].as_str()?.to_string();
     let seat = |v: &serde_json::Value| v.as_u64().and_then(|s| u32::try_from(s).ok());
+    let said = |v: &serde_json::Value| v.as_str().filter(|w| !w.is_empty()).map(String::from);
     let sides = b["sides"]
         .as_array()?
         .iter()
         .filter_map(|s| {
             Some(Side {
                 seat: seat(&s["seat"])?,
+                name: said(&s["name"]),
+                color: said(&s["color"]),
                 dice: s["dice"]
                     .as_array()
                     .map(|d| {
@@ -219,6 +226,11 @@ fn read_one(b: &serde_json::Value, look: &BattleLook) -> Option<Battle> {
 }
 
 impl Battle {
+    /// The side `seat` fights on.
+    fn side(&self, seat: u32) -> Option<&Side> {
+        self.sides.iter().find(|s| s.seat == seat)
+    }
+
     /// Whether this is the same fight as `other` goes on with: at the same position between
     /// the same seats, come about the same way, and not over where `other` was (the next
     /// battle there is another).
@@ -661,6 +673,20 @@ fn strip_edges(room: crate::camera::Room, aside: bool) -> (f32, f32) {
     (left, room.right + game_panel::MARGIN)
 }
 
+/// The paint of a side that no seat plays, by the color the view gives it; none for a seat's.
+fn paint_of_nobody(
+    appearances: &Appearances,
+    table: &Table,
+    battle: &Battle,
+    seat: u32,
+) -> Option<Color> {
+    if table.info.seats.iter().any(|d| d.seat == seat) {
+        return None;
+    }
+    let color = battle.side(seat)?.color.as_deref()?;
+    Some(appearances.seat_paint(&table.info.id, color, seat))
+}
+
 /// The paint a face is lit in on the card, by its place among the
 /// look's faces (the best is 0); none for one that gives nothing.
 fn face_paint(rank: Option<usize>) -> Option<Color> {
@@ -755,6 +781,7 @@ fn card(
             .iter()
             .find(|d| d.seat == seat)
             .map(|d| appearances.seat_paints(&table.info.id, d))
+            .or_else(|| Some(vec![paint_of_nobody(&appearances, table, battle, seat)?]))
             .unwrap_or_default()
     };
     let label = |seat: u32| {
@@ -763,7 +790,9 @@ fn card(
             .seats
             .iter()
             .find(|d| d.seat == seat)
-            .map_or_else(|| format!("Seat {seat}"), |d| d.label.clone())
+            .map(|d| d.label.clone())
+            .or_else(|| battle.side(seat)?.name.clone())
+            .unwrap_or_else(|| format!("Seat {seat}"))
     };
     let roll = look.parts.iter().position(|(p, _)| *p == look.roll);
     let past_roll = roll.is_some_and(|r| followed.shown > r) || battle.resolved;
@@ -775,7 +804,10 @@ fn card(
             label: label(side.seat),
             color: (table.info.seats.iter())
                 .find(|d| d.seat == side.seat)
-                .map_or_else(String::new, |d| d.color.clone()),
+                .map(|d| d.color.clone())
+                .or_else(|| side.color.clone())
+                .unwrap_or_default(),
+            paint: paint_of_nobody(&appearances, table, battle, side.seat),
             dice: (side.dice.iter().filter(|_| still))
                 .map(|&face| {
                     let gives = look.face(face).map(|(n, _)| n);
@@ -1214,6 +1246,7 @@ fn dice(
                     .into_iter()
                     .next()
             })
+            .or_else(|| paint_of_nobody(&appearances, table, battle, seat))
             .unwrap_or_else(|| look::seat_paint("", seat));
         let mut body = look::die().build(&server);
         body.base_color = paint;
@@ -1656,6 +1689,25 @@ mod tests {
             bots: vec![],
             factions: Default::default(),
         })
+    }
+
+    /// A side of the board's own pieces is told by the view's name and painted in the view's color;
+    /// a seat's side is the game's to name and paint, whatever the view says of it.
+    #[test]
+    fn a_side_no_seat_plays_has_the_views_name_and_color() {
+        let mut fight = ext("throw", false, [&[6], &[4]]);
+        let sides = &mut fight["view"]["fight"]["sides"];
+        sides[1] = json!({"seat": 0, "name": "The Wolves", "color": "white", "dice": [4]});
+        sides[0]["color"] = json!("white");
+        let game = table(fight);
+        let battle = read(&game.state.state.ext, &look()).unwrap();
+        assert_eq!(battle.side(0).unwrap().name.as_deref(), Some("The Wolves"));
+        let looks = Appearances::default();
+        assert_eq!(
+            paint_of_nobody(&looks, &game, &battle, 0),
+            Some(look::seat_paint("white", 0))
+        );
+        assert_eq!(paint_of_nobody(&looks, &game, &battle, 2), None);
     }
 
     /// Once a hit is assigned in the move being built, the card is on to what the server's

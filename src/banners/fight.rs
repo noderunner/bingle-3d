@@ -59,6 +59,8 @@ pub struct FightSide {
     pub label: String,
     /// The seat's color, by which the look has its emblem.
     pub color: String,
+    /// Its paint, where no seat plays it and so none has one.
+    pub paint: Option<Color>,
     /// The dice that lie still: the face, none where its side is blank, its place among those that
     /// give something (0 is the best), and the picture of that side.
     pub dice: Vec<(Option<u8>, Option<usize>, Option<String>)>,
@@ -230,7 +232,8 @@ pub(super) fn draw(
                                 Pickable::IGNORE,
                             ));
                         }
-                        let color = made_light_color((kit.paint)(side.seat));
+                        let color =
+                            made_light_color(side.paint.unwrap_or_else(|| (kit.paint)(side.seat)));
                         words(row, &side.label, kit.face(SIDE * w), color);
                     });
                     if !side.dice.is_empty() {

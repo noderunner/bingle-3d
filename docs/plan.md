@@ -2384,6 +2384,8 @@ word of the dice or of the battle (`src/battle.rs`, appearance format 18):
   and what each side takes (`results`: a field of the view's side and its words). The client
   knows no game's battle: the view says where it is, what part is under way, each side's seat
   and dice, and the abilities of the part that ask for a choice.
+  A side may be of the board's own pieces, which no seat plays: the view gives it a `name` and a
+  `color`, and the look that color's paint and emblem, as it has them for a seat's.
 - **A card over the board** names the battle and lights the part under way, those behind it
   done, those ahead faint; lists the abilities of that part (the one the game waits on
   brighter); and, once the dice are thrown, each side's dice, each lit as its face means, and
