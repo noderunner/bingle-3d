@@ -1425,6 +1425,45 @@ impl Places<'_, '_> {
         let middle = place.translation() + Vec3::Y * (drawn.foot + drawn.height / 2.0) * scale;
         Some((middle, drawn.height * scale))
     }
+
+    /// How large the smallest kind of piece of `table`'s board is drawn, in metres: its height,
+    /// or how wide it is where it lies flat. A crowd's are as small as the fullest position
+    /// needs them (`Kit::crowd_scale`). None with no piece on the board.
+    pub fn least(&self, table: &Table) -> Option<f32> {
+        let (_, kit, _, root) = self.roots.single().ok()?;
+        let cells = crowd_cells(table, kit, None, &[]);
+        let drawn = kit.scale * kit.crowd_drawn(table, &cells) * root.scale().y;
+        let kinds: BTreeSet<&str> = cells.values().flatten().map(|p| p.piece.as_str()).collect();
+        kinds
+            .into_iter()
+            .map(|id| kit.piece(id))
+            .map(|kind| (kind.high - kind.low).max_element() * drawn)
+            .min_by(f32::total_cmp)
+    }
+
+    /// How much room what stands at position `id` of `table` takes, in metres: across all that
+    /// stand there side by side, and up the tallest of them. None where the board's pieces are
+    /// stacks, or none stands there.
+    pub fn crowd(&self, table: &Table, id: &str) -> Option<(f32, f32)> {
+        let (_, kit, _, root) = self.roots.single().ok()?;
+        let crowd = kit.crowd.as_ref()?;
+        let marks = Marks::of(&table.state.state);
+        let cells = crowd_cells(table, kit, None, &[]);
+        let stack = cells.get(id).filter(|s| !s.is_empty())?;
+        let scale = kit.crowd_scale(crowd, &marks, &cells, None);
+        let (_, reaches, _) = kit.gathered(crowd, &marks, id, stack);
+        let across = crowd::at_scale(&reaches, scale)
+            .at
+            .iter()
+            .zip(&reaches)
+            .map(|(at, reach)| (at.length() + reach * scale) * 2.0)
+            .fold(0.0, f32::max);
+        let tall = stack
+            .iter()
+            .map(|p| kit.piece(&p.piece).height * kit.scale * scale)
+            .fold(0.0, f32::max);
+        Some((across * root.scale().y, tall * root.scale().y))
+    }
 }
 
 /// A seat's tray of what it captured: the color word its count is kept under, the colors it
@@ -1981,6 +2020,15 @@ impl Kit {
             .chain(also.map(|(cell, stack)| fit(cell, stack)))
             .fold(1.0, f32::min)
             .max(crowd.least)
+    }
+
+    /// How large every piece of `table`'s board is drawn against its full size, with these at
+    /// its positions: 1 where its pieces are stacks.
+    fn crowd_drawn(&self, table: &Table, cells: &BTreeMap<String, Vec<PieceOnBoard>>) -> f32 {
+        let marks = Marks::of(&table.state.state);
+        self.crowd
+            .as_ref()
+            .map_or(1.0, |crowd| self.crowd_scale(crowd, &marks, cells, None))
     }
 
     /// The models of a position's pieces in a crowd (`crowd::groups`, without those on a
@@ -19408,6 +19456,18 @@ tint = [0.7, 0.6, 0.4]
             assert!(at.y > SURFACE && tall > 0.0 && at.y < SURFACE + tall);
             assert!(found(&mut app, Some("king"), "a1").is_some(), "a black one");
             assert!(found(&mut app, Some("rook"), "a1").is_none());
+            // What stands at a position, side by side: as wide as the crowd is drawn, and no
+            // less than one of it, the smallest of the board no larger than that.
+            let (across, tall, least) = app
+                .world_mut()
+                .run_system_once(|places: Places, watch: Res<WatchStatus>| {
+                    let table = watch.table.as_ref().unwrap();
+                    let (across, tall) = places.crowd(table, "b2").unwrap();
+                    (across, tall, places.least(table).unwrap())
+                })
+                .unwrap();
+            assert!(tall >= king.rest.scale.y * 0.01 && across > least * 0.5);
+            assert!(least > 0.0 && least <= tall + 1e-6, "{least} {tall}");
 
             // F, over a position: the camera looks at it, from where it was.
             let camera = app.world_mut().spawn(OrbitCamera::default()).id();

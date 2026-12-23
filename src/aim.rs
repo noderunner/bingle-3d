@@ -141,18 +141,22 @@ fn aim_start(
         return;
     };
     waiting.0 = None;
-    let orbit = framing(&found, aim.view, closest.0, reach.0);
+    let orbit = framing(&found, aim.view, BACK, closest.0, reach.0);
     for mut camera in &mut cameras {
         *camera = orbit;
     }
 }
 
+/// How far back a camera pointed by the command line is, against how wide what it frames is.
+const BACK: f32 = 1.45;
+
 /// Where the camera is to look from to see these places, each with how wide round it is to be
 /// seen: at the middle of them all, from `view`'s angles (or the camera's usual ones) and its
-/// distance, or as far as frames them, no nearer than `closest` nor further than `reach`.
+/// distance, or `back` times as far as they are wide, no nearer than `closest` nor further than `reach`.
 pub(crate) fn framing(
     found: &[(Vec3, f32)],
     view: Option<(f32, f32, f32)>,
+    back: f32,
     closest: f32,
     reach: f32,
 ) -> OrbitCamera {
@@ -165,7 +169,7 @@ pub(crate) fn framing(
         .map(|(at, wide)| *at + Vec3::splat(wide / 2.0))
         .fold(Vec3::NEG_INFINITY, Vec3::max);
     let middle = found.iter().map(|(at, _)| *at).sum::<Vec3>() / found.len().max(1) as f32;
-    let fits = (high - low).xz().max_element() * 1.45;
+    let fits = (high - low).xz().max_element() * back;
     let usual = OrbitCamera::default();
     let (yaw, pitch, radius) = view.unwrap_or((usual.yaw, usual.pitch, 0.0));
     let mut orbit = OrbitCamera {
@@ -240,7 +244,7 @@ mod tests {
 
     #[test]
     fn places_are_framed_from_their_middle_as_far_as_fits_them_all() {
-        let one = framing(&[(Vec3::new(0.1, 0.0, -0.2), 0.06)], None, 0.02, 3.0);
+        let one = framing(&[(Vec3::new(0.1, 0.0, -0.2), 0.06)], None, BACK, 0.02, 3.0);
         assert_eq!(one.focus, Vec3::new(0.1, 0.0, -0.2));
         assert!((one.radius - 0.06 * 1.45).abs() < 1e-5);
         assert_eq!(
@@ -254,15 +258,16 @@ mod tests {
                 (Vec3::new(0.2, 0.0, 0.0), 0.06),
             ],
             None,
+            BACK,
             0.02,
             3.0,
         );
         assert_eq!(two.focus, Vec3::ZERO);
         assert!((two.radius - 0.46 * 1.45).abs() < 1e-5);
         // `--view`'s angles, and its distance where it gives one; never nearer than allowed.
-        let turned = framing(&[(Vec3::ZERO, 0.06)], Some((1.0, 0.5, 0.0)), 0.2, 3.0);
+        let turned = framing(&[(Vec3::ZERO, 0.06)], Some((1.0, 0.5, 0.0)), BACK, 0.2, 3.0);
         assert_eq!((turned.yaw, turned.pitch, turned.radius), (1.0, 0.5, 0.2));
-        let far = framing(&[(Vec3::ZERO, 0.06)], Some((0.0, 0.5, 1.2)), 0.2, 3.0);
+        let far = framing(&[(Vec3::ZERO, 0.06)], Some((0.0, 0.5, 1.2)), BACK, 0.2, 3.0);
         assert_eq!(far.radius, 1.2);
     }
 

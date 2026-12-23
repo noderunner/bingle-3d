@@ -53,10 +53,12 @@ use bevy::window::PrimaryWindow;
 
 use crate::aim::StartAim;
 use crate::appearance::{Appearances, BattleLook, SlatesLook, TrackLook};
+use crate::board::BoardBuilt;
 use crate::board::Places;
 use crate::camera::{Closest, Floor, Framed, Glide, OrbitCamera, Reach, Room, StartView};
 use crate::net::api::{Played, Position};
 use crate::net::{Paced, WatchStatus};
+use crate::table::Table;
 
 pub struct FollowPlugin;
 
@@ -73,6 +75,7 @@ impl Plugin for FollowPlugin {
             .init_resource::<Floor>()
             .init_resource::<Reach>()
             .init_resource::<Closest>()
+            .add_message::<BoardBuilt>()
             .init_resource::<StartView>()
             .init_resource::<StartAim>()
             .init_resource::<Framed>()
@@ -80,7 +83,9 @@ impl Plugin for FollowPlugin {
             .init_resource::<Attends>()
             .add_systems(
                 Update,
-                (follow, attend).chain().before(crate::camera::frame_board),
+                (come_closer, follow, attend)
+                    .chain()
+                    .before(crate::camera::frame_board),
             );
     }
 }
@@ -341,6 +346,53 @@ const TRACK_LEAST: f32 = 0.3;
 /// neighbouring positions (`aim.rs`'s, for a position).
 const ROUND: f32 = 3.0;
 
+/// How wide round what stands at a position the camera keeps in view, against the room that
+/// takes: less than `ROUND` gives where the pieces are small for the board.
+const ROUND_CROWD: f32 = 3.4;
+
+/// How far up what stands there it looks, against how tall that is: over its middle, which
+/// keeps heads clear of the banners over the table's top.
+const OVER_FOOT: f32 = 0.8;
+
+/// How far back the camera goes, against how wide what it frames is.
+const BACK: f32 = 1.2;
+
+/// How near the camera may come, against how large the smallest piece on the board is drawn: it
+/// then fills about a third of the window's height.
+const CLOSE: f32 = 4.0;
+/// And no nearer than this, in metres, however small.
+const CLOSE_LEAST: f32 = 0.03;
+
+/// How near the camera may come to a board whose smallest piece is drawn this large.
+fn closest(least: f32) -> f32 {
+    (least * CLOSE).clamp(CLOSE_LEAST, OrbitCamera::MIN_RADIUS)
+}
+
+/// Lets the player come as near to the pieces as they are small: a crowd is drawn smaller as
+/// the board fills.
+///
+/// Worked out as the table changes, and for a few frames after a new board, which is there only
+/// once it is built. With no piece on a board it stays as it is, so the view of a few models by
+/// themselves (`model_view.rs`) keeps its own.
+fn come_closer(
+    watch: Res<WatchStatus>,
+    places: Places,
+    mut built: MessageReader<BoardBuilt>,
+    mut frames: Local<u8>,
+    mut near: ResMut<Closest>,
+) {
+    if watch.is_changed() || built.read().count() > 0 {
+        *frames = 3;
+    }
+    if *frames == 0 {
+        return;
+    }
+    *frames -= 1;
+    if let Some(least) = watch.table.as_ref().and_then(|t| places.least(t)) {
+        near.set_if_neq(Closest(closest(least)));
+    }
+}
+
 impl Where<'_, '_> {
     /// Each of these points with how wide round it is to be seen: `round` times the distance
     /// between the nearest two of them, or `least`.
@@ -357,12 +409,19 @@ impl Where<'_, '_> {
 
     /// The places of the table an aim is at, each with how wide round it is seen. None where
     /// none is on the table, and for anything but positions and the track.
-    fn found(&self, aim: &Aim) -> Option<Vec<(Vec3, f32)>> {
+    fn found(&self, table: &Table, aim: &Aim) -> Option<Vec<(Vec3, f32)>> {
         let found: Vec<(Vec3, f32)> = match aim {
             Aim::Areas(ids) => ids
                 .iter()
-                .filter_map(|id| self.places.position(id))
-                .map(|(at, pitch)| (at, pitch * ROUND))
+                .filter_map(|id| {
+                    let (at, pitch) = self.places.position(id)?;
+                    let wide = pitch * ROUND;
+                    let Some((across, tall)) = self.places.crowd(table, id) else {
+                        return Some((at, wide));
+                    };
+                    let up = Vec3::Y * tall * OVER_FOOT;
+                    Some((at + up, wide.min(across.max(tall) * ROUND_CROWD)))
+                })
                 .collect(),
             Aim::Track => {
                 let points = self
@@ -383,7 +442,8 @@ impl Where<'_, '_> {
 /// Where the camera goes for an aim at places of the table: framing them from the angle it
 /// looks from now (`aim.rs`'s framing).
 fn framing(found: &[(Vec3, f32)], now: OrbitCamera, closest: f32, reach: f32) -> OrbitCamera {
-    crate::aim::framing(found, Some((now.yaw, now.pitch, 0.0)), closest, reach)
+    let angle = Some((now.yaw, now.pitch, 0.0));
+    crate::aim::framing(found, angle, BACK, closest, reach)
 }
 
 /// How long after a scene begins the camera is still taken to it.
@@ -555,7 +615,7 @@ fn follow(
             if on.0
                 && !scripted
                 && !heralded.is_empty()
-                && let Some(found) = places.found(&Aim::Areas(heralded))
+                && let Some(found) = places.found(table, &Aim::Areas(heralded))
             {
                 let now = cameras.iter().next().copied().unwrap_or_default();
                 glide.to(framing(&found, now, places.closest.0, places.reach.0));
@@ -604,11 +664,13 @@ fn follow(
                     followed = None;
                 }
                 aim => {
-                    if let Some(found) = places.found(&aim) {
+                    if let Some(found) = places.found(table, &aim) {
                         // A track is small: seen from a little further, with the table round it.
                         let least = if aim == Aim::Track { TRACK_LEAST } else { 0.0 };
                         let closest = places.closest.0.max(least);
-                        glide.to(framing(&found, now, closest, places.reach.0));
+                        let to = framing(&found, now, closest, places.reach.0);
+                        debug!("seen from {:.3} m, {closest:.3} at the nearest", to.radius);
+                        glide.to(to);
                         followed = this_move;
                     }
                 }
@@ -643,6 +705,14 @@ mod tests {
             impulse: 7,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn the_smaller_the_pieces_the_nearer_the_camera_may_come() {
+        assert_eq!(closest(0.08), OrbitCamera::MIN_RADIUS);
+        // Half as tall, half as far: as much of the window either way.
+        assert!((closest(0.03) - 2.0 * closest(0.015)).abs() < 1e-6);
+        assert_eq!(closest(0.001), CLOSE_LEAST);
     }
 
     const BOARD: [&str; 4] = ["north", "south", "east", "west"];
