@@ -959,12 +959,13 @@ struct PieceKit {
     die: bool,
     /// The actions that put it on the board by a portal (`PieceLook::rises`), or out of a sea
     /// (`PieceLook::sea`), in a blizzard (`PieceLook::blizzard`), out of the ice
-    /// (`PieceLook::icebound`), out of the dark (`PieceLook::umbra`) or out of a mire
-    /// (`PieceLook::mire`).
+    /// (`PieceLook::icebound`), out of the dark (`PieceLook::umbra`), out of a mire
+    /// (`PieceLook::mire`), in a masque (`PieceLook::masque`) or out of an abyss
+    /// (`PieceLook::abyss`).
     rises: Vec<String>,
     awakens: Option<crate::sea::Element>,
-    /// Where its eyes are on its model, for a blizzard or the dark, or its maw, for a mire
-    /// (`PieceLook::eyes`).
+    /// Where its eyes are on its model, for a blizzard, the dark, a masque or an abyss, or its maw,
+    /// for a mire (`PieceLook::eyes`).
     eyes: Vec<Vec3>,
     /// Whether its look gives it a clip for being taken (`rig::TAKEN`): taken off the table, it
     /// plays it where it stood before it goes (`Leaving`).
@@ -2951,8 +2952,8 @@ fn place_pieces(
             let depth = kind.height * s.y + PASSAGE_CLEAR;
             let across = (kind.high - kind.low).abs();
             let reach = 0.5 * across.x.max(across.z) * s.x;
-            // Out of a sea under a storm, in a blizzard, out of the ice, the dark or a mire, if its
-            // look says so.
+            // Out of a sea under a storm, in a blizzard, out of the ice, the dark, a mire or an
+            // abyss, or in a masque, if its look says so.
             let awakens = kind.awakens.clone().filter(|_| !still);
             let emergence = if let Some(element) = &awakens {
                 let (at, takes) = element.raises();
@@ -10562,7 +10563,7 @@ fn pass_pieces(
     }
 }
 
-/// Raises each piece rising out of a portal, a sea, a blizzard, the ice, the dark or a mire (`Rising`) as its
+/// Raises each piece rising out of a portal, or in a scene of its own (`Rising`) as its
 /// emergence says, playing its `rises` as it starts up, with a portal's sound (`Cue::Rise`; a sea has its own), and
 /// lays it where it lies once it is done, or at once when another move has been played since it
 /// began.
@@ -16325,6 +16326,69 @@ rises = ["call"]
             assert_eq!(heard[2..], ["sounds/thump.ogg"]);
             on(&mut app, &mut heard, crate::mire::LENGTH + 0.2);
             assert_eq!(how_many::<crate::sea::Rising>(&mut app), 0, "it has gone");
+        }
+
+        #[test]
+        fn a_piece_whose_look_has_a_masque_or_an_abyss_comes_up_and_wakes_to_its_sounds() {
+            use crate::{abyss, masque};
+            for (scene, rise_at, rise, wakes, closes, length) in [
+                (
+                    "masque",
+                    masque::RISE_AT,
+                    masque::RISE,
+                    masque::WAKES,
+                    masque::CLOSES,
+                    masque::LENGTH,
+                ),
+                (
+                    "abyss",
+                    abyss::RISE_AT,
+                    abyss::RISE,
+                    abyss::WAKES,
+                    abyss::CLOSES,
+                    abyss::LENGTH,
+                ),
+            ] {
+                let mut app = with_a_beast_that_awakens(
+                    false,
+                    &format!(
+                        "{scene} = {{ eyes = [[0.0, 0.03, 0.01]], sounds = {{ gathers = \"sounds/cheer.ogg\", rises = \"sounds/groan.ogg\", wakes = \"sounds/thump.ogg\", closes = \"sounds/tick.ogg\" }} }}"
+                    ),
+                );
+                let beast = beast(&mut app);
+                let rest = app.world().get::<Rising>(beast).unwrap().rest;
+                assert_eq!(how_many::<crate::portal::Portal>(&mut app), 0, "{scene}");
+                let mut q = app.world_mut().query::<&crate::sea::Rising>();
+                let there = q.single(app.world()).unwrap();
+                let eye = rest.rotation * (rest.scale * Vec3::new(0.0, 0.03, 0.01));
+                assert!(there.eyes[0].distance(eye) < 1e-6, "{:?}", there.eyes);
+                let mut heard = heard_of_the_sea(&mut app).0;
+                let mut secs = 0.0;
+                let mut on = |app: &mut App, heard: &mut Vec<String>, until: f32| {
+                    while secs < until {
+                        app.update();
+                        secs += 0.05;
+                        heard.extend(heard_of_the_sea(app).0);
+                    }
+                };
+                // Nothing of it is seen until it comes up.
+                on(&mut app, &mut heard, rise_at - 0.2);
+                let seen = app.world().get::<Visibility>(beast);
+                assert_eq!(seen, Some(&Visibility::Hidden), "{scene}");
+                assert_eq!(heard, ["sounds/cheer.ogg"], "{scene}");
+                on(&mut app, &mut heard, rise_at + rise / 2.0);
+                let at = app.world().get::<Transform>(beast).unwrap().translation.y;
+                assert!(at < rest.translation.y - 0.01, "{scene}: {at}");
+                assert_eq!(heard[1..], ["sounds/groan.ogg"], "{scene}");
+                on(&mut app, &mut heard, wakes + 0.1);
+                assert!(app.world().get::<Rising>(beast).is_none(), "{scene}");
+                assert_eq!(*app.world().get::<Transform>(beast).unwrap(), rest);
+                assert_eq!(heard[2..], ["sounds/thump.ogg"], "{scene}");
+                on(&mut app, &mut heard, closes + 0.1);
+                assert_eq!(heard[3..], ["sounds/tick.ogg"], "{scene}");
+                on(&mut app, &mut heard, length + 0.2);
+                assert_eq!(how_many::<crate::sea::Rising>(&mut app), 0, "{scene}");
+            }
         }
 
         /// A rigged app whose pawns fall (`taken`) and fight (`fights`), with a clock that moves

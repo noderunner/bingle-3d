@@ -1341,14 +1341,35 @@ A game's own rules and its players' words keep their terms.
   format 76), another of `Rising`'s elements. `Night::at` says how strong each part of it is at a
   moment, `moon` where the moon is and `places` where what stands round the piece stands (clear of the
   pieces on the board, never between it and the camera); none has Bevy systems in it. **What stands
-  round it is a model of the look's** (`YoungLook`), registered with `rig.rs` as a piece's is
-  (`make_ready`, as soon as the look is known, so nothing is waited for) and playing one clip made to
-  this module's times (`YOUNG_AT`, `WAKES`, `STAMPS`, `DRAINS`): **a time changed here is changed in
-  the clips and the sounds made to it too**, the look's own. The rest is three shaders told of one
+  round it is a model of the look's** (`cast.rs`), playing one clip made to this module's times
+  (`YOUNG_AT`, `WAKES`, `STAMPS`, `DRAINS`): **a time changed here is changed in the clips and the
+  sounds made to it too**, the look's own. The rest is three shaders told of one
   uniform (`Mire`): `src/mire/night.wesl` the night round the board with the moon and a dead wood in
   it, on the walls `umbra.rs` makes; `water.wesl` the water, raised in its vertex shader and written
   to the depth buffer, with what is reflected on it worked out and not drawn again; `motes.wesl` mist,
   fireflies, bubbles, spray and the piece's breath. Nothing in it flashes (tested).
+- `src/cast.rs`: what stands in such a scene beside the piece (`ActorLook`: a mire's trees, a masque's
+  stage, an abyss's wreckage), registered with `rig.rs` as a piece's model is as soon as the look is
+  known (`make_ready`, so nothing is waited for), found by its look (`Cast::of`), spawned at once and
+  drawn too small to see until it is wanted (`Actor::spawn`, `UNSEEN`), its one clip started when the
+  scene says (`Actor::plays`). A scene with a front is turned once, as it begins, to where it is to be
+  looked at from (`Looker::faces`, `Faces`). `front` has no Bevy systems in it.
+- `src/masque.rs`: a piece that is wound up through the boards of a stage as it is awakened (a piece's
+  `masque`, format 77), another of `Rising`'s elements. `Play::at` says how strong each part of it is at
+  a moment, with no Bevy systems in it. The stage and its sign are a model of the look's, made for a
+  piece 40 mm tall (`MADE_FOR`) round an opening `OPENING` says; the rest is five shaders told of one
+  uniform (`Masque`): `src/masque/house.wesl` the dark house round the board and who sits in it,
+  `boards.wesl` the floor and the trap, `beyond.wesl` the country behind the curtain, `curtain.wesl` the
+  curtain, bent in its vertex shader, and `motes.wesl` beams, dust, smoke, scraps and glows. All of it is
+  said in the stage's own frame (`placed`). Nothing in it flashes (tested).
+- `src/abyss.rs`: a piece that hauls itself up out of a hole in the world as it is awakened (a piece's
+  `abyss`, format 77), another of `Rising`'s elements. `Fall::at` says how strong each part of it is at a
+  moment, with no Bevy systems in it. Three shaders told of one uniform (`Abyss`): `src/abyss/well.wesl`
+  the board falling in and what is under it, on a flat sheet just over the board, the well found along
+  the line of sight in the fragment shader; `sky.wesl` the sky round it, on the walls `umbra.rs` makes;
+  `motes.wesl` dust, embers, the two waves and the light of the eyes. What wheels round it is a model of
+  the look's. Nothing in it flashes (tested). **Both scenes' sheets and walls leave the board's raised
+  edge out** (`RIM` in each shader), which would else be seen through them.
 - `src/rig.rs`: a piece with a skeleton (`clips` in a look; the model's contract is
   `assets-src/README.md`, *A rigged piece*). **Built by hand, not by spawning the file's
   scene**: a kind is registered by its mesh (`Rigs::register`, in `board::Tools::piece_kit`),

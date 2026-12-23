@@ -1,6 +1,7 @@
 //! A piece that rises out of a sea, under a storm (or awakens in a blizzard, out of the ice, out of
-//! the dark or out of a mire, which `blizzard.rs`, `icebound.rs`, `umbra.rs` and `mire.rs` draw and
-//! this module tells the time of: [`Element`]), for a piece whose look says `sea` (format 58),
+//! the dark, out of a mire, in a masque or out of an abyss, which `blizzard.rs`, `icebound.rs`,
+//! `umbra.rs`, `mire.rs`, `masque.rs` and `abyss.rs` draw and this module tells the time of:
+//! [`Element`]), for a piece whose look says `sea` (format 58),
 //! in place of the portal the others its look says it `rises` by come out of (`portal.rs`):
 //! storm clouds gather over the board, the room darkens and rain falls; the area it is called up
 //! in floods from its middle out to its outline, and the water is wild; the piece is raised out
@@ -46,7 +47,9 @@ use bevy::render::render_resource::{
 };
 use bevy::shader::ShaderRef;
 
-use crate::appearance::{BlizzardLook, IceboundLook, MireLook, SeaLook, UmbraLook};
+use crate::appearance::{
+    AbyssLook, BlizzardLook, IceboundLook, MasqueLook, MireLook, SeaLook, UmbraLook,
+};
 use crate::board::BoardOutline;
 use crate::camera::OrbitCamera;
 use crate::environment::{Chosen, Environments};
@@ -56,7 +59,7 @@ use crate::pace::Pace;
 use crate::play::Spot;
 use crate::scene::Weather;
 use crate::sounds::{Hush, Own};
-use crate::{blizzard, icebound, mire, umbra};
+use crate::{abyss, blizzard, icebound, masque, mire, umbra};
 
 /// Where the shaders are loaded from: compiled in, as every file the scene uses is.
 const SEA_SHADER: &str = "shaders/sea.wesl";
@@ -235,8 +238,8 @@ fn strikes(secs: f32) -> Option<(&'static Strike, f32)> {
 // --- What ------------------------------------------------------------------------------------
 
 /// What a piece awakens in, as its look says: a sea under a storm (this module's), a blizzard
-/// (`blizzard.rs`), a glacier it breaks out of (`icebound.rs`), the dark (`umbra.rs`), or a mire
-/// (`mire.rs`).
+/// (`blizzard.rs`), a glacier it breaks out of (`icebound.rs`), the dark (`umbra.rs`), a mire
+/// (`mire.rs`), a masque (`masque.rs`) or an abyss (`abyss.rs`).
 #[derive(Debug, Clone)]
 pub enum Element {
     Sea(SeaLook),
@@ -244,6 +247,8 @@ pub enum Element {
     Icebound(IceboundLook),
     Umbra(UmbraLook),
     Mire(MireLook),
+    Masque(MasqueLook),
+    Abyss(AbyssLook),
 }
 
 impl Element {
@@ -255,6 +260,8 @@ impl Element {
             Element::Icebound(_) => (icebound::RISE_AT, icebound::RISE),
             Element::Umbra(_) => (umbra::RISE_AT, umbra::RISE),
             Element::Mire(_) => (mire::RISE_AT, mire::RISE),
+            Element::Masque(_) => (masque::RISE_AT, masque::RISE),
+            Element::Abyss(_) => (abyss::RISE_AT, abyss::RISE),
         }
     }
 
@@ -267,6 +274,8 @@ impl Element {
             Element::Icebound(_) => (icebound::THAWS, icebound::HOLDS, icebound::LENGTH),
             Element::Umbra(_) => (umbra::DRAINS, umbra::HOLDS, umbra::LENGTH),
             Element::Mire(_) => (mire::DRAINS, mire::HOLDS, mire::LENGTH),
+            Element::Masque(_) => (masque::CLOSES, masque::HOLDS, masque::LENGTH),
+            Element::Abyss(_) => (abyss::CLOSES, abyss::HOLDS, abyss::LENGTH),
         }
     }
 
@@ -313,6 +322,24 @@ impl Element {
                     (mire::DRAINS, s.drains.as_ref()),
                 ]
             }
+            Element::Masque(look) => {
+                let s = &look.sounds;
+                vec![
+                    (0.0, s.gathers.as_ref()),
+                    (masque::RISE_AT, s.rises.as_ref()),
+                    (masque::WAKES, s.wakes.as_ref()),
+                    (masque::CLOSES, s.closes.as_ref()),
+                ]
+            }
+            Element::Abyss(look) => {
+                let s = &look.sounds;
+                vec![
+                    (0.0, s.gathers.as_ref()),
+                    (abyss::RISE_AT, s.rises.as_ref()),
+                    (abyss::WAKES, s.wakes.as_ref()),
+                    (abyss::CLOSES, s.closes.as_ref()),
+                ]
+            }
         }
     }
 }
@@ -329,7 +356,7 @@ pub struct Rising {
     pub tall: f32,
     pub element: Element,
     /// Where its eyes are, from its foot, for a blizzard that shows them first, and the dark's great
-    /// eye that sinks into one; or its maw, for a mire.
+    /// eye that sinks into one, for a masque and for an abyss; or its maw, for a mire.
     pub eyes: Vec<Vec3>,
     /// The moves played when it began: another cuts it short.
     pub seq: u64,
@@ -347,6 +374,8 @@ impl Element {
             .or_else(|| look.icebound.clone().map(Element::Icebound))
             .or_else(|| look.umbra.clone().map(Element::Umbra))
             .or_else(|| look.mire.clone().map(Element::Mire))
+            .or_else(|| look.masque.clone().map(Element::Masque))
+            .or_else(|| look.abyss.clone().map(Element::Abyss))
     }
 }
 
@@ -393,6 +422,8 @@ impl Rising {
                     Element::Icebound(_) => icebound::PLAYS,
                     Element::Umbra(_) => umbra::PLAYS,
                     Element::Mire(_) => mire::PLAYS,
+                    Element::Masque(_) => masque::PLAYS,
+                    Element::Abyss(_) => abyss::PLAYS,
                 }
     }
 
@@ -401,19 +432,22 @@ impl Rising {
     /// looks from, `foot` being where it stands.
     pub fn seen_from(&self, foot: Vec3, yaw: f32) -> OrbitCamera {
         // How far up it, and from how far off: nearer in a blizzard, for its eyes, and farther in
-        // the dark, for the great one over it, and in a mire, for what stands round it.
-        let (up, tall, reach, least) = match self.element {
-            Element::Sea(_) => (0.95, 3.1, 4.6, 0.06),
-            Element::Blizzard(_) => (0.72, 2.1, 2.9, 0.05),
-            Element::Icebound(_) => (0.45, 3.0, 5.2, 0.05),
-            Element::Umbra(_) => (0.90, 2.6, 3.5, 0.06),
-            Element::Mire(_) => (0.55, 2.35, 3.2, 0.06),
+        // the dark, for the great one over it, in a mire, for what stands round it, and before a
+        // stage, for all of it. How far down: farther into an abyss, or it is only its edge.
+        let (up, tall, reach, least, pitch) = match self.element {
+            Element::Sea(_) => (0.95, 3.1, 4.6, 0.06, 0.21),
+            Element::Blizzard(_) => (0.72, 2.1, 2.9, 0.05, 0.21),
+            Element::Icebound(_) => (0.45, 3.0, 5.2, 0.05, 0.21),
+            Element::Umbra(_) => (0.90, 2.6, 3.5, 0.06, 0.21),
+            Element::Mire(_) => (0.55, 2.35, 3.2, 0.06, 0.21),
+            Element::Masque(_) => (1.00, 3.35, 3.4, 0.06, 0.14),
+            Element::Abyss(_) => (0.24, 2.8, 4.0, 0.06, 0.50),
         };
         OrbitCamera {
             focus: foot + Vec3::Y * self.tall * up,
             radius: (self.tall * tall).max(self.reach * reach).clamp(least, 1.2),
             yaw,
-            pitch: 0.21,
+            pitch,
         }
     }
 
@@ -1188,6 +1222,8 @@ fn pass(
             Element::Icebound(_) => Some(0.6 * icebound::Frost::at(rising.secs, rising.cut).dark),
             Element::Umbra(_) => Some(umbra::Gloom::at(rising.secs, rising.cut).dark),
             Element::Mire(_) => Some(mire::Night::at(rising.secs, rising.cut).dark),
+            Element::Masque(_) => Some(masque::Play::at(rising.secs, rising.cut).dark),
+            Element::Abyss(_) => Some(abyss::Fall::at(rising.secs, rising.cut).dark),
         };
         if let Some(dark) = dark {
             now.dark = now.dark.max(dark);

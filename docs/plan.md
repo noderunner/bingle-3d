@@ -3860,6 +3860,29 @@ Asked for by the maintainer. Look format 76.
   the model's metres), the moon's light and the throat's (`moon`, `glow`) and its sounds (`sounds =
   { gathers, rises, wakes, drains }`). Without `young` the mire is as it is, with nothing in it.
 
+### A piece awakens in a masque, and one out of an abyss (2026-12-23)
+
+Asked for by the maintainer. Look format 77, for both.
+
+- **A piece may awaken in a masque** (`[pieces.<id>] masque`, `masque.rs`). **What is seen, in 12.6 s**:
+  the board goes dark, a house round it in which masks sit in rows; a stage long rotten stands up on it
+  (0.2 to 1.9 s), and its footlights are lit one by one. The curtain opens (2.4 to 3.9 s) on another
+  country: two suns over a lake, a city, black stars. A trap opens in the boards, and the piece is wound
+  up through it, slowly (3.9 to 6.5 s). For a moment nothing moves. Then a sign burns behind it (7.1 s),
+  the curtain tears into scraps, and all the house looks up. It bows (9.0 s); the curtain closes (9.9 s),
+  the lights go out, and the stage goes down again.
+- **A piece may awaken out of an abyss** (`[pieces.<id>] abyss`, `abyss.rs`). **What is seen, in 11.7 s**:
+  the board cracks, light under it, and falls in from where the piece will stand (0.4 to 2.9 s); there are
+  stars under it, and a hole that draws them in, burning round its edge. What it swallowed before comes up
+  out of it and wheels round. Eyes open far down in it, one after another (from 2.0 s), and come up; the
+  piece hauls itself out over the edge (4.0 to 6.4 s). It wakes (6.9 s), and again (7.35 s), and at each a
+  wave runs out from it, over the plain and up the sky, and carries off what wheels there. The hole
+  draws all of it in, and shuts (from 9.2 s), and the board is there again.
+- **The stage and the wreckage are models of the look's** (`stage`, `wrack`: `{ model, material, parts,
+  clip }`, as a mire's `young`), each with a skeleton and one clip made to the scene's times; so are where
+  the piece's eyes are (`eyes`), the colors (`cloth`, `sign`; `hot`, `cold`, `gaze`) and the sounds
+  (`sounds = { gathers, rises, wakes, closes }`). Every one may be left out.
+
 ### After that
 
 - The rest of a game: clocks, undo and take-back requests, draw offers, replay by itself and analysis;
@@ -4298,3 +4321,10 @@ Proposed 2026-12-20, for the maintainer to settle (issue #132, and a build after
     scene's start, far too small to see: one first drawn as it was to appear was black for a moment.
     What stands round it keeps clear of the pieces already on the board, and is never between the
     piece and whoever looks.
+30. **A piece may awaken in a masque or out of an abyss** (`masque` and `abyss`, format 77, `masque.rs`
+    and `abyss.rs`), the sixth and seventh of `sea::Rising`'s elements, under one format since they came
+    together. What stands in a scene beside the piece is `cast.rs`'s now, for these and the mire. A stage
+    has a front, and so has what must stay clear of whoever looks: such a scene is turned once, as it
+    begins, to where the camera will be, and stays so if the player then moves it. The hole is not
+    modelled and nothing is cut out of the board: a flat sheet over it, whose shader finds along the line
+    of sight how deep the well is there, so the pieces on the board stand where they stood, as over glass.
