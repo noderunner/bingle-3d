@@ -1,7 +1,11 @@
-//! Water that moves near its shore (`waves` on a `look::MaterialSpec`): a material drawn as any
-//! other, its light and textures a `StandardMaterial`'s, with pale crests coming in slowly
-//! towards the shore over it, where a picture of its own says (its field: white at the shore,
-//! fading to black as far out as the waves reach, and black wherever there are none). A
+//! Moving water (`waves` on a `look::MaterialSpec`): a material drawn as any other, its light and
+//! textures a `StandardMaterial`'s, with water over it where a picture of its own says (its
+//! field). The water swells and bends what is painted under it by a line's width, carries a web
+//! of light, breaks in pale crests on its shores, and glints in the room's lights; what is
+//! painted keeps its colors and stays readable. The field's red is how near the shore it is
+//! (white there, fading to black as far out as the crests reach), its green how much of it is
+//! water, its blue how open the water is (black at a shore, white far out). A grey field, all
+//! there was before 2026-12-22, has water only near its shores. A
 //! shader of our own (`waves/waves.wesl`) as a Bevy `ExtendedMaterial` of one.
 //!
 //! **The rest of the client never sees it**, as with a toon material: what is drawn in it keeps

@@ -3781,6 +3781,22 @@ Nothing here knows a game, and no look changes.
   (`Turn::in_a_menu`): with nothing chosen, an empty position showed such a piece see-through under
   the pointer, and a click there put it down, wherever that was all a click could begin.
 
+### Water (2026-12-22)
+
+A map's seas moved only within a few millimetres of their coasts, by crests so faint that the rest
+looked like painted board. The shader is made again (`src/waves/waves.wesl`), and no look changes:
+
+- **The whole sea moves**: a swell of several waves that cross lightens, darkens and bends what is
+  painted there, by a line's width and not at all at a coast; a web of light drifts over it, brighter
+  in the shallows, with a finer one in it as the camera comes near; the open sea is darker; the
+  crests on the coasts are stronger, torn, and leave surf along the shore; and the water is smooth,
+  so the room's lights glint on it.
+- **The field says more** (`waves`, still a picture over the mesh): its red is what the grey one
+  was, its green where there is water and its blue how open it is. An older client reads only the
+  red, so a look needs no new format; and a grey field has water only near its shores, as before.
+- Every length is a share of the picture's width, so the water is as large on every map. What
+  would be finer than a pixel fades out.
+
 ### After that
 
 - The rest of a game: clocks, undo and take-back requests, draw offers, replay by itself and analysis;
