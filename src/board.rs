@@ -79,7 +79,7 @@ use crate::shifts;
 use crate::sitters::OfRoom;
 use crate::slab::{self, Rim};
 use crate::sounds::Cue;
-use crate::table::Table;
+use crate::table::{Table, Tick};
 use crate::tints::{self, Tinted};
 use crate::toon::Toons;
 use crate::trays;
@@ -3155,15 +3155,15 @@ fn carry_moved(
         Has<Passing>,
         Has<Rising>,
     )>,
-    mut seen: Local<Option<((String, u64), bool)>>,
+    mut seen: Local<Option<((String, Tick), bool)>>,
 ) {
     let Some(table) = watch.table.as_ref() else {
         return;
     };
-    let Some((seq, played)) = table.played.as_ref() else {
+    let Some(((_, played), tick)) = table.played.as_ref().zip(table.tick()) else {
         return;
     };
-    let key = (table.room_code.clone(), *seq);
+    let key = (table.room_code.clone(), tick);
     match seen.as_mut() {
         Some((was, waiting)) if *was == key => {
             if !*waiting {
@@ -9605,8 +9605,8 @@ fn show_badges(
         return;
     }
     // Nothing is told while an earlier position is shown (*Show again*, the history).
-    let seq = table.played.as_ref().filter(|_| table.again.is_none());
-    let played = told.just_played(&table.room_code, seq.map(|(seq, _)| *seq));
+    let tick = table.tick().filter(|_| table.again.is_none());
+    let played = told.just_played(&table.room_code, tick);
     let still = graphics.is_some_and(|g| g.still_pieces);
     let mut sounds: Vec<&String> = Vec::new();
     let position = &table.state.state;

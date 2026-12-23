@@ -418,6 +418,8 @@ fn table_of(info: GameInfo, position: Position) -> Table {
         moves: None,
         moves_asked: false,
         again: None,
+        staged: None,
+        stage: 0,
     }
 }
 

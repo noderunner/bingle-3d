@@ -12,6 +12,7 @@ use crate::clock::Timing;
 use crate::moves::{self, MoveRecord, Since};
 use crate::net::api::{BotInfo, Event, Game, GameInfo, GameSeat, GameState, Played};
 use crate::net::session::{Factions, Opened};
+use crate::stages::{Stage, Staged};
 
 /// A piece of a line of words that names seats: words, or a seat whose dots stand before the
 /// name that follows (Bingle's ADR 0154: wherever a seat is named, its paint is beside it).
@@ -75,6 +76,25 @@ pub struct Table {
     /// An earlier position is shown (*Show again*, or a move of the history), and the game's own
     /// is kept here.
     pub again: Option<Again>,
+    /// What the last selection brought about is shown a stage at a time (`stages.rs`), and the
+    /// position it led to is kept here.
+    pub(crate) staged: Option<Staged>,
+    /// Which of its stages was shown last: as many as it has once the position itself is.
+    pub(crate) stage: usize,
+}
+
+/// What the table was last told by: the selection, by its event's `seq`, and which of its stages
+/// it shows. Another is news to whoever tells of it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Tick {
+    pub seq: u64,
+    pub stage: usize,
+}
+
+impl From<u64> for Tick {
+    fn from(seq: u64) -> Tick {
+        Tick { seq, stage: 0 }
+    }
 }
 
 /// The `seq` of what a move shown again alone did.
@@ -151,6 +171,62 @@ impl Table {
             moves: None,
             moves_asked: false,
             again: None,
+            staged: None,
+            stage: 0,
+        }
+    }
+
+    /// What the table was last told by, if it was told rather than read.
+    pub fn tick(&self) -> Option<Tick> {
+        let (seq, _) = self.played.as_ref()?;
+        Some(Tick {
+            seq: *seq,
+            stage: self.stage,
+        })
+    }
+
+    /// The stages of the last selection, while they are shown.
+    pub fn staged(&self) -> Option<&Staged> {
+        self.staged.as_ref()
+    }
+
+    /// The stage shown.
+    pub fn stage(&self) -> Option<&Stage> {
+        self.staged.as_ref().map(Staged::stage)
+    }
+
+    /// The next stage is shown, or after the last the position itself.
+    pub fn next_stage(&mut self) {
+        let Some(staged) = &mut self.staged else {
+            return;
+        };
+        staged.at += 1;
+        if staged.at >= staged.stages.len() {
+            self.end_stages();
+            return;
+        }
+        let did = staged.stage().played();
+        self.state = staged.stage().state(&staged.end);
+        self.stage = staged.at;
+        self.did(did);
+    }
+
+    /// The position the last selection led to is shown, whatever stages of it were still to be.
+    pub fn end_stages(&mut self) {
+        if let Some(staged) = self.staged.take() {
+            self.stage = staged.stages.len();
+            self.state = *staged.end;
+            self.did(Played::default());
+        }
+    }
+
+    /// What the stage shown did, in the move the selection is part of, by nobody.
+    fn did(&mut self, did: Played) {
+        if let Some((_, played)) = &mut self.played {
+            *played = Played {
+                impulse: played.impulse,
+                ..did
+            };
         }
     }
 
@@ -162,6 +238,10 @@ impl Table {
             matches!(event, Event::State { reason, .. } if reason.to_lowercase().contains("undo"));
         let look = self.lift_look();
         let step = self.apply_live(event);
+        if look.is_some() {
+            // Nobody sees it.
+            self.end_stages();
+        }
         if !undo && self.state.move_seq >= before {
             self.put_look_back(look);
         }
@@ -207,6 +287,7 @@ impl Table {
                 if state.move_seq < self.state.move_seq {
                     return Step::Unchanged;
                 }
+                self.end_stages();
                 self.note_move(*by, *made_for, *impulse, played);
                 self.arrived(*seq, state);
                 self.last_move = arrived(&self.state, state);
@@ -219,7 +300,12 @@ impl Table {
                         ..played.clone()
                     },
                 ));
-                self.state = state.clone();
+                self.stage = 0;
+                self.staged = Staged::of(state);
+                self.state = match &self.staged {
+                    Some(staged) => staged.stage().state(state),
+                    None => state.clone(),
+                };
                 Step::Changed
             }
             Event::State {
@@ -230,6 +316,7 @@ impl Table {
                 host_seat,
             } => {
                 // An undo takes moves away, whatever their number: the list is read again.
+                self.end_stages();
                 let undone =
                     state.move_seq < self.state.move_seq || reason.to_lowercase().contains("undo");
                 self.timed(state);
@@ -321,6 +408,7 @@ impl Table {
 
     fn reloaded_live(&mut self, state: GameState) -> bool {
         self.end_again();
+        self.end_stages();
         if state.move_seq < self.state.move_seq || state == self.state {
             return false;
         }
@@ -465,6 +553,7 @@ impl Table {
         if self.again.is_some() || since.list.is_empty() {
             return Vec::new();
         }
+        self.end_stages();
         self.again = Some(Again {
             live: Box::new(self.state.clone()),
             last_move: self.last_move.clone(),
@@ -487,6 +576,7 @@ impl Table {
         if self.again.is_some() || !known || ply == 0 || ply > self.state.move_seq {
             return Vec::new();
         }
+        self.end_stages();
         self.again = Some(Again {
             live: Box::new(self.state.clone()),
             last_move: self.last_move.clone(),
@@ -579,6 +669,7 @@ impl Table {
         match &self.again {
             Some(again) => again.look,
             None => {
+                self.end_stages();
                 self.again = Some(Again {
                     live: Box::new(self.state.clone()),
                     last_move: self.last_move.clone(),
@@ -963,6 +1054,69 @@ mod tests {
             seq,
             state: state(seq, cells),
         }
+    }
+
+    /// A selection that brought about two things: a stone went from a1 to b1, then took the one
+    /// on c1 off.
+    fn staged_move(seq: u64) -> Event {
+        let Event::Move {
+            by,
+            impulse,
+            made_for,
+            played,
+            mut state,
+            ..
+        } = mv(seq, &[("b1", "red")])
+        else {
+            unreachable!()
+        };
+        let red = serde_json::json!([{"piece": "stone", "color": "red"}]);
+        let blue = serde_json::json!([{"piece": "stone", "color": "blue"}]);
+        state.state.ext = serde_json::json!({"view": {"stages": [
+            {"lines": 1, "cells": {"a1": red, "b1": [], "c1": blue}},
+            {"lines": 2, "piece": "stone", "color": "red", "from": "a1", "to": "b1",
+                "cells": {"c1": blue}},
+        ]}});
+        Event::Move {
+            seq,
+            state,
+            by,
+            impulse,
+            made_for,
+            played,
+        }
+    }
+
+    #[test]
+    fn a_selection_s_stages_are_shown_one_after_another_then_what_they_led_to() {
+        let on = |t: &Table| -> Vec<String> {
+            let cells = t.state.state.cells.iter();
+            (cells
+                .filter(|(_, p)| !p.is_empty())
+                .map(|(id, _)| id.clone()))
+            .collect()
+        };
+        let mut t = table(1);
+        t.apply(&staged_move(2));
+        assert_eq!(on(&t), ["a1", "c1"], "as it was");
+        assert_eq!(t.state.impulse_seat, None, "nobody's turn yet");
+        let first = t.tick().unwrap();
+        t.next_stage();
+        assert_eq!(on(&t), ["b1", "c1"]);
+        assert_eq!(t.played.as_ref().unwrap().1.to, "b1", "it is carried there");
+        assert!(t.tick().unwrap() > first, "news to whoever tells of it");
+        t.next_stage();
+        assert_eq!(on(&t), ["b1"]);
+        assert_eq!((t.staged(), t.state.impulse_seat), (None, Some(1)));
+        assert_eq!(t.tick().unwrap(), Tick { seq: 2, stage: 2 });
+        t.next_stage();
+        assert_eq!(t.tick().unwrap(), Tick { seq: 2, stage: 2 }, "no more");
+        // Whatever comes next finds the position itself.
+        let mut t = table(1);
+        t.apply(&staged_move(2));
+        t.apply(&mv(3, &[("b1", "red"), ("d1", "blue")]));
+        assert_eq!(on(&t), ["b1", "d1"]);
+        assert_eq!(t.tick().unwrap(), Tick { seq: 3, stage: 0 });
     }
 
     #[test]

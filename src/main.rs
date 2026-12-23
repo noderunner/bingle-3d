@@ -132,6 +132,7 @@ mod slab;
 mod slates;
 mod sounds;
 mod spread;
+mod stages;
 mod status_board;
 mod supply;
 mod table;
@@ -514,7 +515,11 @@ fn main() -> AppExit {
                 play::PlayPlugin,
                 drag::DragPlugin,
                 action_panel::ActionPanelPlugin,
-                (battle::BattlePlugin, moment::MomentPlugin),
+                (
+                    battle::BattlePlugin,
+                    moment::MomentPlugin,
+                    stages::StagesPlugin,
+                ),
                 quick_row::QuickRowPlugin,
                 crest_wait::CrestWaitPlugin,
                 reactions::ReactionsPlugin,

@@ -1800,6 +1800,21 @@ impl Paced {
         }
     }
 
+    /// Whether a click asked for the rest of the turn at once.
+    pub fn hurried(&self) -> bool {
+        self.hurried
+    }
+
+    /// Another stage of the move shown last is shown (`stages.rs`), which the banners have not
+    /// looked at yet; or, all of them `over`, the position it led to: the next move waits its gap
+    /// from now.
+    pub fn staged(&mut self, over: bool) {
+        self.unlooked = true;
+        if over {
+            self.pacer.restart(Instant::now());
+        }
+    }
+
     /// Whether neither a turn nor a battle waits to be confirmed, nor may yet (`looked`).
     pub fn confirmed(&self) -> bool {
         !self.gated && !self.fought && !self.unlooked
@@ -1895,6 +1910,7 @@ fn take_event(
     let now = Instant::now();
     let confirm = confirm && confirms_at(table);
     let waiting = paced.of(id).waiting() > 0;
+    let staged = table.staged().is_some();
     let pacer = &mut paced.pacer;
     let due = match &event {
         Event::Move {
@@ -1910,15 +1926,16 @@ fn take_event(
             let own = !made_for
                 && by.is_some_and(|by| table.game.seats.iter().any(|s| s.seat == by && s.yours));
             let (impulse, gaps, cap) = (*impulse, gaps_at(table, pace), cap_at(table));
-            if confirm && !own {
-                // Shown by `release_moves`, no further than the end of a turn.
+            if (confirm || staged) && !own {
+                // Shown by `release_moves`, no further than the end of a turn, and once every
+                // stage of the last has been.
                 pacer.wait(event, impulse);
                 return;
             }
             pacer.push(event, impulse, now, own, gaps, cap)
         }
-        // Nothing passes a turn that waits to be confirmed.
-        _ if confirm && waiting => {
+        // Nothing passes a turn that waits to be confirmed, nor a move with stages to show.
+        _ if (confirm || staged) && waiting => {
             pacer.wait_behind(event);
             return;
         }
@@ -1961,6 +1978,9 @@ fn release_moves(
     let Some(table) = watch.table.as_ref() else {
         return;
     };
+    if table.staged().is_some() {
+        return;
+    }
     let id = watch.id;
     let due = if confirm.is_some_and(|c| c.0) && confirms_at(table) {
         // One at a time, each looked at before the next, so that none passes the end of a
@@ -1982,7 +2002,7 @@ fn release_moves(
     }
 }
 
-/// While moves wait, a click or a key shows them all. While they wait, the seat on impulse in
+/// While moves wait, or stages of the last (`stages.rs`), a click or a key shows them all. While they wait, the seat on impulse in
 /// the position shown is another's, so the board offers nothing a click would choose. Turning
 /// or sliding the camera to watch them (the right and middle buttons, `camera::KEYS`) does not.
 fn show_the_rest(
@@ -1994,7 +2014,8 @@ fn show_the_rest(
     focus: Option<Res<InputFocus>>,
     confirm: Option<Res<ConfirmTurns>>,
 ) {
-    if paced.waiting() == 0 {
+    let staged = watch.table.as_ref().is_some_and(|t| t.staged().is_some());
+    if paced.waiting() == 0 && !staged {
         paced.hurried = false;
         return;
     }
@@ -2015,6 +2036,9 @@ fn show_the_rest(
     }
     let id = watch.id;
     let all = paced.of(id).flush(Instant::now());
+    if staged && let Some(table) = &mut watch.table {
+        table.end_stages();
+    }
     show_events(&mut watch, &net, all);
 }
 
@@ -4114,6 +4138,66 @@ pub(crate) mod tests {
         app.insert_resource(ConfirmTurns(false));
         app.update();
         assert_eq!(shown(&app), 4);
+    }
+
+    /// A selection shown a stage at a time keeps the next back until all of it has been, at any
+    /// pace; a click shows both.
+    #[test]
+    fn the_next_move_waits_for_every_stage_of_the_last() {
+        for click in [false, true] {
+            let (net, _requests, replies) = Net::for_test_with_replies();
+            let mut app = App::new();
+            app.add_plugins(MinimalPlugins)
+                .insert_resource(ServerStatus {
+                    server: "http://127.0.0.1:8080".into(),
+                    connection: Connection::Connecting,
+                    notices: vec![],
+                    retry_in: None,
+                })
+                .init_resource::<GameList>()
+                .init_resource::<NewGame>()
+                .init_resource::<Signing>()
+                .init_resource::<DirectCalling>()
+                .init_resource::<VoiceChat>()
+                .init_resource::<Friends>()
+                .init_resource::<Paced>()
+                .init_resource::<ButtonInput<MouseButton>>()
+                .insert_resource(MovePace(Pace::Off))
+                .add_systems(PreUpdate, poll_network)
+                .add_systems(Update, (show_the_rest, release_moves).chain())
+                .insert_resource(WatchStatus {
+                    id: 3,
+                    table: Some(four_seats()),
+                    ..Default::default()
+                })
+                .insert_resource(net);
+            let send = |event| replies.send(Reply::Event { watch: 3, event }).unwrap();
+            let shown = |app: &App| {
+                let watch = app.world().resource::<WatchStatus>();
+                let table = watch.table.as_ref().unwrap();
+                (table.state.move_seq, table.staged().is_some())
+            };
+            let mut staged = played(1, 1, false);
+            let Event::Move { state, .. } = &mut *staged else {
+                unreachable!()
+            };
+            state.state.ext = serde_json::json!({"view": {"stages": [{"lines": 0}]}});
+            send(staged);
+            send(played(2, 2, false));
+            app.update();
+            app.update();
+            assert_eq!(shown(&app), (1, true));
+            if click {
+                app.world_mut()
+                    .resource_mut::<ButtonInput<MouseButton>>()
+                    .press(MouseButton::Left);
+            } else {
+                let mut watch = app.world_mut().resource_mut::<WatchStatus>();
+                watch.table.as_mut().unwrap().next_stage();
+            }
+            app.update();
+            assert_eq!(shown(&app), (2, false), "a click: {click}");
+        }
     }
 
     fn place(cell: &str) -> LegalSelection {

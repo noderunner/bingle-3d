@@ -14,6 +14,8 @@
 //!   still ([`Moment::banner_waits`]).
 //! - **What the player builds is theirs**: the card stepping on with the move being built holds
 //!   nothing back, or the panel would go away between two of their choices.
+//! - **A selection shown a stage at a time** (`stages.rs`) holds back what would open over the
+//!   window until the last of them has been: the banners tell of each as it is shown.
 //! - **A move just shown** holds back what opens over the window for an instant ([`FRESH`]): what
 //!   it starts is only known once the board has read it, a frame or two later.
 //!
@@ -59,17 +61,19 @@ pub struct Moment {
     pub fresh: bool,
     /// A battle is on, and waits for a seat to choose.
     pub fought: bool,
+    /// What a selection brought about is being shown a stage at a time.
+    pub staged: bool,
 }
 
 impl Moment {
     /// Whether the player's own choices wait: the action panel and its plaque.
     pub fn panel_waits(self) -> bool {
-        self.plays
+        self.plays || self.staged
     }
 
     /// Whether what a choice is spread as over the window waits.
     pub fn spread_waits(self) -> bool {
-        self.plays || self.fresh
+        self.plays || self.fresh || self.staged
     }
 
     /// Whether the banners wait.
@@ -125,6 +129,7 @@ pub fn of(since: f64, fight: Option<Fight>, scene: bool, building: bool) -> Mome
         plays: scene || fighting && !building,
         fresh: since < FRESH,
         fought: fight.is_some_and(|f| f.on) && since < ASKED_MOST,
+        staged: false,
     }
 }
 
@@ -163,7 +168,10 @@ fn look(
         .and_then(|(look, followed)| followed.fight(look, now));
     let building = watching.turn.as_ref().and_then(Turn::preview).is_some();
     let scene = scenes.iter().any(Rising::sleeps);
-    moment.set_if_neq(of(now - shown.1, fight, scene, building));
+    moment.set_if_neq(Moment {
+        staged: table.staged().is_some(),
+        ..of(now - shown.1, fight, scene, building)
+    });
 }
 
 #[cfg(test)]
