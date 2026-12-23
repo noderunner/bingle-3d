@@ -1337,6 +1337,18 @@ A game's own rules and its players' words keep their terms.
   the vertex shader), `eyes.wesl` the eyes that watch and the great one, `motes.wesl` smoke, motes and
   embers. They are drawn in that order by their depth bias. What is behind the piece is behind it
   from where the camera is (`toward`), whoever looks from wherever. Nothing in it flashes (tested).
+- `src/mire.rs`: a piece that heaves itself up out of a mire as it is awakened (a piece's `mire`,
+  format 76), another of `Rising`'s elements. `Night::at` says how strong each part of it is at a
+  moment, `moon` where the moon is and `places` where what stands round the piece stands (clear of the
+  pieces on the board, never between it and the camera); none has Bevy systems in it. **What stands
+  round it is a model of the look's** (`YoungLook`), registered with `rig.rs` as a piece's is
+  (`make_ready`, as soon as the look is known, so nothing is waited for) and playing one clip made to
+  this module's times (`YOUNG_AT`, `WAKES`, `STAMPS`, `DRAINS`): **a time changed here is changed in
+  the clips and the sounds made to it too**, the look's own. The rest is three shaders told of one
+  uniform (`Mire`): `src/mire/night.wesl` the night round the board with the moon and a dead wood in
+  it, on the walls `umbra.rs` makes; `water.wesl` the water, raised in its vertex shader and written
+  to the depth buffer, with what is reflected on it worked out and not drawn again; `motes.wesl` mist,
+  fireflies, bubbles, spray and the piece's breath. Nothing in it flashes (tested).
 - `src/rig.rs`: a piece with a skeleton (`clips` in a look; the model's contract is
   `assets-src/README.md`, *A rigged piece*). **Built by hand, not by spawning the file's
   scene**: a kind is registered by its mesh (`Rigs::register`, in `board::Tools::piece_kit`),

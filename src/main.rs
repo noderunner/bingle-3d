@@ -75,6 +75,7 @@ mod link_open;
 mod lobby;
 mod login;
 mod look;
+mod mire;
 mod model_view;
 mod moment;
 mod move_tiles;
@@ -461,6 +462,7 @@ fn main() -> AppExit {
                     blizzard::BlizzardPlugin,
                     icebound::IceboundPlugin,
                     umbra::UmbraPlugin,
+                    mire::MirePlugin,
                 ),
                 (
                     toon::ToonPlugin,

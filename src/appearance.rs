@@ -405,7 +405,8 @@ use crate::net::api::SeatDef;
 ///   would refuse the keys.
 /// - 74: a piece's `umbra` (2026-12-22): a client that reads only 73 would refuse the key.
 /// - 75: a picture board's `pit` (2026-12-23): a client that reads only 74 would refuse the key.
-pub const FORMAT: u32 = 75;
+/// - 76: a piece's `mire` (2026-12-23): a client that reads only 75 would refuse the key.
+pub const FORMAT: u32 = 76;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -2741,7 +2742,7 @@ pub struct StatusHistory {
     pub again: Option<String>,
     pub stop: Option<String>,
     /// (format 71) The button on a row whose move put a piece on the board in a scene of its own
-    /// (a sea, a blizzard, the ice, the dark), which plays it again; and the one on a row whose words are
+    /// (a sea, a blizzard, the ice, the dark, a mire), which plays it again; and the one on a row whose words are
     /// longer than it shows, which shows all of them.
     pub replay: Option<String>,
     pub whole: Option<String>,
@@ -3638,6 +3639,118 @@ fn umbra_problems(piece: &PieceLook) -> Vec<String> {
     out
 }
 
+/// The mire a piece awakens out of (`PieceLook::mire`, `mire.rs`).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MireLook {
+    /// Where the piece's maw is on its model, in its own metres: where the light in its throat
+    /// burns and its breath comes from as it bellows. Halfway up it, toward its front, without.
+    pub maw: Option<[f32; 3]>,
+    /// The moon's light, sRGB as a material's `tint`; the client's own (a sickly green) without.
+    pub moon: Option<[f32; 3]>,
+    /// The light in its throat, and what the moon turns to as it bellows; the client's own (a deep
+    /// red) without.
+    pub glow: Option<[f32; 3]>,
+    /// What stands round the mire: dead trees, until it bellows. None without: a bare mire.
+    pub young: Option<YoungLook>,
+    #[serde(default)]
+    pub sounds: MireSounds,
+}
+
+/// What stands round a mire (`MireLook::young`): a model with a skeleton, looking out of the
+/// picture's front as a piece does, and the one clip it plays through the scene, made to
+/// `mire.rs`'s times.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct YoungLook {
+    pub model: String,
+    /// The look's name for what it is made of, and for what the parts of its model after the
+    /// first are, by their names in it (`PieceLook::parts`).
+    pub material: Option<String>,
+    #[serde(default)]
+    pub parts: BTreeMap<String, String>,
+    /// Its clip, by its name in the model.
+    pub clip: String,
+}
+
+/// The sounds of a piece awakening out of a mire, each a file of the client's: as the mire
+/// gathers, as the piece heaves itself out of it, as it bellows and what stands round it wakes,
+/// and as the mire drains away. One not given is silent.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MireSounds {
+    pub gathers: Option<String>,
+    pub rises: Option<String>,
+    pub wakes: Option<String>,
+    pub drains: Option<String>,
+}
+
+impl MireSounds {
+    /// The files it names.
+    pub fn files(&self) -> impl Iterator<Item = &String> {
+        [&self.gathers, &self.rises, &self.wakes, &self.drains]
+            .into_iter()
+            .flatten()
+    }
+}
+
+/// What is wrong with the mire a piece awakens out of, if its look gives it any.
+fn mire_problems(piece: &PieceLook, materials: &BTreeMap<String, MaterialSpec>) -> Vec<String> {
+    let Some(look) = &piece.mire else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    if piece.rises.is_empty() {
+        out.push("a mire, but no action it rises by".to_string());
+    }
+    if piece.sea.is_some()
+        || piece.blizzard.is_some()
+        || piece.icebound.is_some()
+        || piece.umbra.is_some()
+    {
+        out.push(
+            "a mire, and a sea, a blizzard, the ice or an umbra: it awakens in one of them"
+                .to_string(),
+        );
+    }
+    if look
+        .maw
+        .is_some_and(|e| e.iter().any(|v| !v.is_finite() || v.abs() > 0.5))
+    {
+        out.push("mire: the maw is not on the model".to_string());
+    }
+    for (what, color) in [("moon", look.moon), ("glow", look.glow)] {
+        if color.is_some_and(|c| c.iter().any(|v| !(0.0..=1.0).contains(v))) {
+            out.push(format!("mire: {what} is three numbers from 0 to 1"));
+        }
+    }
+    if let Some(young) = &look.young {
+        for name in young.material.iter().chain(young.parts.values()) {
+            if !materials.contains_key(name) {
+                out.push(format!("mire: no material {name}"));
+            }
+        }
+        if !assets::exists(&young.model) {
+            out.push(format!("mire: no model {}", young.model));
+        } else {
+            let parts = assets::model_parts(&young.model);
+            for part in young.parts.keys().filter(|p| !parts.contains(p)) {
+                out.push(format!("mire: {} has no part {part}", young.model));
+            }
+            if assets::model_skin(&young.model).is_none() {
+                out.push(format!("mire: {} has no skeleton", young.model));
+            }
+            if !assets::model_animations(&young.model).contains(&young.clip) {
+                out.push(format!("mire: {} has no clip {}", young.model, young.clip));
+            }
+        }
+    }
+    for file in look.sounds.files().filter(|f| !assets::exists(f)) {
+        out.push(format!("mire: no sound {file}"));
+    }
+    out
+}
+
 /// The piece of a position that stands on the piece a badge there is drawn as (whoever holds
 /// the structure), and not among the position's others: which one is the game's to say, in
 /// its view.
@@ -4392,6 +4505,17 @@ pub struct PieceLook {
     /// (`umbra::RISE` seconds of it), and the eye opens `umbra::WAKES` - `umbra::RISE_AT` in. As
     /// with a sea, not for a player whose pieces are still.
     pub umbra: Option<UmbraLook>,
+    /// (format 76) It awakens out of a mire (`mire.rs`), in place of the portal and of the others:
+    /// under a great moon black water wells up over the board and dead trees grow out of it, the
+    /// piece heaves itself up in their midst, and as it bellows the moon turns and the trees wake:
+    /// `{ maw = [x, y, z], moon = [r, g, b], glow = [r, g, b], young = { model = <file>,
+    /// material = <name>, parts = { <part> = <name> }, clip = <name> }, sounds = { gathers =
+    /// <file>, rises = <file>, wakes = <file>, drains = <file> } }`, all of it to be left out. Its
+    /// `rises` clip begins as it heaves itself up (`mire::RISE` seconds of it, in three heaves,
+    /// `mire::HEAVES`), it bellows `mire::WAKES` - `mire::RISE_AT` in, and its hooves come down
+    /// `mire::STAMPS` - `mire::RISE_AT` in. As with a sea, not for a player whose pieces are
+    /// still.
+    pub mire: Option<MireLook>,
     /// A dark line round it, as a comic or a cel inks one, drawn by the client (`outline.rs`):
     /// `{ width = <metres>, color = [r, g, b] }`, the width at the model's own size (so a piece
     /// drawn larger has a line in proportion), above 0 and at most 5 mm, the color sRGB as a
@@ -4421,11 +4545,16 @@ impl PieceLook {
     }
 
     /// Where its eyes are on its model, in its own metres, for the scene it awakens in: a
-    /// blizzard they burn in, or the dark whose great eye sinks into one.
+    /// blizzard they burn in, or the dark whose great eye sinks into one; and its maw, for a mire
+    /// it bellows out of.
     pub fn eyes(&self) -> Vec<Vec3> {
         let snow = self.blizzard.iter().flat_map(|b| b.eyes.iter());
         let dark = self.umbra.iter().flat_map(|u| u.eye.iter());
-        snow.chain(dark).map(|e| Vec3::from_array(*e)).collect()
+        let mire = self.mire.iter().flat_map(|m| m.maw.iter());
+        snow.chain(dark)
+            .chain(mire)
+            .map(|e| Vec3::from_array(*e))
+            .collect()
     }
 }
 
@@ -4854,6 +4983,15 @@ impl Appearance {
                         .flatten(),
                 );
             }
+            if let Some(mire) = &mut piece.mire {
+                let s = &mut mire.sounds;
+                out.extend(
+                    [&mut s.gathers, &mut s.rises, &mut s.wakes, &mut s.drains]
+                        .into_iter()
+                        .flatten(),
+                );
+                out.extend(mire.young.iter_mut().map(|y| &mut y.model));
+            }
             if let Some(sea) = &mut piece.sea {
                 let s = &mut sea.sounds;
                 out.extend(
@@ -5048,6 +5186,7 @@ impl Appearance {
                     .chain(blizzard_problems(piece))
                     .chain(icebound_problems(piece))
                     .chain(umbra_problems(piece))
+                    .chain(mire_problems(piece, &self.materials))
                     .map(|p| format!("piece {id}: {p}")),
             );
         }
@@ -7746,6 +7885,58 @@ mod tests {
                 "piece beast: umbra: rim is three numbers from 0 to 1",
                 "piece beast: umbra: no sound sounds/none.ogg",
             ]
+        );
+    }
+
+    #[test]
+    fn a_piece_may_awaken_out_of_a_mire() {
+        let with = |rest: &str| {
+            Appearance::parse(&format!(
+                "games = [\"g\"]\n[materials.bark]\n[pieces.beast]\nmodel = \"models/chess/rook.glb\"\n{rest}"
+            ))
+        };
+        let mut whole = with(
+            "rises = [\"call\"]\nmire = { maw = [0.0, 0.03, 0.02], moon = [0.7, 0.8, 0.5], \
+             glow = [1.0, 0.1, 0.05], young = { model = \"models/rigged_pawn.glb\", \
+             material = \"bark\", clip = \"spin\" }, sounds = { gathers = \"sounds/cheer.ogg\", \
+             rises = \"sounds/thump.ogg\", wakes = \"sounds/cheer.ogg\", \
+             drains = \"sounds/thump.ogg\" } }",
+        )
+        .unwrap();
+        assert!(whole.problems().is_empty(), "{:?}", whole.problems());
+        assert_eq!(whole.pieces["beast"].eyes(), [Vec3::new(0.0, 0.03, 0.02)]);
+        let files = whole.files_mut();
+        assert_eq!(files.iter().filter(|f| f.starts_with("sounds/")).count(), 4);
+        assert!(files.iter().any(|f| *f == "models/rigged_pawn.glb"));
+        assert_eq!(
+            with(
+                "umbra = {}\nmire = { maw = [0.0, 3.0, 0.0], glow = [2.0, 0.0, 0.0], \
+                 young = { model = \"models/chess/pawn.glb\", material = \"moss\", \
+                 parts = { eyes = \"bark\" }, clip = \"wakes\" }, \
+                 sounds = { drains = \"sounds/none.ogg\" } }"
+            )
+            .unwrap()
+            .problems(),
+            [
+                "piece beast: an umbra, but no action it rises by",
+                "piece beast: a mire, but no action it rises by",
+                "piece beast: a mire, and a sea, a blizzard, the ice or an umbra: it awakens in one of them",
+                "piece beast: mire: the maw is not on the model",
+                "piece beast: mire: glow is three numbers from 0 to 1",
+                "piece beast: mire: no material moss",
+                "piece beast: mire: models/chess/pawn.glb has no part eyes",
+                "piece beast: mire: models/chess/pawn.glb has no skeleton",
+                "piece beast: mire: models/chess/pawn.glb has no clip wakes",
+                "piece beast: mire: no sound sounds/none.ogg",
+            ]
+        );
+        assert_eq!(
+            with(
+                "rises = [\"call\"]\nmire = { young = { model = \"models/none.glb\", clip = \"wakes\" } }"
+            )
+            .unwrap()
+            .problems(),
+            ["piece beast: mire: no model models/none.glb"]
         );
     }
 

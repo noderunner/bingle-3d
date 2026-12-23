@@ -3840,6 +3840,26 @@ Asked for by the maintainer. Look format 74.
 - **Where the piece's own eye is, its light and its sounds are the look's** (`eye`, in the model's
   metres; `fire`, `rim`; `sounds = { gathers, rises, wakes, drains }`).
 
+### A piece awakens out of a mire (2026-12-23)
+
+Asked for by the maintainer. Look format 76.
+
+- **A piece may awaken out of a mire** (`[pieces.<id>] mire`, `mire.rs`), by the actions its
+  `rises` names, as others do out of a sea, a blizzard, a glacier or the dark. **What is seen, in
+  12 s**: night falls, and a great pale moon comes up behind where the piece will stand, a dead wood
+  against it; black water wells up over the board in fingers, with rafts of scum on it, mist over it
+  and fireflies about, and dead trees grow out of it all round (from 0.8 s). The water swells, and
+  the piece heaves itself up out of it in three heaves (3.0 to 5.8 s), each running out over the
+  water in a ring. For a moment nothing moves. Then it bellows (6.4 s): its throat burns, the moon
+  turns to the color of that from its edge in, the fireflies are gone, and as the bellow reaches them
+  the trees wake, which were never trees. The piece's hooves come down (7.75 s) and throw up the
+  water, the trees bow, and sink; the moon goes and the water drains away, turning (from 9.4 s). The
+  next move waits for most of that.
+- **What stands round it is a model of the look's** (`young = { model, material, parts, clip }`), with
+  a skeleton and one clip made to the scene's times; so are where the piece's own maw is (`maw`, in
+  the model's metres), the moon's light and the throat's (`moon`, `glow`) and its sounds (`sounds =
+  { gathers, rises, wakes, drains }`). Without `young` the mire is as it is, with nothing in it.
+
 ### After that
 
 - The rest of a game: clocks, undo and take-back requests, draw offers, replay by itself and analysis;
@@ -4268,3 +4288,13 @@ Proposed 2026-12-20, for the maintainer to settle (issue #132, and a build after
     of a headset looks into it from its own place. At 1920 × 1080 with three pits and a board of
     pieces the client kept to 60 frames a second in a debug build, on the maintainer's desktop.
     Its light opens with it and dies down once: nothing flashes (tested).
+
+29. **A piece may awaken out of a mire** (`mire`, format 76, `mire.rs`), the fifth of `sea::Rising`'s
+    elements, and the first with models of its own in it: what stands round the piece plays a clip
+    rather than being bent by a shader, since each is to be a tree and then something alive, seen
+    close. The water is one sheet raised in its vertex shader, the moon, the trees and what burns in
+    their eyes worked out on it from where they are and not from a second view of the scene, so it
+    costs no more than it covers. The models are read as soon as the look is known and drawn from the
+    scene's start, far too small to see: one first drawn as it was to appear was black for a moment.
+    What stands round it keeps clear of the pieces already on the board, and is never between the
+    piece and whoever looks.

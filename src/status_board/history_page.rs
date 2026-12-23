@@ -144,7 +144,7 @@ fn fold_all(watch: Res<WatchStatus>, mut unfolded: ResMut<Unfolded>) {
 }
 
 /// Whether the move `m` put a piece on the board in a scene of its own (a sea, a blizzard, the
-/// ice, the dark), as `look` says: by the action the piece rises by.
+/// ice, the dark, a mire), as `look` says: by the action the piece rises by.
 pub(crate) fn replays(m: &MoveRecord, look: Option<&Appearance>) -> bool {
     look.is_some_and(|look| {
         m.parts.iter().any(|p| {
