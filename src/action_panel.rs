@@ -192,6 +192,8 @@ pub enum Key {
     Back,
     /// *Submit*.
     Submit,
+    /// *End Turn* (`[action_panel.end]`).
+    End,
 }
 
 /// What a click on an icon or a tile does.
@@ -213,6 +215,8 @@ pub enum Press {
     Again,
     /// The move, sent as it is, or ended by the one choice that ends it (*Play*).
     Submit,
+    /// The seat's turn, ended (`play::end_turn`).
+    End,
 }
 
 /// An icon or a tile, as the panel shows it.
@@ -470,27 +474,40 @@ pub fn shown(
             paint: None,
         });
     }
-    if let Some(turn) = turn.filter(|t| t.can_play()) {
-        // Called what it makes where that is a choice that ends the turn (Done).
-        let (label, hint) = turn
+    let sealed = |key: Key, press: Press, (label, hint): (String, String)| Slot {
+        key,
+        picture: None,
+        portrait: false,
+        label,
+        hint,
+        press,
+        on: false,
+        aims: BTreeSet::new(),
+        piece: None,
+        cost: None,
+        note: String::new(),
+        paint: None,
+    };
+    if let Some(turn) = turn.filter(|t| t.may_submit()) {
+        // What the choice that ends the move does, where there is one (Done): in the game's
+        // words, and called by them where no other tile ends the turn.
+        let choice = turn
             .ending_choice()
             .filter(|g| !turn.can_send() && turn.submit.contains(&g.value))
-            .map(|g| said(info, &g.value, || capital(&g.value)))
-            .unwrap_or_else(|| (SUBMIT.into(), SUBMIT_HINT.into()));
-        out.slots.push(Slot {
-            key: Key::Submit,
-            picture: None,
-            portrait: false,
-            label,
-            hint,
-            press: Press::Submit,
-            on: false,
-            aims: BTreeSet::new(),
-            piece: None,
-            cost: None,
-            note: String::new(),
-            paint: None,
-        });
+            .map(|g| said(info, &g.value, || capital(&g.value)));
+        let words = match (choice, &look.end) {
+            (None, None) => (SUBMIT.into(), SUBMIT_HINT.into()),
+            (Some(words), None) => words,
+            (None, Some(_)) => (SUBMIT.into(), SEND_HINT.into()),
+            (Some((_, hint)), Some(_)) => (SUBMIT.into(), hint),
+        };
+        out.slots.push(sealed(Key::Submit, Press::Submit, words));
+    }
+    if let Some(end) = &look.end
+        && turn.is_some_and(Turn::may_end_turn)
+    {
+        let words = (end.label.clone(), end.hint.clone());
+        out.slots.push(sealed(Key::End, Press::End, words));
     }
     out
 }
@@ -603,7 +620,7 @@ pub fn with_the_rest(
     let at = shown
         .slots
         .iter()
-        .position(|s| s.key == Key::Submit)
+        .position(|s| matches!(s.key, Key::Submit | Key::End))
         .unwrap_or(shown.slots.len());
     shown.slots.splice(at..at, rest);
 }
@@ -617,6 +634,8 @@ const AGAIN_HINT: &str = "Asks the server again what you may play.";
 /// The tile that sends the move, and what its card says.
 pub const SUBMIT: &str = "Submit";
 const SUBMIT_HINT: &str = "Ends your turn and sends your move (Enter).";
+/// The same, where another tile ends the turn (`[action_panel.end]`).
+const SEND_HINT: &str = "Sends your move (Enter).";
 
 /// The position the panel reads its choices' words and costs from: the server's preview of the
 /// move being built once something is chosen (a cost paid, a phase begun), else the game's.
@@ -858,12 +877,18 @@ pub struct Showing {
     /// The word on the seal that sends the move, in every state, and its card while nothing may
     /// be sent yet.
     pub seal: (String, String),
+    /// The same of the seal that ends the turn, where the look has one.
+    pub end: Option<(String, String)>,
 }
 
 /// The one word on the bar's seal, whether the move may be sent or not, and its card: the
 /// first of the look's choices that end a turn which the game names, in the game's words (Done),
-/// else the look's first; *Submit* only for a look that names none.
+/// else the look's first; *Submit* only for a look that names none, or that has another tile
+/// to end the turn by.
 pub fn seal_words(look: &ActionPanelLook, info: &GameInfo) -> (String, String) {
+    if look.end.is_some() {
+        return (SUBMIT.into(), SEND_HINT.into());
+    }
     let named = look
         .submit
         .iter()
@@ -1002,6 +1027,7 @@ fn read(
             marks: look.marks.clone(),
             playing: turn.is_some(),
             seal: seal_words(look, &table.info),
+            end: (look.end.as_ref()).map(|e| (e.label.clone(), e.hint.clone())),
         })
     })();
     if now.0 != next {
@@ -1392,6 +1418,10 @@ fn on_press(
             play::submit(&net, &mut watching);
             cues.write(Cue::Choose);
         }
+        Press::End => {
+            play::end_turn(&net, &mut watching);
+            cues.write(Cue::Choose);
+        }
         Press::Back => {
             play::back(&mut watching);
             cues.write(Cue::Choose);
@@ -1407,7 +1437,7 @@ fn on_press(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::appearance::ActionIcon;
+    use crate::appearance::{ActionIcon, EndingLook};
     use crate::net::api::Selections;
 
     fn act(value: &str) -> Gesture {
@@ -1535,6 +1565,44 @@ mod tests {
         assert_eq!(last.key, Key::Submit);
         // Nobody's turn here: no Submit.
         assert!(!labels(&show(None, None).slots).contains(&SUBMIT));
+    }
+
+    /// A look with a tile that ends the turn has it last, after *Submit*, each there only while
+    /// it may be pressed; a part of the turn ended alone is *Submit*'s, whose card says what the
+    /// game does of the choice it makes.
+    #[test]
+    fn a_turn_is_ended_by_a_tile_of_its_own() {
+        let mut look = look();
+        look.submit = vec!["pass".into()];
+        look.end = Some(EndingLook {
+            label: "End Turn".into(),
+            hint: "Your turn is over.".into(),
+            says: "ending".into(),
+            whole: "turn".into(),
+            part: "part".into(),
+            ends: vec![],
+        });
+        let seals = |says: &str| {
+            let view = serde_json::json!({"ext": {"view": {"ending": says}}});
+            let position: Position = serde_json::from_value(view).unwrap();
+            let mut turn = turn();
+            turn.submit = look.submit.clone();
+            turn.ending = play::Ending::of(look.end.as_ref().unwrap(), &position);
+            let none = |_: &str| None;
+            let mut now = shown(&look, &info(), Some(&turn), (None, None), &none, &|_| None);
+            with_the_rest(&mut now, Some(&turn), vec![], None);
+            let at = now.slots.iter().position(|s| s.key == Key::Back).unwrap();
+            let seals = now.slots.split_off(at + 1);
+            assert!(!labels(&now.slots).contains(&"Pass"), "no tile of its own");
+            (seals.into_iter().map(|s| (s.label, s.hint, s.press))).collect::<Vec<_>>()
+        };
+        let end = || {
+            let words = ("End Turn".to_string(), "Your turn is over.".to_string());
+            (words.0, words.1, Press::End)
+        };
+        assert_eq!(seals("turn"), [end()]);
+        let part = (SUBMIT.to_string(), "Do nothing.".to_string(), Press::Submit);
+        assert_eq!(seals("part"), [part, end()]);
     }
 
     #[test]
@@ -1831,6 +1899,12 @@ mod tests {
         assert_eq!(
             seal_words(&look, &info()),
             ("End".into(), SUBMIT_HINT.into())
+        );
+        // With another tile to end the turn by, this one only sends the move.
+        look.end = Some(EndingLook::default());
+        assert_eq!(
+            seal_words(&look, &info()),
+            (SUBMIT.into(), SEND_HINT.into())
         );
     }
 

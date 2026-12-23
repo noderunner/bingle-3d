@@ -263,6 +263,12 @@
 //! - `action_panel.unseen` (format 78): the selections (by `action`) that put a piece down which
 //!   is seen only once the move is played (one that arrives with a scene of its own): nothing
 //!   stands see-through where it would go.
+//! - `action_panel.end` (format 79): a tile that ends the seat's turn, beside the one that sends
+//!   the move, in a game where a seat that has made its move may still go on (`label`, `hint`).
+//!   The view's key `says` tells what a choice of `submit` does now: ends the turn (`whole`) or
+//!   a part of it (`part`); it is there only while the seat takes such a turn. `ends`: the
+//!   selections (by `action`) that end the turn as they are (a pass). The bar's `end_seal` is
+//!   its picture.
 //! - `battle`: a battle the view describes, shown while it is fought (`battle.rs`): the
 //!   view's battle (`view`), the card's heading (`title`), the battle's `parts` in order and
 //!   how each is said, the part the dice are rolled in (`roll`), what a die's `faces` mean,
@@ -413,7 +419,9 @@ use crate::net::api::SeatDef;
 ///   keys.
 /// - 78: `[action_panel] unseen`, and a tallies pile's `turned` and `sum` (2026-12-23): a client
 ///   that reads only 77 would refuse the keys.
-pub const FORMAT: u32 = 78;
+/// - 79: `[action_panel.end]` and an action bar's `end_seal` (2026-12-23): a client that reads
+///   only 78 would refuse the keys.
+pub const FORMAT: u32 = 79;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -1504,6 +1512,8 @@ pub struct ActionPanelLook {
     /// makes it and sends the move once it is whole.
     #[serde(default)]
     pub submit: Vec<String>,
+    /// (format 79) The seat's turn ended by a tile of its own.
+    pub end: Option<EndingLook>,
     /// The choices that name a color's pieces (an enemy captured or fought), by their value:
     /// each made by a click on one of that color's pieces where its selection goes
     /// (`targets.rs`).
@@ -1604,6 +1614,9 @@ pub struct BarLook {
     /// sent.
     pub seal: Option<String>,
     pub seal_glow: Option<String>,
+    /// (format 79) The seal that ends the seat's turn (`[action_panel.end]`), its light
+    /// `seal_glow` too; `seal` without it.
+    pub end_seal: Option<String>,
     /// (format 49) The plaque over the bar that the turn's words are lettered on (what the
     /// player is asked, what the seat on impulse is), cut in nine (`plaque_cut`), its words
     /// `plaque_inset` in from its edges (left, top, right, bottom, in pixels as drawn in a
@@ -1650,6 +1663,7 @@ impl BarLook {
             ("ledge", &self.ledge),
             ("seal", &self.seal),
             ("seal's glow", &self.seal_glow),
+            ("seal that ends the turn", &self.end_seal),
             ("plaque", &self.plaque),
             ("Back", &self.back),
         ] {
@@ -1709,6 +1723,7 @@ impl BarLook {
             &mut self.ledge,
             &mut self.seal,
             &mut self.seal_glow,
+            &mut self.end_seal,
             &mut self.plaque,
             &mut self.back,
         ]
@@ -1746,6 +1761,28 @@ pub struct GivesLook {
     /// The view's key (`ext.view.<of>`) that says the color of the pieces given up where they
     /// are another seat's; the seat's own while the view does not say.
     pub of: Option<String>,
+}
+
+/// (format 79) `[action_panel.end]`: a tile that ends the seat's turn, beside the one that sends
+/// the move, in a game where a seat that has made its move may go on in the same turn. *Submit*
+/// then sends what is chosen and leaves the turn to the seat; this ends it, and sends what is
+/// chosen with it (`Turn::may_submit`, `Turn::may_end_turn`).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EndingLook {
+    pub label: String,
+    #[serde(default)]
+    pub hint: String,
+    /// The view's key (`ext.view.<says>`) that says what a choice of `submit` does now. The view
+    /// has it only while the seat takes a turn that it ends itself.
+    pub says: String,
+    /// What the view says there where that choice ends the turn.
+    pub whole: String,
+    /// What it says where the choice ends only a part of the turn, which may be ended next.
+    pub part: String,
+    /// The selections, by their `action`, that end the turn as they are (a pass).
+    #[serde(default)]
+    pub ends: Vec<String>,
 }
 
 /// What each choice of the panel costs now: the view's map of it (`ext.view.<view>`), a number
