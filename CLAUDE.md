@@ -1034,7 +1034,7 @@ A game's own rules and its players' words keep their terms.
   when it changes.
   `src/look.rs`: generic defaults for how things look (a seat's paint in the standard look, the woods, the stone),
   and `MaterialSpec`, a material as data (its `wood` may be `board`, the board's, or `contrast`,
-  one that stands out against it: an inlay; `metallic` makes it a metal; `shading` draws it toon, unlit, or as a flame, `toon.rs` and `flame.rs`; `waves` moves its water near the shore, `waves.rs`); a wooden mesh needs texture coordinates in metres
+  one that stands out against it: an inlay; `metallic` makes it a metal; `shading` draws it toon, unlit, or as a flame, `toon.rs` and `flame.rs`; `waves` has its water swell, shine and break on its shores, `waves.rs`); a wooden mesh needs texture coordinates in metres
   (`world_uvs`). Do not read `shape`, `style` or other fields ADR 0124 moves to `web.yaml`: they
   are leaving the API. Each seat's `connect` goals are found along their regions' outer sides
   (`goal_strips`): the rim there is stained, and the cells shaded, in its color; a goal every
@@ -1299,11 +1299,12 @@ A game's own rules and its players' words keep their terms.
   inked** (`airy`; `scene.rs` builds a place's materials through `Toons::add_to_place`): the same
   mesh and motion, drawn as light that is seen through, its `glow` the fire and its `tint` the
   color its tongues go out in (the sanctum's hearth, `assets-src/blender/sanctum_hearth.py`).
-- `src/waves.rs`: water that moves near its shore (a material's `waves`, format 34: a
-  grayscale picture over the mesh's own texture coordinates, white at the shore fading to
-  black as far out as the waves reach). A `StandardMaterial` lit as any other, extended by a
-  shader of our own (`src/waves/waves.wesl`) that lightens it towards a pale foam along slow,
-  narrow crests coming in towards the shore. Not with `shading` or `opacity`.
+- `src/waves.rs`: moving water (a material's `waves`, format 34: a picture over the mesh's own
+  texture coordinates, red how near a shore, green how much is water, blue how open it is; a grey
+  one has water only near its shores). A `StandardMaterial` lit as any other, extended by a shader
+  of our own (`src/waves/waves.wesl`): a swell that bends what is painted under it by a line's
+  width, a web of light, pale crests and surf on the shores, and glints. What is painted there must
+  stay readable: it is lightened and darkened, never covered.
 - `src/ice.rs`: a picture board's areas icing over (`[board.areas.ice]`, format 54): a sheet of
   ice over each polygon of an area the look says the ice may come to, frost along the inside of
   its edges, and over each the view marks with the look's badge, ice over the whole of it, which

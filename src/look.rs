@@ -134,10 +134,10 @@ pub struct MaterialSpec {
     /// does not say), and how much of the sun's light the darkest has (0 to 1; `SHADE`).
     pub bands: Option<u32>,
     pub shade: Option<f32>,
-    /// Water that moves near its shore: a picture (by its path under `assets/`, over the mesh's
-    /// own texture coordinates, as its color texture lies) of where, white at the shore fading
-    /// to black as far out as the waves reach, and black wherever there are none. Pale crests
-    /// come in slowly towards the shore there (`waves.rs`). Not with `shading`.
+    /// Water that moves: a picture (by its path under `assets/`, over the mesh's own texture
+    /// coordinates, as its color texture lies) of where: in red how near a shore it is, white
+    /// there fading to black as far out as the crests reach, in green how much of it is water,
+    /// and in blue how open that is, black at a shore (`waves.rs`). Not with `shading`.
     pub waves: Option<String>,
 }
 
