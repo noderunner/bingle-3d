@@ -26,11 +26,12 @@ use std::collections::BTreeMap;
 
 use crate::crowd::Group;
 use crate::net::api::PieceOnBoard;
+use crate::table::Tick;
 
 /// The last move the badges were drawn after: in which room, and the selection whose event it
-/// was, if one has been told there.
+/// was, or which of its stages, if one has been told there.
 #[derive(Debug, Default)]
-pub struct Told(Option<(String, Option<u64>)>);
+pub struct Told(Option<(String, Option<Tick>)>);
 
 impl Told {
     /// Whether the position now drawn is one a move has just made: `told` is the selection
@@ -38,7 +39,7 @@ impl Told {
     /// position looked at). What it differs by is then to be seen and heard, and otherwise only
     /// drawn. Said once for each selection: going back to the game from an earlier position is
     /// no move.
-    pub fn just_played(&mut self, room: &str, told: Option<u64>) -> bool {
+    pub fn just_played(&mut self, room: &str, told: Option<Tick>) -> bool {
         let before = self
             .0
             .as_ref()
@@ -164,13 +165,19 @@ mod tests {
         let mut told = Told::default();
         assert!(!told.just_played("r", None), "opened");
         assert!(!told.just_played("r", None), "drawn again");
-        assert!(told.just_played("r", Some(4)), "a move");
-        assert!(!told.just_played("r", Some(4)), "the same, drawn again");
+        assert!(told.just_played("r", Some(4.into())), "a move");
+        assert!(
+            !told.just_played("r", Some(4.into())),
+            "the same, drawn again"
+        );
         assert!(!told.just_played("r", None), "an earlier position");
-        assert!(!told.just_played("r", Some(4)), "and back");
-        assert!(told.just_played("r", Some(5)));
-        assert!(!told.just_played("s", Some(9)), "another room, opened");
-        assert!(told.just_played("s", Some(10)));
+        assert!(!told.just_played("r", Some(4.into())), "and back");
+        assert!(told.just_played("r", Some(5.into())));
+        assert!(
+            !told.just_played("s", Some(9.into())),
+            "another room, opened"
+        );
+        assert!(told.just_played("s", Some(10.into())));
     }
 
     fn pieces(of: &[(&str, &str)]) -> Vec<PieceOnBoard> {

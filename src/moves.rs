@@ -239,6 +239,30 @@ pub fn told(ext: &Value, after: Option<u64>, to: u64) -> Vec<String> {
     }
 }
 
+/// What the `step`th selection did, as [`told`] says, each line as short as the game has it: an
+/// entry of its log may have a short form of each of its lines (`brief`, one for each, empty where
+/// it is not worth telling in passing). `after` leaves that many of its lines out, told
+/// already.
+pub fn brief(ext: &Value, step: u64, after: usize) -> Vec<String> {
+    let Some(log) = ext["log"].as_array() else {
+        return told(ext, None, step);
+    };
+    let entries = log.iter().filter(|e| e["ply"].as_u64() == Some(step));
+    let said = |v: &Value| {
+        let words = v.as_str().unwrap_or_default().trim();
+        (!words.is_empty()).then(|| words.to_string())
+    };
+    entries
+        .flat_map(|e| {
+            let lines = e["lines"].as_array().map_or(&[][..], Vec::as_slice);
+            let short = |n: usize| e["brief"].get(n).filter(|b| b.is_string());
+            (lines.iter().enumerate().skip(after))
+                .filter_map(move |(n, line)| said(short(n).unwrap_or(line)))
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
 /// What the other seats did since `viewer`'s last selection, in the game's own words, oldest
 /// first, as the position's event log keeps it (`ext.log`, which a game that keeps one trims to
 /// what every seat has still to read): each seat with its lines, the lines of one seat's
@@ -395,6 +419,22 @@ mod tests {
         assert!(told_by(&ext, &moves, 2).is_empty(), "it says nothing");
         assert!(told_by(&ext, &moves, 3).is_empty(), "no such move");
         assert!(told_by(&json!({}), &moves, 1).is_empty(), "no log");
+    }
+
+    #[test]
+    fn a_selection_is_told_in_brief_where_its_log_has_short_forms() {
+        let ext = json!({"log": [
+            {"ply": 4, "lines": ["Red rests."], "brief": ["Red: rests"]},
+            {"ply": 5, "lines": ["Red moves a cart to the ford.", "Red meets a goal.", "Rain."],
+                "brief": ["Red: cart \u{2192} ford", ""]},
+        ]});
+        // One it has none for is told as it stands, and one with nothing in it not at all.
+        assert_eq!(brief(&ext, 5, 0), ["Red: cart \u{2192} ford", "Rain."]);
+        assert_eq!(brief(&ext, 5, 1), ["Rain."], "what has been told");
+        assert_eq!(brief(&ext, 4, 0), ["Red: rests"]);
+        assert!(brief(&ext, 6, 0).is_empty());
+        let events = json!({"events": ["Red rests."]});
+        assert_eq!(brief(&events, 5, 0), told(&events, None, 5));
     }
 
     #[test]

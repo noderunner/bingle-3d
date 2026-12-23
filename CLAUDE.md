@@ -320,7 +320,7 @@ A game's own rules and its players' words keep their terms.
   told**: its banner says what each selection did in the game's words (`moves::told`), the
   turn's banner taking them as the seat's first selection shows, and the next move waits until
   it is read (`Paced::hold`). **What another seat is asked is said on its banner**
-  (`Says::Asked`: the server's words quoted after "is asked:", with the turn and whenever they
+  where that has the seat's name on it, a plain plate's (`Says::Asked`: the server's words quoted after "is asked:", with the turn and whenever they
   change; a selection it then makes answers them, `Banner::tell`): never over the action bar,
   which is the player's alone. Only a change the table shows: after the pace releases it, never
   while an earlier position is shown, nor when the table was read rather than told by a move
@@ -350,8 +350,9 @@ A game's own rules and its players' words keep their terms.
   line has the icon of what was done, found among what the look already has (`icon`: the action
   panel's, a book's cover, a piece's portrait). `src/banners/nouns.rs` finds what a line names
   (seats, pieces, books, places, the words the look has a picture for), only from what the server
-  and the look name, and whose a piece is, to write it in bold in that seat's paint; the words
-  themselves are never changed. A line is a node a word, so a picture is never parted from its
+  and the look name, and whose a piece is, to write it in bold in that seat's paint; a seat's name
+  is its emblem and a word that is counted its picture (`Picture::Instead`), and no other word is
+  changed. The lines are the log's short forms where it has them (`moves::brief`). A line is a node a word, so a picture is never parted from its
   word. **What the game's log has a heading for has a banner of its own** (`[banner] opens`,
   `opened`, format 64; a heading that only starts so, `BannerLook::opened_by`, format 70), with a
   scene in place of the border (`[banner.art.scenes]`, `banners/scene.wesl`), which may name the
@@ -360,9 +361,16 @@ A game's own rules and its players' words keep their terms.
   finished (`order`: the winner, those that could have won, the others, each by what they are
   ranked by), with its counters and its tokens; it stands until it is clicked away. The shaders are kept warm from the game's opening (`warm.rs`). `tones`, `scale`, `icon`,
   `Motion` and all of `nouns.rs` have no Bevy systems in them.
+- `src/stages.rs`: what one selection brought about shown a stage at a time, where the view says what
+  the position was like on the way (`ext.view.stages`): `Table::stage` is the one shown, `Table::state`
+  the position as it was then, and `Table::tick` (the selection and its stage) what whoever tells of
+  what the table shows goes by, never the event's `seq` alone. The banners add its lines to the
+  phase's (`Says::More`), `battle.rs` throws its dice, `follow.rs` goes where it is; the next
+  selection waits until the last (`net::release_moves`). `read`, `Stage` and `Staged` have no Bevy
+  systems in them.
 - `src/moment.rs`: what the table is showing that nothing is laid over (`Moment`): a battle being
-  fought and read (`battle::Follow::fight`), a piece awakening (`sea::Rising::sleeps`), a move
-  shown this instant. **Whoever would ask the player something or tell them something waits for
+  fought and read (`battle::Follow::fight`), a piece awakening (`sea::Rising::sleeps`), a selection
+  shown in stages, a move shown this instant. **Whoever would ask the player something or tell them something waits for
   it** (`Waits`): the banners, what a choice is spread as (`slates.rs`, `wheels.rs`,
   `action_tray.rs`), the action panel and its plaque. What the log tells under a heading waits only
   while something moves (`banner_waits`). A battle that is over is something shown until its card

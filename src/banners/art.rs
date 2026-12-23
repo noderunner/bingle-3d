@@ -21,7 +21,7 @@ use bevy::render::render_resource::{AsBindGroup, ShaderType};
 use bevy::shader::ShaderRef;
 use bevy::ui_render::prelude::{MaterialNode, UiMaterial, UiMaterialPlugin};
 
-use super::nouns::{self, Nouns, Run, Tone};
+use super::nouns::{self, Nouns, Part, Picture, Run, Tone};
 use super::{Banner, Deed, Faded, Within, asked_words, ok_button};
 use crate::action_panel::Pictures;
 use crate::appearance::{Appearance, BannerArt, Face, SceneLook};
@@ -652,6 +652,20 @@ fn words(b: &mut ChildSpawnerCommands, kit: &mut Kit, banner: &Banner, paint: Co
         plain(b, under.clone(), kit.fonts.regular(UNDER * s), muted, -2.0);
     }
     if !banner.lines.is_empty() {
+        let runs: Vec<Vec<Run>> = (banner.lines.iter())
+            .map(|line| {
+                // A heading is all of one paint.
+                if nouns::is_heading(&line.words) {
+                    return vec![Run::new(&line.words, Tone::Plain)];
+                }
+                kit.nouns.runs(&line.words, line.by.or(banner.seat))
+            })
+            .collect();
+        for (icon, runs) in kit.icons.iter_mut().zip(&runs) {
+            if icon.as_ref().is_some_and(|icon| says(runs, icon)) {
+                *icon = None;
+            }
+        }
         let icons = kit.icons.iter().any(Option::is_some);
         b.spawn((
             Node {
@@ -697,17 +711,8 @@ fn words(b: &mut ChildSpawnerCommands, kit: &mut Kit, banner: &Banner, paint: Co
                         color: if head { GOLD } else { BONE },
                         justify: JustifyContent::FlexStart,
                     };
-                    // A heading is all of one paint.
-                    let runs = if head {
-                        vec![Run {
-                            words: line.words.clone(),
-                            tone: Tone::Plain,
-                        }]
-                    } else {
-                        kit.nouns.runs(&line.words, line.by.or(banner.seat))
-                    };
                     let most = (LINES_WIDTH - if icons { ICON + ICON_GAP } else { 0.0 }) * s;
-                    lettered(row, kit, &runs, look, most, 0.0);
+                    lettered(row, kit, &runs[n], look, most, 0.0);
                 });
             }
         });
@@ -725,6 +730,18 @@ fn words(b: &mut ChildSpawnerCommands, kit: &mut Kit, banner: &Banner, paint: Co
     if banner.ok {
         ok(b, kit, paint, ok_button(), false);
     }
+}
+
+/// Whether a line has this icon among its own words, so that it need not stand beside it.
+fn says(runs: &[Run], icon: &Icon) -> bool {
+    let Icon::Tile(tile) = icon else {
+        return false;
+    };
+    let file = |run: &Run| match &run.picture {
+        Some(Picture::Before(file) | Picture::Instead(file)) => file == tile,
+        None => false,
+    };
+    runs.iter().any(file)
 }
 
 /// What stands under a great heading: its words between two rules, each with a gem at its inner
@@ -950,46 +967,46 @@ fn lettered(
                 let written = |tone: &Tone| match tone {
                     Tone::Plain => (regular.clone(), look.color),
                     Tone::Seat(seat) => (bold.clone(), made_light_color((kit.paint)(*seat))),
-                    Tone::Bold | Tone::Marked(_) => (bold.clone(), Color::WHITE),
+                    Tone::Bold => (bold.clone(), Color::WHITE),
                 };
-                let mut parts = word.parts.iter().map(|(words, tone)| {
-                    let (font, color) = written(tone);
-                    (words.clone(), font, TextColor(color), Faded::default())
-                });
-                let Some((first, font, color, faded)) = parts.next() else {
-                    continue;
-                };
-                let rest: Vec<_> = parts.collect();
-                let text = (
-                    Text::new(first),
-                    font,
-                    color,
-                    faded,
-                    TextLayout::no_wrap(),
-                    shadow,
-                    Node {
-                        margin: if word.picture.is_some() {
-                            UiRect::ZERO
-                        } else {
-                            after
+                // Letters that touch are one text, whatever they are written in.
+                let spell = |spot: &mut ChildSpawnerCommands, letters: &[Part], margin| {
+                    let mut parts = letters.iter().filter_map(|part| match part {
+                        Part::Letters(words, tone) => {
+                            let (font, color) = written(tone);
+                            Some((words.clone(), font, TextColor(color), Faded::default()))
+                        }
+                        Part::Picture(_) => None,
+                    });
+                    let Some((first, font, color, faded)) = parts.next() else {
+                        return;
+                    };
+                    let rest: Vec<_> = parts.collect();
+                    spot.spawn((
+                        Text::new(first),
+                        font,
+                        color,
+                        faded,
+                        TextLayout::no_wrap(),
+                        shadow,
+                        Node {
+                            margin,
+                            flex_shrink: 0.0,
+                            ..default()
                         },
-                        flex_shrink: 0.0,
-                        ..default()
-                    },
-                    Pickable::IGNORE,
-                );
-                let spell = |spot: &mut ChildSpawnerCommands| {
-                    spot.spawn(text).with_children(|text| {
+                        Pickable::IGNORE,
+                    ))
+                    .with_children(|text| {
                         for (words, font, color, faded) in rest {
                             text.spawn((TextSpan::new(words), font, color, faded));
                         }
                     });
                 };
-                let Some(file) = &word.picture else {
-                    spell(line);
+                let pictured = |part: &Part| matches!(part, Part::Picture(_));
+                if !word.0.iter().any(pictured) {
+                    spell(line, &word.0, after);
                     continue;
-                };
-                let picture = kit.pictures.get(kit.server, file);
+                }
                 line.spawn((
                     Node {
                         align_items: AlignItems::Center,
@@ -1001,21 +1018,26 @@ fn lettered(
                     Pickable::IGNORE,
                 ))
                 .with_children(|spot| {
-                    // No taller than its line, however large the picture.
-                    let over = (MARK - look.size * 1.2 / s).max(0.0) * s / 2.0;
-                    spot.spawn((
-                        Node {
-                            width: px(MARK * s),
-                            height: px(MARK * s),
-                            margin: UiRect::vertical(px(-over)),
-                            flex_shrink: 0.0,
-                            ..default()
-                        },
-                        ImageNode::new(picture),
-                        Faded::default(),
-                        Pickable::IGNORE,
-                    ));
-                    spell(spot);
+                    for parts in word.0.chunk_by(|a, b| !pictured(a) && !pictured(b)) {
+                        let Part::Picture(file) = &parts[0] else {
+                            spell(spot, parts, UiRect::ZERO);
+                            continue;
+                        };
+                        // No taller than its line, however large the picture.
+                        let over = (MARK - look.size * 1.2 / s).max(0.0) * s / 2.0;
+                        spot.spawn((
+                            Node {
+                                width: px(MARK * s),
+                                height: px(MARK * s),
+                                margin: UiRect::vertical(px(-over)),
+                                flex_shrink: 0.0,
+                                ..default()
+                            },
+                            ImageNode::new(kit.pictures.get(kit.server, file)),
+                            Faded::default(),
+                            Pickable::IGNORE,
+                        ));
+                    }
                 });
             }
         });

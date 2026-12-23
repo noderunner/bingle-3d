@@ -3913,6 +3913,25 @@ codex how many of a kind of piece are left.
   only on its tile on a seat's card: so those nobody has yet are counted too, where the view says how
   many there are of them.
 
+### What one selection brings about, a stage at a time, and banners in brief (2026-12-23)
+
+- **Stages** (`stages.rs`): a game's rules may do several things after one selection (a piece of the
+  board's own rolls a die, goes where it says, takes what stands there off), and the position sent is
+  the one after them all. Its view may say what the position was like on the way (`ext.view.stages`: for
+  each how many of the selection's lines of the log were told by then, the positions it is about, its
+  dice, the piece it moved, and what of the cells and of the view was otherwise). The table shows each
+  in turn as it shows a selection: the piece is carried, the badges it took go, the camera goes there,
+  the dice are thrown there with their pips, and its lines are added to the banner of the heading they
+  are under. The next move waits until the last has been; a click shows it all; where turns are
+  confirmed, each heading's banner has its button once all of it is told.
+- **A line in brief**: an entry of the log may have a short form of each of its lines
+  (`ext.log[].brief`), which the banners say in place of the line, one that is empty not at all. The
+  history says the lines as they are.
+- **Pictures for words** in a banner in the look's art: a seat's emblem in place of its name, a
+  counter's icon in place of the word that is counted ("2 ◆"), and before the name of a book what
+  stands for it. What another seat is asked is no longer said there: what it answered is.
+- No new key in a look: `[banner.opens]` and `[banner.art.scenes]` give a heading its banner as before.
+
 ### After that
 
 - The rest of a game: clocks, undo and take-back requests, draw offers, replay by itself and analysis;

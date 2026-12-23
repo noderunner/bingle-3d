@@ -20,7 +20,7 @@ use crate::appearance::{Appearances, SoundLook};
 use crate::assets;
 use crate::net::WatchStatus;
 use crate::play::{Stage, Turn};
-use crate::table::Table;
+use crate::table::{Table, Tick};
 
 /// Something the player did that may make a sound.
 #[derive(Message, Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -214,7 +214,7 @@ impl Standing {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Shown {
     room: String,
-    told: Option<u64>,
+    told: Option<Tick>,
     pieces: BTreeMap<String, usize>,
     /// Pieces turn over to another color where they stand (a look's two-sided pieces): a color
     /// fewer is not one taken off, so only fewer in all is.
@@ -235,11 +235,7 @@ impl Shown {
         Shown {
             room: t.room_code.clone(),
             // Nothing is told while an earlier position is shown (*Show again*, the history).
-            told: t
-                .played
-                .as_ref()
-                .filter(|_| t.again.is_none())
-                .map(|(seq, _)| *seq),
+            told: t.tick().filter(|_| t.again.is_none()),
             pieces,
             flips,
             trays,
@@ -731,7 +727,7 @@ mod tests {
     fn shown(room: &str, told: Option<u64>, pieces: &[(&str, usize)]) -> Shown {
         Shown {
             room: room.into(),
-            told,
+            told: told.map(Tick::from),
             pieces: pieces.iter().map(|(c, n)| (c.to_string(), *n)).collect(),
             flips: false,
             trays: false,

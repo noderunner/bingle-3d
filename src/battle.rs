@@ -21,6 +21,9 @@
 //!   of the pieces and within the board's picture (`arrange`); each sounds as it lands
 //!   (`sounds::Cue::Roll`). What a face means is the card's to say. Where the look pictures the dice's sides (`BattleLook::pictures`)
 //!   they are blank dice with those pictures on them in place of pips, the rest blank.
+//! - **Any other dice are thrown the same way**: those of a stage a selection is shown in
+//!   (`stages.rs`), with pips, in one row where it says they were rolled, or in the middle of
+//!   the several positions it is about, and larger there, for they are seen from further off.
 //! - **It reads the move being built**: once this client's seat has chosen something towards
 //!   its move (a hit assigned), the server's preview of it (`Turn::preview`), as the move after
 //!   the game's ([`source`]), so the card is on to what the panel then asks for.
@@ -67,6 +70,7 @@ use crate::pace::Pace;
 use crate::play::Turn;
 use crate::props;
 use crate::sounds::Cue;
+use crate::stages::Show;
 use crate::table::{Said, Table};
 use crate::textures;
 use crate::warm::{self, Warm};
@@ -109,6 +113,11 @@ pub const OVER_READ: f64 = 2.0;
 /// it the next of its row is thrown.
 const THROW: f64 = 0.9;
 const STAGGER: f64 = 0.08;
+
+/// How long a row of this many dice takes to come to rest, in seconds.
+pub fn thrown_for(dice: usize) -> f64 {
+    THROW + STAGGER * dice.saturating_sub(1) as f64
+}
 
 /// A battle as the view says it, through the game's look.
 #[derive(Debug, Clone, PartialEq)]
@@ -1086,9 +1095,66 @@ struct Thrown {
 /// The dice drawn, so they are thrown again only when they change.
 #[derive(Resource, Default)]
 struct Drawn {
-    key: Option<(Entity, String, Vec<Vec<u8>>, u64)>,
+    key: Option<(Entity, Cast)>,
     things: Vec<Entity>,
 }
+
+/// Dice to be thrown on the table: where, each row's color, whose it is and its faces, when, and
+/// whether they are a battle's, with its look's pictures.
+#[derive(Debug, Clone, PartialEq)]
+struct Cast {
+    at: Vec<String>,
+    rows: Vec<(Color, u32, Vec<u8>)>,
+    when: f64,
+    battle: bool,
+}
+
+impl Cast {
+    /// The dice of the battle shown.
+    fn fought(followed: &Follow, table: &Table, appearances: &Appearances) -> Option<Cast> {
+        let battle = followed.battle.as_ref().filter(|_| followed.visible)?;
+        let (dice, when) = followed.thrown.as_ref()?;
+        let row = |(s, faces): (usize, &Vec<u8>)| {
+            let seat = battle.sides.get(s).map_or(0, |side| side.seat);
+            let of_seat = table.info.seats.iter().find(|d| d.seat == seat);
+            let paint = of_seat
+                .and_then(|d| {
+                    let paints = appearances.seat_paints(&table.info.id, d);
+                    paints.into_iter().next()
+                })
+                .or_else(|| paint_of_nobody(appearances, table, battle, seat))
+                .unwrap_or_else(|| look::seat_paint("", seat));
+            (paint, seat, faces.clone())
+        };
+        Some(Cast {
+            at: vec![battle.area.clone()],
+            rows: dice.iter().enumerate().map(row).collect(),
+            when: *when,
+            battle: true,
+        })
+    }
+
+    /// The dice of the stages shown: one row, laid either side of the middle as a battle's two.
+    fn staged(show: Option<&Show>, table: &Table, appearances: &Appearances) -> Option<Cast> {
+        let (_, stage) = table.staged()?.dice()?;
+        let when = show?.thrown()?;
+        let paint = appearances.seat_paint(&table.info.id, &stage.color, 0);
+        let (left, right) = stage.dice.split_at(stage.dice.len().div_ceil(2));
+        Some(Cast {
+            at: stage.at.clone(),
+            rows: [left, right].map(|half| (paint, 0, half.to_vec())).into(),
+            when,
+            battle: false,
+        })
+    }
+}
+
+/// How large a die thrown is, against the distance between neighbouring positions: a little
+/// smaller than a figure's base is wide. One that is all there is to see is larger, and so are
+/// those in the middle of several positions, against how far apart those are.
+const DIE_WIDE: f32 = 0.16;
+const DIE_ALONE: f32 = 0.24;
+const DIE_AMONG: f32 = 0.05;
 
 /// How the dice of a battle are laid, as a block round its own middle line (x 0, z 0 the middle
 /// of its first row): the first side's to the left, the second's to the right, the rows' dice
@@ -1225,26 +1291,28 @@ fn dice(
     appearances: Res<Appearances>,
     roots: Query<(Entity, &Footing)>,
     pieces: Query<(&Transform, &SimplifiedMesh, &ChildOf), With<PieceAt>>,
-    server: Res<AssetServer>,
+    (server, show): (Res<AssetServer>, Option<Res<Show>>),
     mut drawn: ResMut<Drawn>,
     (mut meshes, mut materials): (ResMut<Assets<Mesh>>, ResMut<Assets<StandardMaterial>>),
 ) {
     let board = roots.single().ok();
     let wanted = (|| {
         let (root, footing) = board?;
-        let battle = followed.battle.as_ref().filter(|_| followed.visible)?;
-        let (dice, at) = followed.thrown.as_ref()?;
-        Some((root, footing, battle, dice, *at))
+        let table = watching.table.as_ref()?;
+        let cast = Cast::fought(&followed, table, &appearances)
+            .or_else(|| Cast::staged(show.as_deref(), table, &appearances))?;
+        Some((root, footing, cast))
     })();
-    let key = wanted
-        .map(|(root, _, battle, dice, at)| (root, battle.area.clone(), dice.clone(), at.to_bits()));
+    let key = wanted.as_ref().map(|(root, _, cast)| (*root, cast.clone()));
     if drawn.key == key {
         return;
     }
     // Where the board's pieces stand, by the boxes a click finds them on, once they are laid:
     // the dice keep clear of them, so they wait for that.
-    let standing: Option<Vec<Rect>> = wanted.and_then(|(root, ..)| {
-        let under = pieces.iter().filter(|(.., parent)| parent.parent() == root);
+    let standing: Option<Vec<Rect>> = wanted.as_ref().and_then(|(root, ..)| {
+        let under = pieces
+            .iter()
+            .filter(|(.., parent)| parent.parent() == *root);
         let all: Option<Vec<Rect>> = under
             .map(|(at, hit, _)| {
                 let aabb = meshes.get(&hit.0)?.get_aabb()?;
@@ -1263,29 +1331,35 @@ fn dice(
         commands.entity(thing).despawn();
     }
     drawn.key = key;
-    let (Some((root, footing, battle, dice, at)), Some(table)) = (wanted, watching.table.as_ref())
-    else {
+    let (Some((root, footing, cast)), Some(table)) = (wanted, watching.table.as_ref()) else {
         return;
     };
     let game_look = appearances.for_game(&table.info.id);
-    let Some(look) = game_look.and_then(|l| l.battle.as_ref()) else {
-        return;
-    };
     let layout = Layout::of(&table.info.board, game_look);
-    let Some(centre) = layout.centres.get(&battle.area) else {
+    let places: Vec<Vec3> = (cast.at.iter())
+        .filter_map(|id| layout.centres.get(id).copied())
+        .collect();
+    if places.is_empty() {
         return;
-    };
-    // A little smaller than a figure's base is wide.
-    let side_len = (footing.pitch * 0.16).clamp(props::DIE_SIDE * 0.6, props::DIE_SIDE * 2.5);
+    }
+    let centre = places.iter().sum::<Vec3>() / places.len() as f32;
+    let far = places
+        .iter()
+        .map(|p| p.distance(centre))
+        .fold(0.0, f32::max);
+    let wide = if cast.battle { DIE_WIDE } else { DIE_ALONE };
+    let side_len = (footing.pitch * wide)
+        .clamp(props::DIE_SIDE * 0.6, props::DIE_SIDE * 2.5)
+        .max(far * 2.0 * DIE_AMONG);
     let scale = side_len / props::DIE_SIDE;
     let rest_y = footing.surface + side_len / 2.0;
-    let counts: Vec<usize> = dice.iter().map(Vec::len).collect();
+    let counts: Vec<usize> = cast.rows.iter().map(|(.., faces)| faces.len()).collect();
     // Ahead of what stands there: most of the way to the edge of the room a picture board's
     // area has round where its pieces stand, or most of a pitch on any other board.
     let room = game_look
         .and_then(|l| l.board.areas.as_ref())
         .and_then(|areas| {
-            let room = areas.at.get(&battle.area)?.room?;
+            let room = areas.at.get(cast.at.first()?)?.room?;
             Some(room * areas.size[0] / areas.canvas[0])
         })
         .filter(|r| r.is_finite() && *r > 0.0);
@@ -1308,7 +1382,11 @@ fn dice(
     let pips_dark = materials.add(ink(&server, true));
     let pips_light = materials.add(ink(&server, false));
     // A blank die where the look pictures the sides, each picture in either ink.
-    let pictured: Vec<(u8, &str)> = look.picture_numbers().collect();
+    let pictured: Vec<(u8, &str)> = (game_look.and_then(|l| l.battle.as_ref()))
+        .filter(|_| cast.battle)
+        .into_iter()
+        .flat_map(BattleLook::picture_numbers)
+        .collect();
     let model = if pictured.is_empty() {
         props::DIE
     } else {
@@ -1326,23 +1404,9 @@ fn dice(
     };
     let sides_dark = sides(true);
     let sides_light = sides(false);
-    for (s, (faces, spots)) in dice.iter().zip(&rows).enumerate() {
-        let seat = battle.sides.get(s).map_or(0, |side| side.seat);
-        let paint = table
-            .info
-            .seats
-            .iter()
-            .find(|d| d.seat == seat)
-            .and_then(|d| {
-                appearances
-                    .seat_paints(&table.info.id, d)
-                    .into_iter()
-                    .next()
-            })
-            .or_else(|| paint_of_nobody(&appearances, table, battle, seat))
-            .unwrap_or_else(|| look::seat_paint("", seat));
+    for (s, ((paint, seat, faces), spots)) in cast.rows.iter().zip(&rows).enumerate() {
         let mut body = look::die().build(&server);
-        body.base_color = paint;
+        body.base_color = *paint;
         let body = materials.add(body);
         let dark = paint.luminance() > 0.35;
         let pips = if dark {
@@ -1360,7 +1424,13 @@ fn dice(
                 Quat::from_rotation_y((scatter(seed) - 0.5) * 0.9) * props::die_showing(face);
             let axis = Vec3::new(scatter(seed + 1) - 0.5, 0.3, scatter(seed + 2) - 0.5)
                 .normalize_or(Vec3::X);
-            let start = at + i as f64 * STAGGER;
+            // A stage's two halves are one row: thrown from its left on.
+            let nth = if cast.battle || s == 0 {
+                i
+            } else {
+                i + counts[0]
+            };
+            let start = cast.when + nth as f64 * STAGGER;
             let whole = props::spawn(
                 &mut commands,
                 &server,

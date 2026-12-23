@@ -356,8 +356,8 @@ fn show(
     };
     // Heard where a move brings it, once however many areas it comes to; not as the table is read,
     // nor while an earlier position is shown.
-    let seq = table.played.as_ref().filter(|_| table.again.is_none());
-    let played = told.just_played(&table.room_code, seq.map(|(seq, _)| *seq));
+    let tick = table.tick().filter(|_| table.again.is_none());
+    let played = told.just_played(&table.room_code, tick);
     let mut comes = false;
     let badges = table.state.state.badges();
     let iced_over = |spot: &str| badges.get(spot).is_some_and(|b| b.contains(&ice.badge));

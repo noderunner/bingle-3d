@@ -6,7 +6,9 @@
 //! from (`camera::Glide`). Where is read from the selection and from what it changed between the
 //! position before it and the one after ([`aim`]), the first of:
 //!
-//! 0. **the positions a badge has come to that its look heralds** (`[badges.<key>] heralded`);
+//! 0. **the positions a badge has come to that its look heralds** (`[badges.<key>] heralded`),
+//!    and those a stage of a selection is about, whoever's selection it is (`stages.rs`): with
+//!    the last of them seen, it goes back to the board;
 //! 1. **the positions it names** on the board (where from, where to, what it aimed at);
 //! 2. **a battle under way** the view keeps (`[battle]`), or one this selection ended: its
 //!    position, so a hit assigned or a retreat chosen keeps the battle in sight;
@@ -58,7 +60,7 @@ use crate::board::Places;
 use crate::camera::{Closest, Floor, Framed, Glide, OrbitCamera, Reach, Room, StartView};
 use crate::net::api::{Played, Position};
 use crate::net::{Paced, WatchStatus};
-use crate::table::Table;
+use crate::table::{Table, Tick};
 
 pub struct FollowPlugin;
 
@@ -318,7 +320,7 @@ fn of_a_slab(
 struct Seen {
     room: String,
     /// The selection the table was last told by, and the moves the position has.
-    told: Option<u64>,
+    told: Option<Tick>,
     moves: u64,
     position: Position,
     /// The move (its seat and impulse) the camera last followed somewhere of its own.
@@ -341,6 +343,9 @@ struct Where<'w, 's> {
 /// The nearest the camera comes to a track, in metres: as near as it may come to anything, a
 /// track is small, and the banners over the table's top would hide its far end.
 const TRACK_LEAST: f32 = 0.3;
+/// How much further a single position is seen from where dice are thrown on it (`stages.rs`): they
+/// lie in front of what stands there, which else is under what stands along the window's bottom.
+const DICE_ROOM: f32 = 1.75;
 
 /// How wide round each place found the camera keeps in view, against the distance between
 /// neighbouring positions (`aim.rs`'s, for a position).
@@ -577,7 +582,7 @@ fn follow(
     {
         glide.home(orbit);
     }
-    let told = table.played.as_ref().map(|(seq, _)| *seq);
+    let told = table.tick();
     let moves = table.state.move_seq;
     let previous = seen.take().filter(|s| s.room == table.room_code);
     let unchanged = previous
@@ -610,7 +615,25 @@ fn follow(
             |key| look.is_some_and(|l| l.badges.get(key).is_some_and(|b| b.heralded)),
         );
         heralded.retain(|id| on_board(id));
-        if !others || all_mine {
+        let stage = table.stage().map(|s| s.at.clone()).unwrap_or_default();
+        let staged = !stage.is_empty();
+        if staged {
+            heralded = stage.into_iter().filter(|id| on_board(id)).collect();
+        }
+        if table.staged().is_none() && told.is_some_and(|t| t.stage > 0) {
+            // Its stages have been seen.
+            followed = None;
+            if on.0
+                && !scripted
+                && let Some(orbit) = framed.framing(
+                    &start,
+                    (*places.room, *places.floor),
+                    places.windows.single().ok().map(Window::size),
+                )
+            {
+                glide.home(orbit);
+            }
+        } else if !staged && (!others || all_mine) {
             followed = None;
             if on.0
                 && !scripted
@@ -668,7 +691,10 @@ fn follow(
                         // A track is small: seen from a little further, with the table round it.
                         let least = if aim == Aim::Track { TRACK_LEAST } else { 0.0 };
                         let closest = places.closest.0.max(least);
-                        let to = framing(&found, now, closest, places.reach.0);
+                        let mut to = framing(&found, now, closest, places.reach.0);
+                        if table.staged().is_some_and(|s| s.throws()) && found.len() == 1 {
+                            to.radius = (to.radius * DICE_ROOM).min(places.reach.0);
+                        }
                         debug!("seen from {:.3} m, {closest:.3} at the nearest", to.radius);
                         glide.to(to);
                         followed = this_move;

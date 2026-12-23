@@ -7,6 +7,10 @@
 //! game's codex (`codex.rs`: a faction's pieces, its books and abilities, the kinds of piece), and
 //! the words the look gives a picture (`BannerArt::marks`).
 //!
+//! **A picture says a word sooner.** Where the look has one ([`Pictures`]), a seat's name is its
+//! emblem, and a word counted ("2 Gold") its picture; neither is written then. A book or an
+//! ability, and a word that nothing counts, has its picture before it, once a line.
+//!
 //! **Whose a piece is.** One that a single seat's folio of the codex has is that seat's, wherever
 //! a line names it. One that several have, or none, is whose the line says: the seat named after
 //! it ("a stone of South's"), else the last one named before it ("South's stone", "takes a South
@@ -14,6 +18,8 @@
 //! ever chooses a paint: the words are the game's, untouched.
 //!
 //! Nothing here has Bevy systems in it.
+
+use std::collections::BTreeMap;
 
 use crate::codex::{Codex, Is};
 use crate::net::api::{GameInfo, Position};
@@ -23,7 +29,7 @@ use crate::net::api::{GameInfo, Position};
 const FEWEST: usize = 3;
 
 /// What a word names.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Names {
     /// A seat.
     Seat(u32),
@@ -33,8 +39,8 @@ pub enum Names {
     Shared,
     /// A place on the board.
     Place,
-    /// Something the look has a picture for: the file.
-    Marked(String),
+    /// Something the look has a picture for.
+    Marked,
 }
 
 /// How a run of a line's words is written.
@@ -44,98 +50,145 @@ pub enum Tone {
     Plain,
     /// In bold, in this seat's paint.
     Seat(u32),
-    /// In bold: a place, or a piece that is nobody's the line says.
+    /// In bold: a place, a word with a picture, or a piece that is nobody's the line says.
     Bold,
-    /// In bold, after its picture, where this is the first of the line's to have it.
-    Marked(Option<String>),
 }
 
-/// A run of a line's words, all written one way.
+/// A run's picture: before its words, or in their place.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Picture {
+    Before(String),
+    Instead(String),
+}
+
+/// A run of a line's words, all written one way, and the picture they have.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Run {
     pub words: String,
     pub tone: Tone,
+    pub picture: Option<Picture>,
+}
+
+impl Run {
+    /// Words with no picture.
+    pub fn new(words: &str, tone: Tone) -> Run {
+        Run {
+            words: words.to_string(),
+            tone,
+            picture: None,
+        }
+    }
+}
+
+/// What the look has pictures of: each seat's emblem, an entry of the codex by its folio and its
+/// id there, and the words a line counts or takes.
+pub struct Pictures<'a> {
+    pub emblem: &'a dyn Fn(u32) -> Option<String>,
+    pub entry: &'a dyn Fn(&str, &str) -> Option<String>,
+    pub marks: &'a BTreeMap<String, String>,
+}
+
+/// A noun: the word, what it names, and its picture.
+#[derive(Debug, Clone, PartialEq)]
+struct Noun {
+    word: String,
+    names: Names,
+    picture: Option<String>,
 }
 
 /// Every noun of a table: the longest first, so that "Red Stone" is found before "Stone".
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct Nouns(Vec<(String, Names)>);
+pub struct Nouns(Vec<Noun>);
 
 impl Nouns {
     /// The nouns of a game at this position: its seats' labels, its pieces', its places' names,
     /// what its codex names and what its look has pictures for (a word, and its file).
-    pub fn of<'a>(
+    pub fn of(
         info: &GameInfo,
         position: &Position,
         codex: Option<&Codex>,
-        marks: impl Iterator<Item = (&'a String, &'a String)>,
+        pictures: &Pictures,
     ) -> Nouns {
-        let mut found: Vec<(String, Names)> = Vec::new();
+        let mut found: Vec<Noun> = Vec::new();
         // The first to name a word has it: a seat, then what is a seat's, then the rest.
-        let mut add = |word: &str, names: Names| {
+        let mut add = |word: &str, names: Names, picture: Option<String>| {
             let word = word.trim();
-            if word.chars().count() >= FEWEST && !found.iter().any(|(w, _)| w == word) {
-                found.push((word.to_string(), names));
+            if word.chars().count() >= FEWEST && !found.iter().any(|n| n.word == word) {
+                found.push(Noun {
+                    word: word.to_string(),
+                    names,
+                    picture,
+                });
             }
         };
         for seat in &info.seats {
-            add(&seat.label, Names::Seat(seat.seat));
+            let emblem = (pictures.emblem)(seat.seat);
+            add(&seat.label, Names::Seat(seat.seat), emblem);
         }
         let folios: Vec<_> = codex
             .into_iter()
             .flat_map(|c| {
                 info.seats
                     .iter()
-                    .filter_map(|s| Some((s.seat, c.folio_of(position, s.seat)?.1)))
+                    .filter_map(|s| Some((s.seat, c.folio_of(position, s.seat)?)))
             })
             .collect();
         // A name several seats' folios have is nobody's own.
         let alone = |seat: u32, name: &str| {
             !folios
                 .iter()
-                .any(|(other, f)| *other != seat && f.entries.values().any(|e| e.name == name))
+                .any(|(other, (_, f))| *other != seat && f.entries.values().any(|e| e.name == name))
         };
-        for (seat, folio) in &folios {
-            for entry in folio.entries.values() {
+        // A piece is named by its word alone: it stands on the table.
+        let shown = |folio: &str, id: &str, is: Is| {
+            (is != Is::Piece)
+                .then(|| (pictures.entry)(folio, id))
+                .flatten()
+        };
+        for (seat, (key, folio)) in &folios {
+            for (id, entry) in &folio.entries {
                 if matches!(entry.is, Is::Piece | Is::Book | Is::Ability) {
                     let own = alone(*seat, &entry.name);
                     add(
                         &entry.name,
                         if own { Names::Of(*seat) } else { Names::Shared },
+                        shown(key, id, entry.is),
                     );
                 }
             }
         }
-        for (word, file) in marks {
-            add(word, Names::Marked(file.clone()));
+        for (word, file) in pictures.marks {
+            add(word, Names::Marked, Some(file.clone()));
         }
         for piece in &info.pieces {
-            add(&piece.label, Names::Shared);
+            add(&piece.label, Names::Shared, None);
         }
         if let Some(codex) = codex {
-            let common = codex.entries.values();
-            for entry in common.chain(folios.iter().flat_map(|(_, f)| f.entries.values())) {
+            let common = codex.entries.iter().map(|(id, entry)| ("", id, entry));
+            let own = (folios.iter())
+                .flat_map(|(_, (key, f))| f.entries.iter().map(|(id, entry)| (*key, id, entry)));
+            for (folio, id, entry) in common.chain(own) {
                 if matches!(entry.is, Is::Piece | Is::Book) {
-                    add(&entry.name, Names::Shared);
+                    add(&entry.name, Names::Shared, shown(folio, id, entry.is));
                 }
                 if entry.is == Is::Piece {
-                    add(&entry.kind, Names::Shared);
+                    add(&entry.kind, Names::Shared, None);
                 }
             }
         }
         for place in &info.board.positions {
-            add(&place.name, Names::Place);
+            add(&place.name, Names::Place, None);
         }
-        found.sort_by_key(|(word, _)| std::cmp::Reverse(word.len()));
+        found.sort_by_key(|n| std::cmp::Reverse(n.word.len()));
         Nouns(found)
     }
 
     /// The noun `rest` begins with, and how many bytes of it that is: the word, in the plural or
     /// not, and the 's of whose it is.
-    fn at(&self, rest: &str) -> Option<(&Names, usize)> {
+    fn at(&self, rest: &str) -> Option<(&Noun, usize)> {
         let ends = |s: &str| !s.chars().next().is_some_and(char::is_alphanumeric);
-        self.0.iter().find_map(|(word, names)| {
-            let after = rest.strip_prefix(word.as_str())?;
+        self.0.iter().find_map(|noun| {
+            let after = rest.strip_prefix(noun.word.as_str())?;
             let plural = ["", "s", "es"]
                 .into_iter()
                 .find(|p| after.strip_prefix(p).is_some_and(ends))?;
@@ -144,7 +197,7 @@ impl Nouns {
                 .into_iter()
                 .find(|p| after.strip_prefix(p).is_some_and(ends))
                 .unwrap_or_default();
-            Some((names, word.len() + plural.len() + whose.len()))
+            Some((noun, noun.word.len() + plural.len() + whose.len()))
         })
     }
 
@@ -153,54 +206,58 @@ impl Nouns {
         let mut out: Vec<Run> = Vec::new();
         let mut plain = String::new();
         let mut owner = by;
-        let mut pictured: Vec<&str> = Vec::new();
+        let mut pictured: Vec<&String> = Vec::new();
         let mut rest = line;
         let mut inside_word = false;
         while let Some(c) = rest.chars().next() {
             let found = if inside_word { None } else { self.at(rest) };
-            let Some((names, len)) = found else {
+            let Some((noun, len)) = found else {
                 plain.push(c);
                 inside_word = c.is_alphanumeric();
                 rest = &rest[c.len_utf8()..];
                 continue;
             };
             let (word, after) = rest.split_at(len);
-            let tone = match names {
+            let tone = match noun.names {
                 Names::Seat(seat) => {
-                    owner = Some(*seat);
-                    Tone::Seat(*seat)
+                    owner = Some(seat);
+                    Tone::Seat(seat)
                 }
-                Names::Of(seat) => Tone::Seat(*seat),
+                Names::Of(seat) => Tone::Seat(seat),
                 Names::Shared => self
                     .named_after(after)
                     .or(owner)
                     .map_or(Tone::Bold, Tone::Seat),
-                Names::Place => Tone::Bold,
-                Names::Marked(file) => {
-                    let first = !pictured.contains(&file.as_str());
-                    pictured.push(file);
-                    Tone::Marked(first.then(|| file.clone()))
-                }
+                Names::Place | Names::Marked => Tone::Bold,
             };
+            let picture = noun.picture.as_ref().and_then(|file| {
+                let instead = match noun.names {
+                    Names::Seat(_) => true,
+                    Names::Marked => counts(&plain),
+                    _ => false,
+                };
+                let first = !pictured.contains(&file);
+                pictured.push(file);
+                match (instead, first) {
+                    (true, _) => Some(Picture::Instead(file.clone())),
+                    (false, true) => Some(Picture::Before(file.clone())),
+                    (false, false) => None,
+                }
+            });
             if !plain.is_empty() {
-                out.push(Run {
-                    words: std::mem::take(&mut plain),
-                    tone: Tone::Plain,
-                });
+                out.push(Run::new(&std::mem::take(&mut plain), Tone::Plain));
             }
             out.push(Run {
                 words: word.to_string(),
                 tone,
+                picture,
             });
             // A noun ends where a word does.
             inside_word = false;
             rest = after;
         }
         if !plain.is_empty() {
-            out.push(Run {
-                words: plain,
-                tone: Tone::Plain,
-            });
+            out.push(Run::new(&plain, Tone::Plain));
         }
         out
     }
@@ -208,34 +265,62 @@ impl Nouns {
     /// The seat a piece just named is said to be of: "… of South".
     fn named_after(&self, after: &str) -> Option<u32> {
         match self.at(after.strip_prefix(" of ")?)? {
-            (Names::Seat(seat), _) => Some(*seat),
+            (
+                Noun {
+                    names: Names::Seat(seat),
+                    ..
+                },
+                _,
+            ) => Some(*seat),
             _ => None,
         }
     }
 }
 
-/// A piece of a line that is never broken: a word with whatever touches it, each part written its
-/// own way, and the picture before it.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct Word {
-    pub picture: Option<String>,
-    pub parts: Vec<(String, Tone)>,
+/// Whether the words before a noun count it: they end in a number and a space ("takes 2 ").
+fn counts(before: &str) -> bool {
+    before
+        .strip_suffix(' ')
+        .and_then(|b| b.chars().next_back())
+        .is_some_and(|c| c.is_ascii_digit())
 }
+
+/// A part of a word: letters written one way, or a picture.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Part {
+    Letters(String, Tone),
+    Picture(String),
+}
+
+/// A piece of a line that is never broken: a word with whatever touches it, the picture before
+/// it, and a number with the picture it counts.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Word(pub Vec<Part>);
 
 /// A line's runs as words, to be laid one after another and wrapped between any two.
 pub fn words(runs: &[Run]) -> Vec<Word> {
     let mut out: Vec<Word> = Vec::new();
     // Whether the next letters go on from the last word's.
     let mut joined = false;
+    let put = |out: &mut Vec<Word>, joined: bool, part: Part| {
+        if !joined || out.is_empty() {
+            out.push(Word::default());
+        }
+        out.last_mut().expect("one was just put there").0.push(part);
+    };
     for run in runs {
-        let mut picture = match &run.tone {
-            Tone::Marked(file) => file.clone(),
-            _ => None,
-        };
-        let tone = match &run.tone {
-            Tone::Marked(_) => Tone::Marked(None),
-            other => other.clone(),
-        };
+        let mut before = None;
+        match &run.picture {
+            Some(Picture::Instead(file)) => {
+                // The number before it stands with it; a seat's emblem is a word of its own.
+                let counted = !matches!(run.tone, Tone::Seat(_));
+                put(&mut out, joined || counted, Part::Picture(file.clone()));
+                joined = true;
+                continue;
+            }
+            Some(Picture::Before(file)) => before = Some(file.clone()),
+            None => {}
+        }
         for (n, piece) in run.words.split(char::is_whitespace).enumerate() {
             if n > 0 {
                 joined = false;
@@ -243,14 +328,15 @@ pub fn words(runs: &[Run]) -> Vec<Word> {
             if piece.is_empty() {
                 continue;
             }
-            if !joined || out.is_empty() {
-                out.push(Word::default());
+            if let Some(file) = before.take() {
+                put(&mut out, joined, Part::Picture(file));
+                joined = true;
             }
-            let word = out.last_mut().expect("one was just put there");
-            word.parts.push((piece.to_string(), tone.clone()));
-            if let Some(file) = picture.take() {
-                word.picture.get_or_insert(file);
-            }
+            put(
+                &mut out,
+                joined,
+                Part::Letters(piece.to_string(), run.tone.clone()),
+            );
             joined = true;
         }
     }
@@ -274,10 +360,14 @@ pub fn heading(line: &str) -> Option<&str> {
 mod tests {
     use super::*;
     use crate::net::api::SeatDef;
-    use std::collections::BTreeMap;
 
     /// A made-up game of two houses, a codex with a folio for each, and a word with a picture.
     fn nouns() -> Nouns {
+        nouns_of(false)
+    }
+
+    /// The same, `drawn` where the look has the red house's emblem and its book's cover too.
+    fn nouns_of(drawn: bool) -> Nouns {
         let mut info = crate::net::tests::opened().info;
         info.seats = [(1, "red", "House Red"), (2, "blue", "Blue")]
             .map(|(seat, color, label)| SeatDef {
@@ -326,7 +416,26 @@ mod tests {
             ..Default::default()
         };
         let marks = BTreeMap::from([("Gold".to_string(), "gold.png".to_string())]);
-        Nouns::of(&info, &position, Some(&codex), marks.iter())
+        let pictures = Pictures {
+            emblem: &|seat| (drawn && seat == 1).then(|| "red.png".to_string()),
+            entry: &|folio, id| drawn.then(|| format!("{folio}-{id}.png")),
+            marks: &marks,
+        };
+        Nouns::of(&info, &position, Some(&codex), &pictures)
+    }
+
+    /// A line as it is laid: its words apart by a space, a picture as its file in brackets.
+    fn laid(nouns: &Nouns, line: &str) -> String {
+        let part = |p: &Part| match p {
+            Part::Letters(words, _) => words.clone(),
+            Part::Picture(file) => format!("[{file}]"),
+        };
+        let word = |w: Word| w.0.iter().map(part).collect::<String>();
+        let words: Vec<String> = words(&nouns.runs(line, None))
+            .into_iter()
+            .map(word)
+            .collect();
+        words.join(" ")
     }
 
     /// The nouns of a line, each with how it is written.
@@ -400,36 +509,54 @@ mod tests {
     }
 
     #[test]
-    fn a_word_the_look_has_a_picture_for_shows_it_once_a_line() {
+    fn a_word_that_is_counted_is_its_picture_and_another_has_it_before_it() {
+        let nouns = nouns();
         assert_eq!(
-            found("Blue gains 2 Gold: 3 Gold now.", Some(2)),
-            vec![
-                seat("Blue", 2),
-                ("Gold".into(), Tone::Marked(Some("gold.png".into()))),
-                ("Gold".into(), Tone::Marked(None)),
-            ]
+            laid(&nouns, "Blue gains 2 Gold, for the Gold is its."),
+            "Blue gains 2[gold.png], for the Gold is its."
+        );
+        assert_eq!(
+            laid(&nouns, "No Gold: Gold is spent (+3 Gold)."),
+            "No [gold.png]Gold: Gold is spent (+3[gold.png])."
+        );
+        assert_eq!(
+            found("Blue gains 2 Gold.", Some(2)),
+            vec![seat("Blue", 2), bold("Gold")]
+        );
+    }
+
+    #[test]
+    fn a_seat_is_its_emblem_and_a_book_has_its_cover_before_it() {
+        let nouns = nouns_of(true);
+        // Its 's goes with its name; a seat with no emblem is named.
+        assert_eq!(
+            laid(&nouns, "House Red: Embers: House Red takes Blue's Sea Wyrm"),
+            "[red.png]: [red-embers.png]Embers: [red.png] takes Blue's Sea Wyrm"
+        );
+        assert_eq!(
+            laid(&nouns, "Blue takes House Red's Knight (House Red)"),
+            "Blue takes [red.png] Knight ([red.png])"
         );
     }
 
     #[test]
     fn a_line_is_laid_in_words_that_keep_what_touches_them() {
         let runs = nouns().runs("Blue (2 Gold) to  North Sea.", None);
-        let laid = words(&runs);
-        let text: Vec<String> = laid
-            .iter()
-            .map(|w| w.parts.iter().map(|(t, _)| t.as_str()).collect())
-            .collect();
-        assert_eq!(text, ["Blue", "(2", "Gold)", "to", "North", "Sea."]);
-        let pictures: Vec<_> = laid.iter().map(|w| w.picture.as_deref()).collect();
-        assert_eq!(pictures, [None, None, Some("gold.png"), None, None, None]);
+        let letters = |words: &str, tone: Tone| Part::Letters(words.into(), tone);
         assert_eq!(
-            laid[2].parts,
+            words(&runs),
             vec![
-                ("Gold".to_string(), Tone::Marked(None)),
-                (")".to_string(), Tone::Plain)
+                Word(vec![letters("Blue", Tone::Seat(2))]),
+                Word(vec![
+                    letters("(2", Tone::Plain),
+                    Part::Picture("gold.png".into()),
+                    letters(")", Tone::Plain),
+                ]),
+                Word(vec![letters("to", Tone::Plain)]),
+                Word(vec![letters("North", Tone::Bold)]),
+                Word(vec![letters("Sea", Tone::Bold), letters(".", Tone::Plain)]),
             ]
         );
-        assert_eq!(laid[5].parts[0], ("Sea".to_string(), Tone::Bold));
         assert_eq!(words(&[]), vec![]);
     }
 
