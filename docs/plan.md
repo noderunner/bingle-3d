@@ -3886,6 +3886,19 @@ Asked for by the maintainer. Look format 77, for both.
   the piece's eyes are (`eyes`), the colors (`cloth`, `sign`; `hot`, `cold`, `gaze`) and the sounds
   (`sounds = { gathers, rises, wakes, closes }`). Every one may be left out.
 
+### An abyss kept inside its area (2026-12-23)
+
+Asked for by the maintainer. Look format 83 (`within = true` in `[pieces.<id>] abyss`).
+
+- **All of the scene stays inside the area the piece rises in**, cut off straight up from its outline, so a
+  small area shows less of it. The area alone falls away: its outline is the board broken off, whose side is
+  seen under its far edge, lit from below. There is no sky round the board, and the room is let down half
+  as far, so the rest of the board is still there to be seen. Dust, embers and the two waves end at the
+  outline; a figure that wheels across it is cut there, its inside one flat light. The piece is never cut,
+  nor the light of its eyes, and the lamps still light what stands near.
+- **How**: the area's polygons are measured once as the scene begins (`ice::field_over`, as the ice and the
+  sea are), and each shader reads how far a place is inside them. Without the key nothing is changed.
+
 ### A piece breaks up through the ground (2026-12-23)
 
 Asked for by the maintainer. Look format 82 (`[pieces.<id>] breach`, `breach.rs`).

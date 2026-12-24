@@ -178,7 +178,27 @@ impl Actor {
         at: Transform,
         under: Entity,
     ) {
-        let Some((first, others)) = self.parts.split_first() else {
+        let own: Vec<_> = self.materials().cloned().collect();
+        self.spawn_in(commands, name, part, at, under, &own);
+    }
+
+    /// The materials its parts are drawn in, in their order.
+    pub fn materials(&self) -> impl Iterator<Item = &Handle<StandardMaterial>> {
+        self.parts.iter().map(|(_, material)| material)
+    }
+
+    /// The same as [`Actor::spawn`], its parts drawn in these in place of its own (`materials`).
+    pub fn spawn_in<M: Material>(
+        &self,
+        commands: &mut Commands,
+        name: &str,
+        part: impl Bundle,
+        at: Transform,
+        under: Entity,
+        materials: &[Handle<M>],
+    ) {
+        let mut parts = self.parts.iter().map(|(mesh, _)| mesh).zip(materials);
+        let Some((first, drawn)) = parts.next() else {
             return;
         };
         let unseen = (NotShadowCaster, NoFrustumCulling, Pickable::IGNORE);
@@ -186,15 +206,15 @@ impl Actor {
             .spawn((
                 Name::new(name.to_string()),
                 part,
-                Mesh3d(first.0.clone()),
-                MeshMaterial3d(first.1.clone()),
+                Mesh3d(first.clone()),
+                MeshMaterial3d(drawn.clone()),
                 at,
                 rig::Stand(false),
                 unseen.clone(),
                 ChildOf(under),
             ))
             .id();
-        for (mesh, material) in others {
+        for (mesh, material) in parts {
             commands.spawn((
                 Mesh3d(mesh.clone()),
                 MeshMaterial3d(material.clone()),

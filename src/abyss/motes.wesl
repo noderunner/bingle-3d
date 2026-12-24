@@ -36,11 +36,27 @@ struct Abyss {
     gaze: vec4<f32>,
     // Where its eyes are from its foot, as it stands there.
     eyes: array<vec4<f32>, 3>,
+    // Where the first corner (x, z) of its area's distances is from its foot, and how far they reach.
+    lies: vec4<f32>,
+    // How deep in the area any place of it lies (0: it is not kept inside its area), and how far from
+    // the foot the farthest is, in metres.
+    keeps: vec4<f32>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> abyss: Abyss;
 @group(constants::MATERIAL_BIND_GROUP) @binding(1) var noise_texture: texture_3d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(2) var noise_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(3) var inside_texture: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(4) var inside_sampler: sampler;
+
+// How far a place of the world (x, z) is inside the area it is all kept inside, in metres: 0 outside.
+fn inside_area(place: vec2<f32>) -> f32 {
+    if abyss.keeps.x <= 0.0 {
+        return 1.0;
+    }
+    let at = (place - abyss.foot.xz - abyss.lies.xy) / abyss.lies.zw;
+    return textureSampleLevel(inside_texture, inside_sampler, at, 0.0).r * abyss.keeps.x;
+}
 
 struct Mote {
     @builtin(position) position: vec4<f32>,
@@ -48,6 +64,8 @@ struct Mote {
     // How much of it is seen, its kind, and a number of its own.
     @location(1) @interpolate(flat) seen: vec3<f32>,
     @location(2) @interpolate(flat) lit: vec3<f32>,
+    // Where it is in the world (x, z).
+    @location(3) place: vec2<f32>,
 }
 
 const TAU: f32 = 6.28318530718;
@@ -85,7 +103,9 @@ fn vertex(vertex_in: Vertex) -> Mote {
     if kind < KIND_DUST + 0.5 {
         // In, and round the faster the nearer; over the edge at the last.
         let k = fract(own.z + turn * (0.055 + 0.05 * who));
-        var r = across * mix(6.5, 0.55, pow(k, 0.62));
+        // From far out; from no farther than there is any of its area, for one kept inside it.
+        let from = select(6.5, clamp(1.1 * abyss.keeps.y / tall / across, 1.3, 6.5), abyss.keeps.x > 0.0);
+        var r = across * mix(from, 0.55, pow(k, 0.62));
         // Each wave carries it out as it passes, and it falls back.
         let passed = since - r / FAST;
         r += step(0.0, passed) * 0.55 * passed * exp(-2.6 * passed) * 2.7;
@@ -125,6 +145,7 @@ fn vertex(vertex_in: Vertex) -> Mote {
         let half = far * 1.25;
         let centre = abyss.foot.xyz + vec3<f32>(corner.x * half, high, corner.y * half) * tall;
         out.position = position_world_to_clip(centre);
+        out.place = centre.xz;
         let strong = step(0.0, s) * smoothstep(0.0, 0.10, s) * exp(-1.9 * s) * (1.0 - smoothstep(1.4, 2.0, s)) * left * mix(1.0, 0.7, second);
         out.uv = corner * 1.25;
         out.seen = vec3<f32>(strong, kind, far);
@@ -160,7 +181,9 @@ fn vertex(vertex_in: Vertex) -> Mote {
         side = normalize(cross(over, to_eye));
         long = drawn + length(flies);
     }
-    out.position = position_world_to_clip(centre + side * corner.x * drawn + over * corner.y * long);
+    let placed = centre + side * corner.x * drawn + over * corner.y * long;
+    out.position = position_world_to_clip(placed);
+    out.place = placed.xz;
     if seen <= 0.002 {
         out.position = vec4<f32>(0.0, 0.0, -1.0, 0.0);
     }
@@ -174,6 +197,10 @@ fn vertex(vertex_in: Vertex) -> Mote {
 fn fragment(in: Mote) -> @location(0) vec4<f32> {
     let r = length(in.uv);
     let kind = in.seen.y;
+    // Its own eyes are its own wherever it leans; the rest is kept inside its area.
+    if kind < KIND_WAVE + 0.5 && inside_area(in.place) < 0.0002 {
+        discard;
+    }
     if kind < KIND_EMBER + 0.5 {
         let shape = 1.0 - smoothstep(0.1, 1.0, r);
         return vec4<f32>(in.lit * shape * shape * in.seen.x, 0.0);

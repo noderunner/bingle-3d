@@ -31,17 +31,35 @@ struct Abyss {
     gaze: vec4<f32>,
     // Where its eyes are from its foot, as it stands there.
     eyes: array<vec4<f32>, 3>,
+    // Where the first corner (x, z) of its area's distances is from its foot, and how far they reach.
+    lies: vec4<f32>,
+    // How deep in the area any place of it lies (0: it is not kept inside its area), and how far from
+    // the foot the farthest is, in metres.
+    keeps: vec4<f32>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> abyss: Abyss;
 @group(constants::MATERIAL_BIND_GROUP) @binding(1) var noise_texture: texture_3d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(2) var noise_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(3) var inside_texture: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(4) var inside_sampler: sampler;
+
+// How far a place of the world (x, z) is inside the area it is all kept inside, in metres: 0 outside.
+fn inside_area(place: vec2<f32>) -> f32 {
+    if abyss.keeps.x <= 0.0 {
+        return 1.0;
+    }
+    let at = (place - abyss.foot.xz - abyss.lies.xy) / abyss.lies.zw;
+    return textureSampleLevel(inside_texture, inside_sampler, at, 0.0).r * abyss.keeps.x;
+}
 
 const TAU: f32 = 6.28318530718;
 const VOID: vec3<f32> = vec3<f32>(0.0011, 0.0009, 0.0024);
 const STEPS: i32 = 34;
 // How far in from the sheet's edges the board's raised edge begins, in metres.
 const RIM: f32 = 0.20;
+// How thick the board is where an area alone falls away, in metres.
+const THICK: f32 = 0.0045;
 
 fn noise(p: vec3<f32>) -> f32 {
     return textureSampleLevel(noise_texture, noise_sampler, p, 0.0).r;
@@ -144,7 +162,12 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let across = wide();
 
     // How far out the board has fallen away: from the middle, in shards.
-    let far = length(abyss.spread.zw) * 2.1 / tall;
+    let bounded = abyss.keeps.x > 0.0;
+    var far = length(abyss.spread.zw) * 2.1 / tall;
+    if bounded {
+        // To the area's farthest corner, however ragged.
+        far = (abyss.keeps.y / tall + 1.1) / 1.25;
+    }
     let shard = noise(vec3<f32>(p.xz * 0.21, 0.4));
     let fine = noise(vec3<f32>(p.xz * 0.95, 0.7));
     let crumbs = floor(noise(vec3<f32>(p.xz * 0.55, 0.15)) * 7.0) / 7.0;
@@ -153,7 +176,13 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let inside = out_to - r - ragged * min(1.0, out_to * 0.9);
     // Not past the board's raised edge, where it would be seen lying beyond it.
     let to_edge = abyss.spread.zw - abs(p.xz * tall - abyss.spread.xy);
-    if min(to_edge.x, to_edge.y) < RIM {
+    if !bounded && min(to_edge.x, to_edge.y) < RIM {
+        discard;
+    }
+    // Nor past the outline of the area it is kept inside.
+    let within = inside_area(in.world_position.xz);
+    let kept = select(1.0, smoothstep(0.0, max(fwidth(within), 0.0004), within), bounded);
+    if kept <= 0.0 {
         discard;
     }
     let gone = smoothstep(0.0, 0.03, inside) * smoothstep(0.0, 0.02, open) * (1.0 - smoothstep(0.94, 1.0, closes));
@@ -226,6 +255,24 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     color += white * exp(-pow((low - heart * 1.06) / (heart * 0.07), 2.0)) * 0.9 * heat * deep_now;
     color += watchers(eye, along, length(at - eye));
 
+    if bounded {
+        // The area's outline is the board broken off: its side is seen under the far edge of it, lit
+        // from below, and a thin light runs along the top.
+        let down = THICK / tall;
+        for (var i = 1; i <= 8; i++) {
+            let deeper = down * f32(i) / 8.0;
+            let there = p + along * (deeper / max(-along.y, 0.05));
+            if inside_area(there.xz * tall + abyss.foot.xz) < 0.0004 {
+                let f = f32(i) / 8.0;
+                let rough = noise(vec3<f32>(there.xz * 2.6, there.y * 9.0));
+                let stone = vec3<f32>(0.012, 0.010, 0.017) * (0.5 + rough);
+                color = stone + mix(abyss.cold.rgb, abyss.hot.rgb, 0.7) * f * f * (0.05 + 0.22 * rough * heat);
+                break;
+            }
+        }
+        color += abyss.hot.rgb * exp(-within / 0.0007) * (0.10 + 0.55 * heat);
+    }
+
     // Where it breaks through, what falls in is thrown up about it.
     let boils = abyss.goes.z;
     let reach = abyss.size.x / tall;
@@ -234,5 +281,5 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 
     let hides = max(gone, shaded * (1.0 - gone)) * left;
     let lit = color * gone + burning * (1.0 - 0.5 * gone);
-    return vec4<f32>(lit * left, hides);
+    return vec4<f32>(lit * left, hides) * kept;
 }

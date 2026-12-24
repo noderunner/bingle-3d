@@ -31,6 +31,11 @@ struct Abyss {
     gaze: vec4<f32>,
     // Where its eyes are from its foot, as it stands there.
     eyes: array<vec4<f32>, 3>,
+    // Where the first corner (x, z) of its area's distances is from its foot, and how far they reach.
+    lies: vec4<f32>,
+    // How deep in the area any place of it lies (0: it is not kept inside its area), and how far from
+    // the foot the farthest is, in metres.
+    keeps: vec4<f32>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> abyss: Abyss;

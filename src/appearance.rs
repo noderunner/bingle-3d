@@ -427,7 +427,8 @@ use crate::net::api::SeatDef;
 /// - 81: a badge's `labels` (2026-12-23): a client that reads only 80 would refuse the key.
 /// - 82: a piece's `breach`, and the moments `dives` and `breaches` of its `clips` (2026-12-23): a
 ///   client that reads only 81 would refuse the key.
-pub const FORMAT: u32 = 82;
+/// - 83: an abyss's `within` (2026-12-23): a client that reads only 82 would refuse the key.
+pub const FORMAT: u32 = 83;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -3889,6 +3890,12 @@ pub struct AbyssLook {
     pub gaze: Option<[f32; 3]>,
     /// What wheels round it: the wreckage of somewhere else. None without.
     pub wrack: Option<ActorLook>,
+    /// (format 83) All of it is kept inside the area the piece rises in, and is cut off straight up
+    /// from its outline, however little of it a small area leaves to be seen: the area alone falls
+    /// away, with no sky round the board. What wheels round it is then drawn lit, whatever its
+    /// materials' shading. Without, it takes the whole board.
+    #[serde(default)]
+    pub within: bool,
     #[serde(default)]
     pub sounds: AbyssSounds,
 }
@@ -8386,12 +8393,17 @@ mod tests {
                 "abyss = {{ eyes = [[0.01, 0.03, 0.02]], hot = [1.0, 0.6, 0.2], \
                  cold = [0.3, 0.1, 0.6], gaze = [0.2, 1.0, 0.4], wrack = {actor}, sounds = {sounds} }}"
             ),
+            format!(
+                "abyss = {{ eyes = [[0.01, 0.03, 0.02]], wrack = {actor}, within = true, sounds = {sounds} }}"
+            ),
         ] {
             let mut whole = with(&format!("rises = [\"call\"]\n{scene}")).unwrap();
             assert!(whole.problems().is_empty(), "{:?}", whole.problems());
             let beast = &whole.pieces["beast"];
             assert_eq!(beast.eyes(), [Vec3::new(0.01, 0.03, 0.02)]);
             assert_eq!(beast.actors().count(), 1);
+            let within = beast.abyss.as_ref().is_some_and(|a| a.within);
+            assert_eq!(within, scene.contains("within = true"), "only as it says");
             let files = whole.files_mut();
             assert_eq!(files.iter().filter(|f| f.starts_with("sounds/")).count(), 4);
             assert!(files.iter().any(|f| *f == "models/rigged_pawn.glb"));
