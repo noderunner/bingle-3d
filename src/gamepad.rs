@@ -1,34 +1,43 @@
 //! A controller: an Xbox one, a Steam Controller, or whatever else the system says is a gamepad.
 //!
-//! **It is a device like the mouse and the keys, not another way to play.** What the sticks and
-//! the buttons ask becomes what those send (the pointer moved, its button down and up, a wheel's
-//! notch, a key: [`Device`]), and Bevy hands it to everything as it hands on the real ones: every
-//! click, drag, hover and key the client has works from a controller as it is, a new one too.
-//! What has no such event is asked for where it is done: the camera ([`Steer`]), the free camera
-//! ([`FreeCamera`]), the menu.
+//! **It is a device like the mouse and the keys, not another way to play.** What it asks becomes
+//! what those send (the pointer put somewhere, its button down and up, a wheel's notch, a key:
+//! [`Device`]), and Bevy hands it to everything as it hands on the real ones: every click, drag,
+//! hover and key the client has works from a controller as it is, a new one too. What has no such
+//! event is asked for where it is done: the camera ([`Steer`]), the free camera ([`FreeCamera`]),
+//! the menu.
 //!
-//! - **The left stick** moves the pointer, more slowly over what a click takes; pushed past the
-//!   window's edge it slides the table. **The directional pad** jumps to the next thing that may
-//!   be clicked that way (`jump.rs`).
-//! - **The right stick** turns the camera, or over a list scrolls it.
+//! - **The directional pad** goes from thing to thing that may be clicked (`jump.rs`). What it is
+//!   on is *chosen* ([`jump::Jump::chosen`]), and marked with a ring (`mark.rs`).
+//! - **The left stick** slides the camera across the table, **the right one** turns and tilts it,
+//!   or scrolls the list the chosen thing is in.
 //! - **Every other button** does what the player has given it (`bindings.rs`, the escape menu's
 //!   *Controller* page), the triggers as far as they are pulled.
-//! - **While the free camera flies**, the left stick flies it and the right one looks; the pointer
-//!   is kept in the middle of the view, so a click takes what is looked at.
+//! - **While the free camera flies**, the left stick flies it and the right one looks, and a click
+//!   takes what is in the middle of the view.
 //!
-//! The pointer is one: the mouse moves it on from where the stick left it. A window that has not
-//! the focus takes nothing from a controller, and a button held as it comes back counts only once
-//! it is pressed again. Several controllers are one: Steam may show the one in the player's hands
-//! and one it makes up for the game, both pressed at once. Not in a headset, whose controllers
-//! are `vr.rs`'s.
+//! **The player has either the controller or the mouse and the keys** ([`Plays`]), whichever was
+//! used last. With the controller no pointer is drawn: it stays, unseen, on what is chosen, so
+//! that everything that asks what the pointer is over still knows. A hand on the mouse, or a key
+//! pressed, has it drawn again, where the mouse has it.
 //!
-//! `Reading`, `shaped`, `repeats` and `flight_words` have no Bevy systems in them.
+//! A window that has not the focus takes nothing from a controller, and a button held as it comes
+//! back counts only once it is pressed again. **Several controllers are one, and one at a time is
+//! listened to** ([`Pad::lead`]): Steam may show the one in the player's hands and one it makes up
+//! for the game, each saying the same a little apart. Taken together they were never both let go
+//! of, and a pad pressed quickly was one held down. For the same reason each press is counted from
+//! its own event, not from whether the button is down as a frame is drawn. Not in a headset, whose
+//! controllers are `vr.rs`'s.
+//!
+//! `Reading`, `shaped`, `repeats`, `leads` and `flight_words` have no Bevy systems in them.
 
 mod bindings;
+mod driver;
 mod jump;
+mod mark;
 
 use bevy::ecs::system::SystemParam;
-use bevy::input::gamepad::{Gamepad, GamepadButton};
+use bevy::input::gamepad::{Gamepad, GamepadButton, GamepadButtonStateChangedEvent};
 use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::input::mouse::{MouseButtonInput, MouseScrollUnit, MouseWheel};
 use bevy::input::touch::TouchPhase;
@@ -44,7 +53,7 @@ use jump::{Ask, Jump};
 use crate::action_panel::Opened;
 use crate::banners::OkButton;
 use crate::camera::{Floor, Framed, Glide, Lens, Room, StartView, Steer, WheelTaken};
-use crate::cursor::{Feel, HandShown, Locate, Located, Under};
+use crate::cursor::{Locate, Located, Under};
 use crate::escape_menu::{self, EscapeMenu, Page};
 use crate::free_camera::{FASTER, FreeCamera};
 use crate::front::Front;
@@ -64,9 +73,12 @@ impl Plugin for GamepadPlugin {
             .init_resource::<Pad>()
             .init_resource::<Rebinding>()
             .init_resource::<Jump>()
+            .init_resource::<Plays>()
+            .init_resource::<Sent>()
+            .add_plugins((driver::DriverPlugin, mark::MarkPlugin))
             .add_systems(
                 PreUpdate,
-                (read, rebind, point, act, follow_menu)
+                (read, hear, whose, rebind, point, act, follow_menu)
                     .chain()
                     .after(InputSystems),
             )
@@ -79,6 +91,9 @@ const BUTTONS: usize = PadButton::ALL.len();
 
 /// How far down a button is that counts as pressed (a trigger's pull).
 const PRESSED: f32 = 0.5;
+
+/// How far a stick is pushed by a player who has just taken the controller up.
+const PUSHED: f32 = 0.4;
 
 /// What the controllers say now: the sticks, each shaped, the directional pad, one of the four
 /// ways or none (up being less, as in the window), and how far each button is down.
@@ -104,6 +119,14 @@ pub fn shaped(raw: Vec2) -> Vec2 {
 }
 
 impl Reading {
+    /// Whether anything of it is touched.
+    fn asks(&self) -> bool {
+        self.left != Vec2::ZERO
+            || self.right != Vec2::ZERO
+            || self.way != Vec2::ZERO
+            || self.down.iter().any(|d| *d >= PRESSED)
+    }
+
     fn of(pad: &Gamepad) -> Reading {
         let on = |b| if pad.pressed(b) { 1.0 } else { 0.0 };
         let way = Vec2::new(
@@ -125,20 +148,29 @@ impl Reading {
             }),
         }
     }
+}
 
-    /// This controller's and another's, as one's.
-    fn with(self, other: Reading) -> Reading {
-        let further = |a: Vec2, b: Vec2| if b.length() > a.length() { b } else { a };
-        let mut down = self.down;
-        for (a, b) in down.iter_mut().zip(other.down) {
-            *a = a.max(b);
-        }
-        Reading {
-            left: further(self.left, other.left),
-            right: further(self.right, other.right),
-            way: further(self.way, other.way),
-            down,
-        }
+/// Which way a button of the directional pad is.
+fn way_of(button: GamepadButton) -> Option<Vec2> {
+    match button {
+        GamepadButton::DPadUp => Some(-Vec2::Y),
+        GamepadButton::DPadDown => Some(Vec2::Y),
+        GamepadButton::DPadLeft => Some(-Vec2::X),
+        GamepadButton::DPadRight => Some(Vec2::X),
+        _ => None,
+    }
+}
+
+/// How long the controller listened to is left alone before another is, in seconds.
+const LEFT_ALONE: f32 = 0.6;
+
+/// Which of the controllers in use (`asking`, in their order) is listened to: the one that was
+/// (`lead`, `quiet` seconds since it said anything), while it says something or did a moment ago,
+/// else the first that does.
+pub fn leads(lead: Option<Entity>, quiet: f32, asking: &[Entity]) -> Option<Entity> {
+    match lead {
+        Some(lead) if asking.contains(&lead) || quiet < LEFT_ALONE => Some(lead),
+        _ => asking.first().copied().or(lead),
     }
 }
 
@@ -147,18 +179,21 @@ impl Reading {
 pub struct Pad {
     now: Reading,
     was: Reading,
+    /// The controller listened to, and for how long it has said nothing, in seconds.
+    lead: Option<Entity>,
+    silent: f32,
+    /// The ways the directional pad was pressed this frame, in order.
+    steps: Vec<Vec2>,
+    /// The buttons that went down and up again within this frame.
+    tapped: [bool; BUTTONS],
     /// Held since before they counted: not down until they are let go of.
     ignored: [bool; BUTTONS],
     /// Whose names its buttons go by, once there is one.
     pub family: Option<Family>,
     /// The pointer's button is down by it.
     clicking: bool,
-    /// How long the directional pad has been held, in seconds.
+    /// How long the directional pad has been held since it was last pressed, in seconds.
     held: f32,
-    /// Where it last left the pointer.
-    left_at: Option<Vec2>,
-    /// How long since a button went down, in seconds.
-    quiet: f32,
 }
 
 fn index(button: PadButton) -> usize {
@@ -179,7 +214,17 @@ impl Pad {
     /// Whether `button` went down this frame.
     fn went_down(&self, button: PadButton) -> bool {
         let i = index(button);
-        self.now.down[i] >= PRESSED && self.was.down[i] < PRESSED
+        self.tapped[i] || (self.now.down[i] >= PRESSED && self.was.down[i] < PRESSED)
+    }
+
+    /// Whether the player has taken it up: a button or the directional pad pressed, or a stick
+    /// pushed further than a worn one lies at rest. Not a button merely held.
+    fn used(&self) -> bool {
+        let pushed = |stick: Vec2| stick.length() > PUSHED;
+        pushed(self.now.left)
+            || pushed(self.now.right)
+            || !self.steps.is_empty()
+            || PadButton::ALL.into_iter().any(|b| self.went_down(b))
     }
 
     fn pressed(&self, bound: &Controller, action: Action) -> bool {
@@ -187,25 +232,59 @@ impl Pad {
     }
 }
 
-/// Reads the controllers.
+/// Reads the controllers: which is listened to, and what it says.
 fn read(
     time: Res<Time<Real>>,
-    pads: Query<&Gamepad>,
+    pads: Query<(Entity, &Gamepad)>,
     windows: Query<&Window, With<PrimaryWindow>>,
+    mut presses: MessageReader<GamepadButtonStateChangedEvent>,
     mut pad: ResMut<Pad>,
 ) {
-    let mut now = Reading::default();
-    let mut family = None;
-    for each in &pads {
-        now = now.with(Reading::of(each));
-        let of = Family::of(each.vendor_id(), each.product_id());
-        // Of two, the one Steam makes up says less than the one in the player's hands.
-        if family.is_none() || of == Family::Steam {
-            family = Some(of);
+    let pad = &mut *pad;
+    let dt = time.delta_secs();
+    let presses: Vec<_> = presses.read().copied().collect();
+    // The one in the player's hands before the one Steam makes up, where both speak at once.
+    let mut there: Vec<(Entity, &Gamepad)> = pads.iter().collect();
+    there.sort_by_key(|(e, p)| {
+        (
+            Family::of(p.vendor_id(), p.product_id()) != Family::Steam,
+            *e,
+        )
+    });
+    pad.family = there
+        .first()
+        .map(|(_, p)| Family::of(p.vendor_id(), p.product_id()));
+    let asking: Vec<Entity> = there
+        .iter()
+        .filter(|(e, p)| presses.iter().any(|x| x.entity == *e) || Reading::of(p).asks())
+        .map(|(e, _)| *e)
+        .collect();
+    // One switched off or out of reach is no longer there, whatever was held on it.
+    let kept = pad.lead.filter(|e| pads.contains(*e));
+    let lead = leads(kept, pad.silent + dt, &asking);
+    pad.silent = match lead {
+        Some(e) if asking.contains(&e) => 0.0,
+        _ => pad.silent + dt,
+    };
+    pad.lead = lead;
+    let mut now = lead
+        .and_then(|e| pads.get(e).ok())
+        .map(|(_, p)| Reading::of(p))
+        .unwrap_or_default();
+    pad.steps.clear();
+    pad.tapped = [false; BUTTONS];
+    for press in presses.iter().filter(|p| Some(p.entity) == lead) {
+        if press.state != ButtonState::Pressed {
+            continue;
+        }
+        if let Some(way) = way_of(press.button) {
+            pad.steps.push(way);
+        } else if let Some(i) = PadButton::ALL.iter().position(|b| b.code() == press.button) {
+            pad.tapped[i] = now.down[i] < PRESSED;
         }
     }
+
     let focused = windows.single().is_ok_and(|w| w.focused);
-    let pad = &mut *pad;
     for (value, ignored) in now.down.iter_mut().zip(&mut pad.ignored) {
         let down = *value >= PRESSED;
         *ignored = down && (*ignored || !focused);
@@ -215,14 +294,113 @@ fn read(
     }
     if !focused {
         now = Reading::default();
+        pad.steps.clear();
+        pad.tapped = [false; BUTTONS];
     }
     pad.was = std::mem::replace(&mut pad.now, now);
-    pad.family = family;
-    pad.quiet = if PadButton::ALL.into_iter().any(|b| pad.went_down(b)) {
-        0.0
+}
+
+/// What the player plays with: whichever was used last.
+#[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum Plays {
+    /// The mouse and the keys: the pointer is drawn where the mouse has it.
+    #[default]
+    Mouse,
+    /// A controller: no pointer is drawn, and what is chosen is marked.
+    Pad,
+}
+
+/// What of the window's events is [`Device`]'s own and not the player's: how many it has sent
+/// since they were last looked through, all of them before anything the window sends next. And
+/// where the player's mouse has the pointer.
+#[derive(Resource, Debug, Default)]
+pub struct Sent {
+    events: usize,
+    mouse: Option<Vec2>,
+    /// The player has just used the mouse or the keys.
+    taken: bool,
+    /// Where the pointer was put last, the newest at the end. Bevy has the system's pointer
+    /// follow it there as anything else of the window changes, and the window then says so some
+    /// frames later: an echo, and no hand on the mouse.
+    pointed: Vec<Vec2>,
+}
+
+/// How many places the pointer was put in may yet be echoed.
+const ECHOES: usize = 8;
+
+/// How far the mouse has to be moved for the player to be using it, in pixels: a table that is
+/// knocked, or a window that comes up under a mouse at rest, moves it less or not at all.
+const NUDGED: f32 = 3.0;
+
+/// Finds whether the player has done anything with the mouse or the keys, and where the mouse
+/// has the pointer.
+fn hear(mut events: MessageReader<WindowEvent>, plays: Res<Plays>, mut sent: ResMut<Sent>) {
+    let own = std::mem::take(&mut sent.events);
+    sent.taken = false;
+    let theirs = events.read().filter(|e| {
+        matches!(
+            e,
+            WindowEvent::CursorMoved(_)
+                | WindowEvent::MouseButtonInput(_)
+                | WindowEvent::MouseWheel(_)
+                | WindowEvent::KeyboardInput(_)
+        )
+    });
+    for event in theirs.skip(own) {
+        match event {
+            WindowEvent::CursorMoved(to) => {
+                let to = to.position;
+                if sent.pointed.iter().any(|at| at.distance(to) < 1.0) {
+                    continue;
+                }
+                match sent.mouse {
+                    Some(from) if from.distance(to) < NUDGED => {}
+                    // The first word of where it is, as the window opens under it.
+                    None if *plays == Plays::Pad => sent.mouse = Some(to),
+                    _ => {
+                        sent.mouse = Some(to);
+                        sent.taken = true;
+                    }
+                }
+            }
+            WindowEvent::KeyboardInput(key) => sent.taken |= key.state == ButtonState::Pressed,
+            _ => sent.taken = true,
+        }
+    }
+}
+
+/// Gives the player the controller or the mouse and the keys, and puts the pointer back where
+/// the mouse has it as those are taken up again.
+fn whose(
+    pad: Res<Pad>,
+    mut plays: ResMut<Plays>,
+    (mut jump, mut located): (ResMut<Jump>, ResMut<Located>),
+    mut device: Device,
+) {
+    let now = if pad.used() {
+        Plays::Pad
+    } else if device.sent.taken {
+        Plays::Mouse
     } else {
-        pad.quiet + time.delta_secs()
+        *plays
     };
+    if now == *plays {
+        return;
+    }
+    *plays = now;
+    match now {
+        // What the pointer is on is what the player has chosen, if it can be.
+        Plays::Pad => {
+            jump.ask(Ask::Here);
+            located.asked = true;
+        }
+        Plays::Mouse => {
+            jump.let_go();
+            if let Some(at) = device.sent.mouse {
+                device.point(at);
+            }
+        }
+    }
 }
 
 /// The pointer, its button, the wheel and the keys, as if the player had moved the mouse or
@@ -236,9 +414,16 @@ pub struct Device<'w, 's> {
     clicked: MessageWriter<'w, MouseButtonInput>,
     turned: MessageWriter<'w, MouseWheel>,
     keyed: MessageWriter<'w, KeyboardInput>,
+    sent: ResMut<'w, Sent>,
 }
 
 impl Device<'_, '_> {
+    /// Sends one of the window's events, which is then known for this client's own.
+    fn send(&mut self, event: WindowEvent) {
+        self.sent.events += 1;
+        self.all.write(event);
+    }
+
     /// The window's size in logical pixels, and how many of its own there are to one.
     pub fn window(&self) -> Option<(Vec2, f32)> {
         let (_, window) = self.windows.single().ok()?;
@@ -265,17 +450,21 @@ impl Device<'_, '_> {
         window
             .bypass_change_detection()
             .set_cursor_position(Some(at));
+        if self.sent.pointed.len() == ECHOES {
+            self.sent.pointed.remove(0);
+        }
+        self.sent.pointed.push(at);
         let event = CursorMoved {
             window: entity,
             position: at,
             delta: before.map(|b| at - b),
         };
-        self.all.write(event.clone().into());
+        self.send(event.clone().into());
         self.moved.write(event);
     }
 
     /// The pointer's button, down or up.
-    fn click(&mut self, state: ButtonState) {
+    pub fn click(&mut self, state: ButtonState) {
         let Ok((window, _)) = self.windows.single() else {
             return;
         };
@@ -284,7 +473,7 @@ impl Device<'_, '_> {
             state,
             window,
         };
-        self.all.write(event.into());
+        self.send(event.into());
         self.clicked.write(event);
     }
 
@@ -300,7 +489,7 @@ impl Device<'_, '_> {
             window,
             phase: TouchPhase::Moved,
         };
-        self.all.write(event.into());
+        self.send(event.into());
         self.turned.write(event);
     }
 
@@ -318,7 +507,7 @@ impl Device<'_, '_> {
                 repeat: false,
                 window,
             };
-            self.all.write(event.clone().into());
+            self.send(event.clone().into());
             self.keyed.write(event);
         }
     }
@@ -386,6 +575,8 @@ fn rebind(
     }
     // Nothing else is done with the controller meanwhile.
     pad.now = Reading::default();
+    pad.steps.clear();
+    pad.tapped = [false; BUTTONS];
 }
 
 fn at_page(menu: Option<&EscapeMenu>) -> bool {
@@ -398,7 +589,6 @@ struct Around<'w, 's> {
     menu: Option<Res<'w, EscapeMenu>>,
     front: Option<Res<'w, Front>>,
     under: Res<'w, Under>,
-    hand: Res<'w, HandShown>,
     lens: Res<'w, Lens>,
     lists: Query<'w, 's, (&'static Node, &'static ComputedNode), With<ScrollArea>>,
 }
@@ -426,10 +616,6 @@ impl Around<'_, '_> {
     }
 }
 
-/// Window heights the pointer goes in a second with the stick all the way, and how much of that
-/// over something a click takes.
-const POINTER_SPEED: f32 = 1.15;
-const STICKY: f32 = 0.45;
 /// Window heights a list scrolls in a second.
 const SCROLL_SPEED: f32 = 1.4;
 /// How long the directional pad is held before it goes on by itself, and then how often it goes,
@@ -449,7 +635,7 @@ pub fn repeats(before: f32, after: f32) -> bool {
     count(after) > count(before)
 }
 
-/// The sticks, the directional pad and the triggers: the pointer, the lists and the camera.
+/// The sticks, the directional pad and the triggers: the camera, the lists and what is chosen.
 fn point(
     time: Res<Time<Real>>,
     mut pad: ResMut<Pad>,
@@ -457,7 +643,7 @@ fn point(
     around: Around,
     mut device: Device,
     (mut free, mut steer): (Option<ResMut<FreeCamera>>, ResMut<Steer>),
-    (mut jump, mut located): (ResMut<Jump>, ResMut<Located>),
+    (plays, mut jump, mut located): (Res<Plays>, ResMut<Jump>, ResMut<Located>),
 ) {
     let Some((window, _)) = device.window() else {
         return;
@@ -472,15 +658,17 @@ fn point(
     let mut next = Steer::default();
 
     // The player's own hand on the mouse has the pointer from there on.
-    if let Some(free) = free.as_mut()
-        && free.parked
-        && device.at() != pad.left_at
+    if *plays == Plays::Mouse
+        && let Some(free) = free.as_mut().filter(|f| f.parked)
     {
         free.parked = false;
     }
 
-    if flies {
+    if at_table {
         next.go = going;
+        next.closer = pad.value(&bound, Action::Closer) - pad.value(&bound, Action::Further);
+    }
+    if flies {
         let slower = pad.value(&bound, Action::Previous) >= PRESSED;
         let faster = pad.value(&bound, Action::Next) >= PRESSED;
         next.pace = match (slower, faster) {
@@ -491,34 +679,13 @@ fn point(
         if (going != Vec2::ZERO || looking != Vec2::ZERO)
             && let Some(free) = free.as_mut()
         {
-            device.point(around.middle(window));
-            pad.left_at = device.at();
             jump.let_go();
+            device.point(around.middle(window));
             if !free.parked {
                 free.parked = true;
             }
         }
-    } else if going != Vec2::ZERO {
-        let from = device.at().unwrap_or(window / 2.0);
-        let over = around.hand.feel != Feel::Open;
-        let speed = POINTER_SPEED * bound.pointer.times() * if over { STICKY } else { 1.0 };
-        // Gently near the middle, for small steps.
-        let step = Vec2::new(going.x, -going.y) * going.length() * speed * window.y * dt;
-        let to = from + step;
-        device.point(to);
-        jump.let_go();
-        // Pushed past the window's edge, the table goes on under the pointer.
-        let edge = window - Vec2::ONE;
-        if at_table {
-            if to.x <= 0.0 || to.x >= edge.x {
-                next.go.x = going.x;
-            }
-            if to.y <= 0.0 || to.y >= edge.y {
-                next.go.y = going.y;
-            }
-        }
     }
-
     if !flies && around.over_list() {
         if looking.y != 0.0 {
             let pixels = looking.y * SCROLL_SPEED * window.y * dt;
@@ -528,21 +695,31 @@ fn point(
         let up = if bound.invert { -1.0 } else { 1.0 };
         next.look = looking * looking.length() * Vec2::new(1.0, up) * bound.camera.times();
     }
-    if at_table {
-        next.closer = pad.value(&bound, Action::Closer) - pad.value(&bound, Action::Further);
-    }
     steer.set_if_neq(next);
 
+    // Each press is a step, and one held goes on by itself after a while, counted from when it
+    // was last pressed: pressed quickly, it may never be seen let go of.
     let way = pad.now.way;
-    let before = if way == pad.was.way { pad.held } else { 0.0 };
-    let first = way != Vec2::ZERO && way != pad.was.way;
+    let mut steps = std::mem::take(&mut pad.steps);
+    let pressed = !steps.is_empty();
+    let before = if pressed || way != pad.was.way {
+        0.0
+    } else {
+        pad.held
+    };
     pad.held = if way == Vec2::ZERO { 0.0 } else { before + dt };
-    if first || (way != Vec2::ZERO && repeats(before, pad.held)) {
-        jump.ask = Some(Ask::Toward(way));
-        located.asked = true;
-        if let Some(free) = free.as_mut().filter(|f| f.parked) {
-            free.parked = false;
-        }
+    if !pressed && way != Vec2::ZERO && repeats(before, pad.held) {
+        steps.push(way);
+    }
+    if steps.is_empty() {
+        return;
+    }
+    for way in steps {
+        jump.ask(Ask::Toward(way));
+    }
+    located.asked = true;
+    if let Some(free) = free.as_mut().filter(|f| f.parked) {
+        free.parked = false;
     }
 }
 
@@ -580,7 +757,6 @@ struct Framing<'w> {
     start: Option<Res<'w, StartView>>,
     room: Option<Res<'w, Room>>,
     floor: Option<Res<'w, Floor>>,
-    lens: Option<Res<'w, Lens>>,
 }
 
 impl Framing<'_> {
@@ -644,21 +820,26 @@ fn act(
     let Some((window, _)) = device.window() else {
         return;
     };
+    let flies = doing.free.as_ref().is_some_and(|f| f.flies());
     let clicks = pad.value(&bound, Action::Click) >= PRESSED;
-    if clicks != pad.clicking {
-        pad.clicking = clicks;
-        if clicks && device.at().is_none() {
+    let clicked = pad.pressed(&bound, Action::Click);
+    if clicked && jump.chosen.is_none() && !flies {
+        // Nothing is marked: the player is shown what there is before anything is done to it.
+        jump.ask(Ask::Something);
+        located.asked = true;
+    } else if clicked {
+        if device.at().is_none() {
             device.point(window / 2.0);
         }
-        device.click(if clicks {
-            ButtonState::Pressed
-        } else {
-            ButtonState::Released
-        });
+        device.click(ButtonState::Pressed);
+        pad.clicking = true;
+    }
+    if pad.clicking && !clicks {
+        pad.clicking = false;
+        device.click(ButtonState::Released);
     }
     let shown = doing.front.as_ref().is_some_and(|f| f.shown);
     let table = !doing.menu_open() && !shown;
-    let flies = doing.free.as_ref().is_some_and(|f| f.flies());
     for action in Action::ALL {
         if !pad.pressed(&bound, action) {
             continue;
@@ -684,9 +865,6 @@ fn act(
             Action::LookAt if table && !doing.typing() => {
                 if doing.hovering.as_ref().is_some_and(|h| h.0.is_some()) {
                     device.shortcut(KeyCode::KeyF);
-                    // The place comes to the middle of the view, and the pointer with it.
-                    let lens = framing.lens.as_ref().map_or(Vec2::ZERO, |l| l.0);
-                    device.point(window / 2.0 + Vec2::new(lens.x, -lens.y));
                 }
             }
             Action::LookAt => {}
@@ -696,7 +874,7 @@ fn act(
                 if table && doing.wheel.as_ref().is_some_and(|w| w.0) {
                     device.wheel(MouseScrollUnit::Line, if next { 1.0 } else { -1.0 });
                 } else {
-                    jump.ask = Some(Ask::Panel { next });
+                    jump.ask(Ask::Panel { next });
                     located.asked = true;
                 }
             }
@@ -751,19 +929,15 @@ fn act(
     }
 }
 
-/// How long after a button went down the menu may change for it, in seconds.
-const ITS_DOING: f32 = 1.0;
-
-/// As the menu opens, closes or turns to another page by the controller, the pointer goes along:
-/// to the first item of a page opened, once it is drawn, and back to where it was on the page
-/// gone back to, and over the table once the menu is closed.
+/// As the menu opens, closes or turns to another page while the player has the controller, what
+/// is chosen goes along: the first item of a page opened, once it is drawn; back on a page, or at
+/// the table, what was chosen there.
 fn follow_menu(
     menu: Option<Res<EscapeMenu>>,
-    pad: Res<Pad>,
+    plays: Res<Plays>,
     mut jump: ResMut<Jump>,
-    mut device: Device,
     mut shown: Local<Option<Page>>,
-    mut left: Local<Vec<(Option<Page>, Vec2)>>,
+    mut left: Local<Vec<(Option<Page>, Option<Vec2>)>>,
 ) {
     let now = menu.as_ref().filter(|m| m.open).map(|m| m.page);
     if now == *shown {
@@ -776,22 +950,20 @@ fn follow_menu(
         left.truncate(i);
         at
     });
-    if back.is_none()
-        && let Some(at) = device.at()
-    {
-        left.push((before, at));
+    if back.is_none() {
+        left.push((before, jump.chosen.map(|c| c.rect.center())));
     }
     if now.is_none() {
         left.clear();
     }
-    // The mouse has the pointer where the player has it.
-    if pad.family.is_none() || pad.quiet > ITS_DOING {
+    if *plays != Plays::Pad {
         return;
     }
     match back {
-        Some(at) => device.point(at),
-        None if now.is_some() => jump.ask = Some(Ask::First(2)),
-        None => {}
+        Some(Some(at)) => jump.only(Ask::Near(at, 2)),
+        // Nothing was chosen at the table before.
+        Some(None) if now.is_none() => jump.let_go(),
+        _ => jump.only(Ask::First(2)),
     }
 }
 
@@ -825,7 +997,6 @@ pub fn flight_words(bound: &Controller, family: Family) -> String {
 pub enum Change {
     /// The button for an action: the next one pressed.
     Button(Action),
-    PointerSpeed,
     CameraSpeed,
     Invert,
     Swap,
@@ -842,7 +1013,6 @@ pub fn change(change: Change, bound: &mut Controller, rebinding: &mut Rebinding,
     *rebinding = Rebinding::default();
     match change {
         Change::Button(_) => {}
-        Change::PointerSpeed => bound.pointer = bound.pointer.next(),
         Change::CameraSpeed => bound.camera = bound.camera.next(),
         Change::Invert => bound.invert = !bound.invert,
         Change::Swap => bound.swap = !bound.swap,
@@ -859,12 +1029,9 @@ pub fn always(bound: &Controller) -> [(&'static str, &'static str); 4] {
         ("Left stick", "Right stick")
     };
     [
-        (
-            go,
-            "Move the pointer; past the window's edge, slide the table",
-        ),
-        (look, "Turn the camera; over a list, scroll it"),
-        ("D-pad", "Jump to the next thing you can choose"),
+        (go, "Slide the camera across the table"),
+        (look, "Turn and tilt the camera; in a list, scroll it"),
+        ("D-pad", "Go to the next thing you can choose"),
         ("Free camera", "One stick moves you, the other looks about"),
     ]
 }
@@ -873,7 +1040,9 @@ pub fn always(bound: &Controller) -> [(&'static str, &'static str); 4] {
 mod tests {
     use super::*;
     use bevy::input::InputPlugin;
-    use bevy::input::gamepad::GamepadAxis;
+    use bevy::input::gamepad::{
+        GamepadAxis, GamepadSettings, RawGamepadButtonChangedEvent, RawGamepadEvent,
+    };
     use bevy::time::TimeUpdateStrategy;
     use std::time::Duration;
 
@@ -928,7 +1097,7 @@ mod tests {
         notches: Vec<f32>,
     }
 
-    fn hear(
+    fn listen(
         mut heard: ResMut<Heard>,
         mut clicks: MessageReader<MouseButtonInput>,
         mut keys: MessageReader<KeyboardInput>,
@@ -962,9 +1131,10 @@ mod tests {
                 .init_resource::<Pad>()
                 .init_resource::<Rebinding>()
                 .init_resource::<Jump>()
+                .init_resource::<Plays>()
+                .init_resource::<Sent>()
                 .init_resource::<Located>()
                 .init_resource::<Under>()
-                .init_resource::<HandShown>()
                 .init_resource::<Lens>()
                 .init_resource::<Steer>()
                 .init_resource::<FreeCamera>()
@@ -973,11 +1143,11 @@ mod tests {
                 .init_resource::<Heard>()
                 .add_systems(
                     PreUpdate,
-                    (read, rebind, point, act, follow_menu)
+                    (read, hear, whose, rebind, point, act, follow_menu)
                         .chain()
                         .after(InputSystems),
                 )
-                .add_systems(Update, hear);
+                .add_systems(Update, listen);
             let window = app
                 .world_mut()
                 .spawn((
@@ -989,10 +1159,22 @@ mod tests {
                     PrimaryWindow,
                 ))
                 .id();
-            let pad = app.world_mut().spawn(Gamepad::default()).id();
+            let pad = app
+                .world_mut()
+                .spawn((Gamepad::default(), GamepadSettings::default()))
+                .id();
             let mut held = Held { app, pad, window };
             held.frames(2);
             held
+        }
+
+        /// Has something chosen at a place in the window.
+        fn choose(&mut self, at: Vec2) {
+            let rect = Rect::from_center_size(at, Vec2::splat(20.0));
+            self.change::<Jump>(|j| {
+                j.let_go();
+                j.chosen = Some(jump::Chosen::at(rect));
+            });
         }
 
         fn frames(&mut self, n: usize) {
@@ -1003,6 +1185,48 @@ mod tests {
 
         fn gamepad(&mut self) -> Mut<'_, Gamepad> {
             self.app.world_mut().get_mut::<Gamepad>(self.pad).unwrap()
+        }
+
+        /// What a controller says as its driver says it.
+        fn raw(&mut self, pad: Entity, button: GamepadButton, value: f32) {
+            let event = RawGamepadButtonChangedEvent::new(pad, button, value);
+            let event = RawGamepadEvent::from(event);
+            self.app.world_mut().write_message(event);
+        }
+
+        /// The player's mouse, moved to a place as the window says it.
+        fn mouse(&mut self, to: Vec2) {
+            let window = self.window;
+            let event = CursorMoved {
+                window,
+                position: to,
+                delta: None,
+            };
+            let world = self.app.world_mut();
+            let mut there = world.get_mut::<Window>(window).unwrap();
+            there.set_cursor_position(Some(to));
+            world.write_message(WindowEvent::from(event));
+        }
+
+        /// A key pressed on the player's keyboard.
+        fn key(&mut self, key_code: KeyCode) {
+            let event = KeyboardInput {
+                key_code,
+                logical_key: Key::Unidentified(bevy::input::keyboard::NativeKey::Unidentified),
+                state: ButtonState::Pressed,
+                text: None,
+                repeat: false,
+                window: self.window,
+            };
+            self.app.world_mut().write_message(WindowEvent::from(event));
+        }
+
+        fn device(&mut self, does: impl FnOnce(&mut Device)) {
+            let world = self.app.world_mut();
+            let mut state = bevy::ecs::system::SystemState::<Device>::new(world);
+            let mut device = state.get_mut(world).unwrap();
+            does(&mut device);
+            state.apply(world);
         }
 
         fn hold(&mut self, button: PadButton, down: f32) {
@@ -1048,36 +1272,173 @@ mod tests {
     }
 
     #[test]
-    fn the_left_stick_moves_the_pointer_and_past_the_edge_the_table() {
+    fn the_left_stick_slides_the_table_and_never_moves_the_pointer() {
         let mut held = Held::new();
-        held.left(Vec2::X);
-        held.frames(10);
-        let at = held.at().unwrap();
-        assert!(at.x > 520.0 && (at.y - 300.0).abs() < 0.01, "{at}");
-        assert_eq!(held.get::<Steer>().go, Vec2::ZERO);
-        held.frames(120);
-        assert_eq!(held.at().unwrap().x, 999.0, "never out of the window");
-        assert!(held.get::<Steer>().go.x > 0.9, "the table goes on");
+        held.left(Vec2::new(1.0, 0.0));
+        held.frames(30);
+        assert!(held.get::<Steer>().go.x > 0.9);
+        assert_eq!(held.at(), None);
         held.left(Vec2::ZERO);
         held.frames(1);
         assert_eq!(*held.get::<Steer>(), Steer::default());
+        // Nothing slides behind the menu.
+        held.change::<EscapeMenu>(|m| m.open = true);
+        held.left(Vec2::X);
+        held.frames(2);
+        assert_eq!(*held.get::<Steer>(), Steer::default());
+    }
+
+    fn asked(held: &Held) -> Vec<Ask> {
+        held.get::<Jump>().asked().to_vec()
     }
 
     #[test]
-    fn it_goes_slower_over_what_a_click_takes() {
-        let went = |feel: Feel| {
-            let mut held = Held::new();
-            held.change::<HandShown>(|h| h.feel = feel);
-            held.left(Vec2::X);
-            held.frames(10);
-            held.at().unwrap().x - 500.0
-        };
-        assert!(went(Feel::Point) < went(Feel::Open) * 0.6);
+    fn every_press_of_the_directional_pad_is_a_step_though_two_come_within_a_frame() {
+        let mut held = Held::new();
+        for _ in 0..2 {
+            held.raw(held.pad, GamepadButton::DPadRight, 1.0);
+            held.raw(held.pad, GamepadButton::DPadRight, 0.0);
+        }
+        held.raw(held.pad, GamepadButton::DPadDown, 1.0);
+        held.frames(1);
+        let (right, down) = (Ask::Toward(Vec2::X), Ask::Toward(Vec2::Y));
+        assert_eq!(asked(&held), [Ask::Here, right, right, down]);
+    }
+
+    #[test]
+    fn a_pad_pressed_quickly_is_not_one_held() {
+        // Never seen let go of: up and down again between two frames, for a second.
+        let mut held = Held::new();
+        held.raw(held.pad, GamepadButton::DPadRight, 1.0);
+        held.frames(1);
+        for _ in 0..12 {
+            held.frames(4);
+            held.raw(held.pad, GamepadButton::DPadRight, 0.0);
+            held.raw(held.pad, GamepadButton::DPadRight, 1.0);
+            held.frames(1);
+        }
+        assert_eq!(asked(&held).len(), 1 + 13, "one for each press");
+        // Held, it goes on by itself.
+        held.frames(60);
+        assert!(asked(&held).len() > 1 + 13 + 3);
+    }
+
+    #[test]
+    fn two_controllers_that_are_one_are_not_both_listened_to() {
+        // What Steam makes up says the same a little after the one in the player's hands.
+        let mut held = Held::new();
+        let other = (Gamepad::default(), GamepadSettings::default());
+        let other = held.app.world_mut().spawn(other).id();
+        let right = GamepadButton::DPadRight;
+        for _ in 0..10 {
+            held.raw(held.pad, right, 1.0);
+            held.frames(1);
+            held.raw(other, right, 1.0);
+            held.frames(3);
+            held.raw(held.pad, right, 0.0);
+            held.frames(1);
+            held.raw(held.pad, right, 1.0);
+            held.raw(other, right, 0.0);
+            held.frames(4);
+            held.raw(held.pad, right, 0.0);
+            held.frames(4);
+        }
+        assert_eq!(asked(&held).len(), 1 + 20);
+    }
+
+    #[test]
+    fn the_controller_listened_to_is_the_one_in_use() {
+        let of = |n| Entity::from_raw_u32(n).unwrap();
+        let (a, b) = (of(1), of(2));
+        assert_eq!(leads(None, 9.0, &[a, b]), Some(a), "the first of two");
+        assert_eq!(leads(Some(b), 0.0, &[a, b]), Some(b), "the one it was");
+        assert_eq!(leads(Some(a), 0.2, &[b]), Some(a), "it spoke just now");
+        assert_eq!(leads(Some(a), 2.0, &[b]), Some(b), "taken up in its place");
+        assert_eq!(
+            leads(None, 0.0, &[b]),
+            Some(b),
+            "the other was switched off"
+        );
+        assert_eq!(leads(Some(a), 5.0, &[]), Some(a));
+    }
+
+    #[test]
+    fn one_switched_off_lets_go_of_everything() {
+        let mut held = Held::new();
+        held.choose(Vec2::new(500.0, 300.0));
+        held.hold(PadButton::A, 1.0);
+        held.left(Vec2::Y);
+        held.frames(3);
+        assert_eq!(held.get::<Heard>().clicks, [ButtonState::Pressed]);
+        let pad = held.pad;
+        held.app.world_mut().entity_mut(pad).remove::<Gamepad>();
+        held.frames(3);
+        let both = [ButtonState::Pressed, ButtonState::Released];
+        assert_eq!(held.get::<Heard>().clicks, both);
+        assert_eq!(*held.get::<Steer>(), Steer::default());
+        assert_eq!(held.get::<Pad>().family, None);
+        // Back again, it is listened to at once.
+        let again = (Gamepad::default(), GamepadSettings::default());
+        held.app.world_mut().entity_mut(pad).insert(again);
+        held.frames(1);
+        held.tap(PadButton::X);
+        assert_eq!(held.get::<Heard>().keys, [KeyCode::Enter]);
+    }
+
+    #[test]
+    fn the_player_has_the_controller_or_the_mouse_whichever_was_used_last() {
+        let mut held = Held::new();
+        assert_eq!(*held.get::<Plays>(), Plays::Mouse);
+        held.mouse(Vec2::new(40.0, 50.0));
+        held.frames(1);
+        held.tap(PadButton::X);
+        held.frames(3);
+        assert_eq!(
+            *held.get::<Plays>(),
+            Plays::Pad,
+            "its own key is not the player's"
+        );
+        held.change::<EscapeMenu>(|m| m.open = true);
+        held.tap(PadButton::B);
+        held.tap(PadButton::A);
+        held.frames(3);
+        assert_eq!(*held.get::<Plays>(), Plays::Pad, "nor its own click");
+        // Nor is the system's pointer that follows the client's, heard of a few frames later.
+        held.device(|d| d.point(Vec2::new(200.0, 100.0)));
+        held.device(|d| d.point(Vec2::new(200.0, 140.0)));
+        held.frames(3);
+        held.mouse(Vec2::new(200.0, 100.5));
+        held.frames(1);
+        assert_eq!(*held.get::<Plays>(), Plays::Pad);
+        // A table knocked is no hand on the mouse.
+        held.mouse(Vec2::new(41.0, 50.0));
+        held.frames(1);
+        assert_eq!(*held.get::<Plays>(), Plays::Pad);
+        held.mouse(Vec2::new(60.0, 50.0));
+        held.frames(1);
+        assert_eq!(*held.get::<Plays>(), Plays::Mouse);
+        assert_eq!(held.at(), Some(Vec2::new(60.0, 50.0)));
+        // A key has the pointer where the mouse left it.
+        held.tap(PadButton::X);
+        held.device(|d| d.point(Vec2::new(300.0, 300.0)));
+        held.frames(2);
+        assert_eq!(*held.get::<Plays>(), Plays::Pad);
+        held.key(KeyCode::KeyH);
+        held.frames(1);
+        assert_eq!(*held.get::<Plays>(), Plays::Mouse);
+        assert_eq!(held.at(), Some(Vec2::new(60.0, 50.0)));
     }
 
     #[test]
     fn a_is_the_pointers_button_for_as_long_as_it_is_held() {
         let mut held = Held::new();
+        held.hold(PadButton::A, 1.0);
+        held.frames(2);
+        assert_eq!(asked(&held), [Ask::Here, Ask::Something]);
+        assert!(held.get::<Heard>().clicks.is_empty(), "nothing is chosen");
+        held.hold(PadButton::A, 0.0);
+        held.frames(1);
+        held.choose(Vec2::new(500.0, 300.0));
         held.hold(PadButton::A, 1.0);
         held.frames(20);
         assert_eq!(held.get::<Heard>().clicks, [ButtonState::Pressed]);
@@ -1110,7 +1471,7 @@ mod tests {
         assert_eq!(held.get::<Heard>().keys, [KeyCode::Enter]);
         held.tap(PadButton::RightBumper);
         assert!(held.get::<Heard>().notches.is_empty());
-        assert_eq!(held.get::<Jump>().ask, Some(Ask::Panel { next: true }));
+        assert_eq!(asked(&held), [Ask::Here, Ask::Panel { next: true }]);
         held.change::<WheelTaken>(|w| w.0 = true);
         held.tap(PadButton::RightBumper);
         held.tap(PadButton::LeftBumper);
@@ -1152,6 +1513,7 @@ mod tests {
         assert!(held.get::<Heard>().clicks.is_empty(), "pressed elsewhere");
         held.hold(PadButton::A, 0.0);
         held.frames(1);
+        held.choose(Vec2::new(500.0, 300.0));
         held.tap(PadButton::A);
         assert_eq!(held.get::<Heard>().clicks.len(), 2);
     }
@@ -1162,6 +1524,7 @@ mod tests {
         let mut other = Gamepad::default();
         other.analog_mut().set(PadButton::A.code(), 1.0);
         held.app.world_mut().spawn(other);
+        held.choose(Vec2::new(500.0, 300.0));
         held.hold(PadButton::A, 1.0);
         held.frames(3);
         assert_eq!(held.get::<Heard>().clicks, [ButtonState::Pressed]);
@@ -1180,13 +1543,14 @@ mod tests {
         assert_eq!(steer.pace, FASTER);
         assert_eq!(held.at(), Some(Vec2::new(500.0, 300.0)), "in the middle");
         assert!(held.get::<FreeCamera>().parked);
-        assert_eq!(held.get::<Jump>().ask, None, "no panel is gone to");
+        assert_eq!(asked(&held), [], "no panel is gone to");
         // The player's hand on the mouse has the pointer back.
-        let window = held.window;
-        let mut window = held.app.world_mut().get_mut::<Window>(window).unwrap();
-        window.set_cursor_position(Some(Vec2::new(40.0, 50.0)));
         held.left(Vec2::ZERO);
         held.frames(1);
+        for x in [30.0, 40.0] {
+            held.mouse(Vec2::new(x, 50.0));
+            held.frames(1);
+        }
         assert!(!held.get::<FreeCamera>().parked);
     }
 
@@ -1223,43 +1587,38 @@ mod tests {
         let mut held = Held::new();
         held.tap(PadButton::Menu);
         assert!(held.get::<EscapeMenu>().open);
-        assert!(matches!(held.get::<Jump>().ask, Some(Ask::First(_))));
+        assert!(matches!(asked(&held)[..], [Ask::First(_)]));
         held.change::<EscapeMenu>(|m| m.page = Page::Settings);
         held.tap(PadButton::Menu);
         assert!(!held.get::<EscapeMenu>().open);
     }
 
     #[test]
-    fn the_pointer_goes_back_to_where_it_was_on_the_page_before() {
+    fn what_was_chosen_on_the_page_before_is_chosen_again() {
         let mut held = Held::new();
-        let point = |held: &mut Held, at: Vec2| {
-            let window = held.window;
-            let mut window = held.app.world_mut().get_mut::<Window>(window).unwrap();
-            window.set_cursor_position(Some(at));
-        };
         let (table, item) = (Vec2::new(100.0, 100.0), Vec2::new(500.0, 200.0));
-        point(&mut held, table);
+        held.tap(PadButton::X);
+        held.choose(table);
         held.tap(PadButton::Menu);
-        point(&mut held, item);
-        held.tap(PadButton::A);
-        held.change::<Jump>(|j| j.ask = None);
+        assert!(matches!(asked(&held)[..], [Ask::First(_)]));
+        held.choose(item);
         held.change::<EscapeMenu>(|m| m.page = Page::Settings);
         held.frames(1);
-        let ask = held.get::<Jump>().ask;
-        assert!(matches!(ask, Some(Ask::First(_))), "its first item");
-        point(&mut held, Vec2::new(500.0, 400.0));
-        held.tap(PadButton::B);
+        assert!(
+            matches!(asked(&held)[..], [Ask::First(_)]),
+            "its first item"
+        );
+        held.choose(Vec2::new(500.0, 400.0));
         held.change::<EscapeMenu>(|m| m.page = Page::Menu);
         held.frames(1);
-        assert_eq!(held.at(), Some(item), "what opened the page");
+        assert_eq!(asked(&held), [Ask::Near(item, 2)], "what opened the page");
         held.tap(PadButton::Menu);
-        assert_eq!(held.at(), Some(table), "the table");
-        // With the mouse the pointer is where the player puts it.
-        held.frames(80);
-        held.change::<Jump>(|j| j.ask = None);
+        assert_eq!(asked(&held), [Ask::Near(table, 2)], "and at the table");
+        // With the mouse nothing is chosen.
+        held.change::<Jump>(|j| j.let_go());
+        held.key(KeyCode::Escape);
         held.change::<EscapeMenu>(|m| m.open_at(Page::Menu));
         held.frames(2);
-        assert_eq!(held.at(), Some(table));
-        assert_eq!(held.get::<Jump>().ask, None);
+        assert_eq!(asked(&held), []);
     }
 }

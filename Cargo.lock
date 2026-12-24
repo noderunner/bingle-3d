@@ -2137,6 +2137,7 @@ dependencies = [
  "bytes",
  "cpal",
  "flate2",
+ "gilrs",
  "iana-time-zone",
  "openxr",
  "ring",

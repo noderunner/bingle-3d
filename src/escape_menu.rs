@@ -1761,12 +1761,6 @@ fn controller_rows(
             column.spawn(heading(f, "Sticks"));
             for (does, value, change, lit) in [
                 (
-                    "Pointer speed",
-                    bound.pointer.label(),
-                    gamepad::Change::PointerSpeed,
-                    false,
-                ),
-                (
                     "Camera speed",
                     bound.camera.label(),
                     gamepad::Change::CameraSpeed,
