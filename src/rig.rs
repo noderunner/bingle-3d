@@ -339,7 +339,8 @@ pub fn phase(nth: u32) -> f32 {
 #[derive(Resource, Default)]
 pub struct Rigs {
     of: HashMap<AssetId<Mesh>, Rig>,
-    /// Each rigged kind's parts after the first, to the kind's first.
+    /// Each rigged kind's parts after the first, to the kind's first: its pieces carry them as
+    /// children (`board::Parts`), bound to the same skeleton.
     part_of: HashMap<AssetId<Mesh>, AssetId<Mesh>>,
 }
 
@@ -351,9 +352,6 @@ struct Rig {
     inverse_bindposes: Handle<SkinnedMeshInverseBindposes>,
     clips: Vec<(String, Handle<AnimationClip>)>,
     graph: Option<RigGraph>,
-    /// Its model's parts after the first, which its pieces carry as children (`board::Parts`):
-    /// bound to the same skeleton.
-    parts: Vec<AssetId<Mesh>>,
     /// The look's clips it was registered with: a look giving the same model others (another
     /// game's) registers it again.
     names: BTreeMap<String, String>,
@@ -374,6 +372,12 @@ impl Rigs {
     /// to the file's names of animations. Nothing for a model with no skin. **A model with a skin
     /// is registered even with no clips**, and stands at rest: Bevy draws a mesh with joints in
     /// its skinned pipeline, and one drawn without a skin fails the GPU's checks.
+    ///
+    /// **Its parts are taken again each time**, known or not: a mesh nobody holds any more is let go
+    /// and is another asset when it is next loaded, and the first part may be held by something (a
+    /// glow's or a line's copy is made from it) while another is not. So it was with a card's board
+    /// taken down half drawn, as a table with the same pieces was opened: that part was no known
+    /// kind's, was drawn bare, and the graphics card refused every frame from then on.
     pub fn register(
         &mut self,
         server: &AssetServer,
@@ -383,6 +387,9 @@ impl Rigs {
         clips: &BTreeMap<String, String>,
     ) {
         if self.of.get(&mesh.id()).is_some_and(|r| r.names == *clips) {
+            for part in parts {
+                self.part_of.insert(part.id(), mesh.id());
+            }
             return;
         }
         let Some(skin) = assets::model_skin(model) else {
@@ -407,7 +414,6 @@ impl Rigs {
                 inverse_bindposes,
                 clips,
                 graph: None,
-                parts: parts.iter().map(Handle::id).collect(),
                 names: names.clone(),
             },
         );
@@ -557,7 +563,7 @@ fn dress(
         for child in children.into_iter().flatten() {
             if meshes
                 .get(*child)
-                .is_ok_and(|m| rig.parts.contains(&m.id()))
+                .is_ok_and(|m| rigs.part_of.get(&m.id()) == Some(&mesh.id()))
             {
                 commands.entity(*child).insert(skinned.clone());
             }
@@ -955,6 +961,47 @@ mod tests {
         assert!(rigs.of.contains_key(&a.id()));
         assert!(!rigs.of.contains_key(&b.id()));
         assert!(!rigs.has_moment(a.id(), STANDS));
+    }
+
+    /// A model's part that was let go and loaded again is another asset, while its first is still
+    /// the same: it is dressed as the one before it was, on a piece and by itself.
+    #[test]
+    fn a_part_loaded_again_is_still_its_kinds() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Mesh>()
+            .init_asset::<AnimationClip>()
+            .init_asset::<AnimationGraph>()
+            .init_asset::<SkinnedMeshInverseBindposes>()
+            .add_plugins(RigPlugin);
+        let [first, before, again] = std::array::from_fn(|_| {
+            let mut meshes = app.world_mut().resource_mut::<Assets<Mesh>>();
+            meshes.add(Mesh::from(Cuboid::default()))
+        });
+        let clips = BTreeMap::from([(STANDS.to_string(), "idle".to_string())]);
+        for part in [&before, &again] {
+            app.world_mut()
+                .resource_scope(|world, mut rigs: Mut<Rigs>| {
+                    let server = world.resource::<AssetServer>();
+                    let parts = std::slice::from_ref(part);
+                    rigs.register(server, assets::RIGGED_PAWN, &first, parts, &clips);
+                });
+            app.update();
+        }
+        let world = app.world_mut();
+        assert!(world.resource::<Rigs>().is_skinned(again.id()));
+        let piece = world.spawn(Mesh3d(first)).id();
+        let with_it = world.spawn((Mesh3d(again.clone()), ChildOf(piece))).id();
+        let loose = world.spawn(Mesh3d(again.clone())).id();
+        app.update();
+        let later = (app.world_mut())
+            .spawn((Mesh3d(again), ChildOf(piece)))
+            .id();
+        app.update();
+        let joints = |e| app.world().get::<SkinnedMesh>(e).map(|s| s.joints.clone());
+        assert!(joints(piece).is_some() && joints(loose).is_some());
+        assert_eq!(joints(with_it), joints(piece));
+        assert_eq!(joints(later), joints(piece));
     }
 
     #[test]
