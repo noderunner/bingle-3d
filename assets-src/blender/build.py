@@ -38,6 +38,7 @@ STEPS = [
     "chess_clock",
     "discs",
     "bags",
+    "pointer",
     "garden",
     "garden_light",
     "sanctum_surfaces",

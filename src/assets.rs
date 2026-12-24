@@ -204,6 +204,7 @@ files![
     "textures/icons/confirm_albedo.png",
     "textures/icons/follow_albedo.png",
     "textures/icons/layers_albedo.png",
+    "textures/pointer/pointer_albedo.png",
     "textures/sanctum/beam_albedo.png",
     "textures/sanctum/books_albedo.jpg",
     "textures/sanctum/carved_albedo.jpg",

@@ -269,7 +269,8 @@ What Solari traces is narrow, and the client has much outside it:
   panel).
 - **The glove itself was gone** with Solari on: its materials became deferred (section 3) and its
   camera has no deferred prepass, so it was drawn by nothing. Its materials, and the world
-  panels', must be forward.
+  panels', must be forward. (Since 2026-12-24 there is no glove: the pointer is a picture of the
+  interface's, `cursor.rs`, which no way of lighting the scene reaches.)
 - **Lights**: Solari knows only directional lights and emissive meshes
   (`scene/binder/lights.rs:31-34`), no point or spot lights (the client has none today). An
   emissive mesh is a real light to it, of at most 65,535 triangles (`lights.rs:91-92`): the
@@ -389,7 +390,7 @@ and what would make it not worth doing (point 11 of the issue, at each phase's e
   is Solari on the flat cameras with one bounce (section 7: the same picture for less), ReSTIR
   off. Since Solari cannot do shadows alone (section 2), "shadows first" means the work is
   aimed at them: every piece's shadow right, the light's balance matched to today's (the fill
-  from the diffuse cubemap's level, exposure), the glove and world panels kept forward, traced
+  from the diffuse cubemap's level, exposure), the world panels kept forward, traced
   meshes following what is shown, see-through and engraved materials left out, masked leaves
   given solid proxies or left out, the lamp retuned. Behind a cargo feature, on for Linux and
   Windows releases, off for the Frame.
@@ -398,7 +399,7 @@ and what would make it not worth doing (point 11 of the issue, at each phase's e
   with traced off draws exactly as today and costs the same, a card without the features is
   offered no choice, and the cost at 1440p is written down.
 - **Size**: three or four pull requests: the feature and the choice (with the deferred default
-  and the forward glove); traced meshes (conversion or the pipeline, visibility, layers, alpha);
+  and the forward panels); traced meshes (conversion or the pipeline, visibility, layers, alpha);
   the light's balance and the lamp; the garden's leaves.
 - **Stands alone**: yes, but its picture has grain. Whether that is acceptable is the phase's
   real question.

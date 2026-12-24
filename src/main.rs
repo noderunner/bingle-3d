@@ -560,7 +560,7 @@ fn main() -> AppExit {
     // A headset's eyes never bloom, so what glows is tuned for them there.
     #[cfg(not(feature = "vr"))]
     let in_headset = false;
-    // The pointer's hand, in place of the system's cursor: a headset's pointers are its
+    // The pointer, in place of the system's cursor: a headset's pointers are its
     // controllers' rays.
     if !in_headset {
         app.add_plugins(cursor::CursorPlugin);

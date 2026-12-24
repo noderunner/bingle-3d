@@ -25,7 +25,7 @@ use bevy::prelude::*;
 
 use crate::appearance::EndingLook;
 use crate::camera::{PIXELS_PER_LINE, PointerOverUi, WheelTaken};
-use crate::cursor::{Feel, Locate, Located, Sense, TableFeel, Under, asked};
+use crate::cursor::{Locate, Located, Sense, Takes, Under, asked};
 use crate::drag::{self, Drag};
 use crate::escape_menu::{self, EscapeMenu};
 use crate::net::api::{Gesture, LegalSelection, PieceOnBoard, Position, Selections};
@@ -40,7 +40,7 @@ impl Plugin for PlayPlugin {
             .init_resource::<Drag>()
             .init_resource::<WheelTaken>()
             .init_resource::<Under>()
-            .init_resource::<TableFeel>()
+            .init_resource::<Takes>()
             .init_resource::<SideAim>()
             .init_resource::<LineAim>()
             .init_resource::<PieceAim>()
@@ -2528,40 +2528,28 @@ pub enum Clickable<'a> {
     TakeToPlace(&'a [Gesture]),
 }
 
-/// What a click on `what` would do, for the pointer's hand: pick up a piece (one a click picks
-/// up, or what a bowl, a supply or a stock gives), choose it (a position a click is taken on,
-/// or where what is taken up is aimed), or nothing. `aimed`: something taken up is aimed at a
-/// place a click on the board puts it.
-pub fn feel(turn: Option<&Turn>, what: Clickable, aimed: bool) -> Feel {
+/// Whether a click on `what` would do something: pick up a piece (one a click picks up, or what
+/// a bowl, a supply or a stock gives) or choose it (a position a click is taken on, or where what
+/// is taken up is aimed). `aimed`: something taken up is aimed at a place a click on the board
+/// puts it.
+pub fn click_takes(turn: Option<&Turn>, what: Clickable, aimed: bool) -> bool {
     let Some(turn) = turn.filter(|t| t.stage == Stage::Choosing) else {
-        return Feel::Open;
-    };
-    let takes = |outcome: Outcome| {
-        if outcome == Outcome::Ignored {
-            Feel::Open
-        } else {
-            Feel::Grab
-        }
+        return false;
     };
     match what {
-        Clickable::Spot(_) if turn.taken().is_some() && !turn.taken_after_click() => {
-            if aimed {
-                Feel::Point
-            } else {
-                Feel::Open
-            }
+        Clickable::Spot(_) if turn.taken().is_some() && !turn.taken_after_click() => aimed,
+        // What a click picks up, or what is in hand there, which a press may drag on; or where
+        // one is taken.
+        Clickable::Spot(at) => {
+            turn.picks_up(at) || turn.in_hand_at() == Some(at) || turn.targets().contains(at)
         }
-        // What a click picks up, or what is in hand there, which a press may drag on.
-        Clickable::Spot(at) if turn.picks_up(at) || turn.in_hand_at() == Some(at) => Feel::Grab,
-        Clickable::Spot(at) if turn.targets().contains(at) => Feel::Point,
-        Clickable::Spot(_) => Feel::Open,
-        Clickable::Choice(g) => takes(turn.clone().gesture(g)),
-        Clickable::TakeUp(g) => takes(turn.clone().take_up(g)),
-        Clickable::TakeToPlace(g) => takes(turn.clone().take_to_place(g)),
+        Clickable::Choice(g) => turn.clone().gesture(g) != Outcome::Ignored,
+        Clickable::TakeUp(g) => turn.clone().take_up(g) != Outcome::Ignored,
+        Clickable::TakeToPlace(g) => turn.clone().take_to_place(g) != Outcome::Ignored,
     }
 }
 
-/// Says what a click on the board under the pointer would do (`cursor.rs`), as `on_click`
+/// Says whether a click on the board under the pointer would do something (`cursor.rs`), as `on_click`
 /// finds what was clicked: the first thing outwards from what was hit that is the board's.
 fn sense(
     under: Res<Under>,
@@ -2572,9 +2560,9 @@ fn sense(
         Query<&TakeToPlace>,
     ),
     (watch, aim, piece): (Res<WatchStatus>, Res<SideAim>, Res<PieceAim>),
-    mut table: ResMut<TableFeel>,
+    mut says: ResMut<Takes>,
 ) {
-    // A like piece standing in for one a click is taken on feels as that one (`alike.rs`).
+    // A like piece standing in for one a click is taken on is as that one (`alike.rs`).
     let stand_in = under
         .chain
         .iter()
@@ -2596,11 +2584,10 @@ fn sense(
         // A piece a click chooses by (`picks.rs`), where its position is no click of its own.
         let picked = matches!(what, Clickable::Spot(at)
             if piece.0.as_ref().is_some_and(|(cell, _)| cell == at));
-        let feel = match feel(turn, what, aim.choice.is_some()) {
-            Feel::Open if picked && turn.is_some_and(|t| t.stage == Stage::Choosing) => Feel::Point,
-            feel => feel,
-        };
-        table.set_if_neq(TableFeel(feel));
+        let chooses = picked && turn.is_some_and(|t| t.stage == Stage::Choosing);
+        says.set_if_neq(Takes(
+            chooses || click_takes(turn, what, aim.choice.is_some()),
+        ));
     }
 }
 
@@ -2636,7 +2623,7 @@ fn locate(
             (_, _, Some(g)) => Clickable::TakeToPlace(&g.0),
             _ => continue,
         };
-        if feel(Some(turn), what, aim.choice.is_some()) != Feel::Open {
+        if click_takes(Some(turn), what, aim.choice.is_some()) {
             located.at.push(place.translation());
         }
     }
@@ -3172,7 +3159,7 @@ mod tests {
     }
 
     #[test]
-    fn the_hand_grabs_a_piece_a_click_picks_up_and_points_at_where_it_may_go() {
+    fn a_click_takes_a_piece_it_picks_up_and_where_that_may_go() {
         let flat = sel("b2", Some("b2"), &[("piece", "flat"), ("pos", "b2")]);
         let wall = sel("Sb2", Some("b2"), &[("piece", "wall"), ("pos", "b2")]);
         let only = sel("c3", Some("c3"), &[("piece", "flat"), ("pos", "c3")]);
@@ -3181,29 +3168,29 @@ mod tests {
             1,
             vec![step("a1", "a2"), step("a1", "a3"), flat, wall, only],
         ));
-        let at = |t: &Turn, cell: &str| feel(Some(t), Clickable::Spot(cell), false);
+        let at = |t: &Turn, cell: &str| click_takes(Some(t), Clickable::Spot(cell), false);
         assert!(t.picks_up("a1"));
         assert!(!t.picks_up("a2") && !t.picks_up("b2"));
-        assert_eq!(at(&t, "a1"), Feel::Grab, "a piece to move");
-        assert_eq!(at(&t, "c3"), Feel::Point, "a cell a piece is placed on");
-        assert_eq!(at(&t, "b2"), Feel::Open, "not until which piece is chosen");
-        assert_eq!(at(&t, "a2"), Feel::Open, "nothing to click there yet");
+        assert!(at(&t, "a1"), "a piece to move");
+        assert!(at(&t, "c3"), "a cell a piece is placed on");
+        assert!(!at(&t, "b2"), "not until which piece is chosen");
+        assert!(!at(&t, "a2"), "nothing to click there yet");
         // What a bowl or a supply gives is picked up, when it may be chosen.
-        let take =
-            |t: &Turn, kind: &str| feel(Some(t), Clickable::Choice(&g("piece", kind)), false);
-        assert_eq!(take(&t, "wall"), Feel::Grab);
-        assert_eq!(take(&t, "cap"), Feel::Open);
-        assert_eq!(
-            feel(None, Clickable::Spot("a1"), false),
-            Feel::Open,
+        let take = |t: &Turn, kind: &str| {
+            click_takes(Some(t), Clickable::Choice(&g("piece", kind)), false)
+        };
+        assert!(take(&t, "wall"));
+        assert!(!take(&t, "cap"));
+        assert!(
+            !click_takes(None, Clickable::Spot("a1"), false),
             "not our turn"
         );
 
-        // Picked up: where it may go is pointed at, and it is not picked up again.
+        // Picked up: a click is taken where it may go, and it is not picked up again.
         t.gesture(&g("pos", "a1"));
         assert!(!t.picks_up("a1"));
-        assert_eq!(at(&t, "a2"), Feel::Point);
-        assert_eq!(at(&t, "a3"), Feel::Point);
+        assert!(at(&t, "a2"));
+        assert!(at(&t, "a3"));
     }
 
     #[test]

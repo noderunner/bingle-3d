@@ -112,11 +112,16 @@ def write_jpeg(path, pixels, quality):
     print(f"wrote {os.path.relpath(path, REPO)} ({os.path.getsize(path) // 1024} KiB)")
 
 
-def write_png(path, pixels):
-    """Writes values in 0..1 (already in the file's encoding) as an 8-bit PNG, RGB or RGBA."""
+def write_png(path, pixels, as_given=False):
+    """Writes values in 0..1 (already in the file's encoding) as an 8-bit PNG, RGB or RGBA.
+    OpenImageIO takes an RGBA's colors to be multiplied by its alpha and divides them by it, unless
+    they are to be written `as_given`: where a faint alpha has a color that matters."""
     h, w, c = pixels.shape
     data = np.clip(np.round(pixels * 255.0), 0, 255).astype(np.uint8)
-    buf = oiio.ImageBuf(oiio.ImageSpec(w, h, c, oiio.UINT8))
+    spec = oiio.ImageSpec(w, h, c, oiio.UINT8)
+    if as_given:
+        spec.attribute("oiio:UnassociatedAlpha", 1)
+    buf = oiio.ImageBuf(spec)
     buf.set_pixels(oiio.ROI(0, w, 0, h, 0, 1, 0, c), np.ascontiguousarray(data))
     if not buf.write(path):
         raise SystemExit(f"{path}: {buf.geterror()}")

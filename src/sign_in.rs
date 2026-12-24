@@ -272,9 +272,9 @@ struct Dots;
 #[derive(Component)]
 pub(crate) struct Field;
 
-/// A field that takes typing: Bevy's own, or one of ours (the password's). What the pointer
-/// shows a text cursor over (`cursor.rs`), what a headset's keyboard types into
-/// (`vr_keyboard.rs`), and what Esc gives up first (`escape_menu::escape_gives_up_field`).
+/// A field that takes typing: Bevy's own, or one of ours (the password's). What a
+/// headset's keyboard types into (`vr_keyboard.rs`), what a click does something on
+/// (`cursor.rs`), and what Esc gives up first (`escape_menu::escape_gives_up_field`).
 pub(crate) type TakesTyping = Or<(With<EditableText>, With<Field>)>;
 
 /// The form's fields, on the login screen: the handle and the password (tab stops `first` and

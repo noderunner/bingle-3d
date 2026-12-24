@@ -27,7 +27,7 @@ use crate::assets;
 use crate::board::BoardWood;
 use crate::card_layout;
 use crate::card_table;
-use crate::cursor::{Feel, Locate, Located, Sense, TableFeel, Under, asked};
+use crate::cursor::{Locate, Located, Sense, Takes, Under, asked};
 use crate::hand::{Carry, Hands, Rest};
 use crate::look::{self, MaterialSpec};
 use crate::net::api::{Gesture, Position};
@@ -44,7 +44,7 @@ impl Plugin for SeatMarkersPlugin {
             .init_resource::<Appearances>()
             .init_resource::<BoardWood>()
             .init_resource::<Under>()
-            .init_resource::<TableFeel>()
+            .init_resource::<Takes>()
             .add_observer(on_click)
             .add_systems(
                 Update,
@@ -508,12 +508,12 @@ fn on_click(
     }
 }
 
-/// Says what a click on the marker under the pointer would do (`cursor.rs`).
+/// Says whether a click on the marker under the pointer would do something (`cursor.rs`).
 fn sense(
     under: Res<Under>,
     markers: Query<&Marker>,
     (watch, appearances, picked): (Res<WatchStatus>, Res<Appearances>, Res<Picked>),
-    mut table: ResMut<TableFeel>,
+    mut takes: ResMut<Takes>,
 ) {
     let Some(marker) = under
         .chain
@@ -523,11 +523,8 @@ fn sense(
     else {
         return;
     };
-    let feel = match click_now(&watch, &appearances, &picked, marker.seat) {
-        Click::Nothing => Feel::Open,
-        Click::Play(_) | Click::Choose(_) => Feel::Point,
-    };
-    table.set_if_neq(TableFeel(feel));
+    let click = click_now(&watch, &appearances, &picked, marker.seat);
+    takes.set_if_neq(Takes(!matches!(click, Click::Nothing)));
 }
 
 /// Says where the markers are that a click would do something on (`cursor::Locate`).

@@ -1,0 +1,36 @@
+# The mouse pointer (src/cursor.rs): an arrowhead of cut metal, two blades meeting in a ridge, in
+# Sculta's pipe language (Sculta 0.4.7, https://github.com/wrong-nebula/sculta).
+# assets-src/blender/pointer.py runs it, and gives it its metal and its light.
+#
+# Millimetres. Its tip is at the origin and its blades go back from it to either side of the x
+# axis, lying on z = 0. Each blade is its outline, cut down by four planes: a narrow bevel along
+# its outer edge, the broad face that rises to the ridge, a facet along its inner edge that widens
+# towards the end, and one across the end.
+units("mm")
+
+# What of a solid is under the plane through three points, which go round against the clock seen
+# from above.
+def cut3(m, nx, ny, nz, x, y, z) = m | bisect(normal=(nx, ny, nz), offset=(nx * x + ny * y + nz * z) / sqrt(nx * nx + ny * ny + nz * nz), clear_inner=false)
+def under(m, ax, ay, az, bx, by, bz, cx, cy, cz) = cut3(m, (by - ay) * (cz - az) - (bz - az) * (cy - ay), (bz - az) * (cx - ax) - (bx - ax) * (cz - az), (bx - ax) * (cy - ay) - (by - ay) * (cx - ax), ax, ay, az)
+
+# A blade's outline: the tip, the end of its outer edge, that of its inner one, and the notch.
+ox = 63.7
+oy = 25.1
+ix = 58.8
+iy = 15.4
+notch = 30.1
+# Where the three facets by its end meet; how high the ridge is over the notch; and where the
+# ridge meets the bevels, behind the tip.
+cx = 59.4
+cy = 20.4
+cz = 2.0
+ridge = 4.2
+nose = 4.0
+nosez = 1.05
+
+_blade = extrude2d([(0, 0), (notch, 0), (ix, iy), (ox, oy)], 0, 20)
+_blade = under(_blade, 0, 0, 0, cx, cy, cz, ox, oy, 0)
+_blade = under(_blade, nose, 0, nosez, notch, 0, ridge, cx, cy, cz)
+_blade = under(_blade, notch, 0, ridge, ix, iy, 0, cx, cy, cz)
+_blade = under(_blade, ix, iy, 0, ox, oy, 0, cx, cy, cz)
+pointer = union([_blade, _blade | mirror("y")]) | bevel(sharp, 0.4)

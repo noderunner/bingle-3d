@@ -33,7 +33,7 @@ use bevy::ui_widgets::Activate;
 use crate::appearance::Appearances;
 use crate::board::{BadgeAt, PieceAt, Places};
 use crate::browser::{Action, GamesView, MainScreen};
-use crate::cursor::{Feel, Locate, Located, Sense, TableFeel, Under};
+use crate::cursor::{Locate, Located, Sense, Takes, Under};
 use crate::escape_menu::{self, EscapeMenu};
 use crate::moment::Moment;
 use crate::net::api::{
@@ -888,12 +888,12 @@ fn let_go(
     }
 }
 
-/// What a click on the board under the pointer would do (`cursor.rs`).
+/// Says whether a click on the board under the pointer would do something (`cursor.rs`).
 fn sense(
     under: Res<Under>,
     spots: Query<(&Spot, Has<PieceAt>, Has<BadgeAt>)>,
     (watch, room): (Res<WatchStatus>, Res<TestRoom>),
-    mut table: ResMut<TableFeel>,
+    mut takes: ResMut<Takes>,
 ) {
     if !room.is_open(watch.id()) || under.ui {
         return;
@@ -901,12 +901,9 @@ fn sense(
     let Some((_, piece, badge)) = under.chain.iter().find_map(|e| spots.get(*e).ok()) else {
         return;
     };
-    let feel = match room.tool {
-        Tool::Choose if piece => Feel::Grab,
-        Tool::TakeOff if !piece && !badge => Feel::Open,
-        _ => Feel::Point,
-    };
-    table.set_if_neq(TableFeel(feel));
+    // There may be nothing there to take off.
+    let nothing = matches!(room.tool, Tool::TakeOff) && !piece && !badge;
+    takes.set_if_neq(Takes(!nothing));
 }
 
 /// Every position of the board is one to go to with a controller's pad.

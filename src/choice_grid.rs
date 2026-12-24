@@ -5,8 +5,8 @@
 //! (`seat_markers::Marker`), carried there from the marker in front of the seat; a box out of
 //! the game is covered; the box left on a line is rimmed. A click on a box makes the look's
 //! choice for it (the look's `choice`, the line's id, `-`, the box's id). A box that may be
-//! crossed is lit while the pointer is over it (all of them, with the legal moves lit), and the
-//! pointer's hand points at it. The pointer over a box, or a line's head, shows a card of
+//! crossed is lit while the pointer is over it (all of them, with the legal moves lit).
+//! The pointer over a box, or a line's head, shows a card of
 //! words beside it: what the line decides and what that box means, as the view says
 //! (`label`, `hint`), so a picture need not be guessed at.
 //!
@@ -23,7 +23,7 @@ use serde_json::Value;
 use crate::appearance::{Appearances, GridLook};
 use crate::board::{BoardWood, CellShape, ShowLegalMoves};
 use crate::card_table::CLOTH;
-use crate::cursor::{Feel, Locate, Located, Sense, TableFeel, Under, asked};
+use crate::cursor::{Locate, Located, Sense, Takes, Under, asked};
 use crate::hand::{Carry, Hands, Rest, Route};
 use crate::highlight::{Lit, Outline};
 use crate::look::{self, MaterialSpec};
@@ -42,7 +42,7 @@ impl Plugin for ChoiceGridPlugin {
             .init_resource::<BoardWood>()
             .init_resource::<ShowLegalMoves>()
             .init_resource::<Under>()
-            .init_resource::<TableFeel>()
+            .init_resource::<Takes>()
             .init_resource::<Saying>()
             .add_observer(on_click)
             .add_systems(
@@ -602,22 +602,17 @@ fn on_click(
     }
 }
 
-/// Says that a click on a box that may be crossed chooses it: the hand points (`cursor.rs`).
+/// Says that a click on a box that may be crossed does something (`cursor.rs`): it chooses it.
 fn sense(
     under: Res<Under>,
     tiles: Query<&Pick, With<Tile>>,
     watch: Res<WatchStatus>,
-    mut table: ResMut<TableFeel>,
+    mut takes: ResMut<Takes>,
 ) {
     let Some(pick) = under.chain.iter().find_map(|e| tiles.get(*e).ok()) else {
         return;
     };
-    let feel = if legal(&watch).contains(&pick.0) {
-        Feel::Point
-    } else {
-        Feel::Open
-    };
-    table.set_if_neq(TableFeel(feel));
+    takes.set_if_neq(Takes(legal(&watch).contains(&pick.0)));
 }
 
 /// Says where the boxes are that may be crossed (`cursor::Locate`).
@@ -1014,18 +1009,18 @@ mod tests {
                 chain: vec![at],
                 ui: false,
             };
-            *app.world_mut().resource_mut::<TableFeel>() = TableFeel::default();
+            *app.world_mut().resource_mut::<Takes>() = Takes::default();
             app.update();
             app.update();
         };
         point(&mut app, may);
         assert!(app.world().get::<Lit>(may).is_some());
-        assert_eq!(app.world().resource::<TableFeel>().0, Feel::Point);
-        // One that may not be crossed is neither lit nor pointed at, and the other goes out.
+        assert!(app.world().resource::<Takes>().0);
+        // One that may not be crossed is not lit, and a click there does nothing; the other goes out.
         point(&mut app, may_not);
         assert!(app.world().get::<Lit>(may_not).is_none());
         assert!(app.world().get::<Lit>(may).is_none());
-        assert_eq!(app.world().resource::<TableFeel>().0, Feel::Open);
+        assert!(!app.world().resource::<Takes>().0);
         // Every tile is found by the pointer, the lines' heads too: each has words to show.
         let world = app.world_mut();
         assert_eq!(world.query::<&Head>().iter(world).count(), 2);

@@ -511,7 +511,7 @@ The first hand-made look, Hex's, and the pipeline that makes it, so that more ca
 - Lighting the legal moves is off by default (at the start of most games every position is one,
   and the whole board lit up); *Legal moves* or L turns it on (`toggles.rs`). The see-through
   stone under the pointer still shows where a click would play. **Anything in hand is lifted
-  over where it came from and bobs there, and the pointer stays a hand; a see-through copy
+  over where it came from and bobs there, and the pointer stays as it is; a see-through copy
   shows where a click would put it. Something follows the pointer only while the button is
   held down on it** (a drag), in every game alike (2026-11-27, #97). Once a
   piece is picked up, the places it may go are lit whatever the setting, as a chess program
@@ -540,7 +540,7 @@ The first hand-made look, Hex's, and the pipeline that makes it, so that more ca
   works as it did, and nothing chooses between the two. A press becomes a drag only when the
   pointer leaves the pressed piece's own space with the button down, with no count of pixels,
   so a headset's ray drags as the mouse does; the piece is then picked up, if a click had not
-  done it, and held under the pointer (`hand::Held`, the pointer's hand hidden), its targets
+  done it, and held under the pointer (`hand::Held`, the pointer itself hidden), its targets
   lit. Let go over a space it goes to, it is the click there, by the same code
   (`play::click_at`): the same see-through preview and the same confirming click, Enter or
   *Play* (a game that plays on a click plays on the drop); it is carried from under the
@@ -905,7 +905,7 @@ The first hand-made look, Hex's, and the pipeline that makes it, so that more ca
   environment in no file, chosen for the run and never kept); the camera frames them from in
   front and may come to 2 cm (`camera::Closest`), with `--view` measured from their middle. An
   unknown name stops the run before a window opens, with the names there are. In a script's
-  run the pointer's hand is not drawn (`cursor::NoHand`).
+  run the pointer is not drawn (`cursor::NoPointer`).
 - Cost: 3 MB of models. A chessman is 3,700 to 6,500 triangles, a checker 5,000, a die 2,900,
   a disc 3,000 (3,900 the large one) and a ring 4,600;
   a board full of them (Fist's thirty) is over 100,000, and held the display's 60 frames a
@@ -965,15 +965,12 @@ The first hand-made look, Hex's, and the pipeline that makes it, so that more ca
   faint white over the dark panels shows much lighter, and a nearly opaque panel much more
   see-through, than the same colors on the web page. The new parts use opaque colors.
 - The pointer is the client's own (`cursor.rs`), never the system's cursor, which some
-  platforms showed again now and then while it was meant to be hidden under a piece in hand: a
-  small glove of capsules, drawn by a camera of its own into an image shown at the pointer, over
-  every panel. It is open over nothing, relaxed palm down over what a click picks up (a piece
-  to move, a bowl, a seat's supply, a stock's tile, a card to lift), and points over what a
-  click chooses (a lit position, a pile a card may go on, a button). It is hidden while what
-  the move aims is held in its place, as the system's arrow was. The table says what a click
-  would do (`play::feel`, `card_table`'s `feel`), from the server's legal selections, as a
-  click would. A drawn pointer trails the system's by a frame; the hand is not drawn in a
-  headset, whose pointers are rays.
+  platforms showed again now and then while it was meant to be hidden under a piece in hand. It is
+  an arrowhead of brushed metal (decision 38), over every panel, its tip the hot spot. It is
+  hidden while what a drag holds is in its place. A drawn pointer trails the system's by a frame;
+  it is not drawn in a headset, whose pointers are rays. The table says whether a click would do
+  something (`play::click_takes`, and `card_table`'s), from the server's legal selections, as a
+  click would: the free camera and a controller's ring go by it.
 
 ### The login screen
 
@@ -1182,7 +1179,7 @@ that declares a patience plays the same way.
 - A card's face is the usual deck's (`props::standard_face`, by its suit's symbol and rank);
   one this client may not see lies face down. The waste fans its top three.
 - **Click and swap**: a click on a card a move starts with lifts it and the cards on it. They
-  hover over their pile, bobbing, and the pointer stays a hand. Each pile they may go on glows;
+  hover over their pile, bobbing, and the pointer stays as it is. Each pile they may go on glows;
   the one under the pointer shows them see-through where they would land. A click there puts
   them down and plays the move. A click on the pile they came from, on the bare cloth, a
   right-click or Backspace puts them back; a click on another card that moves takes it instead. A card sent
@@ -1192,7 +1189,7 @@ that declares a patience plays the same way.
 - **Or dragged** (2026-11-27, #100), by the board's mechanism (`drag.rs`, a `CardPress`
   recorded by `card_table.rs`): a press on a card, the pointer leaving it with the button
   down, lifts what a click there would and carries it under the pointer, held near its edge so
-  what it is aimed at stays in sight (`hand::Held`, the pointer's hand hidden); the piles it may
+  what it is aimed at stays in sight (`hand::Held`, the pointer itself hidden); the piles it may
   go on glow, and the one under the pointer shows it see-through, as for a click. Let go over a
   pile a click would put it on, it is that click, and the move plays at once (a patience plays
   on a click: the one place a drop sends a move). Let go anywhere else (its own pile, a pile it
@@ -1508,7 +1505,7 @@ look of its own:
 - **A click on a card of the hand plays it** (`[cards] play`: the look's choice, then the
   card's kind; the game says whether that plays, discards or passes it). The cards that may be
   played stand a little out of the fan while not all may be, and the one under the pointer
-  further; the pointer's hand points at one.
+  further.
 - **The words of a piece** (#201; `piece_words.rs`): with the pointer resting half a second on a
   piece on the board or in the player's own supply, the card of words the board of choices has
   (moved to `words_card.rs`) says what the server calls the piece, how many stand there, its rules
@@ -1550,8 +1547,7 @@ look of its own:
     down, was kept. An event's state now says the moves played after it (from its `ply` and
     `ends_impulse`), and the table follows the socket's count of selections apart
     (`Table::seq`). A turn is no longer asked again halfway through a move of its own.
-  - A box of the grid that may be crossed is lit while the pointer is over it, and the
-    pointer's hand points at it. The pointer over a box, or a line's head, shows a card of
+  - A box of the grid that may be crossed is lit while the pointer is over it. The pointer over a box, or a line's head, shows a card of
     words beside it: what the line decides, and what that box would make the rule, as the
     view says (`label`, `hint`), so no picture has to be guessed at.
   - A marker may have several parts in its seat's color (`seat_parts`: its plinth, its eyes).
@@ -2879,8 +2875,8 @@ round, and on to the end through the API. Nothing here knows any game.
   keyed to the move they are of.
 - **A hit assigned to a kind of piece where it stands** (a selection that names a piece and
   its `from`, and no position of its own: one gesture of that kind left) makes those pieces
-  glow as ones being moved do, and a click on one makes it (`picks::named_from`); the hand
-  points over them (`play::sense`, `PieceAim`).
+  glow as ones being moved do, and a click on one makes it (`picks::named_from`;
+  `play::sense`, `PieceAim`).
 - **A spread keeps clear of the game's panel**: in a window, what darkens it stands to the
   panel's right and above the bottom line (`spread::padding`), and the action panel is hidden
   while it shows (`Open::darkens`), so *Look at the table first* is not over the same choices
@@ -4636,3 +4632,11 @@ Proposed 2026-12-20, for the maintainer to settle (issue #132, and a build after
     through a few gaps. It is laid over the picture rather than in place of it, as the blocks and a breach
     are cut out of that. The worlds are the look's to say, by where they lie on the board, as only the look
     knows where its gaps are.
+
+38. **The pointer is one arrowhead, whatever it is over** (`cursor.rs`, 2026-12-24, the maintainer's
+    design). It was a small glove that opened, pointed or reached by what a click would do, and an I-beam
+    over a field: a pointer that kept changing drew the eye from the table. What it told is told where it
+    is: a button lights under the pointer, and the legal moves can be lit (L).
+    Every game has the same one, and a look cannot give another. It is a picture made by
+    the pipeline from a model (`assets-src/sculta/pointer.sculta`), not a model drawn at each frame: it
+    never moves but as a whole, and the glove had a camera, a light and 36 meshes of its own.

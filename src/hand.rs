@@ -1,8 +1,8 @@
 //! What the player holds while a move is built: anything in hand, lifted over where it came
-//! from (its space, its bowl, its place in the stock) and bobbing gently, the pointer staying a
-//! hand; a piece put down where it was moved, carried there over the board and lowered onto it,
+//! from (its space, its bowl, its place in the stock) and bobbing gently, the pointer staying as
+//! it is; a piece put down where it was moved, carried there over the board and lowered onto it,
 //! quickly but plainly, before the move is sent. Nothing a click picks up follows the pointer:
-//! something held under it (`Held`, the pointer's hand in `cursor.rs` hidden while it takes its
+//! something held under it (`Held`, the pointer of `cursor.rs` hidden while it takes its
 //! place) is only for what a drag holds while the button is down.
 //!
 //! The board (`board.rs`) says which piece is held or put where; this moves them there smoothly,

@@ -467,8 +467,8 @@ type CameraToLight = (
 #[cfg_attr(not(feature = "vr"), allow(dead_code))]
 pub struct Headset;
 
-/// A 3D camera that draws something of its own apart from the table (the pointer's hand,
-/// `cursor.rs`): it gets none of the environment's light, nor its effects.
+/// A 3D camera that draws something of its own apart from the table (what is spread over the
+/// window, `spread.rs`; a card's picture, `card_pictures.rs`): it gets none of the environment's light, nor its effects.
 #[derive(Component)]
 pub struct Apart;
 

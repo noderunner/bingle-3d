@@ -1101,27 +1101,27 @@ A game's own rules and its players' words keep their terms.
   78). A piece that goes onto a badge's piece where it stands, or steps off it
   (`LegalSelection::stays`), is drawn so at once, solid, by the preview's badges
   (`Marks::during`). **Anything in hand is lifted
-  over where it came from and bobs there, and the pointer stays a hand; a click never puts
+  over where it came from and bobs there, and the pointer stays as it is; a click never puts
   anything under the pointer** (plan, 2026-11-27): what a move aims (Amazons' arrow) is only
   shown see-through where it would land. `src/hand.rs` moves them every frame (a piece held
   bobs; one put down goes across, then is lowered: `travel`); `hand::Held`, something under the
-  pointer in place of the pointer's hand, waiting over the board's edge where the pointer is
+  pointer in place of the pointer itself, waiting over the board's edge where the pointer is
   beyond it (`hand::within`, `BoardEdge`), is what a drag holds (`board::hold_dragged`: the
   piece in hand, out of picking's way while it is held). Where every click
   places one stone (Go, Hex, Othello: `Turn::auto_hand`), the stone waits over its bowl by
   itself and is carried from there to where it is placed; with no bowl, nothing is held. The pointer's place is read
   from a board's `Spot`s and from anything marked `hand::Surface` (a card, the cloth).
 - `src/cursor.rs`: the pointer, which is the client's own: the system's cursor is never shown
-  over the window. A small glove of capsules (`pose`, `bones`: no Bevy systems), drawn by a
-  camera of its own (`scene::Apart`, so it gets none of the table's light) into an image shown
-  at the pointer over every panel: open over nothing, palm down to pick up over what a click
-  picks up, pointing over what a click chooses (a button, here); over a field that takes typing
-  it gives way to a text cursor, an I-beam of nodes (`beam_parts`). What a click on the table
-  would do is the table's to say: a system in `cursor::Sense` reads `Under` and writes
-  `TableFeel` (`play::feel` for the board, `card_table`'s `feel` for cards), deciding as its
-  click would. Hidden while anything is held under the pointer (`hand::Held`: only what a drag holds), but over the interface (never
-  by whether the pointer is on the board, which flickers from cell to cell), and not added in a
-  headset.
+  over the window. An arrowhead of brushed metal, a picture the pipeline makes
+  (`assets-src/blender/pointer.py`, its shape Sculta's), shown at the pointer over every panel with
+  its tip the hot spot (`HOT`, tested against the picture). **It is the same whatever it is over
+  and in every game** (plan, decision 38): it does not change with what a click would do, not even
+  over a field that takes typing, and a look has no say in it. Whether a click on the table would
+  do something is still the table's to say, for the free camera and a controller's ring: a system
+  in `cursor::Sense` reads `Under` and writes `Takes` (`play::click_takes` for the board,
+  `card_table`'s for cards), deciding as its click would. Hidden while anything is held under the
+  pointer (`hand::Held`: only what a drag holds), but over the interface (never by whether the
+  pointer is on the board, which flickers from cell to cell), and not added in a headset.
 - `src/patience.rs`: a patience (Bingle's ADR 0122), which any game may declare
   (`patience::plays`: it has cards and actions of the kind `patience`): the vocabulary's piles
   by their zones (`t1`…, `f1`…, `c1`…, `stock`, `waste`, `done`), its gestures (`from-t3-2`,
@@ -1167,7 +1167,7 @@ A game's own rules and its players' words keep their terms.
   rack's pins) are chosen in any order, kept by the client (`Together`) and hover; the piles
   that would play exactly them (the balls) glow, and a click there sends the move's gestures
   in the server's order (`throw`, `Turn::enter_all`). In a patience, a click on a card a move starts with lifts it and
-  those on it: they hover over their pile, the pointer staying a hand (an anchor they would
+  those on it: they hover over their pile, the pointer staying as it is (an anchor they would
   follow under the pointer is `hand::Held` only for a drag); the piles they may go on glow, the one under the
   pointer shows them see-through where they would land, and a click there plays the move at
   once (`Turn::clicks_only`). Or they are dragged, by `drag.rs`'s mechanism: a press on a
@@ -1189,8 +1189,8 @@ A game's own rules and its players' words keep their terms.
   has `[grid]`: a board of wood on the table, a tile for each box with the look's picture for
   it; a click on a box makes its choice, a box a seat crossed has that seat's small marker on
   it (carried there from the seat's own), a box out of the game is covered, the one left on a
-  line is rimmed. A box that may be crossed is lit while the pointer is over it and the hand
-  points at it (`light`, `sense`); the pointer over a box or a line's head shows the card of
+  line is rimmed. A box that may be crossed is lit while the pointer is over it
+  (`light`); the pointer over a box or a line's head shows the card of
   words, what the view says it means (`explain`: its `label` and `hint`). `read`,
   `places` and `words` have no Bevy in them.
 - `src/words_card.rs`: the card of words beside the pointer, one for whoever knows what the pointer
@@ -1581,7 +1581,7 @@ A game's own rules and its players' words keep their terms.
   and what has no such event is asked for where it is done (`camera::Steer`, `FreeCamera`,
   `EscapeMenu`). Nothing else reads a gamepad. **`Plays` is what the player has in hand**, the
   controller or the mouse and keys, whichever was used last (`whose`; `Sent` tells the client's own
-  events, and their echo from the window, from the player's): with the controller the hand is
+  events, and their echo from the window, from the player's): with the controller the pointer is
   hidden (`cursor.rs`) and a ring marks what is chosen (`gamepad/mark.rs`), or, of a map's area,
   its whole border (`gamepad/border.rs`, `border.wesl`: dashes of light running round each of its
   parts on a dark seat, and a curtain on its edge; a new light on a map must not look so). `Pad` listens to one

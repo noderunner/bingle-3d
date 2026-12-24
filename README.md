@@ -110,7 +110,7 @@ picked up with a click and hovers over its space, the places it may go lit; a cl
 carries it there and sets it down (in Amazons a see-through arrow then shows where a click
 shoots). In a game where each turn is one stone placed (Go, Hex and the like), a stone waits
 over your bowl, and a click carries it where you play. Whatever you take up waits over where
-it came from, and the pointer stays a hand. Picking up,
+it came from, and the pointer stays as it is. Picking up,
 setting down and playing each make a sound, in every game, and a crowd cheers when
 you win and groans when you lose (none with `--no-audio-devices`); so do a piece taken off the
 board, each of a battle's dice as it lands, and a piece rising out of a portal, softly, and a
