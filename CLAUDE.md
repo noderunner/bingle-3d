@@ -1378,8 +1378,11 @@ A game's own rules and its players' words keep their terms.
   `Kit::top`'s to say** (`Kit::raised`; to other modules `board::Heights`, on the board's root), never
   the board's `surface` alone: a piece, a portal, a scene, a die or an arc that is put somewhere is put
   on that. An area's own entity is at its height, so what is laid under it (its light, the last move's
-  line) is with it, and has walls (`walled`), so a click on its side is a click on it. The ground a breach breaks
-  is cut to the area it is in (`breach::ground`'s `edge`). `skin`, `dressed`, `sides` and
+  line) is with it, and has walls (`walled`), so a click on its side is a click on it. What covers an area
+  whole, its ice or its pit, lies on its `crown`, the flat top within the lip. An area round another has a
+  slit in its outline, which is closed first (`mended`): no lip and no cliff down it. A height for an area
+  the game has no position for raises nothing. The ground a breach breaks
+  is cut to the area it is in (`breach::ground`'s `edge`). `skin`, `dressed`, `sides`, `crown` and
   `walled` have no Bevy systems in them.
 - `src/plot.rs`: the ground a scene a piece awakens in (`sea::Rising`) may change: **the area it awakens
   in, and nothing of the board beside it**, whichever scene. `Plots::of` measures it once, as the scene

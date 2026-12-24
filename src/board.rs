@@ -4598,12 +4598,14 @@ fn covered(points: &[Vec2]) -> Option<Rect> {
 
 /// The blocks of a picture's areas that have a height of their own, from `base`, where the picture lies:
 /// each with its top and its sides under it (`relief.rs`), and on that top what is printed there of the
-/// picture and of each layer over it.
+/// picture and of each layer over it. One of an area the game has no position for (`layout`) is not
+/// there: the picture lies as it is.
 fn raise_areas(
     commands: &mut Commands,
     tools: &mut Tools,
     root: Entity,
     areas: &AreasLook,
+    layout: &Layout,
     base: f32,
 ) {
     let Some(relief) = &areas.relief else {
@@ -4624,7 +4626,8 @@ fn raise_areas(
             Some((label, tools.material(&spec), on, lift))
         })
         .collect();
-    for (id, height) in &relief.heights {
+    let there = |id: &str| layout.centres.contains_key(id);
+    for (id, height) in relief.heights.iter().filter(|(id, _)| there(id)) {
         let outline = areas.at.get(id).into_iter().flat_map(|a| &a.outline);
         let polygons: Vec<Vec<Vec2>> = outline
             .map(|p| canvas.outline(p))
@@ -5059,7 +5062,7 @@ fn build_board(
                 ));
             }
             // Those that stand higher, each a block cut out of the picture (`relief.rs`).
-            raise_areas(commands, tools, root, areas, BOARD_HEIGHT - sunk);
+            raise_areas(commands, tools, root, areas, layout, BOARD_HEIGHT - sunk);
             // Each position's area a click lands on anywhere inside its outline, and nowhere
             // else: unseen over the picture, or a thin plate of its own where the look says. A
             // polygon each, so each is lit along its own outline (`highlight.rs`), all of an
@@ -14256,6 +14259,62 @@ wood = "contrast"
             assert!(sheets(&mut map).is_empty());
         }
 
+        /// The ice over an area that stands higher, and the pit in one, lie on its flat top, within the
+        /// lip round it and as high as it is; over one that lies in the picture, on the whole of it.
+        #[test]
+        fn ice_and_a_pit_lie_on_the_flat_top_of_an_area_that_stands_higher() {
+            use bevy::mesh::VertexAttributeValues;
+            const HIGH: f32 = 0.012;
+            for (kind, name) in [("ice", "Ice hook"), ("pit", "Pit hook")] {
+                let across = |heights: &str| {
+                    let mut map = app();
+                    crate::ice::draw_in_test(&mut map);
+                    crate::pit::draw_in_test(&mut map);
+                    let look = Appearance::parse(&areas::MADE_UP.replace(
+                        "[board.areas.at.hook]",
+                        &format!(
+                            "[board.areas.{kind}]\nbadge = \"gone\"\n\n\
+                             [board.areas.relief]\nsides = \"slate\"\nheights = {{ {heights} }}\n\n\
+                             [board.areas.at.hook]"
+                        ),
+                    ))
+                    .unwrap();
+                    assert!(look.problems().is_empty(), "{:?}", look.problems());
+                    map.insert_resource(Appearances(vec![look]));
+                    let mut table = map_table(&["hook", "isles"], &[]);
+                    table.state.state.ext =
+                        serde_json::json!({"view": {"badges": {"hook": ["gone"]}}});
+                    map.world_mut().resource_mut::<WatchStatus>().table = Some(table);
+                    map.update();
+                    map.update();
+                    let mut q = map.world_mut().query::<(&Name, &Mesh3d, &ChildOf)>();
+                    let (mesh, on) = (q.iter(map.world()))
+                        .find(|(n, ..)| n.as_str() == name)
+                        .map(|(_, mesh, on)| (mesh.0.clone(), on.parent()))
+                        .unwrap();
+                    let area = map.world().get::<Transform>(on).unwrap().translation.y;
+                    let mesh = map.world().resource::<Assets<Mesh>>().get(&mesh).unwrap();
+                    let Some(VertexAttributeValues::Float32x3(at)) =
+                        mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+                    else {
+                        panic!("no positions")
+                    };
+                    let xs = || at.iter().map(|p| p[0]);
+                    let wide = xs().fold(f32::MIN, f32::max) - xs().fold(f32::MAX, f32::min);
+                    (wide, area)
+                };
+                let (flat, low) = across("isles = 0.006");
+                let (raised, high) = across(&format!("hook = {HIGH}"));
+                assert!((flat - 0.4).abs() < 1e-5, "{kind}: {flat}");
+                let lip = crate::relief::lip(HIGH);
+                assert!(
+                    lip > 0.0 && (raised - (0.4 - 2.0 * lip)).abs() < 1e-5,
+                    "{kind}: {raised}"
+                );
+                assert!((high - low - HIGH).abs() < 1e-6, "{kind}: {low} and {high}");
+            }
+        }
+
         /// An area the view marks burnt away has a pit in each of its polygons: open and cooled
         /// on the board as it is built, opening from its middle once a move burns it, heard then,
         /// lighting what is near; and closed again, its sheet gone, where the mark is taken back.
@@ -20545,7 +20604,7 @@ tint = [0.7, 0.6, 0.4]
                     "[board.areas.at.hook]",
                     &format!(
                         "[[board.areas.layers]]\nmaterial = \"words\"\nlabel = \"Words\"\n\n\
-                         [board.areas.relief]\nsides = \"slate\"\nheights = {{ hook = {HIGH} }}\n\n\
+                         [board.areas.relief]\nsides = \"slate\"\nheights = {{ hook = {HIGH}, nowhere = 0.02 }}\n\n\
                          [board.areas.at.hook]"
                     ),
                 ) + "\n[materials.words]\nalbedo = \"textures/cards/back_albedo.jpg\"\nopacity = 1.0\n"),
@@ -20580,7 +20639,8 @@ tint = [0.7, 0.6, 0.4]
             let mut heights = app.world_mut().query::<(&Heights, &Footing)>();
             let (heights, _) = heights.single(app.world()).unwrap();
             assert!((heights.of("hook") - HIGH).abs() < 1e-7 && heights.of("isles") == 0.0);
-            // One block, with its sides, its top and the words on it, which hide with the rest.
+            // One block, with its sides, its top and the words on it, which hide with the rest; and none
+            // of the area that this game has no position for.
             let mut named = app.world_mut().query::<(&Name, &Transform, &Children)>();
             let blocks: Vec<_> = (named.iter(app.world()))
                 .filter(|(name, ..)| name.starts_with("Block of "))
