@@ -21,10 +21,10 @@ use rustls::ClientConfig;
 
 use super::api::HistoryEntry;
 use super::api::{
-    self, BotInfo, BotMatchRequest, BotMatchResponse, Compatibility, CreateGameRequest,
-    CreateGameResponse, ErrorBody, Game, GameDef, GameInfo, GameSeat, GameState, GuestKey, Index,
-    JoinRequest, JoinResponse, MoveRequest, MoveResponse, OpenGame, OpenGames, OwnGame, OwnGames,
-    PlayerRequest, Selections,
+    self, ArrangeRequest, Arranged, BotInfo, BotMatchRequest, BotMatchResponse, Compatibility,
+    CreateGameRequest, CreateGameResponse, ErrorBody, Game, GameDef, GameInfo, GameSeat, GameState,
+    GuestKey, Index, JoinRequest, JoinResponse, MoveRequest, MoveResponse, OpenGame, OpenGames,
+    OwnGame, OwnGames, PlayerRequest, Selections,
 };
 use super::api::{AddBotRequest, AddBotResult, GameStatus, SeatRequest};
 use super::api::{CLIENT, ClientBuilds, ClientFile, ClientIndex, ClientSignIn};
@@ -44,7 +44,7 @@ use super::api::{VoicePeer, VoicePeers, VoiceRequest, VoiceSignalRequest};
 use super::server_url::{Scheme, ServerUrl, query_value};
 use super::socket::{self, Role, Socket};
 use super::tls::{Fingerprint, TlsConnector, Trust};
-use super::{FriendCall, GameQuery, GameSettings, GameSetup, LobbyCall, TimeControl};
+use super::{FriendCall, GameQuery, GameSettings, GameSetup, LobbyCall, RoomStart, TimeControl};
 use crate::codex::Codex;
 use crate::config::Store;
 use crate::moves::MoveRecord;
@@ -1530,6 +1530,51 @@ impl Session {
         Ok((opened, socket))
     }
 
+    /// Lays a position by hand, or changes one (`POST …/arrange`, API 1.52): the server keeps none.
+    pub fn arrange(
+        &mut self,
+        game_def_id: &str,
+        body: &ArrangeRequest,
+    ) -> Result<Arranged, Problem> {
+        let url = self.url.clone().map_err(Problem::BadAddress)?;
+        let path = format!("/api/game-defs/{}/arrange", query_value(game_def_id));
+        let body = serde_json::to_value(body).expect("a change of a position is JSON");
+        self.as_me(&url, "POST", &path, Some(&body))
+    }
+
+    /// Opens a test room (`test_room.rs`), the `watch`th watch of this run: the position it starts
+    /// with, as a table shows a game's. Nobody sits at it, and it is nobody's turn.
+    pub fn open_test_room(
+        &mut self,
+        start: &RoomStart,
+        watch: u64,
+    ) -> Result<(Opened, Arranged), Problem> {
+        let laid = self.arrange(
+            &start.game_def_id,
+            &ArrangeRequest {
+                options: start.options.clone(),
+                position: start.position.clone(),
+                seat: start.seat,
+                ..Default::default()
+            },
+        )?;
+        let url = self.url.clone().map_err(Problem::BadAddress)?;
+        let opened = Opened {
+            room_code: test_room_code(watch),
+            info: self.game_info(&url, &laid.game_def_id)?,
+            game: Game {
+                game_def_id: laid.game_def_id.clone(),
+                status: "active".into(),
+                ..Default::default()
+            },
+            state: crate::test_room::at_rest(laid.state.clone()),
+            // For a game started from what is laid there.
+            bots: self.bots(&url)?,
+            factions: Default::default(),
+        };
+        Ok((opened, laid))
+    }
+
     /// Where a game stands now: as everybody sees it, or, with `viewer`, as the player of that
     /// name does (the seat's own hand, in a game that keeps secrets; anybody who does not hold
     /// that seat gets the public view).
@@ -2016,6 +2061,8 @@ pub fn new_game_request(settings: &GameSettings, player_name: &str) -> CreateGam
         real_time: settings.real_time,
         schedule: settings.schedule.clone(),
         options: settings.options.clone(),
+        start_state: settings.start_state.clone(),
+        start_seat: settings.start_seat,
         seat_bots: settings
             .bots
             .iter()
@@ -2131,6 +2178,17 @@ pub fn valid_room_code(code: &str) -> bool {
     !code.is_empty() && code.len() <= 32 && code.bytes().all(|b| b.is_ascii_alphanumeric())
 }
 
+/// What a test room's table is called in place of a room's code: another for each opened, and one
+/// no game has (`valid_room_code`).
+pub fn test_room_code(watch: u64) -> String {
+    format!("test room {watch}")
+}
+
+/// Whether a table's room is a test room, and no game's.
+pub fn is_test_room(room_code: &str) -> bool {
+    room_code.starts_with("test room ")
+}
+
 fn is_unreachable(e: &std::io::Error) -> bool {
     use std::io::ErrorKind::*;
     matches!(
@@ -2178,6 +2236,8 @@ pub(crate) mod tests {
     use std::io::{BufRead, BufReader, Read, Write};
     use std::net::TcpListener;
     use std::sync::Mutex;
+
+    use serde_json::json;
 
     #[derive(Debug, Clone)]
     pub(crate) struct Seen {
@@ -2243,6 +2303,44 @@ pub(crate) mod tests {
         (addr, seen)
     }
 
+    /// A test room is a position the server lays and keeps nothing of: no game, and no socket.
+    #[test]
+    fn a_test_room_opens_with_the_position_laid_and_the_game_it_is_of() {
+        let (addr, seen) = serve(Box::new(|req: &Seen| {
+            let body = match (req.method.as_str(), req.path.as_str()) {
+                ("POST", "/api/guest") => json!({"key": "bgg_new"}),
+                ("POST", "/api/game-defs/g/arrange") => json!({
+                    "game_def_id": "g~x", "position": {"whole": 1}, "seat": 2, "kit": {},
+                    "state": {"cells": {"mill": [{"piece": "rider", "color": "red"}]}},
+                }),
+                ("GET", "/api/game-defs/g~x") => json!({
+                    "id": "g~x", "name": "A game", "seats": [],
+                    "board": {"kind": "explicit", "positions": []},
+                }),
+                ("GET", "/api/bots") => json!([{"id": "mcts", "label": "MCTS"}]),
+                other => return (404, format!("{{\"error\": \"{other:?}\"}}")),
+            };
+            (200, body.to_string())
+        }));
+        let mut session = session(&addr);
+        let start = RoomStart {
+            game_def_id: "g".into(),
+            options: Some(json!({"layout": "x"})),
+            ..Default::default()
+        };
+        let (opened, laid) = session.open_test_room(&start, 7).unwrap();
+        assert!(is_test_room(&opened.room_code));
+        assert_eq!(opened.info.id, "g~x");
+        assert_eq!(opened.state.state.cells["mill"].len(), 1);
+        assert_eq!((laid.seat, opened.bots.len()), (2, 1));
+        assert!(opened.game.seats.is_empty(), "nobody sits there");
+        let seen = seen.lock().unwrap();
+        let asked = seen.iter().find(|r| r.path.ends_with("/arrange")).unwrap();
+        let asked: serde_json::Value = serde_json::from_str(&asked.body).unwrap();
+        assert_eq!(asked, json!({"options": {"layout": "x"}}));
+        assert!(!is_test_room("AB12CD"));
+    }
+
     #[test]
     fn a_private_game_and_its_tables_are_left_out_of_the_lists() {
         let def = |id: &str, private: bool| GameDef {
@@ -2258,6 +2356,7 @@ pub(crate) mod tests {
             clients: Vec::new(),
             withdrawn: false,
             digest: String::new(),
+            arranges: false,
         };
         let none = HashSet::new();
         let defs = || vec![def("hex", false), def("p", true), def("go", false)];

@@ -10,7 +10,7 @@ use std::time::Instant;
 
 use crate::clock::Timing;
 use crate::moves::{self, MoveRecord, Since};
-use crate::net::api::{BotInfo, Event, Game, GameInfo, GameSeat, GameState, Played};
+use crate::net::api::{BotInfo, Event, Game, GameInfo, GameSeat, GameState, Played, Position};
 use crate::net::session::{Factions, Opened};
 use crate::stages::{Stage, Staged};
 
@@ -174,6 +174,32 @@ impl Table {
             staged: None,
             stage: 0,
         }
+    }
+
+    /// Whether it is a test room's (`test_room.rs`), and no game's.
+    pub fn test_room(&self) -> bool {
+        crate::net::session::is_test_room(&self.room_code)
+    }
+
+    /// How many selections the table has been told of, or took to have been played.
+    pub fn counted(&self) -> u64 {
+        self.seq.unwrap_or(0).max(self.state.move_seq)
+    }
+
+    /// A position laid by hand (`test_room.rs`) is shown as it is, as one read is, in place of
+    /// whatever is shown or being shown. It counts as a move: what the last one began is over.
+    pub fn lay(&mut self, position: Position) {
+        self.end_again();
+        self.end_stages();
+        let n = self.counted() + 1;
+        self.seq = Some(n);
+        self.state = GameState {
+            move_seq: n,
+            ply: n,
+            ..crate::test_room::at_rest(position)
+        };
+        self.last_move = None;
+        self.played = None;
     }
 
     /// What the table was last told by, if it was told rather than read.
@@ -952,7 +978,7 @@ fn capitalised(s: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::net::api::{Board, GameSeat, PieceOnBoard, Position, SeatDef};
 
@@ -979,7 +1005,7 @@ mod tests {
         }
     }
 
-    fn table(move_seq: u64) -> Table {
+    pub(crate) fn table(move_seq: u64) -> Table {
         Table::new(Opened {
             room_code: "AB12CD".into(),
             info: GameInfo {

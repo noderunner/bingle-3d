@@ -4029,6 +4029,29 @@ Asked for by the maintainer, both seen while playing.
   slab's own edge. What is round the board or over it (the sky, the house, clouds and what falls from them)
   goes on past it, as it is not on the board.
 
+### A test room (2026-12-24)
+
+Asked for by the maintainer: a place for trying battles and animations, and for keeping positions to
+play from (puzzles).
+
+- **No game is being played there.** *Test Room* on the main screen lists the games whose definition the
+  server can lay by hand (`arranges`, API 1.52; the client still talks to older servers, which list none);
+  one chosen, its setup is chosen as for a game, its map and who is in it, and a table opens at its start.
+- **The server lays every change** (`POST /api/game-defs/{id}/arrange`, Bingle's ADR 0187) and keeps nothing:
+  a client that holds no rules cannot say where a piece may stand, what may be counted or how a battle goes.
+  It says what there is to put, to set and to fight, so the panel names no game's things. The position is the
+  client's, whole and unread, with those before it (*Undo*, *Redo*).
+- **What is seen is what a game shows**: a room is watched as a game is, by a table whose room no game has, and
+  what happens in it is told to that table as a game's moves are: a piece put down, a battle's moves one after
+  another at the player's pace, a piece awakening, springing or breaking up through the ground. So nothing is
+  drawn twice, and what is tried there is what players will see.
+- **A panel of plain buttons**, whatever the game's look, as the maintainer asked: pieces, values, battles,
+  animations and what is saved. On the board a click chooses an area, puts there what is in hand or takes it
+  off, and a piece is dragged to where it goes.
+- **A position is a file** of the player's (`positions` beside `config.toml`): the game and its setup, whose
+  turn it is and the position. A game against bots or against oneself starts from it by the ordinary
+  `start_state`, so any server that has the game plays it.
+
 ### After that
 
 - The rest of a game: clocks, undo and take-back requests, draw offers, replay by itself and analysis;

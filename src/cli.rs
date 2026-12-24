@@ -15,6 +15,9 @@ Options:
   --host GAME        start a game, play the first seat and wait for people to join it
   --join ROOM        take an open seat in the game in this room (or watch it, if it
                      has none)
+  --test-room GAME   open the test room of GAME, or (a file) of a position saved from one:
+                     put pieces anywhere, fight battles, play animations; needs a
+                     server that lays positions (API 1.52)
   --new-game GAME    open the form that sets up a new game of GAME
   --sign-in          start on the login screen, even with auto-login on
   --menu PAGE        open the escape menu at PAGE once connected: menu, settings,
@@ -243,6 +246,8 @@ pub enum Watch {
     Host(String),
     /// Take a seat in a game, or watch it.
     Join(String),
+    /// The test room of a game, or of a position kept in a file (`test_room.rs`).
+    TestRoom(String),
 }
 
 impl Options {
@@ -403,11 +408,12 @@ impl Options {
                 }
                 "--screenshot" => opts.screenshot = Some(PathBuf::from(value("a file path")?)),
                 "--server" => opts.server = Some(value("an address")?),
-                "--watch" | "--watch-bots" | "--play-bot" | "--host" | "--join"
+                "--watch" | "--watch-bots" | "--play-bot" | "--host" | "--join" | "--test-room"
                     if opts.watch.is_some() =>
                 {
                     return Err(
-                        "only one of --watch, --watch-bots, --play-bot, --host and --join, once"
+                        "only one of --watch, --watch-bots, --play-bot, --host, --join and --test-room, \
+                         once"
                             .into(),
                     );
                 }
@@ -417,6 +423,9 @@ impl Options {
                 "--host" => opts.watch = Some(Watch::Host(value("a game's id")?)),
                 "--new-game" => opts.new_game = Some(value("a game's id")?),
                 "--join" => opts.watch = Some(Watch::Join(value("a room code")?)),
+                "--test-room" => {
+                    opts.watch = Some(Watch::TestRoom(value("a game's id or a position's file")?));
+                }
                 _ => return Err(format!("unknown option {arg:?}")),
             }
         }
@@ -638,6 +647,11 @@ mod tests {
                 .unwrap_err()
                 .contains("only one")
         );
+        assert_eq!(
+            parse(&["--test-room", "ford.json"]).unwrap().watch,
+            Some(Watch::TestRoom("ford.json".into()))
+        );
+        assert!(parse(&["--test-room", "a", "--join", "B"]).is_err());
         assert_eq!(
             parse(&["--new-game", "hex-7"]).unwrap().new_game,
             Some("hex-7".into())

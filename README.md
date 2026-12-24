@@ -167,6 +167,24 @@ is no chat in a headset yet.
 write. A friend who is away finds it later. What you have not read is counted, as the web page
 does: reading it in one clears it in the other. The latest 200 messages are shown.
 
+*Test Room* on the main screen is a table with no game being played, for the games the server can lay
+by hand (Bingle 1.52's API or later; without it there is no such tab). Choose a game, its map and who is in
+it, then:
+
+- **Pieces**: choose one and click the board to put it there; *Choose and move* drags a piece to another
+  place; *Take off* takes away what is clicked. *Undo* and *Redo* go back and on.
+- **Values**: whose turn it is, and what each seat has.
+- **Battles**: those that could be fought where the pieces stand, played out as in a game, as often as you like.
+- **Animations**: what the piece chosen can be seen doing, one at a time.
+- **Saved**: keep the position under a name, open one kept, or play from it, against bots or with every seat
+  yours. Each is a file in the folder `positions` beside `config.toml`, to copy or send. A position left without
+  saving it can be gone back to from *Test Room* until the client is closed.
+
+```sh
+cargo run -- --test-room hex-11            # a test room for this game, as it starts
+cargo run -- --test-room ford.json         # and one at a position that was saved
+```
+
 *History* on the game's panel, or H, lists the game's moves on the right, in place of the chat. A
 move chosen is shown on the table as the position after it, which the panel says is *not the game
 now*; *Earlier*, *Later* and *Now* (Page Up, Page Down, End; Esc also returns) go through them.

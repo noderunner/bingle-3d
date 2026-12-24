@@ -272,6 +272,13 @@ pub enum Request {
     /// Start watching, in place of any game watched before. `watch` numbers the attempt, so
     /// that what arrives for an earlier one is recognised and dropped.
     Watch { target: Target, watch: u64 },
+    /// Change the position of the test room watched. `asked` numbers the changes asked for.
+    Arrange {
+        watch: u64,
+        asked: u64,
+        game_def_id: String,
+        body: Box<api::ArrangeRequest>,
+    },
     /// Read the watched game's state again (a move was missed).
     Reload { watch: u64 },
     /// Read the watched game's moves (`GET …/moves`: the others' since the player's last are
@@ -513,6 +520,9 @@ pub struct GameSettings {
     pub options: Option<serde_json::Value>,
     /// Of a table of bots: the pause between moves, in milliseconds.
     pub delay_ms: Option<u32>,
+    /// The position it starts from, where not the game's own start, and whose turn it is there.
+    pub start_state: Option<serde_json::Value>,
+    pub start_seat: Option<u32>,
 }
 
 /// What setting up a game needs from the server.
@@ -584,6 +594,19 @@ pub enum Target {
     Join(String),
     /// A game already being played.
     Room(String),
+    /// No game: a position laid by hand (`test_room.rs`).
+    TestRoom(Box<RoomStart>),
+}
+
+/// What a test room opens with.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RoomStart {
+    pub game_def_id: String,
+    /// The game's own setup choices, with its own id.
+    pub options: Option<serde_json::Value>,
+    /// A position kept, and the seat whose turn it is there; the game's own start without one.
+    pub position: Option<serde_json::Value>,
+    pub seat: Option<u32>,
 }
 
 enum Reply {
@@ -598,6 +621,14 @@ enum Reply {
     Opened {
         watch: u64,
         opened: Box<Opened>,
+        /// Of a test room: the position it opens with, as the server laid it.
+        laid: Option<Box<api::Arranged>>,
+    },
+    /// The test room's position, changed.
+    Arranged {
+        watch: u64,
+        asked: u64,
+        result: Result<Box<api::Arranged>, Problem>,
     },
     Event {
         watch: u64,
@@ -1340,6 +1371,17 @@ fn handle(
                 old.socket.close();
             }
             let opened = match target {
+                // Nothing of it is on the server: there is no socket to read.
+                Target::TestRoom(start) => {
+                    return Some(match session.open_test_room(&start, watch) {
+                        Ok((opened, laid)) => Reply::Opened {
+                            watch,
+                            opened: Box::new(opened),
+                            laid: Some(Box::new(laid)),
+                        },
+                        Err(problem) => Reply::WatchFailed { watch, problem },
+                    });
+                }
                 Target::Room(code) => session.open_game(&code),
                 Target::Bots { game_def_id } => session
                     .start_bot_match(&game_def_id)
@@ -1368,11 +1410,22 @@ fn handle(
                     Reply::Opened {
                         watch,
                         opened: Box::new(opened),
+                        laid: None,
                     }
                 }
                 Err(problem) => Reply::WatchFailed { watch, problem },
             })
         }
+        Request::Arrange {
+            watch,
+            asked,
+            game_def_id,
+            body,
+        } => Some(Reply::Arranged {
+            watch,
+            asked,
+            result: session.arrange(&game_def_id, &body).map(Box::new),
+        }),
         Request::Reload { watch } => {
             let w = watching.as_ref().filter(|w| w.watch == watch)?;
             let (room_code, held) = (w.room_code.clone(), w.held.clone());
@@ -1769,6 +1822,12 @@ impl Paced {
         self.pacer.waiting()
     }
 
+    /// Whatever waits to be shown on this watch is not shown after all: a test room's position was
+    /// changed under it.
+    pub fn forget(&mut self, watch: u64) {
+        self.of(watch).flush(Instant::now());
+    }
+
     /// What the table shows of the move shown last (a battle's parts, a piece carried, the
     /// words its banner says) wants `secs` more, at the player's pace (`Pace::dwell`, which
     /// the caller has reckoned with): the next waits for it, within `pace::MOST_HOLD`.
@@ -1948,6 +2007,18 @@ fn take_event(
     show_events(watch, net, due);
 }
 
+/// Tells a test room's table of something that happens in it (`test_room.rs`), as a game's is told
+/// of a move: at the player's pace, after what waits.
+pub fn tell(
+    watch: &mut ResMut<WatchStatus>,
+    net: &Net,
+    paced: Option<&mut Paced>,
+    pace: Pace,
+    event: Event,
+) {
+    take_event(watch, net, paced, (pace, false), event);
+}
+
 /// Asks for the moves of a table that marks those since the player's last, once.
 fn ask_moves(net: Res<Net>, mut watch: ResMut<WatchStatus>) {
     let id = watch.id;
@@ -2060,12 +2131,14 @@ type Pacing<'w> = (
     Option<Res<'w, ConfirmTurns>>,
 );
 
-/// What stands beside a game: *Show again*, its chat, and looking back.
+/// What stands beside a game: *Show again*, its chat, and looking back; or a test room, which is
+/// none.
 type Beside<'w> = (
     Option<ResMut<'w, again::AgainRun>>,
     Option<ResMut<'w, crate::chat::GameChat>>,
     Option<ResMut<'w, LookBack>>,
     Option<ResMut<'w, crate::reactions::Reactions>>,
+    Option<ResMut<'w, crate::test_room::TestRoom>>,
 );
 
 /// What is said outside a game: the global chat, and with friends.
@@ -2133,7 +2206,7 @@ pub fn poll_network(
     (mut downloads, appearances, mut samples, mut library): Looks,
     mut update: Option<ResMut<crate::update::panel::UpdateState>>,
     (mut paced, pace, confirm): Pacing,
-    (mut again, mut chat, mut back, mut reactions): Beside,
+    (mut again, mut chat, mut back, mut reactions, mut test_room): Beside,
     (mut global, mut direct): Talking,
 ) {
     let pace = pace.map_or(Pace::Off, |p| p.0);
@@ -2141,12 +2214,19 @@ pub fn poll_network(
     let replies = net.replies.lock().unwrap_or_else(|e| e.into_inner());
     loop {
         match replies.try_recv() {
-            Ok(Reply::Opened { watch: id, opened }) if id == watch.id => {
+            Ok(Reply::Opened {
+                watch: id,
+                opened,
+                laid,
+            }) if id == watch.id => {
+                if let (Some(room), Some(laid)) = (test_room.as_mut(), laid) {
+                    room.opened(id, *laid);
+                }
                 // A game whose look the server offers waits for it (`downloads`).
                 if let (Some(downloads), Some(appearances)) = (downloads.as_mut(), &appearances)
                     && downloads.wants(&opened.info, appearances)
                 {
-                    watch.target = Some(Target::Room(opened.room_code.clone()));
+                    now_in(&mut watch, &opened);
                     watch.problem = None;
                     downloads.hold(&net, id, opened);
                     continue;
@@ -2170,6 +2250,15 @@ pub fn poll_network(
                 }
                 let how = (pace, confirm.as_ref().is_some_and(|c| c.0));
                 take_event(&mut watch, &net, paced.as_deref_mut(), how, *event);
+            }
+            Ok(Reply::Arranged {
+                watch: id,
+                asked,
+                result,
+            }) if id == watch.id => {
+                if let Some(room) = test_room.as_mut() {
+                    room.arranged(asked, result);
+                }
             }
             Ok(Reply::Reloaded { watch: id, state }) if id == watch.id => {
                 // Read again, the game stands where it is: what waited is shown first.
@@ -2305,6 +2394,7 @@ pub fn poll_network(
             Ok(
                 Reply::Opened { .. }
                 | Reply::Event { .. }
+                | Reply::Arranged { .. }
                 | Reply::Reloaded { .. }
                 | Reply::Moves { .. }
                 | Reply::StateAt { .. }
@@ -2744,6 +2834,7 @@ impl WatchStatus {
             | Target::AgainstBots { game_def_id }
             | Target::Host { game_def_id } => Some(game_def_id),
             Target::Start(settings) => Some(&settings.game_def_id),
+            Target::TestRoom(start) => Some(&start.game_def_id),
             Target::Join(_) | Target::Room(_) => None,
         }
     }
@@ -2781,10 +2872,16 @@ impl WatchStatus {
     }
 }
 
+/// From now on a lost socket reopens this room, not another bot match. A test room has none.
+fn now_in(watch: &mut WatchStatus, opened: &Opened) {
+    if !matches!(watch.target, Some(Target::TestRoom(_))) {
+        watch.target = Some(Target::Room(opened.room_code.clone()));
+    }
+}
+
 /// Puts a game opened on the table.
 pub fn open_table(watch: &mut WatchStatus, opened: Opened) {
-    // From now on a lost socket reopens this room, not another bot match.
-    watch.target = Some(Target::Room(opened.room_code.clone()));
+    now_in(watch, &opened);
     watch.table = Some(Table::new(opened));
     watch.problem = None;
 }
@@ -3877,6 +3974,7 @@ pub(crate) mod tests {
             let reopened = Reply::Opened {
                 watch: 4,
                 opened: Box::new(again),
+                laid: None,
             };
             say(&mut app, &replies, late);
             say(&mut app, &replies, reopened);

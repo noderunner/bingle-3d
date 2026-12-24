@@ -619,8 +619,11 @@ pub fn sheet(
 }
 
 /// Who sits at seat `seat`: a person's name, or a bot's (its label where the server named it
-/// none); none while it is open.
+/// none); none while it is open. In a test room nobody does, nor could: no words.
 pub fn sitting(table: &Table, seat: u32) -> Option<String> {
+    if table.test_room() {
+        return Some(String::new());
+    }
     let at = table.game.seats.iter().find(|s| s.seat == seat)?;
     if !at.name.trim().is_empty() {
         return Some(at.name.clone());

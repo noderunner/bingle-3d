@@ -410,7 +410,8 @@ fn follow_game(
     if !watching.is_changed() && !status.is_changed() {
         return;
     }
-    let Some(table) = &watching.table else {
+    // A test room is nobody's to talk in.
+    let Some(table) = watching.table.as_ref().filter(|t| !t.test_room()) else {
         if chat.place.is_some() {
             *chat = GameChat::default();
         }
@@ -867,7 +868,9 @@ fn draw_list(
     let f = &*fonts;
     list.with_children(|p| {
         if lines.is_empty() {
-            let words = if chat.log.is_read() {
+            let words = if table.test_room() {
+                "Nobody else is here: this is a test room."
+            } else if chat.log.is_read() {
                 "Nobody has said anything yet."
             } else {
                 "Reading the chat…"
@@ -1152,6 +1155,20 @@ mod tests {
             status: 429,
             message: "session: you are sending messages too fast".into(),
         }
+    }
+
+    /// Its room is none of the server's, which would only refuse to read its chat.
+    #[test]
+    fn a_test_room_has_no_chat() {
+        let (mut app, requests) = app(&[1]);
+        requests.try_iter().count();
+        let mut watching = app.world_mut().resource_mut::<WatchStatus>();
+        let id = watching.start_for_test();
+        let table = watching.table.as_mut().unwrap();
+        table.room_code = crate::net::session::test_room_code(id);
+        app.update();
+        assert!(requests.try_iter().next().is_none());
+        assert!(chat(&mut app).place.is_none());
     }
 
     #[test]
