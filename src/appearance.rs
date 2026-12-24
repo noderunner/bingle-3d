@@ -73,9 +73,10 @@
 //!   `clips`' `arrives` as a move puts it there and `taken` as one takes it off, and may have a
 //!   sound for each (`sounds`, `{ arrives, taken }`). One that `covers` another badge goes
 //!   over that one's piece, where there is one, and only there; one with a place of its own on
-//!   a position's picture (`at`) lies there, and not among the pieces; one with a few figures for a
-//!   position (`labels`) has them floating before its foot; one `heralded` is told on a banner and
-//!   followed by the camera as a move puts it there, whoever plays it;
+//!   a position's picture (`at`) lies there, and not among the pieces; it may be another piece on some
+//!   positions than on the rest (`pieces`); one with a few figures for a position (`labels`) has them
+//!   floating before its foot; one `heralded` is told on a banner and followed by the camera as a move
+//!   puts it there, whoever plays it;
 //! - `supply`: how what each seat has left to place lies beside the board (`lie`: on its
 //!   `edge`, the default for a flat piece, or `flat`, its face up to be seen), and, for a game
 //!   whose view counts it rather than its reserves, the view's `counter` and the choice that
@@ -431,7 +432,9 @@ use crate::net::api::SeatDef;
 /// - 84: a piece's `spring`, a breach's sound `stirs`, the moments `surfaces` and `springs` of a piece's
 ///   `clips`, `[dazed]`, and the sounds `passes` and `fails` (2026-12-24): a client that reads only 83
 ///   would refuse the keys.
-pub const FORMAT: u32 = 84;
+/// - 85: a badge's `pieces` and `[[status.holdings]]` (2026-12-24): a client that reads only 84 would
+///   refuse the keys.
+pub const FORMAT: u32 = 85;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -2491,6 +2494,28 @@ pub struct StatusLook {
     pub line: Option<StatusLine>,
     /// A line of the heading, under its words, that tells a track of the view's (format 71).
     pub track: Option<StatusTrack>,
+    /// Under the heading, side by side: things of the view's that seats hold, and whose each is
+    /// (format 85).
+    #[serde(default)]
+    pub holdings: Vec<StatusHolding>,
+}
+
+/// A kind of thing the view lists that seats may hold, told under a status board's heading
+/// (`status_board.rs`, format 85): its icon, and after it the emblem of whoever holds one, once for each
+/// held. What nobody holds has none.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StatusHolding {
+    pub label: String,
+    pub icon: Option<String>,
+    /// What holding them is for, in the look's words: on the card of words, under who holds how many.
+    pub words: Option<String>,
+    /// The path in the view to the list of them (`a.b` is `ext.view.a.b`), which of the list these are (those
+    /// whose keys have these values), and the key of each whose value is the list of the seats that hold it.
+    pub list: String,
+    #[serde(default)]
+    pub only: BTreeMap<String, String>,
+    pub seats: String,
 }
 
 /// A status board's line that tells a track (`status_board.rs`, format 71): the numbers of a
@@ -2977,6 +3002,9 @@ impl StatusLook {
         for global in &self.globals {
             picture(&format!("{}'s icon", global.label), &global.icon);
         }
+        for holding in &self.holdings {
+            picture(&format!("{}'s icon", holding.label), &holding.icon);
+        }
         for value in &self.values {
             let counter = &value.counter;
             picture(&format!("{counter}'s icon"), &value.icon);
@@ -3013,6 +3041,17 @@ impl StatusLook {
             }
             if !track.lit.iter().all(|c| (0.0..=1.0).contains(c)) {
                 out.push("status: the track's paint is three numbers from 0 to 1".into());
+            }
+        }
+        for holding in &self.holdings {
+            if [&holding.label, &holding.list, &holding.seats]
+                .iter()
+                .any(|s| s.trim().is_empty())
+            {
+                out.push(
+                    "status: a holding with no label, or of no list of the view or its seats"
+                        .into(),
+                );
             }
         }
         out.extend(self.card.problems());
@@ -3201,6 +3240,7 @@ impl StatusLook {
         out.extend(self.card.files_mut());
         out.extend(self.emblems.values_mut());
         out.extend(self.globals.iter_mut().filter_map(|g| g.icon.as_mut()));
+        out.extend(self.holdings.iter_mut().filter_map(|h| h.icon.as_mut()));
         for value in &mut self.values {
             out.extend(
                 [
@@ -3428,6 +3468,10 @@ pub struct TintLook {
 #[serde(deny_unknown_fields)]
 pub struct BadgeLook {
     pub piece: String,
+    /// The piece it is instead on a position that has one of its own, by the position's id (format
+    /// 85): the same structure as it was built there, or with that position's own marks on it.
+    #[serde(default)]
+    pub pieces: BTreeMap<String, String>,
     /// The piece of its position that stands on it, where one does.
     pub carries: Option<CarriesLook>,
     /// What is heard as a move puts one on the board, and as one takes it off (format 57).
@@ -5941,8 +5985,10 @@ impl Appearance {
             }
         }
         for (key, badge) in &self.badges {
-            if !self.pieces.contains_key(&badge.piece) {
-                out.push(format!("badge {key}: no piece {}", badge.piece));
+            for piece in std::iter::once(&badge.piece).chain(badge.pieces.values()) {
+                if !self.pieces.contains_key(piece) {
+                    out.push(format!("badge {key}: no piece {piece}"));
+                }
             }
             if let Some(under) = &badge.covers
                 && (under == key || self.badges.get(under).is_none_or(|b| b.covers.is_some()))
@@ -8745,6 +8791,17 @@ mod tests {
             .unwrap()
         };
         assert_eq!(numbered("1-2").badges["tower-red"].labels["hook"], "1-2");
+        let built = Appearance::parse(
+            "games = [\"g\"]\n[pieces.tower]\nmodel = \"models/ring.glb\"\n\
+             [badges.tower-red]\npiece = \"tower\"\npieces = { hook = \"tower\", isles = \"hut\" }",
+        )
+        .unwrap();
+        assert_eq!(built.badges["tower-red"].pieces["hook"], "tower");
+        assert!(
+            built
+                .problems()
+                .contains(&"badge tower-red: no piece hut".to_string())
+        );
         assert!(numbered("1-2").problems().is_empty());
         assert_eq!(numbered("one or two").problems().len(), 1);
         // It may carry a piece of its position: the kind the view names, of a color.
