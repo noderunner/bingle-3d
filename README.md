@@ -375,7 +375,7 @@ plays everything the mouse does. As it comes:
 
 | | |
 |---|---|
-| D-pad | chooses the next thing that way: a button, a place on the board, a piece; a ring marks it |
+| D-pad | chooses the next thing that way: a button, a place on the board, a piece; a ring marks it, or light running round the border of a map's area |
 | Left stick | slides the camera across the table |
 | Right stick | turns and tilts the camera; in a list, scrolls it |
 | LT, RT | the camera further and closer |

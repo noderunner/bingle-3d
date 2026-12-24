@@ -32,9 +32,15 @@
 //! `Reading`, `shaped`, `repeats`, `leads` and `flight_words` have no Bevy systems in them.
 
 mod bindings;
+mod border;
 mod driver;
 mod jump;
 mod mark;
+
+#[cfg(test)]
+pub(crate) use border::{BorderMaterial, BorderSystems, Bordered};
+#[cfg(test)]
+pub(crate) use jump::Chosen;
 
 use bevy::ecs::system::SystemParam;
 use bevy::input::gamepad::{Gamepad, GamepadButton, GamepadButtonStateChangedEvent};
@@ -48,7 +54,8 @@ use bevy::ui_widgets::{Activate, ScrollArea};
 use bevy::window::{CursorMoved, PrimaryWindow, WindowEvent};
 
 pub use bindings::{Action, Controller, Family, Kept, Needed, PadButton};
-use jump::{Ask, Jump};
+use jump::Ask;
+pub(crate) use jump::Jump;
 
 use crate::action_panel::Opened;
 use crate::banners::OkButton;
@@ -75,7 +82,7 @@ impl Plugin for GamepadPlugin {
             .init_resource::<Jump>()
             .init_resource::<Plays>()
             .init_resource::<Sent>()
-            .add_plugins((driver::DriverPlugin, mark::MarkPlugin))
+            .add_plugins((driver::DriverPlugin, border::BorderPlugin, mark::MarkPlugin))
             .add_systems(
                 PreUpdate,
                 (read, hear, whose, rebind, point, act, follow_menu)

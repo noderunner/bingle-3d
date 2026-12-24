@@ -76,9 +76,17 @@ impl Chosen {
     /// Something chosen on the table that is drawn there.
     pub fn at(rect: Rect) -> Chosen {
         Chosen {
-            thing: Thing::Place(Vec3::ZERO),
-            panel: Panel::Table,
             rect,
+            ..Chosen::place(Vec3::ZERO)
+        }
+    }
+
+    /// This place on the table chosen.
+    pub fn place(place: Vec3) -> Chosen {
+        Chosen {
+            thing: Thing::Place(place),
+            panel: Panel::Table,
+            rect: Rect::default(),
             settling: 0,
         }
     }

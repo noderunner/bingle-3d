@@ -324,6 +324,11 @@ pub fn area_band(outline: &Outline, from: f32, to: f32, y: f32) -> Mesh {
     band(&side(from), &side(to), y, outline.streaks())
 }
 
+/// A wall standing on an area's edge, `rise` high from its top: `ribbon`, of a height of its own.
+pub fn area_wall(outline: &Outline, rise: f32) -> Mesh {
+    wall(&outline.corners, outline.top, rise, outline.streaks())
+}
+
 /// A band lying flat at `y` from an outline's `corners` (its `v` 0) to `inner`, corner for
 /// corner (its `v` 1), `streaks` streaks' places round it. A ring lies `RING_LIFT` over its top.
 fn band(corners: &[Vec2], inner: &[Vec2], y: f32, streaks: u32) -> Mesh {

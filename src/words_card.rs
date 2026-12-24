@@ -2,8 +2,9 @@
 //! that. One card, said by whoever knows what the pointer is over: a system in [`Say`] puts its
 //! words in [`Saying`] each frame they are to be shown (`choice_grid.rs`, `piece_words.rs`). It
 //! is words only: it is never picked, so clicks and the wheel go through it to the table.
-//! `card_at` is where it goes, with no Bevy systems in it. While a game is watched whose look has
-//! a plate for it (`WordsPlate`, which the status board fills), it is drawn on that, lettered as
+//! `card_at` is where it goes, and `card_over` where it stands over something it must not cover
+//! ([`Words::over`]), with no Bevy systems in them. While a game is watched whose look has a
+//! plate for it (`WordsPlate`, which the status board fills), it is drawn on that, lettered as
 //! the board is.
 
 use bevy::picking::Pickable;
@@ -44,6 +45,11 @@ pub struct Words {
     pub heading: Vec<Run>,
     pub meaning: String,
     pub note: String,
+    /// The point the card stands centred over, in the window's logical pixels, in place of
+    /// beside the pointer: over the middle of what it is about, and clear of all that stands
+    /// there. With a controller the pointer is on the middle of that, so a card beside the
+    /// pointer lies across it.
+    pub over: Option<Vec2>,
 }
 
 impl Words {
@@ -55,7 +61,7 @@ impl Words {
                 words: heading,
             }],
             meaning,
-            note: String::new(),
+            ..default()
         }
     }
 }
@@ -84,6 +90,8 @@ fn hush(mut saying: ResMut<Saying>) {
 const CARD_WIDTH: f32 = 300.0;
 const CARD_OFF: Vec2 = Vec2::new(22.0, 18.0);
 const CARD_EDGE: f32 = 8.0;
+/// How far over what it stands over it is (`card_over`).
+const CARD_GAP: f32 = 8.0;
 /// About how tall the card is, for keeping it inside the window when its words are not yet
 /// laid out.
 const CARD_TALL: f32 = 120.0;
@@ -209,13 +217,23 @@ pub fn card_at(pointer: Vec2, window: Vec2, tall: f32) -> Vec2 {
     Vec2::new(x.max(CARD_EDGE), y.max(CARD_EDGE))
 }
 
+/// Where the card's top left corner goes to stand centred over the point `over`, within a window
+/// of `window` logical pixels.
+pub fn card_over(over: Vec2, window: Vec2, tall: f32) -> Vec2 {
+    let most = (window.x - CARD_WIDTH - CARD_EDGE).max(CARD_EDGE);
+    Vec2::new(
+        (over.x - CARD_WIDTH / 2.0).clamp(CARD_EDGE, most),
+        (over.y - CARD_GAP - tall).max(CARD_EDGE),
+    )
+}
+
 type TheCard = (With<WordsCard>, Without<Meaning>, Without<Note>);
 
 /// The lines under the heading.
 type Line = Or<(With<Meaning>, With<Note>)>;
 type LineParts = (&'static mut Text, &'static mut Node, Has<Note>);
 
-/// Shows what is said beside the pointer, or hides the card.
+/// Shows what is said beside the pointer, or over what it is about, or hides the card.
 #[allow(clippy::too_many_arguments)]
 fn show(
     mut commands: Commands,
@@ -296,7 +314,10 @@ fn show(
         t if t > 1.0 => t,
         _ => CARD_TALL,
     };
-    let at = card_at(pointer, window, tall);
+    let at = match said.over {
+        Some(over) => card_over(over, window, tall),
+        None => card_at(pointer, window, tall),
+    };
     let (left, top) = (px(at.x), px(at.y));
     if node.display != Display::Flex || node.left != left || node.top != top {
         node.display = Display::Flex;
@@ -324,6 +345,19 @@ mod tests {
         // And never off the window's top or left.
         let corner = card_at(Vec2::new(5.0, 5.0), Vec2::new(200.0, 60.0), 90.0);
         assert_eq!(corner, Vec2::splat(CARD_EDGE));
+    }
+
+    #[test]
+    fn the_card_over_a_panel_clears_its_top_and_stays_in_the_window() {
+        let window = Vec2::new(1280.0, 720.0);
+        let at = card_over(Vec2::new(640.0, 580.0), window, 90.0);
+        assert_eq!(at.x + CARD_WIDTH / 2.0, 640.0, "centred over it");
+        assert_eq!(at.y + 90.0 + CARD_GAP, 580.0, "its foot over the top");
+        // Over the first or the last of a row as wide as the window, still in it.
+        assert_eq!(card_over(Vec2::new(20.0, 580.0), window, 90.0).x, CARD_EDGE);
+        let last = card_over(Vec2::new(1270.0, 580.0), window, 90.0);
+        assert_eq!(last.x + CARD_WIDTH + CARD_EDGE, window.x);
+        assert_eq!(card_over(Vec2::new(640.0, 50.0), window, 90.0).y, CARD_EDGE);
     }
 
     #[test]
@@ -359,6 +393,7 @@ mod tests {
             ],
             meaning: "Leaps.".into(),
             note: String::new(),
+            ..default()
         });
         app.update();
         app.update();

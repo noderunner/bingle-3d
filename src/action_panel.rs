@@ -1278,14 +1278,38 @@ fn aim(slots: Query<(&SlotOf, &Hovered)>, mut lit: ResMut<PanelAim>) {
     }
 }
 
-/// The card of words for the icon under the pointer: the action's label and what it does.
-fn explain(slots: Query<(&SlotOf, &Hovered)>, mut saying: ResMut<Saying>) {
-    if let Some((of, _)) = slots.iter().find(|(_, h)| h.get()) {
-        saying.0 = Some(Words {
-            note: of.note.clone(),
-            ..Words::plain(of.label.clone(), of.hint.clone())
-        });
-    }
+/// What the panel is made of, up to its top: the plain cards, or the bar's frame, its crest and
+/// the ledge of a row open; and the plaque over them.
+type PanelPart = Or<(
+    With<ActionBar>,
+    With<bar::Frame>,
+    With<bar::Crest>,
+    With<bar::Ledge>,
+    With<plaque::Plaque>,
+)>;
+
+/// The card of words for the icon under the pointer: the action's label and what it does. It
+/// stands over the whole panel, over the middle of the icon, so it covers none of the choices.
+fn explain(
+    slots: Query<(&SlotOf, &Hovered, &ComputedNode, &UiGlobalTransform)>,
+    parts: Query<(&ComputedNode, &UiGlobalTransform), PanelPart>,
+    mut saying: ResMut<Saying>,
+) {
+    let Some((of, _, node, at)) = slots.iter().find(|(_, h, ..)| h.get()) else {
+        return;
+    };
+    let scale = node.inverse_scale_factor();
+    // What is not shown has no size.
+    let top = parts
+        .iter()
+        .filter(|(part, _)| part.size().y > 0.0)
+        .map(|(part, at)| at.translation.y - part.size().y / 2.0)
+        .min_by(f32::total_cmp);
+    saying.0 = Some(Words {
+        note: of.note.clone(),
+        over: top.map(|top| Vec2::new(at.translation.x, top) * scale),
+        ..Words::plain(of.label.clone(), of.hint.clone())
+    });
 }
 
 /// The room the panel is centred in: right of the game's panel.
@@ -2164,6 +2188,46 @@ mod tests {
             .find(|(_, s)| s.label == label)
             .map(|(e, _)| e)
             .unwrap_or_else(|| panic!("no tile {label}"))
+    }
+
+    /// What an icon's words are about is among the panel's other choices: the card of them goes
+    /// over the whole panel, the plaque above it too, in the middle of the icon.
+    #[test]
+    fn an_icons_words_go_over_the_whole_panel() {
+        let mut app = panel_app(PANEL);
+        app.update();
+        let label = {
+            let mut slots = app.world_mut().query_filtered::<&SlotOf, With<Plain>>();
+            slots.iter(app.world()).next().unwrap().label.clone()
+        };
+        let slot = plain_slot(&mut app, &label);
+        // Laid out on a screen of two pixels to one.
+        let laid = |middle: Vec2, size: Vec2| {
+            let node = ComputedNode {
+                size,
+                inverse_scale_factor: 0.5,
+                ..default()
+            };
+            let at = bevy::math::Affine2::from_translation(middle);
+            (node, UiGlobalTransform::from(at))
+        };
+        let on = laid(Vec2::new(700.0, 1300.0), Vec2::splat(96.0));
+        app.world_mut().entity_mut(slot).insert((Hovered(true), on));
+        let panel = {
+            let mut panels = app.world_mut().query_filtered::<Entity, With<ActionBar>>();
+            panels.single(app.world()).unwrap()
+        };
+        let on = laid(Vec2::new(1280.0, 1300.0), Vec2::new(1600.0, 200.0));
+        app.world_mut().entity_mut(panel).insert(on);
+        let over = |app: &mut App| {
+            bevy::ecs::system::RunSystemOnce::run_system_once(app.world_mut(), explain).unwrap();
+            app.world().resource::<Saying>().0.clone().unwrap().over
+        };
+        assert_eq!(over(&mut app), Some(Vec2::new(350.0, 600.0)));
+        // Over the row a choice opened, too, when it has one.
+        let row = laid(Vec2::new(1280.0, 1120.0), Vec2::new(800.0, 120.0));
+        app.world_mut().spawn((bar::Ledge, row));
+        assert_eq!(over(&mut app), Some(Vec2::new(350.0, 530.0)));
     }
 
     /// Where the game's panel stands aside (a look with a status board), the action panel

@@ -1195,8 +1195,9 @@ A game's own rules and its players' words keep their terms.
   `places` and `words` have no Bevy in them.
 - `src/words_card.rs`: the card of words beside the pointer, one for whoever knows what the pointer
   is over: a system in `Say` puts its words in `Saying` each frame they are to be shown. Never
-  picked; kept inside the window (`card_at`). Drawn on a plate of the look's while one is given
-  (`WordsPlate`, which a status board's card lends it).
+  picked; kept inside the window (`card_at`), and clear of what `Words::over` says it stands over
+  (`card_over`: the action panel's words, over the whole panel). Drawn on a plate of the look's
+  while one is given (`WordsPlate`, which a status board's card lends it).
 - `src/piece_words.rs`: a piece's words on that card, once the pointer has rested half a second on
   a piece on the board or on the player's own supply (`board::Supplies`), in a game where two kinds
   of piece or more have `rules`: the label, the height of a stack (what is in it, when the pieces
@@ -1581,7 +1582,9 @@ A game's own rules and its players' words keep their terms.
   `EscapeMenu`). Nothing else reads a gamepad. **`Plays` is what the player has in hand**, the
   controller or the mouse and keys, whichever was used last (`whose`; `Sent` tells the client's own
   events, and their echo from the window, from the player's): with the controller the hand is
-  hidden (`cursor.rs`) and a ring marks what is chosen (`gamepad/mark.rs`). `Pad` listens to one
+  hidden (`cursor.rs`) and a ring marks what is chosen (`gamepad/mark.rs`), or, of a map's area,
+  its whole border (`gamepad/border.rs`, `border.wesl`: dashes of light running round each of its
+  parts on a dark seat, and a curtain on its edge; a new light on a map must not look so). `Pad` listens to one
   controller at a time (`leads`), since Steam shows two of one, and counts the presses it hears
   (`Pad::steps`), never a button found down in a frame. `gamepad/bindings.rs` is what each button
   does and how the sticks feel (`Controller`: `[controller]` in `config.toml`, the *Controller*

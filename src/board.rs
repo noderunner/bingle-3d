@@ -20758,6 +20758,60 @@ tint = [0.7, 0.6, 0.4]
             assert_eq!(hook.translation.y, floor);
         }
 
+        /// The area a controller's player has chosen has its whole border marked, round each of its
+        /// parts, and nothing else has; what is no area's middle has none, and keeps the ring.
+        #[test]
+        fn an_area_chosen_with_a_controller_has_its_border_marked_round_every_part() {
+            use crate::gamepad::{self, BorderSystems, Bordered, Chosen, Jump, Plays};
+            use bevy::ecs::system::RunSystemOnce;
+            let mut app = with_map_look();
+            app.init_resource::<Jump>()
+                .insert_resource(Plays::Pad)
+                .init_resource::<Assets<gamepad::BorderMaterial>>()
+                .add_plugins(BorderSystems);
+            app.world_mut().resource_mut::<WatchStatus>().table = Some(map_table(
+                &["hook", "isles", "shoal"],
+                &[("hook", &[("stone", "white")])],
+            ));
+            app.update();
+            app.update();
+            let middle = |app: &mut App, id: &'static str| {
+                let place = app
+                    .world_mut()
+                    .run_system_once(move |places: Places| places.position(id).unwrap().0);
+                place.unwrap()
+            };
+            // The areas the border's things stand on, by position, and whether it marks one.
+            let choose = |app: &mut App, place: Option<Vec3>| {
+                app.world_mut().resource_mut::<Jump>().chosen = place.map(Chosen::place);
+                app.update();
+                let mut things = app.world_mut().query::<(&Name, &ChildOf)>();
+                let mut on: Vec<String> = things
+                    .iter(app.world())
+                    .filter(|(n, _)| n.as_str() == "Chosen area's border")
+                    .map(|(_, area)| app.world().get::<Spot>(area.parent()).unwrap().0.clone())
+                    .collect();
+                on.sort();
+                (on, app.world().resource::<Bordered>().marks())
+            };
+            let (hook, isles) = (middle(&mut app, "hook"), middle(&mut app, "isles"));
+            assert_eq!(choose(&mut app, None), (vec![], false));
+            // What lies on the area and what stands on its edge, for each of its polygons.
+            let both = ["isles"; 4].map(String::from).to_vec();
+            assert_eq!(choose(&mut app, Some(isles)), (both, true));
+            let one = ["hook"; 2].map(String::from).to_vec();
+            assert_eq!(choose(&mut app, Some(hook)), (one.clone(), true));
+            // A piece by itself, halfway up it; and a position that is no area.
+            let piece = hook + Vec3::Y * 0.02;
+            assert_eq!(choose(&mut app, Some(piece)), (vec![], false));
+            let shoal = middle(&mut app, "shoal");
+            assert_eq!(choose(&mut app, Some(shoal)), (vec![], false));
+            // The mouse takes over: its pointer says where it is.
+            assert_eq!(choose(&mut app, Some(hook)), (one, true));
+            app.insert_resource(Plays::Mouse);
+            assert_eq!(choose(&mut app, Some(hook)), (vec![], false));
+        }
+
         /// An area with a height of its own is a block on the picture: its pieces and a click on it as
         /// much higher, what is printed on it with it, and the rest where it was.
         #[test]

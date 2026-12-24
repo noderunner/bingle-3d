@@ -4579,7 +4579,10 @@ Proposed 2026-12-20, for the maintainer to settle (issue #132, and a build after
     interface's things are found by its buttons; the table's are said by the module they are of
     (`cursor::Locate`), beside where it says what the pointer feels there. The player has the
     controller or the mouse and keys, whichever was used last: with the one there is no hand on the
-    screen, with the other no ring. The presses are counted from what the controller says, not from
+    screen, with the other no ring. On a map the ring was a small circle somewhere in a large area,
+    lost on a bright picture: an area has its whole border marked instead (`gamepad/border.rs`,
+    2026-12-24), by dashes of light that run round it on a dark seat, since a still band is what
+    a click's light and the last move already are. The presses are counted from what the controller says, not from
     how a button is found once a frame, and one controller is listened to at a time: Steam shows
     its own beside the one in the player's hands, and of the two together a quick press was one
     held, or none. The buttons are the player's to give out (`bindings.rs`); the sticks and the pad
