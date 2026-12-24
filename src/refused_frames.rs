@@ -1,9 +1,9 @@
 //! What is done when the graphics card's driver refuses a frame. wgpu checks what Bevy asks of it, and a
-//! frame that fails those checks is not drawn. Bevy ends the program for any such error. Now and then it
-//! is one frame of thousands: a mesh with a skeleton drawn in the one frame its skin is not with the
-//! renderer, as a table's models come in (seen once in some dozens of tables opened, 2026-12-24, and not
-//! again on the same table). Nobody's game is worth ending for that, so such a frame is let go and the
-//! next is drawn ([`Refused::goes_on`]); the error is in the log all the same.
+//! frame that fails those checks is not drawn. Bevy ends the program for any such error. It may be one
+//! frame of thousands, and nobody's game is worth ending for that, so such a frame is let go and the next
+//! is drawn ([`Refused::goes_on`]); the error is in the log all the same. **An error in the log is a
+//! mistake of ours to be found**: the one this was made for was a model's part drawn with joints and no
+//! skin (`rig::Rigs::register`), which it could not have mended, being in every frame.
 //!
 //! **Not for long, nor often**: frames that are refused one after another, or again and again, are a black
 //! or a flashing window, which can harm whoever looks at it, and the program ends then as Bevy has it. So

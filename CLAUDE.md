@@ -1468,7 +1468,9 @@ A game's own rules and its players' words keep their terms.
   it. **Any entity drawing a skinned model's part is skinned** (a loose part, as
   a warm board or `props::spawn` lays them, gets a rest skeleton of its own, and a model with a
   skin is registered even with no clips): Bevy draws a mesh with joints in its skinned pipeline,
-  and one drawn without a `SkinnedMesh` fails the GPU's validation and quits the client. **A skin
+  and one drawn without a `SkinnedMesh` fails the GPU's validation and quits the client. **An asset's
+  id is only as good as a handle held to it**: a part nobody holds is let go and loaded again under
+  another, so a kind already known takes its parts' ids again each time it is registered. **A skin
   whose binding matrices change is marked changed** (`rebind`: Bevy says they changed many times over
   while the models load): Bevy moves its joints in the GPU's buffer then but sends a still
   mesh again only when its `SkinnedMesh` changes, and drew it with another skin's joints (long

@@ -3932,7 +3932,10 @@ Asked for by the maintainer. Look format 84, all of it.
 - **A piece that another seat's power sent somewhere** (the view's `dazed`) has blue stars and light wheel
   round its head for a few seconds, with a sound (`[dazed]`: `paint`, `sound`), and the camera goes to it.
 - **A frame the graphics card refuses no longer ends the program** (`refused_frames.rs`): it happened once
-  in some dozens of tables opened while this was made.
+  in some dozens of tables opened while this was made. What it was is found and mended since
+  (`rig::Rigs::register`): a game opened while the main screen was still drawing the picture of one with
+  the same pieces could have a figure's part loaded a second time and drawn without its skeleton, and then
+  every frame was refused and the program ended.
 - **A figure is clicked on all of its height**: the box it is clicked on was round its foot, half of it
   under the board.
 
