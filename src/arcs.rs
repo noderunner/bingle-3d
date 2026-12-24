@@ -12,7 +12,7 @@ use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 
 use crate::appearance::Appearances;
-use crate::board::{Footing, Layout};
+use crate::board::{Footing, Heights, Layout};
 use crate::highlight::{self, Glow, GlowMaterial};
 use crate::net::WatchStatus;
 use crate::scene::BloomOn;
@@ -127,7 +127,7 @@ fn show_arcs(
     mut commands: Commands,
     watch: Res<WatchStatus>,
     mut drawn: ResMut<Drawn>,
-    roots: Query<(Entity, &Footing)>,
+    roots: Query<(Entity, &Footing, &Heights)>,
     arcs: Query<Entity, With<JumpArc>>,
     mut meshes: ResMut<Assets<Mesh>>,
     appearances: Option<Res<Appearances>>,
@@ -142,7 +142,7 @@ fn show_arcs(
         .into_iter()
         .map(|(a, b)| (a.to_string(), b.to_string()))
         .collect();
-    let root = board.map(|(e, _)| e);
+    let root = board.map(|(e, ..)| e);
     if drawn.root == root && drawn.hops == hops {
         return;
     }
@@ -151,7 +151,7 @@ fn show_arcs(
     }
     drawn.root = root;
     drawn.hops = hops;
-    let (Some((root, footing)), Some(table), Some(material)) =
+    let (Some((root, footing, heights)), Some(table), Some(material)) =
         (board, &watch.table, drawn.material.clone())
     else {
         return;
@@ -163,12 +163,12 @@ fn show_arcs(
         .as_ref()
         .and_then(|a| a.for_game(&table.info.id));
     let layout = Layout::of(&table.info.board, look);
-    let y = Vec3::Y * (footing.surface + END_LIFT);
+    let y = |cell: &str| Vec3::Y * (footing.surface + heights.of(cell) + END_LIFT);
     for (from, to) in &drawn.hops {
         let (Some(a), Some(b)) = (layout.centres.get(from), layout.centres.get(to)) else {
             continue;
         };
-        let (a, b) = (*a + y, *b + y);
+        let (a, b) = (*a + y(from), *b + y(to));
         let (rows, indices) = ribbons(a, b, apex(a, b, footing.tallest), footing.pitch * WIDTH);
         commands.spawn((
             Name::new(format!("Arc {from} to {to}")),
