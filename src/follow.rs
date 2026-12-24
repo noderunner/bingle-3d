@@ -644,6 +644,12 @@ fn follow(
                 glide.to(framing(&found, now, places.closest.0, places.reach.0));
                 homeward.visit();
             }
+        } else if scenes
+            .iter()
+            .any(|s| s.plays() && matches!(s.element, crate::sea::Element::Breach(_)))
+        {
+            // What a piece bursting out of the ground destroys is seen in that scene, which goes on:
+            // the camera is `attend`'s until it is over.
         } else if on.0 && !scripted {
             homeward.called_on();
             let looks = Looks {

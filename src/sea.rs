@@ -48,7 +48,7 @@ use bevy::render::render_resource::{
 use bevy::shader::ShaderRef;
 
 use crate::appearance::{
-    AbyssLook, BlizzardLook, IceboundLook, MasqueLook, MireLook, SeaLook, UmbraLook,
+    AbyssLook, BlizzardLook, BreachLook, IceboundLook, MasqueLook, MireLook, SeaLook, UmbraLook,
 };
 use crate::board::BoardOutline;
 use crate::camera::OrbitCamera;
@@ -59,7 +59,7 @@ use crate::pace::Pace;
 use crate::play::Spot;
 use crate::scene::Weather;
 use crate::sounds::{Hush, Own};
-use crate::{abyss, blizzard, icebound, masque, mire, umbra};
+use crate::{abyss, blizzard, breach, icebound, masque, mire, umbra};
 
 /// Where the shaders are loaded from: compiled in, as every file the scene uses is.
 const SEA_SHADER: &str = "shaders/sea.wesl";
@@ -239,7 +239,8 @@ fn strikes(secs: f32) -> Option<(&'static Strike, f32)> {
 
 /// What a piece awakens in, as its look says: a sea under a storm (this module's), a blizzard
 /// (`blizzard.rs`), a glacier it breaks out of (`icebound.rs`), the dark (`umbra.rs`), a mire
-/// (`mire.rs`), a masque (`masque.rs`) or an abyss (`abyss.rs`).
+/// (`mire.rs`), a masque (`masque.rs`) or an abyss (`abyss.rs`); or, of a piece that was there before,
+/// the ground it breaks up through where it goes (`breach.rs`), which `Element::of` gives none.
 #[derive(Debug, Clone)]
 pub enum Element {
     Sea(SeaLook),
@@ -249,6 +250,7 @@ pub enum Element {
     Mire(MireLook),
     Masque(MasqueLook),
     Abyss(AbyssLook),
+    Breach(BreachLook),
 }
 
 impl Element {
@@ -262,6 +264,7 @@ impl Element {
             Element::Mire(_) => (mire::RISE_AT, mire::RISE),
             Element::Masque(_) => (masque::RISE_AT, masque::RISE),
             Element::Abyss(_) => (abyss::RISE_AT, abyss::RISE),
+            Element::Breach(_) => (breach::BURSTS, breach::RAISE),
         }
     }
 
@@ -276,6 +279,7 @@ impl Element {
             Element::Mire(_) => (mire::DRAINS, mire::HOLDS, mire::LENGTH),
             Element::Masque(_) => (masque::CLOSES, masque::HOLDS, masque::LENGTH),
             Element::Abyss(_) => (abyss::CLOSES, abyss::HOLDS, abyss::LENGTH),
+            Element::Breach(_) => (breach::MENDS, breach::HOLDS, breach::LENGTH),
         }
     }
 
@@ -338,6 +342,15 @@ impl Element {
                     (abyss::RISE_AT, s.rises.as_ref()),
                     (abyss::WAKES, s.wakes.as_ref()),
                     (abyss::CLOSES, s.closes.as_ref()),
+                ]
+            }
+            Element::Breach(look) => {
+                let s = &look.sounds;
+                vec![
+                    (0.0, s.rumbles.as_ref()),
+                    (breach::BURSTS, s.bursts.as_ref()),
+                    (breach::GULPS, s.swallows.as_ref()),
+                    (breach::MENDS, s.closes.as_ref()),
                 ]
             }
         }
@@ -424,6 +437,7 @@ impl Rising {
                     Element::Mire(_) => mire::PLAYS,
                     Element::Masque(_) => masque::PLAYS,
                     Element::Abyss(_) => abyss::PLAYS,
+                    Element::Breach(_) => breach::PLAYS,
                 }
     }
 
@@ -442,6 +456,7 @@ impl Rising {
             Element::Mire(_) => (0.55, 2.35, 3.2, 0.06, 0.21),
             Element::Masque(_) => (1.00, 3.35, 3.4, 0.06, 0.14),
             Element::Abyss(_) => (0.24, 2.8, 4.0, 0.06, 0.50),
+            Element::Breach(_) => (0.52, 2.9, 5.2, 0.06, 0.40),
         };
         OrbitCamera {
             focus: foot + Vec3::Y * self.tall * up,
@@ -1174,18 +1189,24 @@ fn pass(
     pace: Option<Res<MovePace>>,
     paced: Option<ResMut<Paced>>,
     weather: Option<ResMut<Weather>>,
-    mut storms: Query<(Entity, &mut Rising, Option<&Spread>)>,
+    mut storms: Query<(
+        Entity,
+        &mut Rising,
+        Option<&Spread>,
+        Option<&breach::Struck>,
+    )>,
     (mut sounds, mut hushed): (MessageWriter<Own>, MessageWriter<Hush>),
 ) {
     let seq = watch.table.as_ref().map(|t| t.state.move_seq);
+    let tick = watch.table.as_ref().and_then(|t| t.tick());
     let mut now = Weather::default();
     let mut left: f32 = 0.0;
-    for (entity, mut rising, spread) in &mut storms {
+    for (entity, mut rising, spread, struck) in &mut storms {
         rising.secs += time.delta_secs();
-        if rising.cut.is_none()
-            && Some(rising.seq) != seq
-            && rising.secs < rising.element.passes().0
-        {
+        // One of a stage is over with the stage, until the table has gone on from it.
+        let left_behind = Some(rising.seq) != seq
+            || struck.is_some_and(|s| rising.secs < breach::BURSTS && tick != Some(s.tick));
+        if rising.cut.is_none() && left_behind && rising.secs < rising.element.passes().0 {
             rising.cut = Some(rising.secs);
             for (_, file) in rising.element.sounds() {
                 if let Some(file) = file {
@@ -1224,6 +1245,7 @@ fn pass(
             Element::Mire(_) => Some(mire::Night::at(rising.secs, rising.cut).dark),
             Element::Masque(_) => Some(masque::Play::at(rising.secs, rising.cut).dark),
             Element::Abyss(_) => Some(abyss::Fall::at(rising.secs, rising.cut).dark),
+            Element::Breach(_) => Some(0.0),
         };
         if let Some(dark) = dark {
             now.dark = now.dark.max(dark);

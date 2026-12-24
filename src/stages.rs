@@ -165,6 +165,14 @@ impl Staged {
         &self.stages[self.at]
     }
 
+    /// What the game is like after the one shown.
+    pub fn next(&self) -> GameState {
+        match self.stages.get(self.at + 1) {
+            Some(next) => next.state(&self.end),
+            None => (*self.end).clone(),
+        }
+    }
+
     /// Whether what comes after the one shown goes on under the same heading of the log: not the
     /// last, nor one whose first line is another heading.
     pub fn goes_on(&self) -> bool {
@@ -241,6 +249,7 @@ fn run(
     mut paced: Option<ResMut<Paced>>,
     pace: Option<Res<MovePace>>,
     moment: Option<Res<Moment>>,
+    scenes: Query<(&crate::sea::Rising, &crate::breach::Struck)>,
 ) {
     let now = time.elapsed_secs_f64();
     let id = watch.id();
@@ -270,11 +279,17 @@ fn run(
     } else {
         staged.stage().secs() * pace
     };
-    // A battle, or a piece awakening, is seen to its end first.
-    if now < show.since + secs || moment.is_some_and(|m| m.plays) {
-        return;
+    // A battle, or a piece awakening, is seen to its end first; but one that breaks up through the
+    // ground destroys what is there as it does, in the middle of its scene (`breach.rs`).
+    let bursts = crate::breach::goes_on(scenes.iter(), tick);
+    match bursts {
+        Some(bursts) if !bursts => return,
+        Some(_) => {}
+        None if now < show.since + secs || moment.is_some_and(|m| m.plays) => return,
+        None => {}
     }
-    if !staged.goes_on()
+    if bursts.is_none()
+        && !staged.goes_on()
         && let Some(paced) = &paced
         && (!paced.confirmed() || paced.held() && !hurried)
     {

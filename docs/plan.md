@@ -3883,6 +3883,23 @@ Asked for by the maintainer. Look format 77, for both.
   the piece's eyes are (`eyes`), the colors (`cloth`, `sign`; `hot`, `cold`, `gaze`) and the sounds
   (`sounds = { gathers, rises, wakes, closes }`). Every one may be left out.
 
+### A piece breaks up through the ground (2026-12-23)
+
+Asked for by the maintainer. Look format 82 (`[pieces.<id>] breach`, `breach.rs`).
+
+- **What is seen, in 7.2 s**, where a piece goes to a position and destroys what is built there: it goes
+  down into the ground where it was (1.1 s); where it goes the ground trembles, and all on it, harder and
+  harder; cracks run out with a light in them (from 1.1 s), and it heaves up. The piece bursts out (3.2 s):
+  slabs of the board are thrown up, what was built there flies to pieces, and whatever stood on that is
+  thrown up, turning over, and falls into its maw, which shuts on it (4.45 s) and swallows. The slabs
+  sink, the ground closes (from 5.7 s), and the piece stands there.
+- **When it is seen is read from the stages the view gives**, and from no word of a game's: one that moves
+  the piece, and a next with fewer standing where it went. Moved anywhere else it is carried as any piece.
+- **The look has** where the maw is (`maw`, in the model's metres), the colors (`earth`, `dust`, `glow`),
+  what is left of what was built there (`wreck`: `{ model, material, parts, clip }`), the sounds
+  (`sounds = { rumbles, bursts, swallows, closes }`), and the piece's two moments (`clips`' `dives` and
+  `breaches`), which are made to the scene's times. Every one may be left out.
+
 ### A turn ended by a tile of its own (2026-12-23)
 
 Asked for by the maintainer: *Submit* and *End Turn* in place of the one seal, so that a seat may go
@@ -4409,3 +4426,10 @@ Proposed 2026-12-20, for the maintainer to settle (issue #132, and a build after
     camera's transform after it. So nothing that aims or frames the board had to learn of it, and
     going back is only stopping. It flies through what stands in a place but not out of it: the
     place's file says how far (`[camera] roam`).
+
+33. **A piece that breaks up through the ground is the board's own ground broken** (`breach`, format 82,
+    `breach.rs`, 2026-12-23), not a hole painted over it: the picture there is cut into plates that lie
+    where it lies until they move, so the scene begins with nothing to be seen, and what is thrown up is
+    the place's own. It is one of `sea::Rising`'s elements for the clock, the sounds and the camera those
+    have. The table's own change is what destroys: the stage in which it is gone is shown at the moment
+    the piece bursts out, so nothing had to be hidden or kept that the position does not have.

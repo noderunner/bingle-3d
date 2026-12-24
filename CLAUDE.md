@@ -1399,6 +1399,22 @@ A game's own rules and its players' words keep their terms.
   `motes.wesl` dust, embers, the two waves and the light of the eyes. What wheels round it is a model of
   the look's. Nothing in it flashes (tested). **Both scenes' sheets and walls leave the board's raised
   edge out** (`RIM` in each shader), which would else be seen through them.
+- `src/breach.rs`: a piece that breaks up through the ground where it goes and destroys what stands there
+  (a piece's `breach`, format 82), another of `Rising`'s elements, though nothing awakens: **the board
+  begins it where a stage moves such a piece to a position and the next has fewer standing there**
+  (`Staged::next`, `board::breach_of`, `begin_breach`), in place of carrying it. The piece goes down where
+  it was (its clip `dives`), the ground there trembles, heaves and cracks, and it bursts out (`breaches`).
+  **The next stage is shown as it does** (`goes_on`, which `stages::run` obeys), so the table's own change
+  is what destroys: the board has the look's `wreck` (a model of `cast.rs`'s, one clip) fly in place of the
+  badge that went, and gives each piece taken off there a `Swallowed` in place of its fall
+  (`board::take_in`): thrown up, and down into the `maw`. The ground is the board's own: `plates` cuts it,
+  each plate with what is printed there (`Printed`: the picture and its layers) in the same mesh
+  attributes, so it is drawn with a pipeline already made. All that stands there trembles by an offset put
+  on before the transforms go down the tree and taken off again each frame (`shake`, `unshake`), so
+  nothing that carries a piece knows of it. Two shaders of ours: `breach/pit.wesl` the pit under the
+  plates, `breach/dust.wesl` dust and clods (**its `FALLS` is `breach.rs`'s**). `Quake`, `ground`,
+  `plates`, `Plate::placed`, `lifted`, `risen` and `swallowed` have no Bevy systems in them. Nothing in it
+  flashes. Not while the pieces are kept still: the piece is then carried as any is.
 - `src/rig.rs`: a piece with a skeleton (`clips` in a look; the model's contract is
   `assets-src/README.md`, *A rigged piece*). **Built by hand, not by spawning the file's
   scene**: a kind is registered by its mesh (`Rigs::register`, in `board::Tools::piece_kit`),

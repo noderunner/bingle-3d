@@ -54,6 +54,7 @@ use crate::appearance::{
 use crate::areas::{self, Canvas};
 use crate::assets;
 use crate::badges;
+use crate::breach::{self, Breaching, Diving, Printed, Struck, Swallowed};
 use crate::counts::Counted;
 use crate::crowd;
 use crate::drag::{Drag, Dragging, Source};
@@ -122,6 +123,16 @@ impl Plugin for BoardPlugin {
             )
             // Another seat's piece moved is carried across (`travel.rs`).
             .add_systems(Update, carry_moved.after(sync_board))
+            // Or it breaks up through the ground there (`breach.rs`).
+            .add_systems(
+                Update,
+                (
+                    begin_breach.after(sync_board).after(show_badges),
+                    take_in.after(sync_board).after(show_badges),
+                )
+                    .before(leave_pieces)
+                    .before(Hands),
+            )
             // A crowd makes room for what the pointer would put down (`sync_board` does it as the
             // game changes).
             .add_systems(
@@ -1016,6 +1027,8 @@ struct PieceKit {
     /// (`PieceLook::abyss`).
     rises: Vec<String>,
     awakens: Option<crate::sea::Element>,
+    /// The ground it breaks up through where it goes and destroys something (`PieceLook::breach`).
+    breaches: Option<crate::appearance::BreachLook>,
     /// Where its eyes are on its model, for a blizzard, the dark, a masque or an abyss, or its maw,
     /// for a mire (`PieceLook::eyes`).
     eyes: Vec<Vec3>,
@@ -2311,6 +2324,7 @@ impl Tools<'_> {
             die: look.is_some_and(|l| l.die),
             rises: look.map(|l| l.rises.clone()).unwrap_or_default(),
             awakens: look.and_then(crate::sea::Element::of),
+            breaches: look.and_then(|l| l.breach.clone()),
             eyes: look.map(|l| l.eyes()).unwrap_or_default(),
             falls: look.is_some_and(|l| l.clips.contains_key(rig::TAKEN)),
             second_uvs: assets::model_has_second_uvs(model),
@@ -2973,7 +2987,10 @@ fn place_pieces(
                         .insert((
                             Name::new(format!("{} leaving {}", at.piece.piece, at.cell)),
                             Pickable::IGNORE,
-                            Leaving::default(),
+                            Leaving {
+                                from: at.cell.clone(),
+                                ..default()
+                            },
                         ));
                 } else {
                     commands.entity(*entity).despawn();
@@ -3173,6 +3190,7 @@ fn carry_moved(
     mut commands: Commands,
     watch: Res<WatchStatus>,
     roots: Query<(Entity, &Kit), With<BoardRoot>>,
+    graphics: Option<Res<crate::graphics::Graphics>>,
     pieces: Query<(
         Entity,
         Ref<PieceAt>,
@@ -3226,6 +3244,10 @@ fn carry_moved(
     if table.again.is_some() || kit.portal.is_some() {
         return;
     }
+    // It goes under the ground (`begin_breach`).
+    if !graphics.is_some_and(|g| g.still_pieces) && breach_of(table, kit).is_some() {
+        return;
+    }
     // The model it joined: of its kind and color where it went, laid or changed since this
     // last looked, the last of them.
     let Some((entity, at, t, rest, dropping, ..)) = pieces
@@ -3265,6 +3287,211 @@ fn carry_moved(
     ));
 }
 
+/// What a stage of a selection has a piece do that breaks up through the ground where it goes.
+struct Breach<'a> {
+    look: &'a crate::appearance::BreachLook,
+    piece: &'a str,
+    /// Where it was, if it says, and where it goes.
+    from: &'a str,
+    to: &'a str,
+    /// The badge there that is gone in the next stage: what it destroys, by its key.
+    badge: Option<String>,
+    /// Whether a piece there is gone too, which it swallows.
+    swallows: bool,
+}
+
+/// That of the stage shown, if it is one: it says that a piece whose look has a `breach` went
+/// somewhere, or stayed there, and in the next something fewer stands there.
+fn breach_of<'a>(table: &'a Table, kit: &'a Kit) -> Option<Breach<'a>> {
+    let staged = table.staged().filter(|_| table.again.is_none())?;
+    let stage = staged.stage();
+    let look = kit.pieces.get(&stage.piece)?.breaches.as_ref()?;
+    let to = stage.to.as_str();
+    if to.is_empty() {
+        return None;
+    }
+    let (now, next) = (&table.state.state, staged.next().state);
+    let built = |p: &Position| p.badges().remove(to).unwrap_or_default();
+    let (was, left) = (built(now), built(&next));
+    let badge = was
+        .iter()
+        .find(|key| !left.contains(key))
+        .filter(|_| left.len() < was.len())
+        .cloned();
+    let stood = |p: &Position| p.cells.get(to).map_or(0, Vec::len);
+    let swallows = stood(&next) < stood(now);
+    (badge.is_some() || swallows).then_some(Breach {
+        look,
+        piece: &stage.piece,
+        from: &stage.from,
+        to,
+        badge,
+        swallows,
+    })
+}
+
+/// As a stage that has a piece break up through the ground is shown (`breach_of`), begins its scene
+/// where what it destroys stands: the piece waits unseen under it (`Breaching`), and a copy of it goes
+/// down where it was (`Diving`), if it was anywhere. As with a piece carried across, its model is
+/// looked for until it is laid. Not with *Still pieces*.
+#[allow(clippy::type_complexity)]
+fn begin_breach(
+    mut commands: Commands,
+    watch: Res<WatchStatus>,
+    graphics: Option<Res<crate::graphics::Graphics>>,
+    roots: Query<(Entity, &Kit), With<BoardRoot>>,
+    pieces: Query<(
+        Entity,
+        Ref<PieceAt>,
+        &Transform,
+        Option<&Rest>,
+        Option<&Dropping>,
+    )>,
+    (badges, printed): (Query<(&BadgeAt, &Rest)>, Query<&Printed>),
+    mut seen: Local<Option<((String, Tick), bool)>>,
+) {
+    let Some(table) = watch.table.as_ref() else {
+        return;
+    };
+    let Some(tick) = table.tick() else {
+        return;
+    };
+    let key = (table.room_code.clone(), tick);
+    if !seen.as_ref().is_some_and(|(was, _)| *was == key) {
+        *seen = Some((key, true));
+    }
+    let Some((_, waiting)) = seen.as_mut().filter(|(_, waiting)| *waiting) else {
+        return;
+    };
+    *waiting = false;
+    let Ok((root, kit)) = roots.single() else {
+        return;
+    };
+    let still = graphics.is_some_and(|g| g.still_pieces);
+    let Some(breach) = breach_of(table, kit).filter(|_| !still) else {
+        return;
+    };
+    let Some(centre) = kit.layout.centres.get(breach.to) else {
+        return;
+    };
+    let Some((entity, at, t, rest, dropping)) = pieces
+        .iter()
+        .filter(|(_, at, ..)| at.cell == breach.to && at.piece.piece == breach.piece)
+        .max_by_key(|(_, at, ..)| at.layer)
+    else {
+        *waiting = true;
+        return;
+    };
+    let mut stands = rest.map_or(*t, |r| r.0);
+    if let Some(dropping) = dropping {
+        stands.translation.y = dropping.to;
+    }
+    let built = badges
+        .iter()
+        .find(|(b, _)| b.cell == breach.to && Some(&b.key) == breach.badge.as_ref())
+        // Where it comes to rest: what is there makes room for the piece as it is laid.
+        .map(|(_, rest)| rest.0);
+    let mut foot = built.unwrap_or(stands).translation;
+    foot.y = kit.surface + portal::LIFT;
+    let kind = kit.piece(breach.piece);
+    let s = stands.scale / kind.size;
+    let depth = kind.height * s.y + PASSAGE_CLEAR;
+    let across = (kind.high - kind.low).abs();
+    let reach = 0.5 * across.x.max(across.z) * s.x;
+    let mut look = breach.look.clone();
+    if !breach.swallows {
+        look.sounds.swallows = None;
+    }
+    let mut comes = stands;
+    (comes.translation.x, comes.translation.z) = (foot.x, foot.z);
+    let maw = look.maw.map(Vec3::from_array);
+    let element = crate::sea::Element::Breach(look);
+    let seq = table.state.move_seq;
+    let tall = kind.height * s.y;
+    // How far the board's picture goes, if it has one.
+    let picture = printed
+        .iter()
+        .find(|p| p.over == 0)
+        .and_then(|p| p.on.first());
+    let scene = commands
+        .spawn((
+            Name::new(format!("The ground of {} broken", breach.to)),
+            crate::sea::Rising::new(breach.to.into(), reach, tall, element, seq)
+                .with_eyes(maw.iter().map(|m| comes.rotation * (comes.scale * *m))),
+            Struck {
+                tick,
+                built,
+                room: picture.map(|(c, _)| Rect::from_corners(c[0], c[2])),
+            },
+            Transform::from_translation(foot),
+            Visibility::default(),
+            ChildOf(root),
+        ))
+        .id();
+    // Where it was before: elsewhere, or there, and not one just come onto the board.
+    let from = kit.layout.centres.get(breach.from);
+    if from.is_some() || !at.is_added() {
+        let mut from_there = stands;
+        from_there.translation += from.map_or(Vec3::ZERO, |from| *from - *centre);
+        commands.spawn((
+            Name::new(format!("{} going under", breach.piece)),
+            Mesh3d(kind.mesh.clone()),
+            MeshMaterial3d(kit.wears(kind, &at.piece.color)),
+            from_there,
+            OfKind(breach.piece.to_string()),
+            Pickable::IGNORE,
+            ChildOf(root),
+            Diving {
+                from: from_there,
+                depth,
+                secs: 0.0,
+            },
+        ));
+    }
+    commands.entity(entity).remove::<Dropping>().insert((
+        Visibility::Hidden,
+        Rest(stands),
+        Breaching {
+            scene,
+            at: comes,
+            depth,
+            begun: false,
+        },
+    ));
+}
+
+/// What is taken off the board where a piece bursts out of the ground goes with it: a piece is thrown
+/// up and into its maw (`Swallowed`), and what was built there gives way to its wreck.
+fn take_in(
+    mut commands: Commands,
+    going: Query<(Entity, &Leaving, &Transform), Added<Leaving>>,
+    scenes: Query<(Entity, &crate::sea::Rising), With<Struck>>,
+) {
+    for (n, (entity, leaving, at)) in going.iter().enumerate() {
+        let there = scenes
+            .iter()
+            .find(|(_, s)| s.cell == leaving.from && s.cut.is_none() && s.secs < breach::GULPS);
+        let Some((scene, rising)) = there else {
+            continue;
+        };
+        if !leaving.built {
+            let own = chance(&leaving.from, n, 7);
+            commands
+                .entity(entity)
+                .remove::<Leaving>()
+                .insert(Swallowed {
+                    scene,
+                    from: *at,
+                    own,
+                });
+        } else if let crate::sea::Element::Breach(look) = &rising.element
+            && look.wreck.is_some()
+        {
+            commands.entity(entity).despawn();
+        }
+    }
+}
+
 /// How many of each kind and color of piece fewer the table has (`wanted`) than are shown: as
 /// many as were taken off it. A piece that moved, passed to another board or stands elsewhere
 /// in its crowd is still on it; one that turned over is another color.
@@ -3292,6 +3519,9 @@ fn fewer_on_table<'a>(
 /// shrinks away (`GOING`) and is gone (`leave_pieces`). With *Still pieces*, it only shrinks.
 #[derive(Component, Debug, Default)]
 struct Leaving {
+    /// Where it stood, and whether it was a badge's: built there, not standing there.
+    from: String,
+    built: bool,
     secs: f32,
     /// Its size as it began to go, once seen.
     scale: Option<Vec3>,
@@ -4583,6 +4813,10 @@ fn build_board(
                             .add(areas::picture(&canvas, BOARD_HEIGHT - sunk + PICTURE_LIFT)),
                     ),
                     MeshMaterial3d(material),
+                    Printed {
+                        on: areas::whole(&canvas),
+                        over: 0,
+                    },
                     ChildOf(root),
                 ));
             }
@@ -4602,6 +4836,10 @@ fn build_board(
                     ))),
                     MeshMaterial3d(material),
                     LayerOf(layer.label.clone()),
+                    Printed {
+                        on: areas::patches(&canvas, layer),
+                        over: i + 1,
+                    },
                     Visibility::Inherited,
                     Pickable::IGNORE,
                     ChildOf(root),
@@ -9684,7 +9922,11 @@ fn show_badges(
                         .insert((
                             Name::new(format!("{} leaving {}", at.key, at.cell)),
                             Pickable::IGNORE,
-                            Leaving::default(),
+                            Leaving {
+                                from: at.cell.clone(),
+                                built: true,
+                                ..default()
+                            },
                         ));
                 } else {
                     commands.entity(entity).despawn();
@@ -16596,6 +16838,204 @@ rises = ["call"]
                 on(&mut app, &mut heard, length + 0.2);
                 assert_eq!(how_many::<crate::sea::Rising>(&mut app), 0, "{scene}");
             }
+        }
+
+        /// A game whose beast breaks up through the ground (`breach.rs`), in the first of two stages:
+        /// it goes from a1 to c3, where a keeper stands on a tower; and neither does in the end.
+        fn with_a_beast_that_breaks_out(still_pieces: bool) -> App {
+            let mut app = app();
+            app.init_asset::<AnimationClip>()
+                .init_asset::<AnimationGraph>()
+                .init_asset::<bevy::mesh::skinning::SkinnedMeshInverseBindposes>()
+                .add_plugins((
+                    rig::RigPlugin,
+                    crate::sea::SeaSystems,
+                    crate::breach::BreachSystems,
+                    crate::stages::StagesPlugin,
+                ))
+                .insert_resource(crate::graphics::Graphics {
+                    still_pieces,
+                    ..default()
+                })
+                .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+                    Duration::from_millis(50),
+                ));
+            let look = Appearance::parse(
+                r#"
+games = ["t-breach"]
+[board]
+gather = "crowd"
+[pieces.keeper]
+model = "models/rigged_pawn.glb"
+clips = { taken = "arrive" }
+[pieces.tower]
+model = "models/chess/rook.glb"
+[pieces.beast]
+model = "models/rigged_pawn.glb"
+clips = { stands = "idle", dives = "spin", breaches = "arrive" }
+breach = { maw = [0.0, 0.03, 0.01], sounds = { rumbles = "sounds/groan.ogg", bursts = "sounds/thump.ogg", swallows = "sounds/cheer.ogg", closes = "sounds/tick.ogg" } }
+[badges.tower]
+piece = "tower"
+"#,
+            )
+            .unwrap();
+            assert!(look.problems().is_empty(), "{:?}", look.problems());
+            app.insert_resource(Appearances(vec![look]));
+            let badges = serde_json::json!({"view": {"badges": {"c3": ["tower"]}}});
+            let mut table = grid_table(
+                "t-breach",
+                &[("a1", &[("beast", "grey")]), ("c3", &[("keeper", "white")])],
+            );
+            table.state.state.ext = badges;
+            app.world_mut().resource_mut::<WatchStatus>().table = Some(table);
+            for _ in 0..3 {
+                app.update();
+            }
+            let mut end = stacks(2, &[("a1", &[]), ("c3", &[("beast", "grey")])]);
+            end.state.ext = serde_json::json!({"view": {"badges": {}, "stages": [
+                {"at": ["c3"], "piece": "beast", "color": "grey", "from": "a1", "to": "c3",
+                 "cells": {"c3": [{"piece": "beast", "color": "grey"},
+                    {"piece": "keeper", "color": "white"}]},
+                 "view": {"badges": {"c3": ["tower"]}}},
+            ]}});
+            let mut watch = app.world_mut().resource_mut::<WatchStatus>();
+            watch.table.as_mut().unwrap().apply(&Event::Move {
+                by: None,
+                impulse: 0,
+                made_for: false,
+                played: crate::net::api::Played::default(),
+                seq: 2,
+                state: end,
+            });
+            app
+        }
+
+        /// Where each piece of a kind stands, and whether it is seen.
+        fn seen_at(app: &mut App, kind: &str) -> Vec<(String, bool)> {
+            app.world_mut()
+                .query::<(&PieceAt, Option<&Visibility>)>()
+                .iter(app.world())
+                .filter(|(at, _)| at.piece.piece == kind)
+                .map(|(at, seen)| (at.cell.clone(), seen != Some(&Visibility::Hidden)))
+                .collect()
+        }
+
+        #[test]
+        fn a_piece_that_breaks_out_of_the_ground_destroys_what_is_there_as_it_does() {
+            use crate::breach;
+            let mut app = with_a_beast_that_breaks_out(false);
+            heard_of_the_sea(&mut app);
+            app.update();
+            let mut secs = 0.0;
+            let mut heard = Vec::new();
+            let on = |app: &mut App, heard: &mut Vec<String>, secs: &mut f32, until: f32| {
+                while *secs < until {
+                    app.update();
+                    *secs += 0.05;
+                    heard.extend(heard_of_the_sea(app).0);
+                }
+            };
+            on(&mut app, &mut heard, &mut secs, 0.2);
+            // It goes under where it was, and is unseen where it goes, with nothing carried across.
+            let mut q = app.world_mut().query::<(&PieceAt, Entity)>();
+            let find = |app: &App, q: &mut QueryState<(&PieceAt, Entity)>, kind: &str| {
+                q.iter(app.world())
+                    .find(|(at, _)| at.piece.piece == kind)
+                    .map(|(at, e)| (at.cell.clone(), e))
+            };
+            let (cell, beast) = find(&app, &mut q, "beast").unwrap();
+            assert_eq!(cell, "c3");
+            assert_eq!(
+                app.world().get::<Visibility>(beast),
+                Some(&Visibility::Hidden)
+            );
+            assert_eq!(how_many::<crate::breach::Diving>(&mut app), 1);
+            assert_eq!(how_many::<crate::travel::Traveller>(&mut app), 0);
+            assert_eq!(how_many::<BadgeAt>(&mut app), 1);
+            let (_, keeper) = find(&app, &mut q, "keeper").unwrap();
+            let stood = app.world().get::<Transform>(keeper).unwrap().translation;
+            // The table waits, longer than any stage is shown, and what is there with it.
+            on(&mut app, &mut heard, &mut secs, breach::BURSTS - 0.15);
+            assert!(
+                app.world()
+                    .resource::<WatchStatus>()
+                    .table
+                    .as_ref()
+                    .unwrap()
+                    .staged()
+                    .is_some()
+            );
+            assert!(find(&app, &mut q, "keeper").is_some());
+            assert_eq!(how_many::<crate::breach::Diving>(&mut app), 0);
+            assert_eq!(heard, ["sounds/groan.ogg"]);
+            // It bursts out, and the tower goes; the keeper is thrown up.
+            on(&mut app, &mut heard, &mut secs, breach::BURSTS + 0.4);
+            assert!(
+                app.world()
+                    .resource::<WatchStatus>()
+                    .table
+                    .as_ref()
+                    .unwrap()
+                    .staged()
+                    .is_none()
+            );
+            assert_eq!(how_many::<BadgeAt>(&mut app), 0);
+            assert!(find(&app, &mut q, "keeper").is_none());
+            assert_eq!(
+                app.world().get::<Visibility>(beast),
+                Some(&Visibility::Inherited)
+            );
+            let thrown = app.world().get::<Transform>(keeper).unwrap().translation;
+            assert!(thrown.y > stood.y + 0.01, "{thrown} from {stood}");
+            assert!(app.world().get::<Leaving>(keeper).is_none());
+            assert_eq!(heard[1..], ["sounds/thump.ogg"]);
+            // And swallowed; and the beast stands where it rests in the end.
+            on(&mut app, &mut heard, &mut secs, breach::GULPS + 0.15);
+            assert!(app.world().get_entity(keeper).is_err());
+            assert_eq!(heard[2..], ["sounds/cheer.ogg"]);
+            on(&mut app, &mut heard, &mut secs, breach::LENGTH + 1.0);
+            assert_eq!(heard[3..], ["sounds/tick.ogg"]);
+            assert_eq!(how_many::<crate::sea::Rising>(&mut app), 0);
+            let (_, still_there) = find(&app, &mut q, "beast").unwrap();
+            assert_eq!(still_there, beast);
+            assert!(app.world().get::<Breaching>(beast).is_none());
+            let rest = app.world().get::<Rest>(beast).unwrap().0;
+            let at = *app.world().get::<Transform>(beast).unwrap();
+            assert!(at.translation.distance(rest.translation) < 1e-4);
+        }
+
+        #[test]
+        fn a_breach_left_behind_is_cut_short() {
+            let mut app = with_a_beast_that_breaks_out(false);
+            for _ in 0..20 {
+                app.update();
+            }
+            assert_eq!(how_many::<Breaching>(&mut app), 1);
+            // All of it is asked for at once: a click.
+            let mut watch = app.world_mut().resource_mut::<WatchStatus>();
+            watch.table.as_mut().unwrap().end_stages();
+            for _ in 0..3 {
+                app.update();
+            }
+            assert_eq!(how_many::<Breaching>(&mut app), 0);
+            assert_eq!(seen_at(&mut app, "beast"), [("c3".to_string(), true)]);
+            for _ in 0..30 {
+                app.update();
+            }
+            assert_eq!(how_many::<crate::sea::Rising>(&mut app), 0);
+        }
+
+        #[test]
+        fn with_still_pieces_no_piece_breaks_out_of_the_ground() {
+            let mut app = with_a_beast_that_breaks_out(true);
+            for _ in 0..3 {
+                app.update();
+            }
+            assert_eq!(how_many::<crate::sea::Rising>(&mut app), 0);
+            assert_eq!(how_many::<Breaching>(&mut app), 0);
+            assert_eq!(how_many::<Diving>(&mut app), 0);
+            // It is there at once, as any piece is.
+            assert_eq!(seen_at(&mut app, "beast"), [("c3".to_string(), true)]);
         }
 
         /// A rigged app whose pawns fall (`taken`) and fight (`fights`), with a clock that moves
