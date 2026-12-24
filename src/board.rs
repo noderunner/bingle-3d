@@ -838,9 +838,9 @@ pub struct BoardRoot {
 /// A piece on the board, by what it is and where.
 #[derive(Component, Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PieceAt {
-    cell: String,
-    layer: usize,
-    piece: PieceOnBoard,
+    pub(crate) cell: String,
+    pub(crate) layer: usize,
+    pub(crate) piece: PieceOnBoard,
     /// How much stands under it in its stack, in micrometres at the full pitch: a piece is put
     /// down again when what is under it changes height.
     under: u32,
@@ -1028,8 +1028,10 @@ struct PieceKit {
     /// (`PieceLook::abyss`).
     rises: Vec<String>,
     awakens: Option<crate::sea::Element>,
-    /// The ground it breaks up through where it goes and destroys something (`PieceLook::breach`).
+    /// The ground it breaks up through where it goes (`PieceLook::breach`), and as it comes onto the
+    /// board (`PieceLook::spring`).
     breaches: Option<crate::appearance::BreachLook>,
+    springs: Option<crate::appearance::SpringLook>,
     /// Where its eyes are on its model, for a blizzard, the dark, a masque or an abyss, or its maw,
     /// for a mire (`PieceLook::eyes`).
     eyes: Vec<Vec3>,
@@ -2257,6 +2259,12 @@ struct Tools<'a> {
     woodwork: Vec<(Handle<StandardMaterial>, MaterialSpec)>,
 }
 
+/// The box a model from `lo` to `hi` is clicked on (`PieceKit::hit`): where the model is, which a
+/// figure standing on its foot is not round its own middle, as a cuboid is.
+fn click_box(lo: Vec3, hi: Vec3) -> Mesh {
+    Mesh::from(Cuboid::from_corners(lo, hi)).translated_by((lo + hi) / 2.0)
+}
+
 impl Tools<'_> {
     fn material(&mut self, spec: &MaterialSpec) -> Handle<StandardMaterial> {
         let handle = self
@@ -2303,7 +2311,7 @@ impl Tools<'_> {
             .unwrap_or_default();
         let half = Vec3::new(0.013, STONE_THICKNESS / 2.0, 0.013);
         let (lo, hi) = assets::model_bounds(model).unwrap_or((-half, half));
-        let hit = self.meshes.add(Cuboid::from_corners(lo, hi));
+        let hit = self.meshes.add(click_box(lo, hi));
         // Everything that follows from how large the piece is, at its size.
         let size = look.map_or(1.0, PieceLook::scale);
         let (low, high) = (low * size, high * size);
@@ -2335,6 +2343,7 @@ impl Tools<'_> {
             rises: look.map(|l| l.rises.clone()).unwrap_or_default(),
             awakens: look.and_then(crate::sea::Element::of),
             breaches: look.and_then(|l| l.breach.clone()),
+            springs: look.and_then(|l| l.spring.clone()),
             eyes: look.map(|l| l.eyes()).unwrap_or_default(),
             falls: look.is_some_and(|l| l.clips.contains_key(rig::TAKEN)),
             second_uvs: assets::model_has_second_uvs(model),
@@ -3291,27 +3300,32 @@ fn carry_moved(
     ));
 }
 
-/// What a stage of a selection has a piece do that breaks up through the ground where it goes.
+/// What a stage of a selection has a piece do that breaks up through the ground.
 struct Breach<'a> {
-    look: &'a crate::appearance::BreachLook,
+    look: crate::appearance::BreachLook,
+    act: breach::Act,
     piece: &'a str,
     /// Where it was, if it says, and where it goes.
     from: &'a str,
     to: &'a str,
+    /// How many of it do.
+    many: usize,
     /// The badge there that is gone in the next stage: what it destroys, by its key.
     badge: Option<String>,
     /// Whether a piece there is gone too, which it swallows.
     swallows: bool,
 }
 
-/// That of the stage shown, if it is one: it says that a piece whose look has a `breach` went
-/// somewhere, or stayed there, and in the next something fewer stands there.
+/// That of the stage shown, if it is one. It says that a piece went somewhere, or stayed there, and in
+/// the next something fewer stands there: one whose look has a `breach` destroys it. With nothing fewer
+/// there, such a piece only comes up where it went, or came onto the board; and as many as came onto the
+/// board of one whose look has a `spring` spring up.
 fn breach_of<'a>(table: &'a Table, kit: &'a Kit) -> Option<Breach<'a>> {
     let staged = table.staged().filter(|_| table.again.is_none())?;
     let stage = staged.stage();
-    let look = kit.pieces.get(&stage.piece)?.breaches.as_ref()?;
-    let to = stage.to.as_str();
-    if to.is_empty() {
+    let kind = kit.pieces.get(&stage.piece)?;
+    let (from, to) = (stage.from.as_str(), stage.to.as_str());
+    if to.is_empty() || kind.breaches.is_none() && kind.springs.is_none() {
         return None;
     }
     let (now, next) = (&table.state.state, staged.next().state);
@@ -3324,15 +3338,48 @@ fn breach_of<'a>(table: &'a Table, kit: &'a Kit) -> Option<Breach<'a>> {
         .cloned();
     let stood = |p: &Position| p.cells.get(to).map_or(0, Vec::len);
     let swallows = stood(&next) < stood(now);
-    (badge.is_some() || swallows).then_some(Breach {
-        look,
+    let mut found = Breach {
+        look: default(),
+        act: breach::Act::Takes,
         piece: &stage.piece,
-        from: &stage.from,
+        from,
         to,
+        many: 1,
         badge,
         swallows,
-    })
+    };
+    if let Some(look) = &kind.breaches
+        && (found.badge.is_some() || swallows)
+    {
+        found.look = look.clone();
+        return Some(found);
+    }
+    // None of what stands there goes, or not by this piece.
+    (found.badge, found.swallows) = (None, false);
+    let of = |p: &Position| {
+        let there = p.cells.get(to).into_iter().flatten();
+        there.filter(|p| p.piece == stage.piece).count()
+    };
+    let before = staged.before().map(|state| of(&state.state));
+    let came = before.map_or(0, |before| of(now).saturating_sub(before));
+    match (&kind.breaches, &kind.springs) {
+        (_, Some(look)) if from.is_empty() && came > 0 => {
+            found.look = look.breach();
+            (found.act, found.many) = (breach::Act::Springs, came);
+        }
+        (Some(look), _) if !from.is_empty() && from != to || from.is_empty() && came > 0 => {
+            found.look = look.clone();
+            found.act = breach::Act::Comes;
+        }
+        _ => return None,
+    }
+    Some(found)
 }
+
+/// How long after one of several that spring up the next does, in seconds; and how far the ground is
+/// broken for one, against how far it reaches: what it stands on is narrower than it is.
+const SPRINGS_APART: f32 = 0.28;
+const SPRINGS_REACH: f32 = 0.72;
 
 /// As a stage that has a piece break up through the ground is shown (`breach_of`), begins its scene
 /// where what it destroys stands: the piece waits unseen under it (`Breaching`), and a copy of it goes
@@ -3378,90 +3425,101 @@ fn begin_breach(
     let Some(centre) = kit.layout.centres.get(breach.to) else {
         return;
     };
-    let Some((entity, at, t, rest, dropping)) = pieces
+    // Those laid last, where several of it stand there.
+    let mut there: Vec<_> = pieces
         .iter()
         .filter(|(_, at, ..)| at.cell == breach.to && at.piece.piece == breach.piece)
-        .max_by_key(|(_, at, ..)| at.layer)
-    else {
+        .collect();
+    if there.len() < breach.many {
         *waiting = true;
         return;
-    };
-    let mut stands = rest.map_or(*t, |r| r.0);
-    if let Some(dropping) = dropping {
-        stands.translation.y = dropping.to;
     }
-    let built = badges
-        .iter()
-        .find(|(b, _)| b.cell == breach.to && Some(&b.key) == breach.badge.as_ref())
-        // Where it comes to rest: what is there makes room for the piece as it is laid.
-        .map(|(_, rest)| rest.0);
-    let mut foot = built.unwrap_or(stands).translation;
-    foot.y = kit.surface + portal::LIFT;
+    there.sort_by_key(|(_, at, ..)| std::cmp::Reverse((at.is_added(), at.layer)));
     let kind = kit.piece(breach.piece);
-    let s = stands.scale / kind.size;
-    let depth = kind.height * s.y + PASSAGE_CLEAR;
-    let across = (kind.high - kind.low).abs();
-    let reach = 0.5 * across.x.max(across.z) * s.x;
-    let mut look = breach.look.clone();
-    if !breach.swallows {
-        look.sounds.swallows = None;
-    }
-    let mut comes = stands;
-    (comes.translation.x, comes.translation.z) = (foot.x, foot.z);
-    let maw = look.maw.map(Vec3::from_array);
-    let element = crate::sea::Element::Breach(look);
-    let seq = table.state.move_seq;
-    let tall = kind.height * s.y;
     // How far the board's picture goes, if it has one.
     let picture = printed
         .iter()
         .find(|p| p.over == 0)
         .and_then(|p| p.on.first());
-    let scene = commands
-        .spawn((
-            Name::new(format!("The ground of {} broken", breach.to)),
-            crate::sea::Rising::new(breach.to.into(), reach, tall, element, seq)
-                .with_eyes(maw.iter().map(|m| comes.rotation * (comes.scale * *m))),
-            Struck {
-                tick,
-                built,
-                room: picture.map(|(c, _)| Rect::from_corners(c[0], c[2])),
-            },
-            Transform::from_translation(foot),
-            Visibility::default(),
-            ChildOf(root),
-        ))
-        .id();
-    // Where it was before: elsewhere, or there, and not one just come onto the board.
-    let from = kit.layout.centres.get(breach.from);
-    if from.is_some() || !at.is_added() {
-        let mut from_there = stands;
-        from_there.translation += from.map_or(Vec3::ZERO, |from| *from - *centre);
-        commands.spawn((
-            Name::new(format!("{} going under", breach.piece)),
-            Mesh3d(kind.mesh.clone()),
-            MeshMaterial3d(kit.wears(kind, &at.piece.color)),
-            from_there,
-            OfKind(breach.piece.to_string()),
-            Pickable::IGNORE,
-            ChildOf(root),
-            Diving {
-                from: from_there,
+    let room = picture.map(|(c, _)| Rect::from_corners(c[0], c[2]));
+    let springs = breach.act == breach::Act::Springs;
+    for (nth, (entity, at, t, rest, dropping)) in there.into_iter().take(breach.many).enumerate() {
+        let mut stands = rest.map_or(*t, |r| r.0);
+        if let Some(dropping) = dropping {
+            stands.translation.y = dropping.to;
+        }
+        let built = badges
+            .iter()
+            .find(|(b, _)| b.cell == breach.to && Some(&b.key) == breach.badge.as_ref())
+            // Where it comes to rest: what is there makes room for the piece as it is laid.
+            .map(|(_, rest)| rest.0);
+        let mut foot = built.unwrap_or(stands).translation;
+        foot.y = kit.surface + portal::LIFT;
+        let s = stands.scale / kind.size;
+        let depth = kind.height * s.y + PASSAGE_CLEAR;
+        let across = (kind.high - kind.low).abs();
+        let mut reach = 0.5 * across.x.max(across.z) * s.x;
+        if springs {
+            reach *= SPRINGS_REACH;
+        }
+        let mut look = breach.look.clone();
+        if !breach.swallows {
+            look.sounds.swallows = None;
+        }
+        let mut comes = stands;
+        (comes.translation.x, comes.translation.z) = (foot.x, foot.z);
+        let maw = look.maw.map(Vec3::from_array);
+        let element = crate::sea::Element::Breach(look, breach.act);
+        let mut rising = crate::sea::Rising::new(
+            breach.to.into(),
+            reach,
+            kind.height * s.y,
+            element,
+            table.state.move_seq,
+        )
+        .with_eyes(maw.iter().map(|m| comes.rotation * (comes.scale * *m)));
+        rising.secs = -SPRINGS_APART * nth as f32;
+        let scene = commands
+            .spawn((
+                Name::new(format!("The ground of {} broken", breach.to)),
+                rising,
+                Struck { tick, built, room },
+                Transform::from_translation(foot),
+                Visibility::default(),
+                ChildOf(root),
+            ))
+            .id();
+        // Where it was before: elsewhere, or there, and not one just come onto the board.
+        let from = kit.layout.centres.get(breach.from);
+        if !springs && (from.is_some() || !at.is_added()) {
+            let mut from_there = stands;
+            from_there.translation += from.map_or(Vec3::ZERO, |from| *from - *centre);
+            commands.spawn((
+                Name::new(format!("{} going under", breach.piece)),
+                Mesh3d(kind.mesh.clone()),
+                MeshMaterial3d(kit.wears(kind, &at.piece.color)),
+                from_there,
+                OfKind(breach.piece.to_string()),
+                Pickable::IGNORE,
+                ChildOf(root),
+                Diving {
+                    from: from_there,
+                    depth,
+                    secs: 0.0,
+                },
+            ));
+        }
+        commands.entity(entity).remove::<Dropping>().insert((
+            Visibility::Hidden,
+            Rest(stands),
+            Breaching {
+                scene,
+                at: comes,
                 depth,
-                secs: 0.0,
+                begun: false,
             },
         ));
     }
-    commands.entity(entity).remove::<Dropping>().insert((
-        Visibility::Hidden,
-        Rest(stands),
-        Breaching {
-            scene,
-            at: comes,
-            depth,
-            begun: false,
-        },
-    ));
 }
 
 /// What is taken off the board where a piece bursts out of the ground goes with it: a piece is thrown
@@ -3472,9 +3530,12 @@ fn take_in(
     scenes: Query<(Entity, &crate::sea::Rising), With<Struck>>,
 ) {
     for (n, (entity, leaving, at)) in going.iter().enumerate() {
-        let there = scenes
-            .iter()
-            .find(|(_, s)| s.cell == leaving.from && s.cut.is_none() && s.secs < breach::GULPS);
+        let there = scenes.iter().find(|(_, s)| {
+            s.cell == leaving.from
+                && s.cut.is_none()
+                && s.secs < breach::GULPS
+                && breach::act_of(s) == Some(breach::Act::Takes)
+        });
         let Some((scene, rising)) = there else {
             continue;
         };
@@ -3488,7 +3549,7 @@ fn take_in(
                     from: *at,
                     own,
                 });
-        } else if let crate::sea::Element::Breach(look) = &rising.element
+        } else if let crate::sea::Element::Breach(look, _) = &rising.element
             && look.wreck.is_some()
         {
             commands.entity(entity).despawn();
@@ -11987,6 +12048,12 @@ mod tests {
             let aabb = meshes.get(&found[0]).unwrap().get_aabb().unwrap();
             assert!((Vec3::from(aabb.min()) - lo).length() < 1e-6);
             assert!((Vec3::from(aabb.max()) - hi).length() < 1e-6);
+
+            // A figure made standing on its foot is clicked from there to its head.
+            let (lo, hi) = (Vec3::new(-0.01, 0.0, -0.012), Vec3::new(0.008, 0.03, 0.01));
+            let aabb = click_box(lo, hi).get_aabb().unwrap();
+            assert!((Vec3::from(aabb.min()) - lo).length() < 1e-6, "{aabb:?}");
+            assert!((Vec3::from(aabb.max()) - hi).length() < 1e-6, "{aabb:?}");
         }
 
         #[test]
@@ -17082,6 +17149,274 @@ piece = "tower"
                 app.update();
             }
             assert_eq!(how_many::<crate::sea::Rising>(&mut app), 0);
+        }
+
+        /// A game shown move by move on a clock of 50 ms a frame: a beast that breaks up through the
+        /// ground, imps that spring up out of it, and stars round whoever is sent somewhere.
+        fn with_beasts_and_imps(cells: &[(&str, &[(&str, &str)])]) -> App {
+            let mut app = app();
+            app.init_asset::<AnimationClip>()
+                .init_asset::<AnimationGraph>()
+                .init_asset::<bevy::mesh::skinning::SkinnedMeshInverseBindposes>()
+                .add_plugins((
+                    rig::RigPlugin,
+                    crate::sea::SeaSystems,
+                    crate::breach::BreachSystems,
+                    crate::stages::StagesPlugin,
+                    crate::moment::MomentPlugin,
+                    crate::travel::TravelPlugin,
+                    crate::daze::DazeSystems,
+                    crate::verdict::VerdictPlugin,
+                ))
+                .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+                    Duration::from_millis(50),
+                ));
+            let look = Appearance::parse(
+                r#"
+games = ["t-imps"]
+[board]
+gather = "crowd"
+[pieces.keeper]
+model = "models/rigged_pawn.glb"
+[pieces.imp]
+model = "models/rigged_pawn.glb"
+clips = { stands = "idle", springs = "arrive" }
+spring = { sound = "sounds/tock.ogg" }
+[pieces.beast]
+model = "models/rigged_pawn.glb"
+clips = { stands = "idle", dives = "spin", surfaces = "arrive" }
+breach = { sounds = { rumbles = "sounds/groan.ogg", stirs = "sounds/rise.ogg", bursts = "sounds/thump.ogg", closes = "sounds/tick.ogg" } }
+[dazed]
+sound = "sounds/cheer.ogg"
+[sounds]
+passes = "sounds/key.ogg"
+fails = "sounds/taken.ogg"
+"#,
+            )
+            .unwrap();
+            assert!(look.problems().is_empty(), "{:?}", look.problems());
+            app.insert_resource(Appearances(vec![look]));
+            app.world_mut().resource_mut::<WatchStatus>().table = Some(grid_table("t-imps", cells));
+            for _ in 0..3 {
+                app.update();
+            }
+            heard_of_the_sea(&mut app);
+            app
+        }
+
+        /// Shows a selection that led to those cells and that view.
+        fn shows(
+            app: &mut App,
+            cells: &[(&str, &[(&str, &str)])],
+            view: serde_json::Value,
+            played: crate::net::api::Played,
+        ) {
+            let mut end = stacks(2, cells);
+            end.state.ext = serde_json::json!({ "view": view });
+            let mut watch = app.world_mut().resource_mut::<WatchStatus>();
+            watch.table.as_mut().unwrap().apply(&Event::Move {
+                by: None,
+                impulse: 0,
+                made_for: false,
+                played,
+                seq: 2,
+                state: end,
+            });
+        }
+
+        /// Goes on until so many seconds have passed, and says which sounds of the look's were heard.
+        fn heard_until(app: &mut App, secs: &mut f32, until: f32) -> Vec<String> {
+            let mut heard = Vec::new();
+            while *secs < until {
+                app.update();
+                *secs += 0.05;
+                heard.extend(heard_of_the_sea(app).0);
+            }
+            heard
+        }
+
+        fn staged(app: &App) -> bool {
+            let table = app.world().resource::<WatchStatus>().table.as_ref();
+            table.unwrap().staged().is_some()
+        }
+
+        #[test]
+        fn a_piece_with_nothing_to_destroy_comes_up_all_the_same_and_sooner() {
+            use crate::breach::Act;
+            let when = Act::Comes.times();
+            let mut app = with_beasts_and_imps(&[
+                ("a1", &[("beast", "grey")]),
+                ("c3", &[("keeper", "white")]),
+            ]);
+            let end: &[(&str, &[(&str, &str)])] = &[
+                ("a1", &[]),
+                ("c3", &[("keeper", "white"), ("beast", "grey")]),
+            ];
+            let view = serde_json::json!({"stages": [
+                {"at": ["c3"], "piece": "beast", "color": "grey", "from": "a1", "to": "c3", "view": {}},
+            ]});
+            shows(&mut app, end, view, default());
+            let mut secs = 0.0;
+            let heard = heard_until(&mut app, &mut secs, when.bursts - 0.15);
+            assert_eq!(heard, ["sounds/rise.ogg"], "one sound for all of it");
+            let hidden = |app: &mut App, kind: &str| seen_at(app, kind);
+            assert_eq!(hidden(&mut app, "beast"), [("c3".to_string(), false)]);
+            assert_eq!(how_many::<crate::travel::Traveller>(&mut app), 0);
+            // It is out, and the table still waits for the rest of it; the keeper is where it was.
+            assert!(heard_until(&mut app, &mut secs, when.holds - 0.2).len() == 1);
+            assert!(staged(&app));
+            assert_eq!(hidden(&mut app, "beast"), [("c3".to_string(), true)]);
+            assert_eq!(hidden(&mut app, "keeper"), [("c3".to_string(), true)]);
+            heard_until(&mut app, &mut secs, when.length + 0.3);
+            assert!(!staged(&app));
+            assert_eq!(how_many::<crate::sea::Rising>(&mut app), 0);
+            assert_eq!(how_many::<Breaching>(&mut app), 0);
+            assert_eq!(how_many::<Swallowed>(&mut app), 0);
+        }
+
+        #[test]
+        fn small_pieces_spring_up_one_after_another_and_one_that_stays_does_not() {
+            use crate::breach::Act;
+            let when = Act::Springs.times();
+            let was: &[(&str, &[(&str, &str)])] =
+                &[("a1", &[]), ("c3", &[("imp", "grey"), ("keeper", "white")])];
+            let mut app = with_beasts_and_imps(was);
+            let end: &[(&str, &[(&str, &str)])] = &[
+                ("a1", &[]),
+                (
+                    "c3",
+                    &[
+                        ("imp", "grey"),
+                        ("keeper", "white"),
+                        ("imp", "grey"),
+                        ("imp", "grey"),
+                    ],
+                ),
+            ];
+            let before = serde_json::json!([{"piece": "imp", "color": "grey"},
+                {"piece": "keeper", "color": "white"}]);
+            let view = serde_json::json!({"stages": [
+                {"at": ["c3"], "cells": {"c3": before}, "view": {}},
+                {"at": ["c3"], "piece": "imp", "color": "grey", "to": "c3", "view": {}},
+            ]});
+            shows(&mut app, end, view, default());
+            let mut secs = 0.0;
+            while how_many::<crate::sea::Rising>(&mut app) == 0 && secs < 10.0 {
+                app.update();
+                secs += 0.05;
+            }
+            assert_eq!(
+                how_many::<crate::sea::Rising>(&mut app),
+                2,
+                "the two that came"
+            );
+            let seen = |app: &mut App| seen_at(app, "imp").iter().filter(|(_, s)| *s).count();
+            assert_eq!(seen(&mut app), 1, "the one that was there");
+            heard_of_the_sea(&mut app);
+            let mut secs = 0.0;
+            // The first is out before the second.
+            heard_until(&mut app, &mut secs, when.bursts + 0.1);
+            assert_eq!(seen(&mut app), 2);
+            heard_until(&mut app, &mut secs, when.bursts + SPRINGS_APART + 0.1);
+            assert_eq!(seen(&mut app), 3);
+            heard_until(&mut app, &mut secs, when.length + SPRINGS_APART + 0.3);
+            assert_eq!(how_many::<crate::sea::Rising>(&mut app), 0);
+            assert!(!staged(&app));
+
+            // A piece a stage is about that was there already does nothing.
+            let mut app = with_beasts_and_imps(was);
+            let view = serde_json::json!({"stages": [
+                {"at": ["c3"], "view": {}},
+                {"at": ["c3"], "piece": "imp", "color": "grey", "to": "c3", "view": {}},
+            ]});
+            shows(&mut app, was, view, default());
+            for _ in 0..60 {
+                app.update();
+                assert_eq!(how_many::<crate::sea::Rising>(&mut app), 0);
+            }
+        }
+
+        #[test]
+        fn a_piece_sent_by_another_has_stars_round_its_head_once_it_has_landed() {
+            let mut app = with_beasts_and_imps(&[
+                ("a1", &[("keeper", "white")]),
+                ("c3", &[("keeper", "white")]),
+            ]);
+            let end: &[(&str, &[(&str, &str)])] = &[
+                ("a1", &[]),
+                ("c3", &[("keeper", "white"), ("keeper", "white")]),
+            ];
+            let view = serde_json::json!({"dazed": [
+                {"piece": "keeper", "color": "white", "at": "c3"},
+            ]});
+            let played = crate::net::api::Played {
+                piece: "keeper".into(),
+                color: "white".into(),
+                from: "a1".into(),
+                to: "c3".into(),
+                seat: Some(2),
+                ..default()
+            };
+            shows(&mut app, end, view, played);
+            let mut secs = 0.0;
+            let mut heard = heard_until(&mut app, &mut secs, 0.2);
+            assert_eq!(how_many::<crate::travel::Traveller>(&mut app), 1);
+            let wheels = |app: &mut App| {
+                let mut q = app.world_mut().query::<&crate::daze::Dazed>();
+                q.iter(app.world()).filter(|d| d.secs.is_some()).count()
+            };
+            assert_eq!(wheels(&mut app), 0, "on its way");
+            heard.extend(heard_until(&mut app, &mut secs, 2.0));
+            assert_eq!(how_many::<crate::travel::Traveller>(&mut app), 0);
+            assert_eq!(wheels(&mut app), 1, "one of the two");
+            assert_eq!(heard, ["sounds/cheer.ogg"]);
+            let mut q = app.world_mut().query::<(&crate::daze::Dazed, &Transform)>();
+            let (ring, at) = q.single(app.world()).unwrap();
+            let stands = app.world().get::<Transform>(ring.piece).unwrap();
+            let off = at.translation - stands.translation;
+            assert!(off.xz().length() < 1e-5 && off.y > 0.005, "{off}");
+            heard_until(&mut app, &mut secs, 2.0 + crate::daze::LENGTH);
+            assert_eq!(how_many::<crate::daze::Dazed>(&mut app), 0);
+        }
+
+        #[test]
+        fn dice_thrown_for_something_say_whether_they_did_it_once_they_lie_still() {
+            use crate::verdict::Verdict;
+            let cells: &[(&str, &[(&str, &str)])] = &[("c3", &[("keeper", "white")])];
+            for (passes, sound) in [(true, "sounds/key.ogg"), (false, "sounds/taken.ogg")] {
+                let mut app = with_beasts_and_imps(cells);
+                let root = app
+                    .world_mut()
+                    .query_filtered::<Entity, With<BoardRoot>>()
+                    .single(app.world())
+                    .unwrap();
+                app.world_mut().spawn((
+                    crate::battle::Thrown::lying(Vec3::new(0.1, 0.02, 0.0)),
+                    Transform::default(),
+                    ChildOf(root),
+                ));
+                let view = serde_json::json!({"stages": [
+                    {"at": ["c3"], "dice": [2], "color": "white", "passes": passes, "view": {}},
+                ]});
+                shows(&mut app, cells, view, default());
+                let mut secs = 0.0;
+                let falls = crate::battle::thrown_for(1) as f32;
+                assert!(heard_until(&mut app, &mut secs, falls - 0.1).is_empty());
+                let mark = |app: &mut App| {
+                    let mut q = app.world_mut().query::<&Verdict>();
+                    *q.single(app.world()).unwrap()
+                };
+                assert_eq!(mark(&mut app).secs, None, "it still falls");
+                let heard = heard_until(&mut app, &mut secs, falls + 0.3);
+                assert_eq!(heard, [sound]);
+                let up = mark(&mut app);
+                assert!(up.passes == passes && up.secs.is_some());
+                // It is there to be read, and gone with the stage.
+                heard_until(&mut app, &mut secs, falls + 2.0);
+                assert_eq!(how_many::<Verdict>(&mut app), 1);
+                heard_until(&mut app, &mut secs, falls + 3.5);
+                assert_eq!(how_many::<Verdict>(&mut app), 0);
+            }
         }
 
         #[test]

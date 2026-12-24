@@ -64,8 +64,13 @@ pub const FIGHTS: &str = "fights";
 /// it was, and as it bursts out of it.
 pub const DIVES: &str = "dives";
 pub const BREACHES: &str = "breaches";
-pub const OWN_MOMENTS: [&str; 12] = [
+/// As that, where there is nothing for it to destroy (`breach::Act::Comes`); and a piece that springs up
+/// out of the ground as it comes onto the board (`breach::Act::Springs`).
+pub const SURFACES: &str = "surfaces";
+pub const SPRINGS: &str = "springs";
+pub const OWN_MOMENTS: [&str; 14] = [
     STANDS, ARRIVES, MOVES, TAKEN, TURNS, RISES, CALLS, OFFERS, OFFERED, FIGHTS, DIVES, BREACHES,
+    SURFACES, SPRINGS,
 ];
 
 /// How long a piece takes to go from one clip to the next (#176): into a moment, from one into

@@ -41,6 +41,7 @@ mod counts;
 mod crest_wait;
 mod crowd;
 mod cursor;
+mod daze;
 mod deal;
 mod direct_messages;
 mod display;
@@ -108,6 +109,7 @@ mod rig;
 #[cfg_attr(not(feature = "vr"), allow(dead_code))]
 mod ray_pointer;
 mod reactions;
+mod refused_frames;
 // Signing is the release tool's (`tools/release-sign` includes the file): the client only checks.
 mod captives;
 mod flame;
@@ -149,6 +151,7 @@ mod travel;
 mod trays;
 mod umbra;
 mod update;
+mod verdict;
 mod version;
 mod voice;
 mod voice_chat;
@@ -342,6 +345,8 @@ fn main() -> AppExit {
         plugins
     };
     app.add_plugins(plugins);
+    // In place of Bevy's way with a frame the graphics card refuses, which is to end the program.
+    app.add_plugins(refused_frames::RefusedFramesPlugin);
     // After the headset's own plugins: one of them makes a schedule anew, and what was put in
     // it before would be lost.
     #[cfg(feature = "vr")]
@@ -476,6 +481,7 @@ fn main() -> AppExit {
                     masque::MasquePlugin,
                     abyss::AbyssPlugin,
                     (breach::BreachPlugin, breach::BreachSystems),
+                    (daze::DazePlugin, verdict::VerdictPlugin),
                 ),
                 (
                     toon::ToonPlugin,

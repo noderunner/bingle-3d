@@ -1427,6 +1427,27 @@ A game's own rules and its players' words keep their terms.
   plates, `breach/dust.wesl` dust and clods (**its `FALLS` is `breach.rs`'s**). `Quake`, `ground`,
   `plates`, `Plate::placed`, `lifted`, `risen` and `swallowed` have no Bevy systems in them. Nothing in it
   flashes. Not while the pieces are kept still: the piece is then carried as any is.
+  **It has three acts** (`Act`, each its `Times`, and which moments of the piece's it plays): `Takes`, that
+  one; `Comes`, the same in 3.9 s where the next stage has nothing fewer (the clip `surfaces`, one sound,
+  `stirs`; format 84); and `Springs`, 2 s, a small piece's (a piece's `spring`, format 84, its clip
+  `springs`) that comes to a position from nowhere: **as many as came, one after another**
+  (`board::SPRINGS_APART`), each hidden until its own is out, and none that stood there already
+  (`breach_of` counts them against the stage before, `Staged::before`).
+- `src/daze.rs`: stars wheeling in a ring of light round the head of a piece another's power sent where it
+  is, for 3.2 s once it has landed (the view's `ext.view.dazed`, a list of `{ piece, color, at }`; the
+  look's `[dazed]`, format 84). The next move waits for the first of it (`Paced::hold`), and **the camera
+  goes to the piece itself** where another seat sent it (`follow::sent_to`): framed with where it came
+  from, it was under the battle's banner. The stars are drawn with what is seen through, though they hide
+  what is behind them: **a solid thing drawn for the first time is black until the driver has made its
+  pipeline**, one seen through is not there yet.
+- `src/verdict.rs`: whether dice did it. A stage of the view's whose dice were for something says so
+  (`stages.rs`, `Stage::passes`), and once they lie still a green tick or a red cross stands up from them,
+  turned to whoever looks and clear of the dice (`clear_of`), a ring of its light runs out over the board,
+  and the look's `[sounds] passes` or `fails` is heard (format 84). It is made as the dice are thrown, too
+  small to see, for the reason above. The stage is read 1.2 s longer.
+- `src/refused_frames.rs`: a frame the graphics card's driver refuses (wgpu's checks) is let go and the
+  next drawn, in place of Bevy's ending the program for it. Not for more than a second, nor more than
+  three times in ten, nor where the card is lost.
 - `src/rig.rs`: a piece with a skeleton (`clips` in a look; the model's contract is
   `assets-src/README.md`, *A rigged piece*). **Built by hand, not by spawning the file's
   scene**: a kind is registered by its mesh (`Rigs::register`, in `board::Tools::piece_kit`),

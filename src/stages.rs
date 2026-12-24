@@ -59,6 +59,9 @@ pub struct Stage {
     /// The dice thrown in it, and the color of whose they are.
     pub dice: Vec<u8>,
     pub color: String,
+    /// Whether they did what they were thrown for, where they were thrown for something: said over them
+    /// once they lie still (`verdict.rs`).
+    pub passes: Option<bool>,
     /// The piece moved in it, from a position (none where it comes onto the board) to another.
     pub piece: String,
     pub from: String,
@@ -136,7 +139,10 @@ impl Stage {
     pub fn secs(&self) -> f64 {
         match self.dice.len() {
             0 => SHOWN,
-            n => crate::battle::thrown_for(n) + READ,
+            n => {
+                let told = self.passes.map_or(0.0, |_| crate::verdict::READ);
+                crate::battle::thrown_for(n) + READ + told
+            }
         }
     }
 }
@@ -163,6 +169,12 @@ impl Staged {
     /// The one shown.
     pub fn stage(&self) -> &Stage {
         &self.stages[self.at]
+    }
+
+    /// What the game was like in the stage before the one shown, where there is one.
+    pub fn before(&self) -> Option<GameState> {
+        let before = self.at.checked_sub(1)?;
+        Some(self.stages[before].state(&self.end))
     }
 
     /// What the game is like after the one shown.

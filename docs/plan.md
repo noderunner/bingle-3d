@@ -3916,6 +3916,26 @@ Asked for by the maintainer. Look format 82 (`[pieces.<id>] breach`, `breach.rs`
   (`sounds = { rumbles, bursts, swallows, closes }`), and the piece's two moments (`clips`' `dives` and
   `breaches`), which are made to the scene's times. Every one may be left out.
 
+### What a throw did, who was sent, and what comes up out of the ground (2026-12-24)
+
+Asked for by the maintainer. Look format 84, all of it.
+
+- **A piece with a `breach` comes up through the ground wherever it goes**, also where there is nothing for
+  it to destroy: the same in about half the time (3.9 s), with its clip `surfaces` and one sound for all of
+  it (`sounds.stirs`).
+- **A small piece may spring up out of the ground** (`[pieces.<id>] spring = { earth, dust, sound }`, and its
+  clip `springs`) where a stage has it come to a position from nowhere: a little ground is thrown up, and
+  it with it. Several come one after another.
+- **Dice thrown for something are marked once they lie still**: a stage of the view says `passes`, true or
+  false, and a green tick or a red cross stands up from them, over the position they were thrown for, with
+  a sound for each (`[sounds] passes`, `fails`). Tick and cross are told apart by shape as well as by color.
+- **A piece that another seat's power sent somewhere** (the view's `dazed`) has blue stars and light wheel
+  round its head for a few seconds, with a sound (`[dazed]`: `paint`, `sound`), and the camera goes to it.
+- **A frame the graphics card refuses no longer ends the program** (`refused_frames.rs`): it happened once
+  in some dozens of tables opened while this was made.
+- **A figure is clicked on all of its height**: the box it is clicked on was round its foot, half of it
+  under the board.
+
 ### A turn ended by a tile of its own (2026-12-23)
 
 Asked for by the maintainer: *Submit* and *End Turn* in place of the one seal, so that a seat may go
@@ -4468,3 +4488,8 @@ Proposed 2026-12-20, for the maintainer to settle (issue #132, and a build after
     the place's own. It is one of `sea::Rising`'s elements for the clock, the sounds and the camera those
     have. The table's own change is what destroys: the stage in which it is gone is shown at the moment
     the piece bursts out, so nothing had to be hidden or kept that the position does not have.
+
+34. **What dice were for is one word of the view's, `passes`** (2026-12-24), not worked out from what the
+    position became: a throw may do what it was for and change nothing, and a client that guessed would
+    have to know the game's rule. It is the same for who was sent (`dazed`): the move says whose piece went
+    and by whom it was played, but not that its owner had no say.

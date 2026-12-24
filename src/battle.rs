@@ -1084,12 +1084,26 @@ fn on_ok(_: On<Activate>, mut followed: ResMut<Follow>) {
 /// A die thrown: where it starts and lands in the board's space, how it lies when it has, the
 /// axis it tumbles about, and when it was thrown.
 #[derive(Component, Debug, Clone, Copy)]
-struct Thrown {
+pub struct Thrown {
     from: Vec3,
-    to: Vec3,
+    pub to: Vec3,
     lies: Quat,
     axis: Vec3,
     at: f64,
+}
+
+#[cfg(test)]
+impl Thrown {
+    /// One lying there, thrown long ago.
+    pub fn lying(at: Vec3) -> Thrown {
+        Thrown {
+            from: at,
+            to: at,
+            lies: Quat::IDENTITY,
+            axis: Vec3::Y,
+            at: f64::NEG_INFINITY,
+        }
+    }
 }
 
 /// The dice drawn, so they are thrown again only when they change.
