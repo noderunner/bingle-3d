@@ -425,7 +425,9 @@ use crate::net::api::SeatDef;
 /// - 80: a picture board's `pieces`, its layer of them (2026-12-23): a client that reads only 79
 ///   would refuse the key.
 /// - 81: a badge's `labels` (2026-12-23): a client that reads only 80 would refuse the key.
-pub const FORMAT: u32 = 81;
+/// - 82: a piece's `breach`, and the moments `dives` and `breaches` of its `clips` (2026-12-23): a
+///   client that reads only 81 would refuse the key.
+pub const FORMAT: u32 = 82;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -3723,7 +3725,8 @@ pub struct MireLook {
 /// What stands in a scene a piece awakens in, beside the piece (`cast.rs`): a model with a
 /// skeleton, looking out of the picture's front as a piece does, and the one clip it plays through
 /// the scene, made to that scene's times: what stands round a mire (`MireLook::young`), a masque's
-/// stage (`MasqueLook::stage`), an abyss's wreckage (`AbyssLook::wrack`).
+/// stage (`MasqueLook::stage`), an abyss's wreckage (`AbyssLook::wrack`), what was built where one
+/// breaks up through the ground (`BreachLook::wreck`).
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ActorLook {
@@ -3909,6 +3912,65 @@ impl AbyssSounds {
             .into_iter()
             .flatten()
     }
+}
+
+/// The ground a piece breaks up through where it goes (`PieceLook::breach`, `breach.rs`).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BreachLook {
+    /// Where the piece's maw is on its model, in its own metres, as what it threw up comes down into
+    /// it (`breach::GULPS`): near its top without.
+    pub maw: Option<[f32; 3]>,
+    /// The paint of the earth it breaks up and of the dust, and the light from under it, sRGB as a
+    /// material's `tint`; the client's own without.
+    pub earth: Option<[f32; 3]>,
+    pub dust: Option<[f32; 3]>,
+    pub glow: Option<[f32; 3]>,
+    /// What was built there flying to pieces, drawn where it stood, turned and as large as it: made in
+    /// its model's own frame. It goes as any piece taken off the table does without.
+    pub wreck: Option<ActorLook>,
+    #[serde(default)]
+    pub sounds: BreachSounds,
+}
+
+/// The sounds of a piece breaking up through the ground, each a file of the client's: as the ground
+/// trembles, as the piece bursts out of it, as what it threw up goes into its maw (only where something
+/// does), and as the ground closes. One not given is silent.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BreachSounds {
+    pub rumbles: Option<String>,
+    pub bursts: Option<String>,
+    pub swallows: Option<String>,
+    pub closes: Option<String>,
+}
+
+impl BreachSounds {
+    /// The files it names.
+    pub fn files(&self) -> impl Iterator<Item = &String> {
+        [&self.rumbles, &self.bursts, &self.swallows, &self.closes]
+            .into_iter()
+            .flatten()
+    }
+}
+
+/// What is wrong with the ground a piece breaks up through, if its look has it do so.
+fn breach_problems(piece: &PieceLook, materials: &BTreeMap<String, MaterialSpec>) -> Vec<String> {
+    let Some(look) = &piece.breach else {
+        return Vec::new();
+    };
+    scene_problems(
+        "breach",
+        (look.maw.as_slice(), 1),
+        &[
+            ("earth", look.earth),
+            ("dust", look.dust),
+            ("glow", look.glow),
+        ],
+        look.wreck.as_ref(),
+        look.sounds.files().cloned(),
+        materials,
+    )
 }
 
 /// What is wrong with a scene's eyes, colors, model and sounds, for the scenes that have them alike.
@@ -4739,8 +4801,9 @@ pub struct PieceLook {
     /// `stands` (goes round while it stands), `arrives` (once, when it is put on the board),
     /// `moves` (once, when it moves), `taken` (once, as it is carried off, or taken off the
     /// table, before it goes), `rises` (once, as it rises out of a portal: `rises` below),
-    /// `calls` (once, when a piece of its color rises out of a portal where it stands) and
-    /// `fights` (once, where a battle's dice are thrown, `[battle]`); any other is an action of
+    /// `calls` (once, when a piece of its color rises out of a portal where it stands),
+    /// `fights` (once, where a battle's dice are thrown, `[battle]`), and `dives` and `breaches`
+    /// (once each, as it goes into the ground and bursts out of it: `breach` below); any other is an action of
     /// the game, by its id, played once when a move does it (a "devour").
     #[serde(default)]
     pub clips: BTreeMap<String, String>,
@@ -4808,6 +4871,19 @@ pub struct PieceLook {
     /// wakes `abyss::WAKES` - `abyss::RISE_AT` in. The wreckage is made for a piece 40 mm tall. As
     /// with a sea, not for a player whose pieces are still.
     pub abyss: Option<AbyssLook>,
+    /// (format 82) It breaks up through the ground where it goes and destroys what stands there
+    /// (`breach.rs`): where a selection is shown in stages (`stages.rs`) and one moves it to a position
+    /// that has something fewer standing there in the next, it goes down into the ground where it was,
+    /// the ground trembles and cracks where it goes, and it bursts out of it, what was built there flying
+    /// to pieces and what stood on that thrown up and into its maw: `{ maw = [x, y, z], earth = [r, g,
+    /// b], dust = [r, g, b], glow = [r, g, b], wreck = { model = <file>, material = <name>, parts = {
+    /// <part> = <name> }, clip = <name> }, sounds = { rumbles = <file>, bursts = <file>, swallows =
+    /// <file>, closes = <file> } }`, all of it to be left out. Its `dives` clip plays as it goes down
+    /// (`breach::DIVES` seconds of it); its `breaches` clip begins `breach::LEAD` before it bursts out,
+    /// and its maw is to be at `maw`, open, `breach::GULPS` - `breach::BURSTS` after. The wreck's clip
+    /// begins as that one does. Beside any scene it awakens in. As with a sea, not for a player whose
+    /// pieces are still.
+    pub breach: Option<BreachLook>,
     /// A dark line round it, as a comic or a cel inks one, drawn by the client (`outline.rs`):
     /// `{ width = <metres>, color = [r, g, b] }`, the width at the model's own size (so a piece
     /// drawn larger has a line in proportion), above 0 and at most 5 mm, the color sRGB as a
@@ -4858,7 +4934,8 @@ impl PieceLook {
         let young = self.mire.iter().filter_map(|m| m.young.as_ref());
         let stage = self.masque.iter().filter_map(|m| m.stage.as_ref());
         let wrack = self.abyss.iter().filter_map(|a| a.wrack.as_ref());
-        young.chain(stage).chain(wrack)
+        let wreck = self.breach.iter().filter_map(|b| b.wreck.as_ref());
+        young.chain(stage).chain(wrack).chain(wreck)
     }
 }
 
@@ -5317,6 +5394,20 @@ impl Appearance {
                 );
                 out.extend(abyss.wrack.iter_mut().map(|a| &mut a.model));
             }
+            if let Some(breach) = &mut piece.breach {
+                let s = &mut breach.sounds;
+                out.extend(
+                    [
+                        &mut s.rumbles,
+                        &mut s.bursts,
+                        &mut s.swallows,
+                        &mut s.closes,
+                    ]
+                    .into_iter()
+                    .flatten(),
+                );
+                out.extend(breach.wreck.iter_mut().map(|a| &mut a.model));
+            }
             if let Some(sea) = &mut piece.sea {
                 let s = &mut sea.sounds;
                 out.extend(
@@ -5514,6 +5605,7 @@ impl Appearance {
                     .chain(umbra_problems(piece))
                     .chain(mire_problems(piece, &self.materials))
                     .chain(masque_or_abyss_problems(piece, &self.materials))
+                    .chain(breach_problems(piece, &self.materials))
                     .map(|p| format!("piece {id}: {p}")),
             );
         }
@@ -8330,6 +8422,48 @@ mod tests {
                 "piece beast: abyss: gaze is three numbers from 0 to 1",
                 "piece beast: abyss: no model models/none.glb",
                 "piece beast: abyss: no sound sounds/none.ogg",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_piece_may_break_up_through_the_ground_where_it_goes() {
+        let with = |rest: &str| {
+            Appearance::parse(&format!(
+                "games = [\"g\"]\n[materials.stone]\n[pieces.beast]\nmodel = \"models/chess/rook.glb\"\n{rest}"
+            ))
+        };
+        // Beside any other scene, and with every part of it left out.
+        let plain = with("rises = [\"call\"]\nsea = {}\nbreach = {}").unwrap();
+        assert!(plain.problems().is_empty(), "{:?}", plain.problems());
+        let mut whole = with(
+            "breach = { maw = [0.0, 0.03, 0.01], earth = [0.2, 0.1, 0.1], dust = [0.6, 0.5, 0.4], \
+             glow = [0.4, 0.8, 0.8], wreck = { model = \"models/rigged_pawn.glb\", \
+             material = \"stone\", clip = \"spin\" }, sounds = { rumbles = \"sounds/groan.ogg\", \
+             bursts = \"sounds/thump.ogg\", swallows = \"sounds/cheer.ogg\", closes = \"sounds/tick.ogg\" } }",
+        )
+        .unwrap();
+        assert!(whole.problems().is_empty(), "{:?}", whole.problems());
+        assert_eq!(whole.pieces["beast"].actors().count(), 1);
+        // Its maw is no eye of a scene it awakens in.
+        assert!(whole.pieces["beast"].eyes().is_empty());
+        let files = whole.files_mut();
+        assert_eq!(files.iter().filter(|f| f.starts_with("sounds/")).count(), 4);
+        assert!(files.iter().any(|f| *f == "models/rigged_pawn.glb"));
+        assert_eq!(
+            with(
+                "breach = { maw = [0.0, 3.0, 0.0], glow = [0.0, 0.0, 2.0], \
+                 wreck = { model = \"models/none.glb\", material = \"moss\", clip = \"flies\" }, \
+                 sounds = { bursts = \"sounds/none.ogg\" } }"
+            )
+            .unwrap()
+            .problems(),
+            [
+                "piece beast: breach: its eyes are not on the model",
+                "piece beast: breach: glow is three numbers from 0 to 1",
+                "piece beast: breach: no material moss",
+                "piece beast: breach: no model models/none.glb",
+                "piece beast: breach: no sound sounds/none.ogg",
             ]
         );
     }

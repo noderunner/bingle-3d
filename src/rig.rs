@@ -60,8 +60,12 @@ pub const OFFERED: &str = "offered";
 /// A piece where a battle is fought (`[battle]`, `battle.rs`), as its dice are thrown: every
 /// piece there that has a clip for it, whoever's.
 pub const FIGHTS: &str = "fights";
-pub const OWN_MOMENTS: [&str; 10] = [
-    STANDS, ARRIVES, MOVES, TAKEN, TURNS, RISES, CALLS, OFFERS, OFFERED, FIGHTS,
+/// A piece that breaks up through the ground where it goes (`breach.rs`): as it goes down into it where
+/// it was, and as it bursts out of it.
+pub const DIVES: &str = "dives";
+pub const BREACHES: &str = "breaches";
+pub const OWN_MOMENTS: [&str; 12] = [
+    STANDS, ARRIVES, MOVES, TAKEN, TURNS, RISES, CALLS, OFFERS, OFFERED, FIGHTS, DIVES, BREACHES,
 ];
 
 /// How long a piece takes to go from one clip to the next (#176): into a moment, from one into

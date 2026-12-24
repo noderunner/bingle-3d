@@ -21,6 +21,7 @@ mod battle;
 mod blizzard;
 mod board;
 mod bowls;
+mod breach;
 mod browser;
 mod call;
 mod camera;
@@ -472,6 +473,7 @@ fn main() -> AppExit {
                     mire::MirePlugin,
                     masque::MasquePlugin,
                     abyss::AbyssPlugin,
+                    (breach::BreachPlugin, breach::BreachSystems),
                 ),
                 (
                     toon::ToonPlugin,

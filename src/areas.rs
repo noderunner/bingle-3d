@@ -236,16 +236,27 @@ pub fn pictured(mesh: Mesh, outline: &[Vec<Vec2>]) -> Mesh {
 /// The picture, flat on the table's middle at `height` and facing up: its top edge along the
 /// far side, its left on the left, the whole of it across the canvas.
 pub fn picture(canvas: &Canvas, height: f32) -> Mesh {
-    sheets(&[(canvas.corners(), Rect::new(0.0, 0.0, 1.0, 1.0))], height)
+    sheets(&whole(canvas), height)
+}
+
+/// Where all of a picture lies that covers the canvas: its corners on the table, and the part of it
+/// that is seen there.
+pub fn whole(canvas: &Canvas) -> Vec<([Vec2; 4], Rect)> {
+    vec![(canvas.corners(), Rect::new(0.0, 0.0, 1.0, 1.0))]
 }
 
 /// A layer over the picture (`AreaLayer`): all of the canvas, or each of its patches where it
 /// lies.
 pub fn laid(canvas: &Canvas, layer: &AreaLayer, height: f32) -> Mesh {
+    sheets(&patches(canvas, layer), height)
+}
+
+/// Where each part of such a layer lies, as `whole` has it.
+pub fn patches(canvas: &Canvas, layer: &AreaLayer) -> Vec<([Vec2; 4], Rect)> {
     let Some(sheet) = layer.sheet.filter(|_| !layer.patches.is_empty()) else {
-        return picture(canvas, height);
+        return whole(canvas);
     };
-    let patches: Vec<_> = layer
+    layer
         .patches
         .iter()
         .map(|patch| {
@@ -259,8 +270,7 @@ pub fn laid(canvas: &Canvas, layer: &AreaLayer, height: f32) -> Mesh {
                 Rect::from_corners(from, to),
             )
         })
-        .collect();
-    sheets(&patches, height)
+        .collect()
 }
 
 /// Flat rectangles at `height`, facing up, in one mesh: each by its far left, near left, near
