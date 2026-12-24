@@ -49,7 +49,7 @@ use bevy::prelude::*;
 use bevy::render::camera::{MipBias, TemporalJitter};
 
 use crate::camera::{OrbitCamera, Reach};
-use crate::environment::{self, BoardStand, Chosen, Environments, Stand};
+use crate::environment::{self, BoardStand, Chosen, Environments, NoTableYet, Own, Stand};
 use crate::front::{changed_in_scene, scene_wanted};
 use crate::graphics::{AmbientOcclusion, AntiAliasing, Graphics, HeadsetRun};
 use crate::net::WatchStatus;
@@ -67,6 +67,7 @@ impl Plugin for ScenePlugin {
         })
         .init_resource::<Built>()
         .init_resource::<BoardStand>()
+        .init_resource::<NoTableYet>()
         .init_resource::<BloomOn>()
         .init_resource::<Weather>()
         .init_resource::<Graphics>()
@@ -88,6 +89,7 @@ impl Plugin for ScenePlugin {
                 focus_on_orbit,
                 spawn_model,
                 furnish,
+                hide_ground,
                 clear_the_view,
                 drift,
                 flicker,
@@ -235,10 +237,33 @@ struct Built {
     flicker: f32,
 }
 
+/// What a place with no model has the board lie on.
+#[derive(Component)]
+struct Ground;
+
+/// Hides the plain table while the game being opened may have the board stand somewhere else.
+fn hide_ground(
+    chosen: Res<Chosen>,
+    own: Option<Res<Own>>,
+    yet: Res<NoTableYet>,
+    mut grounds: Query<&mut Visibility, With<Ground>>,
+) {
+    let may_go = chosen.0 == environment::DEFAULT && own.is_none_or(|o| o.0.is_none());
+    for mut shown in &mut grounds {
+        shown.set_if_neq(if yet.0 && may_go {
+            Visibility::Hidden
+        } else {
+            Visibility::Inherited
+        });
+    }
+}
+
 /// What the board and its players have in a place: its table with so many cushions round it, or
-/// a pedestal as large as the board with a seat at each player's side.
+/// a pedestal as large as the board with a seat at each player's side. Neither while it is not
+/// known which (`environment::NoTableYet`).
 #[derive(Debug, Clone, PartialEq)]
 enum Furniture {
+    Nothing,
     Table(usize),
     Pedestal(Box<Stand>),
 }
@@ -335,6 +360,8 @@ fn build_environment(
         commands.spawn((
             Name::new("Table"),
             Part,
+            Ground,
+            Visibility::default(),
             Mesh3d(meshes.add(mesh)),
             MeshMaterial3d(materials.add(spec.build(&server))),
         ));
@@ -934,7 +961,7 @@ fn furnish(
     mut commands: Commands,
     all: Res<Environments>,
     watch: Option<Res<WatchStatus>>,
-    stand: Res<BoardStand>,
+    (stand, yet): (Res<BoardStand>, Res<NoTableYet>),
     mut built: ResMut<Built>,
     laid: Query<Entity, With<Furnished>>,
     mut parts: Query<Replaced, MayBeReplaced>,
@@ -952,6 +979,7 @@ fn furnish(
         .map_or(SEATS_WAITING, |t| t.info.seats.len().max(1));
     let wanted = match (&stand.0, stone) {
         (Some(stand), Some(_)) => Furniture::Pedestal(Box::new(stand.clone())),
+        (None, Some(_)) if yet.0 => Furniture::Nothing,
         _ if built.cushion.is_empty() => return,
         _ => Furniture::Table(seats),
     };
@@ -969,7 +997,7 @@ fn furnish(
         _ => None,
     };
     for (mut part, table, dais) in &mut parts {
-        let gone = (table && matches!(wanted, Furniture::Pedestal(_))) || (dais && floor.is_some());
+        let gone = (table && !matches!(wanted, Furniture::Table(_))) || (dais && floor.is_some());
         *part = if gone {
             Visibility::Hidden
         } else {
@@ -1848,6 +1876,25 @@ mod tests {
     }
 
     #[test]
+    fn the_plain_table_waits_until_it_is_known_that_the_board_lies_on_it() {
+        let mut app = app(environment::DEFAULT);
+        let shown = |app: &mut App| {
+            app.update();
+            app.update();
+            let mut grounds = app
+                .world_mut()
+                .query_filtered::<&Visibility, With<Ground>>();
+            *grounds.single(app.world()).unwrap()
+        };
+        assert_eq!(shown(&mut app), Visibility::Inherited);
+        app.insert_resource(NoTableYet(true));
+        assert_eq!(shown(&mut app), Visibility::Hidden);
+        // Where the player will have it whatever the game says, it stays.
+        app.insert_resource(Own(Some(environment::DEFAULT.into())));
+        assert_eq!(shown(&mut app), Visibility::Inherited);
+    }
+
+    #[test]
     fn a_board_on_a_pedestal_has_it_and_its_seats_in_place_of_the_table() {
         let mut app = app("sanctum");
         app.update();
@@ -1924,8 +1971,16 @@ mod tests {
         assert_eq!(hidden(&mut app, Vec3::new(0.0, 0.4, 2.2)), 1, "the front's");
         assert_eq!(hidden(&mut app, Vec3::new(0.0, 1.4, 1.0)), 0, "back again");
 
-        // The board gone, the table is back.
+        // While another is opened that may have one too, there is neither.
         app.insert_resource(BoardStand(None));
+        app.insert_resource(NoTableYet(true));
+        app.update();
+        app.update();
+        assert_eq!(count::<Furnished>(&mut app), 0);
+        assert_eq!(shown(&app, table), Visibility::Hidden);
+
+        // The board gone, the table is back.
+        app.insert_resource(NoTableYet(false));
         app.update();
         app.update();
         assert_eq!(count::<StoneSeat>(&mut app), 0);

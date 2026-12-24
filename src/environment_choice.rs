@@ -4,19 +4,24 @@
 //!
 //! Until the player chooses, or once they leave it to the game again (*As the game suggests*),
 //! the table stands where the watched game's look suggests (`[environment] suggests`), and on
-//! the plain table when it suggests nowhere or no game is watched (`follow_look`).
+//! the plain table when it suggests nowhere or no game is watched (`follow_look`). From the
+//! moment a game is being opened: until it is known what its board will stand on, no table is
+//! drawn (`await_table`).
 
 use bevy::prelude::*;
 
 use crate::appearance::Appearances;
-use crate::environment::{self, Chosen, Environments, Own};
+use crate::board::BoardRoot;
+use crate::downloads::Downloads;
+use crate::environment::{self, Chosen, Environments, NoTableYet, Own};
 use crate::net::{Net, Request, WatchStatus};
 
 pub struct EnvironmentChoicePlugin;
 
 impl Plugin for EnvironmentChoicePlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Update, follow_look);
+        app.init_resource::<NoTableYet>()
+            .add_systems(Update, (follow_look, await_table));
     }
 }
 
@@ -36,7 +41,7 @@ pub fn choose(id: Option<&str>, own: &mut Own, chosen: &mut Chosen, net: Option<
     }
 }
 
-/// Takes the table where the watched game's look suggests, while the player has not chosen a
+/// Takes the table where the look of the game watched, or being opened, suggests, while the player has not chosen a
 /// place; and back to the plain table when the game is left.
 fn follow_look(
     own: Res<Own>,
@@ -50,14 +55,43 @@ fn follow_look(
     }
     let suggested = watch
         .as_deref()
-        .and_then(|w| w.table.as_ref())
+        .and_then(WatchStatus::game)
         .zip(looks.as_deref())
-        .and_then(|(table, looks)| looks.for_game(&table.info.id))
+        .and_then(|(game, looks)| looks.for_game(game))
         .and_then(|look| look.environment.suggests.as_deref());
     let place = environment::place_for(None, suggested, &all);
     if chosen.0 != place {
         chosen.0 = place;
     }
+}
+
+/// Finds whether what the board will stand on is still to be found out.
+fn await_table(
+    watch: Option<Res<WatchStatus>>,
+    looks: Option<Res<Appearances>>,
+    downloads: Option<Res<Downloads>>,
+    boards: Query<(), With<BoardRoot>>,
+    mut yet: ResMut<NoTableYet>,
+) {
+    let awaited = |watch: &WatchStatus| {
+        if !watch.is_watching() || watch.problem.is_some() {
+            return false;
+        }
+        let Some(game) = watch.game() else {
+            return true;
+        };
+        let look = looks.as_deref().and_then(|l| l.for_game(game));
+        let place = look.map(|l| &l.environment);
+        if watch.table.is_some() {
+            return place.is_some_and(|p| p.pedestal) && boards.is_empty();
+        }
+        let fetched = downloads
+            .as_deref()
+            .is_none_or(|d| d.waiting(watch.id()).is_none());
+        !fetched || place.is_some_and(|p| p.pedestal || p.suggests.is_some())
+    };
+    let now = NoTableYet(watch.as_deref().is_some_and(awaited));
+    yet.set_if_neq(now);
 }
 
 #[cfg(test)]
@@ -148,5 +182,44 @@ mod tests {
                 Request::RememberEnvironment(None),
             ]
         );
+    }
+
+    #[test]
+    fn no_table_is_drawn_until_it_is_known_what_the_board_stands_on() {
+        use crate::net::Target;
+        let mut app = following(None);
+        app.world_mut().resource_mut::<Appearances>().0[0]
+            .environment
+            .pedestal = true;
+        app.init_resource::<NoTableYet>()
+            .add_systems(Update, await_table.after(follow_look));
+        let yet = |app: &mut App| {
+            app.update();
+            app.world().resource::<NoTableYet>().0
+        };
+        assert!(!yet(&mut app), "no game");
+        let target = |app: &mut App, target: Target| {
+            let mut watch = app.world_mut().resource_mut::<WatchStatus>();
+            watch.start_for_test();
+            watch.target = Some(target);
+        };
+        target(&mut app, Target::Room("AB12CD".into()));
+        assert!(yet(&mut app), "a game not known yet");
+        let of = |id: &str| Target::AgainstBots {
+            game_def_id: id.into(),
+        };
+        target(&mut app, of("another"));
+        assert!(!yet(&mut app), "one on the plain table");
+        target(&mut app, of("g"));
+        assert!(yet(&mut app));
+        assert_eq!(
+            app.world().resource::<Chosen>().0,
+            "sanctum",
+            "there at once"
+        );
+        watch_g(&mut app, true);
+        assert!(yet(&mut app), "its board is not built");
+        app.world_mut().spawn(BoardRoot::default());
+        assert!(!yet(&mut app));
     }
 }

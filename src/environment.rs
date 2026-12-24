@@ -783,6 +783,12 @@ impl Own {
     }
 }
 
+/// Whether what a board stands on is still to be found out: a game is being opened, or its board,
+/// which is to have a pedestal, is not built yet. A place draws no table meanwhile, as it would
+/// only be taken away again.
+#[derive(Resource, Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct NoTableYet(pub bool);
+
 /// Where the table stands: the player's own choice, else what the watched game's look suggests
 /// when this client has it, else the plain table.
 pub fn place_for(own: Option<&str>, suggested: Option<&str>, all: &Environments) -> String {

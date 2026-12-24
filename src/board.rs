@@ -828,8 +828,8 @@ impl CellShape {
 
 /// What the scene shows, so the board is built again only when the game changes, or the seat
 /// that sits in front of it (`seating.rs`).
-#[derive(Component)]
-struct BoardRoot {
+#[derive(Component, Default)]
+pub struct BoardRoot {
     room_code: String,
     front: usize,
 }
