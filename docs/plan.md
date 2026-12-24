@@ -4426,16 +4426,23 @@ Proposed 2026-12-20, for the maintainer to settle (issue #132, and a build after
     of sight how deep the well is there, so the pieces on the board stand where they stood, as over glass.
 
 31. **A controller is a device like the mouse, not another way to play** (`gamepad.rs`,
-    2026-12-23). Its sticks and buttons become what the mouse and the keys send, so every click,
-    drag and card of words works with one from the day it is made, and no panel has a second way
-    through it to be kept up. What a pointer moved by a stick is slow at, the directional pad is
-    for: it jumps to the next thing a click does something to. The interface's are found by its
-    buttons; the table's are said by the module they are of (`cursor::Locate`), beside where it
-    says what the pointer feels there. A focus of its own, a ring moved from button to button, was
-    not built: the table's areas and pieces have no order to move it in, and the pointer already
-    says what is pointed at. bevy_gilrs, which Bevy already builds, reads the controllers, so
-    there is no new dependency. The buttons are the player's to give out (`bindings.rs`); the
-    sticks and the pad are not, but may change sides.
+    2026-12-23). Its buttons become what the mouse and the keys send, so every click, drag and card
+    of words works with one from the day it is made, and no panel has a second way through it to be
+    kept up. At first the left stick moved the pointer too, and the directional pad only made it
+    jump. **Changed the day after**: nobody wants to steer a hand with a stick, and one that jumps
+    is a hand all the same. Now the pad chooses: the thing chosen is a thing (a button, a place on
+    the table), marked with a ring, and stays chosen while its list scrolls, its panel is built anew
+    or the camera goes; the pointer is kept on it, unseen, and the left stick is the table's. The
+    interface's things are found by its buttons; the table's are said by the module they are of
+    (`cursor::Locate`), beside where it says what the pointer feels there. The player has the
+    controller or the mouse and keys, whichever was used last: with the one there is no hand on the
+    screen, with the other no ring. The presses are counted from what the controller says, not from
+    how a button is found once a frame, and one controller is listened to at a time: Steam shows
+    its own beside the one in the player's hands, and of the two together a quick press was one
+    held, or none. The buttons are the player's to give out (`bindings.rs`); the sticks and the pad
+    are not, but may change sides. The reading itself (`driver.rs`) is ours, on the gilrs Bevy
+    builds: Bevy's own plugin panics over a controller it has not met, and passes on gilrs's
+    panics over one that has just gone.
 
 32. **The free camera is a camera laid over the table's** (`free_camera.rs`, 2026-12-23), not
     another state of it: the table's goes on as it would, unseen, and the flight writes the

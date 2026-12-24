@@ -1479,20 +1479,28 @@ A game's own rules and its players' words keep their terms.
   the orbit camera takes nothing from the player then. The nearer the table, the slower
   (`slowed`); the depth of field is focused on what is looked at. `Flight`, `slowed`, `landed` and
   `far_off` have no Bevy systems in them.
-- `src/gamepad.rs`: a controller (an Xbox one, a Steam Controller), read by bevy_gilrs. **A device
+- `src/gamepad.rs`: a controller (an Xbox one, a Steam Controller), read by `gamepad/driver.rs`
+  on gilrs, **in place of Bevy's plugin, which panics over a controller that has gone**. **A device
   like the mouse, not another way to play**: it becomes what the mouse and the keys send
   (`Device`: Bevy reads each from the window's events and from its own, so both are written),
   and what has no such event is asked for where it is done (`camera::Steer`, `FreeCamera`,
-  `EscapeMenu`). Nothing else reads a gamepad. `gamepad/bindings.rs` is what each button does and
-  how the sticks feel (`Controller`: `[controller]` in `config.toml`, the *Controller* page under
-  *Settings*; **a new action is an `Action` and its arm in `act`**), with no Bevy systems in it.
-  `gamepad/jump.rs` is where the directional pad takes the pointer: to the next `Button` or field
-  of the interface that way, or the next place on the table a click does something to, which **each
-  module of the table says for its own things** in `cursor::Locate`, beside its `cursor::Sense`:
-  a new thing to click on the table needs both. `score`, `toward`, `nearest` and `first` have no
-  Bevy systems in them. A test of it needs no controller: insert a `Gamepad`. **A virtual one
-  (uinput) reaches the maintainer's whole desktop**, where Steam may turn it into clicks: send
-  Bevy's `RawGamepadEvent`s inside the client instead.
+  `EscapeMenu`). Nothing else reads a gamepad. **`Plays` is what the player has in hand**, the
+  controller or the mouse and keys, whichever was used last (`whose`; `Sent` tells the client's own
+  events, and their echo from the window, from the player's): with the controller the hand is
+  hidden (`cursor.rs`) and a ring marks what is chosen (`gamepad/mark.rs`). `Pad` listens to one
+  controller at a time (`leads`), since Steam shows two of one, and counts the presses it hears
+  (`Pad::steps`), never a button found down in a frame. `gamepad/bindings.rs` is what each button
+  does and how the sticks feel (`Controller`: `[controller]` in `config.toml`, the *Controller*
+  page under *Settings*; **a new action is an `Action` and its arm in `act`**), with no Bevy
+  systems in it. `gamepad/jump.rs` is what is chosen (`Chosen`) and where the directional pad goes
+  from there: to the next `Button` or field of the interface that way, or the next place on the
+  table a click does something to, which **each module of the table says for its own things** in
+  `cursor::Locate`, beside its `cursor::Sense`: a new thing to click on the table needs both.
+  `follow` keeps the pointer on what is chosen, and finds what is there in its place when it is
+  gone. `score`, `toward`, `nearest` and `first` have no Bevy systems in them. A test of it needs
+  no controller: insert a `Gamepad`. **A virtual one (uinput) reaches the maintainer's whole
+  desktop**, where Steam may turn it into clicks: send Bevy's `RawGamepadEvent`s inside the client
+  instead, or make it in a virtual machine.
 - `src/follow.rs`: the camera follows what the other seats play (*Game Options*' *Camera
   Follows Opponents*, `CameraFollows`, `camera_follows` in `config.toml`, on when nothing is
   kept). As each selection of another seat is shown (`Table::played`, after the pace), `aim`

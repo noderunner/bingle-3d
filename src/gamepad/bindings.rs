@@ -2,8 +2,8 @@
 //! menu's *Controller* page, and kept in `config.toml` (`[controller]`). Plain data, with no Bevy
 //! systems in it; `gamepad.rs` carries the actions out.
 //!
-//! The sticks and the directional pad are not given out: they are the pointer's, the camera's
-//! and the jumps' (the two sticks may change places). Every other button does what the player
+//! The sticks and the directional pad are not given out: they are the camera's and what is
+//! chosen's (the two sticks may change places). Every other button does what the player
 //! says, one button for an action at the most. **An action without which the menu could not be
 //! reached again (`Action::needed`) always has a button.**
 
@@ -22,7 +22,7 @@ pub enum Action {
     Back,
     /// Play the move built, say that what is shown was read, or send a form.
     Play,
-    /// The camera looks at the place under the pointer.
+    /// The camera looks at the place chosen.
     LookAt,
     /// To the panel before, or the wheel a notch back.
     Previous,
@@ -88,10 +88,10 @@ impl Action {
     /// What it does, in a player's words.
     pub fn does(self) -> &'static str {
         match self {
-            Action::Click => "Click, or hold to drag",
+            Action::Click => "Choose, or hold to drag",
             Action::Back => "Go back, or undo a choice",
             Action::Play => "Play the move, or OK",
-            Action::LookAt => "Look at the place pointed at",
+            Action::LookAt => "Look at the place chosen",
             Action::Previous => "Previous panel, or fewer",
             Action::Next => "Next panel, or more",
             Action::Closer => "Closer (flying: up)",
@@ -296,11 +296,10 @@ impl Speed {
 #[derive(Resource, Debug, Clone, PartialEq, Eq)]
 pub struct Controller {
     buttons: BTreeMap<Action, PadButton>,
-    pub pointer: Speed,
     pub camera: Speed,
     /// To push the camera's stick up is to look down.
     pub invert: bool,
-    /// The pointer is the right stick's, and the camera the left's.
+    /// The right stick slides the camera, and the left one turns it.
     pub swap: bool,
 }
 
@@ -311,7 +310,6 @@ impl Default for Controller {
                 .into_iter()
                 .filter_map(|a| Some((a, a.default_button()?)))
                 .collect(),
-            pointer: Speed::default(),
             camera: Speed::default(),
             invert: false,
             swap: false,
@@ -371,7 +369,6 @@ impl Controller {
                     (a.word().to_string(), word.to_string())
                 })
                 .collect(),
-            pointer_speed: speed(self.pointer),
             camera_speed: speed(self.camera),
             invert_look: self.invert,
             swap_sticks: self.swap,
@@ -422,18 +419,13 @@ impl Controller {
         if twice.is_some() || without.is_some() {
             out.buttons = Controller::default().buttons;
         }
-        let mut speed = |name: &str, word: &Option<String>| {
-            let Some(word) = word else {
-                return Speed::default();
-            };
+        if let Some(word) = &kept.camera_speed {
             let found = Speed::ALL.into_iter().find(|s| s.word() == word);
             if found.is_none() {
-                problems.push(format!("controller.{name}: {word:?} is no speed"));
+                problems.push(format!("controller.camera_speed: {word:?} is no speed"));
             }
-            found.unwrap_or_default()
-        };
-        out.pointer = speed("pointer_speed", &kept.pointer_speed);
-        out.camera = speed("camera_speed", &kept.camera_speed);
+            out.camera = found.unwrap_or_default();
+        }
         (out, problems)
     }
 }
@@ -445,9 +437,6 @@ const NONE: &str = "none";
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Kept {
-    /// How fast the pointer goes: `slow`, `normal` or `fast`; `normal` when there is none.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub pointer_speed: Option<String>,
     /// How fast the camera turns: `slow`, `normal` or `fast`; `normal` when there is none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub camera_speed: Option<String>,
@@ -544,7 +533,7 @@ mod tests {
     fn what_cannot_be_read_is_said_and_left_as_it_comes() {
         let read = |text: &str| Controller::read(&toml::from_str(text).unwrap());
         let (c, problems) =
-            read("pointer_speed = \"warp\"\n[buttons]\nclick = \"q\"\ndance = \"a\"\n");
+            read("camera_speed = \"warp\"\n[buttons]\nclick = \"q\"\ndance = \"a\"\n");
         assert_eq!(c, Controller::default());
         assert_eq!(problems.len(), 3, "{problems:?}");
         let (c, problems) = read("[buttons]\nplay = \"a\"\n");

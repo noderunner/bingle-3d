@@ -35,6 +35,7 @@ use bevy::ui_widgets::Button;
 use bevy::window::{CursorOptions, PrimaryWindow};
 
 use crate::free_camera::FreeCamera;
+use crate::gamepad::Plays;
 use crate::hand::{Held, PointerOnBoard, approach};
 use crate::sign_in::TakesTyping;
 
@@ -120,7 +121,7 @@ pub struct Under {
 pub struct TableFeel(pub Feel);
 
 /// The hand as it is to be drawn: how it feels, and where the pointer is in the window, in
-/// logical pixels (`None`: hidden).
+/// logical pixels (`None`: hidden, as while the player has a controller).
 #[derive(Resource, Debug, Default, Clone, Copy, PartialEq)]
 pub struct HandShown {
     pub feel: Feel,
@@ -165,6 +166,14 @@ fn find_under(
     }
 }
 
+/// The hand, and what has it hidden or moved.
+type Hand<'w> = (
+    ResMut<'w, HandShown>,
+    Option<Res<'w, NoHand>>,
+    Option<Res<'w, FreeCamera>>,
+    Option<Res<'w, Plays>>,
+);
+
 /// How the hand feels and where it is. The system's cursor is hidden over the window, always;
 /// the hand is hidden off it, and while anything is held under the pointer, but over the
 /// interface.
@@ -175,11 +184,7 @@ fn decide(
     buttons: Query<Has<InteractionDisabled>, With<Button>>,
     fields: Query<(), TakesTyping>,
     mut windows: Query<(&Window, &mut CursorOptions), With<PrimaryWindow>>,
-    (mut shown, none, free): (
-        ResMut<HandShown>,
-        Option<Res<NoHand>>,
-        Option<Res<FreeCamera>>,
-    ),
+    (mut shown, none, free, plays): Hand,
 ) {
     let Ok((window, mut cursor)) = windows.single_mut() else {
         return;
@@ -204,11 +209,13 @@ fn decide(
     };
     // In the middle of the free camera's view, it shows only over what a click takes.
     let resting = feel == Feel::Open && free.is_some_and(|f| f.parked);
+    // With a controller no pointer is drawn: what is chosen is marked (`gamepad/mark.rs`).
+    let controller = plays.is_some_and(|p| *p == Plays::Pad);
     shown.set_if_neq(HandShown {
         feel,
         at: window
             .cursor_position()
-            .filter(|_| !holding && !resting && none.is_none()),
+            .filter(|_| !holding && !resting && !controller && none.is_none()),
     });
 }
 

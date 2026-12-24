@@ -357,23 +357,26 @@ plays everything the mouse does. As it comes:
 
 | | |
 |---|---|
-| Left stick | the pointer; pushed past the window's edge, it slides the table |
-| D-pad | jumps the pointer to the next thing you can choose: a button, a place on the board, a piece |
-| Right stick | turns the camera; over a list, scrolls it |
+| D-pad | chooses the next thing that way: a button, a place on the board, a piece; a ring marks it |
+| Left stick | slides the camera across the table |
+| Right stick | turns and tilts the camera; in a list, scrolls it |
 | LT, RT | the camera further and closer |
 | LB, RB | the panel before and the next, or fewer and more while you choose how many |
-| A | clicks; held, drags |
+| A | takes what is chosen; held, drags it |
 | B | goes back a step from what is open, or in the move you are making |
 | X | plays the move, or says OK to what is shown |
-| Y | looks at the place you point at |
+| Y | looks at the place chosen |
 | Left stick pressed | the free camera: the left stick moves, the right looks, LT and RT go down and up, RB is faster, LB slower; B goes back to the table |
 | Right stick pressed | the camera back to the board |
 | Menu | the escape menu |
 | View | your seat's card |
 
 *Settings*, *Controller* gives each button another action (*The chat* and *The moves so far* have
-none at first), sets how fast the pointer and the camera go, inverts up and down and swaps the
-sticks. It is kept in `config.toml` (`[controller]`).
+none at first), sets how fast the camera goes, inverts up and down and swaps the sticks. It is
+kept in `config.toml` (`[controller]`).
+
+The hand is hidden while you play with the controller, and comes back as soon as you move the
+mouse or press a key; the next press of the controller hides it again.
 
 **While Steam runs, it holds a Steam Controller for itself**, and other programs see none: add the
 client to Steam (*Games*, *Add a Non-Steam Game to My Library*) and start it from there, with a

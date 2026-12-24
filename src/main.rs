@@ -316,6 +316,8 @@ fn main() -> AppExit {
         })
         // Uploads wait in system memory, never in a small window into the card's.
         .set(gpu_memory::render_plugin());
+    // `gamepad/driver.rs` reads the controllers.
+    let plugins = plugins.disable::<bevy::gilrs::GilrsPlugin>();
     // Bevy's audio opens the speaker as it starts: not in a run that keeps the devices off.
     let plugins = if opts.no_audio_devices {
         plugins.disable::<bevy::audio::AudioPlugin>()
