@@ -3563,16 +3563,15 @@ a piece put on the table or taken off it does:
 A piece called up comes by a portal, great or small. A look may give one a scene of its own
 instead (`[pieces.<id>] sea`, format 58; `sea.rs`), by the actions its `rises` names:
 
-- **What is seen, in 9.8 s.** Clouds gather over the board and it rains; the position's own area
+- **What is seen, in 9.8 s.** Clouds gather over the area and it rains there; the position's own area
   floods, from the middle out to its outline, and the water runs high; it domes up, lit from
   under, and the piece is raised out of it (from 2.4 s, over 2.6 s); at 5.3 s it wakes, lightning
   coming down behind it; from 6.8 s the sea drains and the storm passes. The piece's `rises` clip
   is made to these times, which are `sea.rs`'s.
 - **How it is drawn.** The water is a grid over each of the area's polygons, raised by a shader of
   ours, its shore read from the distance field the ice is drawn by (`ice::field`). The clouds are a
-  box of noise marched through, clear before the piece and never more than a thin veil over the
-  board; beyond the board the rain hangs as a curtain. Rain, spray, what runs off the piece and
-  mist are one mesh whose every quad the shader places from the scene's clock. Nothing is kept
+  box of noise marched through, over the area and clear before the piece. Rain, spray and what runs
+  off the piece are one mesh whose every quad the shader places from the scene's clock. Nothing is kept
   from one frame to the next, and nothing is left once it is over.
 - **The room goes dark with it** (`scene::Weather`), and the lightning is a light that casts
   shadows. The lights go back to exactly what the environment says. It never flashes more than
@@ -3954,6 +3953,30 @@ Asked for by the maintainer. Look format 85, both.
   place of figures floating before it (`labels`, format 81), which stood out from the map: a client still
   draws those for a look that asks for them.
 
+### Every awakening keeps to its area (2026-12-24)
+
+Asked for by the maintainer: scenes made for one camera looked awkward from far off, from above and in a
+headset, where a player's head is wherever they hold it. No look key changes.
+
+- **A scene changes the board only inside the area its piece awakens in**, whichever scene it is, and what
+  stands there is cut off at the outline. What is in the air may go past it, but only higher than whatever
+  stands on the areas beside it, so that nothing goes through another piece.
+- **There is no picture round the board or behind the piece any more**: not the wall of dark with its
+  smoke, nor the night with its wood, the house with its masks, the painted country behind the curtain, the
+  sky of stars, the white of the blizzard or the curtain of rain. In their place there is air about the
+  piece (smoke, mist, a cloud, driven snow) that is as deep as it looks from every side, with the scene's
+  light in it, and the room's light goes down as it did.
+- **The dark**: the great eye opens over the piece's head and not behind it, so it is over it for everyone.
+  **The mire**: the moon is a ball that hangs over the area, its light a shaft down through the mist; the
+  trees stand in the area, as large as there is room for. **The masque**: the stage is as large as its area
+  has room for, and turned a little aside where it has more so; the piece plays on it as small as the stage
+  is, and when that is gone it grows to its size in the light that is left (from 11.6 s, for 1.5 s), so the
+  scene is 14.0 s long where it was 12.6. The country behind the curtain is towers and two suns that are
+  there. **The abyss**: always as `within` had it. **The blizzard**: a whirling column over the area, with
+  the eyes burning in it, and snow on the area's ground. **The ice**: its blocks are thrown up more than
+  out, and are splinters before they would come down beside the area. **The sea**: a storm of its own over
+  the area, and rain in that alone.
+
 ### A map in relief (2026-12-24)
 
 Asked for by the maintainer: a map whose areas do not all lie in one plane, its seas the lowest and its
@@ -3966,9 +3989,8 @@ lands in a few steps, to look at and to tell apart.
   own line runs down, its sides a crag, each facet lit flat. The picture itself lies where it lay, so its
   moving water still reaches its shores.
 - What stands on an area stands that much higher, and a click on its side is a click on it.
-- **While a scene covers the board** (the dark, the mire, the masque, an abyss not kept within its area)
-  the areas sink into the picture with all that is on them, over 1.3 s, and rise again as it ends. The
-  scenes lay water and boards flat over the board, and would have cut through the higher lands.
+- **A scene lies on the top of its own area**, at that height. (While a scene still covered the whole board,
+  the areas sank into the picture for it; see *Every awakening keeps to its area*.)
 - Not together with areas that ice over or burn away, which are drawn on the picture: the look is refused.
 
 ### A turn ended by a tile of its own (2026-12-23)
@@ -4452,7 +4474,7 @@ Proposed 2026-12-20, for the maintainer to settle (issue #132, and a build after
 
 23. **A piece may awaken in a blizzard** (`blizzard`, format 65, `blizzard.rs`), as one may out of
     a sea: both are `sea::Rising`, which tells the time, the sound, the light and the camera, and
-    each has its own module for what is drawn. Snow hides the board, eyes burn where the piece's
+    each has its own module for what is drawn. Snow hides the piece, eyes burn where the piece's
     will be, it laughs, and the snow is torn open round it. Nothing in it flashes (tested), and
     whoever keeps the pieces still sees a portal instead.
 
@@ -4486,7 +4508,8 @@ Proposed 2026-12-20, for the maintainer to settle (issue #132, and a build after
     an arm behind showed through one before it. The great eye is placed from where the camera is, so
     it is behind the piece for whoever looks. It opens in half a second, once, and only wavers after:
     nothing flashes (tested). At 2560 × 1440 the scene kept to the 60 frames a second it was held to,
-    on the maintainer's desktop.
+    on the maintainer's desktop. **Changed** (36): nothing is round the board now, and the great eye is over
+    the piece and not behind it.
 
 28. **An area may burn away** (`[board.areas.pit]`, format 75, `pit.rs`). The pit is a sheet over
     the area and a shader that follows the line of sight down through it, not a hole cut in the
@@ -4514,6 +4537,7 @@ Proposed 2026-12-20, for the maintainer to settle (issue #132, and a build after
     begins, to where the camera will be, and stays so if the player then moves it. The hole is not
     modelled and nothing is cut out of the board: a flat sheet over it, whose shader finds along the line
     of sight how deep the well is there, so the pieces on the board stand where they stood, as over glass.
+    **Changed** (36): the stage is made to fit its area, and neither scene takes more than that.
 
 31. **A controller is a device like the mouse, not another way to play** (`gamepad.rs`,
     2026-12-23). Its buttons become what the mouse and the keys send, so every click, drag and card
@@ -4557,3 +4581,12 @@ Proposed 2026-12-20, for the maintainer to settle (issue #132, and a build after
     already there, and are exact, so what is seen is what is clicked; the picture stays one file, painted
     flat; and each area keeps a flat top, on which pieces stand as on any board. What it costs is that
     whatever puts something on the board asks how high the ground is there (`Kit::top`).
+
+36. **A scene is a thing on the table, not a view of one** (`plot.rs`, `air.rs`, 2026-12-24). The first
+    scenes were staged for the camera the client brings to them, with walls and pictures behind the piece.
+    A player in a headset is not brought anywhere, and one at a screen may have zoomed out. So each is made
+    to be looked at from anywhere: on the board it is held to its area, and behind the piece there is air.
+    The air is slices and not marched, since a headset's eyes have no picture of the depth to stop a march
+    by, and the depth buffer hides a slice by what stands before it, for each eye. A figure was made small
+    for its stage rather than the stage left to stand over the areas beside it, and grows when it is alone.
+    With no scene over the whole board, a map in relief need not sink for one any more.

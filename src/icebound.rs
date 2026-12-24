@@ -8,10 +8,14 @@
 //! carried to it where it follows what is played, and a player who has turned the pieces' motion
 //! off sees none of it.
 //!
+//! **None of it is on anything but its area** (`plot.rs`): what is thrown off flies up more than out, and
+//! is gone to splinters before it would come down on what stands beside that ([`Room`]); and the mist
+//! is air (`air.rs`), lying in the area until it is over all that.
+//!
 //! The ice is solid: the area's polygon is broken into blocks (`blocks`), small where the piece
 //! comes up and larger further off, each a mesh of its own that is moved, turned and shrunk here
 //! (`Block::placed`) and painted by `icebound/floe.wesl`. Splinters fly with them (`Splinter`),
-//! and one mesh of quads is the mist and the glitter in it (`icebound/frost.wesl`).
+//! and one mesh of quads is the flakes thrown up and the glitter in the air (`icebound/frost.wesl`).
 //!
 //! **Nothing in it flashes**: the light in the ice grows a step with each crack and dies away
 //! once, after the last.
@@ -33,9 +37,10 @@ use bevy::render::render_resource::{
 };
 use bevy::shader::ShaderRef;
 
-use crate::highlight::{Outline, Trace};
-use crate::play::Spot;
+use crate::air::{AirMaterial, Airs};
+use crate::plot::{Plot, Plots};
 use crate::sea::{CUT, Element, Rising, Shared, Swell, chance, linear, quads, smooth};
+use crate::umbra::scene_material;
 
 const FLOE_SHADER: &str = "shaders/floe.wesl";
 const FROST_SHADER: &str = "shaders/frost.wesl";
@@ -129,8 +134,43 @@ pub struct Block {
     /// aside if not.
     pub thrown: Option<Vec3>,
     pub pushed: f32,
+    /// How far it may go the way it goes.
+    pub room: Room,
     /// A number of its own, 0 to 1.
     pub own: f32,
+}
+
+/// How far from the piece's foot its area goes one way, and how high over that the air is clear of what
+/// stands beside it: as far and as high as you like, until it is told (`Room::of`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Room {
+    ends: f32,
+    clear: f32,
+}
+
+impl Default for Room {
+    fn default() -> Room {
+        Room {
+            ends: f32::MAX,
+            clear: 0.0,
+        }
+    }
+}
+
+impl Room {
+    fn of(plot: &Plot, way: Vec2) -> Room {
+        Room {
+            ends: plot.ends(way.normalize_or(Vec2::X)),
+            clear: plot.clear(),
+        }
+    }
+
+    /// How much is left of what has flown so far: all of it over the area, and past that only as long as it
+    /// is over what stands there.
+    fn left(&self, at: Vec3) -> f32 {
+        let past = smooth(self.ends * 0.8, self.ends, at.xz().length());
+        1.0 - past * (1.0 - smooth(self.clear, self.clear * 2.0 + 1e-6, at.y))
+    }
 }
 
 /// The part of a polygon on the side of the line through `at` that `off` points away from.
@@ -201,8 +241,8 @@ pub fn blocks(polygon: &[Vec2], reach: f32, tall: f32) -> Vec<Block> {
         let throws = 1.0 - smooth(0.9 * reach, 1.5 * reach, r);
         let thrown = (throws > 0.02 + 0.5 * own).then(|| {
             let fast = (2.0 * FALLS * tall).sqrt();
-            let side = out_from * fast * (0.55 + 0.55 * chance(31 * i as u32 + 5));
-            Vec3::new(side.x, fast * (0.75 + 0.45 * own), side.y)
+            let side = out_from * fast * (0.20 + 0.40 * chance(31 * i as u32 + 5));
+            Vec3::new(side.x, fast * (0.85 + 0.45 * own), side.y)
         });
         out.push(Block {
             middle,
@@ -211,6 +251,7 @@ pub fn blocks(polygon: &[Vec2], reach: f32, tall: f32) -> Vec<Block> {
             away: (r / farthest).min(1.0),
             thrown,
             pushed: 1.0 - smooth(1.2 * reach, 3.2 * reach, r),
+            room: Room::default(),
             own,
         });
     }
@@ -230,6 +271,19 @@ fn flown(from: Vec3, speed: Vec3, secs: f32) -> Vec3 {
 }
 
 impl Block {
+    /// The same, on this ground.
+    fn on(self, plot: &Plot) -> Block {
+        let room = Room::of(plot, self.middle);
+        // One at the outline is not pushed over it.
+        let wide = self.corners.iter().map(|c| c.length()).fold(0.0, f32::max);
+        let free = smooth(0.0, 0.014, room.ends - self.middle.length() - wide);
+        Block {
+            pushed: self.pushed * free,
+            room,
+            ..self
+        }
+    }
+
     /// Where it is, how it is turned and how large it is `secs` into the scene, or once that was
     /// cut short.
     pub fn placed(&self, secs: f32, cut: Option<f32>) -> Transform {
@@ -276,7 +330,7 @@ impl Block {
                 let turns = (since * (3.5 + 5.0 * self.own)).min(6.0);
                 spin = Quat::from_axis_angle(whirl.normalize(), turns);
                 // Gone to splinters as it comes down.
-                size *= 1.0 - smooth(0.45, 1.25, since);
+                size *= (1.0 - smooth(0.45, 1.25, since)) * self.room.left(at);
             } else {
                 // Those round the opening are pushed out and over.
                 let shoved = smooth(0.0, 0.28, since);
@@ -367,6 +421,7 @@ pub struct Splinter {
     when: f32,
     size: f32,
     own: f32,
+    room: Room,
 }
 
 /// How many splinters fly with each crack, and as it bursts.
@@ -390,7 +445,7 @@ fn splinters(reach: f32, tall: f32) -> Vec<Splinter> {
             } else {
                 0.3 + 0.35 * number(1)
             };
-        let (side, up) = (0.35 + 0.75 * number(2), 0.65 + 0.5 * number(3));
+        let (side, up) = (0.16 + 0.42 * number(2), 0.75 + 0.5 * number(3));
         let far = reach * (0.2 + if bursts { 0.7 } else { 1.0 } * number(4));
         out.push(Splinter {
             from: Vec3::new(
@@ -407,12 +462,21 @@ fn splinters(reach: f32, tall: f32) -> Vec<Splinter> {
                     0.03 + 0.05 * number(5)
                 },
             own: number(6),
+            room: Room::default(),
         });
     }
     out
 }
 
 impl Splinter {
+    /// The same, on this ground.
+    fn on(self, plot: &Plot) -> Splinter {
+        Splinter {
+            room: Room::of(plot, self.from.xz()),
+            ..self
+        }
+    }
+
     pub fn placed(&self, secs: f32, cut: Option<f32>) -> Transform {
         let then = cut.unwrap_or(secs);
         let since = then - self.when;
@@ -420,13 +484,15 @@ impl Splinter {
         // It lies a moment where it came down, and is gone.
         let size =
             self.size * (1.0 - smooth(1.1 + 0.8 * self.own, 1.9 + 0.8 * self.own, since)) * left;
+        let at = flown(self.from, self.speed, since.max(0.0));
+        let size = size * self.room.left(at);
         if since <= 0.0 || size <= 0.0 {
             return Transform::from_scale(Vec3::ZERO);
         }
         let turns = (since * (6.0 + 9.0 * self.own)).min(9.0 + 4.0 * self.own);
         let whirl = Vec3::new(self.own - 0.4, 0.5, 0.6 - self.own).normalize();
         Transform {
-            translation: flown(self.from, self.speed, since),
+            translation: at,
             rotation: Quat::from_axis_angle(whirl, turns),
             scale: Vec3::splat(size),
         }
@@ -461,60 +527,41 @@ impl MaterialExtension for Floe {
     }
 }
 
-/// The mist's and the glitter's (`frost.wesl`).
-#[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
-pub struct FrostMaterial {
-    #[uniform(0)]
-    pub air: Air,
-}
-
+/// What flies in the air over it (`frost.wesl` says what each number means).
 #[derive(ShaderType, Debug, Clone, Copy, PartialEq)]
-pub struct Air {
+pub struct Cold {
     pub now: Vec4,
     pub size: Vec4,
     pub when: Vec4,
-    pub light: Vec4,
+    /// Where the area it is in lies, and what it keeps clear of (`Plot`).
+    pub lies: Vec4,
+    pub keeps: Vec4,
 }
 
-impl Material for FrostMaterial {
-    fn vertex_shader() -> ShaderRef {
-        ShaderRef::Path(crate::assets::path(FROST_SHADER).into())
-    }
-
-    fn fragment_shader() -> ShaderRef {
-        ShaderRef::Path(crate::assets::path(FROST_SHADER).into())
-    }
-
-    fn alpha_mode(&self) -> AlphaMode {
-        AlphaMode::Premultiplied
-    }
-
-    fn enable_prepass() -> bool {
-        false
-    }
-
-    fn enable_shadows() -> bool {
-        false
-    }
-
-    fn specialize(
-        _pipeline: &MaterialPipeline,
-        descriptor: &mut RenderPipelineDescriptor,
-        _layout: &MeshVertexBufferLayoutRef,
-        _key: MaterialPipelineKey<Self>,
-    ) -> Result<(), SpecializedMeshPipelineError> {
-        descriptor.primitive.cull_mode = None;
-        Ok(())
-    }
-}
+scene_material!(
+    /// The flakes' and the glitter's.
+    FrostMaterial,
+    cold: Cold,
+    true,
+    FROST_SHADER,
+    5.0,
+    None,
+    false,
+    #[texture(3)]
+    #[sampler(4)]
+    inside: Handle<Image>
+);
 
 // --- The scene ---------------------------------------------------------------------------------
 
-/// How many puffs of mist there are, how many flakes thrown up as it bursts, and how many
-/// points of glitter hang in the air.
-const PUFFS: u32 = 90;
+/// How many flakes are thrown up as it bursts, and how many points of glitter hang in the air.
 const FLAKES: u32 = 420;
 const GLITTER: u32 = 260;
+/// The mist: how thick it is (how much of the light through as much of it as it reaches is lost, as a
+/// power of e), its color where only the room lights it, and how bright the light in the ice is in it.
+const THICK: f32 = 6.5;
+const MISTY: Vec3 = Vec3::new(0.110, 0.150, 0.180);
+const IN_MIST: f32 = 0.34;
 /// The light in the cracks where a look gives none.
 const COLD: [f32; 3] = [0.45, 0.85, 1.0];
 /// How bright that is on what stands round, against the room's own light.
@@ -523,7 +570,8 @@ const SHINES: f32 = 0.5;
 /// The parts of the ice that are one of a kind, under its `Rising`.
 #[derive(Component, Debug, Clone)]
 enum Part {
-    Mist(Handle<FrostMaterial>),
+    Mist(Handle<AirMaterial>),
+    Flakes(Handle<FrostMaterial>),
     Lamp(f32),
 }
 
@@ -584,39 +632,28 @@ fn gather(
     mut commands: Commands,
     shared: Option<Res<Shared>>,
     (makers, meshes): (Option<Makers>, Option<ResMut<Assets<Mesh>>>),
+    (mut plots, airs): (Plots, Option<Airs>),
     begun: Query<(Entity, &Rising, &Transform, &ChildOf), Added<Rising>>,
-    areas: Query<(&Spot, &Outline, &Transform, &ChildOf)>,
+    boards: Query<&GlobalTransform>,
     (rooms, room): (
         Option<Res<crate::environment::Environments>>,
         Option<Res<crate::environment::Chosen>>,
     ),
 ) {
-    let (Some(shared), Some(mut makers), Some(mut meshes)) = (shared, makers, meshes) else {
+    let (Some(shared), Some(mut makers), Some(mut meshes), Some(mut airs)) =
+        (shared, makers, meshes, airs)
+    else {
         return;
     };
     for (entity, rising, foot, parent) in &begun {
         let Element::Icebound(look) = &rising.element else {
             continue;
         };
-        let middle = foot.translation.xz();
-        let mut polygons: Vec<Vec<Vec2>> = areas
-            .iter()
-            .filter(|(spot, outline, _, of)| {
-                spot.0 == rising.cell && outline.trace == Trace::Area && of.0 == parent.0
-            })
-            .map(|(_, outline, at, _)| {
-                let by = at.translation.xz() - middle;
-                outline.corners.iter().map(|p| *p + by).collect()
-            })
-            .collect();
-        if polygons.is_empty() {
-            polygons.push(crate::portal::round(rising.reach * 2.6));
-        }
-        let farthest = polygons
-            .iter()
-            .flatten()
-            .map(|p| p.length())
-            .fold(rising.reach, f32::max);
+        let world = boards
+            .get(parent.0)
+            .map_or(foot.translation, |b| b.transform_point(foot.translation));
+        let plot = plots.of(rising, foot.translation, parent.0, world);
+        let farthest = plot.keeps.y.max(rising.reach);
         let glow = linear(look.glow.unwrap_or(COLD));
         let size = Vec4::new(rising.reach, rising.tall, farthest, 0.0);
         let floe = makers.floes.add(FloeMaterial {
@@ -637,10 +674,8 @@ fn gather(
         });
         commands.entity(entity).insert(Painted(floe.clone()));
         let unseen = Transform::from_scale(Vec3::ZERO);
-        for block in polygons
-            .iter()
-            .flat_map(|p| blocks(p, rising.reach, rising.tall))
-        {
+        let all = (plot.polygons.iter()).flat_map(|p| blocks(p, rising.reach, rising.tall));
+        for block in all.map(|block| block.on(&plot)) {
             commands.spawn((
                 Name::new("Block of ice"),
                 Mesh3d(meshes.add(block.mesh())),
@@ -652,7 +687,8 @@ fn gather(
             ));
         }
         let wedge = meshes.add(splinter());
-        for one in splinters(rising.reach, rising.tall) {
+        let all = splinters(rising.reach, rising.tall).into_iter();
+        for one in all.map(|one| one.on(&plot)) {
             commands.spawn((
                 Name::new("Splinter of ice"),
                 Mesh3d(wedge.clone()),
@@ -664,18 +700,28 @@ fn gather(
                 ChildOf(entity),
             ));
         }
+        let (misty, air) = airs.make(&mut meshes, &shared, (rising, &plot));
+        commands.spawn((
+            Name::new("Cold mist"),
+            Part::Mist(misty),
+            air,
+            ChildOf(entity),
+        ));
         let frost = makers.frosts.add(FrostMaterial {
-            air: Air {
+            cold: Cold {
                 now: Vec4::ZERO,
                 size,
                 when: Vec4::new(BURSTS, THAWS, LENGTH, FALLS),
-                light: glow.extend(0.0),
+                lies: plot.lies,
+                keeps: plot.keeps,
             },
+            noise: shared.noise.clone(),
+            inside: plot.inside.clone(),
         });
         commands.spawn((
-            Name::new("Cold mist"),
-            Part::Mist(frost.clone()),
-            Mesh3d(meshes.add(quads(&[PUFFS, FLAKES, GLITTER]))),
+            Name::new("Flakes and glitter"),
+            Part::Flakes(frost.clone()),
+            Mesh3d(meshes.add(quads(&[FLAKES, GLITTER]))),
             MeshMaterial3d(frost),
             Transform::default(),
             (NotShadowCaster, NoFrustumCulling, Pickable::IGNORE),
@@ -708,12 +754,12 @@ fn gather(
 /// Draws the ice of each piece as it is now.
 #[allow(clippy::type_complexity)]
 fn draw(
-    makers: Option<Makers>,
+    (makers, airs): (Option<Makers>, Option<Airs>),
     scenes: Query<(&Rising, &GlobalTransform, Option<&Painted>)>,
     mut parts: Query<(&Part, &ChildOf, Option<&mut PointLight>)>,
     mut pieces: Query<(&mut Transform, &ChildOf, AnyOf<(&Block, &Splinter)>)>,
 ) {
-    let Some(mut makers) = makers else {
+    let (Some(mut makers), Some(mut airs)) = (makers, airs) else {
         return;
     };
     for (rising, foot, painted) in &scenes {
@@ -729,17 +775,43 @@ fn draw(
         }
     }
     for (part, of, lamp) in &mut parts {
-        let Ok((rising, _, _)) = scenes.get(of.0) else {
+        let Ok((rising, foot, _)) = scenes.get(of.0) else {
             continue;
         };
         let frost = Frost::at(rising.secs, rising.cut);
         match part {
             Part::Mist(handle) => {
+                let secs = rising.secs;
+                airs.now(handle, foot.translation(), secs, |air| {
+                    let (reach, tall) = (rising.reach, rising.tall);
+                    // Low on the ice; thrown up and out as it bursts; rising as it goes.
+                    let then = rising.cut.map_or(secs, |cut| secs.min(cut));
+                    let blown = 1.0 - (-(then - BURSTS).max(0.0) * 1.9).exp();
+                    let burst = smooth(BURSTS, BURSTS + 0.15, then)
+                        * (1.0 - smooth(BURSTS + 0.4, BURSTS + 2.2, then));
+                    let wide = air.fills(reach) * 1.1;
+                    let high = tall * (0.55 + 1.15 * blown);
+                    air.shape = Vec4::new(wide, wide * (0.85 + 0.30 * blown), 0.0, high);
+                    air.piece = Vec4::new(tall, reach * 1.3, 0.85 * blown.max(0.5), 0.0);
+                    let thick = THICK * frost.mist * (0.55 + 3.2 * burst + 0.4 * frost.thaw);
+                    air.body = MISTY.extend(thick / wide);
+                    let lifts = tall * (0.04 * secs + 0.5 * blown);
+                    air.moves = Vec4::new(0.25 * secs, lifts, 1.1 / wide, 0.6);
+                    air.lays.x = 0.75 * (1.0 - 0.5 * blown);
+                    let color = match &rising.element {
+                        Element::Icebound(look) => look.glow,
+                        _ => None,
+                    };
+                    let light = linear(color.unwrap_or(COLD)) * IN_MIST * frost.glow;
+                    air.lit(0, Vec3::Y * tall * 0.3, tall * 0.55, light);
+                });
+            }
+            Part::Flakes(handle) => {
                 if let Some(mut m) = makers.frosts.get_mut(handle) {
                     let left = rising
                         .cut
                         .map_or(1.0, |cut| 1.0 - smooth(0.0, CUT, rising.secs - cut));
-                    m.air.now = Vec4::new(rising.secs, frost.mist, frost.glow, left);
+                    m.cold.now = Vec4::new(rising.secs, frost.mist, frost.glow, left);
                 }
             }
             Part::Lamp(lumens) => {
@@ -939,6 +1011,37 @@ mod tests {
             (end.dark, end.mist, end.glow, end.thaw),
             (0.0, 0.0, 0.0, 1.0)
         );
+    }
+
+    #[test]
+    fn what_is_thrown_is_gone_before_it_comes_down_beside_the_area() {
+        // Pieces stand all round it, half as tall as this one.
+        let plot = Plot {
+            polygons: vec![area()],
+            keeps: Vec4::new(0.05, 0.16, TALL / 2.0, 0.0),
+            ..default()
+        };
+        let beside = |at: &Transform| {
+            let low = at.translation.y < plot.clear();
+            low && at.scale != Vec3::ZERO && plot.depth(at.translation.xz()) < 0.0
+        };
+        let thrown: Vec<Block> = (blocks(&area(), REACH, TALL).into_iter())
+            .map(|b| b.on(&plot))
+            .filter(|b| b.thrown.is_some())
+            .collect();
+        let splinters: Vec<Splinter> = (splinters(REACH, TALL).into_iter())
+            .map(|s| s.on(&plot))
+            .collect();
+        let mut over = 0;
+        for t in moments().filter(|t| *t > CRACKS[0]) {
+            for at in (thrown.iter().map(|b| b.placed(t, None)))
+                .chain(splinters.iter().map(|s| s.placed(t, None)))
+            {
+                assert!(!beside(&at), "{at:?} at {t}");
+                over += usize::from(at.translation.y > TALL && at.scale != Vec3::ZERO);
+            }
+        }
+        assert!(over > 100, "it is thrown up");
     }
 
     #[test]

@@ -1,10 +1,8 @@
-// The mire something awakens out of (`mire.rs`): black water that wells up over the board in
+// The mire something awakens out of (`mire.rs`): black water that wells up over its area in
 // fingers, scum lying on it in rafts; it is raised here, in the vertex shader: swollen over what is
 // to rise, thrown out in a ring by each of its heaves and in a greater one as its hooves come down,
 // and trembling as it bellows. The moon lies on it, and the trees that stand in it, and what burns
-// in their eyes. At the last it is drawn in, turning, and gone.
-//
-// Its first texture coordinates are how far out a point is (0 to 1), and how far round.
+// in their eyes. It ends at the outline of the area. At the last it is drawn in, turning, and gone.
 
 import bevy_pbr::render::{
     forward_io::{Vertex, decompress_vertex},
@@ -15,12 +13,8 @@ import bevy_pbr::render::{
 struct Mire {
     // Where the foot of what awakens is in the world, and the clock in seconds.
     foot: vec4<f32>,
-    // How far it reaches and how tall it is, how high the night stands, and when it bellows.
+    // How far it reaches and how tall it is, and when it bellows.
     size: vec4<f32>,
-    // The night's middle (x, z) from that foot, and half how far it reaches (x, z).
-    spread: vec4<f32>,
-    // Half the board (x, z); how thick the night round it stands, and how much mist there is.
-    board: vec4<f32>,
     // How far the water has come in and is swollen over what is to rise, how far up the moon is,
     // and how far it has turned (each 0 to 1).
     comes: vec4<f32>,
@@ -40,19 +34,23 @@ struct Mire {
     // What stands round it: where (x, z) from the foot, how tall (0 for none), and how much later
     // than the first it does what it does.
     young: array<vec4<f32>, 11>,
-    // The floor of the board inside its border: its middle (x, z) from the foot, and half its size.
-    floor: vec4<f32>,
+    // Where the first corner (x, z) of the area's distances is from the foot, and how far they reach.
+    lies: vec4<f32>,
+    // How deep in the area any place is, how far its farthest corner is from the foot, and how high over
+    // that the air is clear of what stands beside it.
+    keeps: vec4<f32>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> mire: Mire;
 @group(constants::MATERIAL_BIND_GROUP) @binding(1) var noise_texture: texture_3d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(2) var noise_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(3) var inside_texture: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(4) var inside_sampler: sampler;
 
 struct Water {
     @builtin(position) position: vec4<f32>,
     // Where it is from the foot of what awakens.
     @location(0) at: vec3<f32>,
-    @location(1) out: f32,
 }
 
 const NIGHT: vec3<f32> = vec3<f32>(0.0009, 0.0019, 0.0013);
@@ -63,10 +61,10 @@ fn noise(p: vec3<f32>) -> f32 {
     return textureSampleLevel(noise_texture, noise_sampler, p, 0.0).r;
 }
 
-// How far inside the board's border a place is (x, z from the foot): less than nought past it.
-fn inside_border(p: vec2<f32>) -> f32 {
-    let to_edge = mire.floor.zw - abs(p - mire.floor.xy);
-    return min(to_edge.x, to_edge.y);
+// How far inside the area a place is (x, z from the foot), in metres: nothing outside it.
+fn inside_area(p: vec2<f32>) -> f32 {
+    let at = (p - mire.lies.xy) / mire.lies.zw;
+    return textureSampleLevel(inside_texture, inside_sampler, at, 0.0).r * mire.keeps.x;
 }
 
 // The moon's light where a line of sight passes `off` of its radii from its middle: its own, then
@@ -101,7 +99,9 @@ fn stands(p: vec2<f32>) -> f32 {
     h += ring(r, t - mire.glow.w, 0.40, reach * 0.36, reach * 0.60);
     // What lies on it always.
     h += reach * 0.030 * (noise(vec3<f32>(p * 2.6, 0.05 * t)) - 0.5) * mire.comes.x;
-    return max(h, 0.0010) * mire.goes.w + 0.0004;
+    // It comes down to the board where its area ends.
+    let edge = smoothstep(0.0, reach * 0.22, inside_area(p));
+    return max(h * edge, 0.0008) * mire.goes.w + 0.0004;
 }
 
 @vertex
@@ -112,14 +112,15 @@ fn vertex(vertex_in: Vertex) -> Water {
     let at = vec3<f32>(p.x, stands(p), p.y);
     out.position = position_world_to_clip(mire.foot.xyz + at);
     out.at = at;
-    out.out = vertex.uv.x;
     return out;
 }
 
 @fragment
 fn fragment(in: Water) -> @location(0) vec4<f32> {
     let p = in.at.xz;
-    if inside_border(p) < 0.0 {
+    let depth = inside_area(p);
+    let ends = smoothstep(0.0003, 0.0012, depth);
+    if ends <= 0.0 {
         discard;
     }
     let t = mire.foot.w;
@@ -129,24 +130,25 @@ fn fragment(in: Water) -> @location(0) vec4<f32> {
     let drains = mire.goes.z;
     let r = max(length(p), 1e-4);
     let straight = p / r;
-    let k = clamp(in.out * (0.25 + 0.75 * in.out), 0.0, 1.0);
+    // How near the outline it is, against how deep in the area any place is: 1 on it.
+    let k = 1.0 - clamp(depth / max(mire.keeps.x * 0.95, 1e-3), 0.0, 1.0);
 
     // As it drains it turns, the faster the nearer; and it winds as it comes, never straight.
     let turn = drains * drains * 5.0 * exp(-r / (reach * 5.0)) + 0.012 * t;
-    let winds = turn + (noise(vec3<f32>(p * 2.2, 0.03 * t)) - 0.5) * 1.5 + (noise(vec3<f32>(p * 6.0, 0.05 * t)) - 0.5) * 0.45;
+    let winds = turn + (noise(vec3<f32>(p * 5.0, 0.03 * t)) - 0.5) * 1.5 + (noise(vec3<f32>(p.yx * 13.0, 0.05 * t)) - 0.5) * 0.45;
     let way = vec2<f32>(straight.x * cos(winds) - straight.y * sin(winds), straight.x * sin(winds) + straight.y * cos(winds));
-    let great = noise(vec3<f32>(way * 0.55, r * 0.55 + 0.012 * t));
-    let narrow = noise(vec3<f32>(way * 1.7, r * 1.3 + 0.02 * t + 0.37));
-    let fine = noise(vec3<f32>(p * 9.0, 0.05 * t));
+    let great = noise(vec3<f32>(way * 0.55, r * 1.4 + 0.012 * t));
+    let narrow = noise(vec3<f32>(way * 1.7, r * 3.0 + 0.02 * t + 0.37));
+    let fine = noise(vec3<f32>(p * 19.0, 0.05 * t));
     let fingers = (great - 0.5) * 0.70 + (narrow - 0.5) * 0.60 + (fine - 0.5) * 0.22;
 
     // It wells up at the foot of what is to rise as it comes in from the edges.
     let comes = mire.comes.x;
     let over = max(k + fingers - mix(1.45, -0.85, comes), 0.55 * smoothstep(0.25, 0.75, comes) - k * 1.6 + fingers * 0.5);
     let came = smoothstep(0.0, 0.030, over);
-    let back = mix(1.42, -0.30, drains);
+    let back = mix(1.42, -0.55, drains);
     let stays = back - (k + fingers * 0.8 * smoothstep(0.0, 0.15, k));
-    let hides = came * smoothstep(0.0, 0.05, stays) * left;
+    let hides = came * smoothstep(0.0, 0.05, stays) * left * ends;
     if hides <= 0.01 {
         discard;
     }
@@ -163,7 +165,7 @@ fn fragment(in: Water) -> @location(0) vec4<f32> {
     slope += straight * 0.20 * bellows * sin(r / reach * 34.0 - t * 40.0) * exp(-r / (reach * 5.0));
 
     // Rafts of scum: they part before what rises and each ring it throws out.
-    let rafts = noise(vec3<f32>(p * 3.1 + way * 0.02, 0.012 * t + 0.5)) * 0.62 + noise(vec3<f32>(p * 10.0, 0.2)) * 0.38;
+    let rafts = noise(vec3<f32>(p * 6.5 + way * 0.02, 0.012 * t + 0.5)) * 0.62 + noise(vec3<f32>(p.yx * 17.0, 0.2)) * 0.38;
     // Two of them, turned from each other and of no common length: one alone would be seen to
     // repeat.
     let bent = p + 0.010 * vec2<f32>(great - 0.5, narrow - 0.5);

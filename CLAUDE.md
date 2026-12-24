@@ -1378,41 +1378,52 @@ A game's own rules and its players' words keep their terms.
   `Kit::top`'s to say** (`Kit::raised`; to other modules `board::Heights`, on the board's root), never
   the board's `surface` alone: a piece, a portal, a scene, a die or an arc that is put somewhere is put
   on that. An area's own entity is at its height, so what is laid under it (its light, the last move's
-  line) is with it, and has walls (`walled`), so a click on its side is a click on it. **A scene that
-  lies over the whole board** (`covers`) lays its water or its boards flat: while it plays the areas are
-  sunk into the picture (`sunk`, an offset as `breach.rs`'s, taken off each frame before anything reads
-  where they are) with all that stands on them; such a scene's foot is the board's `surface`, any
-  other's its area's top. A new scene of either kind says which in `covers`. The ground a breach breaks
-  is cut to the area it is in (`breach::ground`'s `edge`). `skin`, `dressed`, `sides`, `walled`,
-  `covers` and `sunk` have no Bevy systems in them.
+  line) is with it, and has walls (`walled`), so a click on its side is a click on it. The ground a breach breaks
+  is cut to the area it is in (`breach::ground`'s `edge`). `skin`, `dressed`, `sides` and
+  `walled` have no Bevy systems in them.
+- `src/plot.rs`: the ground a scene a piece awakens in (`sea::Rising`) may change: **the area it awakens
+  in, and nothing of the board beside it**, whichever scene. `Plots::of` measures it once, as the scene
+  begins (`Plot`: the outline, a picture of how far inside it each place is, and `clear`, how high over the
+  board the air is free of what stands beside it). Every shader of a scene has an `inside_area` that reads
+  that, a model that stands in one is cut there (`cast::Cut::within`), and only what is higher than `clear`
+  may go past the outline, so nothing goes through a piece next to it. **Nothing is stood up behind a piece
+  to be looked at from the front**, no wall, sky or picture: whoever looks may be across the room, straight
+  above, or in a headset with their head round the back of it. A part added to a scene must do the same,
+  and is to be looked at from all of those. Only `Plots` has Bevy systems in it.
+- `src/air.rs`: the air about such a piece, which is what there is behind it: smoke, mist, a cloud,
+  driven snow, with up to three lights in it. `src/air/air.wesl` draws a pile of slices square to the way
+  from the camera, each hidden by what stands before it in the depth buffer (a headset's eyes have no
+  picture of the depth to read, and fewer slices), low down only in the area, and thin on the way to
+  the piece (`Air::piece`). A scene makes one (`Airs::make`) and says each frame what it is like
+  (`Airs::now`).
 - `src/icebound.rs`: a piece that breaks out of a glacier as it is awakened (a piece's `icebound`,
   format 69), one of the elements of `src/sea.rs`'s `Rising`, which has its clock, its sounds, its
   light and its camera. The position's outline is cut into solid blocks (`blocks`), each a mesh of
   its own, moved by a rule with no systems in it (`Block::placed`): grown from the outline in,
   cracked, thrown off or sunk. Two shaders of ours: `src/icebound/floe.wesl` paints the ice, opaque
   and in the depth prepass (out of it, it would take what lies behind it for its own surface), and
-  `src/icebound/frost.wesl` the mist and the flakes. Nothing in it flashes (tested).
+  `src/icebound/frost.wesl` the flakes; the mist is `air.rs`'s. What is thrown off is gone before it
+  would come down beside the area (`Room`). Nothing in it flashes (tested).
 - `src/umbra.rs`: a piece that is drawn up out of the dark as it is awakened (a piece's `umbra`,
   format 74), another of `Rising`'s elements. `Gloom::at` says how strong each part of it is at a
   moment and `great_eye` where the great eye is and how large; neither has Bevy systems in it. Every
   part is a mesh spawned as the scene starts and moved by its shader from one uniform (`Umbra`):
-  `src/umbra/veil.wesl` the dark round the board (a far wall and shells of smoke within it, seen from
-  inside alone, so none is ever before the piece), `pool.wesl` the shadow that creeps over the board
-  and the pool, `arms.wesl` the arms (tubes, opaque and depth-written, whose curve is worked out in
-  the vertex shader), `eyes.wesl` the eyes that watch and the great one, `motes.wesl` smoke, motes and
-  embers. They are drawn in that order by their depth bias. What is behind the piece is behind it
-  from where the camera is (`toward`), whoever looks from wherever. Nothing in it flashes (tested).
+  `pool.wesl` the shadow that creeps over the area and the pool, `arms.wesl` the arms (tubes, opaque and
+  depth-written, whose curve is worked out in the vertex shader; each is told how far the area goes its
+  way), `eyes.wesl` the eyes that watch and the great one, which opens over the piece's head,
+  `motes.wesl` motes and embers. They are drawn in that order by their depth bias; the smoke is
+  `air.rs`'s. Nothing in it flashes (tested).
 - `src/mire.rs`: a piece that heaves itself up out of a mire as it is awakened (a piece's `mire`,
   format 76), another of `Rising`'s elements. `Night::at` says how strong each part of it is at a
-  moment, `moon` where the moon is and `places` where what stands round the piece stands (clear of the
-  pieces on the board, never between it and the camera); none has Bevy systems in it. **What stands
+  moment, `moon` where the moon is and `places` where what stands round the piece stands (in the area,
+  clear of the pieces on the board, never between it and the camera); none has Bevy systems in it. **What stands
   round it is a model of the look's** (`cast.rs`), playing one clip made to this module's times
   (`YOUNG_AT`, `WAKES`, `STAMPS`, `DRAINS`): **a time changed here is changed in the clips and the
   sounds made to it too**, the look's own. The rest is three shaders told of one
-  uniform (`Mire`): `src/mire/night.wesl` the night round the board with the moon and a dead wood in
-  it, on the walls `umbra.rs` makes; `water.wesl` the water, raised in its vertex shader and written
-  to the depth buffer, with what is reflected on it worked out and not drawn again; `motes.wesl` mist,
-  fireflies, bubbles, spray and the piece's breath. Nothing in it flashes (tested).
+  uniform (`Mire`): `src/mire/moon.wesl` the moon, a ball in the air over all that stands there;
+  `water.wesl` the water, raised in its vertex shader and written to the depth buffer, with what is
+  reflected on it worked out and not drawn again; `motes.wesl` fireflies, bubbles, spray and the piece's
+  breath. The mist, with the moon's shaft in it, is `air.rs`'s. Nothing in it flashes (tested).
 - `src/cast.rs`: what stands in such a scene beside the piece (`ActorLook`: a mire's trees, a masque's
   stage, an abyss's wreckage), registered with `rig.rs` as a piece's model is as soon as the look is
   known (`make_ready`, so nothing is waited for), found by its look (`Cast::of`), spawned at once and
@@ -1425,26 +1436,21 @@ A game's own rules and its players' words keep their terms.
 - `src/masque.rs`: a piece that is wound up through the boards of a stage as it is awakened (a piece's
   `masque`, format 77), another of `Rising`'s elements. `Play::at` says how strong each part of it is at
   a moment, with no Bevy systems in it. The stage and its sign are a model of the look's, made for a
-  piece 40 mm tall (`MADE_FOR`) round an opening `OPENING` says; the rest is five shaders told of one
-  uniform (`Masque`): `src/masque/house.wesl` the dark house round the board and who sits in it,
-  `boards.wesl` the floor and the trap, `beyond.wesl` the country behind the curtain, `curtain.wesl` the
-  curtain, bent in its vertex shader, and `motes.wesl` beams, dust, smoke, scraps and glows. All of it is
-  said in the stage's own frame (`placed`). Nothing in it flashes (tested).
+  piece 40 mm tall (`MADE_FOR`) round an opening `OPENING` says. **The stage is as large as its area has
+  room for** (`stands`: how large, and turned how far aside), **and the board draws the piece as small as
+  that** (`Rising::sized`) until the stage is gone and it grows (`GROWS`). The country behind the curtain
+  is a mesh of towers and two suns (`country`) in golden air (`air.rs`). Three shaders told of one uniform
+  (`Masque`): `src/masque/boards.wesl` the floor and the trap, `curtain.wesl` the curtain, bent in its
+  vertex shader, and `motes.wesl` beams, dust, smoke, scraps, black stars and glows. All of it is said in
+  the stage's own frame (`placed`). Nothing in it flashes (tested).
 - `src/abyss.rs`: a piece that hauls itself up out of a hole in the world as it is awakened (a piece's
   `abyss`, format 77), another of `Rising`'s elements. `Fall::at` says how strong each part of it is at a
-  moment, with no Bevy systems in it. Three shaders told of one uniform (`Abyss`): `src/abyss/well.wesl`
+  moment, with no Bevy systems in it. Two shaders told of one uniform (`Abyss`): `src/abyss/well.wesl`
   the board falling in and what is under it, on a flat sheet just over the board, the well found along
-  the line of sight in the fragment shader; `sky.wesl` the sky round it, on the walls `umbra.rs` makes;
-  `motes.wesl` dust, embers, the two waves and the light of the eyes. What wheels round it is a model of
-  the look's. Nothing in it flashes (tested). **With the look's `within` (format 83) all of it stays
-  inside the area the piece rises in** (`sea::ground`, `ice::field_over`): each shader draws nothing
-  where `inside_area` is 0, and what wheels round it is drawn by `kept.wesl` (`KeptMaterial`), which cuts
-  it off at the same place; a part added to the scene must do the same.
-  **Every scene ends at the board's raised edge** (`board::BoardFloor`, the hollow its picture is sunk in;
-  `Spread::over`'s `floor`): each shader of the mire, the dark, the masque and the abyss draws nothing on the
-  board where `inside_border` is 0, and a model that stands in one is cut there (`Actor::spawn_cut`,
-  `cast.rs`). Only what is round the board or over it is left as it is: the walls of the sky and the house,
-  clouds, rain and snow. A part added to a scene must do the same.
+  the line of sight in the fragment shader; `motes.wesl` dust, embers, the two waves and the light of
+  the eyes. What hangs over the well is `air.rs`'s. What wheels round it is a model of the look's, drawn by
+  `kept.wesl` (`KeptMaterial`), which cuts it off where the area ends. Nothing in it flashes (tested). The
+  look's `within` (format 83) once said whether it kept to its area; every scene does now.
 - `src/breach.rs`: a piece that breaks up through the ground where it goes and destroys what stands there
   (a piece's `breach`, format 82), another of `Rising`'s elements, though nothing awakens: **the board
   begins it where a stage moves such a piece to a position and the next has fewer standing there**

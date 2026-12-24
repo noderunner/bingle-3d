@@ -1,5 +1,5 @@
-//! A piece that awakens out of an abyss, for a piece whose look says `abyss` (format 77): where it is
-//! to stand the board breaks and falls away, farther and farther out, and under it are the stars.
+//! A piece that awakens out of an abyss, for a piece whose look says `abyss` (format 77): the area
+//! it is to stand in breaks and falls away, farther and farther out, and under it are the stars.
 //! What there is wheels round one black place and down into it, glowing the more the nearer it
 //! comes; the wreckage of somewhere else is drawn up out of it and circles (`cast.rs`). Very far down
 //! in it eyes open, and they come nearer, slowly and then not slowly; and the piece hauls itself up
@@ -12,15 +12,15 @@
 //!
 //! **Nothing is cut out of the board**: the well is drawn on a sheet that lies on it
 //! (`abyss/well.wesl`), which follows the line of sight of each of its pixels down under the board
-//! until it meets the well's side, so it is as deep as it looks from wherever it is looked at. The sky
-//! round the board is `abyss/sky.wesl`, on the walls `umbra.rs` makes; the dust that falls in, the
+//! until it meets the well's side, so it is as deep as it looks from wherever it is looked at. What
+//! hangs over it, with the well's light in it, is a body of air (`air.rs`); the dust that falls in, the
 //! embers, the two waves and the glow of its eyes are `abyss/motes.wesl`.
 //!
-//! **It may be kept inside its area** (`AbyssLook::within`, format 83): then that area alone falls
-//! away, broken off at its outline, and there is no sky round the board. Its shaders are told how far
-//! each place is inside the area (`ice::field_over`, over every polygon of it) and draw nothing
-//! outside it, straight up from its outline as well; and the wreckage is drawn by one of its own
-//! (`cast/kept.wesl`), which does the same. The piece itself is never cut.
+//! **It is kept inside its area** (`plot.rs`): that alone falls away, broken off at its outline. Its
+//! shaders draw nothing outside that, up to where the air is clear of what stands beside it; and the
+//! wreckage is drawn by one of its own (`cast/kept.wesl`), which does the same. The piece itself is
+//! never cut. (A look could once say whether it was kept there, `AbyssLook::within`, or took the whole
+//! board, with a sky round it.)
 //!
 //! **Nothing in it flashes**: the light in the well and in the piece's eyes comes up once, wavers a
 //! little and goes out, and each wave passes once.
@@ -37,21 +37,20 @@ use bevy::pbr::{MaterialPipeline, MaterialPipelineKey};
 use bevy::picking::Pickable;
 use bevy::prelude::*;
 use bevy::render::render_resource::{
-    AsBindGroup, Face, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError,
+    AsBindGroup, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError,
 };
 use bevy::shader::ShaderRef;
 
-use crate::board::{BoardFloor, BoardOutline};
-use crate::camera::OrbitCamera;
+use crate::air::{AirMaterial, Airs};
+use crate::board::BoardFloor;
 use crate::cast::{self, Cast, Cut, Cutter, Faces, Looker, UNSEEN};
 use crate::environment::{Chosen, Environments};
-use crate::ice::{Field, field_image, field_over};
 use crate::masque::counted;
-use crate::sea::{CUT, Element, Ground, Rising, Shared, Spread, Swell, ground, linear, smooth};
-use crate::umbra::{scene_material, toward, walls};
+use crate::plot::Plots;
+use crate::sea::{CUT, Element, Rising, Shared, Swell, floor_from, linear, smooth};
+use crate::umbra::scene_material;
 
 const WELL_SHADER: &str = "shaders/abyss_well.wesl";
-const SKY_SHADER: &str = "shaders/abyss_sky.wesl";
 const MOTES_SHADER: &str = "shaders/abyss_motes.wesl";
 
 // --- When ------------------------------------------------------------------------------------
@@ -77,7 +76,7 @@ pub const HOLDS: f32 = CLOSES + 1.8;
 pub const LENGTH: f32 = CLOSES + 2.5;
 
 const DARK: Swell = Swell(0.0, 1.8, CLOSES + 0.9, LENGTH);
-const SKY: Swell = Swell(0.1, 2.1, CLOSES + 0.6, LENGTH - 0.2);
+const STARS: Swell = Swell(0.1, 2.1, CLOSES + 0.6, LENGTH - 0.2);
 const HEAT: Swell = Swell(1.2, 3.6, CLOSES + 0.7, CLOSES + 1.9);
 const DEEP: Swell = Swell(OPENS, OPENS + 0.8, RISE_AT + 0.15, RISE_AT + 0.6);
 const BOILS: Swell = Swell(RISE_AT - 0.5, RISE_AT + 0.3, RISE_AT + RISE - 0.5, WAKES);
@@ -88,8 +87,8 @@ const GAZE: Swell = Swell(WAKES, WAKES + 0.45, CLOSES + 0.2, CLOSES + 1.3);
 pub struct Fall {
     /// How far the room's light is let down.
     pub dark: f32,
-    /// How thick the sky stands round the board.
-    pub sky: f32,
+    /// How bright the stars' light is, and how thick what hangs over the well.
+    pub stars: f32,
     /// How far out the board has fallen away.
     pub opens: f32,
     /// How brightly what falls in glows.
@@ -121,7 +120,7 @@ impl Fall {
         let closes = smooth(CLOSES, LENGTH - 0.3, then);
         Fall {
             dark: DARK.at(then) * left,
-            sky: SKY.at(then) * left,
+            stars: STARS.at(then) * left,
             opens: smooth(FALLS.0, FALLS.1, then),
             heat: HEAT.at(then) * left,
             deep: DEEP.at(then) * left,
@@ -156,12 +155,10 @@ pub const MADE_FOR: f32 = 0.04;
 pub struct Abyss {
     /// Where the piece's foot is in the world, and the clock in seconds.
     pub foot: Vec4,
-    /// How far the piece reaches and how tall it is, how high the sky stands, and when it wakes.
+    /// How far the piece reaches and how tall it is, and when it wakes.
     pub size: Vec4,
-    /// The sky's middle (x, z) from the foot, and half how far it reaches (x, z).
-    pub spread: Vec4,
-    /// How far out the board has fallen away, how far it has closed again, how thick the sky stands,
-    /// and what is left of all of it.
+    /// How far out the board has fallen away, how far it has closed again, and what is left of all of
+    /// it.
     pub comes: Vec4,
     /// How brightly what falls in glows, how far it has wheeled round (radians), how the piece stirs
     /// it, and how bright its eyes burn.
@@ -175,40 +172,11 @@ pub struct Abyss {
     pub gaze: Vec4,
     /// Where its eyes are from its foot, as it stands there.
     pub eyes: [Vec4; EYES],
-    /// For one kept inside its area, where the first corner (x, z) of the area's distances is from the
-    /// foot, and how far they reach; and how deep in it any place of it lies and how far from the foot
-    /// the farthest is (all 0 for one that is not), in metres.
+    /// Where the area it is in lies, and what it keeps clear of (`Plot`).
     pub lies: Vec4,
     pub keeps: Vec4,
-    /// The floor of the board inside its border: its middle (x, z) from the foot, and half its size.
-    /// What is on the board is cut off there.
-    pub floor: Vec4,
 }
 
-impl Abyss {
-    /// Kept inside an area with these distances, whose farthest corner is so far from the foot.
-    fn within(&mut self, field: &Field, farthest: f32) {
-        self.lies = lies(field);
-        self.keeps = Vec4::new(field.deepest, farthest, 0.0, 0.0);
-    }
-}
-
-/// Where the first corner of an area's distances is, and how far they reach either way.
-fn lies(field: &Field) -> Vec4 {
-    let span = Vec2::new(field.size[0] as f32, field.size[1] as f32) * field.texel;
-    Vec4::new(field.origin.x, field.origin.y, span.x, span.y)
-}
-
-scene_material!(
-    /// The sky's, drawn on walls seen from within alone.
-    SkyMaterial,
-    abyss: Abyss,
-    false,
-    SKY_SHADER,
-    2.0,
-    Some(Face::Back),
-    false
-);
 scene_material!(
     /// The well's.
     WellMaterial,
@@ -220,7 +188,7 @@ scene_material!(
     false,
     #[texture(3)]
     #[sampler(4)]
-    inside: Option<Handle<Image>>
+    inside: Handle<Image>
 );
 scene_material!(
     /// The dust's, the embers', the waves' and the eyes'.
@@ -233,7 +201,7 @@ scene_material!(
     false,
     #[texture(3)]
     #[sampler(4)]
-    inside: Option<Handle<Image>>
+    inside: Handle<Image>
 );
 
 /// How many motes of dust fall in, how many embers are thrown up as it breaks through, how many
@@ -244,8 +212,12 @@ const COUNTED: [usize; 2] = [2, 3];
 
 // --- The scene -------------------------------------------------------------------------------
 
-/// How high the sky stands over the board: well over the piece, and never lower than this.
-const HIGH_LEAST: f32 = 0.26;
+/// What hangs over the well: how high, against how tall the piece is; how thick it is (how much of the
+/// light through as much of it as it reaches is lost, as a power of e); and how bright the well's light and
+/// the stars' are in it.
+const HANGS: f32 = 1.9;
+const THICK: f32 = 3.6;
+const LIT: (f32, f32) = (0.10, 0.11);
 /// The light of what falls in, near and far off, and of its eyes, where a look gives none.
 const HOT: [f32; 3] = [1.0, 0.74, 0.26];
 const COLD: [f32; 3] = [0.50, 0.30, 0.95];
@@ -262,7 +234,7 @@ const LAMPS: u32 = 3;
 /// A part of the abyss, under its `Rising`.
 #[derive(Component, Debug, Clone)]
 enum Part {
-    Sky(Handle<SkyMaterial>),
+    Air(Handle<AirMaterial>),
     Well(Handle<WellMaterial>),
     Motes(Handle<MotesMaterial>),
     /// The wreckage, and whether it has begun its clip.
@@ -279,10 +251,8 @@ enum Part {
 /// What the parts are made with, as one system parameter.
 #[derive(bevy::ecs::system::SystemParam)]
 struct Makers<'w> {
-    skies: ResMut<'w, Assets<SkyMaterial>>,
     wells: ResMut<'w, Assets<WellMaterial>>,
     motes: ResMut<'w, Assets<MotesMaterial>>,
-    images: ResMut<'w, Assets<Image>>,
     cutter: Cutter<'w>,
 }
 
@@ -300,81 +270,62 @@ fn gather(
     mut commands: Commands,
     shared: Option<Res<Shared>>,
     (makers, meshes): (Option<Makers>, Option<ResMut<Assets<Mesh>>>),
-    (outline, floor): (Res<BoardOutline>, Res<BoardFloor>),
+    floor: Res<BoardFloor>,
     cast: Res<Cast>,
     begun: Query<(Entity, &Rising, &Transform, &ChildOf), Added<Rising>>,
-    areas: Query<Ground>,
+    (mut plots, airs): (Plots, Option<Airs>),
+    boards: Query<&GlobalTransform>,
     looker: Looker,
     (rooms, room): (Option<Res<Environments>>, Option<Res<Chosen>>),
 ) {
     let (Some(shared), Some(mut makers), Some(mut meshes)) = (shared, makers, meshes) else {
         return;
     };
-    for (entity, rising, foot, parent) in &begun {
+    let Some(mut airs) = airs else { return };
+    for (entity, rising, foot, on) in &begun {
         let Element::Abyss(look) = &rising.element else {
             continue;
         };
-        let spread = Spread::over(&outline.0, floor.0, foot.translation.xz(), rising.tall);
+        let border = floor_from(floor.0, foot.translation.xz());
         // What wheels round it stands clear of whoever looks, as it was made to: it has a front.
-        let faces = looker.faces(foot.translation);
-        commands.entity(entity).insert((spread, faces));
+        let world = boards
+            .get(on.0)
+            .map_or(foot.translation, |b| b.transform_point(foot.translation));
+        let plot = plots.of(rising, foot.translation, on.0, world);
+        let faces = looker.faces(world);
+        commands.entity(entity).insert(faces);
         let (reach, tall) = (rising.reach, rising.tall);
-        let high = HIGH_LEAST.max(tall * 2.9);
         let mut eyes = [Vec4::ZERO; EYES];
         for (one, eye) in eyes.iter_mut().zip(&rising.eyes) {
             *one = eye.extend(1.0);
         }
-        let mut abyss = Abyss {
-            size: Vec4::new(reach, tall, high, WAKES),
-            spread: Vec4::new(
-                spread.middle.x,
-                spread.middle.y,
-                spread.half.x,
-                spread.half.y,
-            ),
+        let abyss = Abyss {
+            size: Vec4::new(reach, tall, 0.0, WAKES),
             deep: Vec4::new(0.0, 0.0, SECOND, rising.eyes.len().min(EYES) as f32),
             hot: linear(look.hot.unwrap_or(HOT)).extend(0.0),
             cold: linear(look.cold.unwrap_or(COLD)).extend(0.0),
             gaze: linear(look.gaze.unwrap_or(GREEN)).extend(0.0),
             eyes,
-            floor: spread.floor,
+            lies: plot.lies,
+            keeps: plot.keeps,
             ..default()
         };
         let noise = || shared.noise.clone();
         let unseen = (NotShadowCaster, NoFrustumCulling, Pickable::IGNORE);
-        // The sheet it is drawn on: over all the board, or over its area alone.
-        let (mut middle, mut half) = (spread.middle, spread.half);
-        let inside = look.within.then(|| {
-            let polygons = ground(rising, foot.translation.xz(), parent.0, &areas);
-            let polygons: Vec<&[Vec2]> = polygons.iter().map(Vec::as_slice).collect();
-            let field = field_over(&polygons);
-            let corners = polygons.iter().copied().flatten();
-            let farthest = corners.map(|p| p.length()).fold(0.0, f32::max);
-            abyss.within(&field, farthest);
-            half = abyss.lies.zw() / 2.0;
-            middle = abyss.lies.xy() + half;
-            makers.images.add(field_image(&field))
-        });
+        let inside = || plot.inside.clone();
+        let (middle, half) = plot.sheet();
         let middle = Vec3::new(middle.x, 0.0, middle.y);
-        if !look.within {
-            let sky = makers.skies.add(SkyMaterial {
-                abyss,
-                noise: noise(),
-            });
-            commands.spawn((
-                Name::new("The sky round the board"),
-                Part::Sky(sky.clone()),
-                Mesh3d(meshes.add(walls(spread.middle, spread.half, high))),
-                MeshMaterial3d(sky),
-                Transform::default(),
-                unseen.clone(),
-                ChildOf(entity),
-            ));
-        }
+        let (hangs, air) = airs.make(&mut meshes, &shared, (rising, &plot));
+        commands.spawn((
+            Name::new("What hangs over the abyss"),
+            Part::Air(hangs),
+            air,
+            ChildOf(entity),
+        ));
         let well = makers.wells.add(WellMaterial {
             abyss,
             noise: noise(),
-            inside: inside.clone(),
+            inside: inside(),
         });
         commands.spawn((
             Name::new("The abyss"),
@@ -388,7 +339,7 @@ fn gather(
         let motes = makers.motes.add(MotesMaterial {
             abyss,
             noise: noise(),
-            inside: inside.clone(),
+            inside: inside(),
         });
         commands.spawn((
             Name::new("Dust, embers and waves"),
@@ -401,11 +352,7 @@ fn gather(
         ));
         if let Some(wrack) = look.wrack.as_ref().and_then(|asked| cast.of(asked)) {
             let light = linear(look.hot.unwrap_or(HOT)) * CUT_LIGHT;
-            let cut = Cut::at(spread.floor, light);
-            let cut = match inside {
-                Some(inside) => cut.within(inside, abyss.lies),
-                None => cut,
-            };
+            let cut = Cut::at(border, light).within(&plot);
             wrack.spawn_cut(
                 &mut commands,
                 &mut makers.cutter,
@@ -467,10 +414,9 @@ fn hidden() -> Transform {
 #[allow(clippy::type_complexity)]
 fn draw(
     mut commands: Commands,
-    makers: Option<Makers>,
+    (makers, airs): (Option<Makers>, Option<Airs>),
     (cast, clips): (Res<Cast>, Option<Res<Assets<AnimationClip>>>),
     scenes: Query<(&Rising, &GlobalTransform, &Faces)>,
-    cameras: Query<&GlobalTransform, With<OrbitCamera>>,
     mut parts: Query<(
         Entity,
         &mut Part,
@@ -479,7 +425,7 @@ fn draw(
         Option<&mut PointLight>,
     )>,
 ) {
-    let Some(mut makers) = makers else {
+    let (Some(mut makers), Some(mut airs)) = (makers, airs) else {
         return;
     };
     for (entity, mut part, of, mut at, lamp) in &mut parts {
@@ -495,16 +441,32 @@ fn draw(
         let glows = fall.glows(rising.secs);
         let now = |a: &mut Abyss| {
             a.foot = foot.extend(rising.secs);
-            a.comes = Vec4::new(fall.opens, fall.closes, fall.sky, fall.left);
+            a.comes = Vec4::new(fall.opens, fall.closes, 0.0, fall.left);
             a.goes = Vec4::new(glows, fall.wheels, fall.boils, fall.gaze);
             a.deep.x = fall.deep;
             a.deep.y = fall.nears;
         };
         let (bright, to) = match &mut *part {
-            Part::Sky(h) => {
-                if let Some(mut m) = makers.skies.get_mut(&*h) {
-                    now(&mut m.abyss);
-                }
+            Part::Air(h) => {
+                airs.now(h, foot, rising.secs, |air| {
+                    // It wheels with all there is, and goes down with it at the last.
+                    let wide = air.fills(reach) * (1.0 - 0.75 * fall.closes);
+                    air.shape = Vec4::new(
+                        wide,
+                        wide * 0.86,
+                        0.0,
+                        tall * HANGS * (1.0 - 0.7 * fall.closes),
+                    );
+                    let cold = linear(look.cold.unwrap_or(COLD));
+                    air.body = (cold * 0.0035).extend(THICK * fall.stars * fall.opens / wide);
+                    air.moves = Vec4::new(-fall.wheels, 0.0, 1.05 / wide, 0.88);
+                    air.grain.y = 1.6;
+                    air.lays = Vec4::new(0.35, 0.55, 0.0, 0.0);
+                    let hot = linear(look.hot.unwrap_or(HOT)) * LIT.0 * glows;
+                    air.lit(0, Vec3::Y * tall * 0.05, reach * 2.2, hot);
+                    let high = Vec3::Y * tall * 1.35;
+                    air.lit(1, high, tall * 1.1, cold * LIT.1 * fall.stars);
+                });
                 continue;
             }
             Part::Well(h) => {
@@ -541,11 +503,14 @@ fn draw(
                 (*lumens * glows * (0.6 + 0.4 * fall.boils), place)
             }
             Part::Stars(side, lumens) => {
-                // Behind its shoulders, whoever looks from wherever: it is drawn by its edges.
-                let toward = toward(cameras.iter().next(), foot);
+                // Behind its shoulders: it is drawn by its edges.
+                let toward = faces.0;
                 let aside = Vec2::new(toward.y, -toward.x) * *side;
                 let level = (aside * 1.4 - toward * 1.2) * reach.max(tall * 0.6);
-                (*lumens * fall.sky, Vec3::new(level.x, tall * 1.4, level.y))
+                (
+                    *lumens * fall.stars,
+                    Vec3::new(level.x, tall * 1.4, level.y),
+                )
             }
             Part::Gaze(lumens) => {
                 let eyes = eyes_at(rising);
@@ -567,7 +532,6 @@ impl Plugin for AbyssPlugin {
         let files = app.world_mut().resource_mut::<EmbeddedAssetRegistry>();
         for (path, shader) in [
             (WELL_SHADER, include_bytes!("abyss/well.wesl").as_slice()),
-            (SKY_SHADER, include_bytes!("abyss/sky.wesl").as_slice()),
             (MOTES_SHADER, include_bytes!("abyss/motes.wesl").as_slice()),
         ] {
             files.insert_asset(
@@ -577,7 +541,6 @@ impl Plugin for AbyssPlugin {
             );
         }
         app.add_plugins((
-            MaterialPlugin::<SkyMaterial>::default(),
             MaterialPlugin::<WellMaterial>::default(),
             MaterialPlugin::<MotesMaterial>::default(),
         ))
@@ -606,7 +569,7 @@ mod tests {
         // The board has fallen away and the stars are out before the piece comes over the edge, its
         // eyes all but there; and it is up, with a moment between, before it wakes.
         let raised = Fall::at(RISE_AT, None);
-        assert!(raised.dark == 1.0 && raised.sky == 1.0 && raised.opens == 1.0);
+        assert!(raised.dark == 1.0 && raised.stars == 1.0 && raised.opens == 1.0);
         assert!(raised.heat == 1.0 && raised.deep == 1.0 && raised.nears > 0.6);
         assert_eq!((raised.gaze, raised.closes), (0.0, 0.0));
         const { assert!(RISE_AT + RISE + 0.4 < WAKES) };
@@ -620,7 +583,7 @@ mod tests {
         assert!(woken.gaze == 1.0 && woken.closes == 0.0);
         const { assert!(WAKES + SECOND + 1.2 < CLOSES) };
         let end = Fall::at(LENGTH, None);
-        assert_eq!((end.dark, end.sky, end.heat), (0.0, 0.0, 0.0));
+        assert_eq!((end.dark, end.stars, end.heat), (0.0, 0.0, 0.0));
         assert_eq!((end.gaze, end.deep, end.closes), (0.0, 0.0, 1.0));
         const { assert!(HOLDS < PLAYS && PLAYS < LENGTH) };
     }
@@ -635,7 +598,7 @@ mod tests {
             assert_eq!((now.opens, now.wheels), (last.opens, last.wheels));
             last = now;
         }
-        assert_eq!((last.dark, last.sky, last.left), (0.0, 0.0, 0.0));
+        assert_eq!((last.dark, last.stars, last.left), (0.0, 0.0, 0.0));
         assert_eq!(last.glows(8.3), 0.0);
     }
 
@@ -655,23 +618,6 @@ mod tests {
         for t in moments().filter(|t| (3.6..CLOSES + 0.7).contains(t)) {
             assert!((0.87..=1.0).contains(&glows(t)), "{} at {t}", glows(t));
         }
-    }
-
-    #[test]
-    fn what_is_kept_inside_an_area_is_told_where_that_lies_and_how_far_it_reaches() {
-        let l = [(-0.02, -0.01), (0.05, -0.01), (0.05, 0.03), (-0.02, 0.03)];
-        let l = l.map(|(x, z)| Vec2::new(x, z));
-        let mut abyss = Abyss::default();
-        assert_eq!(abyss.keeps, Vec4::ZERO, "all the board's without");
-        abyss.within(&field_over(&[&l]), 0.0583);
-        let (first, span) = (abyss.lies.xy(), abyss.lies.zw());
-        // All of the area, and no more than a little besides.
-        assert!(first.cmple(l[0]).all() && (first + span).cmpge(l[2]).all());
-        assert!(
-            (span - Vec2::new(0.07, 0.04)).max_element() < 0.002,
-            "{span}"
-        );
-        assert!((abyss.keeps.x - 0.02).abs() < 0.001 && abyss.keeps.y == 0.0583);
     }
 
     #[test]

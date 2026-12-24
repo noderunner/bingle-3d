@@ -1,8 +1,7 @@
-// What drifts and flies over the mire something awakens out of (`mire.rs`): banks of mist; fireflies,
-// which are out until it bellows, and then not one; bubbles that swell on the water and burst; the
-// gobs of mire each of its heaves throws up, and its hooves as they come down; and its breath as it
-// bellows. One mesh of quads, each placed here from numbers of its own and the scene's clock, turned
-// to whoever looks.
+// What flies over the mire something awakens out of (`mire.rs`): fireflies, which are out until it
+// bellows, and then not one; bubbles that swell on the water and burst; the gobs of mire each of its
+// heaves throws up, and its hooves as they come down; and its breath as it bellows. One mesh of quads,
+// each placed here from numbers of its own and the scene's clock, turned to whoever looks.
 //
 // A quad's position is three numbers of its own (0 to 1); its first texture coordinates which corner
 // this is (0 or 1 each way); its second what kind it is of (`KIND_...`) and a fourth number of its
@@ -17,12 +16,8 @@ import bevy_pbr::render::{
 struct Mire {
     // Where the foot of what awakens is in the world, and the clock in seconds.
     foot: vec4<f32>,
-    // How far it reaches and how tall it is, how high the night stands, and when it bellows.
+    // How far it reaches and how tall it is, and when it bellows.
     size: vec4<f32>,
-    // The night's middle (x, z) from that foot, and half how far it reaches (x, z).
-    spread: vec4<f32>,
-    // Half the board (x, z); how thick the night round it stands, and how much mist there is.
-    board: vec4<f32>,
     // How far the water has come in and is swollen over what is to rise, how far up the moon is,
     // and how far it has turned (each 0 to 1).
     comes: vec4<f32>,
@@ -42,13 +37,18 @@ struct Mire {
     // What stands round it: where (x, z) from the foot, how tall (0 for none), and how much later
     // than the first it does what it does.
     young: array<vec4<f32>, 11>,
-    // The floor of the board inside its border: its middle (x, z) from the foot, and half its size.
-    floor: vec4<f32>,
+    // Where the first corner (x, z) of the area's distances is from the foot, and how far they reach.
+    lies: vec4<f32>,
+    // How deep in the area any place is, how far its farthest corner is from the foot, and how high over
+    // that the air is clear of what stands beside it.
+    keeps: vec4<f32>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> mire: Mire;
 @group(constants::MATERIAL_BIND_GROUP) @binding(1) var noise_texture: texture_3d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(2) var noise_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(3) var inside_texture: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(4) var inside_sampler: sampler;
 
 struct Mote {
     @builtin(position) position: vec4<f32>,
@@ -59,15 +59,14 @@ struct Mote {
 }
 
 const TAU: f32 = 6.28318530718;
-const KIND_MIST: f32 = 0.0;
-const KIND_FLY: f32 = 1.0;
-const KIND_BUBBLE: f32 = 2.0;
-const KIND_GOB: f32 = 3.0;
+const KIND_FLY: f32 = 0.0;
+const KIND_BUBBLE: f32 = 1.0;
+const KIND_GOB: f32 = 2.0;
 
-// How far inside the board's border a place is (x, z from the foot): less than nought past it.
-fn inside_border(p: vec2<f32>) -> f32 {
-    let to_edge = mire.floor.zw - abs(p - mire.floor.xy);
-    return min(to_edge.x, to_edge.y);
+// How far inside the area a place is (x, z from the foot), in metres: nothing outside it.
+fn inside_area(p: vec2<f32>) -> f32 {
+    let at = (p - mire.lies.xy) / mire.lies.zw;
+    return textureSampleLevel(inside_texture, inside_sampler, at, 0.0).r * mire.keeps.x;
 }
 
 @vertex
@@ -83,7 +82,6 @@ fn vertex(vertex_in: Vertex) -> Mote {
     let tall = mire.size.y;
     let drains = mire.goes.z;
     let water = 0.0012 + reach * 0.075 * mire.comes.x * (1.0 - drains);
-    let looks = normalize((view.world_position - mire.foot.xyz).xz + vec2<f32>(1e-5, 0.0));
     let light = mix(mire.pale.rgb, mire.glow.rgb * 0.62, mire.comes.w) * mire.comes.z;
     let burns = mire.glow.rgb * mire.goes.y;
 
@@ -93,19 +91,9 @@ fn vertex(vertex_in: Vertex) -> Mote {
     var size = 0.0;
     var seen = 0.0;
     var lit = vec3<f32>(0.0);
-    if kind < KIND_MIST + 0.5 {
-        // Low over the water, drifting; blown back as it bellows.
-        let blown = smoothstep(0.0, 1.6, t - mire.size.w) * exp(-own.z * 2.0);
-        let far = reach * (1.6 + 9.0 * own.z) * (1.0 + 0.7 * blown);
-        let turned = a + t * (0.03 + 0.05 * own.y);
-        at = vec3<f32>(cos(turned) * far, tall * (0.05 + 0.22 * who * who), sin(turned) * far);
-        size = reach * (1.0 + 1.5 * own.y);
-        let before = dot(vec2<f32>(cos(turned), sin(turned)), looks);
-        seen = mire.board.w * (0.10 + 0.10 * sin(t * 0.6 + 40.0 * who)) * mix(1.0, 0.25, smoothstep(0.1, 0.8, before));
-        lit = vec3<f32>(0.0012, 0.0022, 0.0016) + light * mix(0.060, 0.020, smoothstep(-0.9, 0.5, before)) + burns * 0.05 * exp(-far / (reach * 2.6));
-    } else if kind < KIND_FLY + 0.5 {
+    if kind < KIND_FLY + 0.5 {
         // They wander, and glow by turns.
-        let far = reach * (1.5 + 6.5 * own.z);
+        let far = max(reach * 1.4, mire.keeps.y * (0.15 + 0.85 * own.z));
         at = vec3<f32>(cos(a) * far, tall * (0.10 + 0.75 * own.y * own.y), sin(a) * far);
         let w = vec3<f32>(0.7 + who, 0.9 + own.x, 0.6 + own.y);
         at += reach * 0.55 * vec3<f32>(sin(t * w.x + 30.0 * own.y), 0.6 * sin(t * w.y + 40.0 * who), sin(t * w.z + 50.0 * own.x));
@@ -117,7 +105,7 @@ fn vertex(vertex_in: Vertex) -> Mote {
         // It swells, stands a moment, and is gone: more of them where what is to rise is under it.
         let k = fract(t * (0.35 + 0.5 * who) + own.z);
         let near = step(own.y, 0.45);
-        let far = reach * mix(1.0 + 7.0 * own.y, 0.2 + 2.2 * own.y, near);
+        let far = mix(max(reach, mire.keeps.y * own.y * 1.8), reach * (0.2 + 2.2 * own.y), near);
         at = vec3<f32>(cos(a) * far, water, sin(a) * far);
         let swells = smoothstep(0.0, 0.55, k);
         size = reach * (0.035 + 0.10 * who * who) * swells * (1.0 + 0.25 * smoothstep(0.86, 0.9, k));
@@ -159,11 +147,10 @@ fn vertex(vertex_in: Vertex) -> Mote {
         lit = light * 0.05 + burns * 0.30 * exp(-far / (tall * 0.35)) + vec3<f32>(0.0012, 0.0022, 0.0016);
     }
 
-    // What drifts thins out toward the board's border; what flies up and falls again ends there.
-    if kind < KIND_GOB + 0.5 {
-        let drifts = select(0.0002, reach * 0.8, kind < KIND_MIST + 0.5);
-        seen *= smoothstep(0.0, drifts, inside_border(at.xz));
-    }
+    // Low down nothing goes past the outline of the area; what flies higher is over what stands there.
+    let drifts = select(0.0004, reach * 0.5, kind > KIND_GOB + 0.5);
+    let over_all = smoothstep(mire.keeps.z, mire.keeps.z + drifts, at.y);
+    seen *= max(smoothstep(0.0, drifts, inside_area(at.xz)), over_all);
     let centre = mire.foot.xyz + at;
     let apart = distance(view.world_position, centre);
     let to_eye = (view.world_position - centre) / apart;
@@ -195,7 +182,7 @@ fn vertex(vertex_in: Vertex) -> Mote {
 fn fragment(in: Mote) -> @location(0) vec4<f32> {
     let r = length(in.uv);
     let kind = in.seen.y;
-    if kind > KIND_GOB + 0.5 || kind < KIND_MIST + 0.5 {
+    if kind > KIND_GOB + 0.5 {
         let ragged = textureSampleLevel(noise_texture, noise_sampler, vec3<f32>(in.uv * 0.30 + in.seen.z * 7.0, mire.foot.w * 0.04 + in.seen.z), 0.0).r;
         let shape = exp(-3.0 * r * r) * (1.0 - smoothstep(0.6, 1.0, r)) * smoothstep(0.25, 0.7, ragged + 0.2);
         let hides = shape * in.seen.x;

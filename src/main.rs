@@ -7,6 +7,7 @@ mod abyss;
 mod action_panel;
 mod action_tray;
 mod aim;
+mod air;
 mod alike;
 mod ambience;
 mod appearance;
@@ -100,6 +101,7 @@ mod picks;
 mod piece_words;
 mod pit;
 mod play;
+mod plot;
 mod pools;
 mod portal;
 mod props;
@@ -474,7 +476,7 @@ fn main() -> AppExit {
                 (counts::CountsPlugin, tags::TagsPlugin),
                 (
                     portal::PortalPlugin,
-                    sea::SeaPlugin,
+                    (air::AirPlugin, sea::SeaPlugin),
                     blizzard::BlizzardPlugin,
                     icebound::IceboundPlugin,
                     umbra::UmbraPlugin,
@@ -482,11 +484,7 @@ fn main() -> AppExit {
                     mire::MirePlugin,
                     masque::MasquePlugin,
                     abyss::AbyssPlugin,
-                    (
-                        breach::BreachPlugin,
-                        breach::BreachSystems,
-                        relief::ReliefPlugin,
-                    ),
+                    (breach::BreachPlugin, breach::BreachSystems),
                     (daze::DazePlugin, verdict::VerdictPlugin),
                 ),
                 (

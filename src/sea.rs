@@ -3,11 +3,16 @@
 //! `umbra.rs`, `mire.rs`, `masque.rs` and `abyss.rs` draw and this module tells the time of:
 //! [`Element`]), for a piece whose look says `sea` (format 58),
 //! in place of the portal the others its look says it `rises` by come out of (`portal.rs`):
-//! storm clouds gather over the board, the room darkens and rain falls; the area it is called up
-//! in floods from its middle out to its outline, and the water is wild; the piece is raised out
+//! a storm gathers over the area it is called up in, the room darkens and rain falls there; the area
+//! floods from its middle out to its outline, and the water is wild; the piece is raised out
 //! of it (`RISE_AT`, for `RISE` seconds) while its own `rises` clip plays, throwing up spray,
 //! water running off it; it wakes (`WAKES`) under lightning; then the sea drains back, the rain
 //! stops, the clouds thin and the light returns, and nothing of it is left (`LENGTH`).
+//!
+//! **A scene changes nothing of the board but the area it is in** (`plot.rs`), and shows no picture
+//! stood up behind it: whoever looks may be anywhere, across the room or leaning over the table in a
+//! headset. What there is round the piece is in the air (`air.rs`) or a model, and is the same thing
+//! from every side; beyond that, a scene changes the room's light.
 //!
 //! The board says which piece, where and how large (`Rising`, which `board.rs` spawns on the
 //! board's root where the piece stands); this module does the rest and takes it away again. The
@@ -18,8 +23,9 @@
 //! Drawn by three shaders of our own: the water (`sea/sea.wesl`, a `StandardMaterial` extended,
 //! so the room's light and the lightning's fall on it), on a grid over each polygon of the area
 //! that is told how far each point is from the outline (`ice::field`); the clouds
-//! (`sea/clouds.wesl`), marched through a box over the board, clear wherever they would hide the
-//! piece; and all that falls and flies (`sea/storm.wesl`), one mesh. Their noise is one small
+//! (`sea/clouds.wesl`), marched through a box over the area, well above what stands on the board and
+//! clear wherever they would hide the piece; and all that falls and flies (`sea/storm.wesl`), one
+//! mesh. The mist on the water is air (`air.rs`). Their noise is one small
 //! picture in three dimensions, made as the client starts. The room's light is `scene.rs`'s, told
 //! how dark it is and how bright the lightning (`scene::Weather`).
 //!
@@ -47,16 +53,17 @@ use bevy::render::render_resource::{
 };
 use bevy::shader::ShaderRef;
 
+use crate::air::{AirMaterial, Airs};
 use crate::appearance::{
     AbyssLook, BlizzardLook, BreachLook, IceboundLook, MasqueLook, MireLook, SeaLook, UmbraLook,
 };
-use crate::board::{BoardFloor, BoardOutline};
+use crate::board::BoardFloor;
 use crate::camera::OrbitCamera;
+use crate::cast::Looker;
 use crate::environment::{Chosen, Environments};
-use crate::highlight::{Outline, Trace};
 use crate::net::{MovePace, Paced, WatchStatus};
 use crate::pace::Pace;
-use crate::play::Spot;
+use crate::plot::{Plot, Plots};
 use crate::scene::Weather;
 use crate::sounds::{Hush, Own};
 use crate::{abyss, blizzard, breach, icebound, masque, mire, umbra};
@@ -159,15 +166,15 @@ impl Levels {
             flash: if cut.is_some_and(|cut| secs > cut) {
                 0.0
             } else {
-                strikes(secs).map_or(0.0, |(strike, since)| strike.power * flash(since))
+                strikes(secs).map_or(0.0, |(which, since)| STRIKES[which].power * flash(since))
             },
         }
     }
 }
 
 /// A stroke of lightning: when, which way from the piece (radians, 0 to its right, a quarter
-/// turn behind it) and how far (in its own reaches), how bright, and whether it comes down to
-/// the water or stays in the clouds.
+/// turn behind it) and how far (in its own reaches, where the area goes so far), how bright, and
+/// whether it comes down to the water or stays in the clouds.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Strike {
     at: f32,
@@ -175,6 +182,13 @@ struct Strike {
     far: f32,
     power: f32,
     lands: bool,
+}
+
+impl Strike {
+    /// The way it is from the piece (x, z).
+    fn toward(&self) -> Vec2 {
+        Vec2::new(self.way.cos(), -self.way.sin())
+    }
 }
 
 const STRIKES: [Strike; 4] = [
@@ -227,12 +241,10 @@ fn flash(since: f32) -> f32 {
     first.max(second) * (1.0 - smooth(STROKE - 0.12, STROKE, since))
 }
 
-/// The stroke seen at a moment, and how long since it struck.
-fn strikes(secs: f32) -> Option<(&'static Strike, f32)> {
-    STRIKES
-        .iter()
-        .map(|s| (s, secs - s.at))
-        .find(|(_, since)| (0.0..STROKE).contains(since))
+/// The stroke seen at a moment, by which it is, and how long since it struck.
+fn strikes(secs: f32) -> Option<(usize, f32)> {
+    let since = STRIKES.iter().map(|s| secs - s.at).enumerate();
+    since.into_iter().find(|(_, t)| (0.0..STROKE).contains(t))
 }
 
 // --- What ------------------------------------------------------------------------------------
@@ -388,6 +400,9 @@ pub struct Rising {
     pub seq: u64,
     pub secs: f32,
     pub cut: Option<f32>,
+    /// How large it is drawn at first, against its own size: as large as the stage it stands on is, in a
+    /// masque, until it grows (`sized`).
+    pub small: f32,
     /// How many of its sounds have been played (`Rising::sounds`).
     told: usize,
 }
@@ -416,6 +431,7 @@ impl Rising {
             seq,
             secs: 0.0,
             cut: None,
+            small: 1.0,
             told: 0,
         }
     }
@@ -430,6 +446,14 @@ impl Rising {
 
     fn levels(&self) -> Levels {
         Levels::at(self.secs, self.cut)
+    }
+
+    /// How large it is drawn now, against its own size.
+    pub fn sized(&self) -> f32 {
+        match self.element {
+            Element::Masque(_) => masque::Play::at(self.secs, self.cut).sized(self.small),
+            _ => 1.0,
+        }
     }
 
     /// Whether the scene is still to be waited for.
@@ -459,15 +483,14 @@ impl Rising {
     /// looks from, `foot` being where it stands.
     pub fn seen_from(&self, foot: Vec3, yaw: f32) -> OrbitCamera {
         // How far up it, and from how far off: nearer in a blizzard, for its eyes, and farther in
-        // the dark, for the great one over it, in a mire, for what stands round it, and before a
-        // stage, for all of it. How far down: farther into an abyss, or it is only its edge.
+        // the dark, for the great one over it, and in a mire, for what stands round it. How far down: farther into an abyss, or it is only its edge.
         let (up, tall, reach, least, pitch) = match self.element {
             Element::Sea(_) => (0.95, 3.1, 4.6, 0.06, 0.21),
             Element::Blizzard(_) => (0.72, 2.1, 2.9, 0.05, 0.21),
             Element::Icebound(_) => (0.45, 3.0, 5.2, 0.05, 0.21),
             Element::Umbra(_) => (0.90, 2.6, 3.5, 0.06, 0.21),
             Element::Mire(_) => (0.55, 2.35, 3.2, 0.06, 0.21),
-            Element::Masque(_) => (1.00, 3.35, 3.4, 0.06, 0.14),
+            Element::Masque(_) => (0.62, 2.6, 3.4, 0.06, 0.19),
             Element::Abyss(_) => (0.24, 2.8, 4.0, 0.06, 0.50),
             // From farther off for small ones, of which several may come at once.
             Element::Breach(_, breach::Act::Springs) => (0.55, 5.6, 9.5, 0.10, 0.42),
@@ -556,7 +579,6 @@ pub struct CloudsMaterial {
 #[derive(ShaderType, Debug, Clone, Copy, PartialEq)]
 pub struct Clouds {
     pub foot: Vec4,
-    pub spread: Vec4,
     pub deck: Vec4,
     pub keeps: Vec4,
     pub flash: Vec4,
@@ -581,8 +603,8 @@ impl Material for CloudsMaterial {
     }
 
     fn depth_bias(&self) -> f32 {
-        // The curtain hangs behind the clouds, whichever of the two boxes lies nearer.
-        -self.clouds.light.w
+        // Before all there is under them where they are looked up at, and over it all from above.
+        if self.clouds.light.w > 0.5 { 7.0 } else { -1.0 }
     }
 
     fn specialize(
@@ -602,6 +624,9 @@ impl Material for CloudsMaterial {
 pub struct StormMaterial {
     #[uniform(0)]
     pub storm: Storm,
+    #[texture(1)]
+    #[sampler(2)]
+    pub inside: Handle<Image>,
 }
 
 #[derive(ShaderType, Debug, Clone, Copy, PartialEq)]
@@ -611,6 +636,8 @@ pub struct Storm {
     pub middle: Vec4,
     pub rises: Vec4,
     pub light: Vec4,
+    pub lies: Vec4,
+    pub keeps: Vec4,
 }
 
 impl Material for StormMaterial {
@@ -632,6 +659,10 @@ impl Material for StormMaterial {
 
     fn enable_shadows() -> bool {
         false
+    }
+
+    fn depth_bias(&self) -> f32 {
+        5.0
     }
 
     fn specialize(
@@ -796,8 +827,8 @@ fn grid(field: &crate::ice::Field) -> Mesh {
 }
 
 /// How many quads there are of each kind of thing that falls and flies, in the order of
-/// `storm.wesl`'s kinds: rain, where it lands, spray, water running off, drops flung, mist.
-const DROPS: [u32; 6] = [2600, 700, 620, 260, 420, 34];
+/// `storm.wesl`'s kinds: rain, where it lands, spray, water running off, drops flung.
+const DROPS: [u32; 5] = [900, 260, 620, 260, 420];
 
 /// Their mesh: each quad's four corners alike but for which corner each is, with four numbers of
 /// the quad's own, from which the shader places it.
@@ -904,13 +935,20 @@ fn bolt(from: Vec3, to: Vec3, thick: f32, seed: u32) -> Mesh {
 
 // --- The scene ---------------------------------------------------------------------------------
 
-/// How far the storm reaches beyond the board, and how high over it the clouds hang: well over
-/// the piece, and never lower than this.
-const BEYOND: f32 = 0.16;
+/// How far the storm reaches about the piece at least and at most, in how tall that is; how high over it
+/// the clouds hang: well over the piece and whatever stands beside it, and never lower than this; and how
+/// thick they are, against how far they reach.
+const WIDE: (f32, f32) = (1.7, 2.5);
 const DECK_LEAST: f32 = 0.11;
-const DECK_THICK: f32 = 0.13;
-/// How much of the board the clouds may hide at most.
-const VEIL: f32 = 0.36;
+const DECK_THICK: f32 = 0.62;
+/// How much of the board the clouds may hide at most, from above.
+const VEIL: f32 = 0.74;
+/// The mist on the water: how thick it is (how much of the light through as much of it as it reaches is
+/// lost, as a power of e), its color where only the room lights it, and how bright in it are the light from
+/// under the water and the lightning.
+const THICK: f32 = 2.6;
+const MISTY: Vec3 = Vec3::new(0.030, 0.042, 0.048);
+const IN_MIST: (f32, f32) = (0.22, 0.30);
 /// The clouds' color where light falls on them, the rain's, the water's where a look gives none
 /// and the light from under it (linear).
 const CLOUD: Vec3 = Vec3::new(0.115, 0.13, 0.15);
@@ -935,28 +973,25 @@ pub struct Shared {
 }
 
 /// A part of a storm, under its `Rising`: the water over one polygon (how deep the still water
-/// stands there), the clouds or the curtain of rain beyond the board, all that falls and flies, a
-/// stroke of lightning, or one of the lamps that are the sea's light on the piece, with its
+/// stands there), the mist on it, the clouds, all that falls and flies, a stroke of lightning, or one of the lamps that are the sea's light on the piece, with its
 /// intensity at its brightest.
 #[derive(Component, Debug, Clone)]
 enum Part {
     Water(Handle<SeaMaterial>),
+    Mist(Handle<AirMaterial>),
     Clouds(Handle<CloudsMaterial>),
     Drops(Handle<StormMaterial>),
     Bolt(usize),
     Lamp(f32),
 }
 
-/// How the storm's box lies about the piece's foot: its middle (x, z) from there, half its size,
-/// how high its underside and its top are, and half the board's size; and the floor of the board,
-/// its middle from the foot and half its size: what a scene puts on the board is cut off there.
+/// The storm over the area a piece rises in, on its `Rising`: how far it reaches about the piece's foot,
+/// how high over that its underside and its top are, and how far off each stroke of lightning is.
 #[derive(Component, Debug, Clone, Copy, PartialEq)]
-pub struct Spread {
-    pub middle: Vec2,
-    pub half: Vec2,
+struct Cell {
+    wide: f32,
     deck: (f32, f32),
-    pub board: Vec2,
-    pub floor: Vec4,
+    far: [f32; STRIKES.len()],
 }
 
 /// How far inside the border round the board's floor a scene ends, so that where it is cut is not
@@ -966,7 +1001,7 @@ const CLEAR: f32 = 0.0004;
 const OPEN: f32 = 100.0;
 
 /// Where a scene's floor lies: its middle (x, z) from the piece's foot, and half its size.
-fn floor_from(floor: Option<Rect>, foot: Vec2) -> Vec4 {
+pub fn floor_from(floor: Option<Rect>, foot: Vec2) -> Vec4 {
     match floor.map(|f| f.inflate(-CLEAR)) {
         Some(f) if f.contains(foot) => (f.center() - foot)
             .extend(f.half_size().x)
@@ -975,29 +1010,30 @@ fn floor_from(floor: Option<Rect>, foot: Vec2) -> Vec4 {
     }
 }
 
-impl Spread {
-    /// Over a board of this outline and floor (on the table), for a piece so tall at `foot`.
-    pub fn over(outline: &[Vec2], floor: Option<Rect>, foot: Vec2, tall: f32) -> Spread {
-        let (lo, hi) = outline
-            .iter()
-            .fold((foot - 0.1, foot + 0.1), |(lo, hi), p| {
-                (lo.min(*p), hi.max(*p))
-            });
-        let board = (hi - lo) / 2.0;
-        let base = DECK_LEAST.max(tall * 1.5);
-        Spread {
-            middle: (lo + hi) / 2.0 - foot,
-            half: board + BEYOND,
-            deck: (base, base + DECK_THICK),
-            board,
-            floor: floor_from(floor, foot),
+impl Cell {
+    /// Over this ground, for a piece that reaches so far and is so tall.
+    fn over(plot: &Plot, reach: f32, tall: f32) -> Cell {
+        let wide = (plot.keeps.y * 1.1).clamp(tall * WIDE.0, tall * WIDE.1);
+        let base = DECK_LEAST.max(tall * 1.5).max(plot.clear() + 0.02);
+        Cell {
+            wide,
+            deck: (base, base + wide * DECK_THICK),
+            // Down to the water, or among the clouds.
+            far: STRIKES.map(|s| {
+                let most = if s.lands {
+                    plot.ends(s.toward()) * 0.85
+                } else {
+                    wide * 0.6
+                };
+                most.min(reach * s.far)
+            }),
         }
     }
 
     /// Where a stroke comes down from and to, from the piece's foot.
-    fn stroke(&self, strike: &Strike, reach: f32, water: f32) -> (Vec3, Vec3) {
-        let way = Vec2::new(strike.way.cos(), -strike.way.sin());
-        let far = way * reach * strike.far;
+    fn stroke(&self, which: usize, water: f32) -> (Vec3, Vec3) {
+        let strike = &STRIKES[which];
+        let far = strike.toward() * self.far[which];
         let to = Vec3::new(far.x, water, far.y);
         let from = Vec3::new(far.x * 1.12, self.deck.0 + 0.03, far.y * 1.12 - 0.02);
         (from, if strike.lands { to } else { from })
@@ -1024,39 +1060,10 @@ pub fn linear(srgb: [f32; 3]) -> Vec3 {
 #[derive(bevy::ecs::system::SystemParam)]
 struct Makers<'w> {
     meshes: ResMut<'w, Assets<Mesh>>,
-    images: ResMut<'w, Assets<Image>>,
     plain: ResMut<'w, Assets<StandardMaterial>>,
     seas: ResMut<'w, Assets<SeaMaterial>>,
     clouds: ResMut<'w, Assets<CloudsMaterial>>,
     storms: ResMut<'w, Assets<StormMaterial>>,
-}
-
-/// What the areas of a board are drawn with, as [`ground`] reads them.
-pub type Ground = (
-    &'static Spot,
-    &'static Outline,
-    &'static Transform,
-    &'static ChildOf,
-);
-
-/// The polygons (x, z from `middle`, where the piece stands) of the area it rises in, on the board
-/// `on`; a round patch where the board draws none.
-pub fn ground(rising: &Rising, middle: Vec2, on: Entity, areas: &Query<Ground>) -> Vec<Vec<Vec2>> {
-    let polygons: Vec<Vec<Vec2>> = areas
-        .iter()
-        .filter(|(spot, outline, _, of)| {
-            spot.0 == rising.cell && outline.trace == Trace::Area && of.0 == on
-        })
-        .map(|(_, outline, at, _)| {
-            let by = at.translation.xz() - middle;
-            outline.corners.iter().map(|p| *p + by).collect()
-        })
-        .collect();
-    if polygons.is_empty() {
-        vec![crate::portal::round(rising.reach * 2.2)]
-    } else {
-        polygons
-    }
 }
 
 /// Gives a storm just begun its parts, nothing of them to be seen yet, so that what they are
@@ -1065,25 +1072,27 @@ fn gather(
     mut commands: Commands,
     shared: Option<Res<Shared>>,
     makers: Option<Makers>,
-    (outline, floor): (Res<BoardOutline>, Res<BoardFloor>),
+    (mut plots, airs): (Plots, Option<Airs>),
     begun: Query<(Entity, &Rising, &Transform, &ChildOf), Added<Rising>>,
-    areas: Query<Ground>,
+    boards: Query<&GlobalTransform>,
     (rooms, room): (Option<Res<Environments>>, Option<Res<Chosen>>),
 ) {
-    let (Some(shared), Some(mut makers)) = (shared, makers) else {
+    let (Some(shared), Some(mut makers), Some(mut airs)) = (shared, makers, airs) else {
         return;
     };
     for (entity, rising, foot, parent) in &begun {
         let Element::Sea(look) = &rising.element else {
             continue;
         };
-        let middle = foot.translation.xz();
-        let spread = Spread::over(&outline.0, floor.0, middle, rising.tall);
-        commands.entity(entity).insert(spread);
-        let polygons = ground(rising, middle, parent.0, &areas);
+        let world = boards
+            .get(parent.0)
+            .map_or(foot.translation, |b| b.transform_point(foot.translation));
+        let plot = plots.of(rising, foot.translation, parent.0, world);
+        let cell = Cell::over(&plot, rising.reach, rising.tall);
+        commands.entity(entity).insert(cell);
         let unseen = (NotShadowCaster, NoFrustumCulling, Pickable::IGNORE);
         let mut water = 0.0f32;
-        for polygon in &polygons {
+        for polygon in &plot.polygons {
             let field = crate::ice::field(polygon);
             let still = stands(rising.tall, field.deepest);
             water = water.max(still);
@@ -1104,7 +1113,7 @@ fn gather(
                         deep: deep.extend(0.0),
                         glow: glow.extend(0.0),
                     },
-                    field: makers.images.add(crate::ice::field_image(&field)),
+                    field: plots.picture(&field),
                     noise: shared.noise.clone(),
                 },
             });
@@ -1118,60 +1127,41 @@ fn gather(
                 ChildOf(entity),
             ));
         }
-        let clouds = CloudsMaterial {
+        let (misty, air) = airs.make(&mut makers.meshes, &shared, (rising, &plot));
+        commands.spawn((Name::new("Mist"), Part::Mist(misty), air, ChildOf(entity)));
+        let clouds = makers.clouds.add(CloudsMaterial {
             clouds: Clouds {
                 foot: Vec4::ZERO,
-                spread: Vec4::new(
-                    spread.middle.x,
-                    spread.middle.y,
-                    spread.half.x,
-                    spread.half.y,
-                ),
-                deck: Vec4::new(spread.deck.0, spread.deck.1, 0.0, VEIL),
-                keeps: Vec4::new(rising.reach, rising.tall, spread.board.x, spread.board.y),
+                deck: Vec4::new(cell.deck.0, cell.deck.1, 0.0, VEIL),
+                keeps: Vec4::new(rising.reach, rising.tall, cell.wide, 0.0),
                 flash: Vec4::ZERO,
                 light: CLOUD.extend(0.0),
             },
             noise: shared.noise.clone(),
-        };
-        let mut curtain = clouds.clone();
-        curtain.clouds.light.w = 1.0;
-        let (clouds, curtain) = (makers.clouds.add(clouds), makers.clouds.add(curtain));
-        let (base, top) = spread.deck;
-        commands.spawn((
-            Name::new("Curtain of rain"),
-            Part::Clouds(curtain.clone()),
-            Mesh3d(
-                makers
-                    .meshes
-                    .add(Cuboid::new(2.0 * spread.half.x, top, 2.0 * spread.half.y)),
-            ),
-            MeshMaterial3d(curtain),
-            Transform::from_xyz(spread.middle.x, top / 2.0, spread.middle.y),
-            unseen.clone(),
-            ChildOf(entity),
-        ));
+        });
+        let (base, top) = cell.deck;
+        let across = 2.0 * cell.wide;
         commands.spawn((
             Name::new("Storm clouds"),
             Part::Clouds(clouds.clone()),
-            Mesh3d(makers.meshes.add(Cuboid::new(
-                2.0 * spread.half.x,
-                top - base,
-                2.0 * spread.half.y,
-            ))),
+            Mesh3d(makers.meshes.add(Cuboid::new(across, top - base, across))),
             MeshMaterial3d(clouds),
-            Transform::from_xyz(spread.middle.x, (base + top) / 2.0, spread.middle.y),
+            Transform::from_xyz(0.0, (base + top) / 2.0, 0.0),
             unseen.clone(),
             ChildOf(entity),
         ));
+        let (middle, half) = plot.sheet();
         let storm = makers.storms.add(StormMaterial {
             storm: Storm {
                 now: Vec4::ZERO,
-                falls: Vec4::new(spread.half.x, spread.half.y, base + 0.03, 0.05),
-                middle: Vec4::new(spread.middle.x, spread.middle.y, rising.reach, rising.tall),
+                falls: Vec4::new(half.x, half.y, base + 0.03, 0.03),
+                middle: Vec4::new(middle.x, middle.y, rising.reach, rising.tall),
                 rises: Vec4::new(water, RISE_AT, RISE_AT + RISE, WAKES),
                 light: RAIN_LIGHT.extend(1.0),
+                lies: plot.lies,
+                keeps: plot.keeps,
             },
+            inside: plot.inside.clone(),
         });
         commands.spawn((
             Name::new("Rain"),
@@ -1191,7 +1181,7 @@ fn gather(
             ..default()
         });
         for (i, strike) in STRIKES.iter().enumerate().filter(|(_, s)| s.lands) {
-            let (from, to) = spread.stroke(strike, rising.reach, water);
+            let (from, to) = cell.stroke(i, water);
             let thick = 0.0007 + 0.0006 * strike.power;
             commands.spawn((
                 Name::new("Lightning"),
@@ -1244,19 +1234,14 @@ fn pass(
     pace: Option<Res<MovePace>>,
     paced: Option<ResMut<Paced>>,
     weather: Option<ResMut<Weather>>,
-    mut storms: Query<(
-        Entity,
-        &mut Rising,
-        Option<&Spread>,
-        Option<&breach::Struck>,
-    )>,
+    mut storms: Query<(Entity, &mut Rising, Option<&Cell>, Option<&breach::Struck>)>,
     (mut sounds, mut hushed): (MessageWriter<Own>, MessageWriter<Hush>),
 ) {
     let seq = watch.table.as_ref().map(|t| t.state.move_seq);
     let tick = watch.table.as_ref().and_then(|t| t.tick());
     let mut now = Weather::default();
     let mut left: f32 = 0.0;
-    for (entity, mut rising, spread, struck) in &mut storms {
+    for (entity, mut rising, cell, struck) in &mut storms {
         rising.secs += time.delta_secs();
         // One of a stage is over with the stage, until the table has gone on from it.
         let left_behind = Some(rising.seq) != seq
@@ -1303,11 +1288,8 @@ fn pass(
             Element::Umbra(_) => Some(umbra::Gloom::at(rising.secs, rising.cut).dark),
             Element::Mire(_) => Some(mire::Night::at(rising.secs, rising.cut).dark),
             Element::Masque(_) => Some(masque::Play::at(rising.secs, rising.cut).dark),
-            // Half as dark for one kept inside its area: the rest of the board is still a board.
-            Element::Abyss(ref look) => {
-                let dark = abyss::Fall::at(rising.secs, rising.cut).dark;
-                Some(if look.within { 0.5 * dark } else { dark })
-            }
+            // Dimmed: what is in the well is a light of its own.
+            Element::Abyss(_) => Some(0.65 * abyss::Fall::at(rising.secs, rising.cut).dark),
             Element::Breach(..) => Some(0.0),
         };
         if let Some(dark) = dark {
@@ -1317,11 +1299,11 @@ fn pass(
         let levels = rising.levels();
         now.dark = now.dark.max(levels.dark);
         if levels.flash > now.flash
-            && let Some((strike, _)) = strikes(rising.secs)
+            && let Some((which, _)) = strikes(rising.secs)
         {
             now.flash = levels.flash;
-            if let Some(spread) = spread {
-                now.from = spread.stroke(strike, rising.reach, 0.0).0;
+            if let Some(cell) = cell {
+                now.from = cell.stroke(which, 0.0).0;
             }
         }
     }
@@ -1340,15 +1322,17 @@ fn pass(
 /// Draws each storm as it is now.
 #[allow(clippy::type_complexity)]
 fn draw(
-    makers: Option<Makers>,
-    storms: Query<(&Rising, &Spread, &GlobalTransform)>,
+    (makers, airs): (Option<Makers>, Option<Airs>),
+    looker: Looker,
+    storms: Query<(&Rising, &Cell, &GlobalTransform)>,
     mut parts: Query<(&Part, &ChildOf, &mut Transform, Option<&mut PointLight>)>,
 ) {
-    let Some(mut makers) = makers else {
+    let (Some(mut makers), Some(mut airs)) = (makers, airs) else {
         return;
     };
+    let eye = looker.eye();
     for (part, of, mut at, lamp) in &mut parts {
-        let Ok((rising, spread, foot)) = storms.get(of.0) else {
+        let Ok((rising, cell, foot)) = storms.get(of.0) else {
             continue;
         };
         let levels = rising.levels();
@@ -1362,13 +1346,40 @@ fn draw(
                     water.glow.w = levels.flash;
                 }
             }
+            Part::Mist(handle) => {
+                airs.now(handle, foot.translation(), rising.secs, |air| {
+                    let tall = rising.tall;
+                    let wide = air.fills(rising.reach) * 1.15;
+                    air.shape = Vec4::new(wide, wide * 0.8, 0.0, tall * 0.85);
+                    air.piece = Vec4::new(tall, rising.reach * 1.2, 0.8, 0.0);
+                    air.body = MISTY.extend(THICK * levels.mist / wide);
+                    let (wheels, lifts) = (0.35 * rising.secs, 0.03 * tall * rising.secs);
+                    air.moves = Vec4::new(wheels, lifts, 1.1 / wide, 0.6);
+                    air.lays.x = 0.8;
+                    let look = match &rising.element {
+                        Element::Sea(look) => look.glow,
+                        _ => None,
+                    };
+                    let under = linear(look.unwrap_or(UNDER)) * IN_MIST.0 * levels.shine;
+                    air.lit(0, Vec3::ZERO, rising.reach * 1.8, under);
+                    if let Some((which, _)) = stroke {
+                        let struck = cell.stroke(which, tall * 0.4).1;
+                        let light = BOLT.to_vec3().normalize() * IN_MIST.1 * levels.flash;
+                        air.lit(1, struck, tall * 0.9, light);
+                    } else {
+                        air.lit(1, Vec3::ZERO, tall, Vec3::ZERO);
+                    }
+                });
+            }
             Part::Clouds(handle) => {
                 if let Some(mut m) = makers.clouds.get_mut(handle) {
                     let clouds = &mut m.clouds;
                     clouds.foot = foot.translation().extend(rising.secs);
                     clouds.deck.z = levels.clouds;
-                    clouds.flash = stroke.map_or(Vec4::ZERO, |(strike, _)| {
-                        let from = spread.stroke(strike, rising.reach, 0.0).0;
+                    let above = eye.is_some_and(|eye| eye.y > clouds.foot.y + cell.deck.0);
+                    clouds.light.w = if above { 1.0 } else { 0.0 };
+                    clouds.flash = stroke.map_or(Vec4::ZERO, |(which, _)| {
+                        let from = cell.stroke(which, 0.0).0;
                         from.extend(levels.flash * 2.4)
                     });
                 }
@@ -1376,12 +1387,12 @@ fn draw(
             Part::Drops(handle) => {
                 if let Some(mut m) = makers.storms.get_mut(handle) {
                     let storm = &mut m.storm;
-                    storm.now = Vec4::new(rising.secs, levels.rain, levels.mist, levels.flash);
+                    storm.now = Vec4::new(rising.secs, levels.rain, 0.0, levels.flash);
                     storm.light.w = levels.spray;
                 }
             }
             Part::Bolt(i) => {
-                let struck = stroke.is_some_and(|(strike, _)| *strike == STRIKES[*i]);
+                let struck = stroke.is_some_and(|(which, _)| which == *i);
                 let size = if struck && levels.flash > 0.12 {
                     1.0
                 } else {
@@ -1433,7 +1444,6 @@ pub struct SeaSystems;
 impl Plugin for SeaSystems {
     fn build(&self, app: &mut App) {
         app.init_resource::<Weather>()
-            .init_resource::<BoardOutline>()
             .init_resource::<BoardFloor>()
             .add_message::<Own>()
             .add_message::<Hush>()
@@ -1611,20 +1621,30 @@ mod tests {
     }
 
     #[test]
-    fn the_storm_hangs_over_the_whole_board_and_clear_of_the_piece() {
-        let board = [Vec2::new(-0.4, -0.2), Vec2::new(0.4, 0.2)];
-        let foot = Vec2::new(0.3, 0.1);
-        let s = Spread::over(&board, None, foot, 0.14);
-        assert!(s.deck.0 > 0.14 * 1.4 && s.deck.1 > s.deck.0);
-        for corner in board {
-            let from = (corner - foot - s.middle).abs();
-            assert!(from.x < s.half.x && from.y < s.half.y);
+    fn the_storm_hangs_over_its_area_and_clear_of_what_stands_there() {
+        let corners = [(-0.03, -0.02), (0.05, -0.02), (0.05, 0.06), (-0.03, 0.06)];
+        let plot = Plot {
+            polygons: vec![corners.map(|(x, z)| Vec2::new(x, z)).into()],
+            keeps: Vec4::new(0.03, 0.08, 0.02, 0.0),
+            ..default()
+        };
+        let (reach, tall) = (0.02, 0.07);
+        let cell = Cell::over(&plot, reach, tall);
+        assert!(cell.deck.0 > tall * 1.4 && cell.deck.1 > cell.deck.0);
+        assert!((tall * WIDE.0..=tall * WIDE.1).contains(&cell.wide));
+        for (which, strike) in STRIKES.iter().enumerate() {
+            let (from, to) = cell.stroke(which, 0.004);
+            assert!(from.y > cell.deck.0 && from.xz().length() < cell.wide);
+            if strike.lands {
+                // On the area, and nowhere else.
+                assert!(crate::areas::holds(&plot.polygons, to.xz()), "{to}");
+                assert_eq!(to.y, 0.004);
+            }
         }
-        assert_eq!(
-            s.floor.zw(),
-            Vec2::splat(OPEN),
-            "nothing round it to go through"
-        );
+        // Whatever tall thing stands beside it is under the clouds.
+        let keeps = Vec4::new(0.03, 0.08, 0.3, 0.0);
+        let beside = Cell::over(&Plot { keeps, ..plot }, reach, tall);
+        assert!(beside.deck.0 > 0.3);
         // Water no deeper than an area takes, nor than the piece's ankles.
         assert!(stands(0.12, 0.03) <= 0.012 && stands(0.12, 0.006) < 0.003);
     }

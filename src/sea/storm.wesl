@@ -1,7 +1,7 @@
-// What falls and flies in a storm over the board (`sea.rs`): rain and where it lands, the spray
-// what rises throws up, the water that runs off it, the drops it flings from it as it wakes, and
-// the mist on the sea. One mesh of quads, each placed here from numbers of its own and the
-// scene's clock, turned to the eye.
+// What falls and flies in a storm over an area (`sea.rs`): rain and where it lands, the spray
+// what rises throws up, the water that runs off it, and the drops it flings from it as it wakes. One mesh
+// of quads, each placed here from numbers of its own and the scene's clock, turned to the eye. All of it
+// lands in the area.
 //
 // A quad's position is three numbers of its own (0 to 1); its first texture coordinates which
 // corner this is (0 or 1 each way); its second, what kind it is of (`KIND_...`) and a fourth
@@ -15,7 +15,7 @@ import bevy_pbr::render::{
 };
 
 struct Storm {
-    // The clock in seconds; how hard it rains, how much mist lies (0 to 1); the flash.
+    // The clock in seconds; how hard it rains (0 to 1); and, last, the flash.
     now: vec4<f32>,
     // Half how far it rains (x, z), from how high, and how far the wind carries it falling.
     falls: vec4<f32>,
@@ -26,9 +26,28 @@ struct Storm {
     rises: vec4<f32>,
     // Its light, linear; and the most the spray may be (0 once it is cut short).
     light: vec4<f32>,
+    // Where the first corner (x, z) of its area's distances is from its foot, and how far they reach.
+    lies: vec4<f32>,
+    // How deep in the area any place of it lies, how far from the foot the farthest is, and how high over
+    // that the air is clear of what stands beside it, in metres.
+    keeps: vec4<f32>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> storm: Storm;
+@group(constants::MATERIAL_BIND_GROUP) @binding(1) var inside_texture: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(2) var inside_sampler: sampler;
+
+// How far a place (x, z from the foot) is inside the area it is all kept inside, in metres: 0 outside.
+fn inside_area(place: vec2<f32>) -> f32 {
+    let at = (place - storm.lies.xy) / storm.lies.zw;
+    return textureSampleLevel(inside_texture, inside_sampler, at, 0.0).r * storm.keeps.x;
+}
+
+// How much of what flies there is drawn: all of it over what stands beside the area, and lower only what
+// is inside it.
+fn kept(at: vec3<f32>) -> f32 {
+    return max(smoothstep(0.75, 1.0, at.y / storm.keeps.z), smoothstep(0.0, 0.002, inside_area(at.xz)));
+}
 
 struct Drop {
     @builtin(position) position: vec4<f32>,
@@ -42,8 +61,6 @@ const KIND_RAIN: f32 = 0.0;
 const KIND_LANDS: f32 = 1.0;
 const KIND_SPRAY: f32 = 2.0;
 const KIND_RUNS: f32 = 3.0;
-const KIND_FLUNG: f32 = 4.0;
-const KIND_MIST: f32 = 5.0;
 // How fast the rain falls: slower than it would here, as what is very large seems to. (What it
 // throws up falls as slowly, all of it in proportion to how tall it is.)
 const FALLS: f32 = 1.25;
@@ -84,7 +101,7 @@ fn vertex(vertex_in: Vertex) -> Drop {
         let x = fract(own.x + hash(vec2<f32>(round, who)) * 7.0) * 2.0 - 1.0;
         let z = fract(own.z + hash(vec2<f32>(who, round)) * 7.0) * 2.0 - 1.0;
         at = vec3<f32>(storm.middle.x + x * storm.falls.x, 0.0, storm.middle.y + z * storm.falls.y);
-        seen = step(who, storm.now.y);
+        seen = step(who, storm.now.y) * step(0.0006, inside_area(at.xz));
         if kind < 0.5 {
             let gust = storm.falls.w * (0.8 + 0.4 * own.x);
             at.y = storm.falls.z * (1.0 - f);
@@ -102,7 +119,7 @@ fn vertex(vertex_in: Vertex) -> Drop {
             wide = long;
             seen *= 0.55 * (1.0 - ring) * (1.0 - ring);
         }
-    } else if kind < KIND_FLUNG + 0.5 {
+    } else {
         var born = 0.0;
         var life = 0.0;
         var start = vec3<f32>(0.0);
@@ -149,14 +166,7 @@ fn vertex(vertex_in: Vertex) -> Drop {
         wide = tall * (0.0030 + 0.0065 * who * who);
         long = wide * (1.0 + length(now) / tall * 0.32);
         seen *= 1.0 - smoothstep(0.6, 1.0, age / life);
-        seen *= step(0.0004, at.y);
-    } else {
-        let a = TAU * own.x + t * 0.12 * (own.y - 0.5);
-        let far = reach * (0.7 + 2.1 * sqrt(own.z));
-        at = vec3<f32>(cos(a) * far, water * 1.3 + 0.010 * own.y, sin(a) * far);
-        long = tall * (0.25 + 0.35 * who);
-        wide = long;
-        seen = 0.075 * storm.now.z;
+        seen *= step(0.0004, at.y) * kept(at);
     }
 
     let centre = mesh_functions::mesh_position_local_to_world(world_from_local, vec4<f32>(at, 1.0)).xyz;
@@ -166,9 +176,6 @@ fn vertex(vertex_in: Vertex) -> Drop {
     var world = centre;
     if flat_down {
         world += vec3<f32>(corner.x * wide, 0.0, corner.y * long);
-    } else if kind > KIND_FLUNG + 0.5 {
-        let right = normalize(cross(vec3<f32>(0.0, 1.0, 0.0), to_eye));
-        world += right * corner.x * wide + cross(to_eye, right) * corner.y * long * 0.5;
     } else {
         // Never thinner than the eye can make out: a line a pixel wide, fainter instead.
         let apart = length(view.world_position - centre);
@@ -199,11 +206,8 @@ fn fragment(in: Drop) -> @location(0) vec4<f32> {
     } else if kind < KIND_LANDS + 0.5 {
         shape = smoothstep(0.55, 0.8, r) * smoothstep(1.0, 0.85, r);
         light = 0.85;
-    } else if kind < KIND_FLUNG + 0.5 {
-        shape = smoothstep(1.0, 0.35, r);
     } else {
-        shape = pow(max(1.0 - r, 0.0), 1.6);
-        light = 0.5;
+        shape = smoothstep(1.0, 0.35, r);
     }
     let hides = shape * in.seen.x;
     let color = storm.light.rgb * light * (1.0 + storm.now.w * 1.8);

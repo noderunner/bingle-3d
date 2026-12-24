@@ -9,9 +9,10 @@
 //! ([`UNSEEN`]): one first drawn as it was to appear was black for a moment, while what draws it was
 //! made ready.
 //!
-//! **It ends at the border round the board's floor** ([`Cut`], `cast/kept.wesl`), as all else a scene
-//! puts on the board does (`sea::Spread::floor`): one whose place is by the board's edge would else go
-//! through the border. It is cut off there, and seen to be: it stands where it stands, whole or not.
+//! **What stands on the board ends at the outline of the area the scene is in** ([`Cut`],
+//! `cast/kept.wesl`), up to where the air is clear of what stands beside that (`plot.rs`), and at the
+//! border round the board's floor. It is cut off there, and seen to be: it stands where it stands, whole
+//! or not.
 
 use std::collections::BTreeMap;
 
@@ -30,9 +31,10 @@ use crate::camera::{OrbitCamera, StartView};
 use crate::follow::CameraFollows;
 use crate::look::MaterialSpec;
 use crate::net::WatchStatus;
+use crate::plot::Plot;
 use crate::rig::{self, Rigs};
 use crate::toon::Toons;
-use crate::umbra::toward;
+use crate::vr_hud::HudHead;
 use crate::{assets, props};
 
 /// The moment an actor's clip is played as.
@@ -65,16 +67,19 @@ pub struct KeptTo {
     lies: Vec4,
     /// The light of its inside where it is cut, linear; and 1 for one kept inside its area.
     light: Vec4,
+    /// How high it is cut, where it is in an area: over that it stands over all there is beside it.
+    up_to: Vec4,
 }
 
 impl KeptTo {
     /// The same, told from the world's middle where this is told from a foot that is there.
-    fn with_foot_at(self, foot: Vec2) -> KeptTo {
-        let by = foot.extend(0.0).extend(0.0);
+    fn with_foot_at(self, foot: Vec3) -> KeptTo {
+        let by = foot.xz().extend(0.0).extend(0.0);
         KeptTo {
             floor: self.floor + by,
             lies: self.lies + by,
             light: self.light,
+            up_to: self.up_to + Vec4::X * foot.y,
         }
     }
 }
@@ -90,7 +95,8 @@ impl MaterialExtension for Kept {
 }
 
 /// Where a scene's models are cut off, from the piece's foot: at the border of the board's floor
-/// (`sea::Spread::floor`), and for a scene kept inside its area at that area's outline.
+/// (`sea::Spread::floor`), and at the outline of the area it is in; but no higher than anything stands
+/// that is beside that (`Plot::clear`).
 #[derive(Debug, Clone)]
 pub struct Cut {
     told: KeptTo,
@@ -110,11 +116,12 @@ impl Cut {
         }
     }
 
-    /// And at the outline of an area: its distances (`ice::field_image`), and where they lie.
-    pub fn within(mut self, distances: Handle<Image>, lies: Vec4) -> Cut {
-        self.told.lies = lies;
+    /// And at the outline of this ground.
+    pub fn within(mut self, plot: &Plot) -> Cut {
+        self.told.lies = plot.lies;
         self.told.light.w = 1.0;
-        self.inside = distances;
+        self.told.up_to.x = plot.clear();
+        self.inside = plot.inside.clone();
         self
     }
 }
@@ -122,8 +129,38 @@ impl Cut {
 /// What the materials of what is cut off are made with, as one system parameter.
 #[derive(SystemParam)]
 pub struct Cutter<'w> {
-    plain: Res<'w, Assets<StandardMaterial>>,
+    pub plain: ResMut<'w, Assets<StandardMaterial>>,
     kept: ResMut<'w, Assets<KeptMaterial>>,
+}
+
+impl Cutter<'_> {
+    /// What a shape of a scene's own is drawn in, cut off where `cut` says; the shape is right under the
+    /// scene.
+    pub fn keep(&mut self, base: StandardMaterial, cut: &Cut) -> impl Bundle + use<> {
+        let material = self.kept.add(cut_off(base, cut));
+        (
+            MeshMaterial3d(material.clone()),
+            IsCut(cut.told, vec![material]),
+        )
+    }
+}
+
+/// A material that is cut off where `cut` says.
+fn cut_off(of: StandardMaterial, cut: &Cut) -> KeptMaterial {
+    KeptMaterial {
+        // Its inside is seen where it is cut.
+        base: StandardMaterial {
+            cull_mode: None,
+            // None of it is so thin: this has the prepass draw it by its shader, which is what cuts it
+            // there.
+            alpha_mode: AlphaMode::Mask(0.001),
+            ..of
+        },
+        extension: Kept {
+            told: cut.told,
+            inside: cut.inside.clone(),
+        },
+    }
 }
 
 /// One that is cut off: where, from its scene's foot, and the materials it is drawn in, which are told
@@ -143,7 +180,7 @@ fn tell(
         let Ok(foot) = scenes.get(of.0) else {
             continue;
         };
-        let told = told.with_foot_at(foot.translation().xz());
+        let told = told.with_foot_at(foot.translation());
         for one in drawn {
             if kept.get(one).is_some_and(|m| m.extension.told != told)
                 && let Some(mut m) = kept.get_mut(one)
@@ -189,19 +226,38 @@ impl Faces {
     }
 }
 
+/// The way from a place on the board to whoever looks at it from `eye`, level.
+fn toward(eye: Option<Vec3>, foot: Vec3) -> Vec2 {
+    eye.map(|eye| (eye - foot).xz())
+        .and_then(|d| d.try_normalize())
+        .unwrap_or(Vec2::Y)
+}
+
 /// Where a scene that begins now is to be looked at from.
 #[derive(SystemParam)]
 pub struct Looker<'w, 's> {
+    head: Option<Res<'w, HudHead>>,
     cameras: Query<'w, 's, (&'static OrbitCamera, &'static GlobalTransform)>,
     follows: Option<Res<'w, CameraFollows>>,
     start: Option<Res<'w, StartView>>,
 }
 
 impl Looker<'_, '_> {
+    /// Where whoever looks is now.
+    pub fn eye(&self) -> Option<Vec3> {
+        let head = self.head.as_ref().and_then(|head| head.0);
+        head.map(|head| head.translation)
+            .or_else(|| self.cameras.iter().next().map(|(_, at)| at.translation()))
+    }
+
     /// How one with its foot there is turned.
     pub fn faces(&self, foot: Vec3) -> Faces {
         let carried = self.follows.as_ref().is_some_and(|f| f.0)
             && self.start.as_ref().is_none_or(|start| start.0.is_none());
+        // In a headset it is the player's own head, wherever the window's camera is.
+        if let Some(head) = self.head.as_ref().and_then(|head| head.0) {
+            return Faces(toward(Some(head.translation), foot));
+        }
         Faces(front(self.cameras.iter().next(), carried, foot))
     }
 }
@@ -211,7 +267,7 @@ impl Looker<'_, '_> {
 fn front(camera: Option<(&OrbitCamera, &GlobalTransform)>, carried: bool, foot: Vec3) -> Vec2 {
     match camera {
         Some((orbit, _)) if carried => Vec2::new(orbit.yaw.sin(), orbit.yaw.cos()),
-        other => toward(other.map(|(_, at)| at), foot),
+        other => toward(other.map(|(_, at)| at.translation()), foot),
     }
 }
 
@@ -319,19 +375,8 @@ impl Actor {
         let drawn: Vec<_> = self
             .materials()
             .map(|of| {
-                // Its inside is seen where it is cut.
-                let base = StandardMaterial {
-                    cull_mode: None,
-                    // None of it is so thin: this has the prepass draw it by its shader, which is
-                    // what cuts it there.
-                    alpha_mode: AlphaMode::Mask(0.001),
-                    ..cutter.plain.get(of).cloned().unwrap_or_default()
-                };
-                let extension = Kept {
-                    told: cut.told,
-                    inside: cut.inside.clone(),
-                };
-                cutter.kept.add(KeptMaterial { base, extension })
+                let base = cutter.plain.get(of).cloned().unwrap_or_default();
+                cutter.kept.add(cut_off(base, cut))
             })
             .collect();
         let part = (part, IsCut(cut.told, drawn.clone()));
@@ -468,13 +513,18 @@ mod tests {
         let floor = Vec4::new(-0.2, 0.05, 0.4, 0.2);
         let cut = Cut::at(floor, Vec3::splat(0.1));
         assert_eq!(cut.told.light.w, 0.0, "at the border alone");
-        let there = cut.told.with_foot_at(Vec2::new(0.3, -0.1));
+        let there = cut.told.with_foot_at(Vec3::new(0.3, 0.5, -0.1));
         assert!((there.floor - Vec4::new(0.1, -0.05, 0.4, 0.2)).length() < 1e-6);
-        let lies = Vec4::new(-0.05, -0.04, 0.1, 0.09);
-        let cut = cut.within(Handle::default(), lies);
+        let plot = Plot {
+            lies: Vec4::new(-0.05, -0.04, 0.1, 0.09),
+            keeps: Vec4::new(0.04, 0.06, 0.03, 0.0),
+            ..default()
+        };
+        let cut = cut.within(&plot);
         assert_eq!(cut.told.light.w, 1.0, "and at its area's outline");
-        let there = cut.told.with_foot_at(Vec2::new(0.3, -0.1));
+        let there = cut.told.with_foot_at(Vec3::new(0.3, 0.5, -0.1));
         assert!((there.lies - Vec4::new(0.25, -0.14, 0.1, 0.09)).length() < 1e-6);
+        assert!((there.up_to.x - 0.53).abs() < 1e-6, "but no higher");
     }
 
     #[test]

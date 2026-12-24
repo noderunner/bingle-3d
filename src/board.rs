@@ -3186,14 +3186,7 @@ fn place_pieces(
                 piece.insert(counted);
             }
             let mut place = rest.translation;
-            // A scene that covers the board has the areas sunk into the picture (`relief.rs`).
-            let covers = awakens.as_ref().is_some_and(relief::covers);
-            let ground = if covers {
-                kit.surface
-            } else {
-                kit.top(&at_cell)
-            };
-            place.y = ground + portal::LIFT;
+            place.y = kit.top(&at_cell) + portal::LIFT;
             if let Some(element) = awakens {
                 commands.spawn((
                     Name::new(format!("Storm over {}", at_cell)),
@@ -4645,7 +4638,6 @@ fn raise_areas(
         let block = commands
             .spawn((
                 Name::new(format!("Block of {id}")),
-                relief::Block(id.clone()),
                 Transform::from_xyz(0.0, base + height, 0.0),
                 Visibility::default(),
                 ChildOf(root),
@@ -11224,7 +11216,7 @@ fn pass_pieces(
 /// emergence says, playing its `rises` as it starts up, with a portal's sound (`Cue::Rise`; a sea has its own), and
 /// lays it where it lies once it is done, or at once when another move has been played since it
 /// began.
-#[allow(clippy::type_complexity)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn rise_pieces(
     mut commands: Commands,
     time: Res<Time>,
@@ -11237,21 +11229,33 @@ fn rise_pieces(
         &mut Transform,
         &mut Visibility,
         &Mesh3d,
+        &PieceAt,
     )>,
+    scenes: Query<&crate::sea::Rising>,
     mut cues: MessageWriter<crate::sounds::Cue>,
 ) {
     let seq = watch.table.as_ref().map(|t| t.state.move_seq);
     let still = graphics.is_some_and(|g| g.still_pieces);
-    for (entity, mut rising, mut t, mut visibility, mesh) in &mut pieces {
+    for (entity, mut rising, mut t, mut visibility, mesh, at) in &mut pieces {
         rising.secs += time.delta_secs();
         let stage = if Some(rising.seq) == seq {
             rising.emergence.stage(rising.secs)
         } else {
             portal::Stage::Done
         };
+        // As large as its scene has it now, about its foot: it may grow only once it is up.
+        let sized = scenes
+            .iter()
+            .find(|s| rising.awakens && s.seq == rising.seq && s.cell == at.cell)
+            .map_or(1.0, crate::sea::Rising::sized);
+        let rest = rising.rest.with_scale(rising.rest.scale * sized);
         if stage == portal::Stage::Done {
             *t = rising.rest;
             visibility.set_if_neq(Visibility::Inherited);
+            if Some(rising.seq) == seq && sized < 1.0 {
+                *t = rest;
+                continue;
+            }
             commands
                 .entity(entity)
                 .remove::<Rising>()
@@ -11267,7 +11271,7 @@ fn rise_pieces(
                 commands.entity(entity).insert(rig::Play(rig::RISES.into()));
             }
         }
-        let (at, seen) = portal::pose(stage, rising.rest, rising.rest, rising.depth, 0.0);
+        let (at, seen) = portal::pose(stage, rest, rest, rising.depth * sized, 0.0);
         *t = at;
         visibility.set_if_neq(if seen {
             Visibility::Inherited
@@ -20577,11 +20581,14 @@ tint = [0.7, 0.6, 0.4]
             let (heights, _) = heights.single(app.world()).unwrap();
             assert!((heights.of("hook") - HIGH).abs() < 1e-7 && heights.of("isles") == 0.0);
             // One block, with its sides, its top and the words on it, which hide with the rest.
-            let mut blocks = app
-                .world_mut()
-                .query::<(&relief::Block, &Transform, &Children)>();
-            let (block, at, under) = blocks.single(app.world()).unwrap();
-            assert_eq!((block.0.as_str(), under.len()), ("hook", 3));
+            let mut named = app.world_mut().query::<(&Name, &Transform, &Children)>();
+            let blocks: Vec<_> = (named.iter(app.world()))
+                .filter(|(name, ..)| name.starts_with("Block of "))
+                .collect();
+            let [(block, at, under)] = blocks[..] else {
+                panic!("{} blocks", blocks.len())
+            };
+            assert_eq!((block.as_str(), under.len()), ("Block of hook", 3));
             assert!((at.translation.y - BOARD_HEIGHT - HIGH).abs() < 1e-6);
             app.update();
             app.world_mut().resource_mut::<MapLayers>().flip("Words");

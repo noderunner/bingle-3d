@@ -4,21 +4,15 @@
 //! down, and its sides a crag of the look's material, facet by facet. An area with no height lies in the
 //! picture, the lowest there is.
 //!
-//! This is geometry with no systems and no game in it, but for the last part: **while a scene covers
-//! the board** (a mire, a masque: [`sunk`]) its areas sink into the picture, and all that stands on
-//! them with them, since a scene lays its water or its boards flat over it; and rise again as it ends.
-
-use std::collections::HashSet;
+//! This is geometry with no systems and no game in it. A scene a piece awakens in (`sea.rs`) lies on
+//! the top of the area it is in, as high as that is.
 
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 
 use crate::areas;
-use crate::board::Heights;
-use crate::breach::Shaken;
-use crate::play::Spot;
-use crate::sea::{Element, Rising, chance, smooth};
+use crate::sea::chance;
 
 /// How far in from an area's outline its top begins, and how far under the top its side does, in
 /// metres: the lip between, on which the picture is still drawn. No more than [`LIP_SHARE`] of its
@@ -272,101 +266,6 @@ fn mesh(at: Vec<[f32; 3]>, up: Vec<[f32; 3]>, uvs: Vec<[f32; 2]>, indices: Vec<u
     .with_inserted_indices(Indices::U32(indices))
 }
 
-// --- Under a scene ---------------------------------------------------------------------------
-
-/// How long the areas take to sink into the picture as such a scene begins, and to rise as it ends.
-const SINKS: f32 = 1.3;
-
-/// Whether such a scene lies over the whole of the board, rather than keep to the area it is in.
-pub fn covers(scene: &Element) -> bool {
-    match scene {
-        Element::Umbra(_) | Element::Mire(_) | Element::Masque(_) => true,
-        Element::Abyss(look) => !look.within,
-        _ => false,
-    }
-}
-
-/// How far a scene has sunk the board's areas into the picture now, from 0 to 1: nothing for one that
-/// keeps to the area it is in.
-pub fn sunk(rising: &Rising) -> f32 {
-    if !covers(&rising.element) {
-        return 0.0;
-    }
-    let ends = rising.ends();
-    let goes = rising.cut.unwrap_or(ends - SINKS);
-    let went = smooth(0.0, SINKS, rising.secs.min(goes));
-    went * (1.0 - smooth(goes, ends, rising.secs))
-}
-
-/// The block an area is, all of it under this: which area's.
-#[derive(Component, Debug, Clone, PartialEq, Eq)]
-pub struct Block(pub String);
-
-pub struct ReliefPlugin;
-
-impl Plugin for ReliefPlugin {
-    fn build(&self, app: &mut App) {
-        app.add_systems(
-            PostUpdate,
-            sink.after(crate::breach::shake)
-                .before(bevy::transform::TransformSystems::Propagate),
-        );
-    }
-}
-
-/// Has the areas, and what stands on them, as low as a scene over the board has them: an offset, taken
-/// off again before anything reads where they are (`breach::unshake`), so nothing that carries a piece
-/// knows of it.
-#[allow(clippy::type_complexity)]
-fn sink(
-    mut commands: Commands,
-    scenes: Query<(&Rising, &ChildOf)>,
-    roots: Query<&Heights>,
-    mut all: Query<
-        (
-            Entity,
-            &ChildOf,
-            &mut Transform,
-            Option<&Block>,
-            Option<&Spot>,
-            Option<&mut Shaken>,
-        ),
-        Or<(With<Block>, With<Spot>)>,
-    >,
-) {
-    for (rising, board) in &scenes {
-        let (part, board) = (sunk(rising), board.parent());
-        let Ok(heights) = roots.get(board) else {
-            continue;
-        };
-        // Only what is a block sinks: a position beside a sunk picture is higher than it as well.
-        let blocks: HashSet<String> = (all.iter())
-            .filter(|(_, parent, ..)| parent.parent() == board)
-            .filter_map(|(_, _, _, block, ..)| Some(block?.0.clone()))
-            .collect();
-        if part <= 0.0 || blocks.is_empty() {
-            continue;
-        }
-        for (entity, parent, mut t, block, spot, shaken) in &mut all {
-            if parent.parent() != board {
-                continue;
-            }
-            let area = block.map(|b| &b.0).or(spot.map(|s| &s.0));
-            let Some(area) = area.filter(|area| blocks.contains(*area)) else {
-                continue;
-            };
-            let by = -part * heights.of(area);
-            t.translation.y += by;
-            match shaken {
-                Some(mut shaken) => shaken.0 += by,
-                None => {
-                    commands.entity(entity).insert(Shaken(by));
-                }
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use bevy::mesh::VertexAttributeValues;
@@ -501,71 +400,5 @@ mod tests {
                 assert!(facing.y == 0.0 && !areas::holds(area, past), "{facing}");
             }
         }
-    }
-
-    #[test]
-    fn a_scene_over_the_board_has_its_areas_sunk_until_it_ends() {
-        let scene = |element| Rising::new("a".into(), 0.02, 0.05, element, 1);
-        let mut mire = scene(Element::Mire(default()));
-        let at = |rising: &mut Rising, secs: f32| {
-            rising.secs = secs;
-            sunk(rising)
-        };
-        let ends = mire.ends();
-        assert_eq!(at(&mut mire, 0.0), 0.0);
-        assert_eq!(at(&mut mire, SINKS), 1.0);
-        assert_eq!(at(&mut mire, ends - SINKS), 1.0);
-        assert_eq!(at(&mut mire, ends), 0.0);
-        // Cut short, they rise from where they were.
-        for cut in [0.5 * SINKS, 3.0] {
-            mire.cut = None;
-            let was = at(&mut mire, cut);
-            mire.cut = Some(cut);
-            assert!((at(&mut mire, cut) - was).abs() < 1e-6 && was > 0.0);
-            assert!(at(&mut mire, cut + 0.4) < was);
-            let ends = mire.ends();
-            assert_eq!(at(&mut mire, ends), 0.0);
-        }
-        // One that keeps to its area leaves them as they are.
-        for element in [
-            Element::Sea(default()),
-            Element::Abyss(crate::appearance::AbyssLook {
-                within: true,
-                ..default()
-            }),
-        ] {
-            assert_eq!(at(&mut scene(element), 3.0), 0.0);
-        }
-    }
-
-    #[test]
-    fn what_stands_on_an_area_sinks_with_it_and_is_put_back() {
-        let mut app = App::new();
-        app.add_plugins((MinimalPlugins, crate::breach::BreachSystems, ReliefPlugin));
-        app.init_resource::<crate::cast::Cast>()
-            .init_resource::<crate::rig::Rigs>();
-        // The hill is a block; the shelf is as high, and beside the picture.
-        let heights = ["hill", "shelf"].map(|id| (id.to_string(), HIGH));
-        let heights = Heights::from(std::collections::HashMap::from(heights));
-        let world = app.world_mut();
-        let board = world.spawn(heights).id();
-        let mut scene = Rising::new("hill".into(), 0.02, 0.05, Element::Mire(default()), 1);
-        scene.secs = 3.0;
-        world.spawn((scene, Transform::default(), ChildOf(board)));
-        let at = Transform::from_xyz(0.0, HIGH, 0.0);
-        let block = world.spawn((Block("hill".into()), at, ChildOf(board))).id();
-        let piece = world.spawn((Spot("hill".into()), at, ChildOf(board))).id();
-        let sea = world.spawn((Spot("sea".into()), at, ChildOf(board))).id();
-        let shelf = world.spawn((Spot("shelf".into()), at, ChildOf(board))).id();
-        for _ in 0..3 {
-            app.update();
-            let y = |e| app.world().get::<Transform>(e).unwrap().translation.y;
-            assert_eq!((y(block), y(piece)), (0.0, 0.0));
-            assert_eq!((y(sea), y(shelf)), (HIGH, HIGH));
-        }
-        // Whatever reads where they are, before the next frame's sinking, finds them where they stand.
-        app.world_mut().run_schedule(First);
-        let y = |e| app.world().get::<Transform>(e).unwrap().translation.y;
-        assert!((y(block) - HIGH).abs() < 1e-7 && (y(piece) - HIGH).abs() < 1e-7);
     }
 }
