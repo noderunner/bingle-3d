@@ -16,7 +16,8 @@
 //! **Every material drawn by a shader of ours is kept here**: one that burns (`shading =
 //! "flame"`, `flame.rs`) is registered by the same `Toons::add`, has a twin of its own kind
 //! (a `FlameMaterial`), and is pointed at by the same system; and so is one whose water moves
-//! near its shore (`waves`, `waves.rs`: a `WavesMaterial`).
+//! near its shore (`waves`, `waves.rs`: a `WavesMaterial`), and one that is a window on outer
+//! space (`space`, `space.rs`: a `SpaceMaterial`).
 
 use std::collections::HashMap;
 
@@ -35,6 +36,7 @@ use bevy::shader::ShaderRef;
 
 use crate::flame::FlameMaterial;
 use crate::look::MaterialSpec;
+use crate::space::{Space, SpaceMaterial};
 use crate::waves::{Waves, WavesMaterial};
 
 /// Where the shader is loaded from: compiled in, as every file the scene uses is.
@@ -107,6 +109,7 @@ impl Plugin for ToonSystems {
             .init_asset::<ToonMaterial>()
             .init_asset::<FlameMaterial>()
             .init_asset::<WavesMaterial>()
+            .init_asset::<SpaceMaterial>()
             .add_systems(PostUpdate, make_toons.after(AssetEventSystems));
     }
 }
@@ -123,14 +126,15 @@ struct Twin {
     made: Option<UntypedHandle>,
 }
 
-/// How a registered material is drawn: toon, in its bands, as a flame, or with water that moves
-/// where its field says.
+/// How a registered material is drawn: toon, in its bands, as a flame, with water that moves
+/// where its field says, or as a window on outer space.
 #[derive(Debug, Clone, PartialEq)]
 enum Kind {
     Toon(Toon),
     /// Inked as a piece's is, or (`true`) burning as a place's fire does: light, seen through.
     Flame(bool),
     Waves(Handle<Image>),
+    Space(Box<Space>),
 }
 
 impl Toons {
@@ -164,8 +168,8 @@ impl Toons {
         handle
     }
 
-    /// Registers a material made from a look to be drawn toon, as a flame, or with water that
-    /// moves, if the look says so.
+    /// Registers a material made from a look to be drawn toon, as a flame, with water that
+    /// moves, or as outer space, if the look says so.
     fn register(
         &mut self,
         handle: &Handle<StandardMaterial>,
@@ -175,9 +179,10 @@ impl Toons {
         let kind = match spec.toon() {
             Some(toon) => Kind::Toon(toon),
             None if spec.burns() => Kind::Flame(false),
-            None => match &spec.waves {
-                Some(file) => Kind::Waves(crate::textures::load(server, file)),
-                None => return,
+            None => match (&spec.space, &spec.waves) {
+                (Some(space), _) => Kind::Space(Box::new(Space::of(space))),
+                (None, Some(file)) => Kind::Waves(crate::textures::load(server, file)),
+                (None, None) => return,
             },
         };
         self.of.insert(handle.id(), Twin { kind, made: None });
@@ -207,6 +212,12 @@ impl Toons {
         self.of.get(&of)?.made.clone()?.try_typed().ok()
     }
 
+    /// The window on outer space a material is drawn as, once it has been made.
+    #[cfg(test)]
+    pub fn space(&self, of: AssetId<StandardMaterial>) -> Option<Handle<SpaceMaterial>> {
+        self.of.get(&of)?.made.clone()?.try_typed().ok()
+    }
+
     /// Whether a material is drawn as a flame (`flame.rs`).
     pub fn burns(&self, of: AssetId<StandardMaterial>) -> bool {
         self.of
@@ -230,6 +241,7 @@ fn make_toons(
     mut twins: ResMut<Assets<ToonMaterial>>,
     mut flames: ResMut<Assets<FlameMaterial>>,
     mut waters: ResMut<Assets<WavesMaterial>>,
+    mut spaces: ResMut<Assets<SpaceMaterial>>,
 ) {
     let mut changed: Vec<AssetId<StandardMaterial>> = Vec::new();
     for event in events.read() {
@@ -304,6 +316,23 @@ fn make_toons(
                     }
                     None => {
                         twin.made = Some(waters.add(water).untyped());
+                        toons.set_changed();
+                    }
+                }
+            }
+            (Kind::Space(space), made) => {
+                let window = SpaceMaterial {
+                    base: base.clone(),
+                    extension: *space,
+                };
+                match made {
+                    Some(handle) => {
+                        if let Some(mut m) = spaces.get_mut(handle.id().typed::<SpaceMaterial>()) {
+                            *m = window;
+                        }
+                    }
+                    None => {
+                        twin.made = Some(spaces.add(window).untyped());
                         toons.set_changed();
                     }
                 }
@@ -526,6 +555,28 @@ mod tests {
             waters.get(&twin).unwrap().base.base_color,
             Color::srgb(0.1, 0.5, 0.2)
         );
+    }
+
+    #[test]
+    fn a_material_with_space_in_it_gets_a_window_on_that() {
+        let mut app = app();
+        let look = crate::space::SpaceLook {
+            clouds: Some([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]),
+            ..default()
+        };
+        let sky = add(
+            &mut app,
+            &MaterialSpec {
+                space: Some(look.clone()),
+                ..default()
+            },
+        );
+        app.update();
+        let toons = app.world().resource::<Toons>();
+        assert!(!toons.draws_toon(sky.id()));
+        let twin = toons.space(sky.id()).expect("a twin with the sky in it");
+        let windows = app.world().resource::<Assets<SpaceMaterial>>();
+        assert_eq!(windows.get(&twin).unwrap().extension, Space::of(&look));
     }
 
     #[test]

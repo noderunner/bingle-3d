@@ -855,7 +855,9 @@ A game's own rules and its players' words keep their terms.
   (`[board.areas.ice]`, format 54, `ice.rs`: the view's badge that ices an area over, and the
   areas frosted along their rims until it does), and areas that stand
   higher than the picture (`[board.areas.relief]`, format 86, `relief.rs`: by how much, and what their
-  sides are made of); and the pieces at one
+  sides are made of), with a material seen between them in place of the picture where all of them do
+  (`[board.areas] under`, format 88), and wormholes between those that touch though they lie apart
+  (`[board.areas.links]`, format 88, `wormholes.rs`); and the pieces at one
   position side by side in place of a stack (`[board] gather = "crowd"`, `crowd_least`, format 8;
   `BoardLook::crowd`, `crowd.rs`); and a board of words before each seat (`[seat_boards]`,
   format 9; `seat_boards.rs`); and a status board of the seats (`[status]`, format 46;
@@ -1084,7 +1086,7 @@ A game's own rules and its players' words keep their terms.
   when it changes.
   `src/look.rs`: generic defaults for how things look (a seat's paint in the standard look, the woods, the stone),
   and `MaterialSpec`, a material as data (its `wood` may be `board`, the board's, or `contrast`,
-  one that stands out against it: an inlay; `metallic` makes it a metal; `shading` draws it toon, unlit, or as a flame, `toon.rs` and `flame.rs`; `waves` has its water swell, shine and break on its shores, `waves.rs`); a wooden mesh needs texture coordinates in metres
+  one that stands out against it: an inlay; `metallic` makes it a metal; `shading` draws it toon, unlit, or as a flame, `toon.rs` and `flame.rs`; `waves` has its water swell, shine and break on its shores, `waves.rs`; `space` makes it a window on outer space, `space.rs`); a wooden mesh needs texture coordinates in metres
   (`world_uvs`). Do not read `shape`, `style` or other fields ADR 0124 moves to `web.yaml`: they
   are leaving the API. Each seat's `connect` goals are found along their regions' outer sides
   (`goal_strips`): the rim there is stained, and the cells shaded, in its color; a goal every
@@ -1360,6 +1362,21 @@ A game's own rules and its players' words keep their terms.
   of our own (`src/waves/waves.wesl`): a swell that bends what is painted under it by a line's
   width, a web of light, pale crests and surf on the shores, and glints. What is painted there must
   stay readable: it is lightened and darkened, never covered.
+- `src/space.rs`: outer space, as a material (`space`, format 88): a window with the stars behind it.
+  Clouds of the look's two colors, stars at three depths, a shooting star now and then, and the look's
+  worlds, which turn. It is one sheet with a shader of our own (`src/space/space.wesl`) that follows the
+  line of sight on beyond it, so all of it lies as deep as it looks from anywhere and to each eye of a
+  headset. No light and no shadow falls on it. It is for a picture board's `under`: a sheet over the
+  picture and its layers (`Under the areas`, never picked), so every area of such a board must have a
+  height. The picture stays under it, for what is cut out of that (the blocks, a breach).
+- `src/wormholes.rs`: wormholes between areas that touch though they lie apart (`[board.areas.links]`,
+  format 88), as at the two edges of a map that goes round: a throat of light bent over from the one to
+  the other (`Wormhole::mesh`), a mouth on each area's own top, light streaming both ways through it
+  (`src/wormholes/wormhole.wesl`). `board::join_areas` makes one for each link whose areas the game has.
+  It closes while the view marks one of them burnt away (`[board.areas.pit]`'s badge), its light stands
+  still with the pieces (`Graphics::still_pieces`), and it is never picked. **In both shaders a cell's
+  own number is made of whole numbers** (`hash`): one made of fractions comes out a little other from
+  two sides of a cell's edge, and shows as a straight cut through a cloud.
 - `src/ice.rs`: a picture board's areas icing over (`[board.areas.ice]`, format 54): a sheet of
   ice over each polygon of an area the look says the ice may come to, frost along the inside of
   its edges, and over each the view marks with the look's badge, ice over the whole of it, which

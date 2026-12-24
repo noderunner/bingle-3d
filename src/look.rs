@@ -139,6 +139,9 @@ pub struct MaterialSpec {
     /// there fading to black as far out as the crests reach, in green how much of it is water,
     /// and in blue how open that is, black at a shore (`waves.rs`). Not with `shading`.
     pub waves: Option<String>,
+    /// (format 88) A window on outer space, whatever else it says: clouds, stars and worlds behind
+    /// what is drawn in it (`space.rs`). Not with `shading`, `waves` or `opacity`.
+    pub space: Option<crate::space::SpaceLook>,
 }
 
 /// How light falls on a material (`MaterialSpec::shading`).
@@ -196,6 +199,12 @@ impl MaterialSpec {
         }
         if self.waves.is_some() && (self.shading.is_some() || self.opacity.is_some()) {
             out.push("waves, and shading or opacity: moving water is drawn as it is lit".into());
+        }
+        if let Some(space) = &self.space {
+            out.extend(space.problems());
+            if self.shading.is_some() || self.waves.is_some() || self.opacity.is_some() {
+                out.push("space, and shading, waves or opacity: it is drawn in no light".into());
+            }
         }
         if self.shading.is_some() && self.opacity.is_some() {
             out.push("shading and opacity: a see-through material is drawn as any other".into());
