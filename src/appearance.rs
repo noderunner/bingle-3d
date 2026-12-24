@@ -439,7 +439,9 @@ use crate::net::api::SeatDef;
 /// - 87: areas with heights on a board where some ice over or burn away, and a height for one that not
 ///   every game of the look has (2026-12-24): a client that reads only 86 would refuse the first, and
 ///   stand a block where the second is not.
-pub const FORMAT: u32 = 87;
+/// - 88: a material's `space`, and a picture board's `under` and `[board.areas.links]` (2026-12-24): a
+///   client that reads only 87 would refuse the keys.
+pub const FORMAT: u32 = 88;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -4591,6 +4593,12 @@ pub struct AreasLook {
     /// Areas that stand higher than the picture lies (`relief.rs`, format 86): each a block cut out
     /// of it, and what stands there on that; its ice or its pit in the block's top (format 87).
     pub relief: Option<AreaRelief>,
+    /// (format 88) What is seen between the areas in place of the picture, a material of this file's,
+    /// where every one of them stands higher than the picture: outer space, say (`space.rs`), that they
+    /// are adrift in.
+    pub under: Option<String>,
+    /// (format 88) Areas that touch though they lie apart, joined by wormholes (`wormholes.rs`).
+    pub links: Option<AreaLinks>,
 }
 
 impl AreasLook {
@@ -4632,6 +4640,32 @@ pub struct AreaRelief {
     #[serde(default)]
     pub others: BTreeMap<String, String>,
 }
+
+/// Areas of a picture board that touch though they lie apart, as at two edges of a map that goes round
+/// (`AreasLook::links`): between each two a wormhole, a throat of light with a mouth on each.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AreaLinks {
+    /// How wide a mouth is and how wide the throat between, their radius in the canvas's units: the
+    /// mouth's within [`MOUTHS`] metres as the picture lies, the throat narrower.
+    pub mouth: f32,
+    pub neck: f32,
+    /// The colors of the light that streams through, one each way, sRGB.
+    pub colors: [[f32; 3]; 2],
+    pub between: Vec<AreaLink>,
+}
+
+/// One of them: the two areas, and where in each its mouth lies, in the canvas's units.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AreaLink {
+    pub areas: [String; 2],
+    pub at: [[f32; 2]; 2],
+}
+
+/// How wide a wormhole's mouth may be, its radius in metres (`AreaLinks::mouth`): enough to be seen for
+/// what it is, and not so much that it hides the area.
+pub const MOUTHS: std::ops::RangeInclusive<f32> = 0.002..=0.02;
 
 /// The highest an area may stand over the picture, in metres.
 pub const RELIEF_MOST: f32 = 0.025;
@@ -5278,6 +5312,19 @@ fn areas_problems(board: &BoardLook, materials: &BTreeMap<String, MaterialSpec>)
     if let Some(relief) = &areas.relief {
         out.extend(relief_problems(relief, areas, materials));
     }
+    if let Some(name) = &areas.under {
+        if !materials.contains_key(name) {
+            out.push(format!("board: no material {name} under the areas"));
+        }
+        for id in areas.at.keys().filter(|id| areas.height(id) <= 0.0) {
+            out.push(format!(
+                "board: {name} under the areas would cover {id}, which has no height"
+            ));
+        }
+    }
+    if let Some(links) = &areas.links {
+        out.extend(links_problems(links, areas));
+    }
     let [wide, deep] = areas.size;
     let [across, down] = areas.canvas;
     let sized = AREA_SIZES.contains(&wide) && AREA_SIZES.contains(&deep);
@@ -5372,6 +5419,43 @@ fn ice_problems(ice: &AreaIce, areas: &AreasLook) -> Vec<String> {
             out.push(format!(
                 "board: ice's rim above nothing and at most {RIM_MOST} metres as the picture lies"
             ));
+        }
+    }
+    out
+}
+
+/// What is wrong with the wormholes between a picture board's areas: how wide they are, and for each two
+/// areas there are, its mouths on them.
+fn links_problems(links: &AreaLinks, areas: &AreasLook) -> Vec<String> {
+    let mut out = Vec::new();
+    let scale = areas.size[0] / areas.canvas[0];
+    if !MOUTHS.contains(&(links.mouth * scale)) || !(links.neck > 0.0 && links.neck < links.mouth) {
+        out.push(format!(
+            "board: links with mouths from {} to {} metres in radius as the picture lies, and a \
+             narrower neck",
+            MOUTHS.start(),
+            MOUTHS.end()
+        ));
+    }
+    for link in &links.between {
+        let [a, b] = &link.areas;
+        if a == b {
+            out.push(format!("board: a link from {a} to itself"));
+        }
+        for (id, at) in link.areas.iter().zip(link.at) {
+            let Some(area) = areas.at.get(id) else {
+                out.push(format!("board: a link to {id}, which has no area"));
+                continue;
+            };
+            let polygons: Vec<Vec<Vec2>> = (area.outline.iter())
+                .map(|p| p.iter().map(|c| Vec2::from_array(*c)).collect())
+                .collect();
+            let at = Vec2::from_array(at);
+            if !crate::areas::holds(&polygons, at)
+                || crate::areas::room(&polygons, at) < links.mouth
+            {
+                out.push(format!("board: a link's mouth is not wholly on {id}"));
+            }
         }
     }
     out
@@ -6754,6 +6838,86 @@ mod tests {
         }
         // A key it has not is refused, as anywhere in the file.
         assert!(burnt("badge = \"burnt\"\ncolor = \"red\"").is_err());
+    }
+
+    /// The made-up board with every area at a height, and more said of them.
+    fn adrift(said: &str, heights: &str) -> Result<Appearance, String> {
+        let text = crate::areas::MADE_UP.replace(
+            "[board.areas.at.hook]",
+            &format!(
+                "{said}\n\n[board.areas.relief]\nsides = \"slate\"\nheights = {{ {heights} }}\n\n\
+                 [board.areas.at.hook]"
+            ),
+        );
+        Appearance::parse(&format!("{text}\n[materials.sky]\n[materials.sky.space]\n"))
+    }
+
+    #[test]
+    fn a_picture_boards_areas_may_be_adrift_in_a_material_where_all_have_a_height() {
+        const ALL: &str = "hook = 0.01, isles = 0.006, nowhere = 0.01";
+        let look = adrift("under = \"sky\"", ALL).unwrap();
+        assert!(look.problems().is_empty(), "{:?}", look.problems());
+        let areas = look.board.areas().unwrap();
+        assert_eq!(areas.under.as_deref(), Some("sky"));
+        assert!(look.materials["sky"].space.is_some());
+        assert_eq!(
+            adrift("under = \"void\"", ALL).unwrap().problems(),
+            ["board: no material void under the areas"]
+        );
+        // It lies over the picture, so one as low as that would never be seen.
+        assert_eq!(
+            adrift("under = \"sky\"", "hook = 0.01, nowhere = 0.01")
+                .unwrap()
+                .problems(),
+            ["board: sky under the areas would cover isles, which has no height"]
+        );
+    }
+
+    #[test]
+    fn a_picture_boards_areas_that_lie_apart_may_be_linked() {
+        const ALL: &str = "hook = 0.01, isles = 0.006, nowhere = 0.01";
+        let linked = |mouth: f32, neck: f32, between: &str| {
+            adrift(
+                &format!(
+                    "[board.areas.links]\nmouth = {mouth}\nneck = {neck}\n\
+                     colors = [[0, 0.5, 1], [1, 0, 1]]\nbetween = [{between}]"
+                ),
+                ALL,
+            )
+        };
+        let good = "{ areas = [\"hook\", \"isles\"], at = [[1, 1], [6.5, 1]] }";
+        let look = linked(0.05, 0.02, good).unwrap();
+        assert!(look.problems().is_empty(), "{:?}", look.problems());
+        let links = look.board.areas().unwrap().links.clone().unwrap();
+        assert_eq!(links.between[0].areas, ["hook", "isles"]);
+        assert_eq!(links.between[0].at, [[1.0, 1.0], [6.5, 1.0]]);
+        // A mouth is as wide as can be seen and hides no area, and its neck is narrower.
+        for (mouth, neck) in [(0.01, 0.005), (0.3, 0.1), (0.05, 0.05), (0.05, 0.0)] {
+            let problems = linked(mouth, neck, good).unwrap().problems();
+            assert_eq!(problems.len(), 1, "{mouth} and {neck}: {problems:?}");
+            assert!(problems[0].starts_with("board: links with mouths from 0.002 to 0.02 metres"));
+        }
+        for (between, wrong) in [
+            (
+                "{ areas = [\"hook\", \"hook\"], at = [[1, 1], [3, 1]] }",
+                "board: a link from hook to itself",
+            ),
+            (
+                "{ areas = [\"hook\", \"moat\"], at = [[1, 1], [3, 1]] }",
+                "board: a link to moat, which has no area",
+            ),
+            // Beside the area, and over its edge.
+            (
+                "{ areas = [\"hook\", \"isles\"], at = [[3, 3], [6.5, 1]] }",
+                "board: a link's mouth is not wholly on hook",
+            ),
+            (
+                "{ areas = [\"hook\", \"isles\"], at = [[1, 1], [5.02, 1]] }",
+                "board: a link's mouth is not wholly on isles",
+            ),
+        ] {
+            assert_eq!(linked(0.05, 0.02, between).unwrap().problems(), [wrong]);
+        }
     }
 
     #[test]

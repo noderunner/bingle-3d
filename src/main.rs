@@ -137,6 +137,7 @@ mod sitters;
 mod slab;
 mod slates;
 mod sounds;
+mod space;
 mod spread;
 mod stages;
 mod status_board;
@@ -172,6 +173,7 @@ mod wheels;
 mod wood_choice;
 mod words_card;
 mod world_panel;
+mod wormholes;
 
 // Tests of this repository's files and scripts. In here rather than in `tests/`: a test there
 // is a program of its own, and for its sake `cargo test` builds the client itself too.
@@ -495,6 +497,8 @@ fn main() -> AppExit {
                     pools::PoolsPlugin,
                     ice::IcePlugin,
                     pit::PitPlugin,
+                    space::SpacePlugin,
+                    wormholes::WormholesPlugin,
                 ),
                 rig::RigPlugin,
                 (

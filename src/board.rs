@@ -88,6 +88,7 @@ use crate::tints::{self, Tinted};
 use crate::toon::Toons;
 use crate::trays;
 use crate::warm::{self, Warm};
+use crate::wormholes::Wormhole;
 
 pub struct BoardPlugin;
 
@@ -4678,6 +4679,49 @@ fn raise_areas(
     }
 }
 
+/// A wormhole for each two areas the look says touch though they lie apart (`wormholes.rs`), its mouths
+/// over all that is printed on them, `base` being where the picture lies. None to one the game has no
+/// position for.
+fn join_areas(
+    commands: &mut Commands,
+    tools: &mut Tools,
+    root: Entity,
+    areas: &AreasLook,
+    layout: &Layout,
+    base: f32,
+) {
+    let Some(links) = &areas.links else {
+        return;
+    };
+    let canvas = Canvas::of(areas);
+    let scale = canvas.size.x / canvas.units.x;
+    let over = PICTURE_LIFT + LAYER_LIFT * (areas.layers.len() + 1) as f32;
+    for link in &links.between {
+        if !link.areas.iter().all(|a| layout.centres.contains_key(a)) {
+            continue;
+        }
+        let end = |i: usize| {
+            let at = canvas.at(link.at[i]);
+            Vec3::new(at.x, base + areas.height(&link.areas[i]) + over, at.y)
+        };
+        let hole = Wormhole {
+            areas: link.areas.clone(),
+            ends: [end(0), end(1)],
+            mouth: links.mouth * scale,
+            neck: links.neck * scale,
+            colors: links.colors.map(|[r, g, b]| Color::srgb(r, g, b)),
+        };
+        commands.spawn((
+            Name::new(format!("Link {} to {}", link.areas[0], link.areas[1])),
+            Mesh3d(tools.meshes.add(hole.mesh())),
+            hole,
+            Transform::default(),
+            Visibility::default(),
+            ChildOf(root),
+        ));
+    }
+}
+
 fn build_board(
     commands: &mut Commands,
     tools: &mut Tools,
@@ -5061,6 +5105,27 @@ fn build_board(
                     ChildOf(root),
                 ));
             }
+            // What is seen between them, over all that is printed there.
+            if let Some(spec) = (areas.under.as_ref())
+                .and_then(|name| tools.look?.materials.get(name))
+                .cloned()
+            {
+                let material = tools.material(&spec);
+                let over = PICTURE_LIFT + LAYER_LIFT * (areas.layers.len() + 1) as f32;
+                commands.spawn((
+                    Name::new("Under the areas"),
+                    Mesh3d(
+                        tools
+                            .meshes
+                            .add(areas::picture(&canvas, BOARD_HEIGHT - sunk + over)),
+                    ),
+                    MeshMaterial3d(material),
+                    NotShadowCaster,
+                    Pickable::IGNORE,
+                    ChildOf(root),
+                ));
+            }
+            join_areas(commands, tools, root, areas, layout, BOARD_HEIGHT - sunk);
             // Those that stand higher, each a block cut out of the picture (`relief.rs`).
             raise_areas(commands, tools, root, areas, layout, BOARD_HEIGHT - sunk);
             // Each position's area a click lands on anywhere inside its outline, and nowhere
@@ -14417,6 +14482,106 @@ wood = "contrast"
             map.world_mut().resource_mut::<WatchStatus>().table = None;
             map.update();
             assert!(pits(&mut map).is_empty() && lamps(&mut map).is_empty());
+        }
+
+        /// Areas adrift: a sheet over the picture that no click lands on, and a wormhole between two
+        /// that lie apart, from the top of the one to the top of the other, that closes while either is
+        /// burnt away. None to an area the game has no position for.
+        #[test]
+        fn areas_adrift_are_joined_by_wormholes_that_close_as_one_burns_away() {
+            use crate::wormholes::{self, WormholeMaterial};
+            const HIGH: [f32; 2] = [0.012, 0.006];
+            let mut map = app();
+            crate::pit::draw_in_test(&mut map);
+            wormholes::draw_in_test(&mut map);
+            map.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+                std::time::Duration::from_millis(100),
+            ));
+            let text = areas::MADE_UP.replace(
+                "[board.areas.at.hook]",
+                &format!(
+                    "under = \"sky\"\n\n[board.areas.relief]\nsides = \"slate\"\n\
+                     heights = {{ hook = {}, isles = {}, nowhere = 0.01 }}\n\n\
+                     [board.areas.pit]\nbadge = \"burnt\"\n\n\
+                     [board.areas.links]\nmouth = 0.05\nneck = 0.02\n\
+                     colors = [[0, 0.5, 1], [1, 0, 1]]\n\
+                     between = [{{ areas = [\"hook\", \"isles\"], at = [[1, 1], [6.5, 1]] }}, \
+                     {{ areas = [\"hook\", \"nowhere\"], at = [[1, 3], [1, 7]] }}]\n\n\
+                     [board.areas.at.hook]",
+                    HIGH[0], HIGH[1]
+                ),
+            );
+            let look =
+                Appearance::parse(&format!("{text}\n[materials.sky]\n[materials.sky.space]\n"))
+                    .unwrap();
+            assert!(look.problems().is_empty(), "{:?}", look.problems());
+            map.insert_resource(Appearances(vec![look]));
+            map.world_mut().resource_mut::<WatchStatus>().table =
+                Some(map_table(&["hook", "isles"], &[]));
+            map.update();
+            map.update();
+            let mut sheets = map.world_mut().query::<(&Name, &Pickable)>();
+            let sheet: Vec<Pickable> = (sheets.iter(map.world()))
+                .filter(|(name, _)| name.as_str() == "Under the areas")
+                .map(|(_, pick)| *pick)
+                .collect();
+            assert_eq!(sheet, [Pickable::IGNORE]);
+            // The picture itself is still there for what is cut out of it.
+            assert_eq!(named(&mut map, "Picture").len(), 1);
+            let holes = |app: &mut App| {
+                let mut q =
+                    app.world_mut()
+                        .query::<(&Wormhole, &MeshMaterial3d<WormholeMaterial>, &Pickable)>();
+                let materials = app.world().resource::<Assets<WormholeMaterial>>();
+                q.iter(app.world())
+                    .map(|(hole, material, pick)| {
+                        assert_eq!(*pick, Pickable::IGNORE);
+                        let open = wormholes::openness(materials.get(&material.0).unwrap());
+                        (hole.clone(), open)
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let found = holes(&mut map);
+            let [(hole, open)] = &found[..] else {
+                panic!("{found:?}")
+            };
+            assert_eq!(
+                (&hole.areas, *open),
+                (&["hook".into(), "isles".into()], 1.0)
+            );
+            for (end, (at, high)) in
+                (hole.ends.iter()).zip([(on_map(1.0, 1.0), HIGH[0]), (on_map(6.5, 1.0), HIGH[1])])
+            {
+                assert!(end.xz().distance(at) < 1e-5, "{end}");
+                let over = end.y - BOARD_HEIGHT - high;
+                assert!(over > 0.0 && over < 0.001, "{over} over its area");
+            }
+            assert!((hole.mouth - 0.005).abs() < 1e-7 && (hole.neck - 0.002).abs() < 1e-7);
+            // One of its areas burns away: it closes, and opens again where that is taken back.
+            let burn = |app: &mut App, list: serde_json::Value, seq: u64| {
+                let mut status = app.world_mut().resource_mut::<WatchStatus>();
+                let table = status.table.as_mut().unwrap();
+                table.state.state.ext = serde_json::json!({"view": {"badges": list}});
+                table.played = Some((seq, default()));
+            };
+            let wait = |app: &mut App| {
+                for _ in 0..40 {
+                    app.update();
+                    let open = holes(app)[0].1;
+                    if open == 0.0 || open == 1.0 {
+                        return open;
+                    }
+                }
+                panic!("it neither closed nor opened")
+            };
+            burn(&mut map, serde_json::json!({"isles": ["burnt"]}), 2);
+            map.update();
+            map.update();
+            assert_eq!(wait(&mut map), 0.0);
+            burn(&mut map, serde_json::json!({}), 3);
+            map.update();
+            map.update();
+            assert_eq!(wait(&mut map), 1.0);
         }
 
         #[test]

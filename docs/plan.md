@@ -4003,6 +4003,25 @@ lands in a few steps, to look at and to tell apart.
 - **An area that not every game of the look has** may be given a height: without its position the picture
   lies there as it is. It is for an area with a plate of its own, laid over the corner of higher ones.
 
+### A map adrift in space (2026-12-24)
+
+Asked for by the maintainer. A map may be pieces of a world that lie in the dark between the stars, which
+its picture had painted, with arrows for the areas that touch over the map's edges. Look format 88.
+
+- **What is seen between the areas may be a material** (`[board.areas] under`) in place of the picture,
+  where every one of them has a height: one that has none would lie under it, and is a problem.
+- **Outer space is a material** (`space`, `space.rs`): clouds of two colors that turn over slowly, stars
+  that twinkle at three depths, a shooting star every few seconds, and worlds the look hangs there, each
+  lit from one side with its air along its rim. All of it lies as far under the board as it looks: it
+  moves against the areas as the camera does, and in a headset it is deep.
+- **Areas that touch though they lie apart are joined by wormholes** (`[board.areas.links]`,
+  `wormholes.rs`): a throat of light arched from the one to the other, wide at its mouths, with two
+  streams of light in it, one each way. The look says which areas and where each mouth lies, and a mouth
+  must lie wholly on its area.
+- **One closes when an area it joins burns away**, and opens again where that is taken back.
+- It costs the graphics card about nothing: at 1920 by 1080 the opaque pass of such a map took 0.59 ms with
+  the sky and 0.67 with the picture, and the see-through one 0.42 with fourteen wormholes and 0.40 without.
+
 ### A turn ended by a tile of its own (2026-12-23)
 
 Asked for by the maintainer: *Submit* and *End Turn* in place of the one seal, so that a seat may go
@@ -4600,3 +4619,10 @@ Proposed 2026-12-20, for the maintainer to settle (issue #132, and a build after
     by, and the depth buffer hides a slice by what stands before it, for each eye. A figure was made small
     for its stage rather than the stage left to stand over the areas beside it, and grows when it is alone.
     With no scene over the whole board, a map in relief need not sink for one any more.
+
+37. **The space under a map is a window, not a room** (`space.rs`, 2026-12-24): one sheet at the picture's
+    height whose shader follows each line of sight on into the dark. Models of worlds under the board would
+    want a hole through the table and light of their own, and be drawn twice in a headset for what is seen
+    through a few gaps. It is laid over the picture rather than in place of it, as the blocks and a breach
+    are cut out of that. The worlds are the look's to say, by where they lie on the board, as only the look
+    knows where its gaps are.
