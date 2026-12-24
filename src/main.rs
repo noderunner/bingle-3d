@@ -136,6 +136,7 @@ mod stages;
 mod status_board;
 mod supply;
 mod table;
+mod tags;
 mod tallies;
 mod test_hand;
 mod textures;
@@ -460,7 +461,7 @@ fn main() -> AppExit {
                 highlight::HighlightPlugin,
                 arcs::ArcsPlugin,
                 (last_move::LastMovePlugin, travel::TravelPlugin),
-                counts::CountsPlugin,
+                (counts::CountsPlugin, tags::TagsPlugin),
                 (
                     portal::PortalPlugin,
                     sea::SeaPlugin,

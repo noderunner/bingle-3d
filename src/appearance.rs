@@ -73,8 +73,9 @@
 //!   `clips`' `arrives` as a move puts it there and `taken` as one takes it off, and may have a
 //!   sound for each (`sounds`, `{ arrives, taken }`). One that `covers` another badge goes
 //!   over that one's piece, where there is one, and only there; one with a place of its own on
-//!   a position's picture (`at`) lies there, and not among the pieces; one `heralded` is told on
-//!   a banner and followed by the camera as a move puts it there, whoever plays it;
+//!   a position's picture (`at`) lies there, and not among the pieces; one with a few figures for a
+//!   position (`labels`) has them floating before its foot; one `heralded` is told on a banner and
+//!   followed by the camera as a move puts it there, whoever plays it;
 //! - `supply`: how what each seat has left to place lies beside the board (`lie`: on its
 //!   `edge`, the default for a flat piece, or `flat`, its face up to be seen), and, for a game
 //!   whose view counts it rather than its reserves, the view's `counter` and the choice that
@@ -423,7 +424,8 @@ use crate::net::api::SeatDef;
 ///   only 78 would refuse the keys.
 /// - 80: a picture board's `pieces`, its layer of them (2026-12-23): a client that reads only 79
 ///   would refuse the key.
-pub const FORMAT: u32 = 80;
+/// - 81: a badge's `labels` (2026-12-23): a client that reads only 80 would refuse the key.
+pub const FORMAT: u32 = 81;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -3430,6 +3432,10 @@ pub struct BadgeLook {
     /// size, taking no room of the position's pieces.
     #[serde(default)]
     pub at: BTreeMap<String, [f32; 2]>,
+    /// What is written before its piece's foot, small, by the position's id (format 81): a few
+    /// figures, small letters and dashes, such as what a die must show to mean it (`tags.rs`).
+    #[serde(default)]
+    pub labels: BTreeMap<String, String>,
     /// A move that puts this badge on the board is told on a banner and followed by the camera
     /// whoever plays it, the player's own too (format 62): what the rules do to the board then
     /// is more than the piece they clicked.
@@ -5753,6 +5759,12 @@ impl Appearance {
                          with room for it"
                     ));
                 }
+            }
+            for (cell, says) in badge.labels.iter().filter(|(_, s)| !crate::tags::sound(s)) {
+                out.push(format!(
+                    "badge {key}: the label of {cell} is not a few figures, small letters and \
+                     dashes: {says}"
+                ));
             }
             for file in badge.sounds.files().filter(|f| !assets::exists(f)) {
                 out.push(format!("badge {key}: no sound {file}"));
@@ -8430,6 +8442,17 @@ mod tests {
             assert_eq!(problems.len(), 1, "{problems:?}");
             assert!(problems[0].contains("which is no area of the picture's"));
         }
+        // It may be numbered, by position: what the client can write.
+        let numbered = |says: &str| {
+            Appearance::parse(&format!(
+                "games = [\"g\"]\n[pieces.tower]\nmodel = \"models/chess/rook.glb\"\n\
+                 [badges.tower-red]\npiece = \"tower\"\nlabels = {{ hook = \"{says}\" }}"
+            ))
+            .unwrap()
+        };
+        assert_eq!(numbered("1-2").badges["tower-red"].labels["hook"], "1-2");
+        assert!(numbered("1-2").problems().is_empty());
+        assert_eq!(numbered("one or two").problems().len(), 1);
         // It may carry a piece of its position: the kind the view names, of a color.
         let carries = Appearance::parse(
             "games = [\"g\"]\n[pieces.tower]\nmodel = \"models/chess/rook.glb\"\n\

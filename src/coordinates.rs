@@ -220,6 +220,39 @@ pub fn words(text: &str) -> (Vec<(usize, f32)>, f32) {
     (out, width)
 }
 
+/// A dash between two figures, which the atlas lacks, and how wide one is, in cells.
+pub const DASH: char = '-';
+pub const DASH_WIDE: f32 = 0.13;
+/// Between two figures of a range, or a figure and its dash, in cells: room for a line round each.
+const RANGE_GAP: f32 = 0.05;
+
+/// A few figures and the dashes between them (`1-2`), set as words are, each as wide as its own
+/// ink: the glyphs, and the middles of the dashes, from the line's middle, in cells.
+pub fn range(text: &str) -> (Vec<(usize, f32)>, Vec<f32>) {
+    let (mut figures, mut dashes): (Vec<(usize, f32)>, Vec<f32>) = Default::default();
+    let mut width = 0.0;
+    for ch in text.chars() {
+        let known = glyph(ch);
+        let wide = match known {
+            Some(index) => WIDTHS[index],
+            None if ch == DASH => DASH_WIDE,
+            None => continue,
+        };
+        if width > 0.0 {
+            width += RANGE_GAP;
+        }
+        let at = width + wide / 2.0;
+        match known {
+            Some(index) => figures.push((index, at)),
+            None => dashes.push(at),
+        }
+        width += wide;
+    }
+    let all = figures.iter_mut().map(|(_, at)| at).chain(&mut dashes);
+    all.for_each(|at| *at -= width / 2.0);
+    (figures, dashes)
+}
+
 /// A line of words (`words`) as one mesh lying flat and reading from the player's side (its
 /// letters' tops away from them, towards -Z), centred on the origin, a glyph's cell one unit
 /// square: words engraved on something that lies on the table (`seat_boards.rs`), drawn with
@@ -236,7 +269,7 @@ pub fn lying(glyphs: &[(usize, f32)]) -> Mesh {
 
 /// These glyphs of the atlas, each a unit square with its middle at its offset along x, on
 /// one mesh that stands upright and faces +Z.
-fn set(glyphs: &[(usize, f32)]) -> Mesh {
+pub fn set(glyphs: &[(usize, f32)]) -> Mesh {
     let mut positions: Vec<[f32; 3]> = Vec::new();
     let mut uvs: Vec<[f32; 2]> = Vec::new();
     let mut indices: Vec<u32> = Vec::new();
@@ -290,10 +323,16 @@ pub const RIM: f32 = 0.055;
 
 /// The atlas's glyphs again, each grown by `RIM` all round, white: drawn in any paint under
 /// a glyph's cut (the same mesh, the same texture coordinates), it is a line of that paint
-/// round the cut (`rim`). Made from the atlas's own cover, so it follows whatever the
-/// pipeline cuts, with its smaller levels (`textures::mip_chain`). None where the atlas is
-/// not there to read.
+/// round the cut (`rim`).
 pub fn rim_image() -> Option<Image> {
+    cover_image(RIM)
+}
+
+/// The atlas's glyphs again, white, each grown by `by` cells all round (as they are, by none), to
+/// be drawn in any paint. Made from the atlas's own cover, so it follows whatever the pipeline
+/// cuts, with its smaller levels (`textures::mip_chain`). None where the atlas is not there to
+/// read.
+pub fn cover_image(by: f32) -> Option<Image> {
     use bevy::asset::RenderAssetUsages;
     use bevy::image::{
         CompressedImageFormats, ImageFilterMode, ImageSampler, ImageSamplerDescriptor, ImageType,
@@ -323,7 +362,7 @@ pub fn rim_image() -> Option<Image> {
         .iter()
         .map(|p| p[3])
         .collect();
-    let reach = (RIM * width as f32 / COLUMNS as f32).round() as usize;
+    let reach = (by * width as f32 / COLUMNS as f32).round() as usize;
     let rgba: Vec<u8> = grown(&cover, width, height, reach)
         .into_iter()
         .flat_map(|cover| [255, 255, 255, cover])
@@ -505,6 +544,26 @@ mod tests {
             }
         }
         out
+    }
+
+    #[test]
+    fn a_range_is_its_figures_with_a_dash_between_centred_and_none_touching() {
+        let (figures, dashes) = range("1-2");
+        let [(one, a), (two, b)] = figures[..] else {
+            panic!("{figures:?}");
+        };
+        assert_eq!((one, two), (1, 2));
+        let [dash] = dashes[..] else {
+            panic!("{dashes:?}");
+        };
+        let clear = |left: f32, wide: f32, right: f32, next: f32| {
+            assert!(right - left > (wide + next) / 2.0 + 0.04, "{left} {right}");
+        };
+        clear(a, WIDTHS[1], dash, DASH_WIDE);
+        clear(dash, DASH_WIDE, b, WIDTHS[2]);
+        // As far to its left as to its right.
+        assert!((a - WIDTHS[1] / 2.0 + b + WIDTHS[2] / 2.0).abs() < 1e-6);
+        assert_eq!(range("4"), (vec![(4, 0.0)], vec![]));
     }
 
     #[test]

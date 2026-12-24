@@ -863,6 +863,11 @@ A game's own rules and its players' words keep their terms.
   (`coordinates::upright`), kept over it wherever it is carried, turned to the camera that
   draws it (by render layer; a headset's eye first), unlit, never picked. It knows nothing
   of boards.
+- `src/tags.rs`: a few figures floating before the foot of something (`Tagged`, which the board puts on
+  a badge's piece whose look has `labels` for the position, format 81: `Kit::tagged`): pale with a dark
+  line round them, on the side of whoever looks (`towards`), turned to them and never picked. It knows
+  nothing of boards. A dash, which the glyph atlas lacks, is a bar of its own (`coordinates::range`
+  sets the line). `sound`, `towards` and `range` have no Bevy systems in them.
 - `src/seat_boards.rs`: a board of words lying before each seat (a player board), for a game
   whose look has `[seat_boards]`: a band in the seat's paint, the seat's label (the server's)
   and the look's own lines, engraved (`coordinates::words`, `lying`). Where they lie
