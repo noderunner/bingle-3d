@@ -268,7 +268,7 @@ fn halved(polygon: &[Vec2], at: Vec2, off: Vec2) -> Vec<Vec2> {
 }
 
 /// The part of a convex polygon within a box.
-fn within(polygon: &[Vec2], room: Rect) -> Vec<Vec2> {
+pub fn within(polygon: &[Vec2], room: Rect) -> Vec<Vec2> {
     let mut out = polygon.to_vec();
     for (at, off) in [
         (room.min, Vec2::NEG_X),
@@ -297,12 +297,25 @@ fn measured(polygon: &[Vec2]) -> (f32, Vec2) {
 }
 
 /// The ground that is broken for a piece that reaches so far, from where it comes up: round, but no
-/// farther than the board's picture goes (`room`), if it has one.
-pub fn ground(reach: f32, room: Option<Rect>) -> Vec<Vec2> {
-    let round: Vec<Vec2> = (0..28)
+/// farther than the board's picture goes (`room`), if it has one; nor, where areas stand at heights of
+/// their own (`relief.rs`), than the `edge` of the one it comes up in.
+pub fn ground(reach: f32, room: Option<Rect>, edge: &[Vec<Vec2>]) -> Vec<Vec2> {
+    let mut ground: Vec<Vec2> = (0..28)
         .map(|i| Vec2::from_angle(TAU * i as f32 / 28.0) * reach * GROUND)
         .collect();
-    room.map_or(round.clone(), |room| within(&round, room))
+    // Cut off square to the nearest there is of each side: all of that side is then beyond the cut, and
+    // what is left has no dent in it.
+    for polygon in edge {
+        for (i, a) in polygon.iter().enumerate() {
+            let side = polygon[(i + 1) % polygon.len()] - *a;
+            let along = (-a.dot(side) / side.length_squared().max(1e-12)).clamp(0.0, 1.0);
+            let nearest = *a + side * along;
+            if nearest.length() < reach * GROUND {
+                ground = halved(&ground, nearest, nearest);
+            }
+        }
+    }
+    room.map_or(ground.clone(), |room| within(&ground, room))
 }
 
 /// That ground cut into plates: what is nearest each of a spiral of points, closer together the nearer
@@ -595,13 +608,14 @@ pub struct Printed {
 }
 
 /// Beside a scene's `Rising`: the stage it is of, after which the table goes on as the piece bursts out;
-/// where what was built there stands, for its wreck to be drawn in its place; and how far the board's
-/// picture goes.
+/// where what was built there stands, for its wreck to be drawn in its place; how far the board's
+/// picture goes; and the edge of the area it is in, where that stands at a height of its own.
 #[derive(Component, Debug, Clone, PartialEq)]
 pub struct Struck {
     pub tick: Tick,
     pub built: Option<Transform>,
     pub room: Option<Rect>,
+    pub edge: Vec<Vec<Vec2>>,
 }
 
 /// The piece that bursts out in that scene, unseen until it does.
@@ -631,10 +645,10 @@ pub struct Swallowed {
     pub own: f32,
 }
 
-/// How far a piece resting on trembling ground has been moved off where it is, put back before
-/// anything else looks at it.
+/// How far something resting on ground that moves (trembling here, or sinking under a scene:
+/// `relief.rs`) has been moved off where it is, put back before anything else looks at it.
 #[derive(Component, Debug, Clone, Copy, PartialEq)]
-struct Shaken(f32);
+pub struct Shaken(pub f32);
 
 /// Whether the table is to go on to the stage after `tick`, or to wait: none where no scene is of it that
 /// destroys something. Any other is seen to its end first, as a piece awakening is.
@@ -759,7 +773,7 @@ fn throw_up(
 
 /// Has what rests on the ground near a breach tremble and rise with it.
 #[allow(clippy::type_complexity)]
-fn shake(
+pub fn shake(
     mut commands: Commands,
     scenes: Query<(&Rising, &Transform), With<Struck>>,
     mut pieces: Query<
@@ -899,7 +913,10 @@ fn gather(
         let room = struck
             .room
             .map(|r| Rect::from_corners(r.min - middle, r.max - middle));
-        let ground = ground(reach, room);
+        let edge: Vec<Vec<Vec2>> = (struck.edge.iter())
+            .map(|polygon| polygon.iter().map(|p| (*p - middle) * 0.96).collect())
+            .collect();
+        let ground = ground(reach, room, &edge);
         let paint = |c: Option<[f32; 3]>, or: [f32; 3]| linear(c.unwrap_or(or)).extend(0.0);
         let breach = Breach {
             size: Vec4::new(reach, tall, reach * TORN, reach * GROUND),
@@ -1122,7 +1139,7 @@ mod tests {
     }
 
     fn slabs() -> Vec<Plate> {
-        plates(&ground(REACH, None), REACH, TALL)
+        plates(&ground(REACH, None, &[]), REACH, TALL)
     }
 
     #[test]
@@ -1199,7 +1216,7 @@ mod tests {
             }
         }
         // A small one's: thrown no higher than it is tall, it is down as soon.
-        let small = plates(&ground(0.008, None), 0.008, 0.024);
+        let small = plates(&ground(0.008, None, &[]), 0.008, 0.024);
         let when = Act::Springs.times();
         for plate in small.iter().filter(|p| p.thrown.is_some()) {
             let lies = plate.placed(when, when.sinks, None).translation;
@@ -1216,7 +1233,7 @@ mod tests {
             Some(Rect::new(-0.2, -0.01, 0.2, 0.2)),
             Some(Rect::new(-0.02, -0.2, 0.2, 0.03)),
         ] {
-            let ground = ground(REACH, room);
+            let ground = ground(REACH, room, &[]);
             let plates = plates(&ground, REACH, TALL);
             assert!((20..90).contains(&plates.len()), "{}", plates.len());
             let all: f32 = plates.iter().map(|p| area(&p.corners)).sum();
@@ -1230,6 +1247,37 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Where areas stand at heights of their own, none of the ground broken is beyond the edge of the one
+    /// it is in, and what is broken has no dent in it (`halved` cuts plates out of it).
+    #[test]
+    fn the_ground_broken_keeps_inside_an_area_with_an_edge() {
+        let hook: Vec<Vec2> = [(-1, -1), (4, -1), (4, 1), (1, 1), (1, 4), (-1, 4)]
+            .map(|(x, y)| Vec2::new(x as f32, y as f32) * 0.012)
+            .to_vec();
+        for edge in [hook.clone(), hook.into_iter().rev().collect()] {
+            let edge = [edge];
+            let ground = ground(REACH, None, &edge);
+            assert!(measured(&ground).0 / 2.0 > 0.0004);
+            let n = ground.len();
+            for (i, p) in ground.iter().enumerate() {
+                assert!(crate::areas::holds(&edge, *p * 0.999), "{p}");
+                let (a, b) = (ground[(i + 1) % n] - *p, ground[(i + 2) % n] - *p);
+                assert!(a.perp_dot(b) >= -1e-9);
+            }
+        }
+        // One with room for all of it is as without an edge.
+        let far = [
+            Vec2::NEG_ONE,
+            Vec2::new(1.0, -1.0),
+            Vec2::ONE,
+            Vec2::new(-1.0, 1.0),
+        ];
+        assert_eq!(
+            ground(REACH, None, &[far.to_vec()]),
+            ground(REACH, None, &[])
+        );
     }
 
     #[test]
@@ -1312,7 +1360,7 @@ mod tests {
             over: 0,
         };
         let picture = sheet(Vec2::new(-0.5, -0.5), Vec2::new(0.5, 0.5));
-        let ground = ground(REACH, None);
+        let ground = ground(REACH, None, &[]);
         for plate in slabs() {
             let top = plate.printed(&picture, from).unwrap();
             let Some(VertexAttributeValues::Float32x2(uvs)) = top.attribute(Mesh::ATTRIBUTE_UV_0)
@@ -1396,6 +1444,7 @@ mod tests {
                 tick,
                 built: None,
                 room: None,
+                edge: Vec::new(),
             };
             (rising, struck)
         };

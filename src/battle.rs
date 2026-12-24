@@ -59,7 +59,7 @@ use bevy::ui_widgets::{Activate, observe};
 use crate::appearance::{Appearances, BattleLook};
 use crate::banners::fight::{self, Fight, FightSide};
 use crate::banners::{BannersOn, ConfirmTurns, Makings, button_ok, pace_scale};
-use crate::board::{Footing, Layout, PieceAt};
+use crate::board::{Footing, Heights, Layout, PieceAt};
 use crate::browser::{self, colors};
 use crate::fonts::UiFonts;
 use crate::game_panel;
@@ -1303,7 +1303,7 @@ fn dice(
     followed: Res<Follow>,
     watching: Res<WatchStatus>,
     appearances: Res<Appearances>,
-    roots: Query<(Entity, &Footing)>,
+    roots: Query<(Entity, &Footing, &Heights)>,
     pieces: Query<(&Transform, &SimplifiedMesh, &ChildOf), With<PieceAt>>,
     (server, show): (Res<AssetServer>, Option<Res<Show>>),
     mut drawn: ResMut<Drawn>,
@@ -1311,13 +1311,15 @@ fn dice(
 ) {
     let board = roots.single().ok();
     let wanted = (|| {
-        let (root, footing) = board?;
+        let (root, footing, heights) = board?;
         let table = watching.table.as_ref()?;
         let cast = Cast::fought(&followed, table, &appearances)
             .or_else(|| Cast::staged(show.as_deref(), table, &appearances))?;
-        Some((root, footing, cast))
+        Some((root, footing, heights, cast))
     })();
-    let key = wanted.as_ref().map(|(root, _, cast)| (*root, cast.clone()));
+    let key = wanted
+        .as_ref()
+        .map(|(root, _, _, cast)| (*root, cast.clone()));
     if drawn.key == key {
         return;
     }
@@ -1345,7 +1347,8 @@ fn dice(
         commands.entity(thing).despawn();
     }
     drawn.key = key;
-    let (Some((root, footing, cast)), Some(table)) = (wanted, watching.table.as_ref()) else {
+    let (Some((root, footing, heights, cast)), Some(table)) = (wanted, watching.table.as_ref())
+    else {
         return;
     };
     let game_look = appearances.for_game(&table.info.id);
@@ -1366,7 +1369,9 @@ fn dice(
         .clamp(props::DIE_SIDE * 0.6, props::DIE_SIDE * 2.5)
         .max(far * 2.0 * DIE_AMONG);
     let scale = side_len / props::DIE_SIDE;
-    let rest_y = footing.surface + side_len / 2.0;
+    // On the highest of the places they are thrown for, where a picture's areas stand higher or lower.
+    let high = cast.at.iter().map(|id| heights.of(id)).fold(0.0, f32::max);
+    let rest_y = footing.surface + high + side_len / 2.0;
     let counts: Vec<usize> = cast.rows.iter().map(|(.., faces)| faces.len()).collect();
     // Ahead of what stands there: most of the way to the edge of the room a picture board's
     // area has round where its pieces stand, or most of a pitch on any other board.

@@ -110,6 +110,7 @@ mod rig;
 mod ray_pointer;
 mod reactions;
 mod refused_frames;
+mod relief;
 // Signing is the release tool's (`tools/release-sign` includes the file): the client only checks.
 mod captives;
 mod flame;
@@ -481,7 +482,11 @@ fn main() -> AppExit {
                     mire::MirePlugin,
                     masque::MasquePlugin,
                     abyss::AbyssPlugin,
-                    (breach::BreachPlugin, breach::BreachSystems),
+                    (
+                        breach::BreachPlugin,
+                        breach::BreachSystems,
+                        relief::ReliefPlugin,
+                    ),
                     (daze::DazePlugin, verdict::VerdictPlugin),
                 ),
                 (

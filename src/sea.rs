@@ -482,8 +482,13 @@ impl Rising {
     }
 
     fn over(&self) -> bool {
+        self.secs >= self.ends()
+    }
+
+    /// When nothing of it is left: at its end, or soon after it is cut short.
+    pub fn ends(&self) -> f32 {
         let length = self.element.passes().2;
-        self.secs >= self.cut.map_or(length, |cut| (cut + CUT).min(length))
+        self.cut.map_or(length, |cut| (cut + CUT).min(length))
     }
 }
 

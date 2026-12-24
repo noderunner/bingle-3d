@@ -49,7 +49,7 @@ use bevy::prelude::*;
 
 use crate::action_panel::PanelAim;
 use crate::appearance::{
-    self, Appearance, Appearances, CardFrame, Mark, PieceLook, PlayOn, Stands,
+    self, Appearance, Appearances, AreasLook, CardFrame, Mark, PieceLook, PlayOn, Stands,
 };
 use crate::areas::{self, Canvas};
 use crate::assets;
@@ -74,6 +74,7 @@ use crate::play::{
 };
 use crate::portal::{self, Passage, Portal};
 use crate::props;
+use crate::relief;
 use crate::rig::{self, Rigs};
 use crate::seating::Seating;
 use crate::shifts;
@@ -888,10 +889,29 @@ impl PieceAt {
 /// the height pieces stand on, how tall the tallest kind of them is, and the distance between
 /// neighbouring positions. On the board's root, whose space the layout's centres are in.
 #[derive(Component, Debug, Clone, Copy, PartialEq)]
+#[require(Heights)]
 pub struct Footing {
     pub surface: f32,
     pub tallest: f32,
     pub pitch: f32,
+}
+
+/// How much higher than that its pieces stand at some positions, on the table: on a picture's areas that
+/// have a height of their own (`relief.rs`). None on most boards.
+#[derive(Component, Debug, Clone, Default, PartialEq)]
+pub struct Heights(HashMap<String, f32>);
+
+impl Heights {
+    pub fn of(&self, cell: &str) -> f32 {
+        self.0.get(cell).copied().unwrap_or(0.0)
+    }
+}
+
+#[cfg(test)]
+impl From<HashMap<String, f32>> for Heights {
+    fn from(of: HashMap<String, f32>) -> Self {
+        Heights(of)
+    }
 }
 
 /// A position of the board, which is lit while a click on it would be taken (`highlight::Lit`:
@@ -1155,6 +1175,8 @@ struct Kit {
     /// How much higher than `surface` a position's pieces stand, at the full pitch, where they
     /// do: one beside a picture that lies sunk below the board's top (`AreasLook::sunk`).
     raised: HashMap<String, f32>,
+    /// The outlines of those of a picture's areas that stand higher than it, on the table.
+    edges: HashMap<String, Vec<Vec<Vec2>>>,
     /// The kind of piece what a move aims is shown as, if the game's look says.
     aimed: Option<String>,
     /// The actions whose selections' positions are always lit, where the game's look says
@@ -1543,7 +1565,7 @@ impl Places<'_, '_> {
     pub fn position(&self, id: &str) -> Option<(Vec3, f32)> {
         let (_, kit, footing, root) = self.roots.single().ok()?;
         let centre = kit.layout.centres.get(id)?;
-        let at = root.transform_point(centre.with_y(footing.surface));
+        let at = root.transform_point(centre.with_y(footing.surface + kit.raised(id) * kit.scale));
         Some((at, footing.pitch * root.scale().y))
     }
 
@@ -1812,6 +1834,20 @@ impl Kit {
     /// How much higher than the surface a position's pieces stand, at the full pitch.
     fn raised(&self, cell: &str) -> f32 {
         self.raised.get(cell).copied().unwrap_or(0.0)
+    }
+
+    /// How much higher than the rest its positions are, on the table (`Heights`).
+    fn heights(&self) -> Heights {
+        let on_table = self
+            .raised
+            .iter()
+            .map(|(id, up)| (id.clone(), up * self.scale));
+        Heights(on_table.collect())
+    }
+
+    /// How high the ground is at a position, on the table.
+    fn top(&self, cell: &str) -> f32 {
+        self.surface + self.raised(cell) * self.scale
     }
 
     /// How high the piece a tint lays on a position (a tile) raises what is on it, at the
@@ -2724,8 +2760,8 @@ fn sync_board(
             &[],
         );
         fill_trays(&mut commands, root, &kit.1, table, &[], &[]);
-        let footing = kit.1.footing(layout.pitch);
-        commands.entity(root).insert((kit.1, footing));
+        let (footing, heights) = (kit.1.footing(layout.pitch), kit.1.heights());
+        commands.entity(root).insert((kit.1, footing, heights));
         return;
     };
 
@@ -2784,8 +2820,7 @@ fn sync_board(
             .and_then(|c| Some((c, layout.centres.get(c)?)))
         {
             Some((cell, centre)) => {
-                let top = kit.surface + kit.raised(cell) * kit.scale;
-                t.translation = *centre + Vec3::Y * (top + 0.0005);
+                t.translation = *centre + Vec3::Y * (kit.top(cell) + 0.0005);
                 *vis = Visibility::Inherited;
             }
             None => *vis = Visibility::Hidden,
@@ -3151,7 +3186,14 @@ fn place_pieces(
                 piece.insert(counted);
             }
             let mut place = rest.translation;
-            place.y = kit.surface + portal::LIFT;
+            // A scene that covers the board has the areas sunk into the picture (`relief.rs`).
+            let covers = awakens.as_ref().is_some_and(relief::covers);
+            let ground = if covers {
+                kit.surface
+            } else {
+                kit.top(&at_cell)
+            };
+            place.y = ground + portal::LIFT;
             if let Some(element) = awakens {
                 commands.spawn((
                     Name::new(format!("Storm over {}", at_cell)),
@@ -3455,6 +3497,12 @@ fn begin_breach(
         .find(|p| p.over == 0)
         .and_then(|p| p.on.first());
     let room = picture.map(|(c, _)| Rect::from_corners(c[0], c[2]));
+    // The edge of the area it comes up in, where that is one of a block.
+    let edge = if kit.raised(breach.to) > 0.0 {
+        kit.edges.get(breach.to).cloned().unwrap_or_default()
+    } else {
+        Vec::new()
+    };
     let springs = breach.act == breach::Act::Springs;
     for (nth, (entity, at, t, rest, dropping)) in there.into_iter().take(breach.many).enumerate() {
         let mut stands = rest.map_or(*t, |r| r.0);
@@ -3467,7 +3515,7 @@ fn begin_breach(
             // Where it comes to rest: what is there makes room for the piece as it is laid.
             .map(|(_, rest)| rest.0);
         let mut foot = built.unwrap_or(stands).translation;
-        foot.y = kit.surface + portal::LIFT;
+        foot.y = kit.top(breach.to) + portal::LIFT;
         let s = stands.scale / kind.size;
         let depth = kind.height * s.y + PASSAGE_CLEAR;
         let across = (kind.high - kind.low).abs();
@@ -3496,7 +3544,12 @@ fn begin_breach(
             .spawn((
                 Name::new(format!("The ground of {} broken", breach.to)),
                 rising,
-                Struck { tick, built, room },
+                Struck {
+                    tick,
+                    built,
+                    room,
+                    edge: edge.clone(),
+                },
                 Transform::from_translation(foot),
                 Visibility::default(),
                 ChildOf(root),
@@ -3506,7 +3559,9 @@ fn begin_breach(
         let from = kit.layout.centres.get(breach.from);
         if !springs && (from.is_some() || !at.is_added()) {
             let mut from_there = stands;
-            from_there.translation += from.map_or(Vec3::ZERO, |from| *from - *centre);
+            from_there.translation += from.map_or(Vec3::ZERO, |from| {
+                *from - *centre + Vec3::Y * (kit.top(breach.from) - kit.top(breach.to))
+            });
             commands.spawn((
                 Name::new(format!("{} going under", breach.piece)),
                 Mesh3d(kind.mesh.clone()),
@@ -4548,6 +4603,86 @@ fn covered(points: &[Vec2]) -> Option<Rect> {
         .reduce(|all, one| all.union(one))
 }
 
+/// The blocks of a picture's areas that have a height of their own, from `base`, where the picture lies:
+/// each with its top and its sides under it (`relief.rs`), and on that top what is printed there of the
+/// picture and of each layer over it.
+fn raise_areas(
+    commands: &mut Commands,
+    tools: &mut Tools,
+    root: Entity,
+    areas: &AreasLook,
+    base: f32,
+) {
+    let Some(relief) = &areas.relief else {
+        return;
+    };
+    let canvas = Canvas::of(areas);
+    let mut sheets = vec![(None, areas.picture.clone(), areas::whole(&canvas))];
+    for layer in &areas.layers {
+        let on = areas::patches(&canvas, layer);
+        sheets.push((Some(layer.label.clone()), layer.material.clone(), on));
+    }
+    let printed: Vec<_> = sheets
+        .into_iter()
+        .enumerate()
+        .filter_map(|(i, (label, material, on))| {
+            let spec = tools.look?.materials.get(&material)?.clone();
+            let lift = PICTURE_LIFT + LAYER_LIFT * i as f32;
+            Some((label, tools.material(&spec), on, lift))
+        })
+        .collect();
+    for (id, height) in &relief.heights {
+        let outline = areas.at.get(id).into_iter().flat_map(|a| &a.outline);
+        let polygons: Vec<Vec<Vec2>> = outline
+            .map(|p| canvas.outline(p))
+            .filter(|p| areas::sound(p))
+            .collect();
+        let of = relief.others.get(id).unwrap_or(&relief.sides);
+        let Some(spec) = tools.look.and_then(|l| l.materials.get(of)).cloned() else {
+            continue;
+        };
+        let sides = tools.material(&spec);
+        let block = commands
+            .spawn((
+                Name::new(format!("Block of {id}")),
+                relief::Block(id.clone()),
+                Transform::from_xyz(0.0, base + height, 0.0),
+                Visibility::default(),
+                ChildOf(root),
+            ))
+            .id();
+        commands.spawn((
+            Name::new("Its sides"),
+            Mesh3d(tools.meshes.add(relief::sides(&polygons, *height))),
+            MeshMaterial3d(sides),
+            Pickable::IGNORE,
+            ChildOf(block),
+        ));
+        let top = relief::skin(&polygons, *height);
+        for (label, material, on, lift) in &printed {
+            let Some(mesh) = relief::dressed(&top, on, *lift) else {
+                continue;
+            };
+            let mut sheet = commands.spawn((
+                Mesh3d(tools.meshes.add(mesh)),
+                MeshMaterial3d(material.clone()),
+                Visibility::Inherited,
+                Pickable::IGNORE,
+                ChildOf(block),
+            ));
+            match label {
+                Some(label) => {
+                    let name = Name::new(format!("Layer {label}"));
+                    sheet.insert((name, LayerOf(label.clone())));
+                }
+                None => {
+                    sheet.insert(Name::new("Its top"));
+                }
+            }
+        }
+    }
+}
+
 fn build_board(
     commands: &mut Commands,
     tools: &mut Tools,
@@ -4931,6 +5066,8 @@ fn build_board(
                     ChildOf(root),
                 ));
             }
+            // Those that stand higher, each a block cut out of the picture (`relief.rs`).
+            raise_areas(commands, tools, root, areas, BOARD_HEIGHT - sunk);
             // Each position's area a click lands on anywhere inside its outline, and nowhere
             // else: unseen over the picture, or a thin plate of its own where the look says. A
             // polygon each, so each is lit along its own outline (`highlight.rs`), all of an
@@ -4941,11 +5078,12 @@ fn build_board(
                 unlit: true,
                 ..default()
             });
-            let at = Vec3::Y * (BOARD_HEIGHT - sunk);
             for (id, area) in &areas.at {
                 if !layout.centres.contains_key(id) {
                     continue;
                 }
+                let high = areas.height(id);
+                let at = Vec3::Y * (BOARD_HEIGHT - sunk + high);
                 let plate = tools
                     .look
                     .and_then(|l| l.material(area.plate.as_ref()))
@@ -4959,7 +5097,11 @@ fn build_board(
                     if !areas::sound(&polygon) {
                         continue;
                     }
-                    let mesh = areas::flat(std::slice::from_ref(&polygon), CELL_HEIGHT);
+                    let mut mesh = areas::flat(std::slice::from_ref(&polygon), CELL_HEIGHT);
+                    // A click on its side is a click on it.
+                    if high > 0.0 {
+                        mesh = relief::walled(mesh, &polygon, high);
+                    }
                     let mut mesh = look::world_uvs(mesh, at);
                     if area.pictured {
                         mesh = areas::pictured(mesh, &whole);
@@ -5901,7 +6043,21 @@ fn build_board(
             .iter()
             .filter(|_| sunk > 0.0)
             .map(|(id, _)| ((*id).clone(), sunk * PITCH / pitch))
+            .chain(pictured.into_iter().flat_map(|areas| {
+                let high = areas.at.keys().map(|id| (id.clone(), areas.height(id)));
+                high.filter(|(_, high)| *high > 0.0)
+                    .map(|(id, high)| (id, high * PITCH / pitch))
+            }))
             .collect(),
+        edges: pictured.map_or_else(HashMap::new, |areas| {
+            let canvas = Canvas::of(areas);
+            let high = areas.at.iter().filter(|(id, _)| areas.height(id) > 0.0);
+            high.map(|(id, area)| {
+                let outline = area.outline.iter().map(|p| canvas.outline(p)).collect();
+                (id.clone(), outline)
+            })
+            .collect()
+        }),
         aimed: tools.look.and_then(|l| l.aimed.clone()),
         always_lit: tools.look.map(|l| l.play.lit.clone()).unwrap_or_default(),
         lit_when_asked: tools.look.is_some_and(|l| l.play.asked),
@@ -10165,7 +10321,7 @@ fn show_tints(
                     name,
                     Mesh3d(mesh.clone()),
                     MeshMaterial3d(material.clone()),
-                    Transform::from_translation(*centre + Vec3::Y * (kit.surface + 0.00012)),
+                    Transform::from_translation(*centre + Vec3::Y * (kit.top(&at.cell) + 0.00012)),
                     at.clone(),
                     spot,
                     ChildOf(root),
@@ -20372,6 +20528,67 @@ tint = [0.7, 0.6, 0.4]
                 .unwrap()
                 .1;
             assert_eq!(hook.translation.y, floor);
+        }
+
+        /// An area with a height of its own is a block on the picture: its pieces and a click on it as
+        /// much higher, what is printed on it with it, and the rest where it was.
+        #[test]
+        fn an_area_with_a_height_stands_that_much_higher_with_all_that_is_on_it() {
+            const HIGH: f32 = 0.012;
+            let mut app = app();
+            let look = Appearance::parse(
+                &(areas::MADE_UP.replace(
+                    "[board.areas.at.hook]",
+                    &format!(
+                        "[[board.areas.layers]]\nmaterial = \"words\"\nlabel = \"Words\"\n\n\
+                         [board.areas.relief]\nsides = \"slate\"\nheights = {{ hook = {HIGH} }}\n\n\
+                         [board.areas.at.hook]"
+                    ),
+                ) + "\n[materials.words]\nalbedo = \"textures/cards/back_albedo.jpg\"\nopacity = 1.0\n"),
+            )
+            .unwrap();
+            assert!(look.problems().is_empty(), "{:?}", look.problems());
+            app.insert_resource(Appearances(vec![look]));
+            let cells: &[(&str, &[(&str, &str)])] = &[
+                ("hook", &[("stone", "white")]),
+                ("isles", &[("stone", "black")]),
+            ];
+            app.world_mut().resource_mut::<WatchStatus>().table =
+                Some(map_table(&["hook", "isles"], cells));
+            app.update();
+            let stone = assets::model_span(look::PIECE_MODEL).unwrap();
+            let shown = drawn(&mut app);
+            let foot = |cell: &str| {
+                let at = shown[&(cell.to_string(), 0)].1;
+                at.translation.y + stone.0 * at.scale.y
+            };
+            assert!((foot("hook") - (SURFACE + HIGH)).abs() < 1e-6);
+            assert!((foot("isles") - SURFACE).abs() < 1e-6);
+            let mut cells = app.world_mut().query::<(&Cell, &Transform)>();
+            for (cell, at) in cells.iter(app.world()) {
+                let high = if cell.id == "hook" { HIGH } else { 0.0 };
+                assert!(
+                    (at.translation.y - BOARD_HEIGHT - high).abs() < 1e-6,
+                    "{}",
+                    cell.id
+                );
+            }
+            let mut heights = app.world_mut().query::<(&Heights, &Footing)>();
+            let (heights, _) = heights.single(app.world()).unwrap();
+            assert!((heights.of("hook") - HIGH).abs() < 1e-7 && heights.of("isles") == 0.0);
+            // One block, with its sides, its top and the words on it, which hide with the rest.
+            let mut blocks = app
+                .world_mut()
+                .query::<(&relief::Block, &Transform, &Children)>();
+            let (block, at, under) = blocks.single(app.world()).unwrap();
+            assert_eq!((block.0.as_str(), under.len()), ("hook", 3));
+            assert!((at.translation.y - BOARD_HEIGHT - HIGH).abs() < 1e-6);
+            app.update();
+            app.world_mut().resource_mut::<MapLayers>().flip("Words");
+            app.update();
+            let mut words = app.world_mut().query::<(&LayerOf, &Visibility)>();
+            let hidden: Vec<Visibility> = words.iter(app.world()).map(|(_, v)| *v).collect();
+            assert_eq!(hidden, [Visibility::Hidden; 2]);
         }
 
         #[test]

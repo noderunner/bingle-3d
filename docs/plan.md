@@ -3954,6 +3954,23 @@ Asked for by the maintainer. Look format 85, both.
   place of figures floating before it (`labels`, format 81), which stood out from the map: a client still
   draws those for a look that asks for them.
 
+### A map in relief (2026-12-24)
+
+Asked for by the maintainer: a map whose areas do not all lie in one plane, its seas the lowest and its
+lands in a few steps, to look at and to tell apart.
+
+- **A picture board's areas may stand higher than the picture** (`[board.areas.relief]`, look format 86,
+  `relief.rs`): the look gives each a height, up to 25 mm, and a material for its sides. Each is a block:
+  its top is the picture's own part of it, with what is printed over the picture there (names, marks:
+  hidden and shown with the rest of their layer), its edge a lip of about a millimetre that the picture's
+  own line runs down, its sides a crag, each facet lit flat. The picture itself lies where it lay, so its
+  moving water still reaches its shores.
+- What stands on an area stands that much higher, and a click on its side is a click on it.
+- **While a scene covers the board** (the dark, the mire, the masque, an abyss not kept within its area)
+  the areas sink into the picture with all that is on them, over 1.3 s, and rise again as it ends. The
+  scenes lay water and boards flat over the board, and would have cut through the higher lands.
+- Not together with areas that ice over or burn away, which are drawn on the picture: the look is refused.
+
 ### A turn ended by a tile of its own (2026-12-23)
 
 Asked for by the maintainer: *Submit* and *End Turn* in place of the one seal, so that a seat may go
@@ -4534,3 +4551,9 @@ Proposed 2026-12-20, for the maintainer to settle (issue #132, and a build after
     position became: a throw may do what it was for and change nothing, and a client that guessed would
     have to know the game's rule. It is the same for who was sent (`dazed`): the move says whose piece went
     and by whom it was played, but not that its owner had no say.
+
+35. **A map's relief is blocks cut out of its picture** (`[board.areas.relief]`, format 86, `relief.rs`,
+    2026-12-24), not a height map over it or a model of the map. The outlines a click is found by are
+    already there, and are exact, so what is seen is what is clicked; the picture stays one file, painted
+    flat; and each area keeps a flat top, on which pieces stand as on any board. What it costs is that
+    whatever puts something on the board asks how high the ground is there (`Kit::top`).

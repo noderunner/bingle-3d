@@ -853,7 +853,9 @@ A game's own rules and its players' words keep their terms.
   its marks, each a material of the look's, see-through where its picture is, never picked,
   shown or hidden by label from *Game Options*, `board::LayerOf`), and areas that ice over
   (`[board.areas.ice]`, format 54, `ice.rs`: the view's badge that ices an area over, and the
-  areas frosted along their rims until it does); and the pieces at one
+  areas frosted along their rims until it does), and areas that stand
+  higher than the picture (`[board.areas.relief]`, format 86, `relief.rs`: by how much, and what their
+  sides are made of); and the pieces at one
   position side by side in place of a stack (`[board] gather = "crowd"`, `crowd_least`, format 8;
   `BoardLook::crowd`, `crowd.rs`); and a board of words before each seat (`[seat_boards]`,
   format 9; `seat_boards.rs`); and a status board of the seats (`[status]`, format 46;
@@ -1369,6 +1371,20 @@ A game's own rules and its players' words keep their terms.
   and is sorted a metre back among see-through things (`SORTED_BACK`), so the picture's layers
   (its names, its marks) are always over it; it leaves the picture's ink between areas clear, and
   is never picked. `field`, `reach` and `Sheet` have no Bevy systems in them.
+- `src/relief.rs`: a picture board's areas at heights of their own (`[board.areas.relief]`, format 86):
+  each is a block standing on the picture (`board::raise_areas`), its top (`skin`) dressed in what the
+  picture and each layer over it have there (`dressed`), a lip round it for the picture's line to run
+  down, and its sides a crag of the look's material (`sides`). **How high a position's ground is, is
+  `Kit::top`'s to say** (`Kit::raised`; to other modules `board::Heights`, on the board's root), never
+  the board's `surface` alone: a piece, a portal, a scene, a die or an arc that is put somewhere is put
+  on that. An area's own entity is at its height, so what is laid under it (its light, the last move's
+  line) is with it, and has walls (`walled`), so a click on its side is a click on it. **A scene that
+  lies over the whole board** (`covers`) lays its water or its boards flat: while it plays the areas are
+  sunk into the picture (`sunk`, an offset as `breach.rs`'s, taken off each frame before anything reads
+  where they are) with all that stands on them; such a scene's foot is the board's `surface`, any
+  other's its area's top. A new scene of either kind says which in `covers`. The ground a breach breaks
+  is cut to the area it is in (`breach::ground`'s `edge`). `skin`, `dressed`, `sides`, `walled`,
+  `covers` and `sunk` have no Bevy systems in them.
 - `src/icebound.rs`: a piece that breaks out of a glacier as it is awakened (a piece's `icebound`,
   format 69), one of the elements of `src/sea.rs`'s `Rising`, which has its clock, its sounds, its
   light and its camera. The position's outline is cut into solid blocks (`blocks`), each a mesh of

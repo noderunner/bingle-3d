@@ -47,7 +47,8 @@
 //!   picture of the area (`pictured`) (`AreasLook`, `areas.rs`);
 //!   and how far the picture lies `sunk` below the board's top, in a hollow cut as deep; and
 //!   how wide the `line` it draws between two areas is, which a mark round an area of the last
-//!   move is drawn over, as wide (`last_move.rs`);
+//!   move is drawn over, as wide (`last_move.rs`); and which areas stand higher than the picture, how
+//!   much and with sides of what (`relief`: its `heights`, `sides` and `others`, `relief.rs`);
 //! - `board.gather = "crowd"`: the pieces at one position stand side by side round its middle,
 //!   in the room it has, where they are otherwise a stack (the default, `stack`), each a model
 //!   of its own, and every piece of the board as small as the fullest position needs to fit
@@ -434,7 +435,8 @@ use crate::net::api::SeatDef;
 ///   would refuse the keys.
 /// - 85: a badge's `pieces` and `[[status.holdings]]` (2026-12-24): a client that reads only 84 would
 ///   refuse the keys.
-pub const FORMAT: u32 = 85;
+/// - 86: `[board.areas.relief]` (2026-12-24): a client that reads only 85 would refuse the key.
+pub const FORMAT: u32 = 86;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -4584,9 +4586,21 @@ pub struct AreasLook {
     /// Areas that burn away (`pit.rs`, format 75): each the view marks so is a pit eaten through
     /// the board, seen into, its edge charred.
     pub pit: Option<AreaPit>,
+    /// Areas that stand higher than the picture lies (`relief.rs`, format 86): each a block cut out
+    /// of it, and what stands there on that.
+    pub relief: Option<AreaRelief>,
 }
 
 impl AreasLook {
+    /// How much higher than the picture an area stands, in metres: nothing for one that lies in it.
+    pub fn height(&self, id: &str) -> f32 {
+        self.relief
+            .as_ref()
+            .and_then(|r| r.heights.get(id))
+            .copied()
+            .unwrap_or(0.0)
+    }
+
     /// What the player may show and hide: each label once, the layers' in their order and then
     /// the pieces', with the first icon any of its layers has.
     pub fn hideable(&self) -> Vec<(String, Option<String>)> {
@@ -4602,6 +4616,23 @@ impl AreasLook {
         out
     }
 }
+
+/// Which of a picture board's areas stand higher than the picture, and what of (`AreasLook::relief`).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AreaRelief {
+    /// How much higher each stands, in metres (at most [`RELIEF_MOST`]); one it does not name lies in
+    /// the picture, the lowest there is.
+    pub heights: BTreeMap<String, f32>,
+    /// What their sides are made of: a material of this file's, its texture coordinates in metres.
+    pub sides: String,
+    /// Another for the sides of some, by the area.
+    #[serde(default)]
+    pub others: BTreeMap<String, String>,
+}
+
+/// The highest an area may stand over the picture, in metres.
+pub const RELIEF_MOST: f32 = 0.025;
 
 /// The pieces on a picture board as a layer the player may hide (`AreasLook::pieces`): what it
 /// is called and the picture on its button, as an [`AreaLayer`]'s. One of a picture layer's
@@ -5242,6 +5273,9 @@ fn areas_problems(board: &BoardLook, materials: &BTreeMap<String, MaterialSpec>)
     if let Some(pit) = &areas.pit {
         out.extend(pit_problems(pit, areas));
     }
+    if let Some(relief) = &areas.relief {
+        out.extend(relief_problems(relief, areas, materials));
+    }
     let [wide, deep] = areas.size;
     let [across, down] = areas.canvas;
     let sized = AREA_SIZES.contains(&wide) && AREA_SIZES.contains(&deep);
@@ -5358,6 +5392,43 @@ fn pit_problems(pit: &AreaPit, areas: &AreasLook) -> Vec<String> {
             PITS.start(),
             PITS.end()
         ));
+    }
+    out
+}
+
+/// What is wrong with the heights of a picture board's areas: areas it has, of some height, none that
+/// ices over or burns away as well (both are drawn on the picture), and materials for their sides.
+fn relief_problems(
+    relief: &AreaRelief,
+    areas: &AreasLook,
+    materials: &BTreeMap<String, MaterialSpec>,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    for (id, height) in &relief.heights {
+        if !areas.at.contains_key(id) {
+            out.push(format!("board: a height for {id}, which has no area"));
+        }
+        if !(*height > 0.0 && *height <= RELIEF_MOST) {
+            out.push(format!(
+                "board: area {id} stands higher than 0 and at most {RELIEF_MOST} metres"
+            ));
+        }
+        if areas.ice.as_ref().is_some_and(|ice| ice.areas.contains(id)) {
+            out.push(format!("board: {id} has a height, and may ice over"));
+        }
+    }
+    if areas.pit.is_some() {
+        out.push("board: areas with heights, and a pit through the board".into());
+    }
+    for id in relief.others.keys() {
+        if !relief.heights.contains_key(id) {
+            out.push(format!("board: sides for {id}, which has no height"));
+        }
+    }
+    for name in std::iter::once(&relief.sides).chain(relief.others.values()) {
+        if !materials.contains_key(name) {
+            out.push(format!("board: the sides of areas: no material {name}"));
+        }
     }
     out
 }
@@ -6518,6 +6589,48 @@ mod tests {
                 )]
             );
         }
+    }
+
+    #[test]
+    fn a_picture_boards_areas_may_have_heights_of_their_own_and_sides_of_a_material_of_the_looks() {
+        let raised = |said: &str| {
+            Appearance::parse(&crate::areas::MADE_UP.replace(
+                "[board.areas.at.hook]",
+                &format!("[board.areas.relief]\n{said}\n\n[board.areas.at.hook]"),
+            ))
+            .unwrap()
+        };
+        let look = raised(
+            "sides = \"slate\"\nheights = { hook = 0.01, isles = 0.004 }\nothers = { isles = \"map\" }",
+        );
+        assert!(look.problems().is_empty(), "{:?}", look.problems());
+        let areas = look.board.areas().unwrap();
+        assert_eq!(
+            ["hook", "isles", "nowhere"].map(|id| areas.height(id)),
+            [0.01, 0.004, 0.0]
+        );
+        assert_eq!(
+            raised("sides = \"rock\"\nheights = { hook = 0.03, shoal = 0.01 }\nothers = { isles = \"map\" }")
+                .problems(),
+            [
+                format!("board: area hook stands higher than 0 and at most {RELIEF_MOST} metres"),
+                "board: a height for shoal, which has no area".into(),
+                "board: sides for isles, which has no height".into(),
+                "board: the sides of areas: no material rock".into(),
+            ]
+        );
+        // Ice and a pit are drawn on the picture itself.
+        let iced = raised(
+            "sides = \"slate\"\nheights = { hook = 0.01 }\n\n[board.areas.ice]\nbadge = \"frozen\"\n\
+             areas = [\"hook\"]\n\n[board.areas.pit]\nbadge = \"burnt\"",
+        );
+        assert_eq!(
+            iced.problems(),
+            [
+                "board: hook has a height, and may ice over",
+                "board: areas with heights, and a pit through the board",
+            ]
+        );
     }
 
     #[test]
