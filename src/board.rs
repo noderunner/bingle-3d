@@ -80,6 +80,7 @@ use crate::sitters::OfRoom;
 use crate::slab::{self, Rim};
 use crate::sounds::Cue;
 use crate::table::{Table, Tick};
+use crate::tags::Tagged;
 use crate::tints::{self, Tinted};
 use crate::toon::Toons;
 use crate::trays;
@@ -1232,6 +1233,14 @@ struct CrowdKit {
 /// of a pitch high, as the coordinates are.
 const COUNT_OVER: f32 = 0.003;
 const COUNT_SIZE: f32 = 0.012;
+/// What is written before the foot of a badge's piece (`Kit::tagged`): how large a figure's cell
+/// is against how wide the piece is, and within what in metres; and how far its middle is beyond
+/// the piece's edge and over its foot, in cells.
+const TAG_SIZE: f32 = 0.5;
+const TAG_LEAST: f32 = 0.004;
+const TAG_MOST: f32 = 0.014;
+const TAG_CLEAR: f32 = 0.22;
+const TAG_OVER: f32 = 0.4;
 
 /// How the positions the view tints with one key are drawn: a piece laid there (a tile), lit
 /// as a cell is while a click there would be taken (its outline in its own space); or a stamp
@@ -1329,6 +1338,8 @@ struct BadgeKit {
     /// Where it lies on a position that has a place for it (`appearance::BadgeLook::at`): how far
     /// from where the position's pieces stand, across and towards the front, in metres.
     apart: BTreeMap<String, Vec2>,
+    /// What is written before its foot, by position (`appearance::BadgeLook::labels`).
+    labels: BTreeMap<String, String>,
 }
 
 /// The pieces of a position that stand side by side, with what its badges are drawn as
@@ -2169,6 +2180,22 @@ impl Kit {
         let (kinds, color) = self.badges.get(key)?.carries.as_ref()?;
         let kind = marks.kind_at(kinds, cell)?;
         badges::carried(stack, kind, color, taken)
+    }
+
+    /// What is written before the foot of a badge's piece that rests at `rest` (`tags.rs`), where
+    /// its look has something for the position.
+    fn tagged(&self, at: &BadgeAt, rest: &Transform) -> Option<Tagged> {
+        let badge = self.badges.get(&at.key)?;
+        let kind = self.piece(&badge.piece);
+        let drawn = rest.scale.y / kind.size;
+        let across = (kind.high - kind.low) * drawn;
+        let size = (TAG_SIZE * across.x.max(across.z)).clamp(TAG_LEAST, TAG_MOST);
+        Some(Tagged {
+            says: badge.labels.get(&at.cell)?.clone(),
+            out: across.x.max(across.z) / 2.0 + TAG_CLEAR * size,
+            rise: kind.foot * drawn + TAG_OVER * size,
+            size,
+        })
     }
 
     /// The number floating over a piece that stands for several (`counts.rs`), none over one
@@ -5365,6 +5392,7 @@ fn build_board(
                 carries,
                 sounds: said.sounds.clone(),
                 covers: said.covers.clone(),
+                labels: said.labels.clone(),
                 apart: pictured
                     .map(|areas| {
                         let canvas = Canvas::of(areas);
@@ -9640,7 +9668,11 @@ fn show_badges(
             Some((now, _)) if now == at => {}
             Some((now, centre)) => {
                 let rest = kit.badge_rest(now, *centre);
-                commands.entity(entity).insert((Rest(rest), now.clone()));
+                let mut badge = commands.entity(entity);
+                badge.insert((Rest(rest), now.clone()));
+                if let Some(tagged) = kit.tagged(now, &rest) {
+                    badge.insert(tagged);
+                }
             }
             None => {
                 let badge = kit.badges.get(&at.key).filter(|_| played);
@@ -9674,6 +9706,7 @@ fn show_badges(
         }
         let kind = kit.piece(piece);
         let rest = kit.badge_rest(&at, *centre);
+        let tagged = kit.tagged(&at, &rest);
         let mut made = commands.spawn((
             Name::new(format!("{} at {}", at.key, at.cell)),
             Mesh3d(kind.mesh.clone()),
@@ -9687,6 +9720,9 @@ fn show_badges(
             at,
             ChildOf(root),
         ));
+        if let Some(tagged) = tagged {
+            made.insert(tagged);
+        }
         if played {
             sounds.extend(&badge.sounds.arrives);
             // Given before it is dressed, so its clip is the first thing it does: it is not
@@ -20830,6 +20866,42 @@ piece = "well"
             assert_eq!(bare[0].3.translation, tower);
             assert!((drift.xz() - tower.xz()).length() < 1e-5, "{drift} {tower}");
             assert_eq!(both[0].3.scale, both[1].3.scale);
+        }
+
+        /// One its look has figures for, by position, has them before its foot, and only there.
+        #[test]
+        fn a_badges_piece_has_what_its_look_writes_before_it() {
+            let mut app = app();
+            let look = Appearance::parse(&format!(
+                "{}\n[pieces.book]\nmodel = \"models/chess/rook.glb\"\nstands = \"upright\"\n\
+                 [badges.book]\npiece = \"book\"\nlabels = {{ hook = \"1-2\" }}\n",
+                areas::MADE_UP.replace("format = 7", &format!("format = {}", appearance::FORMAT))
+            ))
+            .unwrap();
+            assert!(look.problems().is_empty(), "{:?}", look.problems());
+            app.insert_resource(Appearances(vec![look]));
+            let mut table = map_table(&["hook", "isles"], &[]);
+            table.state.state.ext =
+                serde_json::json!({"view": {"badges": {"hook": ["book"], "isles": ["book"]}}});
+            app.world_mut().resource_mut::<WatchStatus>().table = Some(table);
+            app.update();
+            app.update();
+            let mut kits = app.world_mut().query::<&Kit>();
+            let ground = kits.single(app.world()).unwrap().surface;
+            let mut q = (app.world_mut()).query::<(&BadgeAt, &Rest, Option<&Tagged>)>();
+            let mut said: Vec<(&str, f32, Option<&Tagged>)> = (q.iter(app.world()))
+                .map(|(at, rest, tagged)| (at.cell.as_str(), rest.0.translation.y, tagged))
+                .collect();
+            said.sort_by_key(|(cell, ..)| *cell);
+            let [("hook", origin, Some(tagged)), ("isles", _, None)] = said[..] else {
+                panic!("{said:?}");
+            };
+            assert_eq!(tagged.says, "1-2");
+            // Small, clear of the piece, and just off the ground.
+            let over = origin + tagged.rise - ground;
+            assert!((TAG_LEAST..=TAG_MOST).contains(&tagged.size));
+            assert!(tagged.out > tagged.size, "{tagged:?}");
+            assert!(over > 0.2 * tagged.size && over < tagged.size, "{over}");
         }
 
         /// One with a place of its own on the picture lies there at its full size, and the crowd

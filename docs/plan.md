@@ -3932,6 +3932,20 @@ codex how many of a kind of piece are left.
   stands for it. What another seat is asked is no longer said there: what it answered is.
 - No new key in a look: `[banner.opens]` and `[banner.art.scenes]` give a heading its banner as before.
 
+### Figures before a structure's foot (2026-12-23)
+
+A badge's piece may be numbered, by position (`[badges.<key>] labels`, look format 81): a few figures,
+small letters and dashes, such as what a die must show to mean the structure standing there. The
+maintainer wanted them read by going near, with no plate or mark on the map to see from afar.
+
+- `tags.rs` draws them: pale, with a dark line round them, from the glyph atlas the counts are written
+  in (`coordinates::cover_image`, white, so they take any paint). The atlas has no dash, so a dash is a
+  bar of its own; the atlas is left as it is, since the board's engraving is cut from it too.
+- They stand just off the piece's foot **on the side of whoever looks**, and go round it as the camera
+  does, so the piece never hides them; what stands nearer may, as it hides the foot.
+- How large they are follows from how wide the piece is, within bounds (`Kit::tagged`). They are never
+  picked.
+
 ### After that
 
 - The rest of a game: clocks, undo and take-back requests, draw offers, replay by itself and analysis;
