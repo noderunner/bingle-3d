@@ -3936,6 +3936,21 @@ Asked for by the maintainer. Look format 84, all of it.
 - **A figure is clicked on all of its height**: the box it is clicked on was round its foot, half of it
   under the board.
 
+### What the seats hold, under the track, and a structure that differs by its place (2026-12-24)
+
+Asked for by the maintainer. Look format 85, both.
+
+- **A line of the status board says whose the structures of a kind are** (`[[status.holdings]]`, one for
+  each kind, side by side under the track): the kind's icon, then an emblem for each one a seat holds, those
+  of whoever holds most first. One that nobody holds shows nothing. It is for a game where to hold all of a
+  kind wins: how near anybody is to it is read at a glance, where a counter on each seat's plaque was not.
+  Which they are is a list of the view's that the look names (`list`, `only`, `seats`); what holding them
+  does is said under the pointer, in the look's words.
+- **A badge may be drawn as another piece on some positions** (`[badges.<key>] pieces`): one structure on one
+  half of a map and another on the other half, or the same one with other figures on its foot. It takes the
+  place of figures floating before it (`labels`, format 81), which stood out from the map: a client still
+  draws those for a look that asks for them.
+
 ### A turn ended by a tile of its own (2026-12-23)
 
 Asked for by the maintainer: *Submit* and *End Turn* in place of the one seal, so that a seat may go

@@ -8,7 +8,8 @@
 //! **The server says what things are and the look how they look; the client decides how they
 //! are laid out and how they move** (Bingle's ADR 0124). The view's counters by the ids the look
 //! names (`[[status.values]]`: a figure, a slot for each up to its most, or a meter towards it),
-//! numbers of its own maps in the heading (`globals`), the round and the phase as `[banner]`
+//! numbers of its own maps in the heading (`globals`), under it things that seats hold, each
+//! holder's emblem once for each (`holdings`), the round and the phase as `[banner]`
 //! names them, the seat the view names first (`first`), and the pieces of a seat's detail as
 //! their portraits, lit while some are out of it (`portraits`). Each picture of the look may be
 //! left out, and something plain stands in its place: a dark card, a dot in the seat's paint, a
@@ -44,7 +45,7 @@
 //! [`sheet`], [`Watcher`], [`fit`], [`plaque_height`], [`page_height`], [`board_height`],
 //! [`pop`], [`rise`], [`rise_span`] and [`slide`] have no Bevy systems in them.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::f32::consts::PI;
 use std::time::Instant;
 
@@ -56,7 +57,9 @@ use bevy::ui_render::prelude::MaterialNode;
 use bevy::ui_widgets::{Activate, Button, observe};
 use bevy::window::PrimaryWindow;
 
-use crate::appearance::{Appearance, Appearances, Face, MOST_SLOTS, Shows, StatusLook};
+use crate::appearance::{
+    Appearance, Appearances, Face, MOST_SLOTS, Shows, StatusHolding, StatusLook,
+};
 use crate::browser::colors;
 use crate::fonts::UiFonts;
 use crate::game_panel::SeatCards;
@@ -68,6 +71,7 @@ use crate::panel_art::{
 use crate::seating::Seating;
 use crate::side::SideColumn;
 use crate::table::{Said, Table};
+use crate::words_card::{Say, Saying, Words};
 
 pub(crate) mod card;
 mod card_sheet;
@@ -98,7 +102,9 @@ impl Plugin for StatusBoardSystems {
             .init_resource::<Pictures>()
             .init_resource::<OnBoard>()
             .init_resource::<Tabs>()
+            .init_resource::<Saying>()
             .add_systems(Startup, spawn_board)
+            .add_systems(Update, say_holdings.in_set(Say))
             .add_systems(
                 Update,
                 (
@@ -175,6 +181,8 @@ pub struct Heading {
     /// The track told on the same plate, under the round and the phase, where the look has one
     /// and the view has numbers for it.
     pub track: Option<TrackLine>,
+    /// What seats hold of the kinds the look names, side by side under all of it.
+    pub holdings: Vec<Holding>,
 }
 
 impl Heading {
@@ -185,6 +193,7 @@ impl Heading {
             || !self.globals.is_empty()
             || self.line.is_some()
             || self.track.is_some()
+            || !self.holdings.is_empty()
     }
 
     /// How tall it is at scale 1, with what is under it: none where it says nothing.
@@ -199,8 +208,13 @@ impl Heading {
         } else {
             0.0
         };
+        let holdings = if self.holdings.is_empty() {
+            0.0
+        } else {
+            STATUS_LINE + UNDER_LINE
+        };
         if self.any() {
-            HEADING + track + UNDER_HEADING + line
+            HEADING + track + UNDER_HEADING + holdings + line
         } else {
             0.0
         }
@@ -244,6 +258,93 @@ pub struct TrackLine {
     /// The picture of the place past the last number, where it is shown.
     pub end: Option<String>,
     pub lit: Color,
+}
+
+/// A kind of thing seats hold (the look's `[[status.holdings]]`): how many there are, and the seats that
+/// hold some.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Holding {
+    pub label: String,
+    pub icon: Option<String>,
+    pub words: Option<String>,
+    pub of: usize,
+    /// Whoever holds most first, those that hold as many in the order they sit.
+    pub held: Vec<Held>,
+}
+
+/// A seat that holds some of a kind of thing, how it is called and drawn, and how many.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Held {
+    pub seat: u32,
+    pub label: String,
+    pub paint: Color,
+    pub emblem: Option<String>,
+    pub many: usize,
+}
+
+impl Holding {
+    /// What the look's kind of thing is in a position, held by the seats of `plaques`; none where the view
+    /// has no such list.
+    fn read(
+        look: &StatusHolding,
+        shown: &Position,
+        plaques: &[Plaque],
+        emblems: &BTreeMap<String, String>,
+    ) -> Option<Self> {
+        let these = |thing: &&serde_json::Value| {
+            let is = |(key, value): (&String, &String)| thing[key.as_str()].as_str() == Some(value);
+            look.only.iter().all(is)
+        };
+        let things: Vec<&serde_json::Value> = shown
+            .view_at(&look.list)
+            .as_array()?
+            .iter()
+            .filter(these)
+            .collect();
+        let many = |seat: u32| {
+            let holds = |thing: &&&serde_json::Value| {
+                let seats = thing[look.seats.as_str()].as_array();
+                seats.is_some_and(|s| s.iter().any(|s| s.as_u64() == Some(seat.into())))
+            };
+            things.iter().filter(holds).count()
+        };
+        let mut held: Vec<Held> = plaques
+            .iter()
+            .map(|p| Held {
+                seat: p.seat,
+                label: p.label.clone(),
+                paint: p.paint,
+                emblem: emblems.get(&p.color).cloned(),
+                many: many(p.seat),
+            })
+            .filter(|h| h.many > 0)
+            .collect();
+        held.sort_by_key(|h| std::cmp::Reverse(h.many));
+        Some(Holding {
+            label: look.label.clone(),
+            icon: look.icon.clone(),
+            words: look.words.clone(),
+            of: things.len(),
+            held,
+        })
+    }
+
+    /// What it says on the card of words: who holds how many, and what for.
+    fn said(&self) -> Words {
+        let held: Vec<String> = self
+            .held
+            .iter()
+            .map(|h| format!("{}: {} of {}.", h.label, h.many, self.of))
+            .collect();
+        let held = match held.is_empty() {
+            true => format!("Nobody holds any of the {}.", self.of),
+            false => held.join(" "),
+        };
+        Words {
+            note: self.words.clone().unwrap_or_default(),
+            ..Words::plain(self.label.clone(), held)
+        }
+    }
 }
 
 /// How a place of a track shows.
@@ -415,7 +516,7 @@ pub fn sheet(
         .as_deref()
         .and_then(|key| first_seat(shown, key));
     let seating = Seating::of(table, Some(look));
-    let plaques = seating
+    let plaques: Vec<Plaque> = seating
         .sat(&table.info.seats)
         .iter()
         .map(|def| {
@@ -498,6 +599,11 @@ pub fn sheet(
             }
         })
         .collect();
+    let holdings = status
+        .holdings
+        .iter()
+        .filter_map(|h| Holding::read(h, shown, &plaques, &status.emblems))
+        .collect();
     Sheet {
         heading: Heading {
             round,
@@ -506,6 +612,7 @@ pub fn sheet(
             page: status.page.clone(),
             line,
             track,
+            holdings,
         },
         plaques,
     }
@@ -647,6 +754,9 @@ const TRACK_STEP: f32 = 21.0;
 const MOST_STEPS: usize = 16;
 const LINE_ICON: f32 = 22.0;
 const LINE_TYPE: f32 = 14.0;
+/// An emblem of whoever holds a thing, and how many of them it is before they are drawn smaller to fit.
+const HELD: f32 = 20.0;
+const HELD_FIT: usize = 4;
 /// The space between two plaques.
 pub const GAP: f32 = 6.0;
 /// How far in from a plaque's edge its content lies, across, and between the medallion and
@@ -1013,6 +1123,7 @@ struct Shape {
     page: Option<String>,
     line: Option<Line>,
     track: Option<TrackLine>,
+    holdings: Vec<Holding>,
     timed: bool,
     fit: (u32, bool),
 }
@@ -1055,6 +1166,7 @@ impl Shape {
             page: sheet.heading.page.clone(),
             line: sheet.heading.line.clone(),
             track: sheet.heading.track.clone(),
+            holdings: sheet.heading.holdings.clone(),
             timed: sheet.plaques.iter().any(|p| p.timed),
             fit: ((fit.scale * 1000.0).round() as u32, fit.compact),
         }
@@ -1365,6 +1477,7 @@ fn build(
             .iter()
             .flat_map(|v| [&v.icon, &v.slot, &v.slot_full, &v.meter, &v.meter_fill])
             .chain(look.globals.iter().map(|g| &g.icon))
+            .chain(look.holdings.iter().map(|h| &h.icon))
             .chain(sheet.heading.track.iter().flat_map(|t| [&t.icon, &t.end]))
             .chain(
                 sheet.heading.line.iter().flat_map(|l| {
@@ -1455,6 +1568,9 @@ fn build(
                     ));
                 }
             });
+            if !sheet.heading.holdings.is_empty() {
+                holdings_line(b, &sheet.heading.holdings, s, &plate, &icon);
+            }
             if let Some(line) = &sheet.heading.line {
                 status_line(b, line, s, plate.clone(), &face, &icon);
             }
@@ -1688,6 +1804,90 @@ fn status_line(
             }
         });
     });
+}
+
+/// A kind of thing seats hold, as it is told under the heading, and one emblem after its icon.
+#[derive(Component, Debug, Clone, PartialEq)]
+struct HoldingShown(Holding);
+
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+struct HeldBy(u32);
+
+/// What seats hold, under the heading: each kind on the heading's plate, side by side, its icon and after
+/// it its holders' emblems, one for each held.
+fn holdings_line(
+    b: &mut ChildSpawnerCommands,
+    holdings: &[Holding],
+    s: f32,
+    plate: &Option<(Handle<Image>, [f32; 4])>,
+    icon: &dyn Fn(&Option<String>) -> Option<Handle<Image>>,
+) {
+    let mut row = b.spawn((
+        Node {
+            height: px(STATUS_LINE * s),
+            flex_shrink: 0.0,
+            column_gap: px(8.0 * s),
+            margin: UiRect::bottom(px(UNDER_LINE * s)),
+            ..default()
+        },
+        Pickable::IGNORE,
+    ));
+    row.with_children(|row| {
+        for holding in holdings {
+            let many: usize = holding.held.iter().map(|h| h.many).sum();
+            let size = HELD * (HELD_FIT as f32 / many.max(1) as f32).min(1.0);
+            let square = |side: f32| Node {
+                width: px(side * s),
+                height: px(side * s),
+                flex_shrink: 0.0,
+                ..default()
+            };
+            let mut half = line_half(row, None, s, plate);
+            half.insert((
+                HoldingShown(holding.clone()),
+                Hovered::default(),
+                Pickable::default(),
+            ));
+            half.entry::<Node>().and_modify(move |mut node| {
+                node.justify_content = JustifyContent::Start;
+                node.column_gap = px(3.0 * s);
+            });
+            half.with_children(|half| {
+                let mut first = half.spawn((square(LINE_ICON), Pickable::IGNORE));
+                if let Some(image) = icon(&holding.icon) {
+                    first.insert(ImageNode::new(image));
+                }
+                for (nth, held) in holding
+                    .held
+                    .iter()
+                    .flat_map(|h| std::iter::repeat_n(h, h.many))
+                    .enumerate()
+                {
+                    let mut node = square(size);
+                    // The first of them clear of the icon.
+                    node.margin.left = px(if nth == 0 { 4.0 * s } else { 0.0 });
+                    let mut one = half.spawn((HeldBy(held.seat), Pickable::IGNORE));
+                    match icon(&held.emblem) {
+                        Some(image) => {
+                            one.insert((node, ImageNode::new(image)));
+                        }
+                        // A dot in the seat's paint, where the look has no emblem for it.
+                        None => {
+                            node.border_radius = BorderRadius::MAX;
+                            one.insert((node, BackgroundColor(held.paint)));
+                        }
+                    }
+                }
+            });
+        }
+    });
+}
+
+/// The pointer over what seats hold says who holds how many, and what for.
+fn say_holdings(holdings: Query<(&HoldingShown, &Hovered)>, mut saying: ResMut<Saying>) {
+    if let Some((shown, _)) = holdings.iter().find(|(_, over)| over.0) {
+        saying.0 = Some(shown.0.said());
+    }
 }
 
 /// The heading's second line, which tells a track: its icon and its words, then its numbers,
@@ -4189,6 +4389,78 @@ mod tests {
         assert_eq!(told.height() - plain, TRACK_LINE);
         let track = told.track.unwrap();
         assert_eq!((track.spaces, track.at), (vec![5, 6, 8], Some(3)));
+    }
+
+    /// What seats hold of a kind of thing the view lists is told under the heading: an emblem for each
+    /// held, whoever holds most first, and none for what nobody holds. A view with no such list has no
+    /// such line.
+    #[test]
+    fn what_seats_hold_is_told_under_the_heading_an_emblem_for_each() {
+        let look = format!(
+            "{LOOK}\n[status.emblems]\nn = \"n.png\"\n\
+             [[status.holdings]]\nlabel = \"High Towers\"\nicon = \"high.png\"\nlist = \"land.towers\"\n\
+             only = {{ on = \"hill\" }}\nseats = \"by\"\nwords = \"All three win.\"\n\
+             [[status.holdings]]\nlabel = \"Low Towers\"\nlist = \"land.towers\"\n\
+             only = {{ on = \"shore\" }}\nseats = \"by\"\n"
+        );
+        let land = serde_json::json!({"towers": [
+            {"at": "a", "on": "hill", "by": [2]},
+            {"at": "b", "on": "hill", "by": [1, 3]},
+            {"at": "c", "on": "hill", "by": [3]},
+            {"at": "d", "on": "shore"},
+        ]});
+        let mut table = table(12);
+        let plain = sheet_of(&table, &looks(&look)).heading;
+        assert!(plain.holdings.is_empty(), "the view has no such list");
+        table.state.state.ext["view"]["land"] = land.clone();
+        let heading = sheet_of(&table, &looks(&look)).heading;
+        assert_eq!(
+            heading.height() - plain.height(),
+            STATUS_LINE + UNDER_LINE,
+            "as much taller"
+        );
+        let [high, low] = heading.holdings.as_slice() else {
+            panic!("{:?}", heading.holdings);
+        };
+        let held: Vec<(u32, usize)> = high.held.iter().map(|h| (h.seat, h.many)).collect();
+        assert_eq!((high.of, held), (3, vec![(3, 2), (1, 1), (2, 1)]));
+        assert_eq!(high.held[1].emblem.as_deref(), Some("n.png"));
+        assert_eq!(
+            high.said().meaning,
+            "South: 2 of 3. North: 1 of 3. East: 1 of 3."
+        );
+        assert_eq!(high.said().note, "All three win.");
+        assert_eq!((low.of, low.held.len()), (1, 0));
+        assert_eq!(low.said().meaning, "Nobody holds any of the 1.");
+
+        let mut app = board_app(&look);
+        {
+            let mut watch = app.world_mut().resource_mut::<WatchStatus>();
+            watch.table.as_mut().unwrap().state.state.ext["view"]["land"] = land;
+        }
+        app.update();
+        let mut kinds = app.world_mut().query::<(&HoldingShown, &Children)>();
+        let mut drawn: Vec<(String, Vec<u32>)> = Vec::new();
+        for (kind, of) in kinds.iter(app.world()) {
+            let by = of.iter().filter_map(|e| app.world().get::<HeldBy>(e));
+            drawn.push((kind.0.label.clone(), by.map(|b| b.0).collect()));
+        }
+        drawn.sort();
+        assert_eq!(
+            drawn,
+            [
+                ("High Towers".into(), vec![3, 3, 1, 2]),
+                ("Low Towers".into(), vec![])
+            ]
+        );
+        // Under the pointer its words are said.
+        let mut kinds = app
+            .world_mut()
+            .query_filtered::<Entity, With<HoldingShown>>();
+        let first = kinds.iter(app.world()).next().unwrap();
+        app.world_mut().entity_mut(first).insert(Hovered(true));
+        app.update();
+        assert!(app.world().resource::<Saying>().0.is_some());
     }
 
     /// Words longer than a line of the history shows have a button that shows all of them where

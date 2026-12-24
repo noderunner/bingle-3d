@@ -1356,6 +1356,8 @@ impl<'a> Marks<'a> {
 #[derive(Debug, Clone)]
 struct BadgeKit {
     piece: String,
+    /// The piece it is instead, by position (`appearance::BadgeLook::pieces`).
+    pieces: BTreeMap<String, String>,
     carries: Option<(String, String)>,
     sounds: appearance::BadgeSounds,
     /// The badge whose piece it goes over (`appearance::BadgeLook::covers`).
@@ -1365,6 +1367,13 @@ struct BadgeKit {
     apart: BTreeMap<String, Vec2>,
     /// What is written before its foot, by position (`appearance::BadgeLook::labels`).
     labels: BTreeMap<String, String>,
+}
+
+impl BadgeKit {
+    /// The piece it is on `cell`.
+    fn piece_at(&self, cell: &str) -> &str {
+        self.pieces.get(cell).unwrap_or(&self.piece)
+    }
 }
 
 /// The pieces of a position that stand side by side, with what its badges are drawn as
@@ -1834,7 +1843,7 @@ impl Kit {
     /// All of them.
     fn badges_laid<'a>(&'a self, marks: &'a Marks, cell: &str) -> Vec<(&'a str, &'a str)> {
         badges::laid(&marks.badges, cell, |key| {
-            self.badges.get(key).map(|badge| badge.piece.as_str())
+            self.badges.get(key).map(|badge| badge.piece_at(cell))
         })
     }
 
@@ -1903,7 +1912,8 @@ impl Kit {
 
     /// Where a badge's piece rests, its position's middle at `centre`.
     fn badge_rest(&self, at: &BadgeAt, centre: Vec3) -> Transform {
-        let piece = self.badges.get(&at.key).map_or("", |b| b.piece.as_str());
+        let badge = self.badges.get(&at.key);
+        let piece = badge.map_or("", |b| b.piece_at(&at.cell));
         let aside = Vec3::new(at.aside.0 as f32, 0.0, at.aside.1 as f32) * 1e-6;
         let by = format!("{}/{}", at.cell, at.key);
         let (under, shrunk) = (at.under as f32 * 1e-6, at.small as f32 / 1e4);
@@ -2211,7 +2221,7 @@ impl Kit {
     /// its look has something for the position.
     fn tagged(&self, at: &BadgeAt, rest: &Transform) -> Option<Tagged> {
         let badge = self.badges.get(&at.key)?;
-        let kind = self.piece(&badge.piece);
+        let kind = self.piece(badge.piece_at(&at.cell));
         let drawn = rest.scale.y / kind.size;
         let across = (kind.high - kind.low) * drawn;
         let size = (TAG_SIZE * across.x.max(across.z)).clamp(TAG_LEAST, TAG_MOST);
@@ -5700,6 +5710,12 @@ fn build_board(
                 .map(|c| (c.kinds.clone(), c.color.clone()));
             let kit = BadgeKit {
                 piece: said.piece.clone(),
+                pieces: said
+                    .pieces
+                    .iter()
+                    .filter(|(_, piece)| pieces.contains_key(*piece))
+                    .map(|(cell, piece)| (cell.clone(), piece.clone()))
+                    .collect(),
                 carries,
                 sounds: said.sounds.clone(),
                 covers: said.covers.clone(),
@@ -9989,7 +10005,7 @@ fn show_badges(
             None => {
                 let badge = kit.badges.get(&at.key).filter(|_| played);
                 sounds.extend(badge.and_then(|b| b.sounds.taken.as_ref()));
-                if badge.is_some_and(|b| kit.piece(&b.piece).falls) {
+                if badge.is_some_and(|b| kit.piece(b.piece_at(&at.cell)).falls) {
                     commands
                         .entity(entity)
                         .remove::<(BadgeAt, Spot, Rest, Carry)>()
@@ -10016,7 +10032,7 @@ fn show_badges(
         else {
             continue;
         };
-        let piece = &badge.piece;
+        let piece = badge.piece_at(&at.cell);
         if have.contains(&at) {
             continue;
         }
@@ -10029,7 +10045,7 @@ fn show_badges(
             MeshMaterial3d(kind.material.clone().unwrap_or_default()),
             rest,
             Rest(rest),
-            OfKind(piece.clone()),
+            OfKind(piece.to_string()),
             // A click on it is a click on its position.
             Spot(at.cell.clone()),
             Pickable::default(),
@@ -21700,6 +21716,46 @@ piece = "well"
             assert_eq!(bare[0].3.translation, tower);
             assert!((drift.xz() - tower.xz()).length() < 1e-5, "{drift} {tower}");
             assert_eq!(both[0].3.scale, both[1].3.scale);
+        }
+
+        /// One its look has another piece for on a position is that one there, and stands as it does.
+        #[test]
+        fn a_badges_piece_may_be_another_on_some_positions() {
+            let mut app = app();
+            let look = Appearance::parse(&format!(
+                "{}\n[pieces.book]\nmodel = \"models/chess/rook.glb\"\nstands = \"upright\"\n\
+                 [pieces.tome]\nmodel = \"models/chess/king.glb\"\nstands = \"upright\"\n\
+                 [badges.book]\npiece = \"book\"\npieces = {{ hook = \"tome\" }}\n",
+                areas::MADE_UP.replace("format = 7", &format!("format = {}", appearance::FORMAT))
+            ))
+            .unwrap();
+            assert!(look.problems().is_empty(), "{:?}", look.problems());
+            app.insert_resource(Appearances(vec![look]));
+            let mut table = map_table(&["hook", "isles"], &[]);
+            table.state.state.ext =
+                serde_json::json!({"view": {"badges": {"hook": ["book"], "isles": ["book"]}}});
+            app.world_mut().resource_mut::<WatchStatus>().table = Some(table);
+            app.update();
+            app.update();
+            let mut kits = app.world_mut().query::<&Kit>();
+            let kit = kits.single(app.world()).unwrap();
+            let foot = |piece: &str| kit.piece(piece).foot;
+            let (book, tome) = (foot("book"), foot("tome"));
+            assert!((book - tome).abs() > 1e-4, "two models: {book} {tome}");
+            let ground = kit.surface;
+            let mut q = app.world_mut().query::<(&BadgeAt, &OfKind, &Rest)>();
+            let mut drawn: Vec<(&str, &str, f32)> = (q.iter(app.world()))
+                .map(|(at, of, rest)| (at.cell.as_str(), of.0.as_str(), rest.0.translation.y))
+                .collect();
+            drawn.sort_by_key(|(cell, ..)| *cell);
+            let [("hook", "tome", at_hook), ("isles", "book", at_isles)] = drawn[..] else {
+                panic!("{drawn:?}");
+            };
+            // Each on its own foot.
+            assert!(
+                (at_hook - at_isles - (book - tome)).abs() < 1e-4,
+                "{ground}: {drawn:?}"
+            );
         }
 
         /// One its look has figures for, by position, has them before its foot, and only there.

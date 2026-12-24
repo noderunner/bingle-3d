@@ -389,7 +389,9 @@ A game's own rules and its players' words keep their terms.
   view's counters it shows (`[[status.values]]`: a figure, a slot for each up to its most, or
   a meter towards it), numbers of the view's own maps for its heading (`globals`; the round and
   the phase are `[banner]`'s) or a track of the view's under them on its plate (`track`, format 71:
-  `track_line`), the view's key for the first seat (`first`), the pieces of a
+  `track_line`), under that what all the seats hold of a kind (`[[status.holdings]]`, format 85:
+  `holdings_line`: an icon, and an emblem for each that a seat holds, in a list of the view's the look
+  names; its words are the one thing here that shows under the pointer), the view's key for the first seat (`first`), the pieces of a
   seat's detail shown as portraits, lit while some are on the table (`portraits`), its
   lettering (`face`: the interface's, or the serif compiled in) and its pictures (a frame, a
   heading's plate and plaques cut in nine, a crest over the frame, a plaque's paint and a
@@ -401,7 +403,7 @@ A game's own rules and its players' words keep their terms.
   winner's is crowned with light. A value that changes pops and what it gained rises beside it
   within its own line, never into the seat's name over it (`Watcher`: only within one watch;
   `rise_span`), a meter slides: all from `WatchStatus::shown`, so at the
-  table's pace and never ahead of the banners. **Nothing on it, nor on a seat's card, says more
+  table's pace and never ahead of the banners. **Nothing else on it, nor on a seat's card, says more
   under the pointer** (no card of words): a click on a plaque opens the seat's card beside the
   board (below). **Its sizes are at a window 1080
   pixels tall** and follow the window's height (`fit`: compact where the seats do not fit, then
@@ -754,6 +756,9 @@ A game's own rules and its players' words keep their terms.
   a stack it lies on the position, on a tint's tile, and the stack stands on it (`Kit::floor`).
   One with a place of its own there (`at` in the look, by position: a slot of the picture's) is
   neither: it lies in it at its full size, and the crowd is as without it (`badges::placed`).
+  **One badge may be another piece on some positions** (`pieces` in the look, by position, format 85:
+  `BadgeKit::piece_at`, the one place that says which): what only tells one structure from another, a
+  number on its foot, is the look's.
   `laid` and `apart` have no Bevy in them; `board::show_badges` draws them (`BadgeAt`), each
   carried to where it stands as its crowd changes. **A badge's piece may carry one piece of
   its position** (the look's `carries`: whoever holds the structure): the one of the look's
