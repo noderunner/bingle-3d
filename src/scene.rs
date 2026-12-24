@@ -38,6 +38,7 @@ use bevy::camera::visibility::RenderLayers;
 use bevy::camera::{Exposure, Hdr};
 use bevy::core_pipeline::prepass::{DepthPrepass, MotionVectorPrepass, NormalPrepass};
 use bevy::gltf::{Gltf, GltfMaterial, GltfMesh, GltfNode};
+use bevy::light::cluster::{ClusterConfig, ClusterFarZMode, ClusterZConfig};
 use bevy::light::{
     CascadeShadowConfigBuilder, DirectionalLightShadowMap, NotShadowCaster, ShadowFilteringMethod,
     Skybox,
@@ -58,8 +59,30 @@ use crate::{assets, limbs, look, sitters};
 
 pub struct ScenePlugin;
 
+/// How far from the eye the first of the slices of depth goes that Bevy sorts the lamps into, in metres.
+/// **It has to be nearer than the farthest any lamp reaches**: the rest are cut between the two, and with
+/// nothing between them there is a division by nothing, and no lamp lights anything. Bevy's own is 5 m,
+/// farther than the lamps of a room drawn small round a table of many seats (`Stand::larger`) reach from
+/// an eye close to the board, which was then black.
+const FIRST_SLICE: f32 = 0.1;
+
+/// How the lamps are sorted for a camera: as Bevy does, but for the first slice.
+fn lamp_slices() -> ClusterConfig {
+    ClusterConfig::FixedZ {
+        total: 4096,
+        z_slices: 24,
+        z_config: ClusterZConfig {
+            first_slice_depth: FIRST_SLICE,
+            far_z_mode: ClusterFarZMode::MaxClusterableObjectRange,
+        },
+        dynamic_resizing: true,
+    }
+}
+
 impl Plugin for ScenePlugin {
     fn build(&self, app: &mut App) {
+        // Every camera, a headset's eyes too.
+        app.register_required_components_with::<Camera3d, ClusterConfig>(lamp_slices);
         // The sky lights everything; there is no light from nowhere as well.
         app.insert_resource(GlobalAmbientLight {
             brightness: 0.0,
@@ -1409,6 +1432,46 @@ mod tests {
         all.extend(skies.iter(app.world()).map(|(e, l)| (e, l.intensity)));
         all.sort_by_key(|(e, _)| *e);
         all
+    }
+
+    /// However small the room is drawn round its table, a camera over the board, near or far, has slices
+    /// of depth to sort the lamps into.
+    #[test]
+    fn a_camera_close_to_the_board_of_the_smallest_room_is_lit_by_its_lamps() {
+        use bevy::light::cluster::assign::calculate_cluster_factors;
+        let mut bevys_own_fails = false;
+        for env in Environments::built_in().0 {
+            if env.lamps.is_empty() {
+                continue;
+            }
+            let mut app = app(&env.id);
+            let camera = app.world_mut().spawn(Camera3d::default()).id();
+            app.update();
+            let slices = |config: &ClusterConfig| match config {
+                ClusterConfig::FixedZ {
+                    z_slices, z_config, ..
+                } => (z_config.first_slice_depth, *z_slices as f32),
+                other => panic!("{other:?}"),
+            };
+            let (first, count) = slices(app.world().get(camera).unwrap());
+            let size = 1.0 / environment::MOST_LARGER;
+            for (away, pitch) in [(0.1, 80.0), (0.3, 20.0), (0.85, 48.0), (3.0, 30.0)] {
+                let pitch = f32::to_radians(pitch);
+                let eye = Vec3::new(0.0, pitch.sin(), pitch.cos()) * away;
+                let ahead = -eye.normalize();
+                let farthest = (env.lamps.iter())
+                    .map(|l| (Vec3::from_array(l.at) * size - eye).dot(ahead) + l.range * size)
+                    .fold(f32::MIN, f32::max);
+                let far = farthest.max(first);
+                assert!(
+                    calculate_cluster_factors(first, far, count, false).is_finite(),
+                    "{}: from {away} m the lamps reach {farthest} m",
+                    env.id
+                );
+                bevys_own_fails |= farthest < slices(&ClusterConfig::default()).0;
+            }
+        }
+        assert!(bevys_own_fails, "Bevy's own would do: `lamp_slices` can go");
     }
 
     #[test]
