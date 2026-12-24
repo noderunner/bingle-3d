@@ -29,6 +29,7 @@ use crate::new_game::{self, Around, Fill, Form, NewGame, SetupAct};
 use crate::play;
 use crate::sign_in::{self, Signing};
 use crate::table::Said;
+use crate::test_room::{RoomAct, TestRoom};
 
 pub struct BrowserPlugin {
     /// A game to open the new game form for, once connected (`--new-game`).
@@ -58,7 +59,8 @@ impl Plugin for BrowserPlugin {
                             .or_eager(resource_changed::<Signing>)
                             .or_eager(resource_changed::<Friends>)
                             .or_eager(resource_changed::<MainScreen>)
-                            .or_eager(resource_changed::<CardPictures>),
+                            .or_eager(resource_changed::<CardPictures>)
+                            .or_eager(crate::test_room::lists_changed),
                     ),
                     show_while_not_watching.run_if(resource_changed::<WatchStatus>),
                     update_countdown,
@@ -125,7 +127,7 @@ pub(crate) enum Tab {
     GlobalChat,
 }
 
-/// The *Games* tab's two lists.
+/// The *Games* tab's lists.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum GamesView {
     /// The games to start.
@@ -133,6 +135,9 @@ pub(crate) enum GamesView {
     New,
     /// The games being played or waiting for players.
     Active,
+    /// The games with a test room, and the positions kept (`test_room.rs`): there only where the
+    /// server lays positions.
+    TestRoom,
 }
 
 /// The main screen's tabs, as the web page's. Those with a [`Tab`] are built.
@@ -350,6 +355,8 @@ pub(crate) enum Action {
     History(crate::history::HistoryAction),
     /// The game's voice chat (`voice_chat.rs` acts on it).
     Voice(crate::voice_chat::VoiceAction),
+    /// The test room's, and the way into one (`test_room.rs` acts on it).
+    Room(crate::test_room::RoomAct),
 }
 
 fn spawn_panel(mut commands: Commands, fonts: Res<UiFonts>) {
@@ -478,6 +485,7 @@ fn rebuild_list(
     new_game: Res<NewGame>,
     screen: (Res<MainScreen>, Res<ChosenMembers>, Res<CardPictures>),
     (friends, global): (Res<Friends>, Res<crate::global_chat::GlobalChat>),
+    room: Res<TestRoom>,
     fonts: Res<UiFonts>,
     appearances: Res<Appearances>,
     head_area: Single<Entity, With<HeadArea>>,
@@ -509,7 +517,8 @@ fn rebuild_list(
             if tabs {
                 tab_bar(head, f, screen.tab, &global.tab_label());
                 if screen.tab == Tab::Games {
-                    games_toggle(head, f, screen.games, list.games.len());
+                    let arranges = !arranged(&status).is_empty();
+                    games_toggle(head, f, screen.games, list.games.len(), arranges);
                 }
             }
         });
@@ -546,6 +555,9 @@ fn rebuild_list(
                 }
                 None => match screen.games {
                     GamesView::Active => games_being_played(area, f, &list, &appearances),
+                    GamesView::TestRoom => {
+                        crate::test_room::panel::entry(area, f, &arranged(&status), &room);
+                    }
                     GamesView::New => {
                         let families = families(&snap.defs);
                         match screen
@@ -628,7 +640,13 @@ fn tab_bar(head: &mut ChildSpawnerCommands, f: &UiFonts, shown: Tab, chat: &str)
 }
 
 /// The *Games* tab's choice between its two lists.
-fn games_toggle(head: &mut ChildSpawnerCommands, f: &UiFonts, view: GamesView, active: usize) {
+fn games_toggle(
+    head: &mut ChildSpawnerCommands,
+    f: &UiFonts,
+    view: GamesView,
+    active: usize,
+    arranges: bool,
+) {
     head.spawn(Node {
         column_gap: px(2),
         ..default()
@@ -646,6 +664,14 @@ fn games_toggle(head: &mut ChildSpawnerCommands, f: &UiFonts, view: GamesView, a
             Action::ShowGames(GamesView::Active),
             view == GamesView::Active,
         ));
+        if arranges {
+            row.spawn(chip(
+                f,
+                "Test Room",
+                Action::ShowGames(GamesView::TestRoom),
+                view == GamesView::TestRoom,
+            ));
+        }
     });
 }
 
@@ -866,6 +892,20 @@ fn setup_buttons(side: &mut ChildSpawnerCommands, f: &UiFonts, family: &Family, 
 
 /// The setup's buttons for a game, in order. A game of one seat (a patience) is played at
 /// once: made with this client in its seat, it starts, with nobody else to wait for.
+/// The games with a test room: a family's first that has one, and what it is called.
+fn arranged(status: &ServerStatus) -> Vec<(String, String)> {
+    let Connection::Ready(snap) = &status.connection else {
+        return Vec::new();
+    };
+    families(&snap.defs)
+        .iter()
+        .filter_map(|family| {
+            let member = family.members.iter().find(|m| m.def.arranges)?;
+            Some((member.def.id.clone(), family.title.clone()))
+        })
+        .collect()
+}
+
 fn setup_actions(family: &Family, def: &GameDef) -> Vec<(&'static str, Action)> {
     let mut out = Vec::new();
     if def.seats_required <= 1 {
@@ -897,6 +937,15 @@ fn setup_actions(family: &Family, def: &GameDef) -> Vec<(&'static str, Action)> 
                 },
             ));
         }
+    }
+    if def.arranges {
+        out.push((
+            "Test room…",
+            Action::Room(RoomAct::SetUp {
+                def_id: def.id.clone(),
+                name: def.name.clone(),
+            }),
+        ));
     }
     out.push((
         "Find games",
@@ -1465,6 +1514,7 @@ fn on_activate(
         Action::Friends(_)
         | Action::Voice(_)
         | Action::Chat(_)
+        | Action::Room(_)
         | Action::History(_)
         | Action::GlobalChat(_)
         | Action::Menu(_)
@@ -1622,6 +1672,7 @@ mod tests {
             clients: Vec::new(),
             withdrawn: false,
             digest: String::new(),
+            arranges: false,
         };
         let labels = |def: &GameDef| -> Vec<&str> {
             let family = &crate::families::families(std::slice::from_ref(def))[0];
@@ -1814,6 +1865,7 @@ mod tests {
             clients: Vec::new(),
             withdrawn: false,
             digest: String::new(),
+            arranges: false,
         };
         let defs = [def("a"), def("b")];
         let family = &families(&defs)[0];
@@ -2014,6 +2066,7 @@ mod tests {
             clients: Vec::new(),
             withdrawn: false,
             digest: String::new(),
+            arranges: false,
         };
         assert_eq!(
             describe_def("Solitaire", &def),

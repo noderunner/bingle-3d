@@ -986,6 +986,7 @@ mod tests {
             clients: clients.iter().map(|c| c.to_string()).collect(),
             withdrawn: false,
             digest: String::new(),
+            arranges: false,
         }
     }
 

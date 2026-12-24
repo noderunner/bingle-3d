@@ -111,7 +111,9 @@ pub fn stands_aside(watching: &WatchStatus, appearances: &Appearances) -> bool {
     let Some(table) = &watching.table else {
         return false;
     };
-    aside_in_play(appearances, &table.info.id)
+    // A test room's panel stands where this one would, which `rebuild` leaves to it.
+    !table.test_room()
+        && aside_in_play(appearances, &table.info.id)
         && table.live().status == "active"
         && watching.problem.is_none()
 }
@@ -343,7 +345,7 @@ fn fit_panel(
 
 /// How tall the panel may be in a window this high: from its margin at the top to a margin
 /// above the bottom, and never so little that nothing shows.
-fn tallest(window: f32) -> f32 {
+pub(crate) fn tallest(window: f32) -> f32 {
     (window - 2.0 * MARGIN).max(120.0)
 }
 
@@ -363,12 +365,14 @@ fn rebuild(
     panel: Single<(Entity, &mut Node), With<GamePanel>>,
 ) {
     let (panel, mut node) = panel.into_inner();
-    node.display = if watching.is_watching() && !aside.0 {
+    // A test room has a panel of its own in this one's place (`test_room/panel.rs`).
+    let test_room = watching.table.as_ref().is_some_and(Table::test_room);
+    node.display = if watching.is_watching() && !aside.0 && !test_room {
         Display::Flex
     } else {
         Display::None
     };
-    if aside.0 {
+    if aside.0 || test_room {
         // Nothing of it shows while the game is played: drawn again as it comes back.
         commands.entity(panel).despawn_related::<Children>();
         return;
@@ -430,6 +434,7 @@ fn rebuild(
                         Some(Target::AgainstBots { .. }) => "Starting a game against the bots…",
                         Some(Target::Host { .. } | Target::Start(_)) => "Starting a game…",
                         Some(Target::Join(_)) => "Joining the game…",
+                        Some(Target::TestRoom(_)) => "Opening the test room…",
                         _ => "Opening the game…",
                     };
                     let color = if watching.problem.is_some() {

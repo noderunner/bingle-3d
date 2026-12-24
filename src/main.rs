@@ -142,6 +142,7 @@ mod table;
 mod tags;
 mod tallies;
 mod test_hand;
+mod test_room;
 mod textures;
 mod tints;
 mod toggles;
@@ -534,6 +535,7 @@ fn main() -> AppExit {
                 quick_row::QuickRowPlugin,
                 crest_wait::CrestWaitPlugin,
                 reactions::ReactionsPlugin,
+                test_room::TestRoomPlugin,
             ),
             game_panel::GamePanelPlugin {
                 on_start: link_target(&opts).or(opts.watch.clone().map(|w| match w {
@@ -542,6 +544,9 @@ fn main() -> AppExit {
                     cli::Watch::PlayBots(game_def_id) => net::Target::AgainstBots { game_def_id },
                     cli::Watch::Host(game_def_id) => net::Target::Host { game_def_id },
                     cli::Watch::Join(code) => net::Target::Join(code),
+                    cli::Watch::TestRoom(what) => {
+                        net::Target::TestRoom(Box::new(test_room::start_of(&what)))
+                    }
                 })),
             },
         ));

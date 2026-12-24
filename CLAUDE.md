@@ -587,6 +587,19 @@ A game's own rules and its players' words keep their terms.
 - `src/new_game.rs`: the form that sets up a new game (seats, bots, time, whether it waits for the
   player's start), drawn on the list panel in place of the lists while it is open; `Form` has no
   Bevy in it.
+- `src/test_room.rs`: the test room: a table with no game being played, where the player puts anything
+  anywhere, has a battle fought and sees what a piece does, and keeps positions. **The server lays each
+  change** (`Request::Arrange`, Bingle's ADR 0187, only for a game that `arranges`), one asked at a time, and
+  says what may be put, set and fought (`ArrangeKit`); it keeps none of it, so the position is `TestRoom`'s,
+  with those before it. It is watched as a game is (`Target::TestRoom`, `Table::test_room`, a room code no
+  game has: **no request that names a room is made for one**), and what happens in it is told to the table as a
+  game's moves (`net::tell`, `Table::counted`), which `Beat`s put one after another, each once the table is
+  still; the table is always left at the position as it is (`Table::lay`). `test_room/scenes.rs` is what a
+  piece can be seen doing, read off its look: **a moment new in a look (a clip, a kind of awakening) is given
+  its scene there**. `test_room/panel.rs` is its panel, plain buttons whatever the look, in the game panel's
+  place; `test_room/saved.rs` the positions kept, a file each in `positions` beside `config.toml`, **hostile
+  input** as any file handed on is. `TestRoom`, `sheet`, `scenes::of`, `scenes::play` and `saved.rs` have no
+  Bevy systems in them. **To try something of the table by hand, use it** (`--test-room GAME`, or a file).
 - `src/lobby.rs`: a game not yet started that this client has a seat in, on the game's panel:
   sit, put a bot in a seat, remove, leave, start; a seat kept for a friend waits for them. `offers` has no Bevy in it; the server decides
   who may do what.

@@ -637,6 +637,7 @@ fn draw_rows(
             if moves.is_empty() {
                 let words = match (&back.list_problem, &table.moves) {
                     (Some(problem), _) => problem.message(),
+                    (None, None) if table.test_room() => "No game is being played here.".into(),
                     (None, None) => "Reading the moves…".into(),
                     (None, Some(_)) => "No moves yet.".into(),
                 };

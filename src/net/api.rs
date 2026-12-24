@@ -537,6 +537,10 @@ pub struct GameDef {
     /// 1.51): while it is the same, so is everything read from there. Empty from an older one.
     #[serde(default)]
     pub digest: String,
+    /// A position of it may be laid by hand (`POST …/arrange`, [`ArrangeRequest`]; API 1.52, Bingle's
+    /// ADR 0187): it has a test room (`test_room.rs`).
+    #[serde(default)]
+    pub arranges: bool,
 }
 
 impl GameDef {
@@ -1305,6 +1309,11 @@ pub struct CreateGameRequest {
     /// The game's own setup choices, by option.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub options: Option<serde_json::Value>,
+    /// The position it starts from, where not the game's own start, and the seat to play there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start_state: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start_seat: Option<u32>,
 }
 
 impl CreateGameRequest {
@@ -1326,8 +1335,142 @@ impl CreateGameRequest {
             real_time: None,
             schedule: None,
             options: None,
+            start_state: None,
+            start_seat: None,
         }
     }
+}
+
+/// `POST /api/game-defs/{id}/arrange`'s body (API 1.52, Bingle's ADR 0187): a position, and what to
+/// change of it. The server keeps none of it: each answer has the whole position, to send with the next.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct ArrangeRequest {
+    /// A new game's setup choices, with the game's own id; the answer names the game they make.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub options: Option<serde_json::Value>,
+    /// The position, as an answer had it; the game's own start without one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub position: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seat: Option<u32>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub changes: Vec<ArrangeChange>,
+    /// The fight the last change begins is played out, each choice in it made at random.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub play: bool,
+}
+
+/// One change of a position laid by hand: `do` is what is done, and what else it says goes with that.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct ArrangeChange {
+    #[serde(rename = "do")]
+    pub what: ArrangeWhat,
+    /// The thing put, taken or moved, and whose ([`ArrangeThing`]).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub thing: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub color: String,
+    /// Where: from there, for one moved, `to` another.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub at: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub to: String,
+    /// The setting set, and what to ([`ArrangeSetting`]).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub setting: String,
+    pub value: i64,
+    /// The seat whose turn it is to be.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seat: Option<u32>,
+    /// The fight to begin ([`ArrangeFight`]).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub fight: String,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ArrangeWhat {
+    /// Whatever is under way is over with, and nothing is asked.
+    #[default]
+    Rest,
+    /// Everything is taken off the board.
+    Clear,
+    Put,
+    Take,
+    Move,
+    Set,
+    Turn,
+    Fight,
+}
+
+/// What `arrange` answers: a position laid by hand.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct Arranged {
+    /// The game it is of, its setup in its id.
+    pub game_def_id: String,
+    /// The whole position, to keep, to send back and to start a game from: nothing here reads it.
+    pub position: serde_json::Value,
+    /// The same as a table shows it.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub state: Position,
+    pub seat: u32,
+    pub kit: ArrangeKit,
+    /// The selections of a fight played out, as a game's socket tells of them (`move` events' `data`).
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub moves: Vec<serde_json::Value>,
+}
+
+/// What may be changed of a position, as the game says.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct ArrangeKit {
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub things: Vec<ArrangeThing>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub settings: Vec<ArrangeSetting>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub fights: Vec<ArrangeFight>,
+}
+
+/// Something that may be put at a position: a piece, or a mark that is none (its `badge`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct ArrangeThing {
+    pub id: String,
+    pub label: String,
+    /// Whose it is; nobody's where it is empty.
+    #[serde(default)]
+    pub color: String,
+    #[serde(default)]
+    pub piece: String,
+    #[serde(default)]
+    pub badge: String,
+    /// The heading it is listed under.
+    #[serde(default)]
+    pub group: String,
+    /// How many more may be put; none where there is no end of them.
+    #[serde(default)]
+    pub left: Option<u32>,
+}
+
+/// A number that goes with the position and is not on the board, a seat's or (seat 0) the game's.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct ArrangeSetting {
+    pub id: String,
+    pub label: String,
+    #[serde(default)]
+    pub group: String,
+    #[serde(default)]
+    pub seat: u32,
+    pub value: i64,
+    pub most: i64,
+}
+
+/// A fight that may begin where the pieces stand.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct ArrangeFight {
+    pub id: String,
+    pub label: String,
+    pub at: String,
+    pub seat: u32,
 }
 
 /// `POST /api/games/{code}/join`'s body: take an open seat.
@@ -2304,6 +2447,45 @@ pub struct ChatRequest {
 }
 
 impl Event {
+    /// A `move` event, from its `data`: as the socket sends it, and as `arrange` lists it.
+    pub fn of_move(data: serde_json::Value) -> Result<Self, serde_json::Error> {
+        #[derive(Deserialize)]
+        struct MoveData {
+            seq: u64,
+            #[serde(flatten)]
+            state: GameState,
+        }
+        // The impulse the selection is part of, and whether it ended it: the game has then
+        // played that many, else one fewer (Bingle's ADR 0114).
+        let part_of = data["ply"].as_u64();
+        let ended = data["ends_impulse"].as_bool().unwrap_or(false);
+        let by = data["seat"].as_u64().and_then(|s| u32::try_from(s).ok());
+        let made_for =
+            data["auto"].as_bool().unwrap_or(false) || data["auto_play"].as_bool().unwrap_or(false);
+        let did = Played::of(&data);
+        let d: MoveData = serde_json::from_value(data)?;
+        // A move event says where the game stands after it, but not how many moves have been
+        // played, as a state read does: its `seq` counts selections, of which a move may be
+        // several.
+        let mut state = d.state;
+        let played = match part_of {
+            Some(ply) if ended => ply,
+            Some(ply) => ply.saturating_sub(1),
+            // A server that does not say: every move one selection.
+            None => d.seq,
+        };
+        state.move_seq = played;
+        state.ply = played;
+        Ok(Event::Move {
+            seq: d.seq,
+            state,
+            by,
+            impulse: part_of.unwrap_or(d.seq),
+            made_for,
+            played: did,
+        })
+    }
+
     pub fn parse(text: &str) -> Result<Self, serde_json::Error> {
         #[derive(Deserialize)]
         struct Envelope {
@@ -2315,12 +2497,6 @@ impl Event {
         #[derive(Deserialize)]
         struct JoinedData {
             move_seq: u64,
-        }
-        #[derive(Deserialize)]
-        struct MoveData {
-            seq: u64,
-            #[serde(flatten)]
-            state: GameState,
         }
         #[derive(Deserialize)]
         struct StateData {
@@ -2340,39 +2516,7 @@ impl Event {
                 move_seq: serde_json::from_value::<JoinedData>(env.data)?.move_seq,
             },
             "chat" => Event::Chat(serde_json::from_value(env.data)?),
-            "move" => {
-                // The impulse the selection is part of, and whether it ended it: the game
-                // has then played that many, else one fewer (Bingle's ADR 0114).
-                let part_of = env.data["ply"].as_u64();
-                let ended = env.data["ends_impulse"].as_bool().unwrap_or(false);
-                let by = env.data["seat"]
-                    .as_u64()
-                    .and_then(|s| u32::try_from(s).ok());
-                let made_for = env.data["auto"].as_bool().unwrap_or(false)
-                    || env.data["auto_play"].as_bool().unwrap_or(false);
-                let did = Played::of(&env.data);
-                let d: MoveData = serde_json::from_value(env.data)?;
-                // A move event says where the game stands after it, but not how many moves
-                // have been played, as a state read does: its `seq` counts selections, of
-                // which a move may be several.
-                let mut state = d.state;
-                let played = match part_of {
-                    Some(ply) if ended => ply,
-                    Some(ply) => ply.saturating_sub(1),
-                    // A server that does not say: every move one selection.
-                    None => d.seq,
-                };
-                state.move_seq = played;
-                state.ply = played;
-                Event::Move {
-                    seq: d.seq,
-                    state,
-                    by,
-                    impulse: part_of.unwrap_or(d.seq),
-                    made_for,
-                    played: did,
-                }
-            }
+            "move" => Event::of_move(env.data)?,
             "state" => {
                 let d: StateData = serde_json::from_value(env.data)?;
                 Event::State {

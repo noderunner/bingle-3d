@@ -229,6 +229,7 @@ mod tests {
             clients: Vec::new(),
             withdrawn: false,
             digest: String::new(),
+            arranges: false,
         }
     }
 

@@ -26,9 +26,10 @@ use crate::net::api::{
     BotInfo, GameInfo, RealTime, SaveSetupRequest, Schedule, SetupItem, SetupProfile,
 };
 use crate::net::session::{Problem, pick_bot};
-use crate::net::{GameSettings, GameSetup, Request, TimeControl};
+use crate::net::{GameSettings, GameSetup, Request, RoomStart, TimeControl};
 use crate::setup_picks::{Picks, is_faction};
 use crate::sign_in::text_field;
+use crate::test_room::RoomAct;
 
 pub struct NewGamePlugin;
 
@@ -74,6 +75,8 @@ pub struct Form {
     also: BTreeSet<u32>,
     /// Open with a bot in every seat.
     watch: bool,
+    /// It sets up a test room (`test_room.rs`), which nobody plays in: only the setup is chosen.
+    room: bool,
     /// Who plays each seat that is not this client's: nobody, until somebody joins, unless set.
     bots_at: BTreeMap<u32, String>,
     /// Seats kept for friends, by handle; a friend has one seat at most.
@@ -234,6 +237,7 @@ impl Form {
             mine: Some(1),
             also: BTreeSet::new(),
             watch,
+            room: false,
             bots_at: BTreeMap::new(),
             friends_at: BTreeMap::new(),
             time: TimeControl::None,
@@ -247,6 +251,28 @@ impl Form {
             delay_ms: 700,
             typed: Typed::default(),
         }
+    }
+
+    /// The form that sets up a test room of the game.
+    pub fn for_test_room(def_id: &str, name: &str) -> Self {
+        Form {
+            room: true,
+            ..Form::new(def_id, name, false)
+        }
+    }
+
+    /// What the test room it sets up opens with, once its setup is chosen.
+    pub fn room(&self) -> Option<RoomStart> {
+        // Another layout is still being read.
+        self.info.as_ref().filter(|i| i.id == self.def_id)?;
+        if !self.room || self.missing().is_some() {
+            return None;
+        }
+        Some(RoomStart {
+            game_def_id: self.def_id.clone(),
+            options: self.picks.as_ref().and_then(|p| p.options(true)),
+            ..default()
+        })
     }
 
     /// The game's seats and the server's bots have been read: start from the first seat, with
@@ -533,7 +559,7 @@ impl Form {
         if self.picks.as_ref().is_some_and(|p| !p.complete()) {
             return Some("A seat still needs a faction.");
         }
-        if self.watching() {
+        if self.watching() || self.room {
             return None;
         }
         if self.mine.is_none() {
@@ -621,7 +647,7 @@ impl Form {
             }),
             schedule: self.schedule(),
             options,
-            delay_ms: None,
+            ..default()
         })
     }
 }
@@ -750,23 +776,27 @@ pub fn draw(area: &mut ChildSpawnerCommands, f: &UiFonts, form: &Form, around: &
         .iter()
         .find(|(id, ..)| *id == form.def_id)
         .map_or(&form.name, |(_, name, _)| name);
+    let what = if form.room { "Test room" } else { "New game" };
     area.spawn(line(
         f.semibold(17.0),
         colors::TEXT,
-        &format!("New game: {name}"),
+        &format!("{what}: {name}"),
     ));
     if let Some(problem) = &form.problem {
         area.spawn(line(f.regular(13.0), colors::WARN, &problem.message()));
         area.spawn(buttons()).with_children(|row| {
-            row.spawn(button(
-                f,
-                "Try again",
+            let (def_id, name) = (form.def_id.clone(), name.clone());
+            let again = if form.room {
+                Action::Room(RoomAct::SetUp { def_id, name })
+            } else {
+                let watch = form.watch;
                 Action::NewGame {
-                    def_id: form.def_id.clone(),
-                    name: name.clone(),
-                    watch: form.watch,
-                },
-            ));
+                    def_id,
+                    name,
+                    watch,
+                }
+            };
+            row.spawn(button(f, "Try again", again));
             row.spawn(button(f, "Cancel", Action::CancelNewGame));
         });
         return;
@@ -779,9 +809,26 @@ pub fn draw(area: &mut ChildSpawnerCommands, f: &UiFonts, form: &Form, around: &
         return;
     };
 
+    // Over the setup, which has something chosen everywhere: it can be opened at once.
+    if form.room {
+        if let Some(missing) = form.missing() {
+            area.spawn(line(f.regular(13.0), colors::WARN, missing));
+        }
+        area.spawn(buttons()).with_children(|row| {
+            row.spawn(button(
+                f,
+                "Open the test room",
+                Action::Room(RoomAct::Enter),
+            ));
+            row.spawn(button(f, "Cancel", Action::CancelNewGame));
+        });
+    }
     if let Some(picks) = &form.picks {
         draw_setups(area, f, form, picks, around);
         draw_picks(area, f, form, picks, around);
+    }
+    if form.room {
+        return;
     }
     draw_seats(area, f, form, info, around);
     if form.watching() {
@@ -1334,6 +1381,34 @@ mod tests {
                 ..default()
             })
         );
+    }
+
+    #[test]
+    fn a_test_room_is_set_up_by_its_setup_alone() {
+        let info = info("g", &["Red", "Blue"]);
+        let mut form = Form::for_test_room("g", "A game");
+        assert_eq!(form.room(), None, "not before it is read");
+        form.prepared(GameSetup {
+            info,
+            catalog: Some(catalog()),
+            ..default()
+        });
+        // Nobody has to sit anywhere, but a seat may still need its faction.
+        form.mine = None;
+        let wants = form.missing().is_some();
+        assert_eq!(wants, !form.picks.as_ref().unwrap().complete());
+        if let Some(picks) = &mut form.picks {
+            picks.shuffle(|_| 0);
+        }
+        let start = form.room().expect("it can be opened");
+        assert_eq!(start.game_def_id, "g");
+        assert_eq!(start.options, form.picks.as_ref().unwrap().options(true));
+        assert!(start.position.is_none());
+        // Another layout is chosen, and still to be read.
+        form.def_id = "g-2".into();
+        assert_eq!(form.room(), None);
+        // A form for a game opens none.
+        assert_eq!(Form::new("g", "A game", false).room(), None);
     }
 
     #[test]

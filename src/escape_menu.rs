@@ -1198,31 +1198,34 @@ fn show(
                             f.semibold(18.0),
                             TextColor(colors::TEXT),
                         ));
-                        list.spawn(Node {
-                            column_gap: px(10),
-                            align_items: AlignItems::Center,
-                            margin: UiRect::bottom(px(6)),
-                            ..default()
-                        })
-                        .with_children(|row| {
-                            row.spawn(line(
-                                f.regular(15.0),
-                                colors::MUTED,
-                                &room_line(&table.room_code),
-                            ));
-                            let copy = if menu.copied { "Copied" } else { "Copy" };
-                            row.spawn(labelled(
-                                f.semibold(13.0),
-                                copy,
-                                MenuAction::CopyRoom,
-                                menu.copied,
-                                Node {
-                                    padding: UiRect::axes(px(10), px(4)),
-                                    border_radius: BorderRadius::all(px(6)),
-                                    ..default()
-                                },
-                            ));
-                        });
+                        // A test room has no code anybody could join by.
+                        if !table.test_room() {
+                            list.spawn(Node {
+                                column_gap: px(10),
+                                align_items: AlignItems::Center,
+                                margin: UiRect::bottom(px(6)),
+                                ..default()
+                            })
+                            .with_children(|row| {
+                                row.spawn(line(
+                                    f.regular(15.0),
+                                    colors::MUTED,
+                                    &room_line(&table.room_code),
+                                ));
+                                let copy = if menu.copied { "Copied" } else { "Copy" };
+                                row.spawn(labelled(
+                                    f.semibold(13.0),
+                                    copy,
+                                    MenuAction::CopyRoom,
+                                    menu.copied,
+                                    Node {
+                                        padding: UiRect::axes(px(10), px(4)),
+                                        border_radius: BorderRadius::all(px(6)),
+                                        ..default()
+                                    },
+                                ));
+                            });
+                        }
                     }
                     None => title(list, "Menu"),
                 }

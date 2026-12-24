@@ -82,6 +82,7 @@ use crate::slab::{self, Rim};
 use crate::sounds::Cue;
 use crate::table::{Table, Tick};
 use crate::tags::Tagged;
+use crate::test_room::RoomAim;
 use crate::tints::{self, Tinted};
 use crate::toon::Toons;
 use crate::trays;
@@ -165,7 +166,8 @@ impl Plugin for BoardPlugin {
                             .or_eager(resource_changed::<Hovering>)
                             .or_eager(resource_changed::<ShowLegalMoves>)
                             .or_eager(resource_changed::<LineAim>)
-                            .or_eager(resource_changed::<PanelAim>),
+                            .or_eager(resource_changed::<PanelAim>)
+                            .or_eager(resource_changed::<RoomAim>),
                     ),
                     hold_dragged
                         .run_if(resource_changed::<Drag>.or_eager(resource_changed::<WatchStatus>)),
@@ -223,6 +225,7 @@ impl Plugin for BoardPlugin {
             .init_resource::<LastPicked>()
             .init_resource::<crate::cursor::Under>()
             .init_resource::<PanelAim>()
+            .init_resource::<RoomAim>()
             .init_resource::<Shifted>()
             .init_resource::<crate::wheels::Shown>()
             .init_resource::<crate::tallies::Looked>()
@@ -1393,9 +1396,9 @@ struct Stood {
 /// there, as a `PieceAt` says it of a piece (`under`, and `aside` and `small` for one that
 /// stands in a crowd).
 #[derive(Component, Debug, Clone, PartialEq, Eq)]
-struct BadgeAt {
+pub(crate) struct BadgeAt {
     cell: String,
-    key: String,
+    pub(crate) key: String,
     under: u32,
     aside: (i32, i32),
     small: u32,
@@ -7944,7 +7947,7 @@ type TurnAims<'w> = (
     Res<'w, Hovering>,
     Res<'w, ShowLegalMoves>,
     Res<'w, LineAim>,
-    Res<'w, PanelAim>,
+    (Res<'w, PanelAim>, Res<'w, RoomAim>),
     Res<'w, Appearances>,
 );
 
@@ -7961,7 +7964,7 @@ type TurnAims<'w> = (
 fn show_turn(
     mut commands: Commands,
     watch: Res<WatchStatus>,
-    (hovering, legal, line, panel, appearances): TurnAims,
+    (hovering, legal, line, (panel, room_aim), appearances): TurnAims,
     roots: Query<(Entity, &Kit), With<BoardRoot>>,
     cells: Query<LitCell>,
     mut pieces: Query<TurnPiece>,
@@ -7989,6 +7992,8 @@ fn show_turn(
         .unwrap_or_default();
     // What the action panel points at (an icon under the pointer, or the one chosen).
     always.extend(panel.0.iter().cloned());
+    // What is chosen in a test room (`test_room.rs`).
+    always.extend(room_aim.0.iter().cloned());
     // Where every click goes on towards a selection a click on a piece makes, the pieces are
     // lit (`show_picks`), not the position.
     let only_picked = turn
