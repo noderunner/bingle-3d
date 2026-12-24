@@ -1,12 +1,11 @@
-// Storm clouds over the board (`sea.rs`): a box of air marched through from the camera, thick
-// where a volume of noise says, dark underneath and paler where light comes in from above, lit
-// from inside where lightning is. Drawn on the box's far sides, so the camera may be inside it.
-//
-// Beyond the board the rain hangs as a curtain, drawn by the same shader on the far walls of a box
-// that goes down to the table: what stands on the board stands against it.
+// Storm clouds over the area something rises in (`sea.rs`): a box of air marched through from the camera,
+// thick where a volume of noise says, dark underneath and paler where light comes in from above, lit
+// from inside where lightning is. They hang well over what stands on the board, no wider than the area
+// asks for, and are the same heap of cloud from every side. Drawn on the box's far sides, so the camera
+// may be inside it.
 //
 // They never hide the game: a ray that passes what rises is left clear, and one that comes down
-// on the board is veiled only thinly.
+// on the board is veiled only in part.
 
 import bevy_pbr::render::{
     forward_io::VertexOutput,
@@ -16,16 +15,14 @@ import bevy_pbr::render::{
 struct Clouds {
     // Where the foot of what rises is in the world, and the clock in seconds.
     foot: vec4<f32>,
-    // The storm's middle (x, z) from that foot, and half how far it reaches (x, z), in metres.
-    spread: vec4<f32>,
     // How high its underside and its top are over the board, how much of it has gathered
     // (0 to 1), and the most it hides of the board.
     deck: vec4<f32>,
-    // How far out what rises reaches and how tall it is; half the board (x, z).
+    // How far out what rises reaches and how tall it is, and how far the storm reaches, in metres.
     keeps: vec4<f32>,
     // Where the lightning is from that foot, and how bright it is.
     flash: vec4<f32>,
-    // The clouds' color in light, linear; and whether this is the curtain (1) or the clouds (0).
+    // The clouds' color in light, linear; and whether they are looked at from above (1).
     light: vec4<f32>,
 }
 
@@ -49,22 +46,21 @@ fn hash(p: vec2<f32>) -> f32 {
 
 fn density(p: vec3<f32>) -> f32 {
     let high = (p.y - clouds.deck.x) / (clouds.deck.y - clouds.deck.x);
-    let out = length((p.xz - clouds.spread.xy) / clouds.spread.zw);
+    let out = length(p.xz) / clouds.keeps.z;
     let t = clouds.foot.w;
     // The storm turns slowly about its middle, and boils as it does.
-    let a = t * 0.10 + (1.0 - out) * 0.35;
-    let c = p.xz - clouds.spread.xy;
-    let turned = vec2<f32>(c.x * cos(a) - c.y * sin(a), c.x * sin(a) + c.y * cos(a));
+    let a = t * 0.22 + (1.0 - out) * 0.9;
+    let turned = vec2<f32>(p.x * cos(a) - p.z * sin(a), p.x * sin(a) + p.z * cos(a));
     let q = vec3<f32>(turned.x, p.y, turned.y);
-    let great = noise(q * vec3<f32>(1.5, 2.2, 1.5) + vec3<f32>(0.0, -t * 0.03, 0.0));
-    let small = noise(q * vec3<f32>(5.2, 7.0, 5.2) + vec3<f32>(t * 0.04, -t * 0.07, 0.31));
+    let great = noise(q * vec3<f32>(3.6, 4.6, 3.6) + vec3<f32>(0.0, -t * 0.05, 0.0));
+    let small = noise(q * vec3<f32>(13.0, 16.0, 13.0) + vec3<f32>(t * 0.06, -t * 0.10, 0.31));
     let body = great * 0.66 + small * 0.34;
     // Flat underneath, heaped on top; torn at its rim.
-    let heap = 1.0 - smoothstep(0.35, 1.0, high + (small - 0.5) * 0.5);
+    let heap = 1.0 - smoothstep(0.30, 1.0, high + (small - 0.5) * 0.6 + (great - 0.5) * 0.5);
     let floor = smoothstep(0.0, 0.16, high + (small - 0.5) * 0.22);
-    let rim = 1.0 - smoothstep(0.55, 1.0, out + (great - 0.5) * 0.5);
-    let least = mix(0.86, 0.34, clouds.deck.z * rim);
-    return smoothstep(least, least + 0.2, body) * heap * floor * rim;
+    let rim = 1.0 - smoothstep(0.52, 1.0, out + (great - 0.5) * 0.7 + (small - 0.5) * 0.3 + 0.18 * high);
+    let least = mix(0.88, 0.36, clouds.deck.z * rim);
+    return smoothstep(least, least + 0.24, body) * heap * floor * smoothstep(0.0, 0.3, rim);
 }
 
 // How far apart a ray and the upright line what rises stands on are at their nearest.
@@ -78,42 +74,14 @@ fn passes(eye: vec3<f32>, along: vec3<f32>, tall: f32) -> f32 {
     return nearest;
 }
 
-// The curtain of rain beyond the board, seen along `along` where it hangs at `at`.
-fn curtain(at: vec3<f32>, along: vec3<f32>) -> vec4<f32> {
-    let t = clouds.foot.w;
-    let round = at.x + at.z;
-    let high = clamp(at.y / clouds.deck.x, 0.0, 1.0);
-    // Sheets of it, slanting as it falls.
-    let sheets = noise(vec3<f32>(round * 3.1 + at.y * 0.9 + t * 0.05, at.y * 0.7 + t * 0.35, 0.21));
-    let streaks = noise(vec3<f32>(round * 17.0 + at.y * 5.0, at.y * 1.1 + t * 1.1, 0.63));
-    // Thinnest at the table, and into the clouds at the top; not there at all from above, where
-    // it would only hide the room.
-    let thick = mix(0.55, 0.96, high) * mix(0.72, 1.0, sheets);
-    let tops = 1.0 - smoothstep(clouds.deck.x * 1.1, clouds.deck.y, at.y + (sheets - 0.5) * 0.06);
-    let level = smoothstep(-0.5, -0.14, along.y);
-    let hides = clouds.deck.z * thick * tops * level;
-    let to_flash = at - clouds.flash.xyz;
-    let flash = clouds.flash.w * (0.05 + 0.5 / (1.0 + dot(to_flash, to_flash) * 30.0));
-    let color = SHADE * 1.6 + clouds.light.rgb * mix(0.16, 0.42, high) * mix(0.5, 1.25, sheets * 0.6 + streaks * 0.4)
-        + FLASH * flash;
-    return vec4<f32>(color * hides, hides);
-}
-
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let eye = view.world_position - clouds.foot.xyz;
     let far = in.world_position.xyz - clouds.foot.xyz;
     let along = normalize(far - eye);
-    if clouds.light.w > 0.5 {
-        if far.y < 0.004 || clouds.deck.z <= 0.0 {
-            discard;
-        }
-        return curtain(far, along);
-    }
-
     // Where the ray goes into the box and out of it.
-    let lo = vec3<f32>(clouds.spread.x - clouds.spread.z, clouds.deck.x, clouds.spread.y - clouds.spread.w);
-    let hi = vec3<f32>(clouds.spread.x + clouds.spread.z, clouds.deck.y, clouds.spread.y + clouds.spread.w);
+    let lo = vec3<f32>(-clouds.keeps.z, clouds.deck.x, -clouds.keeps.z);
+    let hi = vec3<f32>(clouds.keeps.z, clouds.deck.y, clouds.keeps.z);
     let inverse = 1.0 / (along + vec3<f32>(1e-6));
     let a = (lo - eye) * inverse;
     let b = (hi - eye) * inverse;
@@ -127,13 +95,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     }
 
     // How much of what is behind it may be hidden along this ray.
-    let clear = smoothstep(clouds.keeps.x * 1.1, clouds.keeps.x * 3.4, passes(eye, along, clouds.keeps.y));
-    var most = 0.97;
-    if along.y < -0.01 {
-        let lands = eye.xz + along.xz * (-eye.y / along.y) - clouds.spread.xy;
-        let off = max(abs(lands.x) - clouds.keeps.z, abs(lands.y) - clouds.keeps.w);
-        most = mix(clouds.deck.w, 0.97, smoothstep(-0.02, 0.16, off));
-    }
+    let clear = smoothstep(clouds.keeps.x * 0.8, clouds.keeps.x * 2.1, passes(eye, along, clouds.keeps.y));
+    var most = mix(0.97, clouds.deck.w, smoothstep(0.05, 0.40, -along.y));
     most *= mix(0.05, 1.0, clear);
 
     let step_length = (leaves - enters) / f32(STEPS);
@@ -145,12 +108,12 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let thick = density(p) * smoothstep(0.10, 0.30, s);
         if thick > 0.003 {
             // Paler where there is less cloud above it for the light to come through.
-            let above = density(p + vec3<f32>(0.012, 0.030, 0.008));
+            let above = density(p + vec3<f32>(0.006, 0.016, 0.004));
             let lit = exp(-above * 2.4) * mix(0.35, 1.0, (p.y - clouds.deck.x) / (clouds.deck.y - clouds.deck.x));
             let to_flash = p - clouds.flash.xyz;
-            let flash = clouds.flash.w / (1.0 + dot(to_flash, to_flash) * 95.0);
+            let flash = clouds.flash.w / (1.0 + dot(to_flash, to_flash) * 240.0);
             let here = SHADE + clouds.light.rgb * lit + FLASH * flash * (0.35 + 0.9 * (1.0 - thick));
-            let hides = 1.0 - exp(-thick * step_length * 58.0);
+            let hides = 1.0 - exp(-thick * step_length * 95.0);
             color += through * hides * here;
             through *= 1.0 - hides;
             if through < 0.02 {

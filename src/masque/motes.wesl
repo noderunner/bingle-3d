@@ -1,11 +1,12 @@
-// What is light and air in a masque (`masque.rs`): the two beams on what is raised; the dust in them;
-// the smoke that comes up through the trap; the glow of each footlight; the scraps of cloth that are
+// What is light and dust in a masque (`masque.rs`): the sparks that go up round what awakens as it
+// grows; the dust in the light on it; the black stars of the other country; the smoke that comes up
+// through the trap; the glow of each footlight; the scraps of cloth that are
 // whirled up round it as the sign burns; the sign's own glow; and its eyes'. One mesh of quads, each
 // placed here from numbers of its own and the scene's clock, turned to whoever looks.
 //
 // A quad's position is three numbers of its own (0 to 1); its first texture coordinates which corner
 // this is (0 or 1 each way); its second what kind it is of (`KIND_...`) and a fourth number of its
-// own: of a beam, a footlight and an eye, where in their row it stands (0 to 1).
+// own: of a footlight, an eye and a black star, where in their row it stands (0 to 1).
 
 import bevy_pbr::render::{
     forward_io::{Vertex, decompress_vertex},
@@ -16,12 +17,10 @@ import bevy_pbr::render::{
 struct Masque {
     // Where the foot of what awakens is in the world, and the clock in seconds.
     foot: vec4<f32>,
-    // How far it reaches and how tall it is, how high the house stands, and when the sign burns.
+    // How far it reaches and how tall it is, on the stage, and when the sign burns.
     size: vec4<f32>,
-    // The house's middle (x, z) from that foot, and half how far it reaches (x, z).
-    spread: vec4<f32>,
-    // The way the stage is turned (x, z), how thick the house stands, and how much of the boards is
-    // laid.
+    // The way the stage is turned (x, z), how tall what awakens is by itself, and how much of the
+    // boards is laid.
     front: vec4<f32>,
     // The opening the curtain hangs in: half how wide, how high, how far behind the foot; and how
     // far up the stage is.
@@ -31,19 +30,30 @@ struct Masque {
     comes: vec4<f32>,
     // How bright the footlights are, the beams, the sign and the eyes.
     light: vec4<f32>,
-    // The curtain's cloth, linear, and how far the house has looked up.
+    // The curtain's cloth, linear, and how bright the light is that what awakens grows in.
     cloth: vec4<f32>,
     // The sign's light, linear, and how far it reaches.
     sign: vec4<f32>,
     // Where the eyes of what awakens are from its foot (0 for the fourth: none).
     eyes: array<vec4<f32>, 2>,
-    // The floor of the board inside its border: its middle (x, z) from the foot, and half its size.
-    floor: vec4<f32>,
+    // Where the first corner (x, z) of its area's distances is from its foot, and how far they reach.
+    lies: vec4<f32>,
+    // How deep in the area any place of it lies, how far from the foot the farthest is, and how high over
+    // that the air is clear of what stands beside it, in metres.
+    keeps: vec4<f32>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> masque: Masque;
 @group(constants::MATERIAL_BIND_GROUP) @binding(1) var noise_texture: texture_3d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(2) var noise_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(3) var inside_texture: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(4) var inside_sampler: sampler;
+
+// How far a place of the world (x, z) is inside the area it is all kept inside, in metres: 0 outside.
+fn inside_area(place: vec2<f32>) -> f32 {
+    let at = (place - masque.foot.xz - masque.lies.xy) / masque.lies.zw;
+    return textureSampleLevel(inside_texture, inside_sampler, at, 0.0).r * masque.keeps.x;
+}
 
 struct Mote {
     @builtin(position) position: vec4<f32>,
@@ -54,13 +64,14 @@ struct Mote {
 }
 
 const TAU: f32 = 6.28318530718;
-const KIND_BEAM: f32 = 0.0;
+const KIND_SPARK: f32 = 0.0;
 const KIND_DUST: f32 = 1.0;
 const KIND_SMOKE: f32 = 2.0;
 const KIND_FOOT: f32 = 3.0;
 const KIND_SCRAP: f32 = 4.0;
 const KIND_SIGN: f32 = 5.0;
 const KIND_EYE: f32 = 6.0;
+const KIND_STAR: f32 = 7.0;
 // Where the footlights stand: how far before the foot, and how high their flames are, in heights of
 // what awakens; and how many there are.
 const FOOT_Z: f32 = 0.86;
@@ -74,10 +85,11 @@ fn placed(at: vec3<f32>) -> vec3<f32> {
     return vec3<f32>(front.y * at.x + front.x * at.z, at.y, -front.x * at.x + front.y * at.z);
 }
 
-// How far inside the board's border a place is (x, z from the foot): less than nought past it.
-fn inside_border(p: vec2<f32>) -> f32 {
-    let to_edge = masque.floor.zw - abs(p - masque.floor.xy);
-    return min(to_edge.x, to_edge.y);
+// How much of what hangs in the air there (in the world) is drawn: all of it over what stands beside the
+// area, and lower only what is inside it.
+fn kept(place: vec3<f32>) -> f32 {
+    let over = smoothstep(0.75, 1.0, (place.y - masque.foot.y) / masque.keeps.z);
+    return max(over, smoothstep(0.0, 0.003, inside_area(place.xz)));
 }
 
 @vertex
@@ -102,16 +114,16 @@ fn vertex(vertex_in: Vertex) -> Mote {
     var long = vec3<f32>(0.0);
     var seen = 0.0;
     var lit = vec3<f32>(0.0);
-    if kind < KIND_BEAM + 0.5 {
-        // From high on either side of the house to where it stands.
-        let side = select(-1.0, 1.0, who > 0.5);
-        let top = vec3<f32>(side * 1.35, 2.35, 1.05);
-        let foot = vec3<f32>(0.0, 0.0, 0.02);
-        at = mix(foot, top, 0.5);
-        long = (top - foot) * 0.5;
-        size = 0.36;
-        seen = masque.light.y * 0.105 * (1.0 + 0.05 * sin(t * 1.7 + side));
-        lit = vec3<f32>(1.0, 0.94, 0.68);
+    if kind < KIND_SPARK + 0.5 {
+        // Up round it as it grows, wheeling, in its own heights.
+        let own_tall = masque.front.z / tall;
+        let k = fract(own.y + t * (0.20 + 0.16 * own.z));
+        let far = reach * 0.8 + own_tall * (0.10 + 0.26 * who) * (1.0 - 0.45 * k);
+        let turned = a + 2.2 * k + 0.7 * t;
+        at = vec3<f32>(cos(turned) * far, own_tall * (0.02 + 1.35 * k), sin(turned) * far);
+        size = own_tall * (0.0060 + 0.0110 * own.z * own.z);
+        seen = masque.cloth.w * smoothstep(0.0, 0.15, k) * (1.0 - smoothstep(0.55, 1.0, k)) * (0.6 + 0.4 * sin(t * 1.9 + 40.0 * own.x));
+        lit = masque.sign.rgb * 2.4;
     } else if kind < KIND_DUST + 0.5 {
         // It drifts, and is seen where the light is.
         let side = select(-1.0, 1.0, who > 0.5);
@@ -158,9 +170,16 @@ fn vertex(vertex_in: Vertex) -> Mote {
         lit = masque.cloth.rgb * (0.05 + masque.sign.rgb * masque.light.z * 1.5 / (0.35 + 2.0 * dot(from_sign, from_sign)));
     } else if kind < KIND_SIGN + 0.5 {
         at = vec3<f32>(0.0, 1.04, -0.39);
-        size = 1.15;
+        size = 0.80;
         seen = masque.light.z;
         lit = masque.sign.rgb;
+    } else if kind > KIND_EYE + 0.5 {
+        // Black, over the towers, each at its own depth in that sky.
+        at = vec3<f32>((who - 0.5) * 1.52, 0.62 + 0.74 * own.y, -0.66 - 0.24 * own.z);
+        at.y -= (1.0 - masque.opening.w) * 2.2;
+        size = 0.030 + 0.034 * own.x;
+        seen = smoothstep(0.25 + 0.4 * own.y, 0.55 + 0.4 * own.y, masque.comes.x) * left;
+        lit = vec3<f32>(1.0, 0.72, 0.26);
     } else {
         let eye = masque.eyes[i32(who * 2.0)];
         // Its own place, in the world's frame; a little before the face.
@@ -179,12 +198,13 @@ fn vertex(vertex_in: Vertex) -> Mote {
         return out;
     }
 
-    // Light and dust hang in the air; the rest is on the stage, and ends at the board's border.
-    if kind > KIND_DUST + 0.5 && kind < KIND_SCRAP + 0.5 {
-        let drifts = select(0.0002, size * tall, kind < KIND_SMOKE + 0.5);
-        seen *= smoothstep(0.0, drifts, inside_border(placed(at).xz * tall));
-    }
     let centre = masque.foot.xyz + placed(at) * tall;
+    if kind > KIND_DUST + 0.5 && kind < KIND_SMOKE + 0.5 {
+        // It lies along the boards, no farther than they do.
+        seen *= smoothstep(0.0, 0.5 * size * tall, inside_area(centre.xz));
+    } else {
+        seen *= kept(centre);
+    }
     let apart = distance(view.world_position, centre);
     let to_eye = (view.world_position - centre) / apart;
     // Never smaller than can be drawn steadily; and nothing right before the eye.
@@ -199,14 +219,9 @@ fn vertex(vertex_in: Vertex) -> Mote {
     if length(flies) > drawn * 0.5 {
         over = normalize(flies);
         side = normalize(cross(over, to_eye));
-        stretch = length(flies) + select(drawn, 0.0, kind < KIND_BEAM + 0.5);
+        stretch = length(flies) + drawn;
     }
-    var wide = drawn;
-    if kind < KIND_BEAM + 0.5 {
-        // Narrow where it comes from.
-        wide = drawn * mix(1.0, 0.16, vertex.uv.y);
-    }
-    out.position = position_world_to_clip(centre + side * corner.x * wide + over * corner.y * stretch);
+    out.position = position_world_to_clip(centre + side * corner.x * drawn + over * corner.y * stretch);
     if seen <= 0.002 {
         out.position = vec4<f32>(0.0, 0.0, -1.0, 0.0);
     }
@@ -221,13 +236,6 @@ fn fragment(in: Mote) -> @location(0) vec4<f32> {
     let r = length(in.uv);
     let kind = in.seen.y;
     let t = masque.foot.w;
-    if kind < KIND_BEAM + 0.5 {
-        // Light in dusty air: soft at its sides, less toward the boards.
-        let across = 1.0 - in.uv.x * in.uv.x;
-        let dust = textureSampleLevel(noise_texture, noise_sampler, vec3<f32>(in.uv.x * 0.25, in.uv.y * 0.7 + 0.03 * t, 0.05 * t + in.seen.z), 0.0).r;
-        let ends = smoothstep(-1.0, -0.72, in.uv.y) * smoothstep(1.0, 0.5, in.uv.y);
-        return vec4<f32>(in.lit * across * across * ends * (0.35 + 1.1 * dust) * in.seen.x, 0.0);
-    }
     if kind < KIND_DUST + 0.5 {
         let shape = 1.0 - smoothstep(0.2, 1.0, r);
         return vec4<f32>(in.lit * shape * in.seen.x, 0.0);
@@ -255,6 +263,12 @@ fn fragment(in: Mote) -> @location(0) vec4<f32> {
         let rays = 0.72 + 0.28 * sin(a * 9.0 + 0.5 * t + 1.6 * sin(a * 4.0 - 0.7 * t));
         let near = 0.30 * exp(-6.5 * r * r) + 0.34 * exp(-3.2 * r) * rays;
         return vec4<f32>(in.lit * near * (1.0 - smoothstep(0.55, 1.0, r)) * in.seen.x, 0.0);
+    }
+    if kind > KIND_EYE + 0.5 {
+        // Black, and the light behind it round its edge.
+        let hides = 1.0 - smoothstep(0.52, 0.60, r);
+        let rim = exp(-pow((r - 0.60) / 0.13, 2.0)) * (1.0 - smoothstep(0.85, 1.0, r));
+        return vec4<f32>(in.lit * rim * 0.16, hides) * in.seen.x;
     }
     // An eye: a slit that burns, and its glow.
     let slit = exp(-pow(length(in.uv * vec2<f32>(6.0, 14.0)), 2.0));

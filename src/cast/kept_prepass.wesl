@@ -13,13 +13,19 @@ struct Kept {
     lies: vec4<f32>,
     // The light of what is cut, linear; and 1 for one kept inside its area.
     cut: vec4<f32>,
+    // How high in the world it is cut, where it is in an area.
+    up_to: vec4<f32>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> kept: Kept;
 @group(constants::MATERIAL_BIND_GROUP) @binding(101) var inside_texture: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(102) var inside_sampler: sampler;
 
-fn is_cut(place: vec2<f32>) -> bool {
+fn is_cut(at_all: vec3<f32>) -> bool {
+    if kept.cut.w > 0.5 && at_all.y >= kept.up_to.x {
+        return false;
+    }
+    let place = at_all.xz;
     let past = abs(place - kept.floor.xy) - kept.floor.zw;
     if max(past.x, past.y) > 0.0 {
         return true;
@@ -34,7 +40,7 @@ fn is_cut(place: vec2<f32>) -> bool {
 @if(PREPASS_FRAGMENT)
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
-    if is_cut(in.world_position.xz) {
+    if is_cut(in.world_position.xyz) {
         discard;
     }
     var out: FragmentOutput;
@@ -47,7 +53,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 @else
 @fragment
 fn fragment(in: VertexOutput) {
-    if is_cut(in.world_position.xz) {
+    if is_cut(in.world_position.xyz) {
         discard;
     }
 }

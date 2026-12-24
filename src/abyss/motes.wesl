@@ -17,12 +17,10 @@ import bevy_pbr::render::{
 struct Abyss {
     // Where the foot of what awakens is in the world, and the clock in seconds.
     foot: vec4<f32>,
-    // How far it reaches and how tall it is, how high the sky stands, and when it wakes.
+    // How far it reaches and how tall it is, and when it wakes.
     size: vec4<f32>,
-    // The sky's middle (x, z) from that foot, and half how far it reaches (x, z).
-    spread: vec4<f32>,
-    // How far out the board has fallen away, how far it has closed again, how thick the sky stands,
-    // and what is left of all of it (each 0 to 1).
+    // How far out the board has fallen away, how far it has closed again, and what is left of all of it
+    // (each 0 to 1).
     comes: vec4<f32>,
     // How brightly what falls in glows, how far it has wheeled round (radians), how what awakens
     // stirs it, and how bright its eyes burn.
@@ -38,11 +36,9 @@ struct Abyss {
     eyes: array<vec4<f32>, 3>,
     // Where the first corner (x, z) of its area's distances is from its foot, and how far they reach.
     lies: vec4<f32>,
-    // How deep in the area any place of it lies (0: it is not kept inside its area), and how far from
-    // the foot the farthest is, in metres.
+    // How deep in the area any place of it lies, how far from the foot the farthest is, and how high over
+    // that the air is clear of what stands beside it, in metres.
     keeps: vec4<f32>,
-    // The floor of the board inside its border: its middle (x, z) from the foot, and half its size.
-    floor: vec4<f32>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> abyss: Abyss;
@@ -53,9 +49,6 @@ struct Abyss {
 
 // How far a place of the world (x, z) is inside the area it is all kept inside, in metres: 0 outside.
 fn inside_area(place: vec2<f32>) -> f32 {
-    if abyss.keeps.x <= 0.0 {
-        return 1.0;
-    }
     let at = (place - abyss.foot.xz - abyss.lies.xy) / abyss.lies.zw;
     return textureSampleLevel(inside_texture, inside_sampler, at, 0.0).r * abyss.keeps.x;
 }
@@ -66,8 +59,8 @@ struct Mote {
     // How much of it is seen, its kind, and a number of its own.
     @location(1) @interpolate(flat) seen: vec3<f32>,
     @location(2) @interpolate(flat) lit: vec3<f32>,
-    // Where it is in the world (x, z).
-    @location(3) place: vec2<f32>,
+    // Where it is in the world.
+    @location(3) place: vec3<f32>,
 }
 
 const TAU: f32 = 6.28318530718;
@@ -76,12 +69,6 @@ const KIND_EMBER: f32 = 1.0;
 const KIND_WAVE: f32 = 2.0;
 const KIND_EYE: f32 = 3.0;
 const FAST: f32 = 2.6;
-
-// How far inside the board's border a place is (x, z from the foot): less than nought past it.
-fn inside_border(p: vec2<f32>) -> f32 {
-    let to_edge = abyss.floor.zw - abs(p - abyss.floor.xy);
-    return min(to_edge.x, to_edge.y);
-}
 
 @vertex
 fn vertex(vertex_in: Vertex) -> Mote {
@@ -111,9 +98,9 @@ fn vertex(vertex_in: Vertex) -> Mote {
     if kind < KIND_DUST + 0.5 {
         // In, and round the faster the nearer; over the edge at the last.
         let k = fract(own.z + turn * (0.055 + 0.05 * who));
-        // From far out; from no farther than there is any of its area, for one kept inside it.
-        let from = select(6.5, clamp(1.1 * abyss.keeps.y / tall / across, 1.3, 6.5), abyss.keeps.x > 0.0);
-        var r = across * mix(from, 0.55, pow(k, 0.62));
+        // From far out, but no farther than there is any of its area.
+        let outer = clamp(1.1 * abyss.keeps.y / tall / across, 1.3, 6.5);
+        var r = across * mix(outer, 0.55, pow(k, 0.62));
         // Each wave carries it out as it passes, and it falls back.
         let passed = since - r / FAST;
         r += step(0.0, passed) * 0.55 * passed * exp(-2.6 * passed) * 2.7;
@@ -153,7 +140,7 @@ fn vertex(vertex_in: Vertex) -> Mote {
         let half = far * 1.25;
         let centre = abyss.foot.xyz + vec3<f32>(corner.x * half, high, corner.y * half) * tall;
         out.position = position_world_to_clip(centre);
-        out.place = centre.xz;
+        out.place = centre;
         let strong = step(0.0, s) * smoothstep(0.0, 0.10, s) * exp(-1.9 * s) * (1.0 - smoothstep(1.4, 2.0, s)) * left * mix(1.0, 0.7, second);
         out.uv = corner * 1.25;
         out.seen = vec3<f32>(strong, kind, far);
@@ -191,7 +178,7 @@ fn vertex(vertex_in: Vertex) -> Mote {
     }
     let placed = centre + side * corner.x * drawn + over * corner.y * long;
     out.position = position_world_to_clip(placed);
-    out.place = placed.xz;
+    out.place = placed;
     if seen <= 0.002 {
         out.position = vec4<f32>(0.0, 0.0, -1.0, 0.0);
     }
@@ -205,9 +192,9 @@ fn vertex(vertex_in: Vertex) -> Mote {
 fn fragment(in: Mote) -> @location(0) vec4<f32> {
     let r = length(in.uv);
     let kind = in.seen.y;
-    // Its own eyes are its own wherever it leans; the rest is kept inside its area, and the board's
-    // border.
-    if kind < KIND_WAVE + 0.5 && (inside_area(in.place) < 0.0002 || inside_border(in.place - abyss.foot.xz) < 0.0) {
+    // Its own eyes are its own wherever it leans; the rest is kept inside its area, up to where nothing
+    // stands beside that.
+    if kind < KIND_WAVE + 0.5 && in.place.y - abyss.foot.y < abyss.keeps.z && inside_area(in.place.xz) < 0.0002 {
         discard;
     }
     if kind < KIND_EMBER + 0.5 {

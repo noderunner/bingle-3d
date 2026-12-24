@@ -1,10 +1,11 @@
-// Arms of shadow (`umbra.rs`): those that crawl in over the board from its edges, and those that
+// Arms of shadow (`umbra.rs`): those that crawl in over the area from its outline, and those that
 // stand up out of the pool round what awakens, long behind it and short before it, so that they
 // crown it and never hide it from whoever looks. One mesh of tubes, bent here.
 //
 // A vertex's position is how far along its arm it is, how far round (0 to 1), and a number of the
 // arm's own; its first texture coordinates two more of those; its second which kind the arm is
-// (`KIND_...`) and where it comes among its kind (0 to 1).
+// (`KIND_...`), with a tenth of how far the area reaches that way (metres) added to it, and where it
+// comes among its kind (0 to 1).
 
 import bevy_pbr::render::{
     mesh_functions,
@@ -16,13 +17,9 @@ import bevy_pbr::render::{
 struct Umbra {
     // Where the foot of what awakens is in the world, and the clock in seconds.
     foot: vec4<f32>,
-    // How far it reaches and how tall it is, how high the dark stands, and when the great eye
+    // How far it reaches and how tall it is, how much smoke there is about it, and when the great eye
     // opens.
     size: vec4<f32>,
-    // The dark's middle (x, z) from that foot, and half how far it reaches (x, z).
-    spread: vec4<f32>,
-    // Half the board (x, z); how thick the dark round it is, and how much smoke there is.
-    board: vec4<f32>,
     // How far the shadow has crept in, how wide the pool is, how far the crown of arms has stood
     // up, and how far the crawling ones have come (each 0 to 1).
     comes: vec4<f32>,
@@ -35,13 +32,18 @@ struct Umbra {
     fire: vec4<f32>,
     // The light along the shadow's edges, linear, and how far the great eye has sunk.
     rim: vec4<f32>,
-    // The floor of the board inside its border: its middle (x, z) from the foot, and half its size.
-    floor: vec4<f32>,
+    // Where the first corner (x, z) of the area's distances is from the foot, and how far they reach.
+    lies: vec4<f32>,
+    // How deep in the area any place is, how far its farthest corner is from the foot, and how high over
+    // that the air is clear of what stands beside it.
+    keeps: vec4<f32>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> umbra: Umbra;
 @group(constants::MATERIAL_BIND_GROUP) @binding(1) var noise_texture: texture_3d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(2) var noise_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(3) var inside_texture: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(4) var inside_sampler: sampler;
 
 struct Skin {
     @builtin(position) position: vec4<f32>,
@@ -57,16 +59,18 @@ const KIND_CRAWLS: f32 = 0.0;
 const STEPS: i32 = 12;
 const NIGHT: vec3<f32> = vec3<f32>(0.0030, 0.0030, 0.0085);
 
-// How far inside the board's border a place is (x, z from the foot): less than nought past it.
-fn inside_border(p: vec2<f32>) -> f32 {
-    let to_edge = umbra.floor.zw - abs(p - umbra.floor.xy);
-    return min(to_edge.x, to_edge.y);
+// How far inside the area a place is (x, z from the foot), in metres: nothing outside it.
+fn inside_area(p: vec2<f32>) -> f32 {
+    let at = (p - umbra.lies.xy) / umbra.lies.zw;
+    return textureSampleLevel(inside_texture, inside_sampler, at, 0.0).r * umbra.keeps.x;
 }
 
 struct Arm {
     own: vec3<f32>,
     kind: f32,
     place: f32,
+    // How far from the foot the area ends, that way.
+    ends: f32,
 }
 
 fn eased(a: f32, b: f32, x: f32) -> f32 {
@@ -97,7 +101,7 @@ fn before(arm: Arm) -> f32 {
 fn thick(arm: Arm, k: f32) -> f32 {
     let reach = umbra.size.x;
     if arm.kind < KIND_CRAWLS + 0.5 {
-        return (0.0030 + 0.0050 * arm.own.y) * pow(max(1.0 - k, 0.0), 0.75) + 0.00025 * step(k, 0.995);
+        return reach * (0.045 + 0.060 * arm.own.y) * pow(max(1.0 - k, 0.0), 0.75) + 0.00025 * step(k, 0.995);
     }
     let front = before(arm);
     return reach * (0.085 + 0.095 * arm.own.y) * mix(1.0, 0.75, front) * pow(max(1.0 - k, 0.0), 0.85) + 0.0002 * step(k, 0.995);
@@ -112,14 +116,11 @@ fn line(arm: Arm, along: f32) -> vec3<f32> {
     let come = grown(arm);
     let phase = TAU * arm.own.x;
     if arm.kind < KIND_CRAWLS + 0.5 {
-        // In from the edge, low, feeling its way.
+        // In from the outline, low, feeling its way.
         let a = TAU * arm.place;
-        let way = vec2<f32>(cos(a), sin(a));
-        let half = umbra.board.xy * 1.08 + 0.012;
-        let edge = min(half.x / max(abs(way.x), 1e-3), half.y / max(abs(way.y), 1e-3));
-        let root = umbra.spread.xy + way * edge;
-        let far = max(length(root) - reach * 1.4, 0.02);
-        let long = far * (0.55 + 0.45 * arm.own.z) * come;
+        let root = vec2<f32>(cos(a), sin(a)) * max(arm.ends - 0.0015, 0.0);
+        let far = max(arm.ends - reach * 1.2, reach * 0.4);
+        let long = far * (0.60 + 0.50 * arm.own.z) * come;
         let heads = atan2(-root.y, -root.x) + (arm.own.x - 0.5) * 0.5;
         let rate = 0.9 + 0.9 * arm.own.y;
         var at = root;
@@ -131,9 +132,11 @@ fn line(arm: Arm, along: f32) -> vec3<f32> {
             at += vec2<f32>(cos(h), sin(h)) * step_length;
         }
         // It humps itself along, and lifts its end to look about.
-        let humps = max(sin(along * 13.0 - t * 2.1 + phase), 0.0) * 0.011 * sin(along * 3.14159);
-        let lifts = smoothstep(0.72, 1.0, along) * (0.012 + 0.020 * arm.own.y) * (0.6 + 0.4 * sin(t * 1.7 + phase)) * come;
-        return vec3<f32>(at.x, thick(arm, along) * 0.55 + (humps + lifts) * come, at.y);
+        let humps = max(sin(along * 13.0 - t * 2.1 + phase), 0.0) * reach * 0.20 * sin(along * 3.14159);
+        let lifts = smoothstep(0.65, 1.0, along) * reach * (0.25 + 0.45 * arm.own.y) * (0.6 + 0.4 * sin(t * 1.7 + phase)) * come;
+        // It comes up out of the board where that ends.
+        let out_of = mix(-1.1, 0.55, smoothstep(0.0, 0.16, along));
+        return vec3<f32>(at.x, thick(arm, along) * out_of + (humps + lifts) * come, at.y);
     }
     // Up out of the pool, out, and curling over.
     let a = TAU * arm.place;
@@ -147,12 +150,15 @@ fn line(arm: Arm, along: f32) -> vec3<f32> {
     // Flinched back as the great eye opens, then out again.
     let since = max(t - umbra.size.w, 0.0);
     let flinch = 0.55 * smoothstep(0.0, 0.18, since) * exp(-2.4 * since);
-    var at = way * reach * (0.80 + 0.55 * arm.own.z) * mix(1.0, 1.15, front) - vec3<f32>(0.0, 0.006, 0.0);
+    let roots = min(reach * (0.80 + 0.55 * arm.own.z) * mix(1.0, 1.15, front), max(arm.ends - reach * 0.12, reach * 0.3));
+    // Where there is little room it stands the straighter.
+    let room = clamp((arm.ends - roots) / (tall * 0.75), 0.12, 1.0);
+    var at = way * roots - vec3<f32>(0.0, 0.006, 0.0);
     let step_length = long * along / f32(STEPS);
     for (var i = 0; i < STEPS; i++) {
         let s = along * (f32(i) + 0.5) / f32(STEPS);
-        let leans = mix(0.16, 0.85, front) + (0.30 + flinch) * s
-            + curls * 2.7 * s * s * s * (0.75 + 0.25 * sin(t * rate * 0.8 + phase))
+        let leans = mix(0.16, 0.85, front) * room + (0.30 * room + flinch) * s
+            + select(1.0, room, curls > 0.0) * curls * 2.7 * s * s * s * (0.75 + 0.25 * sin(t * rate * 0.8 + phase))
             + 0.28 * wild * sin(s * 5.5 - t * rate * 1.5 + phase) * smoothstep(0.0, 0.3, s);
         let sways = 0.42 * wild * sin(s * 4.6 - t * rate * 1.2 + phase * 1.7) * smoothstep(0.0, 0.35, s);
         at += normalize(vec3<f32>(0.0, cos(leans), 0.0) + way * sin(leans) + side * sways) * step_length;
@@ -167,7 +173,8 @@ fn vertex(vertex_in: Vertex) -> Skin {
     let world_from_local = mesh_functions::get_world_from_local(vertex_in.instance_index);
     var arm: Arm;
     arm.own = vec3<f32>(vertex.position.z, vertex.uv);
-    arm.kind = vertex.uv_b.x;
+    arm.kind = floor(vertex.uv_b.x);
+    arm.ends = fract(vertex.uv_b.x) * 10.0;
     arm.place = vertex.uv_b.y;
     let k = vertex.position.x;
     let around = TAU * vertex.position.y;
@@ -196,7 +203,8 @@ fn vertex(vertex_in: Vertex) -> Skin {
 
 @fragment
 fn fragment(in: Skin) -> @location(0) vec4<f32> {
-    if inside_border(in.at.xz) < 0.0 {
+    // Low down it keeps to its area, and higher to where nothing else stands.
+    if in.at.y < umbra.keeps.z && inside_area(in.at.xz) <= 0.0002 {
         discard;
     }
     let t = umbra.foot.w;

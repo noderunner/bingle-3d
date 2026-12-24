@@ -15,12 +15,10 @@ import bevy_pbr::render::{
 struct Masque {
     // Where the foot of what awakens is in the world, and the clock in seconds.
     foot: vec4<f32>,
-    // How far it reaches and how tall it is, how high the house stands, and when the sign burns.
+    // How far it reaches and how tall it is, on the stage, and when the sign burns.
     size: vec4<f32>,
-    // The house's middle (x, z) from that foot, and half how far it reaches (x, z).
-    spread: vec4<f32>,
-    // The way the stage is turned (x, z), how thick the house stands, and how much of the boards is
-    // laid.
+    // The way the stage is turned (x, z), how tall what awakens is by itself, and how much of the
+    // boards is laid.
     front: vec4<f32>,
     // The opening the curtain hangs in: half how wide, how high, how far behind the foot; and how
     // far up the stage is.
@@ -30,19 +28,30 @@ struct Masque {
     comes: vec4<f32>,
     // How bright the footlights are, the beams, the sign and the eyes.
     light: vec4<f32>,
-    // The curtain's cloth, linear, and how far the house has looked up.
+    // The curtain's cloth, linear, and how bright the light is that what awakens grows in.
     cloth: vec4<f32>,
     // The sign's light, linear, and how far it reaches.
     sign: vec4<f32>,
     // Where the eyes of what awakens are from its foot (0 for the fourth: none).
     eyes: array<vec4<f32>, 2>,
-    // The floor of the board inside its border: its middle (x, z) from the foot, and half its size.
-    floor: vec4<f32>,
+    // Where the first corner (x, z) of its area's distances is from its foot, and how far they reach.
+    lies: vec4<f32>,
+    // How deep in the area any place of it lies, how far from the foot the farthest is, and how high over
+    // that the air is clear of what stands beside it, in metres.
+    keeps: vec4<f32>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> masque: Masque;
 @group(constants::MATERIAL_BIND_GROUP) @binding(1) var noise_texture: texture_3d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(2) var noise_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(3) var inside_texture: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(4) var inside_sampler: sampler;
+
+// How far a place of the world (x, z) is inside the area it is all kept inside, in metres: 0 outside.
+fn inside_area(place: vec2<f32>) -> f32 {
+    let at = (place - masque.foot.xz - masque.lies.xy) / masque.lies.zw;
+    return textureSampleLevel(inside_texture, inside_sampler, at, 0.0).r * masque.keeps.x;
+}
 
 struct Cloth {
     @builtin(position) position: vec4<f32>,
@@ -96,12 +105,6 @@ fn hangs(u: f32, v: f32, side: f32) -> vec3<f32> {
     return vec3<f32>(x, v * high * 1.02 - 0.012, -behind + deep * sin(phase) + 0.012 * side * u + breath);
 }
 
-// How far inside the board's border a place is (x, z from the foot): less than nought past it.
-fn inside_border(p: vec2<f32>) -> f32 {
-    let to_edge = masque.floor.zw - abs(p - masque.floor.xy);
-    return min(to_edge.x, to_edge.y);
-}
-
 @vertex
 fn vertex(vertex_in: Vertex) -> Cloth {
     var out: Cloth;
@@ -129,7 +132,9 @@ fn vertex(vertex_in: Vertex) -> Cloth {
 
 @fragment
 fn fragment(in: Cloth) -> @location(0) vec4<f32> {
-    if inside_border(placed(in.at * masque.size.y).xz) < 0.0 {
+    // Cut off at the area's outline, where the stage is too wide for it, up to where the air is clear.
+    let hung = placed(in.at * masque.size.y);
+    if hung.y < masque.keeps.z && inside_area(masque.foot.xz + hung.xz) <= 0.0 {
         discard;
     }
     let u = in.lies.x;

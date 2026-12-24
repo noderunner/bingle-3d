@@ -1,6 +1,6 @@
 // The eyes that open in the dark as something awakens in it (`umbra.rs`): pale ones, in pairs,
-// that look about, blink, and look at it; and the great one, of three lobes, that opens behind it
-// and burns, then sinks into its own. One mesh of quads, each placed here and turned to whoever
+// that hang in the smoke about it, look about, blink, and look at it; and the great one, of three
+// lobes, that opens over it and burns, then sinks into its own. One mesh of quads, each placed here and turned to whoever
 // looks.
 //
 // A quad's position is three numbers of its own (0 to 1); its first texture coordinates which
@@ -16,13 +16,9 @@ import bevy_pbr::render::{
 struct Umbra {
     // Where the foot of what awakens is in the world, and the clock in seconds.
     foot: vec4<f32>,
-    // How far it reaches and how tall it is, how high the dark stands, and when the great eye
+    // How far it reaches and how tall it is, how much smoke there is about it, and when the great eye
     // opens.
     size: vec4<f32>,
-    // The dark's middle (x, z) from that foot, and half how far it reaches (x, z).
-    spread: vec4<f32>,
-    // Half the board (x, z); how thick the dark round it is, and how much smoke there is.
-    board: vec4<f32>,
     // How far the shadow has crept in, how wide the pool is, how far the crown of arms has stood
     // up, and how far the crawling ones have come (each 0 to 1).
     comes: vec4<f32>,
@@ -35,11 +31,18 @@ struct Umbra {
     fire: vec4<f32>,
     // The light along the shadow's edges, linear, and how far the great eye has sunk.
     rim: vec4<f32>,
+    // Where the first corner (x, z) of the area's distances is from the foot, and how far they reach.
+    lies: vec4<f32>,
+    // How deep in the area any place is, how far its farthest corner is from the foot, and how high over
+    // that the air is clear of what stands beside it.
+    keeps: vec4<f32>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> umbra: Umbra;
 @group(constants::MATERIAL_BIND_GROUP) @binding(1) var noise_texture: texture_3d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(2) var noise_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(3) var inside_texture: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(4) var inside_sampler: sampler;
 
 struct Lid {
     @builtin(position) position: vec4<f32>,
@@ -56,6 +59,12 @@ const PALE: vec3<f32> = vec3<f32>(0.90, 0.74, 0.28);
 
 fn noise(p: vec3<f32>) -> f32 {
     return textureSampleLevel(noise_texture, noise_sampler, p, 0.0).r;
+}
+
+// How far inside the area a place is (x, z from the foot), in metres: nothing outside it.
+fn inside_area(p: vec2<f32>) -> f32 {
+    let at = (p - umbra.lies.xy) / umbra.lies.zw;
+    return textureSampleLevel(inside_texture, inside_sampler, at, 0.0).r * umbra.keeps.x;
 }
 
 @vertex
@@ -90,18 +99,21 @@ fn vertex(vertex_in: Vertex) -> Lid {
         }
         out.uv = corner * 2.2;
         out.seen = vec4<f32>(umbra.goes.y, kind, own.xy);
-        out.looks = vec2<f32>(0.0);
+        // Looked at from over it, it is seen through: what it is over stands under it then.
+        out.looks = vec2<f32>(mix(0.25, 1.0, smoothstep(0.93, 0.72, to_eye.y * (1.0 - umbra.rim.w))), 0.0);
         return out;
     }
 
-    // All round, the most of them far off, in the dark over the board and beyond it.
-    let a = TAU * own.x;
-    let way = vec2<f32>(cos(a), sin(a));
-    let edge = min(umbra.spread.z / max(abs(way.x), 1e-3), umbra.spread.w / max(abs(way.y), 1e-3)) * 0.96;
-    let far = mix(0.34, 0.98, sqrt(own.z));
-    let level = umbra.spread.xy + way * edge * far;
-    var at = vec3<f32>(level.x, 0.012 + tall * (0.12 + 2.0 * own.y * own.y), level.y);
-    at.y += 0.004 * sin(t * (0.5 + 0.5 * who) + TAU * own.z);
+    // All round, in the smoke, and going round with it; over what stands beside the area where they are
+    // not in that.
+    let a = TAU * own.x + 0.05 * t * (0.4 + who);
+    let far = reach * (1.5 + 2.1 * sqrt(own.z));
+    var at = vec3<f32>(cos(a) * far, tall * (0.22 + 1.5 * own.y), sin(a) * far);
+    at.y += reach * 0.10 * sin(t * (0.5 + 0.5 * who) + TAU * own.z);
+    let high = umbra.keeps.z + reach * 0.3;
+    if at.y < high && inside_area(at.xz) < reach * 0.25 {
+        at.y = high + tall * 0.7 * own.y;
+    }
     let world_at = foot + at;
     let apart = distance(view.world_position, world_at);
     let to_eye = (view.world_position - world_at) / apart;
@@ -118,9 +130,13 @@ fn vertex(vertex_in: Vertex) -> Lid {
     let shuts = 0.55 * who;
     let open = smoothstep(opens, opens + 0.35, t) * blinks * wide * (1.0 - hushed) * (1.0 - smoothstep(shuts, shuts + 0.12, umbra.goes.z)) * left;
     // None before what awakens, nor before whoever looks.
-    let nearer = dot(normalize(looker.xz), at.xz) / max(length(looker.xz), 1e-3);
-    let hidden = smoothstep(0.42, 0.22, nearer) * smoothstep(0.10, 0.22, apart);
-    let size = (0.0058 + 0.0120 * who * who) * (0.45 + 0.75 * apart / 0.5);
+    let to_piece = vec3<f32>(0.0, tall * 0.5, 0.0) - looker;
+    let whole = length(to_piece);
+    let along = dot(at - looker, to_piece / whole);
+    let aside = length(at - looker - to_piece / whole * along);
+    let before = (1.0 - smoothstep(whole - reach * 0.2, whole + reach * 0.5, along)) * (1.0 - smoothstep(tall * 0.55, tall * 0.85, aside));
+    let hidden = (1.0 - before) * smoothstep(0.05, 0.14, apart);
+    let size = max(reach, tall * 0.4) * (0.13 + 0.17 * who * who);
     let tilt = (own.y - 0.5) * 0.5;
     let q = vec2<f32>(corner.x * cos(tilt) - corner.y * 0.62 * sin(tilt), corner.x * sin(tilt) + corner.y * 0.62 * cos(tilt));
     out.position = position_world_to_clip(world_at + (side * q.x + up * q.y) * size * 1.7);
@@ -226,7 +242,7 @@ fn burning(in: Lid) -> vec4<f32> {
     color += hot * 1.8 * exp(-pow(r / 0.060, 2.0)) * open;
     let fades = 1.0 - smoothstep(1.55, 2.15, r);
     let hides = clamp(edge * 0.96 + flames * 0.25, 0.0, 1.0);
-    return vec4<f32>(color * burns, hides * smoothstep(0.0, 0.3, burns)) * fades;
+    return vec4<f32>(color * burns, hides * smoothstep(0.0, 0.3, burns)) * fades * in.looks.x;
 }
 
 @fragment

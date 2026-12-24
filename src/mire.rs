@@ -1,22 +1,26 @@
 //! A piece that awakens out of a mire, for a piece whose look says `mire` (format 76): night falls
-//! and a great moon comes up behind where the piece is to stand; black water wells up out of the
-//! board, scum on it and mist over it, and dead trees grow out of it all round (`Young`); the water
-//! swells and the piece heaves itself up out of it, in three heaves (`HEAVES`), while its own
-//! `rises` clip plays, each heave running out over the water in a ring. For a moment nothing moves.
-//! Then it bellows (`WAKES`): the moon turns the color of what burns in its throat, and as the
-//! bellow reaches them, the nearest first, the trees wake, which were never trees. Its hooves come
-//! down (`STAMPS`) and they bow; and they sink, the moon goes and the water drains away (`DRAINS`),
-//! until nothing of it is left. It is told, waited for and looked at as a piece raised out of a sea
-//! is (`sea::Rising`, whose `Element` this is): a move played meanwhile cuts it short, the camera is
-//! carried to it where it follows what is played, and a player who has turned the pieces' motion
-//! off sees none of it.
+//! and a moon comes up over where the piece is to stand, its light a shaft down through the mist;
+//! black water wells up out of the area, scum on it, and dead trees grow out of it all round
+//! (`Young`); the water swells and the piece heaves itself up out of it, in three heaves (`HEAVES`),
+//! while its own `rises` clip plays, each heave running out over the water in a ring. For a moment
+//! nothing moves. Then it bellows (`WAKES`): the moon turns the color of what burns in its throat, and
+//! as the bellow reaches them, the nearest first, the trees wake, which were never trees. Its hooves
+//! come down (`STAMPS`) and they bow; and they sink, the moon goes and the water drains away
+//! (`DRAINS`), until nothing of it is left. It is told, waited for and looked at as a piece raised out
+//! of a sea is (`sea::Rising`, whose `Element` this is): a move played meanwhile cuts it short, the
+//! camera is carried to it where it follows what is played, and a player who has turned the pieces'
+//! motion off sees none of it.
+//!
+//! **All of it keeps to the area** (`plot.rs`): the water ends at its outline, and the trees stand in
+//! it, as large as there is room for, cut off at the outline up to where nothing stands beside it. The
+//! moon is a ball that hangs in the air over all that, and is one from wherever it is looked at.
 //!
 //! What stands round the mire is a model of the look's (`cast.rs`), as a piece's is, with a
 //! skeleton and one clip made to the times here: each plays it from `YOUNG_AT` on, a little later
-//! the farther off it stands. The rest is drawn by three shaders of our own: the night round the
-//! board, with the moon and a dead wood against it (`mire/night.wesl`); the water, a sheet raised in
-//! its vertex shader, with the moon and the trees on it (`mire/water.wesl`); and the mist, the
-//! fireflies, the bubbles, what is thrown up and the piece's breath (`mire/motes.wesl`).
+//! the farther off it stands. The mist is a body of air (`air.rs`), with the moon's light in it. The
+//! rest is drawn by three shaders of our own: the moon (`mire/moon.wesl`); the water, a sheet raised in
+//! its vertex shader, with the moon and the trees on it (`mire/water.wesl`); and the fireflies, the
+//! bubbles, what is thrown up and the piece's breath (`mire/motes.wesl`).
 //!
 //! **Nothing in it flashes**: the moon comes up once, turns once and goes, and what burns in the
 //! piece's throat comes up once, wavers a little and goes out.
@@ -35,18 +39,19 @@ use bevy::pbr::{MaterialPipeline, MaterialPipelineKey};
 use bevy::picking::Pickable;
 use bevy::prelude::*;
 use bevy::render::render_resource::{
-    AsBindGroup, Face, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError,
+    AsBindGroup, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError,
 };
 use bevy::shader::ShaderRef;
 
-use crate::board::{BoardFloor, BoardOutline, PieceAt};
-use crate::camera::OrbitCamera;
-use crate::cast::{self, Cast, Cut, Cutter, UNSEEN};
+use crate::air::{AirMaterial, Airs};
+use crate::board::{BoardFloor, PieceAt};
+use crate::cast::{self, Cast, Cut, Cutter, Faces, Looker, UNSEEN};
 use crate::environment::{Chosen, Environments};
-use crate::sea::{CUT, Element, Rising, Shared, Spread, Swell, chance, linear, quads, smooth};
-use crate::umbra::{edge, scene_material, toward, walls};
+use crate::plot::{Plot, Plots};
+use crate::sea::{CUT, Element, Rising, Shared, Swell, chance, floor_from, linear, quads, smooth};
+use crate::umbra::scene_material;
 
-const NIGHT_SHADER: &str = "shaders/mire_night.wesl";
+const MOON_SHADER: &str = "shaders/mire_moon.wesl";
 const WATER_SHADER: &str = "shaders/mire_water.wesl";
 const MOTES_SHADER: &str = "shaders/mire_motes.wesl";
 
@@ -73,7 +78,6 @@ pub const HOLDS: f32 = DRAINS + 1.9;
 pub const LENGTH: f32 = DRAINS + 2.6;
 
 const DARK: Swell = Swell(0.0, 2.2, DRAINS + 0.9, LENGTH);
-const VEIL: Swell = Swell(0.1, 2.3, DRAINS + 0.6, LENGTH - 0.2);
 const MOON: Swell = Swell(0.5, 2.6, DRAINS + 0.2, LENGTH - 0.5);
 const MIST: Swell = Swell(0.7, 2.8, DRAINS + 0.3, LENGTH - 0.4);
 const FLIES: Swell = Swell(1.6, 2.9, WAKES - 0.5, WAKES);
@@ -84,8 +88,6 @@ const THROAT: Swell = Swell(WAKES, WAKES + 0.45, DRAINS - 0.2, DRAINS + 0.7);
 pub struct Night {
     /// How far the room's light is let down.
     pub dark: f32,
-    /// How thick the night round the board stands.
-    pub veil: f32,
     /// How far the water has come in, and how far it is swollen over what is to rise.
     pub floods: f32,
     pub swells: f32,
@@ -114,8 +116,7 @@ impl Night {
         let up = RISE_AT + HEAVES[2];
         Night {
             dark: DARK.at(then) * left,
-            veil: VEIL.at(then) * left,
-            // From beyond the board to its edge at once, and then slowly over it.
+            // To the area's edge at once, and then slowly over it.
             floods: 0.37 * smooth(0.0, 0.8, then)
                 + 0.63 * ((then - 0.6) / (RISE_AT - 0.9)).clamp(0.0, 1.0),
             swells: smooth(RISE_AT - 1.2, RISE_AT + 0.2, then)
@@ -137,13 +138,14 @@ impl Night {
 }
 
 /// Where the moon is (from the piece's foot) and how large (its radius), for a piece so tall, seen
-/// from `toward` (level, 1 long): low behind it, so that it stands against it.
-pub fn moon(tall: f32, toward: Vec2, up: f32) -> (Vec3, f32) {
-    let away = Vec3::new(toward.x, 0.0, toward.y) * tall * 3.2;
-    let radius = tall * 1.05;
+/// from `toward` (level, 1 long), over ground whose air is clear from `clear` up: over the piece and a
+/// little behind it.
+pub fn moon(tall: f32, toward: Vec2, clear: f32, up: f32) -> (Vec3, f32) {
+    let radius = tall * 0.36;
+    let away = Vec3::new(toward.x, 0.0, toward.y) * tall * 0.85;
+    let hangs = (tall * 2.05).max(clear + radius * 1.3);
     // It comes up as the night does.
-    let high = tall * (0.35 + 0.62 * up);
-    (Vec3::Y * high - away, radius)
+    (Vec3::Y * (hangs - tall * 0.5 * (1.0 - up)) - away, radius)
 }
 
 // --- What stands round it --------------------------------------------------------------------
@@ -152,7 +154,7 @@ pub fn moon(tall: f32, toward: Vec2, up: f32) -> (Vec3, f32) {
 pub const MOST: usize = 11;
 
 /// Where each stands: how far round from straight behind the piece (degrees), how far off (in
-/// reaches of the piece's), and how tall against it. None stands before it.
+/// reaches of the piece's, where the area goes so far), and how tall against it. None stands before it.
 const PLACES: [(f32, f32, f32); MOST] = [
     (-24.0, 3.9, 1.34),
     (29.0, 3.6, 1.20),
@@ -168,12 +170,14 @@ const PLACES: [(f32, f32, f32); MOST] = [
 ];
 /// The nearest one stands to the piece, in the piece's reaches, and how far round (degrees) at the
 /// most: never between it and whoever looks.
-const NEAREST: f32 = 2.0;
+const NEAREST: f32 = 1.45;
 const BESIDE: f32 = 122.0;
+/// How small one is made at the least where there is little room, against how tall it is else.
+const LEAST: f32 = 0.42;
 /// How much room one needs about its foot, in shares of its height, and any other piece on the
 /// board, in shares of the height of what awakens; and how far round (degrees) one is moved to have
 /// it.
-const ROOTS: f32 = 0.20;
+const ROOTS: f32 = 0.16;
 const OTHERS: f32 = 0.13;
 const MOVED: [f32; 9] = [0.0, 7.0, -7.0, 14.0, -14.0, 21.0, -21.0, 28.0, -28.0];
 
@@ -190,40 +194,45 @@ pub struct Place {
 }
 
 /// Where they stand round a piece that reaches so far and is so tall, as it is seen from `toward`
-/// (level, 1 long), within the night (`middle` and `half`, from the piece's foot) and clear of
-/// what else stands on the board (`others`, from that foot too): each looking at the piece, and a
-/// little at whoever looks. One that has no room is moved round the piece until it has, or left
-/// out.
-pub fn places(
-    (reach, tall): (f32, f32),
-    toward: Vec2,
-    (middle, half): (Vec2, Vec2),
-    others: &[Vec2],
-) -> Vec<Place> {
+/// (level, 1 long), on this ground and clear of what else stands on the board (`others`, from the
+/// piece's foot): each looking at the piece, and a little at whoever looks. The less room there is the
+/// smaller they are, and the nearer; and one that has none is moved round the piece until it has, or
+/// left out.
+pub fn places((reach, tall): (f32, f32), toward: Vec2, plot: &Plot, others: &[Vec2]) -> Vec<Place> {
     let (near, far) = PLACES
         .iter()
         .fold((f32::MAX, 0.0f32), |(lo, hi), p| (lo.min(p.1), hi.max(p.1)));
     let mut all: Vec<Place> = Vec::new();
     for (i, (round, off, size)) in PLACES.into_iter().enumerate() {
-        let room = tall * size * ROOTS;
         let free = MOVED.iter().find_map(|moved| {
             let round = round + moved;
             let way = Vec2::from_angle(round.to_radians()).rotate(-toward);
-            let away = (reach * off).min(edge(middle, half, way) * 0.84);
+            // The nearer the area's end is, the smaller: its foot has its room inside that.
+            let ends = plot.ends(way);
+            let fits = (ends / (reach * off)).clamp(LEAST, 1.0);
+            let tall = tall * size * fits;
+            // Those that would stand on the outline stand one before another.
+            let back = 1.0 - 0.22 * chance(83_201 + i as u32);
+            let away = (reach * off).min((ends - tall * ROOTS) * back);
             let at = way * away;
             let clear = round.abs() < BESIDE
                 && away > reach * NEAREST
-                && others.iter().all(|p| p.distance(at) > room + tall * OTHERS)
-                && all.iter().all(|p| p.at.distance(at) > reach * 1.2);
-            clear.then_some((way, at))
+                && plot.depth(at) > tall * ROOTS * 0.8
+                && others
+                    .iter()
+                    .all(|p| p.distance(at) > tall * (ROOTS + OTHERS))
+                && all
+                    .iter()
+                    .all(|p| p.at.distance(at) > (p.tall + tall) * ROOTS * 0.9);
+            clear.then_some((way, at, tall))
         });
-        let Some((way, at)) = free else {
+        let Some((way, at, tall)) = free else {
             continue;
         };
         let looks = (-way + toward * 0.55).normalize_or(toward);
         all.push(Place {
             at,
-            tall: tall * size,
+            tall,
             // The front of a model is its -z.
             yaw: (-looks.x).atan2(-looks.y) + (chance(83_001 + i as u32) - 0.5) * 0.5,
             late: LATEST * (0.8 * (off - near) / (far - near) + 0.2 * chance(83_101 + i as u32)),
@@ -239,13 +248,8 @@ pub fn places(
 pub struct Mire {
     /// Where the piece's foot is in the world, and the clock in seconds.
     pub foot: Vec4,
-    /// How far the piece reaches and how tall it is, how high the night stands, and when it
-    /// bellows.
+    /// How far the piece reaches and how tall it is, and when it bellows.
     pub size: Vec4,
-    /// The night's middle (x, z) from the foot, and half how far it reaches (x, z).
-    pub spread: Vec4,
-    /// Half the board (x, z); how thick the night round it stands, and how much mist there is.
-    pub board: Vec4,
     /// How far the water has come in and is swollen, how far up the moon is and how far it has
     /// turned.
     pub comes: Vec4,
@@ -265,20 +269,20 @@ pub struct Mire {
     /// What stands round it: where (x, z) from the foot, how tall (0 for none), and how much later
     /// than the first it does what it does.
     pub young: [Vec4; MOST],
-    /// The floor of the board inside its border: its middle (x, z) from the foot, and half its size.
-    /// What is on the board is cut off there.
-    pub floor: Vec4,
+    /// Where the area it is in lies, and what it keeps clear of (`Plot`).
+    pub lies: Vec4,
+    pub keeps: Vec4,
 }
 
 scene_material!(
-    /// The night's, drawn on walls seen from within alone.
-    NightMaterial,
+    /// The moon's: solid, as a ball is.
+    MoonMaterial,
     mire: Mire,
-    false,
-    NIGHT_SHADER,
-    2.0,
-    Some(Face::Back),
-    false
+    true,
+    MOON_SHADER,
+    1.5,
+    None,
+    true
 );
 scene_material!(
     /// The water's: solid, so drawn first of them all and into the depth buffer, whichever swell of
@@ -289,17 +293,23 @@ scene_material!(
     WATER_SHADER,
     1.0,
     None,
-    true
+    true,
+    #[texture(3)]
+    #[sampler(4)]
+    inside: Handle<Image>
 );
 scene_material!(
-    /// The mist's, the fireflies', the bubbles', the spray's and the breath's.
+    /// The fireflies', the bubbles', the spray's and the breath's.
     MotesMaterial,
     mire: Mire,
     true,
     MOTES_SHADER,
     5.0,
     None,
-    false
+    false,
+    #[texture(3)]
+    #[sampler(4)]
+    inside: Handle<Image>
 );
 
 // --- Shapes ----------------------------------------------------------------------------------
@@ -308,19 +318,16 @@ scene_material!(
 const RINGS: u32 = 110;
 const ROUND: u32 = 168;
 
-/// The water: a sheet round what rises, out to the night's far wall, its rings the closer the
-/// nearer to it, where the water moves most. Its first texture coordinates are how far out each
-/// point is (0 to 1) and how far round.
-fn water(middle: Vec2, half: Vec2) -> Mesh {
-    let (mut at, mut lies, mut indices) = (vec![], vec![], vec![]);
+/// The water: a sheet round what rises, out to the farthest corner of its area, its rings the closer
+/// the nearer to it, where the water moves most.
+fn water(farthest: f32) -> Mesh {
+    let (mut at, mut indices) = (vec![], vec![]);
     for ring in 0..=RINGS {
         let k = ring as f32 / RINGS as f32;
         for i in 0..=ROUND {
-            let round = i as f32 / ROUND as f32;
-            let way = Vec2::from_angle(TAU * round);
-            let p = way * edge(middle, half, way) * (0.25 * k + 0.75 * k * k);
+            let way = Vec2::from_angle(TAU * i as f32 / ROUND as f32);
+            let p = way * farthest * (0.45 * k + 0.55 * k * k);
             at.push([p.x, 0.0, p.y]);
-            lies.push([k, round]);
         }
     }
     for ring in 0..RINGS {
@@ -335,18 +342,19 @@ fn water(middle: Vec2, half: Vec2) -> Mesh {
         RenderAssetUsages::RENDER_WORLD,
     )
     .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, at)
-    .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, lies)
     .with_inserted_indices(Indices::U32(indices))
 }
 
-/// How many banks of mist there are, fireflies, bubbles, gobs of mire thrown up, and puffs of the
-/// piece's breath.
-const MOTES: [u32; 5] = [100, 90, 130, 520, 70];
+/// How many fireflies there are, bubbles, gobs of mire thrown up, and puffs of the piece's breath.
+const MOTES: [u32; 4] = [60, 90, 520, 70];
 
 // --- The scene -------------------------------------------------------------------------------
 
-/// How high the night stands over the board: well over the piece, and never lower than this.
-const HIGH_LEAST: f32 = 0.26;
+/// The mist: how thick it is (how much of the light through as much of it as it reaches is lost, as a
+/// power of e), its color where only the room lights it, and how bright the moon is in it.
+const THICK: f32 = 8.0;
+const MIST_COLOR: Vec3 = Vec3::new(0.0045, 0.0085, 0.0050);
+const MOON_IN_MIST: f32 = 0.16;
 /// The moon's light and that of the piece's throat, where a look gives none.
 const PALE: [f32; 3] = [0.74, 0.86, 0.56];
 const GLOW: [f32; 3] = [1.0, 0.13, 0.05];
@@ -361,9 +369,10 @@ const BURNS: f32 = 0.62;
 /// A part of the mire, under its `Rising`.
 #[derive(Component, Debug, Clone)]
 enum Part {
-    Night(Handle<NightMaterial>),
+    Moonball(Handle<MoonMaterial>),
     Water(Handle<WaterMaterial>),
     Motes(Handle<MotesMaterial>),
+    Mist(Handle<AirMaterial>),
     /// One of what stands round it, how large its model is drawn, and whether it has begun its
     /// clip.
     Young(Place, f32, bool),
@@ -379,7 +388,7 @@ enum Part {
 /// What the parts are made with, as one system parameter.
 #[derive(bevy::ecs::system::SystemParam)]
 struct Makers<'w> {
-    nights: ResMut<'w, Assets<NightMaterial>>,
+    moons: ResMut<'w, Assets<MoonMaterial>>,
     waters: ResMut<'w, Assets<WaterMaterial>>,
     motes: ResMut<'w, Assets<MotesMaterial>>,
     cutter: Cutter<'w>,
@@ -397,25 +406,32 @@ fn gather(
     mut commands: Commands,
     shared: Option<Res<Shared>>,
     (makers, meshes): (Option<Makers>, Option<ResMut<Assets<Mesh>>>),
-    (outline, floor): (Res<BoardOutline>, Res<BoardFloor>),
+    floor: Res<BoardFloor>,
     cast: Res<Cast>,
-    begun: Query<(Entity, &Rising, &Transform), Added<Rising>>,
-    cameras: Query<&GlobalTransform, With<OrbitCamera>>,
+    (mut plots, airs): (Plots, Option<Airs>),
+    begun: Query<(Entity, &Rising, &Transform, &ChildOf), Added<Rising>>,
+    boards: Query<&GlobalTransform>,
+    looker: Looker,
     pieces: Query<&Transform, With<PieceAt>>,
     (rooms, room): (Option<Res<Environments>>, Option<Res<Chosen>>),
 ) {
     let (Some(shared), Some(mut makers), Some(mut meshes)) = (shared, makers, meshes) else {
         return;
     };
-    for (entity, rising, foot) in &begun {
+    let Some(mut airs) = airs else { return };
+    for (entity, rising, foot, on) in &begun {
         let Element::Mire(look) = &rising.element else {
             continue;
         };
-        let spread = Spread::over(&outline.0, floor.0, foot.translation.xz(), rising.tall);
-        commands.entity(entity).insert(spread);
+        let border = floor_from(floor.0, foot.translation.xz());
+        let world = boards
+            .get(on.0)
+            .map_or(foot.translation, |b| b.transform_point(foot.translation));
+        let plot = plots.of(rising, foot.translation, on.0, world);
+        let faces = looker.faces(world);
+        commands.entity(entity).insert((faces, Air(plot.clear())));
         let (reach, tall) = (rising.reach, rising.tall);
-        let high = HIGH_LEAST.max(tall * 2.8);
-        let toward = toward(cameras.iter().next(), foot.translation);
+        let toward = faces.0;
         let young = look.young.as_ref().and_then(|asked| cast.of(asked));
         let stand = match young {
             Some(young) if young.tall > 0.0 => {
@@ -426,7 +442,7 @@ fn gather(
                     // Not itself.
                     .filter(|p| p.length() > reach * 0.2)
                     .collect();
-                places((reach, tall), toward, (spread.middle, spread.half), &others)
+                places((reach, tall), toward, &plot, &others)
             }
             _ => Vec::new(),
         };
@@ -435,45 +451,43 @@ fn gather(
             *one = Vec4::new(place.at.x, place.at.y, place.tall, place.late);
         }
         let mire = Mire {
-            size: Vec4::new(reach, tall, high, WAKES),
-            spread: Vec4::new(
-                spread.middle.x,
-                spread.middle.y,
-                spread.half.x,
-                spread.half.y,
-            ),
-            board: Vec4::new(spread.board.x, spread.board.y, 0.0, 0.0),
+            size: Vec4::new(reach, tall, 0.0, WAKES),
             pale: linear(look.moon.unwrap_or(PALE)).extend(RISE_AT),
             glow: linear(look.glow.unwrap_or(GLOW)).extend(STAMPS),
             maw: maw(rising).extend(0.0),
             heaves: Vec3::from_array(HEAVES).extend(0.0),
             young: told,
-            floor: spread.floor,
+            lies: plot.lies,
+            keeps: plot.keeps,
             ..default()
         };
         let noise = || shared.noise.clone();
         let unseen = (NotShadowCaster, NoFrustumCulling, Pickable::IGNORE);
-        let night = makers.nights.add(NightMaterial {
+        let inside = || plot.inside.clone();
+        let ball = makers.moons.add(MoonMaterial {
             mire,
             noise: noise(),
         });
         commands.spawn((
-            Name::new("The night round the mire"),
-            Part::Night(night.clone()),
-            Mesh3d(meshes.add(walls(spread.middle, spread.half, high))),
-            MeshMaterial3d(night),
+            Name::new("The moon"),
+            Part::Moonball(ball.clone()),
+            Mesh3d(meshes.add(Sphere::new(1.0).mesh().uv(48, 32))),
+            MeshMaterial3d(ball),
             Transform::default(),
             unseen.clone(),
             ChildOf(entity),
         ));
+        let (mist, air) = airs.make(&mut meshes, &shared, (rising, &plot));
+        commands.spawn((Name::new("Mist"), Part::Mist(mist), air, ChildOf(entity)));
         let sheet = makers.waters.add(WaterMaterial {
             mire,
             noise: noise(),
+            inside: inside(),
         });
         commands.spawn((
             Name::new("The mire"),
             Part::Water(sheet.clone()),
-            Mesh3d(meshes.add(water(spread.middle, spread.half))),
+            Mesh3d(meshes.add(water(plot.keeps.y))),
             MeshMaterial3d(sheet),
             Transform::default(),
             unseen.clone(),
@@ -482,9 +496,10 @@ fn gather(
         let motes = makers.motes.add(MotesMaterial {
             mire,
             noise: noise(),
+            inside: inside(),
         });
         commands.spawn((
-            Name::new("Mist, fireflies and spray"),
+            Name::new("Fireflies and spray"),
             Part::Motes(motes.clone()),
             Mesh3d(meshes.add(quads(&MOTES))),
             MeshMaterial3d(motes),
@@ -493,7 +508,7 @@ fn gather(
             ChildOf(entity),
         ));
         let flesh = linear(look.glow.unwrap_or(GLOW)) * CUT_LIGHT;
-        let cut = Cut::at(spread.floor, flesh);
+        let cut = Cut::at(border, flesh).within(&plot);
         for (young, place) in young
             .iter()
             .flat_map(|y| stand.iter().map(move |p| (y, *p)))
@@ -554,14 +569,18 @@ fn hidden(place: &Place) -> Transform {
     Transform::from_xyz(place.at.x, -0.004, place.at.y).with_scale(Vec3::splat(UNSEEN))
 }
 
+/// How high over the foot of a scene the air is clear (`Plot::clear`).
+#[derive(Component, Debug, Clone, Copy)]
+struct Air(f32);
+
 /// Draws the mire round each piece as it is now.
 #[allow(clippy::type_complexity)]
 fn draw(
     mut commands: Commands,
     makers: Option<Makers>,
     (cast, clips): (Res<Cast>, Option<Res<Assets<AnimationClip>>>),
-    scenes: Query<(&Rising, &GlobalTransform)>,
-    cameras: Query<&GlobalTransform, With<OrbitCamera>>,
+    airs: Option<Airs>,
+    scenes: Query<(&Rising, &GlobalTransform, &Faces, &Air)>,
     mut parts: Query<(
         Entity,
         &mut Part,
@@ -570,11 +589,11 @@ fn draw(
         Option<&mut PointLight>,
     )>,
 ) {
-    let Some(mut makers) = makers else {
+    let (Some(mut makers), Some(mut airs)) = (makers, airs) else {
         return;
     };
     for (entity, mut part, of, mut at, lamp) in &mut parts {
-        let Ok((rising, foot)) = scenes.get(of.0) else {
+        let Ok((rising, foot, faces, air)) = scenes.get(of.0) else {
             continue;
         };
         let Element::Mire(look) = &rising.element else {
@@ -582,9 +601,9 @@ fn draw(
         };
         let night = Night::at(rising.secs, rising.cut);
         let foot = foot.translation();
-        let toward = toward(cameras.iter().next(), foot);
+        let toward = faces.0;
         let (reach, tall) = (rising.reach, rising.tall);
-        let (moon, radius) = moon(tall, toward, night.moon);
+        let (moon, radius) = moon(tall, toward, air.0, night.moon);
         let burns = night.burns(rising.secs);
         // The moon's light: its own, then the color of the throat's.
         let turned = |pale: [f32; 3], glow: [f32; 3]| {
@@ -594,18 +613,38 @@ fn draw(
         let light = turned(look.moon.unwrap_or(PALE), look.glow.unwrap_or(GLOW));
         let now = |m: &mut Mire| {
             m.foot = foot.extend(rising.secs);
-            m.board.z = night.veil;
-            m.board.w = night.mist;
             m.comes = Vec4::new(night.floods, night.swells, night.moon, night.turns);
             m.goes = Vec4::new(night.flies, burns, night.drains, night.left);
             m.moon = moon.extend(radius);
         };
         match &mut *part {
-            Part::Night(h) => {
-                if let Some(mut m) = makers.nights.get_mut(&*h) {
+            Part::Moonball(h) => {
+                if let Some(mut m) = makers.moons.get_mut(&*h) {
                     now(&mut m.mire);
                 }
             }
+            Part::Mist(h) => airs.now(h, foot, rising.secs, |air| {
+                // It lies on the water, and thins out up to the moon.
+                let wide = air.fills(reach) * 1.1;
+                let top = moon.y + radius * 1.6;
+                air.shape = Vec4::new(wide, wide * 0.80, 0.0, top);
+                air.body = MIST_COLOR.extend(THICK * night.mist / wide);
+                air.moves = Vec4::new(
+                    0.05 * rising.secs,
+                    0.03 * tall * rising.secs,
+                    0.80 / wide,
+                    0.62,
+                );
+                air.grain.y = 2.2;
+                air.grain.z = 0.015;
+                air.grain.w = 0.5;
+                air.lays.x = 0.55;
+                let pale = light.to_linear().to_vec3() * MOON_IN_MIST * night.moon;
+                air.lit(0, moon, radius * 2.0, pale * 1.6);
+                let glow = linear(look.glow.unwrap_or(GLOW)) * burns;
+                air.lit(1, maw(rising), tall * 0.55, glow * 0.10);
+                air.shaft = [moon.extend(radius * 1.25), (pale * 1.5).extend(0.0)];
+            }),
             Part::Water(h) => {
                 if let Some(mut m) = makers.waters.get_mut(&*h) {
                     now(&mut m.mire);
@@ -636,7 +675,7 @@ fn draw(
                 };
             }
             Part::Moon(side, lumens) => {
-                // Behind its shoulders, whoever looks from wherever: it is drawn by its edges.
+                // Behind its shoulders: it is drawn by its edges.
                 let aside = Vec2::new(toward.y, -toward.x) * *side;
                 let level = (aside * 1.5 - toward * 1.5) * reach.max(tall * 0.6);
                 at.translation = Vec3::new(level.x, tall * 1.45, level.y);
@@ -671,7 +710,7 @@ impl Plugin for MirePlugin {
     fn build(&self, app: &mut App) {
         let files = app.world_mut().resource_mut::<EmbeddedAssetRegistry>();
         for (path, shader) in [
-            (NIGHT_SHADER, include_bytes!("mire/night.wesl").as_slice()),
+            (MOON_SHADER, include_bytes!("mire/moon.wesl").as_slice()),
             (WATER_SHADER, include_bytes!("mire/water.wesl").as_slice()),
             (MOTES_SHADER, include_bytes!("mire/motes.wesl").as_slice()),
         ] {
@@ -682,7 +721,7 @@ impl Plugin for MirePlugin {
             );
         }
         app.add_plugins((
-            MaterialPlugin::<NightMaterial>::default(),
+            MaterialPlugin::<MoonMaterial>::default(),
             MaterialPlugin::<WaterMaterial>::default(),
             MaterialPlugin::<MotesMaterial>::default(),
         ))
@@ -711,7 +750,7 @@ mod tests {
         // The night is whole and the water over the board before the piece is raised; which is up
         // before it bellows, with a moment between.
         let raised = Night::at(RISE_AT, None);
-        assert!(raised.dark == 1.0 && raised.veil == 1.0 && raised.floods == 1.0);
+        assert!(raised.dark == 1.0 && raised.mist == 1.0 && raised.floods == 1.0);
         assert!(raised.moon == 1.0 && raised.swells > 0.9 && raised.throat == 0.0);
         const { assert!(RISE_AT + RISE + 0.4 < WAKES) };
         const { assert!(HEAVES[2] < RISE) };
@@ -722,7 +761,7 @@ mod tests {
         assert!(stamped.turns == 1.0 && stamped.throat == 1.0 && stamped.drains == 0.0);
         const { assert!(STAMPS < DRAINS) };
         let end = Night::at(LENGTH, None);
-        assert_eq!((end.dark, end.veil, end.moon), (0.0, 0.0, 0.0));
+        assert_eq!((end.dark, end.moon), (0.0, 0.0));
         assert_eq!((end.mist, end.throat, end.drains), (0.0, 0.0, 1.0));
         const { assert!(HOLDS < PLAYS && PLAYS < LENGTH) };
     }
@@ -757,14 +796,26 @@ mod tests {
     }
 
     #[test]
-    fn the_moon_stands_behind_the_piece_wherever_it_is_seen_from() {
+    fn the_moon_hangs_over_the_piece_and_over_all_that_stands_beside_it() {
         for turn in 0..8 {
             let toward = Vec2::from_angle(TAU * turn as f32 / 8.0);
-            let (at, radius) = moon(0.1, toward, 1.0);
+            let (at, radius) = moon(0.05, toward, 0.02, 1.0);
             assert!(at.xz().normalize().dot(toward) < -0.999, "{at}");
-            assert!(at.y + radius > 0.1 && at.y > 0.0, "over it: {at}");
+            assert!(at.y - radius > 0.05, "over it: {at}");
             // It comes up.
-            assert!(moon(0.1, toward, 0.0).0.y < at.y);
+            assert!(moon(0.05, toward, 0.02, 0.0).0.y < at.y);
+            // A tall neighbor of a small piece does not reach it.
+            let (at, radius) = moon(0.03, toward, 0.09, 1.0);
+            assert!(at.y - radius > 0.09, "{at}");
+        }
+    }
+
+    /// Ground that reaches so far every way from the piece's foot.
+    fn round(far: f32) -> Plot {
+        let corners = (0..48).map(|i| Vec2::from_angle(TAU * i as f32 / 48.0) * far);
+        Plot {
+            polygons: vec![corners.collect()],
+            ..default()
         }
     }
 
@@ -772,8 +823,7 @@ mod tests {
     fn what_stands_round_the_mire_stands_behind_and_beside_the_piece() {
         let (reach, tall) = (0.03, 0.1);
         let toward = Vec2::new(0.6, 0.8);
-        let half = Vec2::splat(0.5);
-        let all = places((reach, tall), toward, (Vec2::ZERO, half), &[]);
+        let all = places((reach, tall), toward, &round(0.5), &[]);
         assert_eq!(all.len(), MOST);
         for (i, place) in all.iter().enumerate() {
             // Clear of the piece, and not between it and whoever looks.
@@ -793,39 +843,47 @@ mod tests {
             |f: fn(f32, f32) -> f32, from: f32| all.iter().map(|p| p.at.length()).fold(from, f);
         let late = |far: f32| all.iter().find(|p| p.at.length() == far).unwrap().late;
         assert!(late(by(f32::min, 9.0)) < late(by(f32::max, 0.0)));
-        // At the edge of the night, those with no room are left out, and none is beyond it.
-        let middle = Vec2::new(0.42, 0.0);
-        let cramped = places((reach, tall), toward, (middle, half), &[]);
-        assert!(!cramped.is_empty() && cramped.len() <= MOST);
-        for place in cramped {
-            assert!((place.at - middle).abs().cmple(half).all(), "{place:?}");
-        }
         // Where another piece stands none does: it is moved round, or left out.
         let others = [all[0].at, all[3].at + Vec2::new(0.004, 0.0), all[4].at];
-        let round = places((reach, tall), toward, (Vec2::ZERO, half), &others);
-        assert!(round.len() >= MOST - 2, "{}", round.len());
-        for place in round {
+        let moved = places((reach, tall), toward, &round(0.5), &others);
+        assert!(moved.len() >= MOST - 2, "{}", moved.len());
+        for place in moved {
             let near = others.iter().map(|p| p.distance(place.at));
-            assert!(near.fold(9.0, f32::min) > tall * 0.25, "{place:?}");
+            assert!(near.fold(9.0, f32::min) > place.tall * 0.2, "{place:?}");
             assert!(place.at.normalize().dot(toward) < 0.6, "{place:?}");
         }
     }
 
     #[test]
-    fn the_water_reaches_from_what_rises_to_the_far_wall() {
-        let (middle, half) = (Vec2::new(0.1, -0.05), Vec2::new(0.5, 0.4));
-        let mesh = water(middle, half);
+    fn what_stands_round_the_mire_stands_in_its_area_however_small_that_is() {
+        let (reach, tall) = (0.016, 0.055);
+        for far in [0.022, 0.03, 0.04, 0.06, 0.1] {
+            let plot = round(far);
+            let all = places((reach, tall), Vec2::Y, &plot, &[]);
+            for place in &all {
+                assert!(plot.depth(place.at) > 0.0, "at {far}: {place:?}");
+                assert!(place.tall <= tall * 1.35, "{place:?}");
+            }
+            // The more room the more of them, and the taller.
+            assert!(far < 0.035 || all.len() >= 4, "{} at {far}", all.len());
+        }
+        let highest = |far: f32| {
+            let all = places((reach, tall), Vec2::Y, &round(far), &[]);
+            all.iter().map(|p| p.tall).fold(0.0, f32::max)
+        };
+        assert!(highest(0.04) < highest(0.1));
+    }
+
+    #[test]
+    fn the_water_reaches_from_what_rises_to_the_farthest_corner() {
+        let mesh = water(0.12);
         let Some(bevy::mesh::VertexAttributeValues::Float32x3(at)) =
             mesh.attribute(Mesh::ATTRIBUTE_POSITION)
         else {
             panic!("no places")
         };
-        let (lo, hi) = at.iter().fold((Vec2::MAX, Vec2::MIN), |(lo, hi), p| {
-            let p = Vec2::new(p[0], p[2]);
-            (lo.min(p), hi.max(p))
-        });
-        assert!(lo.distance(middle - half) < 0.03, "{lo}");
-        assert!(hi.distance(middle + half) < 0.03, "{hi}");
+        let far = at.iter().map(|p| Vec3::from_array(*p).length());
+        assert!((far.fold(0.0, f32::max) - 0.12).abs() < 1e-5);
         assert_eq!(at[0], [0.0, 0.0, 0.0]);
         let last = mesh.indices().unwrap().iter().max().unwrap();
         assert!(last < at.len());

@@ -3943,10 +3943,9 @@ pub struct AbyssLook {
     pub gaze: Option<[f32; 3]>,
     /// What wheels round it: the wreckage of somewhere else. None without.
     pub wrack: Option<ActorLook>,
-    /// (format 83) All of it is kept inside the area the piece rises in, and is cut off straight up
-    /// from its outline, however little of it a small area leaves to be seen: the area alone falls
-    /// away, with no sky round the board. What wheels round it is then drawn lit, whatever its
-    /// materials' shading. Without, it takes the whole board.
+    /// (format 83) Once, that all of it was kept inside the area the piece rises in; without, it took
+    /// the whole board. **Every scene is kept in its area now** (`plot.rs`), so this says nothing more; it
+    /// is read, so that a look that says it is not refused.
     #[serde(default)]
     pub within: bool,
     #[serde(default)]
