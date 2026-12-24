@@ -1150,6 +1150,10 @@ nothing of (decision 9). First draft, for the maintainer's eye.
   board is the measure of everything on the table, so it is the room, its seats and its lamps
   that are drawn smaller about the table's top, the lamps' power with the square of it, and the
   light on the board is the same.
+  **Every camera sorts the lamps from 0.1 m on** (`scene::FIRST_SLICE`, 2026-12-24): Bevy cuts the
+  view into slices of depth from 5 m to the farthest any lamp reaches, and near a board of ten or
+  eleven seats, in the room at its smallest, none reached 5 m. The slices were then nothing deep,
+  no lamp was found, and the board was black until the camera went back.
 - **A game's look may suggest it** (`[environment] suggests`, look format 37; decision 9's
   amendment): until the player chooses a place, a game whose look suggests one is watched there,
   and the plain table comes back when it is left.

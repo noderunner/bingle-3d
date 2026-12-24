@@ -385,7 +385,7 @@ pub struct Sitter {
 /// The floor left between two seats, and how much larger than the room is made a board may be
 /// drawn for its seats to have it, and by what steps that is looked for.
 const BETWEEN_SEATS: f32 = 0.06;
-const MOST_LARGER: f32 = 2.4;
+pub const MOST_LARGER: f32 = 2.4;
 const LARGER_BY: f32 = 0.02;
 
 impl Stand {
