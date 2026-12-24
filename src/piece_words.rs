@@ -238,6 +238,7 @@ fn painted(table: &Table, appearances: &Appearances, said: Said) -> Words {
             .collect(),
         meaning: said.rules,
         note: said.tint,
+        over: None,
     }
 }
 

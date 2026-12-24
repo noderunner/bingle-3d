@@ -1,11 +1,13 @@
 //! What the player with a controller has chosen, marked: a ring round it, of the interface's own
-//! shape round a button or a field, and round a place on the table. It stands in for the
-//! pointer, which is not drawn then (`super::Plays`).
+//! shape round a button or a field, and round a place on the table, but an area of a map, whose
+//! own border is marked (`border.rs`). It stands in for the pointer, which is not drawn then
+//! (`super::Plays`).
 
 use bevy::picking::Pickable;
 use bevy::prelude::*;
 
 use super::Plays;
+use super::border::{Border, Bordered};
 use super::jump::{Chosen, Jump, Panel, jump};
 use crate::cursor::{Feel, HandShown};
 use crate::free_camera::FreeCamera;
@@ -15,7 +17,7 @@ pub struct MarkPlugin;
 impl Plugin for MarkPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(Startup, spawn_ring)
-            .add_systems(Update, show.after(jump));
+            .add_systems(Update, show.after(jump).after(Border));
     }
 }
 
@@ -75,7 +77,7 @@ fn spawn_ring(mut commands: Commands) {
 /// would take something there.
 fn show(
     plays: Res<Plays>,
-    jump: Res<Jump>,
+    (jump, bordered): (Res<Jump>, Option<Res<Bordered>>),
     scale: Res<UiScale>,
     (free, hand): (Option<Res<FreeCamera>>, Option<Res<HandShown>>),
     windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
@@ -91,7 +93,8 @@ fn show(
             (rect, rect.width() / 2.0)
         })
     };
-    let now = (*plays == Plays::Pad)
+    let border = bordered.is_some_and(|b| b.marks());
+    let now = (*plays == Plays::Pad && !border)
         .then(|| jump.chosen.as_ref().map(round).or_else(aimed))
         .flatten();
     for (mut node, mut seen, children) in &mut rings {
