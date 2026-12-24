@@ -3642,8 +3642,9 @@ fn fewer_on_table<'a>(
 }
 
 /// A piece taken off the table whose look says how it falls (`rig::TAKEN`): it plays that
-/// where it stood, nothing of the game's any longer (no `PieceAt`, never picked), and then
-/// shrinks away (`GOING`) and is gone (`leave_pieces`). With *Still pieces*, it only shrinks.
+/// where it stood, nothing of the game's any longer (no `PieceAt`, never picked), and then, as
+/// that left it (`rig::Final`), shrinks away (`GOING`) and is gone (`leave_pieces`). With *Still
+/// pieces*, it only shrinks.
 #[derive(Component, Debug, Default)]
 struct Leaving {
     /// Where it stood, and whether it was a badge's: built there, not standing there.
@@ -3678,7 +3679,9 @@ fn leave_pieces(
         let rigged = !still && mesh.is_some_and(|m| rigs.has_moment(m.id(), rig::TAKEN));
         if rigged && !leaving.started {
             leaving.started = true;
-            commands.entity(entity).insert(rig::Play(rig::TAKEN.into()));
+            commands
+                .entity(entity)
+                .insert((rig::Play(rig::TAKEN.into()), rig::Final));
         }
         leaving.secs += time.delta_secs();
         let falling = if rigged {
@@ -17925,6 +17928,10 @@ clips = {{ stands = "idle", taken = "arrive", fights = "spin" }}
             assert!(app.world().get::<PieceAt>(victim).is_none());
             assert_eq!(app.world().get::<Pickable>(victim), Some(&Pickable::IGNORE));
             assert_eq!(main_clip(&app, victim), clip_node(&app, victim, rig::TAKEN));
+            assert!(
+                app.world().get::<rig::Final>(victim).is_some(),
+                "it does not get up again as it goes"
+            );
             assert_eq!(pieces_at(&mut app).len(), 2);
             let mut shrank = false;
             for _ in 0..120 {

@@ -15,11 +15,12 @@
 //! and is drawn as it always was.
 //!
 //! **What plays.** A piece told to stand (`Stand(true)`) loops its `stands` clip; one given a
-//! moment (`Play`) plays that clip once and goes back to standing, or to its rest pose. A piece
-//! not told to stand holds its rest pose: a ghost, one under another in a stack, one beyond the
-//! nearest [`MOST_STANDING`], and every piece while *Still pieces* is on
-//! (`graphics::Graphics::still_pieces`). Animations run on Bevy's virtual time, which a run a
-//! script limits steps by a fixed frame, so a picture at a frame is the same on any machine.
+//! moment (`Play`) plays that clip once and goes back to standing, or to its rest pose, unless it
+//! is its last (`Final`). A piece not told to stand holds its rest pose: a ghost, one under
+//! another in a stack, one beyond the nearest [`MOST_STANDING`], and every piece while *Still
+//! pieces* is on (`graphics::Graphics::still_pieces`). Animations run on Bevy's virtual time,
+//! which a run a script limits steps by a fixed frame, so a picture at a frame is the same on any
+//! machine.
 //!
 //! **Pieces of a kind stand apart** (#191). Each starts its `stands` clip at a place of its own
 //! in it ([`phase`]: the first of a kind to stand at the clip's start, each next one a step of
@@ -294,6 +295,12 @@ pub struct Holds(pub String);
 /// A moment for a piece to play once, by the look's name for it: taken off when it starts.
 #[derive(Component, Debug, Clone, PartialEq, Eq)]
 pub struct Play(pub String);
+
+/// The moment a piece is given, or is playing, is its last: it stays as that leaves it, rather
+/// than going back to standing or to its rest pose (a piece taken off the table, which would come
+/// back up out of its own fall as it shrinks away).
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Final;
 
 /// A dressed piece: its kind (its joints are its `SkinnedMesh`'s), and the moment playing on it.
 #[derive(Component, Debug, Clone)]
@@ -686,9 +693,12 @@ fn play(
         Option<&Stand>,
         Option<&Play>,
         Option<&Holds>,
+        Has<Final>,
     )>,
 ) {
-    for (entity, mut dressed, mut player, mut transitions, stand, given, holds) in &mut pieces {
+    for (entity, mut dressed, mut player, mut transitions, stand, given, holds, is_final) in
+        &mut pieces
+    {
         let Some(rig) = rigs.of.get(&dressed.mesh) else {
             continue;
         };
@@ -698,9 +708,10 @@ fn play(
         if given.is_some() {
             commands.entity(entity).remove::<Play>();
         }
+        // A clip that is done holds its last frame for as long as nothing is played over it.
         let once = dressed
             .once
-            .filter(|node| player.animation(*node).is_some_and(|a| !a.is_finished()));
+            .filter(|node| is_final || player.animation(*node).is_some_and(|a| !a.is_finished()));
         let stand = stand.is_some_and(|s| s.0);
         // Into a clip, fading from whatever was playing; at once if nothing was.
         let main = transitions.get_main_animation();
@@ -1280,6 +1291,85 @@ mod tests {
             .id();
         app.update();
         assert_eq!(at(&app, late), Some(4.0 * phase(3)));
+    }
+
+    /// A piece plays a moment once and stands again; one whose moment is its last (`Final`) stays
+    /// at the end of it, for as long as it is there.
+    #[test]
+    fn a_piece_stays_as_its_final_moment_leaves_it() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Mesh>()
+            .init_asset::<AnimationClip>()
+            .init_asset::<AnimationGraph>()
+            .init_asset::<SkinnedMeshInverseBindposes>()
+            .add_plugins(RigPlugin)
+            .add_systems(PostUpdate, bevy::animation::advance_animations)
+            .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+                Duration::from_millis(100),
+            ));
+        let kind = app
+            .world_mut()
+            .resource_mut::<Assets<Mesh>>()
+            .add(Mesh::from(Cuboid::default()));
+        let (idle, falls) = {
+            let mut clips = app.world_mut().resource_mut::<Assets<AnimationClip>>();
+            let mut lasting = |secs| {
+                let mut clip = AnimationClip::default();
+                clip.set_duration(secs);
+                clips.add(clip)
+            };
+            (lasting(4.0), lasting(0.5))
+        };
+        let looks = [(STANDS, "idle"), (TAKEN, "arrive")]
+            .iter()
+            .map(|(m, c)| (m.to_string(), c.to_string()))
+            .collect();
+        app.world_mut()
+            .resource_scope(|world, mut rigs: Mut<Rigs>| {
+                let server = world.resource::<AssetServer>();
+                rigs.register(server, assets::RIGGED_PAWN, &kind, &[], &looks);
+                rigs.of.get_mut(&kind.id()).expect("registered").clips = vec![
+                    (STANDS.to_string(), idle.clone()),
+                    (TAKEN.to_string(), falls.clone()),
+                ];
+            });
+        app.update();
+        let [stays, gets_up] = [0; 2].map(|_| {
+            app.world_mut()
+                .spawn((Mesh3d(kind.clone()), Stand(true)))
+                .id()
+        });
+        app.update();
+        let nodes = app.world().resource::<Rigs>().of[&kind.id()]
+            .graph
+            .as_ref()
+            .expect("its graph")
+            .nodes
+            .clone();
+        let main = |app: &App, e: Entity| {
+            app.world()
+                .get::<AnimationTransitions>(e)
+                .and_then(AnimationTransitions::get_main_animation)
+        };
+        app.world_mut()
+            .entity_mut(stays)
+            .insert((Play(TAKEN.into()), Final));
+        app.world_mut()
+            .entity_mut(gets_up)
+            .insert(Play(TAKEN.into()));
+        app.update();
+        for piece in [stays, gets_up] {
+            assert_eq!(main(&app, piece), Some(nodes[TAKEN]), "both fall");
+        }
+        for _ in 0..20 {
+            app.update();
+        }
+        assert_eq!(main(&app, gets_up), Some(nodes[STANDS]));
+        assert_eq!(main(&app, stays), Some(nodes[TAKEN]));
+        let player = app.world().get::<AnimationPlayer>(stays).expect("a player");
+        let fall = player.animation(nodes[TAKEN]).expect("still held");
+        assert!(fall.is_finished() && fall.seek_time() >= 0.5 && fall.weight() >= 1.0);
     }
 
     /// The rest pose's clip holds each joint of the skeleton where it rests, aimed at as the

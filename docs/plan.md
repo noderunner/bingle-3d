@@ -2114,6 +2114,9 @@ arrives, moves, is taken and acts (look format 11). Nothing here knows any game.
   figure gone into its base and the client shrinks what is left. Where the move being built
   shows the position after it (a crowd), it falls as the move is built, and comes back if the
   move is taken back.
+  **It stays as its clip left it while it shrinks** (`rig::Final`, 2026-12-24): it went back to
+  standing over those 0.3 s, as after any moment, so what had sunk into the ground came up out
+  of it again, small, as it went. A piece carried to a tray does go back: it lies there whole.
 - **A placement's `arrives` plays on the piece it put down** (2026-12-12): of several alike
   where it went (a crowd of three alike), the last in the position's list, not all of them;
   so with `moves`. A piece that rose out of a portal by the action plays its `rises`, not
