@@ -428,7 +428,10 @@ use crate::net::api::SeatDef;
 /// - 82: a piece's `breach`, and the moments `dives` and `breaches` of its `clips` (2026-12-23): a
 ///   client that reads only 81 would refuse the key.
 /// - 83: an abyss's `within` (2026-12-23): a client that reads only 82 would refuse the key.
-pub const FORMAT: u32 = 83;
+/// - 84: a piece's `spring`, a breach's sound `stirs`, the moments `surfaces` and `springs` of a piece's
+///   `clips`, `[dazed]`, and the sounds `passes` and `fails` (2026-12-24): a client that reads only 83
+///   would refuse the keys.
+pub const FORMAT: u32 = 84;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -479,6 +482,10 @@ pub struct Appearance {
     /// (format 71) What moves in the crests of the status board and the action panel while the
     /// server is waited for to answer the player's move (`crest_wait.rs`).
     pub waiting: Option<WaitingLook>,
+    /// (format 84) Stars wheel round the head of each piece the view's `dazed` lists: those the last
+    /// selection sent where they are by another's power (`daze.rs`). Not for a player whose pieces are
+    /// still.
+    pub dazed: Option<DazedLook>,
     /// How the positions the view tints are drawn, by the legend's key (`tints.rs`).
     #[serde(default)]
     pub tints: BTreeMap<String, TintLook>,
@@ -3942,11 +3949,13 @@ pub struct BreachLook {
 
 /// The sounds of a piece breaking up through the ground, each a file of the client's: as the ground
 /// trembles, as the piece bursts out of it, as what it threw up goes into its maw (only where something
-/// does), and as the ground closes. One not given is silent.
+/// does), and as the ground closes; and, in place of the first three where there is nothing for it to
+/// destroy, one for all of it until the ground closes (`stirs`, format 84). One not given is silent.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BreachSounds {
     pub rumbles: Option<String>,
+    pub stirs: Option<String>,
     pub bursts: Option<String>,
     pub swallows: Option<String>,
     pub closes: Option<String>,
@@ -3955,10 +3964,58 @@ pub struct BreachSounds {
 impl BreachSounds {
     /// The files it names.
     pub fn files(&self) -> impl Iterator<Item = &String> {
-        [&self.rumbles, &self.bursts, &self.swallows, &self.closes]
-            .into_iter()
-            .flatten()
+        [
+            &self.rumbles,
+            &self.stirs,
+            &self.bursts,
+            &self.swallows,
+            &self.closes,
+        ]
+        .into_iter()
+        .flatten()
     }
+}
+
+/// The ground a small piece springs up out of as it comes onto the board (`PieceLook::spring`,
+/// `breach.rs`).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SpringLook {
+    /// The paint of the earth it throws up and of the dust, sRGB; the client's own without.
+    pub earth: Option<[f32; 3]>,
+    pub dust: Option<[f32; 3]>,
+    /// From the first stir of the ground until it has landed: one for each that springs up.
+    pub sound: Option<String>,
+}
+
+impl SpringLook {
+    /// It as the ground a larger piece breaks up through.
+    pub fn breach(&self) -> BreachLook {
+        BreachLook {
+            earth: self.earth,
+            dust: self.dust,
+            sounds: BreachSounds {
+                bursts: self.sound.clone(),
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+    }
+}
+
+/// What is wrong with the ground a small piece springs up out of, if its look has it do so.
+fn spring_problems(piece: &PieceLook) -> Vec<String> {
+    let Some(look) = &piece.spring else {
+        return Vec::new();
+    };
+    scene_problems(
+        "spring",
+        (&[], 0),
+        &[("earth", look.earth), ("dust", look.dust)],
+        None,
+        look.sound.iter().cloned(),
+        &BTreeMap::new(),
+    )
 }
 
 /// What is wrong with the ground a piece breaks up through, if its look has it do so.
@@ -4126,6 +4183,33 @@ pub struct SoundLook {
     pub taken: Option<String>,
     /// (format 70) A battle beginning (`[battle]`). One not given is silent.
     pub fight: Option<String>,
+    /// (format 84) Dice thrown for something lying still, having done it or failed (`verdict.rs`). One not
+    /// given is silent.
+    pub passes: Option<String>,
+    pub fails: Option<String>,
+}
+
+/// The stars round the head of a piece that another's power sent where it is (`[dazed]`, `daze.rs`).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DazedLook {
+    /// Their paint, sRGB: blue without.
+    pub paint: Option<[f32; 3]>,
+    /// As they come: one for each piece.
+    pub sound: Option<String>,
+}
+
+impl DazedLook {
+    fn problems(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        if (self.paint.iter().flatten()).any(|c| !(0.0..=1.0).contains(c)) {
+            out.push("dazed: paint is three numbers from 0 to 1".into());
+        }
+        for file in self.sound.iter().filter(|f| !assets::exists(f)) {
+            out.push(format!("dazed: no sound {file}"));
+        }
+        out
+    }
 }
 
 /// The bowls the seats keep their stones in (`bowls.rs`).
@@ -4809,8 +4893,9 @@ pub struct PieceLook {
     /// `moves` (once, when it moves), `taken` (once, as it is carried off, or taken off the
     /// table, before it goes), `rises` (once, as it rises out of a portal: `rises` below),
     /// `calls` (once, when a piece of its color rises out of a portal where it stands),
-    /// `fights` (once, where a battle's dice are thrown, `[battle]`), and `dives` and `breaches`
-    /// (once each, as it goes into the ground and bursts out of it: `breach` below); any other is an action of
+    /// `fights` (once, where a battle's dice are thrown, `[battle]`), `dives`, `breaches` and
+    /// `surfaces` (once each, as it goes into the ground and bursts out of it: `breach` below), and
+    /// `springs` (once, as it springs up out of it: `spring` below); any other is an action of
     /// the game, by its id, played once when a move does it (a "devour").
     #[serde(default)]
     pub clips: BTreeMap<String, String>,
@@ -4890,9 +4975,16 @@ pub struct PieceLook {
     /// <file>, closes = <file> } }`, all of it to be left out. Its `dives` clip plays as it goes down
     /// (`breach::DIVES` seconds of it); its `breaches` clip begins `breach::LEAD` before it bursts out,
     /// and its maw is to be at `maw`, open, `breach::GULPS` - `breach::BURSTS` after. The wreck's clip
-    /// begins as that one does. Beside any scene it awakens in. As with a sea, not for a player whose
-    /// pieces are still.
+    /// begins as that one does. Where nothing there goes (format 84) the scene is about half as long and
+    /// its maw shuts on nothing: its `surfaces` clip plays in place of `breaches`, if it has one, and
+    /// `stirs` is heard until the ground closes. Beside any scene it awakens in. As with a sea, not for a
+    /// player whose pieces are still.
     pub breach: Option<BreachLook>,
+    /// (format 84) It springs up out of the ground as a stage of a selection puts it on the board
+    /// (`breach.rs`): `{ earth = [r, g, b], dust = [r, g, b], sound = <file> }`, all of it to be left out.
+    /// Of several, one after another. Its `springs` clip begins `breach::LEAD` before it is out. As with a
+    /// sea, not for a player whose pieces are still.
+    pub spring: Option<SpringLook>,
     /// A dark line round it, as a comic or a cel inks one, drawn by the client (`outline.rs`):
     /// `{ width = <metres>, color = [r, g, b] }`, the width at the model's own size (so a piece
     /// drawn larger has a line in proportion), above 0 and at most 5 mm, the color sRGB as a
@@ -5408,6 +5500,7 @@ impl Appearance {
                 out.extend(
                     [
                         &mut s.rumbles,
+                        &mut s.stirs,
                         &mut s.bursts,
                         &mut s.swallows,
                         &mut s.closes,
@@ -5416,6 +5509,9 @@ impl Appearance {
                     .flatten(),
                 );
                 out.extend(breach.wreck.iter_mut().map(|a| &mut a.model));
+            }
+            if let Some(spring) = &mut piece.spring {
+                out.extend(spring.sound.iter_mut());
             }
             if let Some(sea) = &mut piece.sea {
                 let s = &mut sea.sounds;
@@ -5452,6 +5548,8 @@ impl Appearance {
                 &mut s.rise,
                 &mut s.taken,
                 &mut s.fight,
+                &mut s.passes,
+                &mut s.fails,
             ]
             .into_iter()
             .flatten(),
@@ -5479,6 +5577,7 @@ impl Appearance {
             out.extend(b.pictures.values_mut());
         }
         out.extend(self.waiting.iter_mut().map(|w| &mut w.picture));
+        out.extend(self.dazed.iter_mut().filter_map(|d| d.sound.as_mut()));
         if let Some(b) = &mut self.banner {
             out.extend(b.art.iter_mut().flat_map(|a| a.files_mut()));
             out.extend(b.end.iter_mut().flat_map(|e| e.files_mut()));
@@ -5517,6 +5616,9 @@ impl Appearance {
                     out.push(format!("battle: no banner's scene \"{phase}\""));
                 }
             }
+        }
+        if let Some(dazed) = &self.dazed {
+            out.extend(dazed.problems());
         }
         if let Some(waiting) = &self.waiting {
             out.extend(waiting.problems());
@@ -5615,6 +5717,7 @@ impl Appearance {
                     .chain(mire_problems(piece, &self.materials))
                     .chain(masque_or_abyss_problems(piece, &self.materials))
                     .chain(breach_problems(piece, &self.materials))
+                    .chain(spring_problems(piece))
                     .map(|p| format!("piece {id}: {p}")),
             );
         }
@@ -5697,6 +5800,8 @@ impl Appearance {
             &sounds.rise,
             &sounds.taken,
             &sounds.fight,
+            &sounds.passes,
+            &sounds.fails,
         ]
         .into_iter()
         .flatten()
@@ -8441,6 +8546,46 @@ mod tests {
     }
 
     #[test]
+    fn a_small_piece_may_spring_up_and_one_sent_may_have_stars_round_its_head() {
+        let with = |rest: &str| {
+            Appearance::parse(&format!(
+                "games = [\"g\"]\n{rest}\n[pieces.imp]\nmodel = \"models/chess/rook.glb\"\n"
+            ))
+        };
+        let plain = with("[dazed]").unwrap();
+        assert!(plain.problems().is_empty(), "{:?}", plain.problems());
+        assert!(plain.dazed.is_some() && plain.pieces["imp"].spring.is_none());
+        let mut whole = Appearance::parse(
+            "games = [\"g\"]\n[dazed]\npaint = [0.3, 0.6, 1.0]\nsound = \"sounds/cheer.ogg\"\n\
+             [sounds]\npasses = \"sounds/key.ogg\"\nfails = \"sounds/taken.ogg\"\n\
+             [pieces.imp]\nmodel = \"models/chess/rook.glb\"\n\
+             spring = { earth = [0.2, 0.1, 0.1], dust = [0.6, 0.5, 0.4], sound = \"sounds/tock.ogg\" }\n",
+        )
+        .unwrap();
+        assert!(whole.problems().is_empty(), "{:?}", whole.problems());
+        let breach = whole.pieces["imp"].spring.as_ref().unwrap().breach();
+        assert_eq!(breach.sounds.bursts.as_deref(), Some("sounds/tock.ogg"));
+        assert_eq!(breach.earth, Some([0.2, 0.1, 0.1]));
+        let files = whole.files_mut();
+        assert_eq!(files.iter().filter(|f| f.starts_with("sounds/")).count(), 4);
+        let wrong = Appearance::parse(
+            "games = [\"g\"]\n[dazed]\npaint = [0.3, 0.6, 2.0]\nsound = \"sounds/none.ogg\"\n\
+             [sounds]\npasses = \"sounds/none.ogg\"\n\
+             [pieces.imp]\nmodel = \"models/chess/rook.glb\"\nspring = { dust = [0.0, 0.0, 2.0] }\n",
+        )
+        .unwrap();
+        assert_eq!(
+            wrong.problems(),
+            [
+                "dazed: paint is three numbers from 0 to 1",
+                "dazed: no sound sounds/none.ogg",
+                "piece imp: spring: dust is three numbers from 0 to 1",
+                "sounds: no file sounds/none.ogg",
+            ]
+        );
+    }
+
+    #[test]
     fn a_piece_may_break_up_through_the_ground_where_it_goes() {
         let with = |rest: &str| {
             Appearance::parse(&format!(
@@ -8454,7 +8599,8 @@ mod tests {
             "breach = { maw = [0.0, 0.03, 0.01], earth = [0.2, 0.1, 0.1], dust = [0.6, 0.5, 0.4], \
              glow = [0.4, 0.8, 0.8], wreck = { model = \"models/rigged_pawn.glb\", \
              material = \"stone\", clip = \"spin\" }, sounds = { rumbles = \"sounds/groan.ogg\", \
-             bursts = \"sounds/thump.ogg\", swallows = \"sounds/cheer.ogg\", closes = \"sounds/tick.ogg\" } }",
+             bursts = \"sounds/thump.ogg\", swallows = \"sounds/cheer.ogg\", closes = \"sounds/tick.ogg\", \
+             stirs = \"sounds/rise.ogg\" } }",
         )
         .unwrap();
         assert!(whole.problems().is_empty(), "{:?}", whole.problems());
@@ -8462,7 +8608,7 @@ mod tests {
         // Its maw is no eye of a scene it awakens in.
         assert!(whole.pieces["beast"].eyes().is_empty());
         let files = whole.files_mut();
-        assert_eq!(files.iter().filter(|f| f.starts_with("sounds/")).count(), 4);
+        assert_eq!(files.iter().filter(|f| f.starts_with("sounds/")).count(), 5);
         assert!(files.iter().any(|f| *f == "models/rigged_pawn.glb"));
         assert_eq!(
             with(

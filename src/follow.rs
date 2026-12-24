@@ -8,7 +8,8 @@
 //!
 //! 0. **the positions a badge has come to that its look heralds** (`[badges.<key>] heralded`),
 //!    and those a stage of a selection is about, whoever's selection it is (`stages.rs`): with
-//!    the last of them seen, it goes back to the board;
+//!    the last of them seen, it goes back to the board; and where another seat sent somebody's piece,
+//!    where that marks it (`daze.rs`), so that the mark is in the middle of what is seen;
 //! 1. **the positions it names** on the board (where from, where to, what it aimed at);
 //! 2. **a battle under way** the view keeps (`[battle]`), or one this selection ended: its
 //!    position, so a hit assigned or a retreat chosen keeps the battle in sight;
@@ -294,6 +295,17 @@ pub fn aim(
         return Aim::Stay;
     }
     if same_move { Aim::Stay } else { Aim::Board }
+}
+
+/// Where another's power sent pieces that have stars round their heads now (`daze.rs`), if the look shows
+/// that.
+fn sent_to(look: Option<&crate::appearance::Appearance>, now: &Position) -> Vec<String> {
+    if look.is_none_or(|l| l.dazed.is_none()) {
+        return Vec::new();
+    }
+    let mut at: Vec<String> = crate::daze::sent(now).into_iter().map(|s| s.at).collect();
+    at.dedup();
+    at
 }
 
 /// Whether `played` has to do with a seat's slab (see [`aim`]): a place of one stands for its
@@ -614,6 +626,10 @@ fn follow(
             &table.state.state.badges(),
             |key| look.is_some_and(|l| l.badges.get(key).is_some_and(|b| b.heralded)),
         );
+        // Who sent a piece away knows where: they clicked there.
+        if others {
+            heralded.extend(sent_to(look, &table.state.state));
+        }
         heralded.retain(|id| on_board(id));
         let stage = table.stage().map(|s| s.at.clone()).unwrap_or_default();
         let staged = !stage.is_empty();
@@ -646,7 +662,7 @@ fn follow(
             }
         } else if scenes
             .iter()
-            .any(|s| s.plays() && matches!(s.element, crate::sea::Element::Breach(_)))
+            .any(|s| s.plays() && matches!(s.element, crate::sea::Element::Breach(..)))
         {
             // What a piece bursting out of the ground destroys is seen in that scene, which goes on:
             // the camera is `attend`'s until it is over.
@@ -954,6 +970,21 @@ mod tests {
             ),
             Aim::Areas(vec!["north".into(), "east".into(), "west".into()]),
         );
+    }
+
+    #[test]
+    fn where_a_piece_was_sent_is_seen_only_where_the_look_marks_it() {
+        let sent = position(json!({"ext": {"view": {"dazed": [
+            {"piece": "rider", "color": "red", "at": "ford"},
+            {"piece": "rider", "color": "red", "at": "ford"},
+            {"piece": "tower", "color": "red", "at": "gate"},
+        ]}}}));
+        let look = |more: &str| {
+            crate::appearance::Appearance::parse(&format!("games = [\"g\"]\n{more}")).unwrap()
+        };
+        assert_eq!(sent_to(Some(&look("[dazed]")), &sent), ["ford", "gate"]);
+        assert!(sent_to(Some(&look("")), &sent).is_empty() && sent_to(None, &sent).is_empty());
+        assert!(sent_to(Some(&look("[dazed]")), &quiet()).is_empty());
     }
 
     #[test]

@@ -250,7 +250,7 @@ pub enum Element {
     Mire(MireLook),
     Masque(MasqueLook),
     Abyss(AbyssLook),
-    Breach(BreachLook),
+    Breach(BreachLook, breach::Act),
 }
 
 impl Element {
@@ -264,7 +264,7 @@ impl Element {
             Element::Mire(_) => (mire::RISE_AT, mire::RISE),
             Element::Masque(_) => (masque::RISE_AT, masque::RISE),
             Element::Abyss(_) => (abyss::RISE_AT, abyss::RISE),
-            Element::Breach(_) => (breach::BURSTS, breach::RAISE),
+            Element::Breach(_, act) => (act.times().bursts, act.times().raise),
         }
     }
 
@@ -279,7 +279,10 @@ impl Element {
             Element::Mire(_) => (mire::DRAINS, mire::HOLDS, mire::LENGTH),
             Element::Masque(_) => (masque::CLOSES, masque::HOLDS, masque::LENGTH),
             Element::Abyss(_) => (abyss::CLOSES, abyss::HOLDS, abyss::LENGTH),
-            Element::Breach(_) => (breach::MENDS, breach::HOLDS, breach::LENGTH),
+            Element::Breach(_, act) => {
+                let when = act.times();
+                (when.mends, when.holds, when.length)
+            }
         }
     }
 
@@ -344,14 +347,24 @@ impl Element {
                     (abyss::CLOSES, s.closes.as_ref()),
                 ]
             }
-            Element::Breach(look) => {
-                let s = &look.sounds;
-                vec![
-                    (0.0, s.rumbles.as_ref()),
-                    (breach::BURSTS, s.bursts.as_ref()),
-                    (breach::GULPS, s.swallows.as_ref()),
-                    (breach::MENDS, s.closes.as_ref()),
-                ]
+            Element::Breach(look, act) => {
+                let (s, when) = (&look.sounds, act.times());
+                match act {
+                    breach::Act::Takes => vec![
+                        (0.0, s.rumbles.as_ref()),
+                        (when.bursts, s.bursts.as_ref()),
+                        (breach::GULPS, s.swallows.as_ref()),
+                        (when.mends, s.closes.as_ref()),
+                    ],
+                    // One for all of it until the ground closes, where the look has one.
+                    breach::Act::Comes => vec![
+                        (0.0, s.stirs.as_ref()),
+                        (when.bursts, s.bursts.as_ref().filter(|_| s.stirs.is_none())),
+                        (when.mends, s.closes.as_ref()),
+                    ],
+                    // One, from the first stir of the ground to its landing.
+                    breach::Act::Springs => vec![(0.0, s.bursts.as_ref())],
+                }
             }
         }
     }
@@ -437,7 +450,7 @@ impl Rising {
                     Element::Mire(_) => mire::PLAYS,
                     Element::Masque(_) => masque::PLAYS,
                     Element::Abyss(_) => abyss::PLAYS,
-                    Element::Breach(_) => breach::PLAYS,
+                    Element::Breach(_, act) => act.times().plays,
                 }
     }
 
@@ -456,7 +469,9 @@ impl Rising {
             Element::Mire(_) => (0.55, 2.35, 3.2, 0.06, 0.21),
             Element::Masque(_) => (1.00, 3.35, 3.4, 0.06, 0.14),
             Element::Abyss(_) => (0.24, 2.8, 4.0, 0.06, 0.50),
-            Element::Breach(_) => (0.52, 2.9, 5.2, 0.06, 0.40),
+            // From farther off for small ones, of which several may come at once.
+            Element::Breach(_, breach::Act::Springs) => (0.55, 5.6, 9.5, 0.10, 0.42),
+            Element::Breach(..) => (0.52, 2.9, 5.2, 0.06, 0.40),
         };
         OrbitCamera {
             focus: foot + Vec3::Y * self.tall * up,
@@ -1240,7 +1255,11 @@ fn pass(
         rising.secs += time.delta_secs();
         // One of a stage is over with the stage, until the table has gone on from it.
         let left_behind = Some(rising.seq) != seq
-            || struck.is_some_and(|s| rising.secs < breach::BURSTS && tick != Some(s.tick));
+            || struck.is_some_and(|s| tick != Some(s.tick))
+                && match breach::act_of(&rising) {
+                    Some(breach::Act::Takes) => rising.secs < breach::BURSTS,
+                    _ => true,
+                };
         if rising.cut.is_none() && left_behind && rising.secs < rising.element.passes().0 {
             rising.cut = Some(rising.secs);
             for (_, file) in rising.element.sounds() {
@@ -1284,7 +1303,7 @@ fn pass(
                 let dark = abyss::Fall::at(rising.secs, rising.cut).dark;
                 Some(if look.within { 0.5 * dark } else { dark })
             }
-            Element::Breach(_) => Some(0.0),
+            Element::Breach(..) => Some(0.0),
         };
         if let Some(dark) = dark {
             now.dark = now.dark.max(dark);

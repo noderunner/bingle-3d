@@ -50,31 +50,122 @@ const DUST_SHADER: &str = "shaders/breach_dust.wesl";
 
 // --- When ------------------------------------------------------------------------------------
 
+/// What a breach is of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Act {
+    /// A piece that destroys what stands where it goes.
+    Takes,
+    /// One that goes where there is nothing for it to destroy: the same, in half the time, and its maw
+    /// shuts on nothing.
+    Comes,
+    /// A small one that springs up out of the ground as it comes onto the board.
+    Springs,
+}
+
+/// When each thing of an act happens, in seconds from the move being shown.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Times {
+    /// When the ground trembles before the piece is out of it, and as it closes; and how brightly it is
+    /// lit from under.
+    rolls: Swell,
+    closing: Swell,
+    glows: Swell,
+    lit: f32,
+    /// When cracks start to run out, and when they have; and when the ground starts to heave up.
+    cracks: (f32, f32),
+    heaves: f32,
+    /// When the piece bursts out, and how long it takes to come up.
+    pub bursts: f32,
+    pub raise: f32,
+    /// When the slabs that came down sink, and when the ground starts to close.
+    sinks: f32,
+    pub mends: f32,
+    /// Until when the camera stays on it, how long whatever is next waits, and how long the whole lasts.
+    pub plays: f32,
+    pub holds: f32,
+    pub length: f32,
+    /// How long one slab takes to crack loose, to sink and to close, against `Takes`.
+    slab: f32,
+}
+
 /// How long the piece takes to go down where it was.
 pub const DIVES: f32 = 1.1;
-/// When the ground starts to tremble.
-pub const RUMBLES: f32 = 0.3;
-/// When cracks start to run out, and when they have; and when the ground starts to heave up.
-const CRACKS: (f32, f32) = (1.1, 2.9);
-const HEAVES: f32 = 1.4;
-/// When the piece bursts out, and how long it takes to come up.
-pub const BURSTS: f32 = 3.2;
-pub const RAISE: f32 = 0.42;
 /// How long before it bursts out its clip begins, and the wreck's, so that they are faded into.
 pub const LEAD: f32 = 0.25;
-/// When what it threw up has come down into its maw.
+/// When it has what it destroys: when it bursts out, and when what it threw up has come down into its
+/// maw; and when the ground closes.
+pub const BURSTS: f32 = 3.2;
 pub const GULPS: f32 = BURSTS + 1.25;
-/// When the slabs that came down sink, and when the ground starts to close.
-const SINKS: f32 = BURSTS + 1.9;
-pub const MENDS: f32 = BURSTS + 2.5;
-/// Until when the camera stays on it, how long whatever is next waits, and how long the whole lasts.
-pub const PLAYS: f32 = MENDS + 0.8;
-pub const HOLDS: f32 = MENDS + 1.0;
+const MENDS: f32 = BURSTS + 2.5;
 pub const LENGTH: f32 = MENDS + 1.5;
 
-const ROLLS: Swell = Swell(RUMBLES, 1.5, BURSTS + 0.05, BURSTS + 0.9);
-const CLOSING: Swell = Swell(MENDS, MENDS + 0.4, LENGTH - 0.6, LENGTH - 0.1);
-const GLOWS: Swell = Swell(1.8, BURSTS, BURSTS + 0.3, BURSTS + 1.6);
+const TAKES: Times = Times {
+    rolls: Swell(0.3, 1.5, BURSTS + 0.05, BURSTS + 0.9),
+    closing: Swell(MENDS, MENDS + 0.4, LENGTH - 0.6, LENGTH - 0.1),
+    glows: Swell(1.8, BURSTS, BURSTS + 0.3, BURSTS + 1.6),
+    lit: 1.0,
+    cracks: (1.1, 2.9),
+    heaves: 1.4,
+    bursts: BURSTS,
+    raise: 0.42,
+    sinks: BURSTS + 1.9,
+    mends: MENDS,
+    plays: MENDS + 0.8,
+    holds: MENDS + 1.0,
+    length: LENGTH,
+    slab: 1.0,
+};
+const COMES: Times = Times {
+    rolls: Swell(0.0, 0.7, 1.45, 2.1),
+    closing: Swell(2.75, 3.0, 3.4, 3.8),
+    glows: Swell(0.5, 1.4, 1.7, 2.6),
+    lit: 1.0,
+    cracks: (0.25, 1.25),
+    heaves: 0.4,
+    bursts: 1.4,
+    raise: 0.36,
+    sinks: 2.3,
+    mends: 2.75,
+    plays: 3.2,
+    holds: 3.3,
+    length: 3.9,
+    slab: 0.5,
+};
+const SPRINGS: Times = Times {
+    rolls: Swell(0.0, 0.25, 0.55, 0.8),
+    closing: Swell(1.25, 1.4, 1.6, 1.9),
+    glows: Swell(0.0, 0.4, 0.5, 0.9),
+    lit: 0.0,
+    cracks: (0.05, 0.45),
+    heaves: 0.1,
+    bursts: 0.5,
+    raise: 0.16,
+    sinks: 0.95,
+    mends: 1.25,
+    plays: 1.7,
+    holds: 1.7,
+    length: 2.0,
+    slab: 0.34,
+};
+
+impl Act {
+    pub const fn times(self) -> &'static Times {
+        match self {
+            Act::Takes => &TAKES,
+            Act::Comes => &COMES,
+            Act::Springs => &SPRINGS,
+        }
+    }
+
+    /// The moments of the piece's own clip as it comes up: the first it has a clip for.
+    fn moments(self) -> &'static [&'static str] {
+        match self {
+            Act::Takes => &[rig::BREACHES],
+            Act::Comes => &[rig::SURFACES, rig::BREACHES],
+            Act::Springs => &[rig::SPRINGS],
+        }
+    }
+}
 
 /// How strong each part of it is at a moment, each from 0 to 1.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -97,21 +188,23 @@ pub struct Quake {
 
 impl Quake {
     /// `secs` after the move was shown, having been cut short at `cut`, if it was.
-    pub fn at(secs: f32, cut: Option<f32>) -> Quake {
+    pub fn at(when: &Times, secs: f32, cut: Option<f32>) -> Quake {
+        let bursts = when.bursts;
         let (then, left) = match cut {
             Some(cut) => (cut, 1.0 - smooth(0.0, CUT, secs - cut)),
             None => (secs, 1.0),
         };
         // It comes on in surges, each harder than the last.
-        let surge = 0.72 + 0.28 * (then * 4.3).sin() * (1.0 - smooth(BURSTS - 0.7, BURSTS, then));
-        let rolls = ROLLS.at(then) * surge * (0.35 + 0.65 * smooth(RUMBLES, BURSTS, then));
+        let surge = 0.72 + 0.28 * (then * 4.3).sin() * (1.0 - smooth(bursts - 0.7, bursts, then));
+        let rolls =
+            when.rolls.at(then) * surge * (0.35 + 0.65 * smooth(when.rolls.0, bursts, then));
         Quake {
-            shakes: (rolls + 0.22 * CLOSING.at(then)) * left,
-            heaves: smooth(HEAVES, BURSTS, then).powi(2),
-            cracks: smooth(CRACKS.0, CRACKS.1, then),
-            torn: smooth(BURSTS, BURSTS + 0.14, then),
-            mends: smooth(MENDS, LENGTH - 0.15, then),
-            glows: GLOWS.at(then) * left,
+            shakes: (rolls + 0.22 * when.closing.at(then)) * left,
+            heaves: smooth(when.heaves, bursts, then).powi(2),
+            cracks: smooth(when.cracks.0, when.cracks.1, then),
+            torn: smooth(bursts, bursts + 0.14, then),
+            mends: smooth(when.mends, when.length - 0.15, then),
+            glows: when.glows.at(then) * when.lit * left,
             left,
         }
     }
@@ -276,26 +369,29 @@ pub fn lifted(quake: &Quake, near: f32, own: f32, reach: f32, secs: f32) -> f32 
 impl Plate {
     /// Where it is, how it is turned and how large it is `secs` into the scene, or once that was cut
     /// short: from where the piece comes up, its top's middle.
-    pub fn placed(&self, secs: f32, cut: Option<f32>) -> Transform {
+    pub fn placed(&self, when: &Times, secs: f32, cut: Option<f32>) -> Transform {
         let then = cut.unwrap_or(secs);
-        let quake = Quake::at(then, None);
+        let quake = Quake::at(when, then, None);
+        let takes = when.slab;
         let (near, own, reach) = (self.near, self.own, self.reach);
         let home = Vec3::new(self.middle.x, 0.0, self.middle.y);
         let out = self.middle.normalize_or(Vec2::from_angle(TAU * own));
         // Turned about this, its inner side is raised.
         let hinge = Vec3::new(out.y, 0.0, -out.x);
         // The cracks run out from the middle, and it stands a little apart from the next.
-        let begins = CRACKS.0 + (CRACKS.1 - CRACKS.0 - 0.5) * (1.0 - near);
-        let parted = smooth(begins, begins + 0.5, then) * (4.0 * near).min(1.0);
+        let (first, last) = when.cracks;
+        let begins = first + (last - first - 0.5 * takes) * (1.0 - near);
+        let parted = smooth(begins, begins + 0.5 * takes, then) * (4.0 * near).min(1.0);
         let mut size = 1.0 - (0.030 + 0.035 * own) * parted;
         let mut at = home + Vec3::Y * lifted(&quake, near, own, reach, then).max(0.0);
         let mut tilt = 0.30 * near * (1.0 - near) * quake.heaves * (1.0 - quake.torn)
             + 0.05 * quake.shakes * quake.cracks * near * (then * 31.0 + 50.0 * own).sin();
         let mut spin = Quat::IDENTITY;
-        let since = then - BURSTS;
+        let since = then - when.bursts;
         // It is drawn back in, the outer first.
-        let closes = MENDS + (LENGTH - MENDS - 0.75) * (0.75 * near + 0.25 * own);
-        let back = smooth(closes, closes + 0.6, then);
+        let spread = when.length - when.mends - 0.6 * takes - 0.15;
+        let closes = when.mends + spread * (0.75 * near + 0.25 * own);
+        let back = smooth(closes, closes + 0.6 * takes, then);
         if since > 0.0 {
             if let Some(speed) = self.thrown {
                 if then < closes {
@@ -306,8 +402,8 @@ impl Plate {
                     let turns = TAU + 0.5 * (chance((own * 1e6) as u32) - 0.5);
                     spin = Quat::from_axis_angle(whirl, -turns * (since / lands).min(1.0));
                     tilt = 0.0;
-                    let from = SINKS + 0.35 * own;
-                    at.y -= 2.2 * THICK * reach * smooth(from, from + 0.5, then);
+                    let from = when.sinks + 0.35 * takes * own;
+                    at.y -= 2.2 * THICK * reach * smooth(from, from + 0.5 * takes, then);
                 } else {
                     // Up again from below, where it belongs.
                     at = home - Vec3::Y * 1.6 * THICK * reach * (1.0 - back);
@@ -460,8 +556,8 @@ fn flat_faces(faces: &[[Vec3; 3]], from: Vec2) -> Mesh {
 
 /// How far under the ground the piece still is, against how tall it is (1 and less, 0 once it is up);
 /// none before it bursts out.
-pub fn risen(secs: f32) -> Option<f32> {
-    let t = (secs - BURSTS) / RAISE;
+pub fn risen(when: &Times, secs: f32) -> Option<f32> {
+    let t = (secs - when.bursts) / when.raise;
     (t >= 0.0).then(|| (1.0 - t.min(1.0)).powi(3))
 }
 
@@ -540,16 +636,27 @@ pub struct Swallowed {
 #[derive(Component, Debug, Clone, Copy, PartialEq)]
 struct Shaken(f32);
 
-/// Whether the table is to go on to the stage after `tick`, or to wait: none where no scene is of it.
+/// Whether the table is to go on to the stage after `tick`, or to wait: none where no scene is of it that
+/// destroys something. Any other is seen to its end first, as a piece awakening is.
 pub fn goes_on<'a>(
     mut scenes: impl Iterator<Item = (&'a Rising, &'a Struck)>,
     tick: Tick,
 ) -> Option<bool> {
-    let (rising, _) = scenes.find(|(_, struck)| struck.tick == tick)?;
+    let (rising, _) = scenes.find(|(rising, struck)| {
+        struck.tick == tick && matches!(rising.element, Element::Breach(_, Act::Takes))
+    })?;
     Some(rising.secs >= BURSTS || rising.cut.is_some())
 }
 
-/// Brings each piece up out of the ground once its scene has it burst out, playing its `breaches`; and
+/// What the scene is of, if it is a breach.
+pub fn act_of(rising: &Rising) -> Option<Act> {
+    match rising.element {
+        Element::Breach(_, act) => Some(act),
+        _ => None,
+    }
+}
+
+/// Brings each piece up out of the ground once its scene has it burst out, playing its `breaches` (`Act::moments`); and
 /// lets it go where it rests once that is over, or at once where it was cut short. After whatever
 /// carries it there (`Hands`).
 #[allow(clippy::type_complexity)]
@@ -568,17 +675,20 @@ fn bring_up(
 ) {
     for (entity, mut breaching, mut t, mut seen, rest, mesh) in &mut pieces {
         let scene = scenes.get(breaching.scene).ok();
-        let Some(rising) = scene.filter(|s| s.cut.is_none() && s.secs < HOLDS) else {
+        let Some((rising, act)) = scene
+            .filter(|s| s.cut.is_none())
+            .and_then(|s| Some((s, act_of(s)?)))
+            .filter(|(s, act)| s.secs < act.times().holds)
+        else {
             seen.set_if_neq(Visibility::Inherited);
             commands.entity(entity).remove::<Breaching>();
             continue;
         };
-        if rising.secs >= BURSTS - LEAD && !breaching.begun {
+        if rising.secs >= act.times().bursts - LEAD && !breaching.begun {
             breaching.begun = true;
-            if rigs.has_moment(mesh.id(), rig::BREACHES) {
-                commands
-                    .entity(entity)
-                    .insert(rig::Play(rig::BREACHES.into()));
+            let mut clips = act.moments().iter();
+            if let Some(clip) = clips.find(|clip| rigs.has_moment(mesh.id(), clip)) {
+                commands.entity(entity).insert(rig::Play((*clip).into()));
             }
         }
         let mut at = breaching.at;
@@ -586,7 +696,7 @@ fn bring_up(
         if let Some(rest) = rest {
             at.scale = rest.0.scale;
         }
-        let under = risen(rising.secs);
+        let under = risen(act.times(), rising.secs);
         at.translation.y -= breaching.depth * under.unwrap_or(1.0);
         t.set_if_neq(at);
         seen.set_if_neq(if under.is_some() {
@@ -658,7 +768,10 @@ fn shake(
     >,
 ) {
     for (rising, foot) in &scenes {
-        let quake = Quake::at(rising.secs, rising.cut);
+        let Some(act) = act_of(rising) else {
+            continue;
+        };
+        let quake = Quake::at(act.times(), rising.secs, rising.cut);
         if quake.shakes <= 0.0 && quake.heaves * (1.0 - quake.torn) <= 0.0 {
             continue;
         }
@@ -777,9 +890,10 @@ fn gather(
         return;
     };
     for (entity, rising, struck, foot) in &begun {
-        let Element::Breach(look) = &rising.element else {
+        let Element::Breach(look, act) = &rising.element else {
             continue;
         };
+        let when = act.times();
         let (reach, tall) = (rising.reach, rising.tall);
         let middle = foot.translation.xz();
         let room = struck
@@ -789,7 +903,7 @@ fn gather(
         let paint = |c: Option<[f32; 3]>, or: [f32; 3]| linear(c.unwrap_or(or)).extend(0.0);
         let breach = Breach {
             size: Vec4::new(reach, tall, reach * TORN, reach * GROUND),
-            when: Vec4::new(BURSTS, LENGTH, 0.0, 1.0),
+            when: Vec4::new(when.bursts, when.length, 0.0, 1.0),
             earth: paint(look.earth, EARTH),
             dust: paint(look.dust, PALE),
             glow: paint(look.glow, DEEP),
@@ -897,8 +1011,10 @@ fn draw(
     mut plates: Query<(&Plate, &ChildOf, &mut Transform), OnlyPlates>,
 ) {
     for (plate, of, mut at) in &mut plates {
-        if let Ok((rising, ..)) = scenes.get(of.0) {
-            let mut now = plate.placed(rising.secs, rising.cut);
+        if let Ok((rising, ..)) = scenes.get(of.0)
+            && let Some(act) = act_of(rising)
+        {
+            let mut now = plate.placed(act.times(), rising.secs, rising.cut);
             now.translation.y += PLATES_LIE;
             at.set_if_neq(now);
         }
@@ -910,10 +1026,13 @@ fn draw(
         let Ok((rising, struck, foot, stands)) = scenes.get(of.0) else {
             continue;
         };
-        let Element::Breach(look) = &rising.element else {
+        let Element::Breach(look, act) = &rising.element else {
             continue;
         };
-        let quake = Quake::at(rising.secs, rising.cut);
+        let when = act.times();
+        let quake = Quake::at(when, rising.secs, rising.cut);
+        // What dust still hangs in the air as it ends has gone by then.
+        let clears = 1.0 - smooth(when.length - 0.5, when.length, rising.secs);
         let now = |b: &mut Breach| {
             b.foot = foot.translation().extend(rising.secs);
             b.now = Vec4::new(quake.shakes, quake.cracks, quake.torn, quake.mends);
@@ -929,10 +1048,11 @@ fn draw(
             Part::Dust(h) => {
                 if let Some(mut m) = makers.dusts.get_mut(&*h) {
                     now(&mut m.breach);
+                    m.breach.when.w *= clears;
                 }
             }
             Part::Wreck(begun) => {
-                let since = rising.secs - (BURSTS - LEAD);
+                let since = rising.secs - (when.bursts - LEAD);
                 let wreck = look.wreck.as_ref().and_then(|asked| cast.of(asked));
                 let seen = rising.cut.is_none()
                     && wreck.is_some_and(|wreck| {
@@ -1007,7 +1127,7 @@ mod tests {
 
     #[test]
     fn the_ground_trembles_cracks_is_torn_open_and_closes() {
-        let start = Quake::at(0.0, None);
+        let start = Quake::at(&TAKES, 0.0, None);
         assert_eq!(
             start,
             Quake {
@@ -1016,25 +1136,76 @@ mod tests {
             }
         );
         // Harder and harder until it bursts, and cracked by then; not torn open before.
-        let (early, late) = (Quake::at(1.0, None), Quake::at(BURSTS - 0.05, None));
+        let (early, late) = (
+            Quake::at(&TAKES, 1.0, None),
+            Quake::at(&TAKES, BURSTS - 0.05, None),
+        );
         assert!(early.shakes > 0.1 && late.shakes > 1.8 * early.shakes);
         assert_eq!((early.torn, late.torn, late.cracks), (0.0, 0.0, 1.0));
         assert!(late.heaves > 0.9);
-        assert_eq!(Quake::at(BURSTS + 0.2, None).torn, 1.0);
-        let end = Quake::at(LENGTH, None);
+        assert_eq!(Quake::at(&TAKES, BURSTS + 0.2, None).torn, 1.0);
+        let end = Quake::at(&TAKES, LENGTH, None);
         assert_eq!((end.shakes, end.glows, end.mends), (0.0, 0.0, 1.0));
         const { assert!(DIVES < BURSTS && LEAD < BURSTS) };
-        const { assert!(GULPS < SINKS + 1.0 && SINKS < MENDS) };
-        const { assert!(MENDS < PLAYS && PLAYS < HOLDS && HOLDS < LENGTH) };
+        const { assert!(GULPS < TAKES.sinks + 1.0 && TAKES.sinks < MENDS) };
+        const { assert!(MENDS < TAKES.plays && TAKES.plays < TAKES.holds && TAKES.holds < LENGTH) };
         // The light from under it comes up once and goes: nothing flashes.
         for t in moments() {
-            let (a, b) = (Quake::at(t, None), Quake::at(t + 0.01, None));
+            let (a, b) = (
+                Quake::at(&TAKES, t, None),
+                Quake::at(&TAKES, t + 0.01, None),
+            );
             assert!((a.glows - b.glows).abs() < 0.06, "{t}");
         }
         // Cut short, it fades from where it was.
-        let cut = Quake::at(2.8 + CUT, Some(2.8));
+        let cut = Quake::at(&TAKES, 2.8 + CUT, Some(2.8));
         assert_eq!((cut.left, cut.shakes, cut.glows), (0.0, 0.0, 0.0));
-        assert_eq!(cut.cracks, Quake::at(2.8, None).cracks);
+        assert_eq!(cut.cracks, Quake::at(&TAKES, 2.8, None).cracks);
+    }
+
+    #[test]
+    fn each_act_is_in_order_and_its_ground_is_whole_again_at_its_end() {
+        for act in [Act::Takes, Act::Comes, Act::Springs] {
+            let when = act.times();
+            assert!(LEAD < when.bursts && when.cracks.1 < when.bursts, "{act:?}");
+            assert!(when.bursts + when.raise < when.sinks, "{act:?}");
+            // What is thrown has sunk before the ground closes over it.
+            assert!(when.sinks + 0.6 * when.slab <= when.mends, "{act:?}");
+            assert!(
+                when.mends < when.plays && when.plays <= when.holds,
+                "{act:?}"
+            );
+            assert!(when.holds < when.length, "{act:?}");
+            let steps = || (0..=(when.length * 100.0) as u32).map(|i| i as f32 / 100.0);
+            for t in steps() {
+                let (a, b) = (Quake::at(when, t, None), Quake::at(when, t + 0.01, None));
+                assert!((a.glows - b.glows).abs() < 0.06, "{act:?} {t}");
+            }
+            for plate in slabs() {
+                let home = Vec3::new(plate.middle.x, 0.0, plate.middle.y);
+                for secs in [-0.2, 0.0, when.length] {
+                    let at = plate.placed(when, secs, None);
+                    assert!(
+                        at.translation.distance(home) < 1e-5,
+                        "{act:?} {at:?} at {secs}"
+                    );
+                    assert!(at.rotation.angle_between(Quat::IDENTITY) < 2e-3, "{act:?}");
+                }
+                // Down before it sinks.
+                if plate.thrown.is_some() {
+                    let lies = plate.placed(when, when.sinks - 0.02, None).translation;
+                    assert!(act == Act::Springs || lies.y.abs() < 1e-6, "{act:?} {lies}");
+                }
+            }
+        }
+        // A small one's: thrown no higher than it is tall, it is down as soon.
+        let small = plates(&ground(0.008, None), 0.008, 0.024);
+        let when = Act::Springs.times();
+        for plate in small.iter().filter(|p| p.thrown.is_some()) {
+            let lies = plate.placed(when, when.sinks, None).translation;
+            assert!(lies.y.abs() < 1e-6, "{lies}");
+        }
+        assert!(Act::Comes.times().length < 0.6 * LENGTH);
     }
 
     #[test]
@@ -1067,7 +1238,7 @@ mod tests {
         for plate in &all {
             let home = Vec3::new(plate.middle.x, 0.0, plate.middle.y);
             for (secs, cut) in [(0.0, None), (LENGTH, None), (3.9 + CUT, Some(3.9))] {
-                let at = plate.placed(secs, cut);
+                let at = plate.placed(&TAKES, secs, cut);
                 assert!(at.translation.distance(home) < 1e-5, "{at:?} at {secs}");
                 assert!(at.rotation.angle_between(Quat::IDENTITY) < 2e-3, "{secs}");
                 assert!((at.scale - 1.0).length() < 1e-4, "{secs}");
@@ -1077,7 +1248,7 @@ mod tests {
         let shy: Vec<_> = all.iter().filter(|p| p.near == 0.0).collect();
         assert!(!shy.is_empty());
         for (plate, t) in shy.iter().flat_map(|p| moments().map(move |t| (p, t))) {
-            let at = plate.placed(t, None);
+            let at = plate.placed(&TAKES, t, None);
             assert!(at.translation.y < 0.02 * REACH && at.scale.x == 1.0, "{t}");
         }
     }
@@ -1089,13 +1260,13 @@ mod tests {
         assert!(thrown.len() >= 8 && left.len() >= 8);
         for plate in &thrown {
             let high = moments()
-                .map(|t| plate.placed(t, None).translation.y)
+                .map(|t| plate.placed(&TAKES, t, None).translation.y)
                 .fold(0.0, f32::max);
             assert!(high > 0.15 * TALL && high < 1.2 * TALL, "{high}");
             // Down, beyond the opening, before the rest of it sinks; and under before it closes.
-            let lies = plate.placed(SINKS - 0.05, None).translation;
+            let lies = plate.placed(&TAKES, TAKES.sinks - 0.05, None).translation;
             assert!(lies.y.abs() < 1e-6 && lies.xz().length() > TORN * REACH);
-            let under = plate.placed(MENDS, None).translation.y;
+            let under = plate.placed(&TAKES, MENDS, None).translation.y;
             assert!(under < -THICK * REACH, "{under}");
         }
         // The others are thrown open round it: their inner side is raised.
@@ -1103,13 +1274,16 @@ mod tests {
             .iter()
             .max_by(|a, b| a.near.total_cmp(&b.near))
             .unwrap();
-        let open = near.placed(BURSTS + 0.8, None);
+        let open = near.placed(&TAKES, BURSTS + 0.8, None);
         let out = near.middle.normalize();
         assert!((open.rotation * Vec3::new(-out.x, 0.0, -out.y)).y > 0.2);
         // Nothing jumps while it is seen.
         for plate in thrown.iter().chain(&left) {
-            for t in moments().filter(|t| *t < SINKS) {
-                let (a, b) = (plate.placed(t, None), plate.placed(t + 0.01, None));
+            for t in moments().filter(|t| *t < TAKES.sinks) {
+                let (a, b) = (
+                    plate.placed(&TAKES, t, None),
+                    plate.placed(&TAKES, t + 0.01, None),
+                );
                 assert!(a.translation.distance(b.translation) < 0.012, "{t}");
             }
         }
@@ -1195,8 +1369,8 @@ mod tests {
         assert!((high - maw.y - 0.5 * TALL).abs() < 1e-3, "{high}");
         // Before the piece's head all the way up.
         for i in 0..=40 {
-            let secs = BURSTS + RAISE * i as f32 / 40.0;
-            let head = maw.y * (1.0 - risen(secs).unwrap());
+            let secs = BURSTS + TAKES.raise * i as f32 / 40.0;
+            let head = maw.y * (1.0 - risen(&TAKES, secs).unwrap());
             assert!(
                 at(secs - BURSTS).unwrap().translation.y > head - 0.02,
                 "{i}"
@@ -1206,16 +1380,16 @@ mod tests {
 
     #[test]
     fn the_piece_is_under_the_ground_until_it_bursts_out() {
-        assert_eq!(risen(BURSTS - 0.01), None);
-        assert_eq!(risen(BURSTS), Some(1.0));
-        assert_eq!(risen(BURSTS + RAISE), Some(0.0));
+        assert_eq!(risen(&TAKES, BURSTS - 0.01), None);
+        assert_eq!(risen(&TAKES, BURSTS), Some(1.0));
+        assert_eq!(risen(&TAKES, BURSTS + TAKES.raise), Some(0.0));
     }
 
     #[test]
     fn the_table_goes_on_as_the_piece_bursts_out_and_not_before() {
         let tick = Tick { seq: 4, stage: 2 };
         let scene = |secs, cut| {
-            let element = Element::Breach(default());
+            let element = Element::Breach(default(), Act::Takes);
             let mut rising = Rising::new("a".into(), REACH, TALL, element, 1);
             (rising.secs, rising.cut) = (secs, cut);
             let struck = Struck {
