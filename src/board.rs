@@ -3070,12 +3070,9 @@ fn place_pieces(
         }
         // Called up by an action its look says it rises by: out of a portal opened where it
         // arrives, whoever put it there.
-        let called = animate.and(table.played.as_ref()).is_some_and(|(_, p)| {
-            kind.rises.contains(&p.action)
-                && p.to == at.cell
-                && (p.piece.is_empty() || p.piece == at.piece.piece)
-                && (p.color.is_empty() || p.color == at.piece.color)
-        });
+        let called = animate
+            .and(table.played.as_ref())
+            .is_some_and(|(_, p)| called_up(&kind.rises, p, &at));
         if called {
             let s = rest.scale / kind.size;
             let depth = kind.height * s.y + PASSAGE_CLEAR;
@@ -10772,6 +10769,22 @@ fn play_moments(
     *pending = None;
 }
 
+/// Whether the move just played is what brought up a piece new on the board, by one of the
+/// actions its look says it `rises` by: a move that put it there; or one that names no position
+/// at all, for a piece called for earlier that comes only as something else is settled (the last
+/// of the other seats has answered), wherever it comes and whoever's it is: the move's color is
+/// then the seat's that answered.
+fn called_up(rises: &[String], played: &crate::net::api::Played, at: &PieceAt) -> bool {
+    let nowhere = played.to.is_empty()
+        && played.from.is_empty()
+        && played.aim.is_empty()
+        && played.path.is_empty();
+    let its_own = played.color.is_empty() || played.color == at.piece.color;
+    rises.contains(&played.action)
+        && (played.piece.is_empty() || played.piece == at.piece.piece)
+        && (nowhere || (played.to == at.cell && its_own))
+}
+
 /// The moments a look names that are no action of its game, nor one of the client's own: each
 /// said as what is wrong with it.
 fn unknown_moments(
@@ -11244,6 +11257,36 @@ mod tests {
             on_badge,
             nth,
         }
+    }
+
+    /// A piece rises by a move that put it where it is, or by one that names no position at all;
+    /// not by one that put another there, nor by an action it does not rise by.
+    #[test]
+    fn a_piece_is_called_up_by_what_put_it_there_or_by_an_answer_that_names_no_place() {
+        let at = kneeler("b1", "beast", "red", 0, false);
+        let rises = ["call".to_string(), "answer".to_string()];
+        let by = |action: &str, piece: &str, color: &str, to: &str, from: &str| {
+            let played = crate::net::api::Played {
+                action: action.into(),
+                piece: piece.into(),
+                color: color.into(),
+                to: to.into(),
+                from: from.into(),
+                ..default()
+            };
+            called_up(&rises, &played, &at)
+        };
+        assert!(by("call", "beast", "red", "b1", ""));
+        assert!(by("call", "", "", "b1", ""));
+        assert!(!by("call", "beast", "red", "a1", ""), "put elsewhere");
+        assert!(!by("call", "keeper", "red", "b1", ""), "another kind");
+        assert!(!by("call", "beast", "blue", "b1", ""), "another's");
+        assert!(!by("step", "beast", "red", "b1", ""), "it only walked");
+        assert!(by("answer", "", "", "", ""), "an answer names no place");
+        assert!(by("answer", "", "blue", "", ""), "nor whose piece comes");
+        assert!(!by("answer", "keeper", "blue", "", ""), "another kind");
+        assert!(!by("answer", "", "", "", "a1"), "from somewhere is a place");
+        assert!(!by("step", "", "", "", ""));
     }
 
     #[test]

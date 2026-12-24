@@ -2425,6 +2425,9 @@ rises out of a portal that opens where it arrives, while one of its color there 
   a second after the move is shown, the piece rises over a second, and the portal closes behind
   it). The portal is the passage's (`portal.rs`); a move played meanwhile ends it at once. An
   action it names that is no action of the game is said once when the game is opened.
+  An action whose move names no position (`board::called_up`, 2026-12-23) raises such a piece
+  wherever it is new on the board, whoever played it and whoever's it is: one that is called for
+  first, and comes only once the other seats have answered, comes by the last of their answers.
 - **Two moments** (`rig::RISES`, `rig::CALLS`): the piece plays `rises` as it starts up, and the
   pieces of its color where it rises that have a `calls` clip play it as the move is shown: only
   the one on a badge's piece there (a gate's keeper), if one of them is. A figure's clip of
