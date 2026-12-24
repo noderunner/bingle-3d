@@ -22,7 +22,7 @@ cpal = "0.17.3"
 # Inflates a release's archives for the client's own update (src/update/archive.rs). Bevy's PNG
 # reading already builds it, on its pure Rust backend.
 flate2 = "1.1.11"
-# Controllers (src/gamepad/driver.rs). Bevy already builds it.
+# Controllers (src/gamepad/driver.rs). Bevy already builds it. Its gilrs-core is our copy, below.
 gilrs = "0.11.2"
 # The name of this machine's time zone, for a game set up for later (src/new_game.rs).
 iana-time-zone = "0.1"
@@ -70,6 +70,11 @@ windows-sys = { version = "0.61.2", features = [
 dev = ["bevy/dynamic_linking"]
 # The table in a headset: `cargo run --features vr -- --vr` (docs/plan.md, VR).
 vr = ["dep:bevy_mod_openxr", "dep:bevy_mod_xr", "dep:openxr"]
+
+# On Windows the published one loses presses, and holds buttons let go of, as Steam passes a
+# controller on: vendor/gilrs-core/README.md says why, and when to go back to it.
+[patch.crates-io]
+gilrs-core = { path = "vendor/gilrs-core" }
 
 # Our code lightly optimised and the dependencies fully, so a debug build runs at a usable frame rate.
 # No LTO, not even Cargo's default for an optimised profile across the program's own units: after

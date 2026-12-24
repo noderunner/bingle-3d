@@ -4,6 +4,9 @@
 //!
 //! - what is said of a controller that is not there is passed over;
 //! - where gilrs gives up, everything is let go of and it is started anew a moment later.
+//!
+//! The gilrs-core under it is our copy (`vendor/gilrs-core`): the published one loses some of what a
+//! controller says through Steam on Windows, and a button let go of stays down.
 
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -303,6 +306,32 @@ mod tests {
         pads.hear(0, Said::Gone, || of(2));
         let back = pads.hear(0, here(), || of(2));
         assert_eq!(connections(&back), [(of(1), true)]);
+    }
+
+    #[test]
+    fn gilrs_core_is_ours_which_loses_nothing_steam_says() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let read = |file: &str| {
+            let text = std::fs::read_to_string(root.join(file)).unwrap();
+            text.replace("\r\n", "\n")
+        };
+        let lock = read("Cargo.lock");
+        let built: Vec<&str> = lock
+            .split("[[package]]")
+            .filter(|p| p.contains("name = \"gilrs-core\"\n"))
+            .collect();
+        assert_eq!(built.len(), 1, "one gilrs-core is built");
+        // A published one has a source. An upgrade of gilrs can leave the patch unused, and
+        // Cargo only warns of it.
+        assert!(
+            !built[0].contains("source = "),
+            "the published gilrs-core is built: vendor/gilrs-core/README.md"
+        );
+        let reads = read("vendor/gilrs-core/src/platform/windows_wgi/gamepad.rs");
+        assert!(
+            !reads.contains(".time() =="),
+            "a reading is passed over for its time"
+        );
     }
 
     #[test]

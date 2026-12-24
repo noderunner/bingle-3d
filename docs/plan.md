@@ -4585,7 +4585,11 @@ Proposed 2026-12-20, for the maintainer to settle (issue #132, and a build after
     held, or none. The buttons are the player's to give out (`bindings.rs`); the sticks and the pad
     are not, but may change sides. The reading itself (`driver.rs`) is ours, on the gilrs Bevy
     builds: Bevy's own plugin panics over a controller it has not met, and passes on gilrs's
-    panics over one that has just gone.
+    panics over one that has just gone. **Its gilrs-core is a copy of ours with one change**
+    (`vendor/gilrs-core`, 2026-12-24): on Windows the published one passed over what Steam changed
+    without a new time. Of 32 presses recorded from a Steam Controller the client saw 21, and four
+    buttons stayed down after they were let go of, the pad among them, which then went on by itself.
+    The copy goes once a published version has it put right.
 
 32. **The free camera is a camera laid over the table's** (`free_camera.rs`, 2026-12-23), not
     another state of it: the table's goes on as it would, unseen, and the flight writes the

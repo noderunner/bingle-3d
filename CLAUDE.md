@@ -1572,8 +1572,10 @@ A game's own rules and its players' words keep their terms.
   (`slowed`); the depth of field is focused on what is looked at. `Flight`, `slowed`, `landed` and
   `far_off` have no Bevy systems in them.
 - `src/gamepad.rs`: a controller (an Xbox one, a Steam Controller), read by `gamepad/driver.rs`
-  on gilrs, **in place of Bevy's plugin, which panics over a controller that has gone**. **A device
-  like the mouse, not another way to play**: it becomes what the mouse and the keys send
+  on gilrs, **in place of Bevy's plugin, which panics over a controller that has gone**. **Its
+  gilrs-core is our copy, `vendor/gilrs-core`**: the published one loses presses, and keeps buttons
+  down, as Steam passes a controller on in Windows (its README says why, and when to drop it).
+  **A device like the mouse, not another way to play**: it becomes what the mouse and the keys send
   (`Device`: Bevy reads each from the window's events and from its own, so both are written),
   and what has no such event is asked for where it is done (`camera::Steer`, `FreeCamera`,
   `EscapeMenu`). Nothing else reads a gamepad. **`Plays` is what the player has in hand**, the
