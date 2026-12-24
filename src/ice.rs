@@ -31,6 +31,7 @@ use crate::board::{Footing, PICTURE_LIFT};
 use crate::highlight::{Outline, Trace};
 use crate::net::WatchStatus;
 use crate::play::Spot;
+use crate::relief;
 use crate::sounds::Own;
 
 /// Where the shader is loaded from: compiled in, as every file the scene uses is.
@@ -393,16 +394,21 @@ fn show(
         }
         // What the area shows: the picture, a little over its entity, or a plate of its own at
         // its top (`board.rs`), as the last move's line has it.
-        let plate = appearances
+        let look = appearances
             .as_deref()
             .and_then(|a| a.for_game(&table.info.id))
-            .and_then(|l| l.board.areas())
+            .and_then(|l| l.board.areas());
+        let plate = look
             .and_then(|p| p.at.get(&spot.0))
             .is_some_and(|a| a.plate.is_some());
         let shown = if plate { outline.top } else { PICTURE_LIFT };
-        let field = field(&outline.corners);
-        let mesh = crate::areas::flat(std::slice::from_ref(&outline.corners), shown + ICE_LIFT);
-        let uvs: Vec<[f32; 2]> = outline.corners.iter().map(|p| field.uv(*p)).collect();
+        // Of one that stands higher (`relief.rs`), its flat top: the ink is on the lip round that.
+        let high = look.map_or(0.0, |a| a.height(&spot.0));
+        let corners = relief::crown(&outline.corners, high);
+        let ink = (ink - relief::lip(high)).max(0.0);
+        let field = field(&corners);
+        let mesh = crate::areas::flat(std::slice::from_ref(&corners), shown + ICE_LIFT);
+        let uvs: Vec<[f32; 2]> = corners.iter().map(|p| field.uv(*p)).collect();
         let mesh = mesh.with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
         // On the board as built, as the position has it; after, creeping from frost alone.
         let start = if first || !covered { to } else { 0.0 };

@@ -3991,7 +3991,13 @@ lands in a few steps, to look at and to tell apart.
 - What stands on an area stands that much higher, and a click on its side is a click on it.
 - **A scene lies on the top of its own area**, at that height. (While a scene still covered the whole board,
   the areas sank into the picture for it; see *Every awakening keeps to its area*.)
-- Not together with areas that ice over or burn away, which are drawn on the picture: the look is refused.
+- **Areas that ice over or burn away may have heights as well** (look format 87): the ice lies on the
+  area's flat top, within its lip, and the pit is eaten down from there. (In format 86 such a look was
+  refused, as both were drawn on the picture.)
+- **An area round another** has a slit in its outline, from its outer edge to its inner one. It is closed
+  before the block is cut, so that the top is whole across it.
+- **An area that not every game of the look has** may be given a height: without its position the picture
+  lies there as it is. It is for an area with a plate of its own, laid over the corner of higher ones.
 
 ### A turn ended by a tile of its own (2026-12-23)
 

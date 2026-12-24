@@ -26,6 +26,10 @@ const FOOT: f32 = 0.30;
 const CRAGGY: f32 = 0.55;
 /// How far under the lowest there is a side goes on, so that no light is seen under it.
 const UNDER: f32 = 0.0004;
+/// How wide a slit in an outline may be, in metres (`mended`), and how far a corner between a side that
+/// is drawn in and one that is not goes, against how far the one does.
+const SLIT: f32 = 0.0005;
+const SLIT_MITRE: f32 = 2.5;
 
 /// A triangle of an area's top or its lip: where each corner is (its height from the top), and which way
 /// it faces.
@@ -36,21 +40,84 @@ pub fn lip(height: f32) -> f32 {
     LIP.min(LIP_SHARE * height)
 }
 
+/// An outline with its slits closed, and which of its sides (each from a corner to the next) are a
+/// slit's. **An area with another inside it** is one polygon round both of its edges, which goes in to the
+/// inner one and back out by a slit too thin to see (`SLIT`): two sides, each running back over the other.
+/// The area goes on across it, so it has no lip and no cliff there, and no light between.
+fn mended(polygon: &[Vec2]) -> (Vec<Vec2>, Vec<bool>) {
+    let n = polygon.len();
+    let (mut out, mut slit) = (polygon.to_vec(), vec![false; n]);
+    let near = |a: usize, b: usize| polygon[a].distance(polygon[b]) < SLIT;
+    for i in 0..n {
+        for j in i + 2..n {
+            let (i_to, j_to) = (i + 1, (j + 1) % n);
+            let run = j_to != i && !near(i, i_to) && !near(j, j_to);
+            if !run || !near(i, j_to) || !near(i_to, j) {
+                continue;
+            }
+            (slit[i], slit[j]) = (true, true);
+            for (a, b) in [(i, j_to), (i_to, j)] {
+                let middle = (polygon[a] + polygon[b]) / 2.0;
+                (out[a], out[b]) = (middle, middle);
+            }
+        }
+    }
+    (out, slit)
+}
+
+/// An outline drawn in by so much, but for the sides that are a slit's, which stay where they are: a corner
+/// where one begins goes along it.
+fn drawn_in(polygon: &[Vec2], slit: &[bool], by: f32) -> Vec<Vec2> {
+    let n = polygon.len();
+    let mut out = areas::inset(polygon, by);
+    let side = if turned(polygon) { 1.0 } else { -1.0 };
+    let inward = |i: usize| {
+        let along = polygon[(i + 1) % n] - polygon[i];
+        along.normalize_or_zero().perp() * side
+    };
+    for i in 0..n {
+        let before = (i + n - 1) % n;
+        let (goes, along) = match (slit[before], slit[i]) {
+            (false, false) => continue,
+            (true, true) => {
+                out[i] = polygon[i];
+                continue;
+            }
+            (false, true) => (inward(before), polygon[(i + 1) % n] - polygon[i]),
+            (true, false) => (inward(i), polygon[before] - polygon[i]),
+        };
+        let along = along.normalize_or_zero();
+        out[i] = polygon[i] + along * by / goes.dot(along).max(1.0 / SLIT_MITRE);
+    }
+    out
+}
+
+/// The flat top of an area so high, within its lip: what is laid on the whole of an area (its ice, a pit in
+/// it) is laid on this. The outline itself of an area that lies in the picture.
+pub fn crown(polygon: &[Vec2], height: f32) -> Vec<Vec2> {
+    if height <= 0.0 {
+        return polygon.to_vec();
+    }
+    let (polygon, slit) = mended(polygon);
+    drawn_in(&polygon, &slit, lip(height))
+}
+
 /// What the picture is drawn on of areas raised so high, from the height of their top: that top, drawn
 /// in from the outline, and the lip round it.
 pub fn skin(polygons: &[Vec<Vec2>], height: f32) -> Vec<Face> {
     let lip = lip(height);
     let mut out = Vec::new();
-    for polygon in polygons {
-        let top = areas::inset(polygon, lip);
+    for outline in polygons {
+        let (polygon, slit) = mended(outline);
+        let top = drawn_in(&polygon, &slit, lip);
         let flat = |p: Vec2| Vec3::new(p.x, 0.0, p.y);
         // Cut as the outline itself is: a corner of the top is never far from the outline's.
-        for t in areas::triangles(polygon) {
+        for t in areas::triangles(outline) {
             let [a, b, c] = t.map(|i| (flat(top[i]), Vec3::Y));
             out.push(upward([a, b, c]));
         }
         let n = polygon.len();
-        for i in 0..n {
+        for i in (0..n).filter(|i| !slit[*i]) {
             let j = (i + 1) % n;
             let edge = |i: usize| flat(polygon[i]) - Vec3::Y * lip;
             let out_of = |i: usize| {
@@ -153,13 +220,14 @@ fn between(face: &Face, p: Vec2) -> (f32, Vec3) {
 pub fn sides(polygons: &[Vec<Vec2>], height: f32) -> Mesh {
     let lip = lip(height);
     let (mut at, mut up, mut uvs) = (vec![], vec![], vec![]);
-    for polygon in polygons {
+    for outline in polygons {
+        let (polygon, slit) = mended(outline);
         let n = polygon.len();
-        let side = if turned(polygon) { -1.0 } else { 1.0 };
+        let side = if turned(&polygon) { -1.0 } else { 1.0 };
         // Out from the area at each corner, as far as a side of it moves by one.
-        let out_of: Vec<Vec2> = areas::inset(polygon, 1.0)
+        let out_of: Vec<Vec2> = drawn_in(&polygon, &slit, 1.0)
             .iter()
-            .zip(polygon)
+            .zip(&polygon)
             .map(|(to, from)| *from - *to)
             .collect();
         let down = height - lip;
@@ -178,6 +246,9 @@ pub fn sides(polygons: &[Vec<Vec2>], height: f32) -> Mesh {
         let mut along = 0.0;
         for i in 0..n {
             let j = (i + 1) % n;
+            if slit[i] {
+                continue;
+            }
             let far = polygon[i].distance(polygon[j]);
             for pair in rings.windows(2) {
                 let [(p, lean, salt), (q, lean_q, salt_q)] = [pair[0], pair[1]];
@@ -364,6 +435,65 @@ mod tests {
         }
         let beside = Rect::new(0.025, 0.025, 0.035, 0.035);
         assert!(dressed(&skin, &[(square(beside), whole[0].1)], 0.0).is_none());
+    }
+
+    /// An area 60 mm across round a hole of 20 mm, its two edges joined by a slit 0.2 mm wide, and the same
+    /// given the other way round.
+    fn rings() -> [Vec<Vec2>; 2] {
+        let on = [
+            (29.9, 0.0),
+            (0.0, 0.0),
+            (0.0, 60.0),
+            (60.0, 60.0),
+            (60.0, 0.0),
+            (30.1, 0.0),
+            (30.1, 20.0),
+            (40.0, 20.0),
+            (40.0, 40.0),
+            (20.0, 40.0),
+            (20.0, 20.0),
+            (29.9, 20.0),
+        ];
+        let one = on.map(|(x, y)| Vec2::new(x, y) * 0.001).to_vec();
+        [one.clone(), one.into_iter().rev().collect()]
+    }
+
+    #[test]
+    fn an_area_round_another_is_whole_across_the_slit_in_its_outline() {
+        let on_slit = |p: Vec3| (p.x - 0.03).abs() < 0.002 && (0.002..0.018).contains(&p.z);
+        for ring in rings() {
+            let slits = mended(&ring).1.iter().filter(|s| **s).count();
+            assert_eq!(slits, 2, "in to the hole and out again");
+            let skin = skin(std::slice::from_ref(&ring), HIGH);
+            let over: f32 = skin
+                .iter()
+                .map(|f| {
+                    let [a, b, c] = f.map(|(p, _)| p.xz());
+                    (b - a).perp_dot(c - a).abs() / 2.0
+                })
+                .sum();
+            assert!((over - 0.0032).abs() < 1e-7, "all but the hole: {over}");
+            // Level all along the slit, up to the lip at either end of it.
+            for (p, _) in skin.iter().flatten() {
+                let ends = p.z < 0.0001 || (p.z - 0.02).abs() < 0.0001;
+                assert!((p.x - 0.03).abs() > 0.0001 || ends || p.y == 0.0, "{p}");
+            }
+            let crown = crown(&ring, HIGH);
+            for z in [lip(HIGH), 0.02 - lip(HIGH)] {
+                let there = |p: &&Vec2| p.distance(Vec2::new(0.03, z)) < 1e-6;
+                assert_eq!(crown.iter().filter(there).count(), 2, "{crown:?}");
+            }
+            // And no cliff down it.
+            for ([a, b, c], _) in faces(&sides(std::slice::from_ref(&ring), HIGH)) {
+                assert!(!on_slit((a + b + c) / 3.0), "{a} {b} {c}");
+            }
+        }
+        // None in an outline without one, and one that lies in the picture is as it is.
+        for hook in hooks() {
+            assert!(mended(&hook) == (hook.clone(), vec![false; hook.len()]));
+            assert_eq!(crown(&hook, 0.0), hook);
+            assert_eq!(crown(&hook, HIGH), areas::inset(&hook, lip(HIGH)));
+        }
     }
 
     /// The sides are seen from outside: wound the other way, one looks through them at the picture.

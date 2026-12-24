@@ -34,6 +34,7 @@ use crate::highlight::{Outline, Trace};
 use crate::ice::{Field, field, field_image};
 use crate::net::WatchStatus;
 use crate::play::Spot;
+use crate::relief;
 use crate::sounds::Own;
 
 /// Where the shader is loaded from: compiled in, as every file the scene uses is.
@@ -273,14 +274,19 @@ fn show(
         kept.push(area);
         comes |= *built;
         // What the area shows: the picture, or a plate of its own at its top, as the ice's has it.
-        let plate = appearances
+        let look = appearances
             .as_deref()
             .and_then(|a| a.for_game(&table.info.id))
-            .and_then(|l| l.board.areas())
+            .and_then(|l| l.board.areas());
+        let plate = look
             .and_then(|p| p.at.get(&spot.0))
             .is_some_and(|a| a.plate.is_some());
         let shown = if plate { outline.top } else { PICTURE_LIFT };
-        let field = field(&outline.corners);
+        // In one that stands higher (`relief.rs`) it is eaten down from its flat top.
+        let high = look.map_or(0.0, |a| a.height(&spot.0));
+        let corners = relief::crown(&outline.corners, high);
+        let ink = (ink - relief::lip(high)).max(0.0);
+        let field = field(&corners);
         let (from, began) = if *built {
             (0.0, now)
         } else {
@@ -318,7 +324,7 @@ fn show(
                     began,
                 },
                 Mesh3d(meshes.add(crate::areas::flat(
-                    std::slice::from_ref(&outline.corners),
+                    std::slice::from_ref(&corners),
                     shown + PIT_LIFT,
                 ))),
                 MeshMaterial3d(material.clone()),

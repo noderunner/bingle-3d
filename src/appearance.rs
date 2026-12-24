@@ -436,7 +436,10 @@ use crate::net::api::SeatDef;
 /// - 85: a badge's `pieces` and `[[status.holdings]]` (2026-12-24): a client that reads only 84 would
 ///   refuse the keys.
 /// - 86: `[board.areas.relief]` (2026-12-24): a client that reads only 85 would refuse the key.
-pub const FORMAT: u32 = 86;
+/// - 87: areas with heights on a board where some ice over or burn away, and a height for one that not
+///   every game of the look has (2026-12-24): a client that reads only 86 would refuse the first, and
+///   stand a block where the second is not.
+pub const FORMAT: u32 = 87;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -4586,7 +4589,7 @@ pub struct AreasLook {
     /// the board, seen into, its edge charred.
     pub pit: Option<AreaPit>,
     /// Areas that stand higher than the picture lies (`relief.rs`, format 86): each a block cut out
-    /// of it, and what stands there on that.
+    /// of it, and what stands there on that; its ice or its pit in the block's top (format 87).
     pub relief: Option<AreaRelief>,
 }
 
@@ -5395,8 +5398,8 @@ fn pit_problems(pit: &AreaPit, areas: &AreasLook) -> Vec<String> {
     out
 }
 
-/// What is wrong with the heights of a picture board's areas: areas it has, of some height, none that
-/// ices over or burns away as well (both are drawn on the picture), and materials for their sides.
+/// What is wrong with the heights of a picture board's areas: areas it has, of some height, and
+/// materials for their sides.
 fn relief_problems(
     relief: &AreaRelief,
     areas: &AreasLook,
@@ -5412,12 +5415,6 @@ fn relief_problems(
                 "board: area {id} stands higher than 0 and at most {RELIEF_MOST} metres"
             ));
         }
-        if areas.ice.as_ref().is_some_and(|ice| ice.areas.contains(id)) {
-            out.push(format!("board: {id} has a height, and may ice over"));
-        }
-    }
-    if areas.pit.is_some() {
-        out.push("board: areas with heights, and a pit through the board".into());
     }
     for id in relief.others.keys() {
         if !relief.heights.contains_key(id) {
@@ -6618,18 +6615,12 @@ mod tests {
                 "board: the sides of areas: no material rock".into(),
             ]
         );
-        // Ice and a pit are drawn on the picture itself.
+        // One that may ice over or burn away has its height too (format 87).
         let iced = raised(
             "sides = \"slate\"\nheights = { hook = 0.01 }\n\n[board.areas.ice]\nbadge = \"frozen\"\n\
              areas = [\"hook\"]\n\n[board.areas.pit]\nbadge = \"burnt\"",
         );
-        assert_eq!(
-            iced.problems(),
-            [
-                "board: hook has a height, and may ice over",
-                "board: areas with heights, and a pit through the board",
-            ]
-        );
+        assert!(iced.problems().is_empty(), "{:?}", iced.problems());
     }
 
     #[test]
