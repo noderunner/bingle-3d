@@ -38,7 +38,7 @@ use bevy::prelude::*;
 
 use crate::appearance::{Appearances, SlatesLook};
 use crate::browser::colors;
-use crate::cursor::{Feel, Locate, Located, Sense, TableFeel, Under, asked};
+use crate::cursor::{Locate, Located, Sense, Takes, Under, asked};
 use crate::highlight::{Lit, Outline};
 use crate::moment::Waits;
 use crate::net::api::{GameInfo, Gesture, Position, Tablet};
@@ -574,13 +574,13 @@ fn look(
     }
 }
 
-/// The pointer over a slab points at it: a click looks at it.
-fn sense(under: Res<Under>, slates: Query<(), With<Slate>>, mut table: ResMut<TableFeel>) {
+/// Says that a click on a slab does something: it looks at it.
+fn sense(under: Res<Under>, slates: Query<(), With<Slate>>, mut takes: ResMut<Takes>) {
     if under.ui {
         return;
     }
     if under.chain.iter().any(|e| slates.contains(*e)) {
-        table.set_if_neq(TableFeel(Feel::Point));
+        takes.set_if_neq(Takes(true));
     }
 }
 
@@ -808,7 +808,7 @@ mod tests {
             .unwrap(),
         ]))
         .init_resource::<Under>()
-        .init_resource::<TableFeel>()
+        .init_resource::<Takes>()
         .add_plugins(SlatesPlugin);
         app
     }

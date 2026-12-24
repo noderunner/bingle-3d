@@ -100,7 +100,7 @@ impl Plugin for CardPicturesPlugin {
     }
 }
 
-/// The render layer the pictures are drawn on, apart from the table and the pointer's hand.
+/// The render layer the pictures are drawn on, apart from the table.
 const LAYER: usize = 6;
 /// The picture's side, in pixels: twice the setup's picture, for a screen of twice the
 /// density.

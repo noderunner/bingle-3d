@@ -52,7 +52,7 @@ pub struct FreeCamera {
     /// What is said over the table as it begins: how it is flown, and how it ends.
     says: String,
     /// The pointer is kept in the middle of the view by a controller's sticks (`gamepad.rs`):
-    /// the hand shows only over what a click there does something to (`cursor.rs`).
+    /// it shows only over what a click there does something to (`cursor.rs`).
     pub parked: bool,
 }
 

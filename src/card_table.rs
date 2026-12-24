@@ -9,7 +9,7 @@
 //! the order the server lists them. A click on the bare cloth, or Backspace, lets them all go.
 //!
 //! A click on a card a move starts with lifts it, and the cards on it: they hover over their
-//! pile, bobbing gently, and the pointer stays a hand. Each pile they may go on glows, and the
+//! pile, bobbing gently, and the pointer stays as it is. Each pile they may go on glows, and the
 //! one under the pointer shows them see-through where they would land. A click there puts them
 //! down and plays the move at once (`Turn::clicks_only`); a click on the pile they came from, on
 //! the bare cloth, a right-click or Backspace puts them back. A click on the stock draws, turns the waste over or deals,
@@ -47,7 +47,7 @@ use crate::appearance::{Appearance, Appearances, CardsLook, DealingLook};
 use crate::assets;
 use crate::board::BoardBuilt;
 use crate::card_layout::{self, Layout, Placed};
-use crate::cursor::{Feel, Locate, Located, Sense, TableFeel, Under, asked};
+use crate::cursor::{Locate, Located, Sense, Takes, Under, asked};
 use crate::deal::{self, Dealing, Dealt, Deck};
 use crate::drag::{self, CardPress, Drag, LetGo};
 use crate::escape_menu::{self, EscapeMenu};
@@ -90,7 +90,7 @@ impl Plugin for CardTablePlugin {
             .add_observer(on_over)
             .add_observer(on_out)
             .init_resource::<Under>()
-            .init_resource::<TableFeel>()
+            .init_resource::<Takes>()
             .add_systems(
                 Update,
                 (sense.in_set(Sense), locate.in_set(Locate).run_if(asked)),
@@ -2180,45 +2180,42 @@ fn hold_cards(
     }
 }
 
-/// What a click on a card or a pile of `zone` would do, for the pointer's hand: lift cards
-/// to move them, put down what is in hand or choose a pile (a pin, a ball), or nothing. As
-/// `on_click` decides: `from_top` is the card clicked, when its face is shown.
-fn feel(
+/// Whether a click on a card or a pile of `zone` would do something: lift cards to move them, put
+/// down what is in hand or choose a pile (a pin, a ball). As `on_click` decides: `from_top` is the
+/// card clicked, when its face is shown.
+fn click_takes(
     zone: &str,
     from_top: Option<usize>,
     turn: Option<&Turn>,
     by_look: Option<&CardsLook>,
     chosen: &BTreeSet<String>,
     known: Option<&str>,
-) -> Feel {
+) -> bool {
     let Some(turn) = turn.filter(|t| t.stage == Stage::Choosing) else {
-        return Feel::Open;
+        return false;
     };
     if let Some(look) = by_look {
-        if known.is_some_and(|card| card_choice(look, card, &turn.choices()).is_some()) {
-            return Feel::Point;
-        }
-        return match look_click(look, zone, chosen, &turn.options) {
-            LookClick::Nothing => Feel::Open,
-            LookClick::Choose(_) | LookClick::Play(_) => Feel::Point,
-        };
+        return known.is_some_and(|card| card_choice(look, card, &turn.choices()).is_some())
+            || !matches!(
+                look_click(look, zone, chosen, &turn.options),
+                LookClick::Nothing
+            );
     }
     let lifted = patience::lifted(&turn.gestures);
     let held = lifted.as_ref().map(|(z, n)| (z.as_str(), *n));
-    match patience::click(zone, from_top, held, &turn.choices(), &turn.options) {
-        Click::Gesture(g) if patience::lifted(std::slice::from_ref(&g)).is_some() => Feel::Grab,
-        Click::Gesture(_) | Click::PutBack => Feel::Point,
-        Click::Nothing => Feel::Open,
-    }
+    !matches!(
+        patience::click(zone, from_top, held, &turn.choices(), &turn.options),
+        Click::Nothing
+    )
 }
 
-/// Says what a click on the cards under the pointer would do (`cursor.rs`).
+/// Says whether a click on the cards under the pointer would do something (`cursor.rs`).
 fn sense(
     under: Res<Under>,
     (cards, places): (Query<&CardAt>, Query<&PileOf, With<Place>>),
     roots: Query<&CardRoot>,
     (watch, together): (Res<WatchStatus>, Res<Together>),
-    mut table: ResMut<TableFeel>,
+    mut takes: ResMut<Takes>,
 ) {
     let Some((zone, from_top, known)) = under.chain.iter().find_map(|e| {
         if let Ok(card) = cards.get(*e) {
@@ -2239,7 +2236,7 @@ fn sense(
         .as_ref()
         .and_then(|t| roots.iter().find(|r| r.room_code == t.room_code))
         .and_then(|r| r.by_look.as_ref());
-    table.set_if_neq(TableFeel(feel(
+    takes.set_if_neq(Takes(click_takes(
         zone,
         from_top,
         watch.turn.as_ref(),
@@ -2267,7 +2264,7 @@ fn locate(
         .and_then(|r| r.by_look.as_ref());
     let chosen = together.at(table.state.move_seq);
     let takes = |zone: &str, from_top, known| {
-        feel(zone, from_top, watch.turn.as_ref(), by_look, &chosen, known) != Feel::Open
+        click_takes(zone, from_top, watch.turn.as_ref(), by_look, &chosen, known)
     };
     for (card, at) in &cards {
         let from_top = card.shown.then_some(card.from_top);
@@ -2582,7 +2579,7 @@ mod tests {
     }
 
     #[test]
-    fn the_hand_grabs_a_card_a_click_lifts_and_points_at_where_it_may_go() {
+    fn a_click_takes_a_card_it_lifts_and_where_that_may_go() {
         let mut turn = Turn::new(1);
         turn.clicks_only = true;
         turn.options = vec![LegalSelection {
@@ -2593,30 +2590,17 @@ mod tests {
         }];
         turn.stage = Stage::Choosing;
         let none = BTreeSet::new();
-        assert_eq!(
-            feel("t1", Some(1), Some(&turn), None, &none, None),
-            Feel::Grab
-        );
-        assert_eq!(
-            feel("t3", Some(1), Some(&turn), None, &none, None),
-            Feel::Open
-        );
-        assert_eq!(
-            feel("t1", Some(1), None, None, &none, None),
-            Feel::Open,
-            "not ours"
-        );
-        // Lifted: the foundation it goes to is pointed at, and so is where it came from (a
-        // click there puts it back).
+        let at = |zone: &str, from_top, turn: Option<&Turn>| {
+            click_takes(zone, from_top, turn, None, &none, None)
+        };
+        assert!(at("t1", Some(1), Some(&turn)));
+        assert!(!at("t3", Some(1), Some(&turn)));
+        assert!(!at("t1", Some(1), None), "not ours");
+        // Lifted: a click is taken on the foundation it goes to, and where it came from (it is
+        // put back there).
         turn.gestures = vec![act("from-t1-1")];
-        assert_eq!(
-            feel("f1", None, Some(&turn), None, &none, None),
-            Feel::Point
-        );
-        assert_eq!(
-            feel("t1", Some(1), Some(&turn), None, &none, None),
-            Feel::Point
-        );
+        assert!(at("f1", None, Some(&turn)));
+        assert!(at("t1", Some(1), Some(&turn)));
     }
 
     #[test]
@@ -3556,8 +3540,8 @@ mod tests {
         let none = BTreeSet::new();
         let turn = app.world().resource::<WatchStatus>().turn.clone();
         let cards = seated_look().cards.unwrap();
-        let feel_of = |key: &str| {
-            feel(
+        let taken = |key: &str| {
+            click_takes(
                 "hand:2",
                 None,
                 turn.as_ref(),
@@ -3566,8 +3550,8 @@ mod tests {
                 Some(key),
             )
         };
-        assert_eq!(feel_of("spades-2"), Feel::Point);
-        assert_eq!(feel_of("hearts-A"), Feel::Open);
+        assert!(taken("spades-2"));
+        assert!(!taken("hearts-A"));
     }
 
     #[test]

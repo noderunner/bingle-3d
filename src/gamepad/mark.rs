@@ -9,7 +9,7 @@ use bevy::prelude::*;
 use super::Plays;
 use super::border::{Border, Bordered};
 use super::jump::{Chosen, Jump, Panel, jump};
-use crate::cursor::{Feel, HandShown};
+use crate::cursor::PointerShown;
 use crate::free_camera::FreeCamera;
 
 pub struct MarkPlugin;
@@ -79,13 +79,13 @@ fn show(
     plays: Res<Plays>,
     (jump, bordered): (Res<Jump>, Option<Res<Bordered>>),
     scale: Res<UiScale>,
-    (free, hand): (Option<Res<FreeCamera>>, Option<Res<HandShown>>),
+    (free, pointer): (Option<Res<FreeCamera>>, Option<Res<PointerShown>>),
     windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
     mut rings: Query<(&mut Node, &mut Visibility, &Children), With<Ring>>,
     mut rims: Query<&mut Node, Without<Ring>>,
 ) {
     let aimed = || {
-        let takes = hand.as_ref().is_some_and(|h| h.feel != Feel::Open);
+        let takes = pointer.as_ref().is_some_and(|p| p.takes);
         let at = windows.single().ok()?.cursor_position()?;
         let flies = free.as_ref().is_some_and(|f| f.flies() && f.parked);
         (flies && takes).then(|| {

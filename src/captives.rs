@@ -20,7 +20,7 @@ use bevy::picking::events::PointerClick;
 use bevy::prelude::*;
 
 use crate::appearance::{Appearances, CaptivesLook};
-use crate::cursor::{Feel, Sense, TableFeel, Under};
+use crate::cursor::{Sense, Takes, Under};
 use crate::net::WatchStatus;
 use crate::net::api::Position;
 use crate::spread::{self, Item, Open, Spread};
@@ -202,13 +202,13 @@ fn look(
     }
 }
 
-/// The pointer over a pen, or what stands in it, points at it: a click looks at it.
-fn sense(under: Res<Under>, pens: Query<(), With<Pen>>, mut table: ResMut<TableFeel>) {
+/// Says that a click on a pen, or on what stands in it, does something: it looks at it.
+fn sense(under: Res<Under>, pens: Query<(), With<Pen>>, mut takes: ResMut<Takes>) {
     if under.ui {
         return;
     }
     if under.chain.iter().any(|e| pens.contains(*e)) {
-        table.set_if_neq(TableFeel(Feel::Point));
+        takes.set_if_neq(Takes(true));
     }
 }
 

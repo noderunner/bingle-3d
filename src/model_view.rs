@@ -15,7 +15,7 @@
 //!   much nearer than a player does (`camera::Closest`). `--view` turns it: its distance (0 for
 //!   the one that frames them) and its `X,Z,H`, measured from their middle.
 //!
-//! The interface stands aside, as in the showcase (and in a script's run the pointer's hand),
+//! The interface stands aside, as in the showcase (and in a script's run the pointer),
 //! and nothing is kept in `config.toml`.
 
 use std::f32::consts::FRAC_PI_8;
@@ -134,7 +134,7 @@ impl Plugin for ModelViewPlugin {
         if self.scripted {
             // The same picture on any machine, and no pointer in it.
             app.insert_resource(TimeUpdateStrategy::ManualDuration(showcase::FRAME))
-                .insert_resource(crate::cursor::NoHand);
+                .insert_resource(crate::cursor::NoPointer);
         }
     }
 }
@@ -551,7 +551,7 @@ mod tests {
         // A script's run: no pointer in the picture.
         assert!(
             app.world()
-                .get_resource::<crate::cursor::NoHand>()
+                .get_resource::<crate::cursor::NoPointer>()
                 .is_some()
         );
         let orbit = app.world().resource::<StartView>().0.expect("framed");

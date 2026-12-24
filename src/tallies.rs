@@ -33,7 +33,7 @@ use bevy::prelude::*;
 
 use crate::appearance::{Appearances, StacksLook};
 use crate::coordinates;
-use crate::cursor::{Feel, Sense, TableFeel, Under};
+use crate::cursor::{Sense, Takes, Under};
 use crate::flame::Burning;
 use crate::net::WatchStatus;
 use crate::net::api::Position;
@@ -480,14 +480,14 @@ fn follow(
     }
 }
 
-/// The pointer over a pile a click looks at points at it.
-fn sense(under: Res<Under>, tokens: Query<&Token>, mut table: ResMut<TableFeel>) {
+/// Says that a click on a pile that may be looked at does something.
+fn sense(under: Res<Under>, tokens: Query<&Token>, mut takes: ResMut<Takes>) {
     if under.ui {
         return;
     }
     let token = under.chain.iter().find_map(|e| tokens.get(*e).ok());
     if token.is_some_and(|t| t.looks) {
-        table.set_if_neq(TableFeel(Feel::Point));
+        takes.set_if_neq(Takes(true));
     }
 }
 
@@ -1016,18 +1016,18 @@ mod tests {
                 looks: false,
             })
             .id();
-        let feel = |app: &mut App, over: Entity, ui: bool| {
-            *app.world_mut().resource_mut::<TableFeel>() = TableFeel::default();
+        let takes = |app: &mut App, over: Entity, ui: bool| {
+            *app.world_mut().resource_mut::<Takes>() = Takes::default();
             *app.world_mut().resource_mut::<Under>() = Under {
                 chain: vec![over],
                 ui,
             };
             app.world_mut().run_system_once(sense).unwrap();
-            app.world().resource::<TableFeel>().0
+            app.world().resource::<Takes>().0
         };
         use bevy::ecs::system::RunSystemOnce;
-        assert_eq!(feel(&mut app, own, false), Feel::Point);
-        assert_eq!(feel(&mut app, theirs, false), Feel::Open);
-        assert_eq!(feel(&mut app, own, true), Feel::Open);
+        assert!(takes(&mut app, own, false));
+        assert!(!takes(&mut app, theirs, false));
+        assert!(!takes(&mut app, own, true));
     }
 }

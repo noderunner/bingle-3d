@@ -8859,7 +8859,7 @@ fn in_hand_height(carry: Option<&Carry>, rest: Option<&Rest>) -> f32 {
 }
 
 /// While a drag carries the piece in hand (`Drag::carried`), it is held under the pointer in
-/// place of the pointer's hand (`hand::Held`), out of picking's way with its parts, so the space
+/// place of the pointer (`hand::Held`), out of picking's way with its parts, so the space
 /// under it is what the pointer is over; a stack in hand is held whole, each piece as high over
 /// the lowest as it stands. Let go, it goes where the turn now has it: carried from under the
 /// pointer to where it was put (`hand::Carry::Put`), or back over its space.
@@ -14832,7 +14832,7 @@ wood = "contrast"
             let mut tones = app.world_mut().query_filtered::<&Tone, With<Lit>>();
             assert!(tones.iter(app.world()).all(|t| *t == Tone::Plain));
 
-            // Nothing is held for the arrow, and the pointer stays a hand; over a space it may
+            // Nothing is held for the arrow, and the pointer stays as it is; over a space it may
             // land on, a see-through one lies there, on the board the queen left.
             let mut held = app.world_mut().query_filtered::<(), With<Held>>();
             assert_eq!(held.iter(app.world()).count(), 0, "no arrow held");
@@ -16030,7 +16030,7 @@ wood = "contrast"
                 options.push(option(&[("action", "pass")], None));
                 app.world_mut().resource_mut::<WatchStatus>().turn = Some(tak_turn(options));
                 app.update();
-                // Nothing under the pointer: the pointer stays a hand.
+                // Nothing under the pointer: the pointer stays as it is.
                 let mut q = app.world_mut().query_filtered::<(), With<Held>>();
                 assert_eq!(q.iter(app.world()).count(), 0, "{id}: nothing held");
                 let mut q = app.world_mut().query::<(Entity, &FromBowl, &Carry)>();
