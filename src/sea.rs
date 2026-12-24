@@ -992,6 +992,34 @@ struct Makers<'w> {
     storms: ResMut<'w, Assets<StormMaterial>>,
 }
 
+/// What the areas of a board are drawn with, as [`ground`] reads them.
+pub type Ground = (
+    &'static Spot,
+    &'static Outline,
+    &'static Transform,
+    &'static ChildOf,
+);
+
+/// The polygons (x, z from `middle`, where the piece stands) of the area it rises in, on the board
+/// `on`; a round patch where the board draws none.
+pub fn ground(rising: &Rising, middle: Vec2, on: Entity, areas: &Query<Ground>) -> Vec<Vec<Vec2>> {
+    let polygons: Vec<Vec<Vec2>> = areas
+        .iter()
+        .filter(|(spot, outline, _, of)| {
+            spot.0 == rising.cell && outline.trace == Trace::Area && of.0 == on
+        })
+        .map(|(_, outline, at, _)| {
+            let by = at.translation.xz() - middle;
+            outline.corners.iter().map(|p| *p + by).collect()
+        })
+        .collect();
+    if polygons.is_empty() {
+        vec![crate::portal::round(rising.reach * 2.2)]
+    } else {
+        polygons
+    }
+}
+
 /// Gives a storm just begun its parts, nothing of them to be seen yet, so that what they are
 /// drawn with is ready when they are.
 fn gather(
@@ -1000,7 +1028,7 @@ fn gather(
     makers: Option<Makers>,
     outline: Res<BoardOutline>,
     begun: Query<(Entity, &Rising, &Transform, &ChildOf), Added<Rising>>,
-    areas: Query<(&Spot, &Outline, &Transform, &ChildOf)>,
+    areas: Query<Ground>,
     (rooms, room): (Option<Res<Environments>>, Option<Res<Chosen>>),
 ) {
     let (Some(shared), Some(mut makers)) = (shared, makers) else {
@@ -1013,19 +1041,7 @@ fn gather(
         let middle = foot.translation.xz();
         let spread = Spread::over(&outline.0, middle, rising.tall);
         commands.entity(entity).insert(spread);
-        let mut polygons: Vec<Vec<Vec2>> = areas
-            .iter()
-            .filter(|(spot, outline, _, of)| {
-                spot.0 == rising.cell && outline.trace == Trace::Area && of.0 == parent.0
-            })
-            .map(|(_, outline, at, _)| {
-                let by = at.translation.xz() - middle;
-                outline.corners.iter().map(|p| *p + by).collect()
-            })
-            .collect();
-        if polygons.is_empty() {
-            polygons.push(crate::portal::round(rising.reach * 2.2));
-        }
+        let polygons = ground(rising, middle, parent.0, &areas);
         let unseen = (NotShadowCaster, NoFrustumCulling, Pickable::IGNORE);
         let mut water = 0.0f32;
         for polygon in &polygons {
@@ -1244,7 +1260,11 @@ fn pass(
             Element::Umbra(_) => Some(umbra::Gloom::at(rising.secs, rising.cut).dark),
             Element::Mire(_) => Some(mire::Night::at(rising.secs, rising.cut).dark),
             Element::Masque(_) => Some(masque::Play::at(rising.secs, rising.cut).dark),
-            Element::Abyss(_) => Some(abyss::Fall::at(rising.secs, rising.cut).dark),
+            // Half as dark for one kept inside its area: the rest of the board is still a board.
+            Element::Abyss(ref look) => {
+                let dark = abyss::Fall::at(rising.secs, rising.cut).dark;
+                Some(if look.within { 0.5 * dark } else { dark })
+            }
             Element::Breach(_) => Some(0.0),
         };
         if let Some(dark) = dark {

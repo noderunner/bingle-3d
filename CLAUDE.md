@@ -1397,7 +1397,10 @@ A game's own rules and its players' words keep their terms.
   the board falling in and what is under it, on a flat sheet just over the board, the well found along
   the line of sight in the fragment shader; `sky.wesl` the sky round it, on the walls `umbra.rs` makes;
   `motes.wesl` dust, embers, the two waves and the light of the eyes. What wheels round it is a model of
-  the look's. Nothing in it flashes (tested). **Both scenes' sheets and walls leave the board's raised
+  the look's. Nothing in it flashes (tested). **With the look's `within` (format 83) all of it stays
+  inside the area the piece rises in** (`sea::ground`, `ice::field_over`): each shader draws nothing
+  where `inside_area` is 0, and what wheels round it is drawn by `kept.wesl` (`KeptMaterial`), which cuts
+  it off at the same place; a part added to the scene must do the same. **Both scenes' sheets and walls leave the board's raised
   edge out** (`RIM` in each shader), which would else be seen through them.
 - `src/breach.rs`: a piece that breaks up through the ground where it goes and destroys what stands there
   (a piece's `breach`, format 82), another of `Rising`'s elements, though nothing awakens: **the board

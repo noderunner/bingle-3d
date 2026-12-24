@@ -133,7 +133,12 @@ impl Field {
 /// it, every texel outside it 0. Exact on the texels' middles to half a texel, which is as fine
 /// as the frost's edge needs (`TEXEL`).
 pub fn field(polygon: &[Vec2]) -> Field {
-    let (lo, hi) = polygon.iter().fold(
+    field_over(&[polygon])
+}
+
+/// The same of all of an area's polygons at once, which do not lie over each other.
+pub fn field_over(polygons: &[&[Vec2]]) -> Field {
+    let (lo, hi) = polygons.iter().copied().flatten().fold(
         (Vec2::splat(f32::INFINITY), Vec2::splat(f32::NEG_INFINITY)),
         |(lo, hi), p| (lo.min(*p), hi.max(*p)),
     );
@@ -147,14 +152,16 @@ pub fn field(polygon: &[Vec2]) -> Field {
     let (w, h) = (size[0] as usize, size[1] as usize);
     // Inside: each row's middle crossed by the polygon's sides, filled between pairs.
     let mut inside = vec![false; w * h];
-    let n = polygon.len();
     for row in 0..h {
         let z = origin.y + (row as f32 + 0.5) * texel;
-        let mut crossings: Vec<f32> = (0..n)
-            .filter_map(|i| {
-                let (a, b) = (polygon[i], polygon[(i + 1) % n]);
-                ((a.y > z) != (b.y > z)).then(|| a.x + (z - a.y) / (b.y - a.y) * (b.x - a.x))
+        let mut crossings: Vec<f32> = polygons
+            .iter()
+            .flat_map(|polygon| {
+                let n = polygon.len();
+                (0..n).map(move |i| (polygon[i], polygon[(i + 1) % n]))
             })
+            .filter(|(a, b)| (a.y > z) != (b.y > z))
+            .map(|(a, b)| a.x + (z - a.y) / (b.y - a.y) * (b.x - a.x))
             .collect();
         crossings.sort_by(f32::total_cmp);
         for pair in crossings.as_chunks::<2>().0 {
@@ -547,6 +554,19 @@ mod tests {
         // Beside the notch's corner, as far as from it.
         let got = depth_at(&f, Vec2::new(0.015, 0.025));
         assert!((got - 0.005).abs() <= TEXEL, "{got}");
+    }
+
+    #[test]
+    fn the_polygons_of_one_area_are_measured_as_one_with_nothing_between_them() {
+        let one = square(0.04);
+        let other: Vec<Vec2> = one.iter().map(|p| *p + Vec2::new(0.06, 0.0)).collect();
+        let f = field_over(&[&one, &other]);
+        assert_eq!(field_over(&[&one]), field(&one));
+        for middle in [0.02, 0.08] {
+            let got = depth_at(&f, Vec2::new(middle, 0.02));
+            assert!((got - 0.02).abs() <= TEXEL, "{got} at {middle}");
+        }
+        assert_eq!(depth_at(&f, Vec2::new(0.05, 0.02)), 0.0, "between them");
     }
 
     #[test]

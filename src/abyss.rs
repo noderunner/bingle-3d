@@ -16,6 +16,12 @@
 //! round the board is `abyss/sky.wesl`, on the walls `umbra.rs` makes; the dust that falls in, the
 //! embers, the two waves and the glow of its eyes are `abyss/motes.wesl`.
 //!
+//! **It may be kept inside its area** (`AbyssLook::within`, format 83): then that area alone falls
+//! away, broken off at its outline, and there is no sky round the board. Its shaders are told how far
+//! each place is inside the area (`ice::field_over`, over every polygon of it) and draw nothing
+//! outside it, straight up from its outline as well; and the wreckage is drawn by one of its own
+//! (`abyss/kept.wesl`), which does the same. The piece itself is never cut.
+//!
 //! **Nothing in it flashes**: the light in the well and in the piece's eyes comes up once, wavers a
 //! little and goes out, and each wave passes once.
 //!
@@ -27,7 +33,7 @@ use bevy::asset::io::embedded::EmbeddedAssetRegistry;
 use bevy::camera::visibility::NoFrustumCulling;
 use bevy::light::NotShadowCaster;
 use bevy::mesh::MeshVertexBufferLayoutRef;
-use bevy::pbr::{MaterialPipeline, MaterialPipelineKey};
+use bevy::pbr::{ExtendedMaterial, MaterialExtension, MaterialPipeline, MaterialPipelineKey};
 use bevy::picking::Pickable;
 use bevy::prelude::*;
 use bevy::render::render_resource::{
@@ -39,13 +45,15 @@ use crate::board::BoardOutline;
 use crate::camera::OrbitCamera;
 use crate::cast::{self, Cast, Faces, Looker, UNSEEN};
 use crate::environment::{Chosen, Environments};
+use crate::ice::{Field, field_image, field_over};
 use crate::masque::counted;
-use crate::sea::{CUT, Element, Rising, Shared, Spread, Swell, linear, smooth};
+use crate::sea::{CUT, Element, Ground, Rising, Shared, Spread, Swell, ground, linear, smooth};
 use crate::umbra::{scene_material, toward, walls};
 
 const WELL_SHADER: &str = "shaders/abyss_well.wesl";
 const SKY_SHADER: &str = "shaders/abyss_sky.wesl";
 const MOTES_SHADER: &str = "shaders/abyss_motes.wesl";
+const KEPT_SHADER: &str = "shaders/abyss_kept.wesl";
 
 // --- When ------------------------------------------------------------------------------------
 
@@ -168,6 +176,58 @@ pub struct Abyss {
     pub gaze: Vec4,
     /// Where its eyes are from its foot, as it stands there.
     pub eyes: [Vec4; EYES],
+    /// For one kept inside its area, where the first corner (x, z) of the area's distances is from the
+    /// foot, and how far they reach; and how deep in it any place of it lies and how far from the foot
+    /// the farthest is (all 0 for one that is not), in metres.
+    pub lies: Vec4,
+    pub keeps: Vec4,
+}
+
+impl Abyss {
+    /// Kept inside an area with these distances, whose farthest corner is so far from the foot.
+    fn within(&mut self, field: &Field, farthest: f32) {
+        self.lies = lies(field);
+        self.keeps = Vec4::new(field.deepest, farthest, 0.0, 0.0);
+    }
+}
+
+/// Where the first corner of an area's distances is, and how far they reach either way.
+fn lies(field: &Field) -> Vec4 {
+    let span = Vec2::new(field.size[0] as f32, field.size[1] as f32) * field.texel;
+    Vec4::new(field.origin.x, field.origin.y, span.x, span.y)
+}
+
+/// What the wreckage is drawn in where it is kept inside its area: its own material, and this.
+pub type KeptMaterial = ExtendedMaterial<StandardMaterial, Kept>;
+
+#[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
+pub struct Kept {
+    #[uniform(100)]
+    pub told: KeptTo,
+    #[texture(101)]
+    #[sampler(102)]
+    pub inside: Handle<Image>,
+    /// Where that corner is from the piece's foot.
+    pub corner: Vec2,
+}
+
+/// What its shader is told: where the first corner of the area's distances is in the world and how
+/// far they reach, and the light of its inside where it is cut.
+#[derive(ShaderType, Reflect, Debug, Clone, Copy, PartialEq, Default)]
+pub struct KeptTo {
+    pub lies: Vec4,
+    pub cut: Vec4,
+}
+
+impl MaterialExtension for Kept {
+    fn fragment_shader() -> ShaderRef {
+        ShaderRef::Path(crate::assets::path(KEPT_SHADER).into())
+    }
+
+    // Drawn there it would hide what is behind the part of it that is cut away.
+    fn enable_prepass() -> bool {
+        false
+    }
 }
 
 scene_material!(
@@ -188,7 +248,10 @@ scene_material!(
     WELL_SHADER,
     3.0,
     None,
-    false
+    false,
+    #[texture(3)]
+    #[sampler(4)]
+    inside: Option<Handle<Image>>
 );
 scene_material!(
     /// The dust's, the embers', the waves' and the eyes'.
@@ -198,7 +261,10 @@ scene_material!(
     MOTES_SHADER,
     5.0,
     None,
-    false
+    false,
+    #[texture(3)]
+    #[sampler(4)]
+    inside: Option<Handle<Image>>
 );
 
 /// How many motes of dust fall in, how many embers are thrown up as it breaks through, how many
@@ -219,6 +285,8 @@ const GREEN: [f32; 3] = [0.30, 1.0, 0.38];
 const HEATED: f32 = 0.80;
 const STARLIT: f32 = 0.55;
 const BURNS: f32 = 0.55;
+/// How bright the inside of what is cut by the area's outline is, against the light of what falls in.
+const CUT_LIGHT: f32 = 0.22;
 /// How many lamps the well's light is.
 const LAMPS: u32 = 3;
 
@@ -228,8 +296,9 @@ enum Part {
     Sky(Handle<SkyMaterial>),
     Well(Handle<WellMaterial>),
     Motes(Handle<MotesMaterial>),
-    /// The wreckage, and whether it has begun its clip.
-    Wrack(bool),
+    /// The wreckage, whether it has begun its clip, and the materials it is drawn in where it is kept
+    /// inside its area.
+    Wrack(bool, Vec<Handle<KeptMaterial>>),
     /// One of the lamps that are the light out of the well, by how far round it is, with its
     /// intensity at its brightest.
     Heat(f32, f32),
@@ -245,6 +314,9 @@ struct Makers<'w> {
     skies: ResMut<'w, Assets<SkyMaterial>>,
     wells: ResMut<'w, Assets<WellMaterial>>,
     motes: ResMut<'w, Assets<MotesMaterial>>,
+    kept: ResMut<'w, Assets<KeptMaterial>>,
+    images: ResMut<'w, Assets<Image>>,
+    plain: Res<'w, Assets<StandardMaterial>>,
 }
 
 /// The middle of the piece's eyes, from its foot; near its top, toward its front, for one with none.
@@ -263,14 +335,15 @@ fn gather(
     (makers, meshes): (Option<Makers>, Option<ResMut<Assets<Mesh>>>),
     outline: Res<BoardOutline>,
     cast: Res<Cast>,
-    begun: Query<(Entity, &Rising, &Transform), Added<Rising>>,
+    begun: Query<(Entity, &Rising, &Transform, &ChildOf), Added<Rising>>,
+    areas: Query<Ground>,
     looker: Looker,
     (rooms, room): (Option<Res<Environments>>, Option<Res<Chosen>>),
 ) {
     let (Some(shared), Some(mut makers), Some(mut meshes)) = (shared, makers, meshes) else {
         return;
     };
-    for (entity, rising, foot) in &begun {
+    for (entity, rising, foot, parent) in &begun {
         let Element::Abyss(look) = &rising.element else {
             continue;
         };
@@ -284,7 +357,7 @@ fn gather(
         for (one, eye) in eyes.iter_mut().zip(&rising.eyes) {
             *one = eye.extend(1.0);
         }
-        let abyss = Abyss {
+        let mut abyss = Abyss {
             size: Vec4::new(reach, tall, high, WAKES),
             spread: Vec4::new(
                 spread.middle.x,
@@ -301,28 +374,44 @@ fn gather(
         };
         let noise = || shared.noise.clone();
         let unseen = (NotShadowCaster, NoFrustumCulling, Pickable::IGNORE);
-        let middle = Vec3::new(spread.middle.x, 0.0, spread.middle.y);
-        let sky = makers.skies.add(SkyMaterial {
-            abyss,
-            noise: noise(),
+        // The sheet it is drawn on: over all the board, or over its area alone.
+        let (mut middle, mut half) = (spread.middle, spread.half);
+        let inside = look.within.then(|| {
+            let polygons = ground(rising, foot.translation.xz(), parent.0, &areas);
+            let polygons: Vec<&[Vec2]> = polygons.iter().map(Vec::as_slice).collect();
+            let field = field_over(&polygons);
+            let corners = polygons.iter().copied().flatten();
+            let farthest = corners.map(|p| p.length()).fold(0.0, f32::max);
+            abyss.within(&field, farthest);
+            half = abyss.lies.zw() / 2.0;
+            middle = abyss.lies.xy() + half;
+            makers.images.add(field_image(&field))
         });
-        commands.spawn((
-            Name::new("The sky round the board"),
-            Part::Sky(sky.clone()),
-            Mesh3d(meshes.add(walls(spread.middle, spread.half, high))),
-            MeshMaterial3d(sky),
-            Transform::default(),
-            unseen.clone(),
-            ChildOf(entity),
-        ));
+        let middle = Vec3::new(middle.x, 0.0, middle.y);
+        if !look.within {
+            let sky = makers.skies.add(SkyMaterial {
+                abyss,
+                noise: noise(),
+            });
+            commands.spawn((
+                Name::new("The sky round the board"),
+                Part::Sky(sky.clone()),
+                Mesh3d(meshes.add(walls(spread.middle, spread.half, high))),
+                MeshMaterial3d(sky),
+                Transform::default(),
+                unseen.clone(),
+                ChildOf(entity),
+            ));
+        }
         let well = makers.wells.add(WellMaterial {
             abyss,
             noise: noise(),
+            inside: inside.clone(),
         });
         commands.spawn((
             Name::new("The abyss"),
             Part::Well(well.clone()),
-            Mesh3d(meshes.add(Mesh::from(Plane3d::new(Vec3::Y, spread.half)))),
+            Mesh3d(meshes.add(Mesh::from(Plane3d::new(Vec3::Y, half)))),
             MeshMaterial3d(well),
             Transform::from_translation(middle + Vec3::Y * 0.0008),
             unseen.clone(),
@@ -331,6 +420,7 @@ fn gather(
         let motes = makers.motes.add(MotesMaterial {
             abyss,
             noise: noise(),
+            inside: inside.clone(),
         });
         commands.spawn((
             Name::new("Dust, embers and waves"),
@@ -342,8 +432,34 @@ fn gather(
             ChildOf(entity),
         ));
         if let Some(wrack) = look.wrack.as_ref().and_then(|asked| cast.of(asked)) {
-            let at = hidden();
-            wrack.spawn(&mut commands, "Wreckage", Part::Wrack(false), at, entity);
+            let (name, at) = ("Wreckage", hidden());
+            if let Some(inside) = inside {
+                let told = KeptTo {
+                    lies: abyss.lies,
+                    cut: (linear(look.hot.unwrap_or(HOT)) * CUT_LIGHT).extend(1.0),
+                };
+                let drawn: Vec<_> = wrack
+                    .materials()
+                    .map(|of| {
+                        // Its inside is seen where it is cut.
+                        let base = StandardMaterial {
+                            cull_mode: None,
+                            ..makers.plain.get(of).cloned().unwrap_or_default()
+                        };
+                        let extension = Kept {
+                            told,
+                            inside: inside.clone(),
+                            corner: abyss.lies.xy(),
+                        };
+                        makers.kept.add(KeptMaterial { base, extension })
+                    })
+                    .collect();
+                let part = Part::Wrack(false, drawn.clone());
+                wrack.spawn_in(&mut commands, name, part, at, entity, &drawn);
+            } else {
+                let part = Part::Wrack(false, Vec::new());
+                wrack.spawn(&mut commands, name, part, at, entity);
+            }
         }
         // A lamp of so many lumens gives so many lux at a distance: 1 / 4π of them over its square.
         let lux = rooms
@@ -448,7 +564,13 @@ fn draw(
                 }
                 continue;
             }
-            Part::Wrack(begun) => {
+            Part::Wrack(begun, kept) => {
+                for one in kept.iter() {
+                    if let Some(mut m) = makers.kept.get_mut(one) {
+                        let lies = m.extension.corner + foot.xz();
+                        (m.extension.told.lies.x, m.extension.told.lies.y) = (lies.x, lies.y);
+                    }
+                }
                 let since = rising.secs - WRACK_AT;
                 let wrack = look.wrack.as_ref().and_then(|asked| cast.of(asked));
                 let seen = wrack.is_some_and(|wrack| {
@@ -498,6 +620,7 @@ impl Plugin for AbyssPlugin {
             (WELL_SHADER, include_bytes!("abyss/well.wesl").as_slice()),
             (SKY_SHADER, include_bytes!("abyss/sky.wesl").as_slice()),
             (MOTES_SHADER, include_bytes!("abyss/motes.wesl").as_slice()),
+            (KEPT_SHADER, include_bytes!("abyss/kept.wesl").as_slice()),
         ] {
             files.insert_asset(
                 std::path::PathBuf::new(),
@@ -509,6 +632,7 @@ impl Plugin for AbyssPlugin {
             MaterialPlugin::<SkyMaterial>::default(),
             MaterialPlugin::<WellMaterial>::default(),
             MaterialPlugin::<MotesMaterial>::default(),
+            MaterialPlugin::<KeptMaterial>::default(),
         ))
         .add_systems(Update, (gather, draw).chain().after(cast::Ready));
     }
@@ -584,6 +708,23 @@ mod tests {
         for t in moments().filter(|t| (3.6..CLOSES + 0.7).contains(t)) {
             assert!((0.87..=1.0).contains(&glows(t)), "{} at {t}", glows(t));
         }
+    }
+
+    #[test]
+    fn what_is_kept_inside_an_area_is_told_where_that_lies_and_how_far_it_reaches() {
+        let l = [(-0.02, -0.01), (0.05, -0.01), (0.05, 0.03), (-0.02, 0.03)];
+        let l = l.map(|(x, z)| Vec2::new(x, z));
+        let mut abyss = Abyss::default();
+        assert_eq!(abyss.keeps, Vec4::ZERO, "all the board's without");
+        abyss.within(&field_over(&[&l]), 0.0583);
+        let (first, span) = (abyss.lies.xy(), abyss.lies.zw());
+        // All of the area, and no more than a little besides.
+        assert!(first.cmple(l[0]).all() && (first + span).cmpge(l[2]).all());
+        assert!(
+            (span - Vec2::new(0.07, 0.04)).max_element() < 0.002,
+            "{span}"
+        );
+        assert!((abyss.keeps.x - 0.02).abs() < 0.001 && abyss.keeps.y == 0.0583);
     }
 
     #[test]

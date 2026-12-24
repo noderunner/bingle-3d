@@ -2425,6 +2425,9 @@ rises out of a portal that opens where it arrives, while one of its color there 
   a second after the move is shown, the piece rises over a second, and the portal closes behind
   it). The portal is the passage's (`portal.rs`); a move played meanwhile ends it at once. An
   action it names that is no action of the game is said once when the game is opened.
+  An action whose move names no position (`board::called_up`, 2026-12-23) raises such a piece
+  wherever it is new on the board, whoever played it and whoever's it is: one that is called for
+  first, and comes only once the other seats have answered, comes by the last of their answers.
 - **Two moments** (`rig::RISES`, `rig::CALLS`): the piece plays `rises` as it starts up, and the
   pieces of its color where it rises that have a `calls` clip play it as the move is shown: only
   the one on a badge's piece there (a gate's keeper), if one of them is. A figure's clip of
@@ -3882,6 +3885,19 @@ Asked for by the maintainer. Look format 77, for both.
   clip }`, as a mire's `young`), each with a skeleton and one clip made to the scene's times; so are where
   the piece's eyes are (`eyes`), the colors (`cloth`, `sign`; `hot`, `cold`, `gaze`) and the sounds
   (`sounds = { gathers, rises, wakes, closes }`). Every one may be left out.
+
+### An abyss kept inside its area (2026-12-23)
+
+Asked for by the maintainer. Look format 83 (`within = true` in `[pieces.<id>] abyss`).
+
+- **All of the scene stays inside the area the piece rises in**, cut off straight up from its outline, so a
+  small area shows less of it. The area alone falls away: its outline is the board broken off, whose side is
+  seen under its far edge, lit from below. There is no sky round the board, and the room is let down half
+  as far, so the rest of the board is still there to be seen. Dust, embers and the two waves end at the
+  outline; a figure that wheels across it is cut there, its inside one flat light. The piece is never cut,
+  nor the light of its eyes, and the lamps still light what stands near.
+- **How**: the area's polygons are measured once as the scene begins (`ice::field_over`, as the ice and the
+  sea are), and each shader reads how far a place is inside them. Without the key nothing is changed.
 
 ### A piece breaks up through the ground (2026-12-23)
 

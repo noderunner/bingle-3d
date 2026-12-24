@@ -180,7 +180,7 @@ pub struct Umbra {
 /// whether the shader has a vertex stage of its own, where it is, its place in the order they are
 /// drawn in, the faces not drawn, and whether it is written into the depth buffer.
 macro_rules! scene_material {
-    ($(#[$said:meta])* $name:ident, $field:ident: $told:ty, $vertex:expr, $shader:expr, $bias:expr, $face:expr, $solid:expr) => {
+    ($(#[$said:meta])* $name:ident, $field:ident: $told:ty, $vertex:expr, $shader:expr, $bias:expr, $face:expr, $solid:expr $(, $(#[$bound:meta])* $more:ident: $kind:ty)*) => {
         $(#[$said])*
         #[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
         pub struct $name {
@@ -189,6 +189,7 @@ macro_rules! scene_material {
             #[texture(1, dimension = "3d")]
             #[sampler(2)]
             pub noise: Handle<Image>,
+            $($(#[$bound])* pub $more: $kind,)*
         }
 
         impl Material for $name {
