@@ -215,6 +215,7 @@ impl Plugin for BoardPlugin {
             .init_resource::<BoardWood>()
             .init_resource::<Drag>()
             .init_resource::<BoardOutline>()
+            .init_resource::<BoardFloor>()
             .init_resource::<BoardStand>()
             .init_resource::<SideAim>()
             .init_resource::<LineAim>()
@@ -828,8 +829,8 @@ impl CellShape {
 
 /// What the scene shows, so the board is built again only when the game changes, or the seat
 /// that sits in front of it (`seating.rs`).
-#[derive(Component)]
-struct BoardRoot {
+#[derive(Component, Default)]
+pub struct BoardRoot {
     room_code: String,
     front: usize,
 }
@@ -1112,6 +1113,13 @@ struct Flipping {
 #[derive(Resource, Debug, Default, Clone, PartialEq)]
 pub struct BoardOutline(pub Vec<Vec2>);
 
+/// Where the board being shown lies open, as a box on the table (x, z): the hollow its picture is
+/// sunk in, inside the border that stands round it, else all its slab covers. What a scene puts on
+/// the board goes no farther (`sea::Spread::floor`), or it would go through that border. None with
+/// no board.
+#[derive(Resource, Debug, Default, Clone, Copy, PartialEq)]
+pub struct BoardFloor(pub Option<Rect>);
+
 /// What the board being shown has laid on the table beside it (bowls, supplies, trays, the
 /// score's dots, a move card at the side), each as the box it covers (x, z): what else stands
 /// there (the chess clock) keeps clear of them. The stock and the bowl of fences, at the first
@@ -1180,6 +1188,8 @@ struct Kit {
     /// The slab's own outline, its margin round the playing area too: what lies beside the
     /// board keeps clear of it (`BoardOutline`).
     outline: Vec<Vec2>,
+    /// Where it lies open, inside the border its picture is sunk in (`BoardFloor`).
+    floor: Option<Rect>,
     /// Where each seat's side of the slab is, in the order they sit, for a look that has the
     /// board stand on a pedestal (`environment::Stand::sides`): none for a seat with no place.
     sides: Vec<Option<(Vec2, f32)>>,
@@ -2533,12 +2543,7 @@ fn stand_of(
         ))
     });
     Stand {
-        slab: outline
-            .iter()
-            .skip(1)
-            .fold(Rect::from_center_size(outline[0], Vec2::ZERO), |slab, p| {
-                slab.union_point(*p)
-            }),
+        slab: covered(outline).unwrap_or_default(),
         sides: sat
             .iter()
             .zip(sides)
@@ -2596,6 +2601,7 @@ fn sync_board(
         }
         commands.insert_resource(BoardEdge::default());
         commands.insert_resource(BoardOutline::default());
+        commands.insert_resource(BoardFloor::default());
         commands.insert_resource(BoardStand::default());
         commands.insert_resource(BesideBoard::default());
         return;
@@ -2645,6 +2651,7 @@ fn sync_board(
         let kit = build_board(&mut commands, &mut tools, table, &layout);
         commands.insert_resource(BoardEdge(kit.1.edge.clone()));
         commands.insert_resource(BoardOutline(kit.1.outline.clone()));
+        commands.insert_resource(BoardFloor(kit.1.floor));
         commands.insert_resource(BoardStand(
             tools
                 .look
@@ -4459,6 +4466,14 @@ fn table_frame(centres: &[Vec2], corners: &[Vec2], pitch: f32) -> Vec<Vec2> {
         .collect()
 }
 
+/// The box these points cover; none of none.
+fn covered(points: &[Vec2]) -> Option<Rect> {
+    points
+        .iter()
+        .map(|p| Rect::from_center_size(*p, Vec2::ZERO))
+        .reduce(|all, one| all.union(one))
+}
+
 fn build_board(
     commands: &mut Commands,
     tools: &mut Tools,
@@ -5783,6 +5798,7 @@ fn build_board(
         crowd,
         portal,
         edge: playing,
+        floor: covered(if hollow.is_empty() { &edge } else { &hollow }),
         outline: edge,
         sides: Vec::new(),
         taken,

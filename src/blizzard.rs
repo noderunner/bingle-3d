@@ -29,7 +29,7 @@ use bevy::render::render_resource::{
 };
 use bevy::shader::ShaderRef;
 
-use crate::board::BoardOutline;
+use crate::board::{BoardFloor, BoardOutline};
 use crate::sea::{CUT, Element, Rising, Shared, Spread, Swell, linear, quads, smooth};
 
 const WHITE_SHADER: &str = "shaders/white.wesl";
@@ -237,7 +237,7 @@ fn gather(
     mut commands: Commands,
     shared: Option<Res<Shared>>,
     (makers, meshes): (Option<Makers>, Option<ResMut<Assets<Mesh>>>),
-    outline: Res<BoardOutline>,
+    (outline, floor): (Res<BoardOutline>, Res<BoardFloor>),
     begun: Query<(Entity, &Rising, &Transform), Added<Rising>>,
 ) {
     let (Some(shared), Some(mut makers), Some(mut meshes)) = (shared, makers, meshes) else {
@@ -247,7 +247,7 @@ fn gather(
         let Element::Blizzard(look) = &rising.element else {
             continue;
         };
-        let spread = Spread::over(&outline.0, foot.translation.xz(), rising.tall);
+        let spread = Spread::over(&outline.0, floor.0, foot.translation.xz(), rising.tall);
         let high = HIGH_LEAST.max(rising.tall * 2.2);
         let lies = Vec4::new(
             spread.middle.x,

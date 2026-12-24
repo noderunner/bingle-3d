@@ -3979,6 +3979,18 @@ maintainer wanted them read by going near, with no plate or mark on the map to s
 - How large they are follows from how wide the piece is, within bounds (`Kit::tagged`). They are never
   picked.
 
+### No table before it is known, and scenes that end at the border (2026-12-24)
+
+Asked for by the maintainer, both seen while playing.
+
+- **The wooden table was drawn for a moment before the pedestal.** The place a game is played in is the
+  game's from the moment it is being opened, and until it is known whether the board stands on a pedestal
+  no table is drawn at all.
+- **A scene ends at the board's raised edge**, as if that were a wall: near a corner less of it is seen, and
+  no tree, plank or wreck of it grows through the stone. Where a board's picture is not sunk, that is the
+  slab's own edge. What is round the board or over it (the sky, the house, clouds and what falls from them)
+  goes on past it, as it is not on the board.
+
 ### After that
 
 - The rest of a game: clocks, undo and take-back requests, draw offers, replay by itself and analysis;

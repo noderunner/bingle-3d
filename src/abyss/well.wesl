@@ -36,6 +36,8 @@ struct Abyss {
     // How deep in the area any place of it lies (0: it is not kept inside its area), and how far from
     // the foot the farthest is, in metres.
     keeps: vec4<f32>,
+    // The floor of the board inside its border: its middle (x, z) from the foot, and half its size.
+    floor: vec4<f32>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> abyss: Abyss;
@@ -56,8 +58,6 @@ fn inside_area(place: vec2<f32>) -> f32 {
 const TAU: f32 = 6.28318530718;
 const VOID: vec3<f32> = vec3<f32>(0.0011, 0.0009, 0.0024);
 const STEPS: i32 = 34;
-// How far in from the sheet's edges the board's raised edge begins, in metres.
-const RIM: f32 = 0.20;
 // How thick the board is where an area alone falls away, in metres.
 const THICK: f32 = 0.0045;
 
@@ -147,6 +147,12 @@ fn watchers(eye: vec3<f32>, along: vec3<f32>, ends: f32) -> vec3<f32> {
     return light * bright;
 }
 
+// How far inside the board's border a place is (x, z from the foot): less than nought past it.
+fn inside_border(p: vec2<f32>) -> f32 {
+    let to_edge = abyss.floor.zw - abs(p - abyss.floor.xy);
+    return min(to_edge.x, to_edge.y);
+}
+
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let tall = abyss.size.y;
@@ -175,8 +181,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let ragged = (shard - 0.5) * 1.3 + (crumbs - 0.5) * 0.7 + (fine - 0.5) * 0.12;
     let inside = out_to - r - ragged * min(1.0, out_to * 0.9);
     // Not past the board's raised edge, where it would be seen lying beyond it.
-    let to_edge = abyss.spread.zw - abs(p.xz * tall - abyss.spread.xy);
-    if !bounded && min(to_edge.x, to_edge.y) < RIM {
+    if inside_border(p.xz * tall) < 0.0 {
         discard;
     }
     // Nor past the outline of the area it is kept inside.

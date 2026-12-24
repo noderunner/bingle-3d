@@ -8,14 +8,22 @@
 //! ([`Actor::plays`]). **It is spawned at once and drawn far too small to see until it is wanted**
 //! ([`UNSEEN`]): one first drawn as it was to appear was black for a moment, while what draws it was
 //! made ready.
+//!
+//! **It ends at the border round the board's floor** ([`Cut`], `cast/kept.wesl`), as all else a scene
+//! puts on the board does (`sea::Spread::floor`): one whose place is by the board's edge would else go
+//! through the border. It is cut off there, and seen to be: it stands where it stands, whole or not.
 
 use std::collections::BTreeMap;
 
+use bevy::asset::io::embedded::EmbeddedAssetRegistry;
 use bevy::camera::visibility::NoFrustumCulling;
 use bevy::ecs::system::SystemParam;
 use bevy::light::NotShadowCaster;
+use bevy::pbr::{ExtendedMaterial, MaterialExtension};
 use bevy::picking::Pickable;
 use bevy::prelude::*;
+use bevy::render::render_resource::{AsBindGroup, ShaderType};
+use bevy::shader::ShaderRef;
 
 use crate::appearance::{ActorLook, Appearance, Appearances};
 use crate::camera::{OrbitCamera, StartView};
@@ -31,6 +39,120 @@ use crate::{assets, props};
 const MOMENT: &str = "scene";
 /// How large one is drawn while it is not to be seen.
 pub const UNSEEN: f32 = 0.004;
+
+/// Where the shaders are loaded from: compiled in, as every file the scene uses is.
+const KEPT_SHADER: &str = "shaders/kept.wesl";
+const PREPASS_SHADER: &str = "shaders/kept_prepass.wesl";
+
+/// What a model that is cut off somewhere is drawn in: its own material, and this.
+pub type KeptMaterial = ExtendedMaterial<StandardMaterial, Kept>;
+
+#[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
+pub struct Kept {
+    #[uniform(100)]
+    told: KeptTo,
+    #[texture(101)]
+    #[sampler(102)]
+    inside: Handle<Image>,
+}
+
+/// What its shader is told.
+#[derive(ShaderType, Reflect, Debug, Clone, Copy, PartialEq, Default)]
+pub struct KeptTo {
+    /// The middle of the board's floor (x, z), and half its size.
+    floor: Vec4,
+    /// Where the first corner (x, z) of its area's distances is, and how far they reach.
+    lies: Vec4,
+    /// The light of its inside where it is cut, linear; and 1 for one kept inside its area.
+    light: Vec4,
+}
+
+impl KeptTo {
+    /// The same, told from the world's middle where this is told from a foot that is there.
+    fn with_foot_at(self, foot: Vec2) -> KeptTo {
+        let by = foot.extend(0.0).extend(0.0);
+        KeptTo {
+            floor: self.floor + by,
+            lies: self.lies + by,
+            light: self.light,
+        }
+    }
+}
+
+impl MaterialExtension for Kept {
+    fn fragment_shader() -> ShaderRef {
+        ShaderRef::Path(assets::path(KEPT_SHADER).into())
+    }
+
+    fn prepass_fragment_shader() -> ShaderRef {
+        ShaderRef::Path(assets::path(PREPASS_SHADER).into())
+    }
+}
+
+/// Where a scene's models are cut off, from the piece's foot: at the border of the board's floor
+/// (`sea::Spread::floor`), and for a scene kept inside its area at that area's outline.
+#[derive(Debug, Clone)]
+pub struct Cut {
+    told: KeptTo,
+    inside: Handle<Image>,
+}
+
+impl Cut {
+    /// At the border of this floor, the inside of what is cut so bright (linear).
+    pub fn at(floor: Vec4, light: Vec3) -> Cut {
+        Cut {
+            told: KeptTo {
+                floor,
+                light: light.extend(0.0),
+                ..default()
+            },
+            inside: Handle::default(),
+        }
+    }
+
+    /// And at the outline of an area: its distances (`ice::field_image`), and where they lie.
+    pub fn within(mut self, distances: Handle<Image>, lies: Vec4) -> Cut {
+        self.told.lies = lies;
+        self.told.light.w = 1.0;
+        self.inside = distances;
+        self
+    }
+}
+
+/// What the materials of what is cut off are made with, as one system parameter.
+#[derive(SystemParam)]
+pub struct Cutter<'w> {
+    plain: Res<'w, Assets<StandardMaterial>>,
+    kept: ResMut<'w, Assets<KeptMaterial>>,
+}
+
+/// One that is cut off: where, from its scene's foot, and the materials it is drawn in, which are told
+/// where that is in the world (`tell`).
+#[derive(Component, Debug)]
+struct IsCut(KeptTo, Vec<Handle<KeptMaterial>>);
+
+fn tell(
+    kept: Option<ResMut<Assets<KeptMaterial>>>,
+    cut: Query<(&IsCut, &ChildOf)>,
+    scenes: Query<&GlobalTransform>,
+) {
+    let Some(mut kept) = kept else {
+        return;
+    };
+    for (IsCut(told, drawn), of) in &cut {
+        let Ok(foot) = scenes.get(of.0) else {
+            continue;
+        };
+        let told = told.with_foot_at(foot.translation().xz());
+        for one in drawn {
+            if kept.get(one).is_some_and(|m| m.extension.told != told)
+                && let Some(mut m) = kept.get_mut(one)
+            {
+                m.extension.told = told;
+            }
+        }
+    }
+}
 
 /// The models of the look of the game watched, ready before they are needed.
 #[derive(Resource, Default)]
@@ -182,13 +304,47 @@ impl Actor {
         self.spawn_in(commands, name, part, at, under, &own);
     }
 
+    /// The same as [`Actor::spawn`], for one that is cut off where `cut` says.
+    #[allow(clippy::too_many_arguments)]
+    pub fn spawn_cut(
+        &self,
+        commands: &mut Commands,
+        cutter: &mut Cutter,
+        cut: &Cut,
+        name: &str,
+        part: impl Bundle,
+        at: Transform,
+        under: Entity,
+    ) {
+        let drawn: Vec<_> = self
+            .materials()
+            .map(|of| {
+                // Its inside is seen where it is cut.
+                let base = StandardMaterial {
+                    cull_mode: None,
+                    // None of it is so thin: this has the prepass draw it by its shader, which is
+                    // what cuts it there.
+                    alpha_mode: AlphaMode::Mask(0.001),
+                    ..cutter.plain.get(of).cloned().unwrap_or_default()
+                };
+                let extension = Kept {
+                    told: cut.told,
+                    inside: cut.inside.clone(),
+                };
+                cutter.kept.add(KeptMaterial { base, extension })
+            })
+            .collect();
+        let part = (part, IsCut(cut.told, drawn.clone()));
+        self.spawn_in(commands, name, part, at, under, &drawn);
+    }
+
     /// The materials its parts are drawn in, in their order.
-    pub fn materials(&self) -> impl Iterator<Item = &Handle<StandardMaterial>> {
+    fn materials(&self) -> impl Iterator<Item = &Handle<StandardMaterial>> {
         self.parts.iter().map(|(_, material)| material)
     }
 
     /// The same as [`Actor::spawn`], its parts drawn in these in place of its own (`materials`).
-    pub fn spawn_in<M: Material>(
+    fn spawn_in<M: Material>(
         &self,
         commands: &mut Commands,
         name: &str,
@@ -257,8 +413,24 @@ pub struct CastPlugin;
 
 impl Plugin for CastPlugin {
     fn build(&self, app: &mut App) {
+        let files = app.world_mut().resource_mut::<EmbeddedAssetRegistry>();
+        for (path, shader) in [
+            (KEPT_SHADER, include_bytes!("cast/kept.wesl").as_slice()),
+            (
+                PREPASS_SHADER,
+                include_bytes!("cast/kept_prepass.wesl").as_slice(),
+            ),
+        ] {
+            files.insert_asset(
+                std::path::PathBuf::new(),
+                std::path::Path::new(path),
+                shader,
+            );
+        }
         app.init_resource::<Cast>()
-            .add_systems(Update, make_ready.in_set(Ready));
+            .add_plugins(MaterialPlugin::<KeptMaterial>::default())
+            .add_systems(Update, make_ready.in_set(Ready))
+            .add_systems(PostUpdate, tell.after(TransformSystems::Propagate));
     }
 }
 
@@ -289,6 +461,20 @@ mod tests {
             let turned = faces.turned() * Vec3::NEG_Z;
             assert!(turned.xz().dot(faces.0) > 0.9999, "{faces:?}");
         }
+    }
+
+    #[test]
+    fn what_is_cut_off_is_told_where_in_the_world() {
+        let floor = Vec4::new(-0.2, 0.05, 0.4, 0.2);
+        let cut = Cut::at(floor, Vec3::splat(0.1));
+        assert_eq!(cut.told.light.w, 0.0, "at the border alone");
+        let there = cut.told.with_foot_at(Vec2::new(0.3, -0.1));
+        assert!((there.floor - Vec4::new(0.1, -0.05, 0.4, 0.2)).length() < 1e-6);
+        let lies = Vec4::new(-0.05, -0.04, 0.1, 0.09);
+        let cut = cut.within(Handle::default(), lies);
+        assert_eq!(cut.told.light.w, 1.0, "and at its area's outline");
+        let there = cut.told.with_foot_at(Vec2::new(0.3, -0.1));
+        assert!((there.lies - Vec4::new(0.25, -0.14, 0.1, 0.09)).length() < 1e-6);
     }
 
     #[test]

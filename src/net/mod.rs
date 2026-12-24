@@ -2733,6 +2733,21 @@ impl WatchStatus {
         self.target.is_some()
     }
 
+    /// The game that is open or being opened, by its definition's id; none for a room whose game
+    /// is not known yet.
+    pub fn game(&self) -> Option<&str> {
+        if let Some(table) = &self.table {
+            return Some(&table.info.id);
+        }
+        match self.target.as_ref()? {
+            Target::Bots { game_def_id }
+            | Target::AgainstBots { game_def_id }
+            | Target::Host { game_def_id } => Some(game_def_id),
+            Target::Start(settings) => Some(&settings.game_def_id),
+            Target::Join(_) | Target::Room(_) => None,
+        }
+    }
+
     /// The number of this watch: a reply for another is dropped.
     pub fn id(&self) -> u64 {
         self.id

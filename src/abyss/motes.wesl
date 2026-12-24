@@ -41,6 +41,8 @@ struct Abyss {
     // How deep in the area any place of it lies (0: it is not kept inside its area), and how far from
     // the foot the farthest is, in metres.
     keeps: vec4<f32>,
+    // The floor of the board inside its border: its middle (x, z) from the foot, and half its size.
+    floor: vec4<f32>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> abyss: Abyss;
@@ -74,6 +76,12 @@ const KIND_EMBER: f32 = 1.0;
 const KIND_WAVE: f32 = 2.0;
 const KIND_EYE: f32 = 3.0;
 const FAST: f32 = 2.6;
+
+// How far inside the board's border a place is (x, z from the foot): less than nought past it.
+fn inside_border(p: vec2<f32>) -> f32 {
+    let to_edge = abyss.floor.zw - abs(p - abyss.floor.xy);
+    return min(to_edge.x, to_edge.y);
+}
 
 @vertex
 fn vertex(vertex_in: Vertex) -> Mote {
@@ -197,8 +205,9 @@ fn vertex(vertex_in: Vertex) -> Mote {
 fn fragment(in: Mote) -> @location(0) vec4<f32> {
     let r = length(in.uv);
     let kind = in.seen.y;
-    // Its own eyes are its own wherever it leans; the rest is kept inside its area.
-    if kind < KIND_WAVE + 0.5 && inside_area(in.place) < 0.0002 {
+    // Its own eyes are its own wherever it leans; the rest is kept inside its area, and the board's
+    // border.
+    if kind < KIND_WAVE + 0.5 && (inside_area(in.place) < 0.0002 || inside_border(in.place - abyss.foot.xz) < 0.0) {
         discard;
     }
     if kind < KIND_EMBER + 0.5 {

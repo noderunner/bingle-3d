@@ -50,7 +50,7 @@ use bevy::shader::ShaderRef;
 use crate::appearance::{
     AbyssLook, BlizzardLook, BreachLook, IceboundLook, MasqueLook, MireLook, SeaLook, UmbraLook,
 };
-use crate::board::BoardOutline;
+use crate::board::{BoardFloor, BoardOutline};
 use crate::camera::OrbitCamera;
 use crate::environment::{Chosen, Environments};
 use crate::highlight::{Outline, Trace};
@@ -928,18 +928,36 @@ enum Part {
 }
 
 /// How the storm's box lies about the piece's foot: its middle (x, z) from there, half its size,
-/// how high its underside and its top are, and half the board's size.
+/// how high its underside and its top are, and half the board's size; and the floor of the board,
+/// its middle from the foot and half its size: what a scene puts on the board is cut off there.
 #[derive(Component, Debug, Clone, Copy, PartialEq)]
 pub struct Spread {
     pub middle: Vec2,
     pub half: Vec2,
     deck: (f32, f32),
     pub board: Vec2,
+    pub floor: Vec4,
+}
+
+/// How far inside the border round the board's floor a scene ends, so that where it is cut is not
+/// drawn in the same place as the border.
+const CLEAR: f32 = 0.0004;
+/// The floor where a piece stands on none: there is nothing to go through.
+const OPEN: f32 = 100.0;
+
+/// Where a scene's floor lies: its middle (x, z) from the piece's foot, and half its size.
+fn floor_from(floor: Option<Rect>, foot: Vec2) -> Vec4 {
+    match floor.map(|f| f.inflate(-CLEAR)) {
+        Some(f) if f.contains(foot) => (f.center() - foot)
+            .extend(f.half_size().x)
+            .extend(f.half_size().y),
+        _ => Vec4::new(0.0, 0.0, OPEN, OPEN),
+    }
 }
 
 impl Spread {
-    /// Over a board of this outline (on the table), for a piece so tall at `foot`.
-    pub fn over(outline: &[Vec2], foot: Vec2, tall: f32) -> Spread {
+    /// Over a board of this outline and floor (on the table), for a piece so tall at `foot`.
+    pub fn over(outline: &[Vec2], floor: Option<Rect>, foot: Vec2, tall: f32) -> Spread {
         let (lo, hi) = outline
             .iter()
             .fold((foot - 0.1, foot + 0.1), |(lo, hi), p| {
@@ -952,6 +970,7 @@ impl Spread {
             half: board + BEYOND,
             deck: (base, base + DECK_THICK),
             board,
+            floor: floor_from(floor, foot),
         }
     }
 
@@ -1026,7 +1045,7 @@ fn gather(
     mut commands: Commands,
     shared: Option<Res<Shared>>,
     makers: Option<Makers>,
-    outline: Res<BoardOutline>,
+    (outline, floor): (Res<BoardOutline>, Res<BoardFloor>),
     begun: Query<(Entity, &Rising, &Transform, &ChildOf), Added<Rising>>,
     areas: Query<Ground>,
     (rooms, room): (Option<Res<Environments>>, Option<Res<Chosen>>),
@@ -1039,7 +1058,7 @@ fn gather(
             continue;
         };
         let middle = foot.translation.xz();
-        let spread = Spread::over(&outline.0, middle, rising.tall);
+        let spread = Spread::over(&outline.0, floor.0, middle, rising.tall);
         commands.entity(entity).insert(spread);
         let polygons = ground(rising, middle, parent.0, &areas);
         let unseen = (NotShadowCaster, NoFrustumCulling, Pickable::IGNORE);
@@ -1391,6 +1410,7 @@ impl Plugin for SeaSystems {
     fn build(&self, app: &mut App) {
         app.init_resource::<Weather>()
             .init_resource::<BoardOutline>()
+            .init_resource::<BoardFloor>()
             .add_message::<Own>()
             .add_message::<Hush>()
             .add_systems(Update, (gather, pass, draw).chain());
@@ -1546,15 +1566,41 @@ mod tests {
     }
 
     #[test]
+    fn what_a_scene_puts_on_the_board_ends_inside_the_border_round_it() {
+        let hollow = Rect::new(-0.45, -0.22, 0.45, 0.22);
+        for foot in [Vec2::ZERO, Vec2::new(0.44, 0.21), Vec2::new(-0.3, 0.2)] {
+            let floor = floor_from(Some(hollow), foot);
+            let (middle, half) = (foot + floor.xy(), floor.zw());
+            let cut = Rect::from_center_half_size(middle, half);
+            assert!(
+                hollow.contains(cut.min) && hollow.contains(cut.max),
+                "{cut:?}"
+            );
+            assert!(
+                half.x > 0.449 && half.y > 0.219,
+                "all of it but a hair: {half}"
+            );
+        }
+        // One that stands beside the board has no border about it.
+        let beside = floor_from(Some(hollow), Vec2::new(0.6, 0.0));
+        assert_eq!(beside.zw(), Vec2::splat(OPEN));
+    }
+
+    #[test]
     fn the_storm_hangs_over_the_whole_board_and_clear_of_the_piece() {
         let board = [Vec2::new(-0.4, -0.2), Vec2::new(0.4, 0.2)];
         let foot = Vec2::new(0.3, 0.1);
-        let s = Spread::over(&board, foot, 0.14);
+        let s = Spread::over(&board, None, foot, 0.14);
         assert!(s.deck.0 > 0.14 * 1.4 && s.deck.1 > s.deck.0);
         for corner in board {
             let from = (corner - foot - s.middle).abs();
             assert!(from.x < s.half.x && from.y < s.half.y);
         }
+        assert_eq!(
+            s.floor.zw(),
+            Vec2::splat(OPEN),
+            "nothing round it to go through"
+        );
         // Water no deeper than an area takes, nor than the piece's ankles.
         assert!(stands(0.12, 0.03) <= 0.012 && stands(0.12, 0.006) < 0.003);
     }

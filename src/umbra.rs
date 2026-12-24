@@ -37,7 +37,7 @@ use bevy::render::render_resource::{
 };
 use bevy::shader::ShaderRef;
 
-use crate::board::BoardOutline;
+use crate::board::{BoardFloor, BoardOutline};
 use crate::camera::OrbitCamera;
 use crate::environment::{Chosen, Environments};
 use crate::sea::{CUT, Element, Rising, Shared, Spread, Swell, chance, linear, quads, smooth};
@@ -174,6 +174,9 @@ pub struct Umbra {
     pub fire: Vec4,
     /// The light along the shadow's edges, linear, and how far the great eye has sunk.
     pub rim: Vec4,
+    /// The floor of the board inside its border: its middle (x, z) from the foot, and half its size.
+    /// What is on the board is cut off there.
+    pub floor: Vec4,
 }
 
 /// A material of a scene's own shader, told `$told` in its field `$field` and given the shared noise:
@@ -462,7 +465,7 @@ fn gather(
     mut commands: Commands,
     shared: Option<Res<Shared>>,
     (makers, meshes): (Option<Makers>, Option<ResMut<Assets<Mesh>>>),
-    outline: Res<BoardOutline>,
+    (outline, floor): (Res<BoardOutline>, Res<BoardFloor>),
     begun: Query<(Entity, &Rising, &Transform), Added<Rising>>,
     (rooms, room): (Option<Res<Environments>>, Option<Res<Chosen>>),
 ) {
@@ -473,7 +476,7 @@ fn gather(
         let Element::Umbra(look) = &rising.element else {
             continue;
         };
-        let spread = Spread::over(&outline.0, foot.translation.xz(), rising.tall);
+        let spread = Spread::over(&outline.0, floor.0, foot.translation.xz(), rising.tall);
         commands.entity(entity).insert(spread);
         let (reach, tall) = (rising.reach, rising.tall);
         let high = HIGH_LEAST.max(tall * 2.6);
@@ -486,6 +489,7 @@ fn gather(
                 spread.half.y,
             ),
             board: Vec4::new(spread.board.x, spread.board.y, 0.0, 0.0),
+            floor: spread.floor,
             fire: linear(look.fire.unwrap_or(FIRE)).extend(0.0),
             rim: linear(look.rim.unwrap_or(RIM)).extend(0.0),
             ..default()
