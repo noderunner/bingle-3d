@@ -34,6 +34,8 @@ struct Masque {
     sign: vec4<f32>,
     // Where the eyes of what awakens are from its foot (0 for the fourth: none).
     eyes: array<vec4<f32>, 2>,
+    // The floor of the board inside its border: its middle (x, z) from the foot, and half its size.
+    floor: vec4<f32>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> masque: Masque;
@@ -68,6 +70,12 @@ fn placed(at: vec3<f32>) -> vec3<f32> {
 fn on_stage(p: vec3<f32>) -> vec3<f32> {
     let front = masque.front.xy;
     return vec3<f32>(front.y * p.x - front.x * p.z, p.y, front.x * p.x + front.y * p.z);
+}
+
+// How far inside the board's border a place is (x, z from the foot): less than nought past it.
+fn inside_border(p: vec2<f32>) -> f32 {
+    let to_edge = masque.floor.zw - abs(p - masque.floor.xy);
+    return min(to_edge.x, to_edge.y);
 }
 
 @vertex
@@ -127,6 +135,10 @@ fn towers(x: f32, y: f32, many: f32, high: f32, seed: f32) -> f32 {
 
 @fragment
 fn fragment(in: Pane) -> @location(0) vec4<f32> {
+    let pane = vec3<f32>(in.at.x * masque.size.y, 0.0, -masque.opening.z - 0.10 * masque.size.y);
+    if inside_border(placed(pane).xz) < 0.0 {
+        discard;
+    }
     let t = masque.foot.w;
     let left = masque.comes.w;
     let along = in.along / max(-in.along.z, 1e-4);

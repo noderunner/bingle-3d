@@ -39,9 +39,9 @@ use bevy::render::render_resource::{
 };
 use bevy::shader::ShaderRef;
 
-use crate::board::{BoardOutline, PieceAt};
+use crate::board::{BoardFloor, BoardOutline, PieceAt};
 use crate::camera::OrbitCamera;
-use crate::cast::{self, Cast, UNSEEN};
+use crate::cast::{self, Cast, Cut, Cutter, UNSEEN};
 use crate::environment::{Chosen, Environments};
 use crate::sea::{CUT, Element, Rising, Shared, Spread, Swell, chance, linear, quads, smooth};
 use crate::umbra::{edge, scene_material, toward, walls};
@@ -265,6 +265,9 @@ pub struct Mire {
     /// What stands round it: where (x, z) from the foot, how tall (0 for none), and how much later
     /// than the first it does what it does.
     pub young: [Vec4; MOST],
+    /// The floor of the board inside its border: its middle (x, z) from the foot, and half its size.
+    /// What is on the board is cut off there.
+    pub floor: Vec4,
 }
 
 scene_material!(
@@ -347,6 +350,8 @@ const HIGH_LEAST: f32 = 0.26;
 /// The moon's light and that of the piece's throat, where a look gives none.
 const PALE: [f32; 3] = [0.74, 0.86, 0.56];
 const GLOW: [f32; 3] = [1.0, 0.13, 0.05];
+/// How bright the inside is of what is cut by the board's border, against the light of the throat.
+const CUT_LIGHT: f32 = 0.03;
 /// How bright the moon and the throat are on the piece, against the environment's own light on the
 /// table; and what the sky gives all of it, against the moon.
 const MOONLIT: f32 = 0.95;
@@ -377,6 +382,7 @@ struct Makers<'w> {
     nights: ResMut<'w, Assets<NightMaterial>>,
     waters: ResMut<'w, Assets<WaterMaterial>>,
     motes: ResMut<'w, Assets<MotesMaterial>>,
+    cutter: Cutter<'w>,
 }
 
 /// Where the piece's maw is, from its foot: its look's, else halfway up its front.
@@ -391,7 +397,7 @@ fn gather(
     mut commands: Commands,
     shared: Option<Res<Shared>>,
     (makers, meshes): (Option<Makers>, Option<ResMut<Assets<Mesh>>>),
-    outline: Res<BoardOutline>,
+    (outline, floor): (Res<BoardOutline>, Res<BoardFloor>),
     cast: Res<Cast>,
     begun: Query<(Entity, &Rising, &Transform), Added<Rising>>,
     cameras: Query<&GlobalTransform, With<OrbitCamera>>,
@@ -405,7 +411,7 @@ fn gather(
         let Element::Mire(look) = &rising.element else {
             continue;
         };
-        let spread = Spread::over(&outline.0, foot.translation.xz(), rising.tall);
+        let spread = Spread::over(&outline.0, floor.0, foot.translation.xz(), rising.tall);
         commands.entity(entity).insert(spread);
         let (reach, tall) = (rising.reach, rising.tall);
         let high = HIGH_LEAST.max(tall * 2.8);
@@ -442,6 +448,7 @@ fn gather(
             maw: maw(rising).extend(0.0),
             heaves: Vec3::from_array(HEAVES).extend(0.0),
             young: told,
+            floor: spread.floor,
             ..default()
         };
         let noise = || shared.noise.clone();
@@ -485,12 +492,16 @@ fn gather(
             unseen.clone(),
             ChildOf(entity),
         ));
+        let flesh = linear(look.glow.unwrap_or(GLOW)) * CUT_LIGHT;
+        let cut = Cut::at(spread.floor, flesh);
         for (young, place) in young
             .iter()
             .flat_map(|y| stand.iter().map(move |p| (y, *p)))
         {
-            young.spawn(
+            young.spawn_cut(
                 &mut commands,
+                &mut makers.cutter,
+                &cut,
                 "One of what stands round the mire",
                 Part::Young(place, place.tall / young.tall, false),
                 hidden(&place),

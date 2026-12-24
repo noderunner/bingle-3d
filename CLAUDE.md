@@ -667,7 +667,9 @@ A game's own rules and its players' words keep their terms.
   materials its model's parts are named for. A place may have a pedestal and a seat to go with it
   (`Pedestal`), drawn in place of its table for a look with `[environment] pedestal`: the board
   says how large its slab is and where the players sit (`BoardStand`, `Stand`); what of a seat is
-  alive (`[pedestal.alive]`) is `src/limbs.rs`'s. The place the table is in (`Chosen`), and the
+  alive (`[pedestal.alive]`) is `src/limbs.rs`'s. **Until it is known what the board stands on,
+  neither is drawn** (`environment_choice::await_table`, `NoTableYet`): the wooden table was seen for a
+  moment before the pedestal took its place. The place the table is in (`Chosen`), and the
   player's own choice (`Own`; the escape menu's *Game Options*, through
   `environment_choice::choose`, kept as `environment` in `config.toml`), which the server knows
   nothing of. Until the player chooses, or once they leave it to the game again (*As the game
@@ -1382,7 +1384,10 @@ A game's own rules and its players' words keep their terms.
   known (`make_ready`, so nothing is waited for), found by its look (`Cast::of`), spawned at once and
   drawn too small to see until it is wanted (`Actor::spawn`, `UNSEEN`), its one clip started when the
   scene says (`Actor::plays`). A scene with a front is turned once, as it begins, to where it is to be
-  looked at from (`Looker::faces`, `Faces`). `front` has no Bevy systems in it.
+  looked at from (`Looker::faces`, `Faces`). `front` has no Bevy systems in it. **What
+  is cut off** (`spawn_cut`, `Cut`, `src/cast/kept.wesl`) is told where in the world as it moves (`tell`), and
+  **is cut in the depth prepass too** (`kept_prepass.wesl`): left out of that it has no motion vectors, and
+  the smoothing over time washes it out.
 - `src/masque.rs`: a piece that is wound up through the boards of a stage as it is awakened (a piece's
   `masque`, format 77), another of `Rising`'s elements. `Play::at` says how strong each part of it is at
   a moment, with no Bevy systems in it. The stage and its sign are a model of the look's, made for a
@@ -1400,8 +1405,12 @@ A game's own rules and its players' words keep their terms.
   the look's. Nothing in it flashes (tested). **With the look's `within` (format 83) all of it stays
   inside the area the piece rises in** (`sea::ground`, `ice::field_over`): each shader draws nothing
   where `inside_area` is 0, and what wheels round it is drawn by `kept.wesl` (`KeptMaterial`), which cuts
-  it off at the same place; a part added to the scene must do the same. **Both scenes' sheets and walls leave the board's raised
-  edge out** (`RIM` in each shader), which would else be seen through them.
+  it off at the same place; a part added to the scene must do the same.
+  **Every scene ends at the board's raised edge** (`board::BoardFloor`, the hollow its picture is sunk in;
+  `Spread::over`'s `floor`): each shader of the mire, the dark, the masque and the abyss draws nothing on the
+  board where `inside_border` is 0, and a model that stands in one is cut there (`Actor::spawn_cut`,
+  `cast.rs`). Only what is round the board or over it is left as it is: the walls of the sky and the house,
+  clouds, rain and snow. A part added to a scene must do the same.
 - `src/breach.rs`: a piece that breaks up through the ground where it goes and destroys what stands there
   (a piece's `breach`, format 82), another of `Rising`'s elements, though nothing awakens: **the board
   begins it where a stage moves such a piece to a position and the next has fewer standing there**

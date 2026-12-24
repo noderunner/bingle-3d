@@ -30,6 +30,8 @@ struct Umbra {
     fire: vec4<f32>,
     // The light along the shadow's edges, linear, and how far the great eye has sunk.
     rim: vec4<f32>,
+    // The floor of the board inside its border: its middle (x, z) from the foot, and half its size.
+    floor: vec4<f32>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> umbra: Umbra;
@@ -42,6 +44,12 @@ fn noise(p: vec3<f32>) -> f32 {
     return textureSampleLevel(noise_texture, noise_sampler, p, 0.0).r;
 }
 
+// How far inside the board's border a place is (x, z from the foot): less than nought past it.
+fn inside_border(p: vec2<f32>) -> f32 {
+    let to_edge = umbra.floor.zw - abs(p - umbra.floor.xy);
+    return min(to_edge.x, to_edge.y);
+}
+
 // Thin lines where a noise passes its middle.
 fn veins(p: vec3<f32>, thin: f32) -> f32 {
     let n = abs(noise(p) - 0.5) * 2.0;
@@ -51,6 +59,9 @@ fn veins(p: vec3<f32>, thin: f32) -> f32 {
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let p = in.world_position.xz - umbra.foot.xz;
+    if inside_border(p) < 0.0 {
+        discard;
+    }
     let t = umbra.foot.w;
     let reach = umbra.size.x;
     let left = umbra.goes.w;

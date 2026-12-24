@@ -1,6 +1,6 @@
-// What wheels round an abyss that is kept inside its area (`abyss.rs`): drawn as a `StandardMaterial`
-// is, and only over that area. Where the area's outline goes through it, it is seen to be cut: its
-// inside is one flat light.
+// What stands in a scene beside the piece that awakens (`cast.rs`): drawn as a `StandardMaterial` is,
+// and cut off at the border of the board's floor, which it would else go through; and, for one kept
+// inside the area it is in, at that area's outline. Where it is cut its inside is seen: one flat light.
 
 import bevy_pbr::render::{
     forward_io::{VertexOutput, FragmentOutput},
@@ -9,9 +9,11 @@ import bevy_pbr::render::{
 };
 
 struct Kept {
+    // The middle of the board's floor in the world (x, z), and half its size.
+    floor: vec4<f32>,
     // Where the first corner (x, z) of the area's distances is in the world, and how far they reach.
     lies: vec4<f32>,
-    // The light of what is cut, linear.
+    // The light of what is cut, linear; and 1 for one kept inside its area.
     cut: vec4<f32>,
 }
 
@@ -21,9 +23,15 @@ struct Kept {
 
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
-    let at = (in.world_position.xz - kept.lies.xy) / kept.lies.zw;
-    if textureSampleLevel(inside_texture, inside_sampler, at, 0.0).r < 0.003 {
+    let past = abs(in.world_position.xz - kept.floor.xy) - kept.floor.zw;
+    if max(past.x, past.y) > 0.0 {
         discard;
+    }
+    if kept.cut.w > 0.5 {
+        let at = (in.world_position.xz - kept.lies.xy) / kept.lies.zw;
+        if textureSampleLevel(inside_texture, inside_sampler, at, 0.0).r < 0.003 {
+            discard;
+        }
     }
     let pbr_input = pbr_input_from_standard_material(in, is_front);
     var out: FragmentOutput;

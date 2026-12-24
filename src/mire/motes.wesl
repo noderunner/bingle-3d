@@ -42,6 +42,8 @@ struct Mire {
     // What stands round it: where (x, z) from the foot, how tall (0 for none), and how much later
     // than the first it does what it does.
     young: array<vec4<f32>, 11>,
+    // The floor of the board inside its border: its middle (x, z) from the foot, and half its size.
+    floor: vec4<f32>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> mire: Mire;
@@ -61,6 +63,12 @@ const KIND_MIST: f32 = 0.0;
 const KIND_FLY: f32 = 1.0;
 const KIND_BUBBLE: f32 = 2.0;
 const KIND_GOB: f32 = 3.0;
+
+// How far inside the board's border a place is (x, z from the foot): less than nought past it.
+fn inside_border(p: vec2<f32>) -> f32 {
+    let to_edge = mire.floor.zw - abs(p - mire.floor.xy);
+    return min(to_edge.x, to_edge.y);
+}
 
 @vertex
 fn vertex(vertex_in: Vertex) -> Mote {
@@ -151,6 +159,11 @@ fn vertex(vertex_in: Vertex) -> Mote {
         lit = light * 0.05 + burns * 0.30 * exp(-far / (tall * 0.35)) + vec3<f32>(0.0012, 0.0022, 0.0016);
     }
 
+    // What drifts thins out toward the board's border; what flies up and falls again ends there.
+    if kind < KIND_GOB + 0.5 {
+        let drifts = select(0.0002, reach * 0.8, kind < KIND_MIST + 0.5);
+        seen *= smoothstep(0.0, drifts, inside_border(at.xz));
+    }
     let centre = mire.foot.xyz + at;
     let apart = distance(view.world_position, centre);
     let to_eye = (view.world_position - centre) / apart;

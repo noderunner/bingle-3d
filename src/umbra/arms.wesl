@@ -35,6 +35,8 @@ struct Umbra {
     fire: vec4<f32>,
     // The light along the shadow's edges, linear, and how far the great eye has sunk.
     rim: vec4<f32>,
+    // The floor of the board inside its border: its middle (x, z) from the foot, and half its size.
+    floor: vec4<f32>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> umbra: Umbra;
@@ -54,6 +56,12 @@ const TAU: f32 = 6.28318530718;
 const KIND_CRAWLS: f32 = 0.0;
 const STEPS: i32 = 12;
 const NIGHT: vec3<f32> = vec3<f32>(0.0030, 0.0030, 0.0085);
+
+// How far inside the board's border a place is (x, z from the foot): less than nought past it.
+fn inside_border(p: vec2<f32>) -> f32 {
+    let to_edge = umbra.floor.zw - abs(p - umbra.floor.xy);
+    return min(to_edge.x, to_edge.y);
+}
 
 struct Arm {
     own: vec3<f32>,
@@ -188,6 +196,9 @@ fn vertex(vertex_in: Vertex) -> Skin {
 
 @fragment
 fn fragment(in: Skin) -> @location(0) vec4<f32> {
+    if inside_border(in.at.xz) < 0.0 {
+        discard;
+    }
     let t = umbra.foot.w;
     let left = umbra.goes.w;
     let eye = normalize(view.world_position - umbra.foot.xyz - in.at.xyz);

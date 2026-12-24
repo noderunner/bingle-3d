@@ -31,6 +31,8 @@ struct Masque {
     sign: vec4<f32>,
     // Where the eyes of what awakens are from its foot (0 for the fourth: none).
     eyes: array<vec4<f32>, 2>,
+    // The floor of the board inside its border: its middle (x, z) from the foot, and half its size.
+    floor: vec4<f32>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> masque: Masque;
@@ -38,8 +40,6 @@ struct Masque {
 @group(constants::MATERIAL_BIND_GROUP) @binding(2) var noise_sampler: sampler;
 
 const PIT: vec3<f32> = vec3<f32>(0.0022, 0.0015, 0.0013);
-// How far in from the sheet's edges the board's raised edge begins, in metres.
-const RIM: f32 = 0.20;
 const WOOD: vec3<f32> = vec3<f32>(0.105, 0.052, 0.022);
 
 fn noise(p: vec3<f32>) -> f32 {
@@ -49,6 +49,12 @@ fn noise(p: vec3<f32>) -> f32 {
 // A number of its own for each whole number (0 to 1).
 fn chance(n: f32) -> f32 {
     return fract(sin(n * 78.233 + 11.7) * 43758.547);
+}
+
+// How far inside the board's border a place is (x, z from the foot): less than nought past it.
+fn inside_border(p: vec2<f32>) -> f32 {
+    let to_edge = masque.floor.zw - abs(p - masque.floor.xy);
+    return min(to_edge.x, to_edge.y);
 }
 
 // A place from the foot in the world's frame, in the stage's own.
@@ -61,8 +67,7 @@ fn on_stage(p: vec3<f32>) -> vec3<f32> {
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let world = in.world_position.xyz - masque.foot.xyz;
     // Not past the board's raised edge, where it would be seen lying beyond it.
-    let to_edge = masque.spread.zw - abs(world.xz - masque.spread.xy);
-    if min(to_edge.x, to_edge.y) < RIM {
+    if inside_border(world.xz) < 0.0 {
         discard;
     }
     let p = on_stage(world);

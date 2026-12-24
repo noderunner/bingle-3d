@@ -37,6 +37,8 @@ struct Masque {
     sign: vec4<f32>,
     // Where the eyes of what awakens are from its foot (0 for the fourth: none).
     eyes: array<vec4<f32>, 2>,
+    // The floor of the board inside its border: its middle (x, z) from the foot, and half its size.
+    floor: vec4<f32>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> masque: Masque;
@@ -70,6 +72,12 @@ const FOOTLIGHTS: f32 = 9.0;
 fn placed(at: vec3<f32>) -> vec3<f32> {
     let front = masque.front.xy;
     return vec3<f32>(front.y * at.x + front.x * at.z, at.y, -front.x * at.x + front.y * at.z);
+}
+
+// How far inside the board's border a place is (x, z from the foot): less than nought past it.
+fn inside_border(p: vec2<f32>) -> f32 {
+    let to_edge = masque.floor.zw - abs(p - masque.floor.xy);
+    return min(to_edge.x, to_edge.y);
 }
 
 @vertex
@@ -171,6 +179,11 @@ fn vertex(vertex_in: Vertex) -> Mote {
         return out;
     }
 
+    // Light and dust hang in the air; the rest is on the stage, and ends at the board's border.
+    if kind > KIND_DUST + 0.5 && kind < KIND_SCRAP + 0.5 {
+        let drifts = select(0.0002, size * tall, kind < KIND_SMOKE + 0.5);
+        seen *= smoothstep(0.0, drifts, inside_border(placed(at).xz * tall));
+    }
     let centre = masque.foot.xyz + placed(at) * tall;
     let apart = distance(view.world_position, centre);
     let to_eye = (view.world_position - centre) / apart;

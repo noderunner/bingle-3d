@@ -40,6 +40,8 @@ struct Mire {
     // What stands round it: where (x, z) from the foot, how tall (0 for none), and how much later
     // than the first it does what it does.
     young: array<vec4<f32>, 11>,
+    // The floor of the board inside its border: its middle (x, z) from the foot, and half its size.
+    floor: vec4<f32>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> mire: Mire;
@@ -59,6 +61,12 @@ const YOUNG: i32 = 11;
 
 fn noise(p: vec3<f32>) -> f32 {
     return textureSampleLevel(noise_texture, noise_sampler, p, 0.0).r;
+}
+
+// How far inside the board's border a place is (x, z from the foot): less than nought past it.
+fn inside_border(p: vec2<f32>) -> f32 {
+    let to_edge = mire.floor.zw - abs(p - mire.floor.xy);
+    return min(to_edge.x, to_edge.y);
 }
 
 // The moon's light where a line of sight passes `off` of its radii from its middle: its own, then
@@ -111,6 +119,9 @@ fn vertex(vertex_in: Vertex) -> Water {
 @fragment
 fn fragment(in: Water) -> @location(0) vec4<f32> {
     let p = in.at.xz;
+    if inside_border(p) < 0.0 {
+        discard;
+    }
     let t = mire.foot.w;
     let reach = mire.size.x;
     let tall = mire.size.y;

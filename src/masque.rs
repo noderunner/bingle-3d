@@ -36,8 +36,8 @@ use bevy::render::render_resource::{
 };
 use bevy::shader::ShaderRef;
 
-use crate::board::BoardOutline;
-use crate::cast::{self, Cast, Faces, Looker, UNSEEN};
+use crate::board::{BoardFloor, BoardOutline};
+use crate::cast::{self, Cast, Cut, Cutter, Faces, Looker, UNSEEN};
 use crate::environment::{Chosen, Environments};
 use crate::sea::{CUT, Element, Rising, Shared, Spread, Swell, linear, quads, smooth};
 use crate::umbra::{scene_material, walls};
@@ -194,6 +194,9 @@ pub struct Masque {
     pub sign: Vec4,
     /// Where the piece's eyes are from its foot (0 for the fourth: none).
     pub eyes: [Vec4; EYES],
+    /// The floor of the board inside its border: its middle (x, z) from the foot, and half its size.
+    /// What is on the board is cut off there.
+    pub floor: Vec4,
 }
 
 scene_material!(
@@ -341,6 +344,8 @@ const HIGH_LEAST: f32 = 0.26;
 /// The curtain's cloth and the sign's light, where a look gives none.
 const CLOTH: [f32; 3] = [0.62, 0.45, 0.10];
 const LIGHT: [f32; 3] = [1.0, 0.80, 0.16];
+/// How bright the inside is of what is cut by the board's border, against the cloth's color.
+const CUT_LIGHT: f32 = 0.03;
 /// The footlights' light, the beams' and that of the other country's suns.
 const GAS: [f32; 3] = [1.0, 0.66, 0.30];
 const LIME: [f32; 3] = [0.96, 0.95, 0.78];
@@ -377,6 +382,7 @@ struct Makers<'w> {
     beyonds: ResMut<'w, Assets<BeyondMaterial>>,
     curtains: ResMut<'w, Assets<CurtainMaterial>>,
     motes: ResMut<'w, Assets<MotesMaterial>>,
+    cutter: Cutter<'w>,
 }
 
 /// A place of the stage's own frame, from the piece's foot in the world's.
@@ -392,7 +398,7 @@ fn gather(
     mut commands: Commands,
     shared: Option<Res<Shared>>,
     (makers, meshes): (Option<Makers>, Option<ResMut<Assets<Mesh>>>),
-    outline: Res<BoardOutline>,
+    (outline, floor): (Res<BoardOutline>, Res<BoardFloor>),
     cast: Res<Cast>,
     begun: Query<(Entity, &Rising, &Transform), Added<Rising>>,
     looker: Looker,
@@ -405,7 +411,7 @@ fn gather(
         let Element::Masque(look) = &rising.element else {
             continue;
         };
-        let spread = Spread::over(&outline.0, foot.translation.xz(), rising.tall);
+        let spread = Spread::over(&outline.0, floor.0, foot.translation.xz(), rising.tall);
         let faces = looker.faces(foot.translation);
         let front = faces.0;
         commands.entity(entity).insert((spread, faces));
@@ -428,6 +434,7 @@ fn gather(
             cloth: linear(look.cloth.unwrap_or(CLOTH)).extend(0.0),
             sign: linear(look.sign.unwrap_or(LIGHT)).extend(SIGN_AT.z * tall),
             eyes,
+            floor: spread.floor,
             ..default()
         };
         let noise = || shared.noise.clone();
@@ -499,8 +506,16 @@ fn gather(
             ChildOf(entity),
         ));
         if let Some(stage) = look.stage.as_ref().and_then(|asked| cast.of(asked)) {
-            let at = hidden();
-            stage.spawn(&mut commands, "The stage", Part::Stage(false), at, entity);
+            let wood = linear(look.cloth.unwrap_or(CLOTH)) * CUT_LIGHT;
+            stage.spawn_cut(
+                &mut commands,
+                &mut makers.cutter,
+                &Cut::at(spread.floor, wood),
+                "The stage",
+                Part::Stage(false),
+                hidden(),
+                entity,
+            );
         }
         // A lamp of so many lumens gives so many lux at a distance: 1 / 4π of them over its square.
         let lux = rooms
