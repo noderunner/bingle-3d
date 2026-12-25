@@ -235,6 +235,10 @@ pub const CONTROLLERS: Group = Group {
             "Move a zoomed map in its board",
         ),
         line(
+            "Right bumper on the Steam Frame, right trackpad pressed on an Index controller",
+            "Change between the action buttons on the board and what the seats have there",
+        ),
+        line(
             "Right Y on the Steam Frame, else the left grip let go",
             "Show or hide the HUD",
         ),

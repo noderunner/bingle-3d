@@ -38,6 +38,7 @@ use crate::game_panel::{self, GamePanel};
 use crate::net::{Net, ServerStatus, WatchStatus, reconnect, stop_watching};
 use crate::panel_grip::{self, PanelGripPlugin};
 use crate::play;
+use crate::slab_buttons::ButtonsOnSlab;
 use crate::spread::{self, Open};
 use crate::world_panel::{self, Hung, Look};
 
@@ -49,6 +50,7 @@ impl Plugin for VrPanelsPlugin {
             .init_resource::<VrMenu>()
             .init_resource::<SitAgain>()
             .init_resource::<InHeadset>()
+            .init_resource::<ButtonsOnSlab>()
             .add_systems(
                 Startup,
                 (
@@ -240,6 +242,8 @@ enum Item {
     Sit,
     LegalMoves,
     Coordinates,
+    /// The action buttons on the board, in place of what the seats have there (`slab_buttons.rs`).
+    Buttons,
     Place(String),
     Quit,
 }
@@ -248,7 +252,10 @@ impl Item {
     /// Whether choosing it closes the menu: all but what is turned on and off, or chosen
     /// among others, where the player may want to try another.
     fn closes(&self) -> bool {
-        !matches!(self, Item::LegalMoves | Item::Coordinates | Item::Place(_))
+        !matches!(
+            self,
+            Item::LegalMoves | Item::Coordinates | Item::Buttons | Item::Place(_)
+        )
     }
 }
 
@@ -299,6 +306,9 @@ fn spawn_menu(
             menu.spawn(row()).with_children(|row| {
                 row.spawn(item(f, "Legal moves", Item::LegalMoves));
                 row.spawn(item(f, "Coordinates", Item::Coordinates));
+            });
+            menu.spawn(row()).with_children(|row| {
+                row.spawn(item(f, "Action buttons on the board", Item::Buttons));
             });
             menu.spawn(heading(f, "Place", 22.0));
             menu.spawn(row()).with_children(|row| {
@@ -492,6 +502,7 @@ struct Settings<'w> {
     coordinates: ResMut<'w, ShowCoordinates>,
     chosen: ResMut<'w, Chosen>,
     own: ResMut<'w, Own>,
+    buttons: ResMut<'w, ButtonsOnSlab>,
 }
 
 impl Settings<'_> {
@@ -500,6 +511,7 @@ impl Settings<'_> {
         match item {
             Item::LegalMoves => self.legal_moves.0,
             Item::Coordinates => self.coordinates.0,
+            Item::Buttons => self.buttons.0,
             Item::Place(id) => self.chosen.0 == *id,
             _ => false,
         }
@@ -542,6 +554,7 @@ fn on_item(
         Item::Sit => sit.0 = true,
         Item::LegalMoves => settings.legal_moves.0 = !settings.legal_moves.0,
         Item::Coordinates => settings.coordinates.0 = !settings.coordinates.0,
+        Item::Buttons => settings.buttons.0 = !settings.buttons.0,
         Item::Place(id) => {
             let Settings { own, chosen, .. } = &mut settings;
             crate::environment_choice::choose(Some(id), own, chosen, net.as_deref());
@@ -955,6 +968,7 @@ mod tests {
             .init_resource::<WatchStatus>()
             .init_resource::<ShowLegalMoves>()
             .init_resource::<ShowCoordinates>()
+            .init_resource::<ButtonsOnSlab>()
             .insert_resource(Chosen("room".into()))
             .init_resource::<Own>()
             .insert_resource(VrMenu { open: true })
@@ -976,6 +990,8 @@ mod tests {
         choose(&mut app, Item::Coordinates);
         assert!(app.world().resource::<ShowLegalMoves>().0);
         assert!(app.world().resource::<ShowCoordinates>().0);
+        choose(&mut app, Item::Buttons);
+        assert!(app.world().resource::<ButtonsOnSlab>().0);
         choose(&mut app, Item::Place("garden".into()));
         assert_eq!(app.world().resource::<Chosen>().0, "garden");
         assert_eq!(

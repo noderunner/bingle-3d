@@ -4226,8 +4226,18 @@ Steps:
    than at once (it is placed from the frame's head pose, which the runtime refines once more
    before drawing, so it may swim a little on a quick turn); and what goes in the placeholders.
    There is no phase or round in Bingle's API: the view's own are read, as identifiers.
-9. Sitting at the seat played; comfort and settings; the window showing what the headset sees.
-10. Hand tracking, and picking a piece up.
+9. **The interface as things of the table** (2026-12-25; not yet tried in a headset): what a game
+   asks of the player belongs on the table in a headset, not on a pane in the air. First the action
+   panel's icons, as buttons lying on the board's margin on the player's side
+   (`src/slab_buttons.rs`), in place of what the seats have there: a button (the Steam Frame's right
+   bumper) changes between the two, since a margin has room for one of them and both are wanted, and
+   the headset's menu does for controllers with no button to spare. Each is a block of stone with the
+   look's own icon raised in it from the picture itself, so a look needs nothing new; the one under
+   the beam comes up, is lit as a position is and is felt in the hand. `--vr-ui` has them in the
+   window, for the mouse. Next: what a button does, told on a slate over them; and the status board
+   on a slate in the left hand.
+10. Sitting at the seat played; comfort and settings; the window showing what the headset sees.
+11. Hand tracking, and picking a piece up.
 
 Open: the headset sets the room's floor aside (the head is put at a sitter's eye point, so any
 chair does); whether the floor should count where the player really kneels. CI does not build

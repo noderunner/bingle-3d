@@ -1,0 +1,9 @@
+# The coin on the corner of a button that lies on a board (src/slab_buttons.rs), with what the
+# button costs on it, in Sculta's pipe language (Sculta 0.4.7,
+# https://github.com/wrong-nebula/sculta). assets-src/blender/slab_button.py runs it.
+#
+# Millimetres, standing on z = 0, about the origin: a disc of metal, its rim standing round a
+# flat face.
+units("mm")
+_disc = revolve([(0, 0), (6.6, 0), (7.0, 0.5), (7.0, 1.7), (6.5, 2.2), (6.0, 2.2), (5.7, 1.7), (0, 1.7)], segs=40)
+body = _disc | mat("body", color=(0.7, 0.55, 0.2), metallic=1, roughness=0.35)

@@ -452,6 +452,12 @@ them, the right stick scrolls it. While a field that takes typing has the focus,
 stands before you; *Hide* puts it away. All of it is back in the window when you leave the
 headset. SteamVR's controller bindings can change all of these.
 
+In a game with a panel of actions, the Steam Frame's right bumper (an Index's right trackpad, pressed)
+lays them on the edge of the board nearest you, as buttons in place of what the seats have there, and
+puts them away again; on any controller, *Action buttons on the board* in the menu does. Point at one
+and pull the trigger: it lights up and you feel it under the beam. One with several choices shows them
+in its place, with a button back. `--vr-ui` has them in the window too, for the mouse.
+
 On the Steam Frame, the client asks SteamVR for the Frame's own controllers (Valve's
 `XR_VALVE_frame_controller_interaction`), so the right *Menu* button opens the escape menu and
 the left *View* button the menu; A and B play the move and go back, as the D-pad's bottom and

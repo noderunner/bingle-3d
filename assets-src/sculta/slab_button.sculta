@@ -1,0 +1,26 @@
+# A button that lies on a board (src/slab_buttons.rs) and the coin that lies on its corner, in
+# Sculta's pipe language (Sculta 0.4.7, https://github.com/wrong-nebula/sculta).
+# assets-src/blender/slab_button.py runs it.
+#
+# Millimetres, standing on z = 0, about the origin. The button is a block with its corners cut
+# off, a field sunk in its top for a picture, a band of metal round the field and a stud in each
+# corner. None of its corners is near x = 0: the client draws the block longer by moving its two
+# halves apart.
+units("mm")
+
+# A square `r` out from the middle to its sides, `c` cut off each corner.
+def cut_square(r, c) = [(r, c - r), (r, r - c), (r - c, r), (c - r, r), (-r, r - c), (-r, c - r), (c - r, -r), (r - c, -r)]
+
+half = 22
+# The field: how far out it goes, how much its corners are cut, and how high its floor is.
+field = 16.6
+floor = 5.0
+top = 6.4
+
+_block = extrude2d(cut_square(half, 5), 0, top) | bevel(top_rim, 1.1, segs=2)
+body = _block | cut(extrude2d(cut_square(field + 0.4, 2.6), floor, 20)) | mat("body", color=(0.1, 0.1, 0.12), roughness=0.6)
+
+# The band stands in the field's edge and a little over the block.
+_band = extrude2d(cut_square(field + 1.7, 3.3), 3, top + 1.0) | bevel(top_rim, 0.55, segs=2)
+_studs = [sphere(1.25, segs=16, at=(x * 18.55, y * 18.55, top - 0.1)) for (x, y) in [(1, 1), (-1, 1), (-1, -1), (1, -1)]]
+trim = union([_band | cut(extrude2d(cut_square(field, 2.4), 0, 20))] + _studs) | mat("trim", color=(0.7, 0.55, 0.2), metallic=1, roughness=0.35)

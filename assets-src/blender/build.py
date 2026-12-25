@@ -39,6 +39,7 @@ STEPS = [
     "discs",
     "bags",
     "pointer",
+    "slab_button",
     "garden",
     "garden_light",
     "sanctum_surfaces",

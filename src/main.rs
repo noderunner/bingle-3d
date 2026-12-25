@@ -140,6 +140,7 @@ mod sides;
 mod sign_in;
 mod sitters;
 mod slab;
+mod slab_buttons;
 mod slates;
 mod sounds;
 mod space;
@@ -580,6 +581,10 @@ fn main() -> AppExit {
     // The headset's HUD in the window, to look at it there (`--hud`); a headset has its own.
     if opts.hud && !in_headset {
         app.add_plugins(vr_hud::VrHudPlugin { preview: true });
+    }
+    // And what of the interface lies on the table there (`--vr-ui`).
+    if opts.vr_ui && !in_headset {
+        app.add_plugins(slab_buttons::SlabButtonsPlugin { preview: true });
     }
     app.add_plugins(link_open::LinkOpenPlugin {
         limited: opts.last_frame().is_some(),

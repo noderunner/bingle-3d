@@ -18,7 +18,8 @@
 //!   at once does not stall. Those begun in the run's first seconds are drawn until
 //!   [`WARM_UP`] after the first: the first time words are drawn into a picture, the drawing of
 //!   them is made ready over some frames, and a camera gone by then would leave its picture
-//!   blank.
+//!   blank. Whenever they are begun, they are drawn until the renderer is done compiling
+//!   ([`COMPILES`] at the most).
 //! - **Kept**: an inscription asked for again (the same words, as large) is the same picture
 //!   and the same material, for as long as the client runs; a game has few of them.
 //!
@@ -35,6 +36,7 @@ use bevy::render::render_resource::{AsBindGroup, TextureFormat};
 use bevy::shader::ShaderRef;
 use bevy::text::{Justify, LineBreak, TextLayoutInfo};
 
+use crate::card_pictures::Waiting;
 use crate::fonts::UiFonts;
 
 /// Where the shader is loaded from: compiled in, as every file the scene uses is.
@@ -92,6 +94,10 @@ const FRAMES: u8 = 3;
 /// meanwhile, go on drawing: long enough for the drawing of words into a picture to be made
 /// ready (its shaders compiled) on a slow machine.
 pub const WARM_UP: Duration = Duration::from_secs(4);
+/// How long after that an inscription goes on being drawn at the most, for pipelines that are still
+/// being compiled: on a slow or a busy computer the text's own was not ready, and a picture taken
+/// down by the clock alone stayed empty for the run.
+const COMPILES: Duration = Duration::from_secs(30);
 
 /// How much nearer than they are words are drawn: the stone under them, a breath away, would
 /// show through them in patches where it is looked at from far off.
@@ -467,14 +473,20 @@ fn refit_words(
 /// The room between a title and the words under it, against the words' size.
 const GAP: f32 = 0.45;
 
-/// Takes away each camera that has drawn its inscription for long enough, with its node.
+/// Takes away each camera that has drawn its inscription for long enough, with its node. While the
+/// renderer is still compiling, what a camera draws may be missing from its picture, so its frames
+/// are counted from when it is done ([`COMPILES`] at the most).
 fn finish(
     mut commands: Commands,
     mut writers: Query<(Entity, &mut Writer)>,
     time: Res<Time<Real>>,
+    waiting: Option<Res<Waiting>>,
 ) {
+    let compiling = waiting.is_some_and(|w| w.any());
     for (camera, mut writer) in &mut writers {
-        if writer.left == 0 && time.elapsed() >= writer.until {
+        if compiling && time.elapsed() < writer.until + COMPILES {
+            writer.left = FRAMES;
+        } else if writer.left == 0 && time.elapsed() >= writer.until {
             commands.entity(writer.node).despawn();
             commands.entity(camera).despawn();
         } else {
@@ -589,6 +601,44 @@ mod tests {
             &Inscription::new("", "Later", [1.0, 1.0], 64, Color::BLACK),
         );
         for _ in 0..(FRAMES + 3) {
+            app.update();
+        }
+        assert_eq!(writers(&mut app), 0);
+    }
+
+    #[test]
+    fn an_inscription_is_drawn_until_the_renderer_has_compiled_what_draws_it() {
+        let mut app = app();
+        app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+            Duration::from_millis(100),
+        ));
+        let waiting = Waiting::default();
+        app.insert_resource(waiting.clone());
+        app.update();
+        waiting.set(2);
+        ask(
+            &mut app,
+            &Inscription::new("", "Slow", [1.0, 1.0], 64, Color::BLACK),
+        );
+        for _ in 0..(FRAMES as usize * 5) {
+            app.update();
+        }
+        assert_eq!(writers(&mut app), 1, "its picture may be empty still");
+        waiting.set(0);
+        for _ in 0..FRAMES {
+            app.update();
+        }
+        assert_eq!(writers(&mut app), 1, "its frames count from here");
+        app.update();
+        app.update();
+        assert_eq!(writers(&mut app), 0);
+        // One that is never done does not keep it for ever.
+        waiting.set(1);
+        ask(
+            &mut app,
+            &Inscription::new("", "Stuck", [1.0, 1.0], 64, Color::BLACK),
+        );
+        for _ in 0..(COMPILES.as_millis() / 100 + 20) {
             app.update();
         }
         assert_eq!(writers(&mut app), 0);
