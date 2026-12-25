@@ -26,11 +26,13 @@ use bevy::prelude::*;
 use crate::appearance::{self, Appearances};
 use crate::area_view::{Around, Outlines, part};
 use crate::camera::OrbitCamera;
+use crate::clearing;
 use crate::graphics::HeadsetRun;
 use crate::map_zoom::{MapZoom, View};
 use crate::net::{MovePace, Paced, WatchStatus};
 use crate::pace::Pace;
 use crate::table::Table;
+use crate::wormholes::Wormhole;
 
 pub struct AwakeningPlugin;
 
@@ -194,11 +196,28 @@ pub struct Director<'w, 's> {
     awakening: Option<ResMut<'w, Awakening>>,
     zoom: Option<Res<'w, MapZoom>>,
     outlines: Query<'w, 's, &'static Outlines>,
+    wormholes: Query<'w, 's, &'static Wormhole>,
     around: Around<'w, 's>,
     headset: Option<Res<'w, HeadsetRun>>,
 }
 
 impl Director<'_, '_> {
+    /// The polygons of an area, where the board draws one.
+    pub fn area(&self, cell: &str) -> Option<&Vec<Vec<Vec2>>> {
+        self.outlines.single().ok()?.0.get(cell)
+    }
+
+    /// Where a piece that reaches so far is on its stage, in the area `cell` that holds `foot`: about the
+    /// middle of it, and not on a wormhole's mouth.
+    pub fn middle(&self, cell: &str, foot: Vec2, reach: f32) -> Option<Vec2> {
+        let mouths: Vec<(Vec2, f32)> = self
+            .wormholes
+            .iter()
+            .flat_map(|w| w.ends.map(|at| (at.xz(), w.mouth + reach)))
+            .collect();
+        clearing::middle(self.area(cell)?, foot, &mouths)
+    }
+
     /// Sets the stage for a piece of this color laid at `foot` on the position `cell` (on the board as it
     /// lies whole), whose scene is to be looked at for so long and gone after so long; and says how that
     /// begins. Where the player has none of it, as ever.

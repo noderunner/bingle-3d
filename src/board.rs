@@ -58,6 +58,7 @@ use crate::assets;
 use crate::awakening::Director;
 use crate::badges;
 use crate::breach::{self, Breaching, Diving, Printed, Struck, Swallowed};
+use crate::clearing::{self, Clearing};
 use crate::counts::Counted;
 use crate::crowd;
 use crate::drag::{Drag, Dragging, Source};
@@ -1009,6 +1010,8 @@ struct Rising {
     called: bool,
     started: bool,
     awakens: bool,
+    /// Whether whoever calls it up goes down before it comes (`clearing.rs`).
+    clears: bool,
 }
 
 /// How long after a move is shown the portal a piece rises out of starts opening: as long as
@@ -1016,6 +1019,9 @@ struct Rising {
 const CALL_LEAD: f32 = 0.5;
 /// How long one that awakens out of a portal is looked at once it is up, on a stage set for it.
 const STANDS: f32 = 1.6;
+/// How far from the middle of its area what awakens there with nothing else in it stands and is not taken
+/// there, in metres.
+const IN_PLACE: f32 = 0.001;
 
 /// How much wider than the piece the portal it rises out of is.
 const RISE_ROOM: f32 = 1.5;
@@ -1023,7 +1029,7 @@ const RISE_ROOM: f32 = 1.5;
 /// A portal a passage opened, closed at once when another move has been played since (the
 /// moves played when it opened).
 #[derive(Component, Debug, Clone, Copy)]
-struct PassagePortal(u64);
+pub(crate) struct PassagePortal(pub(crate) u64);
 
 /// A kind of piece as the board draws it.
 #[derive(Debug, Clone)]
@@ -3243,10 +3249,62 @@ fn place_pieces(
                 },
                 crate::sea::Element::lasts,
             );
-            let staged = (director.as_deref_mut())
+            // The area is its own while it awakens, and it stands in the middle of it.
+            let ground = kit.top(&at.cell);
+            let clearing = (director.as_deref())
                 .filter(|_| !still && kit.awakens(kind))
-                .map(|d| d.stage(table, (&at.cell, rest.translation), &at.piece.color, lasts))
+                .and_then(|director| {
+                    let new =
+                        |w: &&PieceAt| !shown.iter().any(|(_, s)| *s == *w) && !turned.contains(w);
+                    let comes = |w: &PieceAt| {
+                        let its = kit.piece(&w.piece.piece);
+                        let played = table.played.as_ref();
+                        kit.awakens(its) && played.is_some_and(|(_, p)| called_up(&its.rises, p, w))
+                    };
+                    let here = || wanted.iter().filter(|w| w.cell == at.cell);
+                    let come: Vec<&PieceAt> = here().filter(new).filter(|w| comes(w)).collect();
+                    let stand = come.iter().map(|w| kit.rest_of(w, *centre).translation);
+                    let foot = stand.sum::<Vec3>() / come.len().max(1) as f32;
+                    let middle = director.middle(&at.cell, foot.xz(), reach);
+                    let by = middle.unwrap_or(centre.xz()) - foot.xz();
+                    let alone = here().count() == come.len()
+                        && !shown.iter().any(|(_, s)| s.cell == at.cell)
+                        && !Marks::of(&table.state.state).badges.contains_key(&at.cell);
+                    if alone && by.length() < IN_PLACE {
+                        return None;
+                    }
+                    let area = director.area(&at.cell).cloned().unwrap_or_default();
+                    let by = Vec3::new(by.x, 0.0, by.y);
+                    let first = come.first().is_some_and(|w| **w == at);
+                    let clearing =
+                        Clearing::new(at.cell.clone(), area, table.state.move_seq, by, ground);
+                    Some((clearing, first))
+                });
+            let by = clearing.as_ref().map_or(Vec3::ZERO, |(c, _)| c.by);
+            // Until all of it is up again, the stage stays as it is.
+            let back = clearing.as_ref().map_or(0.0, |_| clearing::RETURNS);
+            let mut staged = (director.as_deref_mut())
+                .filter(|_| !still && kit.awakens(kind))
+                .map(|d| {
+                    let foot = rest.translation + by;
+                    let (plays, ends) = lasts;
+                    d.stage(
+                        table,
+                        (&at.cell, foot),
+                        &at.piece.color,
+                        (plays, ends + back),
+                    )
+                })
                 .unwrap_or_default();
+            let clears = clearing.is_some();
+            if let Some((clearing, first)) = clearing {
+                staged.lead = staged.lead.max(crate::awakening::LEAD);
+                if first {
+                    let name = Name::new(format!("Ground cleared at {}", at.cell));
+                    let clearing = clearing.for_scene(staged.lead, lasts.1);
+                    commands.spawn((name, clearing, ChildOf(root)));
+                }
+            }
             let mut under = rest;
             under.translation.y -= depth;
             let at_cell = at.cell.clone();
@@ -3270,13 +3328,17 @@ fn place_pieces(
                     called: false,
                     started: false,
                     awakens: awakens.is_some(),
+                    clears,
                 },
             ));
             if let Some(counted) = counted {
                 piece.insert(counted);
             }
-            let mut place = rest.translation;
-            place.y = kit.top(&at_cell) + portal::LIFT;
+            if clears {
+                piece.insert(clearing::OnStage(seq));
+            }
+            let mut place = rest.translation + by;
+            place.y = ground + portal::LIFT;
             if let Some(element) = awakens {
                 let name = Name::new(format!("Storm over {}", at_cell));
                 let eyes = kind.eyes.iter().map(|e| rest.rotation * (rest.scale * *e));
@@ -3740,9 +3802,9 @@ fn fewer_on_table<'a>(
 /// that left it (`rig::Final`), shrinks away (`GOING`) and is gone (`leave_pieces`). With *Still
 /// pieces*, it only shrinks.
 #[derive(Component, Debug, Default)]
-struct Leaving {
+pub(crate) struct Leaving {
     /// Where it stood, and whether it was a badge's: built there, not standing there.
-    from: String,
+    pub(crate) from: String,
     built: bool,
     secs: f32,
     /// Its size as it began to go, once seen.
@@ -11575,7 +11637,8 @@ fn call_moments(
         return;
     }
     for (rising, mut its) in &mut risen {
-        if its.called || its.secs < 0.0 {
+        // Those who are to go down first raise a hand on their way.
+        if its.called || its.secs < 0.0 && !its.clears {
             continue;
         }
         its.called = true;
@@ -17269,6 +17332,17 @@ rises = ["call"]
                 &[("a1", &[("keeper", "white"), ("beast", "white")])],
             );
             app.update();
+            // The keeper goes down first (`clearing.rs`).
+            let begun = |app: &mut App| {
+                let mut q = app.world_mut().query::<&crate::sea::Rising>();
+                q.iter(app.world()).all(|s| s.secs > 0.01)
+            };
+            while !begun(&mut app) {
+                app.world_mut()
+                    .resource_mut::<Messages<crate::sounds::Cue>>()
+                    .clear();
+                app.update();
+            }
             app
         }
 
@@ -17283,6 +17357,7 @@ rises = ["call"]
                     rig::RigPlugin,
                     crate::portal::PortalSystems,
                     crate::sea::SeaSystems,
+                    crate::clearing::ClearingPlugin,
                 ))
                 .insert_resource(crate::graphics::Graphics {
                     still_pieces,
@@ -17408,7 +17483,92 @@ rises = ["conjure"]
                 secs += 0.05;
             }
             assert_eq!(how_many::<crate::sea::Rising>(&mut app), 0);
+            // Until all that was in the area is up again.
+            assert!(app.world().resource::<Awakening>().stage().is_some());
+            while secs < LEAD + crate::sea::LENGTH + clearing::RETURNS + 0.2 {
+                app.update();
+                secs += 0.05;
+            }
             assert_eq!(app.world().resource::<Awakening>().stage(), None);
+        }
+
+        /// Where a piece is drawn, and where it rests.
+        fn drawn_and_rests(app: &mut App, piece: &str) -> (Vec3, Vec3) {
+            let mut q = (app.world_mut()).query::<(&PieceAt, &Transform, Option<&Rest>)>();
+            q.iter(app.world())
+                .find(|(at, ..)| at.piece.piece == piece)
+                .map(|(_, t, rest)| (t.translation, rest.map_or(Vec3::ZERO, |r| r.0.translation)))
+                .unwrap()
+        }
+
+        #[test]
+        fn the_area_is_cleared_for_what_awakens_and_all_of_it_comes_back_after() {
+            use crate::awakening::LEAD;
+            for on in [true, false] {
+                let mut app = staged_map(on);
+                let (stood, _) = drawn_and_rests(&mut app, "keeper");
+                comes(&mut app, 2, "call", "beast");
+                let mut secs = 0.05;
+                let mut go = |app: &mut App, to: f32| {
+                    while secs < to {
+                        app.update();
+                        secs += 0.05;
+                    }
+                };
+                go(&mut app, 0.5);
+                assert_eq!(how_many::<crate::portal::Portal>(&mut app), 1);
+                go(&mut app, LEAD + 0.1);
+                assert_eq!(how_many::<crate::portal::Portal>(&mut app), 0);
+                let (keeper, rests) = drawn_and_rests(&mut app, "keeper");
+                assert!(keeper.y < stood.y - 0.01, "{keeper} from {stood}");
+                assert!((rests.y - stood.y).abs() < 1e-5, "it is only drawn so");
+                // The scene is about the middle of the area, and what rises is there.
+                let mut q = app.world_mut().query::<(&crate::sea::Rising, &Transform)>();
+                let foot = q.single(app.world()).unwrap().1.translation;
+                go(&mut app, LEAD + crate::sea::WAKES + 0.2);
+                let (beast, own) = drawn_and_rests(&mut app, "beast");
+                assert!(beast.xz().distance(foot.xz()) < 1e-5, "{beast} {foot}");
+                assert!(beast.xz().distance(own.xz()) > 0.002, "{beast} {own}");
+                // It is at its own place among them after, and the keeper up again.
+                go(&mut app, LEAD + crate::sea::LENGTH + 0.6);
+                assert_eq!(how_many::<crate::portal::Portal>(&mut app), 1);
+                go(
+                    &mut app,
+                    LEAD + crate::sea::LENGTH + clearing::RETURNS + 0.5,
+                );
+                assert_eq!(how_many::<Clearing>(&mut app), 0);
+                assert_eq!(how_many::<clearing::OnStage>(&mut app), 0);
+                for piece in ["beast", "keeper"] {
+                    let (drawn, rests) = drawn_and_rests(&mut app, piece);
+                    assert!(drawn.distance(rests) < 1e-5, "{piece}: {drawn} {rests}");
+                }
+            }
+        }
+
+        #[test]
+        fn another_move_brings_back_what_went_down_at_once() {
+            let mut app = staged_map(true);
+            comes(&mut app, 2, "call", "beast");
+            for _ in 0..60 {
+                app.update();
+            }
+            let (keeper, rests) = drawn_and_rests(&mut app, "keeper");
+            assert!(keeper.y < rests.y - 0.01);
+            play(
+                &mut app,
+                3,
+                "wait",
+                "",
+                &[("hook", &[("keeper", "white"), ("beast", "white")])],
+            );
+            for _ in 0..12 {
+                app.update();
+            }
+            assert_eq!(how_many::<Clearing>(&mut app), 0);
+            for piece in ["beast", "keeper"] {
+                let (drawn, rests) = drawn_and_rests(&mut app, piece);
+                assert!(drawn.distance(rests) < 1e-5, "{piece}: {drawn} {rests}");
+            }
         }
 
         #[test]
@@ -17524,7 +17684,7 @@ rises = ["conjure"]
             assert!(app.world().get::<Rising>(beast).is_none());
             assert_eq!(*app.world().get::<Transform>(beast).unwrap(), rest);
             assert_eq!(how_many::<crate::sea::Rising>(&mut app), 1, "still a storm");
-            while secs < crate::sea::LENGTH + 0.2 {
+            while secs < crate::sea::LENGTH + 0.1 {
                 app.update();
                 secs += 0.05;
                 hear(&mut app);

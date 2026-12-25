@@ -99,8 +99,9 @@ pub const CAP: Duration = Duration::from_millis(5000);
 pub const TIMED_CAP: Duration = Duration::from_millis(3000);
 /// A share of the cap shorter than this shows the rest at once.
 pub const LEAST_SHARE: Duration = Duration::from_millis(100);
-/// The longest what a move shows holds the next back (`Pacer::hold`).
-pub const MOST_HOLD: Duration = Duration::from_millis(10_000);
+/// The longest what a move shows holds the next back (`Pacer::hold`): the longest awakening, with all that
+/// goes down before it and comes up again after it (`clearing.rs`).
+pub const MOST_HOLD: Duration = Duration::from_millis(13_500);
 
 /// How long a catch-up may last.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

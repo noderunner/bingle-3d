@@ -295,6 +295,7 @@ pub(super) fn advance(
     mut watch: ResMut<WatchStatus>,
     pace: Option<Res<super::MovePace>>,
     scenes: Query<&crate::sea::Rising>,
+    clearings: Query<&crate::clearing::Clearing>,
 ) {
     let Some(on) = run.run.as_mut() else {
         return;
@@ -305,7 +306,8 @@ pub(super) fn advance(
         return run.end(&mut watch);
     }
     let gap = gap_of(pace.map_or(Pace::Off, |p| p.0));
-    match on.step(Instant::now(), gap, !scenes.is_empty()) {
+    let plays = !scenes.is_empty() || !clearings.is_empty();
+    match on.step(Instant::now(), gap, plays) {
         Next::Wait => {}
         Next::End => run.end(&mut watch),
         Next::Show(k, state) => {

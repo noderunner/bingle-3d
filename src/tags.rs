@@ -200,7 +200,7 @@ fn towards(turn: Quat) -> Vec3 {
 }
 
 /// Keeps each tag before the foot of what it is of, on the side of whoever looks, turned to them.
-fn follow(
+pub(crate) fn follow(
     mut tags: Query<(
         &Tag,
         &mut Transform,

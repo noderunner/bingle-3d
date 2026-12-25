@@ -24,7 +24,7 @@ use crate::board::{BadgeAt, PieceAt};
 use crate::highlight::{Outline, Trace};
 use crate::ice::{Field, field_image, field_over};
 use crate::play::Spot;
-use crate::sea::Rising;
+use crate::sea::{Element, Rising};
 
 /// How far over what stands beside the area the air is clear, and how high it is over a board with
 /// nothing on it (over the border round it, too), in metres.
@@ -41,6 +41,15 @@ type Ground = (
     &'static ChildOf,
 );
 
+/// How something stands on a board, and on which position.
+type Stands = (
+    &'static Transform,
+    &'static ChildOf,
+    &'static Aabb,
+    Option<&'static PieceAt>,
+    Option<&'static BadgeAt>,
+);
+
 /// What stands on the board.
 type Standing = Or<(With<PieceAt>, With<BadgeAt>)>;
 
@@ -48,7 +57,7 @@ type Standing = Or<(With<PieceAt>, With<BadgeAt>)>;
 #[derive(SystemParam)]
 pub struct Plots<'w, 's> {
     areas: Query<'w, 's, Ground>,
-    standing: Query<'w, 's, (&'static Transform, &'static ChildOf, &'static Aabb), Standing>,
+    standing: Query<'w, 's, Stands, Standing>,
     images: Option<ResMut<'w, Assets<Image>>>,
 }
 
@@ -58,10 +67,18 @@ impl Plots<'_, '_> {
         let by = rising.view.scale;
         let polygons = self.ground(rising, foot.xz(), on);
         // In the board's own metres: its map may be drawn larger just now (`map_zoom.rs`).
-        let tops = self.standing.iter().filter_map(|(at, of, size)| {
-            let beside = of.0 == on && (at.translation - foot).xz().length() * by < BESIDE;
-            beside.then(|| (top(&(*at).into(), size) - foot.y) * by)
-        });
+        // Nothing else is in its own area while a piece awakens there (`clearing.rs`).
+        let clears = !matches!(rising.element, Element::Breach(..));
+        let tops = self
+            .standing
+            .iter()
+            .filter_map(|(at, of, size, piece, badge)| {
+                let cell = piece.map(|p| &p.cell).or(badge.map(|b| &b.cell));
+                let beside = of.0 == on
+                    && (at.translation - foot).xz().length() * by < BESIDE
+                    && !(clears && cell == Some(&rising.cell));
+                beside.then(|| (top(&(*at).into(), size) - foot.y) * by)
+            });
         let clear = tops.fold(LEAST - OVER, f32::max) + OVER;
         let corners: Vec<&[Vec2]> = polygons.iter().map(Vec::as_slice).collect();
         let field = field_over(&corners);
@@ -115,7 +132,7 @@ impl Plots<'_, '_> {
 }
 
 /// How high the top of something so large stands.
-fn top(at: &GlobalTransform, size: &Aabb) -> f32 {
+pub(crate) fn top(at: &GlobalTransform, size: &Aabb) -> f32 {
     let to = at.affine();
     let half = to.matrix3.row(1).abs().dot(size.half_extents);
     to.transform_point3a(size.center).y + half

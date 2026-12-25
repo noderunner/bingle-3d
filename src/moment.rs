@@ -27,6 +27,7 @@ use bevy::prelude::*;
 use crate::appearance::Appearances;
 use crate::awakening::Awakening;
 use crate::battle::{self, Follow};
+use crate::clearing::Clearing;
 use crate::net::WatchStatus;
 use crate::play::Turn;
 use crate::sea::Rising;
@@ -134,11 +135,12 @@ pub fn of(since: f64, fight: Option<Fight>, scene: bool, building: bool) -> Mome
     }
 }
 
+#[allow(clippy::type_complexity)]
 fn look(
     watching: Res<WatchStatus>,
     appearances: Option<Res<Appearances>>,
     followed: Option<Res<Follow>>,
-    (scenes, awakening): (Query<&Rising>, Option<Res<Awakening>>),
+    (scenes, awakening, clearings): (Query<&Rising>, Option<Res<Awakening>>, Query<&Clearing>),
     time: Res<Time>,
     mut shown: Local<(Option<u64>, f64)>,
     mut moment: ResMut<Moment>,
@@ -169,7 +171,7 @@ fn look(
         .and_then(|(look, followed)| followed.fight(look, now));
     let building = watching.turn.as_ref().and_then(Turn::preview).is_some();
     let staged = awakening.is_some_and(|a| a.stage().is_some());
-    let scene = staged || scenes.iter().any(Rising::sleeps);
+    let scene = staged || !clearings.is_empty() || scenes.iter().any(Rising::sleeps);
     moment.set_if_neq(Moment {
         staged: table.staged().is_some(),
         ..of(now - shown.1, fight, scene, building)
