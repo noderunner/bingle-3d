@@ -431,6 +431,7 @@ fn follow(
     mut watch: ResMut<WatchStatus>,
     (hover, parents): (Option<Res<HoverMap>>, Query<&ChildOf>),
     (time, maps, mut clicks): (Res<Time>, Query<(), With<Outlines>>, Local<Clicks>),
+    keys: Option<Res<ButtonInput<KeyCode>>>,
     mut doubled: MessageWriter<DoubleClicked>,
 ) {
     let Some(pointer) = drag.0.as_ref().map(|p| p.pointer) else {
@@ -527,6 +528,7 @@ fn follow(
         doubled.write(DoubleClicked {
             at: press.spot,
             hit: press.pointed.table,
+            map: keys.is_some_and(|k| k.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight])),
         });
         return;
     }

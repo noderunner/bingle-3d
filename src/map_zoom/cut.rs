@@ -136,8 +136,9 @@ struct Close {
 
 /// The faces, a triangle for each three corners, that close a block where the window's sides cut it: the
 /// window as the block's own space has it, and where the sides cut its mesh (`cuts`: which side, and from
-/// where to where), which leans out from under its lip.
-fn closed(solid: &Solid, window: Rect, cuts: &[(usize, Vec3, Vec3)]) -> Vec<Close> {
+/// where to where), which leans out from under its lip. On a map drawn `scale` times its own size the lip is
+/// as wide on the table as ever.
+fn closed(solid: &Solid, window: Rect, cuts: &[(usize, Vec3, Vec3)], scale: f32) -> Vec<Close> {
     let mut out = Vec::new();
     // Each side: where it is on its own axis, the ends it runs between on the other, and which way is out.
     let sides = [
@@ -179,7 +180,10 @@ fn closed(solid: &Solid, window: Rect, cuts: &[(usize, Vec3, Vec3)]) -> Vec<Clos
                     }
                     let t = (line - a[axis]) / (b[axis] - a[axis]);
                     let slant = (b - a).normalize_or_zero()[axis].abs().max(0.25);
-                    Some((a[other] + (b[other] - a[other]) * t, solid.lip / slant))
+                    Some((
+                        a[other] + (b[other] - a[other]) * t,
+                        solid.lip / slant / scale,
+                    ))
                 })
                 .collect();
             crossed.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -215,9 +219,26 @@ fn closed(solid: &Solid, window: Rect, cuts: &[(usize, Vec3, Vec3)]) -> Vec<Clos
     out
 }
 
+/// Nothing of a mesh, and still one with all that its material reads, so that it is drawn as the other was.
+pub fn nothing(mesh: &Mesh) -> Option<Mesh> {
+    let mut none = Mesh::new(PrimitiveTopology::TriangleList, mesh.asset_usage);
+    for (attribute, values) in mesh.attributes() {
+        none.insert_attribute(*attribute, mixed(values, &[Vertex::Was(0)], 0)?);
+    }
+    none.insert_indices(Indices::U32(vec![0, 0, 0]));
+    Some(none)
+}
+
 /// What is left of a mesh in a window of the map, `to_map` leading from its own space to the map's; closed
-/// where it is cut, where it is `solid`. None for one that cannot be cut ([`bounds`]).
-pub fn cut(mesh: &Mesh, to_map: &Affine3A, window: Rect, solid: Option<&Solid>) -> Option<Left> {
+/// where it is cut, where it is `solid`, the map being drawn `scale` times its own size. None for one that
+/// cannot be cut ([`bounds`]).
+pub fn cut(
+    mesh: &Mesh,
+    to_map: &Affine3A,
+    window: Rect,
+    solid: Option<&Solid>,
+    scale: f32,
+) -> Option<Left> {
     let all = bounds(mesh, to_map)?;
     if window.contains(all.min) && window.contains(all.max) {
         return Some(Left::Whole);
@@ -289,7 +310,7 @@ pub fn cut(mesh: &Mesh, to_map: &Affine3A, window: Rect, solid: Option<&Solid>) 
         let to_mesh = to_map.inverse();
         let corner = |p: Vec2| to_mesh.transform_point3(Vec3::new(p.x, 0.0, p.y)).xz();
         let own = Rect::from_corners(corner(window.min), corner(window.max));
-        closed(solid, own, &cuts)
+        closed(solid, own, &cuts, scale)
     });
     let first = vertices.len() as u32;
     indices.extend(first..first + close.len() as u32);
@@ -346,7 +367,7 @@ mod tests {
     }
 
     fn part(mesh: &Mesh, to_map: Affine3A, solid: Option<&Solid>) -> Mesh {
-        match cut(mesh, &to_map, window(), solid) {
+        match cut(mesh, &to_map, window(), solid, 1.0) {
             Some(Left::Part(mesh)) => *mesh,
             other => panic!("it is cut: {other:?}"),
         }
@@ -414,7 +435,7 @@ mod tests {
     fn what_lies_within_stays_as_it_is_and_what_lies_without_is_not_seen() {
         let sheet = Mesh::from(Plane3d::new(Vec3::Y, Vec2::splat(0.01)));
         assert!(matches!(
-            cut(&sheet, &Affine3A::IDENTITY, window(), None),
+            cut(&sheet, &Affine3A::IDENTITY, window(), None, 1.0),
             Some(Left::Whole)
         ));
         // Where it lies is said by what it hangs from too.
@@ -479,7 +500,7 @@ mod tests {
     fn a_crag_is_closed_out_to_where_it_leans() {
         let high = 0.01;
         let outline: Vec<Vec2> = square(0.02).iter().map(|p| *p + Vec2::X * 0.1).collect();
-        let crag = relief::sides(std::slice::from_ref(&outline), high);
+        let crag = relief::sides(std::slice::from_ref(&outline), high, 1.0);
         let solid = Solid {
             outlines: vec![outline],
             top: 0.0,
@@ -502,6 +523,6 @@ mod tests {
     #[test]
     fn what_has_no_triangles_is_left_alone() {
         let line = Mesh::from(Segment3d::new(Vec3::ZERO, Vec3::X));
-        assert!(cut(&line, &Affine3A::IDENTITY, window(), None).is_none());
+        assert!(cut(&line, &Affine3A::IDENTITY, window(), None, 1.0).is_none());
     }
 }

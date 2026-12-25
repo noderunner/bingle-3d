@@ -6,8 +6,8 @@
 //! scrolled to it.
 //!
 //! **What is chosen is the thing itself ([`Thing`]) and not a place in the window**: the pointer,
-//! which is not drawn, is kept on it as its list is scrolled, its panel laid out anew or the
-//! camera moved, so the next press goes on from it. A panel that is drawn again makes new nodes:
+//! which is not drawn, is kept on it as its list is scrolled, its panel laid out anew, the camera
+//! moved or the map it is on drawn larger, so the next press goes on from it. A panel that is drawn again makes new nodes:
 //! the one now nearest to where the chosen one was is chosen in its place.
 //!
 //! The bumpers go from panel to panel instead: the table, and each root of the interface with
@@ -30,6 +30,7 @@ use bevy::ui_widgets::{Button, ScrollArea, ScrollIntoView};
 use super::{Device, Plays};
 use crate::camera::OrbitCamera;
 use crate::cursor::Located;
+use crate::map_zoom::{MapZoom, View};
 use crate::sign_in::TakesTyping;
 
 /// What is asked of what is chosen.
@@ -102,6 +103,8 @@ pub struct Jump {
     pub chosen: Option<Chosen>,
     /// Where in the window what was chosen last in each panel is.
     last: HashMap<Panel, Vec2>,
+    /// How the map was drawn as that was last looked at (`map_zoom.rs`).
+    map: View,
 }
 
 impl Jump {
@@ -500,8 +503,23 @@ pub fn jump(
     mut located: ResMut<Located>,
     interface: Interface,
     cameras: Query<(&Camera, &GlobalTransform), With<OrbitCamera>>,
+    zoom: Option<Res<MapZoom>>,
     mut device: Device,
 ) {
+    if let Some(zoom) = &zoom {
+        let was = std::mem::replace(&mut jump.map, zoom.drawn());
+        if let Some(Chosen {
+            thing: Thing::Place(at),
+            ..
+        }) = jump.chosen
+        {
+            let to = zoom.carried(at, was);
+            jump.chosen = jump.chosen.zip(to).map(|(chosen, to)| Chosen {
+                thing: Thing::Place(to),
+                ..chosen
+            });
+        }
+    }
     let offers = std::mem::take(&mut located.at);
     located.asked = false;
     let Some((size, scale)) = device.window() else {

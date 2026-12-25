@@ -5,7 +5,8 @@
 //! with the area already so, goes back: to the board as it is framed, or the map whole.
 //!
 //! What a double-click is, `drag.rs` says, which reads every press on the board ([`DoubleClicked`]): the
-//! second click is none of the move's, and what the first one chose is taken back. An area of several parts
+//! second click is none of the move's, and what the first one chose is taken back. A controller that has the
+//! map asks for the same with one press (`gamepad.rs`). An area of several parts
 //! (an ocean at both ends of a map) is looked at where it was clicked ([`part`]).
 //!
 //! The way there is the player's own hand on the camera: nothing takes it back to the board before they
@@ -43,11 +44,13 @@ impl Plugin for AreaViewPlugin {
 #[derive(Component, Debug, Clone, Default)]
 pub struct Outlines(pub HashMap<String, Vec<Vec<Vec2>>>);
 
-/// A double-click on a position of a map: which, and the place of the table it hit, where that is known.
+/// A double-click on a position of a map: which, and the place of the table it hit, where that is known;
+/// and whether it is the map that is to come closer, not the camera.
 #[derive(Message, Debug, Clone, PartialEq)]
 pub struct DoubleClicked {
     pub at: String,
     pub hit: Option<Vec3>,
+    pub map: bool,
 }
 
 /// How much further off the camera is than just fits the area: what stands at its far side has its heads
@@ -137,7 +140,6 @@ struct Around<'w, 's> {
 
 fn look_closer(
     mut clicks: MessageReader<DoubleClicked>,
-    keys: Res<ButtonInput<KeyCode>>,
     maps: Query<&Outlines>,
     (places, around): (Places, Around),
     (zoom, glide): (Option<ResMut<MapZoom>>, Option<ResMut<Glide>>),
@@ -174,7 +176,7 @@ fn look_closer(
     // Where it is, or is on its way to.
     let now = glide.to.unwrap_or(*camera);
 
-    if keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]) {
+    if click.map {
         if let Some(mut zoom) = zoom {
             // The free camera sees the board from anywhere: the area fills the window it is in.
             zoom.zoom_to_part(area, (!flies).then(|| seen(now, (window, half))));

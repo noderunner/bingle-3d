@@ -103,34 +103,79 @@ pub fn crown(polygon: &[Vec2], height: f32) -> Vec<Vec2> {
 }
 
 /// What the picture is drawn on of areas raised so high, from the height of their top: that top, drawn
-/// in from the outline, and the lip round it.
-pub fn skin(polygons: &[Vec<Vec2>], height: f32) -> Vec<Face> {
-    let lip = lip(height);
-    let mut out = Vec::new();
-    for outline in polygons {
-        let (polygon, slit) = mended(outline);
-        let top = drawn_in(&polygon, &slit, lip);
-        let flat = |p: Vec2| Vec3::new(p.x, 0.0, p.y);
-        // Cut as the outline itself is: a corner of the top is never far from the outline's.
-        for t in areas::triangles(outline) {
-            let [a, b, c] = t.map(|i| (flat(top[i]), Vec3::Y));
-            out.push(upward([a, b, c]));
-        }
-        let n = polygon.len();
-        for i in (0..n).filter(|i| !slit[*i]) {
-            let j = (i + 1) % n;
-            let edge = |i: usize| flat(polygon[i]) - Vec3::Y * lip;
-            let out_of = |i: usize| {
-                let away = flat(polygon[i]) - flat(top[i]);
-                (away.normalize_or_zero() + Vec3::Y).normalize_or(Vec3::Y)
-            };
-            let (a, b) = ((flat(top[i]), out_of(i)), (flat(top[j]), out_of(j)));
-            let (c, d) = ((edge(j), out_of(j)), (edge(i), out_of(i)));
-            out.push(upward([a, b, c]));
-            out.push(upward([a, c, d]));
+/// in from the outline, and the lip round it. Its outlines are cut into triangles once, whatever size the
+/// map is drawn at.
+#[derive(Debug, Clone)]
+pub struct Skin {
+    outlines: Vec<Outline>,
+    lip: f32,
+}
+
+/// One outline of it, mended, which of its sides are a slit's, and the triangles its top is cut into.
+#[derive(Debug, Clone)]
+struct Outline {
+    polygon: Vec<Vec2>,
+    slit: Vec<bool>,
+    triangles: Vec<[usize; 3]>,
+}
+
+impl Skin {
+    pub fn new(polygons: &[Vec<Vec2>], height: f32) -> Self {
+        let outlines = polygons.iter().map(|outline| {
+            let (polygon, slit) = mended(outline);
+            Outline {
+                polygon,
+                slit,
+                // Cut as the outline itself is: a corner of the top is never far from the outline's.
+                triangles: areas::triangles(outline),
+            }
+        });
+        Skin {
+            outlines: outlines.collect(),
+            lip: lip(height),
         }
     }
-    out
+
+    /// Its faces on a map drawn so many times its own size that is no higher for it (`map_zoom.rs`): the
+    /// lip is as wide on the table as ever.
+    pub fn faces(&self, scale: f32) -> Vec<Face> {
+        let lip = self.lip;
+        let mut out = Vec::new();
+        for Outline {
+            polygon,
+            slit,
+            triangles,
+        } in &self.outlines
+        {
+            let top = drawn_in(polygon, slit, lip / scale);
+            let flat = |p: Vec2| Vec3::new(p.x, 0.0, p.y);
+            for t in triangles {
+                let [a, b, c] = t.map(|i| (flat(top[i]), Vec3::Y));
+                out.push(upward([a, b, c]));
+            }
+            let n = polygon.len();
+            for i in (0..n).filter(|i| !slit[*i]) {
+                let j = (i + 1) % n;
+                let edge = |i: usize| flat(polygon[i]) - Vec3::Y * lip;
+                let out_of = |i: usize| {
+                    let away = flat(polygon[i]) - flat(top[i]);
+                    let up = (away.normalize_or_zero() + Vec3::Y).normalize_or(Vec3::Y);
+                    faces_so(up, scale)
+                };
+                let (a, b) = ((flat(top[i]), out_of(i)), (flat(top[j]), out_of(j)));
+                let (c, d) = ((edge(j), out_of(j)), (edge(i), out_of(i)));
+                out.push(upward([a, b, c]));
+                out.push(upward([a, c, d]));
+            }
+        }
+        out
+    }
+}
+
+/// Which way a face looks in the map's own metres that is to look `out` on the table, the map being drawn
+/// `scale` times its own size along the table and no higher.
+fn faces_so(out: Vec3, scale: f32) -> Vec3 {
+    (out * Vec3::new(scale, 1.0, scale)).normalize_or(Vec3::Y)
 }
 
 /// A triangle turned to face up, whichever way round it was given.
@@ -162,6 +207,11 @@ pub fn dressed(faces: &[Face], sheet: &[([Vec2; 4], Rect)], lift: f32) -> Option
         let on = Rect::from_corners(low, high);
         for face in faces {
             let flat = face.map(|(p, _)| p.xz());
+            let [a, b, c] = flat;
+            let apart = a.max(b).max(c).cmple(low) | a.min(b).min(c).cmpge(high);
+            if apart.any() {
+                continue;
+            }
             let whole = flat.iter().all(|p| on.contains(*p));
             let part = if whole {
                 flat.to_vec()
@@ -196,6 +246,23 @@ pub fn dressed(faces: &[Face], sheet: &[([Vec2; 4], Rect)], lift: f32) -> Option
     })
 }
 
+/// Those parts of a sheet that may lie on such faces, by the rectangles round both.
+pub fn over(faces: &[Face], sheet: &[([Vec2; 4], Rect)]) -> Vec<([Vec2; 4], Rect)> {
+    let round = |points: &mut dyn Iterator<Item = Vec2>| {
+        points
+            .map(|p| Rect::from_center_size(p, Vec2::ZERO))
+            .reduce(|all, one| all.union(one))
+    };
+    let Some(all) = round(&mut faces.iter().flatten().map(|(p, _)| p.xz())) else {
+        return Vec::new();
+    };
+    let near = |corners: &[Vec2; 4]| {
+        round(&mut corners.iter().copied()).is_some_and(|r| !r.intersect(all).is_empty())
+    };
+    let parts = sheet.iter().filter(|(corners, _)| near(corners));
+    parts.copied().collect()
+}
+
 /// How high a face is where it is over `p`, and which way it faces there.
 fn between(face: &Face, p: Vec2) -> (f32, Vec3) {
     let [a, b, c] = face.map(|(at, _)| at.xz());
@@ -216,8 +283,9 @@ fn between(face: &Face, p: Vec2) -> (f32, Vec3) {
 
 /// The sides of areas raised so high, from the height of their top: a crag from under the lip down past
 /// the lowest there is, each facet lit as the flat face it is, its texture coordinates in metres along
-/// the outline and down it.
-pub fn sides(polygons: &[Vec<Vec2>], height: f32) -> Mesh {
+/// the outline and down it. On a map drawn `scale` times its own size, and no higher for it, the crag leans
+/// out as far on the table as ever, and its rock is as coarse.
+pub fn sides(polygons: &[Vec<Vec2>], height: f32, scale: f32) -> Mesh {
     let lip = lip(height);
     let (mut at, mut up, mut uvs) = (vec![], vec![], vec![]);
     for outline in polygons {
@@ -233,7 +301,7 @@ pub fn sides(polygons: &[Vec<Vec2>], height: f32) -> Mesh {
         let down = height - lip;
         let ring = |i: usize, part: f32, lean: f32, salt: u32| {
             let own = 1.0 + CRAGGY * (2.0 * chance(i as u32 * 7 + salt) - 1.0);
-            let p = polygon[i] + out_of[i] * lean * down * own;
+            let p = polygon[i] + out_of[i] * lean * down * own / scale;
             let sags = if part > 0.0 && part < 1.0 {
                 0.3 * (chance(i as u32 * 5 + salt + 3) - 0.5)
             } else {
@@ -249,7 +317,7 @@ pub fn sides(polygons: &[Vec<Vec2>], height: f32) -> Mesh {
             if slit[i] {
                 continue;
             }
-            let far = polygon[i].distance(polygon[j]);
+            let far = polygon[i].distance(polygon[j]) * scale;
             for pair in rings.windows(2) {
                 let [(p, lean, salt), (q, lean_q, salt_q)] = [pair[0], pair[1]];
                 let (a, b) = (ring(i, p, lean, salt), ring(j, p, lean, salt));
@@ -260,9 +328,11 @@ pub fn sides(polygons: &[Vec<Vec2>], height: f32) -> Mesh {
                     } else {
                         face
                     };
-                    let facing = (face[1] - face[0])
-                        .cross(face[2] - face[0])
+                    let on_table = face.map(|p| p * Vec3::new(scale, 1.0, scale));
+                    let facing = (on_table[1] - on_table[0])
+                        .cross(on_table[2] - on_table[0])
                         .normalize_or(Vec3::Y);
+                    let facing = faces_so(facing, scale);
                     for p in face {
                         let of = if p == a || p == d { 0.0 } else { far };
                         at.push(p.to_array());
@@ -377,7 +447,7 @@ mod tests {
     #[test]
     fn an_areas_top_and_lip_cover_it_whole_and_face_up() {
         for hook in hooks() {
-            let skin = skin(std::slice::from_ref(&hook), HIGH);
+            let skin = Skin::new(std::slice::from_ref(&hook), HIGH).faces(1.0);
             let over: f32 = skin
                 .iter()
                 .map(|f| {
@@ -404,7 +474,7 @@ mod tests {
     #[test]
     fn what_is_printed_on_an_area_is_where_the_picture_has_it() {
         let [hook, _] = hooks();
-        let skin = skin(&[hook], HIGH);
+        let skin = Skin::new(&[hook], HIGH).faces(1.0);
         // A picture 80 mm each way, its far left corner at -20, -20.
         let on = Rect::new(-0.02, -0.02, 0.06, 0.06);
         let square = |r: Rect| {
@@ -464,7 +534,7 @@ mod tests {
         for ring in rings() {
             let slits = mended(&ring).1.iter().filter(|s| **s).count();
             assert_eq!(slits, 2, "in to the hole and out again");
-            let skin = skin(std::slice::from_ref(&ring), HIGH);
+            let skin = Skin::new(std::slice::from_ref(&ring), HIGH).faces(1.0);
             let over: f32 = skin
                 .iter()
                 .map(|f| {
@@ -484,7 +554,7 @@ mod tests {
                 assert_eq!(crown.iter().filter(there).count(), 2, "{crown:?}");
             }
             // And no cliff down it.
-            for ([a, b, c], _) in faces(&sides(std::slice::from_ref(&ring), HIGH)) {
+            for ([a, b, c], _) in faces(&sides(std::slice::from_ref(&ring), HIGH, 1.0)) {
                 assert!(!on_slit((a + b + c) / 3.0), "{a} {b} {c}");
             }
         }
@@ -501,7 +571,7 @@ mod tests {
     fn an_areas_sides_face_out_of_it_from_its_lip_to_under_the_picture() {
         for hook in hooks() {
             let area = std::slice::from_ref(&hook);
-            let mesh = sides(area, HIGH);
+            let mesh = sides(area, HIGH, 1.0);
             let mut out = 0;
             for ([a, b, c], facing) in faces(&mesh) {
                 let middle = (a + b + c) / 3.0;
@@ -514,6 +584,64 @@ mod tests {
                 .iter()
                 .fold((f32::MAX, f32::MIN), |(l, h), p| (l.min(p.y), h.max(p.y)));
             assert!((high + lip(HIGH)).abs() < 1e-7 && low < -HIGH && low > -HIGH - 0.001);
+        }
+    }
+
+    /// Where a corner of a map drawn so many times its own size is on the table, no higher for it.
+    fn on_table(at: Vec3, scale: f32) -> Vec3 {
+        at * Vec3::new(scale, 1.0, scale)
+    }
+
+    #[test]
+    fn on_a_map_drawn_larger_an_areas_edge_and_its_cliff_are_what_they_were() {
+        const SCALE: f32 = 4.0;
+        for hook in hooks() {
+            let area = std::slice::from_ref(&hook);
+            // The outline is as many times larger, and the lip as wide as ever.
+            let skin = Skin::new(area, HIGH).faces(SCALE);
+            let top = skin
+                .iter()
+                .flatten()
+                .filter(|(p, _)| p.y == 0.0)
+                .map(|(p, _)| areas::room(area, p.xz()) * SCALE)
+                .fold(f32::MAX, f32::min);
+            assert!((top - lip(HIGH)).abs() < 1e-6, "{top}");
+            // The crag leans out as far, and faces as it did.
+            let reach = |scale: f32| {
+                let mesh = sides(area, HIGH, scale);
+                let out = corners(&mesh)
+                    .into_iter()
+                    .filter(|p| !areas::holds(area, p.xz()))
+                    .map(|p| areas::room(area, p.xz()) * scale)
+                    .fold(0.0, f32::max);
+                let ups: Vec<f32> = match mesh.attribute(Mesh::ATTRIBUTE_NORMAL) {
+                    Some(VertexAttributeValues::Float32x3(n)) => n.iter().map(|n| n[1]).collect(),
+                    _ => panic!("normals"),
+                };
+                (out, ups.len())
+            };
+            let (one, many) = (reach(1.0), reach(SCALE));
+            assert!(
+                (one.0 - many.0).abs() < 1e-5 && one.1 == many.1,
+                "{one:?} {many:?}"
+            );
+            // What its normals say in its own metres is square to its faces on the table.
+            let mesh = sides(area, HIGH, SCALE);
+            let Some(VertexAttributeValues::Float32x3(up)) = mesh.attribute(Mesh::ATTRIBUTE_NORMAL)
+            else {
+                panic!("normals");
+            };
+            for (face, up) in corners(&mesh)
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .zip(up.as_chunks::<3>().0)
+            {
+                let [a, b, c] = face.map(|p| on_table(p, SCALE));
+                let square = (b - a).cross(c - a).normalize_or_zero();
+                let up = Vec3::from_array(up[0]) / Vec3::new(SCALE, 1.0, SCALE);
+                assert!(square.dot(up.normalize_or_zero()) > 0.999, "{square} {up}");
+            }
         }
     }
 

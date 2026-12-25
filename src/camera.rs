@@ -301,10 +301,16 @@ impl OrbitCamera {
     /// the camera's right, and away from it. Seen from any angle, a drag moves the table under
     /// the pointer the same way.
     pub fn pan(&mut self, right: f32, away: f32) {
+        let focus = self.focus + self.along(right, away);
+        self.focus = focus.clamp_length_max(Self::MAX_PAN);
+    }
+
+    /// The way over the table that so much to the right and away is, as it is seen from here, in distances
+    /// of the camera from what it looks at.
+    pub fn along(&self, right: f32, away: f32) -> Vec3 {
         let right_dir = Vec3::new(self.yaw.cos(), 0.0, -self.yaw.sin());
         let away_dir = Vec3::new(-self.yaw.sin(), 0.0, -self.yaw.cos());
-        let focus = self.focus + (right_dir * right + away_dir * away) * self.radius;
-        self.focus = focus.clamp_length_max(Self::MAX_PAN);
+        (right_dir * right + away_dir * away) * self.radius
     }
 
     /// Turns by the given angles and moves in or out by a factor, keeping within limits: no
@@ -379,8 +385,8 @@ const ZOOM_PER_LINE: f32 = 0.9;
 /// Radians turned, wheel notches brought in and the share of the distance to the focus slid per
 /// second with a stick or a trigger all the way.
 const STICK_SPEED: f32 = 2.2;
-const TRIGGER_LINES: f32 = 9.0;
-const PAN_STICK_SPEED: f32 = 0.8;
+pub(crate) const TRIGGER_LINES: f32 = 9.0;
+pub(crate) const PAN_STICK_SPEED: f32 = 0.8;
 
 /// The wheel is the move's while it changes something there (how many of a stack are carried,
 /// a flat stone or a standing one): the camera does not zoom with it then (`play.rs`).

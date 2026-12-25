@@ -35,6 +35,7 @@ use crate::board::{BadgeAt, PieceAt, Places};
 use crate::browser::{Action, GamesView, MainScreen};
 use crate::cursor::{Locate, Located, Sense, Takes, Under};
 use crate::escape_menu::{self, EscapeMenu};
+use crate::map_zoom::MapZoom;
 use crate::moment::Moment;
 use crate::net::api::{
     ArrangeChange, ArrangeKit, ArrangeRequest, ArrangeThing, ArrangeWhat, Arranged, Event,
@@ -909,7 +910,7 @@ fn sense(
 /// Every position of the board is one to go to with a controller's pad.
 fn locate(
     (watch, room): (Res<WatchStatus>, Res<TestRoom>),
-    places: Places,
+    (places, zoom): (Places, Option<Res<MapZoom>>),
     mut located: ResMut<Located>,
 ) {
     let Some(table) = watch.table.as_ref().filter(|_| room.is_open(watch.id())) else {
@@ -917,7 +918,11 @@ fn locate(
     };
     let ids = table.info.board.positions.iter().map(|p| p.id.as_str());
     let at = ids.filter_map(|id| Some(places.position(id)?.0));
-    located.at.extend(at);
+    let drawn = at.filter_map(|at| match &zoom {
+        Some(zoom) => Some(zoom.on_table(at)).filter(|at| zoom.is_seen(*at)),
+        None => Some(at),
+    });
+    located.at.extend(drawn);
 }
 
 fn on_room_action(

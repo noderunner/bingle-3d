@@ -34,6 +34,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
+use std::sync::Arc;
 use std::time::Duration;
 
 use bevy::app::Propagate;
@@ -1432,7 +1433,7 @@ struct Stood {
 /// stands in a crowd).
 #[derive(Component, Debug, Clone, PartialEq, Eq)]
 pub(crate) struct BadgeAt {
-    cell: String,
+    pub(crate) cell: String,
     pub(crate) key: String,
     under: u32,
     aside: (i32, i32),
@@ -4697,8 +4698,12 @@ fn raise_areas(
             .id();
         commands.spawn((
             Name::new("Its sides"),
-            Mesh3d(tools.meshes.add(relief::sides(&polygons, *height))),
+            Mesh3d(tools.meshes.add(relief::sides(&polygons, *height, 1.0))),
             MeshMaterial3d(sides),
+            {
+                let (polygons, height) = (polygons.clone(), *height);
+                map_zoom::Shaped::by(move |scale| Some(relief::sides(&polygons, height, scale)))
+            },
             map_zoom::Solid {
                 outlines: polygons.clone(),
                 top: 0.0,
@@ -4708,13 +4713,26 @@ fn raise_areas(
             Pickable::IGNORE,
             ChildOf(block),
         ));
-        let top = relief::skin(&polygons, *height);
+        let skin = Arc::new(relief::Skin::new(&polygons, *height));
+        let top = skin.faces(1.0);
         for (label, material, on, lift) in &printed {
             let Some(mesh) = relief::dressed(&top, on, *lift) else {
                 continue;
             };
+            // Of what is written over the picture only what lies here.
+            let (skin, lift, on) = (skin.clone(), *lift, relief::over(&top, on));
+            let signs = label.is_some() && !areas::is_whole(&on, &canvas);
+            let shaped = map_zoom::Shaped::by(move |scale| {
+                let on = if signs {
+                    areas::own_size(&on, scale)
+                } else {
+                    on.clone()
+                };
+                relief::dressed(&skin.faces(scale), &on, lift)
+            });
             let mut sheet = commands.spawn((
                 Mesh3d(tools.meshes.add(mesh)),
+                shaped,
                 MeshMaterial3d(material.clone()),
                 Visibility::Inherited,
                 Pickable::IGNORE,
@@ -4765,13 +4783,23 @@ fn join_areas(
             neck: links.neck * scale,
             colors: links.colors.map(|[r, g, b]| Color::srgb(r, g, b)),
         };
+        // On a map drawn larger its mouths lie on their areas, which are no higher for it.
+        let mouths = hole.clone();
+        let shaped = map_zoom::Shaped::by(move |scale| {
+            let mut hole = mouths.clone();
+            for end in &mut hole.ends {
+                end.y = base + map_zoom::on_raised(end.y - base, scale);
+            }
+            Some(hole.mesh())
+        });
         commands.spawn((
             Name::new(format!("Link {} to {}", link.areas[0], link.areas[1])),
             Mesh3d(tools.meshes.add(hole.mesh())),
+            shaped,
             hole,
             Transform::default(),
             Visibility::default(),
-            map_zoom::Ground,
+            (map_zoom::Ground, map_zoom::Aloft),
             ChildOf(root),
         ));
     }
@@ -5157,17 +5185,14 @@ fn build_board(
                 };
                 let material = tools.material(&spec.clone());
                 let lift = PICTURE_LIFT + LAYER_LIFT * (i + 1) as f32;
-                commands.spawn((
+                let (on, high) = (areas::patches(&canvas, layer), BOARD_HEIGHT - sunk + lift);
+                let mut sheet = commands.spawn((
                     Name::new(format!("Layer {}", layer.label)),
-                    Mesh3d(tools.meshes.add(areas::laid(
-                        &canvas,
-                        layer,
-                        BOARD_HEIGHT - sunk + lift,
-                    ))),
+                    Mesh3d(tools.meshes.add(areas::sheets(&on, high))),
                     MeshMaterial3d(material),
                     LayerOf(layer.label.clone()),
                     Printed {
-                        on: areas::patches(&canvas, layer),
+                        on: on.clone(),
                         over: i + 1,
                     },
                     Visibility::Inherited,
@@ -5175,6 +5200,12 @@ fn build_board(
                     map_zoom::Ground,
                     ChildOf(root),
                 ));
+                // Names and signs, each of a size of its own, are as large however large the map is.
+                if !areas::is_whole(&on, &canvas) {
+                    sheet.insert(map_zoom::Shaped::by(move |scale| {
+                        Some(areas::sheets(&areas::own_size(&on, scale), high))
+                    }));
+                }
             }
             // What is seen between them, over all that is printed there.
             if let Some(spec) = (areas.under.as_ref())
@@ -6465,10 +6496,19 @@ fn build_board(
         && kit.takes_from_the_board_alone()
     {
         let [across, deep] = areas.size;
+        let canvas = Canvas::of(areas);
+        let raised = (areas.at.iter())
+            .filter(|(id, _)| layout.centres.contains_key(*id))
+            .map(|(id, area)| {
+                let outline = area.outline.iter().map(|p| canvas.outline(p)).collect();
+                (id.clone(), outline, areas.height(id))
+            });
         commands.entity(root).insert(map_zoom::Zooms {
             map: Rect::from_center_size(Vec2::ZERO, Vec2::new(across, deep)),
             // The hollow's floor, not what pieces stand on: the picture lies a hair over it.
             ground: BOARD_HEIGHT - sunk,
+            sunk,
+            raised: map_zoom::Raised::new(raised),
         });
     }
     (root, kit)
@@ -8254,12 +8294,14 @@ fn piece_aim(
 fn locate_picked(
     picked: Query<(&PieceAt, &GlobalTransform), With<Picked>>,
     kits: Query<&Kit, With<BoardRoot>>,
+    zoom: Option<Res<MapZoom>>,
     mut located: ResMut<crate::cursor::Located>,
 ) {
     let Ok(kit) = kits.single() else {
         return;
     };
-    for (piece, place) in &picked {
+    let seen = |at: Vec3| zoom.as_ref().is_none_or(|z| z.is_seen(at));
+    for (piece, place) in picked.iter().filter(|(_, p)| seen(p.translation())) {
         let drawn = kit.piece(&piece.piece.piece);
         let scale = place.scale().y / drawn.size;
         let up = (drawn.foot + drawn.height / 2.0) * scale;
@@ -21240,22 +21282,23 @@ tint = [0.7, 0.6, 0.4]
                 Some(map_table(&["hook", "isles"], &[]));
             app.update();
             app.update();
-            let twice = |app: &mut App, at: Vec2| {
+            let twice = |app: &mut App, at: Vec2, map: bool| {
                 app.world_mut().write_message(DoubleClicked {
                     at: "isles".into(),
                     hit: Some(Vec3::new(at.x, SURFACE, at.y)),
+                    map,
                 });
                 app.update();
                 *app.world().resource::<Glide>()
             };
             // The near one of the two, and not the stand of its pieces on the other.
-            let there = twice(&mut app, on_map(7.5, 4.5));
+            let there = twice(&mut app, on_map(7.5, 4.5), false);
             let to = there.to.expect("on its way");
             assert!(there.asked && !there.home);
             assert!(to.focus.xz().distance(on_map(7.0, 4.0)) < 1e-5, "{to:?}");
             assert!(to.radius < OrbitCamera::default().radius);
             // The other, from there.
-            let other = twice(&mut app, on_map(5.5, 0.5)).to.unwrap();
+            let other = twice(&mut app, on_map(5.5, 0.5), false).to.unwrap();
             assert!(other.focus.xz().distance(on_map(6.5, 1.0)) < 1e-5);
             // Once there, back to the whole board.
             *app.world_mut().get_mut::<OrbitCamera>(camera).unwrap() = other;
@@ -21265,17 +21308,14 @@ tint = [0.7, 0.6, 0.4]
                 middle: Vec2::ZERO,
                 extent: None,
             });
-            let back = twice(&mut app, on_map(5.5, 0.5));
+            let back = twice(&mut app, on_map(5.5, 0.5), false);
             assert!(back.home && back.asked);
             assert_eq!(back.to.unwrap().focus.xz(), Vec2::ZERO);
 
             // With Ctrl the map goes there.
             app.insert_resource(Glide::default());
             *app.world_mut().get_mut::<OrbitCamera>(camera).unwrap() = OrbitCamera::default();
-            app.world_mut()
-                .resource_mut::<ButtonInput<KeyCode>>()
-                .press(KeyCode::ControlLeft);
-            let still = twice(&mut app, on_map(7.5, 4.5));
+            let still = twice(&mut app, on_map(7.5, 4.5), true);
             assert_eq!(still, Glide::default(), "the camera stays");
             assert_eq!(
                 *app.world().get::<OrbitCamera>(camera).unwrap(),

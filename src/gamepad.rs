@@ -13,6 +13,11 @@
 //!   or scrolls the list the chosen thing is in.
 //! - **Every other button** does what the player has given it (`bindings.rs`, the escape menu's
 //!   *Controller* page), the triggers as far as they are pulled.
+//! - **While the button for the panel before is held**, over a map that can be drawn larger
+//!   (`map_zoom.rs`), the controller has the map in place of the camera, as Ctrl gives it to the mouse
+//!   ([`have_map`]): the stick that slides the camera moves the map, the triggers zoom it, the button that
+//!   looks at a place zooms into it, and the one that puts the camera back shows the map whole. Let go of
+//!   without any of that, and soon, it is the panel before after all.
 //! - **While the free camera flies**, the left stick flies it and the right one looks, and a click
 //!   takes what is in the middle of the view.
 //!
@@ -58,14 +63,19 @@ use jump::Ask;
 pub(crate) use jump::Jump;
 
 use crate::action_panel::Opened;
+use crate::area_view::DoubleClicked;
 use crate::banners::OkButton;
-use crate::camera::{Floor, Framed, Glide, Lens, Room, StartView, Steer, WheelTaken};
+use crate::camera::{
+    Floor, Framed, Glide, Lens, OrbitCamera, PAN_STICK_SPEED, Room, StartView, Steer,
+    TRIGGER_LINES, WheelTaken,
+};
 use crate::cursor::{Locate, Located, Under};
 use crate::escape_menu::{self, EscapeMenu, Page};
 use crate::free_camera::{FASTER, FreeCamera};
 use crate::front::Front;
 use crate::game_panel::SeatCards;
 use crate::login::Screen;
+use crate::map_zoom::MapZoom;
 use crate::net::{LookBack, Net, Request, WatchStatus};
 use crate::play::Hovering;
 use crate::sign_in::TakesTyping;
@@ -85,7 +95,7 @@ impl Plugin for GamepadPlugin {
             .add_plugins((driver::DriverPlugin, border::BorderPlugin, mark::MarkPlugin))
             .add_systems(
                 PreUpdate,
-                (read, hear, whose, rebind, point, act, follow_menu)
+                (read, hear, whose, rebind, have_map, point, act, follow_menu)
                     .chain()
                     .after(InputSystems),
             )
@@ -201,7 +211,24 @@ pub struct Pad {
     clicking: bool,
     /// How long the directional pad has been held since it was last pressed, in seconds.
     held: f32,
+    /// It has the map in place of the camera.
+    map: Option<HasMap>,
+    /// The button that gives it the map was let go of with nothing done to that: this frame it does what
+    /// else it does.
+    let_go: bool,
 }
+
+/// The map in a controller's hands: for how long, in seconds, and whether anything was done with it.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+struct HasMap {
+    secs: f32,
+    used: bool,
+}
+
+/// The button that gives a controller the map while it is held, and how soon it is let go of by a player who
+/// only pressed it, in seconds.
+const MAP: Action = Action::Previous;
+const ONLY_PRESSED: f32 = 0.4;
 
 fn index(button: PadButton) -> usize {
     PadButton::ALL
@@ -642,6 +669,58 @@ pub fn repeats(before: f32, after: f32) -> bool {
     count(after) > count(before)
 }
 
+/// The map while its button is held ([`MAP`]): moved and zoomed as the camera is by the same stick and
+/// triggers.
+fn have_map(
+    time: Res<Time<Real>>,
+    mut pad: ResMut<Pad>,
+    bound: Res<Controller>,
+    around: Around,
+    zoom: Option<ResMut<MapZoom>>,
+    (free, wheel): (Option<Res<FreeCamera>>, Option<Res<WheelTaken>>),
+    cameras: Query<&OrbitCamera>,
+) {
+    pad.let_go = false;
+    let may = around.at_table()
+        && !free.is_some_and(|f| f.flies())
+        // What the wheel is wanted for, the button turns it for (`act`).
+        && !wheel.is_some_and(|w| w.0);
+    let Some(mut zoom) = zoom.filter(|z| may && z.zooms()) else {
+        pad.map = None;
+        return;
+    };
+    let down = pad.value(&bound, MAP) >= PRESSED;
+    if !down {
+        let had = pad.map.take();
+        pad.let_go = had.is_some_and(|m| !m.used && m.secs < ONLY_PRESSED);
+        return;
+    }
+    if pad.map.is_none() && !pad.pressed(&bound, MAP) {
+        return;
+    }
+    let dt = time.delta_secs().min(0.1);
+    let mut map = pad.map.unwrap_or_default();
+    map.secs += dt;
+    let going = if bound.swap {
+        pad.now.right
+    } else {
+        pad.now.left
+    };
+    let closer = pad.value(&bound, Action::Closer) - pad.value(&bound, Action::Further);
+    if (going != Vec2::ZERO || closer != 0.0)
+        && let Some(camera) = cameras.iter().next()
+    {
+        let over = camera.along(going.x, going.y) * PAN_STICK_SPEED * dt;
+        // About what the camera looks at, which is in the middle of what the player sees.
+        zoom.steer(closer * TRIGGER_LINES * dt, camera.focus.xz(), over.xz());
+        map.used = true;
+    }
+    map.used |= [Action::LookAt, Action::Home]
+        .into_iter()
+        .any(|a| pad.pressed(&bound, a));
+    pad.map = Some(map);
+}
+
 /// The sticks, the directional pad and the triggers: the camera, the lists and what is chosen.
 fn point(
     time: Res<Time<Real>>,
@@ -671,7 +750,8 @@ fn point(
         free.parked = false;
     }
 
-    if at_table {
+    // What would move the camera moves the map (`have_map`).
+    if at_table && pad.map.is_none() {
         next.go = going;
         next.closer = pad.value(&bound, Action::Closer) - pad.value(&bound, Action::Further);
     }
@@ -748,6 +828,8 @@ struct Doing<'w, 's> {
     fields: Query<'w, 's, (), TakesTyping>,
     wheel: Option<Res<'w, WheelTaken>>,
     hovering: Option<Res<'w, Hovering>>,
+    zoom: Option<ResMut<'w, MapZoom>>,
+    closer: Option<MessageWriter<'w, DoubleClicked>>,
     read: Query<
         'w,
         's,
@@ -847,8 +929,14 @@ fn act(
     }
     let shown = doing.front.as_ref().is_some_and(|f| f.shown);
     let table = !doing.menu_open() && !shown;
+    let has_map = pad.map.is_some();
     for action in Action::ALL {
-        if !pad.pressed(&bound, action) {
+        let asked = if action == MAP {
+            (pad.pressed(&bound, action) && !has_map) || pad.let_go
+        } else {
+            pad.pressed(&bound, action)
+        };
+        if !asked {
             continue;
         }
         match action {
@@ -869,6 +957,22 @@ fn act(
                 Some(entity) => commands.trigger(Activate { entity }),
                 None => device.tap(KeyCode::Enter, Key::Enter),
             },
+            Action::LookAt if has_map => {
+                let at = doing.hovering.as_ref().and_then(|h| h.0.clone());
+                let chosen = jump.chosen.map(|c| c.thing);
+                if let (Some(at), Some(closer)) = (at, doing.closer.as_mut()) {
+                    let hit = match chosen {
+                        Some(jump::Thing::Place(place)) => Some(place),
+                        _ => None,
+                    };
+                    closer.write(DoubleClicked { at, hit, map: true });
+                }
+            }
+            Action::Home if has_map => {
+                if let Some(zoom) = doing.zoom.as_mut() {
+                    zoom.whole();
+                }
+            }
             Action::LookAt if table && !doing.typing() => {
                 if doing.hovering.as_ref().is_some_and(|h| h.0.is_some()) {
                     device.shortcut(KeyCode::KeyF);
@@ -1028,19 +1132,48 @@ pub fn change(change: Change, bound: &mut Controller, rebinding: &mut Rebinding,
     net.send(Request::RememberController(bound.kept()));
 }
 
-/// What the sticks and the directional pad do, which no button can be given: for the page.
-pub fn always(bound: &Controller) -> [(&'static str, &'static str); 4] {
+/// What the sticks and the directional pad do, which no button can be given, and how a map is had: for the
+/// page.
+pub fn always(bound: &Controller, family: Family) -> Vec<(String, String)> {
     let (go, look) = if bound.swap {
         ("Right stick", "Left stick")
     } else {
         ("Left stick", "Right stick")
     };
-    [
+    let mut out = [
         (go, "Slide the camera across the table"),
         (look, "Turn and tilt the camera; in a list, scroll it"),
         ("D-pad", "Go to the next thing you can choose"),
         ("Free camera", "One stick moves you, the other looks about"),
     ]
+    .map(|(what, does)| (what.to_string(), does.to_string()))
+    .to_vec();
+    out.extend(map_words(bound, family));
+    out
+}
+
+/// How a controller zooms a map in its board, and by which button held, if one is.
+fn map_words(bound: &Controller, family: Family) -> Option<(String, String)> {
+    let label = |action| bound.button(action).map(|b| b.label(family));
+    let go = if bound.swap {
+        "right stick"
+    } else {
+        "left stick"
+    };
+    let mut does = vec![format!("the {go} moves it")];
+    if let (Some(out), Some(closer)) = (label(Action::Further), label(Action::Closer)) {
+        does.push(format!("{out} and {closer} zoom it"));
+    }
+    if let Some(at) = label(Action::LookAt) {
+        does.push(format!("{at} zooms into the place chosen"));
+    }
+    if let Some(whole) = label(Action::Home) {
+        let whole = whole.replace("Right stick", "the right stick");
+        let whole = whole.replace("Left stick", "the left stick");
+        does.push(format!("{whole} shows it whole"));
+    }
+    let does = format!("The map, not the camera: {}", does.join("; "));
+    Some((format!("{}, held", label(MAP)?), does))
 }
 
 #[cfg(test)]
@@ -1150,7 +1283,7 @@ mod tests {
                 .init_resource::<Heard>()
                 .add_systems(
                     PreUpdate,
-                    (read, hear, whose, rebind, point, act, follow_menu)
+                    (read, hear, whose, rebind, have_map, point, act, follow_menu)
                         .chain()
                         .after(InputSystems),
                 )
@@ -1627,5 +1760,118 @@ mod tests {
         held.change::<EscapeMenu>(|m| m.open_at(Page::Menu));
         held.frames(2);
         assert_eq!(asked(&held), []);
+    }
+
+    /// A controller over a map that can be drawn larger, seen from its usual place.
+    fn over_a_map() -> Held {
+        let mut held = Held::new();
+        held.app
+            .insert_resource(MapZoom::of(crate::map_zoom::Zooms {
+                map: Rect::from_center_size(Vec2::ZERO, Vec2::new(0.9, 0.45)),
+                ground: 0.02,
+                ..default()
+            }))
+            .add_message::<DoubleClicked>();
+        held.app.world_mut().spawn(OrbitCamera::default());
+        held
+    }
+
+    /// How the map is wanted.
+    fn map(held: &mut Held) -> crate::map_zoom::View {
+        held.change::<MapZoom>(|z| z.at_once());
+        held.get::<MapZoom>().now()
+    }
+
+    #[test]
+    fn with_its_button_held_the_sticks_and_triggers_have_the_map_and_not_the_camera() {
+        let mut held = over_a_map();
+        held.hold(PadButton::RightTrigger, 1.0);
+        held.frames(3);
+        assert!(held.get::<Steer>().closer > 0.9, "the camera's");
+        assert!(map(&mut held).is_whole());
+        held.hold(PadButton::LeftBumper, 1.0);
+        held.frames(20);
+        assert_eq!(*held.get::<Steer>(), Steer::default());
+        let larger = map(&mut held);
+        assert!(larger.scale > 1.3, "{larger:?}");
+        // To the right is to see more of what lies there.
+        held.hold(PadButton::RightTrigger, 0.0);
+        held.left(Vec2::X);
+        held.frames(10);
+        let moved = map(&mut held);
+        assert_eq!(moved.scale, larger.scale);
+        assert!(moved.shift.x < larger.shift.x && moved.shift.y == larger.shift.y);
+        // Let go of, the stick is the camera's again, and no panel was gone to.
+        held.hold(PadButton::LeftBumper, 0.0);
+        held.frames(2);
+        assert!(held.get::<Steer>().go.x > 0.9);
+        assert_eq!(map(&mut held), moved);
+        assert!(!asked(&held).contains(&Ask::Panel { next: false }));
+        // The stick that puts the camera back shows the whole map.
+        held.left(Vec2::ZERO);
+        held.hold(PadButton::LeftBumper, 1.0);
+        held.frames(2);
+        held.tap(PadButton::RightStick);
+        assert!(map(&mut held).is_whole());
+    }
+
+    #[test]
+    fn only_pressed_the_maps_button_goes_to_the_panel_before() {
+        let before = Ask::Panel { next: false };
+        let mut held = over_a_map();
+        held.hold(PadButton::LeftBumper, 1.0);
+        held.frames(3);
+        assert!(!asked(&held).contains(&before), "it may yet be held");
+        held.hold(PadButton::LeftBumper, 0.0);
+        held.frames(2);
+        assert_eq!(asked(&held).iter().filter(|a| **a == before).count(), 1);
+        // Held, and thought better of.
+        held.change::<Jump>(|j| j.let_go());
+        held.hold(PadButton::LeftBumper, 1.0);
+        held.frames(40);
+        held.hold(PadButton::LeftBumper, 0.0);
+        held.frames(2);
+        assert_eq!(asked(&held), []);
+        // Over a board that does not zoom it is at once, as ever.
+        held.app.insert_resource(MapZoom::default());
+        held.hold(PadButton::LeftBumper, 1.0);
+        held.frames(1);
+        assert_eq!(asked(&held), [before]);
+    }
+
+    #[test]
+    fn the_map_is_zoomed_into_the_place_chosen_and_the_camera_does_not_look_there() {
+        let mut held = over_a_map();
+        held.app.insert_resource(Hovering(Some("isles".into())));
+        held.hold(PadButton::LeftBumper, 1.0);
+        held.frames(2);
+        held.choose(Vec2::new(500.0, 300.0));
+        held.hold(PadButton::Y, 1.0);
+        held.frames(1);
+        let mut told = held
+            .app
+            .world_mut()
+            .resource_mut::<Messages<DoubleClicked>>();
+        let told: Vec<_> = told.drain().collect();
+        assert_eq!(told.len(), 1);
+        assert!(told[0].at == "isles" && told[0].map, "{told:?}");
+        assert!(!held.get::<Heard>().keys.contains(&KeyCode::KeyF));
+    }
+
+    #[test]
+    fn the_page_names_the_buttons_that_have_the_map() {
+        let mut bound = Controller::default();
+        let said = |bound: &Controller| always(bound, Family::Xbox).last().unwrap().clone();
+        let (button, does) = said(&bound);
+        assert_eq!(button, "LB, held");
+        assert!(
+            does.contains("the left stick moves it; LT and RT zoom it"),
+            "{does}"
+        );
+        bound.swap = true;
+        bound.bind(MAP, PadButton::View).unwrap();
+        let (button, does) = said(&bound);
+        assert_eq!(button, "View, held");
+        assert!(does.contains("the right stick moves it"), "{does}");
     }
 }
