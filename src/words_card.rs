@@ -39,12 +39,21 @@ pub struct Run {
     pub words: String,
 }
 
+/// One of a row of marks: a picture, or a dot of a paint.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Mark {
+    Picture(Handle<Image>),
+    Dot(Color),
+}
+
 /// What the card shows. A meaning or a note that is empty is not shown.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Words {
     pub heading: Vec<Run>,
     pub meaning: String,
     pub note: String,
+    /// Marks side by side under the heading, left to right: the order it brings.
+    pub order: Vec<Mark>,
     /// The point the card stands centred over, in the window's logical pixels, in place of
     /// beside the pointer: over the middle of what it is about, and clear of all that stands
     /// there. With a controller the pointer is on the middle of that, so a card beside the
@@ -97,13 +106,19 @@ const CARD_GAP: f32 = 8.0;
 const CARD_TALL: f32 = 120.0;
 /// How wide the dot of a color named in the heading is.
 const DOT: f32 = 10.0;
+/// How large a mark of its row is, and how far apart two are: eight of them in a line.
+const MARK: f32 = 28.0;
+const MARK_GAP: f32 = 5.0;
 
-/// The card, and its three parts.
+/// The card, and its parts.
 #[derive(Component)]
 pub struct WordsCard;
 
 #[derive(Component)]
 struct Heading;
+
+#[derive(Component)]
+struct Order;
 
 #[derive(Component)]
 struct Meaning;
@@ -143,6 +158,19 @@ fn spawn_card(mut commands: Commands, fonts: Option<Res<UiFonts>>) {
                     flex_wrap: FlexWrap::Wrap,
                     align_items: AlignItems::Center,
                     column_gap: px(4),
+                    ..default()
+                },
+                Pickable::IGNORE,
+            ),
+            (
+                Order,
+                Node {
+                    display: Display::None,
+                    flex_wrap: FlexWrap::Wrap,
+                    align_items: AlignItems::Center,
+                    column_gap: px(MARK_GAP),
+                    row_gap: px(MARK_GAP),
+                    margin: UiRect::vertical(px(3)),
                     ..default()
                 },
                 Pickable::IGNORE,
@@ -227,7 +255,15 @@ pub fn card_over(over: Vec2, window: Vec2, tall: f32) -> Vec2 {
     )
 }
 
-type TheCard = (With<WordsCard>, Without<Meaning>, Without<Note>);
+type TheCard = (
+    With<WordsCard>,
+    Without<Meaning>,
+    Without<Note>,
+    Without<Order>,
+);
+
+/// The row of marks.
+type TheOrder = (With<Order>, Without<Meaning>, Without<Note>);
 
 /// The lines under the heading.
 type Line = Or<(With<Meaning>, With<Note>)>;
@@ -243,7 +279,8 @@ fn show(
     mut card: Query<(&mut Node, &ComputedNode), TheCard>,
     headings: Query<Entity, With<Heading>>,
     mut lines: Query<LineParts, Line>,
-    mut headed: Local<Vec<Run>>,
+    mut orders: Query<(Entity, &mut Node), TheOrder>,
+    (mut headed, mut marked): (Local<Vec<Run>>, Local<Vec<Mark>>),
 ) {
     let Ok((mut node, laid)) = card.single_mut() else {
         return;
@@ -295,6 +332,44 @@ fn show(
                 ChildOf(piece),
             ));
         }
+    }
+    if *marked != said.order
+        && let Ok((order, mut row)) = orders.single_mut()
+    {
+        marked.clone_from(&said.order);
+        row.display = if marked.is_empty() {
+            Display::None
+        } else {
+            Display::Flex
+        };
+        commands
+            .entity(order)
+            .despawn_children()
+            .with_children(|row| {
+                let place = |size: f32| Node {
+                    width: px(size),
+                    height: px(size),
+                    margin: UiRect::all(px((MARK - size) / 2.0)),
+                    flex_shrink: 0.0,
+                    ..default()
+                };
+                for mark in marked.iter() {
+                    match mark {
+                        Mark::Picture(image) => {
+                            let image = ImageNode::new(image.clone());
+                            row.spawn((place(MARK), image, Pickable::IGNORE));
+                        }
+                        Mark::Dot(paint) => {
+                            let paint = BackgroundColor(*paint);
+                            let round = Node {
+                                border_radius: BorderRadius::MAX,
+                                ..place(MARK * 0.6)
+                            };
+                            row.spawn((round, paint, Pickable::IGNORE));
+                        }
+                    }
+                }
+            });
     }
     for (mut text, mut line, note) in &mut lines {
         let words = if note { &said.note } else { &said.meaning };
@@ -408,6 +483,25 @@ mod tests {
             .collect();
         words.sort();
         assert_eq!(words, ["Ember ·", "Leaps.", "blue drop"], "no empty line");
+        // The marks of an order side by side, and their row gone with them.
+        let marks = |app: &mut App| {
+            let mut q = app
+                .world_mut()
+                .query_filtered::<(&Node, Option<&Children>), With<Order>>();
+            let (node, marks) = q.single(app.world()).unwrap();
+            (node.display, marks.map_or(0, |c| c.len()))
+        };
+        assert_eq!(marks(&mut app), (Display::None, 0));
+        let said = |app: &mut App, order: Vec<Mark>| {
+            let mut said = app.world_mut().resource_mut::<Said>();
+            said.0.as_mut().unwrap().order = order;
+            app.update();
+        };
+        let order = vec![Mark::Picture(Handle::default()), Mark::Dot(Color::WHITE)];
+        said(&mut app, order);
+        assert_eq!(marks(&mut app), (Display::Flex, 2));
+        said(&mut app, Vec::new());
+        assert_eq!(marks(&mut app), (Display::None, 0));
         // Every node of it, the heading's pieces and dots too, leaves the pointer alone.
         let mut nodes = app.world_mut().query::<(&Node, Option<&Pickable>)>();
         assert!(

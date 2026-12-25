@@ -75,7 +75,8 @@ use crate::picks;
 use crate::play::{self, Outcome, Stage, Turn};
 use crate::sounds::Cue;
 use crate::spread;
-use crate::words_card::{Say, Saying, Words};
+use crate::status_board::card_sheet::Pips;
+use crate::words_card::{Mark, Say, Saying, Words};
 
 pub mod bar;
 pub mod plaque;
@@ -243,6 +244,17 @@ pub struct Slot {
     pub note: String,
     /// The paint of the color its choice names, a dot beside its words (`game_panel::offered`).
     pub paint: Option<Color>,
+    /// How many of its piece the seat has out, lost and left (`stocked`), a pip for each on it.
+    pub pips: Option<Pips>,
+    /// The seats in the order its choice has them play (`ordered`), for its card.
+    pub order: Vec<Emblem>,
+}
+
+/// A seat by its emblem: the picture's file, or, where the look has none, a dot of its paint.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Emblem {
+    pub picture: Option<String>,
+    pub paint: Color,
 }
 
 impl Slot {
@@ -354,6 +366,8 @@ pub fn shown(
                 cost: None,
                 note: String::new(),
                 paint: None,
+                pips: None,
+                order: Vec::new(),
             }
         };
         let Some(file) = &icon.picture else {
@@ -423,6 +437,8 @@ pub fn shown(
                     cost: None,
                     note: String::new(),
                     paint: None,
+                    pips: None,
+                    order: Vec::new(),
                 });
             }
         }
@@ -444,6 +460,8 @@ pub fn shown(
             cost: None,
             note: String::new(),
             paint: None,
+            pips: None,
+            order: Vec::new(),
         });
     }
     // Every action open that no icon stands for, even where a click on the board would make it
@@ -472,6 +490,8 @@ pub fn shown(
             cost: None,
             note: String::new(),
             paint: None,
+            pips: None,
+            order: Vec::new(),
         });
     }
     let sealed = |key: Key, press: Press, (label, hint): (String, String)| Slot {
@@ -487,6 +507,8 @@ pub fn shown(
         cost: None,
         note: String::new(),
         paint: None,
+        pips: None,
+        order: Vec::new(),
     };
     if let Some(turn) = turn.filter(|t| t.may_submit()) {
         // What the choice that ends the move does, where there is one (Done): in the game's
@@ -536,6 +558,8 @@ fn closed(
             cost: None,
             note: String::new(),
             paint: None,
+            pips: None,
+            order: Vec::new(),
         }
     };
     icon.actions.iter().filter(shut).map(slot).collect()
@@ -588,6 +612,8 @@ pub fn with_the_rest(
             cost: None,
             note: String::new(),
             paint: o.paint,
+            pips: None,
+            order: Vec::new(),
         });
     }
     let plain = |key: Key, label: &str, hint: &str, press: Press| Slot {
@@ -603,6 +629,8 @@ pub fn with_the_rest(
         cost: None,
         note: String::new(),
         paint: None,
+        pips: None,
+        order: Vec::new(),
     };
     if turn.is_some_and(|t| t.stage == Stage::Failed) {
         rest.push(plain(Key::Again, AGAIN, AGAIN_HINT, Press::Again));
@@ -671,6 +699,23 @@ pub fn priced(
     }
 }
 
+/// Gives each piece in the row of an icon's choices how many of it the seat has out, lost and
+/// left, by its id.
+pub fn stocked(shown: &mut Shown, pips: &dyn Fn(&str) -> Option<Pips>) {
+    for slot in &mut shown.row {
+        slot.pips = slot.piece.as_deref().and_then(pips);
+    }
+}
+
+/// Gives each choice of an order of play that order, by its value: the seats, first to last.
+pub fn ordered(shown: &mut Shown, order: &dyn Fn(&str) -> Vec<Emblem>) {
+    for slot in shown.slots.iter_mut().chain(shown.row.iter_mut()) {
+        if let Key::Choice(value) = &slot.key {
+            slot.order = order(value);
+        }
+    }
+}
+
 /// Each one once, in the order first met.
 fn distinct<'a, T: PartialEq + 'a>(all: impl Iterator<Item = &'a T>) -> Vec<&'a T> {
     let mut out: Vec<&T> = Vec::new();
@@ -736,6 +781,7 @@ struct SlotOf {
     press: Press,
     on: bool,
     aims: BTreeSet<String>,
+    order: Vec<Emblem>,
     /// The paint of the seat being played, in which it is rimmed.
     paint: Color,
 }
@@ -749,6 +795,7 @@ impl SlotOf {
             press: slot.press.clone(),
             on: slot.on,
             aims: slot.aims.clone(),
+            order: slot.order.clone(),
             paint,
         }
     }
@@ -911,6 +958,7 @@ fn read(
     appearances: Option<Res<Appearances>>,
     opened: Res<Opened>,
     (spread, coming): (Res<spread::Open>, Option<Res<crate::wheels::Coming>>),
+    library: Option<Res<crate::codex::Library>>,
     waits: Waits,
     mut now: ResMut<Now>,
 ) {
@@ -976,6 +1024,34 @@ fn read(
         };
         let cost_words = look.costs.as_ref().map(|c| c.words.as_str());
         priced(&mut shown, &cost, cost_words, &facts);
+        let whole = appearances.for_game(game);
+        let status = whole.and_then(|l| l.status.as_ref());
+        // As the seat's card counts them, which its book says how to.
+        let book = status
+            .and_then(|s| s.card.codex.as_ref())
+            .and_then(|file| library.as_ref()?.of(game, file));
+        stocked(&mut shown, &|piece| {
+            let live = position.view_piece(seat.seat, &look.facts.as_ref()?.view, piece)?;
+            Pips::of(book?, live)
+        });
+        ordered(&mut shown, &|value| {
+            let Some(wheels) = whole
+                .and_then(|l| l.wheels.as_ref())
+                .filter(|w| w.choices.contains_key(value))
+            else {
+                return Vec::new();
+            };
+            let seats = position.view_seats(&wheels.order, value);
+            let seats = seats
+                .iter()
+                .filter_map(|n| table.info.seats.iter().find(|s| s.seat == *n));
+            seats
+                .map(|s| Emblem {
+                    picture: status.and_then(|l| l.emblems.get(&s.color)).cloned(),
+                    paint: appearances.seat_paint(game, &s.color, s.seat),
+                })
+                .collect()
+        });
         // A piece given up is chosen by a click on it, not on the panel, and so is one the look
         // says is.
         let on_board: Vec<Gesture> = turn
@@ -1293,6 +1369,7 @@ type PanelPart = Or<(
 fn explain(
     slots: Query<(&SlotOf, &Hovered, &ComputedNode, &UiGlobalTransform)>,
     parts: Query<(&ComputedNode, &UiGlobalTransform), PanelPart>,
+    (server, mut pictures): (Option<Res<AssetServer>>, ResMut<Pictures>),
     mut saying: ResMut<Saying>,
 ) {
     let Some((of, _, node, at)) = slots.iter().find(|(_, h, ..)| h.get()) else {
@@ -1308,6 +1385,14 @@ fn explain(
     saying.0 = Some(Words {
         note: of.note.clone(),
         over: top.map(|top| Vec2::new(at.translation.x, top) * scale),
+        order: of
+            .order
+            .iter()
+            .map(|e| match &e.picture {
+                Some(file) => Mark::Picture(pictures.get(server.as_deref(), file)),
+                None => Mark::Dot(e.paint),
+            })
+            .collect(),
         ..Words::plain(of.label.clone(), of.hint.clone())
     });
 }
@@ -2188,6 +2273,112 @@ mod tests {
             .find(|(_, s)| s.label == label)
             .map(|(e, _)| e)
             .unwrap_or_else(|| panic!("no tile {label}"))
+    }
+
+    /// Each piece in the row an icon opens has how many of it the seat has out, lost and left, as
+    /// the seat's card counts them; the tiles of the bar itself have none.
+    #[test]
+    fn the_pieces_an_icon_offers_say_how_many_are_out_and_left() {
+        let look = format!(
+            "{PANEL}{BAR}[action_panel.facts]\nview = \"units\"\nwords = []\n\
+             [status.card]\ncodex = \"book.json\"\n"
+        );
+        let mut app = panel_app(&look);
+        let book = serde_json::json!({"facts": [
+            {"key": "pool", "of": "total", "is": "stock"},
+            {"key": "held", "is": "lost"},
+        ]});
+        let mut library = crate::codex::Library::default();
+        library.shelve("g", "book.json", serde_json::from_value(book).unwrap());
+        app.insert_resource(library);
+        let mut watching = app.world_mut().resource_mut::<WatchStatus>();
+        let state = &mut watching.table.as_mut().unwrap().state.state;
+        state.ext = serde_json::json!({"view": {"seats": {"1": {"units": [
+            {"id": "imp", "total": 6, "pool": 3, "held": 1},
+            {"id": "worker", "total": 6, "pool": 2},
+        ]}}}});
+        app.update();
+        app.world_mut().resource_mut::<Opened>().icon = Some(1);
+        app.update();
+        let pips = |app: &mut App, row: bool| -> Vec<(Key, Option<Pips>)> {
+            let tiles = bar_tiles(app, row);
+            let mut on = app.world_mut().query::<(Entity, &bar::PipsOn)>();
+            let on: Vec<_> = on.iter(app.world()).map(|(e, p)| (e, p.0)).collect();
+            let world = app.world();
+            let tile_of = |plate: Entity| {
+                let foot = world.get::<ChildOf>(plate).unwrap().parent();
+                world.get::<ChildOf>(foot).unwrap().parent()
+            };
+            tiles
+                .into_iter()
+                .map(|(e, key, _)| {
+                    let pips = on.iter().find(|(p, _)| tile_of(*p) == e);
+                    (key, pips.map(|(_, p)| *p))
+                })
+                .collect()
+        };
+        let imp = Pips {
+            out: 2,
+            lost: 1,
+            left: 3,
+        };
+        assert_eq!(
+            pips(&mut app, true),
+            [
+                (Key::Choice("call-imp".into()), Some(imp)),
+                (Key::Choice("call-ogre".into()), None),
+            ],
+            "none for a piece the position does not count"
+        );
+        assert!(pips(&mut app, false).iter().all(|(_, p)| p.is_none()));
+        // One more called up: the tile says so.
+        let mut watching = app.world_mut().resource_mut::<WatchStatus>();
+        let state = &mut watching.table.as_mut().unwrap().state.state;
+        state.ext["view"]["seats"]["1"]["units"][0]["pool"] = 2.into();
+        app.update();
+        let imp = Pips {
+            out: 3,
+            lost: 1,
+            left: 2,
+        };
+        assert_eq!(pips(&mut app, true)[0].1, Some(imp));
+    }
+
+    /// The card of a choice of the order of play has the seats in that order, by their emblems:
+    /// a dot of its paint for a seat whose emblem the look does not draw.
+    #[test]
+    fn a_choice_of_the_order_of_play_shows_the_seats_in_that_order() {
+        let look = format!(
+            "{PANEL}{BAR}[status.emblems]\nn = \"north.png\"\n\
+             [wheels]\norder = \"order\"\nradius = 0.01\n\
+             [wheels.choices.pass]\nbase = \"wheel\"\n"
+        );
+        let mut app = panel_app(&look);
+        let mut watching = app.world_mut().resource_mut::<WatchStatus>();
+        let state = &mut watching.table.as_mut().unwrap().state.state;
+        state.ext = serde_json::json!({"view": {"order": {"pass": [2, 1]}}});
+        app.update();
+        let now = app.world().resource::<Now>().0.clone().unwrap();
+        let ordered: Vec<_> = (now.shown.slots.iter())
+            .filter(|s| !s.order.is_empty())
+            .collect();
+        assert_eq!(ordered.len(), 1);
+        assert_eq!(ordered[0].key, Key::Choice("pass".into()));
+        let pictures: Vec<_> = ordered[0].order.iter().map(|e| e.picture.clone()).collect();
+        assert_eq!(pictures, [None, Some("north.png".into())]);
+        let tile = bar_tiles(&mut app, false)
+            .into_iter()
+            .find(|(_, key, _)| *key == Key::Choice("pass".into()))
+            .unwrap()
+            .0;
+        app.world_mut().entity_mut(tile).insert(Hovered(true));
+        bevy::ecs::system::RunSystemOnce::run_system_once(app.world_mut(), explain).unwrap();
+        let said = app.world().resource::<Saying>().0.clone().unwrap();
+        assert!(
+            matches!(said.order[..], [Mark::Dot(_), Mark::Picture(_)]),
+            "{:?}",
+            said.order
+        );
     }
 
     /// What an icon's words are about is among the panel's other choices: the card of them goes
