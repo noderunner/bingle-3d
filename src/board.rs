@@ -51,6 +51,7 @@ use crate::action_panel::PanelAim;
 use crate::appearance::{
     self, Appearance, Appearances, AreasLook, CardFrame, Mark, PieceLook, PlayOn, Stands,
 };
+use crate::area_view;
 use crate::areas::{self, Canvas};
 use crate::assets;
 use crate::badges;
@@ -6446,6 +6447,16 @@ fn build_board(
             MeshMaterial3d(wood.clone()),
             ChildOf(off_map),
         ));
+    }
+    if let Some(areas) = pictured {
+        let canvas = Canvas::of(areas);
+        let on_table = |(id, area): (&String, &appearance::AreaLook)| {
+            let outline = area.outline.iter().map(|p| canvas.outline(p)).collect();
+            (id.clone(), outline)
+        };
+        commands
+            .entity(root)
+            .insert(area_view::Outlines(areas.at.iter().map(on_table).collect()));
     }
     // The map may be drawn larger in its hollow, where nothing goes from what is beside it to a
     // place on it, or stands on the wood: that has one size, whatever the map's is.
@@ -13385,6 +13396,7 @@ wood = "contrast"
                 left: true,
                 carrying: true,
                 beside: None,
+                pointed: Default::default(),
             });
             let under = Vec3::new(0.01, SURFACE, 0.02);
             app.world_mut().resource_mut::<PointerOnBoard>().0 = Some((under, under + Vec3::Y));
@@ -13568,6 +13580,7 @@ wood = "contrast"
                             left: true,
                             carrying: true,
                             beside: None,
+                            pointed: Default::default(),
                         });
                         let under = Vec3::new(0.01, SURFACE, 0.02);
                         app.world_mut().resource_mut::<PointerOnBoard>().0 =
@@ -13816,6 +13829,7 @@ wood = "contrast"
                             left: true,
                             carrying: true,
                             beside: None,
+                            pointed: Default::default(),
                         });
                         let under = Vec3::new(0.01, SURFACE, 0.02);
                         app.world_mut().resource_mut::<PointerOnBoard>().0 =
@@ -15574,6 +15588,7 @@ wood = "contrast"
                 left: true,
                 carrying: true,
                 beside: None,
+                pointed: Default::default(),
             });
             app.update();
             let held = |app: &mut App| {
@@ -16443,6 +16458,7 @@ wood = "contrast"
                     entity: held,
                     takes: Takes::InHand,
                 }),
+                pointed: Default::default(),
             });
             let under = Vec3::new(0.01, SURFACE, 0.02);
             app.world_mut().resource_mut::<PointerOnBoard>().0 = Some((under, under + Vec3::Y));
@@ -21153,12 +21169,12 @@ tint = [0.7, 0.6, 0.4]
             // A click there (a press and a release on what the pointer is over) is the
             // position's gesture, whichever of an area's polygons it lands on, far from where
             // its pieces stand.
-            let nowhere = Location {
+            let pointed = |at: Vec2| Location {
                 target: bevy::camera::NormalizedRenderTarget::None {
                     width: 1,
                     height: 1,
                 },
-                position: Vec2::ZERO,
+                position: at * 1000.0,
             };
             let click = |app: &mut App, at: Vec2| {
                 let options = ["hook", "isles", "shoal"]
@@ -21179,7 +21195,7 @@ tint = [0.7, 0.6, 0.4]
                 app.world_mut().resource_mut::<Hovering>().0 = Some(id.clone());
                 app.world_mut().trigger(PointerPress {
                     entity: *entity,
-                    pointer: Pointer::new(PointerId::Mouse, nowhere.clone()),
+                    pointer: Pointer::new(PointerId::Mouse, pointed(at)),
                     button: PointerButton::Primary,
                     hit: HitData::new(Entity::PLACEHOLDER, 0.0, None, None),
                     count: 1,
@@ -21187,7 +21203,7 @@ tint = [0.7, 0.6, 0.4]
                 app.update();
                 app.world_mut().write_message(PointerInput::new(
                     PointerId::Mouse,
-                    nowhere.clone(),
+                    pointed(at),
                     PointerAction::Release(PointerButton::Primary),
                 ));
                 app.update();
@@ -21199,6 +21215,77 @@ tint = [0.7, 0.6, 0.4]
             assert_eq!(click(&mut app, on_map(7.5, 4.5)), ["to isles"]);
             assert_eq!(click(&mut app, on_map(5.5, 0.5)), ["to isles"]);
             assert_eq!(click(&mut app, spare), ["to shoal"]);
+        }
+
+        /// A double-click on an area of a map sends the camera to it, to the part of it that was
+        /// clicked, and the same again back to the board as it is framed; with Ctrl it is the map that
+        /// goes there, and the camera stays.
+        #[test]
+        fn a_double_click_looks_closer_at_an_area_and_with_ctrl_the_map_is_zoomed_into_it() {
+            use crate::area_view::{AreaViewPlugin, DoubleClicked};
+            use crate::camera::{Framed, Glide, OrbitCamera};
+            use crate::map_zoom::MapZoom;
+            let mut app = with_map_look();
+            app.add_plugins((AreaViewPlugin, map_zoom::MapZoomPlugin))
+                .init_resource::<ButtonInput<KeyCode>>()
+                .init_resource::<ButtonInput<MouseButton>>()
+                .init_resource::<bevy::input::mouse::AccumulatedMouseScroll>()
+                .init_resource::<bevy::picking::hover::HoverMap>()
+                .init_resource::<Glide>()
+                .init_resource::<Framed>();
+            app.world_mut()
+                .spawn((Window::default(), bevy::window::PrimaryWindow));
+            let camera = app.world_mut().spawn(OrbitCamera::default()).id();
+            app.world_mut().resource_mut::<WatchStatus>().table =
+                Some(map_table(&["hook", "isles"], &[]));
+            app.update();
+            app.update();
+            let twice = |app: &mut App, at: Vec2| {
+                app.world_mut().write_message(DoubleClicked {
+                    at: "isles".into(),
+                    hit: Some(Vec3::new(at.x, SURFACE, at.y)),
+                });
+                app.update();
+                *app.world().resource::<Glide>()
+            };
+            // The near one of the two, and not the stand of its pieces on the other.
+            let there = twice(&mut app, on_map(7.5, 4.5));
+            let to = there.to.expect("on its way");
+            assert!(there.asked && !there.home);
+            assert!(to.focus.xz().distance(on_map(7.0, 4.0)) < 1e-5, "{to:?}");
+            assert!(to.radius < OrbitCamera::default().radius);
+            // The other, from there.
+            let other = twice(&mut app, on_map(5.5, 0.5)).to.unwrap();
+            assert!(other.focus.xz().distance(on_map(6.5, 1.0)) < 1e-5);
+            // Once there, back to the whole board.
+            *app.world_mut().get_mut::<OrbitCamera>(camera).unwrap() = other;
+            app.insert_resource(Glide::default());
+            app.world_mut().resource_mut::<Framed>().board = Some(BoardBuilt {
+                size: Vec2::splat(0.9),
+                middle: Vec2::ZERO,
+                extent: None,
+            });
+            let back = twice(&mut app, on_map(5.5, 0.5));
+            assert!(back.home && back.asked);
+            assert_eq!(back.to.unwrap().focus.xz(), Vec2::ZERO);
+
+            // With Ctrl the map goes there.
+            app.insert_resource(Glide::default());
+            *app.world_mut().get_mut::<OrbitCamera>(camera).unwrap() = OrbitCamera::default();
+            app.world_mut()
+                .resource_mut::<ButtonInput<KeyCode>>()
+                .press(KeyCode::ControlLeft);
+            let still = twice(&mut app, on_map(7.5, 4.5));
+            assert_eq!(still, Glide::default(), "the camera stays");
+            assert_eq!(
+                *app.world().get::<OrbitCamera>(camera).unwrap(),
+                OrbitCamera::default()
+            );
+            app.world_mut().resource_mut::<MapZoom>().at_once();
+            let view = app.world().resource::<MapZoom>().now();
+            assert!(view.scale > 1.5, "{view:?}");
+            let (window, _) = app.world().resource::<MapZoom>().window().unwrap();
+            assert!(view.seen(window).contains(on_map(7.0, 4.0)));
         }
 
         /// A made-up game whose pieces stand side by side at a position, chessmen of the

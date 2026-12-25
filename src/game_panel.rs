@@ -1403,8 +1403,11 @@ fn selection_words(info: &GameInfo, position: &Position, s: &LegalSelection) -> 
     };
     let last_word = |w: &str| w.split_whitespace().last().map(str::to_lowercase);
     // An id the game names no piece by, that the head already says in words, is not said
-    // again ("Second Wind", not "Second Wind: second-wind").
-    let said = |id: &str| capitalised(id).to_lowercase() == head.to_lowercase();
+    // again ("Second Wind", not "Second Wind: second-wind"): the head is those words, or those of
+    // the choice of the action with that very id (`play-second-wind`).
+    let chosen = format!("{}-{}", s.action, s.piece.as_deref().unwrap_or_default());
+    let by_name = s.gestures.iter().any(|g| g.value == chosen) && labelled(&chosen).is_some();
+    let said = |id: &str| by_name || capitalised(id).to_lowercase() == head.to_lowercase();
     let piece = s
         .piece
         .as_deref()
@@ -1673,7 +1676,8 @@ mod tests {
                 {"id": "raid", "type": "ruleset", "label": "Raid",
                  "impulse": "Choose a vale to raid."},
                 {"id": "vs-red", "type": "ruleset", "label": "The Red"},
-                {"id": "learn-second-wind", "type": "ruleset", "label": "Second Wind"}
+                {"id": "learn-second-wind", "type": "ruleset", "label": "Second Wind"},
+                {"id": "learn-wind-2", "type": "ruleset", "label": "The Later Wind"}
             ],
             "pieces": [
                 {"type": "soldier", "label": "Foot Soldier"},
@@ -1772,6 +1776,15 @@ mod tests {
             vec![g("action", "learn-second-wind")],
         );
         assert_eq!(said(&learned), "Second Wind");
+        // Nor where the label says it in words of its own.
+        let raided = sel(
+            "learn",
+            Some("wind-2"),
+            None,
+            Some("north-vale"),
+            vec![g("action", "learn-wind-2"), g("pos", "north-vale")],
+        );
+        assert_eq!(said(&raided), "The Later Wind: North Vale");
         // A choice the view labels.
         let viewed = Position {
             ext: serde_json::json!({"view": {"labels": {"team-2": "Ann and Bo"}}}),

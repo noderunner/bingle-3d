@@ -33,6 +33,7 @@ use super::{
     INK, Making, OnBoard, PAGE_PAD, PLAIN_EDGE, PLAIN_PLAQUE, PageOf, QUIET, Tab, Tabs, tabs,
 };
 use crate::appearance::{Appearance, Face};
+use crate::banners::nouns;
 use crate::browser::{Action, colors};
 use crate::chat::{self, cut};
 use crate::fonts::UiFonts;
@@ -51,6 +52,8 @@ pub const ROW_PRESS: f32 = 22.0;
 /// each of the others' at a table of up to seven where each played once, which leaves the list
 /// under it room for its rows at a window 720 pixels tall.
 const ROW_LONGEST: usize = 160;
+/// And of a row whose move opened a part of the game's log, what happened in it on lines of its own.
+const PARTED_LONGEST: usize = 340;
 const SINCE_LONGEST: usize = 110;
 pub(super) const SINCE_MOST: usize = 6;
 
@@ -303,12 +306,47 @@ pub(super) fn spawn(
 /// What a row says: what its move did in the game's words, where the server told them, else
 /// its notation.
 pub(crate) fn row_words(m: &MoveRecord, told: &[&str]) -> Words {
-    let all = if told.is_empty() {
-        m.words()
+    if told.is_empty() {
+        told_words(&[&m.words()], ROW_LONGEST)
     } else {
-        told.join(" ")
+        told_words(told, ROW_LONGEST)
+    }
+}
+
+/// What a move did, in the lines the game told it in, whole and no longer than `longest`. The
+/// lines run on after one another; but where a part of the log was opened in them (a heading,
+/// `nouns::is_heading`), as the dice each player rolls at a round's end are, it and what happened
+/// under it have lines of their own, and there is room for more of them.
+fn told_words(told: &[&str], longest: usize) -> Words {
+    let opens = told.iter().position(|l| nouns::is_heading(l));
+    let (first, parts) = told.split_at(opens.unwrap_or(told.len()));
+    let first = first.join(" ");
+    let whole: Vec<String> = std::iter::once(first.as_str())
+        .chain(parts.iter().copied())
+        .map(|l| cut(l, usize::MAX))
+        .filter(|l| !l.is_empty())
+        .collect();
+    let mut room = if parts.is_empty() {
+        longest
+    } else {
+        PARTED_LONGEST
     };
-    Words::of(cut(&all, usize::MAX), cut(&all, ROW_LONGEST))
+    let mut short = Vec::new();
+    for line in &whole {
+        let long = line.chars().count();
+        if long > room {
+            // Too little of a line to say anything is not begun.
+            if room > 24 || short.is_empty() {
+                short.push(cut(line, room));
+            } else {
+                short.push("\u{2026}".into());
+            }
+            break;
+        }
+        room -= long;
+        short.push(line.clone());
+    }
+    Words::of(whole.join("\n"), short.join("\n"))
 }
 
 /// A small button at the end of a row, or of a line of the head.
@@ -778,11 +816,13 @@ pub(super) fn head_of(spot: Entity, table: &Table) -> Head {
 /// log keeps them, else its notation, as its row would (`row_words`).
 fn since_words(ext: &serde_json::Value, moves: &[MoveRecord], index: usize) -> Words {
     let told = crate::moves::told_by(ext, moves, index);
-    let all = match moves.get(index) {
-        Some(m) if told.is_empty() => m.words(),
-        _ => told.join(" "),
-    };
-    Words::of(cut(&all, usize::MAX), cut(&all, SINCE_LONGEST))
+    match moves.get(index) {
+        Some(m) if told.is_empty() => told_words(&[&m.words()], SINCE_LONGEST),
+        _ => {
+            let told: Vec<&str> = told.iter().map(String::as_str).collect();
+            told_words(&told, SINCE_LONGEST)
+        }
+    }
 }
 
 /// The heading of *Since your move*: how many of the moves since the player's it tells, of how

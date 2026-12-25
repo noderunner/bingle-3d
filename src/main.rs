@@ -12,6 +12,7 @@ mod alike;
 mod ambience;
 mod appearance;
 mod arcs;
+mod area_view;
 mod areas;
 mod assets;
 mod aura;
@@ -426,7 +427,7 @@ fn main() -> AppExit {
             (scene::ScenePlugin, sitters::SittersPlugin),
             (
                 camera::OrbitCameraPlugin,
-                aim::AimPlugin,
+                (aim::AimPlugin, area_view::AreaViewPlugin),
                 follow::FollowPlugin,
             ),
             hud::HudPlugin,

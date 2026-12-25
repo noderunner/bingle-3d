@@ -75,7 +75,8 @@ cargo clippy --all-targets -- -D warnings   # as CI runs it
 Right-drag (or the arrow keys) orbits the camera, middle-drag or Shift with right-drag (or W, A,
 S, D) pans it across the table, and the wheel zooms (or scrolls the panel, over it). On a game
 played on a map, Ctrl with the wheel zooms the map itself within the board, about the place under the
-pointer, and Ctrl with a middle-drag moves it; the camera stays where it is. C (or
+pointer, and Ctrl with a middle-drag moves it; the camera stays where it is. A double-click on an area of
+a map brings the camera to it, and with Ctrl zooms the map into it instead; the same again goes back. C (or
 *Coordinates* in the escape menu's *Game Options*) shows the board's coordinates, engraved along
 its edges. F5 connects again. G flies a free camera anywhere about the place (W, A, S, D, Q and E
 move it, Shift faster, right-drag looks), and G or Esc goes back to the table. Every key and

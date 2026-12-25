@@ -30,7 +30,8 @@
 //! [`HOME_MOST`] at the latest, or, where the player confirms each turn, when they have confirmed
 //! it. Not when they are asked something in
 //! another seat's turn (`banners::turn_of`): what they are asked about is where the camera is. The
-//! player's hand on the camera meanwhile leaves it where they put it.
+//! player's hand on the camera meanwhile leaves it where they put it, and so does a double-click that sends
+//! it to an area (`area_view.rs`).
 //!
 //! **A piece that rises out of a sea** (`sea.rs`) is a scene to be seen, whoever called it up: the
 //! camera goes low for it, so that the piece stands against the storm
@@ -56,6 +57,7 @@ use bevy::window::PrimaryWindow;
 
 use crate::aim::StartAim;
 use crate::appearance::{Appearances, BattleLook, SlatesLook, TrackLook};
+use crate::banners::BannersOn;
 use crate::board::BoardBuilt;
 use crate::board::Places;
 use crate::camera::{Closest, Floor, Framed, Glide, OrbitCamera, Reach, Room, StartView};
@@ -155,6 +157,13 @@ impl Homeward {
         self.waited = Some(HOME_LEAST - VISIT);
         self.rests = None;
         self.visits = true;
+    }
+
+    /// The player has sent the camera somewhere themselves (`Glide::asked`): it is theirs.
+    pub fn taken(&mut self) {
+        self.waited = None;
+        self.rests = None;
+        self.visits = false;
     }
 
     /// The camera has been sent on from there to what another seat did.
@@ -356,9 +365,29 @@ struct Where<'w, 's> {
 /// The nearest the camera comes to a track, in metres: as near as it may come to anything, a
 /// track is small, and the banners over the table's top would hide its far end.
 const TRACK_LEAST: f32 = 0.3;
-/// How much further a single position is seen from where dice are thrown on it (`stages.rs`): they
-/// lie in front of what stands there, which else is under what stands along the window's bottom.
-const DICE_ROOM: f32 = 1.75;
+/// How much further a single position is seen from where dice are thrown on it (`stages.rs`), which
+/// lie in front of what stands there and else are under what stands along the window's bottom, or
+/// where a banner tells what happens there, which else covers most of it.
+const ONE_ROOM: f32 = 1.75;
+
+/// How much lower in the window what a stage is about is seen, as a share of the window's height, and
+/// how much further several positions are seen from: the banner of the phase it is told on stands at
+/// the window's top, and grows with every stage.
+const UNDER_BANNER: f32 = 0.16;
+const BANNER_ROOM: f32 = 1.2;
+
+/// A camera that sees what `to` looks at so much lower in the window (a share of its height): it looks
+/// at a place beyond it.
+fn lower(to: OrbitCamera, share: f32) -> OrbitCamera {
+    let t = 2.0 * share * (PerspectiveProjection::default().fov / 2.0).tan();
+    let (sin, cos) = to.pitch.sin_cos();
+    let beyond = to.radius * (t / (sin + t * cos)).min(0.5);
+    let away = -Vec3::new(to.yaw.sin(), 0.0, to.yaw.cos());
+    OrbitCamera {
+        focus: to.focus + away * beyond,
+        ..to
+    }
+}
 
 /// How wide round each place found the camera keeps in view, against the distance between
 /// neighbouring positions (`aim.rs`'s, for a position).
@@ -566,7 +595,11 @@ fn follow(
     (mut seen, mut homeward): (Local<Option<Seen>>, Local<Homeward>),
     (time, paced, waits): (Res<Time>, Option<Res<Paced>>, crate::moment::Waits),
     cameras: Query<&OrbitCamera>,
-    (attends, scenes): (Res<Attends>, Query<&crate::sea::Rising>),
+    (attends, scenes, banners): (
+        Res<Attends>,
+        Query<&crate::sea::Rising>,
+        Option<Res<BannersOn>>,
+    ),
     mut zoom: Option<ResMut<MapZoom>>,
 ) {
     let Some(table) = watch.table.as_ref() else {
@@ -590,6 +623,9 @@ fn follow(
     let own_turn = one_seat
         && crate::banners::turn_of(table, banner)
             .is_some_and(|t| table.yours().is_some_and(|s| s.seat == t.seat));
+    if glide.asked {
+        homeward.taken();
+    }
     let goes_home = homeward.step(
         time.delta_secs(),
         Sight {
@@ -742,8 +778,17 @@ fn follow(
                         let least = if aim == Aim::Track { TRACK_LEAST } else { 0.0 };
                         let closest = places.closest.0.max(least);
                         let mut to = framing(&found, now, closest, places.reach.0);
-                        if table.staged().is_some_and(|s| s.throws()) && found.len() == 1 {
-                            to.radius = (to.radius * DICE_ROOM).min(places.reach.0);
+                        if let Some(staged) = table.staged() {
+                            let told = banners.as_ref().is_none_or(|on| on.0);
+                            to.radius *= match found.len() {
+                                1 if told || staged.throws() => ONE_ROOM,
+                                _ if told => BANNER_ROOM,
+                                _ => 1.0,
+                            };
+                            to.radius = to.radius.min(places.reach.0);
+                            if told {
+                                to = lower(to, UNDER_BANNER);
+                            }
                         }
                         debug!("seen from {:.3} m, {closest:.3} at the nearest", to.radius);
                         glide.to(to);
@@ -789,6 +834,29 @@ mod tests {
         // Half as tall, half as far: as much of the window either way.
         assert!((closest(0.03) - 2.0 * closest(0.015)).abs() < 1e-6);
         assert_eq!(closest(0.001), CLOSE_LEAST);
+    }
+
+    #[test]
+    fn what_is_seen_lower_in_the_window_is_as_far_under_its_middle_as_was_asked() {
+        let fov = PerspectiveProjection::default().fov;
+        for (yaw, pitch) in [(0.0, 0.85), (2.0, 1.2), (4.0, 0.7)] {
+            let to = OrbitCamera {
+                focus: Vec3::new(0.1, 0.0, -0.2),
+                yaw,
+                pitch,
+                ..default()
+            };
+            let seen = lower(to, 0.13).transform().to_matrix().inverse();
+            let at = seen.transform_point3(to.focus);
+            let down = -at.y / (-at.z * (fov / 2.0).tan()) / 2.0;
+            assert!((down - 0.13).abs() < 1e-4 && at.x.abs() < 1e-5, "{at:?}");
+        }
+        // One that looks nearly level is not sent off over the table's edge.
+        let level = OrbitCamera {
+            pitch: OrbitCamera::MIN_PITCH,
+            ..default()
+        };
+        assert!(lower(level, 0.13).focus.length() <= level.radius * 0.5 + 1e-5);
     }
 
     const BOARD: [&str; 4] = ["north", "south", "east", "west"];
@@ -942,7 +1010,8 @@ mod tests {
                 glide_of(&app),
                 Glide {
                     to: Some(stands),
-                    home: framed
+                    home: framed,
+                    asked: false,
                 }
             );
         }
@@ -1275,5 +1344,10 @@ mod tests {
         assert!(!h.step(0.1, at(0.0)) && h.waits());
         assert!(!h.step(0.1, at(0.2)) && !h.waits(), "turned by hand");
         assert!(!h.step(9.0, at(0.2)));
+        // Nor from an area they sent it to, wherever it went from.
+        let mut h = Homeward::default();
+        h.visit();
+        h.taken();
+        assert!(!h.waits() && !h.step(9.0, at(0.2)));
     }
 }

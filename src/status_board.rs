@@ -4482,6 +4482,25 @@ mod tests {
         assert!(words.short.ends_with('\u{2026}'), "{}", words.short);
         assert_eq!(words.whole.as_deref(), Some(long.trim()));
         assert_eq!(row_words(&m("call", "king"), &["Short."]).whole, None);
+        // What happened under a heading of the log is told line by line, and more of it.
+        let told = [
+            "Red ends the day.",
+            "All rest.",
+            "— Dusk —",
+            "Red rolls 3: the bridge falls.",
+            "Blue rolls 5: nothing.",
+        ];
+        let words = row_words(&m("call", "king"), &told);
+        assert_eq!(
+            words.short,
+            "Red ends the day. All rest.\n— Dusk —\nRed rolls 3: the bridge falls.\nBlue rolls 5: nothing."
+        );
+        assert_eq!(words.whole, None);
+        let mut many = told.to_vec();
+        many.extend(["Green rolls 1: the mill in the wood burns down."; 8]);
+        let words = row_words(&m("call", "king"), &many);
+        assert!(words.short.ends_with('\u{2026}') && words.short.lines().count() > 7);
+        assert_eq!(words.whole.unwrap().lines().count(), 12);
         let look = |awakens: &str| {
             looks(&format!(
                 "games = [\"g\"]\n[pieces.king]\nmodel = \"m.glb\"\nrises = [\"call\"]\n{awakens}"

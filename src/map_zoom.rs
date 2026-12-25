@@ -4,7 +4,7 @@
 //!
 //! For any board that is a picture with areas (`areas.rs`), whose root the board marks [`Zooms`]. With the
 //! mouse, Ctrl and the wheel zoom about the place pointed at, and Ctrl with the middle button held moves
-//! the map with the pointer ([`mouse`]). In a headset, both grips held: the hands drawn apart or put
+//! the map with the pointer ([`mouse`]); Ctrl and a double-click zoom into an area (`area_view.rs`). In a headset, both grips held: the hands drawn apart or put
 //! together zoom, and one of them moved while the other keeps still moves the map (`map_zoom/hands.rs`,
 //! read by `vr.rs`).
 //!
@@ -167,6 +167,21 @@ impl MapZoom {
     pub fn zoom(&mut self, by: f32, about: Vec2) {
         if let Some(map) = self.map.as_ref().filter(|_| !self.scene).map(|m| m.map) {
             self.put(self.wanted().zoomed(by, about, map));
+        }
+    }
+
+    /// Drawn so large that this part of the map (in its own metres) fills what the camera has `seen` of the
+    /// window, or all of the window; whole again where it is so already.
+    pub fn zoom_to_part(&mut self, part: Rect, seen: Option<Rect>) {
+        let Some(map) = self.map.as_ref().filter(|_| !self.scene).map(|m| m.map) else {
+            return;
+        };
+        let to = View::filled(part, seen.unwrap_or(map), map);
+        if self.wanted().is_near(to) {
+            self.whole();
+        } else {
+            self.put(to);
+            self.pace = BY_ITSELF;
         }
     }
 
@@ -905,6 +920,35 @@ mod tests {
         let theirs = zoom.goal();
         zoom.back();
         assert_eq!(zoom.goal(), theirs);
+    }
+
+    #[test]
+    fn it_is_zoomed_into_a_part_and_the_same_again_has_it_whole() {
+        let mut zoom = MapZoom::of(Zooms {
+            map: MAP,
+            ground: GROUND,
+        });
+        let part = Rect::from_center_size(Vec2::new(0.1, 0.05), Vec2::splat(0.08));
+        zoom.zoom_to_part(part, None);
+        let into = zoom.goal();
+        assert!(into.scale > 2.0 && into.seen(MAP).contains(part.center()));
+        assert!(
+            !zoom.now().is_near(into),
+            "it goes there by itself, seen on its way"
+        );
+        // Another part from there, the same as from the whole map.
+        let other = Rect::from_center_size(Vec2::new(-0.2, 0.0), Vec2::splat(0.1));
+        zoom.zoom_to_part(other, None);
+        assert_ne!(zoom.goal(), into);
+        zoom.zoom_to_part(part, None);
+        assert_eq!(zoom.goal(), into);
+        zoom.zoom_to_part(part, None);
+        assert!(zoom.goal().is_whole());
+        // Not while a scene has the map.
+        zoom.scene = true;
+        zoom.zoom_to_part(part, None);
+        zoom.scene = false;
+        assert!(zoom.goal().is_whole());
     }
 
     #[test]

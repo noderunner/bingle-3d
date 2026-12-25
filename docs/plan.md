@@ -4062,6 +4062,13 @@ codex how many of a kind of piece are left.
   the dice are thrown there with their pips, and its lines are added to the banner of the heading they
   are under. The next move waits until the last has been; a click shows it all; where turns are
   confirmed, each heading's banner has its button once all of it is told.
+  Where several seats throw for the same places, one stage each, **the dice lie together in one row**
+  (`Staged::row`), each in its seat's paint, and stay until the log opens another part; the places are kept
+  from the first throw on, so none moves as the next falls. One that more will lie beside is read for less
+  (`READ_ON`). What a stage is about is seen lower in the window and from further off (`follow.rs`,
+  `UNDER_BANNER`): its phase's banner stands at the top and grows by its lines.
+- **A row of the history whose move opened a part of the log** (a line between dashes) tells what happened in
+  it line by line, and more of it before the rest is folded away (`history_page.rs`, `PARTED_LONGEST`).
 - **A line in brief**: an entry of the log may have a short form of each of its lines
   (`ext.log[].brief`), which the banners say in place of the line, one that is empty not at all. The
   history says the lines as they are.
@@ -4652,3 +4659,11 @@ Proposed 2026-12-20, for the maintainer to settle (issue #132, and a build after
     it. Only a map whose every position has an area zooms: one with places on the wood beside it, or pieces
     carried to it from there, has one size. A scene in which a piece awakens has the whole map while it
     lasts, as it is made in the table's own metres.
+
+40. **A double-click on an area of a map looks closer at it** (`area_view.rs`, 2026-12-24): the camera comes
+    to it, from the angle the player looks from and as near as shows all of it between the panels; with Ctrl
+    the map is zoomed into it and the camera stays. The same again goes back, to the framed board or the
+    whole map. The first click is not held back to see whether a second comes, which would make every click
+    on a map late: it is made at once, and the second takes back what it chose. Only on a map, where a
+    second click on the same place in 0.4 s is seldom a move; on a board of cells it puts a piece down
+    again.

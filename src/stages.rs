@@ -6,8 +6,9 @@
 //!
 //! - **A stage is told as a selection is** (`Table::tick`): the pieces it moved are carried, the
 //!   badges it took go, the camera goes to the positions it is about (`follow.rs`), its dice are
-//!   thrown on them (`battle.rs`), and its lines of the log are on the banner of the phase they
-//!   are under, added to those already there (`banners.rs`).
+//!   thrown on them (`battle.rs`), in one row with those just thrown there for others, each in the
+//!   color of whose it is, and its lines of the log are on the banner of the phase they are under,
+//!   added to those already there (`banners.rs`).
 //! - **Nothing is asked meanwhile**: it is nobody's turn while a stage is shown, and what would
 //!   open over the table waits (`moment.rs`).
 //! - **The next selection waits** until the position itself is shown (`net::release_moves`). The
@@ -44,6 +45,8 @@ impl Plugin for StagesPlugin {
 /// for the camera to come and what moved to be seen; and once its dice lie still, to read them.
 pub const SHOWN: f64 = 2.2;
 pub const READ: f64 = 1.4;
+/// And where the next throws more beside them, which they stay to be read with.
+pub const READ_ON: f64 = 0.7;
 /// The most stages one selection has: more, and it is shown whole.
 const MOST: usize = 40;
 
@@ -135,13 +138,13 @@ impl Stage {
         }
     }
 
-    /// How long it is shown, in seconds at *Normal*.
-    pub fn secs(&self) -> f64 {
+    /// How long it is shown, in seconds at *Normal*, where its dice are read for so long.
+    fn secs(&self, read: f64) -> f64 {
         match self.dice.len() {
             0 => SHOWN,
             n => {
                 let told = self.passes.map_or(0.0, |_| crate::verdict::READ);
-                crate::battle::thrown_for(n) + READ + told
+                crate::battle::thrown_for(n) + read + told
             }
         }
     }
@@ -188,12 +191,24 @@ impl Staged {
     /// Whether what comes after the one shown goes on under the same heading of the log: not the
     /// last, nor one whose first line is another heading.
     pub fn goes_on(&self) -> bool {
+        self.goes_on_from(self.at)
+    }
+
+    fn goes_on_from(&self, at: usize) -> bool {
         let lines = self.end.state.ext["log"]
             .as_array()
             .and_then(|log| log.last()?["lines"].as_array());
         let opens = |line: &Value| line.as_str().is_some_and(nouns::is_heading);
-        let next = lines.and_then(|l| l.get(self.stage().lines));
-        self.at + 1 < self.stages.len() && !next.is_some_and(opens)
+        let next = lines.and_then(|l| l.get(self.stages[at].lines));
+        at + 1 < self.stages.len() && !next.is_some_and(opens)
+    }
+
+    /// How long the one shown is, in seconds at *Normal*: less where the next throws more dice
+    /// beside its own.
+    pub fn secs(&self) -> f64 {
+        let row = self.row();
+        let more = row.iter().any(|(i, _)| *i == self.at + 1);
+        self.stage().secs(if more { READ_ON } else { READ })
     }
 
     /// Whether dice are thrown where the one shown is, in it or in one beside it that is about
@@ -209,38 +224,52 @@ impl Staged {
     /// The dice on the table: those thrown last under the heading the one shown is under, and
     /// which stage threw them.
     pub fn dice(&self) -> Option<(usize, &Stage)> {
-        let heading = |i: usize| {
-            let before = Staged {
-                at: i,
-                ..self.clone()
-            };
-            !before.goes_on()
-        };
         for i in (0..=self.at).rev() {
             if !self.stages[i].dice.is_empty() {
                 return Some((i, &self.stages[i]));
             }
-            if i > 0 && heading(i - 1) {
+            if i > 0 && !self.goes_on_from(i - 1) {
                 break;
             }
         }
         None
     }
+
+    /// The stages whose dice lie in one row with those ([`dice`](Self::dice)), in the order they are
+    /// thrown: the ones beside it, under the same heading, that throw some for the same positions,
+    /// as where each player rolls one. Those still to come are among them, for they have their
+    /// places kept.
+    pub fn row(&self) -> Vec<(usize, &Stage)> {
+        let Some((last, thrown)) = self.dice() else {
+            return Vec::new();
+        };
+        let beside = |i: usize| !self.stages[i].dice.is_empty() && self.stages[i].at == thrown.at;
+        let first = (0..last)
+            .rev()
+            .take_while(|&i| beside(i) && self.goes_on_from(i))
+            .last()
+            .unwrap_or(last);
+        let end = (last..self.stages.len() - 1)
+            .take_while(|&i| self.goes_on_from(i) && beside(i + 1))
+            .last()
+            .map_or(last, |i| i + 1);
+        (first..=end).map(|i| (i, &self.stages[i])).collect()
+    }
 }
 
 /// How far the show of a selection's stages is: the stage shown, when it was first, and when the
-/// dice on the table were thrown.
+/// dice on the table were thrown, by the stages that threw them.
 #[derive(Resource, Debug, Default)]
 pub struct Show {
     shown: Option<(u64, Tick)>,
     since: f64,
-    thrown: Option<(Tick, f64)>,
+    thrown: BTreeMap<usize, f64>,
 }
 
 impl Show {
-    /// When the dice of stages on the table were thrown, if some are.
-    pub fn thrown(&self) -> Option<f64> {
-        self.thrown.map(|(_, at)| at)
+    /// When the dice of this stage were thrown, where they are on the table and it was seen.
+    pub fn thrown(&self, stage: usize) -> Option<f64> {
+        self.thrown.get(&stage).copied()
     }
 }
 
@@ -274,11 +303,16 @@ fn run(
     };
     let Some(tick) = table.tick() else { return };
     if show.shown != Some((id, tick)) {
+        let of = |tick: Tick| Tick { stage: 0, ..tick };
+        if show.shown.map(|(of_id, was)| (of_id, of(was))) != Some((id, of(tick))) {
+            show.thrown.clear();
+        }
         show.shown = Some((id, tick));
         show.since = now;
-        let thrown = staged.dice().map(|(stage, _)| Tick { stage, ..tick });
-        if show.thrown.map(|(of, _)| of) != thrown {
-            show.thrown = thrown.map(|of| (of, now));
+        let row = staged.row();
+        show.thrown.retain(|i, _| row.iter().any(|(of, _)| of == i));
+        if let Some((last, _)) = staged.dice() {
+            show.thrown.entry(last).or_insert(now);
         }
     }
     let hurried = paced.as_ref().is_some_and(|p| p.hurried());
@@ -286,11 +320,7 @@ fn run(
         Pace::Off => 1.0,
         other => f64::from(other.dwell()),
     };
-    let secs = if hurried {
-        0.0
-    } else {
-        staged.stage().secs() * pace
-    };
+    let secs = if hurried { 0.0 } else { staged.secs() * pace };
     // A battle, or a piece awakening, is seen to its end first; but one that breaks up through the
     // ground destroys what is there as it does, in the middle of its scene (`breach.rs`).
     let bursts = crate::breach::goes_on(scenes.iter(), tick);
@@ -413,6 +443,54 @@ mod tests {
                 (false, Some(1))
             ]
         );
+    }
+
+    /// Where each player rolls one for the same places, one after another: they lie together, with
+    /// room for those still to come, until the log opens another part.
+    #[test]
+    fn dice_thrown_one_after_another_for_the_same_places_lie_in_one_row() {
+        let stage = |lines: usize, at: &str, dice: &[u8]| json!({"lines": lines, "at": [at], "dice": dice, "color": "red"});
+        let end: GameState = serde_json::from_value(json!({
+            "status": "active", "move_seq": 9,
+            "state": {"cells": {}, "ext": {
+                "log": [{"lines": ["— Dusk —", "a", "b", "c", "The mill falls.", "— Dawn —", "d"]}],
+                "view": {"stages": [
+                    stage(1, "hill", &[]), stage(2, "hill", &[3]), stage(3, "hill", &[5]), stage(4, "hill", &[1]),
+                    stage(5, "mill", &[]), stage(7, "hill", &[6]),
+                ]},
+            }},
+        }))
+        .unwrap();
+        let mut staged = Staged::of(&end).unwrap();
+        let mut seen = Vec::new();
+        for at in 0..staged.stages.len() {
+            staged.at = at;
+            let row: Vec<usize> = staged.row().iter().map(|(i, _)| *i).collect();
+            seen.push((row, staged.dice().map(|(i, _)| i)));
+        }
+        let all = vec![1, 2, 3];
+        assert_eq!(
+            seen,
+            [
+                (vec![], None),
+                (all.clone(), Some(1)),
+                (all.clone(), Some(2)),
+                (all.clone(), Some(3)),
+                (all, Some(3)),
+                (vec![5], Some(5)),
+            ]
+        );
+        // The last of them is read as long as one alone; those before it not.
+        let secs = |at: usize| {
+            Staged {
+                at,
+                ..staged.clone()
+            }
+            .secs()
+        };
+        assert_eq!(secs(1), secs(2));
+        assert!((secs(3) - secs(2) - (READ - READ_ON)).abs() < 1e-9);
+        assert_eq!(secs(3), secs(5));
     }
 
     #[test]

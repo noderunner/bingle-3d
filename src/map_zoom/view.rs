@@ -113,6 +113,21 @@ impl View {
         .covering(map)
     }
 
+    /// So large that this part of the map fills what is `seen` of the window (all of it, or what of it the
+    /// camera has in its picture), and in the middle of that as far as the map's edges let it; whole where
+    /// it fills that as it is.
+    pub fn filled(part: Rect, seen: Rect, map: Rect) -> Self {
+        let within = seen.intersect(map);
+        let within = if within.is_empty() { map } else { within };
+        let fits = within.size() * FILLS / part.size().max(Vec2::splat(1e-6));
+        let scale = fits.min_element().clamp(1.0, MOST);
+        View {
+            scale,
+            shift: within.center() - part.center() * scale,
+        }
+        .covering(map)
+    }
+
     /// A part of the way from this to `to`: whatever both have in the same place stays there on the way.
     pub fn towards(self, to: View, part: f32) -> Self {
         View {
@@ -218,6 +233,40 @@ mod tests {
         // At two ends of the map, the whole of it.
         let ends = [map().min, map().max];
         assert!(view.showing(&ends, 0.03, map()).is_whole());
+    }
+
+    #[test]
+    fn a_part_of_the_map_fills_what_is_seen_of_the_window() {
+        let part = Rect::from_center_size(Vec2::new(0.15, 0.03), Vec2::new(0.12, 0.10));
+        let view = View::filled(part, map(), map());
+        assert!((view.scale - 0.44 * FILLS / 0.10).abs() < 1e-4, "{view:?}");
+        assert!(near(view.on_table(part.center()), map().center()));
+        assert!(covers(view));
+        // Where the camera sees a corner of the window only, it fills that.
+        let corner = Rect::from_corners(Vec2::ZERO, Vec2::new(0.6, 0.6));
+        let there = View::filled(part, corner, map());
+        assert!(there.scale < view.scale && covers(there));
+        assert!(near(
+            there.on_table(part.center()),
+            corner.intersect(map()).center()
+        ));
+        // At the map's edge, as near the middle as leaves none of the window bare.
+        let edge = Rect::from_corners(map().min, map().min + 0.1);
+        let at_edge = View::filled(edge, map(), map());
+        assert!(covers(at_edge) && at_edge.seen(map()).contains(edge.center()));
+        // One that fills it already leaves it whole; one looked past is sought in all of it.
+        assert!(View::filled(map(), map(), map()).is_whole());
+        let off = Rect::from_center_size(Vec2::splat(9.0), Vec2::ONE);
+        assert_eq!(View::filled(part, off, map()), view);
+        assert_eq!(
+            View::filled(
+                Rect::from_center_size(Vec2::ZERO, Vec2::splat(1e-3)),
+                map(),
+                map()
+            )
+            .scale,
+            MOST
+        );
     }
 
     #[test]
