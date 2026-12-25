@@ -455,7 +455,8 @@ headset. SteamVR's controller bindings can change all of these.
 In a game with a panel of actions, the Steam Frame's right bumper (an Index's right trackpad, pressed)
 lays them on the edge of the board nearest you, as buttons in place of what the seats have there, and
 puts them away again; on any controller, *Action buttons on the board* in the menu does. Point at one
-and pull the trigger: it lights up and you feel it under the beam. One with several choices shows them
+and pull the trigger: it lights up, you feel it under the beam, and a slate over the row says what it
+does. One with several choices shows them
 in its place, with a button back. `--vr-ui` has them in the window too, for the mouse.
 
 On the Steam Frame, the client asks SteamVR for the Frame's own controllers (Valve's

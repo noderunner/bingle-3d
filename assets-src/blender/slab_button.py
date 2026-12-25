@@ -1,4 +1,5 @@
-"""A button that lies on a board, for a player in a headset (`src/slab_buttons.rs`).
+"""What an interface on the table is made of, for a player in a headset: a button that lies on a
+board (`src/slab_buttons.rs`), and a tablet to write on.
 
 - `models/slab_button.glb`: one button, 44 mm each way and 7.6 mm tall, standing on its origin.
   Its parts: `body`, the block, a field sunk in its top for a picture (its floor `FLOOR` up, which
@@ -6,6 +7,10 @@
   each corner. None of its corners is near the middle of its width, so the client makes a longer
   one by moving its halves apart.
 - `models/slab_coin.glb`: the coin on a button's corner, 14 mm across, a rim round its flat face.
+- `models/slate_tablet.glb`: the tablet that lies in a slate of stone and is written on
+  (`src/stone_slate.rs`), 40 mm each way, which the client draws as wide and as deep as it wants
+  by moving its quarters apart. Its parts are the button's: `body`, its field's floor 1.1 mm up,
+  and `trim`.
 
 Their shapes are Sculta's (https://github.com/wrong-nebula/sculta, 0.4.7), `../sculta/`:
 `$SCULTA`, else `sculta` on `PATH`."""
@@ -57,6 +62,6 @@ def model(name):
 
 
 def run():
-    for name in ("slab_button", "slab_coin"):
+    for name in ("slab_button", "slab_coin", "slate_tablet"):
         bpy.ops.wm.read_factory_settings(use_empty=True)
         model(name)

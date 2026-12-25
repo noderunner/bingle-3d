@@ -1,0 +1,508 @@
+//! A slate of stone in the air that is written on: how a headset tells the player something, as a
+//! thing of the table and not a pane of glass (`slab_tooltip.rs`).
+//!
+//! It is the slab the look lays beside the seats (`slates.rs`: its own model in its own material, as
+//! large as it is asked for), a dark tablet laid in it over its places (`models/slate_tablet.glb`, its
+//! shape Sculta's), with a band in the player's paint, and on the tablet's field an interface drawn by a
+//! camera of its own (`world_panel.rs`). A game whose look has no slab has a plain one of dark stone.
+//!
+//! **Whoever has one made ([`make`]) says where it is and when it is shown** ([`show`]), and fills its
+//! face with nodes given its camera (`UiTargetCamera`). It stands about its own middle, its face towards
+//! +z and its top towards +y, as a panel of `world_panel.rs` does; [`facing`] turns it to somebody.
+//!
+//! [`Shape`], [`facing`], [`stretched`] and [`spans`] have no Bevy systems in them.
+
+use bevy::mesh::VertexAttributeValues;
+use bevy::prelude::*;
+
+use crate::camera::OrbitCamera;
+use crate::slates::Slate;
+use crate::vr_hud::HudHead;
+use crate::vr_panels::InHeadset;
+use crate::world_panel::{self, Hung};
+
+/// The tablet, its parts `body` and `trim`.
+pub const TABLET: &str = "models/slate_tablet.glb";
+
+/// The tablet's sizes, in its model's metres (`assets-src/sculta/slate_tablet.sculta`): its side, half
+/// its field's, and how high the field's floor is.
+const SIDE: f32 = 0.04;
+const FIELD: f32 = 0.0176;
+const FLOOR: f32 = 0.0011;
+/// How much of the slab shows round the tablet, in the same metres: what of the look's slab is outside
+/// its places.
+const RIM: f32 = 0.0053;
+/// How thick a slab that is not the look's is.
+const THICK: f32 = 0.005;
+/// How far the tablet is set in the stone, and how far over the field's floor its face is drawn.
+const SET_IN: f32 = 0.0003;
+const LIES_OVER: f32 = 0.00025;
+/// How steeply a slate leans back at the most: its rise against its run.
+const STEEPEST: f32 = 4.0;
+/// What is drawn where the interface draws nothing: the tablet's own dark.
+const GROUND: Color = Color::srgb(0.052, 0.054, 0.07);
+
+/// How large a slate is, and its face.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Shape {
+    /// Its face in the interface's own pixels, how large one is in metres, and how many of the
+    /// picture's there are to each.
+    pub pixels: UVec2,
+    pub metres: f32,
+    pub scale: f32,
+    /// How large its stone and its tablet are drawn against their models: how broad its rim is.
+    pub grain: f32,
+}
+
+impl Shape {
+    /// How large its face is, in metres.
+    pub fn face(&self) -> Vec2 {
+        self.pixels.as_vec2() * self.metres
+    }
+
+    /// How large the tablet in it is: its face, and the band and the lip round that.
+    pub fn tablet(&self) -> Vec2 {
+        self.face() + Vec2::splat((SIDE - 2.0 * FIELD) * self.grain)
+    }
+
+    /// How large the whole of it is.
+    pub fn whole(&self) -> Vec2 {
+        self.tablet() + Vec2::splat(2.0 * RIM * self.grain)
+    }
+}
+
+/// A slate: what is moved and shown, and its face.
+#[derive(Debug, Clone, Copy)]
+pub struct Made {
+    pub node: Entity,
+    pub hung: Hung,
+}
+
+/// The stone of a slate: how large it is to be, across and up, and how large it is drawn against its
+/// model.
+#[derive(Component, Debug, Clone, Copy, PartialEq)]
+struct Stone {
+    whole: Vec2,
+    grain: f32,
+}
+
+/// The slab it wears now: none is the plain one.
+#[derive(Component, Debug, Clone, PartialEq, Eq)]
+struct Wears(Option<AssetId<Mesh>>);
+
+/// The band of a slate's tablet, in the paint of whoever it is for.
+#[derive(Component, Debug, Clone, Copy, PartialEq)]
+pub struct Trim(pub Color);
+
+/// The part of the tablet's model a mesh is waiting for, and how much longer it is each way.
+#[derive(Component, Debug, Clone, PartialEq)]
+struct Cut {
+    model: Handle<Mesh>,
+    by: Vec2,
+}
+
+pub struct StoneSlatePlugin;
+
+impl Plugin for StoneSlatePlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(Update, (cut_tablets, wear_stone, paint_trims));
+    }
+}
+
+/// What a slate is made with.
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct Making<'w> {
+    images: ResMut<'w, Assets<Image>>,
+    meshes: ResMut<'w, Assets<Mesh>>,
+    materials: ResMut<'w, Assets<StandardMaterial>>,
+    server: Option<Res<'w, AssetServer>>,
+}
+
+/// Makes a slate, hidden, at the world's origin.
+pub fn make(commands: &mut Commands, making: &mut Making, name: &str, shape: Shape) -> Made {
+    let Making {
+        images,
+        meshes,
+        materials,
+        server,
+    } = making;
+    let look = world_panel::Look {
+        size: shape.pixels,
+        scale: shape.scale,
+        metres: shape.metres,
+        background: GROUND,
+    };
+    let hung = world_panel::hang_in(commands, images, meshes, materials, look, |image| {
+        // Lit as the stone round it is, and with a light of its own, so that it is read in a dim room.
+        StandardMaterial {
+            base_color: Color::linear_rgb(0.6, 0.6, 0.6),
+            base_color_texture: Some(image.clone()),
+            emissive: LinearRgba::gray(0.6),
+            emissive_texture: Some(image),
+            perceptual_roughness: 0.8,
+            reflectance: 0.1,
+            ..default()
+        }
+    });
+    let node = commands
+        .spawn((
+            Name::new(name.to_string()),
+            Transform::default(),
+            Visibility::Hidden,
+        ))
+        .id();
+    // The table's things lie face up (+y), their far side −z: stood up, their face is towards +z.
+    let stood = Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
+    let grain = shape.grain;
+    commands.spawn((
+        Name::new("Its stone"),
+        Stone {
+            whole: shape.whole(),
+            grain,
+        },
+        Transform::from_rotation(stood),
+        Visibility::default(),
+        Pickable::IGNORE,
+        ChildOf(node),
+    ));
+    let by = shape.tablet() / grain - Vec2::splat(SIDE);
+    let tablet = commands
+        .spawn((
+            Name::new("Its tablet"),
+            // A hair in the stone, so that no light is seen under it.
+            Transform::from_xyz(0.0, 0.0, -SET_IN * grain)
+                .with_rotation(stood)
+                .with_scale(Vec3::splat(grain)),
+            Visibility::default(),
+            ChildOf(node),
+        ))
+        .id();
+    for part in ["body", "trim"] {
+        let model = server
+            .as_ref()
+            .map(|server| crate::assets::load_part(server, TABLET, part))
+            .unwrap_or_default();
+        let mut made = commands.spawn((
+            Name::new(format!("The tablet's {part}")),
+            Cut { model, by },
+            Transform::default(),
+            Visibility::default(),
+            Pickable::IGNORE,
+            ChildOf(tablet),
+        ));
+        if part == "trim" {
+            made.insert(Trim(Color::srgb(0.6, 0.55, 0.45)));
+        } else {
+            made.insert(MeshMaterial3d(materials.add(dark(GROUND))));
+        }
+    }
+    commands.entity(hung.quad).insert((
+        Transform::from_xyz(0.0, 0.0, (FLOOR - SET_IN + LIES_OVER) * grain),
+        Visibility::Inherited,
+        ChildOf(node),
+    ));
+    Made { node, hung }
+}
+
+/// A dark stone.
+fn dark(paint: Color) -> StandardMaterial {
+    StandardMaterial {
+        base_color: paint,
+        perceptual_roughness: 0.6,
+        reflectance: 0.25,
+        ..default()
+    }
+}
+
+/// Shows a slate or hides it; the camera of its face draws only while it is shown.
+pub fn show(
+    made: Made,
+    shown: bool,
+    cameras: &mut Query<&mut Camera>,
+    seen: &mut Query<&mut Visibility>,
+) {
+    if let Ok(mut camera) = cameras.get_mut(made.hung.camera)
+        && camera.is_active != shown
+    {
+        camera.is_active = shown;
+    }
+    let wanted = if shown {
+        Visibility::Visible
+    } else {
+        Visibility::Hidden
+    };
+    if let Ok(mut visibility) = seen.get_mut(made.node)
+        && *visibility != wanted
+    {
+        *visibility = wanted;
+    }
+}
+
+/// Where the player's eyes are, and how their head is turned: the headset's, or in the window the
+/// camera's.
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct Eyes<'w, 's> {
+    head: Option<Res<'w, HudHead>>,
+    headset: Option<Res<'w, InHeadset>>,
+    cameras: Query<'w, 's, &'static Transform, With<OrbitCamera>>,
+}
+
+impl Eyes<'_, '_> {
+    pub fn at(&self) -> Option<Transform> {
+        if self.headset.as_ref().is_some_and(|h| h.0) {
+            return self.head.as_ref()?.0;
+        }
+        self.cameras.iter().next().copied()
+    }
+}
+
+/// How something whose face is towards +z is turned to face along `towards`, its top as near up as it
+/// may be: never lying quite flat, so that it always has one.
+pub fn facing(towards: Vec3) -> Quat {
+    let flat = towards.xz().length().max(1e-4);
+    let way = Vec3::new(
+        towards.x,
+        towards.y.clamp(-STEEPEST * flat, STEEPEST * flat),
+        towards.z
+            + if towards.xz() == Vec2::ZERO {
+                flat
+            } else {
+                0.0
+            },
+    );
+    Transform::default().looking_to(-way, Vec3::Y).rotation
+}
+
+/// A mesh wider and deeper `by` so much: its quarters moved apart from its middle, so that its corners
+/// and its edges stay as they were made.
+pub fn stretched(mesh: &Mesh, by: Vec2) -> Mesh {
+    let mut mesh = mesh.clone();
+    if let Some(VertexAttributeValues::Float32x3(points)) =
+        mesh.attribute_mut(Mesh::ATTRIBUTE_POSITION)
+    {
+        for p in points {
+            p[0] += by.x / 2.0 * p[0].signum();
+            p[2] += by.y / 2.0 * p[2].signum();
+        }
+    }
+    mesh
+}
+
+/// The corners of the box a mesh is in, none of an empty one.
+pub fn spans(mesh: &Mesh) -> Option<(Vec3, Vec3)> {
+    let Some(VertexAttributeValues::Float32x3(points)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+    else {
+        return None;
+    };
+    let all = points.iter().map(|p| Vec3::from(*p));
+    all.map(|p| (p, p))
+        .reduce(|(a, b), (p, _)| (a.min(p), b.max(p)))
+        .filter(|(a, b)| (*b - *a).min_element() > 0.0)
+}
+
+/// How a slab that lies on the table in this box (`low` to `high`) is laid in a slate, before it is stood
+/// up: `whole` across and deep, its top at nought, `grain` times as thick as it is. One wider than it is
+/// deep is turned a quarter where the slate is taller than it is wide.
+fn laid((low, high): (Vec3, Vec3), whole: Vec2, grain: f32) -> Transform {
+    let size = high - low;
+    let turned = (size.x > size.z) != (whole.x > whole.y);
+    let across = if turned { whole.yx() } else { whole };
+    let scale = Vec3::new(across.x / size.x, grain, across.y / size.z);
+    let turn = if turned {
+        Quat::from_rotation_y(std::f32::consts::FRAC_PI_2)
+    } else {
+        Quat::IDENTITY
+    };
+    let middle = Vec3::new((low.x + high.x) / 2.0, high.y, (low.z + high.z) / 2.0);
+    Transform::from_rotation(turn).with_scale(scale) * Transform::from_translation(-middle)
+}
+
+/// Makes each part of a tablet as large as it is asked for, once its model is there.
+fn cut_tablets(
+    mut commands: Commands,
+    waiting: Query<(Entity, &Cut), Without<Mesh3d>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+) {
+    for (entity, cut) in &waiting {
+        let Some(made) = meshes.get(&cut.model).map(|m| stretched(m, cut.by)) else {
+            continue;
+        };
+        commands.entity(entity).insert(Mesh3d(meshes.add(made)));
+    }
+}
+
+/// What a slab on the table is drawn with.
+type Drawn<'a> = (&'a Mesh3d, &'a MeshMaterial3d<StandardMaterial>);
+
+/// Gives each slate the slab the board has beside the seats, as it comes and goes, or a plain one.
+fn wear_stone(
+    mut commands: Commands,
+    laid_there: Query<Drawn, With<Slate>>,
+    stones: Query<(Entity, &Stone, Option<&Wears>)>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    if stones.is_empty() {
+        return;
+    }
+    let slab = laid_there
+        .iter()
+        .next()
+        .and_then(|(mesh, material)| Some((mesh, material, spans(meshes.get(&mesh.0)?)?)));
+    let wanted = Wears(slab.as_ref().map(|(mesh, ..)| mesh.0.id()));
+    for (entity, stone, wears) in &stones {
+        if wears == Some(&wanted) {
+            continue;
+        }
+        let stood = Transform::from_rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2));
+        let (mesh, material, at) = match &slab {
+            Some((mesh, material, span)) => (
+                (*mesh).clone(),
+                (*material).clone(),
+                laid(*span, stone.whole, stone.grain),
+            ),
+            None => {
+                let thick = THICK * stone.grain;
+                let block = Cuboid::new(stone.whole.x, thick, stone.whole.y);
+                (
+                    Mesh3d(meshes.add(block)),
+                    MeshMaterial3d(materials.add(dark(Color::srgb(0.2, 0.2, 0.21)))),
+                    Transform::from_xyz(0.0, -thick / 2.0, 0.0),
+                )
+            }
+        };
+        commands
+            .entity(entity)
+            .insert((mesh, material, stood * at, wanted.clone()));
+    }
+}
+
+/// Paints the band of each slate's tablet as it is said.
+fn paint_trims(
+    mut commands: Commands,
+    trims: Query<(Entity, &Trim), Changed<Trim>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    for (entity, trim) in &trims {
+        let metal = materials.add(crate::slab_buttons::metal(trim.0));
+        commands.entity(entity).insert(MeshMaterial3d(metal));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SHAPE: Shape = Shape {
+        pixels: UVec2::new(740, 330),
+        metres: 0.0003,
+        scale: 1.0,
+        grain: 2.0,
+    };
+
+    #[test]
+    fn a_slate_is_as_large_as_its_face_and_what_is_round_it() {
+        assert!((SHAPE.face() - Vec2::new(0.222, 0.099)).length() < 1e-6);
+        let band = (SIDE - 2.0 * FIELD) * 2.0;
+        assert!((SHAPE.tablet() - SHAPE.face() - Vec2::splat(band)).length() < 1e-6);
+        assert!(SHAPE.whole().cmpgt(SHAPE.tablet()).all());
+    }
+
+    #[test]
+    fn a_slate_faces_the_eyes_and_stands_upright() {
+        for to in [
+            Vec3::new(0.0, 0.4, 0.5),
+            Vec3::new(0.3, 0.2, 0.5),
+            Vec3::new(-0.4, 0.1, -0.2),
+        ] {
+            let turn = facing(to);
+            assert!((turn * Vec3::Z).dot(to.normalize()) > 0.999, "{to}");
+            assert!((turn * Vec3::X).y.abs() < 1e-5, "level");
+            assert!((turn * Vec3::Y).y > 0.0, "its top is up");
+        }
+        // From straight above it is as steep as it goes, and still the right way up.
+        let above = facing(Vec3::Y);
+        assert!(above.is_finite() && (above * Vec3::Y).y > 0.1);
+        assert!((above * Vec3::Z).y > 0.9);
+    }
+
+    #[test]
+    fn a_tablet_is_made_larger_and_keeps_its_corners() {
+        let block = Cuboid::new(0.04, 0.002, 0.04).mesh().build();
+        let larger = stretched(&block, Vec2::new(0.06, 0.02));
+        let (low, high) = spans(&larger).unwrap();
+        assert!((high - low - Vec3::new(0.1, 0.002, 0.06)).length() < 1e-6);
+        assert_eq!(spans(&Rectangle::new(1.0, 1.0).mesh().build()), None);
+    }
+
+    #[test]
+    fn a_slab_is_laid_as_large_as_the_slate_turned_where_that_is_taller() {
+        let span = (Vec3::new(-0.05, 0.0, -0.02), Vec3::new(0.07, 0.005, 0.04));
+        for whole in [Vec2::new(0.24, 0.12), Vec2::new(0.2, 0.36)] {
+            let at = laid(span, whole, 2.0);
+            let corners = [span.0, span.1].map(|p| at.transform_point(p));
+            let (low, high) = (corners[0].min(corners[1]), corners[0].max(corners[1]));
+            let size = high - low;
+            assert!((size.x - whole.x).abs() < 1e-5, "{whole}: {size}");
+            assert!((size.z - whole.y).abs() < 1e-5, "{whole}: {size}");
+            assert!((high.x + low.x).abs() < 1e-5 && (high.z + low.z).abs() < 1e-5);
+            assert!(high.y.abs() < 1e-6 && (low.y + 0.01).abs() < 1e-6);
+        }
+    }
+
+    #[test]
+    fn a_slate_wears_the_board_s_slab_while_there_is_one() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, StoneSlatePlugin))
+            .init_resource::<Assets<Image>>()
+            .init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<StandardMaterial>>();
+        let made = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let keep = made.clone();
+        app.add_systems(
+            Startup,
+            move |mut commands: Commands, mut making: Making| {
+                *keep.lock().unwrap() = Some(make(&mut commands, &mut making, "A slate", SHAPE));
+            },
+        );
+        app.update();
+        app.update();
+        let worn = |app: &mut App| {
+            app.world_mut()
+                .query::<(&Mesh3d, &Wears)>()
+                .single(app.world())
+                .map(|(m, w)| (m.0.clone(), w.0))
+                .unwrap()
+        };
+        assert_eq!(worn(&mut app).1, None, "a plain one");
+        let world = app.world_mut();
+        let slab = world
+            .resource_mut::<Assets<Mesh>>()
+            .add(Cuboid::new(0.114, 0.005, 0.059));
+        let stone = world
+            .resource_mut::<Assets<StandardMaterial>>()
+            .add(StandardMaterial::default());
+        let lies = world
+            .spawn((
+                Slate { seat: 1 },
+                Mesh3d(slab.clone()),
+                MeshMaterial3d(stone),
+            ))
+            .id();
+        app.update();
+        app.update();
+        assert_eq!(worn(&mut app), (slab.clone(), Some(slab.id())));
+        app.world_mut().despawn(lies);
+        app.update();
+        app.update();
+        assert_eq!(worn(&mut app).1, None);
+        // Hidden until it is shown, its face drawn only then.
+        let made = made.lock().unwrap().unwrap();
+        let world = app.world();
+        assert_eq!(
+            world.get::<Visibility>(made.node),
+            Some(&Visibility::Hidden)
+        );
+        assert!(!world.get::<Camera>(made.hung.camera).unwrap().is_active);
+    }
+}

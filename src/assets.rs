@@ -82,6 +82,7 @@ files![
     "models/ring.glb",
     "models/slab_button.glb",
     "models/slab_coin.glb",
+    "models/slate_tablet.glb",
     "models/stone.glb",
     "models/tak/flat.glb",
     "models/tak/wall.glb",
@@ -495,6 +496,18 @@ pub fn mesh_bounds(file: &str, mesh: usize) -> Option<(Vec3, Vec3)> {
 /// face, back and edge. A model with no materials has one part, with no name.
 pub fn model_parts(file: &str) -> Vec<String> {
     mesh_parts(file, 0)
+}
+
+/// The part of a model's first mesh whose material has this name, or its first, as it is loaded.
+pub fn load_part(server: &AssetServer, file: &str, name: &str) -> Handle<Mesh> {
+    let primitive = model_parts(file).iter().position(|p| p == name);
+    server.load(
+        bevy::gltf::GltfAssetLabel::Primitive {
+            mesh: 0,
+            primitive: primitive.unwrap_or_default(),
+        }
+        .from_asset(path(file)),
+    )
 }
 
 /// The parts of one of a model's meshes, by its place in the file, as `model_parts`.

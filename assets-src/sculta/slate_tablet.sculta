@@ -1,0 +1,26 @@
+# The tablet that lies in a slate of stone and is written on (src/stone_slate.rs), in Sculta's pipe
+# language (Sculta 0.4.7, https://github.com/wrong-nebula/sculta).
+# assets-src/blender/slab_button.py runs it.
+#
+# Millimetres, lying on z = 0, about the origin: a dark flat field, a band of metal round it, a
+# lip of the tablet's own stone outside that, and a stud in each corner of the band. None of its
+# corners is near x = 0 or y = 0: the client draws it as wide and as deep as it is asked for by
+# moving its quarters apart.
+units("mm")
+
+# A square `r` out from the middle to its sides, `c` cut off each corner.
+def cut_square(r, c) = [(r, c - r), (r, r - c), (r - c, r), (c - r, r), (-r, r - c), (-r, c - r), (c - r, -r), (r - c, -r)]
+
+half = 20
+# The field: how far out it goes and how high its floor is; the band's width; the lip's top.
+field = 17.6
+floor = 1.1
+band = 1.0
+top = 1.7
+
+_block = extrude2d(cut_square(half, 3), 0, top) | bevel(top_rim, 0.6, segs=2)
+body = _block | cut(extrude2d(cut_square(field + 0.3, 2.1), floor, 20)) | mat("body", color=(0.05, 0.05, 0.06), roughness=0.6)
+
+_band = extrude2d(cut_square(field + band, 2.4), 0.5, top + 0.5) | bevel(top_rim, 0.3, segs=2)
+_studs = [sphere(0.95, segs=16, at=(x * 17.55, y * 17.55, top + 0.1)) for (x, y) in [(1, 1), (-1, 1), (-1, -1), (1, -1)]]
+trim = union([_band | cut(extrude2d(cut_square(field, 2.0), 0, 20))] + _studs) | mat("trim", color=(0.7, 0.55, 0.2), metallic=1, roughness=0.35)

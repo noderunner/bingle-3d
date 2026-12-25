@@ -38,13 +38,40 @@ impl Look {
     }
 }
 
-/// Hangs a panel, hidden, at the world's origin facing +z; the caller puts it somewhere.
+/// Hangs a panel, hidden, at the world's origin facing +z; the caller puts it somewhere. It shines by
+/// itself, as a window's interface does.
 pub fn hang(
     commands: &mut Commands,
     images: &mut Assets<Image>,
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<StandardMaterial>,
     look: Look,
+) -> Hung {
+    let see_through = look.background.alpha() < 1.0;
+    hang_in(commands, images, meshes, materials, look, |image| {
+        StandardMaterial {
+            base_color_texture: Some(image),
+            unlit: true,
+            fog_enabled: false,
+            // Where nothing is drawn, nothing is there.
+            alpha_mode: if see_through {
+                AlphaMode::Mask(0.5)
+            } else {
+                AlphaMode::Opaque
+            },
+            ..default()
+        }
+    })
+}
+
+/// The same, its picture shown by a `material` of the caller's.
+pub fn hang_in(
+    commands: &mut Commands,
+    images: &mut Assets<Image>,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<StandardMaterial>,
+    look: Look,
+    material: impl FnOnce(Handle<Image>) -> StandardMaterial,
 ) -> Hung {
     let pixels = (look.size.as_vec2() * look.scale).round().as_uvec2();
     let image = images.add(Image::new_target_texture(
@@ -69,7 +96,6 @@ pub fn hang(
             }),
         ))
         .id();
-    let see_through = look.background.alpha() < 1.0;
     let quad = commands
         .spawn((
             Panel {
@@ -79,18 +105,7 @@ pub fn hang(
                 image: image.clone(),
             },
             Mesh3d(meshes.add(Rectangle::from_size(look.in_world()))),
-            MeshMaterial3d(materials.add(StandardMaterial {
-                base_color_texture: Some(image),
-                unlit: true,
-                fog_enabled: false,
-                // Where nothing is drawn, nothing is there.
-                alpha_mode: if see_through {
-                    AlphaMode::Mask(0.5)
-                } else {
-                    AlphaMode::Opaque
-                },
-                ..default()
-            })),
+            MeshMaterial3d(materials.add(material(image))),
             NotShadowCaster,
             NotShadowReceiver,
             Transform::default(),
