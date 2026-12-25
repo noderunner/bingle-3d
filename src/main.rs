@@ -35,6 +35,7 @@ mod cast;
 mod chat;
 mod chess_clock;
 mod choice_grid;
+mod clearing;
 mod cli;
 mod clock;
 mod codex;
@@ -429,7 +430,11 @@ fn main() -> AppExit {
             (
                 camera::OrbitCameraPlugin,
                 (aim::AimPlugin, area_view::AreaViewPlugin),
-                (follow::FollowPlugin, awakening::AwakeningPlugin),
+                (
+                    follow::FollowPlugin,
+                    awakening::AwakeningPlugin,
+                    clearing::ClearingPlugin,
+                ),
             ),
             hud::HudPlugin,
             browser::BrowserPlugin {

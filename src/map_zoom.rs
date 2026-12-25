@@ -687,7 +687,7 @@ fn cut_ground(
 /// How something on the map stands but for the map's size, while it is drawn otherwise for that; and, of a
 /// figure, how high the ground is taken to be under it (none before it was first looked at).
 #[derive(Component, Debug, Default)]
-struct Fitted {
+pub(crate) struct Fitted {
     own: Option<Transform>,
     high: Option<f32>,
 }
@@ -855,7 +855,7 @@ fn fit(
 }
 
 /// Puts back how each stands, before anything reads where it is.
-fn unfit(mut on_map: Query<(&mut Transform, &mut Fitted)>) {
+pub(crate) fn unfit(mut on_map: Query<(&mut Transform, &mut Fitted)>) {
     for (mut at, mut fitted) in &mut on_map {
         if fitted.own.is_some()
             && let Some(own) = fitted.own.take()
