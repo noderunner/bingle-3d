@@ -21,11 +21,16 @@
 
 use bevy::asset::uuid::Uuid;
 use bevy::camera::{ImageRenderTarget, NormalizedRenderTarget};
+use bevy::ecs::entity::EntityHashMap;
 use bevy::input::mouse::MouseScrollUnit;
 use bevy::input::touch::TouchPhase;
 use bevy::light::{NotShadowCaster, NotShadowReceiver};
 use bevy::picking::PickingSystems;
 use bevy::picking::backend::{HitData, PointerHits};
+use bevy::picking::events::pointer_events;
+use bevy::picking::hover::{
+    HoverMap, generate_hovermap, update_is_directly_hovered, update_is_hovered,
+};
 use bevy::picking::mesh_picking::MeshPickingSettings;
 use bevy::picking::mesh_picking::ray_cast::{MeshRayCast, MeshRayCastSettings, RayCastVisibility};
 use bevy::picking::pointer::{Location, PointerAction, PointerButton, PointerId, PointerInput};
@@ -38,6 +43,20 @@ impl Plugin for RayPointerPlugin {
         app.add_message::<Pulse>()
             .add_systems(First, feed.in_set(PickingSystems::Input))
             .add_systems(PreUpdate, cast.in_set(PickingSystems::Backend))
+            .init_resource::<MousesOwn>()
+            .add_systems(
+                PreUpdate,
+                (
+                    lend_hover
+                        .after(generate_hovermap)
+                        .before(update_is_hovered),
+                    take_hover_back
+                        .after(update_is_hovered)
+                        .after(update_is_directly_hovered)
+                        .before(pointer_events),
+                )
+                    .in_set(PickingSystems::Hover),
+            )
             .add_systems(Update, draw_beams);
     }
 }
@@ -200,6 +219,43 @@ fn nowhere() -> Location {
         },
         position: Vec2::ZERO,
     }
+}
+
+/// What the mouse itself is over, while it is lent what the rays are.
+#[derive(Resource, Default)]
+struct MousesOwn(Option<Option<EntityHashMap<HitData>>>);
+
+/// Bevy says of a node that it is `Hovered` when the mouse is over it, and no other pointer: so that a
+/// button on a panel is lit under a beam as under the mouse, the mouse is said to be over what the beams
+/// are over too, just while Bevy sees to that. No event is told of it.
+fn lend_hover(
+    pointers: Query<&PointerId, With<RayPointer>>,
+    hovers: Option<ResMut<HoverMap>>,
+    mut own: ResMut<MousesOwn>,
+) {
+    let Some(mut hovers) = hovers.filter(|_| !pointers.is_empty()) else {
+        return;
+    };
+    let over: Vec<(Entity, HitData)> = pointers
+        .iter()
+        .filter_map(|id| hovers.get(id))
+        .flat_map(|hits| hits.iter().map(|(e, hit)| (*e, hit.clone())))
+        .collect();
+    if over.is_empty() {
+        return;
+    }
+    own.0 = Some(hovers.get(&PointerId::Mouse).cloned());
+    hovers.entry(PointerId::Mouse).or_default().extend(over);
+}
+
+fn take_hover_back(hovers: Option<ResMut<HoverMap>>, mut own: ResMut<MousesOwn>) {
+    let (Some(mut hovers), Some(mouse)) = (hovers, own.0.take()) else {
+        return;
+    };
+    match mouse {
+        Some(mouse) => hovers.insert(PointerId::Mouse, mouse),
+        None => hovers.remove(&PointerId::Mouse),
+    };
 }
 
 /// Tells Bevy's picking that the pointer is there, and when its trigger goes down and up. One
@@ -822,5 +878,35 @@ mod tests {
         let to = beam_transform(Some(0.8));
         assert_eq!(to.scale.z, 0.8);
         assert_eq!(to.translation.z, -0.4);
+    }
+
+    /// A button a beam is on is lit as one under the mouse is, and the mouse is told of nothing.
+    #[test]
+    fn what_a_beam_is_on_is_hovered_as_under_the_mouse() {
+        use bevy::picking::hover::Hovered;
+        let (mut app, square, pointer) = app();
+        app.world_mut().spawn(PointerId::Mouse);
+        app.world_mut()
+            .entity_mut(square)
+            .insert(Hovered::default());
+        #[derive(Resource, Default)]
+        struct Mouse(usize);
+        app.init_resource::<Mouse>()
+            .add_observer(|e: On<PointerOver>, mut told: ResMut<Mouse>| {
+                told.0 += usize::from(e.pointer.id == PointerId::Mouse);
+            });
+        let hovered = |app: &App| app.world().get::<Hovered>(square).unwrap().get();
+        let tracked = |app: &mut App, is: bool| {
+            let mut beam = app.world_mut().get_mut::<RayPointer>(pointer).unwrap();
+            beam.tracked = is;
+            for _ in 0..4 {
+                app.update();
+            }
+        };
+        tracked(&mut app, true);
+        assert!(hovered(&app));
+        tracked(&mut app, false);
+        assert!(!hovered(&app));
+        assert_eq!(app.world().resource::<Mouse>().0, 0);
     }
 }

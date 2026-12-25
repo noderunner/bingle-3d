@@ -641,7 +641,9 @@ fn draw_rows(
                     (None, None) => "Reading the moves…".into(),
                     (None, Some(_)) => "No moves yet.".into(),
                 };
-                p.spawn(line(f.regular(13.0), colors::MUTED, &words));
+                // On the board, as large as what else is on it.
+                let size = 13.0 * art.map_or(1.0, |a| a.s);
+                p.spawn(line(f.regular(size), colors::MUTED, &words));
             }
         });
         drawn.list = Some(list);

@@ -76,6 +76,9 @@ impl Shape {
 pub struct Made {
     pub node: Entity,
     pub hung: Hung,
+    /// The stone, which nothing points at unless it is made `Pickable`, and the band (`Trim`).
+    pub stone: Entity,
+    pub trim: Entity,
 }
 
 /// The stone of a slate: how large it is to be, across and up, and how large it is drawn against its
@@ -154,17 +157,19 @@ pub fn make(commands: &mut Commands, making: &mut Making, name: &str, shape: Sha
     // The table's things lie face up (+y), their far side −z: stood up, their face is towards +z.
     let stood = Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
     let grain = shape.grain;
-    commands.spawn((
-        Name::new("Its stone"),
-        Stone {
-            whole: shape.whole(),
-            grain,
-        },
-        Transform::from_rotation(stood),
-        Visibility::default(),
-        Pickable::IGNORE,
-        ChildOf(node),
-    ));
+    let stone = commands
+        .spawn((
+            Name::new("Its stone"),
+            Stone {
+                whole: shape.whole(),
+                grain,
+            },
+            Transform::from_rotation(stood),
+            Visibility::default(),
+            Pickable::IGNORE,
+            ChildOf(node),
+        ))
+        .id();
     let by = shape.tablet() / grain - Vec2::splat(SIDE);
     let tablet = commands
         .spawn((
@@ -177,6 +182,7 @@ pub fn make(commands: &mut Commands, making: &mut Making, name: &str, shape: Sha
             ChildOf(node),
         ))
         .id();
+    let mut trim = tablet;
     for part in ["body", "trim"] {
         let model = server
             .as_ref()
@@ -191,7 +197,7 @@ pub fn make(commands: &mut Commands, making: &mut Making, name: &str, shape: Sha
             ChildOf(tablet),
         ));
         if part == "trim" {
-            made.insert(Trim(Color::srgb(0.6, 0.55, 0.45)));
+            trim = made.insert(Trim(Color::srgb(0.6, 0.55, 0.45))).id();
         } else {
             made.insert(MeshMaterial3d(materials.add(dark(GROUND))));
         }
@@ -201,7 +207,12 @@ pub fn make(commands: &mut Commands, making: &mut Making, name: &str, shape: Sha
         Visibility::Inherited,
         ChildOf(node),
     ));
-    Made { node, hung }
+    Made {
+        node,
+        hung,
+        stone,
+        trim,
+    }
 }
 
 /// A dark stone.
@@ -235,6 +246,55 @@ pub fn show(
         && *visibility != wanted
     {
         *visibility = wanted;
+    }
+}
+
+/// How long a slate takes to come or go, how much smaller it is as it does, and how many frames its face
+/// is drawn before it is seen.
+const COMES: f32 = 0.14;
+const SMALLER: f32 = 0.12;
+const DRAWN: u8 = 2;
+
+/// How far a slate has come, 0 to 1, and how many frames of its face are still to be drawn first.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub struct Coming {
+    come: f32,
+    draws: u8,
+}
+
+impl Coming {
+    /// It `passed` seconds on, wanted or not.
+    pub fn step(self, wanted: bool, passed: f32) -> Self {
+        if wanted && self == Coming::default() {
+            return Coming {
+                come: 0.0,
+                draws: DRAWN,
+            };
+        }
+        if self.draws > 1 {
+            return Coming {
+                draws: self.draws - 1,
+                ..self
+            };
+        }
+        let by = if wanted { passed } else { -passed } / COMES;
+        Coming {
+            come: (self.come + by).clamp(0.0, 1.0),
+            draws: 0,
+        }
+    }
+
+    /// Whether its face is drawn: some frames before it is seen.
+    pub fn drawn(&self) -> bool {
+        self.come > 0.0 || self.draws > 0
+    }
+
+    /// How large it is, against its size; too small to see while its face is first drawn.
+    pub fn size(&self) -> f32 {
+        if self.come == 0.0 {
+            return 0.001;
+        }
+        1.0 - SMALLER * (1.0 - crate::panel_art::ease_out(self.come))
     }
 }
 
@@ -406,6 +466,24 @@ mod tests {
         let band = (SIDE - 2.0 * FIELD) * 2.0;
         assert!((SHAPE.tablet() - SHAPE.face() - Vec2::splat(band)).length() < 1e-6);
         assert!(SHAPE.whole().cmpgt(SHAPE.tablet()).all());
+    }
+
+    #[test]
+    fn a_slate_is_drawn_before_it_is_seen_and_comes_and_goes() {
+        let mut now = Coming::default();
+        assert!(!now.step(false, 0.01).drawn());
+        now = now.step(true, 0.01);
+        assert!(now.drawn() && now.size() < 0.01, "its face first");
+        for _ in 0..30 {
+            now = now.step(true, 0.01);
+        }
+        assert_eq!(now.size(), 1.0);
+        now = now.step(false, 0.01);
+        assert!(now.drawn() && now.size() < 1.0 && now.size() > 0.8);
+        for _ in 0..30 {
+            now = now.step(false, 0.01);
+        }
+        assert_eq!(now, Coming::default());
     }
 
     #[test]

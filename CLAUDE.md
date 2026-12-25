@@ -1758,7 +1758,17 @@ A game's own rules and its players' words keep their terms.
   dark tablet laid over its places (`models/slate_tablet.glb`, made as large as asked by `stretched`) and an
   interface drawn on that (`world_panel::hang_in`). **`make` one, fill its face with nodes given its camera,
   and `show` it**; `Eyes` is where the player's eyes are, in a headset or a window. `hovers`, `fit`,
-  `Showing`, `Shape`, `facing`, `stretched`, `spans` and `laid` have no Bevy systems in them.
+  `Showing`, `Shape`, `Coming`, `facing`, `stretched`, `spans` and `laid` have no Bevy systems in them.
+- `src/hand_slate.rs`: a slate in a headset player's left hand with the status board on it: **the column of
+  the window's right itself** (`SideColumn`, and a seat's card), given to the slate's face while a game whose
+  look has a status board is watched there (`lay`). `side::OnFace` says how large that face is, and **whatever
+  of the column goes by the window's size goes by that instead** (`status_board::fit_face`,
+  `card::stands_on`: the card and its leaf over the board, one at a time; the voice chat's options over the
+  chat's page): a new part of it that stands beside the board in the window needs a place there. It is
+  placed from the hand (`LeftHand`, which `vr.rs` tells it; `held`), brought up by `HandSlate`, its tabs
+  turned by `TurnTab`; what the card of words says of what a beam is on is said at its foot (`say`).
+  `--vr-slate` holds it before the window's camera, the mouse its beam. **A node under a beam is `Hovered`
+  as one under the mouse is** (`ray_pointer::lend_hover`; Bevy's own goes by the mouse alone).
 - `src/run_limit.rs`: `--frames` and `--screenshot`.
 - `src/gpu_memory.rs`: what the renderer's allocator is asked (wgpu's `MemoryHints`): blocks
   too large for the 256 MB window a card without a resizable BAR maps for the processor, so

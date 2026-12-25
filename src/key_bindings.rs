@@ -239,6 +239,14 @@ pub const CONTROLLERS: Group = Group {
             "Change between the action buttons on the board and what the seats have there",
         ),
         line(
+            "Left bumper on the Steam Frame, left trackpad pressed on an Index controller",
+            "Bring up the slate in the left hand, with the status board on it, or put it away",
+        ),
+        line(
+            "Left or right on the Steam Frame's directional pad",
+            "While the slate is up, turn its tabs",
+        ),
+        line(
             "Right Y on the Steam Frame, else the left grip let go",
             "Show or hide the HUD",
         ),

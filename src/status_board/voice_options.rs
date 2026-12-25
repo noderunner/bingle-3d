@@ -52,15 +52,21 @@ pub(super) struct OptionsArt {
     pub louder: Option<Handle<Image>>,
 }
 
-/// The panel's node, put away: a child of the chat's page, standing to the board's left.
-pub(super) fn node(s: f32) -> Node {
+/// The panel's node, put away: a child of the chat's page, standing to the board's left; or over the
+/// page, under the voice chat's head, where there is nothing beside the board (`side::OnFace`).
+pub(super) fn node(s: f32, on_face: bool) -> Node {
+    let (right, top, margin) = if on_face {
+        (px(0), (super::PAGE_PAD + super::chat_page::VOICE) * s, 0.0)
+    } else {
+        (percent(100), 0.0, (super::PAD + BESIDE) * s)
+    };
     Node {
         display: Display::None,
         position_type: PositionType::Absolute,
-        right: percent(100),
-        top: px(0),
+        right,
+        top: px(top),
         width: px(WIDE * s),
-        margin: UiRect::right(px((super::PAD + BESIDE) * s)),
+        margin: UiRect::right(px(margin)),
         padding: UiRect::all(px(IN * s)),
         flex_direction: FlexDirection::Column,
         row_gap: px(7.0 * s),

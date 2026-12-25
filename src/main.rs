@@ -68,6 +68,7 @@ mod global_chat;
 mod gpu_memory;
 mod graphics;
 mod hand;
+mod hand_slate;
 mod hand_strip;
 mod highlight;
 mod history;
@@ -587,6 +588,10 @@ fn main() -> AppExit {
     // And what of the interface lies on the table there (`--vr-ui`).
     if opts.vr_ui && !in_headset {
         app.add_plugins(slab_buttons::SlabButtonsPlugin { preview: true });
+    }
+    // And the slate the left hand has there (`--vr-slate`).
+    if opts.vr_slate && !in_headset {
+        app.add_plugins(hand_slate::HandSlatePlugin { preview: true });
     }
     app.add_plugins(link_open::LinkOpenPlugin {
         limited: opts.last_frame().is_some(),

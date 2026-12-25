@@ -1,0 +1,522 @@
+//! The status board on a slate of stone in a headset player's left hand (`stone_slate.rs`): how the game
+//! stands, the seats, the chat, the history, and the book of reference, all of what stands at the window's
+//! right (`side.rs`, `status_board.rs`), pointed at and clicked with the other hand's beam.
+//!
+//! - **It is that very column**, given to the slate's face (`side::OnFace`) while a game whose look has a
+//!   status board is watched in a headset: nothing of the board is made twice, and nothing of it is known
+//!   here. A seat's card and the pages of the book lie over the board there, one at a time, each with its
+//!   way back and its cross (`card::stands_on`); what a small button under the board does, which the card
+//!   of words says in the window, is said at the slate's foot ([`say`]).
+//! - **It is held by its lower left corner**, over the hand and leaning back to the eyes ([`HELD`]), and
+//!   goes with the hand (`LeftHand`, which `vr.rs` tells it): clear of that hand's own beam, and with its
+//!   face to the other. The stone hides what is behind it from a beam.
+//! - The left hand's button brings it up and puts it away ([`HandSlate`]), as the headset's menu does, and
+//!   while it is up that hand's directional pad turns its tabs ([`TurnTab`]).
+//!
+//! `--vr-slate` holds it before the window's camera, for the mouse, to look at it there.
+
+use bevy::prelude::*;
+use bevy::window::PrimaryWindow;
+
+use crate::action_panel::Now;
+use crate::camera::OrbitCamera;
+use crate::fonts::UiFonts;
+use crate::game_panel::SeatCards;
+use crate::panel_art::{BONE, GOLD};
+use crate::ray_pointer::{Panel, RayPointer, RayPointerPlugin, panel_hit};
+use crate::side::{OnFace, SideColumn};
+use crate::status_board::card::CardSpot;
+use crate::status_board::{FACE_FOOT, OnBoard, Tabs, Turner};
+use crate::stone_slate::{self, Coming, Made, Making, Shape, StoneSlatePlugin, Trim};
+use crate::vr_panels::{InHeadset, OnScreen, place_in_front};
+use crate::words_card::{Say, Saying};
+
+/// The slate: a face 205 by 307 mm, a little larger than a sheet of paper with the stone round it.
+const SHAPE: Shape = Shape {
+    pixels: UVec2::new(640, 960),
+    metres: 0.00032,
+    scale: 1.5,
+    grain: 2.4,
+};
+
+/// Where the slate's middle is from the hand that holds it, which points along its −z, and how it is
+/// turned: its lower left corner over the hand, its face up and a little towards the player's other side.
+fn held() -> Transform {
+    let turned = Quat::from_rotation_y(LOOKS_ASIDE) * Quat::from_rotation_x(-LEANS);
+    let whole = SHAPE.whole();
+    let corner = Vec3::new(-whole.x / 2.0 + CORNER, -whole.y / 2.0, 0.0);
+    Transform::from_translation(OVER_HAND - turned * corner).with_rotation(turned)
+}
+
+/// How far the slate leans back against the hand (which points down a little as it is held, and so leans
+/// it further) and is turned to the player's right, in radians; how far in from its corner the hand has
+/// it; and where that is from the hand, in metres.
+const LEANS: f32 = 0.3;
+const LOOKS_ASIDE: f32 = 0.2;
+const CORNER: f32 = 0.05;
+const OVER_HAND: Vec3 = Vec3::new(0.0, 0.035, -0.02);
+
+/// Before the window's camera (`--vr-slate`): where its middle is as the camera sees it.
+const BEFORE_CAMERA: Vec3 = Vec3::new(-0.27, 0.015, -0.56);
+
+/// The type of the words at its foot.
+const WORDS: f32 = 16.0;
+
+pub struct HandSlatePlugin {
+    /// `--vr-slate`: before the window's camera, for the mouse.
+    pub preview: bool,
+}
+
+/// Whether the slate is up.
+#[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct HandSlate {
+    pub open: bool,
+}
+
+/// Where the left hand is in the world, pointing along its −z, while a headset says.
+#[derive(Resource, Debug, Default, Clone, Copy, PartialEq)]
+pub struct LeftHand(pub Option<Transform>);
+
+/// The slate's tab so many places further along the row is asked for; nothing while it is not up.
+#[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TurnTab(pub i32);
+
+/// Held before the window's camera.
+#[derive(Resource)]
+struct Preview;
+
+/// The systems that put the slate in the hand, for who says where that is to be before.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Carried;
+
+/// How far it has come.
+#[derive(Resource, Debug, Default, Clone, Copy)]
+struct Up(Coming);
+
+#[derive(Resource, Debug, Clone, Copy)]
+struct TheSlate {
+    made: Made,
+    /// The words at its foot.
+    foot: Entity,
+}
+
+/// The mouse as a beam, where the slate is held before the window.
+#[derive(Component)]
+struct MouseBeam;
+
+impl Plugin for HandSlatePlugin {
+    fn build(&self, app: &mut App) {
+        if !app.is_plugin_added::<StoneSlatePlugin>() {
+            app.add_plugins(StoneSlatePlugin);
+        }
+        add_systems(app);
+        if self.preview {
+            app.add_plugins(RayPointerPlugin)
+                .insert_resource(Preview)
+                .insert_resource(HandSlate { open: true })
+                .add_systems(Startup, |mut commands: Commands| {
+                    commands.spawn((MouseBeam, RayPointer::bundle(9)));
+                })
+                .add_systems(
+                    PostUpdate,
+                    (
+                        hold_before_camera.before(Carried),
+                        point_with_mouse.after(Carried),
+                    )
+                        .before(TransformSystems::Propagate),
+                );
+        }
+    }
+}
+
+fn add_systems(app: &mut App) {
+    app.init_resource::<HandSlate>()
+        .init_resource::<LeftHand>()
+        .init_resource::<InHeadset>()
+        .init_resource::<OnFace>()
+        .init_resource::<OnBoard>()
+        .init_resource::<Up>()
+        .init_resource::<Now>()
+        .init_resource::<Saying>()
+        .add_message::<TurnTab>()
+        .add_systems(Startup, make)
+        .add_systems(Update, (lay, turn_tabs, paint, say.after(Say)))
+        .add_systems(
+            PostUpdate,
+            carry.in_set(Carried).before(TransformSystems::Propagate),
+        );
+}
+
+fn make(mut commands: Commands, mut making: Making) {
+    let made = stone_slate::make(&mut commands, &mut making, "Slate in the hand", SHAPE);
+    // What is behind the stone is not clicked through it.
+    commands.entity(made.stone).insert(Pickable::default());
+    let foot = commands
+        .spawn((
+            Name::new("Words at the slate's foot"),
+            UiTargetCamera(made.hung.camera),
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(0),
+                right: px(0),
+                bottom: px(0),
+                height: px(FACE_FOOT),
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::Center,
+                column_gap: px(7),
+                ..default()
+            },
+            Pickable::IGNORE,
+        ))
+        .id();
+    commands.insert_resource(TheSlate { made, foot });
+}
+
+/// What stands in the window by itself, and is the slate's in a headset.
+type OnSlate = Or<(With<SideColumn>, With<CardSpot>)>;
+
+/// Lays the column and the card on the slate, up or not, while a status board is there and the player is
+/// in a headset, and gives them back to the window otherwise.
+fn lay(
+    mut commands: Commands,
+    slate: Option<Res<TheSlate>>,
+    (on_board, in_headset): (Res<OnBoard>, Res<InHeadset>),
+    preview: Option<Res<Preview>>,
+    mut face: ResMut<OnFace>,
+    roots: Query<(Entity, Option<&UiTargetCamera>), OnSlate>,
+) {
+    let Some(slate) = slate else {
+        return;
+    };
+    let here = on_board.0 && (in_headset.0 || preview.is_some());
+    let camera = slate.made.hung.camera;
+    for (root, target) in &roots {
+        let is = target.is_some_and(|t| t.0 == camera);
+        if here && !is {
+            // It may have been on the screen (`vr_panels.rs`).
+            commands
+                .entity(root)
+                .remove::<OnScreen>()
+                .insert(UiTargetCamera(camera));
+        } else if !here && is {
+            commands.entity(root).remove::<UiTargetCamera>();
+        }
+    }
+    face.set_if_neq(OnFace(here.then_some(SHAPE.pixels.as_vec2())));
+}
+
+/// Turns the tabs as asked, while the slate is up.
+fn turn_tabs(
+    mut asked: MessageReader<TurnTab>,
+    (slate, face): (Res<HandSlate>, Res<OnFace>),
+    tabs: Option<Res<Tabs>>,
+    cards: Option<ResMut<SeatCards>>,
+    mut turner: Turner,
+) {
+    let by: i32 = asked.read().map(|t| t.0).sum();
+    let Some(tabs) = tabs.filter(|_| by != 0 && slate.open && face.0.is_some()) else {
+        return;
+    };
+    turner.turn_to(tabs.chosen.along(by));
+    // A page of the book read alone lies over whichever tab is chosen: it would hide the one turned to.
+    if let Some(mut cards) = cards.filter(|c| c.alone()) {
+        cards.close();
+    }
+}
+
+/// The band round the slate's face is in the paint of the player's seat.
+fn paint(slate: Option<Res<TheSlate>>, now: Res<Now>, mut trims: Query<&mut Trim>) {
+    if let (Some(slate), Some(now)) = (slate, now.0.as_ref())
+        && let Ok(mut trim) = trims.get_mut(slate.made.trim)
+    {
+        trim.set_if_neq(Trim(now.paint));
+    }
+}
+
+/// Says at the slate's foot what the card of words would beside the mouse, while a beam is on a panel.
+fn say(
+    mut commands: Commands,
+    slate: Option<Res<TheSlate>>,
+    (saying, face): (Res<Saying>, Res<OnFace>),
+    beams: Query<&RayPointer>,
+    fonts: Option<Res<UiFonts>>,
+    mut said: Local<Option<crate::words_card::Words>>,
+) {
+    let (Some(slate), Some(fonts)) = (slate, fonts) else {
+        return;
+    };
+    let on_panel = face.0.is_some() && beams.iter().any(RayPointer::on_panel);
+    let words = saying.0.as_ref().filter(|_| on_panel);
+    if said.as_ref() == words {
+        return;
+    }
+    *said = words.cloned();
+    let mut foot = commands.entity(slate.foot);
+    foot.despawn_related::<Children>();
+    let Some(words) = words else {
+        return;
+    };
+    foot.with_children(|foot| {
+        for run in &words.heading {
+            if let Some(paint) = run.dot {
+                foot.spawn((
+                    Node {
+                        width: px(WORDS * 0.7),
+                        height: px(WORDS * 0.7),
+                        border_radius: BorderRadius::MAX,
+                        flex_shrink: 0.0,
+                        ..default()
+                    },
+                    BackgroundColor(paint),
+                ));
+            }
+            foot.spawn((
+                Text::new(run.words.clone()),
+                fonts.semibold(WORDS),
+                TextColor(GOLD),
+                TextLayout::no_wrap(),
+            ));
+        }
+        if !words.meaning.is_empty() {
+            foot.spawn((
+                Text::new(words.meaning.clone()),
+                fonts.regular(WORDS - 1.0),
+                TextColor(BONE),
+            ));
+        }
+    });
+}
+
+/// Puts the slate in the hand, and shows it or hides it.
+#[allow(clippy::too_many_arguments)]
+fn carry(
+    slate: Option<Res<TheSlate>>,
+    (open, face, hand): (Res<HandSlate>, Res<OnFace>, Res<LeftHand>),
+    eyes: stone_slate::Eyes,
+    time: Res<Time>,
+    mut up: ResMut<Up>,
+    mut places: Query<&mut Transform, Without<OrbitCamera>>,
+    mut cameras: Query<&mut Camera>,
+    mut seen: Query<&mut Visibility>,
+    mut was: Local<Option<Transform>>,
+) {
+    let Some(slate) = slate else {
+        return;
+    };
+    let wanted = open.open && face.0.is_some();
+    up.0 = up.0.step(wanted, time.delta_secs());
+    let drawn = up.0.drawn();
+    if !drawn {
+        *was = None;
+    }
+    // A hand lost sight of leaves it where it was; with none at all it stands before the player.
+    let place = match hand.0 {
+        Some(hand) => Some(hand * held()),
+        None => (*was).or_else(|| eyes.at().map(place_in_front)),
+    };
+    if let (true, Some(place), Ok(mut at)) = (drawn, place, places.get_mut(slate.made.node)) {
+        *was = Some(place);
+        *at = place.with_scale(Vec3::splat(up.0.size()));
+    }
+    stone_slate::show(slate.made, drawn, &mut cameras, &mut seen);
+}
+
+/// The hand that has the slate before the window's camera, squarely.
+fn hold_before_camera(cameras: Query<&Transform, With<OrbitCamera>>, mut hand: ResMut<LeftHand>) {
+    let Some(camera) = cameras.iter().next() else {
+        return;
+    };
+    let held = held();
+    let rotation = camera.rotation * held.rotation.inverse();
+    let middle = camera.transform_point(BEFORE_CAMERA);
+    hand.0 = Some(Transform {
+        translation: middle - rotation * held.translation,
+        rotation,
+        scale: Vec3::ONE,
+    });
+}
+
+/// The mouse over the slate held before the window is a beam that points at it.
+fn point_with_mouse(
+    slate: Option<Res<TheSlate>>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    cameras: Query<(&Camera, &GlobalTransform), With<OrbitCamera>>,
+    panels: Query<(&Panel, &GlobalTransform)>,
+    buttons: Res<ButtonInput<MouseButton>>,
+    mut beams: Query<(&mut Transform, &mut RayPointer), With<MouseBeam>>,
+) {
+    let (Some(slate), Ok((mut at, mut beam))) = (slate, beams.single_mut()) else {
+        return;
+    };
+    let ray = windows
+        .single()
+        .ok()
+        .and_then(Window::cursor_position)
+        .zip(cameras.iter().next())
+        .and_then(|(cursor, (camera, place))| camera.viewport_to_world(place, cursor).ok());
+    let on = ray.filter(|ray| {
+        panels
+            .get(slate.made.hung.quad)
+            .is_ok_and(|(panel, place)| panel_hit(*ray, place, panel.size, panel.pixels).is_some())
+    });
+    if beam.tracked != on.is_some() {
+        beam.tracked = on.is_some();
+    }
+    if let Some(ray) = on {
+        *at = Transform::from_translation(ray.origin).looking_to(ray.direction, Vec3::Y);
+    }
+    // One let go of in the frame it was pressed in is a click too.
+    let down = buttons.pressed(MouseButton::Left) || buttons.just_pressed(MouseButton::Left);
+    let down = down && on.is_some();
+    beam.squeeze(if down { 1.0 } else { 0.0 });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::chat::GameChat;
+    use crate::history::Page;
+    use crate::net::{LookBack, Net, WatchStatus};
+    use crate::status_board::Tab;
+    use crate::vr_hud::HudHead;
+
+    /// A hand of a player sat at the table, pointing ahead and a little down.
+    fn hand() -> Transform {
+        Transform::from_xyz(-0.2, 0.1, 0.45).with_rotation(Quat::from_rotation_x(-0.25))
+    }
+
+    #[test]
+    fn it_stands_over_the_hand_and_faces_the_player() {
+        let eyes = Vec3::new(0.0, 0.45, 0.75);
+        let at = hand() * held();
+        let to = (eyes - at.translation).normalize();
+        assert!((at.rotation * Vec3::Z).dot(to) > 0.95, "read as it is held");
+        assert!((at.rotation * Vec3::Y).y > 0.7, "its top is up");
+        // All of it is over the hand, which has it near its lower left corner.
+        let half = SHAPE.whole() / 2.0;
+        let corner =
+            |x: f32, y: f32| held().transform_point(Vec3::new(x * half.x, y * half.y, 0.0));
+        for (x, y) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+            assert!(corner(x, y).y > 0.02);
+        }
+        assert!(corner(-1.0, -1.0).length() < 0.08);
+        // So that hand's own beam goes by under it.
+        let place = GlobalTransform::from(held());
+        let ray = Ray3d::new(Vec3::ZERO, Dir3::NEG_Z);
+        assert_eq!(panel_hit(ray, &place, SHAPE.whole(), UVec2::ONE), None);
+    }
+
+    fn app() -> App {
+        let (net, _) = Net::for_test();
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<Image>>()
+            .init_resource::<Assets<StandardMaterial>>()
+            .insert_resource(net)
+            .init_resource::<WatchStatus>()
+            .init_resource::<GameChat>()
+            .init_resource::<LookBack>()
+            .init_resource::<Page>()
+            .init_resource::<Tabs>()
+            .init_resource::<SeatCards>()
+            .insert_resource(HudHead(Some(Transform::from_xyz(0.0, 0.45, 0.75))))
+            .insert_resource(InHeadset(true))
+            .insert_resource(OnBoard(true));
+        add_systems(&mut app);
+        app.world_mut().spawn((SideColumn, Node::default()));
+        app
+    }
+
+    #[test]
+    fn it_has_the_status_board_in_a_headset_and_gives_it_back() {
+        let mut app = app();
+        app.world_mut().resource_mut::<InHeadset>().0 = false;
+        app.update();
+        app.update();
+        let on = |app: &mut App| {
+            let camera = app.world().resource::<TheSlate>().made.hung.camera;
+            let mut columns = app
+                .world_mut()
+                .query_filtered::<Option<&UiTargetCamera>, With<SideColumn>>();
+            let target = columns.single(app.world()).unwrap().map(|t| t.0);
+            (target == Some(camera), app.world().resource::<OnFace>().0)
+        };
+        assert_eq!(on(&mut app), (false, None), "the window's");
+        app.world_mut().resource_mut::<InHeadset>().0 = true;
+        app.update();
+        app.update();
+        assert_eq!(on(&mut app), (true, Some(Vec2::new(640.0, 960.0))));
+        // A game with no such board leaves the column where it was.
+        app.world_mut().resource_mut::<OnBoard>().0 = false;
+        app.update();
+        app.update();
+        assert_eq!(on(&mut app), (false, None));
+    }
+
+    #[test]
+    fn it_comes_up_in_the_hand_and_goes_with_it() {
+        let mut app = app();
+        app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+            std::time::Duration::from_millis(20),
+        ));
+        for _ in 0..5 {
+            app.update();
+        }
+        let made = app.world().resource::<TheSlate>().made;
+        let seen = |app: &App| *app.world().get::<Visibility>(made.node).unwrap();
+        let at = |app: &App| *app.world().get::<Transform>(made.node).unwrap();
+        assert_eq!(seen(&app), Visibility::Hidden, "not until it is asked for");
+        app.insert_resource(HandSlate { open: true })
+            .insert_resource(LeftHand(Some(hand())));
+        for _ in 0..20 {
+            app.update();
+        }
+        assert_eq!(seen(&app), Visibility::Visible);
+        assert_eq!(at(&app), hand() * held());
+        let moved = hand().with_translation(Vec3::new(0.1, 0.2, 0.4));
+        app.insert_resource(LeftHand(Some(moved)));
+        app.update();
+        assert_eq!(at(&app), moved * held());
+        // Lost sight of, it stays there.
+        app.insert_resource(LeftHand(None));
+        app.update();
+        assert_eq!(at(&app), moved * held());
+        app.insert_resource(HandSlate { open: false });
+        for _ in 0..20 {
+            app.update();
+        }
+        assert_eq!(seen(&app), Visibility::Hidden);
+    }
+
+    #[test]
+    fn the_tabs_turn_while_it_is_up_and_only_then() {
+        let mut app = app();
+        app.add_systems(
+            PreUpdate,
+            |chat: Res<GameChat>, back: Res<LookBack>, mut tabs: ResMut<Tabs>| {
+                tabs.chosen = Tab::of(chat.open, back.open);
+            },
+        );
+        app.update();
+        app.update();
+        let turn = |app: &mut App, by: i32| {
+            app.world_mut().write_message(TurnTab(by));
+            app.update();
+            app.update();
+            app.world().resource::<Tabs>().chosen
+        };
+        assert_eq!(turn(&mut app, 1), Tab::Seats, "it is not up");
+        app.insert_resource(HandSlate { open: true });
+        app.world_mut()
+            .resource_mut::<SeatCards>()
+            .open_alone("room", 1);
+        assert_eq!(turn(&mut app, 1), Tab::Chat);
+        assert!(
+            !app.world().resource::<SeatCards>().alone(),
+            "nothing lies over it"
+        );
+        assert_eq!(turn(&mut app, -1), Tab::Seats);
+        assert_eq!(turn(&mut app, -1), Tab::History, "and round");
+    }
+}

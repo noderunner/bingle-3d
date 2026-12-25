@@ -47,6 +47,13 @@ impl Tab {
         }
     }
 
+    /// The tab `by` places further along the row, going round at its ends.
+    pub fn along(self, by: i32) -> Tab {
+        let n = Tab::ALL.len() as i32;
+        let at = Tab::ALL.iter().position(|t| *t == self).unwrap_or(0) as i32;
+        Tab::ALL[(at + by).rem_euclid(n) as usize]
+    }
+
     /// The tab that shows, from whether the chat and the history are open (no more than one
     /// is: `side::one_at_a_time`).
     pub fn of(chat_open: bool, history_open: bool) -> Tab {
@@ -374,42 +381,57 @@ pub(super) fn display(shown: bool) -> Display {
     if shown { Display::Flex } else { Display::None }
 }
 
-/// A click on a tab opens its page: the chat's, the history's, or the seats' (which closes
-/// them). One chosen already stays as it is.
-fn choose(
-    activate: On<Activate>,
-    buttons: Query<&TabButton>,
-    net: Option<Res<Net>>,
-    watch: Option<ResMut<WatchStatus>>,
-    chat: Option<ResMut<GameChat>>,
-    back: Option<ResMut<LookBack>>,
-    page: Option<ResMut<Page>>,
-) {
-    let (Ok(button), Some(net), Some(mut watch), Some(mut chat), Some(mut back), Some(mut page)) =
-        (buttons.get(activate.entity), net, watch, chat, back, page)
-    else {
-        return;
-    };
-    match button.tab {
-        Tab::Seats => {
-            if chat.open {
-                chat.show(&net, false);
+/// What a page of the board is opened by.
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct Turner<'w> {
+    net: Option<Res<'w, Net>>,
+    watch: Option<ResMut<'w, WatchStatus>>,
+    chat: Option<ResMut<'w, GameChat>>,
+    back: Option<ResMut<'w, LookBack>>,
+    page: Option<ResMut<'w, Page>>,
+}
+
+impl Turner<'_> {
+    /// Opens a tab's page: the chat's, the history's, or the seats' (which closes them). One chosen
+    /// already stays as it is.
+    pub fn turn_to(&mut self, tab: Tab) {
+        let (Some(net), Some(watch), Some(chat), Some(back), Some(page)) = (
+            &self.net,
+            &mut self.watch,
+            &mut self.chat,
+            &mut self.back,
+            &mut self.page,
+        ) else {
+            return;
+        };
+        match tab {
+            Tab::Seats => {
+                if chat.open {
+                    chat.show(net, false);
+                }
+                if back.open {
+                    back.show(net, watch, false);
+                }
             }
-            if back.open {
-                back.show(&net, &mut watch, false);
+            Tab::Chat => {
+                if !chat.open {
+                    chat.show(net, true);
+                }
+            }
+            Tab::History => {
+                if !back.open {
+                    page.0 = None;
+                    back.show(net, watch, true);
+                }
             }
         }
-        Tab::Chat => {
-            if !chat.open {
-                chat.show(&net, true);
-            }
-        }
-        Tab::History => {
-            if !back.open {
-                page.0 = None;
-                back.show(&net, &mut watch, true);
-            }
-        }
+    }
+}
+
+/// A click on a tab opens its page.
+fn choose(activate: On<Activate>, buttons: Query<&TabButton>, mut turner: Turner) {
+    if let Ok(button) = buttons.get(activate.entity) {
+        turner.turn_to(button.tab);
     }
 }
 

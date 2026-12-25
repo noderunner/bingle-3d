@@ -4236,8 +4236,11 @@ Steps:
    the beam comes up, is lit as a position is and is felt in the hand. `--vr-ui` has them in the
    window, for the mouse. Then what the button pointed at does, on a slate of stone that hovers over
    the row and leans back to the player's eyes (`src/slab_tooltip.rs`): the look's own slab, a dark
-   tablet laid over its places, and an interface drawn on that (`src/stone_slate.rs`). Next: the
-   status board on such a slate in the left hand.
+   tablet laid over its places, and an interface drawn on that (`src/stone_slate.rs`). And the
+   status board on such a slate in the left hand (`src/hand_slate.rs`), brought up by that hand's
+   bumper, its tabs turned by its directional pad: the very column of the window's right, laid on the
+   slate's face, with a seat's card and the book's pages over the board. `--vr-slate` holds it before
+   the window's camera. Not tried in a headset yet: how it sits in the hand (`held`) is reckoned.
 10. Sitting at the seat played; comfort and settings; the window showing what the headset sees.
 11. Hand tracking, and picking a piece up.
 
