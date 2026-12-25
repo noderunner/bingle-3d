@@ -165,6 +165,8 @@ pub struct Stands {
     pub leaf: f32,
     /// The window has no room for both: the leaf lies over the card.
     pub over: bool,
+    /// What the leaf is drawn at: as the card is, but where it has the whole of a face.
+    pub leaf_scale: f32,
 }
 
 /// Where they stand in a window of `window` logical pixels, beside a board drawn at `board`
@@ -199,6 +201,26 @@ pub fn stands(window: Vec2, board: f32, floor: f32) -> Stands {
         card: CARD * scale,
         leaf: if over { CARD * scale } else { LEAF * scale },
         over,
+        leaf_scale: scale,
+    }
+}
+
+/// Where they stand on a face of their own, `face` of its pixels large (`side::OnFace`): over the board,
+/// one at a time, each as wide as the face, the leaf's words so much larger.
+pub fn stands_on(face: Vec2) -> Stands {
+    let step = |s: f32| (s * 40.0).floor() / 40.0;
+    let scale = step((face.x - 2.0 * super::FACE_SIDE) / CARD).max(0.1);
+    let wide = CARD * scale;
+    let height = (face.y - 2.0 * super::FACE_SIDE).min(TALLEST * scale);
+    Stands {
+        scale,
+        top: (face.y - height) / 2.0,
+        height,
+        right: (face.x - wide) / 2.0,
+        card: wide,
+        leaf: wide,
+        over: true,
+        leaf_scale: wide / LEAF,
     }
 }
 
@@ -330,7 +352,7 @@ impl Reading {
 
 /// The card and its leaf's root: what they slide in, cut off at the board's edge.
 #[derive(Component)]
-struct CardSpot;
+pub(crate) struct CardSpot;
 
 /// One of the two.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -487,7 +509,10 @@ fn draw(
     mut spot: Query<SpotParts>,
     mut panels: Query<PanelParts, Without<CardSpot>>,
     scrolls: Query<(&Scrolled, &ScrollPosition)>,
-    windows: Query<&Window, With<PrimaryWindow>>,
+    (windows, face): (
+        Query<&Window, With<PrimaryWindow>>,
+        Res<crate::side::OnFace>,
+    ),
 ) {
     let Ok((mut spot, _)) = spot.single_mut() else {
         return;
@@ -540,7 +565,10 @@ fn draw(
     let window = windows
         .single()
         .map_or(Vec2::new(1920.0, 1080.0), |w| w.size());
-    let at = stands(window, board.fit.scale, floor.map_or(0.0, |f| f.0));
+    let at = match face.0 {
+        Some(face) => stands_on(face),
+        None => stands(window, board.fit.scale, floor.map_or(0.0, |f| f.0)),
+    };
     let moved = drawn.stands != at || drawn.alone != alone;
     let whole = match (alone, at.over) {
         (true, _) => at.leaf,
@@ -627,12 +655,16 @@ fn draw(
                 page.is_some(),
             ),
         };
+        pen.s = match panel {
+            Panel::Card => at.scale,
+            Panel::Leaf => at.leaf_scale,
+        };
         let want = (px(wide), px(at.height), px(at.top), px(right));
         if (node.width, node.height, node.top, node.right) != want {
             (node.width, node.height, node.top, node.right) = want;
             node.padding = UiRect {
-                bottom: px(FOOT * at.scale),
-                ..UiRect::axes(px(GUTTER * at.scale), px(PAD * at.scale))
+                bottom: px(FOOT * pen.s),
+                ..UiRect::axes(px(GUTTER * pen.s), px(PAD * pen.s))
             };
         }
         if moved && *panel == Panel::Leaf {
@@ -4187,5 +4219,21 @@ mod tests {
             words.contains(&"The flooded board".to_string()),
             "{words:?}"
         );
+    }
+
+    #[test]
+    fn on_a_face_of_its_own_the_card_and_its_leaf_have_all_of_it_in_turn() {
+        let face = Vec2::new(640.0, 960.0);
+        let at = stands_on(face);
+        assert!(at.over && at.card == at.leaf);
+        assert!(at.card <= face.x && at.card > face.x * 0.9);
+        assert!(
+            (at.right * 2.0 + at.card - face.x).abs() < 1e-3,
+            "in its middle"
+        );
+        assert!(at.top >= 0.0 && at.top + at.height <= face.y);
+        // A page's words are the larger for the room.
+        assert!(at.leaf_scale > at.scale * 1.2);
+        assert!((at.leaf_scale * LEAF - at.leaf).abs() < 1e-3);
     }
 }

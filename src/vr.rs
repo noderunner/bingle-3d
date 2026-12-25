@@ -244,6 +244,11 @@ enum Input {
     Grip,
     /// Lay the action buttons on the board, or what the seats have there (`slab_buttons.rs`).
     Buttons,
+    /// Bring up the slate in the left hand, or put it away (`hand_slate.rs`).
+    Slate,
+    /// Turn the slate's tabs, while it is up.
+    TabLeft,
+    TabRight,
     /// Each hand's own shaking (`ray_pointer::Pulse`): not something asked of it, but told it.
     Shake,
 }
@@ -256,7 +261,9 @@ enum Input {
 /// opens the escape menu. A button left over shows and hides the HUD: the Steam Frame's right
 /// Y, and elsewhere the left grip, as it is let go (`HudPress`). The Frame's right bumper lays the
 /// action buttons on the board or puts them away (`slab_buttons.rs`), as an Index's right trackpad
-/// pressed does; the others have no button left for it, and the menu does it. Both grips held take hold of a map
+/// pressed does; the others have no button left for it, and the menu does it. The left bumper, or an
+/// Index's left trackpad, brings up the slate in that hand (`hand_slate.rs`), and the Frame's left
+/// directional pad turns its tabs. Both grips held take hold of a map
 /// (`map_zoom.rs`), on every kind of controller whose grips are not both spoken for (a Vive's right
 /// one goes back).
 ///
@@ -287,6 +294,9 @@ const BINDINGS: &[(&str, &[(Input, &str)])] = &[
             (Input::Menu, "/user/hand/left/input/view/click"),
             (Input::Hud, "/user/hand/right/input/y/click"),
             (Input::Buttons, "/user/hand/right/input/bumper/click"),
+            (Input::Slate, "/user/hand/left/input/bumper/click"),
+            (Input::TabLeft, "/user/hand/left/input/dpad_left/click"),
+            (Input::TabRight, "/user/hand/left/input/dpad_right/click"),
             (Input::Grip, "/user/hand/left/input/squeeze/value"),
             (Input::Grip, "/user/hand/right/input/squeeze/value"),
             (Input::Shake, "/user/hand/left/output/haptic"),
@@ -332,6 +342,7 @@ const BINDINGS: &[(&str, &[(Input, &str)])] = &[
             (Input::Escape, "/user/hand/right/input/thumbstick/click"),
             (Input::Menu, "/user/hand/left/input/thumbstick/click"),
             (Input::Buttons, "/user/hand/right/input/trackpad/force"),
+            (Input::Slate, "/user/hand/left/input/trackpad/force"),
             (Input::Hud, "/user/hand/left/input/squeeze/value"),
             (Input::Grip, "/user/hand/left/input/squeeze/value"),
             (Input::Grip, "/user/hand/right/input/squeeze/value"),
@@ -414,6 +425,7 @@ mod headset {
     use crate::environment::{Chosen, Environments};
     use crate::escape_menu::{self, EscapeMenu};
     use crate::frame_pace::{self, HeadsetRate};
+    use crate::hand_slate::{Carried, HandSlate, HandSlatePlugin, LeftHand, TurnTab};
     use crate::map_zoom::{self, MapZoom, Pull};
     use crate::net::{Net, WatchStatus};
     use crate::play;
@@ -500,6 +512,7 @@ mod headset {
                 VrKeyboardPlugin,
                 VrHudPlugin { preview: false },
                 SlabButtonsPlugin { preview: false },
+                HandSlatePlugin { preview: false },
             ))
             .add_observer(mark_eye)
             .add_systems(
@@ -520,6 +533,7 @@ mod headset {
                         open_escape_menu,
                         toggle_hud,
                         toggle_buttons,
+                        use_slate,
                         hold_map,
                     )
                         .after(OxrActionSetSyncSet),
@@ -531,6 +545,7 @@ mod headset {
                 (report_state, take_seat, place_escape_menu, place_spread),
             )
             .add_systems(PostUpdate, shake_hands.run_if(openxr_session_running))
+            .add_systems(PostUpdate, tell_left_hand.before(Carried))
             .add_systems(
                 PostUpdate,
                 follow_head
@@ -556,6 +571,9 @@ mod headset {
         hud: openxr::Action<bool>,
         grip: openxr::Action<bool>,
         buttons: openxr::Action<bool>,
+        slate: openxr::Action<bool>,
+        tab_left: openxr::Action<bool>,
+        tab_right: openxr::Action<bool>,
         shake: openxr::Action<openxr::Haptic>,
         hands: [openxr::Path; 2],
     }
@@ -584,6 +602,9 @@ mod headset {
                     "Action buttons on the board, or what the seats have there",
                     &[],
                 )?,
+                slate: set.create_action("slate", "The slate in the left hand", &[])?,
+                tab_left: set.create_action("tab_left", "The slate's tab to the left", &[])?,
+                tab_right: set.create_action("tab_right", "The slate's tab to the right", &[])?,
                 shake: set.create_action("shake", "Feel what is pointed at", &hands)?,
                 set,
                 hands,
@@ -604,6 +625,9 @@ mod headset {
                 Input::Hud => self.hud.as_raw(),
                 Input::Grip => self.grip.as_raw(),
                 Input::Buttons => self.buttons.as_raw(),
+                Input::Slate => self.slate.as_raw(),
+                Input::TabLeft => self.tab_left.as_raw(),
+                Input::TabRight => self.tab_right.as_raw(),
                 Input::Shake => self.shake.as_raw(),
             }
         }
@@ -847,6 +871,46 @@ mod headset {
                 if buttons.0 { "laid" } else { "put away" }
             );
         }
+    }
+
+    /// The slate's button brings it up in the left hand or puts it away, and that hand's directional pad
+    /// turns its tabs.
+    fn use_slate(
+        actions: Option<Res<Actions>>,
+        session: Res<OxrSession>,
+        menu: Option<Res<EscapeMenu>>,
+        mut slate: ResMut<HandSlate>,
+        mut turns: MessageWriter<TurnTab>,
+    ) {
+        let Some(actions) = actions.filter(|_| escape_menu::closed(menu.as_deref())) else {
+            return;
+        };
+        if pressed(&actions.slate, &session) {
+            slate.open = !slate.open;
+            info!(
+                "headset: the slate's button: {}",
+                if slate.open { "brought up" } else { "put away" }
+            );
+        }
+        for (action, by) in [(&actions.tab_left, -1), (&actions.tab_right, 1)] {
+            if pressed(action, &session) {
+                turns.write(TurnTab(by));
+            }
+        }
+    }
+
+    /// Tells the slate where the left hand is in the world, as it is this frame.
+    fn tell_left_hand(
+        hands: Query<(&Hand, &RayPointer, &Transform)>,
+        roots: Query<&Transform, (With<XrTrackingRoot>, Without<Hand>)>,
+        mut left: ResMut<LeftHand>,
+    ) {
+        let hand = hands
+            .iter()
+            .find(|(hand, pointer, _)| hand.0 == 0 && pointer.tracked);
+        left.0 = hand
+            .zip(roots.single().ok())
+            .map(|((_, _, at), root)| root.mul_transform(*at));
     }
 
     /// Has each hand feel what its pointer was told to (`ray_pointer::Pulse`).
@@ -1340,6 +1404,21 @@ mod tests {
         assert!(frame.contains(&(Input::Buttons, "/user/hand/right/input/bumper/click")));
         let index = BINDINGS.iter().find(|(p, _)| p.contains("valve/index"));
         let trackpad = (Input::Buttons, "/user/hand/right/input/trackpad/force");
+        assert!(index.unwrap().1.contains(&trackpad));
+    }
+
+    #[test]
+    fn the_steam_frame_s_left_bumper_brings_up_the_slate_and_its_pad_turns_the_tabs() {
+        let (_, frame) = BINDINGS.iter().find(|(p, _)| *p == FRAME_PROFILE).unwrap();
+        for bound in [
+            (Input::Slate, "/user/hand/left/input/bumper/click"),
+            (Input::TabLeft, "/user/hand/left/input/dpad_left/click"),
+            (Input::TabRight, "/user/hand/left/input/dpad_right/click"),
+        ] {
+            assert!(frame.contains(&bound), "{bound:?}");
+        }
+        let index = BINDINGS.iter().find(|(p, _)| p.contains("valve/index"));
+        let trackpad = (Input::Slate, "/user/hand/left/input/trackpad/force");
         assert!(index.unwrap().1.contains(&trackpad));
     }
 

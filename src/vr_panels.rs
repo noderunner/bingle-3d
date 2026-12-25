@@ -35,6 +35,7 @@ use crate::environment::{Chosen, Environments, Own};
 use crate::escape_menu::{self, EscapeMenu, MenuOverlay};
 use crate::fonts::UiFonts;
 use crate::game_panel::{self, GamePanel};
+use crate::hand_slate::HandSlate;
 use crate::net::{Net, ServerStatus, WatchStatus, reconnect, stop_watching};
 use crate::panel_grip::{self, PanelGripPlugin};
 use crate::play;
@@ -51,6 +52,7 @@ impl Plugin for VrPanelsPlugin {
             .init_resource::<SitAgain>()
             .init_resource::<InHeadset>()
             .init_resource::<ButtonsOnSlab>()
+            .init_resource::<HandSlate>()
             .add_systems(
                 Startup,
                 (
@@ -204,7 +206,7 @@ struct BannerInWorld(Hung);
 
 /// A UI root of the window's, given to the screen.
 #[derive(Component)]
-struct OnScreen;
+pub(crate) struct OnScreen;
 
 /// The game's panel hung in the world.
 #[derive(Resource)]
@@ -244,6 +246,8 @@ enum Item {
     Coordinates,
     /// The action buttons on the board, in place of what the seats have there (`slab_buttons.rs`).
     Buttons,
+    /// The status board on a slate in the left hand (`hand_slate.rs`).
+    Slate,
     Place(String),
     Quit,
 }
@@ -254,7 +258,7 @@ impl Item {
     fn closes(&self) -> bool {
         !matches!(
             self,
-            Item::LegalMoves | Item::Coordinates | Item::Buttons | Item::Place(_)
+            Item::LegalMoves | Item::Coordinates | Item::Buttons | Item::Slate | Item::Place(_)
         )
     }
 }
@@ -308,7 +312,8 @@ fn spawn_menu(
                 row.spawn(item(f, "Coordinates", Item::Coordinates));
             });
             menu.spawn(row()).with_children(|row| {
-                row.spawn(item(f, "Action buttons on the board", Item::Buttons));
+                row.spawn(item(f, "Action buttons", Item::Buttons));
+                row.spawn(item(f, "Slate in the hand", Item::Slate));
             });
             menu.spawn(heading(f, "Place", 22.0));
             menu.spawn(row()).with_children(|row| {
@@ -503,6 +508,7 @@ struct Settings<'w> {
     chosen: ResMut<'w, Chosen>,
     own: ResMut<'w, Own>,
     buttons: ResMut<'w, ButtonsOnSlab>,
+    slate: ResMut<'w, HandSlate>,
 }
 
 impl Settings<'_> {
@@ -512,6 +518,7 @@ impl Settings<'_> {
             Item::LegalMoves => self.legal_moves.0,
             Item::Coordinates => self.coordinates.0,
             Item::Buttons => self.buttons.0,
+            Item::Slate => self.slate.open,
             Item::Place(id) => self.chosen.0 == *id,
             _ => false,
         }
@@ -555,6 +562,7 @@ fn on_item(
         Item::LegalMoves => settings.legal_moves.0 = !settings.legal_moves.0,
         Item::Coordinates => settings.coordinates.0 = !settings.coordinates.0,
         Item::Buttons => settings.buttons.0 = !settings.buttons.0,
+        Item::Slate => settings.slate.open = !settings.slate.open,
         Item::Place(id) => {
             let Settings { own, chosen, .. } = &mut settings;
             crate::environment_choice::choose(Some(id), own, chosen, net.as_deref());
@@ -969,6 +977,7 @@ mod tests {
             .init_resource::<ShowLegalMoves>()
             .init_resource::<ShowCoordinates>()
             .init_resource::<ButtonsOnSlab>()
+            .init_resource::<HandSlate>()
             .insert_resource(Chosen("room".into()))
             .init_resource::<Own>()
             .insert_resource(VrMenu { open: true })
@@ -992,6 +1001,8 @@ mod tests {
         assert!(app.world().resource::<ShowCoordinates>().0);
         choose(&mut app, Item::Buttons);
         assert!(app.world().resource::<ButtonsOnSlab>().0);
+        choose(&mut app, Item::Slate);
+        assert!(app.world().resource::<HandSlate>().open);
         choose(&mut app, Item::Place("garden".into()));
         assert_eq!(app.world().resource::<Chosen>().0, "garden");
         assert_eq!(

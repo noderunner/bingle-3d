@@ -69,7 +69,7 @@ use crate::panel_art::{
     self, BONE, Edge, GOLD, LightUniform, RunningLight, ease_out, made_light_color, sliced,
 };
 use crate::seating::Seating;
-use crate::side::SideColumn;
+use crate::side::{OnFace, SideColumn};
 use crate::table::{Said, Table};
 use crate::words_card::{Say, Saying, Words};
 
@@ -80,7 +80,7 @@ pub(crate) mod history_page;
 mod tabs;
 mod voice_options;
 
-pub use tabs::{Tab, Tabs};
+pub use tabs::{Tab, Tabs, Turner};
 
 pub struct StatusBoardPlugin;
 
@@ -103,6 +103,7 @@ impl Plugin for StatusBoardSystems {
             .init_resource::<OnBoard>()
             .init_resource::<Tabs>()
             .init_resource::<Saying>()
+            .init_resource::<OnFace>()
             .add_systems(Startup, spawn_board)
             .add_systems(Update, say_holdings.in_set(Say))
             .add_systems(
@@ -862,9 +863,13 @@ pub const LARGEST: f32 = 1.5;
 /// How small the board may grow where it does not fit even compact.
 pub const TIGHTEST: f32 = 0.7;
 /// Where the column it heads stands (`side.rs`): from the top, the bottom and the right.
-pub const COLUMN_TOP: f32 = 40.0;
-pub const COLUMN_BOTTOM: f32 = 130.0;
-pub const COLUMN_RIGHT: f32 = 16.0;
+pub const COLUMN_TOP: f32 = crate::side::TOP;
+pub const COLUMN_BOTTOM: f32 = crate::side::BOTTOM;
+pub const COLUMN_RIGHT: f32 = crate::side::RIGHT;
+/// On a face of its own (`fit_face`): how far from its edges the board keeps at the least, and the foot
+/// left under it, in the face's pixels.
+pub const FACE_SIDE: f32 = 10.0;
+pub const FACE_FOOT: f32 = 46.0;
 /// The row of tabs under the heading: how tall, the room between two tabs, and under the row.
 pub const TABS: f32 = 34.0;
 pub const TAB_GAP: f32 = 4.0;
@@ -971,6 +976,29 @@ pub fn fit(height: f32, room: f32, full: f32, compact: f32) -> Fit {
     };
     Fit {
         scale: squeezed,
+        compact: true,
+    }
+}
+
+/// How the board fits a face of its own, `face` of its pixels large (`side::OnFace`), over a foot of
+/// `FACE_FOOT` for a few words: as large as it may be with the quick row under it, compact only where that
+/// makes it much larger.
+pub fn fit_face(face: Vec2, full: f32, compact: f32) -> Fit {
+    let across = (face.x - 2.0 * FACE_SIDE) / WIDTH;
+    let of = |tall: f32| {
+        let tall = tall + CREST_OUT + crate::quick_row::TALL;
+        let scale = ((face.y - FACE_FOOT - 2.0 * FACE_SIDE) / tall).min(across);
+        ((scale * 40.0).floor() / 40.0).max(0.1)
+    };
+    let (full, compact) = (of(full), of(compact));
+    if full >= compact * 0.85 {
+        return Fit {
+            scale: full,
+            compact: false,
+        };
+    }
+    Fit {
+        scale: compact,
         compact: true,
     }
 }
@@ -1129,6 +1157,7 @@ struct Shape {
     holdings: Vec<Holding>,
     timed: bool,
     fit: (u32, bool),
+    on_face: bool,
 }
 
 impl Board {
@@ -1139,7 +1168,7 @@ impl Board {
 }
 
 impl Shape {
-    fn of(watch: u64, game: &str, sheet: &Sheet, fit: Fit) -> Self {
+    fn of(watch: u64, game: &str, sheet: &Sheet, fit: Fit, on_face: bool) -> Self {
         Shape {
             watch,
             game: game.to_string(),
@@ -1172,6 +1201,7 @@ impl Shape {
             holdings: sheet.heading.holdings.clone(),
             timed: sheet.plaques.iter().any(|p| p.timed),
             fit: ((fit.scale * 1000.0).round() as u32, fit.compact),
+            on_face,
         }
     }
 }
@@ -1335,15 +1365,15 @@ fn spawn_board(mut commands: Commands, column: Option<Single<Entity, With<SideCo
 fn read(
     watch: Res<WatchStatus>,
     appearances: Option<Res<Appearances>>,
-    windows: Query<&Window, With<PrimaryWindow>>,
+    (windows, face): (Query<&Window, With<PrimaryWindow>>, Res<OnFace>),
     mut board: ResMut<Board>,
     mut watcher: ResMut<Watcher>,
     mut on_board: ResMut<OnBoard>,
-    mut last: Local<Option<f32>>,
+    mut last: Local<Option<(f32, OnFace)>>,
 ) {
     let height = windows.single().map_or(1080.0, |w| w.height());
-    let window_changed = *last != Some(height);
-    *last = Some(height);
+    let window_changed = *last != Some((height, *face));
+    *last = Some((height, *face));
     let looks_changed = appearances.as_ref().is_some_and(|a| a.is_changed());
     if !watch.is_changed() && !looks_changed && !window_changed {
         return;
@@ -1374,12 +1404,14 @@ fn read(
     };
     let rows: Vec<Rows> = sheet.plaques.iter().map(Rows::of).collect();
     let head = sheet.heading.height();
-    let fitted = fit(
-        height,
-        room(height),
+    let (full, compact) = (
         board_height(&rows, head, false),
         board_height(&rows, head, true),
     );
+    let fitted = match face.0 {
+        Some(face) => fit_face(face, full, compact),
+        None => fit(height, room(height), full, compact),
+    };
     let changes = watcher.look(watch.id(), &sheet);
     board.changes.extend(changes);
     board.fit = fitted;
@@ -1398,7 +1430,7 @@ fn build(
     mut pictures: ResMut<Pictures>,
     mut lights: Option<ResMut<Assets<RunningLight>>>,
     root: Option<Single<(Entity, &mut Node), With<StatusBoard>>>,
-    (tab, chat): (Res<Tabs>, Option<Res<crate::chat::GameChat>>),
+    (tab, chat, on_face): (Res<Tabs>, Option<Res<crate::chat::GameChat>>, Res<OnFace>),
 ) {
     let chosen = tab.chosen;
     let writing = chat.as_deref().map_or("", |c| c.writing());
@@ -1421,7 +1453,7 @@ fn build(
         board.bypass_change_detection().built = None;
         return;
     };
-    let shape = Shape::of(*watch, game, sheet, board.fit);
+    let shape = Shape::of(*watch, game, sheet, board.fit, on_face.0.is_some());
     if board.built.as_ref() == Some(&shape) {
         return;
     }
@@ -1580,6 +1612,7 @@ fn build(
         }
         let mut making = Making {
             s,
+            on_face: on_face.0.is_some(),
             fonts: &fonts,
             look,
             picture: &mut picture,
@@ -1654,6 +1687,8 @@ fn build(
 /// and the look's pictures by file.
 pub(crate) struct Making<'a> {
     pub s: f32,
+    /// It is on a face of its own (`side::OnFace`): there is nothing beside it.
+    pub on_face: bool,
     pub fonts: &'a UiFonts,
     pub look: &'a StatusLook,
     pub picture: &'a mut dyn FnMut(&str) -> Handle<Image>,
@@ -3601,19 +3636,29 @@ fn dim(
 
 /// Keeps the column the board heads as wide as the board, while it shows.
 fn widen_column(
-    board: Res<Board>,
+    (board, face): (Res<Board>, Res<OnFace>),
     mut column: Query<&mut Node, (With<SideColumn>, Without<StatusBoard>)>,
 ) {
-    if !board.is_changed() {
+    if !board.is_changed() && !face.is_changed() {
         return;
     }
     let width = match &board.sheet {
         Some(_) => (WIDTH * board.fit.scale).max(crate::side::WIDTH),
         None => crate::side::WIDTH,
     };
+    // In the middle of a face of its own, under the crest.
+    let (right, top, bottom) = match face.0 {
+        Some(face) => (
+            (face.x - width) / 2.0,
+            CREST_OUT * board.fit.scale + FACE_SIDE,
+            0.0,
+        ),
+        None => (COLUMN_RIGHT, COLUMN_TOP, COLUMN_BOTTOM),
+    };
+    let wanted = (px(width), px(right), px(top), px(bottom));
     for mut node in &mut column {
-        if node.width != px(width) {
-            node.width = px(width);
+        if (node.width, node.right, node.top, node.bottom) != wanted {
+            (node.width, node.right, node.top, node.bottom) = wanted;
         }
     }
 }
@@ -3624,7 +3669,7 @@ fn widen_column(
 /// board lies under either; the whole window otherwise, with every panel hidden
 /// (`--no-panels`), and in a headset, whose panels hang in the world.
 fn leave_room(
-    board: Res<Board>,
+    (board, face): (Res<Board>, Res<OnFace>),
     no_panels: Option<Res<crate::aim::NoPanels>>,
     headset: Option<Res<crate::graphics::HeadsetRun>>,
     aside: Option<Res<crate::game_panel::Aside>>,
@@ -3642,7 +3687,10 @@ fn leave_room(
     let wanted = match &board.sheet {
         Some(_) if !hidden => crate::camera::Room {
             left: card,
-            right: COLUMN_RIGHT + (WIDTH * board.fit.scale).max(crate::side::WIDTH),
+            right: match face.0 {
+                Some(_) => 0.0,
+                None => COLUMN_RIGHT + (WIDTH * board.fit.scale).max(crate::side::WIDTH),
+            },
         },
         _ => crate::camera::Room::default(),
     };
@@ -5061,5 +5109,24 @@ mod tests {
         );
         let mut icons = app.world_mut().query::<&tabs::TabIcon>();
         assert_eq!(icons.iter(app.world()).count(), 1, "the chat's icon alone");
+    }
+
+    #[test]
+    fn on_a_face_of_its_own_the_board_is_as_large_as_it_may_be() {
+        let face = Vec2::new(640.0, 960.0);
+        let tall = |f: Fit, full: f32, compact: f32| {
+            let board = if f.compact { compact } else { full };
+            (board + CREST_OUT + crate::quick_row::TALL) * f.scale
+        };
+        for (full, compact) in [(500.0, 420.0), (700.0, 560.0), (1300.0, 900.0)] {
+            let f = fit_face(face, full, compact);
+            assert!(WIDTH * f.scale <= face.x - 2.0 * FACE_SIDE);
+            assert!(tall(f, full, compact) <= face.y - FACE_FOOT);
+            assert!(f.scale >= 0.9, "{f:?}");
+        }
+        // As wide as the face where it is low, and compact only where that is worth it.
+        assert!(fit_face(face, 500.0, 420.0).scale >= 1.6);
+        assert!(!fit_face(face, 500.0, 420.0).compact);
+        assert!(fit_face(face, 1300.0, 900.0).compact);
     }
 }

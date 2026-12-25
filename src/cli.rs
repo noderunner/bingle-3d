@@ -97,6 +97,8 @@ Options:
   --vr-ui            put what a headset has of the interface on the table in the window
                      too: the action buttons on the board's margin, for the mouse, to
                      look at them
+  --vr-slate         hold the slate a headset's left hand has, with the status board on
+                     it, before the window's camera, for the mouse, to look at it
   --fullscreen       cover the screen, for this run (the default, unless
                      config.toml's fullscreen says; a run limited by --frames or
                      --screenshot is in a window unless this says)
@@ -193,6 +195,7 @@ pub struct Options {
     pub hud: bool,
     /// Put what a headset has of the interface on the table in the window too, to look at it.
     pub vr_ui: bool,
+    pub vr_slate: bool,
     /// `--fullscreen` (true) or `--windowed` (false), in place of the config's.
     pub fullscreen: Option<bool>,
     /// `--legal-moves`: the positions a click would be taken on start lit.
@@ -324,6 +327,7 @@ impl Options {
                 "--desktop" => opts.desktop = true,
                 "--hud" => opts.hud = true,
                 "--vr-ui" => opts.vr_ui = true,
+                "--vr-slate" => opts.vr_slate = true,
                 "--fullscreen" | "--windowed" if opts.fullscreen.is_some() => {
                     return Err("only one of --fullscreen and --windowed, once".into());
                 }
@@ -702,6 +706,7 @@ mod tests {
         assert!(parse(&["--desktop"]).unwrap().desktop);
         assert!(parse(&["--hud"]).unwrap().hud && !parse(&[]).unwrap().hud);
         assert!(parse(&["--vr-ui"]).unwrap().vr_ui && !parse(&[]).unwrap().vr_ui);
+        assert!(parse(&["--vr-slate"]).unwrap().vr_slate && !parse(&[]).unwrap().vr_slate);
         assert!(parse(&["--no-bloom"]).unwrap().no_bloom);
         assert!(!parse(&[]).unwrap().no_bloom);
         assert!(parse(&["--no-dof"]).unwrap().no_dof);

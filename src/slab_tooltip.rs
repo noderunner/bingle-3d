@@ -20,7 +20,7 @@ use crate::fonts::UiFonts;
 use crate::panel_art::{BONE, GOLD, made_light_color};
 use crate::ray_pointer::Panel;
 use crate::slab_buttons::{Pointed, Row, SlabButton};
-use crate::stone_slate::{self, Eyes, Made, Making, Shape, Trim, facing};
+use crate::stone_slate::{self, Coming, Eyes, Made, Making, Shape, Trim, facing};
 
 /// The slate: a face 264 by 132 mm, its words about 8 mm large, so that they are read at arm's length in
 /// a headset.
@@ -35,14 +35,10 @@ const SHAPE: Shape = Shape {
 const OVER: f32 = 0.05;
 const BEHIND: f32 = 0.012;
 
-/// How fast it turns after the eyes (a share of the way a second), how long it stays after the beam has
-/// left a button, how long it takes to come or go, and how much smaller it is as it does.
+/// How fast it turns after the eyes (a share of the way a second), and how long it stays after the beam
+/// has left a button.
 const FOLLOWS: f32 = 7.0;
 const LINGERS: f32 = 0.22;
-const COMES: f32 = 0.14;
-const SMALLER: f32 = 0.12;
-/// How many frames its face is drawn before it is seen.
-const DRAWN: u8 = 2;
 
 /// Its face's sizes, in its own pixels.
 const PAD: f32 = 20.0;
@@ -119,13 +115,11 @@ impl Said {
 #[derive(Resource, Debug, Default, Clone, PartialEq)]
 struct Told(Option<Said>);
 
-/// How far the slate has come, 0 to 1; how much longer it stays with nothing pointed at; and how many
-/// frames of its face are still to be drawn before it is seen.
+/// How far the slate has come, and how much longer it stays with nothing pointed at.
 #[derive(Resource, Debug, Default, Clone, Copy, PartialEq)]
 pub struct Showing {
-    come: f32,
+    coming: Coming,
     stays: f32,
-    draws: u8,
 }
 
 impl Showing {
@@ -136,41 +130,10 @@ impl Showing {
         } else {
             (self.stays - passed).max(0.0)
         };
-        if stays > 0.0 && self.come == 0.0 && self.draws == 0 {
-            return Showing {
-                stays,
-                draws: DRAWN,
-                come: 0.0,
-            };
-        }
-        if self.draws > 1 {
-            return Showing {
-                stays,
-                draws: self.draws - 1,
-                ..self
-            };
-        }
-        let by = passed / COMES;
-        let come = if stays > 0.0 {
-            self.come + by
-        } else {
-            self.come - by
-        };
         Showing {
-            come: come.clamp(0.0, 1.0),
+            coming: self.coming.step(stays > 0.0, passed),
             stays,
-            draws: 0,
         }
-    }
-
-    /// Whether its face is drawn: some frames before it is seen.
-    fn drawn(&self) -> bool {
-        self.come > 0.0 || self.draws > 0
-    }
-
-    /// How large it is, against its size.
-    fn size(&self) -> f32 {
-        1.0 - SMALLER * (1.0 - crate::panel_art::ease_out(self.come))
     }
 }
 
@@ -278,8 +241,7 @@ fn write(
     fonts: Option<Res<UiFonts>>,
     server: Option<Res<AssetServer>>,
     mut pictures: ResMut<Pictures>,
-    mut trims: Query<(&mut Trim, &ChildOf)>,
-    parents: Query<&ChildOf>,
+    mut trims: Query<&mut Trim>,
 ) {
     if !told.is_changed() {
         return;
@@ -287,13 +249,8 @@ fn write(
     let (Some(slate), Some(fonts), Some(said)) = (slate, fonts, told.0.as_ref()) else {
         return;
     };
-    for (mut trim, of) in &mut trims {
-        if parents
-            .get(of.parent())
-            .is_ok_and(|p| p.parent() == slate.made.node)
-        {
-            trim.set_if_neq(Trim(said.paint));
-        }
+    if let Ok(mut trim) = trims.get_mut(slate.made.trim) {
+        trim.set_if_neq(Trim(said.paint));
     }
     let lettering = |px: f32| match said.face {
         Face::Serif => fonts.serif(px),
@@ -412,7 +369,7 @@ fn hover(
         let middle = at.transform_point(Vec3::new(row.middle, 0.0, 0.0));
         hovers(middle, row.deep, eyes.translation)
     });
-    let drawn = showing.drawn();
+    let drawn = showing.coming.drawn();
     let already = cameras
         .get(slate.made.hung.camera)
         .is_ok_and(|c| c.is_active);
@@ -427,12 +384,7 @@ fn hover(
         };
         at.translation = at.translation.lerp(wanted.translation, share);
         at.rotation = at.rotation.slerp(wanted.rotation, share);
-        at.scale = Vec3::splat(if showing.come > 0.0 {
-            showing.size()
-        } else {
-            // Too small to see while its face is first drawn.
-            0.001
-        });
+        at.scale = Vec3::splat(showing.coming.size());
     }
     stone_slate::show(slate.made, drawn, &mut cameras, &mut seen);
 }
@@ -478,25 +430,18 @@ mod tests {
     }
 
     #[test]
-    fn it_is_drawn_before_it_is_seen_and_stays_a_moment_between_two_buttons() {
+    fn it_stays_a_moment_between_two_buttons() {
         let mut now = Showing::default();
-        assert!(!now.step(false, 0.01).drawn());
-        now = now.step(true, 0.01);
-        assert!(now.drawn() && now.come == 0.0, "its face first");
-        for _ in 0..30 {
-            now = now.step(true, 0.01);
-        }
-        assert_eq!((now.come, now.size()), (1.0, 1.0));
+        let mut on = |pointed: bool, frames: usize| {
+            for _ in 0..frames {
+                now = now.step(pointed, 0.01);
+            }
+            now
+        };
+        assert_eq!(on(true, 30).coming.size(), 1.0);
         // Off a button for a moment, it does not move.
-        for _ in 0..10 {
-            now = now.step(false, 0.01);
-        }
-        assert_eq!(now.come, 1.0);
-        for _ in 0..40 {
-            now = now.step(false, 0.01);
-        }
-        assert!(!now.drawn());
-        assert_eq!(now, Showing::default());
+        assert_eq!(on(false, 10).coming.size(), 1.0);
+        assert_eq!(on(false, 40), Showing::default());
     }
 
     fn slot(label: &str) -> Slot {

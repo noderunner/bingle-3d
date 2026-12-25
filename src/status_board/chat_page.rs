@@ -220,6 +220,7 @@ pub(super) fn spawn(
     let field_focus = m.picture(&look.field_focus);
     let send = m.picture(&look.send);
     let fonts: &UiFonts = m.fonts;
+    let on_face = m.on_face;
     let mut page = pages.spawn((
         PageOf(Tab::Chat),
         Node {
@@ -243,7 +244,7 @@ pub(super) fn spawn(
                 ..default()
             },
         ));
-        let mut rest = page.spawn((VoiceRest, GlobalZIndex(31), voice_options::node(s)));
+        let mut rest = page.spawn((VoiceRest, GlobalZIndex(31), voice_options::node(s, on_face)));
         match frame {
             (Some(image), cut) => {
                 rest.insert(sliced(image, cut, s, Color::WHITE));
@@ -573,6 +574,7 @@ struct Keyboard {
 
 fn focus_field(
     tabs: Res<Tabs>,
+    face: Res<crate::side::OnFace>,
     fields: Query<Entity, With<BoardField>>,
     focus: Option<ResMut<InputFocus>>,
     mut was: Local<Keyboard>,
@@ -583,7 +585,9 @@ fn focus_field(
     let field = fields.iter().next();
     let had = was.field.is_some() && focus.get() == was.field;
     if tabs.chosen != was.chosen {
-        was.wanted = tabs.chosen == Tab::Chat;
+        // On a slate in the hand a page is looked at, and a click on the field takes the keyboard:
+        // taken at once, a headset's would stand before the player at every turn of the tabs.
+        was.wanted = tabs.chosen == Tab::Chat && face.0.is_none();
         if tabs.chosen != Tab::Chat && had {
             focus.clear();
         }

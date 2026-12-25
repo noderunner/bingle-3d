@@ -21,6 +21,11 @@ impl Plugin for SidePlugin {
     }
 }
 
+/// The face the column is laid on in place of the window, how large in its own pixels: the slate in a
+/// headset player's left hand (`hand_slate.rs`). None while it stands in the window.
+#[derive(Resource, Debug, Default, Clone, Copy, PartialEq)]
+pub struct OnFace(pub Option<Vec2>);
+
 /// The column, whose children are the panels, spawned in `Startup`.
 #[derive(Component)]
 pub struct SideColumn;
@@ -30,6 +35,12 @@ pub const WIDTH: f32 = 300.0;
 
 /// How far the column stands from the window's right edge.
 pub const RIGHT: f32 = 16.0;
+
+/// Where it stands in the window from the top, below the frame rate; and from the bottom, above the
+/// corner under it, the friends' notices' (`friends.rs`): what stands along the bottom keeps left of the
+/// column (`clear_of`).
+pub const TOP: f32 = 40.0;
+pub const BOTTOM: f32 = 130.0;
 
 /// How far from the window's right edge what stands along the bottom (the hand, the panel of
 /// actions) keeps, to stay clear of the column (`column`: its laid out size, if it has one yet)
@@ -56,11 +67,8 @@ fn spawn_column(mut commands: Commands) {
         Node {
             position_type: PositionType::Absolute,
             right: px(RIGHT),
-            // Below the frame rate.
-            top: px(40),
-            // Above the corner under it, the friends' notices' (`friends.rs`): what stands along
-            // the bottom keeps left of the column (`clear_of`).
-            bottom: px(130),
+            top: px(TOP),
+            bottom: px(BOTTOM),
             width: px(WIDTH),
             flex_direction: FlexDirection::Column,
             row_gap: px(8),
