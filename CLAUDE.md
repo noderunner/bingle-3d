@@ -557,7 +557,8 @@ A game's own rules and its players' words keep their terms.
   in the window, *Controller* (`gamepad.rs`);
   *Game Options* (in a game with reactions, when the player is asked about each of theirs,
   `reactions.rs`; the place, the board's wood, whether the camera follows the other seats
-  (`follow.rs`), whether each of their turns is confirmed (`banners.rs`), the coordinates and the legal moves lit: of the wood and those two, only what
+  (`follow.rs`), whether each of their turns is confirmed (`banners.rs`), whether a stage is set for what
+  awakens (`awakening.rs`), the coordinates and the legal moves lit: of the wood and those three, only what
   the board watched has a use for, `board::TableOptions`; and *The map*, a
   picture board's layers shown or hidden by label, for the run, `board::MapLayers`); *Profile*
   (the account or a guest), leading to *Friends* (an account's). A page is as wide as `Page::width`
@@ -1385,7 +1386,7 @@ A game's own rules and its players' words keep their terms.
   over one another along the hollow's sides), and what is in the air there fades by the same `Edge`, which
   its own shader is given (`wormhole.wesl`).
   A shader of something on the map reads its local position where it wants a pattern to stay in place.
-  A scene (`sea::Rising`) has the whole map while it plays; what the camera follows is brought into the
+  A scene (`sea::Rising`) has the whole map while it plays, or its stage's (`awakening.rs`); what the camera follows is brought into the
   window (`MapZoom::brings`). A place a controller may choose is where it is drawn (`on_table`), if it is
   (`is_seen`). `View`, `Raised`, `cut`, `Pull` and `drawn` have no Bevy systems in them.
 - `src/area_view.rs`: a double-click on an area of a map carries the camera to it (`Glide::asked`: the
@@ -1393,6 +1394,18 @@ A game's own rules and its players' words keep their terms.
   (`MapZoom::zoom_to_part`) with the camera still; the same again goes back. **`drag.rs` tells a double-click
   from two clicks** (`Clicks`, the mouse's alone, and only on a board with `Outlines`): the first click is
   made at once, as ever, and taken back by the second, unless it sent the move.
+- `src/awakening.rs`: the stage set for a piece that awakens (*Game Options*' *Atmospheric Awakening*,
+  `Atmospheric`, `atmospheric_awakening` in `config.toml`, on when nothing is kept; plan, decision 42).
+  `sync_board` has the `Director` set one (`Awakening`, `Stage`) as it lays a piece that awakens
+  (`Kit::awakens`: one with a scene, or that comes by an action by which one with a scene does), and is told
+  by a `Staged` how much later the scene begins (`LEAD`) and how the map lies by then. What there is to a
+  stage is done by whoever has the thing: `scene::darken` the lights (`Awakening::light`), `map_zoom` the
+  map (`Awakening::view`), `follow::attend` the camera, there and back. It ends by itself or as another
+  move is played. **A scene on a stage is made as large as the map is drawn** (`sea::Rising::on`: its
+  reach, height, eyes and area), and its own entity is as much smaller, so in the world it is in the
+  table's metres, as its lamps, its fog and its shaders take it to be: **a place on the map is taken to the
+  table by `Rising::on_table`, and a length of a scene's own that is a constant is right as it is**, unless
+  it is to grow with the map as the storm's clouds do (`clouds.wesl`, `keeps.w`).
 - `src/space.rs`: outer space, as a material (`space`, format 88): a window with the stars behind it.
   Clouds of the look's two colors, stars at three depths, a shooting star now and then, and the look's
   worlds, which turn. It is one sheet with a shader of our own (`src/space/space.wesl`) that follows the
@@ -1639,7 +1652,8 @@ A game's own rules and its players' words keep their terms.
   for what another seat does** (it was, and was too distracting): only a click does that. As the player's own turn comes the camera
   goes back to the board as framed (`Homeward`, no Bevy systems: once the last move has been
   seen, or its turn confirmed; not for a reaction asked in another's turn, nor once they have
-  moved the camera). Not for the player's own moves,
+  moved the camera). To a piece that awakens on a stage it goes whoever played it and whether it follows
+  or not, and back to where it was (`attend`, `Attending::Stage`). Not for the player's own moves,
   while an earlier position is shown, or in a run a script frames (`--view`, `--center-on`).
 - `src/hud.rs`: text over the scene: the frame rate, in a debug build. Nothing else stands along
   the window's bottom: what the keys do is the menu's *Key Bindings*. Text that is only words is

@@ -83,6 +83,10 @@ its edges. F5 connects again. G flies a free camera anywhere about the place (W,
 move it, Shift faster, right-drag looks), and G or Esc goes back to the table. Every key and
 gesture is listed in the escape menu, *Settings*, *Key Bindings*.
 
+As a piece awakens on such a map, the room's lights go down and take its player's color, the camera
+comes back to the middle of the table and the map is zoomed into the area; once it has awakened, all of it is
+as you had it. *Atmospheric Awakening* in *Game Options* turns that off, and it awakens on the whole map.
+
 The client starts on a login screen: the server's address, with a light beside it once it has
 been checked (when you leave the field, or press Enter): green when the client can use the
 server, yellow when a Bingle answered but its version and the client's do not go together (one
@@ -99,9 +103,9 @@ the server's sample position, marks such as *Beta* or *Prototype*, and how many 
 one to set it up) or *Active* (the games being played or waiting for
 players). Esc opens a menu, on the main screen or in a game: *Resume*, *Main Menu* (back to the
 main screen from a game; the game goes on), *Settings*, *Game Options* (where the table stands,
-the board's wood, whether the camera follows what the other seats play, the coordinates and the
-legal moves lit, where the game's board has a use for them), *Profile* (who you are playing as,
-and your friends), *Resign* (in a game you play, asked once more), *Logout* and *Quit* (to the
+the board's wood, whether the camera follows what the other seats play, *Atmospheric Awakening*,
+the coordinates and the legal moves lit, where the game has a use for them), *Profile* (who you are
+playing as, and your friends), *Resign* (in a game you play, asked once more), *Logout* and *Quit* (to the
 desktop). In a game it is headed by the game's name and its room code, which *Copy* puts on the
 clipboard. Esc goes back a page at a time.
 

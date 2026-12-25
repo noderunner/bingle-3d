@@ -25,6 +25,7 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
 use crate::appearance::Appearances;
+use crate::awakening::Awakening;
 use crate::battle::{self, Follow};
 use crate::net::WatchStatus;
 use crate::play::Turn;
@@ -137,7 +138,7 @@ fn look(
     watching: Res<WatchStatus>,
     appearances: Option<Res<Appearances>>,
     followed: Option<Res<Follow>>,
-    scenes: Query<&Rising>,
+    (scenes, awakening): (Query<&Rising>, Option<Res<Awakening>>),
     time: Res<Time>,
     mut shown: Local<(Option<u64>, f64)>,
     mut moment: ResMut<Moment>,
@@ -167,7 +168,8 @@ fn look(
         .zip(followed.as_deref())
         .and_then(|(look, followed)| followed.fight(look, now));
     let building = watching.turn.as_ref().and_then(Turn::preview).is_some();
-    let scene = scenes.iter().any(Rising::sleeps);
+    let staged = awakening.is_some_and(|a| a.stage().is_some());
+    let scene = staged || scenes.iter().any(Rising::sleeps);
     moment.set_if_neq(Moment {
         staged: table.staged().is_some(),
         ..of(now - shown.1, fight, scene, building)

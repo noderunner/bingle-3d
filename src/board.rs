@@ -55,6 +55,7 @@ use crate::appearance::{
 use crate::area_view;
 use crate::areas::{self, Canvas};
 use crate::assets;
+use crate::awakening::Director;
 use crate::badges;
 use crate::breach::{self, Breaching, Diving, Printed, Struck, Swallowed};
 use crate::counts::Counted;
@@ -163,7 +164,9 @@ impl Plugin for BoardPlugin {
             .add_systems(
                 Update,
                 (
-                    sync_board.run_if(resource_changed::<WatchStatus>),
+                    sync_board
+                        .run_if(resource_changed::<WatchStatus>)
+                        .in_set(Laid),
                     raise_cells.run_if(resource_changed::<WatchStatus>),
                     line_aim,
                     show_turn.run_if(
@@ -406,12 +409,14 @@ pub struct ShowLegalMoves(pub bool);
 /// Which of the table's options change what the board watched shows: the escape menu's *Game
 /// Options* offers only those. Its wood where something of it is made of the board's wood, its
 /// coordinates where it has them, the legal moves lit where its look does not say what is lit
-/// (`[play] asked`). With no board (the main screen, a card game) all of them.
+/// (`[play] asked`), and the stage for what awakens where a piece of it does. With no board (the main
+/// screen, a card game) all of them.
 #[derive(Resource, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TableOptions {
     pub wood: bool,
     pub coordinates: bool,
     pub legal_moves: bool,
+    pub awakening: bool,
 }
 
 impl Default for TableOptions {
@@ -420,6 +425,7 @@ impl Default for TableOptions {
             wood: true,
             coordinates: true,
             legal_moves: true,
+            awakening: true,
         }
     }
 }
@@ -531,6 +537,7 @@ fn offer_options(
                 appearances.for_game(&table.info.id),
             ),
             legal_moves: !kit.lit_when_asked,
+            awakening: kit.pieces.values().any(|p| kit.awakens(p)),
         },
         _ => TableOptions::default(),
     };
@@ -999,6 +1006,7 @@ struct Rising {
     rest: Transform,
     depth: f32,
     seq: u64,
+    called: bool,
     started: bool,
     awakens: bool,
 }
@@ -1006,6 +1014,8 @@ struct Rising {
 /// How long after a move is shown the portal a piece rises out of starts opening: as long as
 /// whoever calls it up takes to raise a hand (`rig::CALLS`).
 const CALL_LEAD: f32 = 0.5;
+/// How long one that awakens out of a portal is looked at once it is up, on a stage set for it.
+const STANDS: f32 = 1.6;
 
 /// How much wider than the piece the portal it rises out of is.
 const RISE_ROOM: f32 = 1.5;
@@ -1891,6 +1901,14 @@ impl Kit {
         Heights(on_table.collect())
     }
 
+    /// Whether a piece of this kind awakens, where another may only be called up: its look has a scene for
+    /// it, or it comes by an action that another piece whose look has one awakens by.
+    fn awakens(&self, kind: &PieceKit) -> bool {
+        let scene = |p: &PieceKit| p.awakens.is_some();
+        let same = |p: &PieceKit| p.rises.iter().any(|a| kind.rises.contains(a));
+        scene(kind) || self.pieces.values().any(|p| scene(p) && same(p))
+    }
+
     /// How high the ground is at a position, on the table.
     fn top(&self, cell: &str) -> f32 {
         self.surface + self.raised(cell) * self.scale
@@ -2668,6 +2686,10 @@ fn stand_of(
     }
 }
 
+/// Where the board is laid as the game stands, and the stage set for what awakens (`awakening.rs`).
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Laid;
+
 /// What else `sync_board` reads of the scene: the pieces shown, those of a move sent, those
 /// taken from bowls, and those in trays.
 type Others<'w, 's> = (
@@ -2688,7 +2710,12 @@ fn sync_board(
     roots: Query<(Entity, &BoardRoot, &Kit)>,
     (pieces, sent, from_bowls, in_trays): Others,
     mut marks: Query<(&mut Transform, &mut Visibility), With<LastMoveMark>>,
-    (mut built, mut looked, hovering): (MessageWriter<BoardBuilt>, Local<Looked>, Res<Hovering>),
+    (mut built, mut looked, hovering, mut director): (
+        MessageWriter<BoardBuilt>,
+        Local<Looked>,
+        Res<Hovering>,
+        Director,
+    ),
 ) {
     // A past position, and the game again after one, stand at once, as on a board just built; so
     // do the position before a move shown again alone, and the game after it.
@@ -2804,6 +2831,7 @@ fn sync_board(
             &[],
             (None, true),
             &[],
+            None,
         );
         fill_trays(&mut commands, root, &kit.1, table, &[], &[]);
         let (footing, heights) = (kit.1.footing(layout.pitch), kit.1.heights());
@@ -2857,6 +2885,7 @@ fn sync_board(
         &shown,
         ((!at_once).then_some(&put), still),
         &taken,
+        Some(&mut director),
     );
     for (mut t, mut vis) in &mut marks {
         match table
@@ -2916,6 +2945,7 @@ pub(crate) fn lay_picture(
         &[],
         (None, true),
         &[],
+        None,
     );
     fill_trays(commands, root, &kit, table, &[], &[]);
     let tallest = wanted
@@ -2998,7 +3028,8 @@ fn raise_cells(
 /// position does not are taken away, but those `kept` (gone to a tray). With `animate`, those
 /// added drop in, but on the positions it names, where the move being built showed them already.
 /// `still`, none comes out of a sea (`PieceLook::sea`): it is all motion, which the player has
-/// turned off, and their piece comes by a portal.
+/// turned off, and their piece comes by a portal. One that awakens has a stage set for it by the
+/// `director`, if there is one and the player has that.
 #[allow(clippy::too_many_arguments)]
 fn place_pieces(
     commands: &mut Commands,
@@ -3009,6 +3040,7 @@ fn place_pieces(
     shown: &[(Entity, &PieceAt)],
     (animate, still): (Option<&[&str]>, bool),
     kept: &[Entity],
+    mut director: Option<&mut Director>,
 ) {
     // A piece of two sides that changed hands is turned over where it lies, rather than taken
     // away and another put down; at once on a board just built.
@@ -3204,6 +3236,17 @@ fn place_pieces(
                 }
             };
             let seq = table.state.move_seq;
+            let lasts = awakens.as_ref().map_or_else(
+                || {
+                    let up = emergence.risen() + STANDS;
+                    (up, up)
+                },
+                crate::sea::Element::lasts,
+            );
+            let staged = (director.as_deref_mut())
+                .filter(|_| !still && kit.awakens(kind))
+                .map(|d| d.stage(table, (&at.cell, rest.translation), &at.piece.color, lasts))
+                .unwrap_or_default();
             let mut under = rest;
             under.translation.y -= depth;
             let at_cell = at.cell.clone();
@@ -3220,10 +3263,11 @@ fn place_pieces(
                 ChildOf(root),
                 Rising {
                     emergence,
-                    secs: 0.0,
+                    secs: -staged.lead,
                     rest,
                     depth,
                     seq,
+                    called: false,
                     started: false,
                     awakens: awakens.is_some(),
                 },
@@ -3234,11 +3278,16 @@ fn place_pieces(
             let mut place = rest.translation;
             place.y = kit.top(&at_cell) + portal::LIFT;
             if let Some(element) = awakens {
-                commands.spawn((
-                    Name::new(format!("Storm over {}", at_cell)),
+                let name = Name::new(format!("Storm over {}", at_cell));
+                let eyes = kind.eyes.iter().map(|e| rest.rotation * (rest.scale * *e));
+                let scene =
                     crate::sea::Rising::new(at_cell, reach, kind.height * s.y, element, seq)
-                        .with_eyes(kind.eyes.iter().map(|e| rest.rotation * (rest.scale * *e))),
-                    Transform::from_translation(place),
+                        .with_eyes(eyes)
+                        .on(staged);
+                commands.spawn((
+                    name,
+                    scene.lies(place),
+                    scene,
                     Visibility::default(),
                     ChildOf(root),
                 ));
@@ -3247,7 +3296,7 @@ fn place_pieces(
             let (opens, stays) = emergence.portal();
             commands.spawn((
                 Name::new("Portal"),
-                Portal::new(portal::round(reach * RISE_ROOM), opens, stays),
+                Portal::new(portal::round(reach * RISE_ROOM), staged.lead + opens, stays),
                 PassagePortal(seq),
                 Transform::from_translation(place),
                 ChildOf(root),
@@ -11503,15 +11552,15 @@ fn rise_pieces(
     }
 }
 
-/// When a piece starts rising out of a portal, the pieces of its color where it rises that have
-/// a `calls` clip play it, calling it up: only the one on a badge's piece there (a gate's
-/// keeper), if one of them is.
+/// When a piece starts rising out of a portal (or once the stage for that is set, if there is one), the
+/// pieces of its color where it rises that have a `calls` clip play it, calling it up: only the one on a
+/// badge's piece there (a gate's keeper), if one of them is.
 #[allow(clippy::type_complexity)]
 fn call_moments(
     mut commands: Commands,
     rigs: Res<Rigs>,
     graphics: Option<Res<crate::graphics::Graphics>>,
-    risen: Query<&PieceAt, Added<Rising>>,
+    mut risen: Query<(&PieceAt, &mut Rising)>,
     pieces: Query<
         (Entity, &PieceAt, &Mesh3d),
         (
@@ -11525,7 +11574,11 @@ fn call_moments(
     if graphics.is_some_and(|g| g.still_pieces) {
         return;
     }
-    for rising in &risen {
+    for (rising, mut its) in &mut risen {
+        if its.called || its.secs < 0.0 {
+            continue;
+        }
+        its.called = true;
         let callers: Vec<(Entity, bool)> = pieces
             .iter()
             .filter(|(_, at, mesh)| {
@@ -14238,7 +14291,11 @@ wood = "contrast"
             cells.update();
             assert_eq!(
                 *cells.world().resource::<TableOptions>(),
-                TableOptions::default()
+                TableOptions {
+                    awakening: false,
+                    ..default()
+                },
+                "nothing of it awakens"
             );
 
             let mut map = app();
@@ -14256,6 +14313,7 @@ wood = "contrast"
                     wood: false,
                     coordinates: false,
                     legal_moves: false,
+                    awakening: false,
                 }
             );
             map.world_mut().resource_mut::<WatchStatus>().table = None;
@@ -17186,6 +17244,36 @@ rises = ["call"]
 
         /// The same, its look having it awaken in this.
         fn with_a_beast_that_awakens(still_pieces: bool, element: &str) -> App {
+            let look = Appearance::parse(&format!(
+                r#"
+games = ["t-sea"]
+
+[pieces.keeper]
+model = "models/rigged_disc.glb"
+
+[pieces.beast]
+model = "models/rigged_pawn.glb"
+clips = {{ stands = "idle", rises = "arrive" }}
+rises = ["call"]
+{element}
+"#
+            ))
+            .unwrap();
+            let table = grid_table("t-sea", &[("a1", &[("keeper", "white")])]);
+            let mut app = where_one_may_awaken(still_pieces, look, table);
+            play(
+                &mut app,
+                2,
+                "call",
+                "a1",
+                &[("a1", &[("keeper", "white"), ("beast", "white")])],
+            );
+            app.update();
+            app
+        }
+
+        /// This board, as this look has it, with all that a scene is made of.
+        fn where_one_may_awaken(still_pieces: bool, look: Appearance, table: Table) -> App {
             let mut app = app();
             app.init_asset::<AnimationClip>()
                 .init_asset::<AnimationGraph>()
@@ -17203,37 +17291,147 @@ rises = ["call"]
                 .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
                     Duration::from_millis(50),
                 ));
-            let look = Appearance::parse(&format!(
-                r#"
-games = ["t-sea"]
+            assert!(look.problems().is_empty(), "{:?}", look.problems());
+            app.insert_resource(Appearances(vec![look]));
+            app.world_mut().resource_mut::<WatchStatus>().table = Some(table);
+            for _ in 0..3 {
+                app.update();
+            }
+            app
+        }
 
+        /// The made-up map, with a beast that awakens out of a sea, a wretch that comes by the same action out
+        /// of a portal, and an imp that is only conjured up; the map one that zooms, and the player having a
+        /// stage set for what awakens.
+        fn staged_map(on: bool) -> App {
+            let look = areas::MADE_UP.replace(
+                "format = 7",
+                &format!("format = {}", crate::appearance::FORMAT),
+            ) + r#"
 [pieces.keeper]
 model = "models/rigged_disc.glb"
 
 [pieces.beast]
 model = "models/rigged_pawn.glb"
-clips = {{ stands = "idle", rises = "arrive" }}
 rises = ["call"]
-{element}
-"#
-            ))
-            .unwrap();
-            assert!(look.problems().is_empty(), "{:?}", look.problems());
-            app.insert_resource(Appearances(vec![look]));
-            app.world_mut().resource_mut::<WatchStatus>().table =
-                Some(grid_table("t-sea", &[("a1", &[("keeper", "white")])]));
-            for _ in 0..3 {
+sea = {}
+
+[pieces.wretch]
+model = "models/rigged_pawn.glb"
+rises = ["call"]
+
+[pieces.imp]
+model = "models/rigged_pawn.glb"
+rises = ["conjure"]
+"#;
+            let look = Appearance::parse(&look).unwrap();
+            let table = map_table(&["hook", "isles"], &[("hook", &[("keeper", "white")])]);
+            let mut app = where_one_may_awaken(false, look, table);
+            app.insert_resource(crate::awakening::Kept(Some(on)))
+                .add_plugins(crate::awakening::AwakeningPlugin)
+                .insert_resource(MapZoom::of(map_zoom::Zooms {
+                    map: Rect::from_corners(Vec2::splat(-0.4), Vec2::splat(0.4)),
+                    ..default()
+                }));
+            app
+        }
+
+        /// White has this piece come to the hook by this action, beside the keeper.
+        fn comes(app: &mut App, seq: u64, action: &str, piece: &str) {
+            let mut watch = app.world_mut().resource_mut::<WatchStatus>();
+            watch.table.as_mut().unwrap().apply(&Event::Move {
+                by: None,
+                impulse: 0,
+                made_for: false,
+                played: crate::net::api::Played {
+                    action: action.into(),
+                    piece: piece.into(),
+                    color: "white".into(),
+                    to: "hook".into(),
+                    ..Default::default()
+                },
+                seq,
+                state: stacks(seq, &[("hook", &[("keeper", "white"), (piece, "white")])]),
+            });
+            app.update();
+        }
+
+        #[test]
+        fn a_piece_awakens_once_the_stage_is_set_as_large_as_the_map_is_then() {
+            use crate::awakening::{Awakening, LEAD};
+            let scene = |app: &mut App| {
+                let mut q = app.world_mut().query::<(&crate::sea::Rising, &Transform)>();
+                let (scene, at) = q.single(app.world()).unwrap();
+                (scene.clone(), *at)
+            };
+            let mut plain = staged_map(false);
+            comes(&mut plain, 2, "call", "beast");
+            assert_eq!(plain.world().resource::<Awakening>().stage(), None);
+            let (as_ever, there) = scene(&mut plain);
+            assert_eq!(there.scale, Vec3::ONE);
+
+            let mut app = staged_map(true);
+            comes(&mut app, 2, "call", "beast");
+            let stage = *app.world().resource::<Awakening>().stage().unwrap();
+            let view = stage.view.unwrap();
+            assert!(view.scale > 1.3, "{view:?}");
+            let (staged, at) = scene(&mut app);
+            assert!(staged.secs < 0.1 - LEAD && staged.plays());
+            assert!((staged.reach - as_ever.reach * view.scale).abs() < 1e-5);
+            assert!((staged.tall - as_ever.tall * view.scale).abs() < 1e-5);
+            assert_eq!(at.translation, there.translation, "where it was on the map");
+            assert!((at.scale * view.scale - Vec3::ONE).length() < 1e-5);
+            // The area it awakens in fills the window: the hook, to the left and at the back.
+            let seen = view.seen(Rect::from_corners(Vec2::splat(-0.4), Vec2::splat(0.4)));
+            assert!(seen.contains(on_map(0.1, 0.1)) && seen.contains(on_map(3.9, 3.9)));
+            assert!(!seen.contains(on_map(7.9, 7.9)));
+
+            let beast = beast(&mut app);
+            let mut secs = 0.05;
+            while secs < LEAD + crate::sea::RISE_AT - 0.2 {
+                app.update();
+                secs += 0.05;
+                assert_eq!(
+                    app.world().get::<Visibility>(beast),
+                    Some(&Visibility::Hidden),
+                    "at {secs}"
+                );
+            }
+            while secs < LEAD + crate::sea::WAKES + 0.1 {
+                app.update();
+                secs += 0.05;
+            }
+            assert!(app.world().get::<Rising>(beast).is_none(), "it is up");
+            assert!(app.world().resource::<Awakening>().stage().is_some());
+            while secs < LEAD + crate::sea::LENGTH + 0.2 {
+                app.update();
+                secs += 0.05;
+            }
+            assert_eq!(how_many::<crate::sea::Rising>(&mut app), 0);
+            assert_eq!(app.world().resource::<Awakening>().stage(), None);
+        }
+
+        #[test]
+        fn one_that_comes_by_what_another_awakens_by_has_its_stage_and_one_conjured_up_none() {
+            use crate::awakening::{Awakening, LEAD};
+            let portal = |app: &mut App| {
+                let mut q = app.world_mut().query::<&crate::portal::Portal>();
+                q.single(app.world()).unwrap().opens
+            };
+            let mut app = staged_map(true);
+            comes(&mut app, 2, "conjure", "imp");
+            assert_eq!(app.world().resource::<Awakening>().stage(), None);
+            let at_once = portal(&mut app);
+            let mut app = staged_map(true);
+            comes(&mut app, 2, "call", "wretch");
+            assert!(app.world().resource::<Awakening>().stage().is_some());
+            assert!((portal(&mut app) - at_once - LEAD).abs() < 1e-6);
+            // It ends by itself, once the piece has stood there for a moment.
+            for _ in 0..(20.0 * (LEAD + 5.0)) as u32 {
                 app.update();
             }
-            play(
-                &mut app,
-                2,
-                "call",
-                "a1",
-                &[("a1", &[("keeper", "white"), ("beast", "white")])],
-            );
-            app.update();
-            app
+            assert_eq!(app.world().resource::<Awakening>().stage(), None);
+            assert_eq!(how_many::<crate::portal::Portal>(&mut app), 0);
         }
 
         /// White plays `action` with a beast to `to`, leaving these pieces.

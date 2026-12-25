@@ -16,6 +16,7 @@ mod area_view;
 mod areas;
 mod assets;
 mod aura;
+mod awakening;
 mod badges;
 mod bag_tray;
 mod banners;
@@ -428,7 +429,7 @@ fn main() -> AppExit {
             (
                 camera::OrbitCameraPlugin,
                 (aim::AimPlugin, area_view::AreaViewPlugin),
-                follow::FollowPlugin,
+                (follow::FollowPlugin, awakening::AwakeningPlugin),
             ),
             hud::HudPlugin,
             browser::BrowserPlugin {

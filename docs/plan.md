@@ -4685,3 +4685,20 @@ Proposed 2026-12-20, for the maintainer to settle (issue #132, and a build after
     was not to be had without taking one of the twelve from what it does, and a mode to go in and out of
     would leave a player wondering which they are in. Pressed and let go of, it goes to the panel before as
     it did, on the way up instead of down, and only over a map that zooms.
+
+42. **What awakens has a stage set for it** (`awakening.rs`, 2026-12-24; *Game Options*' *Atmospheric
+    Awakening*, on when nothing is kept): the room's lights go down and take the color of the seat whose
+    piece it is, the camera comes to the board as it is framed, the map is zoomed into the area as with Ctrl
+    and a double-click, the scene plays, and then lights, map and camera are as the player had them. It
+    begins 1.3 s later for that, so nothing of it is missed on the way.
+    **The camera is taken there whether it follows the others or not, and for the player's own move too**:
+    the option is what asks for it, and it is given back to where it was. In a headset it stays, as the
+    head is the camera there, and the lights and the map alone are staged.
+    **A scene is built at the size it is seen at**, and not scaled with the map: its lamps, its fog and its
+    shaders are all in the table's metres, and a light's reach or the depth of a fog does not grow with a
+    parent's scale. So its reach, its height and its area are multiplied as it is made, and it is laid on the
+    map made smaller by as much. Without a stage it has the whole map, as before.
+    **What awakens is told from what is only summoned by the action**, with no new word in a look: a piece
+    with a scene of its own, or one that comes by an action by which another piece with a scene does. So one
+    that rises out of a portal by the same action has the stage too, and the many small ones that come by
+    another have none, which would stop the game at every turn. Another move played ends it at once.

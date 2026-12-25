@@ -41,6 +41,7 @@ use bevy::ui_widgets::{Activate, Button, ScrollArea, observe};
 use bevy::window::{Monitor, OnMonitor, PrimaryMonitor, PrimaryWindow};
 
 use crate::ambience::Ambience;
+use crate::awakening::Atmospheric;
 use crate::banners::BannersOn;
 use crate::banners::ConfirmTurns;
 use crate::board::{BoardWood, MapLayers, ShowLegalMoves, TableOptions};
@@ -245,6 +246,8 @@ pub enum MenuAction {
     Layer(String),
     /// Whether the camera follows what the other seats play (`follow.rs`).
     CameraFollows,
+    /// Whether a stage is set for a piece that awakens (`awakening.rs`).
+    Atmospheric,
     /// Whether each turn of another seat waits to be confirmed (`banners.rs`).
     ConfirmTurns,
     /// A reaction, by its id, asked about on an occasion or not (`reactions.rs`).
@@ -535,6 +538,7 @@ struct Options<'w> {
     legal_moves: Option<ResMut<'w, ShowLegalMoves>>,
     layers: Option<ResMut<'w, MapLayers>>,
     follows: Option<ResMut<'w, CameraFollows>>,
+    atmospheric: Option<ResMut<'w, Atmospheric>>,
     confirms: Option<ResMut<'w, ConfirmTurns>>,
     reactions: Option<ResMut<'w, Reactions>>,
     clipboard: Option<ResMut<'w, Clipboard>>,
@@ -664,6 +668,12 @@ fn on_item(
             if let Some(mut follows) = options.follows {
                 follows.0 = !follows.0;
                 net.send(Request::RememberCameraFollows(follows.0));
+            }
+        }
+        MenuAction::Atmospheric => {
+            if let Some(mut on) = options.atmospheric {
+                on.0 = !on.0;
+                net.send(Request::RememberAtmosphericAwakening(on.0));
             }
         }
         MenuAction::ConfirmTurns => {
@@ -942,6 +952,7 @@ struct OptionsShown<'w> {
     /// The layers over its picture, and which are hidden.
     layers: Option<Res<'w, MapLayers>>,
     follows: Option<Res<'w, CameraFollows>>,
+    atmospheric: Option<Res<'w, Atmospheric>>,
     confirms: Option<Res<'w, ConfirmTurns>>,
     reactions: Option<Res<'w, Reactions>>,
     status: Option<Res<'w, ServerStatus>>,
@@ -980,6 +991,7 @@ impl OptionsShown<'_> {
             || changed(&self.offered)
             || changed(&self.layers)
             || changed(&self.follows)
+            || changed(&self.atmospheric)
             || changed(&self.confirms)
             || changed(&self.reactions)
             || changed(&self.status)
@@ -1402,8 +1414,8 @@ fn reaction_rows(
 }
 
 /// *Game Options*: where the table stands (as the game suggests, or a place of the player's
-/// own), the board's wood, and what the table shows: of those two, only what the board watched
-/// has any use for (`TableOptions`).
+/// own), the board's wood, what is made of a piece's awakening, and what the table shows: of those
+/// three, only what the board watched has any use for (`TableOptions`).
 fn game_options(list: &mut ChildSpawnerCommands, f: &UiFonts, shown: &OptionsShown) {
     let own = shown.own.as_deref().and_then(|o| o.0.as_deref());
     list.spawn(heading(f, "Place"));
@@ -1448,6 +1460,16 @@ fn game_options(list: &mut ChildSpawnerCommands, f: &UiFonts, shown: &OptionsSho
             crate::follow::row(follows.0),
             MenuAction::CameraFollows,
             follows.0,
+            item_node(),
+        ));
+    }
+    if let Some(on) = shown.atmospheric.as_deref().filter(|_| offered.awakening) {
+        list.spawn(heading(f, "Awakenings"));
+        list.spawn(choice(
+            f,
+            crate::awakening::row(on.0),
+            MenuAction::Atmospheric,
+            on.0,
             item_node(),
         ));
     }
@@ -2620,6 +2642,43 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn game_options_turn_the_stage_for_what_awakens_off_and_on_and_keep_it() {
+        let (mut app, requests) = drawn();
+        app.insert_resource(Atmospheric(true));
+        press_escape(&mut app);
+        choose(&mut app, MenuAction::GameOptions);
+        app.update();
+        let has = |app: &mut App, row: &str| texts(app).contains(&row.to_string());
+        assert!(has(&mut app, "Atmospheric Awakening: On"));
+        requests.try_iter().count();
+        choose(&mut app, MenuAction::Atmospheric);
+        app.update();
+        assert!(!app.world().resource::<Atmospheric>().0);
+        assert!(has(&mut app, "Atmospheric Awakening: Off"));
+        choose(&mut app, MenuAction::Atmospheric);
+        assert!(app.world().resource::<Atmospheric>().0);
+        let asked: Vec<Request> = requests.try_iter().collect();
+        assert!(
+            matches!(
+                asked[..],
+                [
+                    Request::RememberAtmosphericAwakening(false),
+                    Request::RememberAtmosphericAwakening(true)
+                ]
+            ),
+            "{asked:?}"
+        );
+        // Where nothing of the game watched awakens, there is no such row.
+        app.insert_resource(TableOptions {
+            awakening: false,
+            ..TableOptions::default()
+        });
+        app.update();
+        app.update();
+        assert!(!has(&mut app, "Atmospheric Awakening: On"));
+    }
+
+    #[test]
     fn game_options_turn_confirming_the_others_turns_on_and_off_and_keep_it() {
         let (mut app, requests) = drawn();
         app.insert_resource(ConfirmTurns(false));
@@ -2938,6 +2997,7 @@ pub(crate) mod tests {
             wood: false,
             coordinates: false,
             legal_moves: false,
+            awakening: false,
         });
         press_escape(&mut app);
         choose(&mut app, MenuAction::GameOptions);

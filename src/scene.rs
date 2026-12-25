@@ -220,6 +220,7 @@ struct LampLight {
     /// far it reaches and how large it is.
     lumens: f32,
     said: [f32; 3],
+    color: Color,
     flicker: f32,
     seed: f32,
     shadows: bool,
@@ -408,6 +409,7 @@ fn spawn_lamp(
         LampLight {
             lumens: lamp.lumens,
             said: [lamp.lumens, lamp.range, lamp.radius],
+            color,
             flicker: lamp.flicker,
             seed: i as f32 * 1.618,
             shadows: lamp.shadows,
@@ -1206,12 +1208,15 @@ fn flicker(
 
 /// A storm over the table (`sea.rs`), as the room's light is told of it: how dark it makes the
 /// room (0 not at all, 1 as dark as a storm does), and its lightning, how bright (0 to 1) and
-/// where it comes from. None of it, the room is as its environment says.
+/// where it comes from; and how far the lights are down for what awakens (`awakening.rs`; 0 to 1),
+/// and the paint they take then, linear. None of it, the room is as its environment says.
 #[derive(Resource, Debug, Clone, Copy, PartialEq, Default)]
 pub struct Weather {
     pub dark: f32,
     pub flash: f32,
     pub from: Vec3,
+    pub dimmed: f32,
+    pub paint: Vec3,
 }
 
 /// How much is left in the darkest of a storm of the sun, of the lamps, of the sky's light on
@@ -1222,11 +1227,36 @@ const SKY_LEFT: f32 = 0.30;
 const BEHIND_LEFT: f32 = 0.22;
 /// How bright lightning is on the table at its brightest, against the environment's own light.
 const FLASH: f32 = 2.6;
+/// How dark the lights that are down for what awakens have the room, against a storm; how far they
+/// take its paint; and how bright the light of that is that comes from everywhere, against what the
+/// environment's own light is on the table.
+const DOWN: f32 = 0.88;
+const PAINTED: f32 = 0.60;
+const FILLS: f32 = 0.024;
 
 impl Weather {
     /// How much is left of a light of which `left` is in the darkest of a storm.
     fn lit(&self, left: f32) -> f32 {
-        1.0 - self.dark * (1.0 - left)
+        1.0 - self.dark.max(self.dimmed * DOWN) * (1.0 - left)
+    }
+
+    /// The paint as a light has it: as bright as any, however dark the paint is.
+    fn glow(&self) -> Vec3 {
+        self.paint / self.paint.max_element().max(1e-3)
+    }
+
+    /// The color of one of the room's lights now, as bright as its own is.
+    fn tinted(&self, own: Color) -> Color {
+        if self.dimmed <= 0.0 {
+            return own;
+        }
+        let luma = |c: Vec3| c.dot(Vec3::new(0.2126, 0.7152, 0.0722));
+        let own = own.to_linear().to_vec3();
+        let glow = self.glow();
+        // A deep blue as bright as a white would be far beyond what a lamp gives.
+        let glow = glow * (luma(own) / luma(glow).max(1e-3)).min(2.0);
+        let [red, green, blue] = own.lerp(glow, self.dimmed * PAINTED).to_array();
+        Color::linear_rgb(red, green, blue)
     }
 }
 
@@ -1241,9 +1271,9 @@ type Darkened = (
     Option<&'static mut DistanceFog>,
 );
 
-/// Darkens the room for a storm, and lights it with the lightning: every light of the
-/// environment is what the environment says it is, less what the storm takes, so nothing is
-/// left of a storm that has passed.
+/// Darkens the room for a storm or for what awakens, and lights it with the lightning and with the
+/// paint of that: every light of the environment is what the environment says it is, less what is
+/// taken of it, so nothing is left of a storm that has passed.
 #[allow(clippy::too_many_arguments)]
 fn darken(
     mut commands: Commands,
@@ -1255,23 +1285,34 @@ fn darken(
     mut lamps: Query<(&LampLight, Option<&mut PointLight>, Option<&mut SpotLight>)>,
     mut cameras: Query<Darkened, (With<Camera3d>, Without<Apart>)>,
     mut lightning: Query<(Entity, &mut DirectionalLight, &mut Transform), With<Lightning>>,
+    mut everywhere: ResMut<GlobalAmbientLight>,
 ) {
     let Some(env) = all.chosen(&chosen) else {
         return;
     };
     for mut sun in &mut suns {
         sun.illuminance = env.sun.illuminance * weather.lit(SUN_LEFT);
+        sun.color = weather.tinted(env.sun.color.map_or(Color::WHITE, srgb));
     }
-    // A lamp that wavers is `flicker`'s.
-    for (lamp, point, spot) in lamps.iter_mut().filter(|(l, ..)| l.flicker <= 0.0) {
-        let lumens = lamp.lumens * weather.lit(LAMPS_LEFT);
+    for (lamp, point, spot) in &mut lamps {
+        // How bright a lamp is that wavers, `flicker` says.
+        let lumens = (lamp.flicker <= 0.0).then(|| lamp.lumens * weather.lit(LAMPS_LEFT));
+        let color = weather.tinted(lamp.color);
         if let Some(mut point) = point {
-            point.intensity = lumens;
+            point.intensity = lumens.unwrap_or(point.intensity);
+            point.color = color;
         }
         if let Some(mut spot) = spot {
-            spot.intensity = lumens;
+            spot.intensity = lumens.unwrap_or(spot.intensity);
+            spot.color = color;
         }
     }
+    let [red, green, blue] = weather.glow().to_array();
+    *everywhere = GlobalAmbientLight {
+        color: Color::linear_rgb(red, green, blue),
+        brightness: env.key_light().illuminance * FILLS * weather.dimmed,
+        ..default()
+    };
     let behind = weather.lit(BEHIND_LEFT);
     for (mut sky, backdrop, fog) in &mut cameras {
         sky.intensity = env.sky.intensity * weather.lit(SKY_LEFT);
@@ -1279,7 +1320,7 @@ fn darken(
             backdrop.brightness = env.sky.backdrop_brightness * behind;
         }
         if let Some(mut fog) = fog {
-            let mist = srgb(env.fog.color).to_linear();
+            let mist = weather.tinted(srgb(env.fog.color)).to_linear();
             fog.color =
                 Color::linear_rgb(mist.red * behind, mist.green * behind, mist.blue * behind);
         }
@@ -1493,6 +1534,7 @@ mod tests {
                 dark: 1.0,
                 flash: 0.5,
                 from: Vec3::new(0.1, 0.3, -0.1),
+                ..default()
             };
             app.update();
             for ((_, was), (_, is)) in before.iter().zip(lights(&mut app)) {
@@ -1507,6 +1549,54 @@ mod tests {
             app.update();
             assert_eq!(lights(&mut app), before, "{id}: as it was");
             assert_eq!(count::<Lightning>(&mut app), 0, "{id}");
+        }
+    }
+
+    #[test]
+    fn the_lights_go_down_for_what_awakens_take_its_paint_and_come_back() {
+        for env in Environments::built_in().0 {
+            if env.lamps.iter().any(|l| l.flicker > 0.0) {
+                continue;
+            }
+            let id = env.id.clone();
+            let mut app = app(&id);
+            app.world_mut().spawn(Camera3d::default());
+            app.update();
+            app.update();
+            let before = lights(&mut app);
+            let colors = |app: &mut App| -> Vec<Vec3> {
+                let world = app.world_mut();
+                let mut suns = world.query::<&DirectionalLight>();
+                let mut out: Vec<Color> = suns.iter(world).map(|s| s.color).collect();
+                let mut spots = world.query::<&SpotLight>();
+                out.extend(spots.iter(world).map(|s| s.color));
+                out.iter().map(|c| c.to_linear().to_vec3()).collect()
+            };
+            let own = colors(&mut app);
+            let green = |c: &Vec3| c.y / c.element_sum();
+
+            app.insert_resource(Weather {
+                dimmed: 1.0,
+                paint: Vec3::new(0.0, 0.2, 0.05),
+                ..default()
+            });
+            app.update();
+            for ((_, was), (_, is)) in before.iter().zip(lights(&mut app)) {
+                assert!(is < *was || *was == 0.0, "{id}: {is} against {was}");
+            }
+            for (was, is) in own.iter().zip(colors(&mut app)) {
+                assert!(green(&is) > green(was) + 0.1, "{id}: {is} from {was}");
+            }
+            let everywhere = app.world().resource::<GlobalAmbientLight>();
+            assert!(everywhere.brightness > 0.0, "{id}");
+            assert!(green(&everywhere.color.to_linear().to_vec3()) > 0.7);
+
+            app.insert_resource(Weather::default());
+            app.update();
+            assert_eq!(lights(&mut app), before, "{id}: as it was");
+            assert_eq!(colors(&mut app), own, "{id}");
+            let everywhere = app.world().resource::<GlobalAmbientLight>();
+            assert_eq!(everywhere.brightness, 0.0, "{id}: no light from nowhere");
         }
     }
 
