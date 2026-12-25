@@ -4234,8 +4234,10 @@ Steps:
    the headset's menu does for controllers with no button to spare. Each is a block of stone with the
    look's own icon raised in it from the picture itself, so a look needs nothing new; the one under
    the beam comes up, is lit as a position is and is felt in the hand. `--vr-ui` has them in the
-   window, for the mouse. Next: what a button does, told on a slate over them; and the status board
-   on a slate in the left hand.
+   window, for the mouse. Then what the button pointed at does, on a slate of stone that hovers over
+   the row and leans back to the player's eyes (`src/slab_tooltip.rs`): the look's own slab, a dark
+   tablet laid over its places, and an interface drawn on that (`src/stone_slate.rs`). Next: the
+   status board on such a slate in the left hand.
 10. Sitting at the seat played; comfort and settings; the window showing what the headset sees.
 11. Hand tracking, and picking a piece up.
 

@@ -19,6 +19,8 @@
 //!   (`highlight.rs`), lights its positions on the board (`action_panel::PointedElsewhere`), and is felt in
 //!   the hand that points ([`Pulse`]). One chosen stays lit.
 //!
+//! What it does is told on a slate over the row (`slab_tooltip.rs`).
+//!
 //! `--vr-ui` has them in the window too, for the mouse, to look at them there.
 //!
 //! [`room`], [`row`], [`lay`], [`relief`], [`over`] and [`longer`] have no Bevy systems in them.
@@ -119,6 +121,17 @@ const COIN_INK: Color = Color::srgb(0.1, 0.06, 0.02);
 #[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct ButtonsOnSlab(pub bool);
 
+/// The systems that lay the buttons and say which is pointed at.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Lies;
+
+/// The row of them as it lies: its middle (x) from the node it is on, and how deep it is.
+#[derive(Component, Debug, Clone, Copy, PartialEq)]
+pub struct Row {
+    pub middle: f32,
+    pub deep: f32,
+}
+
 /// The button pointed at.
 #[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Pointed(pub Option<Entity>);
@@ -136,7 +149,8 @@ impl Plugin for SlabButtonsPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(Preview(self.preview))
             .insert_resource(ButtonsOnSlab(self.preview))
-            .add_systems(Startup, load);
+            .add_systems(Startup, load)
+            .add_plugins(crate::slab_tooltip::SlabTooltipPlugin);
         add_systems(app);
     }
 }
@@ -162,6 +176,7 @@ fn add_systems(app: &mut App) {
             Update,
             (sync, carve, dress, point, make_way, step)
                 .chain()
+                .in_set(Lies)
                 .after(action_panel::Shows),
         );
 }
@@ -526,6 +541,14 @@ pub struct SlabButton {
 }
 
 impl SlabButton {
+    #[cfg(test)]
+    pub fn for_test(slot: Slot) -> Self {
+        SlabButton {
+            slot,
+            over: HashSet::new(),
+        }
+    }
+
     /// Whether a press on it does something.
     pub fn live(&self) -> bool {
         self.slot.press != Press::Nothing
@@ -564,22 +587,11 @@ struct Models {
 }
 
 fn load(mut commands: Commands, server: Res<AssetServer>) {
-    let part = |file: &str, primitive| {
-        server.load(
-            bevy::gltf::GltfAssetLabel::Primitive { mesh: 0, primitive }
-                .from_asset(crate::assets::path(file)),
-        )
-    };
-    let named = |name: &str| {
-        crate::assets::model_parts(BUTTON)
-            .iter()
-            .position(|p| p == name)
-            .unwrap_or_default()
-    };
+    let part = |file, name| crate::assets::load_part(&server, file, name);
     commands.insert_resource(Models {
-        body: part(BUTTON, named("body")),
-        trim: part(BUTTON, named("trim")),
-        coin: part(COIN, 0),
+        body: part(BUTTON, "body"),
+        trim: part(BUTTON, "trim"),
+        coin: part(COIN, ""),
     });
 }
 
@@ -595,6 +607,19 @@ struct Made {
     stone: Option<Handle<StandardMaterial>>,
     gold: Option<Handle<StandardMaterial>>,
     stud: Option<Handle<Mesh>>,
+}
+
+/// A metal in a seat's `paint`, as the band round a button is.
+pub fn metal(paint: Color) -> StandardMaterial {
+    let light = crate::panel_art::made_light(paint);
+    StandardMaterial {
+        base_color: light.into(),
+        metallic: 0.75,
+        perceptual_roughness: 0.32,
+        // Its paint is told in a dim room too.
+        emissive: light * 0.16,
+        ..default()
+    }
 }
 
 fn micrometres(v: f32) -> i32 {
@@ -638,16 +663,8 @@ impl Made {
         self.paints
             .entry(key)
             .or_insert_with(|| {
-                let light = crate::panel_art::made_light(paint);
                 materials.add(if live {
-                    StandardMaterial {
-                        base_color: light.into(),
-                        metallic: 0.75,
-                        perceptual_roughness: 0.32,
-                        // Its paint is told in a dim room too.
-                        emissive: light * 0.16,
-                        ..default()
-                    }
+                    metal(paint)
                 } else {
                     StandardMaterial {
                         base_color: Color::srgb(0.17, 0.17, 0.18),
@@ -863,9 +880,18 @@ fn spawn_row(
 ) {
     let lengths: Vec<(f32, bool)> = laid.drawn.iter().map(|d| (d.long, d.apart)).collect();
     let (scale, places) = lay(&lengths, &laid.room);
+    let ends = places.first().zip(places.last());
+    let ends = ends.zip(lengths.first().zip(lengths.last()));
+    let middle = ends.map_or(0.0, |((a, b), (first, last))| {
+        (a - first.0 * scale / 2.0 + b + last.0 * scale / 2.0) / 2.0
+    });
     let node = commands
         .spawn((
             Name::new("The action buttons"),
+            Row {
+                middle,
+                deep: SIDE * scale,
+            },
             Transform::from_xyz(0.0, BOARD_HEIGHT, laid.room.middle),
             Visibility::default(),
             ChildOf(laid.parent),

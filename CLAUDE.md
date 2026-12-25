@@ -1748,9 +1748,17 @@ A game's own rules and its players' words keep their terms.
   `action_panel::press`, so **what the panel shows and does is said once, there**; an icon's choices
   take the icons' place, after a button back. A button is a block (`models/slab_button.glb`) with the
   look's own picture raised in it (`relief`), or its words (`longer`), its band in the seat's paint; the
-  one pointed at (`Pointed`) is lit by `highlight.rs` (`Lit`) and felt. What it says under the pointer is
-  not here. `room`, `row`, `lay`, `length`, `lines`, `relief`, `over`, `longer` and `moved` have no Bevy
+  one pointed at (`Pointed`) is lit by `highlight.rs` (`Lit`) and felt. `room`, `row`, `lay`, `length`, `lines`, `relief`, `over`, `longer` and `moved` have no Bevy
   systems in them.
+- `src/slab_tooltip.rs`: what the button pointed at does (the action panel's card: its `Slot`'s words), on a
+  slate of stone over the row's middle, leaning back to the eyes (`hovers`); read only, a beam goes through
+  it. Its words are as large as fit (`fit`), never smaller than is read in a headset.
+  `src/stone_slate.rs`: such a slate, for whoever tells a player in a headset something: the look's own slab
+  (`slates.rs`), taken from the board as it lies there (`wear_stone`; a plain one where the look has none), a
+  dark tablet laid over its places (`models/slate_tablet.glb`, made as large as asked by `stretched`) and an
+  interface drawn on that (`world_panel::hang_in`). **`make` one, fill its face with nodes given its camera,
+  and `show` it**; `Eyes` is where the player's eyes are, in a headset or a window. `hovers`, `fit`,
+  `Showing`, `Shape`, `facing`, `stretched`, `spans` and `laid` have no Bevy systems in them.
 - `src/run_limit.rs`: `--frames` and `--screenshot`.
 - `src/gpu_memory.rs`: what the renderer's allocator is asked (wgpu's `MemoryHints`): blocks
   too large for the 256 MB window a card without a resizable BAR maps for the processor, so
