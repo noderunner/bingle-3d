@@ -324,13 +324,26 @@ pub struct Follow {
     waits: bool,
     /// The move the one that waits was over in, if it is over.
     next_over: Option<u64>,
-    /// The battle shown last, over, and the move it ended in: kept while the view has none (the
-    /// server's preview of a move being built may leave it out), so that it is not taken for
-    /// another when the view has it again.
-    past: Option<(Battle, u64)>,
-    /// Whether the battle followed was read and taken off the table.
+    /// The battles seen to their ends last, the latest at the end: kept while the view has none
+    /// or has another (the server's preview of a move being built may leave it out, or declare
+    /// the next), so that one is not taken for another when the view has it again.
+    past: Vec<Past>,
+    /// The moves after which the view was last read.
+    seq: u64,
+}
+
+/// A battle seen to its end.
+#[derive(Debug, Clone, PartialEq)]
+struct Past {
+    battle: Battle,
+    /// The move it ended in.
+    ended: u64,
+    /// Whether it was read and taken off the table.
     read: bool,
 }
+
+/// How many of them are kept: the game's own last one, and one that is over in a preview.
+const MOST_PAST: usize = 2;
 
 impl Follow {
     /// Follows the battle the view of `room` keeps after `seq` moves, at `now` seconds, every
@@ -356,6 +369,7 @@ impl Follow {
         };
         let before = seen(self);
         self.follow(room, seq, battle, look, now, reads);
+        self.seq = seq;
         self.leave(now, reads);
         before != seen(self)
     }
@@ -372,7 +386,26 @@ impl Follow {
         };
         if read && !self.waits {
             self.visible = false;
-            self.read = true;
+            let shown = self.battle.as_ref();
+            for past in &mut self.past {
+                past.read |= Some(&past.battle) == shown;
+            }
+        }
+    }
+
+    /// Keeps `battle`, over since the move `ended`, among those seen to their ends.
+    fn keep(&mut self, battle: &Battle, ended: u64) {
+        if let Some(past) = self.past.iter_mut().find(|p| p.battle == *battle) {
+            past.ended = ended;
+            return;
+        }
+        self.past.push(Past {
+            battle: battle.clone(),
+            ended,
+            read: false,
+        });
+        if self.past.len() > MOST_PAST {
+            self.past.remove(0);
         }
     }
 
@@ -392,12 +425,10 @@ impl Follow {
     ) {
         let opened = self.room.as_deref() != Some(room);
         let Some(battle) = battle else {
-            let past = self.past.take().filter(|_| !opened);
-            let read = self.read && past.is_some();
+            let past = std::mem::take(&mut self.past);
             *self = Follow {
                 room: Some(room.to_string()),
-                past,
-                read,
+                past: if opened { Vec::new() } else { past },
                 ..Follow::default()
             };
             return;
@@ -419,11 +450,14 @@ impl Follow {
             return;
         }
         // One seen to its end before, in the view again: it lies there as it did, or is gone
-        // with a move made since, and is never fought again.
-        if self.battle.is_none()
-            && let Some((past, ended)) = self.past.take()
-            && past == battle
-        {
+        // with a move made since, and is never fought again. Not the one followed, that goes on:
+        // another may fall just as the last did.
+        let goes_on = self
+            .battle
+            .as_ref()
+            .is_some_and(|b| *b == battle || seq >= self.seq && battle.goes_on_from(b));
+        if !goes_on && let Some(past) = self.past.iter().find(|p| p.battle == battle) {
+            let (ended, read) = (past.ended, past.read);
             *self = Follow {
                 room: self.room.take(),
                 ended_at: Some(ended),
@@ -432,11 +466,10 @@ impl Follow {
                 thrown: battle
                     .rolled()
                     .then(|| (dice_of(&battle), f64::NEG_INFINITY)),
-                visible: seq <= ended && !self.read,
-                read: self.read,
+                visible: seq <= ended && !read,
                 rested_at: Some(f64::NEG_INFINITY),
                 battle: Some(battle),
-                past: Some((past, ended)),
+                past: std::mem::take(&mut self.past),
                 ..Follow::default()
             };
             return;
@@ -463,7 +496,6 @@ impl Follow {
             self.thrown = None;
             self.rested_at = None;
             self.confirmed = false;
-            self.read = false;
             self.visible = true;
             self.begun = Some(now);
         }
@@ -499,10 +531,9 @@ impl Follow {
                 self.thrown = Some((dice, now));
             }
         }
-        self.past = self
-            .ended_at
-            .filter(|_| battle.resolved)
-            .map(|ended| (battle.clone(), ended));
+        if let Some(ended) = self.ended_at.filter(|_| battle.resolved) {
+            self.keep(&battle, ended);
+        }
         self.battle = Some(battle);
         let previewed = reads == Reads::Never && !self.waits;
         if !self.over() || self.going(look, now) > 0.0 || previewed {
@@ -599,12 +630,14 @@ fn dice_of(battle: &Battle) -> Vec<Vec<u8>> {
 
 /// The position the battle is read from, and the move it stands after: the server's preview of
 /// the move being built for this client's seat, once something is chosen (a kill assigned: the
-/// battle is on to the pains), as the move after the game's; else the game's own. Never while an
-/// earlier position is looked at.
+/// battle is on to the pains), as the move after the game's; else the game's own. The latest
+/// preview there is: of a move that throws dice the server does not say the end, and the game's
+/// own position still has the battle before the one declared. Never while an earlier position is
+/// looked at.
 fn source<'a>(table: &'a Table, turn: Option<&'a Turn>) -> (&'a Position, u64) {
     let seq = table.state.move_seq;
     turn.filter(|t| t.asked_at == seq && table.looked_at().is_none())
-        .and_then(Turn::preview)
+        .and_then(|t| t.previews().into_iter().next())
         .map_or((&table.state.state, seq), |after| (after, seq + 1))
 }
 
@@ -2431,6 +2464,89 @@ mod tests {
         f.update("R", 6, next, &look, 42.0, Reads::Never);
         assert!(f.visible);
         assert_eq!((f.shown, f.thrown.is_none()), (0, true));
+    }
+
+    /// A move that is whole and throws dice has no preview of its end: the card stays at the
+    /// latest the server did say, never back at the game's own position, whose battle is the last
+    /// one fought.
+    #[test]
+    fn the_card_stays_with_a_move_whose_end_the_server_does_not_say() {
+        use crate::net::api::{Gesture, LegalSelection, Selections};
+        let look = look();
+        let game = table(ext("", true, [&[6], &[4]]));
+        let choice = |action: &str| LegalSelection {
+            notation: action.into(),
+            action: action.into(),
+            gestures: vec![Gesture {
+                kind: "action".into(),
+                value: action.into(),
+            }],
+            ..Default::default()
+        };
+        let mut declared = ext("before", false, [&[], &[]]);
+        declared["view"]["fight"]["area"] = json!("valley");
+        let after = serde_json::from_value(json!({"cells": {}, "ext": declared})).unwrap();
+        let answer = |made: &[&str], offered: &[&str], state| Selections {
+            seat: 2,
+            ply: 5,
+            made: made.iter().map(|m| m.to_string()).collect(),
+            options: offered.iter().map(|o| choice(o)).collect(),
+            complete: offered.is_empty(),
+            may_end: false,
+            state,
+        };
+        let mut turn = Turn::new(5);
+        turn.answered(answer(&[], &["fight", "pass"], None));
+        turn.gesture(&choice("fight").gestures[0]);
+        turn.answered(answer(&["fight"], &["hide", "stay"], Some(after)));
+        turn.gesture(&choice("hide").gestures[0]);
+        let at = |turn: &Turn| {
+            let (position, seq) = source(&game, Some(turn));
+            (read(&position.ext, &look).unwrap().area, seq)
+        };
+        assert_eq!(at(&turn), ("valley".into(), 6), "while the server is asked");
+        turn.answered(answer(&["fight", "hide"], &[], None));
+        assert!(turn.can_send() && turn.preview().is_none());
+        assert_eq!(at(&turn), ("valley".into(), 6), "whole, and not yet sent");
+        turn.submit();
+        assert_eq!(at(&turn), ("valley".into(), 6), "sent, and not yet played");
+    }
+
+    /// Another battle, declared in the move being built, is shown from the server's previews; the
+    /// game's own position still has the last one fought, and has it again as the move is taken
+    /// back, or is sent without a preview of its end. That one is not fought again.
+    #[test]
+    fn the_last_battle_is_not_fought_again_once_another_was_declared() {
+        let (look, reads) = (look(), Reads::After(2.0));
+        // Of the same seats in the same place, and of the same seats elsewhere.
+        for elsewhere in [false, true] {
+            let (mut f, over, now) = ended(reads);
+            f.update("R", 5, over.clone(), &look, now + 2.1, reads);
+            assert!(!f.visible, "read, and off the table");
+            let mut declared = ext("before", false, [&[], &[]]);
+            if elsewhere {
+                declared["view"]["fight"]["area"] = json!("valley");
+            }
+            let declared = read(&declared, &look);
+            for at in [10.0, 20.0] {
+                let now = now + at;
+                f.update("R", 6, declared.clone(), &look, now, Reads::Never);
+                assert!(f.visible && !f.over(), "the one declared");
+                f.update("R", 5, over.clone(), &look, now + 1.0, reads);
+                assert!(!f.visible, "the last one is not back on the table");
+                assert!(!f.asks);
+                assert_eq!(f.fight(&look, now + 1.0), None, "nothing waits for it");
+                f.update("R", 5, over.clone(), &look, now + 4.0, reads);
+                assert!(!f.visible);
+            }
+            // The one declared is fought all the same, though it falls as the last one did.
+            f.update("R", 6, declared, &look, now + 30.0, Reads::Never);
+            let mut fought = over.clone().unwrap();
+            fought.area = f.battle.as_ref().unwrap().area.clone();
+            f.update("R", 7, Some(fought), &look, now + 31.0, reads);
+            assert!(f.visible && f.over());
+            assert!(f.busy(&look, now + 31.0) > 0.0, "part by part");
+        }
     }
 
     #[test]
