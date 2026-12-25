@@ -165,6 +165,11 @@ pub fn hovers(middle: Vec3, deep: f32, eyes: Vec3) -> Transform {
 
 /// How large words are written that are to fit in `room`: as large as they may, never too small to read.
 pub fn fit(paragraphs: &[&str], room: Vec2, setting: &Setting) -> f32 {
+    fit_between(paragraphs, room, setting.smallest, setting.largest)
+}
+
+/// The same, no smaller and no larger than this.
+pub fn fit_between(paragraphs: &[&str], room: Vec2, smallest: f32, largest: f32) -> f32 {
     let tall = |size: f32| -> f32 {
         let across = (room.x / (size * CHARACTER)).max(1.0);
         paragraphs
@@ -178,8 +183,8 @@ pub fn fit(paragraphs: &[&str], room: Vec2, setting: &Setting) -> f32 {
             // The room between two of them.
             + (paragraphs.len().max(1) - 1) as f32 * size * 0.4
     };
-    let mut size = setting.largest;
-    while size > setting.smallest && tall(size) > room.y {
+    let mut size = largest;
+    while size > smallest && tall(size) > room.y {
         size -= 1.0;
     }
     size

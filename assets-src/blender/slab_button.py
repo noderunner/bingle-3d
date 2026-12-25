@@ -11,6 +11,9 @@ board (`src/slab_buttons.rs`), and a tablet to write on.
   (`src/stone_slate.rs`), 40 mm each way, which the client draws as wide and as deep as it wants
   by moving its quarters apart. Its parts are the button's: `body`, its field's floor 1.1 mm up,
   and `trim`.
+- `models/slate_grip.glb`: the grip on the corner of the slate in a headset player's left hand,
+  which sizes it (`src/hand_slate/grip.rs`), 30 mm across, lying on its origin. Its parts: `body`,
+  the boss, and `trim`, the rim and the arrow with two heads, along the way it is pulled.
 
 Their shapes are Sculta's (https://github.com/wrong-nebula/sculta, 0.4.7), `../sculta/`:
 `$SCULTA`, else `sculta` on `PATH`."""
@@ -62,6 +65,6 @@ def model(name):
 
 
 def run():
-    for name in ("slab_button", "slab_coin", "slate_tablet"):
+    for name in ("slab_button", "slab_coin", "slate_tablet", "slate_grip"):
         bpy.ops.wm.read_factory_settings(use_empty=True)
         model(name)

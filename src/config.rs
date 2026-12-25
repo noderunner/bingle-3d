@@ -118,6 +118,10 @@ pub struct Config {
     /// degrees (`vr_hud.rs`, *Adjust HUD*); its defaults when there is none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hud_reach: Option<crate::vr_hud::HudReach>,
+    /// How large the slate in a headset player's left hand is, against its own size
+    /// (`hand_slate/grip.rs`); 1 when there is none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vr_slate_size: Option<f32>,
     /// The private folder of games' looks this client may not ship (`assets::read_private`):
     /// a game the server marks private is shown only when the folder has its look.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -382,6 +386,15 @@ impl Store {
         }
         self.config.hud = Some(shown);
         self.config.hud_reach = Some(reach);
+        self.save_config()
+    }
+
+    /// Remembers how large the slate in a headset player's left hand is.
+    pub fn remember_slate_size(&mut self, size: f32) -> io::Result<()> {
+        if self.config.vr_slate_size == Some(size) {
+            return Ok(());
+        }
+        self.config.vr_slate_size = Some(size);
         self.save_config()
     }
 
@@ -888,6 +901,18 @@ mod tests {
         let partial = Store::load(Some(tmp.0.clone())).config.hud_reach.unwrap();
         assert_eq!(partial.top, 10.0);
         assert_eq!(partial.left, crate::vr_hud::HudReach::default().left);
+    }
+
+    #[test]
+    fn how_large_the_slate_in_the_hand_is_is_kept() {
+        let tmp = TempDir::new("slate");
+        let mut store = Store::load(Some(tmp.0.clone()));
+        assert_eq!(store.config.vr_slate_size, None);
+        store.remember_slate_size(1.25).unwrap();
+        let text = std::fs::read_to_string(tmp.0.join("config.toml")).unwrap();
+        assert!(text.contains("vr_slate_size = 1.25"), "{text}");
+        let again = Store::load(Some(tmp.0.clone())).config;
+        assert_eq!(again.vr_slate_size, Some(1.25));
     }
 
     #[test]

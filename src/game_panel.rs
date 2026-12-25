@@ -722,7 +722,7 @@ fn game(
 }
 
 /// The paint of each color a seat of the table plays.
-fn seat_paints(table: &Table, appearances: &Appearances, seat: u32) -> Vec<Color> {
+pub(crate) fn seat_paints(table: &Table, appearances: &Appearances, seat: u32) -> Vec<Color> {
     table
         .info
         .seats
@@ -1322,7 +1322,7 @@ fn your_turn(
 
 /// What the player is told while a click on a glowing piece chooses whose pieces the selection
 /// is against (an enemy's Cultist captured).
-const PICK_HINT: &str = "Click a piece glowing red.";
+pub(crate) const PICK_HINT: &str = "Click a piece glowing red.";
 
 /// The choices the panel offers as buttons: those the view does not say are drawn on the table
 /// (`drawn`, the start of their values: a patience's cards). And whether any are drawn there.
@@ -1478,7 +1478,7 @@ fn opened_asks<'a>(info: &'a GameInfo, turn: &Turn) -> Option<&'a str> {
 const STAY_HINT: &str = "Click one of the pieces that glow.";
 
 /// What the player is told where a click picks up a piece to move.
-const MOVE_HINT: &str = "Click or drag a piece to move it.";
+pub(crate) const MOVE_HINT: &str = "Click or drag a piece to move it.";
 
 /// What the action the player has just chosen asks next, where the definition says (its
 /// `impulse`): while the selection being made waits on more, the last gesture made towards it
