@@ -1785,7 +1785,7 @@ fn controller_rows(
                 controller_row(column, f, does, value, MenuAction::Gamepad(change), lit);
             }
             column.spawn(heading(f, "Always there"));
-            for (keys, does) in gamepad::always(bound) {
+            for (keys, does) in gamepad::always(bound, family) {
                 column
                     .spawn(Node {
                         column_gap: px(12),

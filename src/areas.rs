@@ -245,13 +245,13 @@ pub fn whole(canvas: &Canvas) -> Vec<([Vec2; 4], Rect)> {
     vec![(canvas.corners(), Rect::new(0.0, 0.0, 1.0, 1.0))]
 }
 
-/// A layer over the picture (`AreaLayer`): all of the canvas, or each of its patches where it
-/// lies.
-pub fn laid(canvas: &Canvas, layer: &AreaLayer, height: f32) -> Mesh {
-    sheets(&patches(canvas, layer), height)
+/// Whether such a layer is one picture over all of the canvas, and no signs of a size of their own.
+pub fn is_whole(patches: &[([Vec2; 4], Rect)], canvas: &Canvas) -> bool {
+    matches!(patches, [(corners, _)] if *corners == canvas.corners())
 }
 
-/// Where each part of such a layer lies, as `whole` has it.
+/// Where each part of a layer over the picture (`AreaLayer`) lies, as `whole` has it: all of the canvas, or
+/// each of its patches.
 pub fn patches(canvas: &Canvas, layer: &AreaLayer) -> Vec<([Vec2; 4], Rect)> {
     let Some(sheet) = layer.sheet.filter(|_| !layer.patches.is_empty()) else {
         return whole(canvas);
@@ -273,9 +273,19 @@ pub fn patches(canvas: &Canvas, layer: &AreaLayer) -> Vec<([Vec2; 4], Rect)> {
         .collect()
 }
 
+/// What is written and drawn over a picture, each about its own middle as large on the table as ever, on a
+/// map drawn so many times its own size (`map_zoom.rs`).
+pub fn own_size(patches: &[([Vec2; 4], Rect)], scale: f32) -> Vec<([Vec2; 4], Rect)> {
+    let sized = patches.iter().map(|(corners, shows)| {
+        let middle = corners.iter().sum::<Vec2>() / 4.0;
+        (corners.map(|c| middle + (c - middle) / scale), *shows)
+    });
+    sized.collect()
+}
+
 /// Flat rectangles at `height`, facing up, in one mesh: each by its far left, near left, near
 /// right and far right corners, and the part of the texture it shows.
-fn sheets(all: &[([Vec2; 4], Rect)], height: f32) -> Mesh {
+pub fn sheets(all: &[([Vec2; 4], Rect)], height: f32) -> Mesh {
     let corners: Vec<(Vec2, [f32; 2])> = all
         .iter()
         .flat_map(|(at, on)| {
@@ -609,7 +619,7 @@ mod tests {
             };
             (at.clone(), uv.clone())
         };
-        let mesh = laid(&canvas, &layer, 0.01);
+        let mesh = sheets(&patches(&canvas, &layer), 0.01);
         let (at, uv) = read(&mesh);
         assert_eq!((at.len(), mesh.indices().unwrap().len()), (8, 12));
         // The first's far left is the picture's; the second's near right too.
@@ -622,7 +632,7 @@ mod tests {
         layer.patches.clear();
         layer.sheet = None;
         assert_eq!(
-            read(&laid(&canvas, &layer, 0.01)),
+            read(&sheets(&patches(&canvas, &layer), 0.01)),
             read(&picture(&canvas, 0.01))
         );
     }

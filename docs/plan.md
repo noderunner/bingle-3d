@@ -4667,3 +4667,21 @@ Proposed 2026-12-20, for the maintainer to settle (issue #132, and a build after
     on a map late: it is made at once, and the second takes back what it chose. Only on a map, where a
     second click on the same place in 0.4 s is seldom a move; on a board of cells it puts a piece down
     again.
+
+41. **A zoomed map grows along the table and no higher, and its names and signs do not grow**
+    (`map_zoom.rs`, 2026-12-24). Zoomed five times, the highest areas stood far over the slab they lie in,
+    and the names covered what they name. So an area is as high on the table at any zoom as on the whole
+    map, which the slab's lip was made for, and so is what is painted on it thick; the pieces, which are
+    models, grow every way alike, from the top of the area they stand on. The root is still scaled alike
+    every way (decision 39): what lies on the map is made thinner by as much, just before it is drawn, so
+    nothing that lays a thing on the map had to learn of it. Names, signs, and the width of an area's lip
+    and cliff are made anew for each size (`Shaped`), about their own middles.
+    **A map that goes on past its window says so**: it runs out into a dark mist banked against the stone,
+    on those sides alone where there is more of it, and never when it is whole. A tube in the air between
+    two areas was cut as with a knife there; it fades out before it comes to the edge.
+    **With a controller the map is had as with Ctrl, by a button held**: the one for the panel before,
+    which is under the left hand and does nothing by being held. With it the same stick and triggers that
+    move the camera move the map, so there is nothing new to learn but the one button. A button of its own
+    was not to be had without taking one of the twelve from what it does, and a mode to go in and out of
+    would leave a player wondering which they are in. Pressed and let go of, it goes to the panel before as
+    it did, on the way up instead of down, and only over a map that zooms.

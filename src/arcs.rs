@@ -14,6 +14,7 @@ use bevy::prelude::*;
 use crate::appearance::Appearances;
 use crate::board::{Footing, Heights, Layout};
 use crate::highlight::{self, Glow, GlowMaterial};
+use crate::map_zoom;
 use crate::net::WatchStatus;
 use crate::scene::BloomOn;
 
@@ -163,22 +164,34 @@ fn show_arcs(
         .as_ref()
         .and_then(|a| a.for_game(&table.info.id));
     let layout = Layout::of(&table.info.board, look);
-    let y = |cell: &str| Vec3::Y * (footing.surface + heights.of(cell) + END_LIFT);
+    let y = |cell: &str| Vec3::Y * (footing.surface + END_LIFT + heights.of(cell));
     for (from, to) in &drawn.hops {
         let (Some(a), Some(b)) = (layout.centres.get(from), layout.centres.get(to)) else {
             continue;
         };
         let (a, b) = (*a + y(from), *b + y(to));
-        let (rows, indices) = ribbons(a, b, apex(a, b, footing.tallest), footing.pitch * WIDTH);
+        // On a map drawn larger its ends stand no higher than their areas do (`map_zoom.rs`).
+        let (up, tallest) = ([from, to].map(|c| heights.of(c)), footing.tallest);
+        let wide = footing.pitch * WIDTH;
+        let arc = move |scale: f32| {
+            let [a, b] = [(a, up[0]), (b, up[1])]
+                .map(|(end, up)| end - Vec3::Y * (up - map_zoom::on_raised(up, scale)));
+            let (rows, indices) = ribbons(a, b, apex(a, b, tallest), wide);
+            highlight::mesh(rows, indices)
+        };
         commands.spawn((
             Name::new(format!("Arc {from} to {to}")),
             JumpArc,
-            Mesh3d(meshes.add(highlight::mesh(rows, indices))),
+            Mesh3d(meshes.add(arc(1.0))),
             MeshMaterial3d(material.clone()),
             Transform::default(),
             NotShadowCaster,
             Pickable::IGNORE,
-            crate::map_zoom::Ground,
+            (
+                map_zoom::Ground,
+                map_zoom::Aloft,
+                map_zoom::Shaped::by(move |scale| Some(arc(scale))),
+            ),
             ChildOf(root),
         ));
     }

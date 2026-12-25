@@ -1364,20 +1364,30 @@ A game's own rules and its players' words keep their terms.
   width, a web of light, pale crests and surf on the shores, and glints. What is painted there must
   stay readable: it is lightened and darkened, never covered.
 - `src/map_zoom.rs`: a map drawn larger in its hollow, zoomed and moved by the player, neither the camera
-  nor the board moving (plan, decision 39): Ctrl with the wheel or the middle button (`mouse`), and in a
-  headset both grips held (`vr::hold_map`; what the two hands do is `map_zoom/hands.rs`, tested without a
-  headset). For a picture board whose every position has an area (`Zooms`, on the board's root). **The root
+  nor the board moving (plan, decisions 39 and 41): Ctrl with the wheel or the middle button (`mouse`), with
+  a controller the button of the panel before held (`gamepad::have_map`), and in a headset both grips held
+  (`vr::hold_map`; what the two hands do is `map_zoom/hands.rs`, tested without a headset). For a picture board whose every position has an area (`Zooms`, on the board's root). **The root
   is what is scaled, so a place on the board is no longer a place in the world**: take one to the other by
   the root's `GlobalTransform` or `MapZoom::to_map` and `on_table`, and measure a thing on the board by its
   own `Transform`; `board::Places` says where things are on the map as it lies whole. **What is spawned on
   the root is one of three things, and says so**: `Kit::off_map` is the parent of what is not on the map
   (`Beside`: it keeps its size); `Ground` marks what lies on the map like paint, which is cut off at the
   hollow's edge with all that hangs from it (`map_zoom/cut.rs`; a block's mesh has a `Solid`, to be closed
-  there); anything else is a figure, drawn smaller at the edge and gone past it (`shrink`, put on just
-  before the transforms go down the tree and taken off again: `unshrink`), what goes with it by `GoesWith`.
+  there); anything else is a figure, drawn smaller at the edge and gone past it, what goes with it by
+  `GoesWith`. **Only the plane grows: an area is as high on the table as ever** (so none stands over the
+  slab's lip), and what stands on it is as much larger as the map from there up. `fit` sees to both just
+  before the transforms go down the tree, `Ground` made as much thinner and figures let down by the height
+  under them (`map_zoom/raised.rs`: `Raised` on `Zooms`), and `unfit` takes it off again before anything
+  else runs. What of the ground is not simply larger with the map has a `Shaped`, its mesh made anew for
+  each size: a layer's patches (names and signs, each as large on the table as ever), an area's lip and
+  crag, and what is `Aloft` over the ground (wormholes, arcs), which `fit` leaves alone.
+  **Where the map goes on past its window it runs out into mist** (`map_zoom/veil.rs`, `veil.wesl`: sheets
+  over one another along the hollow's sides), and what is in the air there fades by the same `Edge`, which
+  its own shader is given (`wormhole.wesl`).
   A shader of something on the map reads its local position where it wants a pattern to stay in place.
-  A scene (`sea::Rising`) has the whole map while it plays, a controller always; what the camera follows is
-  brought into the window (`MapZoom::brings`). `View`, `cut`, `Pull` and `drawn` have no Bevy systems in them.
+  A scene (`sea::Rising`) has the whole map while it plays; what the camera follows is brought into the
+  window (`MapZoom::brings`). A place a controller may choose is where it is drawn (`on_table`), if it is
+  (`is_seen`). `View`, `Raised`, `cut`, `Pull` and `drawn` have no Bevy systems in them.
 - `src/area_view.rs`: a double-click on an area of a map carries the camera to it (`Glide::asked`: the
   player's own hand, so `follow.rs` does not take it home), and with Ctrl zooms the map into it
   (`MapZoom::zoom_to_part`) with the camera still; the same again goes back. **`drag.rs` tells a double-click

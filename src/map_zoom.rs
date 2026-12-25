@@ -4,9 +4,9 @@
 //!
 //! For any board that is a picture with areas (`areas.rs`), whose root the board marks [`Zooms`]. With the
 //! mouse, Ctrl and the wheel zoom about the place pointed at, and Ctrl with the middle button held moves
-//! the map with the pointer ([`mouse`]); Ctrl and a double-click zoom into an area (`area_view.rs`). In a headset, both grips held: the hands drawn apart or put
-//! together zoom, and one of them moved while the other keeps still moves the map (`map_zoom/hands.rs`,
-//! read by `vr.rs`).
+//! the map with the pointer ([`mouse`]); Ctrl and a double-click zoom into an area (`area_view.rs`). In a
+//! headset, both grips held: the hands drawn apart or put together zoom, and one of them moved while the
+//! other keeps still moves the map (`map_zoom/hands.rs`, read by `vr.rs`).
 //!
 //! **The board's root is what is scaled** ([`settle`]), so whatever stands on the map keeps the place it
 //! has on it, and all that lays a piece, a light or a die works in the map's own metres whatever is seen
@@ -19,9 +19,19 @@
 //! - [`Ground`]: the map itself and all that lies on it like paint: its meshes, and those of all that hangs
 //!   from it, are cut off at the window's edge ([`cut_ground`], `map_zoom/cut.rs`), whatever draws them.
 //! - anything else is a figure: it cannot be cut (one would look into it), so it is drawn smaller as it
-//!   comes to the window's edge, and not at all past it ([`shrink`]). That is put on just before the
-//!   transforms go down the tree and taken off again before anything else runs, as a breach's trembling is:
-//!   nothing that carries a piece knows of it.
+//!   comes to the window's edge, and not at all past it.
+//!
+//! **The map grows along the table and no higher** (`map_zoom/raised.rs`): an area that stands higher than
+//! the rest is as high on the table as ever, and so never over the slab's lip. The root is scaled alike
+//! every way all the same, so that what stands there is; the ground is made as much thinner, and each figure
+//! comes down with what it stands on ([`fit`]). That, and the figures' size at the edge, is put on just
+//! before the transforms go down the tree and taken off again before anything else runs, as a breach's
+//! trembling is: nothing that carries a piece knows of it.
+//!
+//! **What of the ground keeps its size on the table is drawn anew for each** ([`Shaped`]): the names and the
+//! signs over the picture, the lip and the crag of an area's edge.
+//!
+//! Where the map goes on past its window it runs out into a mist (`map_zoom/veil.rs`).
 //!
 //! **The map is seen whole while a piece awakens or breaks through the ground** (`sea::Rising`): such a
 //! scene is made in the world's metres. The player's view of it comes back after. And where the camera
@@ -33,9 +43,13 @@
 mod cut;
 #[cfg(any(feature = "vr", test))]
 mod hands;
+mod raised;
+mod veil;
 mod view;
 
 use std::collections::HashMap;
+use std::fmt;
+use std::sync::Arc;
 
 use bevy::asset::AssetEventSystems;
 use bevy::camera::primitives::Aabb;
@@ -47,14 +61,18 @@ use bevy::tasks::{ComputeTaskPool, TaskPool};
 use bevy::transform::TransformSystems;
 use bevy::window::PrimaryWindow;
 
-use crate::board::BoardRoot;
+use crate::board::{BadgeAt, BoardRoot, PieceAt};
 use crate::camera::{OrbitCamera, Orbited, PIXELS_PER_LINE, PointerOverUi};
 use crate::free_camera::FreeCamera;
+use crate::hand::Held;
 use crate::sea::Rising;
+use crate::travel::Traveller;
 
 pub use cut::Solid;
 #[cfg(feature = "vr")]
 pub use hands::{Pull, pointed_at};
+pub use raised::Raised;
+pub use veil::Edge;
 pub use view::View;
 
 pub struct MapZoomPlugin;
@@ -62,11 +80,12 @@ pub struct MapZoomPlugin;
 impl Plugin for MapZoomPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<MapZoom>()
-            .add_systems(First, unshrink.before(crate::breach::unshake))
+            .add_plugins(veil::VeilPlugin)
+            .add_systems(First, unfit.before(crate::breach::unshake))
             .add_systems(Update, mouse.in_set(MapHand).before(Orbited))
             .add_systems(
                 PostUpdate,
-                (settle, cut_ground, shrink)
+                (settle, cut_ground, fit)
                     .chain()
                     .in_set(MapDrawn)
                     .after(crate::breach::shake)
@@ -88,12 +107,15 @@ pub struct MapHand;
 pub struct MapDrawn;
 
 /// A board whose map may be zoomed, on its root.
-#[derive(Component, Debug, Clone)]
+#[derive(Component, Debug, Clone, Default)]
 pub struct Zooms {
     /// Where the map's picture lies on the table (x, z), which is the window it is seen in.
     pub map: Rect,
-    /// How high it lies.
+    /// How high it lies, and how far under the slab's lip that is.
     pub ground: f32,
+    pub sunk: f32,
+    /// The areas of it that stand higher.
+    pub raised: Raised,
 }
 
 /// What of a board is not on its map: a child of the root that keeps its own size and place.
@@ -103,6 +125,40 @@ pub struct Beside;
 /// The map, or something that lies on it: cut off at the window's edge, with all under it.
 #[derive(Component, Debug, Clone, Copy, Default)]
 pub struct Ground;
+
+/// Something of the [`Ground`] that rises into the air from it, and is as much taller as the map is larger,
+/// as a figure is: how high it is over each place it starts from, its own mesh says ([`Shaped`]).
+#[derive(Component, Debug, Clone, Copy, Default)]
+pub struct Aloft;
+
+/// A mesh of the ground that is not only larger as the map is: what it is on a map drawn so many times its
+/// own size, in the map's metres; none where nothing of it is left. At the map's own size it is the mesh the
+/// thing was spawned with.
+#[derive(Component, Clone)]
+pub struct Shaped(Arc<dyn Fn(f32) -> Option<Mesh> + Send + Sync>);
+
+impl Shaped {
+    pub fn by(mesh: impl Fn(f32) -> Option<Mesh> + Send + Sync + 'static) -> Self {
+        Shaped(Arc::new(mesh))
+    }
+
+    /// What it is on a map drawn so many times its own size.
+    pub fn at(&self, scale: f32) -> Option<Mesh> {
+        (self.0)(scale)
+    }
+}
+
+impl fmt::Debug for Shaped {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("Shaped")
+    }
+}
+
+/// How high over the ground's plane something that was `high` over it on an area so high lies on a map drawn
+/// `scale` times its own size, both in the map's metres: for what is [`Aloft`].
+pub fn on_raised(high: f32, scale: f32) -> f32 {
+    high / scale
+}
 
 /// Something that goes with another figure (the number over a crowd): drawn smaller with it.
 #[derive(Component, Debug, Clone, Copy)]
@@ -185,6 +241,16 @@ impl MapZoom {
         }
     }
 
+    /// Has a controller at it (`gamepad.rs`): so much of the wheel's way larger about a place of the table,
+    /// and the window moved so far over the map as it is drawn.
+    pub fn steer(&mut self, lines: f32, about: Vec2, over: Vec2) {
+        if let Some(map) = self.map.as_ref().filter(|_| !self.scene).map(|m| m.map) {
+            let to = self.wanted();
+            let to = to.zoomed(ZOOM_PER_LINE.powf(lines), about, map);
+            self.put(to.slid(-over, map));
+        }
+    }
+
     /// Held in the player's hands and pulled so: about a place of the table, and over it.
     #[cfg(any(feature = "vr", test))]
     pub fn pull(&mut self, pulled: hands::Pulled, about: Vec2) {
@@ -221,10 +287,9 @@ impl MapZoom {
         if to != was {
             (self.shows, self.pace) = (Some(to), BY_ITSELF);
         }
-        let root = self.placed(to);
         places
             .into_iter()
-            .map(|(at, wide)| (root.transform_point(at), wide * to.scale))
+            .map(|(at, wide)| (self.stands(at, to), wide * to.scale))
             .collect()
     }
 
@@ -245,19 +310,73 @@ impl MapZoom {
         }
     }
 
+    /// Where on the table a place of the board, in its own metres, is on a map seen so: over the ground
+    /// there as many times higher as the map is larger, the ground itself as high as ever.
+    fn stands(&self, at: Vec3, view: View) -> Vec3 {
+        let high = self.map.as_ref().map_or(0.0, |m| m.raised.at(at.xz()));
+        let down = Vec3::Y * raised::lower(high, view.scale);
+        self.placed(view).transform_point(at - down)
+    }
+
     /// Where on the board, in its own metres, a place of the table is.
     pub fn to_map(&self, at: Vec3) -> Vec3 {
+        let on = self.to_root(at);
+        let high = self.map.as_ref().map_or(0.0, |m| m.raised.at(on.xz()));
+        on + Vec3::Y * raised::lower(high, self.drawn.scale)
+    }
+
+    /// Where a place of the table is in the board's root, for what hangs from that and stands on nothing (a
+    /// piece held in the hand): [`MapZoom::to_map`] but for the ground's height there.
+    pub fn to_root(&self, at: Vec3) -> Vec3 {
         let root = self.placed(self.drawn);
         (at - root.translation) / root.scale
     }
 
     /// Where on the table a place of the board, in its own metres, is.
     pub fn on_table(&self, at: Vec3) -> Vec3 {
-        self.placed(self.drawn).transform_point(at)
+        self.stands(at, self.drawn)
+    }
+
+    /// Whether a place of the table is over the map, and so nowhere the map's window does not show.
+    pub fn is_seen(&self, at: Vec3) -> bool {
+        let Some(map) = self.map.as_ref().filter(|_| !self.drawn.is_whole()) else {
+            return true;
+        };
+        map.map.contains(at.xz())
+    }
+
+    /// Where on the table something of the map is that was at this place of it when the map was drawn as it
+    /// `was`; none once that is past the window's edge. What stands beside the map stays where it is.
+    pub fn carried(&self, at: Vec3, was: View) -> Option<Vec3> {
+        let Some(map) = self.map.as_ref().filter(|_| was != self.drawn) else {
+            return Some(at);
+        };
+        if !map.map.contains(at.xz()) {
+            return Some(at);
+        }
+        let place = was.on_map(at.xz());
+        let high = map.raised.at(place);
+        // How high over the ground there, which is as high as ever.
+        let over = (at.y - map.ground - high) / was.scale * self.drawn.scale;
+        let to = self.drawn.on_table(place);
+        let there = map.map.contains(to);
+        there.then(|| Vec3::new(to.x, map.ground + high + over, to.y))
+    }
+
+    /// How the map is drawn.
+    pub fn drawn(&self) -> View {
+        self.drawn
+    }
+
+    /// The window as a shader is told of it, for what fades on the way to its sides.
+    pub fn edge(&self) -> Edge {
+        self.map
+            .as_ref()
+            .map_or(Edge::NONE, |m| Edge::of(self.drawn, m.map))
     }
 
     /// The player has it whole again.
-    fn whole(&mut self) {
+    pub fn whole(&mut self) {
         (self.own, self.shows, self.pace) = (View::WHOLE, None, BY_ITSELF);
     }
 
@@ -344,7 +463,7 @@ fn mouse(
 /// Whether a mesh, lying as the board does, can be cut off at a window's edge.
 #[cfg(test)]
 pub fn can_cut(mesh: &Mesh, window: Rect, solid: Option<&Solid>) -> bool {
-    cut::cut(mesh, &Affine3A::IDENTITY, window, solid).is_some()
+    cut::cut(mesh, &Affine3A::IDENTITY, window, solid, 1.0).is_some()
 }
 
 /// Moves the map on to where it is going, and lays the board's root, and what is beside the map, by it.
@@ -354,7 +473,6 @@ fn settle(
     mut roots: Query<(&BoardRoot, &Zooms, &mut Transform, &Children), Without<Beside>>,
     mut besides: Query<&mut Transform, With<Beside>>,
     scenes: Query<&Rising>,
-    plays: Option<Res<crate::gamepad::Plays>>,
     mut room: Local<String>,
 ) {
     let zoom = zoom.bypass_change_detection();
@@ -372,10 +490,6 @@ fn settle(
     if scene != zoom.scene {
         zoom.pace = if scene { BY_HAND } else { BY_ITSELF };
         zoom.scene = scene;
-    }
-    // A controller goes from place to place of all the map, and has nothing to zoom it with.
-    if plays.is_some_and(|p| *p == crate::gamepad::Plays::Pad) && !zoom.wanted().is_whole() {
-        zoom.whole();
     }
     let to = zoom.goal();
     if zoom.now != to {
@@ -399,13 +513,14 @@ fn settle(
 }
 
 /// A sheet of the ground that is seen in part: what it is whole, the mesh of what is left of it, and what
-/// that was cut by: the window, how the sheet lies on the map, and the rectangle it takes there (none for
-/// one that cannot be cut).
+/// that was cut by: the window, how large the map was drawn, how the sheet lies on the map, and the
+/// rectangle it takes there (none for one that cannot be cut).
 #[derive(Component, Debug)]
 struct Cut {
     whole: Handle<Mesh>,
     left: Option<Handle<Mesh>>,
     seen: Rect,
+    scale: f32,
     at: Affine3A,
     lies: Option<Rect>,
 }
@@ -426,22 +541,29 @@ fn wholly(lies: Rect, window: Rect) -> Option<bool> {
 }
 
 /// Cuts the ground to what of the map is seen, each sheet again only as what is left of it changes, and puts
-/// the whole of it back as the map is seen whole. A map has a hundred sheets and more, and is cut at every
-/// frame it moves in, so they are cut side by side.
+/// the whole of it back as the map is seen whole; one that is [`Shaped`] is made for the map's size first. A
+/// map has a hundred sheets and more, and is cut at every frame it moves in, so they are cut side by side.
+#[allow(clippy::type_complexity)]
 fn cut_ground(
     mut commands: Commands,
     zoom: Res<MapZoom>,
     roots: Query<&Children, (With<BoardRoot>, With<Zooms>)>,
     ground: Query<(), With<Ground>>,
     nodes: Query<(&Transform, Option<&Children>)>,
-    mut sheets: Query<(Entity, &mut Mesh3d, Option<&mut Cut>, Option<&Solid>)>,
+    mut sheets: Query<(
+        Entity,
+        &mut Mesh3d,
+        Option<&mut Cut>,
+        Option<&Solid>,
+        Option<&Shaped>,
+    )>,
     meshes: Option<ResMut<Assets<Mesh>>>,
 ) {
     let (Ok(children), Some(map), Some(mut meshes)) = (roots.single(), &zoom.map, meshes) else {
         return;
     };
     if zoom.now.is_whole() {
-        for (entity, mut mesh, cut, _) in &mut sheets {
+        for (entity, mut mesh, cut, ..) in &mut sheets {
             if let Some(cut) = cut {
                 if cut.left.as_ref() == Some(&mesh.0) {
                     mesh.0 = cut.whole.clone();
@@ -451,7 +573,7 @@ fn cut_ground(
         }
         return;
     }
-    let seen = zoom.now.seen(map.map);
+    let (seen, scale) = (zoom.now.seen(map.map), zoom.now.scale);
     let mut to_cut: Vec<(Entity, Cut)> = Vec::new();
     let mut left: Vec<(Entity, Affine3A)> = children
         .iter()
@@ -464,7 +586,7 @@ fn cut_ground(
         };
         let at = under * lies.compute_affine();
         left.extend(children.into_iter().flatten().map(|c| (*c, at)));
-        let Ok((_, mesh, had, _)) = sheets.get_mut(entity) else {
+        let Ok((_, mesh, had, _, shaped)) = sheets.get_mut(entity) else {
             continue;
         };
         // What it is whole: what it was, unless it has been given another since.
@@ -473,7 +595,10 @@ fn cut_ground(
             Some(mut cut) if cut.at == at => {
                 let was = cut.lies.and_then(|lies| wholly(lies, cut.seen));
                 let is = cut.lies.and_then(|lies| wholly(lies, seen));
-                if cut.seen == seen || (is.is_some() && is == was) {
+                // One made for the map's size is another at each, wherever any of it is seen.
+                let same = shaped.is_none() || cut.scale == scale;
+                let still = is.is_some() && is == was && (same || is == Some(false));
+                if (cut.seen == seen && same) || still {
                     cut.seen = seen;
                     continue;
                 }
@@ -496,6 +621,7 @@ fn cut_ground(
             whole,
             left,
             seen,
+            scale,
             at,
             lies,
         };
@@ -507,12 +633,26 @@ fn cut_ground(
     let parts = ComputeTaskPool::get_or_init(TaskPool::default).scope(|pool| {
         for (entity, sheet) in &to_cut {
             let from = meshes.get(&sheet.whole);
-            let solid = sheets.get(*entity).ok().and_then(|(_, _, _, solid)| solid);
-            pool.spawn(async move { cut::cut(from?, &sheet.at, seen, solid) });
+            let (solid, shaped) = sheets
+                .get(*entity)
+                .map_or((None, None), |(.., solid, shaped)| (solid, shaped));
+            pool.spawn(async move {
+                let from = from?;
+                let Some(shaped) = shaped else {
+                    return cut::cut(from, &sheet.at, seen, solid, scale);
+                };
+                let Some(made) = shaped.at(scale) else {
+                    return cut::nothing(from).map(|m| cut::Left::Part(Box::new(m)));
+                };
+                Some(match cut::cut(&made, &sheet.at, seen, solid, scale) {
+                    Some(part @ cut::Left::Part(_)) => part,
+                    _ => cut::Left::Part(Box::new(made)),
+                })
+            });
         }
     });
     for ((entity, mut cut), part) in to_cut.into_iter().zip(parts) {
-        let Ok((_, mut mesh, had, _)) = sheets.get_mut(entity) else {
+        let Ok((_, mut mesh, had, ..)) = sheets.get_mut(entity) else {
             continue;
         };
         let shown = match part {
@@ -537,9 +677,17 @@ fn cut_ground(
     }
 }
 
-/// How a figure stands but for the window's edge, while it is drawn smaller for that.
-#[derive(Component, Debug)]
-struct Shrunk(Option<Transform>);
+/// How something on the map stands but for the map's size, while it is drawn otherwise for that; and, of a
+/// figure, how high the ground is taken to be under it (none before it was first looked at).
+#[derive(Component, Debug, Default)]
+struct Fitted {
+    own: Option<Transform>,
+    high: Option<f32>,
+}
+
+/// How fast a figure that nothing says the way of comes down, or up, to ground of another height as it goes
+/// over an area's edge: as [`BY_HAND`].
+const OVER_EDGE: f32 = 14.0;
 
 /// How wide round its foot a figure is taken to be that does not say, in metres; and of how wide it is, how
 /// much stands in the window at least before it is drawn smaller.
@@ -581,29 +729,37 @@ fn drawn(view: View, map: Rect, foot: Vec2, wide: f32) -> f32 {
         .max(LEAST)
 }
 
-/// What stands on the map: anything on the root but these.
-type Figure = (
-    Without<Ground>,
-    Without<Beside>,
-    Without<Zooms>,
-    Without<crate::hand::Held>,
+/// What says how high the ground is under a figure: the position it is at, or the way it is carried; or
+/// that it is in the player's hand, over the plane the map lies in.
+type StandsAt = (
+    Option<&'static PieceAt>,
+    Option<&'static BadgeAt>,
+    Option<&'static Rising>,
+    Option<&'static Traveller>,
+    Has<Held>,
 );
 
-/// Draws what stands on the map smaller as it comes to the window's edge.
+/// What stands on the map or lies there: anything on the root but these.
+type OnMap = (Without<Beside>, Without<Zooms>);
+
+/// Draws what is on the map as its size has it: the ground no higher on the table than ever, each figure on
+/// the ground it stands on, and smaller as it comes to the window's edge.
 #[allow(clippy::type_complexity)]
-fn shrink(
+fn fit(
     mut commands: Commands,
     zoom: Res<MapZoom>,
+    time: Res<Time>,
     roots: Query<&Children, (With<BoardRoot>, With<Zooms>)>,
-    mut figures: Query<
+    mut all: Query<
         (
-            Entity,
             &mut Transform,
-            Option<&Aabb>,
+            Option<&mut Fitted>,
             Option<&GoesWith>,
-            Option<&mut Shrunk>,
+            Option<&Aabb>,
+            StandsAt,
+            (Has<Ground>, Has<Aloft>),
         ),
-        Figure,
+        OnMap,
     >,
 ) {
     let (Ok(children), Some(map)) = (roots.single(), &zoom.map) else {
@@ -612,43 +768,89 @@ fn shrink(
     if zoom.now.is_whole() {
         return;
     }
-    let mut smaller: HashMap<Entity, (f32, Vec3)> = HashMap::new();
+    let scale = zoom.now.scale;
+    let part = 1.0 - (-OVER_EDGE * time.delta_secs()).exp();
+    // Of each figure: where its foot is, how high the ground is taken to be there, and how large it is drawn.
+    let mut stand: HashMap<Entity, (Vec3, f32, f32)> = HashMap::new();
     for child in children {
-        if let Ok((entity, at, size, None, _)) = figures.get(*child) {
-            let wide = size.map_or(WIDE, |s| {
-                let reach = s.center.abs() + s.half_extents;
-                reach.x.max(reach.z) * at.scale.x.max(at.scale.z)
-            });
-            let by = drawn(zoom.now, map.map, at.translation.xz(), wide);
-            if by < 1.0 {
-                smaller.insert(entity, (by, at.translation));
-            }
-        }
-    }
-    for child in children {
-        let Ok((entity, mut at, _, with, was)) = figures.get_mut(*child) else {
+        let Ok((at, was, None, size, (piece, badge, scene, carried, held), (false, _))) =
+            all.get(*child)
+        else {
             continue;
         };
-        let Some((by, foot)) = smaller.get(&with.map_or(entity, |w| w.0)).copied() else {
+        let foot = at.translation;
+        let position = piece
+            .map(|p| &p.cell)
+            .or(badge.map(|b| &b.cell))
+            .or(scene.map(|s| &s.cell));
+        let to = match (carried, position) {
+            _ if held => 0.0,
+            (Some(way), _) => {
+                let (from, to) = (way.from.translation.xz(), way.to.translation.xz());
+                map.raised.between(from, to, foot.xz())
+            }
+            (None, Some(position)) => map.raised.under(position, foot.xz()),
+            (None, None) => map.raised.at(foot.xz()),
+        };
+        let from = was.and_then(|f| f.high).unwrap_or(to);
+        let next = from.lerp(to, part);
+        let high = if (next - to).abs() < 1e-5 { to } else { next };
+        if held {
+            // Nothing at the window's edge makes it smaller in the player's hand.
+            stand.insert(*child, (foot, high, 1.0));
+            continue;
+        }
+        let wide = size.map_or(WIDE, |s| {
+            let reach = s.center.abs() + s.half_extents;
+            reach.x.max(reach.z) * at.scale.x.max(at.scale.z)
+        });
+        stand.insert(
+            *child,
+            (foot, high, drawn(zoom.now, map.map, foot.xz(), wide)),
+        );
+    }
+    for child in children {
+        let Ok((mut at, fitted, with, _, _, (is_ground, aloft))) = all.get_mut(*child) else {
             continue;
         };
         let own = *at;
-        at.translation = foot + (own.translation - foot) * by;
-        at.scale = own.scale * by;
-        match was {
-            Some(mut was) => was.0 = Some(own),
-            None => {
-                commands.entity(entity).insert(Shrunk(Some(own)));
+        let mut high = None;
+        let now = if is_ground {
+            if aloft {
+                continue;
             }
+            raised::flat(own, map.ground, scale)
+        } else {
+            let Some((foot, under, by)) = stand.get(&with.map_or(*child, |w| w.0)).copied() else {
+                continue;
+            };
+            high = Some(under);
+            let mut now = own;
+            now.translation = foot + (own.translation - foot) * by;
+            now.translation.y -= raised::lower(under, scale);
+            now.scale = own.scale * by;
+            now
+        };
+        let changed = now != own;
+        if changed {
+            *at = now;
+        }
+        let own = changed.then_some(own);
+        match fitted {
+            Some(mut fitted) => *fitted = Fitted { own, high },
+            None if own.is_some() || high.is_some() => {
+                commands.entity(*child).insert(Fitted { own, high });
+            }
+            None => {}
         }
     }
 }
 
-/// Puts back what was drawn smaller, before anything reads where it is.
-fn unshrink(mut figures: Query<(&mut Transform, &mut Shrunk)>) {
-    for (mut at, mut shrunk) in &mut figures {
-        if shrunk.0.is_some()
-            && let Some(own) = shrunk.0.take()
+/// Puts back how each stands, before anything reads where it is.
+fn unfit(mut on_map: Query<(&mut Transform, &mut Fitted)>) {
+    for (mut at, mut fitted) in &mut on_map {
+        if fitted.own.is_some()
+            && let Some(own) = fitted.own.take()
         {
             *at = own;
         }
@@ -680,6 +882,19 @@ mod tests {
         number: Entity,
     }
 
+    /// A hill 12 mm high, its middle 0.1 to the left of the map's.
+    fn raised() -> Raised {
+        let hill = Rect::from_center_half_size(Vec2::new(-0.1, 0.0), Vec2::splat(0.03));
+        let round = [
+            hill.min,
+            Vec2::new(hill.max.x, hill.min.y),
+            hill.max,
+            Vec2::new(hill.min.x, hill.max.y),
+        ];
+        Raised::new([("hill".to_string(), vec![round.to_vec()], HIGH)])
+    }
+    const HIGH: f32 = 0.012;
+
     fn app(at: Vec3) -> (App, Laid) {
         let mut app = App::new();
         app.add_plugins((
@@ -692,10 +907,10 @@ mod tests {
             16,
         )))
         .init_resource::<MapZoom>()
-        .add_systems(First, unshrink)
+        .add_systems(First, unfit)
         .add_systems(
             PostUpdate,
-            (settle, cut_ground, shrink)
+            (settle, cut_ground, fit)
                 .chain()
                 .before(TransformSystems::Propagate),
         );
@@ -717,6 +932,8 @@ mod tests {
                 Zooms {
                     map: MAP,
                     ground: GROUND,
+                    sunk: 0.02,
+                    raised: raised(),
                 },
                 Transform::default(),
             ))
@@ -851,12 +1068,121 @@ mod tests {
                 .distance(at(&app, laid.figure).translation())
                 < 1e-3
         );
-        app.world_mut().run_system_once(unshrink).unwrap();
+        app.world_mut().run_system_once(unfit).unwrap();
         let own = *app.world().get::<Transform>(laid.figure).unwrap();
         assert_eq!(own, Transform::from_translation(foot));
         zoom_to(&mut app, 0.1, Vec2::ZERO);
         assert!(at(&app, laid.figure).translation().distance(foot) < 1e-5);
         assert_eq!(at(&app, laid.figure).scale(), Vec3::ONE);
+    }
+
+    #[test]
+    fn an_area_is_no_higher_on_a_map_drawn_larger_and_what_stands_there_stands_on_it() {
+        let foot = Vec3::new(-0.1, GROUND + HIGH, 0.0);
+        let (mut app, laid) = app(foot);
+        let world = app.world_mut();
+        let block = world
+            .spawn((
+                Transform::from_xyz(0.0, GROUND + HIGH, 0.0),
+                Ground,
+                ChildOf(laid.root),
+            ))
+            .id();
+        let hangs = world
+            .spawn((Transform::from_xyz(-0.1, -HIGH, 0.0), ChildOf(block)))
+            .id();
+        for by in [1.5, 2.0] {
+            zoom_to(&mut app, by, Vec2::new(-0.1, 0.0));
+            let top = at(&app, block).translation().y;
+            assert!((top - GROUND - HIGH).abs() < 1e-6, "{top}");
+            assert!((at(&app, hangs).translation().y - GROUND).abs() < 1e-6);
+            let figure = at(&app, laid.figure);
+            assert!((figure.translation().y - top).abs() < 1e-6, "{figure:?}");
+            // What is over it is as much higher as it is larger.
+            let scale = app.world().resource::<MapZoom>().now().scale;
+            let number = at(&app, laid.number).translation().y;
+            assert!((number - top - 0.04 * scale).abs() < 1e-5, "{number}");
+            // A place of the board is on the table where that is drawn, and back again.
+            let zoom = app.world().resource::<MapZoom>();
+            for over in [Vec3::ZERO, Vec3::Y * 0.03] {
+                let there = zoom.on_table(foot + over);
+                assert!((there.y - top - over.y * scale).abs() < 1e-5, "{there}");
+                assert!(zoom.to_map(there).distance(foot + over) < 1e-5);
+            }
+        }
+        app.world_mut().run_system_once(unfit).unwrap();
+        let own = |e: Entity| *app.world().get::<Transform>(e).unwrap();
+        assert_eq!(own(laid.figure), Transform::from_translation(foot));
+        assert_eq!(own(block), Transform::from_xyz(0.0, GROUND + HIGH, 0.0));
+    }
+
+    #[test]
+    fn what_goes_over_an_areas_edge_comes_down_with_it_and_not_in_a_jump() {
+        let (mut app, laid) = app(Vec3::new(-0.1, GROUND + 0.03, 0.0));
+        zoom_to(&mut app, 3.0, Vec2::new(-0.07, 0.0));
+        let mut last = at(&app, laid.figure).translation().y;
+        for i in 0..60 {
+            // As whatever carries it finds it, within a frame.
+            app.world_mut().run_system_once(unfit).unwrap();
+            let mut place = app.world_mut().get_mut::<Transform>(laid.figure).unwrap();
+            place.translation.x = -0.1 + 0.001 * i as f32;
+            app.update();
+            let now = at(&app, laid.figure).translation().y;
+            assert!((now - last).abs() < 0.008, "{last} {now}");
+            last = now;
+        }
+        for _ in 0..60 {
+            app.update();
+        }
+        let now = at(&app, laid.figure).translation().y;
+        assert!((now - GROUND - 0.09).abs() < 1e-5, "over the plane: {now}");
+    }
+
+    #[test]
+    fn a_place_chosen_goes_with_the_map_until_it_is_past_the_window() {
+        let (mut app, _) = app(Vec3::new(-0.1, GROUND + HIGH, 0.0));
+        let place = Vec3::new(-0.1, GROUND + HIGH, 0.0);
+        let beside = Vec3::new(MAP.max.x + 0.1, 0.0, 0.0);
+        zoom_to(&mut app, 2.0, Vec2::new(-0.1, 0.0));
+        let zoom = app.world().resource::<MapZoom>();
+        let there = zoom.carried(place, View::WHOLE).expect("in the window");
+        assert!(there.distance(zoom.on_table(place)) < 1e-5);
+        assert_eq!(zoom.carried(beside, View::WHOLE), Some(beside));
+        let far = Vec3::new(MAP.max.x - 0.01, GROUND, 0.0);
+        assert_eq!(zoom.carried(far, View::WHOLE), None);
+        assert!(zoom.is_seen(there) && !zoom.is_seen(zoom.on_table(far)));
+        // And back again as the map is.
+        let was = zoom.drawn();
+        zoom_to(&mut app, 0.05, Vec2::ZERO);
+        let zoom = app.world().resource::<MapZoom>();
+        assert!(zoom.carried(there, was).unwrap().distance(place) < 1e-5);
+    }
+
+    #[test]
+    fn what_is_shaped_is_made_for_the_maps_size_and_is_itself_again_on_the_whole_map() {
+        let (mut app, laid) = app(Vec3::new(0.0, GROUND, 0.0));
+        // A sign 0.1 wide, as large on the table however large the map is.
+        let sign = |scale: f32| Mesh::from(Rectangle::from_size(Vec2::splat(0.1 / scale)));
+        let whole = app
+            .world_mut()
+            .resource_mut::<Assets<Mesh>>()
+            .add(sign(1.0));
+        let on = Transform::from_xyz(-0.05, 0.0, 0.002);
+        let gone = |scale: f32| (scale < 1.5).then(|| Mesh::from(Rectangle::from_length(0.02)));
+        let [entity, gone] = [Shaped::by(move |s| Some(sign(s))), Shaped::by(gone)].map(|shaped| {
+            let it = (Mesh3d(whole.clone()), on, shaped, ChildOf(laid.sheet));
+            app.world_mut().spawn(it).id()
+        });
+        for by in [2.0, 1.5] {
+            zoom_to(&mut app, by, Vec2::new(-0.05, 0.0));
+            let wide = reaches(&app, entity).unwrap();
+            assert!((wide.width() - 0.1).abs() < 1e-4, "{wide:?}");
+            assert!(reaches(&app, gone).is_none());
+        }
+        zoom_to(&mut app, 0.05, Vec2::ZERO);
+        for entity in [entity, gone] {
+            assert_eq!(app.world().get::<Mesh3d>(entity).unwrap().0, whole);
+        }
     }
 
     #[test]
@@ -885,6 +1211,8 @@ mod tests {
         let mut zoom = MapZoom::of(Zooms {
             map: MAP,
             ground: GROUND,
+            sunk: 0.02,
+            raised: raised(),
         });
         zoom.zoom(3.0, Vec2::new(0.1, 0.0));
         let own = zoom.goal();
@@ -900,6 +1228,8 @@ mod tests {
         let mut zoom = MapZoom::of(Zooms {
             map: MAP,
             ground: GROUND,
+            sunk: 0.02,
+            raised: raised(),
         });
         let far = (Vec3::new(0.3, GROUND, 0.1), 0.03);
         assert_eq!(zoom.brings(vec![far]), [far], "whole, all is seen");
@@ -927,6 +1257,8 @@ mod tests {
         let mut zoom = MapZoom::of(Zooms {
             map: MAP,
             ground: GROUND,
+            sunk: 0.02,
+            raised: raised(),
         });
         let part = Rect::from_center_size(Vec2::new(0.1, 0.05), Vec2::splat(0.08));
         zoom.zoom_to_part(part, None);
@@ -956,6 +1288,8 @@ mod tests {
         let mut zoom = MapZoom::of(Zooms {
             map: MAP,
             ground: GROUND,
+            sunk: 0.02,
+            raised: raised(),
         });
         zoom.zoom(2.0, Vec2::ZERO);
         zoom.at_once();
@@ -978,6 +1312,8 @@ mod tests {
         app.insert_resource(MapZoom::of(Zooms {
             map: MAP,
             ground: GROUND,
+            sunk: 0.02,
+            raised: raised(),
         }))
         .init_resource::<ButtonInput<KeyCode>>()
         .init_resource::<ButtonInput<MouseButton>>()

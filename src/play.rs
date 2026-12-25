@@ -2606,7 +2606,7 @@ type IsBeside = Or<(With<Choice>, With<TakeUp>, With<TakeToPlace>)>;
 fn locate(
     watch: Res<WatchStatus>,
     aim: Res<SideAim>,
-    places: crate::board::Places,
+    (places, zoom): (crate::board::Places, Option<Res<crate::map_zoom::MapZoom>>),
     beside: Query<Beside, IsBeside>,
     mut located: ResMut<Located>,
 ) {
@@ -2616,7 +2616,12 @@ fn locate(
     let mut at = turn.targets();
     at.extend(turn.in_hand_at().map(str::to_string));
     let on_board = at.iter().filter_map(|id| Some(places.position(id)?.0));
-    located.at.extend(on_board);
+    // Where they are on a map drawn larger: those past its window's edge are not there to be clicked.
+    let drawn = on_board.filter_map(|at| match &zoom {
+        Some(zoom) => Some(zoom.on_table(at)).filter(|at| zoom.is_seen(*at)),
+        None => Some(at),
+    });
+    located.at.extend(drawn);
     for (place, choice, take, to_place) in &beside {
         let what = match (choice, take, to_place) {
             (Some(g), _, _) => Clickable::Choice(&g.0),

@@ -19,6 +19,12 @@ struct Hole {
     // How far it is open (0 to 1), how fast its light runs (0 still), where its own pattern begins, and how
     // bright all of it is.
     now: vec4<f32>,
+    // The window a map drawn larger is seen in (its least x and z on the table, and its greatest), how far
+    // the map goes on past each of its sides (least x, greatest x, least z, greatest z; 0 to 1), and how far
+    // in from there what is in the air fades (`map_zoom/veil.rs`).
+    window: vec4<f32>,
+    past: vec4<f32>,
+    fades: vec4<f32>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> hole: Hole;
@@ -115,6 +121,13 @@ fn mouth(in: VertexOutput, t: f32) -> vec4<f32> {
     return vec4<f32>(light, dark) * smoothstep(0.0, 0.05, hole.now.x);
 }
 
+// How much is left of it on its way out over the edge of the window.
+fn seen_there(p: vec2<f32>) -> f32 {
+    let away = vec4<f32>(p.x - hole.window.x, hole.window.z - p.x, p.y - hole.window.y, hole.window.w - p.y);
+    let left = 1.0 - hole.past * (1.0 - smoothstep(vec4<f32>(0.0), hole.fades, away));
+    return left.x * left.y * left.z * left.w;
+}
+
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @location(0) vec4<f32> {
     let t = globals.time * hole.now.y + hole.now.z * 9.0;
@@ -124,5 +137,6 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
     } else {
         out = mouth(in, t);
     }
-    return vec4<f32>(out.rgb * hole.now.w, clamp(out.a, 0.0, 1.0));
+    let left = seen_there(in.world_position.xz);
+    return vec4<f32>(out.rgb * hole.now.w, clamp(out.a, 0.0, 1.0)) * left;
 }

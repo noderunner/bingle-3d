@@ -410,7 +410,7 @@ fn hold(
             continue;
         };
         // On the map, however large it is drawn: what is held is the board's.
-        let at = zoom.as_ref().map_or(at, |z| z.to_map(at));
+        let at = zoom.as_ref().map_or(at, |z| z.to_root(at));
         let up = held.lift + bob(time.elapsed_secs()) * held.scale;
         let wanted = at + Vec3::Y * up;
         if vis.as_deref() == Some(&Visibility::Hidden) {

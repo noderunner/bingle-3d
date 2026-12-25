@@ -27,6 +27,7 @@ use crate::appearance::Appearances;
 use crate::board::Footing;
 use crate::graphics::Graphics;
 use crate::highlight;
+use crate::map_zoom::{Edge, MapZoom};
 use crate::net::WatchStatus;
 use crate::scene::BloomOn;
 
@@ -181,6 +182,8 @@ struct Hole {
     /// How far it is open, how fast its light runs (0 still), where its own pattern begins, and how bright
     /// all of it is.
     now: Vec4,
+    /// The window of a map drawn larger, towards whose sides it fades.
+    edge: Edge,
 }
 
 impl Material for WormholeMaterial {
@@ -222,6 +225,7 @@ const BRIGHT_WITHOUT_BLOOM: f32 = 0.7;
 fn open(
     mut commands: Commands,
     (watch, appearances, time): (Res<WatchStatus>, Option<Res<Appearances>>, Res<Time>),
+    zoom: Option<Res<MapZoom>>,
     (graphics, bloom): (Option<Res<Graphics>>, Res<BloomOn>),
     roots: Query<(), With<Footing>>,
     holes: Query<(
@@ -252,9 +256,12 @@ fn open(
     } else {
         BRIGHT_WITHOUT_BLOOM
     };
+    let window = zoom.map_or(Edge::NONE, |z| z.edge());
     for (entity, hole, on, material) in &holes {
         // Another board's (a game's picture on its card) are open.
-        let shut = roots.contains(on.parent()) && hole.areas.iter().any(gone);
+        let ours = roots.contains(on.parent());
+        let shut = ours && hole.areas.iter().any(gone);
+        let edge = if ours { window } else { Edge::NONE };
         let to = if shut { 0.0 } else { 1.0 };
         let Some(material) = material else {
             let [one, other] = hole.colors.map(|c| c.to_linear().to_vec3().extend(0.0));
@@ -264,6 +271,7 @@ fn open(
                     one,
                     other,
                     now: Vec4::new(to, pace, own, bright),
+                    edge,
                 },
             });
             commands.entity(entity).insert((
@@ -273,15 +281,20 @@ fn open(
             ));
             continue;
         };
-        let Some(was) = materials.get(&material.0).map(|m| m.hole.now) else {
+        let Some(was) = materials.get(&material.0).map(|m| m.hole) else {
             continue;
         };
         let step = time.delta_secs() / CLOSES;
-        let now = Vec4::new(was.x + (to - was.x).clamp(-step, step), pace, was.z, bright);
+        let open = was.now.x + (to - was.now.x).clamp(-step, step);
+        let now = Hole {
+            now: Vec4::new(open, pace, was.now.z, bright),
+            edge,
+            ..was
+        };
         if now != was
             && let Some(mut m) = materials.get_mut(&material.0)
         {
-            m.hole.now = now;
+            m.hole = now;
         }
     }
 }
