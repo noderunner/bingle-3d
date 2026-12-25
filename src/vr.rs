@@ -29,6 +29,9 @@
 #[cfg(any(feature = "vr", test))]
 use bevy::prelude::*;
 
+#[cfg(any(feature = "vr", test))]
+use crate::grip_taps::Tapped;
+
 /// How far above the table top the eyes of someone sat at it are, in metres: kneeling on a
 /// cushion at a low table, or on a chair at a higher one.
 #[cfg(any(feature = "vr", test))]
@@ -261,7 +264,8 @@ enum Input {
 /// right one turns them and lifts or lowers them (or, with its beam on a panel, scrolls the
 /// panel); pressing the left one sits them at the table again, and pressing the right one
 /// opens the escape menu. A button left over shows and hides the HUD: the Steam Frame's right
-/// Y, and elsewhere the left grip, as it is let go (`HudPress`). The Frame's right bumper lays the
+/// Y, and elsewhere the left grip, as it is let go (`HudPress`). A grip tapped twice looks closer at the area of
+/// a map it points at (`grip_taps.rs`). The Frame's right bumper lays the
 /// action buttons on the board or puts them away (`slab_buttons.rs`), as an Index's right trackpad
 /// pressed does; the others have no button left for it, and the menu does it. The left bumper, or an
 /// Index's left trackpad, brings up the slate in that hand (`hand_slate.rs`), and the Frame's left
@@ -407,24 +411,37 @@ const FRAME_PROFILE: &str = "/interaction_profiles/valve/frame_controller_valve"
 const HANDS: [&str; 2] = ["/user/hand/left", "/user/hand/right"];
 
 /// The HUD's button, which on some controllers is a grip that also takes hold of a map with the other
-/// one, or of a figure (`grasp.rs`): it does what it does as it is let go, and nothing if it was that
-/// meanwhile.
+/// one, or of a figure (`grasp.rs`), and that tapped twice looks closer at a map (`grip_taps.rs`): it does what
+/// it does as it is let go, or once no second tap has followed; and nothing if it was one of those.
 #[cfg(any(feature = "vr", test))]
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 struct HudPress {
     down: bool,
     held_map: bool,
+    /// Tapped, and a second one may follow.
+    waits: bool,
 }
 
 #[cfg(any(feature = "vr", test))]
 impl HudPress {
-    /// Whether the button is `down` now, and whether `both` grips are: whether the HUD is to be shown or
-    /// hidden for it.
-    fn step(&mut self, down: bool, both: bool) -> bool {
+    /// Whether the button is `down` now, whether `both` grips are, and what the left one has been `tapped` to:
+    /// whether the HUD is to be shown or hidden for it.
+    fn step(&mut self, down: bool, both: bool, tapped: Tapped) -> bool {
         let let_go = self.down && !down && !self.held_map;
         self.held_map = (self.held_map || both) && (down || both);
         self.down = down;
-        let_go
+        match tapped {
+            Tapped::First => {
+                self.waits |= let_go;
+                false
+            }
+            Tapped::Twice => {
+                self.waits = false;
+                false
+            }
+            Tapped::Once => std::mem::take(&mut self.waits) || let_go,
+            Tapped::No => let_go,
+        }
     }
 }
 
@@ -439,6 +456,7 @@ mod headset {
     use crate::escape_menu::{self, EscapeMenu};
     use crate::frame_pace::{self, HeadsetRate};
     use crate::grasp::{GraspHand, GraspPlugin, Side};
+    use crate::grip_taps::{Counted, Grip, GripTapsPlugin};
     use crate::hand_slate::{Carried, HandSlate, HandSlatePlugin, LeftHand, TurnTab};
     use crate::map_zoom::{self, MapZoom, Pull};
     use crate::net::{Net, WatchStatus};
@@ -528,7 +546,9 @@ mod headset {
                 SlabButtonsPlugin { preview: false },
                 HandSlatePlugin { preview: false },
                 GraspPlugin { preview: false },
+                GripTapsPlugin,
             ))
+            .configure_sets(PreUpdate, Counted.after(read_hands))
             .add_observer(mark_eye)
             .add_systems(
                 Startup,
@@ -547,7 +567,7 @@ mod headset {
                         move_about,
                         open_menu,
                         open_escape_menu,
-                        toggle_hud,
+                        toggle_hud.after(Counted),
                         toggle_buttons,
                         use_slate,
                         hold_map,
@@ -722,7 +742,8 @@ mod headset {
                     let side = [Side::Left, Side::Right][number];
                     let pointer = RayPointer::bundle(number as u8);
                     commands
-                        .spawn((space, Hand(number), pointer, GraspHand::new(side)))
+                        .spawn((space, Hand(number), pointer))
+                        .insert((GraspHand::new(side), Grip::default()))
                         .with_child(ray_pointer::beam(&mut meshes, &mut materials));
                     info!("headset: a pointer for {}", HANDS[number]);
                 }
@@ -812,6 +833,7 @@ mod headset {
             &XrSpaceLocationFlags,
             &mut RayPointer,
             &mut GraspHand,
+            &mut Grip,
         )>,
         menu: Option<Res<EscapeMenu>>,
         net: Res<Net>,
@@ -821,7 +843,7 @@ mod headset {
         let Some(actions) = actions else {
             return;
         };
-        for (hand, located, mut pointer, mut grasp) in &mut hands {
+        for (hand, located, mut pointer, mut grasp, mut grip) in &mut hands {
             let tracked = located.position_tracked && located.rotation_tracked;
             if pointer.tracked != tracked {
                 pointer.tracked = tracked;
@@ -837,7 +859,12 @@ mod headset {
             // has something else to do. Not a trigger that holds a panel's handle: the hand may go by a
             // figure with it.
             let trigger = pointer.is_down() && pointer.holding().is_none();
-            grasp.closed = is_down(&actions.grip, &session, actions.hands[hand.0]) || trigger;
+            let closed = is_down(&actions.grip, &session, actions.hands[hand.0]);
+            grasp.closed = closed || trigger;
+            let taps = closed && escape_menu::closed(menu.as_deref());
+            if grip.closed != taps {
+                grip.closed = taps;
+            }
         }
         let pressed = |action: &openxr::Action<bool>| {
             action
@@ -898,7 +925,7 @@ mod headset {
         mut shown: ResMut<HudShown>,
         reach: Res<HudReach>,
         net: Option<Res<Net>>,
-        grasping: Query<&GraspHand>,
+        hands: Query<(&Hand, &GraspHand, &Grip)>,
         mut press: Local<HudPress>,
     ) {
         let Some(actions) = actions else {
@@ -906,8 +933,10 @@ mod headset {
         };
         let down = is_down(&actions.hud, &session, openxr::Path::NULL);
         // Nor has a grip that took hold of a figure anything to do with the HUD.
-        let taken = grips_closed(&actions, &session) || grasping.iter().any(GraspHand::holds);
-        if !press.step(down, taken) {
+        let taken = grips_closed(&actions, &session) || hands.iter().any(|(_, h, _)| h.holds());
+        let left = hands.iter().find(|(hand, ..)| hand.0 == 0);
+        let tapped = left.map_or_else(Default::default, |(.., grip)| grip.tapped);
+        if !press.step(down, taken, tapped) {
             return;
         }
         vr_hud::toggle(&mut shown, *reach, net.as_deref());
@@ -1526,7 +1555,7 @@ mod tests {
         let mut press = HudPress::default();
         let mut steps = |all: &[(bool, bool)]| -> Vec<bool> {
             all.iter()
-                .map(|(down, both)| press.step(*down, *both))
+                .map(|(down, both)| press.step(*down, *both, Tapped::No))
                 .collect()
         };
         assert_eq!(steps(&[(true, false), (false, false)]), [false, true]);
@@ -1536,6 +1565,19 @@ mod tests {
         let held = [(false, false), (true, true), (false, false), (false, false)];
         assert_eq!(steps(&held), [false; 4]);
         assert_eq!(steps(&[(true, false), (false, false)]), [false, true]);
+        // Where two taps of it look closer at a map, one of them waits until no second one can follow.
+        let mut taps = |all: &[(bool, Tapped)]| -> Vec<bool> {
+            all.iter()
+                .map(|(down, tapped)| press.step(*down, false, *tapped))
+                .collect()
+        };
+        let (no, first) = ((true, Tapped::No), (false, Tapped::First));
+        let once = [no, first, (false, Tapped::No), (false, Tapped::Once)];
+        assert_eq!(taps(&once), [false, false, false, true]);
+        let twice = [no, first, no, (false, Tapped::Twice), (false, Tapped::No)];
+        assert_eq!(taps(&twice), [false; 5]);
+        // Held for longer than a tap, it is known at once.
+        assert_eq!(taps(&[no, (false, Tapped::No)]), [false, true]);
     }
 
     #[test]

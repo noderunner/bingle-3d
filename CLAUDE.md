@@ -1403,7 +1403,10 @@ A game's own rules and its players' words keep their terms.
   player's own hand, so `follow.rs` does not take it home), and with Ctrl zooms the map into it
   (`MapZoom::zoom_to_part`) with the camera still; the same again goes back. **`drag.rs` tells a double-click
   from two clicks** (`Clicks`, the mouse's alone, and only on a board with `Outlines`): the first click is
-  made at once, as ever, and taken back by the second, unless it sent the move.
+  made at once, as ever, and taken back by the second, unless it sent the move. In a headset `src/grip_taps.rs`
+  asks for the same with a grip tapped twice (`Grip` on a controller's pointer, `Taps`): where the beam meets
+  the map, or under a hand that is out. **There the first tap is held back only where it does something of its
+  own**: the left grip that shows the HUD (`vr::HudPress`).
 - `src/awakening.rs`: the stage set for a piece that awakens (*Game Options*' *Atmospheric Awakening*,
   `Atmospheric`, `atmospheric_awakening` in `config.toml`, on when nothing is kept; plan, decision 42).
   `sync_board` has the `Director` set one (`Awakening`, `Stage`) as it lays a piece that awakens

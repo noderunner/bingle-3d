@@ -417,6 +417,12 @@ impl GraspHand {
     pub fn holds(&self) -> bool {
         self.holds.is_some()
     }
+
+    /// Where it is, while it is a hand and no beam.
+    #[cfg(any(feature = "vr", test))]
+    pub fn is_at(&self) -> Option<Vec3> {
+        (self.shown > 0.5).then_some(self.now.at)
+    }
 }
 
 /// A figure in a hand: how it lies in it, once that is known, where it is drawn in the board's own space, and

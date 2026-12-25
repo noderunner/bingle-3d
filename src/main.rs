@@ -68,6 +68,8 @@ mod global_chat;
 mod gpu_memory;
 mod graphics;
 mod grasp;
+#[cfg(any(feature = "vr", test))]
+mod grip_taps;
 mod hand;
 mod hand_slate;
 mod hand_strip;

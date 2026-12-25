@@ -6,7 +6,8 @@
 //!
 //! What a double-click is, `drag.rs` says, which reads every press on the board ([`DoubleClicked`]): the
 //! second click is none of the move's, and what the first one chose is taken back. A controller that has the
-//! map asks for the same with one press (`gamepad.rs`). An area of several parts
+//! map asks for the same with one press (`gamepad.rs`), and one in a headset with its grip tapped twice
+//! (`grip_taps.rs`). An area of several parts
 //! (an ocean at both ends of a map) is looked at where it was clicked ([`part`]).
 //!
 //! The way there is the player's own hand on the camera: nothing takes it back to the board before they
@@ -25,6 +26,7 @@ use crate::board::Places;
 use crate::camera::{Closest, Floor, Framed, Glide, OrbitCamera, Reach, Room, StartView};
 use crate::free_camera::FreeCamera;
 use crate::map_zoom::MapZoom;
+use crate::vr_panels::InHeadset;
 
 pub struct AreaViewPlugin;
 
@@ -136,6 +138,7 @@ pub struct Around<'w, 's> {
     reach: Option<Res<'w, Reach>>,
     start: Option<Res<'w, StartView>>,
     framed: Option<Res<'w, Framed>>,
+    headset: Option<Res<'w, InHeadset>>,
 }
 
 impl Around<'_, '_> {
@@ -168,12 +171,7 @@ fn look_closer(
     let Some(click) = clicks.read().last() else {
         return;
     };
-    let (Ok(outlines), Ok(window), Some(camera), Some(mut glide)) = (
-        maps.single(),
-        around.windows.single(),
-        cameras.iter().next(),
-        glide,
-    ) else {
+    let Ok(outlines) = maps.single() else {
         return;
     };
     // Where they are on the map as it lies whole.
@@ -185,6 +183,18 @@ fn look_closer(
         outlines.0.get(&click.at).and_then(|o| part(o, hit)),
         places.position(&click.at),
     ) else {
+        return;
+    };
+    if click.map && around.headset.as_ref().is_some_and(|h| h.0) {
+        // Whoever wears one sees the board from where they are, and no camera of the window's says what of it.
+        if let Some(mut zoom) = zoom {
+            zoom.zoom_to_part(area, None);
+        }
+        return;
+    }
+    let (Ok(window), Some(camera), Some(mut glide)) =
+        (around.windows.single(), cameras.iter().next(), glide)
+    else {
         return;
     };
     let room = around.room.as_deref().copied().unwrap_or_default();
