@@ -213,6 +213,10 @@ pub const CONTROLLERS: Group = Group {
     name: "Controllers",
     bindings: &[
         line("Trigger", "Click what the beam points at"),
+        line(
+            "Grip or trigger held, a hand on a figure that may move",
+            "Pick it up and carry it; let go where it is to stand",
+        ),
         line("A or X (the lower face button)", "Play the move built"),
         line(
             "B or Y (the upper face button)",

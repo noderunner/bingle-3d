@@ -1,0 +1,52 @@
+# A hand that takes hold of figures on the table (src/grasp.rs), in Sculta's pipe language
+# (Sculta 0.4.7, https://github.com/wrong-nebula/sculta). assets-src/blender/grab_hand.py runs it.
+#
+# Millimetres, as large as a real one: a right hand, its wrist at the origin, its fingers straight
+# along +y, its palm down (-z) and its thumb out to -x. The client bends it: where its joints are
+# is said here and in src/grasp/skeleton.rs, the same (a test there reads this file).
+units("mm")
+
+def ring_of(r) = [(r * cos(2 * pi * i / 20), r * sin(2 * pi * i / 20)) for i in range(20)]
+
+# A length of finger from `a` to `b`, `ra` thick there and `rb` here, round at both ends.
+def bone(a, b, ra, rb) = union([sweep(ring_of(ra), [a, b], scale_end=rb / ra), sphere(ra, segs=20, at=a), sphere(rb, segs=20, at=b)])
+def blob(at, rx, ry, rz) = sphere(1, segs=28) | scale(rx, ry, rz) | move(at)
+
+# The joints: the knuckle, the two after it, and the tip.
+index_1 = (-29, 93, 3)
+index_2 = (-32, 136, 3)
+index_3 = (-33.5, 162, 2)
+index_4 = (-34.5, 182, 1)
+middle_1 = (-8, 97, 5)
+middle_2 = (-8.5, 144, 5)
+middle_3 = (-8.5, 173, 4)
+middle_4 = (-8.5, 194, 3)
+ring_1 = (13, 92, 3)
+ring_2 = (15.5, 135, 3)
+ring_3 = (17, 163, 2)
+ring_4 = (18, 183, 1)
+little_1 = (32, 82, -1)
+little_2 = (37, 115, -1)
+little_3 = (39.5, 135, -2)
+little_4 = (41.5, 152, -3)
+thumb_1 = (-20, 24, -8)
+thumb_2 = (-46, 60, -14)
+thumb_3 = (-61, 92, -17)
+thumb_4 = (-69, 116, -18)
+
+_index = union([bone(index_1, index_2, 10.2, 8.9), bone(index_2, index_3, 9.0, 7.9), bone(index_3, index_4, 7.9, 6.8)])
+_middle = union([bone(middle_1, middle_2, 10.4, 9.1), bone(middle_2, middle_3, 9.2, 8.1), bone(middle_3, middle_4, 8.1, 7.0)])
+_ring = union([bone(ring_1, ring_2, 10.0, 8.7), bone(ring_2, ring_3, 8.8, 7.7), bone(ring_3, ring_4, 7.7, 6.7)])
+_little = union([bone(little_1, little_2, 9.0, 7.6), bone(little_2, little_3, 7.7, 6.8), bone(little_3, little_4, 6.8, 5.9)])
+_thumb = union([bone(thumb_1, thumb_2, 15.5, 12.0), bone(thumb_2, thumb_3, 11.6, 9.8), bone(thumb_3, thumb_4, 9.9, 7.8)])
+
+# The palm: what lies behind each finger, the two pads, and the web of the thumb.
+_back = union([bone((-13, 8, 0), index_1, 14.5, 11.4), bone((-4, 6, 1), middle_1, 15.0, 11.8), bone((6, 6, 1), ring_1, 14.5, 11.4), bone((14, 8, -1), little_1, 14.0, 10.6)])
+_pads = union([blob((-19, 40, -9), 17, 29, 12), blob((20, 38, -8), 14, 32, 11), blob((0, 62, -2), 30, 34, 11), bone((-24, 62, -5), (-40, 66, -10), 11, 8)])
+_wrist = union([sweep([(23 * cos(2 * pi * i / 28), 16 * sin(2 * pi * i / 28)) for i in range(28)], [(0, -30, 0), (0, 10, 0)], scale_end=1.05)])
+
+hand = union([_index, _middle, _ring, _little, _thumb, _back, _pads, _wrist]) | remesh(1.5) | mat("hand", color=(0.75, 0.85, 0.95), roughness=0.4)
+
+# Two bands of metal round the wrist, where the hand ends, one free of the other.
+_band = torus(29, 3.2, segs=40, rings=10) | scale(1, 0.72, 1) | rot(90, 0, 0)
+trim = union([_band | move(0, -27, 0), _band | scale(1.1, 0.62, 1.1) | move(0, -38, 0)]) | mat("trim", color=(0.7, 0.55, 0.2), metallic=1, roughness=0.35)

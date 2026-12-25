@@ -523,13 +523,20 @@ fn settle(
 /// that was cut by: the window, how large the map was drawn, how the sheet lies on the map, and the
 /// rectangle it takes there (none for one that cannot be cut).
 #[derive(Component, Debug)]
-struct Cut {
+pub struct Cut {
     whole: Handle<Mesh>,
     left: Option<Handle<Mesh>>,
     seen: Rect,
     scale: f32,
     at: Affine3A,
     lies: Option<Rect>,
+}
+
+impl Cut {
+    /// All of the sheet, for whoever lays another over it.
+    pub fn whole(&self) -> &Handle<Mesh> {
+        &self.whole
+    }
 }
 
 /// Whether a sheet that takes `lies` is wholly in the window (all of it is left) or wholly out of it (none

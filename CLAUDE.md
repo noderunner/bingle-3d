@@ -1759,6 +1759,23 @@ A game's own rules and its players' words keep their terms.
   interface drawn on that (`world_panel::hang_in`). **`make` one, fill its face with nodes given its camera,
   and `show` it**; `Eyes` is where the player's eyes are, in a headset or a window. `hovers`, `fit`,
   `Showing`, `Shape`, `Coming`, `facing`, `stretched`, `spans` and `laid` have no Bevy systems in them.
+- `src/grasp.rs`: figures moved by hand in a headset: while the board offers some (`Graspable`, which
+  `board::offer_to_hands` puts on each piece a click would pick up to be put somewhere, `picks::lifts`), the
+  controllers are hands (`GraspHand`, `Hands`) in place of beams. A hand is drawn to the figure it is near
+  (`nearest`) and lies beside it, out of the player's line of sight (`beside`). **A figure in a hand is a drag
+  as any other** (`drag::Press::grasped`, ended by `drag::Opened`, told of by `drag::LetGoOf`): what may go
+  where is `Turn::carries_to`'s, and what is under it is found by the controller's own pointer looking
+  straight down (`ray_pointer::Aims`). **It is moved only as it is drawn** (`hold` in `PostUpdate`, `unhold` in
+  `First`), as `breach::shake` does, so whatever reads a piece's place in `Update` reads where it stands. On a
+  crowded board the last of those alike is the one that leaves, so `board::yield_place` makes the one held that
+  one, and `board::set_down` has the new one start from the hand. `grasp/skeleton.rs` binds the model
+  (`models/grab_hand.glb`, which has no skeleton of its own) to its joints and bends them; `hand.wesl` draws it,
+  `ground.wesl` the light over an area. `stretched`, `nearest`, `beside`, `Hold` and all of `skeleton.rs` have
+  no Bevy systems in them. `--vr-hand` has one in the window, the mouse's.
+  `src/moved_slate.rs`: what a hand has moved, on a slate of stone past the board's far edge, for as long as
+  the moves are being made (`tell`; `grasp/told.rs` has its words: what is spent is the counter the look's
+  `[action_panel.costs]` words name). **It hides nothing of the board** from anybody on the player's side
+  (`stands`). It is written as the slate over the buttons is (`slab_tooltip::Writing`, `Setting`).
 - `src/hand_slate.rs`: a slate in a headset player's left hand with the status board on it: **the column of
   the window's right itself** (`SideColumn`, and a seat's card), given to the slate's face while a game whose
   look has a status board is watched there (`lay`). `side::OnFace` says how large that face is, and **whatever

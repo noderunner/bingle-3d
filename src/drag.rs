@@ -31,6 +31,11 @@
 //! (`play::Hovering`): what is carried is out of picking's way meanwhile. Whether a drag is
 //! under way, and what it carries, is read here and nowhere else ([`Drag::carried`]).
 //!
+//! A headset's hand that takes hold of a figure itself (`grasp.rs`) begins a press here that is a drag from
+//! the start ([`Press::grasped`]), and says when it opens ([`Opened`]): what is held is let go of as any drag
+//! is, but over its own space it is put back there rather than left in hand. What became of it is told
+//! ([`LetGoOf`]).
+//!
 //! **A second click where the first was, soon after it, is a double-click** on a board that is a map
 //! ([`Clicks`], for the mouse alone), which looks closer at the area (`area_view.rs`): it is no click of the
 //! move's, and the turn goes back to how it was before the first, unless that click sent the move.
@@ -48,6 +53,7 @@ use bevy::prelude::*;
 
 use crate::area_view::{DoubleClicked, Outlines};
 use crate::escape_menu::{self, EscapeMenu};
+use crate::grasp::Hands;
 use crate::net::api::Gesture;
 use crate::net::{Net, WatchStatus};
 use crate::play::{
@@ -70,6 +76,8 @@ impl Plugin for DragPlugin {
             .init_resource::<PieceAim>()
             .add_message::<PointerInput>()
             .add_message::<DoubleClicked>()
+            .add_message::<Opened>()
+            .add_message::<LetGoOf>()
             .add_observer(on_press)
             .add_systems(Update, follow.in_set(Dragging));
     }
@@ -81,12 +89,17 @@ impl Plugin for DragPlugin {
 pub struct Drag(pub Option<Press>, pub Option<CardPress>);
 
 impl Drag {
+    /// Whether what is dragged is held in a hand (`grasp.rs`).
+    pub fn is_grasped(&self) -> bool {
+        self.0.as_ref().is_some_and(|p| p.grasped)
+    }
+
     /// The space whose piece is carried under the pointer, while one is: the board holds the
-    /// piece in hand there (`Turn::held_at`) under the pointer.
+    /// piece in hand there (`Turn::held_at`) under the pointer. One held in a hand is where that is.
     pub fn carried(&self) -> Option<&str> {
         self.0
             .as_ref()
-            .filter(|p| p.carrying && p.beside.is_none())
+            .filter(|p| p.carrying && p.beside.is_none() && !p.grasped)
             .map(|p| p.spot.as_str())
     }
 
@@ -107,6 +120,17 @@ impl Drag {
     pub fn carried_cards(&self) -> Option<&CardPress> {
         self.1.as_ref().filter(|p| p.carrying)
     }
+}
+
+/// A hand that held a figure (`Press::grasped`) has opened.
+#[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Opened(pub PointerId);
+
+/// A figure held in a hand has been let go of: over the space it goes to, or, for none, back where it was.
+#[derive(Message, Debug, Clone, PartialEq, Eq)]
+pub struct LetGoOf {
+    pub pointer: PointerId,
+    pub to: Option<String>,
 }
 
 /// A press on a patience's cards: on a card, or on a pile's place.
@@ -159,7 +183,27 @@ pub struct Press {
     pub carrying: bool,
     /// What lies beside the board, pressed instead of a space (`spot` is then empty).
     pub beside: Option<Beside>,
+    /// Whether a hand has taken hold of the piece itself (`grasp.rs`): there is no button to let go, the
+    /// hand says when it opens.
+    pub grasped: bool,
     pub pointed: Pointed,
+}
+
+impl Press {
+    /// A piece on `spot` taken hold of by the hand of `pointer`, and picked up already: `before` is the turn
+    /// as it was.
+    pub fn grasped(pointer: PointerId, spot: String, before: Option<Turn>) -> Self {
+        Press {
+            pointer,
+            spot,
+            before,
+            left: true,
+            carrying: true,
+            beside: None,
+            grasped: true,
+            pointed: Pointed::default(),
+        }
+    }
 }
 
 /// Where a press was: in the window (logical pixels), and the place it hit on the table, where picking says.
@@ -262,6 +306,8 @@ pub fn let_go(
         return LetGo::Nothing;
     }
     match over {
+        // A hand that opens holds nothing on: it stands there again.
+        Some(at) if at == press.spot && press.grasped => LetGo::Restore,
         Some(at) if at == press.spot => LetGo::Stay,
         Some(at) if turn.is_some_and(|t| t.carries_to(at, occupied(at))) => {
             LetGo::Drop(at.to_string())
@@ -381,9 +427,11 @@ fn on_press(
     sources: Query<SourceClick, With<Source>>,
     watch: Res<WatchStatus>,
     menu: Option<Res<EscapeMenu>>,
+    hands: Option<Res<Hands>>,
     mut drag: ResMut<Drag>,
 ) {
     if press.button != PointerButton::Primary
+        || hands.is_some_and(|h| h.has_mouse())
         || drag.pressed()
         || !escape_menu::closed(menu.as_deref())
     {
@@ -410,6 +458,7 @@ fn on_press(
         left: false,
         carrying: false,
         beside,
+        grasped: false,
         pointed: Pointed {
             window: press.pointer.location().position,
             table: press.hit.position,
@@ -424,7 +473,7 @@ fn on_press(
 #[allow(clippy::too_many_arguments)]
 fn follow(
     mut drag: ResMut<Drag>,
-    mut inputs: MessageReader<PointerInput>,
+    (mut inputs, mut opened): (MessageReader<PointerInput>, MessageReader<Opened>),
     hovering: Res<Hovering>,
     menu: Option<Res<EscapeMenu>>,
     (net, aim, line, piece): (Res<Net>, Res<SideAim>, Res<LineAim>, Res<PieceAim>),
@@ -432,10 +481,11 @@ fn follow(
     (hover, parents): (Option<Res<HoverMap>>, Query<&ChildOf>),
     (time, maps, mut clicks): (Res<Time>, Query<(), With<Outlines>>, Local<Clicks>),
     keys: Option<Res<ButtonInput<KeyCode>>>,
-    mut doubled: MessageWriter<DoubleClicked>,
+    (mut doubled, mut let_go_of): (MessageWriter<DoubleClicked>, MessageWriter<LetGoOf>),
 ) {
-    let Some(pointer) = drag.0.as_ref().map(|p| p.pointer) else {
+    let Some((pointer, grasped)) = drag.0.as_ref().map(|p| (p.pointer, p.grasped)) else {
         inputs.clear();
+        opened.clear();
         return;
     };
     // Every input is read, so none is left for the next press.
@@ -447,6 +497,8 @@ fn follow(
         })
         .count()
         > 0;
+    let opens = opened.read().filter(|o| o.0 == pointer).count() > 0;
+    let released = if grasped { opens } else { released };
     // The turn it was pressed in is over (played, or the position read again): nothing to
     // carry on or to go back to.
     let asked_at = |t: &Option<Turn>| t.as_ref().map(|t| t.asked_at);
@@ -532,6 +584,7 @@ fn follow(
         });
         return;
     }
+    let mut to = None;
     match what {
         LetGo::Click(at) => {
             play::click_at(&net, &mut watch, (&aim, &line, &piece), &at);
@@ -539,10 +592,15 @@ fn follow(
         LetGo::Drop(at) => {
             if play::click_at(&net, &mut watch, (&aim, &line, &piece), &at) == Outcome::Ignored {
                 restore(&mut watch, press.before);
+            } else {
+                to = Some(at);
             }
         }
         LetGo::Restore => restore(&mut watch, press.before),
         LetGo::Stay | LetGo::Nothing => {}
+    }
+    if grasped {
+        let_go_of.write(LetGoOf { pointer, to });
     }
 }
 
@@ -929,6 +987,49 @@ mod tests {
         table.over(Some("a2"));
         table.release();
         assert_eq!(table.turn().made_notations(), ["a1-a2"]);
+    }
+
+    #[test]
+    fn a_piece_in_a_hand_is_let_go_as_that_opens_and_never_stays_lifted() {
+        for (over, to) in [
+            (Some("a3"), Some("a3")),
+            (Some("a1"), None),
+            (Some("e5"), None),
+            (None, None),
+        ] {
+            let mut table = Table::new(chess());
+            let before = table.turn().clone();
+            // Taken hold of: picked up at once, and nobody's to carry under a pointer.
+            let world = table.app.world_mut();
+            world
+                .resource_mut::<WatchStatus>()
+                .turn
+                .as_mut()
+                .unwrap()
+                .gesture(&Gesture::pos("a1"));
+            let press = Press::grasped(PointerId::Mouse, "a1".into(), Some(before.clone()));
+            world.resource_mut::<Drag>().0 = Some(press);
+            table.over(Some("a2"));
+            assert_eq!(table.carried(), None);
+            assert_eq!(table.turn().held_at(), Some("a1"));
+            // A button let go is nothing to it.
+            table.over(over);
+            table.release();
+            assert!(table.app.world().resource::<Drag>().is_grasped());
+            table
+                .app
+                .world_mut()
+                .write_message(Opened(PointerId::Mouse));
+            table.app.update();
+            assert!(!table.app.world().resource::<Drag>().pressed());
+            let mut told = table.app.world_mut().resource_mut::<Messages<LetGoOf>>();
+            let told: Vec<_> = told.drain().map(|l| l.to).collect();
+            assert_eq!(told, [to.map(String::from)], "over {over:?}");
+            match to {
+                Some(_) => assert_eq!(table.turn().made_notations(), ["a1-a3"]),
+                None => assert_eq!(*table.turn(), before),
+            }
+        }
     }
 
     #[test]

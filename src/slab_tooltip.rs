@@ -20,7 +20,7 @@ use crate::fonts::UiFonts;
 use crate::panel_art::{BONE, GOLD, made_light_color};
 use crate::ray_pointer::Panel;
 use crate::slab_buttons::{Pointed, Row, SlabButton};
-use crate::stone_slate::{self, Coming, Eyes, Made, Making, Shape, Trim, facing};
+use crate::stone_slate::{self, Coming, Eyes, Made, Making, Places, Shape, Trim, on_foot};
 
 /// The slate: a face 264 by 132 mm, its words about 8 mm large, so that they are read at arm's length in
 /// a headset.
@@ -35,19 +35,38 @@ const SHAPE: Shape = Shape {
 const OVER: f32 = 0.05;
 const BEHIND: f32 = 0.012;
 
-/// How fast it turns after the eyes (a share of the way a second), and how long it stays after the beam
-/// has left a button.
-const FOLLOWS: f32 = 7.0;
+/// How long it stays after the beam has left a button, in seconds.
 const LINGERS: f32 = 0.22;
 
-/// Its face's sizes, in its own pixels.
-const PAD: f32 = 20.0;
-const PICTURE: f32 = 140.0;
-const BETWEEN: f32 = 20.0;
-const HEAD: f32 = 44.0;
-const MARK: f32 = 44.0;
-const LARGEST: f32 = 32.0;
-const SMALLEST: f32 = 19.0;
+/// How a slate's face is set, in its own pixels.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Setting {
+    /// How large the face is, and the room round what is on it.
+    pub face: UVec2,
+    pub pad: f32,
+    /// The picture's side, and the room between it and the words.
+    pub picture: f32,
+    pub between: f32,
+    /// How large the heading is, a mark under it, and the words at the most and at the least.
+    pub head: f32,
+    pub mark: f32,
+    pub largest: f32,
+    pub smallest: f32,
+    /// What the note under the words is written in.
+    pub note: Color,
+}
+
+const SETTING: Setting = Setting {
+    face: SHAPE.pixels,
+    pad: 20.0,
+    picture: 140.0,
+    between: 20.0,
+    head: 44.0,
+    mark: 44.0,
+    largest: 32.0,
+    smallest: 19.0,
+    note: QUIET,
+};
 /// A line's height, and a character's width, against the size of the words.
 const LINE: f32 = 1.25;
 const CHARACTER: f32 = 0.5;
@@ -141,18 +160,11 @@ impl Showing {
 /// `eyes`: its foot over the row's far edge, leaning back until its face is towards them.
 pub fn hovers(middle: Vec3, deep: f32, eyes: Vec3) -> Transform {
     let foot = middle + Vec3::new(0.0, OVER, -deep / 2.0 - BEHIND);
-    let tall = SHAPE.whole().y;
-    let mut at = Transform::from_translation(foot);
-    // Its middle is where its lean puts it, and its lean is from there: a few times is near enough.
-    for _ in 0..4 {
-        at.rotation = facing(eyes - at.translation);
-        at.translation = foot + at.rotation * Vec3::Y * tall / 2.0;
-    }
-    at
+    on_foot(foot, SHAPE, eyes)
 }
 
 /// How large words are written that are to fit in `room`: as large as they may, never too small to read.
-pub fn fit(paragraphs: &[&str], room: Vec2) -> f32 {
+pub fn fit(paragraphs: &[&str], room: Vec2, setting: &Setting) -> f32 {
     let tall = |size: f32| -> f32 {
         let across = (room.x / (size * CHARACTER)).max(1.0);
         paragraphs
@@ -166,8 +178,8 @@ pub fn fit(paragraphs: &[&str], room: Vec2) -> f32 {
             // The room between two of them.
             + (paragraphs.len().max(1) - 1) as f32 * size * 0.4
     };
-    let mut size = LARGEST;
-    while size > SMALLEST && tall(size) > room.y {
+    let mut size = setting.largest;
+    while size > setting.smallest && tall(size) > room.y {
         size -= 1.0;
     }
     size
@@ -187,23 +199,28 @@ fn make(mut commands: Commands, mut making: Making) {
         .entity(made.hung.quad)
         .remove::<Panel>()
         .insert(Pickable::IGNORE);
-    let page = commands
+    let page = page(&mut commands, made, "What a button does", &SETTING);
+    commands.insert_resource(TheSlate { made, page });
+}
+
+/// The node a slate's words are in ([`Writing::write`]).
+pub fn page(commands: &mut Commands, made: Made, name: &str, setting: &Setting) -> Entity {
+    commands
         .spawn((
-            Name::new("What a button does"),
+            Name::new(name.to_string()),
             UiTargetCamera(made.hung.camera),
             Node {
                 width: percent(100),
                 height: percent(100),
-                padding: UiRect::all(px(PAD)),
-                column_gap: px(BETWEEN),
+                padding: UiRect::all(px(setting.pad)),
+                column_gap: px(setting.between),
                 align_items: AlignItems::Center,
                 overflow: Overflow::clip(),
                 ..default()
             },
             Pickable::IGNORE,
         ))
-        .id();
-    commands.insert_resource(TheSlate { made, page });
+        .id()
 }
 
 /// What the button pointed at says; the last one's while the slate is still seen.
@@ -233,134 +250,149 @@ fn listen(
 }
 
 /// Writes it on the slate's face, again only as it changes.
-#[allow(clippy::too_many_arguments)]
-fn write(
-    mut commands: Commands,
-    slate: Option<Res<TheSlate>>,
-    told: Res<Told>,
-    fonts: Option<Res<UiFonts>>,
-    server: Option<Res<AssetServer>>,
-    mut pictures: ResMut<Pictures>,
-    mut trims: Query<&mut Trim>,
-) {
+fn write(slate: Option<Res<TheSlate>>, told: Res<Told>, mut writing: Writing) {
     if !told.is_changed() {
         return;
     }
-    let (Some(slate), Some(fonts), Some(said)) = (slate, fonts, told.0.as_ref()) else {
-        return;
-    };
-    if let Ok(mut trim) = trims.get_mut(slate.made.trim) {
-        trim.set_if_neq(Trim(said.paint));
+    if let (Some(slate), Some(said)) = (slate, told.0.as_ref()) {
+        writing.write(slate.made, slate.page, said, &SETTING);
     }
+}
+
+/// What a slate's face is written with.
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct Writing<'w, 's> {
+    commands: Commands<'w, 's>,
+    fonts: Option<Res<'w, UiFonts>>,
+    server: Option<Res<'w, AssetServer>>,
+    pictures: ResMut<'w, Pictures>,
+    trims: Query<'w, 's, &'static mut Trim>,
+}
+
+impl Writing<'_, '_> {
+    /// Writes this on a slate's face, in the place of what was there.
+    pub fn write(&mut self, made: Made, page: Entity, said: &Said, setting: &Setting) {
+        let Some(fonts) = self.fonts.as_ref() else {
+            return;
+        };
+        if let Ok(mut trim) = self.trims.get_mut(made.trim) {
+            trim.set_if_neq(Trim(said.paint));
+        }
+        let (pictures, server) = (&mut self.pictures, self.server.as_deref());
+        write_page(
+            &mut self.commands.entity(page),
+            (fonts, |file: &str| pictures.get(server, file)),
+            said,
+            setting,
+        );
+    }
+}
+
+fn write_page(
+    page: &mut EntityCommands,
+    (fonts, mut picture): (&UiFonts, impl FnMut(&str) -> Handle<Image>),
+    said: &Said,
+    setting: &Setting,
+) {
     let lettering = |px: f32| match said.face {
         Face::Serif => fonts.serif(px),
         Face::Sans => fonts.semibold(px),
     };
-    let mut wide = SHAPE.pixels.x as f32 - 2.0 * PAD;
+    let mut wide = setting.face.x as f32 - 2.0 * setting.pad;
     if said.picture.is_some() {
-        wide -= PICTURE + BETWEEN;
+        wide -= setting.picture + setting.between;
     }
     // The heading's own line, or two.
-    let across = wide / (HEAD * CHARACTER);
+    let across = wide / (setting.head * CHARACTER);
     let lines = (said.label.chars().count() as f32 / across)
         .ceil()
         .clamp(1.0, 2.0);
-    let mut tall = SHAPE.pixels.y as f32 - 2.0 * PAD - lines * HEAD * LINE - 24.0;
+    let mut tall = setting.face.y as f32 - 2.0 * setting.pad - lines * setting.head * LINE - 24.0;
     if !said.order.is_empty() {
-        tall -= MARK + 10.0;
+        tall -= setting.mark + 10.0;
     }
     let paragraphs: Vec<&str> = [said.hint.as_str(), said.note.as_str()]
         .into_iter()
         .filter(|p| !p.is_empty())
         .collect();
-    let size = fit(&paragraphs, Vec2::new(wide, tall));
-    let picture = |pictures: &mut Pictures, file: &str| pictures.get(server.as_deref(), file);
-    commands
-        .entity(slate.page)
-        .despawn_related::<Children>()
-        .with_children(|page| {
-            if let Some(file) = &said.picture {
-                page.spawn((
-                    ImageNode::new(picture(&mut pictures, file)),
-                    Node {
-                        width: px(PICTURE),
-                        height: px(PICTURE),
-                        flex_shrink: 0.0,
+    let size = fit(&paragraphs, Vec2::new(wide, tall), setting);
+    page.despawn_related::<Children>().with_children(|page| {
+        if let Some(file) = &said.picture {
+            page.spawn((
+                ImageNode::new(picture(file)),
+                Node {
+                    width: px(setting.picture),
+                    height: px(setting.picture),
+                    flex_shrink: 0.0,
+                    ..default()
+                },
+            ));
+        }
+        page.spawn(Node {
+            flex_direction: FlexDirection::Column,
+            flex_grow: 1.0,
+            flex_basis: px(0),
+            row_gap: px(size * 0.4),
+            ..default()
+        })
+        .with_children(|words| {
+            words.spawn((
+                Text::new(said.label.clone()),
+                lettering(setting.head),
+                TextColor(GOLD),
+            ));
+            words.spawn((
+                Node {
+                    width: percent(100),
+                    height: px(3),
+                    margin: UiRect::vertical(px(2)),
+                    flex_shrink: 0.0,
+                    ..default()
+                },
+                BackgroundColor(made_light_color(said.paint).with_alpha(0.75)),
+            ));
+            if !said.order.is_empty() {
+                words
+                    .spawn(Node {
+                        column_gap: px(8),
+                        align_items: AlignItems::Center,
                         ..default()
-                    },
+                    })
+                    .with_children(|row| {
+                        for (file, paint) in &said.order {
+                            let node = Node {
+                                width: px(setting.mark),
+                                height: px(setting.mark),
+                                border_radius: BorderRadius::MAX,
+                                ..default()
+                            };
+                            match file {
+                                Some(file) => row.spawn((ImageNode::new(picture(file)), node)),
+                                None => row.spawn((BackgroundColor(*paint), node)),
+                            };
+                        }
+                    });
+            }
+            for (i, words_of) in paragraphs.iter().enumerate() {
+                let quiet = i > 0 || said.hint.is_empty();
+                words.spawn((
+                    Text::new(words_of.to_string()),
+                    fonts.regular(size),
+                    TextColor(if quiet { setting.note } else { BONE }),
                 ));
             }
-            page.spawn(Node {
-                flex_direction: FlexDirection::Column,
-                flex_grow: 1.0,
-                flex_basis: px(0),
-                row_gap: px(size * 0.4),
-                ..default()
-            })
-            .with_children(|words| {
-                words.spawn((
-                    Text::new(said.label.clone()),
-                    lettering(HEAD),
-                    TextColor(GOLD),
-                ));
-                words.spawn((
-                    Node {
-                        width: percent(100),
-                        height: px(3),
-                        margin: UiRect::vertical(px(2)),
-                        flex_shrink: 0.0,
-                        ..default()
-                    },
-                    BackgroundColor(made_light_color(said.paint).with_alpha(0.75)),
-                ));
-                if !said.order.is_empty() {
-                    words
-                        .spawn(Node {
-                            column_gap: px(8),
-                            align_items: AlignItems::Center,
-                            ..default()
-                        })
-                        .with_children(|row| {
-                            for (file, paint) in &said.order {
-                                let node = Node {
-                                    width: px(MARK),
-                                    height: px(MARK),
-                                    border_radius: BorderRadius::MAX,
-                                    ..default()
-                                };
-                                match file {
-                                    Some(file) => row.spawn((
-                                        ImageNode::new(picture(&mut pictures, file)),
-                                        node,
-                                    )),
-                                    None => row.spawn((BackgroundColor(*paint), node)),
-                                };
-                            }
-                        });
-                }
-                for (i, words_of) in paragraphs.iter().enumerate() {
-                    let quiet = i > 0 || said.hint.is_empty();
-                    words.spawn((
-                        Text::new(words_of.to_string()),
-                        fonts.regular(size),
-                        TextColor(if quiet { QUIET } else { BONE }),
-                    ));
-                }
-            });
         });
+    });
 }
 
 /// Puts the slate over the row, facing the eyes, and shows it or hides it.
-#[allow(clippy::too_many_arguments)]
 fn hover(
     slate: Option<Res<TheSlate>>,
     rows: Query<(&Row, &GlobalTransform)>,
     eyes: Eyes,
     showing: Res<Showing>,
     time: Res<Time>,
-    mut places: Query<&mut Transform, Without<crate::camera::OrbitCamera>>,
-    mut cameras: Query<&mut Camera>,
-    mut seen: Query<&mut Visibility>,
+    mut places: Places,
 ) {
     let Some(slate) = slate else {
         return;
@@ -369,24 +401,7 @@ fn hover(
         let middle = at.transform_point(Vec3::new(row.middle, 0.0, 0.0));
         hovers(middle, row.deep, eyes.translation)
     });
-    let drawn = showing.coming.drawn();
-    let already = cameras
-        .get(slate.made.hung.camera)
-        .is_ok_and(|c| c.is_active);
-    if let (Some(wanted), Ok(mut at)) = (wanted, places.get_mut(slate.made.node))
-        && drawn
-    {
-        // Where it is wanted as it comes; after that it follows.
-        let share = if already {
-            1.0 - (-FOLLOWS * time.delta_secs()).exp()
-        } else {
-            1.0
-        };
-        at.translation = at.translation.lerp(wanted.translation, share);
-        at.rotation = at.rotation.slerp(wanted.rotation, share);
-        at.scale = Vec3::splat(showing.coming.size());
-    }
-    stone_slate::show(slate.made, drawn, &mut cameras, &mut seen);
+    places.put(slate.made, wanted, showing.coming, time.delta_secs());
 }
 
 #[cfg(test)]
@@ -420,13 +435,16 @@ mod tests {
     #[test]
     fn words_are_as_large_as_fit() {
         let room = Vec2::new(600.0, 260.0);
-        assert_eq!(fit(&["A few words."], room), LARGEST);
-        assert_eq!(fit(&[], room), LARGEST);
+        assert_eq!(fit(&["A few words."], room, &SETTING), SETTING.largest);
+        assert_eq!(fit(&[], room, &SETTING), SETTING.largest);
         let long = "word ".repeat(60);
-        let some = fit(&[&long, "Cost: 1"], room);
-        assert!(some < LARGEST && some > SMALLEST, "{some}");
-        assert!(fit(&[&long, &long], room) < some);
-        assert_eq!(fit(&[&"word ".repeat(2000)], room), SMALLEST);
+        let some = fit(&[&long, "Cost: 1"], room, &SETTING);
+        assert!(some < SETTING.largest && some > SETTING.smallest, "{some}");
+        assert!(fit(&[&long, &long], room, &SETTING) < some);
+        assert_eq!(
+            fit(&[&"word ".repeat(2000)], room, &SETTING),
+            SETTING.smallest
+        );
     }
 
     #[test]

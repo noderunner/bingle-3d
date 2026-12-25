@@ -67,6 +67,7 @@ mod gamepad;
 mod global_chat;
 mod gpu_memory;
 mod graphics;
+mod grasp;
 mod hand;
 mod hand_slate;
 mod hand_strip;
@@ -92,6 +93,7 @@ mod mire;
 mod model_view;
 mod moment;
 mod move_tiles;
+mod moved_slate;
 mod moves;
 mod net;
 mod new_game;
@@ -592,6 +594,10 @@ fn main() -> AppExit {
     // And the slate the left hand has there (`--vr-slate`).
     if opts.vr_slate && !in_headset {
         app.add_plugins(hand_slate::HandSlatePlugin { preview: true });
+    }
+    // And a hand to move figures with, as its controllers are there (`--vr-hand`).
+    if opts.vr_hand && !in_headset {
+        app.add_plugins(grasp::GraspPlugin { preview: true });
     }
     app.add_plugins(link_open::LinkOpenPlugin {
         limited: opts.last_frame().is_some(),

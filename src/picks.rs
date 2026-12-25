@@ -369,6 +369,23 @@ pub fn moving(turn: &Turn, look: &ActionPanelLook) -> bool {
         || turn.gestures.is_empty() && turn.made.last().is_some_and(|s| of(&s.action))
 }
 
+/// Whether the gestures a click on a piece makes (a [`Pick`]'s) pick it up, to be put somewhere by the next:
+/// a selection they begin goes on with a click on a position, or they are the click on the piece every click
+/// moves (`Turn::unclicked_from`).
+pub fn lifts(turn: &Turn, gestures: &[Gesture]) -> bool {
+    let n = turn.gestures.len();
+    let goes_on = |o: &LegalSelection| {
+        let rest = o.gestures.get(n..).unwrap_or_default();
+        o.gestures.starts_with(&turn.gestures)
+            && rest.starts_with(gestures)
+            && rest.get(gestures.len()).is_some_and(Gesture::is_pos)
+    };
+    let falls_back = turn
+        .unclicked_from()
+        .is_some_and(|from| gestures == [Gesture::pos(from)]);
+    !gestures.is_empty() && (falls_back || turn.options.iter().any(goes_on))
+}
+
 /// What `piece` at `cell` glows in: what every pick of it does, or red where they differ.
 pub fn glow_of(picks: &[Pick], cell: &str, piece: &PieceOnBoard) -> Glow {
     let mut of = picks.iter().filter(|p| {
@@ -943,6 +960,10 @@ mod tests {
             only_picked(&t, &moves),
             ["a1", "d4"].map(String::from).into()
         );
+        // A click on one picks it up to be put somewhere; one that only does something there does not.
+        assert!(all.iter().all(|p| lifts(&t, &p.gestures)));
+        assert!(!lifts(&t, &[g("action", "call"), g("pos", "a1")]));
+        assert!(!lifts(&t, &[g("pos", "b2")]) && !lifts(&t, &[]));
         // The one on a post alone: it leaves it.
         let mut alone = turn(vec![step("leave", "acolyte", "gate:acolyte", "a1", "b2")]);
         alone.prefer = vec!["step".into()];

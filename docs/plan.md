@@ -4241,8 +4241,21 @@ Steps:
    bumper, its tabs turned by its directional pad: the very column of the window's right, laid on the
    slate's face, with a seat's card and the book's pages over the board. `--vr-slate` holds it before
    the window's camera. Not tried in a headset yet: how it sits in the hand (`held`) is reckoned.
-10. Sitting at the seat played; comfort and settings; the window showing what the headset sees.
-11. Hand tracking, and picking a piece up.
+10. **Figures moved by hand** (2026-12-25; not yet tried in a headset): pointing at one of a crowd of small
+   figures with a beam and pulling a trigger was fiddly, and nothing like moving a figure. So while the player
+   may pick figures up to put them somewhere, each controller is a hand (`src/grasp.rs`), a model of ours of
+   smoked glass, half as large as a real one so that it hides little. It is drawn to a figure it comes near
+   and stays on it until it is well away or clearly nearer to another, to the side of the player's line of
+   sight. The grip (or the trigger) picks the figure up, with a short pulse; it goes with the hand, the area
+   under it lights up where it may be put down, and the grip opened puts it there or lets it go back. **To the
+   rest of the client it is a drag like any other** (`drag.rs`), so the rules of what may go where are asked
+   as they always were. A hand goes further than the arm that holds it out, as the board is wider than a
+   sitter's reach. What was moved, from where to where and what the moves have cost so far is told on a large
+   slate past the board's far edge (`src/moved_slate.rs`), where it hides nothing of the map: over the
+   buttons, where it was first, it did. `--vr-hand` has one hand in the window, for the mouse. Not tried in a
+   headset yet: how strongly a hand is drawn, and how much further than the arm it goes, are reckoned.
+11. Sitting at the seat played; comfort and settings; the window showing what the headset sees.
+12. Hand tracking: the hands of step 10 following the player's own fingers.
 
 Open: the headset sets the room's floor aside (the head is put at a sitter's eye point, so any
 chair does); whether the floor should count where the player really kneels. CI does not build

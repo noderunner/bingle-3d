@@ -99,6 +99,8 @@ Options:
                      look at them
   --vr-slate         hold the slate a headset's left hand has, with the status board on
                      it, before the window's camera, for the mouse, to look at it
+  --vr-hand          move figures with the hand a headset's controllers are then, in the
+                     window: it is where the mouse points, and the left button is its grip
   --fullscreen       cover the screen, for this run (the default, unless
                      config.toml's fullscreen says; a run limited by --frames or
                      --screenshot is in a window unless this says)
@@ -196,6 +198,7 @@ pub struct Options {
     /// Put what a headset has of the interface on the table in the window too, to look at it.
     pub vr_ui: bool,
     pub vr_slate: bool,
+    pub vr_hand: bool,
     /// `--fullscreen` (true) or `--windowed` (false), in place of the config's.
     pub fullscreen: Option<bool>,
     /// `--legal-moves`: the positions a click would be taken on start lit.
@@ -328,6 +331,7 @@ impl Options {
                 "--hud" => opts.hud = true,
                 "--vr-ui" => opts.vr_ui = true,
                 "--vr-slate" => opts.vr_slate = true,
+                "--vr-hand" => opts.vr_hand = true,
                 "--fullscreen" | "--windowed" if opts.fullscreen.is_some() => {
                     return Err("only one of --fullscreen and --windowed, once".into());
                 }
@@ -707,6 +711,7 @@ mod tests {
         assert!(parse(&["--hud"]).unwrap().hud && !parse(&[]).unwrap().hud);
         assert!(parse(&["--vr-ui"]).unwrap().vr_ui && !parse(&[]).unwrap().vr_ui);
         assert!(parse(&["--vr-slate"]).unwrap().vr_slate && !parse(&[]).unwrap().vr_slate);
+        assert!(parse(&["--vr-hand"]).unwrap().vr_hand && !parse(&[]).unwrap().vr_hand);
         assert!(parse(&["--no-bloom"]).unwrap().no_bloom);
         assert!(!parse(&[]).unwrap().no_bloom);
         assert!(parse(&["--no-dof"]).unwrap().no_dof);

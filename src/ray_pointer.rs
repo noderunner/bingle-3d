@@ -18,6 +18,10 @@
 //! through Bevy's picking. A target, and a grip marked `OnTop`, are drawn over everything, so
 //! the beam takes them before whatever is nearer: the HUD may lie behind the table, and is
 //! still what the player sees there.
+//!
+//! A pointer that is a hand among the figures of a board (`grasp.rs`) says what its ray is for
+//! meanwhile ([`Aims`]): past the board, for the panels and the buttons, or straight down from
+//! what it holds.
 
 use bevy::asset::uuid::Uuid;
 use bevy::camera::{ImageRenderTarget, NormalizedRenderTarget};
@@ -35,6 +39,8 @@ use bevy::picking::mesh_picking::MeshPickingSettings;
 use bevy::picking::mesh_picking::ray_cast::{MeshRayCast, MeshRayCastSettings, RayCastVisibility};
 use bevy::picking::pointer::{Location, PointerAction, PointerButton, PointerId, PointerInput};
 use bevy::prelude::*;
+
+use crate::play::Spot;
 
 pub struct RayPointerPlugin;
 
@@ -80,12 +86,29 @@ const RELEASE_AT: f32 = 0.35;
 const BEAM_AT_REST: f32 = 0.35;
 const BEAM_WIDTH: f32 = 0.0025;
 
+/// What a pointer's ray is for.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub enum Aims {
+    /// Everything that may be pointed at along its −z.
+    #[default]
+    Ahead,
+    /// All of that but a board's spaces and what stands on them: the hand itself is at those. Its
+    /// beam is seen only where it meets something.
+    PastBoard,
+    /// Nothing.
+    Nothing,
+    /// Only the board's space straight under this place, with no beam.
+    Under(Vec3),
+}
+
 /// On an entity with a place in the world: it points along its −z.
 #[derive(Component, Debug, Default)]
 #[require(Transform)]
 pub struct RayPointer {
     /// Whether the device knows where it is. A pointer that does not points at nothing.
     pub tracked: bool,
+    /// What it is for now.
+    pub aims: Aims,
     /// Whether its trigger is down, and whether Bevy's picking has been told so.
     pressed: bool,
     told: bool,
@@ -168,6 +191,11 @@ impl RayPointer {
                 0x6b1f_3d2a_9c44_4e07_8a51_b1e6_7c00_0000 + number as u128,
             )),
         )
+    }
+
+    /// Whether its trigger is down.
+    pub fn is_down(&self) -> bool {
+        self.pressed
     }
 
     /// Whether it points at a panel.
@@ -331,10 +359,14 @@ fn cast(
     )>,
     targets: Query<(Entity, &Target, &GlobalTransform, &InheritedVisibility)>,
     pickables: Query<&Pickable>,
+    (spots, parents): (Query<(), With<Spot>>, Query<&ChildOf>),
     mut ray_cast: MeshRayCast,
     mut hits: MessageWriter<PointerHits>,
 ) {
     let visibility = settings.map_or(RayCastVisibility::VisibleInView, |s| s.ray_cast_visibility);
+    // A space of a board, or a part of something standing on one.
+    let on_board =
+        |e: Entity| spots.contains(e) || parents.iter_ancestors(e).any(|a| spots.contains(a));
     for (entity, id, place, mut pointer) in &mut pointers {
         if !pointer.tracked {
             if pointer.hit.is_some() || pointer.on_panel.is_some() || pointer.on_grip.is_some() {
@@ -351,6 +383,27 @@ fn cast(
             }
             continue;
         }
+        if matches!(pointer.aims, Aims::Nothing | Aims::Under(_)) {
+            if pointer.hit.is_some() || pointer.on_panel.is_some() || pointer.on_grip.is_some() {
+                pointer.hit = None;
+                pointer.on_panel = None;
+                pointer.on_grip = None;
+            }
+            if let Aims::Under(at) = pointer.aims {
+                let settings = MeshRayCastSettings {
+                    visibility,
+                    filter: &|e| pickables.get(e).is_ok_and(|p| p.is_hoverable) && on_board(e),
+                    early_exit_test: &|_| true,
+                };
+                let down = Ray3d::new(at, Dir3::NEG_Y);
+                if let Some((space, hit)) = ray_cast.cast_ray(down, &settings).first() {
+                    let hit = HitData::new(entity, hit.distance, Some(hit.point), Some(hit.normal));
+                    hits.write(PointerHits::new(*id, vec![(*space, hit)], 0.0));
+                }
+            }
+            continue;
+        }
+        let past_board = pointer.aims == Aims::PastBoard;
         let ray = Ray3d::new(place.translation(), place.forward());
         if let Some((distance, what)) = on_top(ray, &grips, &targets) {
             let (grip, target) = match what {
@@ -391,7 +444,9 @@ fn cast(
             .min_by(|a, b| a.0.total_cmp(&b.0));
         let settings = MeshRayCastSettings {
             visibility,
-            filter: &|e| pickables.get(e).is_ok_and(|p| p.is_hoverable),
+            filter: &|e| {
+                pickables.get(e).is_ok_and(|p| p.is_hoverable) && !(past_board && on_board(e))
+            },
             early_exit_test: &|e| pickables.get(e).is_ok_and(|p| p.should_block_lower),
         };
         let picks: Vec<(Entity, HitData)> = ray_cast
@@ -509,7 +564,8 @@ fn draw_beams(
         for child in children.iter() {
             if let Ok((mut transform, mut visibility)) = beams.get_mut(child) {
                 *transform = beam_transform(pointer.hit);
-                *visibility = if pointer.tracked {
+                let shown = pointer.aims == Aims::Ahead || pointer.hit.is_some();
+                *visibility = if pointer.tracked && shown {
                     Visibility::Inherited
                 } else {
                     Visibility::Hidden
@@ -645,6 +701,43 @@ mod tests {
         pointer(&mut app, hand).squeeze(0.0);
         settle(&mut app);
         assert!(app.world().resource::<Seen>().clicks.is_empty());
+    }
+
+    #[test]
+    fn a_hand_points_past_the_board_or_straight_down_on_it() {
+        let (mut app, square, hand) = app();
+        pointer(&mut app, hand).tracked = true;
+        let over = |app: &mut App, aims: Aims| {
+            pointer(app, hand).aims = aims;
+            *app.world_mut().resource_mut::<Seen>() = Seen::default();
+            settle(app);
+            let seen = app.world().resource::<Seen>();
+            (seen.over.clone(), seen.out.clone())
+        };
+        settle(&mut app);
+        // Something that is no board's is pointed at past the board, and not by a hand with a figure.
+        assert_eq!(over(&mut app, Aims::PastBoard), (vec![], vec![]));
+        assert!(pointer(&mut app, hand).hit.is_some());
+        assert_eq!(over(&mut app, Aims::Nothing), (vec![], vec![square]));
+        assert_eq!(pointer(&mut app, hand).hit, None);
+        // The same as a space of the board, or as a part of what stands on one: left out ahead.
+        assert_eq!(over(&mut app, Aims::Ahead).0, vec![square]);
+        let space = (
+            Spot("a1".into()),
+            Transform::default(),
+            Visibility::default(),
+        );
+        let space = app.world_mut().spawn(space).id();
+        app.world_mut().entity_mut(square).insert(ChildOf(space));
+        assert_eq!(over(&mut app, Aims::PastBoard).1, vec![square]);
+        // Lying flat, it is what is straight under a place over it, and under no other.
+        *app.world_mut().get_mut::<Transform>(square).unwrap() =
+            Transform::from_xyz(0.0, 0.0, -1.0)
+                .with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2));
+        let above = |x: f32| Aims::Under(Vec3::new(x, 0.25, -1.0));
+        assert_eq!(over(&mut app, above(0.05)).0, vec![square]);
+        assert_eq!(pointer(&mut app, hand).hit, None, "with no beam");
+        assert_eq!(over(&mut app, above(0.5)).1, vec![square]);
     }
 
     #[test]

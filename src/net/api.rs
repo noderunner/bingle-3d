@@ -1938,6 +1938,20 @@ impl Position {
         ))
     }
 
+    /// All of seat `seat`'s counters in the view that have a number: each one's id, its label (its id where it
+    /// has none) and the number.
+    pub fn view_counters(&self, seat: u32) -> Vec<(&str, &str, i64)> {
+        self.ext["view"]["seats"][seat.to_string()]["counters"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|c| {
+                let id = c["id"].as_str()?;
+                Some((id, c["label"].as_str().unwrap_or(id), c["value"].as_i64()?))
+            })
+            .collect()
+    }
+
     /// Seat `seat`'s details in the view (API 1.38, Bingle's ADR 0172), in the view's order: what
     /// a game says of a seat that is not a number. A detail describes itself by its kind, and
     /// one of a kind this client does not know is left out whole, so a new kind breaks nothing.

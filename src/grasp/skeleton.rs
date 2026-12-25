@@ -1,0 +1,354 @@
+//! The skeleton of the hand that takes hold of figures (`grasp.rs`): where its joints are in the model
+//! (`assets/models/grab_hand.glb`, whose shape has them at the same places:
+//! `assets-src/sculta/grab_hand.sculta`), which of them each vertex goes with, and how they are bent for a
+//! hand that is so far closed. No Bevy systems in it.
+//!
+//! The model is a right hand as large as a real one, in metres: its wrist at the origin, its fingers
+//! straight along −z, its palm down and its thumb out to −x. A left hand is that one seen in a mirror.
+
+use bevy::mesh::VertexAttributeValues;
+use bevy::prelude::*;
+
+/// The thumb and the four fingers.
+pub const FINGERS: usize = 5;
+/// How many joints bend in each; the wrist's comes before them all.
+pub const BENDS: usize = 3;
+
+/// Each finger's joints and its tip, in millimetres, as the model's script has them (x, y, z there: the
+/// fingers along +y, the palm to −z).
+const SHAPE: [[[f32; 3]; BENDS + 1]; FINGERS] = [
+    [
+        [-20.0, 24.0, -8.0],
+        [-46.0, 60.0, -14.0],
+        [-61.0, 92.0, -17.0],
+        [-69.0, 116.0, -18.0],
+    ],
+    [
+        [-29.0, 93.0, 3.0],
+        [-32.0, 136.0, 3.0],
+        [-33.5, 162.0, 2.0],
+        [-34.5, 182.0, 1.0],
+    ],
+    [
+        [-8.0, 97.0, 5.0],
+        [-8.5, 144.0, 5.0],
+        [-8.5, 173.0, 4.0],
+        [-8.5, 194.0, 3.0],
+    ],
+    [
+        [13.0, 92.0, 3.0],
+        [15.5, 135.0, 3.0],
+        [17.0, 163.0, 2.0],
+        [18.0, 183.0, 1.0],
+    ],
+    [
+        [32.0, 82.0, -1.0],
+        [37.0, 115.0, -1.0],
+        [39.5, 135.0, -2.0],
+        [41.5, 152.0, -3.0],
+    ],
+];
+
+/// How a finger is bent, in degrees: each of its joints towards the palm, and all of it about the first,
+/// towards the little finger's side.
+type Bent = [f32; BENDS + 1];
+
+/// An open hand, at ease, and one whose fingers and thumb are about something small.
+const OPEN: [Bent; FINGERS] = [
+    [4.0, 5.0, 10.0, 6.0],
+    [9.0, 13.0, 7.0, 0.0],
+    [11.0, 15.0, 8.0, 0.0],
+    [14.0, 18.0, 10.0, 0.0],
+    [17.0, 21.0, 12.0, 0.0],
+];
+const PINCHING: [Bent; FINGERS] = [
+    [14.8, 15.9, 39.3, -16.4],
+    [33.7, 49.0, 21.9, 2.6],
+    [30.0, 58.9, 26.8, 8.0],
+    [24.7, 65.5, 29.2, 11.1],
+    [27.3, 58.9, 25.3, 21.1],
+];
+
+/// The way the palm looks, which the fingers bend towards, and the way the thumb does: across it.
+const PALM: Vec3 = Vec3::NEG_Y;
+const ACROSS: Vec3 = Vec3::new(0.25, -1.0, 0.0);
+
+/// How far to each side of a joint what bends with it is shared with the length before it, in metres.
+const SHARED: f32 = 0.008;
+/// How far from a finger's middle a vertex is still the finger's, and from where on it is only the palm's.
+const THICK: [f32; 2] = [0.014, 0.024];
+
+/// Which hand it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Side {
+    // The window's one hand is a right one (`--vr-hand`).
+    #[cfg_attr(not(any(feature = "vr", test)), allow(dead_code))]
+    Left,
+    Right,
+}
+
+impl Side {
+    /// +1 for the right hand, −1 for the left: what the model's x is taken times.
+    pub fn sign(self) -> f32 {
+        match self {
+            Side::Left => -1.0,
+            Side::Right => 1.0,
+        }
+    }
+
+    fn mirror(self, at: Vec3) -> Vec3 {
+        Vec3::new(at.x * self.sign(), at.y, at.z)
+    }
+}
+
+/// Where a finger's joints and its tip are with the hand straight, in the client's axes, of the right hand.
+fn finger(which: usize) -> [Vec3; BENDS + 1] {
+    SHAPE[which].map(|[x, y, z]| Vec3::new(x, z, -y) * 1e-3)
+}
+
+/// Where each joint is with the hand straight, for the matrices a skin is bound by.
+pub fn rest(side: Side) -> Vec<Vec3> {
+    std::iter::once(Vec3::ZERO)
+        .chain((0..FINGERS).flat_map(|f| {
+            let at = finger(f);
+            (0..BENDS).map(move |j| side.mirror(at[j]))
+        }))
+        .collect()
+}
+
+/// Where each joint is, and how it is turned, in a hand `closed` so far: 0 open, 1 about something small, a
+/// little more with nothing between its fingers. In the hand's own space, not each in the one before.
+pub fn posed(side: Side, closed: f32) -> Vec<Transform> {
+    let mut out = vec![Transform::IDENTITY];
+    for which in 0..FINGERS {
+        out.extend(bent(side, which, closed).0);
+    }
+    out
+}
+
+/// A finger's joints in a hand `closed` so far, and where its tip is then.
+fn bent(side: Side, which: usize, closed: f32) -> ([Transform; BENDS], Vec3) {
+    let straight = finger(which);
+    let towards = if which == 0 { ACROSS } else { PALM };
+    let along = (straight[1] - straight[0]).normalize();
+    // About this, what points along the finger goes towards the palm.
+    let hinge = side_axis(side, along.cross(towards).normalize());
+    let angle = |i: usize| {
+        let (open, shut) = (OPEN[which][i], PINCHING[which][i]);
+        (open + (shut - open) * closed).to_radians()
+    };
+    let aside = Quat::from_rotation_y(angle(BENDS) * side.sign());
+    let mut at = side.mirror(straight[0]);
+    let mut turn = aside;
+    let mut joints = [Transform::IDENTITY; BENDS];
+    for (i, joint) in joints.iter_mut().enumerate() {
+        turn *= Quat::from_axis_angle(hinge, angle(i));
+        *joint = Transform::from_translation(at).with_rotation(turn);
+        at += turn * side.mirror(straight[i + 1] - straight[i]);
+    }
+    (joints, at)
+}
+
+/// An axis of the right hand, about which a turn is the mirrored one in the left.
+fn side_axis(side: Side, axis: Vec3) -> Vec3 {
+    match side {
+        Side::Right => axis,
+        // A mirror across x turns a rotation about (x, y, z) into one about (x, −y, −z).
+        Side::Left => Vec3::new(axis.x, -axis.y, -axis.z),
+    }
+}
+
+/// Between the tips of the thumb and the two fingers beside it, in a hand `closed` so far: what it holds is
+/// there.
+pub fn between_tips(side: Side, closed: f32) -> Vec3 {
+    let tip = |which: usize| bent(side, which, closed).1;
+    (tip(0) + (tip(1) + tip(2)) / 2.0) / 2.0
+}
+
+/// What a vertex of the right hand goes with: which joints, and how much with each.
+fn holds(at: Vec3) -> [(usize, f32); 4] {
+    let mut best: Option<(f32, usize, f32)> = None;
+    for which in 0..FINGERS {
+        let (along, off) = place(&finger(which), at);
+        let share = smooth(-SHARED, SHARED, along) * (1.0 - smooth(THICK[0], THICK[1], off));
+        // Of two it is near, the one whose middle it is nearer to.
+        if share > 0.0 && best.is_none_or(|(o, ..)| off < o) {
+            best = Some((off, which, share));
+        }
+    }
+    let Some((_, which, share)) = best else {
+        return [(0, 1.0), (0, 0.0), (0, 0.0), (0, 0.0)];
+    };
+    let straight = finger(which);
+    let (along, _) = place(&straight, at);
+    let first = straight[0].distance(straight[1]);
+    let second = first + straight[1].distance(straight[2]);
+    // How much of it is past the second joint, and past the third.
+    let past = [first, second].map(|j| smooth(j - SHARED, j + SHARED, along));
+    let joint = 1 + which * BENDS;
+    [
+        (0, 1.0 - share),
+        (joint, share * (1.0 - past[0])),
+        (joint + 1, share * (past[0] - past[1]).max(0.0)),
+        (joint + 2, share * past[1]),
+    ]
+}
+
+/// How far along a finger a point is from its first joint (before it, below 0), and how far from its middle.
+fn place(joints: &[Vec3; BENDS + 1], at: Vec3) -> (f32, f32) {
+    let mut before = 0.0;
+    let mut best = (0.0, f32::MAX);
+    for i in 0..BENDS {
+        let way = joints[i + 1] - joints[i];
+        let long = way.length();
+        let mut t = (at - joints[i]).dot(way) / long;
+        // The first goes on back into the palm.
+        if i > 0 {
+            t = t.max(0.0);
+        }
+        if i + 1 < BENDS {
+            t = t.min(long);
+        }
+        let off = (joints[i] + way / long * t).distance(at);
+        // Its end is round: past the tip it is as far off as from the tip.
+        if off < best.1 {
+            best = (before + t, off);
+        }
+        before += long;
+    }
+    best
+}
+
+fn smooth(from: f32, to: f32, at: f32) -> f32 {
+    let f = ((at - from) / (to - from)).clamp(0.0, 1.0);
+    f * f * (3.0 - 2.0 * f)
+}
+
+/// A mesh of the model as this hand's: the left's is mirrored, and its triangles turned to face out again.
+fn sided(mesh: &Mesh, side: Side) -> Mesh {
+    let mut out = mesh.clone();
+    if side == Side::Right {
+        return out;
+    }
+    for which in [Mesh::ATTRIBUTE_POSITION, Mesh::ATTRIBUTE_NORMAL] {
+        if let Some(VertexAttributeValues::Float32x3(all)) = out.attribute_mut(which) {
+            for v in all {
+                v[0] = -v[0];
+            }
+        }
+    }
+    // Neither material reads them, and mirrored they would be wrong.
+    out.remove_attribute(Mesh::ATTRIBUTE_TANGENT);
+    let _ = out.invert_winding();
+    out
+}
+
+/// A mesh of the model bound to this hand's joints: a part that does not bend goes with the wrist.
+pub fn bound(mesh: &Mesh, side: Side, bends: bool) -> Option<Mesh> {
+    let places = mesh.attribute(Mesh::ATTRIBUTE_POSITION)?.as_float3()?;
+    let held: Vec<[(usize, f32); 4]> = places
+        .iter()
+        .map(|p| match bends {
+            true => holds(Vec3::from_array(*p)),
+            false => [(0, 1.0), (0, 0.0), (0, 0.0), (0, 0.0)],
+        })
+        .collect();
+    let mut out = sided(mesh, side);
+    out.insert_attribute(
+        Mesh::ATTRIBUTE_JOINT_INDEX,
+        VertexAttributeValues::Uint16x4(held.iter().map(|h| h.map(|(j, _)| j as u16)).collect()),
+    );
+    out.insert_attribute(
+        Mesh::ATTRIBUTE_JOINT_WEIGHT,
+        held.iter().map(|h| h.map(|(_, w)| w)).collect::<Vec<_>>(),
+    );
+    Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn its_joints_are_where_the_models_script_has_them() {
+        let script = include_str!("../../assets-src/sculta/grab_hand.sculta");
+        for (name, finger) in ["thumb", "index", "middle", "ring", "little"]
+            .iter()
+            .zip(SHAPE)
+        {
+            for (i, at) in finger.iter().enumerate() {
+                let line = format!("{name}_{} = ({}, {}, {})", i + 1, at[0], at[1], at[2]);
+                assert!(script.lines().any(|l| l == line), "{line}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_closing_hand_brings_its_fingers_and_its_thumb_about_one_place() {
+        for side in [Side::Right, Side::Left] {
+            let tip = |which, closed| bent(side, which, closed).1;
+            // Open, the fingers reach ahead and the thumb is well apart from them.
+            assert!(tip(1, 0.0).z < -0.16 && tip(1, 0.0).distance(tip(0, 0.0)) > 0.06);
+            // Closed, they are under the palm, with room for a figure between them and the thumb.
+            let (thumb, index, middle) = (tip(0, 1.0), tip(1, 1.0), tip(2, 1.0));
+            for finger in [index, middle] {
+                let apart = finger.distance(thumb);
+                assert!(
+                    finger.y < -0.055 && (0.018..0.032).contains(&apart),
+                    "{apart}"
+                );
+            }
+            assert!(
+                (between_tips(side, 1.0) - (thumb + (index + middle) / 2.0) / 2.0).length() < 1e-6
+            );
+        }
+        // One is the other in a mirror.
+        let (right, left) = (
+            between_tips(Side::Right, 0.7),
+            between_tips(Side::Left, 0.7),
+        );
+        assert!((right * Vec3::new(-1.0, 1.0, 1.0) - left).length() < 1e-6);
+    }
+
+    #[test]
+    fn what_bends_is_shared_among_joints_and_the_palm_keeps_still() {
+        let sum = |h: [(usize, f32); 4]| h.iter().map(|(_, w)| w).sum::<f32>();
+        // The middle of the back of the hand, the wrist, and the tip of each finger.
+        assert_eq!(holds(Vec3::new(0.0, 0.014, -0.04))[0], (0, 1.0));
+        assert_eq!(holds(Vec3::new(0.02, 0.0, 0.02))[0], (0, 1.0));
+        for which in 0..FINGERS {
+            let joints = finger(which);
+            let tip = holds(joints[BENDS]);
+            assert_eq!(tip[3], (1 + which * BENDS + 2, 1.0), "finger {which}");
+            // Halfway along each length, it goes with that length alone; at the joint with both.
+            let mid = holds((joints[1] + joints[2]) / 2.0);
+            assert!(mid[2].1 > 0.9 && (sum(mid) - 1.0).abs() < 1e-5, "{mid:?}");
+            let at = holds(joints[1]);
+            assert!(
+                at[1].1 > 0.3 && at[2].1 > 0.3 && (sum(at) - 1.0).abs() < 1e-5,
+                "{at:?}"
+            );
+        }
+        assert_eq!(rest(Side::Left).len(), 1 + FINGERS * BENDS);
+        assert_eq!(posed(Side::Right, 0.5).len(), 1 + FINGERS * BENDS);
+    }
+
+    #[test]
+    fn a_left_hand_is_the_right_ones_mesh_in_a_mirror() {
+        use bevy::asset::RenderAssetUsages;
+        use bevy::mesh::{Indices, PrimitiveTopology};
+        let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::all());
+        let corners = vec![[0.0, 0.0, 0.0], [0.01, 0.0, 0.0], [0.0, 0.0, -0.02]];
+        mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, corners);
+        mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.6, 0.8, 0.0]; 3]);
+        mesh.insert_indices(Indices::U16(vec![0, 1, 2]));
+        let left = bound(&mesh, Side::Left, true).unwrap();
+        let at = left.attribute(Mesh::ATTRIBUTE_POSITION).unwrap();
+        assert_eq!(at.as_float3().unwrap()[1], [-0.01, 0.0, 0.0]);
+        let Some(Indices::U16(order)) = left.indices() else {
+            panic!("no indices");
+        };
+        assert_ne!(order, &[0, 1, 2], "turned to face out again");
+        assert!(left.attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT).is_some());
+    }
+}

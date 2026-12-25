@@ -459,6 +459,14 @@ and pull the trigger: it lights up, you feel it under the beam, and a slate over
 does. One with several choices shows them
 in its place, with a button back. `--vr-ui` has them in the window too, for the mouse.
 
+While you may move figures on the board, your controllers are hands in place of beams, half as large as
+real ones, and the figures you may move glow. Reach for one: a hand is drawn to a figure it comes near, and
+goes further than your arm does, so the whole board is in reach. Close the grip to pick the figure up (you
+feel it), carry it over an area, which lights up where the figure may go, and open the grip to put it down;
+anywhere else, it goes back where it stood. The trigger does the same. A tablet past the far edge of the
+board says what you moved, from where to where, and what your moves have cost so far. `--vr-hand` makes the
+mouse such a hand in the window.
+
 In a game with a status board, the Frame's left bumper (an Index's left trackpad, pressed; *Slate in the
 hand* in the menu on any controller) brings up a slate in your left hand with that board on it, and puts
 it away: the round, the phase and the scores, the seats, the chat and the history. Point at it with the
