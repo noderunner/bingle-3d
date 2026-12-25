@@ -4265,6 +4265,8 @@ Steps:
    size as it comes down. **Both go by where the hand is, not by time**: nothing changes size by itself. The
    bands about its wrist are gone, and the arm fades out instead. Its reach beyond the arm begins further out,
    so that over most of the board it is where the player's hand is. How that feels is again only reckoned.
+   The slate past the board told of the last figure alone, under a heading: it is a list now, a line for all of
+   one kind that went the same way, each short enough to be read in one look.
 11. Sitting at the seat played; comfort and settings; the window showing what the headset sees.
 12. Hand tracking: the hands of step 10 following the player's own fingers.
 

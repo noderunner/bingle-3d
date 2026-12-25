@@ -644,6 +644,22 @@ impl<'a> Reader<'a> {
         }
     }
 
+    /// A piece by its kind, as the card of the seat that plays `color` has it: what one costs and how strong it
+    /// is now. For somewhere it is only looked at: it leads nowhere, and does not say how many there are.
+    pub fn piece_tile(&self, piece: &str, color: &str) -> Option<Tile> {
+        let seat = self.seat_of_color(color)?.seat;
+        let (key, folio) = self.folio(seat)?;
+        let sections = folio.sections.iter().filter(|s| s.show == Show::Pieces);
+        let item = sections
+            .flat_map(|s| self.items(seat, key, s))
+            .find(|i| i.entry.piece == piece)?;
+        Some(Tile {
+            to: None,
+            pips: None,
+            ..self.tile(seat, &item)
+        })
+    }
+
     /// How many of a piece are out, lost and left, where the position counts them.
     fn pips(&self, live: Option<&Value>) -> Option<Pips> {
         Pips::of(self.book?, live?)
@@ -1389,6 +1405,32 @@ pub(super) mod tests {
             folio: folio.map(str::to_string),
             entry: id.into(),
         })
+    }
+
+    /// A piece shown elsewhere is what its seat's card shows of it, and leads nowhere.
+    #[test]
+    fn a_piece_is_told_of_elsewhere_as_on_its_seats_card() {
+        let made = made();
+        let boy = made.reader(true).piece_tile("boy", "red").unwrap();
+        assert_eq!(
+            (boy.name.as_str(), &boy.to, boy.pips),
+            ("Page boy", &None, None)
+        );
+        assert_eq!(boy.portrait.as_deref(), Some("boy.png"));
+        assert_eq!(
+            (boy.cost.as_deref(), boy.strength.as_deref()),
+            (Some("1"), Some("0"))
+        );
+        // As strong as it is now, not as its card prints it.
+        let knight = made.reader(true).piece_tile("knight", "red").unwrap();
+        assert_eq!(
+            (knight.cost.as_deref(), knight.strength.as_deref()),
+            (Some("2"), Some("4"))
+        );
+        // One its card does not list, a color nobody plays, and no book.
+        assert_eq!(made.reader(true).piece_tile("boy", "blue"), None);
+        assert_eq!(made.reader(true).piece_tile("boy", "green"), None);
+        assert_eq!(made.reader(false).piece_tile("boy", "red"), None);
     }
 
     /// A section of words is written on the card: each entry's first paragraph, and the look's

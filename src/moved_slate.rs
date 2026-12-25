@@ -1,7 +1,11 @@
 //! What a hand has moved (`grasp.rs`), told on a slate of stone that stands past the board's far edge, across
-//! from the player (`stone_slate.rs`): the figure, where it came from and where it went, and what the moves have
-//! cost so far (`grasp/told.rs`).
+//! from the player (`stone_slate.rs`): a line for all the figures of one kind that went the same way, with their
+//! portrait as the codex has it (what one costs, how strong it is), how many they are, and where from and where
+//! to; and in the corner under those what the moves have cost so far, by the status board's picture of what that
+//! is (`grasp/told.rs`).
 //!
+//! - **What there is to say of a kind is on one line, and never on two**: its words are as large as the longest
+//!   has room for ([`Laid`]). Past [`MOST`] lines the first ones make way, and the foot says how many did.
 //! - **Where**: its foot is beyond the far edge and over the slab's top, and it leans back to face the player's
 //!   eyes ([`stands`]): so it hides nothing of the board from them, and is out of the hands' way. It is far off,
 //!   so it is large, and so is what is written on it.
@@ -9,44 +13,56 @@
 //!   moves are being made; one taken back, it tells of the one before. A banner, which hangs over the far side
 //!   too, has the place to itself while it shows (`vr_panels.rs`).
 //!
-//! What a button does is told elsewhere, over the buttons (`slab_tooltip.rs`), on a slate written as this one is.
+//! What a button does is told elsewhere, over the buttons (`slab_tooltip.rs`).
 //!
-//! [`stands`] has no Bevy systems in it.
+//! [`stands`] and [`Laid`] have no Bevy systems in them.
 
 use bevy::prelude::*;
 
 use crate::action_panel::Now;
-use crate::appearance::{Appearances, Face};
+use crate::appearance::{Appearances, StatusLook};
 use crate::banners::BannerShowing;
 use crate::board::BoardOutline;
+use crate::codex::Library;
 use crate::drag::LetGoOf;
-use crate::grasp::told::{Step, step};
+use crate::fonts::UiFonts;
+use crate::grasp::told::{Moves, Spent, Went, told};
 use crate::net::WatchStatus;
-use crate::panel_art::BONE;
+use crate::panel_art::{BONE, GOLD};
 use crate::play::Stage;
 use crate::ray_pointer::Panel;
-use crate::slab_tooltip::{Said, Setting, Writing, page};
+use crate::slab_tooltip::{Load, Writing, page};
+use crate::status_board::card::{PIECE, draw_piece};
+use crate::status_board::card_sheet::{Reader, Tile};
 use crate::stone_slate::{self, Coming, Eyes, Made, Making, Places, Shape, on_foot};
 
-/// The slate: a face 0.69 by 0.34 metres. A player sits a metre and more from it, twice as far as from the
-/// slate over the buttons, and its words are four times as large as that one's.
+/// The slate: a face 0.79 by 0.35 metres. A player sits a metre and more from it, twice as far as from the
+/// slate over the buttons, and its words are the larger for it.
 const SHAPE: Shape = Shape {
-    pixels: UVec2::new(840, 410),
+    pixels: UVec2::new(960, 430),
     metres: 0.00082,
     scale: 1.5,
     grain: 4.0,
 };
-const SETTING: Setting = Setting {
-    face: SHAPE.pixels,
-    pad: 28.0,
-    picture: 200.0,
-    between: 28.0,
-    head: 60.0,
-    mark: 60.0,
-    largest: 48.0,
-    smallest: 28.0,
-    note: BONE,
-};
+/// In the face's own pixels: the room round what is on it, between its lines, and between the parts of a line.
+const PAD: f32 = 26.0;
+const APART: f32 = 12.0;
+const BETWEEN: f32 = 20.0;
+/// The most lines it has, and how tall one is at the most.
+const MOST: usize = 5;
+const TALLEST: f32 = 84.0;
+/// How large a line's words are at the most, and its count; a line of words' height against their size, and the
+/// width of a character of theirs, and of a count's.
+const LARGEST: f32 = 40.0;
+const COUNT: f32 = 40.0;
+const LINE: f32 = 1.25;
+const CHARACTER: f32 = 0.54;
+const DIGIT: f32 = 0.62;
+/// How tall its foot is, with the picture in the corner; and how large the number beside that is, and the words
+/// at the other end.
+const FOOT: f32 = 58.0;
+const TOTAL: f32 = 46.0;
+const NOTE: f32 = 28.0;
 
 /// How far past the board's far edge its foot is, and how far over the slab, in metres.
 const BEYOND: f32 = 0.04;
@@ -93,6 +109,90 @@ pub fn stands(outline: &[Vec2], eyes: Vec3) -> Option<Transform> {
     Some(at)
 }
 
+/// A line of it: the tile of what went, how many, and which way.
+#[derive(Debug, Clone, PartialEq)]
+struct Line {
+    tile: Tile,
+    count: usize,
+    way: String,
+}
+
+impl Line {
+    /// How many, where that is more than one.
+    fn counted(&self) -> String {
+        match self.count {
+            0 | 1 => String::new(),
+            n => format!("\u{d7}{n}"),
+        }
+    }
+}
+
+/// How its lines lie: how tall each is, how large its tile is against the card's own, how wide the counts are
+/// (with none, nothing), and how large all the words are.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Laid {
+    tall: f32,
+    scale: f32,
+    counts: f32,
+    words: f32,
+}
+
+impl Laid {
+    /// These lines, over the foot.
+    fn of(lines: &[Line]) -> Self {
+        let n = lines.len().max(1) as f32;
+        let room = SHAPE.pixels.y as f32 - 2.0 * PAD - FOOT - APART;
+        let tall = ((room - (n - 1.0) * APART) / n).min(TALLEST);
+        let scale = tall / PIECE.y;
+        let longest =
+            |characters: fn(&Line) -> usize| lines.iter().map(characters).max().unwrap_or(0) as f32;
+        let counts = longest(|l| l.counted().chars().count()) * DIGIT * COUNT;
+        let mut wide = SHAPE.pixels.x as f32 - 2.0 * PAD - PIECE.x * scale - BETWEEN;
+        if counts > 0.0 {
+            wide -= counts + BETWEEN;
+        }
+        let characters = longest(|l| l.way.chars().count()).max(1.0);
+        Laid {
+            tall,
+            scale,
+            counts,
+            words: (wide / (characters * CHARACTER))
+                .min(LARGEST)
+                .min(tall / LINE),
+        }
+    }
+}
+
+/// What it says.
+#[derive(Debug, Clone, PartialEq)]
+struct Said {
+    lines: Vec<Line>,
+    /// How many lines there were before those.
+    before: usize,
+    spent: Option<Spent>,
+    /// What the tiles are drawn in, and the paint of whoever plays.
+    look: StatusLook,
+    paint: Color,
+}
+
+impl Said {
+    fn of(moves: Moves, tile: impl Fn(&Went) -> Tile, look: StatusLook, paint: Color) -> Self {
+        let before = moves.went.len().saturating_sub(MOST);
+        let line = |went: &Went| Line {
+            tile: tile(went),
+            count: went.count,
+            way: format!("{} \u{2192} {}", went.from, went.to),
+        };
+        Said {
+            lines: moves.went[before..].iter().map(line).collect(),
+            before,
+            spent: moves.spent,
+            look,
+            paint,
+        }
+    }
+}
+
 /// Whether a hand has moved something this impulse, whether there is something to tell of that, and what: the
 /// last of it, once it is over, while the slate goes.
 #[derive(Resource, Debug, Default, Clone, PartialEq)]
@@ -102,28 +202,12 @@ struct Moved {
     said: Option<Said>,
 }
 
-impl Said {
-    /// Of a figure moved, whose portrait is `picture`.
-    fn moved(step: Step, picture: Option<String>, paint: Color, face: Face) -> Self {
-        let spent = step.spent;
-        Said {
-            picture,
-            label: step.label,
-            hint: format!("From: {}\nTo: {}", step.from, step.to),
-            note: spent.map_or_else(String::new, |(what, n)| format!("{what} spent so far: {n}")),
-            order: Vec::new(),
-            paint,
-            face,
-        }
-    }
-}
-
-/// Keeps what the last of the moves was, as the server has it.
+/// Keeps what the moves have come to, as the server has it.
 fn tell(
     mut let_go: MessageReader<LetGoOf>,
     watch: Option<Res<WatchStatus>>,
     now: Res<Now>,
-    appearances: Option<Res<Appearances>>,
+    (appearances, library): (Option<Res<Appearances>>, Option<Res<Library>>),
     mut moved: ResMut<Moved>,
 ) {
     let put_down = let_go.read().filter(|l| l.to.is_some()).count() > 0;
@@ -134,24 +218,43 @@ fn tell(
     next.by_hand |= put_down;
     let made = (watch.table.as_ref()).zip(watch.turn.as_ref().filter(|t| !t.made.is_empty()));
     match made {
-        // Until the server has said what a move comes to, the one before it is told.
+        // Until the server has said what a move comes to, the ones before it are told.
         Some((table, turn)) if matches!(turn.stage, Stage::Choosing | Stage::Ready) => {
             let game = &table.info.id;
             let look = appearances.as_ref().and_then(|a| a.for_game(game));
-            let step = step(table, turn, look.and_then(|l| l.action_panel.as_ref()));
-            let said = step.filter(|_| next.by_hand).map(|step| {
-                let picture = (appearances.as_ref())
-                    .zip(table.yours())
-                    .and_then(|(a, seat)| a.piece_picture(game, &step.piece, &seat.color))
-                    .map(String::from);
+            let moves = told(table, turn, look.and_then(|l| l.action_panel.as_ref()));
+            let said = moves.filter(|_| next.by_hand).map(|moves| {
+                let status = look.and_then(|l| l.status.clone()).unwrap_or_default();
+                let reader = appearances.as_ref().map(|appearances| Reader {
+                    table,
+                    shown: turn.preview().unwrap_or(&table.state.state),
+                    book: (library.as_ref())
+                        .zip(status.card.codex.as_ref())
+                        .and_then(|(l, file)| l.of(game, file))
+                        .map(|book| &**book),
+                    look: &status,
+                    appearances,
+                });
+                let mine = table.yours().map_or("", |s| s.color.as_str());
+                let tile = |went: &Went| {
+                    let color = went.color.as_deref().unwrap_or(mine);
+                    let of_the_codex = reader
+                        .as_ref()
+                        .and_then(|r| r.piece_tile(&went.piece, color));
+                    // A game with no codex: the portrait, and what players call it.
+                    of_the_codex.unwrap_or_else(|| Tile {
+                        to: None,
+                        name: went.label.clone(),
+                        portrait: (appearances.as_ref())
+                            .and_then(|a| a.piece_picture(game, &went.piece, color))
+                            .map(String::from),
+                        cost: None,
+                        strength: None,
+                        pips: None,
+                    })
+                };
                 let paint = now.0.as_ref().map_or(Color::WHITE, |n| n.paint);
-                let bar = now.0.as_ref().and_then(|n| n.bar.as_ref());
-                Said::moved(
-                    step,
-                    picture,
-                    paint,
-                    bar.map_or_else(Face::default, |b| b.face),
-                )
+                Said::of(moves, tile, status.clone(), paint)
             });
             next.on = said.is_some();
             next.said = said.or(next.said);
@@ -178,7 +281,7 @@ fn make(mut commands: Commands, mut making: Making) {
         .entity(made.hung.quad)
         .remove::<Panel>()
         .insert(Pickable::IGNORE);
-    let page = page(&mut commands, made, "What was moved", &SETTING);
+    let page = page(&mut commands, made, "What was moved", (PAD, 0.0));
     commands.insert_resource(TheSlate {
         made,
         page,
@@ -192,9 +295,108 @@ fn write(slate: Option<ResMut<TheSlate>>, moved: Res<Moved>, mut writing: Writin
         && let Some(said) = &moved.said
         && slate.said.as_ref() != Some(said)
     {
-        writing.write(slate.made, slate.page, said, &SETTING);
+        writing.draw(slate.made, slate.page, said.paint, |page, fonts, load| {
+            write_lines(page, (fonts, load), said);
+        });
         slate.said = Some(said.clone());
     }
+}
+
+fn write_lines(page: &mut EntityCommands, (fonts, load): (&UiFonts, &mut Load), said: &Said) {
+    let laid = Laid::of(&said.lines);
+    let words = |text: String, font: TextFont, color: Color| {
+        let one_line = TextLayout::no_wrap();
+        (Text::new(text), font, TextColor(color), one_line)
+    };
+    let column = Node {
+        flex_direction: FlexDirection::Column,
+        justify_content: JustifyContent::Center,
+        flex_grow: 1.0,
+        row_gap: px(APART),
+        ..default()
+    };
+    page.despawn_related::<Children>().with_children(|page| {
+        let whole = Node {
+            height: percent(100),
+            ..column.clone()
+        };
+        page.spawn(whole).with_children(|all| {
+            // The lines are in the middle of the room over the foot.
+            all.spawn(column).with_children(|lines| {
+                for line in &said.lines {
+                    let row = Node {
+                        height: px(laid.tall),
+                        column_gap: px(BETWEEN),
+                        align_items: AlignItems::Center,
+                        flex_shrink: 0.0,
+                        ..default()
+                    };
+                    lines.spawn(row).with_children(|row| {
+                        let look = (&said.look, said.paint);
+                        draw_piece(row, (fonts, &mut *load), look, (&line.tile, laid.scale));
+                        // As wide on every line: the words begin under one another.
+                        if laid.counts > 0.0 {
+                            row.spawn((
+                                words(line.counted(), fonts.semibold(COUNT), GOLD),
+                                Node {
+                                    width: px(laid.counts),
+                                    flex_shrink: 0.0,
+                                    ..default()
+                                },
+                            ));
+                        }
+                        row.spawn(words(line.way.clone(), fonts.regular(laid.words), BONE));
+                    });
+                }
+            });
+            all.spawn(Node {
+                height: px(FOOT),
+                column_gap: px(APART),
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::End,
+                flex_shrink: 0.0,
+                ..default()
+            })
+            .with_children(|foot| write_foot(foot, (fonts, load), said, words));
+        });
+    });
+}
+
+/// How many lines are not shown, and in the corner what the moves have cost.
+fn write_foot<W: Bundle>(
+    foot: &mut ChildSpawnerCommands,
+    (fonts, load): (&UiFonts, &mut Load),
+    said: &Said,
+    words: impl Fn(String, TextFont, Color) -> W,
+) {
+    if said.before > 0 {
+        let before = format!("{} more before these", said.before);
+        let node = Node {
+            flex_grow: 1.0,
+            ..default()
+        };
+        foot.spawn(node)
+            .with_child(words(before, fonts.regular(NOTE), BONE));
+    }
+    let Some(spent) = &said.spent else {
+        return;
+    };
+    let value = said.look.value(&spent.counter);
+    match value.and_then(|v| v.icon.as_deref()) {
+        Some(file) => {
+            let node = Node {
+                width: px(FOOT),
+                height: px(FOOT),
+                ..default()
+            };
+            foot.spawn((ImageNode::new(load(file)), node));
+        }
+        // A look with no picture of it: what the game calls it.
+        None => {
+            foot.spawn(words(spent.label.clone(), fonts.regular(NOTE), BONE));
+        }
+    }
+    foot.spawn(words(spent.count.to_string(), fonts.semibold(TOTAL), GOLD));
 }
 
 /// Stands the slate past the board, facing the eyes, and shows it or hides it.
@@ -260,10 +462,80 @@ mod tests {
             // Its face is towards them.
             let to = (eyes - at.translation).normalize();
             assert!((at.rotation * Vec3::Z).dot(to) > 0.95);
-            // Its smallest words are larger to them than a finger's nail at arm's length.
-            let words = SETTING.smallest * SHAPE.metres / eyes.distance(at.translation);
+            // The words of a long way are larger to them than a finger's nail at arm's length.
+            let words =
+                Laid::of(&[line(12, 44)]).words * SHAPE.metres / eyes.distance(at.translation);
             assert!(words.to_degrees() > 0.9, "{}", words.to_degrees());
         }
+    }
+
+    fn bare(name: &str) -> Tile {
+        Tile {
+            to: None,
+            name: name.into(),
+            portrait: None,
+            cost: Some("1".into()),
+            strength: Some("0".into()),
+            pips: None,
+        }
+    }
+
+    /// A line of so many figures, with words of so many characters.
+    fn line(count: usize, characters: usize) -> Line {
+        Line {
+            tile: bare("ox"),
+            count,
+            way: "m".repeat(characters),
+        }
+    }
+
+    #[test]
+    fn whatever_there_is_of_them_each_line_is_one_line_of_the_face() {
+        for n in 1..=MOST {
+            for (count, characters) in [(1, 9), (1, 43), (3, 43), (12, 50), (2, 90)] {
+                let mut lines = vec![line(1, 7); n];
+                lines[0] = line(count, characters);
+                let laid = Laid::of(&lines);
+                let all = (laid.tall + APART) * n as f32 + FOOT + 2.0 * PAD;
+                assert!(all <= SHAPE.pixels.y as f32 + 0.01, "{n}: {all}");
+                assert_eq!(laid.counts > 0.0, count > 1);
+                let mut wide = PIECE.x * laid.scale + BETWEEN + 2.0 * PAD;
+                if count > 1 {
+                    wide += laid.counts + BETWEEN;
+                }
+                wide += characters as f32 * CHARACTER * laid.words;
+                assert!(wide <= SHAPE.pixels.x as f32 + 0.01, "{n}: {wide}");
+                assert!(laid.words * LINE <= laid.tall + 0.01);
+            }
+        }
+    }
+
+    #[test]
+    fn figures_that_went_the_same_way_are_one_line_and_the_last_of_many_lines_are_shown() {
+        let went = |count: usize, to: &str| Went {
+            count,
+            piece: "ox".into(),
+            color: None,
+            label: "Plough Ox".into(),
+            from: "Low Meadow".into(),
+            to: to.into(),
+        };
+        let said = |went: Vec<Went>| {
+            let moves = Moves { went, spent: None };
+            let tile = |went: &Went| bare(&went.label);
+            Said::of(moves, tile, StatusLook::default(), Color::WHITE)
+        };
+        let few = said(vec![went(3, "Mill Pond"), went(1, "c3")]);
+        let lines: Vec<(String, &str)> = (few.lines.iter())
+            .map(|l| (l.counted(), l.way.as_str()))
+            .collect();
+        let three = ("\u{d7}3".to_string(), "Low Meadow \u{2192} Mill Pond");
+        let one = (String::new(), "Low Meadow \u{2192} c3");
+        assert_eq!((lines, few.before), (vec![three, one], 0));
+        let names: Vec<String> = (0..MOST + 2).map(|n| format!("field {n}")).collect();
+        let many = said(names.iter().map(|n| went(1, n)).collect());
+        assert_eq!((many.lines.len(), many.before), (MOST, 2));
+        assert!(many.lines[0].way.ends_with("field 2"));
     }
 
     #[test]
@@ -337,32 +609,25 @@ mod tests {
             all.sort();
             all
         };
-        assert_eq!(
-            said(&mut app),
-            [
-                "From: Low Meadow\nTo: Mill Pond",
-                "Grain spent so far: 1",
-                "Plough Ox"
-            ]
-        );
+        // Its kind is on its tile, and there is no heading over it.
+        let ox = "Low Meadow \u{2192} Mill Pond";
+        assert_eq!(said(&mut app), ["1", "Grain", ox, "Plough Ox"]);
         let at = app.world().get::<Transform>(slate.node).unwrap();
         assert!(at.translation.z < -0.3, "past the far edge: {at:?}");
 
-        // It stays, also while the server is asked about the next one, then tells of that.
+        // It stays, also while the server is asked about the next one, then tells of that too.
         run(&mut app, 100);
         assert!(seen(&app));
         let mut watch = app.world_mut().resource_mut::<WatchStatus>();
         made::make(watch.turn.as_mut().unwrap(), 1);
         put_down(&mut app, Some("c3"));
         run(&mut app, 5);
-        assert!(seen(&app) && said(&mut app).contains(&"Plough Ox".to_string()));
+        assert!(seen(&app) && said(&mut app).contains(&ox.to_string()));
         answered(&mut app, 6);
         run(&mut app, 5);
-        let last = said(&mut app);
-        assert!(
-            last.contains(&"Grain spent so far: 3".to_string()),
-            "{last:?}"
-        );
+        let hen = "Mill Pond \u{2192} c3";
+        let both = ["3", "Grain", ox, hen, "Plough Ox", "hen"];
+        assert_eq!(said(&mut app), both);
 
         // Out of the way of a banner, and back after it.
         app.world_mut().resource_mut::<BannerShowing>().0 = true;
@@ -384,7 +649,7 @@ mod tests {
             run(app, 5);
         };
         back(&mut app);
-        assert!(said(&mut app).contains(&"Grain spent so far: 1".to_string()));
+        assert!(said(&mut app).contains(&"1".to_string()));
         assert!(seen(&app));
         back(&mut app);
         assert!(!seen(&app));
