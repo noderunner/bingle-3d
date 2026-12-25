@@ -74,7 +74,7 @@ use crate::table::{Said, Table};
 use crate::words_card::{Say, Saying, Words};
 
 pub(crate) mod card;
-mod card_sheet;
+pub(crate) mod card_sheet;
 pub(crate) mod chat_page;
 pub(crate) mod history_page;
 mod tabs;
