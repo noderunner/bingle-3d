@@ -1113,14 +1113,23 @@ struct Drawn {
     things: Vec<Entity>,
 }
 
-/// Dice to be thrown on the table: where, each row's color, whose it is and its faces, when, and
-/// whether they are a battle's, with its look's pictures.
+/// Dice to be thrown on the table: where, those of each side of the middle, and whether they are a
+/// battle's, with its look's pictures.
 #[derive(Debug, Clone, PartialEq)]
 struct Cast {
     at: Vec<String>,
-    rows: Vec<(Color, u32, Vec<u8>)>,
-    when: f64,
+    rows: Vec<Vec<Die>>,
     battle: bool,
+}
+
+/// A die of a cast: its color, whose it is, what it shows, and when it is thrown. One still to be
+/// rolled (None) has its place in the row, and is not on the table.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Die {
+    paint: Color,
+    seat: u32,
+    face: u8,
+    when: Option<f64>,
 }
 
 impl Cast {
@@ -1138,26 +1147,42 @@ impl Cast {
                 })
                 .or_else(|| paint_of_nobody(appearances, table, battle, seat))
                 .unwrap_or_else(|| look::seat_paint("", seat));
-            (paint, seat, faces.clone())
+            let die = |(i, &face): (usize, &u8)| Die {
+                paint,
+                seat,
+                face,
+                when: Some(when + i as f64 * STAGGER),
+            };
+            faces.iter().enumerate().map(die).collect()
         };
         Some(Cast {
             at: vec![battle.area.clone()],
             rows: dice.iter().enumerate().map(row).collect(),
-            when: *when,
             battle: true,
         })
     }
 
-    /// The dice of the stages shown: one row, laid either side of the middle as a battle's two.
+    /// The dice of the stages shown: one row, laid either side of the middle as a battle's two. Each
+    /// stage's are in the color of whose they are, and lie where they fell as the next are thrown.
     fn staged(show: Option<&Show>, table: &Table, appearances: &Appearances) -> Option<Cast> {
-        let (_, stage) = table.staged()?.dice()?;
-        let when = show?.thrown()?;
-        let paint = appearances.seat_paint(&table.info.id, &stage.color, 0);
-        let (left, right) = stage.dice.split_at(stage.dice.len().div_ceil(2));
+        let (staged, show) = (table.staged()?, show?);
+        let (last, thrown) = staged.dice()?;
+        show.thrown(last)?;
+        let mut row = Vec::new();
+        for (i, stage) in staged.row() {
+            let paint = appearances.seat_paint(&table.info.id, &stage.color, 0);
+            let since = (i <= last).then(|| show.thrown(i).unwrap_or(f64::NEG_INFINITY));
+            row.extend(stage.dice.iter().enumerate().map(|(n, &face)| Die {
+                paint,
+                seat: 0,
+                face,
+                when: since.map(|at| at + n as f64 * STAGGER),
+            }));
+        }
+        let right = row.split_off(row.len().div_ceil(2));
         Some(Cast {
-            at: stage.at.clone(),
-            rows: [left, right].map(|half| (paint, 0, half.to_vec())).into(),
-            when,
+            at: thrown.at.clone(),
+            rows: vec![row, right],
             battle: false,
         })
     }
@@ -1372,7 +1397,7 @@ fn dice(
     // On the highest of the places they are thrown for, where a picture's areas stand higher or lower.
     let high = cast.at.iter().map(|id| heights.of(id)).fold(0.0, f32::max);
     let rest_y = footing.surface + high + side_len / 2.0;
-    let counts: Vec<usize> = cast.rows.iter().map(|(.., faces)| faces.len()).collect();
+    let counts: Vec<usize> = cast.rows.iter().map(Vec::len).collect();
     // Ahead of what stands there: most of the way to the edge of the room a picture board's
     // area has round where its pieces stand, or most of a pitch on any other board.
     let room = game_look
@@ -1423,18 +1448,31 @@ fn dice(
     };
     let sides_dark = sides(true);
     let sides_light = sides(false);
-    for (s, ((paint, seat, faces), spots)) in cast.rows.iter().zip(&rows).enumerate() {
-        let mut body = look::die().build(&server);
-        body.base_color = *paint;
-        let body = materials.add(body);
-        let dark = paint.luminance() > 0.35;
-        let pips = if dark {
-            pips_dark.clone()
-        } else {
-            pips_light.clone()
-        };
-        let pictures = if dark { &sides_dark } else { &sides_light };
-        for (i, (&face, &to)) in faces.iter().zip(spots).enumerate() {
+    let mut bodies: Vec<(Color, Handle<StandardMaterial>)> = Vec::new();
+    for (s, (dice, spots)) in cast.rows.iter().zip(&rows).enumerate() {
+        for (i, (die, &to)) in dice.iter().zip(spots).enumerate() {
+            let &Die {
+                paint,
+                seat,
+                face,
+                when: Some(start),
+            } = die
+            else {
+                continue;
+            };
+            let body = match bodies.iter().find(|(of, _)| *of == paint) {
+                Some((_, body)) => body.clone(),
+                None => {
+                    let mut body = look::die().build(&server);
+                    body.base_color = paint;
+                    let body = materials.add(body);
+                    bodies.push((paint, body.clone()));
+                    body
+                }
+            };
+            let dark = paint.luminance() > 0.35;
+            let pips = if dark { &pips_dark } else { &pips_light };
+            let pictures = if dark { &sides_dark } else { &sides_light };
             let seed = (s as u32) * 31 + i as u32 + face as u32 * 7;
             let to = to.extend(rest_y).xzy();
             let out = if s == 0 { -1.0 } else { 1.0 };
@@ -1443,18 +1481,11 @@ fn dice(
                 Quat::from_rotation_y((scatter(seed) - 0.5) * 0.9) * props::die_showing(face);
             let axis = Vec3::new(scatter(seed + 1) - 0.5, 0.3, scatter(seed + 2) - 0.5)
                 .normalize_or(Vec3::X);
-            // A stage's two halves are one row: thrown from its left on.
-            let nth = if cast.battle || s == 0 {
-                i
-            } else {
-                i + counts[0]
-            };
-            let start = cast.when + nth as f64 * STAGGER;
             let whole = props::spawn(
                 &mut commands,
                 &server,
                 model,
-                &[("body", body.clone()), ("pips", pips.clone())],
+                &[("body", body), ("pips", pips.clone())],
                 Transform::from_translation(to)
                     .with_rotation(lies)
                     .with_scale(Vec3::splat(scale)),
