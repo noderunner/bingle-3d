@@ -1399,7 +1399,19 @@ struct Marks<'a> {
     view: &'a serde_json::Value,
     /// The view of the move being built, by the positions read from it in place of `view`
     /// (`Marks::during`).
-    stayed: BTreeMap<String, &'a serde_json::Value>,
+    previewed: BTreeMap<String, &'a serde_json::Value>,
+}
+
+/// Where `made` puts a piece down that was not on the board: more of its kind stand there in the
+/// server's preview `after` than did `before`. None for one that moves a piece, or that puts there
+/// something else than a piece (a building, which is a badge).
+fn puts_down<'a>(made: &'a LegalSelection, before: &Position, after: &Position) -> Option<&'a str> {
+    let (kind, cell) = (made.piece.as_deref()?, made.to.as_deref()?);
+    let there = |p: &Position| {
+        let stack = p.cells.get(cell).map_or(&[][..], Vec::as_slice);
+        stack.iter().filter(|p| p.piece == kind).count()
+    };
+    (made.from.is_none() && there(after) > there(before)).then_some(cell)
 }
 
 impl<'a> Marks<'a> {
@@ -1408,37 +1420,37 @@ impl<'a> Marks<'a> {
             tints: position.tints(),
             badges: position.badges(),
             view: &position.ext["view"],
-            stayed: BTreeMap::new(),
+            previewed: BTreeMap::new(),
         }
     }
 
     /// The marks while the move being built (`turn`) goes on: the position's own, but where a
-    /// selection made is done with a piece where it stands (`LegalSelection::stays`: it goes onto
-    /// a post there, or steps off it), those the server's preview has there. The piece is then
-    /// seen on the post, or off it, at once.
+    /// selection made moves a piece from or to, puts one down, or is done with one where it
+    /// stands (`LegalSelection::stays`: it goes onto a post there, or steps off it), those the
+    /// server's preview has there. A piece that takes a post by arriving at it is then seen on
+    /// it at once, and a post it left is seen without it.
     fn during(position: &'a Position, turn: Option<&'a Turn>) -> Self {
         let mut marks = Self::of(position);
         let Some((after, made)) = turn.and_then(Turn::preview_of) else {
             return marks;
         };
         let badges = after.badges();
-        for cell in made
-            .iter()
-            .filter(|s| s.stays())
-            .filter_map(|s| s.to.as_deref())
-        {
+        let moved = moves_of(made).into_iter().flat_map(|m| [m.from, m.to]);
+        let stays = (made.iter().filter(|s| s.stays())).filter_map(|s| s.to.as_deref());
+        let put = made.iter().filter_map(|s| puts_down(s, position, after));
+        for cell in moved.chain(stays).chain(put) {
             match badges.get(cell) {
                 Some(on) => marks.badges.insert(cell.to_string(), on.clone()),
                 None => marks.badges.remove(cell),
             };
-            marks.stayed.insert(cell.to_string(), &after.ext["view"]);
+            marks.previewed.insert(cell.to_string(), &after.ext["view"]);
         }
         marks
     }
 
     /// The kind of piece the view names for `cell` in its map `kinds`.
     fn kind_at(&self, kinds: &str, cell: &str) -> Option<&'a str> {
-        let view: &'a serde_json::Value = self.stayed.get(cell).copied().unwrap_or(self.view);
+        let view: &'a serde_json::Value = self.previewed.get(cell).copied().unwrap_or(self.view);
         view[kinds][cell].as_str()
     }
 }
@@ -2235,6 +2247,16 @@ impl Kit {
         let (id, color) = (&stack.get(place)?.piece, &stack.get(place)?.color);
         let scale = self.crowd_scale(crowd, marks, cells, None);
         let stood = self.crowded(crowd, marks, (cell, stack), scale);
+        // On the piece of a badge that carries it, which it takes by coming.
+        let on = stood.badges.iter().position(|(_, on)| *on == Some(place));
+        if let Some(i) = on {
+            let (_, badge) = *self.badges_at(marks, cell).get(i)?;
+            let aside = stood.badges[i].0;
+            let at = centre + Vec3::new(aside.x, 0.0, aside.y);
+            let under = self.floor(marks, cell) + self.piece(badge).rests * scale;
+            let by = one_of_crowd(cell, &stack[place], 0);
+            return Some(self.stood(id, color, at, (&by, 0), under, scale));
+        }
         let i = stood.groups.iter().position(|g| g.last == place)?;
         let piece = &stood.groups[i].piece;
         let nth = stood.groups[..i]
@@ -2915,7 +2937,10 @@ fn sync_board(
     let gone: Vec<(Entity, &PieceAt)> = shown
         .iter()
         .filter(|(_, at)| {
-            !at_once && !wanted.contains(at) && stays_in_crowd(kit, at, &wanted).is_none()
+            !at_once
+                && !wanted.contains(at)
+                && stays_in_crowd(kit, at, &wanted).is_none()
+                && steps_in_crowd(kit, at, &wanted, &shown).is_none()
         })
         .copied()
         .collect();
@@ -3119,7 +3144,10 @@ fn place_pieces(
         // One of a crowd that stands elsewhere in it now, another size, or for another count
         // (one joined or left its position): the same model, which goes where it now stands
         // by itself (`hand::carry`, to its `Rest`) with its new number over it.
-        if let Some(now) = stays_in_crowd(kit, at, wanted)
+        // Or that steps onto a badge's piece there, or off it.
+        let now = stays_in_crowd(kit, at, wanted)
+            .or_else(|| steps_in_crowd(kit, at, wanted, shown).filter(|now| !turned.contains(now)));
+        if let Some(now) = now
             && let Some(centre) = layout.centres.get(&now.cell)
         {
             stand_elsewhere(commands, kit, (*entity, now), *centre, animate.is_some());
@@ -3967,6 +3995,21 @@ fn stays_in_crowd<'a>(kit: &Kit, was: &PieceAt, wanted: &'a [PieceAt]) -> Option
     wanted.iter().find(|now| now.same_of_crowd(was))
 }
 
+/// Where one of a crowd (`was`) that is no longer where it stood goes, if it steps onto a badge's
+/// piece of its position, or off it: one like it is `wanted` there that none of those `shown` is.
+fn steps_in_crowd<'a>(
+    kit: &Kit,
+    was: &PieceAt,
+    wanted: &'a [PieceAt],
+    shown: &[(Entity, &PieceAt)],
+) -> Option<&'a PieceAt> {
+    kit.crowd.as_ref()?;
+    wanted.iter().find(|now| {
+        (now.cell == was.cell && now.piece == was.piece && now.on_badge != was.on_badge)
+            && !shown.iter().any(|(_, s)| now.same_of_crowd(s))
+    })
+}
+
 /// How far under the surface a piece passing by portal goes past its own height, so its top is
 /// well under.
 const PASSAGE_CLEAR: f32 = 0.001;
@@ -4271,10 +4314,11 @@ fn wanted_pieces(
                 )
             };
             let small = (stood.scale * 1e4_f32).round() as u32;
+            let new = stack.len().saturating_sub(new_at(cell));
             // One that stands on a badge's piece: in its middle, on what it rests things at,
             // which is as much lower as the crowd is smaller.
             for ((_, badge), (at, place)) in kit.badges_at(&marks, cell).into_iter().zip(&on) {
-                if let Some(place) = *place {
+                if let Some(place) = place.filter(|p| *p < new) {
                     let rests = kit.piece(badge).rests * stood.scale;
                     out.push(PieceAt {
                         aside: micro(*at),
@@ -4289,7 +4333,6 @@ fn wanted_pieces(
                 .enumerate()
                 .map(|(i, g)| groups[..i].iter().filter(|o| o.piece == g.piece).count() as u32)
                 .collect();
-            let new = stack.len().saturating_sub(new_at(cell));
             for ((group, at), nth) in groups.into_iter().zip(&stood.at).zip(nths) {
                 if group.last >= new {
                     continue;
@@ -23469,6 +23512,168 @@ piece = "well"
             app.update();
             app.update();
             assert_eq!(shown(&mut app), standing);
+        }
+
+        /// What stands at some positions: each piece's kind and color.
+        type Standing<'a> = &'a [(&'a str, &'a [(&'a str, &'a str)])];
+
+        /// The made-up game with White to move, who has made the selection `made` by its gestures: what
+        /// stands where and the view as they are, and as the server's preview of the move has them.
+        fn building(
+            (cells, view): (Standing, serde_json::Value),
+            made: crate::net::api::LegalSelection,
+            (after, after_view): (Standing, serde_json::Value),
+        ) -> App {
+            use crate::net::api::Selections;
+            use crate::play::Turn;
+
+            let mut app = with_badge_look("gather = \"crowd\"");
+            let mut table = grid_table("t-badges", cells);
+            white_is_yours(&mut table);
+            table.state.state.ext = serde_json::json!({ "view": view });
+            let mut then = grid_table("t-badges", after).state.state;
+            then.ext = serde_json::json!({ "view": after_view });
+            let mut turn = Turn::new(table.state.move_seq);
+            app.world_mut().resource_mut::<WatchStatus>().table = Some(table);
+            app.update();
+            let mut answer = Selections {
+                seat: 1,
+                ply: 3,
+                made: vec![],
+                options: vec![made.clone()],
+                complete: false,
+                may_end: false,
+                state: None,
+            };
+            turn.answered(answer.clone());
+            for g in &made.gestures {
+                turn.gesture(g);
+            }
+            assert_eq!(turn.made_notations(), std::slice::from_ref(&made.notation));
+            // As it is before the server has answered: beside the tower, which is as it was.
+            app.world_mut().resource_mut::<WatchStatus>().turn = Some(turn);
+            app.update();
+            let mut watch = app.world_mut().resource_mut::<WatchStatus>();
+            let turn = watch.turn.as_mut().unwrap();
+            answer.made = vec![made.notation];
+            answer.options = vec![];
+            answer.complete = true;
+            answer.state = Some(then);
+            turn.answered(answer);
+            app.update();
+            app.update();
+            app
+        }
+
+        #[test]
+        fn a_piece_that_takes_a_tower_by_arriving_there_is_seen_on_it_as_the_move_is_built() {
+            use crate::net::api::{Gesture, LegalSelection};
+
+            let piece = Gesture {
+                kind: "piece".into(),
+                value: "pawn".into(),
+            };
+            let made = LegalSelection {
+                notation: "go a1 b2".into(),
+                action: "go".into(),
+                piece: Some("pawn".into()),
+                from: Some("a1".into()),
+                to: Some("b2".into()),
+                gestures: vec![Gesture::pos("a1"), piece, Gesture::pos("b2")],
+                ..Default::default()
+            };
+            // The pawn that keeps the tower at a1 leaves it, another beside it, for the one at b2
+            // that nobody keeps, where a king stands.
+            let mut app = building(
+                (
+                    &[
+                        ("a1", &[("pawn", "white"), ("pawn", "white")]),
+                        ("b2", &[("king", "white")]),
+                    ],
+                    serde_json::json!({
+                        "badges": {"a1": ["tower-red"], "b2": ["tower-blue"]},
+                        "keepers": {"a1": "pawn"},
+                    }),
+                ),
+                made,
+                (
+                    &[
+                        ("a1", &[("pawn", "white")]),
+                        ("b2", &[("king", "white"), ("pawn", "white")]),
+                    ],
+                    serde_json::json!({
+                        "badges": {"a1": ["tower-blue"], "b2": ["tower-red"]},
+                        "keepers": {"b2": "pawn"},
+                    }),
+                ),
+            );
+            let towers: Vec<(String, String)> = badges_drawn(&mut app)
+                .into_iter()
+                .map(|t| (t.0, t.1))
+                .collect();
+            let said = |cell: &str, key: &str| (cell.to_string(), key.to_string());
+            assert_eq!(towers, [said("a1", "tower-blue"), said("b2", "tower-red")]);
+            let on = |app: &mut App, cell: &str| -> Vec<(String, bool)> {
+                stood_at(app, cell)
+                    .iter()
+                    .map(|s| (s.piece.1.clone(), s.on_badge))
+                    .collect()
+            };
+            assert_eq!(on(&mut app, "a1"), [("pawn".to_string(), false)]);
+            let there = on(&mut app, "b2");
+            assert_eq!(there.len(), 2);
+            assert!(there.contains(&("king".to_string(), false)));
+            assert!(there.contains(&("pawn".to_string(), true)), "{there:?}");
+            // See-through, as what arrives is until the move is played.
+            let mut faint = app.world_mut().query_filtered::<&PieceAt, With<Arriving>>();
+            let faint: Vec<bool> = faint.iter(app.world()).map(|at| at.on_badge).collect();
+            assert_eq!(faint, [true]);
+
+            // Taken back, each stands as it did.
+            app.world_mut().resource_mut::<WatchStatus>().turn = None;
+            app.update();
+            app.update();
+            let mut back = on(&mut app, "a1");
+            back.sort();
+            let pawn = |on| ("pawn".to_string(), on);
+            assert_eq!(back, [pawn(false), pawn(true)]);
+            assert_eq!(on(&mut app, "b2"), [("king".to_string(), false)]);
+        }
+
+        #[test]
+        fn a_piece_put_down_where_it_takes_a_tower_is_shown_on_it() {
+            use crate::net::api::{Gesture, LegalSelection};
+
+            let made = LegalSelection {
+                notation: "hire b2".into(),
+                action: "hire".into(),
+                piece: Some("pawn".into()),
+                to: Some("b2".into()),
+                gestures: vec![Gesture::pos("b2")],
+                ..Default::default()
+            };
+            let mut app = building(
+                (
+                    &[("b2", &[("king", "white")])],
+                    serde_json::json!({"badges": {"b2": ["tower-blue"]}, "keepers": {}}),
+                ),
+                made,
+                (
+                    &[("b2", &[("king", "white"), ("pawn", "white")])],
+                    serde_json::json!({"badges": {"b2": ["tower-red"]}, "keepers": {"b2": "pawn"}}),
+                ),
+            );
+            let towers = badges_drawn(&mut app);
+            assert_eq!(towers.len(), 1);
+            assert_eq!(towers[0].1, "tower-red");
+            // The king alone is drawn as the position's own; the pawn is see-through, over the middle
+            // of the tower.
+            assert_eq!(stood_at(&mut app, "b2").len(), 1);
+            let mut ghosts = app.world_mut().query_filtered::<&Transform, With<Ghost>>();
+            let ghosts: Vec<Transform> = ghosts.iter(app.world()).copied().collect();
+            assert_eq!(ghosts.len(), 1);
+            let aside = ghosts[0].translation.xz() - towers[0].3.translation.xz();
+            assert!(aside.length() < 1e-5, "{aside:?}");
         }
 
         #[test]

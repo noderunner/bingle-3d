@@ -1109,7 +1109,8 @@ A game's own rules and its players' words keep their terms.
   from elsewhere; nothing at all for an action the look says is `unseen` (`[action_panel]`, format
   78). A piece that goes onto a badge's piece where it stands, or steps off it
   (`LegalSelection::stays`), is drawn so at once, solid, by the preview's badges
-  (`Marks::during`). **Anything in hand is lifted
+  (`Marks::during`); and one that takes a badge's piece by coming to its position, moved or put
+  there, is drawn on it, as see-through as it is anywhere until the move is sent. **Anything in hand is lifted
   over where it came from and bobs there, and the pointer stays as it is; a click never puts
   anything under the pointer** (plan, 2026-11-27): what a move aims (Amazons' arrow) is only
   shown see-through where it would land. `src/hand.rs` moves them every frame (a piece held
