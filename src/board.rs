@@ -844,11 +844,13 @@ impl CellShape {
 }
 
 /// What the scene shows, so the board is built again only when the game changes, or the seat
-/// that sits in front of it (`seating.rs`).
+/// that sits in front of it (`seating.rs`), or the layout of its areas the player asks for.
 #[derive(Component, Default)]
 pub struct BoardRoot {
     room_code: String,
     front: usize,
+    /// Whether its areas lie as the look's other layout has them (`other_layout.rs`).
+    other: bool,
 }
 
 impl BoardRoot {
@@ -2753,10 +2755,12 @@ fn sync_board(
         commands.insert_resource(BoardStand::default());
         return;
     }
-    let front = Seating::of(table, drawing.appearances.for_game(&table.info.id)).front;
-    let current = roots
-        .iter()
-        .find(|(_, shown, _)| shown.room_code == table.room_code && shown.front == front);
+    let look = drawing.appearances.for_game(&table.info.id);
+    let front = Seating::of(table, look).front;
+    let other = look.is_some_and(|l| l.board.other_laid);
+    let current = roots.iter().find(|(_, shown, _)| {
+        shown.room_code == table.room_code && shown.front == front && shown.other == other
+    });
     let Some((root, _, kit)) = current else {
         for (old, ..) in &roots {
             commands.entity(old).despawn();
@@ -4892,6 +4896,7 @@ fn join_areas(
             ends: [end(0), end(1)],
             mouth: links.mouth * scale,
             neck: links.neck * scale,
+            highest: links.highest.unwrap_or(crate::wormholes::HIGHEST),
             colors: links.colors.map(|[r, g, b]| Color::srgb(r, g, b)),
         };
         // On a map drawn larger its mouths lie on their areas, which are no higher for it.
@@ -4940,6 +4945,7 @@ fn build_board(
             BoardRoot {
                 room_code: table.room_code.clone(),
                 front: seating.front,
+                other: tools.look.is_some_and(|l| l.board.other_laid),
             },
             Transform::default(),
             Visibility::default(),
@@ -14860,6 +14866,55 @@ wood = "contrast"
             map.update();
             map.update();
             assert_eq!(wait(&mut map), 1.0);
+        }
+
+        /// The areas laid otherwise, as the player asks (`other_layout.rs`): the board is built again, its
+        /// pieces where their areas are now, and again as it was once that is taken back.
+        #[test]
+        fn a_map_is_built_again_as_its_areas_are_laid_otherwise() {
+            let mut map = app();
+            let square = |id: &str, x: f32| {
+                let (left, right) = (x - 1.0, x + 1.0);
+                format!(
+                    "[board.other.areas.at.{id}]\nstand = [{x}, 4]\n\
+                     outline = [[[{left}, 3], [{right}, 3], [{right}, 5], [{left}, 5]]]\n"
+                )
+            };
+            let text = format!(
+                "{}\n[board.other]\nlabel = \"Hook First\"\n[board.other.areas]\npicture = \"map\"\n\
+                 size = [0.8, 0.8]\ncanvas = [8, 8]\n{}{}{}",
+                areas::MADE_UP,
+                square("hook", 3.0),
+                square("isles", 5.0),
+                square("nowhere", 7.0)
+            );
+            let look = Appearance::parse(&text).unwrap();
+            assert!(look.problems().is_empty(), "{:?}", look.problems());
+            map.insert_resource(Appearances(vec![look]));
+            map.world_mut().resource_mut::<WatchStatus>().table = Some(map_table(
+                &["hook", "isles"],
+                &[("hook", &[("stone", "black")])],
+            ));
+            map.update();
+            let stands = |app: &mut App, other: bool| {
+                app.world_mut().resource_mut::<Appearances>().0[0]
+                    .board
+                    .other_laid = other;
+                app.world_mut().resource_mut::<WatchStatus>().set_changed();
+                app.update();
+                app.update();
+                let mut roots = app.world_mut().query::<&BoardRoot>();
+                assert_eq!(roots.iter(app.world()).count(), 1);
+                let mut pieces = app.world_mut().query::<(&PieceAt, &Transform)>();
+                let at: Vec<Vec2> = (pieces.iter(app.world()))
+                    .map(|(_, t)| t.translation.xz())
+                    .collect();
+                let [at] = at[..] else { panic!("{at:?}") };
+                at
+            };
+            assert!(stands(&mut map, false).distance(on_map(1.0, 1.0)) < 1e-4);
+            assert!(stands(&mut map, true).distance(on_map(3.0, 4.0)) < 1e-4);
+            assert!(stands(&mut map, false).distance(on_map(1.0, 1.0)) < 1e-4);
         }
 
         /// A map whose every position has an area zooms in its hollow (`map_zoom.rs`): the slab and all

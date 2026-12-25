@@ -865,7 +865,8 @@ A game's own rules and its players' words keep their terms.
   higher than the picture (`[board.areas.relief]`, format 86, `relief.rs`: by how much, and what their
   sides are made of), with a material seen between them in place of the picture where all of them do
   (`[board.areas] under`, format 88), and wormholes between those that touch though they lie apart
-  (`[board.areas.links]`, format 88, `wormholes.rs`); and the pieces at one
+  (`[board.areas.links]`, format 88, `wormholes.rs`), and the same areas laid otherwise for a player who
+  asks (`[board.other]`, format 89, `other_layout.rs`); and the pieces at one
   position side by side in place of a stack (`[board] gather = "crowd"`, `crowd_least`, format 8;
   `BoardLook::crowd`, `crowd.rs`); and a board of words before each seat (`[seat_boards]`,
   format 9; `seat_boards.rs`); and a status board of the seats (`[status]`, format 46;
@@ -1431,10 +1432,18 @@ A game's own rules and its players' words keep their terms.
   headset. No light and no shadow falls on it. It is for a picture board's `under`: a sheet over the
   picture and its layers (`Under the areas`, never picked), so every area of such a board must have a
   height. The picture stays under it, for what is cut out of that (the blocks, a breach).
+- `src/other_layout.rs`: another arrangement of a picture board's areas (`[board.other]`, format 89: a label,
+  and all that `[board.areas]` says over again, with a picture of its own; plan, decision 45). *Game Options*
+  has a row of that label while the game watched has one, off until asked for, and `config.toml` keeps the
+  labels asked for (`other_layouts`). `lay` says to each look which of the two it lays
+  (`BoardLook::other_laid`, no key of the file's), before `board::Laid`, and the board is built again
+  (`BoardRoot::other`). **What reads a board's areas asks `BoardLook::areas()`, never the field**: that is
+  the printed one whatever the player chose. No game is named here: the label is the look's.
 - `src/wormholes.rs`: wormholes between areas that touch though they lie apart (`[board.areas.links]`,
   format 88), as at the two edges of a map that goes round: a throat of light bent over from the one to
   the other (`Wormhole::mesh`), a mouth on each area's own top, light streaming both ways through it
-  (`src/wormholes/wormhole.wesl`). `board::join_areas` makes one for each link whose areas the game has.
+  (`src/wormholes/wormhole.wesl`). It rises no higher than `HIGHEST`, or than the look says (`highest`,
+  format 89), for one that goes from side to side of the map. `board::join_areas` makes one for each link whose areas the game has.
   It closes while the view marks one of them burnt away (`[board.areas.pit]`'s badge), its light stands
   still with the pieces (`Graphics::still_pieces`), and it is never picked. **In both shaders a cell's
   own number is made of whole numbers** (`hash`): one made of fractions comes out a little other from

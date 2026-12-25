@@ -4727,3 +4727,19 @@ Proposed 2026-12-20, for the maintainer to settle (issue #132, and a build after
     its card shows the seats' emblems left to right in the order the view gives it, first to last, in
     place of words that say which way round, since which way that is depends on where one sits.
     No new format: both read what a look and its codex say already.
+45. **A map may have another layout, which the player may lay in its place** (`other_layout.rs`,
+    2026-12-25). A map that goes round prints the areas at its edges twice, whole at the one and cut in two at
+    the other, and one had to know the two for one. A look may now lay the same areas otherwise
+    (`[board.other]`, look format 89), each once and as large as there is room for, and *Game Options* has a
+    row for it by the name the look gives it, off until asked for and kept by that name, so it holds for every
+    game with a layout of that name.
+    **It is a whole second `[board.areas]`**, its picture, layers, heights and wormholes with it, and not a
+    list of what differs: an area that is wider has its name, its marks and its standing place elsewhere, so
+    little would be left to share. **The same areas, by the same ids**: a look whose other layout lacks one is
+    refused, as pieces there would have nowhere to stand.
+    **It is the look that is told, not each that reads it**: `BoardLook::areas` gives the one that is laid, so
+    battles, sounds, the hand and the camera follow without knowing of it. The board is built again when it is
+    changed, in the middle of a game too, and a kept picture of the game is another's.
+    **What joins the two sides is a wormhole over all the map**, so a look may say how high they rise
+    (`highest`): over the pieces beside it, which is enough between neighbors, it would go through whatever
+    stands in the middle.

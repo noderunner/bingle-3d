@@ -393,7 +393,7 @@ fn files_of<'a>(watch: &WatchStatus, appearances: &'a Appearances) -> Vec<&'a st
         .into_iter()
         .flat_map(|l| l.pieces.values())
         .filter_map(|p| p.abyss.as_ref());
-    let areas = look.and_then(|l| l.board.areas.as_ref());
+    let areas = look.and_then(|l| l.board.areas());
     let ice = areas.and_then(|a| a.ice.as_ref());
     let pit = areas.and_then(|a| a.pit.as_ref());
     Cue::ALL

@@ -94,6 +94,7 @@ mod move_tiles;
 mod moves;
 mod net;
 mod new_game;
+mod other_layout;
 mod outline;
 mod pace;
 #[cfg(test)]
@@ -433,6 +434,7 @@ fn main() -> AppExit {
                 (
                     follow::FollowPlugin,
                     awakening::AwakeningPlugin,
+                    other_layout::OtherLayoutPlugin,
                     clearing::ClearingPlugin,
                 ),
             ),

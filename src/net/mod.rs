@@ -177,6 +177,9 @@ impl Plugin for NetPlugin {
             .insert_resource(crate::banners::Kept(store.config.banners))
             .insert_resource(crate::follow::Kept(store.config.camera_follows))
             .insert_resource(crate::awakening::Kept(store.config.atmospheric_awakening))
+            .insert_resource(crate::other_layout::Kept(
+                store.config.other_layouts.clone(),
+            ))
             .insert_resource(crate::banners::ConfirmTurns(
                 store.config.confirm_turns.unwrap_or(false),
             ))
@@ -402,6 +405,8 @@ pub enum Request {
     RememberCameraFollows(bool),
     /// Whether a stage is set for a piece that awakens (`awakening.rs`).
     RememberAtmosphericAwakening(bool),
+    /// The other layouts of a board's areas asked for, by name (`other_layout.rs`).
+    RememberOtherLayouts(Vec<String>),
     /// Whether each turn of another seat waits to be confirmed (`banners.rs`).
     RememberConfirmTurns(bool),
     /// How fast moves that arrive together are shown (`pace.rs`), kept in the config.
@@ -1350,6 +1355,10 @@ fn handle(
         }
         Request::RememberAtmosphericAwakening(on) => {
             session.remember_atmospheric_awakening(on);
+            None
+        }
+        Request::RememberOtherLayouts(on) => {
+            session.remember_other_layouts(on);
             None
         }
         Request::RememberConfirmTurns(on) => {

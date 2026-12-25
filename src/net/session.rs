@@ -387,6 +387,12 @@ impl Session {
         }
     }
 
+    pub fn remember_other_layouts(&mut self, on: Vec<String>) {
+        if let Err(e) = self.store.remember_other_layouts(on) {
+            bevy::log::warn!("could not save the config: {e}");
+        }
+    }
+
     pub fn remember_confirm_turns(&mut self, on: bool) {
         if let Err(e) = self.store.remember_confirm_turns(on) {
             bevy::log::warn!("could not save the config: {e}");

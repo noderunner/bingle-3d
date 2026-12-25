@@ -92,6 +92,10 @@ pub struct Config {
     /// map; true when there is none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub atmospheric_awakening: Option<bool>,
+    /// The other layouts of a board's areas the player has asked for, by the names their looks give
+    /// them (`other_layout.rs`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub other_layouts: Vec<String>,
     /// Whether each turn of another seat waits to be confirmed on its banner before the next is
     /// shown (`banners.rs`); false when there is none.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -350,6 +354,15 @@ impl Store {
             return Ok(());
         }
         self.config.atmospheric_awakening = Some(on);
+        self.save_config()
+    }
+
+    /// Remembers which other layouts of a board's areas the player has asked for.
+    pub fn remember_other_layouts(&mut self, on: Vec<String>) -> io::Result<()> {
+        if self.config.other_layouts == on {
+            return Ok(());
+        }
+        self.config.other_layouts = on;
         self.save_config()
     }
 
@@ -804,6 +817,22 @@ mod tests {
             (Store::load(Some(tmp.0.clone())).config).atmospheric_awakening,
             Some(false)
         );
+    }
+
+    #[test]
+    fn the_other_layouts_asked_for_are_kept_by_their_names() {
+        let tmp = TempDir::new("other-layouts");
+        let mut store = Store::load(Some(tmp.0.clone()));
+        assert!(store.config.other_layouts.is_empty());
+        store
+            .remember_other_layouts(vec!["Hook First".into()])
+            .unwrap();
+        let again = |tmp: &TempDir| Store::load(Some(tmp.0.clone())).config.other_layouts;
+        assert_eq!(again(&tmp), ["Hook First"]);
+        store.remember_other_layouts(Vec::new()).unwrap();
+        assert!(again(&tmp).is_empty());
+        let text = fs::read_to_string(tmp.0.join("config.toml")).unwrap();
+        assert!(!text.contains("other_layouts"), "{text}");
     }
 
     #[test]

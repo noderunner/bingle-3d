@@ -69,6 +69,7 @@ use crate::net::{
     Connection, LookBack, MovePace, Net, Request, Resign, ServerStatus, WatchStatus, reconnect,
     stop_watching,
 };
+use crate::other_layout::OtherLayouts;
 use crate::reactions::{self, Occasion, Reactions};
 use crate::sign_in::{Signing, TakesTyping};
 use crate::status_board::card::Reading;
@@ -248,6 +249,8 @@ pub enum MenuAction {
     CameraFollows,
     /// Whether a stage is set for a piece that awakens (`awakening.rs`).
     Atmospheric,
+    /// The other layout of the board's areas, by its name, or the first again (`other_layout.rs`).
+    OtherLayout(String),
     /// Whether each turn of another seat waits to be confirmed (`banners.rs`).
     ConfirmTurns,
     /// A reaction, by its id, asked about on an occasion or not (`reactions.rs`).
@@ -539,6 +542,7 @@ struct Options<'w> {
     layers: Option<ResMut<'w, MapLayers>>,
     follows: Option<ResMut<'w, CameraFollows>>,
     atmospheric: Option<ResMut<'w, Atmospheric>>,
+    layouts: Option<ResMut<'w, OtherLayouts>>,
     confirms: Option<ResMut<'w, ConfirmTurns>>,
     reactions: Option<ResMut<'w, Reactions>>,
     clipboard: Option<ResMut<'w, Clipboard>>,
@@ -674,6 +678,11 @@ fn on_item(
             if let Some(mut on) = options.atmospheric {
                 on.0 = !on.0;
                 net.send(Request::RememberAtmosphericAwakening(on.0));
+            }
+        }
+        MenuAction::OtherLayout(label) => {
+            if let Some(mut layouts) = options.layouts {
+                net.send(Request::RememberOtherLayouts(layouts.flip(label)));
             }
         }
         MenuAction::ConfirmTurns => {
@@ -953,6 +962,7 @@ struct OptionsShown<'w> {
     layers: Option<Res<'w, MapLayers>>,
     follows: Option<Res<'w, CameraFollows>>,
     atmospheric: Option<Res<'w, Atmospheric>>,
+    layouts: Option<Res<'w, OtherLayouts>>,
     confirms: Option<Res<'w, ConfirmTurns>>,
     reactions: Option<Res<'w, Reactions>>,
     status: Option<Res<'w, ServerStatus>>,
@@ -992,6 +1002,7 @@ impl OptionsShown<'_> {
             || changed(&self.layers)
             || changed(&self.follows)
             || changed(&self.atmospheric)
+            || changed(&self.layouts)
             || changed(&self.confirms)
             || changed(&self.reactions)
             || changed(&self.status)
@@ -1509,8 +1520,20 @@ fn game_options(list: &mut ChildSpawnerCommands, f: &UiFonts, shown: &OptionsSho
     }
     let layers = shown.layers.as_deref();
     let offered = layers.map_or(&[][..], |l| l.offered.as_slice());
-    if !offered.is_empty() {
+    let layouts = shown.layouts.as_deref();
+    let other = layouts.and_then(|l| Some((l.offered.as_deref()?, l)));
+    if !offered.is_empty() || other.is_some() {
         list.spawn(heading(f, "The map"));
+    }
+    if let Some((label, layouts)) = other {
+        let on = layouts.lays(label);
+        list.spawn(choice(
+            f,
+            &crate::other_layout::row(label, on),
+            MenuAction::OtherLayout(label.into()),
+            on,
+            item_node(),
+        ));
     }
     for label in offered {
         let on = layers.is_some_and(|l| l.shows(label));
@@ -3060,6 +3083,30 @@ pub(crate) mod tests {
         let shown = texts(&mut app);
         assert!(shown.contains(&"Names: Hidden".to_string()), "{shown:?}");
         assert!(shown.contains(&"Marks: Shown".to_string()), "{shown:?}");
+    }
+
+    /// A map with another layout has a row for it, by its name, which lays it and is kept.
+    #[test]
+    fn game_options_lay_a_maps_other_layout_and_keep_it() {
+        let (mut app, requests) = drawn();
+        app.init_resource::<OtherLayouts>();
+        press_escape(&mut app);
+        choose(&mut app, MenuAction::GameOptions);
+        app.update();
+        assert!(!texts(&mut app).contains(&"The map".to_string()));
+        app.world_mut().resource_mut::<OtherLayouts>().offered = Some("Hook First".into());
+        app.update();
+        let has = |app: &mut App, row: &str| texts(app).contains(&row.to_string());
+        assert!(has(&mut app, "The map") && has(&mut app, "Hook First: Off"));
+        requests.try_iter().count();
+        choose(&mut app, MenuAction::OtherLayout("Hook First".into()));
+        app.update();
+        assert!(has(&mut app, "Hook First: On"));
+        let asked: Vec<Request> = requests.try_iter().collect();
+        assert!(
+            matches!(&asked[..], [Request::RememberOtherLayouts(on)] if on == &["Hook First"]),
+            "{asked:?}"
+        );
     }
 
     /// *Profile* says who plays; *Friends* opens for an account, and is greyed for a guest.
