@@ -4702,3 +4702,18 @@ Proposed 2026-12-20, for the maintainer to settle (issue #132, and a build after
     with a scene of its own, or one that comes by an action by which another piece with a scene does. So one
     that rises out of a portal by the same action has the stage too, and the many small ones that come by
     another have none, which would stop the game at every turn. Another move played ends it at once.
+
+43. **What awakens has its area to itself** (`clearing.rs`, 2026-12-24). A piece awakened at its place in the
+    crowd, often at the area's edge and with others standing in its scene. Now all else in the area, pieces
+    and buildings and marks, goes down through a portal in the 1.3 s before the scene, the piece awakens in
+    the middle, and once the scene is over it goes to its own place and the rest comes up through a portal
+    round where they stand, in 1.35 s more. It is so with *Atmospheric Awakening* off as well, whose scene
+    then begins 1.3 s later than it did; not with still pieces, which have no scene.
+    **The middle is where there is room**: of the places with about the most room to the area's edge, the
+    nearest to the middle of it all, so that in an area that turns a corner it is still in it, and never on
+    a wormhole's mouth.
+    **They go down as one, as deep as the tallest**, rather than each by its own height, and are not drawn
+    once they are under, since a scene may open the ground.
+    **They are only drawn elsewhere.** Where they rest was not touched: the hand, the crowd and another
+    move all go on writing there, and each would have had to know that a piece was away.
+    The next move waits for all of it, so the longest a move may hold the next is 13.5 s, from 10.
