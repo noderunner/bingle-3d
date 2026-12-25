@@ -219,7 +219,8 @@ fn place(joints: &[Vec3; BENDS + 1], at: Vec3) -> (f32, f32) {
     best
 }
 
-fn smooth(from: f32, to: f32, at: f32) -> f32 {
+/// 0 up to `from`, 1 past `to`, and smoothly between.
+pub fn smooth(from: f32, to: f32, at: f32) -> f32 {
     let f = ((at - from) / (to - from)).clamp(0.0, 1.0);
     f * f * (3.0 - 2.0 * f)
 }
@@ -237,23 +238,26 @@ fn sided(mesh: &Mesh, side: Side) -> Mesh {
             }
         }
     }
-    // Neither material reads them, and mirrored they would be wrong.
+    // The material does not read them, and mirrored they would be wrong.
     out.remove_attribute(Mesh::ATTRIBUTE_TANGENT);
     let _ = out.invert_winding();
     out
 }
 
-/// A mesh of the model bound to this hand's joints: a part that does not bend goes with the wrist.
-pub fn bound(mesh: &Mesh, side: Side, bends: bool) -> Option<Mesh> {
+/// Where along the wrist the hand begins to fade, up the arm, and where nothing of it is left, in metres.
+const FADES: [f32; 2] = [-0.004, 0.056];
+
+/// The model's mesh bound to this hand's joints. Its first coordinate on a texture is how much of it is there:
+/// up the arm it fades.
+pub fn bound(mesh: &Mesh, side: Side) -> Option<Mesh> {
     let places = mesh.attribute(Mesh::ATTRIBUTE_POSITION)?.as_float3()?;
-    let held: Vec<[(usize, f32); 4]> = places
+    let held: Vec<[(usize, f32); 4]> = places.iter().map(|p| holds(Vec3::from_array(*p))).collect();
+    let there: Vec<[f32; 2]> = places
         .iter()
-        .map(|p| match bends {
-            true => holds(Vec3::from_array(*p)),
-            false => [(0, 1.0), (0, 0.0), (0, 0.0), (0, 0.0)],
-        })
+        .map(|p| [1.0 - smooth(FADES[0], FADES[1], p[2]), 0.0])
         .collect();
     let mut out = sided(mesh, side);
+    out.insert_attribute(Mesh::ATTRIBUTE_UV_0, there);
     out.insert_attribute(
         Mesh::ATTRIBUTE_JOINT_INDEX,
         VertexAttributeValues::Uint16x4(held.iter().map(|h| h.map(|(j, _)| j as u16)).collect()),
@@ -338,11 +342,11 @@ mod tests {
         use bevy::asset::RenderAssetUsages;
         use bevy::mesh::{Indices, PrimitiveTopology};
         let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::all());
-        let corners = vec![[0.0, 0.0, 0.0], [0.01, 0.0, 0.0], [0.0, 0.0, -0.02]];
+        let corners = vec![[0.0, 0.0, 0.06], [0.01, 0.0, 0.0], [0.0, 0.0, -0.02]];
         mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, corners);
         mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.6, 0.8, 0.0]; 3]);
         mesh.insert_indices(Indices::U16(vec![0, 1, 2]));
-        let left = bound(&mesh, Side::Left, true).unwrap();
+        let left = bound(&mesh, Side::Left).unwrap();
         let at = left.attribute(Mesh::ATTRIBUTE_POSITION).unwrap();
         assert_eq!(at.as_float3().unwrap()[1], [-0.01, 0.0, 0.0]);
         let Some(Indices::U16(order)) = left.indices() else {
@@ -350,5 +354,12 @@ mod tests {
         };
         assert_ne!(order, &[0, 1, 2], "turned to face out again");
         assert!(left.attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT).is_some());
+        // Up the arm there is nothing of it, and all of it from the wrist on.
+        let Some(VertexAttributeValues::Float32x2(there)) = left.attribute(Mesh::ATTRIBUTE_UV_0)
+        else {
+            panic!("not said how much of it is there");
+        };
+        assert_eq!((there[0][0], there[2][0]), (0.0, 1.0));
+        assert!(there[1][0] > 0.9);
     }
 }

@@ -43,10 +43,7 @@ _thumb = union([bone(thumb_1, thumb_2, 15.5, 12.0), bone(thumb_2, thumb_3, 11.6,
 # The palm: what lies behind each finger, the two pads, and the web of the thumb.
 _back = union([bone((-13, 8, 0), index_1, 14.5, 11.4), bone((-4, 6, 1), middle_1, 15.0, 11.8), bone((6, 6, 1), ring_1, 14.5, 11.4), bone((14, 8, -1), little_1, 14.0, 10.6)])
 _pads = union([blob((-19, 40, -9), 17, 29, 12), blob((20, 38, -8), 14, 32, 11), blob((0, 62, -2), 30, 34, 11), bone((-24, 62, -5), (-40, 66, -10), 11, 8)])
-_wrist = union([sweep([(23 * cos(2 * pi * i / 28), 16 * sin(2 * pi * i / 28)) for i in range(28)], [(0, -30, 0), (0, 10, 0)], scale_end=1.05)])
+# The wrist goes on a little way up the arm: the client has the hand fade out along it.
+_wrist = union([sweep([(23 * cos(2 * pi * i / 28), 16 * sin(2 * pi * i / 28)) for i in range(28)], [(0, -64, 0), (0, 10, 0)], scale_end=1.05)])
 
 hand = union([_index, _middle, _ring, _little, _thumb, _back, _pads, _wrist]) | remesh(1.5) | mat("hand", color=(0.75, 0.85, 0.95), roughness=0.4)
-
-# Two bands of metal round the wrist, where the hand ends, one free of the other.
-_band = torus(29, 3.2, segs=40, rings=10) | scale(1, 0.72, 1) | rot(90, 0, 0)
-trim = union([_band | move(0, -27, 0), _band | scale(1.1, 0.62, 1.1) | move(0, -38, 0)]) | mat("trim", color=(0.7, 0.55, 0.2), metallic=1, roughness=0.35)

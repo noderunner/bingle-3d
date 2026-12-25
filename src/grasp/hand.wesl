@@ -31,9 +31,11 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // It breathes, a little, and holds its breath while it holds something.
     let breath = 1.0 + 0.10 * sin(globals.time * 2.1) * (1.0 - hand.now.z);
 
-    let covers = mix(hand.now.y, 0.92, edge) * hand.now.x;
+    // Up the arm there is less and less of it (`skeleton::bound`).
+    let there = hand.now.x * in.uv.x;
+    let covers = mix(hand.now.y, 0.92, edge) * there;
     let body = hand.body.rgb * lit;
     let rim = hand.rim.rgb * breath * (0.75 + 0.25 * lit);
-    let color = mix(body, rim, edge) * covers + vec3<f32>(glint * 0.12 * hand.now.x);
+    let color = mix(body, rim, edge) * covers + vec3<f32>(glint * 0.12 * there);
     return vec4<f32>(color, covers);
 }
