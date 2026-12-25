@@ -31,6 +31,10 @@
 //! (`play::Hovering`): what is carried is out of picking's way meanwhile. Whether a drag is
 //! under way, and what it carries, is read here and nowhere else ([`Drag::carried`]).
 //!
+//! **A second click where the first was, soon after it, is a double-click** on a board that is a map
+//! ([`Clicks`], for the mouse alone), which looks closer at the area (`area_view.rs`): it is no click of the
+//! move's, and the turn goes back to how it was before the first, unless that click sent the move.
+//!
 //! A patience's cards are dragged the same way ([`CardPress`], pressed and followed by
 //! `card_table.rs`, which knows the cards): a press on a card or a pile's place, the pointer
 //! leaving it with the button down lifting what a click there would (or taking up what a click
@@ -42,11 +46,13 @@ use bevy::picking::hover::HoverMap;
 use bevy::picking::pointer::{PointerAction, PointerButton, PointerId, PointerInput};
 use bevy::prelude::*;
 
+use crate::area_view::{DoubleClicked, Outlines};
 use crate::escape_menu::{self, EscapeMenu};
 use crate::net::api::Gesture;
 use crate::net::{Net, WatchStatus};
 use crate::play::{
-    self, Choice, Hovering, LineAim, Outcome, PieceAim, SideAim, Spot, TakeToPlace, TakeUp, Turn,
+    self, Choice, Hovering, LineAim, Outcome, PieceAim, SideAim, Spot, Stage, TakeToPlace, TakeUp,
+    Turn,
 };
 
 pub struct DragPlugin;
@@ -63,6 +69,7 @@ impl Plugin for DragPlugin {
             .init_resource::<LineAim>()
             .init_resource::<PieceAim>()
             .add_message::<PointerInput>()
+            .add_message::<DoubleClicked>()
             .add_observer(on_press)
             .add_systems(Update, follow.in_set(Dragging));
     }
@@ -152,6 +159,51 @@ pub struct Press {
     pub carrying: bool,
     /// What lies beside the board, pressed instead of a space (`spot` is then empty).
     pub beside: Option<Beside>,
+    pub pointed: Pointed,
+}
+
+/// Where a press was: in the window (logical pixels), and the place it hit on the table, where picking says.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Pointed {
+    pub window: Vec2,
+    pub table: Option<Vec3>,
+}
+
+/// How soon after one click another makes a double-click, in seconds, and how near it, in logical pixels.
+const TWICE: (f32, f32) = (0.4, 6.0);
+
+/// The last click on the board, that another may make a double-click with.
+#[derive(Debug, Default)]
+struct Clicks(Option<Clicked>);
+
+#[derive(Debug)]
+struct Clicked {
+    spot: String,
+    window: Vec2,
+    secs: f32,
+    /// The turn as it was before it.
+    before: Option<Turn>,
+}
+
+impl Clicks {
+    /// The click `press` was, at `secs`: the turn to go back to where it makes a double-click with the one
+    /// before, which are both done with then; else it is the first of the next.
+    fn twice(&mut self, press: &Press, secs: f32) -> Option<Option<Turn>> {
+        let last = self.0.take().filter(|last| {
+            last.spot == press.spot
+                && secs - last.secs <= TWICE.0
+                && last.window.distance(press.pointed.window) <= TWICE.1
+        });
+        if last.is_none() {
+            self.0 = Some(Clicked {
+                spot: press.spot.clone(),
+                window: press.pointed.window,
+                secs,
+                before: press.before.clone(),
+            });
+        }
+        last.map(|last| last.before)
+    }
 }
 
 /// What lies beside the board that a press may carry something from: a bowl, a seat's supply,
@@ -358,6 +410,10 @@ fn on_press(
         left: false,
         carrying: false,
         beside,
+        pointed: Pointed {
+            window: press.pointer.location().position,
+            table: press.hit.position,
+        },
     });
 }
 
@@ -365,6 +421,7 @@ fn on_press(
 /// picking up what a press there may carry), and the button let go (a click, a drop, or the
 /// turn as it was). A turn that ends or a position that changes ends it; the escape menu
 /// cancels it.
+#[allow(clippy::too_many_arguments)]
 fn follow(
     mut drag: ResMut<Drag>,
     mut inputs: MessageReader<PointerInput>,
@@ -373,6 +430,8 @@ fn follow(
     (net, aim, line, piece): (Res<Net>, Res<SideAim>, Res<LineAim>, Res<PieceAim>),
     mut watch: ResMut<WatchStatus>,
     (hover, parents): (Option<Res<HoverMap>>, Query<&ChildOf>),
+    (time, maps, mut clicks): (Res<Time>, Query<(), With<Outlines>>, Local<Clicks>),
+    mut doubled: MessageWriter<DoubleClicked>,
 ) {
     let Some(pointer) = drag.0.as_ref().map(|p| p.pointer) else {
         inputs.clear();
@@ -452,6 +511,25 @@ fn follow(
     } else {
         let_go(&press, watch.turn.as_ref(), over, occupied)
     };
+    if matches!(what, LetGo::Click(_))
+        && press.beside.is_none()
+        && press.pointer == PointerId::Mouse
+        && !maps.is_empty()
+        && let Some(before) = clicks.twice(&press, time.elapsed_secs())
+    {
+        let sent = watch
+            .turn
+            .as_ref()
+            .is_some_and(|t| t.stage == Stage::Sending);
+        if !sent && asked_at(&before) == asked_at(&watch.turn) {
+            restore(&mut watch, before);
+        }
+        doubled.write(DoubleClicked {
+            at: press.spot,
+            hit: press.pointed.table,
+        });
+        return;
+    }
     match what {
         LetGo::Click(at) => {
             play::click_at(&net, &mut watch, (&aim, &line, &piece), &at);
@@ -739,6 +817,84 @@ mod tests {
         table.press("a2");
         table.release();
         assert_eq!(table.turn().made_notations(), ["a1-a2"]);
+    }
+
+    /// The double-clicks told of since it was last asked.
+    fn doubled(table: &mut Table) -> Vec<DoubleClicked> {
+        let mut told = table
+            .app
+            .world_mut()
+            .resource_mut::<Messages<DoubleClicked>>();
+        told.drain().collect()
+    }
+
+    #[test]
+    fn a_second_click_on_a_map_is_a_double_click_and_takes_the_first_back() {
+        let mut table = Table::new(chess());
+        table.app.world_mut().spawn(Outlines::default());
+        let before = table.turn().clone();
+        table.press("a1");
+        table.release();
+        assert_eq!(table.turn().held_at(), Some("a1"), "at once, as ever");
+        table.press("a1");
+        table.release();
+        assert_eq!(*table.turn(), before);
+        let told = doubled(&mut table);
+        assert_eq!(told.len(), 1);
+        assert_eq!(told[0].at, "a1");
+        // A third is a click again, not another double-click with the second.
+        table.press("a1");
+        table.release();
+        assert_eq!(table.turn().held_at(), Some("a1"));
+        assert!(doubled(&mut table).is_empty());
+        // One on another space is the click it is.
+        table.press("a2");
+        table.release();
+        assert_eq!(table.turn().made_notations(), ["a1-a2"]);
+        assert!(doubled(&mut table).is_empty());
+        // What a click that built a move chose is taken back too.
+        table.press("a2");
+        table.release();
+        assert!(table.turn().made_notations().is_empty());
+        assert_eq!(doubled(&mut table).len(), 1);
+    }
+
+    #[test]
+    fn a_double_click_is_soon_after_the_first_and_none_where_a_move_was_sent() {
+        let mut table = Table::new(chess());
+        table.app.world_mut().spawn(Outlines::default());
+        table.press("a1");
+        table.release();
+        table
+            .app
+            .world_mut()
+            .resource_mut::<Time<Virtual>>()
+            .set_max_delta(std::time::Duration::from_secs(2));
+        table
+            .app
+            .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+                std::time::Duration::from_secs_f32(TWICE.0 + 0.1),
+            ));
+        table.app.update();
+        table.press("a1");
+        table.release();
+        assert!(
+            table.turn().gestures.is_empty(),
+            "put down, as a click does"
+        );
+        assert!(doubled(&mut table).is_empty());
+
+        // The move the first click sent is not brought back to be chosen again.
+        let mut table = Table::new(chess());
+        table.app.world_mut().spawn(Outlines::default());
+        table.press("e5");
+        table.release();
+        let mut watch = table.app.world_mut().resource_mut::<WatchStatus>();
+        watch.turn.as_mut().unwrap().stage = Stage::Sending;
+        table.press("e5");
+        table.release();
+        assert_eq!(table.turn().stage, Stage::Sending);
+        assert_eq!(doubled(&mut table).len(), 1);
     }
 
     #[test]

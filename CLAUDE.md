@@ -1378,6 +1378,11 @@ A game's own rules and its players' words keep their terms.
   A shader of something on the map reads its local position where it wants a pattern to stay in place.
   A scene (`sea::Rising`) has the whole map while it plays, a controller always; what the camera follows is
   brought into the window (`MapZoom::brings`). `View`, `cut`, `Pull` and `drawn` have no Bevy systems in them.
+- `src/area_view.rs`: a double-click on an area of a map carries the camera to it (`Glide::asked`: the
+  player's own hand, so `follow.rs` does not take it home), and with Ctrl zooms the map into it
+  (`MapZoom::zoom_to_part`) with the camera still; the same again goes back. **`drag.rs` tells a double-click
+  from two clicks** (`Clicks`, the mouse's alone, and only on a board with `Outlines`): the first click is
+  made at once, as ever, and taken back by the second, unless it sent the move.
 - `src/space.rs`: outer space, as a material (`space`, format 88): a window with the stars behind it.
   Clouds of the look's two colors, stars at three depths, a shooting star now and then, and the look's
   worlds, which turn. It is one sheet with a shader of our own (`src/space/space.wesl`) that follows the

@@ -4652,3 +4652,11 @@ Proposed 2026-12-20, for the maintainer to settle (issue #132, and a build after
     it. Only a map whose every position has an area zooms: one with places on the wood beside it, or pieces
     carried to it from there, has one size. A scene in which a piece awakens has the whole map while it
     lasts, as it is made in the table's own metres.
+
+40. **A double-click on an area of a map looks closer at it** (`area_view.rs`, 2026-12-24): the camera comes
+    to it, from the angle the player looks from and as near as shows all of it between the panels; with Ctrl
+    the map is zoomed into it and the camera stays. The same again goes back, to the framed board or the
+    whole map. The first click is not held back to see whether a second comes, which would make every click
+    on a map late: it is made at once, and the second takes back what it chose. Only on a map, where a
+    second click on the same place in 0.4 s is seldom a move; on a board of cells it puts a piece down
+    again.

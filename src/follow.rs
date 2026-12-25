@@ -30,7 +30,8 @@
 //! [`HOME_MOST`] at the latest, or, where the player confirms each turn, when they have confirmed
 //! it. Not when they are asked something in
 //! another seat's turn (`banners::turn_of`): what they are asked about is where the camera is. The
-//! player's hand on the camera meanwhile leaves it where they put it.
+//! player's hand on the camera meanwhile leaves it where they put it, and so does a double-click that sends
+//! it to an area (`area_view.rs`).
 //!
 //! **A piece that rises out of a sea** (`sea.rs`) is a scene to be seen, whoever called it up: the
 //! camera goes low for it, so that the piece stands against the storm
@@ -155,6 +156,13 @@ impl Homeward {
         self.waited = Some(HOME_LEAST - VISIT);
         self.rests = None;
         self.visits = true;
+    }
+
+    /// The player has sent the camera somewhere themselves (`Glide::asked`): it is theirs.
+    pub fn taken(&mut self) {
+        self.waited = None;
+        self.rests = None;
+        self.visits = false;
     }
 
     /// The camera has been sent on from there to what another seat did.
@@ -590,6 +598,9 @@ fn follow(
     let own_turn = one_seat
         && crate::banners::turn_of(table, banner)
             .is_some_and(|t| table.yours().is_some_and(|s| s.seat == t.seat));
+    if glide.asked {
+        homeward.taken();
+    }
     let goes_home = homeward.step(
         time.delta_secs(),
         Sight {
@@ -942,7 +953,8 @@ mod tests {
                 glide_of(&app),
                 Glide {
                     to: Some(stands),
-                    home: framed
+                    home: framed,
+                    asked: false,
                 }
             );
         }
@@ -1275,5 +1287,10 @@ mod tests {
         assert!(!h.step(0.1, at(0.0)) && h.waits());
         assert!(!h.step(0.1, at(0.2)) && !h.waits(), "turned by hand");
         assert!(!h.step(9.0, at(0.2)));
+        // Nor from an area they sent it to, wherever it went from.
+        let mut h = Homeward::default();
+        h.visit();
+        h.taken();
+        assert!(!h.waits() && !h.step(9.0, at(0.2)));
     }
 }

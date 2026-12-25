@@ -673,10 +673,12 @@ pub(crate) fn frame_board(
 /// Where the camera is carried by itself, easing there (`follow.rs`), and whether that is the
 /// board as it is framed (`home`), which it then follows as the room changes, as a camera
 /// never moved does. None at rest; the player's hand on the camera stops it (`orbit_input`).
+/// `asked`: the player sent it there (`area_view.rs`), which is their hand on it too.
 #[derive(Resource, Debug, Default, Clone, Copy, PartialEq)]
 pub struct Glide {
     pub to: Option<OrbitCamera>,
     pub home: bool,
+    pub asked: bool,
 }
 
 impl Glide {
@@ -684,7 +686,7 @@ impl Glide {
     pub fn to(&mut self, orbit: OrbitCamera) {
         *self = Glide {
             to: Some(orbit),
-            home: false,
+            ..default()
         };
     }
 
@@ -693,6 +695,7 @@ impl Glide {
         *self = Glide {
             to: Some(orbit),
             home: true,
+            ..default()
         };
     }
 

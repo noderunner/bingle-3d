@@ -129,10 +129,18 @@ pub const GROUPS: &[Group] = &[
             ),
             line("Wheel", "Closer and further; over a panel, scroll it"),
             line(
+                "Double-click an area of a map",
+                "Bring the camera to it; once there, back to the whole board",
+            ),
+            line(
                 "Ctrl and wheel",
                 "Zoom a map in its board, about the place under the pointer",
             ),
             line("Ctrl and middle-drag", "Move a zoomed map in its board"),
+            line(
+                "Ctrl and double-click",
+                "Zoom a map into the area, the camera staying; once there, the whole map",
+            ),
             keys("F", "Look at the place under the pointer", &[KeyCode::KeyF]),
             keys(
                 "G",
