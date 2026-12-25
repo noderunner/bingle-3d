@@ -540,7 +540,7 @@ fn gather(
     cast: Res<Cast>,
     (mut plots, airs): (Plots, Option<Airs>),
     mut begun: Query<(Entity, &mut Rising, &Transform, &ChildOf), Added<Rising>>,
-    boards: Query<&GlobalTransform>,
+    boards: Query<&GlobalTransform, Without<crate::map_zoom::Zooms>>,
     looker: Looker,
     (rooms, room): (Option<Res<Environments>>, Option<Res<Chosen>>),
 ) {
@@ -556,7 +556,7 @@ fn gather(
         let world = boards
             .get(on.0)
             .map_or(foot.translation, |b| b.transform_point(foot.translation));
-        let plot = plots.of(&rising, foot.translation, on.0, world);
+        let plot = plots.of(&rising, foot.translation, on.0);
         let (front, small) = stands(&plot, rising.tall, looker.faces(world).0);
         // The board draws the piece as small, until it grows.
         rising.small = small;

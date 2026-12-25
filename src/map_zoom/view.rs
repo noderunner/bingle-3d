@@ -1,0 +1,235 @@
+//! How a map lies in its window on the board: how large, and moved how far. A map at its own size fills
+//! the window; one drawn larger goes on past the window's edges, where nothing of it is seen, and always
+//! covers the whole of it. Arithmetic, with no systems and no game in it.
+
+use bevy::prelude::*;
+
+/// The largest a map is drawn, against its own size.
+pub const MOST: f32 = 5.0;
+/// Of the window, how much what is shown in it (`View::showing`) may take at most; and within how much of
+/// it, each way, what is there already is left where it is.
+const FILLS: f32 = 0.8;
+const AT_EASE: f32 = 0.7;
+
+/// How a map lies on the table: `scale` times its own size, and moved by `shift`, both in the board's
+/// plane (x, z).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct View {
+    pub scale: f32,
+    pub shift: Vec2,
+}
+
+impl Default for View {
+    fn default() -> Self {
+        Self::WHOLE
+    }
+}
+
+impl View {
+    /// The whole of it, as the board was built.
+    pub const WHOLE: View = View {
+        scale: 1.0,
+        shift: Vec2::ZERO,
+    };
+
+    pub fn is_whole(&self) -> bool {
+        *self == Self::WHOLE
+    }
+
+    /// Where a place of the map is on the table.
+    pub fn on_table(&self, at: Vec2) -> Vec2 {
+        at * self.scale + self.shift
+    }
+
+    /// Which place of the map is at one of the table.
+    pub fn on_map(&self, at: Vec2) -> Vec2 {
+        (at - self.shift) / self.scale
+    }
+
+    /// What of the map is seen in the window, which is as large as the map at its own size.
+    pub fn seen(&self, map: Rect) -> Rect {
+        Rect::from_corners(self.on_map(map.min), self.on_map(map.max))
+    }
+
+    /// The nearest to this that covers the whole window, no larger than [`MOST`].
+    fn covering(self, map: Rect) -> Self {
+        let scale = self.scale.clamp(1.0, MOST);
+        if scale <= 1.0 + 1e-4 {
+            return Self::WHOLE;
+        }
+        // Neither end of the map inside the window's.
+        let (least, most) = (map.max * (1.0 - scale), map.min * (1.0 - scale));
+        View {
+            scale,
+            shift: self.shift.clamp(least, most),
+        }
+    }
+
+    /// `by` times as large, the place of the table `about` staying over the same place of the map while
+    /// the map's edges let it.
+    pub fn zoomed(self, by: f32, about: Vec2, map: Rect) -> Self {
+        let scale = (self.scale * by).clamp(1.0, MOST);
+        let held = self.on_map(about.clamp(map.min, map.max));
+        View {
+            scale,
+            shift: about.clamp(map.min, map.max) - held * scale,
+        }
+        .covering(map)
+    }
+
+    /// Moved so far over the table.
+    pub fn slid(self, by: Vec2, map: Rect) -> Self {
+        View {
+            shift: self.shift + by,
+            ..self
+        }
+        .covering(map)
+    }
+
+    /// Moved so that these places of the map, and `round` about each, are seen: as it is where they are
+    /// well within the window, else with them in its middle, smaller where they would not fit.
+    pub fn showing(self, places: &[Vec2], round: f32, map: Rect) -> Self {
+        let Some(first) = places.first() else {
+            return self;
+        };
+        let all = places
+            .iter()
+            .fold(Rect::from_center_half_size(*first, Vec2::ZERO), |r, p| {
+                r.union_point(*p)
+            });
+        let ease = Rect::from_center_size(self.seen(map).center(), self.seen(map).size() * AT_EASE);
+        let wide = all.inflate(round);
+        // Past the map's edge there is nothing to be seen.
+        let wide = wide.intersect(map);
+        if self.is_whole() || (ease.contains(all.min) && ease.contains(all.max)) {
+            return self;
+        }
+        let fits = (map.size() * FILLS / wide.size().max(Vec2::splat(1e-6))).min_element();
+        let scale = self.scale.min(fits).max(1.0);
+        View {
+            scale,
+            shift: map.center() - wide.center() * scale,
+        }
+        .covering(map)
+    }
+
+    /// A part of the way from this to `to`: whatever both have in the same place stays there on the way.
+    pub fn towards(self, to: View, part: f32) -> Self {
+        View {
+            scale: self.scale + (to.scale - self.scale) * part,
+            shift: self.shift.lerp(to.shift, part),
+        }
+    }
+
+    /// Whether this is so near `to` that nobody would see the difference.
+    pub fn is_near(&self, to: View) -> bool {
+        (self.scale - to.scale).abs() < 1e-3 && self.shift.distance(to.shift) < 2e-4
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 900 mm by 440 mm, its middle a little off the table's.
+    fn map() -> Rect {
+        Rect::from_center_size(Vec2::new(0.01, -0.02), Vec2::new(0.9, 0.44))
+    }
+
+    fn near(a: Vec2, b: Vec2) -> bool {
+        a.distance(b) < 1e-5
+    }
+
+    fn covers(view: View) -> bool {
+        let seen = view.seen(map());
+        map().inflate(1e-5).contains(seen.min) && map().inflate(1e-5).contains(seen.max)
+    }
+
+    #[test]
+    fn a_map_is_zoomed_about_the_place_pointed_at() {
+        let at = Vec2::new(0.2, 0.1);
+        let one = View::WHOLE.zoomed(2.0, at, map());
+        assert_eq!(one.scale, 2.0);
+        assert!(near(one.on_table(at), at), "it stays under the pointer");
+        assert!(near(one.on_map(one.on_table(Vec2::ONE)), Vec2::ONE));
+        // On from there, about another place.
+        let other = Vec2::new(-0.3, 0.0);
+        let held = one.on_map(other);
+        let two = one.zoomed(1.5, other, map());
+        assert!(near(two.on_table(held), other));
+        assert!(covers(one) && covers(two));
+    }
+
+    #[test]
+    fn a_map_never_leaves_a_part_of_its_window_bare() {
+        let mut view = View::WHOLE.zoomed(3.0, Vec2::new(0.4, 0.2), map());
+        for by in [
+            Vec2::new(9.0, 0.0),
+            Vec2::new(0.0, 9.0),
+            Vec2::new(-9.0, 0.3),
+            Vec2::new(0.1, -9.0),
+        ] {
+            view = view.slid(by, map());
+            assert!(covers(view), "{view:?}");
+        }
+        // Drawn smaller again in a corner, the edges hold it in.
+        for _ in 0..20 {
+            view = view.zoomed(0.9, map().min, map());
+            assert!(covers(view), "{view:?}");
+        }
+        assert!(view.is_whole(), "and it ends as it began: {view:?}");
+    }
+
+    #[test]
+    fn a_map_is_never_smaller_than_its_window_nor_larger_than_the_most() {
+        assert!(View::WHOLE.zoomed(0.2, Vec2::ZERO, map()).is_whole());
+        assert!(View::WHOLE.slid(Vec2::ONE, map()).is_whole());
+        let large = View::WHOLE.zoomed(1000.0, Vec2::ZERO, map());
+        assert_eq!(large.scale, MOST);
+        assert!(covers(large));
+    }
+
+    #[test]
+    fn a_place_off_the_window_is_brought_into_it() {
+        let view = View::WHOLE.zoomed(3.0, map().min, map());
+        let far = map().center() + Vec2::new(0.2, 0.1);
+        assert!(!view.seen(map()).contains(far));
+        let there = view.showing(&[far], 0.05, map());
+        assert!(near(there.on_table(far), map().center()));
+        assert_eq!(there.scale, 3.0, "as large as it was");
+        // Seen well already, it stays where it is.
+        let a_little = far + Vec2::new(0.02, 0.0);
+        assert_eq!(there.showing(&[a_little], 0.05, map()), there);
+        // Of the whole map everything is seen, and of no place there is nothing to show.
+        assert!(View::WHOLE.showing(&[far], 0.05, map()).is_whole());
+        assert_eq!(view.showing(&[], 0.05, map()), view);
+    }
+
+    #[test]
+    fn places_far_apart_are_both_seen_the_map_smaller_for_it() {
+        let view = View::WHOLE.zoomed(4.0, Vec2::ZERO, map());
+        let places = [Vec2::new(-0.25, 0.0), Vec2::new(0.2, 0.1)];
+        let both = view.showing(&places, 0.03, map());
+        assert!(both.scale < 4.0 && both.scale > 1.0, "{both:?}");
+        assert!(covers(both));
+        for p in places {
+            assert!(both.seen(map()).contains(p), "{both:?} {p}");
+        }
+        // At two ends of the map, the whole of it.
+        let ends = [map().min, map().max];
+        assert!(view.showing(&ends, 0.03, map()).is_whole());
+    }
+
+    #[test]
+    fn on_the_way_what_stays_stays() {
+        let at = Vec2::new(0.2, 0.1);
+        let to = View::WHOLE.zoomed(3.0, at, map());
+        for part in [0.25, 0.5, 0.9] {
+            let now = View::WHOLE.towards(to, part);
+            assert!(near(now.on_table(at), at));
+            assert!(covers(now));
+        }
+        assert!(View::WHOLE.towards(to, 1.0).is_near(to));
+        assert!(!View::WHOLE.is_near(to));
+    }
+}

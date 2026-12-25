@@ -274,7 +274,7 @@ fn gather(
     cast: Res<Cast>,
     begun: Query<(Entity, &Rising, &Transform, &ChildOf), Added<Rising>>,
     (mut plots, airs): (Plots, Option<Airs>),
-    boards: Query<&GlobalTransform>,
+    boards: Query<&GlobalTransform, Without<crate::map_zoom::Zooms>>,
     looker: Looker,
     (rooms, room): (Option<Res<Environments>>, Option<Res<Chosen>>),
 ) {
@@ -291,7 +291,7 @@ fn gather(
         let world = boards
             .get(on.0)
             .map_or(foot.translation, |b| b.transform_point(foot.translation));
-        let plot = plots.of(rising, foot.translation, on.0, world);
+        let plot = plots.of(rising, foot.translation, on.0);
         let faces = looker.faces(world);
         commands.entity(entity).insert(faces);
         let (reach, tall) = (rising.reach, rising.tall);

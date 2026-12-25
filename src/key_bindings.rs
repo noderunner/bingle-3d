@@ -128,6 +128,11 @@ pub const GROUPS: &[Group] = &[
                 &[MouseButton::Middle],
             ),
             line("Wheel", "Closer and further; over a panel, scroll it"),
+            line(
+                "Ctrl and wheel",
+                "Zoom a map in its board, about the place under the pointer",
+            ),
+            line("Ctrl and middle-drag", "Move a zoomed map in its board"),
             keys("F", "Look at the place under the pointer", &[KeyCode::KeyF]),
             keys(
                 "G",
@@ -214,7 +219,15 @@ pub const CONTROLLERS: Group = Group {
         line("Right stick pressed, or the right Menu button", "This menu"),
         line("Left Menu or View button", "The headset's menu"),
         line(
-            "Right Y on the Steam Frame, else the left grip",
+            "Both grips held, hands pulled apart or together",
+            "Zoom a map in its board",
+        ),
+        line(
+            "Both grips held, one hand moved",
+            "Move a zoomed map in its board",
+        ),
+        line(
+            "Right Y on the Steam Frame, else the left grip let go",
             "Show or hide the HUD",
         ),
     ],

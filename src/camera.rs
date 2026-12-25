@@ -36,6 +36,7 @@ use bevy::window::PrimaryWindow;
 
 use crate::board::BoardBuilt;
 use crate::free_camera::FreeCamera;
+use crate::map_zoom::MapZoom;
 
 pub struct OrbitCameraPlugin;
 
@@ -528,7 +529,8 @@ fn orbit_input(
     focus: Option<Res<InputFocus>>,
     menu: Option<Res<crate::escape_menu::EscapeMenu>>,
     (reach, closest): (Res<Reach>, Option<Res<Closest>>),
-    (taken, mut cameras): (Option<Res<WheelTaken>>, Query<&mut OrbitCamera>),
+    (taken, map): (Option<Res<WheelTaken>>, Option<Res<MapZoom>>),
+    mut cameras: Query<&mut OrbitCamera>,
     glide: Option<ResMut<Glide>>,
     (steer, free): (Option<Res<Steer>>, Option<Res<FreeCamera>>),
 ) {
@@ -540,8 +542,10 @@ fn orbit_input(
     let mut turn = Vec2::ZERO;
     let mut slide = Vec2::ZERO;
     let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
-    let panning =
-        buttons.pressed(MouseButton::Middle) || (buttons.pressed(MouseButton::Right) && shift);
+    // The wheel and the middle button are a map's while Ctrl is held (`map_zoom.rs`).
+    let zooms_map = map.is_some_and(|m| m.has_mouse());
+    let panning = (buttons.pressed(MouseButton::Middle) && !zooms_map)
+        || (buttons.pressed(MouseButton::Right) && shift);
     if panning {
         // As if the table were held and dragged: it follows the pointer.
         slide += Vec2::new(-motion.delta.x, motion.delta.y) * PAN_DRAG_SPEED;
@@ -564,7 +568,7 @@ fn orbit_input(
         * time.delta_secs();
 
     let lines = match scroll.unit {
-        _ if pointer.is_over_ui() || taken.is_some_and(|t| t.0) => 0.0,
+        _ if zooms_map || pointer.is_over_ui() || taken.is_some_and(|t| t.0) => 0.0,
         MouseScrollUnit::Line => scroll.delta.y,
         MouseScrollUnit::Pixel => scroll.delta.y / PIXELS_PER_LINE,
     };

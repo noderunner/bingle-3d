@@ -69,6 +69,7 @@ impl Plugin for HighlightSystems {
                 PostUpdate,
                 (tune, unlight, light, dim_beacons, light_beacons)
                     .chain()
+                    .before(crate::map_zoom::MapDrawn)
                     .before(TransformSystems::Propagate),
             );
     }

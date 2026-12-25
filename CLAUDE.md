@@ -1363,6 +1363,21 @@ A game's own rules and its players' words keep their terms.
   of our own (`src/waves/waves.wesl`): a swell that bends what is painted under it by a line's
   width, a web of light, pale crests and surf on the shores, and glints. What is painted there must
   stay readable: it is lightened and darkened, never covered.
+- `src/map_zoom.rs`: a map drawn larger in its hollow, zoomed and moved by the player, neither the camera
+  nor the board moving (plan, decision 39): Ctrl with the wheel or the middle button (`mouse`), and in a
+  headset both grips held (`vr::hold_map`; what the two hands do is `map_zoom/hands.rs`, tested without a
+  headset). For a picture board whose every position has an area (`Zooms`, on the board's root). **The root
+  is what is scaled, so a place on the board is no longer a place in the world**: take one to the other by
+  the root's `GlobalTransform` or `MapZoom::to_map` and `on_table`, and measure a thing on the board by its
+  own `Transform`; `board::Places` says where things are on the map as it lies whole. **What is spawned on
+  the root is one of three things, and says so**: `Kit::off_map` is the parent of what is not on the map
+  (`Beside`: it keeps its size); `Ground` marks what lies on the map like paint, which is cut off at the
+  hollow's edge with all that hangs from it (`map_zoom/cut.rs`; a block's mesh has a `Solid`, to be closed
+  there); anything else is a figure, drawn smaller at the edge and gone past it (`shrink`, put on just
+  before the transforms go down the tree and taken off again: `unshrink`), what goes with it by `GoesWith`.
+  A shader of something on the map reads its local position where it wants a pattern to stay in place.
+  A scene (`sea::Rising`) has the whole map while it plays, a controller always; what the camera follows is
+  brought into the window (`MapZoom::brings`). `View`, `cut`, `Pull` and `drawn` have no Bevy systems in them.
 - `src/space.rs`: outer space, as a material (`space`, format 88): a window with the stars behind it.
   Clouds of the look's two colors, stars at three depths, a shooting star now and then, and the look's
   worlds, which turn. It is one sheet with a shader of our own (`src/space/space.wesl`) that follows the

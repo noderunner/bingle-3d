@@ -48,17 +48,18 @@ type Standing = Or<(With<PieceAt>, With<BadgeAt>)>;
 #[derive(SystemParam)]
 pub struct Plots<'w, 's> {
     areas: Query<'w, 's, Ground>,
-    standing: Query<'w, 's, (&'static GlobalTransform, &'static Aabb), Standing>,
+    standing: Query<'w, 's, (&'static Transform, &'static ChildOf, &'static Aabb), Standing>,
     images: Option<ResMut<'w, Assets<Image>>>,
 }
 
 impl Plots<'_, '_> {
-    /// The ground of this scene, on the board `on`, its foot there (on the board, and in the world).
-    pub fn of(&mut self, rising: &Rising, foot: Vec3, on: Entity, world: Vec3) -> Plot {
+    /// The ground of this scene, on the board `on`, its foot there.
+    pub fn of(&mut self, rising: &Rising, foot: Vec3, on: Entity) -> Plot {
         let polygons = self.ground(rising, foot.xz(), on);
-        let tops = self.standing.iter().filter_map(|(at, size)| {
-            let beside = (at.translation() - world).xz().length() < BESIDE;
-            beside.then(|| top(at, size) - world.y)
+        // In the board's own metres: its map may be drawn larger just now (`map_zoom.rs`).
+        let tops = self.standing.iter().filter_map(|(at, of, size)| {
+            let beside = of.0 == on && (at.translation - foot).xz().length() < BESIDE;
+            beside.then(|| top(&(*at).into(), size) - foot.y)
         });
         let clear = tops.fold(LEAST - OVER, f32::max) + OVER;
         let corners: Vec<&[Vec2]> = polygons.iter().map(Vec::as_slice).collect();
@@ -107,7 +108,7 @@ impl Plots<'_, '_> {
     }
 }
 
-/// How high in the world the top of something so large stands.
+/// How high the top of something so large stands.
 fn top(at: &GlobalTransform, size: &Aabb) -> f32 {
     let to = at.affine();
     let half = to.matrix3.row(1).abs().dot(size.half_extents);

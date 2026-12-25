@@ -236,6 +236,8 @@ enum Input {
     Escape,
     /// Show the HUD, or hide it (`vr_hud.rs`).
     Hud,
+    /// The grip of each hand: a map is held by both (`map_zoom.rs`).
+    Grip,
 }
 
 /// What is suggested for each kind of controller OpenXR's core knows that has a trigger: the
@@ -244,7 +246,9 @@ enum Input {
 /// right one turns them and lifts or lowers them (or, with its beam on a panel, scrolls the
 /// panel); pressing the left one sits them at the table again, and pressing the right one
 /// opens the escape menu. A button left over shows and hides the HUD: the Steam Frame's right
-/// Y, and elsewhere the left grip.
+/// Y, and elsewhere the left grip, as it is let go (`HudPress`). Both grips held take hold of a map
+/// (`map_zoom.rs`), on every kind of controller whose grips are not both spoken for (a Vive's right
+/// one goes back).
 ///
 /// The Steam Frame's controllers reach the client as one of these (SteamVR translates them):
 /// its left *View* button is the left menu button here. Its right *Menu* button is in none of
@@ -272,6 +276,8 @@ const BINDINGS: &[(&str, &[(Input, &str)])] = &[
             (Input::Escape, "/user/hand/right/input/menu/click"),
             (Input::Menu, "/user/hand/left/input/view/click"),
             (Input::Hud, "/user/hand/right/input/y/click"),
+            (Input::Grip, "/user/hand/left/input/squeeze/value"),
+            (Input::Grip, "/user/hand/right/input/squeeze/value"),
         ],
     ),
     (
@@ -291,6 +297,8 @@ const BINDINGS: &[(&str, &[(Input, &str)])] = &[
             (Input::Escape, "/user/hand/right/input/thumbstick/click"),
             (Input::Menu, "/user/hand/left/input/menu/click"),
             (Input::Hud, "/user/hand/left/input/squeeze/value"),
+            (Input::Grip, "/user/hand/left/input/squeeze/value"),
+            (Input::Grip, "/user/hand/right/input/squeeze/value"),
         ],
     ),
     (
@@ -309,6 +317,8 @@ const BINDINGS: &[(&str, &[(Input, &str)])] = &[
             (Input::Escape, "/user/hand/right/input/thumbstick/click"),
             (Input::Menu, "/user/hand/left/input/thumbstick/click"),
             (Input::Hud, "/user/hand/left/input/squeeze/value"),
+            (Input::Grip, "/user/hand/left/input/squeeze/value"),
+            (Input::Grip, "/user/hand/right/input/squeeze/value"),
         ],
     ),
     (
@@ -351,6 +361,27 @@ const FRAME_PROFILE: &str = "/interaction_profiles/valve/frame_controller_valve"
 #[cfg(any(feature = "vr", test))]
 const HANDS: [&str; 2] = ["/user/hand/left", "/user/hand/right"];
 
+/// The HUD's button, which on some controllers is a grip that also takes hold of a map with the other
+/// one: it does what it does as it is let go, and nothing if both were closed meanwhile.
+#[cfg(any(feature = "vr", test))]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct HudPress {
+    down: bool,
+    held_map: bool,
+}
+
+#[cfg(any(feature = "vr", test))]
+impl HudPress {
+    /// Whether the button is `down` now, and whether `both` grips are: whether the HUD is to be shown or
+    /// hidden for it.
+    fn step(&mut self, down: bool, both: bool) -> bool {
+        let let_go = self.down && !down && !self.held_map;
+        self.held_map = (self.held_map || both) && (down || both);
+        self.down = down;
+        let_go
+    }
+}
+
 #[cfg(feature = "vr")]
 pub use headset::{VrPlugin, with_headset};
 
@@ -360,6 +391,7 @@ mod headset {
     use crate::environment::{Chosen, Environments};
     use crate::escape_menu::{self, EscapeMenu};
     use crate::frame_pace::{self, HeadsetRate};
+    use crate::map_zoom::{self, MapZoom, Pull};
     use crate::net::{Net, WatchStatus};
     use crate::play;
     use crate::ray_pointer::{self, RayPointer, RayPointerPlugin};
@@ -461,6 +493,7 @@ mod headset {
                         open_menu,
                         open_escape_menu,
                         toggle_hud,
+                        hold_map,
                     )
                         .after(OxrActionSetSyncSet),
                 )
@@ -493,6 +526,7 @@ mod headset {
         menu: openxr::Action<bool>,
         escape: openxr::Action<bool>,
         hud: openxr::Action<bool>,
+        grip: openxr::Action<bool>,
         hands: [openxr::Path; 2],
     }
 
@@ -514,6 +548,7 @@ mod headset {
                 escape: set.create_action("escape", "Open the escape menu", &[])?,
                 sit: set.create_action("sit", "Sit at the table again", &[])?,
                 hud: set.create_action("hud", "Show or hide the HUD", &[])?,
+                grip: set.create_action("grip", "Hold the map, with both hands", &hands)?,
                 set,
                 hands,
             })
@@ -531,6 +566,7 @@ mod headset {
                 Input::Menu => self.menu.as_raw(),
                 Input::Escape => self.escape.as_raw(),
                 Input::Hud => self.hud.as_raw(),
+                Input::Grip => self.grip.as_raw(),
             }
         }
     }
@@ -736,8 +772,13 @@ mod headset {
         mut shown: ResMut<HudShown>,
         reach: Res<HudReach>,
         net: Option<Res<Net>>,
+        mut press: Local<HudPress>,
     ) {
-        if !actions.is_some_and(|a| pressed(&a.hud, &session)) {
+        let Some(actions) = actions else {
+            return;
+        };
+        let down = is_down(&actions.hud, &session, openxr::Path::NULL);
+        if !press.step(down, grips_closed(&actions, &session)) {
             return;
         }
         vr_hud::toggle(&mut shown, *reach, net.as_deref());
@@ -745,6 +786,55 @@ mod headset {
             "headset: the HUD's button: {}",
             if shown.0 { "shown" } else { "hidden" }
         );
+    }
+
+    /// Whether both grips are closed.
+    fn grips_closed(actions: &Actions, session: &OxrSession) -> bool {
+        (actions.hands.iter()).all(|hand| is_down(&actions.grip, session, *hand))
+    }
+
+    /// The map held with both grips closed (`map_zoom.rs`): the hands drawn apart or put together zoom it
+    /// about where their beams met it as it was taken hold of, and one moved while the other keeps still
+    /// moves it. The hands are read in the room they are tracked in, so that walking about with a stick
+    /// moves nothing.
+    fn hold_map(
+        actions: Option<Res<Actions>>,
+        (session, time): (Res<OxrSession>, Res<Time>),
+        menu: Option<Res<EscapeMenu>>,
+        hands: Query<(&Hand, &RayPointer, &Transform, &GlobalTransform)>,
+        roots: Query<&Transform, (With<XrTrackingRoot>, Without<Hand>)>,
+        zoom: Option<ResMut<MapZoom>>,
+        mut holds: Local<Option<(Pull, Vec2)>>,
+    ) {
+        let (Some(actions), Some(mut zoom), Ok(room)) = (actions, zoom, roots.single()) else {
+            return;
+        };
+        let window = zoom.window().filter(|_| {
+            zoom.zooms() && escape_menu::closed(menu.as_deref()) && grips_closed(&actions, &session)
+        });
+        let hand = |number: usize| {
+            let (.., at, world) = hands
+                .iter()
+                .find(|(hand, pointer, ..)| hand.0 == number && pointer.tracked)?;
+            let beam = (world.translation(), Vec3::from(world.forward()));
+            Some((room.rotation * at.translation, beam))
+        };
+        let (Some(window), Some((left, beam)), Some((right, other))) = (window, hand(0), hand(1))
+        else {
+            *holds = None;
+            return;
+        };
+        match holds.as_mut() {
+            Some((pull, about)) => {
+                let pulled = pull.step([left, right], time.delta_secs());
+                zoom.pull(pulled, *about);
+            }
+            None => {
+                info!("headset: both grips: the map is held");
+                let about = map_zoom::pointed_at([beam, other], window);
+                *holds = Some((Pull::begun([left, right]), about));
+            }
+        }
     }
 
     /// Says how the headset's session stands, in the log and to the panels: the game's panel
@@ -822,6 +912,13 @@ mod headset {
         for mut root in &mut roots {
             *root = moved_root(*root, head, sticks, time.delta_secs());
         }
+    }
+
+    /// Whether a button is down, a hand's own where one is named.
+    fn is_down(action: &openxr::Action<bool>, session: &OxrSession, hand: openxr::Path) -> bool {
+        action
+            .state(session, hand)
+            .is_ok_and(|s| s.is_active && s.current_state)
     }
 
     /// Whether a button has just been pressed.
@@ -1147,6 +1244,37 @@ mod tests {
     }
 
     #[test]
+    fn the_steam_frame_s_grips_hold_a_map_and_a_grip_that_does_not_shows_the_hud() {
+        let grips = HANDS.map(|hand| format!("{hand}/input/squeeze/value"));
+        let sticks = ["valve/frame", "oculus/touch", "valve/index"];
+        for (profile, bindings) in BINDINGS {
+            let bound = grips
+                .iter()
+                .filter(|g| bindings.contains(&(Input::Grip, g.as_str())))
+                .count();
+            let wanted = if sticks.iter().any(|s| profile.contains(s)) {
+                2
+            } else {
+                0
+            };
+            assert_eq!(bound, wanted, "{profile}");
+        }
+        let mut press = HudPress::default();
+        let mut steps = |all: &[(bool, bool)]| -> Vec<bool> {
+            all.iter()
+                .map(|(down, both)| press.step(*down, *both))
+                .collect()
+        };
+        assert_eq!(steps(&[(true, false), (false, false)]), [false, true]);
+        let held = [(true, false), (true, true), (true, false), (false, false)];
+        assert_eq!(steps(&held), [false; 4], "a map was held");
+        // The other grip first, and this one let go first.
+        let held = [(false, false), (true, true), (false, false), (false, false)];
+        assert_eq!(steps(&held), [false; 4]);
+        assert_eq!(steps(&[(true, false), (false, false)]), [false, true]);
+    }
+
+    #[test]
     fn every_kind_of_controller_opens_the_menu() {
         for (profile, bindings) in BINDINGS {
             assert!(
@@ -1172,8 +1300,15 @@ mod tests {
             }
             for (_, path) in *bindings {
                 assert!(HANDS.iter().any(|hand| path.starts_with(hand)), "{path}");
-                // One button, one thing to do.
-                assert_eq!(bindings.iter().filter(|(_, p)| p == path).count(), 1);
+                // One button, one thing to do; but for a grip, which does its own alone, and with the
+                // other one holds a map (`HudPress`).
+                let does = bindings
+                    .iter()
+                    .filter(|(input, p)| p == path && *input != Input::Grip)
+                    .count();
+                let holds = bindings.iter().filter(|b| **b == (Input::Grip, *path));
+                let holds = holds.count();
+                assert!(does <= 1 && holds <= 1 && does + holds > 0, "{path}");
             }
         }
     }

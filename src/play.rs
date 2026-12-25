@@ -28,6 +28,7 @@ use crate::camera::{PIXELS_PER_LINE, PointerOverUi, WheelTaken};
 use crate::cursor::{Locate, Located, Sense, Takes, Under, asked};
 use crate::drag::{self, Drag};
 use crate::escape_menu::{self, EscapeMenu};
+use crate::map_zoom::MapZoom;
 use crate::net::api::{Gesture, LegalSelection, PieceOnBoard, Position, Selections};
 use crate::net::session::Problem;
 use crate::net::{self, Net, WatchStatus};
@@ -2733,13 +2734,15 @@ fn take_wheel(watch: Res<WatchStatus>, mut taken: ResMut<WheelTaken>) {
 /// pool. A touchpad's pixels are counted into notches.
 fn wheel(
     scroll: Res<AccumulatedMouseScroll>,
-    taken: Res<WheelTaken>,
+    (taken, map): (Res<WheelTaken>, Option<Res<MapZoom>>),
     pointer: PointerOverUi,
     menu: Option<Res<EscapeMenu>>,
     mut notches: Local<f32>,
     (mut watch, mut aim): (ResMut<WatchStatus>, ResMut<SideAim>),
 ) {
-    if !taken.0 || pointer.is_over_ui() || !escape_menu::closed(menu.as_deref()) {
+    // With Ctrl held it zooms a map (`map_zoom.rs`).
+    let map = map.is_some_and(|m| m.has_mouse());
+    if !taken.0 || map || pointer.is_over_ui() || !escape_menu::closed(menu.as_deref()) {
         *notches = 0.0;
         return;
     }

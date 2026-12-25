@@ -190,7 +190,7 @@ pub(crate) fn centre_on_pointer(
     hovering: Res<Hovering>,
     focus: Option<Res<InputFocus>>,
     menu: Option<Res<crate::escape_menu::EscapeMenu>>,
-    places: Places,
+    (places, zoom): (Places, Option<Res<crate::map_zoom::MapZoom>>),
     mut cameras: Query<&mut OrbitCamera>,
     free: Option<ResMut<FreeCamera>>,
 ) {
@@ -201,6 +201,8 @@ pub(crate) fn centre_on_pointer(
     let Some((at, _)) = hovering.0.as_deref().and_then(|id| places.position(id)) else {
         return;
     };
+    // Where it is on the table, on a map drawn larger too.
+    let at = zoom.map_or(at, |z| z.on_table(at));
     for mut camera in &mut cameras {
         camera.focus = at;
     }

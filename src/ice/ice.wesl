@@ -12,6 +12,7 @@ import bevy_pbr::render::{
     forward_io::{VertexOutput, FragmentOutput},
     pbr_fragment::pbr_input_from_standard_material,
     pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing},
+    mesh_functions,
     mesh_view_bindings as view_bindings,
 };
 
@@ -125,7 +126,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let clear = reach.z;
     let cover = reach.w;
     let d = textureSample(field_texture, field_sampler, in.uv).r * deepest;
-    let w = in.world_position.xz;
+    // Where it is on the board, however large its map is drawn (`map_zoom.rs`).
+    let m = mesh_functions::get_world_from_local(in.instance_index);
+    let turned = transpose(mat3x3<f32>(m[0].xyz, m[1].xyz, m[2].xyz));
+    let w = (turned * (in.world_position.xyz - m[3].xyz) / dot(m[0].xyz, m[0].xyz)).xz;
     let t = view_bindings::globals.time;
 
     // The front: a ragged line `rim` in from the outline, or past the middle, as far as it has
