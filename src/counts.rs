@@ -241,7 +241,7 @@ pub(crate) fn turned_to<'a>(
 
 /// Keeps each number over what it counts, wherever that is carried, and turned to whoever
 /// looks at it.
-fn follow(
+pub(crate) fn follow(
     mut numbers: Query<(
         &Count,
         &mut Transform,

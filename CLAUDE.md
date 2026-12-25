@@ -1406,6 +1406,16 @@ A game's own rules and its players' words keep their terms.
   table's metres, as its lamps, its fog and its shaders take it to be: **a place on the map is taken to the
   table by `Rising::on_table`, and a length of a scene's own that is a constant is right as it is**, unless
   it is to grow with the map as the storm's clouds do (`clouds.wesl`, `keeps.w`).
+- `src/clearing.rs`: the area cleared for a piece that awakens, stage or no stage: all else in it (pieces,
+  badges' pieces, one just taken off) goes down through a portal before the scene (`awakening::LEAD`), the
+  piece and its scene are in the middle of the area (`middle`: with room round it, off a wormhole's mouth),
+  and then the piece goes to its own place and the rest comes up through a portal (`RETURNS`; plan, decision
+  43). `place_pieces` makes the `Clearing` and marks the piece `OnStage`. **Nothing is moved but as it is
+  drawn**: `Rest` and `Transform` are what they were for whoever reads them in `Update`, `sink` draws each
+  elsewhere in `PostUpdate` and `unsink` puts it back in `First`, as `breach::shake` does. So a thing that
+  follows a piece must do so after `sink` (as `counts` and `tags` do) and be `GoesWith` it to be hidden with
+  it, and another move played needs nothing restored. With still pieces there is none of it. `down`, `off`,
+  `middle` and `mouth` have no Bevy systems in them.
 - `src/space.rs`: outer space, as a material (`space`, format 88): a window with the stars behind it.
   Clouds of the look's two colors, stars at three depths, a shooting star now and then, and the look's
   worlds, which turn. It is one sheet with a shader of our own (`src/space/space.wesl`) that follows the
