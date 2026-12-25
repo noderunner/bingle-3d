@@ -400,7 +400,7 @@ fn gather(
     (makers, meshes): (Option<Makers>, Option<ResMut<Assets<Mesh>>>),
     (mut plots, airs): (Plots, Option<Airs>),
     begun: Query<(Entity, &Rising, &Transform, &ChildOf), Added<Rising>>,
-    boards: Query<&GlobalTransform>,
+    boards: Query<&GlobalTransform, Without<crate::map_zoom::Zooms>>,
     looker: Looker,
     (rooms, room): (Option<Res<Environments>>, Option<Res<Chosen>>),
 ) {
@@ -415,7 +415,7 @@ fn gather(
         let world = boards
             .get(on.0)
             .map_or(foot.translation, |b| b.transform_point(foot.translation));
-        let plot = plots.of(rising, foot.translation, on.0, world);
+        let plot = plots.of(rising, foot.translation, on.0);
         commands.entity(entity).insert(looker.faces(world));
         let (reach, tall) = (rising.reach, rising.tall);
         let umbra = Umbra {

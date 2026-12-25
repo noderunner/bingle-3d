@@ -207,7 +207,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 
     // The worlds, the nearest over the rest, their air round them.
     let start = vec3<f32>(here.x, 0.0, here.z);
-    let away = max(distance(in.world_position.xyz, view_bindings::view.world_position), 0.01);
+    // In the sheet's own metres, as `along` is.
+    let away = max(distance(in.world_position.xyz, view_bindings::view.world_position) / sqrt(scale), 0.01);
     var first = 1e9;
     for (var i = 0; i < min(i32(space.dark.w), 8); i++) {
         let world = space.worlds[i];

@@ -4640,3 +4640,15 @@ Proposed 2026-12-20, for the maintainer to settle (issue #132, and a build after
     Every game has the same one, and a look cannot give another. It is a picture made by
     the pipeline from a model (`assets-src/sculta/pointer.sculta`), not a model drawn at each frame: it
     never moves but as a whole, and the glove had a camera, a light and 36 meshes of its own.
+
+39. **A map is zoomed by scaling the board's root, in the hollow it lies in** (`map_zoom.rs`, 2026-12-24),
+    not by the camera, nor by a second picture of the map laid over the first. The player's eye stays where
+    it is, which a headset's must; the slab, the emblems and what lies round them keep their size; and
+    whatever lays a piece, a light or a die on the map goes on working in the map's own metres, since what
+    hangs from the root comes along. What lies past the hollow's edge is cut off in the meshes themselves
+    (`map_zoom/cut.rs`), on the processor and only as the view changes, so that no shader had to learn of
+    an edge, of the client's own or of Bevy's, in any pass, and a click finds only what is seen. A piece
+    is a model and hollow, so it is not cut: it is drawn smaller as it comes to the edge, and is gone past
+    it. Only a map whose every position has an area zooms: one with places on the wood beside it, or pieces
+    carried to it from there, has one size. A scene in which a piece awakens has the whole map while it
+    lasts, as it is made in the table's own metres.

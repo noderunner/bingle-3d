@@ -59,6 +59,7 @@ use crate::appearance::{Appearances, BattleLook, SlatesLook, TrackLook};
 use crate::board::BoardBuilt;
 use crate::board::Places;
 use crate::camera::{Closest, Floor, Framed, Glide, OrbitCamera, Reach, Room, StartView};
+use crate::map_zoom::MapZoom;
 use crate::net::api::{Played, Position};
 use crate::net::{Paced, WatchStatus};
 use crate::table::{Table, Tick};
@@ -424,22 +425,34 @@ impl Where<'_, '_> {
         points.into_iter().map(|p| (p, wide)).collect()
     }
 
-    /// The places of the table an aim is at, each with how wide round it is seen. None where
-    /// none is on the table, and for anything but positions and the track.
-    fn found(&self, table: &Table, aim: &Aim) -> Option<Vec<(Vec3, f32)>> {
+    /// The places of the table an aim is at, each with how wide round it is seen, a map that is
+    /// drawn larger moved so that they are seen (`map_zoom.rs`). None where none is on the table,
+    /// and for anything but positions and the track.
+    fn found(
+        &self,
+        table: &Table,
+        aim: &Aim,
+        zoom: Option<&mut MapZoom>,
+    ) -> Option<Vec<(Vec3, f32)>> {
         let found: Vec<(Vec3, f32)> = match aim {
-            Aim::Areas(ids) => ids
-                .iter()
-                .filter_map(|id| {
-                    let (at, pitch) = self.places.position(id)?;
-                    let wide = pitch * ROUND;
-                    let Some((across, tall)) = self.places.crowd(table, id) else {
-                        return Some((at, wide));
-                    };
-                    let up = Vec3::Y * tall * OVER_FOOT;
-                    Some((at + up, wide.min(across.max(tall) * ROUND_CROWD)))
-                })
-                .collect(),
+            Aim::Areas(ids) => {
+                let on_map: Vec<(Vec3, f32)> = ids
+                    .iter()
+                    .filter_map(|id| {
+                        let (at, pitch) = self.places.position(id)?;
+                        let wide = pitch * ROUND;
+                        let Some((across, tall)) = self.places.crowd(table, id) else {
+                            return Some((at, wide));
+                        };
+                        let up = Vec3::Y * tall * OVER_FOOT;
+                        Some((at + up, wide.min(across.max(tall) * ROUND_CROWD)))
+                    })
+                    .collect();
+                match zoom {
+                    Some(zoom) => zoom.brings(on_map),
+                    None => on_map,
+                }
+            }
             Aim::Track => {
                 let points = self
                     .tracks
@@ -487,6 +500,7 @@ fn attend(
     (start, aimed, framed): (Res<StartView>, Res<StartAim>, Res<Framed>),
     (mut attends, mut glide): (ResMut<Attends>, ResMut<Glide>),
     scenes: Query<(Entity, &crate::sea::Rising, &GlobalTransform)>,
+    zoom: Option<Res<MapZoom>>,
     cameras: Query<&OrbitCamera>,
 ) {
     if let Some(at) = attends.0 {
@@ -516,7 +530,10 @@ fn attend(
         (None, Some(now)) => (*now, framed.at == Some(*now)),
         (None, None) => return,
     };
-    let to = rising.seen_from(foot.translation(), back.yaw);
+    // The map is whole while it plays.
+    let foot = foot.translation();
+    let foot = zoom.map_or(foot, |z| z.to_map(foot));
+    let to = rising.seen_from(foot, back.yaw);
     glide.to(to);
     attends.0 = Some(Attended {
         scene,
@@ -524,6 +541,13 @@ fn attend(
         back,
         home,
     });
+}
+
+/// A map moved to show something goes back to how the player had it, as the camera goes back.
+fn map_back(zoom: &mut Option<ResMut<MapZoom>>) {
+    if let Some(zoom) = zoom {
+        zoom.back();
+    }
 }
 
 /// As each selection of another seat is shown, sends the camera where it happened.
@@ -543,6 +567,7 @@ fn follow(
     (time, paced, waits): (Res<Time>, Option<Res<Paced>>, crate::moment::Waits),
     cameras: Query<&OrbitCamera>,
     (attends, scenes): (Res<Attends>, Query<&crate::sea::Rising>),
+    mut zoom: Option<ResMut<MapZoom>>,
 ) {
     let Some(table) = watch.table.as_ref() else {
         *seen = None;
@@ -593,6 +618,7 @@ fn follow(
         )
     {
         glide.home(orbit);
+        map_back(&mut zoom);
     }
     let told = table.tick();
     let moves = table.state.move_seq;
@@ -648,13 +674,14 @@ fn follow(
                 )
             {
                 glide.home(orbit);
+                map_back(&mut zoom);
             }
         } else if !staged && (!others || all_mine) {
             followed = None;
             if on.0
                 && !scripted
                 && !heralded.is_empty()
-                && let Some(found) = places.found(table, &Aim::Areas(heralded))
+                && let Some(found) = places.found(table, &Aim::Areas(heralded), zoom.as_deref_mut())
             {
                 let now = cameras.iter().next().copied().unwrap_or_default();
                 glide.to(framing(&found, now, places.closest.0, places.reach.0));
@@ -705,11 +732,12 @@ fn follow(
                         framed.framing(&start, (*places.room, *places.floor), window)
                     {
                         glide.home(orbit);
+                        map_back(&mut zoom);
                     }
                     followed = None;
                 }
                 aim => {
-                    if let Some(found) = places.found(table, &aim) {
+                    if let Some(found) = places.found(table, &aim, zoom.as_deref_mut()) {
                         // A track is small: seen from a little further, with the table round it.
                         let least = if aim == Aim::Track { TRACK_LEAST } else { 0.0 };
                         let closest = places.closest.0.max(least);

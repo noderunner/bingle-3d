@@ -16,6 +16,7 @@ use bevy::prelude::*;
 
 use crate::coordinates::{self, DASH};
 use crate::counts::{Viewer, flat, turned_to};
+use crate::map_zoom::{GoesWith, MapDrawn};
 
 pub struct TagsPlugin;
 
@@ -26,6 +27,7 @@ impl Plugin for TagsPlugin {
             PostUpdate,
             (show, follow)
                 .chain()
+                .before(MapDrawn)
                 .before(bevy::transform::TransformSystems::Propagate),
         );
     }
@@ -160,6 +162,7 @@ fn show(
                 of: entity,
                 says: tagged.says.clone(),
             },
+            GoesWith(entity),
             Transform::from_scale(Vec3::ZERO),
             Visibility::default(),
         ));

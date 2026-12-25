@@ -178,6 +178,7 @@ fn show_arcs(
             Transform::default(),
             NotShadowCaster,
             Pickable::IGNORE,
+            crate::map_zoom::Ground,
             ChildOf(root),
         ));
     }

@@ -381,6 +381,7 @@ fn hold(
     edge: Res<BoardEdge>,
     windows: Query<&Window, With<PrimaryWindow>>,
     cameras: Query<(&Camera, &GlobalTransform), With<crate::camera::OrbitCamera>>,
+    zoom: Option<Res<crate::map_zoom::MapZoom>>,
     mut held: Query<(&Held, &mut Transform, Option<&mut Visibility>)>,
 ) {
     for (held, mut t, vis) in &mut held {
@@ -408,6 +409,8 @@ fn hold(
         let Some(at) = at else {
             continue;
         };
+        // On the map, however large it is drawn: what is held is the board's.
+        let at = zoom.as_ref().map_or(at, |z| z.to_map(at));
         let up = held.lift + bob(time.elapsed_secs()) * held.scale;
         let wanted = at + Vec3::Y * up;
         if vis.as_deref() == Some(&Visibility::Hidden) {

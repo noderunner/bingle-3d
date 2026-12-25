@@ -634,7 +634,6 @@ fn gather(
     (makers, meshes): (Option<Makers>, Option<ResMut<Assets<Mesh>>>),
     (mut plots, airs): (Plots, Option<Airs>),
     begun: Query<(Entity, &Rising, &Transform, &ChildOf), Added<Rising>>,
-    boards: Query<&GlobalTransform>,
     (rooms, room): (
         Option<Res<crate::environment::Environments>>,
         Option<Res<crate::environment::Chosen>>,
@@ -649,10 +648,7 @@ fn gather(
         let Element::Icebound(look) = &rising.element else {
             continue;
         };
-        let world = boards
-            .get(parent.0)
-            .map_or(foot.translation, |b| b.transform_point(foot.translation));
-        let plot = plots.of(rising, foot.translation, parent.0, world);
+        let plot = plots.of(rising, foot.translation, parent.0);
         let farthest = plot.keeps.y.max(rising.reach);
         let glow = linear(look.glow.unwrap_or(COLD));
         let size = Vec4::new(rising.reach, rising.tall, farthest, 0.0);

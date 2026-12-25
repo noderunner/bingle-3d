@@ -196,7 +196,6 @@ fn gather(
     (makers, meshes): (Option<Makers>, Option<ResMut<Assets<Mesh>>>),
     (mut plots, airs): (Plots, Option<Airs>),
     begun: Query<(Entity, &Rising, &Transform, &ChildOf), Added<Rising>>,
-    boards: Query<&GlobalTransform>,
 ) {
     let (Some(shared), Some(mut makers), Some(mut meshes), Some(mut airs)) =
         (shared, makers, meshes, airs)
@@ -207,10 +206,7 @@ fn gather(
         let Element::Blizzard(look) = &rising.element else {
             continue;
         };
-        let world = boards
-            .get(on.0)
-            .map_or(foot.translation, |b| b.transform_point(foot.translation));
-        let plot = plots.of(rising, foot.translation, on.0, world);
+        let plot = plots.of(rising, foot.translation, on.0);
         let (column, air) = airs.make(&mut meshes, &shared, (rising, &plot));
         commands.spawn((
             Name::new("Blizzard"),

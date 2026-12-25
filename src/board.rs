@@ -62,6 +62,7 @@ use crate::environment::{BoardStand, Stand};
 use crate::hand::{BoardEdge, Carry, HandPlugin, Hands, Held, LIFT, PointerOnBoard, Rest, Route};
 use crate::highlight::{Lit, Outline, Tone};
 use crate::look::{self, MaterialSpec, seat_paint};
+use crate::map_zoom::{self, MapZoom};
 use crate::net::WatchStatus;
 use crate::net::api::{
     Board, BoardPosition, GameInfo, Gesture, LegalSelection, PieceOnBoard, Position, Tablet,
@@ -840,6 +841,13 @@ pub struct BoardRoot {
     front: usize,
 }
 
+impl BoardRoot {
+    /// The game it is the board of, by its room.
+    pub fn room(&self) -> &str {
+        &self.room_code
+    }
+}
+
 /// A piece on the board, by what it is and where.
 #[derive(Component, Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PieceAt {
@@ -1156,6 +1164,9 @@ pub struct BesideBoard(pub Vec<Rect>);
 /// The meshes and materials of the board being shown.
 #[derive(Component)]
 struct Kit {
+    /// What of the board is not on its map hangs from this, for a board that is a map
+    /// (`map_zoom.rs`): the root itself for any other.
+    off_map: Entity,
     /// Where every position of the board is on the table, as it was built (`Layout::of`).
     layout: Layout,
     /// The generic piece, and each kind the game's look gives a model, by its id.
@@ -1542,29 +1553,48 @@ impl Supplies<'_, '_> {
     }
 }
 
+/// A board, how it lies, and whether it is a map that zooms.
+type LaidBoard = (
+    Entity,
+    &'static Kit,
+    &'static Footing,
+    &'static GlobalTransform,
+    Has<map_zoom::Zooms>,
+);
+
+/// A piece on it: where it is on the table, and on the board.
+type LaidPiece = (
+    &'static PieceAt,
+    &'static GlobalTransform,
+    &'static Transform,
+    &'static ChildOf,
+);
+
 /// Where a board's positions and pieces are on the table, for what aims the camera at them
-/// (`aim.rs`).
+/// (`aim.rs`). **A map that zooms is taken as it lies whole**: whoever wants where on the table a
+/// place of it is just now, or is to be, asks `map_zoom.rs`.
 #[derive(SystemParam)]
 pub struct Places<'w, 's> {
-    roots: Query<
-        'w,
-        's,
-        (
-            Entity,
-            &'static Kit,
-            &'static Footing,
-            &'static GlobalTransform,
-        ),
-        With<BoardRoot>,
-    >,
-    pieces: Query<'w, 's, (&'static PieceAt, &'static GlobalTransform, &'static ChildOf)>,
+    roots: Query<'w, 's, LaidBoard, With<BoardRoot>>,
+    pieces: Query<'w, 's, LaidPiece>,
 }
 
 impl Places<'_, '_> {
+    /// The board, and how it lies: a map that zooms as it does whole, however it is drawn now.
+    fn board(&self) -> Option<(Entity, &Kit, &Footing, GlobalTransform)> {
+        let (root, kit, footing, at, zooms) = self.roots.single().ok()?;
+        let at = if zooms {
+            GlobalTransform::IDENTITY
+        } else {
+            *at
+        };
+        Some((root, kit, footing, at))
+    }
+
     /// The middle of position `id`, on the board's surface, and the distance between
     /// neighbouring positions; none where the board has no such position.
     pub fn position(&self, id: &str) -> Option<(Vec3, f32)> {
-        let (_, kit, footing, root) = self.roots.single().ok()?;
+        let (_, kit, footing, root) = self.board()?;
         let centre = kit.layout.centres.get(id)?;
         let at = root.transform_point(centre.with_y(footing.surface + kit.raised(id) * kit.scale));
         Some((at, footing.pitch * root.scale().y))
@@ -1573,13 +1603,15 @@ impl Places<'_, '_> {
     /// The middle of the first piece of kind `kind` (of any, where none is said) standing at
     /// position `at`, halfway up it, and how tall it is drawn; none where none stands there.
     pub fn piece(&self, kind: Option<&str>, at: &str) -> Option<(Vec3, f32)> {
-        let (root, kit, ..) = self.roots.single().ok()?;
-        let (piece, place, _) = self
+        let (root, kit, ..) = self.board()?;
+        let zooms = self.roots.get(root).is_ok_and(|r| r.4);
+        let (piece, place) = self
             .pieces
             .iter()
-            .filter(|(p, _, parent)| parent.parent() == root && p.cell == at)
+            .filter(|(p, .., parent)| parent.parent() == root && p.cell == at)
+            .map(|(p, place, own, _)| (p, if zooms { (*own).into() } else { *place }))
             .filter(|(p, ..)| kind.is_none_or(|k| p.piece.piece == k))
-            .min_by_key(|(p, ..)| p.layer)?;
+            .min_by_key(|(p, _)| p.layer)?;
         let drawn = kit.piece(&piece.piece.piece);
         let scale = place.scale().y / drawn.size;
         let middle = place.translation() + Vec3::Y * (drawn.foot + drawn.height / 2.0) * scale;
@@ -1590,7 +1622,7 @@ impl Places<'_, '_> {
     /// or how wide it is where it lies flat. A crowd's are as small as the fullest position
     /// needs them (`Kit::crowd_scale`). None with no piece on the board.
     pub fn least(&self, table: &Table) -> Option<f32> {
-        let (_, kit, _, root) = self.roots.single().ok()?;
+        let (_, kit, _, root) = self.board()?;
         let cells = crowd_cells(table, kit, None, &[]);
         let drawn = kit.scale * kit.crowd_drawn(table, &cells) * root.scale().y;
         let kinds: BTreeSet<&str> = cells.values().flatten().map(|p| p.piece.as_str()).collect();
@@ -1605,7 +1637,7 @@ impl Places<'_, '_> {
     /// stand there side by side, and up the tallest of them. None where the board's pieces are
     /// stacks, or none stands there.
     pub fn crowd(&self, table: &Table, id: &str) -> Option<(f32, f32)> {
-        let (_, kit, _, root) = self.roots.single().ok()?;
+        let (_, kit, _, root) = self.board()?;
         let crowd = kit.crowd.as_ref()?;
         let marks = Marks::of(&table.state.state);
         let cells = crowd_cells(table, kit, None, &[]);
@@ -1651,6 +1683,17 @@ const CAPTURE_ACROSS: f32 = 0.32;
 const CAPTURE_OVER: f32 = 0.018;
 
 impl Kit {
+    /// Whether nothing is ever carried between the board and what lies beside it: no bowl, bag,
+    /// supply or stock to take from, and nothing taken to a seat's side.
+    fn takes_from_the_board_alone(&self) -> bool {
+        self.bowls.is_empty()
+            && self.supply.is_empty()
+            && self.trays.is_empty()
+            && self.fences.is_none()
+            && self.bag.is_none()
+            && self.stock.is_none()
+    }
+
     /// The sides of the slab these places of its margin are at: straight out from each, on the
     /// slab's edge, and the way out there.
     fn sides_of(&self, places: &[Option<crate::emblems::Place>]) -> Vec<Option<(Vec2, f32)>> {
@@ -4647,6 +4690,7 @@ fn raise_areas(
                 Name::new(format!("Block of {id}")),
                 Transform::from_xyz(0.0, base + height, 0.0),
                 Visibility::default(),
+                map_zoom::Ground,
                 ChildOf(root),
             ))
             .id();
@@ -4654,6 +4698,12 @@ fn raise_areas(
             Name::new("Its sides"),
             Mesh3d(tools.meshes.add(relief::sides(&polygons, *height))),
             MeshMaterial3d(sides),
+            map_zoom::Solid {
+                outlines: polygons.clone(),
+                top: 0.0,
+                foot: -height,
+                lip: relief::lip(*height),
+            },
             Pickable::IGNORE,
             ChildOf(block),
         ));
@@ -4720,6 +4770,7 @@ fn join_areas(
             hole,
             Transform::default(),
             Visibility::default(),
+            map_zoom::Ground,
             ChildOf(root),
         ));
     }
@@ -4768,6 +4819,20 @@ fn build_board(
         .look
         .and_then(|l| l.board.areas())
         .filter(|_| surface == Surface::Areas);
+    // What is not on the map, for a board that is one: the map's own zoom leaves it alone
+    // (`map_zoom.rs`). Any other board's things all hang from its root.
+    let off_map = match pictured {
+        Some(_) => commands
+            .spawn((
+                Name::new("Beside the map"),
+                map_zoom::Beside,
+                Transform::default(),
+                Visibility::default(),
+                ChildOf(root),
+            ))
+            .id(),
+        None => root,
+    };
     let spare: Vec<(&String, Vec2)> = pictured
         .map(|areas| {
             let mut spare: Vec<(&String, Vec2)> = layout
@@ -4893,7 +4958,7 @@ fn build_board(
                     Vec3::ZERO,
                 ))),
                 MeshMaterial3d(wood.clone()),
-                ChildOf(root),
+                ChildOf(off_map),
             ));
         }
         if let Some(mesh) = &sunk_mesh {
@@ -4901,7 +4966,7 @@ fn build_board(
                 Name::new("Board's hollow"),
                 Mesh3d(tools.meshes.add(look::world_uvs(mesh.clone(), Vec3::ZERO))),
                 MeshMaterial3d(wood.clone()),
-                ChildOf(root),
+                ChildOf(off_map),
             ));
         }
         // Its sides, each stretch in the wood of the goal it runs along, if any.
@@ -4927,7 +4992,7 @@ fn build_board(
                     Vec3::ZERO,
                 ))),
                 MeshMaterial3d(material),
-                ChildOf(root),
+                ChildOf(off_map),
             ));
         }
     }
@@ -5080,6 +5145,7 @@ fn build_board(
                         on: areas::whole(&canvas),
                         over: 0,
                     },
+                    map_zoom::Ground,
                     ChildOf(root),
                 ));
             }
@@ -5105,6 +5171,7 @@ fn build_board(
                     },
                     Visibility::Inherited,
                     Pickable::IGNORE,
+                    map_zoom::Ground,
                     ChildOf(root),
                 ));
             }
@@ -5125,6 +5192,7 @@ fn build_board(
                     MeshMaterial3d(material),
                     NotShadowCaster,
                     Pickable::IGNORE,
+                    map_zoom::Ground,
                     ChildOf(root),
                 ));
             }
@@ -5169,7 +5237,13 @@ fn build_board(
                     if area.pictured {
                         mesh = areas::pictured(mesh, &whole);
                     }
-                    commands.spawn((
+                    let solid = map_zoom::Solid {
+                        outlines: vec![polygon.clone()],
+                        top: CELL_HEIGHT,
+                        foot: -high,
+                        lip: 0.0,
+                    };
+                    let mut cell = commands.spawn((
                         Name::new(format!("Area {id}")),
                         Mesh3d(tools.meshes.add(mesh)),
                         MeshMaterial3d(plate.clone().unwrap_or_else(|| unseen.clone())),
@@ -5178,8 +5252,12 @@ fn build_board(
                         Outline::area(polygon, CELL_HEIGHT),
                         Spot(id.clone()),
                         Pickable::default(),
+                        map_zoom::Ground,
                         ChildOf(root),
                     ));
+                    if high > 0.0 {
+                        cell.insert(solid);
+                    }
                 }
             }
             // A position the look gives no area: a round space on the wood beside the picture,
@@ -5200,7 +5278,7 @@ fn build_board(
                     lit.clone(),
                     Spot((*id).clone()),
                     Pickable::default(),
-                    ChildOf(root),
+                    ChildOf(off_map),
                 ));
             }
         }
@@ -5268,9 +5346,9 @@ fn build_board(
                 .flatten()
         })
     };
-    let mut groups = vec![(surface.height() - sunk, marks_at(false))];
+    let mut groups = vec![(surface.height() - sunk, marks_at(false), root)];
     if sunk > 0.0 {
-        groups.push((surface.height(), marks_at(true)));
+        groups.push((surface.height(), marks_at(true), off_map));
     }
     // A round spot's corners are 0.3 of its size from its middle.
     let dot = slab::cell_corners(CellShape::Spot, pitch * MARK_SIZE / 0.6);
@@ -5280,7 +5358,7 @@ fn build_board(
             .cloned()
             .unwrap_or_else(look::groove)
     };
-    for (height, (dots, rings)) in groups {
+    for (height, (dots, rings), on) in groups {
         for (name, at) in dots {
             let ink = tools.material(&spec(name.as_ref()));
             commands.spawn((
@@ -5293,7 +5371,8 @@ fn build_board(
                     Vec3::ZERO,
                 ))),
                 MeshMaterial3d(ink),
-                ChildOf(root),
+                map_zoom::Ground,
+                ChildOf(on),
             ));
         }
         if !rings.is_empty() {
@@ -5310,7 +5389,8 @@ fn build_board(
                         Mesh3d(ring.clone()),
                         MeshMaterial3d(metal.clone()),
                         Transform::from_xyz(c.x, height, c.y).with_scale(Vec3::new(1.0, 0.5, 1.0)),
-                        ChildOf(root),
+                        map_zoom::Ground,
+                        ChildOf(on),
                     ));
                 }
             }
@@ -5425,7 +5505,7 @@ fn build_board(
                     .collect()
             })
             .collect();
-        bowls_at = crate::bowls::spawn(commands, root, tools.server, bowls, bowl, seats, &edge);
+        bowls_at = crate::bowls::spawn(commands, off_map, tools.server, bowls, bowl, seats, &edge);
         let half = Vec2::splat(crate::bowls::BOWL_RADIUS * bowls.size.unwrap_or(1.0));
         taken.extend(
             bowls_at
@@ -5468,7 +5548,7 @@ fn build_board(
                 Vec3::ZERO,
             ))),
             MeshMaterial3d(ink),
-            ChildOf(root),
+            ChildOf(off_map),
         ));
         for (s, dots) in seats.iter().zip(at) {
             seat_trays.push(Tray {
@@ -5513,7 +5593,7 @@ fn build_board(
             let squares = trays::spawn(
                 commands,
                 tools.meshes,
-                root,
+                off_map,
                 wood.clone(),
                 place,
                 (n, side),
@@ -5750,7 +5830,7 @@ fn build_board(
                         Name::new("Bag's tray"),
                         Transform::from_xyz(at.x, 0.0, at.y),
                         Visibility::default(),
-                        ChildOf(root),
+                        ChildOf(off_map),
                     ))
                     .id();
                 for (index, name) in t.parts.iter().enumerate() {
@@ -5776,7 +5856,7 @@ fn build_board(
             Name::new("Bag"),
             cloth,
             Transform::from_xyz(at.x, on - low.y * by, at.y).with_scale(Vec3::splat(by)),
-            ChildOf(root),
+            ChildOf(off_map),
             children![cord],
         ));
         Vec3::new(at.x, on + (high.y - low.y) * by, at.y)
@@ -5830,7 +5910,7 @@ fn build_board(
             Pickable::default(),
             TakeUp(choices.clone()),
             Source,
-            ChildOf(root),
+            ChildOf(off_map),
             children![(
                 Mesh3d(load(&said.heap)),
                 MeshMaterial3d(fence_material.clone()),
@@ -5849,7 +5929,7 @@ fn build_board(
             MeshMaterial3d(tools.materials.add(ghost)),
             Transform::default(),
             Visibility::Hidden,
-            ChildOf(root),
+            ChildOf(off_map),
         ));
         FenceKit {
             mesh: load(&said.model),
@@ -6012,7 +6092,7 @@ fn build_board(
         crate::seat_boards::spawn(
             commands,
             tools.meshes,
-            root,
+            off_map,
             &made,
             &bands,
             seats,
@@ -6079,6 +6159,7 @@ fn build_board(
         }
     });
     let mut kit = Kit {
+        off_map,
         layout: layout.clone(),
         crowd,
         portal,
@@ -6247,7 +6328,7 @@ fn build_board(
                     },
                     Transform::from_xyz(at.x, 0.0, at.y).with_rotation(Quat::from_rotation_y(turn)),
                     Visibility::default(),
-                    ChildOf(root),
+                    ChildOf(off_map),
                 ))
                 .id();
             let parts = [(Some((&emblem.base, base)), base_at), (on_it, piece_at)];
@@ -6343,7 +6424,7 @@ fn build_board(
         let holes = lay_track(
             commands,
             tools,
-            root,
+            off_map,
             &kit,
             (said, &numbers),
             pitch * margin,
@@ -6363,8 +6444,21 @@ fn build_board(
             Name::new("Board"),
             Mesh3d(tools.meshes.add(look::world_uvs(mesh, Vec3::ZERO))),
             MeshMaterial3d(wood.clone()),
-            ChildOf(root),
+            ChildOf(off_map),
         ));
+    }
+    // The map may be drawn larger in its hollow, where nothing goes from what is beside it to a
+    // place on it, or stands on the wood: that has one size, whatever the map's is.
+    if let Some(areas) = pictured
+        && spare.is_empty()
+        && kit.takes_from_the_board_alone()
+    {
+        let [across, deep] = areas.size;
+        commands.entity(root).insert(map_zoom::Zooms {
+            map: Rect::from_center_size(Vec2::ZERO, Vec2::new(across, deep)),
+            // The hollow's floor, not what pieces stand on: the picture lies a hair over it.
+            ground: BOARD_HEIGHT - sunk,
+        });
     }
     (root, kit)
 }
@@ -7848,6 +7942,7 @@ fn line_aim(
     watch: Res<WatchStatus>,
     hovering: Res<Hovering>,
     pointer: Res<PointerOnBoard>,
+    zoom: Option<Res<MapZoom>>,
     roots: Query<&Kit, With<BoardRoot>>,
     mut aim: ResMut<LineAim>,
 ) {
@@ -7858,6 +7953,7 @@ fn line_aim(
         let kit = roots.single().ok()?;
         let (hit, eye) = pointer.0?;
         let on = crate::hand::on_surface(hit, eye, kit.surface);
+        let on = zoom.as_ref().map_or(on, |z| z.to_map(on));
         let layout = &kit.layout;
         let centre = |c: &str| layout.centres.get(c).map(|v| (v.x, v.z));
         crate::play::nearest_line(&lines, at, (on.x, on.z), centre).cloned()
@@ -9645,7 +9741,7 @@ fn show_spread(
     (pens, tray): (Res<crate::captives::Shown>, Res<crate::action_tray::Shown>),
     appearances: Option<Res<Appearances>>,
     watch: Res<WatchStatus>,
-    roots: Query<(Entity, &Kit), With<BoardRoot>>,
+    roots: Query<&Kit, With<BoardRoot>>,
     stages: Query<Entity, With<crate::spread::Stage>>,
     mut writing: Writing,
 ) {
@@ -9661,9 +9757,10 @@ fn show_spread(
     } else if !stages.is_empty() {
         return;
     }
-    let (Some(table), Ok((root, kit))) = (&watch.table, roots.single()) else {
+    let (Some(table), Ok(kit)) = (&watch.table, roots.single()) else {
         return;
     };
+    let root = kit.off_map;
     if !shown.0.is_empty() {
         let said = appearances
             .as_ref()
@@ -10387,6 +10484,7 @@ fn show_tints(
                     Transform::from_translation(*centre + Vec3::Y * (kit.top(&at.cell) + 0.00012)),
                     at.clone(),
                     spot,
+                    map_zoom::Ground,
                     ChildOf(root),
                 ));
             }
@@ -14585,6 +14683,97 @@ wood = "contrast"
             map.update();
             map.update();
             assert_eq!(wait(&mut map), 1.0);
+        }
+
+        /// A map whose every position has an area zooms in its hollow (`map_zoom.rs`): the slab and all
+        /// that is not on the map hang from a node of their own, and all the map is made of can be cut
+        /// off at the hollow's edge, its blocks closed there.
+        #[test]
+        fn a_map_zooms_in_its_hollow_and_the_slab_round_it_does_not() {
+            use crate::map_zoom::{Beside, Ground, Solid, Zooms, can_cut};
+            const SUNK: f32 = 0.025;
+            let built = |positions: &[&str]| {
+                let mut map = app();
+                let look = Appearance::parse(&areas::MADE_UP.replace(
+                    "canvas = [8, 8]",
+                    &format!(
+                        "canvas = [8, 8]\nsunk = {SUNK}\n\n[board.areas.relief]\nsides = \"slate\"\n\
+                         heights = {{ hook = 0.012 }}"
+                    ),
+                ))
+                .unwrap();
+                assert!(look.problems().is_empty(), "{:?}", look.problems());
+                map.insert_resource(Appearances(vec![look]));
+                map.world_mut().resource_mut::<WatchStatus>().table = Some(map_table(
+                    positions,
+                    &[("hook", &[("stone", "white")]), ("isles", &[])],
+                ));
+                map.update();
+                map
+            };
+            // One with a position on the wood beside the picture has one size.
+            let mut spare = built(&["hook", "isles", "shoal"]);
+            let zooms = |map: &mut App| map.world_mut().query::<&Zooms>().iter(map.world()).count();
+            assert_eq!(zooms(&mut spare), 0);
+
+            let mut map = built(&["hook", "isles"]);
+            let world = map.world_mut();
+            let (root, zooms, children) = world
+                .query::<(Entity, &Zooms, &Children)>()
+                .single(world)
+                .unwrap();
+            assert!(zooms.map.size().distance(Vec2::splat(0.8)) < 1e-6);
+            assert!((zooms.ground - (BOARD_HEIGHT - SUNK)).abs() < 1e-6);
+            let children: Vec<Entity> = children.iter().collect();
+            let name = |e: Entity| {
+                let name = world.get::<Name>(e);
+                name.map_or_else(String::new, |n| n.as_str().to_string())
+            };
+            let under = |of: Entity| -> Vec<Entity> {
+                let children = world.get::<Children>(of);
+                children.map_or_else(Vec::new, |c| c.iter().collect())
+            };
+            let beside: Vec<Entity> = (children.iter().copied())
+                .filter(|c| world.get::<Beside>(*c).is_some())
+                .collect();
+            assert_eq!(beside.len(), 1);
+            let off: Vec<String> = under(beside[0]).into_iter().map(name).collect();
+            for part in ["Board", "Board's hollow"] {
+                assert!(off.iter().any(|n| n == part), "{part}: {off:?}");
+            }
+            // What is on the root itself is the map or stands on it.
+            let mut sheets: Vec<Entity> = (children.iter().copied())
+                .filter(|c| world.get::<Ground>(*c).is_some())
+                .collect();
+            let ground: Vec<String> = sheets.iter().map(|e| name(*e)).collect();
+            for part in ["Picture", "Area hook", "Area isles"] {
+                assert!(ground.iter().any(|n| n == part), "{part}: {ground:?}");
+            }
+            let figures: Vec<Entity> = (children.iter().copied())
+                .filter(|c| !sheets.contains(c) && !beside.contains(c))
+                .collect();
+            assert!(
+                figures.iter().all(|f| world.get::<PieceAt>(*f).is_some()) && !figures.is_empty(),
+                "{:?}",
+                figures.into_iter().map(name).collect::<Vec<_>>()
+            );
+            let meshes = world.resource::<Assets<Mesh>>();
+            let window = Rect::new(-0.3, -0.3, -0.05, -0.1);
+            let (mut cut, mut blocks) = (0, 0);
+            while let Some(sheet) = sheets.pop() {
+                sheets.extend(under(sheet));
+                let Some(mesh) = world.get::<Mesh3d>(sheet).and_then(|m| meshes.get(&m.0)) else {
+                    continue;
+                };
+                // Every one of them lies in the board's own metres, so where it is does not matter.
+                let solid = world.get::<Solid>(sheet);
+                assert!(can_cut(mesh, window, solid), "{}", name(sheet));
+                cut += 1;
+                blocks += usize::from(solid.is_some());
+            }
+            assert!(cut >= 5, "{cut}");
+            assert_eq!(blocks, 2, "the hook's sides, and what a click on it finds");
+            assert!(world.get::<ChildOf>(root).is_none());
         }
 
         #[test]

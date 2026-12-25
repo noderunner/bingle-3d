@@ -82,6 +82,7 @@ mod link_open;
 mod lobby;
 mod login;
 mod look;
+mod map_zoom;
 mod masque;
 mod mire;
 mod model_view;
@@ -459,7 +460,7 @@ fn main() -> AppExit {
             bevy::input_focus::tab_navigation::TabNavigationPlugin,
             (
                 board::BoardPlugin,
-                board::WarmBoardsPlugin,
+                (board::WarmBoardsPlugin, map_zoom::MapZoomPlugin),
                 card_table::CardTablePlugin,
                 card_pictures::CardPicturesPlugin {
                     scripted: opts.last_frame().is_some(),

@@ -15,6 +15,7 @@ use bevy::picking::Pickable;
 use bevy::prelude::*;
 
 use crate::coordinates;
+use crate::map_zoom::{GoesWith, MapDrawn};
 use crate::scene::Headset;
 use crate::textures;
 
@@ -27,6 +28,7 @@ impl Plugin for CountsPlugin {
             PostUpdate,
             (show, follow)
                 .chain()
+                .before(MapDrawn)
                 .before(bevy::transform::TransformSystems::Propagate),
         );
     }
@@ -179,6 +181,7 @@ fn show(
                 of: entity,
                 shows: counted.count,
             },
+            GoesWith(entity),
             Transform::from_scale(Vec3::ZERO),
             Visibility::default(),
         ));

@@ -809,7 +809,7 @@ pub fn shake(
 }
 
 /// Puts back what was shaken, before anything reads where it is.
-fn unshake(mut pieces: Query<(&mut Transform, &mut Shaken)>) {
+pub fn unshake(mut pieces: Query<(&mut Transform, &mut Shaken)>) {
     for (mut t, mut shaken) in &mut pieces {
         if shaken.0 != 0.0 {
             t.translation.y -= shaken.0;

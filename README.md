@@ -73,7 +73,9 @@ cargo clippy --all-targets -- -D warnings   # as CI runs it
 ```
 
 Right-drag (or the arrow keys) orbits the camera, middle-drag or Shift with right-drag (or W, A,
-S, D) pans it across the table, and the wheel zooms (or scrolls the panel, over it). C (or
+S, D) pans it across the table, and the wheel zooms (or scrolls the panel, over it). On a game
+played on a map, Ctrl with the wheel zooms the map itself within the board, about the place under the
+pointer, and Ctrl with a middle-drag moves it; the camera stays where it is. C (or
 *Coordinates* in the escape menu's *Game Options*) shows the board's coordinates, engraved along
 its edges. F5 connects again. G flies a free camera anywhere about the place (W, A, S, D, Q and E
 move it, Shift faster, right-drag looks), and G or Esc goes back to the table. Every key and
@@ -430,6 +432,9 @@ mouse does. The lower face button (A, or X on the left) plays the move being bui
 does, and the upper one (B or Y) goes back. The left stick walks you ahead or back and slides you
 sideways, and pressing it sits you at the table again; the right stick turns you and lifts or
 lowers you, and pressing it opens the escape menu (main menu, logout, quit) in front of you.
+On a game played on a map, hold both grips to take hold of it: pull your hands apart to zoom in and
+put them together to zoom out, within the board, and move one hand, the other kept still, to move the
+map.
 The left controller's menu button (the Steam Frame's *View* button) opens a menu in front of
 you: play the move, go back, sit again, show the legal moves or the coordinates,
 change the place, quit. The login screen and the main screen stand across the
@@ -447,7 +452,7 @@ top do.
 **The HUD** (a trial) is carried with your head, round the edge of your view: the action tray's
 choices below the middle (pull the trigger on one to make it), the phase and the round above, and
 placeholder panels left and right. The Steam Frame's right Y button shows and hides it (the left
-grip on other controllers). *Settings* › *Adjust HUD* shows it with a grip beside each gadget:
+grip on other controllers, as it is let go). *Settings* › *Adjust HUD* shows it with a grip beside each gadget:
 pull the trigger on a grip and move the beam to bring that gadget in or take it out, and *Done*
 keeps it. `--hud` shows it in the window too, to look at it.
 

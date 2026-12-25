@@ -411,7 +411,8 @@ fn sync_clock(
     mut commands: Commands,
     on: Res<ChessClockOn>,
     watch: Res<WatchStatus>,
-    roots: Query<Entity, With<Footing>>,
+    roots: Query<(Entity, Option<&Children>), With<Footing>>,
+    besides: Query<(), With<crate::map_zoom::Beside>>,
     outline: Res<BoardOutline>,
     beside: Res<BesideBoard>,
     wood: Res<BoardWood>,
@@ -420,7 +421,10 @@ fn sync_clock(
     materials: Option<ResMut<Assets<StandardMaterial>>>,
 ) {
     let wanted = match (&watch.table, roots.single()) {
-        (Some(table), Ok(root)) if on.0 && stands(table) => {
+        (Some(table), Ok((root, children))) if on.0 && stands(table) => {
+            // Beside the map, of a board that is one.
+            let off = children.and_then(|c| c.iter().find(|c| besides.contains(*c)));
+            let root = off.unwrap_or(root);
             Some((root, place(&outline.0, &beside.0), wood.0))
         }
         _ => None,

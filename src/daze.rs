@@ -305,6 +305,7 @@ fn come(
                 },
                 Transform::from_translation(stands.translation + over).with_scale(Vec3::ZERO),
                 Visibility::default(),
+                crate::map_zoom::GoesWith(piece),
                 ChildOf(parent.parent()),
             ))
             .id();

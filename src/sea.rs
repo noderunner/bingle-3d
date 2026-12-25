@@ -1074,7 +1074,6 @@ fn gather(
     makers: Option<Makers>,
     (mut plots, airs): (Plots, Option<Airs>),
     begun: Query<(Entity, &Rising, &Transform, &ChildOf), Added<Rising>>,
-    boards: Query<&GlobalTransform>,
     (rooms, room): (Option<Res<Environments>>, Option<Res<Chosen>>),
 ) {
     let (Some(shared), Some(mut makers), Some(mut airs)) = (shared, makers, airs) else {
@@ -1084,10 +1083,7 @@ fn gather(
         let Element::Sea(look) = &rising.element else {
             continue;
         };
-        let world = boards
-            .get(parent.0)
-            .map_or(foot.translation, |b| b.transform_point(foot.translation));
-        let plot = plots.of(rising, foot.translation, parent.0, world);
+        let plot = plots.of(rising, foot.translation, parent.0);
         let cell = Cell::over(&plot, rising.reach, rising.tall);
         commands.entity(entity).insert(cell);
         let unseen = (NotShadowCaster, NoFrustumCulling, Pickable::IGNORE);
