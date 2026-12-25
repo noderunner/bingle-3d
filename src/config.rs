@@ -88,6 +88,10 @@ pub struct Config {
     /// none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub camera_follows: Option<bool>,
+    /// Whether a stage is set for a piece that awakens (`awakening.rs`): the lights, the camera and the
+    /// map; true when there is none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub atmospheric_awakening: Option<bool>,
     /// Whether each turn of another seat waits to be confirmed on its banner before the next is
     /// shown (`banners.rs`); false when there is none.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -337,6 +341,15 @@ impl Store {
             return Ok(());
         }
         self.config.camera_follows = Some(on);
+        self.save_config()
+    }
+
+    /// Remembers whether a stage is set for a piece that awakens.
+    pub fn remember_atmospheric_awakening(&mut self, on: bool) -> io::Result<()> {
+        if self.config.atmospheric_awakening == Some(on) {
+            return Ok(());
+        }
+        self.config.atmospheric_awakening = Some(on);
         self.save_config()
     }
 
@@ -772,6 +785,23 @@ mod tests {
         assert!(text.contains("camera_follows = false"), "{text}");
         assert_eq!(
             Store::load(Some(tmp.0.clone())).config.camera_follows,
+            Some(false)
+        );
+    }
+
+    #[test]
+    fn whether_a_stage_is_set_for_what_awakens_is_kept() {
+        let tmp = TempDir::new("atmospheric-awakening");
+        let mut store = Store::load(Some(tmp.0.clone()));
+        assert_eq!(
+            store.config.atmospheric_awakening, None,
+            "on, when nothing is kept"
+        );
+        store.remember_atmospheric_awakening(false).unwrap();
+        let text = fs::read_to_string(tmp.0.join("config.toml")).unwrap();
+        assert!(text.contains("atmospheric_awakening = false"), "{text}");
+        assert_eq!(
+            (Store::load(Some(tmp.0.clone())).config).atmospheric_awakening,
             Some(false)
         );
     }

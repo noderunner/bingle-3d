@@ -57,10 +57,12 @@ use crate::air::{AirMaterial, Airs};
 use crate::appearance::{
     AbyssLook, BlizzardLook, BreachLook, IceboundLook, MasqueLook, MireLook, SeaLook, UmbraLook,
 };
+use crate::awakening::{Awakening, Staged};
 use crate::board::BoardFloor;
 use crate::camera::OrbitCamera;
 use crate::cast::Looker;
 use crate::environment::{Chosen, Environments};
+use crate::map_zoom::View;
 use crate::net::{MovePace, Paced, WatchStatus};
 use crate::pace::Pace;
 use crate::plot::{Plot, Plots};
@@ -298,6 +300,22 @@ impl Element {
         }
     }
 
+    /// How long it is to be looked at: until the sea is well on its way out, or the piece has stood for a
+    /// moment clear of the snow; and when nothing of it is left.
+    pub fn lasts(&self) -> (f32, f32) {
+        let plays = match self {
+            Element::Sea(_) => EBBS + 0.9,
+            Element::Blizzard(_) => blizzard::PLAYS,
+            Element::Icebound(_) => icebound::PLAYS,
+            Element::Umbra(_) => umbra::PLAYS,
+            Element::Mire(_) => mire::PLAYS,
+            Element::Masque(_) => masque::PLAYS,
+            Element::Abyss(_) => abyss::PLAYS,
+            Element::Breach(_, act) => act.times().plays,
+        };
+        (plays, self.passes().2)
+    }
+
     /// Its look's sounds, each when it is played.
     fn sounds(&self) -> Vec<(f32, Option<&String>)> {
         match self {
@@ -403,6 +421,8 @@ pub struct Rising {
     /// How large it is drawn at first, against its own size: as large as the stage it stands on is, in a
     /// masque, until it grows (`sized`).
     pub small: f32,
+    /// How the map is seen while it plays (`Rising::on`).
+    pub view: View,
     /// How many of its sounds have been played (`Rising::sounds`).
     told: usize,
 }
@@ -432,8 +452,36 @@ impl Rising {
             secs: 0.0,
             cut: None,
             small: 1.0,
+            view: View::WHOLE,
             told: 0,
         }
+    }
+
+    /// On the stage that is set for it (`awakening.rs`): once that is there, and as large as the piece is on
+    /// the map as it is then seen. All it is made of works in the table's metres, so on its own entity it is
+    /// at their size, whatever the map's ([`Rising::lies`]).
+    pub fn on(self, staged: Staged) -> Rising {
+        let by = staged.view.scale;
+        Rising {
+            secs: -staged.lead,
+            reach: self.reach * by,
+            tall: self.tall * by,
+            eyes: self.eyes.iter().map(|e| *e * by).collect(),
+            view: staged.view,
+            ..self
+        }
+    }
+
+    /// Where it is on the board's root, its foot at this place of the board.
+    pub fn lies(&self, foot: Vec3) -> Transform {
+        Transform::from_translation(foot).with_scale(Vec3::splat(self.view.scale.recip()))
+    }
+
+    /// Where on the table a place of a board that is a map is while it plays: how far along it, that is; as
+    /// high as it was.
+    pub fn on_table(&self, at: Vec3) -> Vec3 {
+        let to = self.view.on_table(at.xz());
+        Vec3::new(to.x, at.y, to.y)
     }
 
     /// With its eyes there, from its foot.
@@ -461,21 +509,9 @@ impl Rising {
         self.cut.is_none() && self.secs < self.element.passes().1
     }
 
-    /// Whether the scene is still to be looked at: until the sea is well on its way out, or the
-    /// piece has stood for a moment clear of the snow.
+    /// Whether the scene is still to be looked at.
     pub fn plays(&self) -> bool {
-        self.cut.is_none()
-            && self.secs
-                < match self.element {
-                    Element::Sea(_) => EBBS + 0.9,
-                    Element::Blizzard(_) => blizzard::PLAYS,
-                    Element::Icebound(_) => icebound::PLAYS,
-                    Element::Umbra(_) => umbra::PLAYS,
-                    Element::Mire(_) => mire::PLAYS,
-                    Element::Masque(_) => masque::PLAYS,
-                    Element::Abyss(_) => abyss::PLAYS,
-                    Element::Breach(_, act) => act.times().plays,
-                }
+        self.cut.is_none() && self.secs < self.element.lasts().0
     }
 
     /// Where the scene is best seen from, for a camera carried to what others play
@@ -1125,11 +1161,13 @@ fn gather(
         }
         let (misty, air) = airs.make(&mut makers.meshes, &shared, (rising, &plot));
         commands.spawn((Name::new("Mist"), Part::Mist(misty), air, ChildOf(entity)));
+        // In the map's own metres, as its shader has it.
+        let large = rising.view.scale;
         let clouds = makers.clouds.add(CloudsMaterial {
             clouds: Clouds {
                 foot: Vec4::ZERO,
-                deck: Vec4::new(cell.deck.0, cell.deck.1, 0.0, VEIL),
-                keeps: Vec4::new(rising.reach, rising.tall, cell.wide, 0.0),
+                deck: Vec4::new(cell.deck.0 / large, cell.deck.1 / large, 0.0, VEIL),
+                keeps: (Vec3::new(rising.reach, rising.tall, cell.wide) / large).extend(large),
                 flash: Vec4::ZERO,
                 light: CLOUD.extend(0.0),
             },
@@ -1227,9 +1265,8 @@ fn pass(
     mut commands: Commands,
     time: Res<Time>,
     watch: Res<WatchStatus>,
-    pace: Option<Res<MovePace>>,
-    paced: Option<ResMut<Paced>>,
-    weather: Option<ResMut<Weather>>,
+    (pace, paced): (Option<Res<MovePace>>, Option<ResMut<Paced>>),
+    (weather, awakening): (Option<ResMut<Weather>>, Option<Res<Awakening>>),
     mut storms: Query<(Entity, &mut Rising, Option<&Cell>, Option<&breach::Struck>)>,
     (mut sounds, mut hushed): (MessageWriter<Own>, MessageWriter<Hush>),
 ) {
@@ -1303,6 +1340,9 @@ fn pass(
             }
         }
     }
+    if let Some(awakening) = awakening {
+        (now.dimmed, now.paint) = awakening.light();
+    }
     if let Some(mut weather) = weather {
         weather.set_if_neq(now);
     }
@@ -1375,7 +1415,7 @@ fn draw(
                     let above = eye.is_some_and(|eye| eye.y > clouds.foot.y + cell.deck.0);
                     clouds.light.w = if above { 1.0 } else { 0.0 };
                     clouds.flash = stroke.map_or(Vec4::ZERO, |(which, _)| {
-                        let from = cell.stroke(which, 0.0).0;
+                        let from = cell.stroke(which, 0.0).0 / rising.view.scale;
                         from.extend(levels.flash * 2.4)
                     });
                 }

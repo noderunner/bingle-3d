@@ -176,6 +176,7 @@ impl Plugin for NetPlugin {
             .insert_resource(crate::chess_clock::Kept(store.config.chess_clock))
             .insert_resource(crate::banners::Kept(store.config.banners))
             .insert_resource(crate::follow::Kept(store.config.camera_follows))
+            .insert_resource(crate::awakening::Kept(store.config.atmospheric_awakening))
             .insert_resource(crate::banners::ConfirmTurns(
                 store.config.confirm_turns.unwrap_or(false),
             ))
@@ -399,6 +400,8 @@ pub enum Request {
     RememberBanners(bool),
     /// Whether the camera follows what the other seats play (`follow.rs`).
     RememberCameraFollows(bool),
+    /// Whether a stage is set for a piece that awakens (`awakening.rs`).
+    RememberAtmosphericAwakening(bool),
     /// Whether each turn of another seat waits to be confirmed (`banners.rs`).
     RememberConfirmTurns(bool),
     /// How fast moves that arrive together are shown (`pace.rs`), kept in the config.
@@ -1343,6 +1346,10 @@ fn handle(
         }
         Request::RememberCameraFollows(on) => {
             session.remember_camera_follows(on);
+            None
+        }
+        Request::RememberAtmosphericAwakening(on) => {
+            session.remember_atmospheric_awakening(on);
             None
         }
         Request::RememberConfirmTurns(on) => {

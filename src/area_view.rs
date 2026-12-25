@@ -128,7 +128,7 @@ pub fn seen(now: OrbitCamera, (window, half): (Vec2, Vec2)) -> Rect {
 
 /// What says where a camera goes: the window, and what the panels and the place leave it.
 #[derive(SystemParam)]
-struct Around<'w, 's> {
+pub struct Around<'w, 's> {
     windows: Query<'w, 's, &'static Window, With<PrimaryWindow>>,
     room: Option<Res<'w, Room>>,
     floor: Option<Res<'w, Floor>>,
@@ -136,6 +136,25 @@ struct Around<'w, 's> {
     reach: Option<Res<'w, Reach>>,
     start: Option<Res<'w, StartView>>,
     framed: Option<Res<'w, Framed>>,
+}
+
+impl Around<'_, '_> {
+    /// Where a camera frames the board, if there is one.
+    pub fn home(&self) -> Option<OrbitCamera> {
+        let room = self.room.as_deref().copied().unwrap_or_default();
+        let floor = self.floor.as_deref().copied().unwrap_or_default();
+        let start = self.start.as_deref().copied().unwrap_or_default();
+        let window = self.windows.single().ok().map(Window::size);
+        self.framed.as_ref()?.framing(&start, (room, floor), window)
+    }
+
+    /// What of the table one there sees in the room the panels leave ([`seen`]).
+    pub fn sees(&self, from: OrbitCamera) -> Option<Rect> {
+        let room = self.room.as_deref().copied().unwrap_or_default();
+        let floor = self.floor.as_deref().copied().unwrap_or_default();
+        let window = self.windows.single().ok()?.size();
+        Some(seen(from, (window, half(window, room, floor))))
+    }
 }
 
 fn look_closer(

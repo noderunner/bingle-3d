@@ -57,6 +57,7 @@ use bevy::window::PrimaryWindow;
 
 use crate::aim::StartAim;
 use crate::appearance::{Appearances, BattleLook, SlatesLook, TrackLook};
+use crate::awakening::Awakening;
 use crate::banners::BannersOn;
 use crate::board::BoardBuilt;
 use crate::board::Places;
@@ -91,6 +92,7 @@ impl Plugin for FollowPlugin {
                 Update,
                 (come_closer, follow, attend)
                     .chain()
+                    .after(crate::board::Laid)
                     .before(crate::camera::frame_board),
             );
     }
@@ -512,9 +514,16 @@ const BEGINS: f32 = 0.3;
 #[derive(Resource, Debug, Default, Clone, Copy, PartialEq)]
 struct Attends(Option<Attended>);
 
+/// What it has been taken for: a scene, or the stage set for one after so many moves (`awakening.rs`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Attending {
+    Scene(Entity),
+    Stage(u64),
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Attended {
-    scene: Entity,
+    what: Attending,
     /// Where it was taken, and where it goes after: where it was, or was going, and whether that
     /// is the board as it is framed.
     to: OrbitCamera,
@@ -522,23 +531,28 @@ struct Attended {
     home: bool,
 }
 
-/// Takes the camera to a piece rising out of a sea as it begins, and back as the scene ends. The
+/// Takes the camera to a piece rising out of a sea as it begins, and back as the scene ends; or, where a
+/// stage is set for it, to where that is seen from, whether it follows what others play or not. The
 /// player's hand on the camera meanwhile leaves it where they put it.
 fn attend(
     on: Res<CameraFollows>,
     (start, aimed, framed): (Res<StartView>, Res<StartAim>, Res<Framed>),
     (mut attends, mut glide): (ResMut<Attends>, ResMut<Glide>),
-    scenes: Query<(Entity, &crate::sea::Rising, &GlobalTransform)>,
-    zoom: Option<Res<MapZoom>>,
+    scenes: Query<(Entity, Ref<crate::sea::Rising>, &GlobalTransform)>,
+    (zoom, awakening): (Option<Res<MapZoom>>, Option<Res<Awakening>>),
     cameras: Query<&OrbitCamera>,
 ) {
+    let stage = awakening.as_ref().and_then(|a| a.stage());
     if let Some(at) = attends.0 {
         let ours = glide.to == Some(at.to)
             || (glide.to.is_none() && cameras.iter().next().is_some_and(|c| *c == at.to));
         if !ours {
             // Another selection followed, the board, or the player's hand.
             attends.0 = None;
-        } else if !scenes.get(at.scene).is_ok_and(|(_, s, _)| s.plays()) {
+        } else if !match at.what {
+            Attending::Scene(scene) => scenes.get(scene).is_ok_and(|(_, s, _)| s.plays()),
+            Attending::Stage(seq) => stage.is_some_and(|s| s.seq == seq),
+        } {
             if at.home {
                 glide.home(at.back);
             } else {
@@ -548,24 +562,34 @@ fn attend(
         }
         return;
     }
-    if !on.0 || start.0.is_some() || !aimed.targets.is_empty() {
+    if start.0.is_some() || !aimed.targets.is_empty() {
         return;
     }
-    let Some((scene, rising, foot)) = scenes.iter().find(|(_, s, _)| s.secs < BEGINS) else {
-        return;
-    };
     let (back, home) = match (glide.to, cameras.iter().next()) {
         (Some(to), _) => (to, glide.home),
         (None, Some(now)) => (*now, framed.at == Some(*now)),
         (None, None) => return,
     };
-    // The map is whole while it plays.
-    let foot = foot.translation();
-    let foot = zoom.map_or(foot, |z| z.to_map(foot));
-    let to = rising.seen_from(foot, back.yaw);
+    let (what, to) = if let Some(stage) = stage {
+        let Some(from) = stage.from.filter(|_| stage.secs < BEGINS) else {
+            return;
+        };
+        (Attending::Stage(stage.seq), from)
+    } else {
+        // One laid in this very frame has no place in the world yet.
+        let begins = |s: &Ref<crate::sea::Rising>| !s.is_added() && s.secs < BEGINS && s.plays();
+        let mut begun = scenes.iter().filter(|(_, s, _)| begins(s));
+        let Some((scene, rising, foot)) = begun.next().filter(|_| on.0) else {
+            return;
+        };
+        // The map is whole while it plays.
+        let foot = foot.translation();
+        let foot = zoom.map_or(foot, |z| z.to_map(foot));
+        (Attending::Scene(scene), rising.seen_from(foot, back.yaw))
+    };
     glide.to(to);
     attends.0 = Some(Attended {
-        scene,
+        what,
         to,
         back,
         home,
@@ -600,7 +624,7 @@ fn follow(
         Query<&crate::sea::Rising>,
         Option<Res<BannersOn>>,
     ),
-    mut zoom: Option<ResMut<MapZoom>>,
+    (mut zoom, awakening): (Option<ResMut<MapZoom>>, Option<Res<Awakening>>),
 ) {
     let Some(table) = watch.table.as_ref() else {
         *seen = None;
@@ -634,7 +658,8 @@ fn follow(
             unconfirmed: paced.as_ref().is_some_and(|p| !p.confirmed())
                 // Nor from a battle before it is read and off the table.
                 || waits.now().plays
-                || scenes.iter().any(crate::sea::Rising::sleeps),
+                || scenes.iter().any(crate::sea::Rising::sleeps)
+                || awakening.as_ref().is_some_and(|a| a.stage().is_some()),
             // A battle that asks the player something is what they are asked about.
             held: paced.as_ref().is_some_and(|p| p.held()) || waits.now().banners_wait(),
             rests: cameras
@@ -698,7 +723,10 @@ fn follow(
         if staged {
             heralded = stage.into_iter().filter(|id| on_board(id)).collect();
         }
-        if table.staged().is_none() && told.is_some_and(|t| t.stage > 0) {
+        if awakening.is_some_and(|a| a.is_of(moves)) {
+            // It is seen on its stage, where `attend` has the camera, and goes back to as it was.
+            followed = None;
+        } else if table.staged().is_none() && told.is_some_and(|t| t.stage > 0) {
             // Its stages have been seen.
             followed = None;
             if on.0
@@ -968,6 +996,12 @@ mod tests {
             ))
             .id();
         app.update();
+        assert_eq!(
+            glide_of(&app).to,
+            None,
+            "nobody knows where it is in the frame it is laid in"
+        );
+        app.update();
         (app, storm, stands)
     }
 
@@ -1014,6 +1048,58 @@ mod tests {
                     asked: false,
                 }
             );
+        }
+    }
+
+    #[test]
+    fn a_stage_has_the_camera_at_the_board_as_it_is_framed_and_gives_it_back_as_it_was() {
+        use crate::awakening::{Awakening, Stage};
+        // Whether it follows what others play or not, from where the player put it or had it framed.
+        for (follows, framed) in [(true, true), (true, false), (false, true), (false, false)] {
+            let mut app = App::new();
+            let stands = OrbitCamera {
+                yaw: 0.4,
+                radius: 0.3,
+                ..default()
+            };
+            let from = OrbitCamera::default();
+            app.insert_resource(CameraFollows(follows))
+                .init_resource::<StartView>()
+                .init_resource::<StartAim>()
+                .insert_resource(Framed {
+                    board: None,
+                    at: framed.then_some(stands),
+                })
+                .init_resource::<Glide>()
+                .init_resource::<Attends>()
+                .insert_resource(Awakening::of(Stage::for_test(3, from)))
+                .add_systems(Update, attend);
+            app.world_mut().spawn(stands);
+            // Its scene, which is not gone to besides.
+            app.world_mut().spawn((
+                crate::sea::Rising::new(
+                    "a1".into(),
+                    0.02,
+                    0.07,
+                    crate::sea::Element::Sea(Default::default()),
+                    3,
+                ),
+                GlobalTransform::from_xyz(0.2, 0.0, 0.1),
+            ));
+            app.update();
+            assert_eq!(glide_of(&app).to, Some(from));
+            arrive(&mut app);
+            app.update();
+            app.update();
+            assert_eq!(glide_of(&app).to, None, "it stays");
+            app.insert_resource(Awakening::default());
+            app.update();
+            let back = Glide {
+                to: Some(stands),
+                home: framed,
+                asked: false,
+            };
+            assert_eq!(glide_of(&app), back, "{follows} {framed}");
         }
     }
 

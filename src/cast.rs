@@ -27,6 +27,7 @@ use bevy::render::render_resource::{AsBindGroup, ShaderType};
 use bevy::shader::ShaderRef;
 
 use crate::appearance::{ActorLook, Appearance, Appearances};
+use crate::awakening::Awakening;
 use crate::camera::{OrbitCamera, StartView};
 use crate::follow::CameraFollows;
 use crate::look::MaterialSpec;
@@ -239,6 +240,7 @@ pub struct Looker<'w, 's> {
     head: Option<Res<'w, HudHead>>,
     cameras: Query<'w, 's, (&'static OrbitCamera, &'static GlobalTransform)>,
     follows: Option<Res<'w, CameraFollows>>,
+    awakening: Option<Res<'w, Awakening>>,
     start: Option<Res<'w, StartView>>,
 }
 
@@ -257,6 +259,11 @@ impl Looker<'_, '_> {
         // In a headset it is the player's own head, wherever the window's camera is.
         if let Some(head) = self.head.as_ref().and_then(|head| head.0) {
             return Faces(toward(Some(head.translation), foot));
+        }
+        // On a stage, from where the board is framed: the camera is on its way there.
+        let staged = self.awakening.as_ref().and_then(|a| a.stage());
+        if let Some(from) = staged.and_then(|stage| stage.from) {
+            return Faces(toward(Some(from.transform().translation), foot));
         }
         Faces(front(self.cameras.iter().next(), carried, foot))
     }

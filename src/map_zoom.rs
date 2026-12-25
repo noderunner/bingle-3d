@@ -33,8 +33,10 @@
 //!
 //! Where the map goes on past its window it runs out into a mist (`map_zoom/veil.rs`).
 //!
-//! **The map is seen whole while a piece awakens or breaks through the ground** (`sea::Rising`): such a
-//! scene is made in the world's metres. The player's view of it comes back after. And where the camera
+//! **The map is seen whole while a piece awakens or breaks through the ground** (`sea::Rising`), unless the
+//! player has a stage set for what awakens (`awakening.rs`), which has the map drawn larger where it does. The
+//! map keeps still meanwhile, since such a scene is made in the world's metres, as large as the map was when it
+//! began (`sea::Rising::on`). The player's view of it comes back after. And where the camera
 //! follows what another seat does (`follow.rs`), the map is moved so that it is seen ([`MapZoom::brings`]),
 //! and back as the camera goes back.
 //!
@@ -61,6 +63,7 @@ use bevy::tasks::{ComputeTaskPool, TaskPool};
 use bevy::transform::TransformSystems;
 use bevy::window::PrimaryWindow;
 
+use crate::awakening::Awakening;
 use crate::board::{BadgeAt, BoardRoot, PieceAt};
 use crate::camera::{OrbitCamera, Orbited, PIXELS_PER_LINE, PointerOverUi};
 use crate::free_camera::FreeCamera;
@@ -182,8 +185,9 @@ pub struct MapZoom {
     now: View,
     /// How the board's root lies by that: as it was last drawn, until [`settle`].
     drawn: View,
-    /// A scene that wants the whole map plays.
+    /// A scene plays that has the map as it wants it: whole, or as it is staged (`awakening.rs`).
     scene: bool,
+    staged: Option<View>,
     /// The place of the map the pointer holds.
     held: Option<Vec2>,
     /// The wheel and the middle button are the map's.
@@ -199,7 +203,7 @@ impl MapZoom {
 
     fn goal(&self) -> View {
         if self.scene {
-            View::WHOLE
+            self.staged.unwrap_or(View::WHOLE)
         } else {
             self.wanted()
         }
@@ -472,7 +476,7 @@ fn settle(
     time: Res<Time>,
     mut roots: Query<(&BoardRoot, &Zooms, &mut Transform, &Children), Without<Beside>>,
     mut besides: Query<&mut Transform, With<Beside>>,
-    scenes: Query<&Rising>,
+    (scenes, awakening): (Query<&Rising>, Option<Res<Awakening>>),
     mut room: Local<String>,
 ) {
     let zoom = zoom.bypass_change_detection();
@@ -486,10 +490,13 @@ fn settle(
         *zoom = MapZoom::default();
     }
     zoom.map = Some(map.clone());
-    let scene = scenes.iter().any(Rising::plays);
-    if scene != zoom.scene {
-        zoom.pace = if scene { BY_HAND } else { BY_ITSELF };
-        zoom.scene = scene;
+    let staged = awakening.and_then(|a| a.view());
+    let scene = staged.is_some() || scenes.iter().any(Rising::plays);
+    if (scene, staged) != (zoom.scene, zoom.staged) {
+        // One that is not staged has begun already.
+        let begun = scene && staged.is_none() && zoom.staged.is_none();
+        zoom.pace = if begun { BY_HAND } else { BY_ITSELF };
+        (zoom.scene, zoom.staged) = (scene, staged);
     }
     let to = zoom.goal();
     if zoom.now != to {
@@ -795,8 +802,9 @@ fn fit(
         let from = was.and_then(|f| f.high).unwrap_or(to);
         let next = from.lerp(to, part);
         let high = if (next - to).abs() < 1e-5 { to } else { next };
-        if held {
-            // Nothing at the window's edge makes it smaller in the player's hand.
+        if held || scene.is_some() {
+            // Nothing at the window's edge makes it smaller in the player's hand, nor a scene, which keeps
+            // to its area.
             stand.insert(*child, (foot, high, 1.0));
             continue;
         }
@@ -994,6 +1002,52 @@ mod tests {
 
     fn same(a: Rect, b: Rect) -> bool {
         a.min.distance(b.min) < 1e-4 && a.max.distance(b.max) < 1e-4
+    }
+
+    #[test]
+    fn a_stage_has_the_map_as_it_wants_it_and_gives_it_back_as_the_player_had_it() {
+        use crate::awakening::Stage;
+        let (mut app, laid) = app(Vec3::new(0.3, GROUND, 0.15));
+        zoom_to(&mut app, 2.0, Vec2::new(0.2, 0.1));
+        let own = app.world().resource::<MapZoom>().now();
+        let hill = Rect::from_center_half_size(Vec2::new(-0.1, 0.0), Vec2::splat(0.03));
+        let view = View::filled(hill, MAP, MAP);
+        assert!(view.scale > own.scale);
+        let rising = Rising::new(
+            "hill".into(),
+            0.02,
+            0.07,
+            crate::sea::Element::Sea(default()),
+            1,
+        );
+        let staged = crate::awakening::Staged { lead: 1.0, view };
+        let foot = Vec3::new(-0.1, GROUND + HIGH, 0.0);
+        let scene = rising.on(staged);
+        let on = (scene.lies(foot), scene, ChildOf(laid.root));
+        let scene = app.world_mut().spawn(on).id();
+        let mut stage = Stage::for_test(1, default());
+        stage.view = Some(view);
+        app.insert_resource(Awakening::of(stage));
+        for _ in 0..200 {
+            app.update();
+        }
+        assert_eq!(app.world().resource::<MapZoom>().now(), view);
+        // The scene is in the table's metres there, on the ground, which is as high as ever.
+        let there = at(&app, scene).compute_transform();
+        assert!((there.scale - Vec3::ONE).length() < 1e-4, "{there:?}");
+        let on = view.on_table(foot.xz());
+        assert!(there.translation.distance(Vec3::new(on.x, foot.y, on.y)) < 1e-4);
+        // The player's hand does nothing to it meanwhile.
+        let mut zoom = app.world_mut().resource_mut::<MapZoom>();
+        assert!(!zoom.zooms());
+        zoom.zoom(0.1, Vec2::ZERO);
+
+        app.world_mut().entity_mut(scene).despawn();
+        app.insert_resource(Awakening::default());
+        for _ in 0..200 {
+            app.update();
+        }
+        assert_eq!(app.world().resource::<MapZoom>().now(), own);
     }
 
     #[test]

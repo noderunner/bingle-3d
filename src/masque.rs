@@ -552,10 +552,12 @@ fn gather(
         let Element::Masque(look) = rising.element.clone() else {
             continue;
         };
-        let border = floor_from(floor.0, foot.translation.xz());
+        let border = floor_from(floor.0, rising.on_table(foot.translation).xz());
         let world = boards
             .get(on.0)
-            .map_or(foot.translation, |b| b.transform_point(foot.translation));
+            .map_or(rising.on_table(foot.translation), |b| {
+                b.transform_point(foot.translation)
+            });
         let plot = plots.of(&rising, foot.translation, on.0);
         let (front, small) = stands(&plot, rising.tall, looker.faces(world).0);
         // The board draws the piece as small, until it grows.

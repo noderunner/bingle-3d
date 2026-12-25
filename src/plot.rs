@@ -53,13 +53,14 @@ pub struct Plots<'w, 's> {
 }
 
 impl Plots<'_, '_> {
-    /// The ground of this scene, on the board `on`, its foot there.
+    /// The ground of this scene, on the board `on`, its foot there: as large as the map is while it plays.
     pub fn of(&mut self, rising: &Rising, foot: Vec3, on: Entity) -> Plot {
+        let by = rising.view.scale;
         let polygons = self.ground(rising, foot.xz(), on);
         // In the board's own metres: its map may be drawn larger just now (`map_zoom.rs`).
         let tops = self.standing.iter().filter_map(|(at, of, size)| {
-            let beside = of.0 == on && (at.translation - foot).xz().length() < BESIDE;
-            beside.then(|| top(&(*at).into(), size) - foot.y)
+            let beside = of.0 == on && (at.translation - foot).xz().length() * by < BESIDE;
+            beside.then(|| (top(&(*at).into(), size) - foot.y) * by)
         });
         let clear = tops.fold(LEAST - OVER, f32::max) + OVER;
         let corners: Vec<&[Vec2]> = polygons.iter().map(Vec::as_slice).collect();
@@ -87,7 +88,7 @@ impl Plots<'_, '_> {
     }
 
     /// The polygons (x, z from `middle`, where the piece stands) of the area it rises in, on the board
-    /// `on`; a round patch where the board draws none.
+    /// `on`, as large as the map is while it plays; a round patch where the board draws none.
     pub fn ground(&self, rising: &Rising, middle: Vec2, on: Entity) -> Vec<Vec<Vec2>> {
         let polygons: Vec<Vec<Vec2>> = self
             .areas
@@ -96,8 +97,13 @@ impl Plots<'_, '_> {
                 spot.0 == rising.cell && outline.trace == Trace::Area && of.0 == on
             })
             .map(|(_, outline, at, _)| {
-                let by = at.translation.xz() - middle;
-                outline.corners.iter().map(|p| *p + by).collect()
+                let from = at.translation.xz() - middle;
+                let large = rising.view.scale;
+                outline
+                    .corners
+                    .iter()
+                    .map(|p| (*p + from) * large)
+                    .collect()
             })
             .collect();
         if polygons.is_empty() {

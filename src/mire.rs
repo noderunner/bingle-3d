@@ -423,10 +423,12 @@ fn gather(
         let Element::Mire(look) = &rising.element else {
             continue;
         };
-        let border = floor_from(floor.0, foot.translation.xz());
+        let border = floor_from(floor.0, rising.on_table(foot.translation).xz());
         let world = boards
             .get(on.0)
-            .map_or(foot.translation, |b| b.transform_point(foot.translation));
+            .map_or(rising.on_table(foot.translation), |b| {
+                b.transform_point(foot.translation)
+            });
         let plot = plots.of(rising, foot.translation, on.0);
         let faces = looker.faces(world);
         commands.entity(entity).insert((faces, Air(plot.clear())));
@@ -438,7 +440,7 @@ fn gather(
                 let foot = foot.translation;
                 let others: Vec<Vec2> = pieces
                     .iter()
-                    .map(|at| (at.translation - foot).xz())
+                    .map(|at| (at.translation - foot).xz() * rising.view.scale)
                     // Not itself.
                     .filter(|p| p.length() > reach * 0.2)
                     .collect();
