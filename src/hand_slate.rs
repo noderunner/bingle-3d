@@ -10,24 +10,34 @@
 //! - **It is held by its lower left corner**, over the hand and leaning back to the eyes ([`HELD`]), and
 //!   goes with the hand (`LeftHand`, which `vr.rs` tells it): clear of that hand's own beam, and with its
 //!   face to the other. The stone hides what is behind it from a beam.
+//! - **What the game asks of the player now is on a section of its own over it** (`hand_slate/prompt.rs`), as
+//!   wide as the slate and in the same stone: a headset has no plaque over an action panel.
+//! - **A grip on its upper right corner sizes it** (`hand_slate/grip.rs`): the other hand's beam takes hold of
+//!   it, and the slate, the section with it, grows out of the hand that holds it and shrinks back into it.
 //! - The left hand's button brings it up and puts it away ([`HandSlate`]), as the headset's menu does, and
 //!   while it is up that hand's directional pad turns its tabs ([`TurnTab`]).
 //!
 //! `--vr-slate` holds it before the window's camera, for the mouse, to look at it there.
 
+mod grip;
+mod prompt;
+
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 
+pub use self::grip::Kept;
+use self::grip::{GripTrim, SizeGrip, SlateSize};
 use crate::action_panel::Now;
 use crate::camera::OrbitCamera;
 use crate::fonts::UiFonts;
 use crate::game_panel::SeatCards;
 use crate::panel_art::{BONE, GOLD};
-use crate::ray_pointer::{Panel, RayPointer, RayPointerPlugin, panel_hit};
+use crate::ray_pointer::{Grip, Panel, Pulse, RayPointer, RayPointerPlugin, panel_hit};
 use crate::side::{OnFace, SideColumn};
+use crate::sounds::Cue;
 use crate::status_board::card::CardSpot;
 use crate::status_board::{FACE_FOOT, OnBoard, Tabs, Turner};
-use crate::stone_slate::{self, Coming, Made, Making, Shape, StoneSlatePlugin, Trim};
+use crate::stone_slate::{self, BRONZE, Coming, Made, Making, Shape, StoneSlatePlugin, Trim};
 use crate::vr_panels::{InHeadset, OnScreen, place_in_front};
 use crate::words_card::{Say, Saying};
 
@@ -39,13 +49,23 @@ const SHAPE: Shape = Shape {
     grain: 2.4,
 };
 
-/// Where the slate's middle is from the hand that holds it, which points along its −z, and how it is
-/// turned: its lower left corner over the hand, its face up and a little towards the player's other side.
+/// Where the slate is held, from the hand that holds it, which points along its −z, and how it is turned:
+/// its lower left corner over the hand, its face up and a little towards the player's other side.
 fn held() -> Transform {
     let turned = Quat::from_rotation_y(LOOKS_ASIDE) * Quat::from_rotation_x(-LEANS);
+    Transform::from_translation(OVER_HAND).with_rotation(turned)
+}
+
+/// Where on the slate it is held, from its middle: near its lower left corner.
+fn held_corner() -> Vec3 {
     let whole = SHAPE.whole();
-    let corner = Vec3::new(-whole.x / 2.0 + CORNER, -whole.y / 2.0, 0.0);
-    Transform::from_translation(OVER_HAND - turned * corner).with_rotation(turned)
+    Vec3::new(-whole.x / 2.0 + CORNER, -whole.y / 2.0, 0.0)
+}
+
+/// Where the middle of a slate `size` times as large is, that is held at `held` and turned as that is.
+fn stands(held: Transform, size: f32) -> Transform {
+    Transform::from_translation(held.translation - held.rotation * held_corner() * size)
+        .with_rotation(held.rotation)
 }
 
 /// How far the slate leans back against the hand (which points down a little as it is held, and so leans
@@ -57,7 +77,7 @@ const CORNER: f32 = 0.05;
 const OVER_HAND: Vec3 = Vec3::new(0.0, 0.035, -0.02);
 
 /// Before the window's camera (`--vr-slate`): where its middle is as the camera sees it.
-const BEFORE_CAMERA: Vec3 = Vec3::new(-0.27, 0.015, -0.56);
+const BEFORE_CAMERA: Vec3 = Vec3::new(-0.29, -0.035, -0.66);
 
 /// The type of the words at its foot.
 const WORDS: f32 = 16.0;
@@ -98,6 +118,9 @@ struct TheSlate {
     made: Made,
     /// The words at its foot.
     foot: Entity,
+    /// The section over it, and the node of what is asked there.
+    over: Made,
+    asks: Entity,
 }
 
 /// The mouse as a beam, where the slate is held before the window.
@@ -138,9 +161,21 @@ fn add_systems(app: &mut App) {
         .init_resource::<Up>()
         .init_resource::<Now>()
         .init_resource::<Saying>()
+        .init_resource::<SlateSize>()
         .add_message::<TurnTab>()
-        .add_systems(Startup, make)
-        .add_systems(Update, (lay, turn_tabs, paint, say.after(Say)))
+        .add_message::<Pulse>()
+        .add_message::<Cue>()
+        .add_systems(Startup, (grip::take_kept, (make, grip::make).chain()))
+        .add_systems(
+            Update,
+            (
+                lay,
+                turn_tabs,
+                (grip::pull, grip::light, paint).chain(),
+                say.after(Say),
+                prompt::tell,
+            ),
+        )
         .add_systems(
             PostUpdate,
             carry.in_set(Carried).before(TransformSystems::Propagate),
@@ -169,7 +204,13 @@ fn make(mut commands: Commands, mut making: Making) {
             Pickable::IGNORE,
         ))
         .id();
-    commands.insert_resource(TheSlate { made, foot });
+    let (over, asks) = prompt::make(&mut commands, &mut making, made);
+    commands.insert_resource(TheSlate {
+        made,
+        foot,
+        over,
+        asks,
+    });
 }
 
 /// What stands in the window by itself, and is the slate's in a headset.
@@ -224,12 +265,28 @@ fn turn_tabs(
     }
 }
 
-/// The band round the slate's face is in the paint of the player's seat.
-fn paint(slate: Option<Res<TheSlate>>, now: Res<Now>, mut trims: Query<&mut Trim>) {
-    if let (Some(slate), Some(now)) = (slate, now.0.as_ref())
-        && let Ok(mut trim) = trims.get_mut(slate.made.trim)
-    {
-        trim.set_if_neq(Trim(now.paint));
+/// The bands round the slate's face and the section's are in the paint of the player's seat, and so is the
+/// grip, but while it is lit.
+fn paint(
+    slate: Option<Res<TheSlate>>,
+    now: Res<Now>,
+    grips: Query<&SizeGrip>,
+    mut trims: Query<&mut Trim, Without<GripTrim>>,
+    mut on_grip: Query<&mut Trim, With<GripTrim>>,
+) {
+    let Some(slate) = slate else {
+        return;
+    };
+    if let Some(now) = now.0.as_ref() {
+        for band in [slate.made.trim, slate.over.trim] {
+            if let Ok(mut trim) = trims.get_mut(band) {
+                trim.set_if_neq(Trim(now.paint));
+            }
+        }
+    }
+    let rest = trims.get(slate.made.trim).map_or(BRONZE, |t| t.0);
+    for mut trim in &mut on_grip {
+        trim.set_if_neq(Trim(grip::paint(rest, &grips)));
     }
 }
 
@@ -292,6 +349,7 @@ fn say(
 fn carry(
     slate: Option<Res<TheSlate>>,
     (open, face, hand): (Res<HandSlate>, Res<OnFace>, Res<LeftHand>),
+    size: Res<SlateSize>,
     eyes: stone_slate::Eyes,
     time: Res<Time>,
     mut up: ResMut<Up>,
@@ -312,13 +370,18 @@ fn carry(
     // A hand lost sight of leaves it where it was; with none at all it stands before the player.
     let place = match hand.0 {
         Some(hand) => Some(hand * held()),
-        None => (*was).or_else(|| eyes.at().map(place_in_front)),
+        None => (*was).or_else(|| {
+            let middle = eyes.at().map(place_in_front)?;
+            Some(middle * Transform::from_translation(held_corner() * size.0))
+        }),
     };
     if let (true, Some(place), Ok(mut at)) = (drawn, place, places.get_mut(slate.made.node)) {
         *was = Some(place);
-        *at = place.with_scale(Vec3::splat(up.0.size()));
+        *at = stands(place, size.0).with_scale(Vec3::splat(up.0.size() * size.0));
     }
-    stone_slate::show(slate.made, drawn, &mut cameras, &mut seen);
+    for made in [slate.made, slate.over] {
+        stone_slate::show(made, drawn, &mut cameras, &mut seen);
+    }
 }
 
 /// The hand that has the slate before the window's camera, squarely.
@@ -326,11 +389,12 @@ fn hold_before_camera(cameras: Query<&Transform, With<OrbitCamera>>, mut hand: R
     let Some(camera) = cameras.iter().next() else {
         return;
     };
-    let held = held();
+    // As it is at its own size: made larger, it grows out of the hand.
+    let (held, own) = (held(), stands(held(), 1.0));
     let rotation = camera.rotation * held.rotation.inverse();
     let middle = camera.transform_point(BEFORE_CAMERA);
     hand.0 = Some(Transform {
-        translation: middle - rotation * held.translation,
+        translation: middle - rotation * own.translation,
         rotation,
         scale: Vec3::ONE,
     });
@@ -342,6 +406,7 @@ fn point_with_mouse(
     windows: Query<&Window, With<PrimaryWindow>>,
     cameras: Query<(&Camera, &GlobalTransform), With<OrbitCamera>>,
     panels: Query<(&Panel, &GlobalTransform)>,
+    grips: Query<(&Grip, &GlobalTransform), With<SizeGrip>>,
     buttons: Res<ButtonInput<MouseButton>>,
     mut beams: Query<(&mut Transform, &mut RayPointer), With<MouseBeam>>,
 ) {
@@ -354,10 +419,16 @@ fn point_with_mouse(
         .and_then(Window::cursor_position)
         .zip(cameras.iter().next())
         .and_then(|(cursor, (camera, place))| camera.viewport_to_world(place, cursor).ok());
+    // One that holds the grip goes on past the slate.
+    let holds = beam.holding().is_some();
     let on = ray.filter(|ray| {
-        panels
+        let on_face = panels
             .get(slate.made.hung.quad)
-            .is_ok_and(|(panel, place)| panel_hit(*ray, place, panel.size, panel.pixels).is_some())
+            .is_ok_and(|(panel, place)| panel_hit(*ray, place, panel.size, panel.pixels).is_some());
+        let on_grip = grips
+            .iter()
+            .any(|(grip, place)| panel_hit(*ray, place, grip.size, UVec2::ONE).is_some());
+        holds || on_face || on_grip
     });
     if beam.tracked != on.is_some() {
         beam.tracked = on.is_some();
@@ -388,20 +459,20 @@ mod tests {
     #[test]
     fn it_stands_over_the_hand_and_faces_the_player() {
         let eyes = Vec3::new(0.0, 0.45, 0.75);
-        let at = hand() * held();
+        let at = stands(hand() * held(), 1.0);
         let to = (eyes - at.translation).normalize();
         assert!((at.rotation * Vec3::Z).dot(to) > 0.95, "read as it is held");
         assert!((at.rotation * Vec3::Y).y > 0.7, "its top is up");
         // All of it is over the hand, which has it near its lower left corner.
+        let own = || stands(held(), 1.0);
         let half = SHAPE.whole() / 2.0;
-        let corner =
-            |x: f32, y: f32| held().transform_point(Vec3::new(x * half.x, y * half.y, 0.0));
+        let corner = |x: f32, y: f32| own().transform_point(Vec3::new(x * half.x, y * half.y, 0.0));
         for (x, y) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
             assert!(corner(x, y).y > 0.02);
         }
         assert!(corner(-1.0, -1.0).length() < 0.08);
         // So that hand's own beam goes by under it.
-        let place = GlobalTransform::from(held());
+        let place = GlobalTransform::from(own());
         let ray = Ray3d::new(Vec3::ZERO, Dir3::NEG_Z);
         assert_eq!(panel_hit(ray, &place, SHAPE.whole(), UVec2::ONE), None);
     }
@@ -473,20 +544,126 @@ mod tests {
             app.update();
         }
         assert_eq!(seen(&app), Visibility::Visible);
-        assert_eq!(at(&app), hand() * held());
+        let over = app.world().resource::<TheSlate>().over;
+        assert_eq!(
+            app.world().get::<Visibility>(over.node),
+            Some(&Visibility::Visible),
+            "what is asked, over it"
+        );
+        assert!(
+            app.world()
+                .get::<Camera>(over.hung.camera)
+                .unwrap()
+                .is_active
+        );
+        let is_held = |app: &App, hand: Transform, size: f32| {
+            let (at, held) = (at(app), hand * held());
+            let corner = at.transform_point(held_corner());
+            corner.distance(held.translation) < 1e-5
+                && at.rotation.angle_between(held.rotation) < 1e-3
+                && (at.scale - Vec3::splat(size)).length() < 1e-5
+        };
+        assert!(is_held(&app, hand(), 1.0));
         let moved = hand().with_translation(Vec3::new(0.1, 0.2, 0.4));
         app.insert_resource(LeftHand(Some(moved)));
         app.update();
-        assert_eq!(at(&app), moved * held());
+        assert!(is_held(&app, moved, 1.0));
+        // Made larger, it grows out of the hand: the corner that is held stays.
+        app.insert_resource(SlateSize(1.5));
+        app.update();
+        assert!(is_held(&app, moved, 1.5));
         // Lost sight of, it stays there.
         app.insert_resource(LeftHand(None));
         app.update();
-        assert_eq!(at(&app), moved * held());
+        assert!(is_held(&app, moved, 1.5));
         app.insert_resource(HandSlate { open: false });
         for _ in 0..20 {
             app.update();
         }
         assert_eq!(seen(&app), Visibility::Hidden);
+    }
+
+    /// The other hand, its beam on this place on the slate (from its middle, at its own size).
+    fn point(app: &mut App, by: Entity, on: Vec2) {
+        let slate = stands(hand() * held(), 1.0);
+        let from = Vec3::new(0.25, 0.1, 0.45);
+        let to = slate.transform_point(on.extend(0.0));
+        *app.world_mut().get_mut::<Transform>(by).unwrap() =
+            Transform::from_translation(from).looking_at(to, Vec3::Y);
+    }
+
+    #[test]
+    fn the_grip_pulled_by_the_other_hand_sizes_the_slate_and_the_size_is_kept() {
+        let mut app = app();
+        let (net, asked) = Net::for_test();
+        app.insert_resource(net)
+            .insert_resource(grip::Kept(Some(1.2)))
+            .init_resource::<bevy::picking::pointer::PointerMap>()
+            .add_plugins((
+                bevy::transform::TransformPlugin,
+                crate::panel_grip::PanelGripPlugin,
+            ))
+            .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+                std::time::Duration::from_millis(20),
+            ))
+            .insert_resource(HandSlate { open: true })
+            .insert_resource(LeftHand(Some(hand())));
+        let right = app.world_mut().spawn(RayPointer::bundle(1)).id();
+        for _ in 0..20 {
+            app.update();
+        }
+        let size = |app: &App| app.world().resource::<SlateSize>().0;
+        assert_eq!(size(&app), 1.2, "as it was kept");
+        let grip = app
+            .world_mut()
+            .query_filtered::<Entity, With<SizeGrip>>()
+            .single(app.world())
+            .unwrap();
+        let trim = |app: &mut App| {
+            app.world_mut()
+                .query_filtered::<&Trim, With<GripTrim>>()
+                .single(app.world())
+                .unwrap()
+                .0
+        };
+        let rest = trim(&mut app);
+        // Where the grip is, from the slate's held corner, at its own size.
+        let way = grip::at() - held_corner().xy();
+        let on = |times: f32| held_corner().xy() + way * times;
+        point(&mut app, right, on(1.2));
+        app.update();
+        (app.world_mut().get_mut::<RayPointer>(right).unwrap()).hold_for_test(grip, 0.5);
+        app.update();
+        app.update();
+        assert!((size(&app) - 1.2).abs() < 1e-4, "taking it changes nothing");
+        assert_ne!(trim(&mut app), rest, "lit");
+        // The hand moved: the grip goes with its beam.
+        for times in [1.6, 0.8] {
+            point(&mut app, right, on(times));
+            for _ in 0..3 {
+                app.update();
+            }
+            assert!((size(&app) - times).abs() < 1e-3, "{} {times}", size(&app));
+            let at = app
+                .world()
+                .get::<GlobalTransform>(grip)
+                .unwrap()
+                .translation();
+            let beam = app.world().get::<GlobalTransform>(right).unwrap();
+            let off = (at - beam.translation()).cross(*beam.forward()).length();
+            assert!(off < 0.02, "under the beam: {off}");
+        }
+        assert!(asked.try_recv().is_err(), "nothing kept while it is held");
+        // Let go of, it stays as large, and that is kept.
+        *app.world_mut().get_mut::<RayPointer>(right).unwrap() = RayPointer::default();
+        app.update();
+        app.update();
+        assert!((size(&app) - 0.8).abs() < 1e-3);
+        assert!(matches!(
+            asked.try_recv(),
+            Ok(crate::net::Request::RememberSlateSize(kept)) if (kept - 0.8).abs() < 1e-3
+        ));
+        assert_eq!(trim(&mut app), rest);
     }
 
     #[test]

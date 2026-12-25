@@ -789,9 +789,10 @@ mod headset {
                 .map_or(0.0, |s| if s.is_active { s.current_state } else { 0.0 });
             pointer.squeeze(trigger);
             // The grip takes hold of a figure (`grasp.rs`), and the trigger too: on some controllers the grip
-            // has something else to do.
-            grasp.closed =
-                is_down(&actions.grip, &session, actions.hands[hand.0]) || pointer.is_down();
+            // has something else to do. Not a trigger that holds a panel's handle: the hand may go by a
+            // figure with it.
+            let trigger = pointer.is_down() && pointer.holding().is_none();
+            grasp.closed = is_down(&actions.grip, &session, actions.hands[hand.0]) || trigger;
         }
         let pressed = |action: &openxr::Action<bool>| {
             action

@@ -187,6 +187,7 @@ impl Plugin for NetPlugin {
                 shown: store.config.hud,
                 reach: store.config.hud_reach,
             })
+            .insert_resource(crate::hand_slate::Kept(store.config.vr_slate_size))
             .insert_resource(MovePace(Pace::from_word(store.config.move_pace.as_deref())))
             .insert_resource(crate::ambience::Ambience(
                 crate::ambience::Level::from_word(store.config.ambience.as_deref()),
@@ -421,6 +422,9 @@ pub enum Request {
         shown: bool,
         reach: crate::vr_hud::HudReach,
     },
+    /// How large the slate in a headset player's left hand is, against its own size
+    /// (`hand_slate/grip.rs`), kept in the config.
+    RememberSlateSize(f32),
     /// Read the account's friends list.
     Friends,
     /// Change the friends list, or answer an invitation.
@@ -1379,6 +1383,10 @@ fn handle(
         }
         Request::RememberHud { shown, reach } => {
             session.remember_hud(shown, reach);
+            None
+        }
+        Request::RememberSlateSize(size) => {
+            session.remember_slate_size(size);
             None
         }
         Request::Trust(fp) => Some(connected(session.trust(fp))),

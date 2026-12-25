@@ -471,8 +471,11 @@ In a game with a status board, the Frame's left bumper (an Index's left trackpad
 hand* in the menu on any controller) brings up a slate in your left hand with that board on it, and puts
 it away: the round, the phase and the scores, the seats, the chat and the history. Point at it with the
 other hand to turn its tabs, open a seat's card and read on in the book of the rules; the right stick
-scrolls. Left and right on the Frame's D-pad turn the tabs too. `--vr-slate` holds it up in the window,
-for the mouse.
+scrolls. Left and right on the Frame's D-pad turn the tabs too. A section over the board says what you are
+asked now ("Choose an action."), and on another player's turn whose it is. To make the slate larger or
+smaller, point at the round grip on its upper right corner, hold the trigger and move your hand away from
+the slate's lower left corner or towards it; it stays that size the next time (`vr_slate_size` in
+`config.toml`). `--vr-slate` holds it up in the window, for the mouse.
 
 On the Steam Frame, the client asks SteamVR for the Frame's own controllers (Valve's
 `XR_VALVE_frame_controller_interaction`), so the right *Menu* button opens the escape menu and

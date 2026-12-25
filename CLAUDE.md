@@ -1757,7 +1757,9 @@ A game's own rules and its players' words keep their terms.
   (`slates.rs`), taken from the board as it lies there (`wear_stone`; a plain one where the look has none), a
   dark tablet laid over its places (`models/slate_tablet.glb`, made as large as asked by `stretched`) and an
   interface drawn on that (`world_panel::hang_in`). **`make` one, fill its face with nodes given its camera,
-  and `show` it**; `Eyes` is where the player's eyes are, in a headset or a window. `hovers`, `fit`,
+  and `show` it** (`make_over`: a second tablet in the same stone). **What is on the screen is not given
+  another look's material in its place**: one whose pictures are still on their way to the graphics card then
+  leaves it undrawn for good, so `wear_stone` makes a new part each time. `Eyes` is where the player's eyes are, in a headset or a window. `hovers`, `fit`,
   `Showing`, `Shape`, `Coming`, `facing`, `stretched`, `spans` and `laid` have no Bevy systems in them.
 - `src/grasp.rs`: figures moved by hand in a headset: while the board offers some (`Graspable`, which
   `board::offer_to_hands` puts on each piece a click would pick up to be put somewhere, `picks::lifts`), the
@@ -1784,6 +1786,12 @@ A game's own rules and its players' words keep their terms.
   chat's page): a new part of it that stands beside the board in the window needs a place there. It is
   placed from the hand (`LeftHand`, which `vr.rs` tells it; `held`), brought up by `HandSlate`, its tabs
   turned by `TurnTab`; what the card of words says of what a beam is on is said at its foot (`say`).
+  `src/hand_slate/prompt.rs`: what the player is asked now, on a second tablet in the same stone
+  (`stone_slate::make_over`): the plaque's words (`game_panel::turn_words`) as a player in a headset is told
+  them (`in_a_headset`: **a new hint that names a mouse or a key needs its words there**), and whose turn it
+  is on another seat's. `src/hand_slate/grip.rs`: the grip on the corner across from the hand, a
+  `ray_pointer::Grip` that sizes the slate about the corner that is held (`reach`, `sized`; `SlateSize`, kept
+  as `vr_slate_size`); **whatever is placed on the slate is placed at its own size and grows with it**.
   `--vr-slate` holds it before the window's camera, the mouse its beam. **A node under a beam is `Hovered`
   as one under the mouse is** (`ray_pointer::lend_hover`; Bevy's own goes by the mouse alone).
 - `src/run_limit.rs`: `--frames` and `--screenshot`.

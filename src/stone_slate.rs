@@ -40,7 +40,9 @@ const LIES_OVER: f32 = 0.00025;
 /// How steeply a slate leans back at the most: its rise against its run.
 const STEEPEST: f32 = 4.0;
 /// What is drawn where the interface draws nothing: the tablet's own dark.
-const GROUND: Color = Color::srgb(0.052, 0.054, 0.07);
+pub const GROUND: Color = Color::srgb(0.052, 0.054, 0.07);
+/// The band of a tablet that is in nobody's paint.
+pub const BRONZE: Color = Color::srgb(0.6, 0.55, 0.45);
 
 /// How large a slate is, and its face.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -76,17 +78,19 @@ impl Shape {
 pub struct Made {
     pub node: Entity,
     pub hung: Hung,
-    /// The stone, which nothing points at unless it is made `Pickable`, and the band (`Trim`).
+    /// The stone, which nothing points at unless it is made `Pickable` as it is made, and which a section
+    /// over another has with it; and the band (`Trim`).
     pub stone: Entity,
     pub trim: Entity,
 }
 
-/// The stone of a slate: how large it is to be, across and up, and how large it is drawn against its
-/// model.
+/// The stone of a slate: how large it is to be, across and up, how large it is drawn against its model, and
+/// how far its middle is over that of the tablet laid in it first ([`make_over`]).
 #[derive(Component, Debug, Clone, Copy, PartialEq)]
 struct Stone {
     whole: Vec2,
     grain: f32,
+    up: f32,
 }
 
 /// The slab it wears now: none is the plain one.
@@ -123,6 +127,81 @@ pub struct Making<'w> {
 
 /// Makes a slate, hidden, at the world's origin.
 pub fn make(commands: &mut Commands, making: &mut Making, name: &str, shape: Shape) -> Made {
+    let node = commands
+        .spawn((
+            Name::new(name.to_string()),
+            Transform::default(),
+            Visibility::Hidden,
+        ))
+        .id();
+    let stone = commands
+        .spawn((
+            Name::new("Its stone"),
+            Stone {
+                whole: shape.whole(),
+                grain: shape.grain,
+                up: 0.0,
+            },
+            Transform::default(),
+            Visibility::default(),
+            Pickable::IGNORE,
+            ChildOf(node),
+        ))
+        .id();
+    let (hung, trim) = lay_tablet(commands, making, node, shape);
+    Made {
+        node,
+        hung,
+        stone,
+        trim,
+    }
+}
+
+/// Makes a second tablet in the stone of a slate of shape `its`, joined to the top edge of the first: a
+/// section over it, as wide, and the stone as much taller. It goes with that slate and is hidden as it is,
+/// but its face is a camera's of its own, which `show` turns on and off.
+pub fn make_over(
+    commands: &mut Commands,
+    making: &mut Making,
+    name: &str,
+    shape: Shape,
+    (slate, its): (Made, Shape),
+) -> Made {
+    let tall = shape.tablet().y;
+    let node = commands
+        .spawn((
+            Name::new(name.to_string()),
+            Transform::from_xyz(0.0, (its.tablet().y + tall) / 2.0, 0.0),
+            Visibility::Hidden,
+            ChildOf(slate.node),
+        ))
+        .id();
+    commands.entity(slate.stone).insert(Stone {
+        whole: its.whole() + Vec2::new(0.0, tall),
+        grain: its.grain,
+        up: tall / 2.0,
+    });
+    let (hung, trim) = lay_tablet(commands, making, node, shape);
+    Made {
+        node,
+        hung,
+        stone: slate.stone,
+        trim,
+    }
+}
+
+/// The table's things lie face up (+y), their far side −z: stood up, their face is towards +z.
+fn stood() -> Quat {
+    Quat::from_rotation_x(std::f32::consts::FRAC_PI_2)
+}
+
+/// A tablet of this shape on `node`, in the stone there: its face, and its band.
+fn lay_tablet(
+    commands: &mut Commands,
+    making: &mut Making,
+    node: Entity,
+    shape: Shape,
+) -> (Hung, Entity) {
     let Making {
         images,
         meshes,
@@ -147,36 +226,14 @@ pub fn make(commands: &mut Commands, making: &mut Making, name: &str, shape: Sha
             ..default()
         }
     });
-    let node = commands
-        .spawn((
-            Name::new(name.to_string()),
-            Transform::default(),
-            Visibility::Hidden,
-        ))
-        .id();
-    // The table's things lie face up (+y), their far side −z: stood up, their face is towards +z.
-    let stood = Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
     let grain = shape.grain;
-    let stone = commands
-        .spawn((
-            Name::new("Its stone"),
-            Stone {
-                whole: shape.whole(),
-                grain,
-            },
-            Transform::from_rotation(stood),
-            Visibility::default(),
-            Pickable::IGNORE,
-            ChildOf(node),
-        ))
-        .id();
     let by = shape.tablet() / grain - Vec2::splat(SIDE);
     let tablet = commands
         .spawn((
             Name::new("Its tablet"),
             // A hair in the stone, so that no light is seen under it.
             Transform::from_xyz(0.0, 0.0, -SET_IN * grain)
-                .with_rotation(stood)
+                .with_rotation(stood())
                 .with_scale(Vec3::splat(grain)),
             Visibility::default(),
             ChildOf(node),
@@ -197,7 +254,7 @@ pub fn make(commands: &mut Commands, making: &mut Making, name: &str, shape: Sha
             ChildOf(tablet),
         ));
         if part == "trim" {
-            trim = made.insert(Trim(Color::srgb(0.6, 0.55, 0.45))).id();
+            trim = made.insert(Trim(BRONZE)).id();
         } else {
             made.insert(MeshMaterial3d(materials.add(dark(GROUND))));
         }
@@ -207,16 +264,11 @@ pub fn make(commands: &mut Commands, making: &mut Making, name: &str, shape: Sha
         Visibility::Inherited,
         ChildOf(node),
     ));
-    Made {
-        node,
-        hung,
-        stone,
-        trim,
-    }
+    (hung, trim)
 }
 
 /// A dark stone.
-fn dark(paint: Color) -> StandardMaterial {
+pub fn dark(paint: Color) -> StandardMaterial {
     StandardMaterial {
         base_color: paint,
         perceptual_roughness: 0.6,
@@ -444,7 +496,7 @@ type Drawn<'a> = (&'a Mesh3d, &'a MeshMaterial3d<StandardMaterial>);
 fn wear_stone(
     mut commands: Commands,
     laid_there: Query<Drawn, With<Slate>>,
-    stones: Query<(Entity, &Stone, Option<&Wears>)>,
+    stones: Query<(Entity, &Stone, Option<&Wears>, Option<&Pickable>)>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
@@ -456,11 +508,11 @@ fn wear_stone(
         .next()
         .and_then(|(mesh, material)| Some((mesh, material, spans(meshes.get(&mesh.0)?)?)));
     let wanted = Wears(slab.as_ref().map(|(mesh, ..)| mesh.0.id()));
-    for (entity, stone, wears) in &stones {
+    for (entity, stone, wears, pickable) in &stones {
         if wears == Some(&wanted) {
             continue;
         }
-        let stood = Transform::from_rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2));
+        let stood = Transform::from_xyz(0.0, stone.up, 0.0).with_rotation(stood());
         let (mesh, material, at) = match &slab {
             Some((mesh, material, span)) => (
                 (*mesh).clone(),
@@ -477,9 +529,20 @@ fn wear_stone(
                 )
             }
         };
+        // Drawn by a part of its own, a new one each time. One that is on the screen and is given another
+        // material in its place, before that one's pictures are on the graphics card, is not drawn again:
+        // of the slab only its outline is seen, all black.
         commands
             .entity(entity)
-            .insert((mesh, material, stood * at, wanted.clone()));
+            .insert(wanted.clone())
+            .despawn_related::<Children>()
+            .with_child((
+                Name::new("The slab it is"),
+                mesh,
+                material,
+                stood * at,
+                pickable.copied().unwrap_or(Pickable::IGNORE),
+            ));
     }
 }
 
@@ -575,6 +638,53 @@ mod tests {
     }
 
     #[test]
+    fn a_section_over_a_slate_is_in_the_same_stone_which_is_as_much_taller() {
+        const OVER: Shape = Shape {
+            pixels: UVec2::new(740, 100),
+            ..SHAPE
+        };
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, StoneSlatePlugin))
+            .init_resource::<Assets<Image>>()
+            .init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<StandardMaterial>>()
+            .add_systems(Startup, |mut commands: Commands, mut making: Making| {
+                let under = make(&mut commands, &mut making, "A slate", SHAPE);
+                make_over(&mut commands, &mut making, "Over it", OVER, (under, SHAPE));
+            });
+        app.update();
+        app.update();
+        let world = app.world_mut();
+        let (stone, drawn) = world
+            .query::<(&Stone, &Children)>()
+            .single(world)
+            .map(|(stone, drawn)| (*stone, drawn[0]))
+            .expect("one stone");
+        let at = *world.get::<Transform>(drawn).unwrap();
+        let mesh = world.get::<Mesh3d>(drawn).unwrap().0.clone();
+        // Its foot is where the slate's own is, and its top as far over the section as over the slate's.
+        let (low, high) = spans(world.resource::<Assets<Mesh>>().get(&mesh).unwrap()).unwrap();
+        let ends = [low, high].map(|p| at.transform_point(p).y);
+        let (foot, top) = (ends[0].min(ends[1]), ends[0].max(ends[1]));
+        assert!((foot + SHAPE.whole().y / 2.0).abs() < 1e-5, "{foot}");
+        assert!(
+            (top - SHAPE.whole().y / 2.0 - OVER.tablet().y).abs() < 1e-5,
+            "{top}"
+        );
+        assert_eq!(stone.whole.x, SHAPE.whole().x);
+        // The two tablets meet edge to edge.
+        let over = world
+            .query::<(&Name, &Transform)>()
+            .iter(world)
+            .find(|(name, _)| name.as_str() == "Over it")
+            .unwrap()
+            .1
+            .translation
+            .y;
+        assert!((over - OVER.tablet().y / 2.0 - SHAPE.tablet().y / 2.0).abs() < 1e-6);
+    }
+
+    #[test]
     fn a_slate_wears_the_board_s_slab_while_there_is_one() {
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, StoneSlatePlugin))
@@ -591,14 +701,20 @@ mod tests {
         );
         app.update();
         app.update();
-        let worn = |app: &mut App| {
+        let drawn = |app: &mut App| {
             app.world_mut()
-                .query::<(&Mesh3d, &Wears)>()
+                .query::<(&Wears, &Children)>()
                 .single(app.world())
-                .map(|(m, w)| (m.0.clone(), w.0))
+                .map(|(wears, drawn)| (wears.0, drawn[0], drawn.len()))
                 .unwrap()
         };
+        let worn = |app: &mut App| {
+            let (wears, part, parts) = drawn(app);
+            assert_eq!(parts, 1, "nothing of what it wore before");
+            (app.world().get::<Mesh3d>(part).unwrap().0.clone(), wears)
+        };
         assert_eq!(worn(&mut app).1, None, "a plain one");
+        let plain = drawn(&mut app).1;
         let world = app.world_mut();
         let slab = world
             .resource_mut::<Assets<Mesh>>()
@@ -616,6 +732,7 @@ mod tests {
         app.update();
         app.update();
         assert_eq!(worn(&mut app), (slab.clone(), Some(slab.id())));
+        assert_ne!(drawn(&mut app).1, plain, "a new part, never the old one's");
         app.world_mut().despawn(lies);
         app.update();
         app.update();
