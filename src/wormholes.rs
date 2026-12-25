@@ -52,10 +52,10 @@ impl Plugin for WormholesPlugin {
 }
 
 /// How high a throat rises over its mouths: so much, and further for each metre between them, but no
-/// higher than that. Over the pieces that stand by it, and not over the whole map.
+/// higher than the look says, or than that: over the pieces that stand by it, and not over the whole map.
 const RISES: f32 = 0.010;
 const RISE_PER_SPAN: f32 = 0.24;
-const HIGHEST: f32 = 0.050;
+pub const HIGHEST: f32 = 0.050;
 /// How far up from its mouth a throat is still narrowing, against the mouth's radius, and how sharply.
 const FLARE: f32 = 3.0;
 const FLARES: i32 = 4;
@@ -76,6 +76,8 @@ pub struct Wormhole {
     pub ends: [Vec3; 2],
     pub mouth: f32,
     pub neck: f32,
+    /// How high it rises at the most, in metres.
+    pub highest: f32,
     pub colors: [Color; 2],
 }
 
@@ -83,7 +85,7 @@ impl Wormhole {
     /// How high its throat rises over the higher of its mouths.
     fn rise(&self) -> f32 {
         let [a, b] = self.ends;
-        (RISES + a.xz().distance(b.xz()) * RISE_PER_SPAN).min(HIGHEST)
+        (RISES + a.xz().distance(b.xz()) * RISE_PER_SPAN).min(self.highest)
     }
 
     /// The point a share `t` of the way along the middle of its throat, which leaves each mouth straight
@@ -327,6 +329,7 @@ mod tests {
             ],
             mouth: 0.006,
             neck: 0.0022,
+            highest: HIGHEST,
             colors: [Color::WHITE; 2],
         }
     }
@@ -344,6 +347,22 @@ mod tests {
             assert!(over > 2.0 * hole.neck, "{apart} m apart it rises {over}");
             assert!(over <= HIGHEST + 1e-6, "{apart} m apart it rises {over}");
         }
+    }
+
+    /// One a look has rise higher goes over what stands between two areas far apart, and is no higher for it
+    /// between two that are near.
+    #[test]
+    fn a_long_one_rises_as_high_as_the_look_says() {
+        let rises = |apart: f32, highest: f32| {
+            let hole = Wormhole {
+                highest,
+                ..hole(apart, 0.0)
+            };
+            hole.point(0.5).y - hole.ends[0].y
+        };
+        assert!((rises(0.7, HIGHEST) - HIGHEST).abs() < 1e-5);
+        assert!((rises(0.7, 0.12) - 0.12).abs() < 1e-5);
+        assert_eq!(rises(0.05, 0.12), rises(0.05, HIGHEST));
     }
 
     #[test]

@@ -104,7 +104,8 @@ one to set it up) or *Active* (the games being played or waiting for
 players). Esc opens a menu, on the main screen or in a game: *Resume*, *Main Menu* (back to the
 main screen from a game; the game goes on), *Settings*, *Game Options* (where the table stands,
 the board's wood, whether the camera follows what the other seats play, *Atmospheric Awakening*,
-the coordinates and the legal moves lit, where the game has a use for them), *Profile* (who you are
+the coordinates and the legal moves lit, where the game has a use for them, and another layout of the map
+where its look has one), *Profile* (who you are
 playing as, and your friends), *Resign* (in a game you play, asked once more), *Logout* and *Quit* (to the
 desktop). In a game it is headed by the game's name and its room code, which *Copy* puts on the
 clipboard. Esc goes back a page at a time.

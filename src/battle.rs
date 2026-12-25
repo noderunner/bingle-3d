@@ -1434,7 +1434,7 @@ fn dice(
     // Ahead of what stands there: most of the way to the edge of the room a picture board's
     // area has round where its pieces stand, or most of a pitch on any other board.
     let room = game_look
-        .and_then(|l| l.board.areas.as_ref())
+        .and_then(|l| l.board.areas())
         .and_then(|areas| {
             let room = areas.at.get(cast.at.first()?)?.room?;
             Some(room * areas.size[0] / areas.canvas[0])
@@ -1445,7 +1445,7 @@ fn dice(
     // they would land on: just in front of it, and no further than twice that from the middle;
     // within the picture, for one sunk in its slab has the slab round it.
     let bounds = game_look
-        .and_then(|l| l.board.areas.as_ref())
+        .and_then(|l| l.board.areas())
         .map(|areas| Rect::from_center_size(Vec2::ZERO, Vec2::from(areas.size)))
         .filter(|picture| picture.contains(centre.xz()));
     let rows = arrange(

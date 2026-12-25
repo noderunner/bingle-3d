@@ -441,7 +441,9 @@ use crate::net::api::SeatDef;
 ///   stand a block where the second is not.
 /// - 88: a material's `space`, and a picture board's `under` and `[board.areas.links]` (2026-12-24): a
 ///   client that reads only 87 would refuse the keys.
-pub const FORMAT: u32 = 88;
+/// - 89: `[board.other]`, and how high a picture board's links rise (`[board.areas.links] highest`)
+///   (2026-12-25): a client that reads only 88 would refuse the keys.
+pub const FORMAT: u32 = 89;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -4509,6 +4511,13 @@ pub struct BoardLook {
     pub passage: Passage,
     /// The picture the board is, and its areas, for a board played on areas (`on = "areas"`).
     pub areas: Option<AreasLook>,
+    /// (format 89) The same areas laid otherwise, which a player may have in place of those
+    /// (`other_layout.rs`).
+    pub other: Option<OtherAreas>,
+    /// Whether it is the other that is laid: the player's choice, no key of the file's. Read through
+    /// [`BoardLook::areas`].
+    #[serde(skip)]
+    pub other_laid: bool,
     /// How several pieces at one position are drawn: one on another, or side by side.
     #[serde(default)]
     pub gather: Gather,
@@ -4650,6 +4659,9 @@ pub struct AreaLinks {
     /// mouth's within [`MOUTHS`] metres as the picture lies, the throat narrower.
     pub mouth: f32,
     pub neck: f32,
+    /// (format 89) How high a throat rises at the most, in metres ([`HIGHEST_LINKS`]): one between two
+    /// areas far apart, over all that stands between. Without, only over the pieces that stand by it.
+    pub highest: Option<f32>,
     /// The colors of the light that streams through, one each way, sRGB.
     pub colors: [[f32; 3]; 2],
     pub between: Vec<AreaLink>,
@@ -4663,9 +4675,21 @@ pub struct AreaLink {
     pub at: [[f32; 2]; 2],
 }
 
+/// The areas of a picture board laid otherwise (`BoardLook::other`): what *Game Options* calls it, and all
+/// that `[board.areas]` says of the first, for a picture of its own. A material may be in both.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OtherAreas {
+    pub label: String,
+    pub areas: AreasLook,
+}
+
 /// How wide a wormhole's mouth may be, its radius in metres (`AreaLinks::mouth`): enough to be seen for
 /// what it is, and not so much that it hides the area.
 pub const MOUTHS: std::ops::RangeInclusive<f32> = 0.002..=0.02;
+
+/// How high a look may have its wormholes rise, in metres (`AreaLinks::highest`).
+pub const HIGHEST_LINKS: std::ops::RangeInclusive<f32> = 0.02..=0.3;
 
 /// The highest an area may stand over the picture, in metres.
 pub const RELIEF_MOST: f32 = 0.025;
@@ -4821,8 +4845,10 @@ impl BoardLook {
     /// and how large: without a size and a canvas to lay them by (a problem of the look), the
     /// board is drawn as any other.
     pub fn areas(&self) -> Option<&AreasLook> {
-        self.areas
-            .as_ref()
+        let other = self.other.as_ref().filter(|_| self.other_laid);
+        other
+            .map(|o| &o.areas)
+            .or(self.areas.as_ref())
             .filter(|areas| self.on == PlayOn::Areas && areas.measured())
     }
 }
@@ -5256,13 +5282,37 @@ fn sides_problems(piece: &PieceLook, materials: &BTreeMap<String, MaterialSpec>)
 /// What is wrong with a board played on areas: the picture, how large it lies, and each area's
 /// outline, standing point and room.
 fn areas_problems(board: &BoardLook, materials: &BTreeMap<String, MaterialSpec>) -> Vec<String> {
-    let mut out = Vec::new();
     let areas = match (&board.areas, board.on) {
         (Some(areas), PlayOn::Areas) => areas,
         (None, PlayOn::Areas) => return vec!["board: on areas, and no [board.areas]".into()],
         (Some(_), _) => return vec!["board: areas, and not on = \"areas\"".into()],
-        (None, _) => return out,
+        (None, _) if board.other.is_some() => {
+            return vec!["board: another layout, and no [board.areas]".into()];
+        }
+        (None, _) => return Vec::new(),
     };
+    let mut out = laid_problems(areas, materials);
+    let Some(other) = &board.other else {
+        return out;
+    };
+    if other.label.trim().is_empty() {
+        out.push("board: another layout of no name".into());
+    }
+    for id in areas
+        .at
+        .keys()
+        .filter(|id| !other.areas.at.contains_key(*id))
+    {
+        out.push(format!("board: {} has no area {id}", other.label));
+    }
+    let its = laid_problems(&other.areas, materials);
+    out.extend(its.into_iter().map(|p| format!("{}: {p}", other.label)));
+    out
+}
+
+/// What is wrong with one layout of a picture board's areas.
+fn laid_problems(areas: &AreasLook, materials: &BTreeMap<String, MaterialSpec>) -> Vec<String> {
+    let mut out = Vec::new();
     match materials.get(&areas.picture) {
         None => out.push(format!("board: no material {}", areas.picture)),
         Some(m) if m.albedo.is_none() => {
@@ -5437,6 +5487,13 @@ fn links_problems(links: &AreaLinks, areas: &AreasLook) -> Vec<String> {
             MOUTHS.end()
         ));
     }
+    if links.highest.is_some_and(|h| !HIGHEST_LINKS.contains(&h)) {
+        out.push(format!(
+            "board: links that rise from {} to {} metres at the most",
+            HIGHEST_LINKS.start(),
+            HIGHEST_LINKS.end()
+        ));
+    }
     for link in &links.between {
         let [a, b] = &link.areas;
         if a == b {
@@ -5548,7 +5605,9 @@ impl Appearance {
         let mut look = self.clone();
         let mut names: Vec<String> = look.files_mut().into_iter().map(|f| f.clone()).collect();
         names.sort();
-        crate::downloads::cache::sha256(format!("{} {names:?}", self.text).as_bytes())
+        // Its board laid otherwise is another picture.
+        let other = if self.board.other_laid { " other" } else { "" };
+        crate::downloads::cache::sha256(format!("{} {names:?}{other}", self.text).as_bytes())
     }
 
     /// A look a server offers for this game: read from its appearance files (by their paths),
@@ -5780,7 +5839,8 @@ impl Appearance {
         if let Some(s) = &mut self.status {
             out.extend(s.files_mut());
         }
-        if let Some(areas) = &mut self.board.areas {
+        let other = self.board.other.as_mut().map(|o| &mut o.areas);
+        for areas in self.board.areas.iter_mut().chain(other) {
             out.extend(areas.layers.iter_mut().filter_map(|l| l.icon.as_mut()));
             out.extend(areas.pieces.iter_mut().filter_map(|p| p.icon.as_mut()));
             out.extend(areas.ice.as_mut().and_then(|i| i.sound.as_mut()));
@@ -6705,6 +6765,70 @@ mod tests {
              areas = [\"hook\"]\n\n[board.areas.pit]\nbadge = \"burnt\"",
         );
         assert!(iced.problems().is_empty(), "{:?}", iced.problems());
+    }
+
+    #[test]
+    fn a_picture_board_may_lay_its_areas_otherwise_on_a_picture_of_its_own() {
+        let laid = |label: &str, areas: &str| {
+            let text = format!(
+                "{}\n[board.other]\nlabel = \"{label}\"\n[board.other.areas]\npicture = \"map\"\n\
+                 size = [0.8, 0.4]\ncanvas = [8, 4]\nlayers = [{{ material = \"slate\", \
+                 label = \"Words\", icon = \"words.png\" }}]\n{areas}",
+                crate::areas::MADE_UP
+            );
+            Appearance::parse(&text).unwrap()
+        };
+        let at = |id: &str, x: f32| {
+            let (left, right) = (x - 1.0, x + 1.0);
+            format!(
+                "[board.other.areas.at.{id}]\nstand = [{x}, 2]\n\
+                 outline = [[[{left}, 1], [{right}, 1], [{right}, 3], [{left}, 3]]]\n"
+            )
+        };
+        let all = [at("hook", 1.0), at("isles", 4.0), at("nowhere", 7.0)].concat();
+        let mut look = laid("Hook First", &all);
+        assert_eq!(
+            look.board.areas().unwrap().canvas,
+            [8.0, 8.0],
+            "as it is printed, until the player asks"
+        );
+        assert!(!look.board.other_laid);
+        let printed = look.digest();
+        look.board.other_laid = true;
+        assert_eq!(look.board.areas().unwrap().canvas, [8.0, 4.0]);
+        assert_eq!(look.board.areas().unwrap().at["isles"].stand, [4.0, 2.0]);
+        assert_ne!(look.digest(), printed, "another picture of its game");
+        // Its files are the look's.
+        let files: Vec<String> = look.files_mut().into_iter().map(|f| f.clone()).collect();
+        assert!(files.contains(&"words.png".to_string()), "{files:?}");
+        // It has a name, and every area of the first; what is wrong with it is said as its own.
+        let wrong = laid(" ", &at("hook", 1.0)).problems();
+        for said in [
+            "board: another layout of no name",
+            "board:   has no area isles",
+            "board:   has no area nowhere",
+        ] {
+            assert!(wrong.contains(&said.to_string()), "{said}: {wrong:?}");
+        }
+        let alone = Appearance::parse(
+            "format = 89\ngames = [\"t-map\"]\n[board.other]\nlabel = \"Hook First\"\n\
+             [board.other.areas]\npicture = \"map\"\nsize = [1, 1]\ncanvas = [1, 1]\nat = {}\n",
+        );
+        assert_eq!(
+            alone.unwrap().problems(),
+            ["board: another layout, and no [board.areas]"]
+        );
+        let off = laid(
+            "Hook First",
+            &all.replace("stand = [4, 2]", "stand = [6, 2]"),
+        );
+        let wrong = off.problems();
+        assert!(
+            wrong
+                .iter()
+                .any(|p| p.starts_with("Hook First: area isles")),
+            "{wrong:?}"
+        );
     }
 
     #[test]
