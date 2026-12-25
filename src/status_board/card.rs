@@ -2182,59 +2182,67 @@ fn draw_pips(c: &mut ChildSpawnerCommands, pen: &Pen, pips: Pips) {
         ));
         return;
     }
-    let light = made_light_color(pen.paint);
-    c.spawn((
-        Node {
-            column_gap: px(3.5 * s),
-            align_items: AlignItems::Center,
-            ..default()
-        },
-        Pickable::IGNORE,
-    ))
-    .with_children(|row| {
-        let pip = |row: &mut ChildSpawnerCommands, ground: Color, edge: Color, glow: bool| {
-            let mut node = row.spawn((
-                Node {
-                    width: px(7.0 * s),
-                    height: px(7.0 * s),
-                    border: UiRect::all(px(1.0)),
-                    border_radius: BorderRadius::all(px(3.5 * s)),
-                    ..default()
-                },
-                BackgroundColor(ground),
-                BorderColor::all(edge),
-                Pickable::IGNORE,
-            ));
-            if glow {
-                node.insert(BoxShadow::new(
-                    light.with_alpha(0.55),
-                    px(0),
-                    px(0),
-                    px(0),
-                    px(2.5 * s),
+    spawn_pips(c, pips, made_light_color(pen.paint), s, MOST_PIPS as usize);
+}
+
+/// A row of pips, or as many as it takes with no more than `most` in each: `light` is the seat's
+/// paint made light, and `s` the size of what they are on.
+pub(crate) fn spawn_pips(
+    c: &mut ChildSpawnerCommands,
+    pips: Pips,
+    light: Color,
+    s: f32,
+    most: usize,
+) {
+    let lost = (Color::srgb(0.25, 0.03, 0.03), Color::srgb(0.86, 0.27, 0.22));
+    let left = (
+        Color::srgb(0.11, 0.105, 0.12),
+        Color::srgba(1.0, 1.0, 1.0, 0.22),
+    );
+    let of = |n: u32, ground: (Color, Color), glows: bool| {
+        std::iter::repeat_n((ground, glows), n as usize)
+    };
+    let all: Vec<_> = of(pips.out, (light, light), true)
+        .chain(of(pips.lost, lost, false))
+        .chain(of(pips.left, left, false))
+        .collect();
+    // As even as they go.
+    let rows = all.len().div_ceil(most.max(1)).max(1);
+    for line in all.chunks(all.len().div_ceil(rows).max(1)) {
+        c.spawn((
+            Node {
+                column_gap: px(3.5 * s),
+                align_items: AlignItems::Center,
+                ..default()
+            },
+            Pickable::IGNORE,
+        ))
+        .with_children(|row| {
+            for ((ground, edge), glows) in line {
+                let mut node = row.spawn((
+                    Node {
+                        width: px(7.0 * s),
+                        height: px(7.0 * s),
+                        border: UiRect::all(px(1.0)),
+                        border_radius: BorderRadius::all(px(3.5 * s)),
+                        ..default()
+                    },
+                    BackgroundColor(*ground),
+                    BorderColor::all(*edge),
+                    Pickable::IGNORE,
                 ));
+                if *glows {
+                    node.insert(BoxShadow::new(
+                        light.with_alpha(0.55),
+                        px(0),
+                        px(0),
+                        px(0),
+                        px(2.5 * s),
+                    ));
+                }
             }
-        };
-        for _ in 0..pips.out {
-            pip(row, light, light, true);
-        }
-        for _ in 0..pips.lost {
-            pip(
-                row,
-                Color::srgb(0.25, 0.03, 0.03),
-                Color::srgb(0.86, 0.27, 0.22),
-                false,
-            );
-        }
-        for _ in 0..pips.left {
-            pip(
-                row,
-                Color::srgb(0.11, 0.105, 0.12),
-                Color::srgba(1.0, 1.0, 1.0, 0.22),
-                false,
-            );
-        }
-    });
+        });
+    }
 }
 
 /// A book's cover, `k` times its size: bound shut until the seat has it, then open and lit in

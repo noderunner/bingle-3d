@@ -139,6 +139,30 @@ pub struct Pips {
 }
 
 impl Pips {
+    /// Those of a piece the position says this of, where the game's book says how to count them.
+    pub fn of(book: &Codex, live: &Value) -> Option<Pips> {
+        let stock = book.measure(Measure::Stock)?;
+        let n = |key: &str| {
+            live[key]
+                .as_u64()
+                .map(|n| n.min(u64::from(u32::MAX)) as u32)
+        };
+        let of = n(&stock.of)?;
+        let left = n(&stock.key)?.min(of);
+        let lost = book
+            .facts
+            .iter()
+            .filter(|f| f.is == Measure::Lost)
+            .filter_map(|f| n(&f.key))
+            .fold(0, u32::saturating_add)
+            .min(of - left);
+        (of > 0).then_some(Pips {
+            out: of - left - lost,
+            lost,
+            left,
+        })
+    }
+
     pub fn all(self) -> u32 {
         self.out + self.lost + self.left
     }
@@ -622,27 +646,7 @@ impl<'a> Reader<'a> {
 
     /// How many of a piece are out, lost and left, where the position counts them.
     fn pips(&self, live: Option<&Value>) -> Option<Pips> {
-        let (book, live) = (self.book?, live?);
-        let stock = book.measure(Measure::Stock)?;
-        let n = |key: &str| {
-            live[key]
-                .as_u64()
-                .map(|n| n.min(u64::from(u32::MAX)) as u32)
-        };
-        let of = n(&stock.of)?;
-        let left = n(&stock.key)?.min(of);
-        let lost = book
-            .facts
-            .iter()
-            .filter(|f| f.is == Measure::Lost)
-            .filter_map(|f| n(&f.key))
-            .fold(0, u32::saturating_add)
-            .min(of - left);
-        (of > 0).then_some(Pips {
-            out: of - left - lost,
-            lost,
-            left,
-        })
+        Pips::of(self.book?, live?)
     }
 
     fn cover(&self, seat: u32, section: &Section, i: &Item) -> Cover {

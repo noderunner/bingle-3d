@@ -1989,6 +1989,15 @@ impl Position {
             .unwrap_or_default()
     }
 
+    /// All the view says of a piece in one of a seat's lists (`ext.view.seats.<seat>.<list>`), by its
+    /// id.
+    pub fn view_piece(&self, seat: u32, list: &str, piece: &str) -> Option<&serde_json::Value> {
+        self.ext["view"]["seats"][seat.to_string()][list]
+            .as_array()?
+            .iter()
+            .find(|e| e["id"] == piece)
+    }
+
     /// What the view says of seat `seat`'s kind of piece `piece`, in a list of its own
     /// (`ext.view.seats.<seat>.<list>`, each entry by its `id`): its field `field`, in words (a
     /// number written out). None where it does not say.
@@ -1999,11 +2008,7 @@ impl Position {
         piece: &str,
         field: &str,
     ) -> Option<String> {
-        let entry = self.ext["view"]["seats"][seat.to_string()][list]
-            .as_array()?
-            .iter()
-            .find(|e| e["id"] == piece)?;
-        match &entry[field] {
+        match &self.view_piece(seat, list, piece)?[field] {
             serde_json::Value::String(words) if !words.trim().is_empty() => Some(words.clone()),
             serde_json::Value::Number(n) => Some(n.to_string()),
             _ => None,

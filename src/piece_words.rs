@@ -239,6 +239,7 @@ fn painted(table: &Table, appearances: &Appearances, said: Said) -> Words {
         meaning: said.rules,
         note: said.tint,
         over: None,
+        order: Vec::new(),
     }
 }
 

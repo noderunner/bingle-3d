@@ -507,6 +507,13 @@ A game's own rules and its players' words keep their terms.
   `ledge_left`, `seal_type`, `room_margins` and `glow_reach` have no Bevy systems in them. A
   `BoxShadow`'s blur is Bevy's Gaussian sigma, not a blur radius: its light goes on about twice
   that past its spread (`glow_reach`), so a tile's glow is tuned to be gone before the next.
+  **Each piece in the row an icon opens has a pip for each of it the seat has** (`stocked`, drawn over
+  the tile's foot: `PipsOn`): lit for those out, red for those lost, dim for those left, the very
+  pips of the seat's card (`card_sheet::Pips::of`, `card::spawn_pips`), so counted as the look's
+  codex says (`[status.card] codex`, its `stock` and `lost` facts) from the units the view lists
+  (`[action_panel.facts] view`); none where the look has not both. **A choice of the order of play**
+  (one of `[wheels.choices]`, offered here once the wheels are put aside) has the seats in the
+  order it gives on its card, left to right, by their emblems (`ordered`, `[status.emblems]`).
   **Where the game's panel stands aside** (`game_panel::Aside`) the action panel is all there
   is of it in play, centred in the room the status board leaves (`strip`): a tile for every
   choice the game's panel would have offered (`with_the_rest`; a piece's in its picture, a
@@ -1198,7 +1205,8 @@ A game's own rules and its players' words keep their terms.
   is over: a system in `Say` puts its words in `Saying` each frame they are to be shown. Never
   picked; kept inside the window (`card_at`), and clear of what `Words::over` says it stands over
   (`card_over`: the action panel's words, over the whole panel). Drawn on a plate of the look's
-  while one is given (`WordsPlate`, which a status board's card lends it).
+  while one is given (`WordsPlate`, which a status board's card lends it). `Words::order` is a row of
+  marks under the heading, pictures or dots of paint (`Mark`).
 - `src/piece_words.rs`: a piece's words on that card, once the pointer has rested half a second on
   a piece on the board or on the player's own supply (`board::Supplies`), in a game where two kinds
   of piece or more have `rules`: the label, the height of a stack (what is in it, when the pieces

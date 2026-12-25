@@ -46,6 +46,8 @@ use crate::appearance::{BarLook, Face};
 use crate::browser::colors;
 use crate::fonts::UiFonts;
 use crate::panel_art::{self, BONE, Edge, INK, RunningLight, ease_out, made_light_color, sliced};
+use crate::status_board::card::spawn_pips;
+use crate::status_board::card_sheet::Pips;
 
 // ---------------------------------------------------------------------------------------------
 // Sizes, at a window 1080 pixels tall: no Bevy systems.
@@ -85,6 +87,13 @@ pub const WIDEST_MARKED: f32 = 200.0;
 pub const COIN: f32 = 28.0;
 pub const COIN_IN: f32 = 4.0;
 pub const COIN_TYPE: f32 = 15.0;
+/// The plate of pips over the foot of a piece's picture: the most in a line of it (of two lines; past
+/// that, figures), how far down past the tile it reaches, how far past its sides it may, and its
+/// figures' type.
+pub const PIPS_ACROSS: usize = 5;
+pub const PIPS_UNDER: f32 = 9.0;
+pub const PIPS_OUT: f32 = 6.0;
+pub const PIPS_TYPE: f32 = 12.0;
 /// The seal: its size, its glow's against it, its word's type, how wide the band its word is
 /// lettered on is, and the room before it (more than between two tiles, so it stands apart).
 pub const SEAL: f32 = 88.0;
@@ -620,6 +629,7 @@ struct Made {
     label: String,
     badge: Option<i64>,
     dot: Option<Color>,
+    pips: Option<Pips>,
 }
 
 impl Made {
@@ -630,6 +640,7 @@ impl Made {
             label: slot.label.clone(),
             badge: slot.badge(),
             dot: slot.paint,
+            pips: slot.pips,
         }
     }
 }
@@ -732,6 +743,8 @@ fn bar_slots(showing: &Showing) -> Vec<Slot> {
             cost: None,
             note: String::new(),
             paint: None,
+            pips: None,
+            order: Vec::new(),
         });
         seal.label = label.clone();
         slots.push(seal);
@@ -1684,7 +1697,59 @@ fn fill_tile(
             ChildOf(coin),
         ));
     }
+    // How many of its piece are out and left, over the foot of its picture.
+    if let Some(pips) = slot.pips {
+        let light = made_light_color(m.paint);
+        let figures = (pips.all() as usize > 2 * PIPS_ACROSS).then(|| {
+            (
+                Text::new(format!("{} of {}", pips.out, pips.all())),
+                m.font(PIPS_TYPE),
+                TextColor(BONE),
+                Pickable::IGNORE,
+            )
+        });
+        commands
+            .spawn((
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: px(-PIPS_OUT * s),
+                    right: px(-PIPS_OUT * s),
+                    bottom: px(-PIPS_UNDER * s),
+                    justify_content: JustifyContent::Center,
+                    ..default()
+                },
+                Pickable::IGNORE,
+                ChildOf(e),
+            ))
+            .with_children(|foot| {
+                foot.spawn((
+                    PipsOn(pips),
+                    Node {
+                        flex_direction: FlexDirection::Column,
+                        align_items: AlignItems::Center,
+                        row_gap: px(3.0 * s),
+                        padding: UiRect::axes(px(5.0 * s), px(3.5 * s)),
+                        border: UiRect::all(px(1.0 * s)),
+                        border_radius: BorderRadius::all(px(8.0 * s)),
+                        ..default()
+                    },
+                    BackgroundColor(PLAIN_STONE),
+                    BorderColor::all(Color::srgb(0.42, 0.35, 0.22)),
+                    Pickable::IGNORE,
+                ))
+                .with_children(|plate| match figures {
+                    Some(figures) => {
+                        plate.spawn(figures);
+                    }
+                    None => spawn_pips(plate, pips, light, s, PIPS_ACROSS),
+                });
+            });
+    }
 }
+
+/// The plate of pips on a tile, and what they count.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PipsOn(pub Pips);
 
 /// The seal pressed: it flashes as the move goes.
 fn on_seal(activate: On<Activate>, mut tiles: Query<(&mut Motion, &SlotOf)>) {
@@ -2176,6 +2241,8 @@ mod tests {
             cost: None,
             note: String::new(),
             paint: None,
+            pips: None,
+            order: Vec::new(),
         }
     }
 

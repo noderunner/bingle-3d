@@ -4717,3 +4717,13 @@ Proposed 2026-12-20, for the maintainer to settle (issue #132, and a build after
     **They are only drawn elsewhere.** Where they rest was not touched: the hand, the crowd and another
     move all go on writing there, and each would have had to know that a piece was away.
     The next move waits for all of it, so the longest a move may hold the next is 13.5 s, from 10.
+44. **The row of an icon's choices says what is left to call up, and a choice of the order of play says
+    the order** (`action_panel.rs`, 2026-12-25). Which piece to call depends on how many are out and
+    how many are left, which only the seat's card said, a click away. Each piece in the row now has
+    the card's own pips over its foot (lit for those out, red for those lost, dim for those left), so
+    the two never disagree. Not on the tiles of the bar itself, whose pieces are one of a kind or
+    the ones a player has most of, and where the pips would be a second row of marks under every
+    turn. A choice of the order of play, once the wheels are put aside, has no picture of who follows whom:
+    its card shows the seats' emblems left to right in the order the view gives it, first to last, in
+    place of words that say which way round, since which way that is depends on where one sits.
+    No new format: both read what a look and its codex say already.
