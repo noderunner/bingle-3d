@@ -4706,6 +4706,10 @@ Proposed 2026-12-20, for the maintainer to settle (issue #132, and a build after
     on a map late: it is made at once, and the second takes back what it chose. Only on a map, where a
     second click on the same place in 0.4 s is seldom a move; on a board of cells it puts a piece down
     again.
+    **In a headset a grip tapped twice does it** (`grip_taps.rs`, 2026-12-25), and zooms the map: the player's
+    head is their own, and is not carried anywhere. The area fills the map's whole window, as no camera says
+    what of the table they see. A grip has a tap to spare on every controller but where the left one shows the
+    HUD, which then waits a third of a second for the second tap; one held longer than a tap does not.
 
 41. **A zoomed map grows along the table and no higher, and its names and signs do not grow**
     (`map_zoom.rs`, 2026-12-24). Zoomed five times, the highest areas stood far over the slab they lie in,

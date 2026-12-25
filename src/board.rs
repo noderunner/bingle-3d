@@ -21946,6 +21946,22 @@ tint = [0.7, 0.6, 0.4]
             assert!(view.scale > 1.5, "{view:?}");
             let (window, _) = app.world().resource::<MapZoom>().window().unwrap();
             assert!(view.seen(window).contains(on_map(7.0, 4.0)));
+
+            // In a headset no camera of a window's says what is seen: the area fills the whole map, its middle
+            // in the middle as far as the map's edges let it, and the same again has the map whole.
+            app.insert_resource(crate::vr_panels::InHeadset(true));
+            app.world_mut().despawn(camera);
+            app.world_mut().resource_mut::<MapZoom>().whole();
+            let goes = |app: &mut App| {
+                twice(app, on_map(7.5, 4.5), true);
+                app.world_mut().resource_mut::<MapZoom>().at_once();
+                app.world().resource::<MapZoom>().now()
+            };
+            let view = goes(&mut app);
+            assert!(view.scale > 1.5, "{view:?}");
+            let seen = view.seen(window);
+            assert!(seen.contains(on_map(6.0, 3.0)) && seen.contains(on_map(8.0, 5.0)));
+            assert_eq!(goes(&mut app).scale, 1.0);
         }
 
         /// A made-up game whose pieces stand side by side at a position, chessmen of the

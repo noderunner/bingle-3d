@@ -239,6 +239,10 @@ pub const CONTROLLERS: Group = Group {
             "Move a zoomed map in its board",
         ),
         line(
+            "Either grip tapped twice, an area of a map pointed at",
+            "Zoom in on that area; on the same one again, the whole map",
+        ),
+        line(
             "Right bumper on the Steam Frame, right trackpad pressed on an Index controller",
             "Change between the action buttons on the board and what the seats have there",
         ),

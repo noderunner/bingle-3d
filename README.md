@@ -442,7 +442,8 @@ sideways, and pressing it sits you at the table again; the right stick turns you
 lowers you, and pressing it opens the escape menu (main menu, logout, quit) in front of you.
 On a game played on a map, hold both grips to take hold of it: pull your hands apart to zoom in and
 put them together to zoom out, within the board, and move one hand, the other kept still, to move the
-map.
+map. Tap either grip twice to zoom in on the area you point at (or have your hand over), and once more on
+the same area to have the whole map back.
 The left controller's menu button (the Steam Frame's *View* button) opens a menu in front of
 you: play the move, go back, sit again, show the legal moves or the coordinates,
 change the place, quit. The login screen and the main screen stand across the
