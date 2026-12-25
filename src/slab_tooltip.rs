@@ -52,8 +52,6 @@ pub struct Setting {
     pub mark: f32,
     pub largest: f32,
     pub smallest: f32,
-    /// What the note under the words is written in.
-    pub note: Color,
 }
 
 const SETTING: Setting = Setting {
@@ -65,7 +63,6 @@ const SETTING: Setting = Setting {
     mark: 44.0,
     largest: 32.0,
     smallest: 19.0,
-    note: QUIET,
 };
 /// A line's height, and a character's width, against the size of the words.
 const LINE: f32 = 1.25;
@@ -204,12 +201,17 @@ fn make(mut commands: Commands, mut making: Making) {
         .entity(made.hung.quad)
         .remove::<Panel>()
         .insert(Pickable::IGNORE);
-    let page = page(&mut commands, made, "What a button does", &SETTING);
+    let page = page(
+        &mut commands,
+        made,
+        "What a button does",
+        (SETTING.pad, SETTING.between),
+    );
     commands.insert_resource(TheSlate { made, page });
 }
 
-/// The node a slate's words are in ([`Writing::write`]).
-pub fn page(commands: &mut Commands, made: Made, name: &str, setting: &Setting) -> Entity {
+/// The node a slate's words are in ([`Writing::draw`]), `pad` in from its edges, its parts `between` apart.
+pub fn page(commands: &mut Commands, made: Made, name: &str, (pad, between): (f32, f32)) -> Entity {
     commands
         .spawn((
             Name::new(name.to_string()),
@@ -217,8 +219,8 @@ pub fn page(commands: &mut Commands, made: Made, name: &str, setting: &Setting) 
             Node {
                 width: percent(100),
                 height: percent(100),
-                padding: UiRect::all(px(setting.pad)),
-                column_gap: px(setting.between),
+                padding: UiRect::all(px(pad)),
+                column_gap: px(between),
                 align_items: AlignItems::Center,
                 overflow: Overflow::clip(),
                 ..default()
@@ -264,6 +266,9 @@ fn write(slate: Option<Res<TheSlate>>, told: Res<Told>, mut writing: Writing) {
     }
 }
 
+/// What gives a picture of the game's look by its file.
+pub type Load<'a> = dyn FnMut(&str) -> Handle<Image> + 'a;
+
 /// What a slate's face is written with.
 #[derive(bevy::ecs::system::SystemParam)]
 pub struct Writing<'w, 's> {
@@ -277,25 +282,35 @@ pub struct Writing<'w, 's> {
 impl Writing<'_, '_> {
     /// Writes this on a slate's face, in the place of what was there.
     pub fn write(&mut self, made: Made, page: Entity, said: &Said, setting: &Setting) {
+        self.draw(made, page, said.paint, |page, fonts, picture| {
+            write_page(page, (fonts, picture), said, setting);
+        });
+    }
+
+    /// Has `draw` put something on a slate's face, with the interface's type and the look's pictures by file,
+    /// its trim in `paint`.
+    pub fn draw(
+        &mut self,
+        made: Made,
+        page: Entity,
+        paint: Color,
+        draw: impl FnOnce(&mut EntityCommands, &UiFonts, &mut Load),
+    ) {
         let Some(fonts) = self.fonts.as_ref() else {
             return;
         };
         if let Ok(mut trim) = self.trims.get_mut(made.trim) {
-            trim.set_if_neq(Trim(said.paint));
+            trim.set_if_neq(Trim(paint));
         }
         let (pictures, server) = (&mut self.pictures, self.server.as_deref());
-        write_page(
-            &mut self.commands.entity(page),
-            (fonts, |file: &str| pictures.get(server, file)),
-            said,
-            setting,
-        );
+        let mut load = |file: &str| pictures.get(server, file);
+        draw(&mut self.commands.entity(page), fonts, &mut load);
     }
 }
 
 fn write_page(
     page: &mut EntityCommands,
-    (fonts, mut picture): (&UiFonts, impl FnMut(&str) -> Handle<Image>),
+    (fonts, picture): (&UiFonts, &mut Load),
     said: &Said,
     setting: &Setting,
 ) {
@@ -383,7 +398,7 @@ fn write_page(
                 words.spawn((
                     Text::new(words_of.to_string()),
                     fonts.regular(size),
-                    TextColor(if quiet { setting.note } else { BONE }),
+                    TextColor(if quiet { QUIET } else { BONE }),
                 ));
             }
         });

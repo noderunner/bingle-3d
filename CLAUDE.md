@@ -1783,9 +1783,11 @@ A game's own rules and its players' words keep their terms.
   `ground.wesl` the light over an area. `palm`, `stretched`, `nearest`, `beside`, `large_near`, `grown`, `Hold`
   and all of `skeleton.rs` have no Bevy systems in them. `--vr-hand` has one in the window, the mouse's.
   `src/moved_slate.rs`: what a hand has moved, on a slate of stone past the board's far edge, for as long as
-  the moves are being made (`tell`; `grasp/told.rs` has its words: what is spent is the counter the look's
-  `[action_panel.costs]` words name). **It hides nothing of the board** from anybody on the player's side
-  (`stands`). It is written as the slate over the buttons is (`slab_tooltip::Writing`, `Setting`).
+  the moves are being made (`tell`): a line for all of one kind that went the same way, **never two** (`Laid`),
+  with their portrait as the codex's card has it (`card_sheet::Reader::piece_tile`, `card::draw_piece`), and
+  what the moves cost in the corner. `grasp/told.rs` has what it says: what is spent is the counter the look's
+  `[action_panel.costs]` words name, and its picture is the status board's. **It hides nothing of the board**
+  from anybody on the player's side (`stands`). It is drawn on as any slate is (`slab_tooltip::Writing::draw`).
 - `src/hand_slate.rs`: a slate in a headset player's left hand with the status board on it: **the column of
   the window's right itself** (`SideColumn`, and a seat's card), given to the slate's face while a game whose
   look has a status board is watched there (`lay`). `side::OnFace` says how large that face is, and **whatever

@@ -54,6 +54,7 @@ use crate::game_panel::SeatCards;
 use crate::net::WatchStatus;
 use crate::net::api::Position;
 use crate::panel_art::{RunningLight, ease_out, made_light_color, sliced};
+use crate::slab_tooltip::Load;
 use crate::words_card::{Plate, WordsPlate};
 
 /// How wide the card is, the leaf beside it, and the room between them and beside the board, at
@@ -2005,6 +2006,36 @@ fn figured(
         pen.shadow(),
         Pickable::IGNORE,
     ));
+}
+
+/// How large a piece's tile is that is drawn elsewhere, at the card's own size: without its name, it ends with
+/// the rule of the frame between that and the portrait.
+pub const PIECE: Vec2 = Vec2::new(104.0, TILE - TILE_PLATE + 4.0);
+
+/// A piece's tile for somewhere else (`moved_slate.rs`), `scale` times as large as on the card, without its name.
+pub fn draw_piece(
+    c: &mut ChildSpawnerCommands,
+    (fonts, load): (&UiFonts, &mut Load),
+    (look, paint): (&StatusLook, Color),
+    (tile, scale): (&Tile, f32),
+) {
+    let mut pen = Pen {
+        s: scale,
+        fonts,
+        look,
+        paint,
+        emblem: None,
+        load,
+    };
+    let node = Node {
+        width: pen.px(PIECE.x),
+        height: pen.px(PIECE.y),
+        overflow: Overflow::clip(),
+        flex_shrink: 0.0,
+        ..default()
+    };
+    c.spawn((node, Pickable::IGNORE))
+        .with_children(|c| draw_tile(c, &mut pen, tile, Vec2::new(PIECE.x, TILE)));
 }
 
 /// A piece's tile: its portrait in the look's frame, what one costs and how strong it is on
