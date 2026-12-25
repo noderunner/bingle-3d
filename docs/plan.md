@@ -4256,8 +4256,15 @@ Steps:
    as they always were. A hand goes further than the arm that holds it out, as the board is wider than a
    sitter's reach. What was moved, from where to where and what the moves have cost so far is told on a large
    slate past the board's far edge (`src/moved_slate.rs`), where it hides nothing of the map: over the
-   buttons, where it was first, it did. `--vr-hand` has one hand in the window, for the mouse. Not tried in a
-   headset yet: how strongly a hand is drawn, and how much further than the arm it goes, are reckoned.
+   buttons, where it was first, it did. `--vr-hand` has one hand in the window, for the mouse.
+   **After it was played in a headset** (the same day): a hand that lay flat and small, ahead of the controller
+   and along its beam, was nobody's own. It is now where the player's is and as large: OpenXR says where the
+   palm is about a controller (its grip pose), and how the hand lies there was fitted to a model of the Steam
+   Frame's own controller. That large it would cover the figures, so it gets smaller as it comes near one, by how
+   tall that is, and the figure grows with the hand as it is lifted, up to two and a half times, and is its own
+   size as it comes down. **Both go by where the hand is, not by time**: nothing changes size by itself. The
+   bands about its wrist are gone, and the arm fades out instead. Its reach beyond the arm begins further out,
+   so that over most of the board it is where the player's hand is. How that feels is again only reckoned.
 11. Sitting at the seat played; comfort and settings; the window showing what the headset sees.
 12. Hand tracking: the hands of step 10 following the player's own fingers.
 

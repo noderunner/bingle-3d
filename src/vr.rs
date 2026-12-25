@@ -222,6 +222,8 @@ fn processes() -> Vec<String> {
 enum Input {
     /// Where it points.
     Aim,
+    /// Where it is held: the palm of the player's hand about it.
+    Palm,
     /// The trigger: a click on what it points at.
     Select,
     /// Play the move being built, as Enter does.
@@ -280,6 +282,8 @@ const BINDINGS: &[(&str, &[(Input, &str)])] = &[
         &[
             (Input::Aim, "/user/hand/left/input/aim/pose"),
             (Input::Aim, "/user/hand/right/input/aim/pose"),
+            (Input::Palm, "/user/hand/left/input/grip/pose"),
+            (Input::Palm, "/user/hand/right/input/grip/pose"),
             (Input::Select, "/user/hand/left/input/trigger/value"),
             (Input::Select, "/user/hand/right/input/trigger/value"),
             (Input::Confirm, "/user/hand/left/input/dpad_down/click"),
@@ -308,6 +312,8 @@ const BINDINGS: &[(&str, &[(Input, &str)])] = &[
         &[
             (Input::Aim, "/user/hand/left/input/aim/pose"),
             (Input::Aim, "/user/hand/right/input/aim/pose"),
+            (Input::Palm, "/user/hand/left/input/grip/pose"),
+            (Input::Palm, "/user/hand/right/input/grip/pose"),
             (Input::Select, "/user/hand/left/input/trigger/value"),
             (Input::Select, "/user/hand/right/input/trigger/value"),
             (Input::Confirm, "/user/hand/left/input/x/click"),
@@ -331,6 +337,8 @@ const BINDINGS: &[(&str, &[(Input, &str)])] = &[
         &[
             (Input::Aim, "/user/hand/left/input/aim/pose"),
             (Input::Aim, "/user/hand/right/input/aim/pose"),
+            (Input::Palm, "/user/hand/left/input/grip/pose"),
+            (Input::Palm, "/user/hand/right/input/grip/pose"),
             (Input::Select, "/user/hand/left/input/trigger/value"),
             (Input::Select, "/user/hand/right/input/trigger/value"),
             (Input::Confirm, "/user/hand/left/input/a/click"),
@@ -355,6 +363,8 @@ const BINDINGS: &[(&str, &[(Input, &str)])] = &[
         &[
             (Input::Aim, "/user/hand/left/input/aim/pose"),
             (Input::Aim, "/user/hand/right/input/aim/pose"),
+            (Input::Palm, "/user/hand/left/input/grip/pose"),
+            (Input::Palm, "/user/hand/right/input/grip/pose"),
             (Input::Select, "/user/hand/left/input/trigger/value"),
             (Input::Select, "/user/hand/right/input/trigger/value"),
             (Input::Confirm, "/user/hand/left/input/trackpad/click"),
@@ -372,6 +382,8 @@ const BINDINGS: &[(&str, &[(Input, &str)])] = &[
         &[
             (Input::Aim, "/user/hand/left/input/aim/pose"),
             (Input::Aim, "/user/hand/right/input/aim/pose"),
+            (Input::Palm, "/user/hand/left/input/grip/pose"),
+            (Input::Palm, "/user/hand/right/input/grip/pose"),
             (Input::Select, "/user/hand/left/input/select/click"),
             (Input::Select, "/user/hand/right/input/select/click"),
             (Input::Back, "/user/hand/right/input/menu/click"),
@@ -531,6 +543,7 @@ mod headset {
                     ask_for_actions.before(OxrActionSetSyncSet),
                     (
                         read_hands,
+                        tell_grips,
                         move_about,
                         open_menu,
                         open_escape_menu,
@@ -563,6 +576,7 @@ mod headset {
     struct Actions {
         set: openxr::ActionSet,
         aim: openxr::Action<openxr::Posef>,
+        palm: openxr::Action<openxr::Posef>,
         select: openxr::Action<f32>,
         confirm: openxr::Action<bool>,
         back: openxr::Action<bool>,
@@ -590,6 +604,7 @@ mod headset {
             let set = instance.create_action_set("table", "At the table", 0)?;
             Ok(Self {
                 aim: set.create_action("aim", "Point", &hands)?,
+                palm: set.create_action("palm", "The hand about the controller", &hands)?,
                 select: set.create_action("select", "Click what is pointed at", &hands)?,
                 confirm: set.create_action("confirm", "Play the move", &[])?,
                 back: set.create_action("back", "Go back", &[])?,
@@ -617,6 +632,7 @@ mod headset {
         fn raw(&self, input: Input) -> openxr::sys::Action {
             match input {
                 Input::Aim => self.aim.as_raw(),
+                Input::Palm => self.palm.as_raw(),
                 Input::Select => self.select.as_raw(),
                 Input::Confirm => self.confirm.as_raw(),
                 Input::Back => self.back.as_raw(),
@@ -682,6 +698,10 @@ mod headset {
     #[derive(Component)]
     struct Hand(usize);
 
+    /// The grip of a controller, as it is in the room: the palm of the hand about it.
+    #[derive(Component)]
+    struct Palm(usize);
+
     /// With a session: the actions are its own from here on, and each hand gets a pointer
     /// where its controller aims.
     fn give_hands(
@@ -707,6 +727,12 @@ mod headset {
                     info!("headset: a pointer for {}", HANDS[number]);
                 }
                 Err(e) => warn!("headset: no pointer for {}: {e}", HANDS[number]),
+            }
+            match session.create_action_space(&actions.palm, *hand, Isometry3d::IDENTITY) {
+                Ok(space) => {
+                    commands.spawn((space, Palm(number)));
+                }
+                Err(e) => warn!("headset: {} has no grip: {e}", HANDS[number]),
             }
         }
     }
@@ -745,7 +771,26 @@ mod headset {
         }
     }
 
-    fn take_hands(hands: Query<Entity, With<Hand>>, mut commands: Commands) {
+    /// Tells each hand where its controller is held from where it aims: that is the controller's own, the same
+    /// however it is moved. Until the headset has said it, a usual one's stands (`grasp::usual_grip`).
+    fn tell_grips(
+        mut hands: Query<(&Hand, &Transform, &XrSpaceLocationFlags, &mut GraspHand)>,
+        palms: Query<(&Palm, &Transform, &XrSpaceLocationFlags)>,
+    ) {
+        let seen = |at: &XrSpaceLocationFlags| at.position_tracked && at.rotation_tracked;
+        for (palm, held, _) in palms.iter().filter(|(.., at)| seen(at)) {
+            for (_, aims, _, mut hand) in
+                (hands.iter_mut()).filter(|(hand, _, at, _)| hand.0 == palm.0 && seen(at))
+            {
+                hand.grip = Transform::from_matrix((aims.to_matrix()).inverse() * held.to_matrix());
+            }
+        }
+    }
+
+    /// A controller's aim, and its grip.
+    type OfHand = Or<(With<Hand>, With<Palm>)>;
+
+    fn take_hands(hands: Query<Entity, OfHand>, mut commands: Commands) {
         for hand in &hands {
             commands.entity(hand).despawn();
         }
@@ -1500,6 +1545,19 @@ mod tests {
                 bindings.iter().any(|(input, _)| *input == Input::Menu),
                 "{profile}"
             );
+        }
+    }
+
+    #[test]
+    fn every_kind_of_controller_says_where_each_hand_holds_it() {
+        for (profile, bindings) in BINDINGS {
+            for hand in HANDS {
+                let grip = format!("{hand}/input/grip/pose");
+                assert!(
+                    bindings.contains(&(Input::Palm, grip.as_str())),
+                    "{profile}"
+                );
+            }
         }
     }
 

@@ -1764,7 +1764,11 @@ A game's own rules and its players' words keep their terms.
   `Showing`, `Shape`, `Coming`, `facing`, `stretched`, `spans` and `laid` have no Bevy systems in them.
 - `src/grasp.rs`: figures moved by hand in a headset: while the board offers some (`Graspable`, which
   `board::offer_to_hands` puts on each piece a click would pick up to be put somewhere, `picks::lifts`), the
-  controllers are hands (`GraspHand`, `Hands`) in place of beams. A hand is drawn to the figure it is near
+  controllers are hands (`GraspHand`, `Hands`) in place of beams. **A free hand is the player's own about the
+  controller**, as large and turned as that is: `palm`, from where the headset says the controller is held
+  (OpenXR's grip pose, `vr::Input::Palm`; `usual_grip` where it does not). It gets smaller towards a figure
+  (`large_near`, `large_on`), and what it holds grows with it as it is lifted (`grown`, by how high it is over
+  what is under it). A hand is drawn to the figure it is near
   (`nearest`) and lies beside it, out of the player's line of sight (`beside`). **A figure in a hand is a drag
   as any other** (`drag::Press::grasped`, ended by `drag::Opened`, told of by `drag::LetGoOf`): what may go
   where is `Turn::carries_to`'s, and what is under it is found by the controller's own pointer looking
@@ -1773,8 +1777,8 @@ A game's own rules and its players' words keep their terms.
   crowded board the last of those alike is the one that leaves, so `board::yield_place` makes the one held that
   one, and `board::set_down` has the new one start from the hand. `grasp/skeleton.rs` binds the model
   (`models/grab_hand.glb`, which has no skeleton of its own) to its joints and bends them; `hand.wesl` draws it,
-  `ground.wesl` the light over an area. `stretched`, `nearest`, `beside`, `Hold` and all of `skeleton.rs` have
-  no Bevy systems in them. `--vr-hand` has one in the window, the mouse's.
+  `ground.wesl` the light over an area. `palm`, `stretched`, `nearest`, `beside`, `large_near`, `grown`, `Hold`
+  and all of `skeleton.rs` have no Bevy systems in them. `--vr-hand` has one in the window, the mouse's.
   `src/moved_slate.rs`: what a hand has moved, on a slate of stone past the board's far edge, for as long as
   the moves are being made (`tell`; `grasp/told.rs` has its words: what is spent is the counter the look's
   `[action_panel.costs]` words name). **It hides nothing of the board** from anybody on the player's side

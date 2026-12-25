@@ -1,11 +1,15 @@
 //! Moving figures by hand. While the player may pick a figure up to put it somewhere (`picks::lifts`), each
-//! controller of a headset is a hand that floats before it, in place of its beam, and the figures are taken
-//! hold of with that.
+//! controller of a headset is a hand in place of its beam, and the figures are taken hold of with that.
 //!
-//! - **The hand** ([`GraspHand`]) is a model of ours (`assets/models/grab_hand.glb`), half as large as a real
-//!   one and of smoked glass (`grasp/hand.wesl`), bound to its joints here (`grasp/skeleton.rs`). It goes ahead
-//!   of the controller, and further ahead the further that is held out ([`stretched`]), so that the whole board
-//!   is within reach of somebody who sits.
+//! - **The hand** ([`GraspHand`]) is a model of ours (`assets/models/grab_hand.glb`), of smoked glass
+//!   (`grasp/hand.wesl`), bound to its joints here (`grasp/skeleton.rs`). It is where the player's own hand is
+//!   about the controller and turned as that is ([`palm`], by where the controller says its grip is), and as
+//!   large. Held far out it goes further than that ([`stretched`]), so that the whole board is within reach of
+//!   somebody who sits.
+//! - **It is as large as what it is about** ([`large_near`]): a real one over the board, it gets smaller as it
+//!   comes near a figure, down to what suits one of that height ([`large_on`]), about where its tips meet. What
+//!   it holds grows with it as it is lifted off the board, and is as large as it stands once it is down on it
+//!   again ([`grown`]): both are a matter of how high it is held, so the player's own hand does it.
 //! - **It is drawn to a figure near it** ([`nearest`]): from a little way off it leans to it, nearer it goes on
 //!   it, about its upper part and from the player's own side ([`beside`]), so that the figure is seen past it;
 //!   and it stays there until the player's hand is well away, or clearly nearer to another. The figure it is on
@@ -24,7 +28,7 @@
 //! What was moved is told on a slate past the board's far edge (`moved_slate.rs`). `--vr-hand` has one hand in
 //! the window, for the mouse, to look at it there: it is where the mouse points, and the left button is its grip.
 //!
-//! [`stretched`], [`nearest`], [`beside`] and [`Hold`] have no Bevy systems in them.
+//! [`stretched`], [`nearest`], [`beside`], [`large_near`], [`grown`] and [`Hold`] have no Bevy systems in them.
 
 mod skeleton;
 pub mod told;
@@ -58,22 +62,37 @@ use crate::ray_pointer::{Aims, Pulse, RayPointer, RayPointerPlugin};
 use crate::stone_slate::Eyes;
 
 pub use skeleton::Side;
+use skeleton::smooth;
 
 /// The model, and the shaders: compiled in, as every file the scene uses is.
 const MODEL: &str = "models/grab_hand.glb";
 const HAND_SHADER: &str = "shaders/grasp_hand.wesl";
 const GROUND_SHADER: &str = "shaders/grasp_ground.wesl";
 
-/// How large the hand is against a real one.
-const SIZE: f32 = 0.5;
-/// Where what it holds is from the controller, which points along its −z, and how far the hand dips there.
-const AHEAD: Vec3 = Vec3::new(0.0, -0.012, -0.09);
-const DIPS: f32 = 0.2;
+/// How large the hand is against a real one: over the board, and on a figure, by how tall that is (for each
+/// metre of it), at the least and at the most.
+const REAL: f32 = 1.0;
+const BY_HEIGHT: f32 = 14.0;
+const ON_FIGURE: [f32; 2] = [0.3, 0.8];
+/// How much larger than it stands a figure in the hand is at the most, and how high over what is under it it is
+/// held for that, in metres.
+const GROWS: f32 = 2.5;
+const LIFTED: f32 = 0.12;
+
+/// What of the hand's model is where a controller's grip is, in the hollow of the palm, and how far the grip
+/// lies aslant across that, from the root of the first finger to the heel of the hand, as one holds a handle.
+const HOLLOW: Vec3 = Vec3::new(0.002, -0.026, -0.064);
+const ASLANT: f32 = 0.62;
+/// Where a right hand's controller has its grip from where it aims, where it does not say: how far, and how far
+/// it is turned up. The Steam Frame's.
+const GRIP_AT: Vec3 = Vec3::new(0.016, -0.035, 0.074);
+const GRIP_TURNED: f32 = 0.747;
+
 /// Where the player's chest is under their eyes; how far off it a controller is before the hand goes further
 /// than it, over the table; how much further, for how far it is beyond that; and the furthest.
 const CHEST: f32 = 0.25;
-const AT_EASE: f32 = 0.38;
-const FURTHER: f32 = 4.0;
+const AT_EASE: f32 = 0.45;
+const FURTHER: f32 = 7.0;
 const FURTHEST: f32 = 0.5;
 
 /// From how near the hand goes on a figure, how far it is let go before it leaves it, how much nearer another
@@ -83,25 +102,35 @@ const KEEP: f32 = 0.07;
 const NEARER: f32 = 0.7;
 const LEANS_FROM: f32 = 0.095;
 const LEANS: f32 = 0.35;
+/// From how far off it gets smaller.
+const SHRINKS_FROM: f32 = 0.115;
 /// What is over a figure's head is near it still, and a height counts for less than the way across: a hand
 /// is held over the figures.
 const OVER_HEAD: f32 = 0.025;
 const HEIGHT_COUNTS: f32 = 0.6;
 
 /// Where on a figure it is, up from its foot; how far it is turned in towards it from the player's own side,
-/// and how far its back is raised at the fingers: its wrist is low then, beside the figure and not over it.
+/// how far its back is raised at the fingers, so that its wrist is low, beside the figure and not over it; how
+/// far its thumb is up, from a palm that looks down; and how much of all that it takes on, the rest being how
+/// the player holds their own.
 const ABOUT: f32 = 0.8;
 const TURNED_IN: f32 = 0.7;
 const RAISED: f32 = 0.2;
+const THUMB_UP: f32 = 0.6;
+const TAKES_ON: f32 = 0.6;
 
 /// How fast it comes to where it goes, closes, and appears: the share of the way left that goes in a second is
 /// e to the minus this.
 const COMES: f32 = 20.0;
 const CLOSES: f32 = 24.0;
 const APPEARS: f32 = 14.0;
-/// How far it is closed with nothing near, leaning to a figure, on one, and holding it.
-const OPEN: f32 = 0.12;
-const NEAR: f32 = 0.4;
+/// The same for how large it is and what it holds, and for how it comes back to the player's own hand with that,
+/// from the figure's place, once it is lifted.
+const SIZES: f32 = 13.0;
+const RETURNS: f32 = 5.0;
+/// How far it is closed with nothing near (as about the controller), leaning to a figure, on one, and holding it.
+const OPEN: f32 = 0.42;
+const NEAR: f32 = 0.55;
 const ON: f32 = 0.8;
 const SHUT: f32 = 1.0;
 
@@ -202,9 +231,9 @@ impl Hold {
         Affine3A::from_rotation_translation(self.turn, self.at)
     }
 
-    /// Where the model is for it, `shown` so far.
-    fn model(self, side: Side, shown: f32) -> Transform {
-        let grown = SIZE * shown.max(1e-3);
+    /// Where the model is for it, `large` against a real hand.
+    fn model(self, side: Side, large: f32) -> Transform {
+        let grown = large.max(1e-3);
         // Where the tips meet, whether they do now or not: closing does not move it.
         let held = skeleton::between_tips(side, 1.0) * grown;
         Transform {
@@ -223,19 +252,72 @@ pub struct Figure {
     pub top: Vec3,
 }
 
-/// Where the hand is for a controller at `at`, with the player's chest at `chest`: ahead of it, and the further
-/// the controller is held out, the further beyond it, along the table.
-pub fn stretched(at: Transform, chest: Option<Vec3>) -> Hold {
-    let ahead = at.translation + at.rotation * AHEAD;
+/// Where a controller of this side has its grip from where it aims, where the headset does not say.
+pub fn usual_grip(side: Side) -> Transform {
+    Transform::from_translation(GRIP_AT * Vec3::new(side.sign(), 1.0, 1.0))
+        .with_rotation(Quat::from_rotation_x(GRIP_TURNED))
+}
+
+/// How the hand's model lies on a controller's grip: its palm on it, and turned as OpenXR says a hand is that
+/// closes about one. The grip's −z goes through the hand from the little finger's side to the thumb's, and its x
+/// out of the palm of the left hand and into that of the right.
+fn on_grip(side: Side) -> Quat {
+    let axes = Mat3::from_cols(Vec3::Z, Vec3::X, Vec3::Y);
+    let axes = match side {
+        Side::Right => axes,
+        Side::Left => Mat3::from_cols(Vec3::NEG_Z, Vec3::NEG_X, Vec3::Y),
+    };
+    Quat::from_rotation_x(ASLANT) * Quat::from_mat3(&axes)
+}
+
+/// Where the player's own hand is about a controller at `at` whose grip is at `grip` from there: between the
+/// tips of its thumb and fingers, were they closed, and how it is turned.
+pub fn palm(at: Transform, grip: Transform, side: Side) -> Hold {
+    let grip = at.with_scale(Vec3::ONE) * grip;
+    let turn = grip.rotation * on_grip(side);
+    let hollow = HOLLOW * Vec3::new(side.sign(), 1.0, 1.0);
+    Hold {
+        at: grip.translation + turn * (skeleton::between_tips(side, 1.0) - hollow) * REAL,
+        turn,
+    }
+}
+
+/// Where the hand is for the player's own at `palm`, with their chest at `chest`: the same place, but held far
+/// out it is beyond it, along the table, and the more so the further.
+pub fn stretched(palm: Hold, chest: Option<Vec3>) -> Hold {
     let further = chest.map_or(Vec3::ZERO, |chest| {
-        let out = (ahead - chest).with_y(0.0);
+        let out = (palm.at - chest).with_y(0.0);
         let beyond = (out.length() - AT_EASE).max(0.0);
         out.normalize_or_zero() * (FURTHER * beyond * beyond).min(FURTHEST)
     });
     Hold {
-        at: ahead + further,
-        turn: at.rotation * Quat::from_rotation_x(-DIPS),
+        at: palm.at + further,
+        ..palm
     }
+}
+
+/// How large a hand is on a figure, against a real one.
+fn large_on(figure: &Figure) -> f32 {
+    let tall = figure.top.distance(figure.foot);
+    (tall * BY_HEIGHT).clamp(ON_FIGURE[0], ON_FIGURE[1])
+}
+
+/// How large a hand at `at` with nothing in it is: a real one, and the smaller the nearer it is to a figure.
+pub fn large_near(at: Vec3, figures: &[Figure]) -> f32 {
+    let nearest = figures.iter().map(|f| (f, off(at, f)));
+    nearest
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map_or(REAL, |(figure, off)| {
+            let on = large_on(figure);
+            on + (REAL - on) * smooth(REACH, SHRINKS_FROM, off)
+        })
+}
+
+/// How much larger than it stands a figure is in a hand that is `large` on it, held `high` over what is under
+/// it: no more on the board, and well lifted as much as brings that hand to a real one's size.
+pub fn grown(large: f32, high: f32) -> f32 {
+    let most = (REAL / large).clamp(1.0, GROWS);
+    1.0 + (most - 1.0) * smooth(0.0, LIFTED, high)
 }
 
 /// How far a hand at `at` is from a figure: from the line up its middle, which goes on a little over its head,
@@ -271,7 +353,7 @@ pub fn nearest(at: Vec3, on: Option<Entity>, figures: &[Figure]) -> Option<(Figu
 }
 
 /// How a hand is on a figure for the player's `eyes`: about its upper part, reaching to it from the hand's own
-/// side, its wrist low, so that they look past the hand at the figure.
+/// side, its wrist low and its thumb up, so that they look past the hand at the figure.
 pub fn beside(figure: &Figure, eyes: Vec3, side: Side) -> Hold {
     let to = (figure.foot - eyes).with_y(0.0);
     let to = if to.length() > 1e-3 { to } else { Vec3::NEG_Z };
@@ -280,7 +362,8 @@ pub fn beside(figure: &Figure, eyes: Vec3, side: Side) -> Hold {
         at: figure.foot.lerp(figure.top, ABOUT),
         turn: ahead
             * Quat::from_rotation_y(TURNED_IN * side.sign())
-            * Quat::from_rotation_x(RAISED),
+            * Quat::from_rotation_x(RAISED)
+            * Quat::from_rotation_z(-THUMB_UP * side.sign()),
     }
 }
 
@@ -288,8 +371,10 @@ pub fn beside(figure: &Figure, eyes: Vec3, side: Side) -> Hold {
 #[derive(Component, Debug)]
 pub struct GraspHand {
     side: Side,
-    /// Whether its grip is closed (or its trigger), as whoever reads the controller says.
+    /// Whether its grip is closed (or its trigger), as whoever reads the controller says, and where the
+    /// controller has its grip from where it aims.
     pub closed: bool,
+    pub grip: Transform,
     /// How long ago that was, until something is taken hold of or it opens.
     closing: Option<f32>,
     /// The figure it is on, and the one it holds.
@@ -300,6 +385,8 @@ pub struct GraspHand {
     kept: Hold,
     bent: f32,
     shown: f32,
+    /// How large it is, against a real one.
+    large: f32,
     now: Hold,
 }
 
@@ -308,6 +395,7 @@ impl GraspHand {
         GraspHand {
             side,
             closed: false,
+            grip: usual_grip(side),
             closing: None,
             on: None,
             holds: None,
@@ -315,6 +403,7 @@ impl GraspHand {
             kept: Hold::default(),
             bent: OPEN,
             shown: 0.0,
+            large: REAL,
             now: Hold::default(),
         }
     }
@@ -338,6 +427,9 @@ pub struct InHand {
     lies: Option<Affine3A>,
     /// Its foot under its middle, on its model.
     foot: f32,
+    /// How large the hand was on it, and how much larger than it stands it is now.
+    large: f32,
+    grown: f32,
     world: Transform,
     drawn: Option<Transform>,
     own: Option<Transform>,
@@ -526,6 +618,8 @@ fn grip(
                 hand: entity,
                 lies: None,
                 foot: figure.foot,
+                large: REAL,
+                grown: 1.0,
                 world: Transform::IDENTITY,
                 drawn: None,
                 own: None,
@@ -667,18 +761,18 @@ fn feel(
 ) {
     let part = |rate: f32| 1.0 - (-rate * time.delta_secs()).exp();
     let eyes = eyes.at().map(|e| e.translation);
-    let near: Vec<Figure> = figures
-        .iter()
-        .filter_map(|(entity, figure)| {
-            let at = places.compute_global_transform(entity).ok()?;
-            let foot = at.transform_point(Vec3::Y * figure.foot);
-            let seen = board.zoom.as_ref().is_none_or(|z| z.is_seen(foot));
-            seen.then(|| Figure {
-                entity,
-                foot,
-                top: at.transform_point(Vec3::Y * figure.top),
-            })
+    let seen = |entity: Entity, figure: &Graspable| {
+        let at = places.compute_global_transform(entity).ok()?;
+        let foot = at.transform_point(Vec3::Y * figure.foot);
+        let seen = board.zoom.as_ref().is_none_or(|z| z.is_seen(foot));
+        seen.then(|| Figure {
+            entity,
+            foot,
+            top: at.transform_point(Vec3::Y * figure.top),
         })
+    };
+    let near: Vec<Figure> = (figures.iter())
+        .filter_map(|(entity, figure)| seen(entity, figure))
         .collect();
     let taken: Vec<(Entity, Option<Entity>)> =
         all.iter().map(|(e, h, ..)| (e, h.on.or(h.holds))).collect();
@@ -693,7 +787,7 @@ fn feel(
             continue;
         };
         let chest = eyes.filter(|_| !mouse).map(|e| e - Vec3::Y * CHEST);
-        let free = stretched(at.compute_transform(), chest);
+        let free = stretched(palm(at.compute_transform(), hand.grip, hand.side), chest);
         if !out {
             if hand.on.is_some() || pointer.aims != Aims::Ahead && !mouse {
                 hand.on = None;
@@ -709,29 +803,46 @@ fn feel(
         } else {
             Aims::PastBoard
         };
-        let (aside, bent);
+        let (aside, bent, large);
         if let Some((figure, mut held)) = hand.holds.and_then(|f| held.get_mut(f).ok()) {
             if held.lies.is_none() {
                 // Taken hold of now: it stays where it is, however far the hand had come.
                 hand.kept = hand.aside;
                 held.lies = (places.compute_global_transform(figure).ok())
                     .map(|figure| free.moved(hand.kept).affine().inverse() * figure.affine());
+                held.large = (figures.get(figure).ok())
+                    .and_then(|(_, of)| seen(figure, of))
+                    .map_or(hand.large, |figure| large_on(&figure));
             }
+            let lies = held.lies.unwrap_or_default();
+            // What is under it, and how high over that it would be held were it as large as it stands.
+            let ground = board
+                .roots
+                .single()
+                .ok()
+                .and_then(|(root, footing, heights)| {
+                    let root = places.compute_global_transform(root).ok()?;
+                    let high = hovering.0.as_ref().map_or(0.0, |cell| heights.of(cell));
+                    Some(root.transform_point(Vec3::Y * footing.surface).y + high)
+                });
+            let foot = |hold: Hold, grown: f32| {
+                hold.affine()
+                    .transform_point3(lies.transform_point3(Vec3::Y * held.foot) * grown)
+            };
+            let high = ground.map_or(0.0, |g| foot(free.moved(hand.kept), 1.0).y - g);
+            let wanted = grown(held.large, high);
+            let size = held.grown + (wanted - held.grown) * part(SIZES);
+            // Off the board, the hand comes back to the player's own, with what it holds.
+            hand.kept.at *= 1.0 - part(RETURNS) * smooth(0.0, LIFTED, high);
             let mut holds = free.moved(hand.kept);
-            let mut world = held.lies.unwrap_or_default();
-            world = holds.affine() * world;
-            if let Ok((root, footing, heights)) = board.roots.single()
-                && let Ok(root) = places.compute_global_transform(root)
-            {
+            if let Some(ground) = ground {
                 // Never into the ground under it.
-                let high = hovering.0.as_ref().map_or(0.0, |cell| heights.of(cell));
-                let ground = root.transform_point(Vec3::Y * footing.surface).y + high;
-                let foot = world.transform_point3(Vec3::Y * held.foot).y;
-                let up = Vec3::Y * (ground + CLEAR - foot).max(0.0);
-                holds.at += up;
-                world.translation += Vec3A::from(up);
-                let middle = Vec3::from(world.translation);
-                aims = Aims::Under(middle.with_y(ground + FROM_ABOVE));
+                holds.at.y += (ground + CLEAR - foot(holds, size).y).max(0.0);
+            }
+            held.grown = size;
+            let world = holds.affine() * Affine3A::from_scale(Vec3::splat(size)) * lies;
+            if let Some(ground) = ground {
+                aims = Aims::Under(Vec3::from(world.translation).with_y(ground + FROM_ABOVE));
             }
             held.world = Transform::from_matrix(Mat4::from(world));
             let parent = parents.get(figure).ok();
@@ -741,6 +852,7 @@ fn feel(
             hand.now = holds;
             aside = hand.kept;
             bent = SHUT;
+            large = held.large * held.grown;
         } else {
             let others: Vec<Entity> = taken
                 .iter()
@@ -758,7 +870,9 @@ fn feel(
                 hand.on = on;
             }
             let to = found.map(|(figure, d, on)| {
-                let there = free.to(beside(&figure, eyes.unwrap_or(free.at), hand.side));
+                let mut there = beside(&figure, eyes.unwrap_or(free.at), hand.side);
+                there.turn = free.turn.slerp(there.turn, TAKES_ON);
+                let there = free.to(there);
                 let share = if on {
                     1.0
                 } else {
@@ -776,9 +890,14 @@ fn feel(
                 (Some(_), None) => NEAR,
                 (None, None) => OPEN,
             };
+            large = match &found {
+                Some((figure, _, true)) => large_on(figure),
+                _ => large_near(free.at, &free_figures),
+            };
             hand.now = free.moved(aside);
         }
         hand.aside = aside;
+        hand.large += (large - hand.large) * part(SIZES);
         hand.bent += (bent - hand.bent) * part(CLOSES);
         if pointer.aims != aims {
             pointer.aims = aims;
@@ -805,18 +924,17 @@ fn unhold(mut held: Query<(&mut InHand, &mut Transform)>) {
     }
 }
 
-/// The hand's model, as it is loaded, and its meshes bound for each hand.
+/// The hand's model, as it is loaded.
 #[derive(Resource, Default)]
-struct Model(Option<[Handle<Mesh>; 2]>);
+struct Model(Option<Handle<Mesh>>);
 
-/// A hand's model: the hand it is of, its joints, and its materials.
+/// A hand's model: the hand it is of, its joints, and its material.
 #[derive(Component)]
 struct HandModel {
     of: Entity,
     side: Side,
     joints: Vec<Entity>,
     glass: Handle<HandMaterial>,
-    trim: Handle<HandMaterial>,
 }
 
 #[derive(Component)]
@@ -912,20 +1030,13 @@ fn give_models(
     let Some(server) = server else {
         return;
     };
-    let parts = model
+    let whole = model
         .0
-        .get_or_insert_with(|| {
-            ["hand", "trim"].map(|part| crate::assets::load_part(&server, MODEL, part))
-        })
+        .get_or_insert_with(|| crate::assets::load_part(&server, MODEL, "hand"))
         .clone();
     for (entity, hand) in &hands {
-        let bound: Option<Vec<Mesh>> = parts
-            .iter()
-            .enumerate()
-            .map(|(i, part)| skeleton::bound(meshes.get(part)?, hand.side, i == 0))
-            .collect();
         // Not loaded yet: again next frame.
-        let Some(bound) = bound else {
+        let Some(bound) = (meshes.get(&whole)).and_then(|m| skeleton::bound(m, hand.side)) else {
             return;
         };
         let rest = skeleton::rest(hand.side);
@@ -945,44 +1056,35 @@ fn give_models(
                 commands.spawn(joint).id()
             })
             .collect();
-        let made: Vec<Handle<HandMaterial>> = bound
-            .into_iter()
-            .map(|mesh| {
-                let material = materials.add(HandMaterial {
-                    hand: HandUniform::default(),
-                });
-                commands.spawn((
-                    Mesh3d(meshes.add(mesh)),
-                    MeshMaterial3d(material.clone()),
-                    SkinnedMesh {
-                        inverse_bindposes: inverse_bindposes.clone(),
-                        joints: joints.clone(),
-                    },
-                    // Its box is that of the hand held straight.
-                    NoFrustumCulling,
-                    (NotShadowCaster, NotShadowReceiver, Pickable::IGNORE),
-                    ChildOf(root),
-                ));
-                material
-            })
-            .collect();
+        let glass = materials.add(HandMaterial {
+            hand: HandUniform::default(),
+        });
+        commands.spawn((
+            Mesh3d(meshes.add(bound)),
+            MeshMaterial3d(glass.clone()),
+            SkinnedMesh {
+                inverse_bindposes,
+                joints: joints.clone(),
+            },
+            // Its box is that of the hand held straight.
+            NoFrustumCulling,
+            (NotShadowCaster, NotShadowReceiver, Pickable::IGNORE),
+            ChildOf(root),
+        ));
         commands.entity(root).insert(HandModel {
             of: entity,
             side: hand.side,
             joints,
-            glass: made[0].clone(),
-            trim: made[1].clone(),
+            glass,
         });
         commands.entity(entity).insert(Modelled);
     }
 }
 
-/// What the hand's middle and the bands about its wrist are of, linear.
+/// What the hand's middle is of, linear.
 const SMOKE: Vec4 = Vec4::new(0.035, 0.04, 0.055, 1.0);
-const BRASS: Vec4 = Vec4::new(0.55, 0.33, 0.10, 1.0);
-const GILT: Vec4 = Vec4::new(1.0, 0.72, 0.30, 1.0);
 /// How much its middle hides, with nothing near it and on a figure.
-const HIDES: [f32; 2] = [0.62, 0.3];
+const HIDES: [f32; 2] = [0.5, 0.38];
 
 /// Draws each hand where it is, as far closed as it is.
 fn show_hands(
@@ -1009,7 +1111,7 @@ fn show_hands(
         if !drawn {
             continue;
         }
-        *at = hand.now.model(model.side, hand.shown);
+        *at = hand.now.model(model.side, hand.large * hand.shown);
         for (joint, posed) in model
             .joints
             .iter()
@@ -1023,18 +1125,15 @@ fn show_hands(
         let on = ((hand.bent - NEAR) / (ON - NEAR)).clamp(0.0, 1.0);
         let on = if hand.is_busy() { on } else { 0.0 };
         let hides = HIDES[0] + (HIDES[1] - HIDES[0]) * on;
-        let now = Vec4::new(hand.shown, hides, on, 0.0);
-        let paint = hands.paint.to_vec4() * 1.15;
-        for (material, rim, body, now) in [
-            (&model.glass, paint, SMOKE, now),
-            (&model.trim, GILT, BRASS, now.with_y(hides.max(0.8))),
-        ] {
-            let wanted = HandUniform { rim, body, now };
-            if (materials.get(material)).is_some_and(|m| m.hand != wanted)
-                && let Some(mut material) = materials.get_mut(material)
-            {
-                material.hand = wanted;
-            }
+        let wanted = HandUniform {
+            rim: hands.paint.to_vec4() * 1.15,
+            body: SMOKE,
+            now: Vec4::new(hand.shown, hides, on, 0.0),
+        };
+        if (materials.get(&model.glass)).is_some_and(|m| m.hand != wanted)
+            && let Some(mut glass) = materials.get_mut(&model.glass)
+        {
+            glass.hand = wanted;
         }
     }
 }
@@ -1129,10 +1228,10 @@ struct MouseHand;
 
 /// How high over the board the mouse has its hand, and how much higher while that holds a figure.
 const MOUSE_OVER: f32 = 0.03;
-const MOUSE_LIFTS: f32 = 0.025;
+const MOUSE_LIFTS: f32 = 0.07;
 
-/// The mouse's hand is over the board where the mouse points, held out from the camera, and its left button is
-/// its grip.
+/// The mouse's hand is over the place of the board the mouse points at, held out from the camera, and its left
+/// button is its grip.
 fn point_with_mouse(
     buttons: Res<ButtonInput<MouseButton>>,
     windows: Query<&Window, With<PrimaryWindow>>,
@@ -1150,12 +1249,14 @@ fn point_with_mouse(
         let ray = camera.viewport_to_world(eye, cursor).ok()?;
         let (root, footing) = roots.single().ok()?;
         let lifts = if hand.holds() { MOUSE_LIFTS } else { 0.0 };
-        let high = root.transform_point(Vec3::Y * footing.surface).y + MOUSE_OVER + lifts;
-        let along = (high - ray.origin.y) / ray.direction.y;
+        let ground = root.transform_point(Vec3::Y * footing.surface).y;
+        let along = (ground - ray.origin.y) / ray.direction.y;
         let to = (along > 0.0).then(|| ray.origin + *ray.direction * along)?;
+        let to = to + Vec3::Y * (MOUSE_OVER + lifts);
         let (yaw, ..) = eye.rotation().to_euler(EulerRot::YXZ);
         let turn = Quat::from_rotation_y(yaw) * Quat::from_rotation_x(-0.2);
-        Some(Transform::from_translation(to - turn * AHEAD).with_rotation(turn))
+        let at = Transform::from_rotation(turn);
+        Some(at.with_translation(to - palm(at, hand.grip, hand.side).at))
     })();
     if pointer.tracked != found.is_some() {
         pointer.tracked = found.is_some();
@@ -1220,20 +1321,70 @@ mod tests {
     }
 
     #[test]
-    fn a_hand_held_out_goes_further_than_the_controller_and_no_further_than_the_table() {
+    fn a_free_hand_is_the_players_own_about_the_controller() {
+        for side in [Side::Right, Side::Left] {
+            // The grip straight up, as somebody holds a stick before them: the thumb is up and the palm looks to
+            // the hand's other side, the fingers go ahead.
+            let grip = Transform::from_rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2));
+            let hold = palm(Transform::IDENTITY, grip, side);
+            let model = hold.model(side, REAL);
+            let way = |v: Vec3| model.rotation * v;
+            let thumb = way(Vec3::X * -side.sign());
+            assert!(thumb.y > 0.7 && thumb.x.abs() < 1e-5, "{side:?} {thumb}");
+            assert!((way(Vec3::NEG_Y).x + side.sign()).abs() < 1e-5, "{side:?}");
+            assert!(way(Vec3::NEG_Z).z < -0.7, "{side:?}");
+            // The grip is in the hollow of its palm, and as far under its skin as a handle's middle is.
+            let hollow = HOLLOW * Vec3::new(side.sign(), 1.0, 1.0);
+            assert!(model.transform_point(hollow).length() < 1e-5);
+            // On a usual controller the fingers go about where that aims, and no part of it is far off.
+            let hold = palm(Transform::IDENTITY, usual_grip(side), side);
+            assert!((hold.turn * Vec3::NEG_Z).dot(Vec3::NEG_Z) > 0.9);
+            assert!(hold.at.length() < 0.1, "{}", hold.at);
+        }
+    }
+
+    #[test]
+    fn a_hand_held_out_goes_further_than_the_players_and_no_further_than_the_table() {
         let chest = Vec3::new(0.0, 0.2, 0.8);
-        let at = |z: f32| Transform::from_xyz(0.0, 0.2, z);
-        let ahead = |z: f32| at(z).translation + AHEAD - stretched(at(z), Some(chest)).at;
-        // At ease it is where the controller is.
-        assert!(ahead(0.6).length() < 1e-6, "{}", ahead(0.6));
+        let at = |z: f32| Hold {
+            at: Vec3::new(0.0, 0.2, z),
+            ..default()
+        };
+        let ahead = |z: f32| at(z).at - stretched(at(z), Some(chest)).at;
+        // At ease it is the player's own.
+        assert!(ahead(0.4).length() < 1e-6, "{}", ahead(0.4));
         // Held out it goes on beyond that, level, and the more so the further.
-        let (some, more) = (ahead(0.3), ahead(0.1));
+        let (some, more) = (ahead(0.25), ahead(0.1));
         assert!(some.z > 0.0 && more.z > some.z * 2.0, "{some} {more}");
         assert!(some.xy().length() < 1e-6);
         // All of a table is within an arm's reach, and nothing beyond it.
         assert!((ahead(-2.0).length() - FURTHEST).abs() < 1e-5);
-        // Where the player's head is, is not known: the controller's own place.
-        assert_eq!(stretched(at(0.0), None).at, at(0.0).translation + AHEAD);
+        // Where the player's head is, is not known: the player's own place.
+        assert_eq!(stretched(at(0.0), None), at(0.0));
+    }
+
+    #[test]
+    fn a_hand_is_a_real_ones_size_over_the_board_and_small_on_a_small_figure() {
+        let mut world = World::new();
+        let small = [figure(&mut world, 0.0, 0.03)];
+        let high = |y: f32| large_near(Vec3::new(0.0, y, 0.0), &small);
+        assert_eq!(high(0.3), REAL);
+        assert_eq!(large_near(Vec3::ZERO, &[]), REAL);
+        // The nearer the smaller, all the way down, and on it as small as suits it.
+        let way: Vec<f32> = [0.24, 0.2, 0.16, 0.13, 0.05].map(high).to_vec();
+        assert!(way.is_sorted_by(|a, b| a >= b), "{way:?}");
+        assert!(way[1] < REAL && way[2] > way[4], "{way:?}");
+        assert!((way[4] - 0.42).abs() < 1e-5, "{way:?}");
+        // On a taller one it is larger, and never a giant's or a real one's.
+        let tall = |tall: f32| large_on(&figure(&mut World::new(), 0.0, tall));
+        assert!(tall(0.045) > tall(0.03) && tall(0.01) == ON_FIGURE[0]);
+        assert_eq!(tall(0.2), ON_FIGURE[1]);
+        // What it holds is as it stands on the board, and grows as it is lifted to what suits a real hand.
+        assert_eq!(grown(0.5, 0.0), 1.0);
+        assert_eq!(grown(0.5, -0.01), 1.0);
+        assert!(grown(0.5, 0.03) > 1.0 && grown(0.5, 0.06) > grown(0.5, 0.03));
+        assert_eq!(grown(0.5, 0.3) * 0.5, REAL);
+        assert_eq!(grown(0.3, 0.3), GROWS);
     }
 
     #[test]
@@ -1251,7 +1402,7 @@ mod tests {
                 let hold = beside(&figure, eyes, side);
                 assert!((hold.at.y - 0.04 * ABOUT).abs() < 1e-6, "about its head");
                 // The wrist and the knuckles are to the hand's own side of the line of sight, not on it.
-                let model = hold.model(side, 1.0);
+                let model = hold.model(side, large_on(&figure));
                 for part in [Vec3::ZERO, Vec3::new(0.0, 0.0, -0.09)] {
                     let away = (model.transform_point(part) - figure.foot).dot(right);
                     assert!(away * side.sign() > 0.012, "{side:?} from {eyes}: {away}");
@@ -1362,7 +1513,8 @@ mod tests {
         /// The controller moved so that a free hand is at `at`.
         fn put(&mut self, at: Vec3) {
             let hand = self.hand;
-            *self.get::<Transform>(hand) = Transform::from_translation(at - AHEAD);
+            let own = palm(Transform::IDENTITY, usual_grip(Side::Right), Side::Right);
+            *self.get::<Transform>(hand) = Transform::from_translation(at - own.at);
             for _ in 0..30 {
                 self.update();
             }
@@ -1452,6 +1604,49 @@ mod tests {
         );
         assert!(!world.resource::<Drag>().pressed());
         assert_eq!(table.felt, 1);
+    }
+
+    #[test]
+    fn a_figure_grows_with_the_hand_as_it_is_lifted_and_is_its_own_size_once_down() {
+        let mut table = Table::new();
+        let footing = Footing {
+            surface: 0.0,
+            tallest: 0.04,
+            pitch: 0.1,
+        };
+        let root = (BoardRoot::default(), footing, Transform::default());
+        table.app.world_mut().spawn(root);
+        let size = |table: &Table| {
+            let at = table.app.world().get::<GlobalTransform>(table.figure);
+            at.unwrap().to_scale_rotation_translation().0.x
+        };
+        let on = table.hand().large;
+        assert!((on - 0.04 * BY_HEIGHT).abs() < 0.01, "small on it: {on}");
+        table.close(true);
+        assert!((size(&table) - 1.0).abs() < 0.02, "as it stands");
+        // Lifted, both are larger, by as much as each other, and the hand is the player's own again.
+        let over = |y: f32| Vec3::new(0.12, y, 0.01);
+        table.put(over(0.1));
+        let some = size(&table);
+        table.put(over(0.25));
+        let all = size(&table);
+        assert!(some > 1.1 && all > some, "{some} {all}");
+        assert!((all - REAL / on).abs() < 0.02, "{all}");
+        assert!((table.hand().large - REAL).abs() < 0.02);
+        assert!(table.hand().now.at.distance(over(0.25)) < 0.002);
+        // For all others it is as it stands.
+        let stood = table.app.world().resource::<Stood>().0.unwrap();
+        assert_eq!(stood.scale, Vec3::ONE);
+        // Brought down again it is its own size, and stands on the board, not in it.
+        table.put(over(0.0));
+        assert!((size(&table) - 1.0).abs() < 0.05, "{}", size(&table));
+        assert!(table.drawn().y >= CLEAR * 0.9, "{}", table.drawn());
+        // Let go of high over it, it goes on from there, as large as it was.
+        table.put(over(0.25));
+        table.over(Some("a2"));
+        table.close(false);
+        let from = table.told[0].from.scale.x;
+        assert!((from - all).abs() < 0.03, "{from}");
     }
 
     #[test]

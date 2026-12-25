@@ -459,11 +459,12 @@ and pull the trigger: it lights up, you feel it under the beam, and a slate over
 does. One with several choices shows them
 in its place, with a button back. `--vr-ui` has them in the window too, for the mouse.
 
-While you may move figures on the board, your controllers are hands in place of beams, half as large as
-real ones, and the figures you may move glow. Reach for one: a hand is drawn to a figure it comes near, and
-goes further than your arm does, so the whole board is in reach. Close the grip to pick the figure up (you
-feel it), carry it over an area, which lights up where the figure may go, and open the grip to put it down;
-anywhere else, it goes back where it stood. The trigger does the same. A tablet past the far edge of the
+While you may move figures on the board, your controllers are hands in place of beams, where your own hands
+are and as large, and the figures you may move glow. Reach for one: a hand gets smaller as it comes near a
+figure and is drawn to it, and held far out it goes further than your arm does, so the whole board is in
+reach. Close the grip to pick the figure up (you feel it): it grows with the hand as you lift it, and is its
+own size again as you bring it down. Carry it over an area, which lights up where the figure may go, and open
+the grip to put it down; anywhere else, it goes back where it stood. The trigger does the same. A tablet past the far edge of the
 board says what you moved, from where to where, and what your moves have cost so far. `--vr-hand` makes the
 mouse such a hand in the window.
 
