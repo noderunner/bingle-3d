@@ -22211,6 +22211,9 @@ tint = [0.7, 0.6, 0.4]
         #[test]
         fn the_one_of_a_crowd_a_hand_lets_go_of_is_the_one_that_goes_and_it_goes_from_the_hand() {
             let mut app = with_crowd_look("");
+            app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+                Duration::from_millis(16),
+            ));
             app.add_message::<Released>().add_systems(
                 Update,
                 (
