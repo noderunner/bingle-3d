@@ -268,12 +268,14 @@ impl Waiting {
     pub fn any(&self) -> bool {
         self.0.load(Ordering::Relaxed) > 0
     }
+
+    pub fn set(&self, count: usize) {
+        self.0.store(count, Ordering::Relaxed);
+    }
 }
 
 fn count_waiting(cache: Res<PipelineCache>, waiting: Res<Waiting>) {
-    waiting
-        .0
-        .store(cache.waiting_pipelines().count(), Ordering::Relaxed);
+    waiting.set(cache.waiting_pipelines().count());
 }
 
 /// What a game's picture is drawn from: the position its table would show. A card game's

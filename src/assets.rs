@@ -80,6 +80,8 @@ files![
     "models/rigged_disc.glb",
     "models/rigged_pawn.glb",
     "models/ring.glb",
+    "models/slab_button.glb",
+    "models/slab_coin.glb",
     "models/stone.glb",
     "models/tak/flat.glb",
     "models/tak/wall.glb",

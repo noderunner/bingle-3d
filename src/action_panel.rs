@@ -94,9 +94,14 @@ impl Plugin for ActionPanelPlugin {
 /// adds.
 pub struct ActionPanelSystems;
 
+/// The systems that say what the panel shows: what draws it elsewhere (`slab_buttons.rs`) runs after.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Shows;
+
 impl Plugin for ActionPanelSystems {
     fn build(&self, app: &mut App) {
         app.init_resource::<PanelAim>()
+            .init_resource::<PointedElsewhere>()
             .init_resource::<Opened>()
             .init_resource::<Now>()
             .init_resource::<plaque::Asked>()
@@ -131,6 +136,7 @@ impl Plugin for ActionPanelSystems {
                     plaque::place,
                 )
                     .chain()
+                    .in_set(Shows)
                     .before(crate::cursor::Sense),
             )
             .add_systems(Update, explain.in_set(Say));
@@ -155,6 +161,11 @@ fn panel_of<'a>(appearances: &'a Appearances, game: &str) -> Option<&'a ActionPa
 #[derive(Resource, Debug, Default, PartialEq)]
 pub struct PanelAim(pub BTreeSet<String>);
 
+/// Where the selections of a slot pointed at elsewhere than in the window go next on the board: a
+/// button lying on the board itself (`slab_buttons.rs`), which are lit as an icon's are.
+#[derive(Resource, Debug, Default, PartialEq)]
+pub struct PointedElsewhere(pub Option<BTreeSet<String>>);
+
 /// Which icon the player opened (its choices shown, or its positions lit) towards the selection
 /// being made. Forgotten once a gesture is made, or the turn moves on.
 #[derive(Resource, Debug, Default)]
@@ -166,6 +177,11 @@ pub struct Opened {
 }
 
 impl Opened {
+    /// The place of the icon opened in the look's list, if one is.
+    pub fn icon(&self) -> Option<usize> {
+        self.icon
+    }
+
     /// Closes what is opened, and whether anything was: a controller's way back from it
     /// (`gamepad.rs`), where the mouse clicks the icon again.
     pub fn shut(&mut self) -> bool {
@@ -1337,11 +1353,16 @@ fn tick(slots: Query<(&SlotOf, &Hovered), Changed<Hovered>>, mut cues: MessageWr
 
 /// What the panel points at on the board: what the icon under the pointer would choose, else
 /// what the icons chosen did.
-fn aim(slots: Query<(&SlotOf, &Hovered)>, mut lit: ResMut<PanelAim>) {
+fn aim(
+    slots: Query<(&SlotOf, &Hovered)>,
+    elsewhere: Res<PointedElsewhere>,
+    mut lit: ResMut<PanelAim>,
+) {
     let pointed = slots
         .iter()
         .find(|(of, hovered)| hovered.get() && of.live())
-        .map(|(of, _)| of.aims.clone());
+        .map(|(of, _)| of.aims.clone())
+        .or_else(|| elsewhere.0.clone());
     let wanted = pointed.unwrap_or_else(|| {
         slots
             .iter()
@@ -1492,21 +1513,19 @@ fn place(
     }
 }
 
-fn on_press(
-    activate: On<Activate>,
-    slots: Query<&SlotOf>,
-    net: Res<Net>,
-    mut watching: ResMut<WatchStatus>,
-    mut opened: ResMut<Opened>,
-    mut cues: MessageWriter<Cue>,
+/// Does what a slot stands for, whoever shows it: the panel's icons and tiles, and the buttons
+/// that lie on the board in a headset (`slab_buttons.rs`).
+pub(crate) fn press(
+    what: &Press,
+    net: &Net,
+    watching: &mut ResMut<WatchStatus>,
+    opened: &mut Opened,
+    cues: &mut MessageWriter<Cue>,
 ) {
-    let Ok(of) = slots.get(activate.entity) else {
-        return;
-    };
-    match &of.press {
+    match what {
         Press::Make(g) => {
-            if play::gesture(&net, &mut watching, g) != Outcome::Ignored {
-                cues.write(Cue::Choose);
+            if play::gesture(net, watching, g) == Outcome::Ignored {
+                return;
             }
         }
         Press::Open(i) | Press::Aim(i) => {
@@ -1516,30 +1535,30 @@ fn on_press(
                 Some(*i)
             };
             opened.stay = None;
-            cues.write(Cue::Choose);
         }
         Press::Stay(i, k) => {
             opened.icon = Some(*i);
             opened.stay = (opened.stay != Some(*k)).then_some(*k);
-            cues.write(Cue::Choose);
         }
-        Press::Submit => {
-            play::submit(&net, &mut watching);
-            cues.write(Cue::Choose);
-        }
-        Press::End => {
-            play::end_turn(&net, &mut watching);
-            cues.write(Cue::Choose);
-        }
-        Press::Back => {
-            play::back(&mut watching);
-            cues.write(Cue::Choose);
-        }
-        Press::Again => {
-            play::ask_again(&net, &mut watching);
-            cues.write(Cue::Choose);
-        }
-        Press::Nothing => {}
+        Press::Submit => play::submit(net, watching),
+        Press::End => play::end_turn(net, watching),
+        Press::Back => play::back(watching),
+        Press::Again => play::ask_again(net, watching),
+        Press::Nothing => return,
+    }
+    cues.write(Cue::Choose);
+}
+
+fn on_press(
+    activate: On<Activate>,
+    slots: Query<&SlotOf>,
+    net: Res<Net>,
+    mut watching: ResMut<WatchStatus>,
+    mut opened: ResMut<Opened>,
+    mut cues: MessageWriter<Cue>,
+) {
+    if let Ok(of) = slots.get(activate.entity) {
+        press(&of.press, &net, &mut watching, &mut opened, &mut cues);
     }
 }
 

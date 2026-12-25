@@ -1,0 +1,62 @@
+"""A button that lies on a board, for a player in a headset (`src/slab_buttons.rs`).
+
+- `models/slab_button.glb`: one button, 44 mm each way and 7.6 mm tall, standing on its origin.
+  Its parts: `body`, the block, a field sunk in its top for a picture (its floor `FLOOR` up, which
+  the client has as `slab_buttons::FLOOR`); and `trim`, the band round that field and the stud in
+  each corner. None of its corners is near the middle of its width, so the client makes a longer
+  one by moving its halves apart.
+- `models/slab_coin.glb`: the coin on a button's corner, 14 mm across, a rim round its flat face.
+
+Their shapes are Sculta's (https://github.com/wrong-nebula/sculta, 0.4.7), `../sculta/`:
+`$SCULTA`, else `sculta` on `PATH`."""
+
+import os
+import shutil
+import subprocess
+import tempfile
+
+import bpy
+
+import common
+import meshkit
+
+
+def shapes(name):
+    """The parts of `../sculta/<name>.sculta`, each an object named for its material."""
+    program = os.environ.get("SCULTA") or shutil.which("sculta")
+    if not program:
+        raise SystemExit("no Sculta: set SCULTA to the program (assets-src/README.md)")
+    script = os.path.join(common.REPO, "assets-src", "sculta", f"{name}.sculta")
+    before = set(bpy.data.objects)
+    with tempfile.TemporaryDirectory() as folder:
+        path = os.path.join(folder, "shape.glb")
+        subprocess.run([program, "eval", "--strict", "--scene", "--out", path, script], check=True)
+        bpy.ops.import_scene.gltf(filepath=path)
+    made = [o for o in bpy.data.objects if o not in before and o.type == "MESH"]
+    parts = []
+    for obj in sorted(made, key=lambda o: o.name):
+        part = obj.name.split(".")[0]
+        obj.data.transform(obj.matrix_world)
+        obj.parent = None
+        obj.matrix_world.identity()
+        # The corners the file has once for each face, one again, so that its edges can be smooth.
+        meshkit.apply_modifier(obj, "WELD", merge_threshold=1e-6)
+        parts.append((part, obj))
+    return parts
+
+
+def model(name):
+    objs = []
+    for part, obj in shapes(name):
+        meshkit.triangulate(obj)
+        meshkit.finish(obj, part, sharp=32.0)
+        meshkit.flat_faces_stay_flat(obj)
+        objs.append(meshkit.box_uv(obj, 1.0))
+    whole = meshkit.join(objs, name) if len(objs) > 1 else objs[0]
+    meshkit.export_glb(whole, common.output("models", f"{name}.glb"), materials=len(objs) > 1)
+
+
+def run():
+    for name in ("slab_button", "slab_coin"):
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        model(name)

@@ -35,10 +35,21 @@ pub struct RayPointerPlugin;
 
 impl Plugin for RayPointerPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(First, feed.in_set(PickingSystems::Input))
+        app.add_message::<Pulse>()
+            .add_systems(First, feed.in_set(PickingSystems::Input))
             .add_systems(PreUpdate, cast.in_set(PickingSystems::Backend))
             .add_systems(Update, draw_beams);
     }
+}
+
+/// The controller of a pointer shakes in the hand, `strength` of all it can (0 to 1) for `seconds`:
+/// what is pointed at is felt. `vr.rs` has the controller do it; the mouse's pointer has nothing to
+/// shake.
+#[derive(Message, Debug, Clone, Copy, PartialEq)]
+pub struct Pulse {
+    pub pointer: PointerId,
+    pub strength: f32,
+    pub seconds: f32,
 }
 
 /// How far a trigger must be pulled to press (of 1), and how far let go to release: apart, so

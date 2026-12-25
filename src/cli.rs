@@ -94,6 +94,9 @@ Options:
   --desktop          stay in the window, even with SteamVR running
   --hud              show the headset's HUD in the window too, carried with the
                      camera, to look at it (its grips are the headset's)
+  --vr-ui            put what a headset has of the interface on the table in the window
+                     too: the action buttons on the board's margin, for the mouse, to
+                     look at them
   --fullscreen       cover the screen, for this run (the default, unless
                      config.toml's fullscreen says; a run limited by --frames or
                      --screenshot is in a window unless this says)
@@ -188,6 +191,8 @@ pub struct Options {
     pub desktop: bool,
     /// `--hud`: the headset's HUD shown in the window too.
     pub hud: bool,
+    /// Put what a headset has of the interface on the table in the window too, to look at it.
+    pub vr_ui: bool,
     /// `--fullscreen` (true) or `--windowed` (false), in place of the config's.
     pub fullscreen: Option<bool>,
     /// `--legal-moves`: the positions a click would be taken on start lit.
@@ -318,6 +323,7 @@ impl Options {
                 "--vr" => opts.vr = true,
                 "--desktop" => opts.desktop = true,
                 "--hud" => opts.hud = true,
+                "--vr-ui" => opts.vr_ui = true,
                 "--fullscreen" | "--windowed" if opts.fullscreen.is_some() => {
                     return Err("only one of --fullscreen and --windowed, once".into());
                 }
@@ -695,6 +701,7 @@ mod tests {
         assert!(!parse(&[]).unwrap().vr);
         assert!(parse(&["--desktop"]).unwrap().desktop);
         assert!(parse(&["--hud"]).unwrap().hud && !parse(&[]).unwrap().hud);
+        assert!(parse(&["--vr-ui"]).unwrap().vr_ui && !parse(&[]).unwrap().vr_ui);
         assert!(parse(&["--no-bloom"]).unwrap().no_bloom);
         assert!(!parse(&[]).unwrap().no_bloom);
         assert!(parse(&["--no-dof"]).unwrap().no_dof);

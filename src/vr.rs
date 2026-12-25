@@ -21,6 +21,10 @@
 //! **The HUD** (`vr_hud.rs`) is carried with the head: this module tells it where the head is
 //! each frame, after the headset's eyes are placed, and turns it on and off from a button (the
 //! Steam Frame's right Y; the left grip of controllers with no button to spare).
+//!
+//! **The action buttons** (`slab_buttons.rs`) lie on the board: this module lays them there and puts
+//! them away from a button (the Steam Frame's right bumper), and has a hand feel what its pointer is
+//! told to (`ray_pointer::Pulse`), through the controller's own haptics.
 
 #[cfg(any(feature = "vr", test))]
 use bevy::prelude::*;
@@ -238,6 +242,10 @@ enum Input {
     Hud,
     /// The grip of each hand: a map is held by both (`map_zoom.rs`).
     Grip,
+    /// Lay the action buttons on the board, or what the seats have there (`slab_buttons.rs`).
+    Buttons,
+    /// Each hand's own shaking (`ray_pointer::Pulse`): not something asked of it, but told it.
+    Shake,
 }
 
 /// What is suggested for each kind of controller OpenXR's core knows that has a trigger: the
@@ -246,7 +254,9 @@ enum Input {
 /// right one turns them and lifts or lowers them (or, with its beam on a panel, scrolls the
 /// panel); pressing the left one sits them at the table again, and pressing the right one
 /// opens the escape menu. A button left over shows and hides the HUD: the Steam Frame's right
-/// Y, and elsewhere the left grip, as it is let go (`HudPress`). Both grips held take hold of a map
+/// Y, and elsewhere the left grip, as it is let go (`HudPress`). The Frame's right bumper lays the
+/// action buttons on the board or puts them away (`slab_buttons.rs`), as an Index's right trackpad
+/// pressed does; the others have no button left for it, and the menu does it. Both grips held take hold of a map
 /// (`map_zoom.rs`), on every kind of controller whose grips are not both spoken for (a Vive's right
 /// one goes back).
 ///
@@ -276,8 +286,11 @@ const BINDINGS: &[(&str, &[(Input, &str)])] = &[
             (Input::Escape, "/user/hand/right/input/menu/click"),
             (Input::Menu, "/user/hand/left/input/view/click"),
             (Input::Hud, "/user/hand/right/input/y/click"),
+            (Input::Buttons, "/user/hand/right/input/bumper/click"),
             (Input::Grip, "/user/hand/left/input/squeeze/value"),
             (Input::Grip, "/user/hand/right/input/squeeze/value"),
+            (Input::Shake, "/user/hand/left/output/haptic"),
+            (Input::Shake, "/user/hand/right/output/haptic"),
         ],
     ),
     (
@@ -299,6 +312,8 @@ const BINDINGS: &[(&str, &[(Input, &str)])] = &[
             (Input::Hud, "/user/hand/left/input/squeeze/value"),
             (Input::Grip, "/user/hand/left/input/squeeze/value"),
             (Input::Grip, "/user/hand/right/input/squeeze/value"),
+            (Input::Shake, "/user/hand/left/output/haptic"),
+            (Input::Shake, "/user/hand/right/output/haptic"),
         ],
     ),
     (
@@ -316,9 +331,12 @@ const BINDINGS: &[(&str, &[(Input, &str)])] = &[
             (Input::Turn, "/user/hand/right/input/thumbstick"),
             (Input::Escape, "/user/hand/right/input/thumbstick/click"),
             (Input::Menu, "/user/hand/left/input/thumbstick/click"),
+            (Input::Buttons, "/user/hand/right/input/trackpad/force"),
             (Input::Hud, "/user/hand/left/input/squeeze/value"),
             (Input::Grip, "/user/hand/left/input/squeeze/value"),
             (Input::Grip, "/user/hand/right/input/squeeze/value"),
+            (Input::Shake, "/user/hand/left/output/haptic"),
+            (Input::Shake, "/user/hand/right/output/haptic"),
         ],
     ),
     (
@@ -334,6 +352,8 @@ const BINDINGS: &[(&str, &[(Input, &str)])] = &[
             (Input::Escape, "/user/hand/right/input/menu/click"),
             (Input::Menu, "/user/hand/left/input/menu/click"),
             (Input::Hud, "/user/hand/left/input/squeeze/click"),
+            (Input::Shake, "/user/hand/left/output/haptic"),
+            (Input::Shake, "/user/hand/right/output/haptic"),
         ],
     ),
     (
@@ -345,6 +365,8 @@ const BINDINGS: &[(&str, &[(Input, &str)])] = &[
             (Input::Select, "/user/hand/right/input/select/click"),
             (Input::Back, "/user/hand/right/input/menu/click"),
             (Input::Menu, "/user/hand/left/input/menu/click"),
+            (Input::Shake, "/user/hand/left/output/haptic"),
+            (Input::Shake, "/user/hand/right/output/haptic"),
         ],
     ),
 ];
@@ -388,15 +410,17 @@ pub use headset::{VrPlugin, with_headset};
 #[cfg(feature = "vr")]
 mod headset {
     use super::*;
+    use crate::action_panel::Opened;
     use crate::environment::{Chosen, Environments};
     use crate::escape_menu::{self, EscapeMenu};
     use crate::frame_pace::{self, HeadsetRate};
     use crate::map_zoom::{self, MapZoom, Pull};
     use crate::net::{Net, WatchStatus};
     use crate::play;
-    use crate::ray_pointer::{self, RayPointer, RayPointerPlugin};
+    use crate::ray_pointer::{self, Pulse, RayPointer, RayPointerPlugin};
     use crate::scene::Headset;
     use crate::sign_in::TakesTyping;
+    use crate::slab_buttons::{ButtonsOnSlab, SlabButtonsPlugin};
     use crate::spread::Open;
     use crate::vr_hud::{self, HudHead, HudReach, HudShown, HudSystems, VrHudPlugin};
     use crate::vr_keyboard::VrKeyboardPlugin;
@@ -407,6 +431,7 @@ mod headset {
     use bevy::app::PluginGroupBuilder;
     use bevy::camera::visibility::RenderLayers;
     use bevy::input_focus::InputFocus;
+    use bevy::picking::pointer::PointerId;
     use bevy::render::pipelined_rendering::PipelinedRenderingPlugin;
     use bevy::window::{PresentMode, PrimaryWindow};
     use bevy::winit::{UpdateMode, WinitSettings};
@@ -474,6 +499,7 @@ mod headset {
                 VrPanelsPlugin,
                 VrKeyboardPlugin,
                 VrHudPlugin { preview: false },
+                SlabButtonsPlugin { preview: false },
             ))
             .add_observer(mark_eye)
             .add_systems(
@@ -493,6 +519,7 @@ mod headset {
                         open_menu,
                         open_escape_menu,
                         toggle_hud,
+                        toggle_buttons,
                         hold_map,
                     )
                         .after(OxrActionSetSyncSet),
@@ -503,6 +530,7 @@ mod headset {
                 Update,
                 (report_state, take_seat, place_escape_menu, place_spread),
             )
+            .add_systems(PostUpdate, shake_hands.run_if(openxr_session_running))
             .add_systems(
                 PostUpdate,
                 follow_head
@@ -527,6 +555,8 @@ mod headset {
         escape: openxr::Action<bool>,
         hud: openxr::Action<bool>,
         grip: openxr::Action<bool>,
+        buttons: openxr::Action<bool>,
+        shake: openxr::Action<openxr::Haptic>,
         hands: [openxr::Path; 2],
     }
 
@@ -549,6 +579,12 @@ mod headset {
                 sit: set.create_action("sit", "Sit at the table again", &[])?,
                 hud: set.create_action("hud", "Show or hide the HUD", &[])?,
                 grip: set.create_action("grip", "Hold the map, with both hands", &hands)?,
+                buttons: set.create_action(
+                    "buttons",
+                    "Action buttons on the board, or what the seats have there",
+                    &[],
+                )?,
+                shake: set.create_action("shake", "Feel what is pointed at", &hands)?,
                 set,
                 hands,
             })
@@ -567,6 +603,8 @@ mod headset {
                 Input::Escape => self.escape.as_raw(),
                 Input::Hud => self.hud.as_raw(),
                 Input::Grip => self.grip.as_raw(),
+                Input::Buttons => self.buttons.as_raw(),
+                Input::Shake => self.shake.as_raw(),
             }
         }
     }
@@ -699,6 +737,7 @@ mod headset {
         menu: Option<Res<EscapeMenu>>,
         net: Res<Net>,
         mut watch: ResMut<WatchStatus>,
+        mut opened: ResMut<Opened>,
     ) {
         let Some(actions) = actions else {
             return;
@@ -730,7 +769,10 @@ mod headset {
         }
         if pressed(&actions.back) {
             info!("headset: the button that goes back");
-            play::back(&mut watch);
+            // What an icon opened goes first, as with a controller in the window.
+            if !opened.shut() {
+                play::back(&mut watch);
+            }
         }
     }
 
@@ -786,6 +828,55 @@ mod headset {
             "headset: the HUD's button: {}",
             if shown.0 { "shown" } else { "hidden" }
         );
+    }
+
+    /// The buttons' button lays the action buttons on the board, or puts what the seats have there back.
+    fn toggle_buttons(
+        actions: Option<Res<Actions>>,
+        session: Res<OxrSession>,
+        menu: Option<Res<EscapeMenu>>,
+        mut buttons: ResMut<ButtonsOnSlab>,
+    ) {
+        let Some(actions) = actions else {
+            return;
+        };
+        if escape_menu::closed(menu.as_deref()) && pressed(&actions.buttons, &session) {
+            buttons.0 = !buttons.0;
+            info!(
+                "headset: the action buttons' button: {}",
+                if buttons.0 { "laid" } else { "put away" }
+            );
+        }
+    }
+
+    /// Has each hand feel what its pointer was told to (`ray_pointer::Pulse`).
+    fn shake_hands(
+        actions: Option<Res<Actions>>,
+        session: Res<OxrSession>,
+        hands: Query<(&Hand, &PointerId)>,
+        mut pulses: MessageReader<Pulse>,
+        mut refused: Local<bool>,
+    ) {
+        let Some(actions) = actions else {
+            return;
+        };
+        for pulse in pulses.read() {
+            let Some((hand, _)) = hands.iter().find(|(_, id)| **id == pulse.pointer) else {
+                continue;
+            };
+            let shake = openxr::HapticVibration::new()
+                .amplitude(pulse.strength.clamp(0.0, 1.0))
+                .frequency(openxr::FREQUENCY_UNSPECIFIED)
+                .duration(openxr::Duration::from_nanos((pulse.seconds * 1e9) as i64));
+            let hand = actions.hands[hand.0];
+            if let Err(e) = actions.shake.apply_feedback(&session, hand, &shake)
+                && !*refused
+            {
+                // Said once: it would be at every button pointed at.
+                *refused = true;
+                warn!("headset: a controller could not be shaken: {e}");
+            }
+        }
     }
 
     /// Whether both grips are closed.
@@ -1240,6 +1331,31 @@ mod tests {
                     "{profile}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn the_steam_frame_s_right_bumper_lays_the_action_buttons_on_the_board() {
+        let (_, frame) = BINDINGS.iter().find(|(p, _)| *p == FRAME_PROFILE).unwrap();
+        assert!(frame.contains(&(Input::Buttons, "/user/hand/right/input/bumper/click")));
+        let index = BINDINGS.iter().find(|(p, _)| p.contains("valve/index"));
+        let trackpad = (Input::Buttons, "/user/hand/right/input/trackpad/force");
+        assert!(index.unwrap().1.contains(&trackpad));
+    }
+
+    #[test]
+    fn every_kind_of_controller_is_felt_in_either_hand() {
+        for (profile, bindings) in BINDINGS {
+            for hand in HANDS {
+                let shakes = format!("{hand}/output/haptic");
+                assert!(
+                    bindings.contains(&(Input::Shake, shakes.as_str())),
+                    "{profile}"
+                );
+            }
+            // And nothing else goes out to one.
+            let out = bindings.iter().filter(|(_, p)| p.contains("/output/"));
+            assert!(out.map(|(i, _)| *i).all(|i| i == Input::Shake), "{profile}");
         }
     }
 

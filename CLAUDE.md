@@ -1739,6 +1739,18 @@ A game's own rules and its players' words keep their terms.
   SteamVR running draws in the headset the maintainer may be wearing, so say so first; with
   `XR_RUNTIME_JSON` pointing at a manifest of a runtime that is not there, it only tries the
   fallback.
+  **A hand feels what its pointer is told to** (`ray_pointer::Pulse`, a message anything may write;
+  `vr.rs` shakes the controller).
+- `src/slab_buttons.rs`: the action panel's icons as buttons lying on the margin of the board on the
+  player's side, for a headset (`ButtonsOnSlab`, on and off from a controller's button or the headset's
+  menu; `--vr-ui` has them in the window for the mouse): one or the other lies there, they or what the
+  seats have there (`make_way`). They draw from `action_panel::Now` and press through
+  `action_panel::press`, so **what the panel shows and does is said once, there**; an icon's choices
+  take the icons' place, after a button back. A button is a block (`models/slab_button.glb`) with the
+  look's own picture raised in it (`relief`), or its words (`longer`), its band in the seat's paint; the
+  one pointed at (`Pointed`) is lit by `highlight.rs` (`Lit`) and felt. What it says under the pointer is
+  not here. `room`, `row`, `lay`, `length`, `lines`, `relief`, `over`, `longer` and `moved` have no Bevy
+  systems in them.
 - `src/run_limit.rs`: `--frames` and `--screenshot`.
 - `src/gpu_memory.rs`: what the renderer's allocator is asked (wgpu's `MemoryHints`): blocks
   too large for the 256 MB window a card without a resizable BAR maps for the processor, so

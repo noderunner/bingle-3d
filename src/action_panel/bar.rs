@@ -719,7 +719,7 @@ pub(super) fn spawn_root(mut commands: Commands) {
 /// The slots the bar shows: the panel's, and the seals last (*Submit*, and *End Turn* where the
 /// look has one), each quiet while it may not be pressed, with one word whether it may or not
 /// (`Showing::seal`, `Showing::end`).
-fn bar_slots(showing: &Showing) -> Vec<Slot> {
+pub(crate) fn bar_slots(showing: &Showing) -> Vec<Slot> {
     let mut slots = showing.shown.slots.clone();
     let seals = [
         (Key::Submit, Some(&showing.seal)),
