@@ -1,5 +1,5 @@
 //! A slate of stone in the air that is written on: how a headset tells the player something, as a
-//! thing of the table and not a pane of glass (`slab_tooltip.rs`).
+//! thing of the table and not a pane of glass (`slab_tooltip.rs`, `moved_slate.rs`).
 //!
 //! It is the slab the look lays beside the seats (`slates.rs`: its own model in its own material, as
 //! large as it is asked for), a dark tablet laid in it over its places (`models/slate_tablet.glb`, its
@@ -10,7 +10,7 @@
 //! face with nodes given its camera (`UiTargetCamera`). It stands about its own middle, its face towards
 //! +z and its top towards +y, as a panel of `world_panel.rs` does; [`facing`] turns it to somebody.
 //!
-//! [`Shape`], [`facing`], [`stretched`] and [`spans`] have no Bevy systems in them.
+//! [`Shape`], [`facing`], [`on_foot`], [`stretched`] and [`spans`] have no Bevy systems in them.
 
 use bevy::mesh::VertexAttributeValues;
 use bevy::prelude::*;
@@ -222,6 +222,52 @@ fn dark(paint: Color) -> StandardMaterial {
         perceptual_roughness: 0.6,
         reflectance: 0.25,
         ..default()
+    }
+}
+
+/// Where a slate of this shape is that stands with its foot at `foot`, leaning back until its face is towards
+/// `eyes`.
+pub fn on_foot(foot: Vec3, shape: Shape, eyes: Vec3) -> Transform {
+    let tall = shape.whole().y;
+    let mut at = Transform::from_translation(foot);
+    // Its middle is where its lean puts it, and its lean is from there: a few times is near enough.
+    for _ in 0..4 {
+        at.rotation = facing(eyes - at.translation);
+        at.translation = foot + at.rotation * Vec3::Y * tall / 2.0;
+    }
+    at
+}
+
+/// How fast a slate turns after the eyes (a share of the way a second).
+const FOLLOWS: f32 = 7.0;
+
+/// The slates' places, and what shows them.
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct Places<'w, 's> {
+    places: Query<'w, 's, &'static mut Transform, Without<OrbitCamera>>,
+    cameras: Query<'w, 's, &'static mut Camera>,
+    seen: Query<'w, 's, &'static mut Visibility>,
+}
+
+impl Places<'_, '_> {
+    /// Has a slate where it is wanted, as far as it has come, `passed` seconds on: there at once as it comes,
+    /// and after that following softly.
+    pub fn put(&mut self, made: Made, wanted: Option<Transform>, coming: Coming, passed: f32) {
+        let drawn = coming.drawn();
+        let already = (self.cameras.get(made.hung.camera)).is_ok_and(|c| c.is_active);
+        if let (Some(wanted), Ok(mut at)) = (wanted, self.places.get_mut(made.node))
+            && drawn
+        {
+            let share = if already {
+                1.0 - (-FOLLOWS * passed).exp()
+            } else {
+                1.0
+            };
+            at.translation = at.translation.lerp(wanted.translation, share);
+            at.rotation = at.rotation.slerp(wanted.rotation, share);
+            at.scale = Vec3::splat(coming.size());
+        }
+        show(made, drawn, &mut self.cameras, &mut self.seen);
     }
 }
 

@@ -395,7 +395,8 @@ const FRAME_PROFILE: &str = "/interaction_profiles/valve/frame_controller_valve"
 const HANDS: [&str; 2] = ["/user/hand/left", "/user/hand/right"];
 
 /// The HUD's button, which on some controllers is a grip that also takes hold of a map with the other
-/// one: it does what it does as it is let go, and nothing if both were closed meanwhile.
+/// one, or of a figure (`grasp.rs`): it does what it does as it is let go, and nothing if it was that
+/// meanwhile.
 #[cfg(any(feature = "vr", test))]
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 struct HudPress {
@@ -425,6 +426,7 @@ mod headset {
     use crate::environment::{Chosen, Environments};
     use crate::escape_menu::{self, EscapeMenu};
     use crate::frame_pace::{self, HeadsetRate};
+    use crate::grasp::{GraspHand, GraspPlugin, Side};
     use crate::hand_slate::{Carried, HandSlate, HandSlatePlugin, LeftHand, TurnTab};
     use crate::map_zoom::{self, MapZoom, Pull};
     use crate::net::{Net, WatchStatus};
@@ -513,6 +515,7 @@ mod headset {
                 VrHudPlugin { preview: false },
                 SlabButtonsPlugin { preview: false },
                 HandSlatePlugin { preview: false },
+                GraspPlugin { preview: false },
             ))
             .add_observer(mark_eye)
             .add_systems(
@@ -696,8 +699,10 @@ mod headset {
         for (number, hand) in actions.hands.iter().enumerate() {
             match session.create_action_space(&actions.aim, *hand, Isometry3d::IDENTITY) {
                 Ok(space) => {
+                    let side = [Side::Left, Side::Right][number];
+                    let pointer = RayPointer::bundle(number as u8);
                     commands
-                        .spawn((space, Hand(number), RayPointer::bundle(number as u8)))
+                        .spawn((space, Hand(number), pointer, GraspHand::new(side)))
                         .with_child(ray_pointer::beam(&mut meshes, &mut materials));
                     info!("headset: a pointer for {}", HANDS[number]);
                 }
@@ -757,7 +762,12 @@ mod headset {
     fn read_hands(
         actions: Option<Res<Actions>>,
         session: Res<OxrSession>,
-        mut hands: Query<(&Hand, &XrSpaceLocationFlags, &mut RayPointer)>,
+        mut hands: Query<(
+            &Hand,
+            &XrSpaceLocationFlags,
+            &mut RayPointer,
+            &mut GraspHand,
+        )>,
         menu: Option<Res<EscapeMenu>>,
         net: Res<Net>,
         mut watch: ResMut<WatchStatus>,
@@ -766,7 +776,7 @@ mod headset {
         let Some(actions) = actions else {
             return;
         };
-        for (hand, located, mut pointer) in &mut hands {
+        for (hand, located, mut pointer, mut grasp) in &mut hands {
             let tracked = located.position_tracked && located.rotation_tracked;
             if pointer.tracked != tracked {
                 pointer.tracked = tracked;
@@ -778,6 +788,10 @@ mod headset {
                 .state(&session, actions.hands[hand.0])
                 .map_or(0.0, |s| if s.is_active { s.current_state } else { 0.0 });
             pointer.squeeze(trigger);
+            // The grip takes hold of a figure (`grasp.rs`), and the trigger too: on some controllers the grip
+            // has something else to do.
+            grasp.closed =
+                is_down(&actions.grip, &session, actions.hands[hand.0]) || pointer.is_down();
         }
         let pressed = |action: &openxr::Action<bool>| {
             action
@@ -838,13 +852,16 @@ mod headset {
         mut shown: ResMut<HudShown>,
         reach: Res<HudReach>,
         net: Option<Res<Net>>,
+        grasping: Query<&GraspHand>,
         mut press: Local<HudPress>,
     ) {
         let Some(actions) = actions else {
             return;
         };
         let down = is_down(&actions.hud, &session, openxr::Path::NULL);
-        if !press.step(down, grips_closed(&actions, &session)) {
+        // Nor has a grip that took hold of a figure anything to do with the HUD.
+        let taken = grips_closed(&actions, &session) || grasping.iter().any(GraspHand::holds);
+        if !press.step(down, taken) {
             return;
         }
         vr_hud::toggle(&mut shown, *reach, net.as_deref());
@@ -952,11 +969,13 @@ mod headset {
     /// about where their beams met it as it was taken hold of, and one moved while the other keeps still
     /// moves it. The hands are read in the room they are tracked in, so that walking about with a stick
     /// moves nothing.
+    #[allow(clippy::too_many_arguments)]
     fn hold_map(
         actions: Option<Res<Actions>>,
         (session, time): (Res<OxrSession>, Res<Time>),
         menu: Option<Res<EscapeMenu>>,
         hands: Query<(&Hand, &RayPointer, &Transform, &GlobalTransform)>,
+        grasping: Query<&GraspHand>,
         roots: Query<&Transform, (With<XrTrackingRoot>, Without<Hand>)>,
         zoom: Option<ResMut<MapZoom>>,
         mut holds: Local<Option<(Pull, Vec2)>>,
@@ -965,7 +984,11 @@ mod headset {
             return;
         };
         let window = zoom.window().filter(|_| {
-            zoom.zooms() && escape_menu::closed(menu.as_deref()) && grips_closed(&actions, &session)
+            zoom.zooms()
+                && escape_menu::closed(menu.as_deref())
+                && grips_closed(&actions, &session)
+                // Held already, the map is not let go of for a figure that comes under a hand.
+                && (holds.is_some() || !grasping.iter().any(GraspHand::is_busy))
         });
         let hand = |number: usize| {
             let (.., at, world) = hands

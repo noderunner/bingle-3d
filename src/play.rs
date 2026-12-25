@@ -20,7 +20,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit};
 use bevy::input_focus::InputFocus;
 use bevy::picking::events::{PointerClick, PointerOut, PointerOver};
-use bevy::picking::pointer::PointerButton;
+use bevy::picking::pointer::{PointerButton, PointerId};
 use bevy::prelude::*;
 
 use crate::appearance::EndingLook;
@@ -28,6 +28,7 @@ use crate::camera::{PIXELS_PER_LINE, PointerOverUi, WheelTaken};
 use crate::cursor::{Locate, Located, Sense, Takes, Under, asked};
 use crate::drag::{self, Drag};
 use crate::escape_menu::{self, EscapeMenu};
+use crate::grasp::Hands;
 use crate::map_zoom::MapZoom;
 use crate::net::api::{Gesture, LegalSelection, PieceOnBoard, Position, Selections};
 use crate::net::session::Problem;
@@ -1058,6 +1059,12 @@ impl Turn {
         self.after
             .as_ref()
             .filter(|_| building && !self.made.is_empty())
+    }
+
+    /// The position before the `n`th selection made, as the server previewed it then; none before the first,
+    /// which is made in the game's own.
+    pub fn preview_before(&self, n: usize) -> Option<&Position> {
+        self.before.get(n)?.2.as_ref()
     }
 
     /// The server's preview while the move is built (`preview`), and the selections it is the
@@ -2635,7 +2642,20 @@ fn locate(
     }
 }
 
-fn on_over(over: On<PointerOver>, spots: Query<&Spot>, mut hovering: ResMut<Hovering>) {
+/// Whether this is the mouse while it is a hand (`--vr-hand`): what is under it is then that one's to say.
+fn is_hand(pointer: PointerId, hands: Option<Res<Hands>>) -> bool {
+    pointer == PointerId::Mouse && hands.is_some_and(|h| h.has_mouse())
+}
+
+fn on_over(
+    over: On<PointerOver>,
+    spots: Query<&Spot>,
+    hands: Option<Res<Hands>>,
+    mut hovering: ResMut<Hovering>,
+) {
+    if is_hand(over.pointer.id, hands) {
+        return;
+    }
     if let Ok(spot) = spots.get(over.entity)
         && hovering.0.as_ref() != Some(&spot.0)
     {
@@ -2643,7 +2663,15 @@ fn on_over(over: On<PointerOver>, spots: Query<&Spot>, mut hovering: ResMut<Hove
     }
 }
 
-fn on_out(out: On<PointerOut>, spots: Query<&Spot>, mut hovering: ResMut<Hovering>) {
+fn on_out(
+    out: On<PointerOut>,
+    spots: Query<&Spot>,
+    hands: Option<Res<Hands>>,
+    mut hovering: ResMut<Hovering>,
+) {
+    if is_hand(out.pointer.id, hands) {
+        return;
+    }
     if let Ok(spot) = spots.get(out.entity)
         && hovering.0.as_ref() == Some(&spot.0)
     {

@@ -76,6 +76,7 @@ files![
     "models/disc.glb",
     "models/disc_large.glb",
     "models/fence.glb",
+    "models/grab_hand.glb",
     "models/move_tile.glb",
     "models/rigged_disc.glb",
     "models/rigged_pawn.glb",

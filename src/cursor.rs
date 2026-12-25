@@ -26,6 +26,7 @@ use bevy::window::{CursorOptions, PrimaryWindow};
 
 use crate::free_camera::FreeCamera;
 use crate::gamepad::Plays;
+use crate::grasp::Hands;
 use crate::hand::{Held, PointerOnBoard};
 use crate::sign_in::TakesTyping;
 use crate::textures;
@@ -150,11 +151,12 @@ type Pointer<'w> = (
     Option<Res<'w, NoPointer>>,
     Option<Res<'w, FreeCamera>>,
     Option<Res<'w, Plays>>,
+    Option<Res<'w, Hands>>,
 );
 
 /// Whether a click where the pointer is would do something, and where the pointer is shown. The
 /// system's cursor is hidden over the window, always; the pointer is hidden off it, and while
-/// anything is held under it, but over the interface.
+/// anything is held under it or it is a hand itself (`--vr-hand`), but over the interface.
 fn decide(
     under: Res<Under>,
     table: Res<Takes>,
@@ -162,7 +164,7 @@ fn decide(
     buttons: Query<Has<InteractionDisabled>, With<Button>>,
     fields: Query<(), TakesTyping>,
     mut windows: Query<(&Window, &mut CursorOptions), With<PrimaryWindow>>,
-    (mut shown, none, free, plays): Pointer,
+    (mut shown, none, free, plays, hands): Pointer,
 ) {
     let Ok((window, mut cursor)) = windows.single_mut() else {
         return;
@@ -170,7 +172,8 @@ fn decide(
     if cursor.visible {
         cursor.visible = false;
     }
-    let holding = !held.is_empty() && !under.ui;
+    let hand = hands.is_some_and(|h| h.has_mouse());
+    let holding = (!held.is_empty() || hand) && !under.ui;
     let takes = if under.ui {
         let button = under.chain.iter().find_map(|e| buttons.get(*e).ok());
         button == Some(false) || under.chain.iter().any(|e| fields.contains(*e))

@@ -63,6 +63,7 @@ use crate::counts::Counted;
 use crate::crowd;
 use crate::drag::{Drag, Dragging, Source};
 use crate::environment::{BoardStand, Stand};
+use crate::grasp::{Graspable, Released};
 use crate::hand::{BoardEdge, Carry, HandPlugin, Hands, Held, LIFT, PointerOnBoard, Rest, Route};
 use crate::highlight::{Lit, Outline, Tone};
 use crate::look::{self, MaterialSpec, seat_paint};
@@ -205,7 +206,14 @@ impl Plugin for BoardPlugin {
                         show_pools,
                     )
                         .chain(),
-                    (show_offered, show_given, show_picks, glow_tinted).chain(),
+                    (
+                        show_offered,
+                        show_given,
+                        show_picks,
+                        glow_tinted,
+                        offer_to_hands.run_if(resource_exists::<crate::grasp::Hands>),
+                    )
+                        .chain(),
                     (
                         piece_aim,
                         locate_picked
@@ -222,6 +230,14 @@ impl Plugin for BoardPlugin {
                     change_wood.run_if(resource_changed::<BoardWood>),
                 )
                     .chain(),
+            )
+            .add_message::<Released>()
+            .add_systems(
+                Update,
+                (
+                    yield_place.before(sync_board),
+                    set_down.after(sync_board).before(drop_pieces),
+                ),
             )
             .init_resource::<BoardWood>()
             .init_resource::<Drag>()
@@ -889,6 +905,26 @@ pub(crate) struct PieceAt {
 }
 
 impl PieceAt {
+    /// One standing alone, for a test of what else is on such an entity.
+    #[cfg(test)]
+    pub(crate) fn for_test(cell: &str, piece: &str, color: &str) -> Self {
+        PieceAt {
+            cell: cell.into(),
+            layer: 0,
+            piece: PieceOnBoard {
+                piece: piece.into(),
+                color: color.into(),
+            },
+            under: 0,
+            showing: 0,
+            aside: (0, 0),
+            small: 10_000,
+            many: 1,
+            on_badge: false,
+            nth: 0,
+        }
+    }
+
     /// How large one of a crowd is against its full size; 1 for any other piece.
     fn shrunk(&self) -> f32 {
         self.small as f32 / 1e4
@@ -8278,6 +8314,129 @@ fn show_picks(
     }
 }
 
+/// Marks each piece a click on would pick up, to be put somewhere by the next (`picks::lifts`), for the hands
+/// of a headset to take hold of (`grasp.rs`), and takes the mark off one that no longer is. After
+/// `show_picks`, which says what a click on each makes.
+fn offer_to_hands(
+    mut commands: Commands,
+    watch: Res<WatchStatus>,
+    roots: Query<&Kit, With<BoardRoot>>,
+    pieces: Query<(Entity, &PieceAt, Option<&Picked>, Option<&Graspable>)>,
+) {
+    let (Ok(kit), turn) = (roots.single(), watch.turn.as_ref()) else {
+        return;
+    };
+    for (entity, at, picked, was) in &pieces {
+        let gestures = picked
+            .filter(|p| p.1 == Glow::Moves)
+            .and_then(|p| p.0.as_ref())
+            .filter(|gestures| turn.is_some_and(|t| crate::picks::lifts(t, gestures)));
+        match gestures {
+            Some(gestures) => {
+                // On the model, whose size the piece's own place has in it.
+                let kind = kit.piece(&at.piece.piece);
+                let foot = -kind.foot / kind.size;
+                let now = Graspable {
+                    cell: at.cell.clone(),
+                    gestures: gestures.clone(),
+                    foot,
+                    top: foot + kind.height / kind.size,
+                };
+                if was != Some(&now) {
+                    commands.entity(entity).insert(now);
+                }
+            }
+            None if was.is_some() => {
+                commands.entity(entity).remove::<Graspable>();
+            }
+            None => {}
+        }
+    }
+}
+
+/// Of several alike in a crowd, the one a hand took is the one that leaves it: which of them each is, is
+/// changed before the position is laid without the last of them (`crowd_after`), so that the one in the hand is
+/// not still there as another of them goes.
+fn yield_place(
+    mut released: MessageReader<Released>,
+    roots: Query<&Kit, With<BoardRoot>>,
+    mut pieces: Query<(Entity, &mut PieceAt, Option<&mut Rest>)>,
+) {
+    for gone in released.read().filter(|r| r.to.is_some()) {
+        if !roots.single().is_ok_and(|kit| kit.crowd.is_some()) {
+            continue;
+        }
+        let Ok((_, held, _)) = pieces.get(gone.figure) else {
+            continue;
+        };
+        let last = pieces
+            .iter()
+            .filter(|(_, at, _)| {
+                at.cell == held.cell && at.piece == held.piece && at.on_badge == held.on_badge
+            })
+            .max_by_key(|(_, at, _)| at.nth)
+            .map(|(e, ..)| e);
+        let Some(last) = last.filter(|e| *e != gone.figure) else {
+            continue;
+        };
+        if let Ok([(_, mut a, rest_a), (_, mut b, rest_b)]) =
+            pieces.get_many_mut([gone.figure, last])
+        {
+            std::mem::swap(&mut *a, &mut *b);
+            if let (Some(mut a), Some(mut b)) = (rest_a, rest_b) {
+                std::mem::swap(&mut *a, &mut *b);
+            }
+        }
+    }
+}
+
+/// How long after a hand let go of a figure over a position the one the board puts there is looked for, in
+/// seconds.
+const LOOKED_FOR: f32 = 0.5;
+
+/// Where pieces stand as a crowd, the one the board puts where a hand let go of a figure is that figure: it does
+/// not drop in from above, but goes to where it stands from where the hand had it.
+#[expect(
+    clippy::type_complexity,
+    reason = "a Bevy system takes what it reads as parameters"
+)]
+fn set_down(
+    mut commands: Commands,
+    time: Res<Time>,
+    mut released: MessageReader<Released>,
+    mut waits: Local<Option<(Released, f32)>>,
+    mut new: Query<
+        (Entity, &PieceAt, &mut Transform, Option<&Dropping>),
+        (Added<PieceAt>, Without<Carry>),
+    >,
+) {
+    for gone in released.read() {
+        *waits = gone.to.is_some().then(|| (gone.clone(), LOOKED_FOR));
+    }
+    let Some((gone, left)) = waits.as_mut() else {
+        return;
+    };
+    *left -= time.delta_secs();
+    let found = new
+        .iter_mut()
+        .filter(|(_, at, ..)| Some(&at.cell) == gone.to.as_ref() && at.piece == gone.piece)
+        .max_by_key(|(_, at, ..)| at.nth);
+    if let Some((entity, _, mut at, dropping)) = found {
+        let mut rest = *at;
+        if let Some(dropping) = dropping {
+            rest.translation.y = dropping.to;
+        }
+        *at = gone.from;
+        commands
+            .entity(entity)
+            .remove::<Dropping>()
+            .insert(Rest(rest));
+        *waits = None;
+    } else if *left <= 0.0 {
+        *waits = None;
+    }
+}
+
 /// A glow a tint gave its position's piece (`glow_tinted`), not a click's (`show_picks`).
 #[derive(Component, Debug, Clone, Copy)]
 struct TintGlow;
@@ -13560,6 +13719,7 @@ wood = "contrast"
                 left: true,
                 carrying: true,
                 beside: None,
+                grasped: false,
                 pointed: Default::default(),
             });
             let under = Vec3::new(0.01, SURFACE, 0.02);
@@ -13744,6 +13904,7 @@ wood = "contrast"
                             left: true,
                             carrying: true,
                             beside: None,
+                            grasped: false,
                             pointed: Default::default(),
                         });
                         let under = Vec3::new(0.01, SURFACE, 0.02);
@@ -13993,6 +14154,7 @@ wood = "contrast"
                             left: true,
                             carrying: true,
                             beside: None,
+                            grasped: false,
                             pointed: Default::default(),
                         });
                         let under = Vec3::new(0.01, SURFACE, 0.02);
@@ -15806,6 +15968,7 @@ wood = "contrast"
                 left: true,
                 carrying: true,
                 beside: None,
+                grasped: false,
                 pointed: Default::default(),
             });
             app.update();
@@ -16676,6 +16839,7 @@ wood = "contrast"
                     entity: held,
                     takes: Takes::InHand,
                 }),
+                grasped: false,
                 pointed: Default::default(),
             });
             let under = Vec3::new(0.01, SURFACE, 0.02);
@@ -22041,6 +22205,65 @@ tint = [0.7, 0.6, 0.4]
                     OrbitCamera::default().pitch,
                     OrbitCamera::default().radius
                 )
+            );
+        }
+
+        #[test]
+        fn the_one_of_a_crowd_a_hand_lets_go_of_is_the_one_that_goes_and_it_goes_from_the_hand() {
+            let mut app = with_crowd_look("");
+            app.add_message::<Released>().add_systems(
+                Update,
+                (
+                    yield_place.before(sync_board),
+                    set_down.after(sync_board).before(drop_pieces),
+                ),
+            );
+            let pawn = ("pawn", "white");
+            let cells: &[(&str, &[(&str, &str)])] =
+                &[("b2", &[pawn, pawn, pawn]), ("a1", &[("king", "black")])];
+            app.world_mut().resource_mut::<WatchStatus>().table =
+                Some(grid_table("t-crowd", cells));
+            app.update();
+            let before = stood_at(&mut app, "b2");
+            let first = |app: &App, e: Entity| app.world().get::<PieceAt>(e).unwrap().nth == 0;
+            let taken = before.iter().find(|s| first(&app, s.entity)).unwrap();
+            // The first of three alike held over a1, and let go of there; the position after it.
+            let from = Transform::from_xyz(0.2, 0.3, 0.1);
+            app.world_mut().write_message(Released {
+                figure: taken.entity,
+                piece: PieceOnBoard {
+                    piece: "pawn".into(),
+                    color: "white".into(),
+                },
+                to: Some("a1".into()),
+                from,
+            });
+            let cells: &[(&str, &[(&str, &str)])] =
+                &[("b2", &[pawn, pawn]), ("a1", &[("king", "black"), pawn])];
+            app.world_mut()
+                .resource_mut::<WatchStatus>()
+                .table
+                .as_mut()
+                .unwrap()
+                .state = stacks(2, cells);
+            app.update();
+            // The other two are still there; that one is not.
+            let after: BTreeSet<Entity> =
+                stood_at(&mut app, "b2").iter().map(|s| s.entity).collect();
+            let others: BTreeSet<Entity> = (before.iter().map(|s| s.entity))
+                .filter(|e| *e != taken.entity)
+                .collect();
+            assert_eq!(after, others);
+            // The one now at a1 starts from the hand, and rests where it would have been dropped.
+            let joined = stood_at(&mut app, "a1");
+            let new = joined.iter().find(|s| s.piece.1 == "pawn").unwrap();
+            assert!(!new.dropping);
+            assert!(new.rest.translation.y < 0.1);
+            let at = app.world().get::<Transform>(new.entity).unwrap();
+            assert!(
+                at.translation.distance(from.translation)
+                    < at.translation.distance(new.rest.translation),
+                "{at:?}"
             );
         }
 
