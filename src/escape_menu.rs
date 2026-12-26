@@ -10,7 +10,8 @@
 //! Its pages ([`Page`]):
 //! - *Settings*: fullscreen or a window and the resolution (`display.rs`), the chess clock,
 //!   banners, the move pace, the ambience and game links; and two pages of its own: *Graphics*
-//!   (the effects drawn, `graphics.rs`; in a headset, *Adjust HUD*, `vr_hud.rs`, instead),
+//!   (the effects drawn, `graphics.rs`; in a headset, *Adjust HUD*, `vr_hud.rs`, instead, and where
+//!   what an action button does is told, `slab_tooltip.rs`),
 //!   *Key Bindings* (what every key and gesture does, `key_bindings.rs`) and, not in a headset,
 //!   *Controller* (what each button of a gamepad does and how its sticks feel, the player's to
 //!   change: `gamepad.rs`).
@@ -72,6 +73,7 @@ use crate::net::{
 use crate::other_layout::OtherLayouts;
 use crate::reactions::{self, Occasion, Reactions};
 use crate::sign_in::{Signing, TakesTyping};
+use crate::slab_tooltip::ActionTips;
 use crate::status_board::card::Reading;
 use crate::toggles::{self, Toggle};
 use crate::version::version_line;
@@ -239,6 +241,8 @@ pub enum MenuAction {
     /// In a headset: show the HUD with its grips, to set how far out its gadgets stand
     /// (`vr_hud.rs`).
     AdjustHud,
+    /// In a headset: where what an action button does is told, to the next (`slab_tooltip.rs`).
+    ActionTips,
     /// Where the table stands: a place, by id, or as the game's look suggests (`None`).
     Place(Option<String>),
     /// The board's wood.
@@ -546,6 +550,7 @@ struct Options<'w> {
     atmospheric: Option<ResMut<'w, Atmospheric>>,
     layouts: Option<ResMut<'w, OtherLayouts>>,
     confirms: Option<ResMut<'w, ConfirmTurns>>,
+    tips: Option<ResMut<'w, ActionTips>>,
     reactions: Option<ResMut<'w, Reactions>>,
     clipboard: Option<ResMut<'w, Clipboard>>,
 }
@@ -697,6 +702,12 @@ fn on_item(
             if let Some(mut confirms) = options.confirms {
                 confirms.0 = !confirms.0;
                 net.send(Request::RememberConfirmTurns(confirms.0));
+            }
+        }
+        MenuAction::ActionTips => {
+            if let Some(mut tips) = options.tips {
+                *tips = tips.next();
+                net.send(Request::RememberActionTips(tips.word()));
             }
         }
         MenuAction::Reaction(id, occasion) => {
@@ -950,6 +961,7 @@ struct SettingsShown<'w> {
     pace: Option<Res<'w, MovePace>>,
     ambience: Option<Res<'w, Ambience>>,
     headset: Option<Res<'w, HeadsetRun>>,
+    tips: Option<Res<'w, ActionTips>>,
     controller: Option<Res<'w, Controller>>,
     rebinding: Option<Res<'w, Rebinding>>,
     pad: Option<Res<'w, Pad>>,
@@ -993,6 +1005,7 @@ impl SettingsShown<'_> {
             || changed(&self.pace)
             || changed(&self.ambience)
             || changed(&self.headset)
+            || changed(&self.tips)
             || changed(&self.controller)
             || changed(&self.rebinding)
     }
@@ -1191,7 +1204,8 @@ fn show(
                 .ambience
                 .as_deref()
                 .map_or_else(Default::default, |a| a.0);
-            let flat = settings.headset.is_none();
+            let headset = (settings.headset.as_deref())
+                .map(|_| settings.tips.as_deref().copied().unwrap_or_default());
             list.with_children(|list| {
                 title(list, "Settings");
                 self::settings(
@@ -1200,7 +1214,7 @@ fn show(
                     display,
                     monitor,
                     (clock, banners, links, pace, ambience),
-                    flat,
+                    headset,
                 );
             });
         }
@@ -1615,7 +1629,7 @@ fn profile(list: &mut ChildSpawnerCommands, f: &UiFonts, shown: &OptionsShown) {
 
 /// The settings' items: fullscreen or not, and the resolutions this monitor offers (`monitor`:
 /// its size and modes, when known), in two columns under the desktop's own; the other rows,
-/// and the pages under it.
+/// and the pages under it. In a `headset`, what is only of use there.
 fn settings(
     list: &mut ChildSpawnerCommands,
     f: &UiFonts,
@@ -1628,8 +1642,9 @@ fn settings(
         crate::pace::Pace,
         crate::ambience::Level,
     ),
-    flat: bool,
+    headset: Option<ActionTips>,
 ) {
+    let flat = headset.is_none();
     list.spawn(choice(
         f,
         if display.fullscreen {
@@ -1718,6 +1733,15 @@ fn settings(
             },
             MenuAction::OpenLinks,
             on,
+            item_node(),
+        ));
+    }
+    if let Some(tips) = headset {
+        list.spawn(choice(
+            f,
+            &format!("Action tooltips: {}", tips.label()),
+            MenuAction::ActionTips,
+            tips != ActionTips::Off,
             item_node(),
         ));
     }
@@ -2612,6 +2636,35 @@ pub(crate) mod tests {
             ),
             "{asked:?}"
         );
+    }
+
+    #[test]
+    fn in_a_headset_what_an_action_does_is_told_elsewhere_or_nowhere_and_that_is_kept() {
+        let (mut app, requests) = drawn();
+        press_escape(&mut app);
+        choose(&mut app, MenuAction::Settings);
+        app.update();
+        let row =
+            |app: &mut App| (texts(app).into_iter()).find(|t| t.starts_with("Action tooltips"));
+        assert_eq!(row(&mut app), None, "of no use at a window");
+        app.insert_resource(HeadsetRun);
+        app.init_resource::<ActionTips>();
+        app.update();
+        requests.try_iter().count();
+        for (label, word) in [
+            ("Near me", "across"),
+            ("Across the board", "off"),
+            ("Off", "near"),
+        ] {
+            let said = format!("Action tooltips: {label}");
+            assert_eq!(row(&mut app), Some(said));
+            choose(&mut app, MenuAction::ActionTips);
+            app.update();
+            assert!(matches!(
+                requests.try_iter().last(),
+                Some(Request::RememberActionTips(kept)) if kept == word
+            ));
+        }
     }
 
     #[test]

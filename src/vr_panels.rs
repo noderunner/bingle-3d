@@ -4,7 +4,8 @@
 //!
 //! - **The menu** opens in front of the player (`vr.rs` opens it, from a controller's menu
 //!   button): resume; play the move and go back (as Enter and Backspace); sit at the table
-//!   again; whether the legal moves and the coordinates are shown; the place; quit.
+//!   again; whether the legal moves and the coordinates are shown; where what an action button does is
+//!   told, if anywhere (`slab_tooltip.rs`); the place; quit.
 //! - **The game's panel** (`game_panel.rs`) stands beside the table, at the player's front
 //!   left, while a headset's session runs (`InHeadset`): the same panel as the window's,
 //!   drawn into the world instead of the window, and back in the window when the session ends.
@@ -39,10 +40,11 @@ use crate::fonts::UiFonts;
 use crate::front_room::FrontRoom;
 use crate::game_panel::{self, GamePanel};
 use crate::hand_slate::HandSlate;
-use crate::net::{Net, ServerStatus, WatchStatus, reconnect, stop_watching};
+use crate::net::{Net, Request, ServerStatus, WatchStatus, reconnect, stop_watching};
 use crate::panel_grip::{self, PanelGripPlugin};
 use crate::play;
 use crate::slab_buttons::ButtonsOnSlab;
+use crate::slab_tooltip::ActionTips;
 use crate::spread::{self, Open};
 use crate::world_panel::{self, Hung, Look};
 
@@ -105,9 +107,9 @@ pub struct SitAgain(pub bool);
 #[derive(Component)]
 pub struct MenuPanel;
 
-/// The menu: 0.32 by 0.38 metres.
+/// The menu: 0.32 by 0.44 metres.
 const MENU: Look = Look {
-    size: UVec2::new(640, 760),
+    size: UVec2::new(640, 880),
     scale: 1.0,
     metres: 0.0005,
     background: BACKGROUND,
@@ -254,6 +256,8 @@ enum Item {
     Buttons,
     /// The status board on a slate in the left hand (`hand_slate.rs`).
     Slate,
+    /// Where what an action button does is told, if anywhere (`slab_tooltip.rs`).
+    Tips(ActionTips),
     Place(String),
     Quit,
 }
@@ -264,7 +268,12 @@ impl Item {
     fn closes(&self) -> bool {
         !matches!(
             self,
-            Item::LegalMoves | Item::Coordinates | Item::Buttons | Item::Slate | Item::Place(_)
+            Item::LegalMoves
+                | Item::Coordinates
+                | Item::Buttons
+                | Item::Slate
+                | Item::Tips(_)
+                | Item::Place(_)
         )
     }
 }
@@ -320,6 +329,15 @@ fn spawn_menu(
             menu.spawn(row()).with_children(|row| {
                 row.spawn(item(f, "Action buttons", Item::Buttons));
                 row.spawn(item(f, "Slate in the hand", Item::Slate));
+            });
+            menu.spawn(heading(f, "Action tooltips", 22.0));
+            menu.spawn(row()).with_children(|row| {
+                for tips in ActionTips::ALL {
+                    // As wide as its words: they are not as long as each other.
+                    row.spawn(item(f, tips.label(), Item::Tips(tips)))
+                        .entry::<Node>()
+                        .and_modify(|mut node| node.flex_basis = Val::Auto);
+                }
             });
             menu.spawn(heading(f, "Place", 22.0));
             menu.spawn(row()).with_children(|row| {
@@ -517,6 +535,7 @@ struct Settings<'w> {
     own: ResMut<'w, Own>,
     buttons: ResMut<'w, ButtonsOnSlab>,
     slate: ResMut<'w, HandSlate>,
+    tips: ResMut<'w, ActionTips>,
 }
 
 impl Settings<'_> {
@@ -527,6 +546,7 @@ impl Settings<'_> {
             Item::Coordinates => self.coordinates.0,
             Item::Buttons => self.buttons.0,
             Item::Slate => self.slate.open,
+            Item::Tips(tips) => *self.tips == *tips,
             Item::Place(id) => self.chosen.0 == *id,
             _ => false,
         }
@@ -571,6 +591,12 @@ fn on_item(
         Item::Coordinates => settings.coordinates.0 = !settings.coordinates.0,
         Item::Buttons => settings.buttons.0 = !settings.buttons.0,
         Item::Slate => settings.slate.open = !settings.slate.open,
+        Item::Tips(tips) => {
+            *settings.tips = *tips;
+            if let Some(net) = &net {
+                net.send(Request::RememberActionTips(tips.word()));
+            }
+        }
         Item::Place(id) => {
             let Settings { own, chosen, .. } = &mut settings;
             crate::environment_choice::choose(Some(id), own, chosen, net.as_deref());
@@ -991,6 +1017,7 @@ mod tests {
             .init_resource::<ShowCoordinates>()
             .init_resource::<ButtonsOnSlab>()
             .init_resource::<HandSlate>()
+            .init_resource::<ActionTips>()
             .insert_resource(Chosen("room".into()))
             .init_resource::<Own>()
             .insert_resource(VrMenu { open: true })
@@ -1016,6 +1043,12 @@ mod tests {
         assert!(app.world().resource::<ButtonsOnSlab>().0);
         choose(&mut app, Item::Slate);
         assert!(app.world().resource::<HandSlate>().open);
+        choose(&mut app, Item::Tips(ActionTips::Across));
+        assert_eq!(*app.world().resource::<ActionTips>(), ActionTips::Across);
+        assert!(matches!(
+            requests.try_recv(),
+            Ok(Request::RememberActionTips("across"))
+        ));
         choose(&mut app, Item::Place("garden".into()));
         assert_eq!(app.world().resource::<Chosen>().0, "garden");
         assert_eq!(

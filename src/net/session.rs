@@ -417,6 +417,12 @@ impl Session {
         }
     }
 
+    pub fn remember_action_tips(&mut self, tips: &str) {
+        if let Err(e) = self.store.remember_action_tips(tips) {
+            bevy::log::warn!("could not save the config: {e}");
+        }
+    }
+
     pub fn remember_move_pace(&mut self, pace: &str) {
         if let Err(e) = self.store.remember_move_pace(pace) {
             bevy::log::warn!("could not save the config: {e}");

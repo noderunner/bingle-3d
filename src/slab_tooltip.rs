@@ -2,26 +2,35 @@
 //! the row while the button is pointed at (`stone_slate.rs`): what the action panel's card says in the
 //! window (`action_panel.rs`, `words_card.rs`), in a place where a player in a headset looks anyway.
 //!
-//! - **Where**: over the middle of the row, whichever button is pointed at, so that it stays put as the
-//!   beam goes along them: its foot over the row's far edge, so it covers no button and is in no beam's
-//!   way, leaning back to face the player's eyes and following them softly ([`hovers`]).
+//! - **Where** is the player's to choose ([`ActionTips`]: the headset's menu, and *Settings*). Over the middle of
+//!   the row, whichever button is pointed at, so that it stays put as the beam goes along them: its foot over the
+//!   row's far edge, so it covers no button and is in no beam's way, leaning back to face the player's eyes and
+//!   following them softly ([`hovers`]). Or **across the board**, past its far edge, where it hides nothing of
+//!   that ([`hovers_across`]): as much larger as it is further off, in the place of what a hand has moved
+//!   (`moved_slate.rs`), which makes way for it, as it does itself for a banner. Or nowhere.
 //! - **What**: the button's picture, its words, the order it brings, what it does and what it costs. One
 //!   that cannot be pressed now is told of too. The words are as large as the room allows ([`fit`]).
-//! - Not while a choice is made on a slate in the same place (`wheel_slate.rs`).
+//! - Not while a choice is made on a slate in the same place (`wheel_slate.rs`), nor while the tokens of a pile
+//!   are looked at there (`tokens_aloft.rs`).
 //! - It comes and goes at once but softly, and stays a moment as the beam crosses from one button to the
 //!   next ([`Showing`]). It is never picked.
 //!
-//! [`hovers`], [`fit`], [`Said::of`] and [`Showing`] have no Bevy systems in them.
+//! [`hovers`], [`hovers_across`], [`fit`], [`ActionTips`], [`Said::of`] and [`Showing`] have no Bevy systems in
+//! them.
 
 use bevy::prelude::*;
 
 use crate::action_panel::{Now, Pictures, Slot};
 use crate::appearance::Face;
+use crate::banners::BannerShowing;
+use crate::board::BoardOutline;
 use crate::fonts::UiFonts;
+use crate::moved_slate::stands_so;
 use crate::panel_art::{BONE, GOLD, made_light_color};
 use crate::ray_pointer::Panel;
 use crate::slab_buttons::{Ground, Pointed, SlabButton, Under};
 use crate::stone_slate::{self, Coming, Eyes, Made, Making, Places, Shape, Trim, on_foot};
+use crate::tallies::Aloft;
 use crate::wheels::OnSlate;
 
 /// The slate: a face 264 by 132 mm, its words about 8 mm large, so that they are read at arm's length in
@@ -36,6 +45,9 @@ const SHAPE: Shape = Shape {
 /// How far over the slab its foot is, and how far behind the row's far edge, in metres.
 const OVER: f32 = 0.05;
 const BEHIND: f32 = 0.012;
+
+/// How much larger it is across the board, where the player sits a metre and more from it.
+pub const ACROSS: f32 = 2.5;
 
 /// How long it stays after the beam has left a button, in seconds.
 const LINGERS: f32 = 0.22;
@@ -71,6 +83,56 @@ pub const LINE: f32 = 1.25;
 pub const CHARACTER: f32 = 0.5;
 const QUIET: Color = Color::srgb(0.66, 0.64, 0.6);
 
+/// Where what a button does is told.
+#[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum ActionTips {
+    /// Over the buttons.
+    #[default]
+    Near,
+    /// Past the board's far edge.
+    Across,
+    /// Nowhere.
+    Off,
+}
+
+impl ActionTips {
+    pub const ALL: [ActionTips; 3] = [ActionTips::Near, ActionTips::Across, ActionTips::Off];
+
+    /// How `config.toml` has it (`vr_action_tips`).
+    pub fn word(self) -> &'static str {
+        match self {
+            ActionTips::Near => "near",
+            ActionTips::Across => "across",
+            ActionTips::Off => "off",
+        }
+    }
+
+    /// What `config.toml` names, or the default for none or a word it does not know.
+    pub fn from_word(word: Option<&str>) -> Self {
+        (Self::ALL.into_iter())
+            .find(|t| Some(t.word()) == word)
+            .unwrap_or_default()
+    }
+
+    /// What the menus call it.
+    pub fn label(self) -> &'static str {
+        match self {
+            ActionTips::Near => "Near me",
+            ActionTips::Across => "Across the board",
+            ActionTips::Off => "Off",
+        }
+    }
+
+    /// The next one, as *Settings* goes round them.
+    pub fn next(self) -> Self {
+        match self {
+            ActionTips::Near => ActionTips::Across,
+            ActionTips::Across => ActionTips::Off,
+            ActionTips::Off => ActionTips::Near,
+        }
+    }
+}
+
 pub struct SlabTooltipPlugin;
 
 impl Plugin for SlabTooltipPlugin {
@@ -88,6 +150,9 @@ fn add_systems(app: &mut App) {
         .init_resource::<Pictures>()
         .init_resource::<Told>()
         .init_resource::<Showing>()
+        .init_resource::<ActionTips>()
+        .init_resource::<BoardOutline>()
+        .init_resource::<BannerShowing>()
         .add_systems(Startup, make)
         .add_systems(
             Update,
@@ -141,6 +206,11 @@ pub struct Showing {
 }
 
 impl Showing {
+    /// Whether any of it is seen.
+    pub fn is_seen(&self) -> bool {
+        self.coming.drawn()
+    }
+
     /// It `passed` seconds on, with a button pointed at or not.
     fn step(self, pointed: bool, passed: f32) -> Self {
         let stays = if pointed {
@@ -164,9 +234,18 @@ pub fn hovers(row: Ground, eyes: Vec3) -> Transform {
 
 /// The same for a slate of another shape.
 pub fn hovers_so(shape: Shape, row: Ground, eyes: Vec3) -> Transform {
+    on_foot(foot_over(row), shape, eyes, 1.0 / row.size)
+}
+
+/// Where the foot of what hovers over a row is.
+pub fn foot_over(row: Ground) -> Vec3 {
     let Ground { middle, deep, size } = row;
-    let foot = middle + Vec3::new(0.0, OVER / size, -deep / 2.0 - BEHIND / size);
-    on_foot(foot, shape, eyes, 1.0 / size)
+    middle + Vec3::new(0.0, OVER / size, -deep / 2.0 - BEHIND / size)
+}
+
+/// Where the slate is across a board of this outline (x, z), for `eyes`; nowhere with no board.
+pub fn hovers_across(outline: &[Vec2], eyes: Vec3) -> Option<Transform> {
+    stands_so(SHAPE, ACROSS, outline, eyes)
 }
 
 /// How large words are written that are to fit in `room`: as large as they may, never too small to read.
@@ -243,12 +322,20 @@ pub fn page(commands: &mut Commands, made: Made, name: &str, (pad, between): (f3
 fn listen(
     pointed: Res<Pointed>,
     buttons: Query<&SlabButton>,
-    (now, wheels): (Res<Now>, Option<Res<OnSlate>>),
+    (now, wheels, aloft): (Res<Now>, Option<Res<OnSlate>>, Option<Res<Aloft>>),
+    (tips, banner): (Res<ActionTips>, Res<BannerShowing>),
     time: Res<Time>,
     mut told: ResMut<Told>,
     mut showing: ResMut<Showing>,
 ) {
-    let free = !wheels.is_some_and(|w| w.asked.is_some());
+    let brought = aloft.is_some_and(|a| a.asked.is_some());
+    let place = match *tips {
+        ActionTips::Near => !wheels.is_some_and(|w| w.asked.is_some()),
+        // A banner hangs over the far side.
+        ActionTips::Across => !banner.0,
+        ActionTips::Off => false,
+    };
+    let free = place && !brought;
     let said = pointed
         .0
         .filter(|_| free)
@@ -416,9 +503,10 @@ fn write_page(
     });
 }
 
-/// Puts the slate over the row, facing the eyes, and shows it or hides it.
+/// Puts the slate over the row or across the board, facing the eyes, and shows it or hides it.
 fn hover(
     slate: Option<Res<TheSlate>>,
+    (tips, outline): (Res<ActionTips>, Res<BoardOutline>),
     row: Under,
     eyes: Eyes,
     showing: Res<Showing>,
@@ -428,7 +516,12 @@ fn hover(
     let Some(slate) = slate else {
         return;
     };
-    let wanted = (row.row().zip(eyes.at())).map(|(row, eyes)| hovers(row, eyes.translation));
+    let eyes = eyes.at().map(|e| e.translation);
+    let wanted = match *tips {
+        ActionTips::Across => eyes.and_then(|eyes| hovers_across(&outline.0, eyes)),
+        // One that is turned off goes from where it was.
+        _ => row.row().zip(eyes).map(|(row, eyes)| hovers(row, eyes)),
+    };
     places.put(slate.made, wanted, showing.coming, time.delta_secs());
 }
 
@@ -474,6 +567,45 @@ mod tests {
             assert!((same.translation * size - at.translation).length() < 1e-5);
             assert!((same.scale * size - at.scale).length() < 1e-5);
             assert!(same.rotation.angle_between(at.rotation) < 1e-3);
+        }
+    }
+
+    #[test]
+    fn across_the_board_it_is_past_the_far_edge_and_as_easily_read() {
+        assert_eq!(hovers_across(&[], Vec3::Y), None);
+        let board = [
+            Vec2::new(-0.5, -0.3),
+            Vec2::new(0.5, -0.3),
+            Vec2::new(0.5, 0.3),
+            Vec2::new(-0.5, 0.3),
+        ];
+        let eyes = Vec3::new(0.1, 0.45, 0.76);
+        let at = hovers_across(&board, eyes).unwrap();
+        let half = SHAPE.whole() / 2.0;
+        for corner in [-half, half, half * Vec2::new(-1.0, 1.0)] {
+            assert!(at.transform_point(corner.extend(0.0)).z < -0.3);
+        }
+        // To the eyes it is about as large as it is over the buttons.
+        let row = Ground {
+            middle: Vec3::new(0.0, 0.03, 0.33),
+            deep: 0.05,
+            size: 1.0,
+        };
+        let near = hovers(row, eyes);
+        let seen = |at: Transform| at.scale.x / at.translation.distance(eyes);
+        let share = seen(at) / seen(near);
+        assert!((0.8..1.6).contains(&share), "{share}");
+    }
+
+    #[test]
+    fn where_it_is_told_is_kept_as_a_word_and_gone_round_by_a_click() {
+        for tips in ActionTips::ALL {
+            assert_eq!(ActionTips::from_word(Some(tips.word())), tips);
+            assert_ne!(tips.next(), tips);
+            assert_eq!(tips.next().next().next(), tips);
+        }
+        for word in [None, Some("sideways")] {
+            assert_eq!(ActionTips::from_word(word), ActionTips::Near);
         }
     }
 
@@ -604,10 +736,30 @@ mod tests {
         let at = *app.world().get::<Transform>(made.node).unwrap();
         assert_eq!(at.scale, Vec3::splat(0.5));
         // Nothing pointed at: it goes.
+        let run = |app: &mut App| (0..40).for_each(|_| app.update());
         app.world_mut().resource_mut::<Pointed>().0 = None;
-        for _ in 0..40 {
-            app.update();
-        }
+        run(&mut app);
+        assert_eq!(seen(&app), Visibility::Hidden);
+
+        // Across the board, once there is one, and not while a banner has the place.
+        app.insert_resource(ActionTips::Across);
+        app.world_mut().resource_mut::<Pointed>().0 = Some(button);
+        run(&mut app);
+        assert_eq!(seen(&app), Visibility::Visible);
+        let far = vec![Vec2::new(-0.5, -0.3), Vec2::new(0.5, 0.3)];
+        app.world_mut().resource_mut::<BoardOutline>().0 = far;
+        run(&mut app);
+        let at = *app.world().get::<Transform>(made.node).unwrap();
+        assert!(at.translation.z < -0.3, "{at:?}");
+        app.insert_resource(BannerShowing(true));
+        run(&mut app);
+        assert_eq!(seen(&app), Visibility::Hidden);
+        app.insert_resource(BannerShowing(false));
+        run(&mut app);
+        assert_eq!(seen(&app), Visibility::Visible);
+        // And turned off, nowhere.
+        app.insert_resource(ActionTips::Off);
+        run(&mut app);
         assert_eq!(seen(&app), Visibility::Hidden);
         assert!(
             !app.world()

@@ -12,7 +12,8 @@
 //! - **A pile whose pieces the seat may look at**: where the view lists what each is worth
 //!   (to the seat that may know: [`worths`]), a click on the pile spreads them over the
 //!   darkened window (`spread.rs`), each as the piece the look gives its worth; the pointer
-//!   over one lifts it, and any click puts them back.
+//!   over one lifts it, and any click puts them back. **In a headset they come through the air instead**, with
+//!   what they come to over them ([`Aloft`], `tokens_aloft.rs`).
 //! - **Pieces turned face up**: where the view lists what those a seat has shown are worth
 //!   (to everybody), they lie in the pile as their worths' pieces, before those face down
 //!   ([`Heap`]), and anybody's click looks at them.
@@ -46,6 +47,7 @@ impl Plugin for TalliesPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Asked>()
             .init_resource::<Looked>()
+            .init_resource::<Aloft>()
             .init_resource::<WatchStatus>()
             .add_systems(
                 Update,
@@ -138,6 +140,41 @@ pub struct Asked(pub Option<(u32, usize)>);
 #[derive(Resource, Debug, Default, Clone, PartialEq, Eq)]
 pub struct Looked(pub Vec<String>);
 
+/// Whether a pile looked at is brought through the air (`tokens_aloft.rs`, which says so) and not spread over
+/// the window; and then what is to be there.
+#[derive(Resource, Debug, Default, Clone, PartialEq)]
+pub struct Aloft {
+    pub on: bool,
+    /// Whether something else has the place they would come to: none are brought meanwhile.
+    pub taken: bool,
+    /// Whether the press that sent the last of them back is all the player has done since: the click it ends in
+    /// asks for no pile, though it is on one.
+    pub sent_back: bool,
+    pub asked: Option<Brought>,
+}
+
+/// A pile brought through the air: whose, which of the look's, what comes of it, what that is worth together
+/// and on which piece that is written, in the color word and the paint of the seat.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Brought {
+    pub seat: u32,
+    pub pile: usize,
+    pub tokens: Vec<InAir>,
+    pub total: i64,
+    pub total_on: String,
+    pub color: String,
+}
+
+/// A piece of a pile in the air: its place among the pile's stacks ([`lies`]), the piece it lies there as, the
+/// one it is looked at as, and its worth where that does not show it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InAir {
+    pub index: usize,
+    pub lies: String,
+    pub piece: String,
+    pub says: Option<i64>,
+}
+
 /// Where piece `index` of a pile lies from the pile's place, and how it is turned: in stacks
 /// of `most` side by side towards +x, each piece `thick` over the one under it, a little off
 /// it and turned from it, so a stack reads as so many pieces. For pieces `width` across.
@@ -202,13 +239,42 @@ impl Heap {
     /// face up first, each as its worth's piece, then those face down in stacks of their own,
     /// so that none lies on a face.
     pub fn laid(&self, pile: &StacksLook) -> Vec<(usize, String)> {
-        let most = pile.stack();
-        let first_down = self.up.len().div_ceil(most) * most;
+        let first_down = self.first_down(pile);
         faces(pile, &self.up)
             .into_iter()
             .enumerate()
             .chain((0..self.down).map(|i| (first_down + i, pile.piece.clone())))
             .collect()
+    }
+
+    /// The place among the stacks of the first that lies face down.
+    fn first_down(&self, pile: &StacksLook) -> usize {
+        self.up.len().div_ceil(pile.stack()) * pile.stack()
+    }
+
+    /// What comes through the air as it is looked at there, and what that is worth together: those face down,
+    /// which are the ones that still count for something, where this client is told; else those face up, which
+    /// otherwise stay where everybody reads them.
+    pub fn brought(&self, pile: &StacksLook) -> (Vec<InAir>, i64) {
+        let down = !self.known.is_empty();
+        let (worths, first) = if down {
+            (&self.known, self.first_down(pile))
+        } else {
+            (&self.up, 0)
+        };
+        let tokens = (worths.iter().zip(faces(pile, worths)).enumerate())
+            .map(|(i, (worth, piece))| InAir {
+                index: first + i,
+                lies: if down {
+                    pile.piece.clone()
+                } else {
+                    piece.clone()
+                },
+                says: (piece == pile.piece).then_some(*worth),
+                piece,
+            })
+            .collect();
+        (tokens, worths.iter().sum())
     }
 
     /// What a look at it shows: what each piece is worth whose worth this client is told,
@@ -392,9 +458,10 @@ fn line(
 }
 
 /// What a click on a seat's own pile does: asks to look at it.
-pub fn ask(seat: u32, pile: usize) -> impl Fn(On<PointerClick>, ResMut<Asked>) {
-    move |click, mut asked| {
-        if click.button == PointerButton::Primary {
+pub fn ask(seat: u32, pile: usize) -> impl Fn(On<PointerClick>, ResMut<Asked>, Option<Res<Aloft>>) {
+    move |click, mut asked, aloft| {
+        let sends_back = aloft.is_some_and(|a| a.sent_back);
+        if click.button == PointerButton::Primary && !sends_back {
             asked.0 = Some((seat, pile));
         }
     }
@@ -402,7 +469,7 @@ pub fn ask(seat: u32, pile: usize) -> impl Fn(On<PointerClick>, ResMut<Asked>) {
 
 /// Spreads the pile asked for over the window while the view says what its pieces are worth,
 /// and puts it back when the player has done with it, or when another spread (a choice the
-/// turn waits for) takes the window.
+/// turn waits for) takes the window. Or has it brought through the air ([`Aloft`]).
 fn follow(
     mut left: MessageReader<spread::Left>,
     watch: Res<WatchStatus>,
@@ -410,10 +477,13 @@ fn follow(
     mut asked: ResMut<Asked>,
     mut looked: ResMut<Looked>,
     mut open: ResMut<Open>,
+    mut aloft: ResMut<Aloft>,
 ) {
-    if left.read().any(|l| l.0 == WHO) || open.0.as_ref().is_some_and(|s| s.who != WHO) {
+    let another = open.0.as_ref().is_some_and(|s| s.who != WHO) || aloft.on && aloft.taken;
+    if left.read().any(|l| l.0 == WHO) || another {
         asked.set_if_neq(Asked(None));
     }
+    let mut brought = None;
     let now = (|| {
         let (seat, pile) = asked.0?;
         let table = watch.table.as_ref()?;
@@ -428,6 +498,18 @@ fn follow(
         }
         let pieces = faces(said, &worth);
         let of = table.info.seats.iter().find(|s| s.seat == seat)?;
+        if aloft.on {
+            let (tokens, total) = heap.brought(said);
+            brought = Some(Brought {
+                seat,
+                pile,
+                tokens,
+                total,
+                total_on: said.total.as_ref().unwrap_or(&said.piece).clone(),
+                color: of.color.clone(),
+            });
+            return None;
+        }
         let title = position
             .view_count(seat, &said.counter)
             .map_or(String::new(), |(label, _)| heap.heading(said, label));
@@ -471,12 +553,17 @@ fn follow(
             }
         }
         None => {
-            asked.set_if_neq(Asked(None));
+            if brought.is_none() {
+                asked.set_if_neq(Asked(None));
+            }
             looked.set_if_neq(Looked(Vec::new()));
             if open.0.as_ref().is_some_and(|s| s.who == WHO) {
                 open.0 = None;
             }
         }
+    }
+    if aloft.asked != brought {
+        aloft.asked = brought;
     }
 }
 
@@ -785,6 +872,72 @@ mod tests {
         app.update();
         assert_eq!(labels(&app), ["Counted", "5 · Counted"]);
         assert_eq!(title(&app), "Coins");
+    }
+
+    #[test]
+    fn what_comes_through_the_air_is_what_still_counts_and_what_that_is_worth() {
+        let look = Appearance::parse(LOOK).unwrap();
+        let pile = &look.tallies.as_ref().unwrap().piles[0];
+        let mut heap = Heap {
+            up: vec![2],
+            down: 3,
+            known: vec![2, 1, 2],
+        };
+        let (tokens, total) = heap.brought(pile);
+        assert_eq!(total, 5);
+        // From where they lie, in stacks of their own past those face up, as the pile's piece.
+        let laid = heap.laid(pile);
+        for (token, i) in tokens.iter().zip(0..) {
+            assert_eq!((token.index, token.lies.clone()), laid[1 + i]);
+        }
+        let of = |tokens: &[InAir]| -> Vec<(String, Option<i64>)> {
+            let of = tokens.iter().map(|t| (t.piece.clone(), t.says));
+            of.collect()
+        };
+        let two = ("coin-two".to_string(), None);
+        let one = ("coin".to_string(), Some(1));
+        assert_eq!(of(&tokens), [two.clone(), one, two.clone()]);
+        // All of them face up, those are all there is to look at.
+        (heap.down, heap.known) = (0, vec![]);
+        let (tokens, total) = heap.brought(pile);
+        assert_eq!((of(&tokens), total), (vec![two], 2));
+        assert_eq!((tokens[0].index, tokens[0].lies.as_str()), (0, "coin-two"));
+        // None known: nothing.
+        assert_eq!(Heap::default().brought(pile), (vec![], 0));
+    }
+
+    #[test]
+    fn a_pile_is_brought_through_the_air_and_not_spread_where_that_is_how_it_is_looked_at() {
+        let mut app = app();
+        *app.world_mut().resource_mut::<WatchStatus>() = watching(KNOWN);
+        app.world_mut().resource_mut::<Aloft>().on = true;
+        app.world_mut().resource_mut::<Asked>().0 = Some((1, 0));
+        app.update();
+        assert_eq!(spread::tests::shown(&mut app), (Display::None, 0));
+        let brought = |app: &App| app.world().resource::<Aloft>().asked.clone();
+        let now = brought(&app).unwrap();
+        assert_eq!((now.seat, now.pile, now.total), (1, 0, 5));
+        assert_eq!((now.tokens.len(), now.color.as_str()), (3, "green"));
+        // On the pile's own piece where the look has none for it, and else on that.
+        assert_eq!(now.total_on, "coin");
+        let mut said = app.world_mut().resource_mut::<Appearances>();
+        said.0[0].tallies.as_mut().unwrap().piles[0].total = Some("coin-two".into());
+        app.update();
+        assert_eq!(brought(&app).unwrap().total_on, "coin-two");
+        // Sent back, and asked for again.
+        app.world_mut().write_message(spread::Left(WHO));
+        app.update();
+        assert_eq!(brought(&app), None);
+        assert_eq!(app.world().resource::<Asked>().0, None);
+        // Not while something else has their place, nor one this client is not told of.
+        app.world_mut().resource_mut::<Aloft>().taken = true;
+        app.world_mut().resource_mut::<Asked>().0 = Some((1, 0));
+        app.update();
+        assert_eq!(brought(&app), None);
+        app.world_mut().resource_mut::<Aloft>().taken = false;
+        app.world_mut().resource_mut::<Asked>().0 = Some((2, 0));
+        app.update();
+        assert_eq!(brought(&app), None);
     }
 
     #[test]

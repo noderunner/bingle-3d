@@ -1011,12 +1011,13 @@ A game's own rules and its players' words keep their terms.
   a server lists only for the seat that may know) is looked at with a click on it: its
   pieces spread over the darkened window (`spread.rs`), each the piece the look gives its
   worth (`faces`, else the pile's own with the number under it), and any click puts them
-  back. **Pieces a seat has turned face up** (`shown`: a list the view gives everybody) lie
+  back; in a headset they are brought through the air instead (`Aloft`, `tokens_aloft.rs`), those that
+  still count alone (`Heap::brought`). **Pieces a seat has turned face up** (`shown`: a list the view gives everybody) lie
   in the pile as their worths' pieces, first and in stacks of their own (`Heap`, `heap`,
   `Heap::laid`), and anybody's click looks at them; a seat's own look has those it still
   holds first, and each says which it is (`Heap::lies`: the look's `turned` for one face up), the
   heading what those still face down come to (`sum`, format 78). The board lays the pieces (`board::lay_tallies`, `show_tallies`, `lay_looked`);
-  `figures`, `lies`, `heap`, `worths`, `faces` and `within` have no Bevy systems in them. **Which counters,
+  `figures`, `lies`, `heap`, `worths`, `faces`, `Heap` and `within` have no Bevy systems in them. **Which counters,
   and what stands for them, is the look's**: nothing here reads a counter's name.
 - `src/slates.rs`: a slab beside each seat's emblem with places cut in it, for a game whose
   look has `[slates]` (format 25) and `[emblems]`: in each place the view's words for it
@@ -1336,7 +1337,8 @@ A game's own rules and its players' words keep their terms.
   the atlas: **make the atlas again and that test says which widths to change**). Small
   letters and figures only: what it lacks is left out. `rim_image` is the atlas again with
   each glyph grown all round (`grown`), white, made from the atlas's own cover when it is
-  first wanted: drawn in a paint under a cut, a line of that paint round it (`rim`).
+  first wanted: drawn in a paint under a cut, a line of that paint round it (`rim`). `crisp_image` is for figures seen from
+  near and not cut into anything: the atlas's edges are soft.
 - `src/highlight.rs`: how a lit position looks, which the board does not know: today a glow
   (`Effect::Glow`), a line of light traced round the outline and short streaks rising from it,
   drawn by a shader of our own (`src/highlight/cell_glow.wesl`, compiled in as
@@ -1856,7 +1858,16 @@ A game's own rules and its players' words keep their terms.
   `lay`, `rests`, `length`, `lines`, `relief`, `over`, `longer` and `moved` have no Bevy systems in them.
 - `src/slab_tooltip.rs`: what the button pointed at does (the action panel's card: its `Slot`'s words), on a
   slate of stone over the row's middle, leaning back to the eyes (`hovers`); read only, a beam goes through
-  it. Its words are as large as fit (`fit`), never smaller than is read in a headset.
+  it. Its words are as large as fit (`fit`), never smaller than is read in a headset. **Where it is told is the
+  player's to choose** (`ActionTips`: over the row, across the board, `hovers_across`, or nowhere; a row of the
+  headset's menu and of *Settings* there, `vr_action_tips` in `config.toml`): whatever else is told a player at
+  the row goes by that too, as the tokens of a pile do.
+  `src/tokens_aloft.rs`: a pile looked at in a headset (`tallies.rs`), its tokens brought through the air to
+  where that is told, growing and turning over as they come, and over them one more with what they come to, in
+  the seat's paint (the look's `[[tallies.piles]] total`, format 96). Any press sends them back. A `Coin` for
+  each, one unit wide, which the board fills (`board::fill_coins`) with the piece it is looked at as and, at its
+  back, the one it lies as; a token of the pile is hidden while its coin is out. `lay`, `share`, `between` and
+  `cell` have no Bevy systems in them.
   `src/stone_slate.rs`: such a slate, for whoever tells a player in a headset something: the look's own slab
   (`slates.rs`), taken from the board as it lies there (`wear_stone`; a plain one where the look has none), a
   dark tablet laid over its places (`models/slate_tablet.glb`, made as large as asked by `stretched`) and an
@@ -1914,7 +1925,8 @@ A game's own rules and its players' words keep their terms.
   with their portrait as the codex's card has it (`card_sheet::Reader::piece_tile`, `card::draw_piece`), and
   what the moves cost in the corner. `grasp/told.rs` has what it says: what is spent is the counter the look's
   `[action_panel.costs]` words name, and its picture is the status board's. **It hides nothing of the board**
-  from anybody on the player's side (`stands`). It is drawn on as any slate is (`slab_tooltip::Writing::draw`).
+  from anybody on the player's side (`stands`; `stands_at` for whatever else is to stand there). It is drawn on
+  as any slate is (`slab_tooltip::Writing::draw`), and makes way for what else is told there.
 - `src/table_size.rs`: how large the table of a board on a pedestal is in a headset, by any corner of the slab
   (a `grasp::Handhold`) that the player draws out or in, kept as `vr_table_size`. **The board is
   never scaled: the player's room is** (`XrTrackingRoot`'s scale, `vr::measure_room`), and the place with it

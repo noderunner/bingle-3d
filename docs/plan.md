@@ -2585,7 +2585,8 @@ game: the look names the view's counters and the piece that stands for each.
   has shown are worth, to everybody, they lie in the pile as their worths' pieces, before
   those face down and in stacks of their own, and anybody's click looks at them. The seat's
   own look shows them with those it still holds, which are labelled face down. A look at a
-  pile shows twelve at the most (`spread::MOST`): a longer one is cut short.
+  pile shows twelve at the most (`spread::MOST`): a longer one is cut short. In a headset the tokens
+  themselves are brought to the player since 2026-12-26 (`tokens_aloft.rs`; VR, step 10).
 - **One overlay for both** (`spread.rs`): the wheels' darkened window, row, camera and hover
   became a module that knows neither wheels nor piles; each says what it shows in `Open` and
   the board lays the pieces on its stage. The wheels behave as they did.
@@ -4409,6 +4410,15 @@ Steps:
    is the nearest to the place between the fingertips, and keeps the line only until another is an eighth nearer.
    The hand goes to the figure as it takes hold of it. All that may be moved glow in the player's paint as they
    did, so a brighter glow would not have told the one from the rest.
+   **What an action button does is told where the player wants it** (`slab_tooltip::ActionTips`, 2026-12-26, asked
+   for by the maintainer): over the buttons, where it stood before part of the board; past the board's far edge,
+   two and a half times as large, so about as large to the eye; or nowhere. It is in the headset's menu, and in
+   *Settings* there (`vr_action_tips`). Across, it has the place of the slate of what was moved, which makes way.
+   **A pile looked at comes to the player** (`tokens_aloft.rs`, 2026-12-26, asked for by the maintainer; not yet
+   tried in a headset): its tokens were a flat picture on a screen, opened in front of the player. They now fly
+   from where they lie to where a button's words are told, and what they come to is on one more over them, in the
+   seat's paint. Only those that still count come: the ones turned up lie face up on the table already. They stand
+   where the player chose for the words, over the row where those are turned off.
 11. Sitting at the seat played; comfort and settings; the window showing what the headset sees. The last is
    there (2026-12-26, asked for by the maintainer, to show the game to others and to record it; not yet tried in
    a headset): the first eye's finished picture is copied to one of the client's own and shown over the window

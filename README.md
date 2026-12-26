@@ -480,7 +480,9 @@ right bumper (an Index's right trackpad, pressed) changes between the two at any
 waits for somebody else; on any controller, *Action buttons* in the menu does. Point at one
 and pull the trigger: it lights up, you feel it in the hand, and a slate over the row says what it
 does. One with several choices shows them
-in its place, with a button back. A choice shown as wheels in the window (which way round the seats play,
+in its place, with a button back. If that slate is in your way, have it told past the far edge of the board
+instead, or not at all: *Action tooltips* in the menu, or in *Settings* (`vr_action_tips` in `config.toml`:
+`near`, `across` or `off`). A choice shown as wheels in the window (which way round the seats play,
 which of them is first) is made on such a slate over the row, a stone button for each wheel, and nothing is
 opened in front of you for it. `--vr-ui` has all of this in the window too, for the mouse.
 
@@ -503,6 +505,10 @@ it points where the mouse does, the left button is its grip, and the mouse drawn
 While the game asks you for nothing on the board (another player's turn, or yours before you choose an
 action), you may pick up any figure to look at it: bring a hand to it, or pull it to you from afar. Close the
 grip, turn the figure about and look; open the grip anywhere, and it goes back where it stood.
+
+Point at a pile of your own tokens that lie face down and pull the trigger to see what they are worth: they fly
+to you, turning over as they come, and what they come to together stands over them. Any click sends them back.
+They stand where what a button does is told, near you or across the board.
 
 In a game with a status board, the Frame's left bumper (an Index's left trackpad, pressed; *Slate in the
 hand* in the menu on any controller) brings up a slate in your left hand with that board on it, and puts
