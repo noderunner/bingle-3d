@@ -193,6 +193,9 @@ impl Plugin for NetPlugin {
             })
             .insert_resource(crate::hand_slate::Kept(store.config.vr_slate_size))
             .insert_resource(crate::table_size::Kept(store.config.vr_table_size))
+            .insert_resource(crate::slab_tooltip::ActionTips::from_word(
+                store.config.vr_action_tips.as_deref(),
+            ))
             .insert_resource(MovePace(Pace::from_word(store.config.move_pace.as_deref())))
             .insert_resource(crate::ambience::Ambience(
                 crate::ambience::Level::from_word(store.config.ambience.as_deref()),
@@ -432,6 +435,8 @@ pub enum Request {
     RememberSlateSize(f32),
     /// How large a headset player has made the table (`table_size.rs`), kept in the config.
     RememberTableSize(f32),
+    /// Where a headset tells what an action button does (`slab_tooltip.rs`), kept in the config.
+    RememberActionTips(&'static str),
     /// Read the account's friends list.
     Friends,
     /// Change the friends list, or answer an invitation.
@@ -1398,6 +1403,10 @@ fn handle(
         }
         Request::RememberTableSize(size) => {
             session.remember_table_size(size);
+            None
+        }
+        Request::RememberActionTips(tips) => {
+            session.remember_action_tips(tips);
             None
         }
         Request::Trust(fp) => Some(connected(session.trust(fp))),

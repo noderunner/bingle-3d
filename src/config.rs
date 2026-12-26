@@ -137,6 +137,10 @@ pub struct Config {
     /// (`table_size.rs`); 1 when there is none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub vr_table_size: Option<f32>,
+    /// Where a headset tells what an action button does: `near` (over the buttons), `across` (the board) or `off`
+    /// (`slab_tooltip.rs`); `near` when there is none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vr_action_tips: Option<String>,
     /// The private folder of games' looks this client may not ship (`assets::read_private`):
     /// a game the server marks private is shown only when the folder has its look.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -419,6 +423,15 @@ impl Store {
             return Ok(());
         }
         self.config.vr_table_size = Some(size);
+        self.save_config()
+    }
+
+    /// Remembers where a headset tells what an action button does.
+    pub fn remember_action_tips(&mut self, tips: &str) -> io::Result<()> {
+        if self.config.vr_action_tips.as_deref() == Some(tips) {
+            return Ok(());
+        }
+        self.config.vr_action_tips = Some(tips.to_string());
         self.save_config()
     }
 
@@ -949,6 +962,18 @@ mod tests {
         assert!(text.contains("vr_table_size = 1.5"), "{text}");
         let again = Store::load(Some(tmp.0.clone())).config;
         assert_eq!(again.vr_table_size, Some(1.5));
+    }
+
+    #[test]
+    fn where_the_action_buttons_are_told_of_is_kept() {
+        let tmp = TempDir::new("action-tips");
+        let mut store = Store::load(Some(tmp.0.clone()));
+        assert_eq!(store.config.vr_action_tips, None);
+        store.remember_action_tips("across").unwrap();
+        let text = std::fs::read_to_string(tmp.0.join("config.toml")).unwrap();
+        assert!(text.contains("vr_action_tips = \"across\""), "{text}");
+        let again = Store::load(Some(tmp.0.clone())).config;
+        assert_eq!(again.vr_action_tips.as_deref(), Some("across"));
     }
 
     #[test]

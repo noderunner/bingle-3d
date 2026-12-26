@@ -456,7 +456,8 @@ use crate::net::api::SeatDef;
 /// - 94: `[captives] lights` (2026-12-26): a client that reads only 93 would refuse the key. The pen of 28
 ///   (`pen`, `at`, `floor`, `room`) is no longer laid.
 /// - 95: `[board.areas.globe]` (2026-12-26): a client that reads only 94 would refuse the key.
-pub const FORMAT: u32 = 95;
+/// - 96: `[[tallies.piles]] total` (2026-12-26): a client that reads only 95 would refuse the key.
+pub const FORMAT: u32 = 96;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -1075,6 +1076,10 @@ pub struct StacksLook {
     /// (format 78) What is said of what those of `values` are worth together, in the heading of
     /// a look at them, `{}` the number ("{} still to count"). Nothing without.
     pub sum: Option<String>,
+    /// (format 96) The piece what they are worth together is written on, over them as they are looked at in a
+    /// headset (`tokens_aloft.rs`): its id in `pieces`, worn as the seat's pieces are. It is written at the
+    /// height its look says things rest on it (`rests_at`), within a third of its width. The pile's own without.
+    pub total: Option<String>,
 }
 
 /// How large a number of a tally is when its look does not say, and what a look may say
@@ -1165,6 +1170,9 @@ impl TalliesLook {
             }
             if pile.values.is_none() && pile.shown.is_none() && !pile.faces.is_empty() {
                 out.push(format!("tallies: faces for {counter} need values"));
+            }
+            if let Some(id) = pile.total.as_ref().filter(|id| !pieces.contains_key(*id)) {
+                out.push(format!("tallies: no piece {id} for what {counter} come to"));
             }
             for (worth, id) in &pile.faces {
                 if !pieces.contains_key(id) {
@@ -10248,6 +10256,7 @@ mod tests {
             at = [0.0, 0.0]
             most = 0
             faces = { 1 = "absent" }
+            total = "missing"
             "#,
         )
         .unwrap();
@@ -10263,10 +10272,11 @@ mod tests {
             "tallies: from 1 to 12 of coins in a stack",
             "tallies: faces for coins need values",
             "tallies: no piece absent for coins worth 1",
+            "tallies: no piece missing for what coins come to",
         ] {
             assert!(problems.iter().any(|p| p == said), "{said}: {problems:?}");
         }
-        assert_eq!(problems.len(), 10, "{problems:?}");
+        assert_eq!(problems.len(), 11, "{problems:?}");
         let empty = Appearance::parse(
             "games = [\"g\"]\n[pieces.d]\nmodel = \"models/ring.glb\"\n\
              [emblems.seats.green]\nbase = \"d\"\n[tallies]",

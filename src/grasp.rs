@@ -11,26 +11,29 @@
 //!   (`RayPointer::comes_from`), which is not drawn. Near a figure it is a hand to take that with, and has no
 //!   beam; nor has one that holds a figure or the slate, or whose grip is closed about nothing for longer than a
 //!   tap.
-//! - **A figure it points at from afar comes to it when it is yanked at** (`grasp/yank.rs`): the figure glows as
-//!   one a hand is on does, and a strand of light in the player's paint is bent over from the fingertip to it
-//!   (`grasp/strand.rs`). The grip closed takes hold of it there ([`Pull`]), and nothing else happens until the
-//!   hand is drawn back fast or flicked up: then the figure is picked up as one beside the hand is, flies over
-//!   along that line ([`InHand`]'s flight) and is caught. From there on it is in the hand like any other. The
-//!   grip opened before the yank has done nothing; opened on the way, the figure goes back. Only the grip does it:
-//!   a trigger pulled from afar is a click.
+//! - **A figure it points at from afar comes to it when it is yanked at** (`grasp/yank.rs`): the figure has the
+//!   line round it that one beside the hand has, and a strand of light in the player's paint is bent over from the
+//!   fingertip to it (`grasp/strand.rs`). The grip closed takes hold of it there ([`Pull`]), and nothing else
+//!   happens until the hand is drawn back fast or flicked up: then the figure is picked up as one beside the hand
+//!   is, flies over along that line ([`InHand`]'s flight) and is caught. From there on it is in the hand like any
+//!   other. The grip opened before the yank has done nothing; opened on the way, the figure goes back. Only the
+//!   grip does it: a trigger pulled from afar is a click.
 //! - **It is as large as what it is about** ([`large_near`]): a real one over the board, it gets smaller as it
 //!   comes near a figure, down to what suits one of that height ([`large_on`]), about where its tips meet. What
 //!   it holds grows with it as it is lifted off the board, and is as large as it stands once it is down on it
 //!   again ([`grown`]): both are a matter of how high it is held, so the player's own hand does it.
-//! - **It is drawn to a figure near it** ([`nearest`]): from a little way off it leans to it, nearer it goes on
-//!   it, about its upper part and from the player's own side ([`beside`]), so that the figure is seen past it;
-//!   and it stays there until the player's hand is well away, or clearly nearer to another. The figure it is on
-//!   glows brighter. What may be taken hold of is the board's to say ([`Graspable`]).
+//! - **The figure it would take has a line round it** ([`mark_out`], `outline::Marked`), and nothing else tells of
+//!   it: the hand stays where the player has it, over whatever stands there. It is the one nearest to the place
+//!   between its tips ([`nearest`]), so in a crowd the line goes from one to the next as the hand does; the one
+//!   that has it keeps it only as far as keeps it from flickering between two. What may be taken hold of is the
+//!   board's to say ([`Graspable`]).
 //! - **The grip closed on a figure picks it up** ([`grip`]): it makes the gestures a click on it does and begins
-//!   a drag (`drag::Press::grasped`), so that everything that knows of a drag knows of this one. From then on it
-//!   goes with the hand, turned and tilted with it ([`InHand`]); only its drawing does: before anything else
-//!   runs it is back where it stands, as with a breach's trembling. A trigger does what a grip does, for a
-//!   controller whose grip does something else. The controller is felt once as it takes hold.
+//!   a drag (`drag::Press::grasped`), so that everything that knows of a drag knows of this one. Only now does
+//!   the hand go to it: about its upper part and from the player's own side ([`beside`]), so that the figure is
+//!   seen past it. From then on it goes with the hand, turned and tilted with it ([`InHand`]); only its drawing
+//!   does: before anything else runs it is back where it stands, as with a breach's trembling. A trigger does
+//!   what a grip does, for a controller whose grip does something else. The controller is felt once as it takes
+//!   hold.
 //! - **What is under the figure** is what the controller's pointer is over (`ray_pointer::Aims::Under`), so the
 //!   board shows what it would for the mouse there; and where it may be put down, the area itself lights up in
 //!   the player's paint (`grasp/ground.wesl`).
@@ -79,7 +82,6 @@ use bevy::transform::TransformSystems;
 use bevy::window::PrimaryWindow;
 
 use crate::appearance::Appearances;
-use crate::aura::Aura;
 use crate::board::{BoardRoot, Footing, Heights, Laid, PieceAt};
 use crate::camera::{OrbitCamera, PointerOverUi};
 use crate::drag::{Drag, Dragging, LetGoOf, Opened, Press};
@@ -89,6 +91,7 @@ use crate::highlight::Outline;
 use crate::map_zoom::{Cut, MapDrawn, MapZoom};
 use crate::net::api::{Gesture, PieceOnBoard};
 use crate::net::{Net, WatchStatus};
+use crate::outline::{Marked, OutlineLook};
 use crate::panel_art::made_light;
 use crate::play::{self, Hovering, LineAim, Outcome, PieceAim, SideAim, Spot, Stage, Turn};
 use crate::ray_pointer::{self, Aims, Meets, Pulse, RayPointer, RayPointerPlugin};
@@ -133,13 +136,12 @@ const AT_EASE: f32 = 0.45;
 const FURTHER: f32 = 7.0;
 const FURTHEST: f32 = 0.5;
 
-/// From how near the hand goes on a figure, how far it is let go before it leaves it, how much nearer another
-/// has to be to have it instead, and from how far off it leans to one, and how much.
+/// From how near a hand would take a figure, how far off the one it would take still is that, how much nearer
+/// another has to be to be it instead, and from how far off a hand is by one and points no more.
 const REACH: f32 = 0.048;
-const KEEP: f32 = 0.07;
-const NEARER: f32 = 0.7;
-const LEANS_FROM: f32 = 0.095;
-const LEANS: f32 = 0.35;
+const KEEP: f32 = 0.056;
+const NEARER: f32 = 0.88;
+const COMES_BY: f32 = 0.095;
 /// From how far off a figure a controller is a hand to look at one with, and how far it is a beam again.
 const LOOKS_FROM: f32 = 0.08;
 const LOOKS_TO: f32 = 0.11;
@@ -150,8 +152,8 @@ const SHRINKS_FROM: f32 = 0.115;
 const OVER_HEAD: f32 = 0.025;
 const HEIGHT_COUNTS: f32 = 0.6;
 
-/// Where on a figure it is, up from its foot; how far it is turned in towards it from the player's own side,
-/// how far its back is raised at the fingers, so that its wrist is low, beside the figure and not over it; how
+/// Where on a figure it has hold of it, up from its foot; how far it is turned in towards it from the player's own
+/// side, how far its back is raised at the fingers, so that its wrist is low, beside the figure and not over it; how
 /// far its thumb is up, from a palm that looks down; and how much of all that it takes on, the rest being how
 /// the player holds their own.
 const ABOUT: f32 = 0.8;
@@ -169,7 +171,7 @@ const APPEARS: f32 = 14.0;
 /// from the figure's place, once it is lifted.
 const SIZES: f32 = 13.0;
 const RETURNS: f32 = 5.0;
-/// How far it is closed with nothing near (as about the controller), leaning to a figure, on one, and holding it.
+/// How far it is closed with nothing near (as about the controller), by a figure, on a handhold, and holding.
 const OPEN: f32 = 0.42;
 const NEAR: f32 = 0.55;
 const ON: f32 = 0.8;
@@ -209,12 +211,10 @@ const CATCHES: f32 = 0.75;
 /// How long the hands stay once there is nothing to take hold of: the server is asked about each move.
 const LINGERS: f32 = 0.35;
 
-/// How much brighter the figure the hand is on glows, and how much wider.
-const BRIGHTER: f32 = 1.9;
-const WIDER: f32 = 1.5;
-/// What one that glows in nothing does in a hand's reach, to be looked at (linear), and how wide, for its height.
-const PALE: Vec4 = Vec4::new(0.72, 0.8, 1.0, 1.0);
-const PALE_WIDE: f32 = 0.05;
+/// The line round the figure a hand would take: nearly white, as no seat's paint and no glow is, and how wide, in
+/// the board's metres.
+const PALE: [f32; 3] = [0.9, 0.95, 1.0];
+const LINE: f32 = 0.0011;
 
 /// How fast the light comes over the ground, and goes.
 const LIGHTS: f32 = 3.2;
@@ -438,8 +438,8 @@ fn off(at: Vec3, figure: &Figure) -> f32 {
     Vec3::new(away.x, away.y * HEIGHT_COUNTS, away.z).length()
 }
 
-/// The figure a hand at `at` is near, how far off it, and whether the hand goes on it: the nearest, but that the
-/// one it is `on` keeps it for longer and is only left for one that is clearly nearer.
+/// The figure a hand at `at` is by, how far off it, and whether it would take it: the nearest, but that the one it
+/// is `on` is that for a little longer, and is left only for one that is nearer by more than a hand trembles.
 pub fn nearest(at: Vec3, on: Option<Entity>, figures: &[Figure]) -> Option<(Figure, f32, bool)> {
     let far = |f: &Figure| off(at, f);
     let first = figures
@@ -453,12 +453,12 @@ pub fn nearest(at: Vec3, on: Option<Entity>, figures: &[Figure]) -> Option<(Figu
         .filter(|(_, d)| *d <= KEEP);
     match kept {
         Some((figure, d)) if first.1 > d * NEARER => Some((figure, d, true)),
-        _ => (first.1 <= LEANS_FROM).then_some((first.0, first.1, first.1 <= REACH)),
+        _ => (first.1 <= COMES_BY).then_some((first.0, first.1, first.1 <= REACH)),
     }
 }
 
-/// How a hand is on a figure for the player's `eyes`: about its upper part, reaching to it from the hand's own
-/// side, its wrist low and its thumb up, so that they look past the hand at the figure.
+/// How a hand has hold of a figure for the player's `eyes`: about its upper part, reaching to it from the hand's
+/// own side, its wrist low and its thumb up, so that they look past the hand at the figure.
 pub fn beside(figure: &Figure, eyes: Vec3, side: Side) -> Hold {
     let to = (figure.foot - eyes).with_y(0.0);
     let to = if to.length() > 1e-3 { to } else { Vec3::NEG_Z };
@@ -515,7 +515,7 @@ pub struct GraspHand {
     own: Vec3,
     further: Vec3,
     was_full: bool,
-    /// The figure it is on, and the one it holds.
+    /// The figure its grip would take, and the one it holds.
     on: Option<Entity>,
     holds: Option<Entity>,
     /// The figure it points at from afar, the one it has hold of there, and the strand to either, or to one on its
@@ -523,9 +523,11 @@ pub struct GraspHand {
     far: Option<Entity>,
     pulls: Option<Pull>,
     line: Option<strand::Line>,
-    /// How far it is drawn from where the controller has it, and how far it was as it took hold.
+    /// How far it is drawn from where the controller has it; how far it is from there with what it holds; and what
+    /// of the way to that it has still to come, since it took hold.
     aside: Hold,
     kept: Hold,
+    to_come: Hold,
     bent: f32,
     shown: f32,
     /// How large it is drawn.
@@ -561,6 +563,7 @@ impl GraspHand {
             line: None,
             aside: Hold::default(),
             kept: Hold::default(),
+            to_come: Hold::default(),
             bent: OPEN,
             shown: 0.0,
             large: 1.0,
@@ -680,10 +683,6 @@ pub struct Released {
     pub from: Transform,
 }
 
-/// What a figure glowed in before a hand came on it, if in anything.
-#[derive(Component, Debug, Clone, Copy, PartialEq)]
-struct Reached(Option<Aura>);
-
 /// Where the grips have been read: which have closed, and on what ([`GraspHand::gripped`]).
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Gripped;
@@ -769,7 +768,7 @@ fn add_systems(app: &mut App) {
             (
                 (come_out, grip.in_set(Gripped)).chain().before(Dragging),
                 release.after(Dragging).before(Laid),
-                brighten.after(Laid),
+                mark_out.after(Laid),
             ),
         )
         .add_systems(
@@ -1072,57 +1071,22 @@ fn release(
     }
 }
 
-/// The figure a hand is on, or points at from afar, glows brighter, and as it did once the hand has left it; one
-/// that glowed in nothing glows a little, and then in nothing again.
-#[expect(
-    clippy::type_complexity,
-    reason = "a Bevy system takes what it reads as parameters"
-)]
-fn brighten(
+/// Puts a line round the figure a hand would take, beside it or from afar, and takes it off once it is another.
+/// What it glows in, as one that may be moved does, it goes on glowing in.
+fn mark_out(
     mut commands: Commands,
     all: Query<&GraspHand>,
-    figures: Query<(Entity, Option<&Aura>, Option<&Graspable>, Option<&Reached>), With<PieceAt>>,
+    figures: Query<(Entity, &Transform, Has<Marked>), With<PieceAt>>,
 ) {
-    for (entity, aura, figure, was) in &figures {
+    for (entity, at, marked) in &figures {
         let on = (all.iter()).any(|h| [h.on, h.far].contains(&Some(entity)));
-        if !on && was.is_none() {
-            continue;
-        }
-        let lit = |before: Option<Aura>| match before {
-            Some(aura) => Some(Aura {
-                width: aura.width * WIDER,
-                color: (aura.color * BRIGHTER).with_w(aura.color.w),
-                ..aura
-            }),
-            None => figure.map(|f| Aura {
-                width: (f.top - f.foot) * PALE_WIDE,
-                color: PALE,
-                inlays: true,
-            }),
-        };
-        // Given another meanwhile, or none, it glows in that.
-        let ours = was.is_some_and(|w| aura.is_some() && lit(w.0).as_ref() == aura);
-        match on {
-            true if !ours => {
-                if let Some(bright) = lit(aura.copied()) {
-                    commands
-                        .entity(entity)
-                        .insert((Reached(aura.copied()), bright));
-                }
-            }
-            false => {
-                match was.and_then(|w| w.0).filter(|_| ours) {
-                    Some(before) => {
-                        commands.entity(entity).insert(before);
-                    }
-                    None if ours => {
-                        commands.entity(entity).remove::<Aura>();
-                    }
-                    None => {}
-                }
-                commands.entity(entity).remove::<Reached>();
-            }
-            true => {}
+        if on && !marked {
+            // As wide on any figure, however large its model is drawn.
+            let width = LINE / at.scale.x.max(1e-3);
+            let line = OutlineLook { width, color: PALE };
+            commands.entity(entity).insert(Marked(line));
+        } else if marked && !on {
+            commands.entity(entity).remove::<Marked>();
         }
     }
 }
@@ -1283,6 +1247,8 @@ fn feel(
                 let stands = places.compute_global_transform(figure).ok();
                 let known = (figures.get(figure).ok()).and_then(|(_, of)| seen(figure, of));
                 held.large = known.map_or(hand.large, |figure| large_on(&figure, real));
+                // Where it is drawn now: it goes on from there.
+                let was = free.moved(hand.aside);
                 if let (Some(flight), Some(known), Some(stands)) = (&mut held.flight, known, stands)
                 {
                     // Had from afar: it will lie in the hand as it would had that been beside it, turned as it
@@ -1297,13 +1263,19 @@ fn feel(
                     let stands = stands.compute_transform();
                     flight.sets_off(stands, stands.translation.distance(free.at) / real);
                 } else {
-                    // Taken hold of now: it stays where it is, however far the hand had come.
+                    // Taken hold of now: it stays where it is, and the hand goes to it.
                     held.flight = None;
-                    hand.kept = hand.aside;
+                    hand.kept = known.map_or(hand.aside, |known| {
+                        let mut there = beside(&known, eyes.unwrap_or(free.at), hand.side);
+                        there.turn = free.turn.slerp(there.turn, TAKES_ON);
+                        free.to(there)
+                    });
                     held.lies = stands
                         .map(|figure| free.moved(hand.kept).affine().inverse() * figure.affine());
                 }
+                hand.to_come = free.moved(hand.kept).to(was);
             }
+            hand.to_come = hand.to_come.share(Hold::default(), part(COMES));
             let lies = held.lies.unwrap_or_default();
             // What is under it, and how high over that it would be held were it as large as it stands.
             let ground = board
@@ -1388,8 +1360,8 @@ fn feel(
             let parent = parent.and_then(|p| places.compute_global_transform(p.parent()).ok());
             let within = parent.map_or(Affine3A::IDENTITY, |p| p.affine().inverse()) * world;
             held.drawn = Some(Transform::from_matrix(Mat4::from(within)));
-            hand.now = holds;
-            aside = hand.kept;
+            hand.now = holds.moved(hand.to_come);
+            aside = free.to(hand.now);
             large = held.large * held.grown;
         } else {
             let pulls = hand.pulls.is_some();
@@ -1419,22 +1391,11 @@ fn feel(
             if hand.on != on {
                 hand.on = on;
             }
-            let to = found.map(|(figure, d, on)| {
-                let mut there = beside(&figure, eyes.unwrap_or(free.at), hand.side);
-                there.turn = free.turn.slerp(there.turn, TAKES_ON);
-                let there = free.to(there);
-                let share = if on {
-                    1.0
-                } else {
-                    LEANS * (1.0 - (d - REACH) / (LEANS_FROM - REACH)).clamp(0.0, 1.0)
-                };
-                Hold::default().share(there, share)
-            });
-            // On a handhold it is turned as the player turns their own.
-            let to = to.or(reaches.map(|r| Hold {
+            // It is the player's own over the figures; on a handhold it is there, and turned as they turn theirs.
+            let to = reaches.map(|r| Hold {
                 at: r.at - free.at,
                 ..default()
-            }));
+            });
             // Its grip closed about nothing, and not only tapped; or about the slate.
             let fist = hand.closed && !presses && hand.closing.is_some_and(|since| since > TAPPED);
             let fist = (fist || hand.full && !out) && !pulls;
@@ -1449,14 +1410,11 @@ fn feel(
                 points = true;
             }
             aside = hand.aside.share(to.unwrap_or_default(), part(COMES));
-            bent = match (found, on) {
-                _ if reaches.is_some() => match hand.takes {
-                    Some(_) => SHUT,
-                    None => ON,
-                },
-                (_, None) if fist || hand.closed && !points => SHUT,
-                (_, Some(_)) => ON,
-                (Some(_), None) => NEAR,
+            bent = match (reaches, found) {
+                (Some(_), _) if hand.takes.is_some() => SHUT,
+                (Some(_), _) => ON,
+                _ if on.is_none() && (fist || hand.closed && !points) => SHUT,
+                (None, Some(_)) => NEAR,
                 (None, None) => OPEN,
             };
             large = match &found {
@@ -2061,7 +2019,7 @@ mod tests {
     }
 
     #[test]
-    fn a_hand_is_drawn_to_the_nearest_figure_and_stays_on_it_until_it_is_well_away() {
+    fn a_hand_would_take_the_nearest_figure_and_goes_from_one_to_the_next_as_it_moves() {
         let mut world = World::new();
         let all = [
             figure(&mut world, 0.0, 0.03),
@@ -2071,21 +2029,24 @@ mod tests {
         let on = |x: f32, y: f32, was: Option<Entity>| {
             nearest(Vec3::new(x, y, 0.0), was, &all).map(|(f, _, on)| (f.entity, on))
         };
-        // Beside it, or over its head: on it. Neither has to be touched.
+        // Beside it, or over its head. Neither has to be touched.
         assert_eq!(on(-0.03, 0.02, None), Some((a, true)));
         assert_eq!(on(0.0, 0.09, None), Some((a, true)));
         assert_eq!(on(0.062, 0.03, None), Some((b, true)));
-        // Further off it only leans to it, and further still it is free.
+        // Further off it is only by it, and further still by none.
         assert_eq!(on(-0.07, 0.02, None), Some((a, false)));
         assert_eq!(on(-0.2, 0.02, None), None);
         assert_eq!(on(0.0, 0.3, None), None);
-        // The one it is on keeps it from where it would not have had it, and half way to the next.
-        assert_eq!(on(-0.06, 0.02, Some(a)), Some((a, true)));
-        assert_eq!(on(-0.08, 0.02, Some(a)), Some((a, false)));
-        assert_eq!(on(0.033, 0.02, None), Some((b, true)));
-        assert_eq!(on(0.033, 0.02, Some(a)), Some((a, true)));
-        // One clearly nearer has it.
-        assert_eq!(on(0.045, 0.02, Some(a)), Some((b, true)));
+        // The one it would take is that a little further off than it would have become it.
+        assert_eq!(on(-0.052, 0.02, None), Some((a, false)));
+        assert_eq!(on(-0.052, 0.02, Some(a)), Some((a, true)));
+        assert_eq!(on(-0.06, 0.02, Some(a)), Some((a, false)));
+        // Half way to the next it does not flicker, and a millimetre or two on it is the next.
+        for was in [a, b] {
+            assert_eq!(on(0.0305, 0.02, Some(was)), Some((was, true)));
+        }
+        assert_eq!(on(0.0325, 0.02, Some(a)), Some((b, true)));
+        assert_eq!(on(0.0275, 0.02, Some(b)), Some((a, true)));
         // One that is gone keeps nothing.
         let gone = world.spawn_empty().id();
         assert_eq!(on(-0.2, 0.02, Some(gone)), None);
@@ -2191,7 +2152,7 @@ mod tests {
     }
 
     #[test]
-    fn a_hand_on_a_figure_leaves_it_in_the_players_sight() {
+    fn a_hand_that_has_hold_of_a_figure_leaves_it_in_the_players_sight() {
         let mut world = World::new();
         let figure = figure(&mut world, 0.1, 0.04);
         for eyes in [
@@ -2367,8 +2328,14 @@ mod tests {
             "a hand on it does nothing"
         );
 
+        // Nor does it leave the player's own hand for it: a line round the figure says which it is.
+        assert!(table.is_marked());
+        let own = Vec3::new(0.12, 0.05, 0.01);
+        assert!(table.hand().now.at.distance(own) < 1e-4);
+
         table.close(true);
         assert!(table.hand().holds());
+        assert!(!table.is_marked());
         assert_eq!(table.felt, 1, "felt once");
         assert_eq!(table.turn().gestures, [Gesture::pos("a1")]);
         let drag = table.app.world().resource::<Drag>();
@@ -2380,8 +2347,14 @@ mod tests {
         );
         let picked = table.app.world().get::<Pickable>(table.figure);
         assert_eq!(picked, Some(&Pickable::IGNORE));
-        // It goes with the hand, as far as that does; for all others it is where it stands.
+        // The hand goes to it, and not it to the hand.
         let (before, stands) = (table.drawn(), Vec3::new(0.1, 0.0, 0.0));
+        assert!(before.distance(stands) < 1e-6, "{before}");
+        table.put(own);
+        assert!(table.drawn().distance(stands) < 1e-6, "{}", table.drawn());
+        let held_by = Vec3::new(0.1, 0.04 * ABOUT, 0.0);
+        assert!(table.hand().now.at.distance(held_by) < 1e-3);
+        // It goes with the hand, as far as that does; for all others it is where it stands.
         table.put(Vec3::new(0.32, 0.10, 0.06));
         let went = table.drawn() - before;
         assert!(went.distance(Vec3::new(0.2, 0.05, 0.05)) < 1e-4, "{went}");
@@ -2488,8 +2461,8 @@ mod tests {
             }
         }
 
-        fn aura(&self) -> Option<&Aura> {
-            self.app.world().get::<Aura>(self.figure)
+        fn is_marked(&self) -> bool {
+            self.app.world().get::<Marked>(self.figure).is_some()
         }
 
         fn moment(&self) -> Option<&str> {
@@ -2601,7 +2574,7 @@ mod tests {
         let mut table = Table::to_look_at();
         assert!(!table.app.world().resource::<Hands>().out);
         assert!(table.hand().out && table.hand().on == Some(table.figure));
-        assert!(table.aura().is_some(), "it glows a little in reach");
+        assert!(table.is_marked(), "there is a line round it in reach");
         table.close(true);
         assert!(table.hand().holds());
         assert_eq!(table.felt, 1);
@@ -2612,7 +2585,7 @@ mod tests {
         let before = table.drawn();
         table.put(Vec3::new(0.32, 0.10, 0.06));
         assert!(table.drawn().distance(before) > 0.15);
-        assert!(table.aura().is_none());
+        assert!(!table.is_marked());
         let stood = table.app.world().resource::<Stood>().0.unwrap();
         assert_eq!(stood.translation, Vec3::new(0.1, 0.0, 0.0));
         table.over(Some("a2"));
@@ -2692,7 +2665,7 @@ mod tests {
         assert_eq!(table.aims(), Aims::Ahead);
         assert_eq!(table.hand().is_at(), None);
         assert!(table.hand().shown > 0.9, "it is a hand all the same");
-        assert!(table.aura().is_none(), "nor does the figure glow still");
+        assert!(!table.is_marked(), "nor has the figure a line still");
         // Its grip closed there does nothing, nor as it then comes by a figure.
         table.close(true);
         table.put(Vec3::new(0.4, 0.06, 0.0));
@@ -2771,18 +2744,17 @@ mod tests {
     }
 
     #[test]
-    fn a_figure_pointed_at_from_afar_glows_and_has_a_line_to_it() {
+    fn a_figure_pointed_at_from_afar_has_a_line_round_it_and_a_strand_to_it() {
         for mut table in [Table::new(), Table::to_look_at()] {
             table.put(Vec3::new(0.6, 0.05, 0.0));
             assert!(table.hand().far.is_none() && table.hand().line.is_none());
-            let glows = |t: &Table| t.aura().map_or(0.0, |a| a.width);
-            let before = glows(&table);
+            assert!(!table.is_marked());
             table.felt = 0;
             table.aim_at_figure();
             assert_eq!(table.hand().far, Some(table.figure));
             assert!(!table.hand().is_busy() && table.hand().points);
             assert_eq!(table.felt, 1, "it is felt once");
-            assert!(glows(&table) > before);
+            assert!(table.is_marked());
             assert!(table.pointer().shown_otherwise, "and no bead there");
             let line = table.hand().line.unwrap();
             let [_, tip] = finger(table.hand());
@@ -2799,7 +2771,7 @@ mod tests {
             }
             assert!(table.hand().far.is_none() && table.hand().line.is_none());
             assert!(!table.pointer().shown_otherwise);
-            assert_eq!(glows(&table), before);
+            assert!(!table.is_marked());
         }
     }
 

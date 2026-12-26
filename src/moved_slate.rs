@@ -11,11 +11,11 @@
 //!   so it is large, and so is what is written on it.
 //! - **When**: from the first figure put down, once the server has said what that comes to, for as long as the
 //!   moves are being made; one taken back, it tells of the one before. A banner, which hangs over the far side
-//!   too, has the place to itself while it shows (`vr_panels.rs`).
+//!   too, has the place to itself while it shows (`vr_panels.rs`); and so have what a button does and the tokens of
+//!   a pile looked at, for a player who has those across the board and not over the buttons (`slab_tooltip.rs`,
+//!   `tokens_aloft.rs`).
 //!
-//! What a button does is told elsewhere, over the buttons (`slab_tooltip.rs`).
-//!
-//! [`stands`] and [`Laid`] have no Bevy systems in them.
+//! [`stands`], [`stands_so`], [`stands_at`] and [`Laid`] have no Bevy systems in them.
 
 use bevy::prelude::*;
 
@@ -31,10 +31,11 @@ use crate::net::WatchStatus;
 use crate::panel_art::{BONE, GOLD};
 use crate::play::Stage;
 use crate::ray_pointer::Panel;
-use crate::slab_tooltip::{Load, Writing, page};
+use crate::slab_tooltip::{ActionTips, Load, Showing, Writing, page};
 use crate::status_board::card::{PIECE, draw_piece};
 use crate::status_board::card_sheet::{Reader, Tile};
-use crate::stone_slate::{self, Coming, Eyes, Made, Making, Places, Shape, on_foot};
+use crate::stone_slate::{self, Coming, Eyes, Made, Making, Places, Shape, leaning};
+use crate::tallies::Aloft;
 
 /// The slate: a face 0.79 by 0.35 metres. A player sits a metre and more from it, twice as far as from the
 /// slate over the buttons, and its words are the larger for it.
@@ -85,6 +86,9 @@ fn add_systems(app: &mut App) {
         .init_resource::<BoardOutline>()
         .init_resource::<BannerShowing>()
         .init_resource::<Moved>()
+        .init_resource::<ActionTips>()
+        .init_resource::<Showing>()
+        .init_resource::<Aloft>()
         .add_message::<LetGoOf>()
         .add_systems(Startup, make)
         .add_systems(
@@ -95,14 +99,24 @@ fn add_systems(app: &mut App) {
 
 /// Where the slate stands beyond a board of this outline (x, z), for `eyes`; nowhere with no board.
 pub fn stands(outline: &[Vec2], eyes: Vec3) -> Option<Transform> {
+    stands_so(SHAPE, 1.0, outline, eyes)
+}
+
+/// The same for a slate of another shape, drawn `large` times its size.
+pub fn stands_so(shape: Shape, large: f32, outline: &[Vec2], eyes: Vec3) -> Option<Transform> {
+    Some(stands_at(shape.whole() * large, outline, eyes)?.with_scale(Vec3::splat(large)))
+}
+
+/// The same for anything of this size, in metres.
+pub fn stands_at(size: Vec2, outline: &[Vec2], eyes: Vec3) -> Option<Transform> {
     let far = outline.iter().map(|p| p.y).reduce(f32::min)?;
     let (left, right) = outline
         .iter()
         .fold((f32::MAX, f32::MIN), |(l, r), p| (l.min(p.x), r.max(p.x)));
     let foot = Vec3::new((left + right) / 2.0, OVER, far - BEYOND);
-    let mut at = on_foot(foot, SHAPE, eyes, 1.0);
+    let mut at = leaning(foot, size.y, eyes);
     // Turned to somebody at a side, its nearer end would be over the board: it stands further off for them.
-    let half = SHAPE.whole() / 2.0;
+    let half = size / 2.0;
     let near = [-half.x, half.x].map(|x| (at.rotation * Vec3::new(x, -half.y, 0.0)).z);
     let over = at.translation.z + near[0].max(near[1]) - foot.z;
     at.translation.z -= over.max(0.0);
@@ -403,9 +417,10 @@ fn write_foot<W: Bundle>(
 /// Stands the slate past the board, facing the eyes, and shows it or hides it.
 fn stand(
     slate: Option<Res<TheSlate>>,
-    (moved, banner, outline): (Res<Moved>, Res<BannerShowing>, Res<BoardOutline>),
-    eyes: Eyes,
-    time: Res<Time>,
+    (moved, outline): (Res<Moved>, Res<BoardOutline>),
+    (banner, tips): (Res<BannerShowing>, Res<ActionTips>),
+    (tip, aloft): (Res<Showing>, Res<Aloft>),
+    (eyes, time): (Eyes, Res<Time>),
     mut coming: Local<Coming>,
     mut places: Places,
 ) {
@@ -414,7 +429,9 @@ fn stand(
     };
     let passed = time.delta_secs();
     let wanted = (eyes.at()).and_then(|eyes| stands(&outline.0, eyes.translation));
-    *coming = coming.step(moved.on && !banner.0 && wanted.is_some(), passed);
+    let told = tip.is_seen() || aloft.asked.is_some();
+    let taken = banner.0 || *tips == ActionTips::Across && told;
+    *coming = coming.step(moved.on && !taken && wanted.is_some(), passed);
     places.put(slate.made, wanted, *coming, passed);
 }
 

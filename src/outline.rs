@@ -19,6 +19,10 @@
 //! drawn without one quits the client). A shell is hidden while its part is see-through (a
 //! ghost, a piece shown taken: `see_through`).
 //!
+//! **A piece may be marked out by a line for a while** ([`Marked`]: the figure a hand in a headset would take,
+//! `grasp.rs`): a second shell on each of its parts, which stands outside the piece's own line, and goes with
+//! the mark.
+//!
 //! The width is in the model's metres, so a piece drawn larger, or smaller in a crowd, has a line
 //! in proportion; the same in both eyes of a headset.
 
@@ -98,7 +102,7 @@ impl Plugin for OutlineSystems {
     fn build(&self, app: &mut App) {
         app.init_resource::<Outlines>().add_systems(
             PostUpdate,
-            (dress, see_through)
+            (dress, mark, unmark, see_through)
                 .chain()
                 .after(crate::rig::RigSystems)
                 .before(bevy::transform::TransformSystems::Propagate),
@@ -180,6 +184,35 @@ impl Outlines {
         }
     }
 
+    /// The shell of this mesh, or that it has none (`shell_of`), made where it is not yet; nothing while the mesh
+    /// is not loaded.
+    fn shell_for(
+        &mut self,
+        mesh: &Handle<Mesh>,
+        meshes: &mut Assets<Mesh>,
+    ) -> Option<Option<Handle<Mesh>>> {
+        if let Some(shell) = self.shells.get(&mesh.id()) {
+            return Some(shell.clone());
+        }
+        let made = shell_of(meshes.get(mesh)?).map(|shell| meshes.add(shell));
+        self.shells.insert(mesh.id(), made.clone());
+        Some(made)
+    }
+
+    /// The material a line is drawn in.
+    fn material(
+        &mut self,
+        look: OutlineLook,
+        materials: &mut Assets<OutlineMaterial>,
+    ) -> Handle<OutlineMaterial> {
+        if let Some((_, made)) = self.materials.iter().find(|(l, _)| *l == look) {
+            return made.clone();
+        }
+        let made = materials.add(OutlineMaterial::of(&look));
+        self.materials.push((look, made.clone()));
+        made
+    }
+
     /// The shell drawn for this mesh, once one is made.
     pub fn shell(&self, mesh: AssetId<Mesh>) -> Option<&Handle<Mesh>> {
         self.shells.get(&mesh)?.as_ref()
@@ -190,6 +223,17 @@ impl Outlines {
 /// showcase's), where `Outlines::register` would line every entity drawing the mesh.
 #[derive(Component, Debug, Clone, Copy, PartialEq)]
 pub struct Line(pub OutlineLook);
+
+/// A line round this entity's whole model, itself and its parts, for as long as it has this: so wide, in the
+/// model's metres, outside whatever line it has of its own.
+#[derive(Component, Debug, Clone, Copy, PartialEq)]
+pub struct Marked(pub OutlineLook);
+
+/// The shell a [`Marked`] one's line is drawn with, and a part that has one (or can have none).
+#[derive(Component)]
+struct Mark;
+#[derive(Component)]
+struct HasMark;
 
 /// The copy of a mesh a shell draws: its positions, and its normals averaged over every vertex at
 /// the same place (a hard edge's vertices are one per face, each with its face's normal: pushed
@@ -299,46 +343,115 @@ fn dress(
         if skinned.is_none() && rigs.as_ref().is_some_and(|r| r.is_skinned(mesh.id())) {
             continue;
         }
-        let shell = match outlines.shells.get(&mesh.id()) {
-            Some(shell) => shell.clone(),
-            None => {
-                // Not loaded yet: again next frame.
-                let Some(source) = meshes.get(&mesh.0) else {
-                    continue;
-                };
-                let made = shell_of(source).map(|shell| meshes.add(shell));
-                outlines.shells.insert(mesh.id(), made.clone());
-                made
-            }
-        };
-        let Some(shell) = shell else {
-            // No line round this part: never looked at again.
-            commands.entity(part).insert(Shelled);
+        // Not loaded yet: again next frame.
+        let Some(shell) = outlines.shell_for(&mesh.0, &mut meshes) else {
             continue;
         };
-        let material = match outlines.materials.iter().find(|(l, _)| *l == look) {
-            Some((_, m)) => m.clone(),
-            None => {
-                let made = materials.add(OutlineMaterial::of(&look));
-                outlines.materials.push((look, made.clone()));
-                made
-            }
-        };
-        let mut made = commands.spawn((
-            Name::new("Outline"),
-            Shell,
-            Mesh3d(shell),
-            MeshMaterial3d(material),
-            Transform::IDENTITY,
-            Visibility::Inherited,
-            NotShadowCaster,
-            Pickable::IGNORE,
-            ChildOf(part),
-        ));
-        if let Some(skinned) = skinned {
-            made.insert(skinned.clone());
-        }
+        // With no line round it, it is never looked at again.
         commands.entity(part).insert(Shelled);
+        let Some(shell) = shell else {
+            continue;
+        };
+        let material = outlines.material(look, &mut materials);
+        spawn_shell(&mut commands, part, shell, material, skinned);
+    }
+}
+
+/// Draws a shell round a part, with the part's skin where it has one.
+fn spawn_shell<'a>(
+    commands: &'a mut Commands,
+    part: Entity,
+    shell: Handle<Mesh>,
+    material: Handle<OutlineMaterial>,
+    skinned: Option<&SkinnedMesh>,
+) -> EntityCommands<'a> {
+    let mut made = commands.spawn((
+        Name::new("Outline"),
+        Shell,
+        Mesh3d(shell),
+        MeshMaterial3d(material),
+        Transform::IDENTITY,
+        Visibility::Inherited,
+        NotShadowCaster,
+        Pickable::IGNORE,
+        ChildOf(part),
+    ));
+    if let Some(skinned) = skinned {
+        made.insert(skinned.clone());
+    }
+    made
+}
+
+/// Gives each part of a [`Marked`] model its line, as `dress` does.
+#[expect(
+    clippy::type_complexity,
+    reason = "a Bevy system takes what it reads as parameters"
+)]
+fn mark(
+    mut commands: Commands,
+    (mut outlines, rigs): (ResMut<Outlines>, Option<Res<Rigs>>),
+    mut meshes: ResMut<Assets<Mesh>>,
+    materials: Option<ResMut<Assets<OutlineMaterial>>>,
+    marked: Query<(Entity, &Marked)>,
+    children: Query<&Children>,
+    // What is drawn in a look's material: no shell of ours, nor a glow's.
+    parts: Query<
+        (&Mesh3d, Option<&SkinnedMesh>),
+        (With<MeshMaterial3d<StandardMaterial>>, Without<HasMark>),
+    >,
+) {
+    let Some(mut materials) = materials else {
+        return;
+    };
+    for (root, Marked(look)) in &marked {
+        for part in std::iter::once(root).chain(children.iter_descendants(root)) {
+            let Ok((mesh, skinned)) = parts.get(part) else {
+                continue;
+            };
+            if skinned.is_none() && rigs.as_ref().is_some_and(|r| r.is_skinned(mesh.id())) {
+                continue;
+            }
+            let Some(shell) = outlines.shell_for(&mesh.0, &mut meshes) else {
+                continue;
+            };
+            commands.entity(part).insert(HasMark);
+            let Some(shell) = shell else {
+                continue;
+            };
+            let own = outlines.of.get(&mesh.id()).map_or(0.0, |own| own.width);
+            let look = OutlineLook {
+                width: look.width + own,
+                ..*look
+            };
+            let material = outlines.material(look, &mut materials);
+            spawn_shell(&mut commands, part, shell, material, skinned).insert(Mark);
+        }
+    }
+}
+
+/// Takes the line off every part of one that is [`Marked`] no more.
+fn unmark(
+    mut commands: Commands,
+    mut gone: RemovedComponents<Marked>,
+    marked: Query<(), With<Marked>>,
+    children: Query<&Children>,
+    marks: Query<(), With<Mark>>,
+    parts: Query<(), With<HasMark>>,
+) {
+    for root in gone.read() {
+        if marked.contains(root) {
+            continue;
+        }
+        for part in std::iter::once(root).chain(children.iter_descendants(root)) {
+            let Ok(mut part_commands) = commands.get_entity(part) else {
+                continue;
+            };
+            if marks.contains(part) {
+                part_commands.despawn();
+            } else if parts.contains(part) {
+                part_commands.remove::<HasMark>();
+            }
+        }
     }
 }
 
@@ -519,5 +632,39 @@ mod tests {
         assert!(under.contains(&(its_part, Visibility::Inherited)));
         assert!(under.contains(&(ghost, Visibility::Hidden)));
         assert!(!under.iter().any(|(e, _)| *e == bare));
+
+        // Marked out, each of its parts has another line round its own, until it is so no more; and so has one
+        // with none of its own.
+        let widths = |app: &mut App, of: Entity| -> Vec<f32> {
+            app.update();
+            let world = app.world_mut();
+            let mut shells = world.query::<(&ChildOf, &MeshMaterial3d<OutlineMaterial>)>();
+            let materials = world.resource::<Assets<OutlineMaterial>>();
+            let mut widths: Vec<f32> = (shells.iter(world))
+                .filter(|(parent, _)| parent.parent() == of)
+                .map(|(_, m)| materials.get(&m.0).unwrap().outline.width.x)
+                .collect();
+            widths.sort_by(f32::total_cmp);
+            widths
+        };
+        let light = OutlineLook {
+            width: 0.001,
+            color: [1.0, 1.0, 1.0],
+        };
+        for entity in [piece, bare] {
+            app.world_mut().entity_mut(entity).insert(Marked(light));
+        }
+        assert_eq!(widths(&mut app, piece), [0.0005, 0.0015]);
+        assert_eq!(widths(&mut app, its_part), [0.0005, 0.0015]);
+        assert_eq!(widths(&mut app, bare), [0.001]);
+        for entity in [piece, bare] {
+            app.world_mut().entity_mut(entity).remove::<Marked>();
+        }
+        assert_eq!(widths(&mut app, piece), [0.0005]);
+        assert_eq!(widths(&mut app, its_part), [0.0005]);
+        assert!(widths(&mut app, bare).is_empty());
+        // And again, as often as it is.
+        app.world_mut().entity_mut(piece).insert(Marked(light));
+        assert_eq!(widths(&mut app, piece), [0.0005, 0.0015]);
     }
 }

@@ -333,6 +333,24 @@ pub fn rim_image() -> Option<Image> {
 /// cuts, with its smaller levels (`textures::mip_chain`). None where the atlas is not there to
 /// read.
 pub fn cover_image(by: f32) -> Option<Image> {
+    drawn_cover(by, 1.0)
+}
+
+/// The same with crisp edges, for figures looked at from near: the atlas's own are soft, as the light in a
+/// cut is, and read as out of focus where nothing is cut.
+pub fn crisp_image(by: f32) -> Option<Image> {
+    drawn_cover(by, CRISP)
+}
+
+/// How much steeper than the atlas's a crisp glyph's edge is: about a pixel and a half of the atlas's wide.
+const CRISP: f32 = 4.0;
+
+/// A cover made so much steeper about its half, where a glyph's edge is.
+fn steeper(cover: u8, by: f32) -> u8 {
+    ((f32::from(cover) - 127.5) * by + 127.5).clamp(0.0, 255.0) as u8
+}
+
+fn drawn_cover(by: f32, steep: f32) -> Option<Image> {
     use bevy::asset::RenderAssetUsages;
     use bevy::image::{
         CompressedImageFormats, ImageFilterMode, ImageSampler, ImageSamplerDescriptor, ImageType,
@@ -365,7 +383,7 @@ pub fn cover_image(by: f32) -> Option<Image> {
     let reach = (by * width as f32 / COLUMNS as f32).round() as usize;
     let rgba: Vec<u8> = grown(&cover, width, height, reach)
         .into_iter()
-        .flat_map(|cover| [255, 255, 255, cover])
+        .flat_map(|cover| [255, 255, 255, steeper(cover, steep)])
         .collect();
     let (data, levels) = textures::mip_chain(&rgba, size.width, size.height, true);
     image.data = Some(data);
@@ -614,6 +632,25 @@ mod tests {
                 );
             }
         }
+        // For figures seen from near the same glyphs with a narrower edge, no larger and no smaller.
+        assert_eq!(
+            [0, 96, 128, 160, 255].map(|c| steeper(c, CRISP)),
+            [0, 1, 129, 255, 255]
+        );
+        assert_eq!([0, 96, 255].map(|c| steeper(c, 1.0)), [0, 96, 255]);
+        let [soft, crisp] = [cover_image(0.0), crisp_image(0.0)].map(|image| {
+            let data = image.unwrap().data.unwrap();
+            let cover: Vec<u8> = data[..w * h * 4]
+                .iter()
+                .skip(3)
+                .step_by(4)
+                .copied()
+                .collect();
+            let edge = cover.iter().filter(|c| (20..220).contains(*c)).count();
+            (cover.iter().filter(|c| **c > 127).count(), edge)
+        });
+        assert_eq!(soft.0, crisp.0);
+        assert!(crisp.1 * 2 < soft.1, "{crisp:?} {soft:?}");
         // Drawn flat, whatever light falls there, in the paint's hue at its lightest.
         let drawn = rim(Handle::default(), Color::linear_rgb(0.1, 0.4, 0.2), 1.0);
         assert!(drawn.unlit);

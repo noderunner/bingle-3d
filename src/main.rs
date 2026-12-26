@@ -175,6 +175,7 @@ mod test_room;
 mod textures;
 mod tints;
 mod toggles;
+mod tokens_aloft;
 mod toon;
 mod track;
 mod travel;
@@ -548,7 +549,7 @@ fn main() -> AppExit {
                     wheels::WheelsPlugin,
                     spread::SpreadPlugin,
                     action_tray::ActionTrayPlugin,
-                    tallies::TalliesPlugin,
+                    (tallies::TalliesPlugin, tokens_aloft::TokensAloftPlugin),
                     bag_tray::BagTrayPlugin,
                     slates::SlatesPlugin,
                     captives::CaptivesPlugin,

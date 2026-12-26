@@ -201,7 +201,7 @@ impl Plugin for BoardPlugin {
                         show_badges.run_if(
                             resource_changed::<WatchStatus>.or_eager(resource_changed::<Hovering>),
                         ),
-                        (show_spread, fill_dishes),
+                        (show_spread, fill_dishes, fill_coins),
                         show_tallies,
                         show_slates,
                         show_pools,
@@ -10627,6 +10627,73 @@ fn fill_dishes(
     }
 }
 
+/// Lays in each coin in the air (`tokens_aloft.rs`) the piece it is, one unit wide about its middle, and again
+/// when the board it was laid from is built anew; on its other side, the piece it lies as in its pile.
+fn fill_coins(
+    mut commands: Commands,
+    roots: Query<(Entity, &Kit), With<BoardRoot>>,
+    coins: Query<(Entity, &crate::tokens_aloft::Coin, Option<&LaidFrom>)>,
+) {
+    use crate::tokens_aloft::Filled;
+    let Ok((root, kit)) = roots.single() else {
+        return;
+    };
+    for (coin, of, from) in &coins {
+        if from == Some(&LaidFrom(root)) {
+            continue;
+        }
+        let Some(kind) = kit.pieces.get(&of.piece) else {
+            continue;
+        };
+        // With another at its back, its middle is between the two.
+        let back = (of.back.as_ref()).and_then(|id| Some((id, kit.pieces.get(id)?)));
+        let laid = |kind: &PieceKit| {
+            let by = 1.0 / (kind.high.x - kind.low.x).max(kind.high.z - kind.low.z);
+            let middle = if back.is_some() {
+                0.0
+            } else {
+                kind.height / 2.0
+            };
+            Transform::from_xyz(0.0, -(kind.foot + middle) * by, 0.0)
+                .with_scale(Vec3::splat(by * kind.size))
+        };
+        let front = laid(kind);
+        let over = Transform::from_rotation(Quat::from_rotation_x(PI));
+        let behind = back.map(|(id, kind)| (id, kind, over * laid(kind)));
+        let width = (kind.high.x - kind.low.x).max(kind.high.z - kind.low.z);
+        let filled = Filled {
+            lies: behind.as_ref().map_or(front, |b| b.2),
+            face: front.translation.y + (kind.foot + kind.rests) / width,
+        };
+        commands
+            .entity(coin)
+            .despawn_related::<Children>()
+            .insert((LaidFrom(root), filled));
+        // One of a seat's is in its paint, whatever its look gives it of its own.
+        let wears = |kind: &PieceKit| {
+            let seats = (!kind.worn.contains_key(&of.color))
+                .then(|| kit.materials.get(&of.color).cloned())
+                .flatten();
+            seats.unwrap_or_else(|| kit.wears(kind, &of.color))
+        };
+        for (id, kind, at) in [(&of.piece, kind, front)].into_iter().chain(behind) {
+            commands.spawn((
+                Name::new(format!("{id} in the air")),
+                Mesh3d(kind.mesh.clone()),
+                MeshMaterial3d(wears(kind)),
+                at,
+                OfKind(id.clone()),
+                // Its shadow would lie far below on the board, a blot over what is there.
+                NotShadowCaster,
+                // A click on it is on nothing behind it.
+                Pickable::default(),
+                SimplifiedMesh(kind.hit.clone()),
+                ChildOf(coin),
+            ));
+        }
+    }
+}
+
 /// The badges the view marks positions with, each drawn as the game's look says: a piece of
 /// the look, nobody's, standing first among the position's pieces where they stand side by
 /// side, or lying under them where they are a stack (`Kit::badges_stand`). The board's own,
@@ -11409,11 +11476,12 @@ fn dress_parts(
             Option<&Parts>,
             Option<&PieceAt>,
             Option<&OfKind>,
+            Has<NotShadowCaster>,
         ),
         (Changed<MeshMaterial3d<StandardMaterial>>, Without<OfRoom>),
     >,
 ) {
-    for (entity, mesh, material, pickable, dressed, at, of_kind) in &pieces {
+    for (entity, mesh, material, pickable, dressed, at, of_kind, shadeless) in &pieces {
         let Some(kit) = kits.of(entity) else {
             continue;
         };
@@ -11457,6 +11525,10 @@ fn dress_parts(
                         // Picked as the piece is: a click on it bubbles up to the piece.
                         if pickable {
                             child.insert(Pickable::default());
+                        }
+                        // And it throws no shadow where the piece throws none.
+                        if shadeless {
+                            child.insert(NotShadowCaster);
                         }
                         child.id()
                     })
@@ -21299,6 +21371,66 @@ tint = [0.7, 0.6, 0.4]
                 let now = LaidFrom(root(&mut app));
                 assert_eq!(app.world().get::<LaidFrom>(*dish), Some(&now));
             }
+        }
+
+        #[test]
+        fn a_coin_in_the_air_is_laid_as_wide_as_one_with_the_piece_it_lies_as_at_its_back() {
+            use crate::tokens_aloft::{Coin, Filled};
+            let mut app = app();
+            app.insert_resource(Appearances(vec![tallies_look()]));
+            app.world_mut().resource_mut::<WatchStatus>().table = Some(tallied(&[2, 1]));
+            let coin = |piece: &str, back: Option<&str>, color: &str| Coin {
+                piece: piece.into(),
+                back: back.map(String::from),
+                color: color.into(),
+                says: None,
+            };
+            let seat = tallied(&[]).info.seats[0].color.clone();
+            let coins = [
+                coin("coin-two", Some("coin"), ""),
+                coin("coin", None, &seat),
+            ];
+            let nodes = coins.map(|c| app.world_mut().spawn((c, Transform::default())).id());
+            for _ in 0..3 {
+                app.update();
+            }
+            let mut kits = app.world_mut().query::<&Kit>();
+            let kit = kits.single(app.world()).unwrap();
+            let kind = &kit.pieces["coin"];
+            let (low, high) = (kind.low / kind.size, kind.high / kind.size);
+            let paint = kit.materials[&seat].clone();
+            let mut found = app.world_mut().query::<(
+                &OfKind,
+                &Transform,
+                &ChildOf,
+                &MeshMaterial3d<StandardMaterial>,
+            )>();
+            let laid = |node: Entity| -> Vec<(String, Transform, Handle<StandardMaterial>)> {
+                (found.iter(app.world()))
+                    .filter(|(_, _, of, _)| of.parent() == node)
+                    .map(|(id, at, _, worn)| (id.0.clone(), *at, worn.0.clone()))
+                    .collect()
+            };
+            let [two, one] = nodes.map(laid);
+            assert_eq!((two.len(), one.len()), (2, 1));
+            // The one in a seat's paint, about the coin's middle.
+            assert_eq!(one[0].2, paint);
+            let (foot, top) = (one[0].1 * low, one[0].1 * high);
+            assert!((top.x - foot.x - 1.0).abs() < 1e-4, "{foot} {top}");
+            assert!((top.y + foot.y).abs() < 1e-4, "{foot} {top}");
+            // Two back to back: the face up over the middle, the other under it, its own face down.
+            for (id, at, _) in &two {
+                let up = if id == "coin-two" { 1.0 } else { -1.0 };
+                let (foot, top) = (*at * low, *at * high);
+                assert!(
+                    foot.y.abs() < 1e-4 && top.y * up > 0.01,
+                    "{id}: {foot} {top}"
+                );
+            }
+            let filled = *app.world().get::<Filled>(nodes[0]).unwrap();
+            let back = two.iter().find(|(id, ..)| id == "coin").unwrap();
+            assert_eq!(filled.lies, back.1);
+            assert!(filled.face > 0.0);
         }
 
         #[test]

@@ -304,8 +304,12 @@ pub fn dark(paint: Color) -> StandardMaterial {
 /// Where a slate of this shape is, drawn `large` times its size, that stands with its foot at `foot`, leaning
 /// back until its face is towards `eyes`.
 pub fn on_foot(foot: Vec3, shape: Shape, eyes: Vec3, large: f32) -> Transform {
-    let tall = shape.whole().y * large;
-    let mut at = Transform::from_translation(foot).with_scale(Vec3::splat(large));
+    leaning(foot, shape.whole().y * large, eyes).with_scale(Vec3::splat(large))
+}
+
+/// The same for anything `tall`, at its own size.
+pub fn leaning(foot: Vec3, tall: f32, eyes: Vec3) -> Transform {
+    let mut at = Transform::from_translation(foot);
     // Its middle is where its lean puts it, and its lean is from there: a few times is near enough.
     for _ in 0..4 {
         at.rotation = facing(eyes - at.translation);
