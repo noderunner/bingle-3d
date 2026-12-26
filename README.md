@@ -481,7 +481,10 @@ scrolls. Left and right on the Frame's D-pad turn the tabs too. A section over t
 asked now ("Choose an action."), and on another player's turn whose it is. To make the slate larger or
 smaller, point at the round grip on its upper right corner, hold the trigger and move your hand away from
 the slate's lower left corner or towards it; it stays that size the next time (`vr_slate_size` in
-`config.toml`). `--vr-slate` holds it up in the window, for the mouse.
+`config.toml`). To have both hands free, pull the trigger on the anchor on its upper left corner: the slate
+stays in the air just where it is, and another pull has it in your hand again. Put away and brought up again,
+it is where you left it, or in your hand if that is behind you or far off. What you can click on it lights up
+as you point at it, and you feel it. `--vr-slate` holds it up in the window, for the mouse.
 
 On the Steam Frame, the client asks SteamVR for the Frame's own controllers (Valve's
 `XR_VALVE_frame_controller_interaction`), so the right *Menu* button opens the escape menu and

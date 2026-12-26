@@ -203,6 +203,11 @@ impl RayPointer {
         self.on_panel.is_some()
     }
 
+    /// Where on a panel's image it points, in the interface's pixels.
+    pub fn pixel(&self) -> Option<Vec2> {
+        self.on_panel.as_ref().map(|at| at.position)
+    }
+
     /// The grip it points at.
     pub fn on_grip(&self) -> Option<Entity> {
         self.on_grip

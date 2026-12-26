@@ -14,19 +14,26 @@
 //!   wide as the slate and in the same stone: a headset has no plaque over an action panel.
 //! - **A grip on its upper right corner sizes it** (`hand_slate/grip.rs`): the other hand's beam takes hold of
 //!   it, and the slate, the section with it, grows out of the hand that holds it and shrinks back into it.
+//! - **An anchor on its upper left corner lets go of it** (`hand_slate/anchor.rs`): it floats where it is then,
+//!   until another press has it in the hand again.
+//! - **What a beam may click on it is lit and felt** as the beam comes onto it (`hand_slate/touch.rs`), as the
+//!   buttons on the board are.
 //! - The left hand's button brings it up and puts it away ([`HandSlate`]), as the headset's menu does, and
 //!   while it is up that hand's directional pad turns its tabs ([`TurnTab`]).
 //!
 //! `--vr-slate` holds it before the window's camera, for the mouse, to look at it there.
 
+mod anchor;
 mod grip;
 mod prompt;
+mod touch;
 
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 
+use self::anchor::{Anchor, Floats, Way};
 pub use self::grip::Kept;
-use self::grip::{GripTrim, SizeGrip, SlateSize};
+use self::grip::{Handle, HandleTrim, SizeGrip, SlateSize};
 use crate::action_panel::Now;
 use crate::camera::OrbitCamera;
 use crate::fonts::UiFonts;
@@ -133,6 +140,7 @@ impl Plugin for HandSlatePlugin {
             app.add_plugins(StoneSlatePlugin);
         }
         add_systems(app);
+        touch::add(app);
         if self.preview {
             app.add_plugins(RayPointerPlugin)
                 .insert_resource(Preview)
@@ -162,16 +170,21 @@ fn add_systems(app: &mut App) {
         .init_resource::<Now>()
         .init_resource::<Saying>()
         .init_resource::<SlateSize>()
+        .init_resource::<Floats>()
         .add_message::<TurnTab>()
         .add_message::<Pulse>()
         .add_message::<Cue>()
-        .add_systems(Startup, (grip::take_kept, (make, grip::make).chain()))
+        .add_systems(
+            Startup,
+            (grip::take_kept, (make, (grip::make, anchor::make)).chain()),
+        )
         .add_systems(
             Update,
             (
                 lay,
                 turn_tabs,
-                (grip::pull, grip::light, paint).chain(),
+                (grip::pull, anchor::press, grip::light, paint).chain(),
+                anchor::show_sign.after(anchor::press),
                 say.after(Say),
                 prompt::tell,
             ),
@@ -265,14 +278,14 @@ fn turn_tabs(
     }
 }
 
-/// The bands round the slate's face and the section's are in the paint of the player's seat, and so is the
-/// grip, but while it is lit.
+/// The bands round the slate's face and the section's are in the paint of the player's seat, and so are the
+/// handles on its corners, but while they are lit.
 fn paint(
     slate: Option<Res<TheSlate>>,
     now: Res<Now>,
-    grips: Query<&SizeGrip>,
-    mut trims: Query<&mut Trim, Without<GripTrim>>,
-    mut on_grip: Query<&mut Trim, With<GripTrim>>,
+    handles: Query<&Handle>,
+    mut trims: Query<&mut Trim, Without<HandleTrim>>,
+    mut on_handles: Query<(&mut Trim, &HandleTrim)>,
 ) {
     let Some(slate) = slate else {
         return;
@@ -285,17 +298,24 @@ fn paint(
         }
     }
     let rest = trims.get(slate.made.trim).map_or(BRONZE, |t| t.0);
-    for mut trim in &mut on_grip {
-        trim.set_if_neq(Trim(grip::paint(rest, &grips)));
+    for (mut trim, of) in &mut on_handles {
+        trim.set_if_neq(Trim(grip::paint(rest, of, &handles)));
     }
 }
 
-/// Says at the slate's foot what the card of words would beside the mouse, while a beam is on a panel.
+/// Says at the slate's foot what the card of words would beside the mouse, while a beam is on a panel, and
+/// what the anchor does, while one is on that.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a Bevy system takes what it reads as parameters"
+)]
 fn say(
     mut commands: Commands,
     slate: Option<Res<TheSlate>>,
     (saying, face): (Res<Saying>, Res<OnFace>),
     beams: Query<&RayPointer>,
+    floats: Res<Floats>,
+    anchors: Query<&Handle, (With<Anchor>, Without<SizeGrip>)>,
     fonts: Option<Res<UiFonts>>,
     mut said: Local<Option<crate::words_card::Words>>,
 ) {
@@ -303,7 +323,8 @@ fn say(
         return;
     };
     let on_panel = face.0.is_some() && beams.iter().any(RayPointer::on_panel);
-    let words = saying.0.as_ref().filter(|_| on_panel);
+    let anchor = anchor::words(floats.0, &anchors).filter(|_| face.0.is_some());
+    let words = anchor.as_ref().or(saying.0.as_ref().filter(|_| on_panel));
     if said.as_ref() == words {
         return;
     }
@@ -344,39 +365,73 @@ fn say(
     });
 }
 
-/// Puts the slate in the hand, and shows it or hides it.
+/// Where the slate was held, or where it floats.
+#[derive(Default)]
+struct Was {
+    place: Option<Transform>,
+    floated: bool,
+    /// On its way to the hand that has taken it again.
+    way: Option<Way>,
+}
+
+/// Puts the slate in the hand, or leaves it where it floats, and shows it or hides it.
 #[allow(clippy::too_many_arguments)]
 fn carry(
     slate: Option<Res<TheSlate>>,
     (open, face, hand): (Res<HandSlate>, Res<OnFace>, Res<LeftHand>),
-    size: Res<SlateSize>,
+    (size, mut floats): (Res<SlateSize>, ResMut<Floats>),
     eyes: stone_slate::Eyes,
     time: Res<Time>,
     mut up: ResMut<Up>,
     mut places: Query<&mut Transform, Without<OrbitCamera>>,
     mut cameras: Query<&mut Camera>,
     mut seen: Query<&mut Visibility>,
-    mut was: Local<Option<Transform>>,
+    mut was: Local<Was>,
 ) {
     let Some(slate) = slate else {
         return;
     };
     let wanted = open.open && face.0.is_some();
+    if wanted && !up.0.drawn() && floats.0 {
+        // Brought up again: where it was left, if the player would find it there.
+        let near = |place: Transform| {
+            eyes.at()
+                .is_none_or(|e| anchor::is_near(e, place.translation))
+        };
+        if !was.place.is_some_and(near) {
+            (floats.0, *was) = (false, Was::default());
+        }
+    }
     up.0 = up.0.step(wanted, time.delta_secs());
     let drawn = up.0.drawn();
-    if !drawn {
-        *was = None;
+    if !drawn && !floats.0 {
+        *was = Was::default();
     }
-    // A hand lost sight of leaves it where it was; with none at all it stands before the player.
-    let place = match hand.0 {
-        Some(hand) => Some(hand * held()),
-        None => (*was).or_else(|| {
+    if was.floated && !floats.0 {
+        was.way = was.place.map(Way::begun);
+    }
+    was.floated = floats.0;
+    // Let go of, it stays where it was, and a hand lost sight of leaves it there too; with neither hand nor
+    // such a place it stands before the player.
+    let place = match hand.0.filter(|_| !floats.0 || was.place.is_none()) {
+        Some(hand) => {
+            let place = hand * held();
+            match was.way {
+                Some(way) => {
+                    let (at, left) = way.step(place, time.delta_secs());
+                    was.way = left;
+                    Some(at)
+                }
+                None => Some(place),
+            }
+        }
+        None => was.place.or_else(|| {
             let middle = eyes.at().map(place_in_front)?;
             Some(middle * Transform::from_translation(held_corner() * size.0))
         }),
     };
     if let (true, Some(place), Ok(mut at)) = (drawn, place, places.get_mut(slate.made.node)) {
-        *was = Some(place);
+        was.place = Some(place);
         *at = stands(place, size.0).with_scale(Vec3::splat(up.0.size() * size.0));
     }
     for made in [slate.made, slate.over] {
@@ -406,7 +461,7 @@ fn point_with_mouse(
     windows: Query<&Window, With<PrimaryWindow>>,
     cameras: Query<(&Camera, &GlobalTransform), With<OrbitCamera>>,
     panels: Query<(&Panel, &GlobalTransform)>,
-    grips: Query<(&Grip, &GlobalTransform), With<SizeGrip>>,
+    handles: Query<(&Grip, &GlobalTransform), With<Handle>>,
     buttons: Res<ButtonInput<MouseButton>>,
     mut beams: Query<(&mut Transform, &mut RayPointer), With<MouseBeam>>,
 ) {
@@ -419,16 +474,16 @@ fn point_with_mouse(
         .and_then(Window::cursor_position)
         .zip(cameras.iter().next())
         .and_then(|(cursor, (camera, place))| camera.viewport_to_world(place, cursor).ok());
-    // One that holds the grip goes on past the slate.
+    // One that holds a handle goes on past the slate.
     let holds = beam.holding().is_some();
     let on = ray.filter(|ray| {
         let on_face = panels
             .get(slate.made.hung.quad)
             .is_ok_and(|(panel, place)| panel_hit(*ray, place, panel.size, panel.pixels).is_some());
-        let on_grip = grips
+        let on_handle = handles
             .iter()
             .any(|(grip, place)| panel_hit(*ray, place, grip.size, UVec2::ONE).is_some());
-        holds || on_face || on_grip
+        holds || on_face || on_handle
     });
     if beam.tracked != on.is_some() {
         beam.tracked = on.is_some();
@@ -621,9 +676,11 @@ mod tests {
             .unwrap();
         let trim = |app: &mut App| {
             app.world_mut()
-                .query_filtered::<&Trim, With<GripTrim>>()
-                .single(app.world())
+                .query::<(&Trim, &HandleTrim)>()
+                .iter(app.world())
+                .find(|(_, of)| of.0 == grip)
                 .unwrap()
+                .0
                 .0
         };
         let rest = trim(&mut app);
@@ -664,6 +721,105 @@ mod tests {
             Ok(crate::net::Request::RememberSlateSize(kept)) if (kept - 0.8).abs() < 1e-3
         ));
         assert_eq!(trim(&mut app), rest);
+    }
+
+    /// An app with the slate up in the hand, and the other hand's pointer, on the anchor.
+    fn with_anchor() -> (App, Entity, Entity) {
+        let mut app = app();
+        app.init_resource::<bevy::picking::pointer::PointerMap>()
+            .add_plugins(bevy::transform::TransformPlugin)
+            .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+                std::time::Duration::from_millis(20),
+            ))
+            .insert_resource(HandSlate { open: true })
+            .insert_resource(LeftHand(Some(hand())));
+        let right = app.world_mut().spawn(RayPointer::bundle(1)).id();
+        steps(&mut app, 20);
+        let anchor = app
+            .world_mut()
+            .query_filtered::<Entity, With<Anchor>>()
+            .single(app.world())
+            .unwrap();
+        (app, right, anchor)
+    }
+
+    fn steps(app: &mut App, count: usize) {
+        for _ in 0..count {
+            app.update();
+        }
+    }
+
+    fn slate_at(app: &App) -> Vec3 {
+        let made = app.world().resource::<TheSlate>().made;
+        app.world().get::<Transform>(made.node).unwrap().translation
+    }
+
+    /// A pull of that pointer's trigger on the anchor, let go of again.
+    fn press_anchor(app: &mut App, by: Entity, anchor: Entity) {
+        app.world_mut()
+            .get_mut::<RayPointer>(by)
+            .unwrap()
+            .hold_for_test(anchor, 0.5);
+        steps(app, 3);
+        *app.world_mut().get_mut::<RayPointer>(by).unwrap() = RayPointer::default();
+        app.update();
+    }
+
+    #[test]
+    fn let_go_of_by_its_anchor_it_floats_where_it_is_until_it_is_taken_again() {
+        let (mut app, right, anchor) = with_anchor();
+        let signs = |app: &mut App| -> Vec<Visibility> {
+            let mut signs = app
+                .world_mut()
+                .query::<(&anchor::Sign, &Visibility)>()
+                .iter(app.world())
+                .map(|(sign, seen)| (*sign == anchor::Sign::FREE, *seen))
+                .collect::<Vec<_>>();
+            signs.sort_by_key(|(free, _)| *free);
+            signs.into_iter().map(|(_, seen)| seen).collect()
+        };
+        assert_eq!(signs(&mut app), [Visibility::Inherited, Visibility::Hidden]);
+        let before = slate_at(&app);
+        press_anchor(&mut app, right, anchor);
+        assert!(app.world().resource::<Floats>().0, "once for one pull");
+        assert_eq!(signs(&mut app), [Visibility::Hidden, Visibility::Inherited]);
+        // The hand goes elsewhere: it does not.
+        let moved = hand().with_translation(Vec3::new(0.1, 0.2, 0.4));
+        app.insert_resource(LeftHand(Some(moved)));
+        steps(&mut app, 5);
+        assert!(slate_at(&app).distance(before) < 1e-5);
+        // Put away and brought up again, it is there still.
+        app.insert_resource(HandSlate { open: false });
+        steps(&mut app, 20);
+        app.insert_resource(HandSlate { open: true });
+        steps(&mut app, 20);
+        assert!(slate_at(&app).distance(before) < 1e-5);
+        // Taken again it comes to the hand, in a moment.
+        press_anchor(&mut app, right, anchor);
+        assert!(!app.world().resource::<Floats>().0);
+        let there = stands(moved * held(), 1.0).translation;
+        let off = slate_at(&app).distance(there);
+        assert!(off > 0.01 && off < before.distance(there), "{off}");
+        steps(&mut app, 20);
+        assert!(slate_at(&app).distance(there) < 1e-5);
+    }
+
+    #[test]
+    fn left_out_of_sight_it_is_in_the_hand_when_it_is_brought_up_again() {
+        let (mut app, right, anchor) = with_anchor();
+        press_anchor(&mut app, right, anchor);
+        app.insert_resource(HandSlate { open: false });
+        steps(&mut app, 20);
+        // The player has turned round.
+        let away = Transform::from_xyz(0.0, 0.45, 0.75).looking_to(Vec3::Z, Vec3::Y);
+        let moved = hand().with_translation(Vec3::new(0.0, 0.2, 1.2));
+        app.insert_resource(HudHead(Some(away)))
+            .insert_resource(LeftHand(Some(moved)))
+            .insert_resource(HandSlate { open: true });
+        steps(&mut app, 20);
+        assert!(!app.world().resource::<Floats>().0);
+        let there = stands(moved * held(), 1.0).translation;
+        assert!(slate_at(&app).distance(there) < 1e-5);
     }
 
     #[test]
