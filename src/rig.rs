@@ -72,9 +72,11 @@ pub const BREACHES: &str = "breaches";
 /// out of the ground as it comes onto the board (`breach::Act::Springs`).
 pub const SURFACES: &str = "surfaces";
 pub const SPRINGS: &str = "springs";
-pub const OWN_MOMENTS: [&str; 14] = [
+/// A piece in a player's hand, in a headset, to be moved (`grasp.rs`): round and round, for as long as it is held.
+pub const HELD: &str = "held";
+pub const OWN_MOMENTS: [&str; 15] = [
     STANDS, ARRIVES, MOVES, TAKEN, TURNS, RISES, CALLS, OFFERS, OFFERED, FIGHTS, DIVES, BREACHES,
-    SURFACES, SPRINGS,
+    SURFACES, SPRINGS, HELD,
 ];
 
 /// How long a piece takes to go from one clip to the next (#176): into a moment, from one into

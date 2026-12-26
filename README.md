@@ -473,6 +473,11 @@ the grip to put it down; anywhere else, it goes back where it stood. The trigger
 board says what you moved, from where to where, and what your moves have cost so far. `--vr-hand` makes the
 mouse such a hand in the window.
 
+While the game asks you for nothing on the board (another player's turn, or yours before you choose an
+action), you may pick up any figure to look at it. Your controllers are beams then, and one becomes a hand as
+you bring it to a figure. Close the grip, turn the figure about and look; open the grip anywhere, and it goes
+back where it stood.
+
 In a game with a status board, the Frame's left bumper (an Index's left trackpad, pressed; *Slate in the
 hand* in the menu on any controller) brings up a slate in your left hand with that board on it, and puts
 it away: the round, the phase and the scores, the seats, the chat and the history. Point at it with the

@@ -2019,7 +2019,7 @@ arrives, moves, is taken and acts (look format 11). Nothing here knows any game.
 
 - **The key** (`appearance::PieceLook::clips`): a moment to the name of one of the model's
   animations. The client's own moments are `stands`, `arrives`, `moves` and `taken` (and,
-  later, `turns`, `rises`, `calls`, `offers`, `offered` and `fights`); **any
+  later, `turns`, `rises`, `calls`, `offers`, `offered`, `fights` and `held`); **any
   other is the id of an action of the game** (`devour`, `submerge`), played once when a move
   does it, so a faction's ability needs nothing new of the server: the `move` event's `action`,
   `piece`, `color`, `from` and `to` (`api::Played`, kept as `Table::played`). The look's
@@ -4279,6 +4279,12 @@ Steps:
    so that over most of the board it is where the player's hand is. How that feels is again only reckoned.
    The slate past the board told of the last figure alone, under a heading: it is a list now, a line for all of
    one kind that went the same way, each short enough to be read in one look.
+   **Any figure may be picked up to be looked at** while the board waits for nothing (2026-12-25): on another
+   seat's turn, and on the player's until they choose an action. A controller is a beam then, which the buttons
+   and the panels need, and a hand only near a figure. It is no drag: nothing is asked of the turn, no area is
+   lit, and the figure goes back wherever the grip opens. Both grips closed at once are the map's still, though
+   one of them met a figure. **A figure in the hand to be moved may have a moment of its own** (a piece's
+   `clips`, `held`, look format 90), looped for as long as it is held: one that would rather be put down.
 11. Sitting at the seat played; comfort and settings; the window showing what the headset sees.
 12. Hand tracking: the hands of step 10 following the player's own fingers.
 

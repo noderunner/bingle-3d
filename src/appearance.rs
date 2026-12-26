@@ -443,7 +443,9 @@ use crate::net::api::SeatDef;
 ///   client that reads only 87 would refuse the keys.
 /// - 89: `[board.other]`, and how high a picture board's links rise (`[board.areas.links] highest`)
 ///   (2026-12-25): a client that reads only 88 would refuse the keys.
-pub const FORMAT: u32 = 89;
+/// - 90: the moment `held` of a piece's `clips` (2026-12-25): a client that reads only 89 would take it for an
+///   action the game does not have.
+pub const FORMAT: u32 = 90;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;

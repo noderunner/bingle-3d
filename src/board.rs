@@ -8357,42 +8357,54 @@ fn show_picks(
     }
 }
 
-/// Marks each piece a click on would pick up, to be put somewhere by the next (`picks::lifts`), for the hands
-/// of a headset to take hold of (`grasp.rs`), and takes the mark off one that no longer is. After
-/// `show_picks`, which says what a click on each makes.
+/// Marks each piece the hands of a headset may take hold of (`grasp.rs`), and takes the mark off one they no longer
+/// may: each a click on would pick up, to be put somewhere by the next (`picks::lifts`); or, while the board waits
+/// for nothing and nothing plays on it, every one, to be looked at (`grasp::looks_free`). After `show_picks`, which
+/// says what a click on each makes.
+#[expect(
+    clippy::type_complexity,
+    reason = "a Bevy system takes what it reads as parameters"
+)]
 fn offer_to_hands(
     mut commands: Commands,
     watch: Res<WatchStatus>,
+    moment: Option<Res<crate::moment::Moment>>,
     roots: Query<&Kit, With<BoardRoot>>,
     pieces: Query<(Entity, &PieceAt, Option<&Picked>, Option<&Graspable>)>,
+    settled: Query<(), (With<Rest>, Without<Ghost>, Without<Dropping>)>,
 ) {
     let (Ok(kit), turn) = (roots.single(), watch.turn.as_ref()) else {
         return;
     };
+    let picked = pieces.iter().any(|(_, _, picked, ..)| picked.is_some());
+    let still = !moment.is_some_and(|m| m.plays || m.staged);
+    let looks = crate::grasp::looks_free(turn, picked).map(|free| free && still);
     for (entity, at, picked, was) in &pieces {
         let gestures = picked
             .filter(|p| p.1 == Glow::Moves)
             .and_then(|p| p.0.as_ref())
             .filter(|gestures| turn.is_some_and(|t| crate::picks::lifts(t, gestures)));
-        match gestures {
-            Some(gestures) => {
-                // On the model, whose size the piece's own place has in it.
-                let kind = kit.piece(&at.piece.piece);
-                let foot = -kind.foot / kind.size;
-                let now = Graspable {
+        let looked_at = was.is_some_and(|w| w.gestures.is_none());
+        if gestures.is_some() || looks.unwrap_or(looked_at) && settled.contains(entity) {
+            // On the model, whose size the piece's own place has in it.
+            let kind = kit.piece(&at.piece.piece);
+            let foot = -kind.foot / kind.size;
+            let top = foot + kind.height / kind.size;
+            let same = |w: &Graspable| {
+                w.cell == at.cell
+                    && w.gestures.as_ref() == gestures
+                    && (w.foot, w.top) == (foot, top)
+            };
+            if !was.is_some_and(same) {
+                commands.entity(entity).insert(Graspable {
                     cell: at.cell.clone(),
-                    gestures: gestures.clone(),
+                    gestures: gestures.cloned(),
                     foot,
-                    top: foot + kind.height / kind.size,
-                };
-                if was != Some(&now) {
-                    commands.entity(entity).insert(now);
-                }
+                    top,
+                });
             }
-            None if was.is_some() => {
-                commands.entity(entity).remove::<Graspable>();
-            }
-            None => {}
+        } else if was.is_some() {
+            commands.entity(entity).remove::<Graspable>();
         }
     }
 }
@@ -12727,6 +12739,49 @@ mod tests {
             let mut app = app();
             app.insert_resource(Appearances::built_in());
             app
+        }
+
+        /// While the board waits for nothing, a headset's hands may take hold of any piece on it, to look at it.
+        #[test]
+        fn every_piece_that_stands_is_offered_to_the_hands_to_look_at_until_something_plays() {
+            use crate::grasp::{Graspable, Hands};
+            use crate::moment::Moment;
+            let mut app = app();
+            app.world_mut().resource_mut::<WatchStatus>().table = Some(table());
+            app.world_mut()
+                .resource_mut::<WatchStatus>()
+                .table
+                .as_mut()
+                .unwrap()
+                .state = state(1, &["a1", "b1"]);
+            let offered = |app: &mut App| -> Vec<bool> {
+                app.update();
+                app.update();
+                let mut q = app
+                    .world_mut()
+                    .query_filtered::<Option<&Graspable>, With<PieceAt>>();
+                q.iter(app.world())
+                    .map(|g| g.is_some_and(|g| g.gestures.is_none()))
+                    .collect()
+            };
+            assert_eq!(offered(&mut app), [false, false], "there are no hands");
+            app.init_resource::<Hands>();
+            assert_eq!(offered(&mut app), [true, true]);
+            for busy in [
+                Moment {
+                    plays: true,
+                    ..default()
+                },
+                Moment {
+                    staged: true,
+                    ..default()
+                },
+            ] {
+                app.insert_resource(busy);
+                assert_eq!(offered(&mut app), [false, false], "{busy:?}");
+                app.insert_resource(Moment::default());
+                assert_eq!(offered(&mut app), [true, true]);
+            }
         }
 
         /// A click on `entity` (a press and a release on it), as `play::on_click` takes it.

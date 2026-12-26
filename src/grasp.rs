@@ -25,10 +25,20 @@
 //! - **The grip opened puts it down**, as letting go of any drag does: where it may go it goes, from where it was
 //!   held ([`Released`]), and anywhere else it is back where it stood.
 //!
+//! - **While the board waits for nothing any figure may be picked up to be looked at**: on another seat's turn,
+//!   and on the player's own until an action is chosen ([`looks_free`]). A controller stays a beam then, for the
+//!   buttons and the panels, and is a hand only near a figure ([`comes_near`]). The figure goes with the hand as
+//!   one that is moved does, but it is no drag and makes no gesture: nothing on the board is lit for it, and
+//!   wherever the grip opens it goes back to where it stands. It is put back too once the board does wait for
+//!   something ([`Hands::looks`]), and where the other grip closes on nothing just after: that is the map taken
+//!   hold of with both (`map_zoom.rs`).
+//! - **A figure in the hand to be moved has a moment of its own** (`rig::HELD`), which its look may give it.
+//!
 //! What was moved is told on a slate past the board's far edge (`moved_slate.rs`). `--vr-hand` has one hand in
 //! the window, for the mouse, to look at it there: it is where the mouse points, and the left button is its grip.
 //!
-//! [`stretched`], [`nearest`], [`beside`], [`large_near`], [`grown`] and [`Hold`] have no Bevy systems in them.
+//! [`stretched`], [`nearest`], [`beside`], [`large_near`], [`grown`], [`comes_near`], [`looks_free`] and [`Hold`]
+//! have no Bevy systems in them.
 
 mod skeleton;
 pub mod told;
@@ -52,13 +62,15 @@ use crate::board::{BoardRoot, Footing, Heights, Laid, PieceAt};
 use crate::camera::{OrbitCamera, PointerOverUi};
 use crate::drag::{Drag, Dragging, LetGoOf, Opened, Press};
 use crate::escape_menu::{self, EscapeMenu};
+use crate::graphics::Graphics;
 use crate::highlight::Outline;
 use crate::map_zoom::{Cut, MapDrawn, MapZoom};
 use crate::net::api::{Gesture, PieceOnBoard};
 use crate::net::{Net, WatchStatus};
 use crate::panel_art::made_light;
-use crate::play::{self, Hovering, LineAim, Outcome, PieceAim, SideAim, Spot, Stage};
+use crate::play::{self, Hovering, LineAim, Outcome, PieceAim, SideAim, Spot, Stage, Turn};
 use crate::ray_pointer::{Aims, Pulse, RayPointer, RayPointerPlugin};
+use crate::rig;
 use crate::stone_slate::Eyes;
 
 pub use skeleton::Side;
@@ -102,6 +114,9 @@ const KEEP: f32 = 0.07;
 const NEARER: f32 = 0.7;
 const LEANS_FROM: f32 = 0.095;
 const LEANS: f32 = 0.35;
+/// From how far off a figure a controller is a hand to look at one with, and how far it is a beam again.
+const LOOKS_FROM: f32 = 0.08;
+const LOOKS_TO: f32 = 0.11;
 /// From how far off it gets smaller.
 const SHRINKS_FROM: f32 = 0.115;
 /// What is over a figure's head is near it still, and a height counts for less than the way across: a hand
@@ -136,6 +151,8 @@ const SHUT: f32 = 1.0;
 
 /// How long after its grip closed a hand that comes onto a figure still takes hold of it, in seconds.
 const JUST_CLOSED: f32 = 0.2;
+/// How soon after one grip closed on a figure to be looked at the other closed on none has both be the map's.
+const BOTH: f32 = 0.35;
 /// How far over the ground a figure is kept in the hand, in metres, and from how high over it what is under it
 /// is looked for.
 const CLEAR: f32 = 0.004;
@@ -148,6 +165,9 @@ const LINGERS: f32 = 0.35;
 /// How much brighter the figure the hand is on glows, and how much wider.
 const BRIGHTER: f32 = 1.9;
 const WIDER: f32 = 1.5;
+/// What one that glows in nothing does in a hand's reach, to be looked at (linear), and how wide, for its height.
+const PALE: Vec4 = Vec4::new(0.72, 0.8, 1.0, 1.0);
+const PALE_WIDE: f32 = 0.05;
 
 /// How fast the light comes over the ground, and goes.
 const LIGHTS: f32 = 3.2;
@@ -163,29 +183,57 @@ pub struct GraspPlugin {
 /// Whether the hands are out, in place of the beams.
 #[derive(Resource, Debug, Default, Clone, Copy, PartialEq)]
 pub struct Hands {
+    /// To move figures: all of them, wherever they are.
     out: bool,
     /// How long there has been nothing to take hold of.
     idle: f32,
-    /// One of them is the mouse's.
+    /// Figures may be looked at: one near a figure is out.
+    looks: bool,
+    /// How long they may not have been.
+    waits: f32,
+    /// One of them is the mouse's, and that one is out.
     mouse: bool,
+    mouse_out: bool,
     paint: LinearRgba,
 }
 
 impl Hands {
     /// Whether the mouse is a hand now, and nothing else on the board.
     pub fn has_mouse(&self) -> bool {
-        self.mouse && self.out
+        self.mouse && (self.out || self.mouse_out)
     }
 }
 
-/// A figure that may be picked up to be put somewhere, as the board says: where it stands, the gestures a click
-/// on it makes, and where on its model its foot and its top are.
+/// A figure that may be picked up, as the board says: where it stands, the gestures a click on it makes where it
+/// is picked up to be put somewhere (none, where it is only looked at), and where on its model its foot and its
+/// top are.
 #[derive(Component, Debug, Clone, PartialEq)]
 pub struct Graspable {
     pub cell: String,
-    pub gestures: Vec<Gesture>,
+    pub gestures: Option<Vec<Gesture>>,
     pub foot: f32,
     pub top: f32,
+}
+
+/// Whether figures may be picked up to be looked at, as far as the turn goes (`picked`: a click on some piece
+/// chooses it now): while the board waits for nothing. Nothing is said while the server is asked: it is as it
+/// was.
+pub fn looks_free(turn: Option<&Turn>, picked: bool) -> Option<bool> {
+    let Some(turn) = turn else {
+        return Some(true);
+    };
+    match turn.stage {
+        Stage::Asking => None,
+        Stage::Choosing => Some(!picked && turn.untouched() && !turn.asks_for_a_position()),
+        Stage::Ready | Stage::Sending | Stage::Failed => Some(false),
+    }
+}
+
+/// Whether a controller whose hand would be at `at` is one, to look at a figure with: near one, and for a little
+/// longer once it is (`out`).
+pub fn comes_near(at: Vec3, out: bool, figures: &[Figure]) -> bool {
+    let most = if out { LOOKS_TO } else { LOOKS_FROM };
+    figures.iter().any(|f| off(at, f) <= most)
 }
 
 /// Where a hand is: the place between its tips, and how it is turned.
@@ -377,6 +425,10 @@ pub struct GraspHand {
     pub grip: Transform,
     /// How long ago that was, until something is taken hold of or it opens.
     closing: Option<f32>,
+    /// Whether it is a hand now, and no beam.
+    out: bool,
+    /// It may not be one but to move a figure: it has something else in it.
+    pub full: bool,
     /// The figure it is on, and the one it holds.
     on: Option<Entity>,
     holds: Option<Entity>,
@@ -397,6 +449,8 @@ impl GraspHand {
             closed: false,
             grip: usual_grip(side),
             closing: None,
+            out: false,
+            full: false,
             on: None,
             holds: None,
             aside: Hold::default(),
@@ -411,6 +465,12 @@ impl GraspHand {
     /// Whether it is on a figure or holds one, and its grip is that one's and nobody else's.
     pub fn is_busy(&self) -> bool {
         self.on.is_some() || self.holds.is_some()
+    }
+
+    /// Closed for so long, with nothing in it, that it takes hold of nothing until it is opened: it does
+    /// something else.
+    fn is_spent(&self) -> bool {
+        self.closed && self.holds.is_none() && self.closing.is_some_and(|since| since > JUST_CLOSED)
     }
 
     /// Whether it holds a figure.
@@ -430,6 +490,10 @@ impl GraspHand {
 #[derive(Component, Debug)]
 pub struct InHand {
     hand: Entity,
+    /// Only to be looked at.
+    looks: bool,
+    /// How long it has been in it.
+    since: f32,
     lies: Option<Affine3A>,
     /// Its foot under its middle, on its model.
     foot: f32,
@@ -450,9 +514,9 @@ pub struct Released {
     pub from: Transform,
 }
 
-/// What a figure glowed in before a hand came on it.
+/// What a figure glowed in before a hand came on it, if in anything.
 #[derive(Component, Debug, Clone, Copy, PartialEq)]
-struct Reached(Aura);
+struct Reached(Option<Aura>);
 
 impl Plugin for GraspPlugin {
     fn build(&self, app: &mut App) {
@@ -528,17 +592,23 @@ fn add_systems(app: &mut App) {
 }
 
 /// The hands come out while there is a figure to take hold of, or one is held, and stay a moment longer: from
-/// one figure put down to the next the server is asked.
+/// one figure put down to the next the server is asked. And they may look at the figures while there are some for
+/// that, and are none to move.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a Bevy system takes what it reads as parameters"
+)]
 fn come_out(
     mut hands: ResMut<Hands>,
     (watch, appearances): (Res<WatchStatus>, Option<Res<Appearances>>),
     menu: Option<Res<EscapeMenu>>,
-    figures: Query<(), With<Graspable>>,
-    all: Query<&GraspHand>,
+    figures: Query<&Graspable>,
+    held: Query<&InHand>,
+    all: Query<(&GraspHand, Has<MouseHand>)>,
     time: Res<Time>,
     mut hovering: ResMut<Hovering>,
 ) {
-    let some = !figures.is_empty() || all.iter().any(|h| h.holds.is_some());
+    let some = figures.iter().any(|f| f.gestures.is_some()) || held.iter().any(|h| !h.looks);
     let asking = (watch.turn.as_ref()).is_some_and(|t| t.stage == Stage::Asking);
     let mut next = *hands;
     next.idle = match some {
@@ -547,14 +617,24 @@ fn come_out(
         false if asking => (hands.idle + time.delta_secs()).min(LINGERS * 0.9),
         false => hands.idle + time.delta_secs(),
     };
-    next.out = escape_menu::closed(menu.as_deref()) && (some || hands.out && next.idle < LINGERS);
+    let closed = escape_menu::closed(menu.as_deref());
+    next.out = closed && (some || hands.out && next.idle < LINGERS);
+    let to_look_at = figures.iter().any(|f| f.gestures.is_none());
+    // The board lays its figures again as a move is shown: for a moment there may be none.
+    next.waits = if to_look_at {
+        0.0
+    } else {
+        hands.waits + time.delta_secs()
+    };
+    next.looks = closed && !next.out && (to_look_at || hands.looks && next.waits < LINGERS);
+    next.mouse_out = next.looks && all.iter().any(|(hand, mouse)| mouse && hand.out);
     if watch.is_changed()
         && let (Some(table), Some(appearances)) = (&watch.table, appearances)
         && let Some(seat) = table.yours()
     {
         next.paint = made_light(appearances.seat_paint(&table.info.id, &seat.color, seat.seat));
     }
-    if next.out && !hands.out && hands.mouse {
+    if next.has_mouse() && !hands.has_mouse() {
         // What the mouse was over is not what the hand is over.
         hovering.0 = None;
     }
@@ -576,13 +656,15 @@ fn grip(
     mut drag: ResMut<Drag>,
     mut all: Query<(Entity, &PointerId, &RayPointer, &mut GraspHand)>,
     figures: Query<(&Graspable, Option<&Children>)>,
+    looked_at: Query<&InHand>,
     pickables: Query<(), With<Pickable>>,
+    graphics: Option<Res<Graphics>>,
     (mut opened, mut pulses): (MessageWriter<Opened>, MessageWriter<Pulse>),
 ) {
     for (entity, id, pointer, mut hand) in &mut all {
         let closed = hand.closed && pointer.tracked;
-        if hand.holds.is_some() {
-            if !closed {
+        if let Some(held) = hand.holds {
+            if !closed && !looked_at.get(held).is_ok_and(|h| h.looks) {
                 opened.write(Opened(*id));
             }
             continue;
@@ -598,30 +680,37 @@ fn grip(
         }
         let Some(on) = hand
             .on
-            .filter(|_| hands.out && closing.is_some_and(|since| since <= JUST_CLOSED))
+            .filter(|_| hand.out && closing.is_some_and(|since| since <= JUST_CLOSED))
         else {
             continue;
         };
         let Ok((figure, children)) = figures.get(on) else {
             continue;
         };
-        if drag.pressed() {
+        if drag.pressed() || figure.gestures.is_some() != hands.out {
             continue;
         }
-        let before = watch.turn.clone();
-        let aim = PieceAim(Some((figure.cell.clone(), figure.gestures.clone())));
-        let nothing = (&SideAim::default(), &LineAim::default(), &aim);
         hand.closing = Some(f32::MAX);
-        if play::click_at(&net, &mut watch, nothing, &figure.cell) == Outcome::Ignored {
-            continue;
+        if let Some(gestures) = &figure.gestures {
+            let before = watch.turn.clone();
+            let aim = PieceAim(Some((figure.cell.clone(), gestures.clone())));
+            let nothing = (&SideAim::default(), &LineAim::default(), &aim);
+            if play::click_at(&net, &mut watch, nothing, &figure.cell) == Outcome::Ignored {
+                continue;
+            }
+            drag.0 = Some(Press::grasped(*id, figure.cell.clone(), before));
+            if !graphics.as_ref().is_some_and(|g| g.still_pieces) {
+                commands.entity(on).insert(rig::Holds(rig::HELD.into()));
+            }
         }
-        drag.0 = Some(Press::grasped(*id, figure.cell.clone(), before));
         hand.holds = Some(on);
         hand.on = None;
         // Out of the pointer's way, with its parts: what is under it is what the pointer is over.
         commands.entity(on).insert((
             InHand {
                 hand: entity,
+                looks: figure.gestures.is_none(),
+                since: 0.0,
                 lies: None,
                 foot: figure.foot,
                 large: REAL,
@@ -646,30 +735,55 @@ fn grip(
 }
 
 /// Lets go of a figure once the drag it was is over, however it ended: it is where the hand had it, and goes on
-/// from there to where it stands now (`hand::carry`), or to where the turn puts it.
+/// from there to where it stands now (`hand::carry`), or to where the turn puts it. One only looked at is let go
+/// of as the grip opens, or the board waits for something.
 #[expect(
     clippy::too_many_arguments,
+    clippy::type_complexity,
     reason = "a Bevy system takes what it reads as parameters"
 )]
 fn release(
     mut commands: Commands,
-    drag: Res<Drag>,
+    (drag, hands, time): (Res<Drag>, Res<Hands>, Res<Time>),
     zoom: Option<Res<MapZoom>>,
     mut let_go: MessageReader<LetGoOf>,
-    mut all: Query<(&PointerId, &mut GraspHand)>,
-    mut figures: Query<(Entity, &PieceAt, &InHand, &mut Transform, Option<&Children>)>,
+    mut all: Query<(Entity, &PointerId, &RayPointer, &mut GraspHand)>,
+    mut figures: Query<(
+        Entity,
+        &PieceAt,
+        &mut InHand,
+        &mut Transform,
+        Option<&Children>,
+        Option<&rig::Holds>,
+    )>,
     pickables: Query<(), With<Pickable>>,
     mut released: MessageWriter<Released>,
 ) {
     let told: Vec<LetGoOf> = let_go.read().cloned().collect();
-    for (entity, piece, held, mut at, children) in &mut figures {
+    // A grip that has just closed on nothing.
+    let other = |by: Entity| {
+        all.iter()
+            .any(|(entity, .., h)| entity != by && h.closed && !h.is_busy() && !h.is_spent())
+    };
+    let both: Vec<Entity> = (figures.iter())
+        .map(|(_, _, held, ..)| held)
+        .filter(|held| held.looks && held.since < BOTH && other(held.hand))
+        .map(|held| held.hand)
+        .collect();
+    for (entity, piece, mut held, mut at, children, moment) in &mut figures {
+        held.since += time.delta_secs();
         let hand = all.get_mut(held.hand).ok();
-        let id = hand.as_ref().map(|(id, _)| **id);
-        let still = (drag.0.as_ref()).is_some_and(|p| p.grasped && Some(p.pointer) == id);
+        let id = hand.as_ref().map(|(_, id, ..)| **id);
+        let still = if held.looks {
+            let closed = (hand.as_ref()).is_some_and(|(.., p, h)| h.closed && p.tracked);
+            hands.looks && closed && !both.contains(&held.hand)
+        } else {
+            (drag.0.as_ref()).is_some_and(|p| p.grasped && Some(p.pointer) == id)
+        };
         if still {
             continue;
         }
-        if let Some((_, mut hand)) = hand {
+        if let Some((.., mut hand)) = hand {
             hand.holds = None;
         }
         if let Some(drawn) = held.drawn {
@@ -682,10 +796,16 @@ fn release(
             .entity(entity)
             .remove::<InHand>()
             .insert(Pickable::default());
+        if moment.is_some_and(|m| m.0 == rig::HELD) {
+            commands.entity(entity).remove::<rig::Holds>();
+        }
         for part in children.into_iter().flatten() {
             if pickables.contains(*part) {
                 commands.entity(*part).insert(Pickable::default());
             }
+        }
+        if held.looks {
+            continue;
         }
         let to = told
             .iter()
@@ -699,44 +819,64 @@ fn release(
         });
     }
     // One whose figure is gone holds nothing.
-    for (_, mut hand) in &mut all {
+    for (.., mut hand) in &mut all {
         if hand.holds.is_some_and(|f| !figures.contains(f)) && !drag.is_grasped() {
             hand.holds = None;
         }
     }
 }
 
-/// The figure a hand is on glows brighter, and as it did once the hand has left it.
+/// The figure a hand is on glows brighter, and as it did once the hand has left it; one that glowed in nothing
+/// glows a little, and then in nothing again.
+#[expect(
+    clippy::type_complexity,
+    reason = "a Bevy system takes what it reads as parameters"
+)]
 fn brighten(
     mut commands: Commands,
     all: Query<&GraspHand>,
-    figures: Query<(Entity, &Aura, Option<&Reached>), With<PieceAt>>,
-    left: Query<Entity, (With<Reached>, Without<Aura>)>,
+    figures: Query<(Entity, Option<&Aura>, Option<&Graspable>, Option<&Reached>), With<PieceAt>>,
 ) {
-    for entity in &left {
-        commands.entity(entity).remove::<Reached>();
-    }
-    for (entity, aura, was) in &figures {
+    for (entity, aura, figure, was) in &figures {
         let on = all.iter().any(|h| h.on == Some(entity));
-        let bright = |aura: Aura| Aura {
-            width: aura.width * WIDER,
-            color: (aura.color * BRIGHTER).with_w(aura.color.w),
-            ..aura
+        if !on && was.is_none() {
+            continue;
+        }
+        let lit = |before: Option<Aura>| match before {
+            Some(aura) => Some(Aura {
+                width: aura.width * WIDER,
+                color: (aura.color * BRIGHTER).with_w(aura.color.w),
+                ..aura
+            }),
+            None => figure.map(|f| Aura {
+                width: (f.top - f.foot) * PALE_WIDE,
+                color: PALE,
+                inlays: true,
+            }),
         };
-        match (on, was) {
-            // Given another meanwhile, it glows in that.
-            (true, was) if was.is_none_or(|w| bright(w.0) != *aura) => {
-                commands
-                    .entity(entity)
-                    .insert((Reached(*aura), bright(*aura)));
+        // Given another meanwhile, or none, it glows in that.
+        let ours = was.is_some_and(|w| aura.is_some() && lit(w.0).as_ref() == aura);
+        match on {
+            true if !ours => {
+                if let Some(bright) = lit(aura.copied()) {
+                    commands
+                        .entity(entity)
+                        .insert((Reached(aura.copied()), bright));
+                }
             }
-            (false, Some(was)) => {
-                if bright(was.0) == *aura {
-                    commands.entity(entity).insert(was.0);
+            false => {
+                match was.and_then(|w| w.0).filter(|_| ours) {
+                    Some(before) => {
+                        commands.entity(entity).insert(before);
+                    }
+                    None if ours => {
+                        commands.entity(entity).remove::<Aura>();
+                    }
+                    None => {}
                 }
                 commands.entity(entity).remove::<Reached>();
             }
-            _ => {}
+            true => {}
         }
     }
 }
@@ -778,22 +918,33 @@ fn feel(
         })
     };
     let near: Vec<Figure> = (figures.iter())
+        .filter(|(_, figure)| figure.gestures.is_some() == hands.out)
         .filter_map(|(entity, figure)| seen(entity, figure))
         .collect();
     let taken: Vec<(Entity, Option<Entity>)> =
         all.iter().map(|(e, h, ..)| (e, h.on.or(h.holds))).collect();
     for (entity, mut hand, mut pointer, mouse) in &mut all {
-        let out = hands.out && pointer.tracked;
-        let shown = hand.shown + (f32::from(u8::from(out)) - hand.shown) * part(APPEARS);
-        let shown = if !out && shown < 0.01 { 0.0 } else { shown };
-        if hand.shown != shown {
-            hand.shown = shown;
-        }
         let Ok(at) = places.compute_global_transform(entity) else {
             continue;
         };
         let chest = eyes.filter(|_| !mouse).map(|e| e - Vec3::Y * CHEST);
         let free = stretched(palm(at.compute_transform(), hand.grip, hand.side), chest);
+        // A beam that is pressing something goes on being one.
+        let looks = hands.looks
+            && !hand.full
+            && !hand.is_spent()
+            && (hand.holds.is_some()
+                || (hand.out || !pointer.is_down() && pointer.holding().is_none())
+                    && comes_near(free.at, hand.out, &near));
+        let out = pointer.tracked && (hands.out || looks);
+        if hand.out != out {
+            hand.out = out;
+        }
+        let shown = hand.shown + (f32::from(u8::from(out)) - hand.shown) * part(APPEARS);
+        let shown = if !out && shown < 0.01 { 0.0 } else { shown };
+        if hand.shown != shown {
+            hand.shown = shown;
+        }
         if !out {
             if hand.on.is_some() || pointer.aims != Aims::Ahead && !mouse {
                 hand.on = None;
@@ -847,7 +998,10 @@ fn feel(
             }
             held.grown = size;
             let world = holds.affine() * Affine3A::from_scale(Vec3::splat(size)) * lies;
-            if let Some(ground) = ground {
+            if held.looks {
+                // No matter over what: it is put down on nothing.
+                aims = Aims::Nothing;
+            } else if let Some(ground) = ground {
                 aims = Aims::Under(Vec3::from(world.translation).with_y(ground + FROM_ABOVE));
             }
             held.world = Transform::from_matrix(Mat4::from(world));
@@ -1476,7 +1630,7 @@ mod tests {
                     PieceAt::for_test("a1", "pawn", "white"),
                     Graspable {
                         cell: "a1".into(),
-                        gestures: vec![Gesture::pos("a1")],
+                        gestures: Some(vec![Gesture::pos("a1")]),
                         foot: 0.0,
                         top: 0.04,
                     },
@@ -1669,6 +1823,188 @@ mod tests {
             assert_eq!(table.told[0].to, None);
             assert_eq!(table.requests.try_iter().count(), 0);
         }
+    }
+
+    impl Table {
+        /// The same with nothing to move: the figure may only be looked at, and the turn is another seat's.
+        fn to_look_at() -> Self {
+            let mut table = Table::new();
+            table.app.world_mut().resource_mut::<WatchStatus>().turn = None;
+            table.waits_for(None);
+            table.felt = 0;
+            table.put(Vec3::new(0.12, 0.05, 0.01));
+            table
+        }
+
+        /// What a click on the figure makes now.
+        fn waits_for(&mut self, gestures: Option<Vec<Gesture>>) {
+            let figure = self.figure;
+            self.get::<Graspable>(figure).gestures = gestures;
+            for _ in 0..30 {
+                self.update();
+            }
+        }
+
+        fn aura(&self) -> Option<&Aura> {
+            self.app.world().get::<Aura>(self.figure)
+        }
+
+        fn moment(&self) -> Option<&str> {
+            let moment = self.app.world().get::<rig::Holds>(self.figure);
+            moment.map(|m| m.0.as_str())
+        }
+    }
+
+    #[test]
+    fn a_figure_is_picked_up_to_be_looked_at_and_is_back_wherever_the_grip_opens() {
+        let mut table = Table::to_look_at();
+        assert!(!table.app.world().resource::<Hands>().out);
+        assert!(table.hand().out && table.hand().on == Some(table.figure));
+        assert!(table.aura().is_some(), "it glows a little in reach");
+        table.close(true);
+        assert!(table.hand().holds());
+        assert_eq!(table.felt, 1);
+        assert_eq!(table.aims(), Aims::Nothing, "nothing under it is lit");
+        assert!(!table.app.world().resource::<Drag>().pressed());
+        assert_eq!(table.moment(), None, "only one to be moved minds it");
+        // It goes with the hand, and for all others stands where it did.
+        let before = table.drawn();
+        table.put(Vec3::new(0.32, 0.10, 0.06));
+        assert!(table.drawn().distance(before) > 0.15);
+        assert!(table.aura().is_none());
+        let stood = table.app.world().resource::<Stood>().0.unwrap();
+        assert_eq!(stood.translation, Vec3::new(0.1, 0.0, 0.0));
+        table.over(Some("a2"));
+        table.close(false);
+        assert!(!table.hand().holds());
+        assert!(table.told.is_empty() && table.requests.try_iter().count() == 0);
+        let world = table.app.world();
+        assert!(world.get::<InHand>(table.figure).is_none());
+        assert_eq!(
+            world.get::<Pickable>(table.figure),
+            Some(&Pickable::default())
+        );
+    }
+
+    #[test]
+    fn a_controller_is_a_hand_to_look_with_only_near_a_figure() {
+        let mut table = Table::to_look_at();
+        // Away from it: a beam, for the buttons and the panels.
+        table.put(Vec3::new(0.4, 0.05, 0.0));
+        assert!(!table.hand().out && !table.hand().is_busy());
+        assert_eq!(table.aims(), Aims::Ahead);
+        assert_eq!(table.hand().is_at(), None);
+        assert!(table.aura().is_none(), "nor does the figure glow still");
+        // Its grip closed there does nothing, nor as it then comes by a figure.
+        table.close(true);
+        table.put(Vec3::new(0.4, 0.06, 0.0));
+        table.put(Vec3::new(0.12, 0.05, 0.01));
+        assert!(!table.hand().out && !table.hand().is_busy());
+        table.close(false);
+        table.put(Vec3::new(0.12, 0.05, 0.01));
+        assert!(table.hand().out);
+        // One with something else in it is none.
+        let hand = table.hand;
+        table.get::<GraspHand>(hand).full = true;
+        table.update();
+        assert!(!table.hand().out);
+    }
+
+    #[test]
+    fn a_figure_looked_at_is_put_back_once_the_board_waits_for_something() {
+        let mut table = Table::to_look_at();
+        table.close(true);
+        table.put(Vec3::new(0.32, 0.10, 0.06));
+        table.waits_for(Some(vec![Gesture::pos("a1")]));
+        assert!(!table.hand().holds());
+        let world = table.app.world();
+        assert!(world.get::<InHand>(table.figure).is_none());
+        assert!(world.resource::<Hands>().out);
+    }
+
+    #[test]
+    fn both_grips_closed_at_once_are_the_maps_and_no_figures() {
+        let mut table = Table::to_look_at();
+        let other = GraspHand::new(Side::Left);
+        let other = (
+            other,
+            RayPointer::bundle(1),
+            Transform::from_xyz(-0.6, 0.3, 0.3),
+        );
+        let other = table.app.world_mut().spawn(other).id();
+        table.get::<RayPointer>(other).tracked = true;
+        table.close(true);
+        assert!(table.hand().holds());
+        table.get::<GraspHand>(other).closed = true;
+        table.close(true);
+        assert!(!table.hand().is_busy(), "it gives way");
+        // Long after, the other hand is free to do what it likes.
+        table.get::<GraspHand>(other).closed = false;
+        table.close(false);
+        table.close(true);
+        table.put(Vec3::new(0.32, 0.10, 0.06));
+        table.get::<GraspHand>(other).closed = true;
+        table.close(true);
+        assert!(table.hand().holds());
+    }
+
+    #[test]
+    fn a_figure_in_the_hand_to_be_moved_has_a_moment_of_its_own_until_it_is_let_go() {
+        let mut table = Table::new();
+        assert_eq!(table.moment(), None);
+        table.close(true);
+        assert_eq!(table.moment(), Some(rig::HELD));
+        table.close(false);
+        assert_eq!(table.moment(), None);
+        // Not with the pieces kept still.
+        table.app.insert_resource(Graphics {
+            still_pieces: true,
+            ..default()
+        });
+        table.close(true);
+        assert!(table.hand().holds());
+        assert_eq!(table.moment(), None);
+    }
+
+    #[test]
+    fn figures_are_looked_at_while_the_board_waits_for_nothing() {
+        let option = |gestures: Vec<Gesture>| LegalSelection {
+            notation: "x".into(),
+            action: "x".into(),
+            gestures,
+            ..Default::default()
+        };
+        let choice = |value: &str| Gesture {
+            kind: "choice".into(),
+            value: value.into(),
+        };
+        let turn = |options: Vec<LegalSelection>| {
+            let mut turn = Turn::new(1);
+            turn.answered(Selections {
+                seat: 1,
+                ply: 3,
+                made: vec![],
+                options,
+                complete: false,
+                may_end: false,
+                state: None,
+            });
+            turn
+        };
+        assert_eq!(looks_free(None, false), Some(true), "another seat's turn");
+        assert_eq!(looks_free(Some(&Turn::new(1)), false), None, "asking");
+        // An action to be chosen first.
+        let actions = turn(vec![
+            option(vec![choice("walk"), Gesture::pos("a1")]),
+            option(vec![choice("rest")]),
+        ]);
+        assert_eq!(looks_free(Some(&actions), false), Some(true));
+        assert_eq!(looks_free(Some(&actions), true), Some(false), "a target");
+        let place = turn(vec![
+            option(vec![Gesture::pos("a1")]),
+            option(vec![Gesture::pos("a2")]),
+        ]);
+        assert_eq!(looks_free(Some(&place), false), Some(false));
     }
 
     #[test]
