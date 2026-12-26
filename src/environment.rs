@@ -1010,6 +1010,49 @@ mod tests {
         }
     }
 
+    /// The candles on the tomb light what lies among them: each group has its lamp at a wick, near the
+    /// open book, and none of that light falls on the table.
+    #[test]
+    fn the_candles_on_the_tomb_light_its_books_and_not_the_table() {
+        let all = Environments::built_in();
+        let sanctum = all.get("sanctum").unwrap();
+        let of = |name: &str| -> Vec<Vec3> {
+            let mut all = Vec::new();
+            for (node, _, corners) in assets::model_faces(sanctum.model.as_ref().unwrap()) {
+                if node.starts_with(name) {
+                    all.extend(corners);
+                }
+            }
+            assert!(!all.is_empty(), "{name}");
+            all
+        };
+        let (flames, pages) = (of("Tomb flames"), of("Old books tome_script"));
+        let page = pages.iter().sum::<Vec3>() / pages.len() as f32;
+        let lamps: Vec<&Lamp> = sanctum.lamps.iter().filter(|l| l.at[0] < -3.5).collect();
+        assert!(lamps.len() >= 2, "a group on either side of the open book");
+        let table = 1.0;
+        for lamp in &lamps {
+            let at = Vec3::from_array(lamp.at);
+            let wick = flames.iter().map(|f| f.distance(at)).fold(9.0, f32::min);
+            assert!(wick < 0.05, "no flame at {at}: {wick}");
+            assert!(at.y > page.y + 0.1 && at.distance(page) < lamp.range / 2.0);
+            assert!(
+                at.xz().length() - lamp.range > table,
+                "{at} lights the table"
+            );
+        }
+        // The pages are read by them: more light than the moon gives the floor where it falls.
+        let lit: f32 = lamps
+            .iter()
+            .map(|l| {
+                let to = Vec3::from_array(l.at) - page;
+                l.lumens / (4.0 * std::f32::consts::PI * to.length_squared()) * to.normalize().y
+            })
+            .sum();
+        let moon = sanctum.sun.illuminance * sanctum.sun_from().normalize().y;
+        assert!(lit > moon, "{lit}, and the moon {moon}");
+    }
+
     /// How much of two flat triangles lies over each other, seen along `n`, in square metres.
     fn overlap(n: DVec3, a: &[DVec3; 3], b: &[DVec3; 3]) -> f64 {
         let (u, v) = n.any_orthonormal_pair();

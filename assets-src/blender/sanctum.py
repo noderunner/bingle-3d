@@ -22,7 +22,7 @@ What stands where (the player looks along +y, north):
 - shelves of old books along the north, east and south walls, and in the south wall, behind the
   player, a great arched door of planks bound in iron;
 - an iron candlestick at each corner of the dais, a brazier of coals on each side of the hearth,
-  and a stone tomb under the west window with candles on it;
+  and a stone tomb under the west window with candles and old books on it (`sanctum_books.py`);
 - mist lying low over the floor, in two layers that drift apart, and the moonlight seen in the
   air under the window.
 
@@ -39,6 +39,7 @@ from mathutils import Matrix, Vector, noise
 
 import common
 import meshkit
+import sanctum_books
 import sanctum_hearth
 import sanctum_stone
 from meshkit import Shape
@@ -58,6 +59,8 @@ ROOF = CROWN + 0.6
 # The ring of candles: how high its middle hangs over the table.
 RING = 3.4
 TABLE_RADIUS = 0.98
+# The candles on the tomb: how far out from its middle each stands, how far north, and how tall it is.
+TOMB_CANDLES = [(-0.20, -0.24, 0.27), (-0.27, -0.34, 0.18), (0.12, -0.86, 0.15), (0.02, -0.95, 0.22), (-0.24, 0.24, 0.23), (0.20, 0.47, 0.13), (0.13, 0.57, 0.20), (0.24, 0.62, 0.08)]
 
 
 def blender(v):
@@ -627,14 +630,17 @@ def door():
 
 
 def tomb():
-    """A stone tomb under the west window, its lid overhanging, candles on it."""
-    x = -HALF + 0.75
+    """A stone tomb under the west window, its lid overhanging: candles on it in pools of their own wax, in
+    three groups, whose lamps are in `sanctum.toml`, and old books between them (`sanctum_books.py`)."""
+    x, top = -HALF + 0.75, FLOOR + 0.90
     body = meshkit.rounded_box("Tomb", (0.85, 2.1, 0.78), (x, 0.0, FLOOR + 0.39), "rib", 0.02, 2)
     lid = meshkit.rounded_box("Tomb lid", (0.97, 2.24, 0.12), (x, 0.0, FLOOR + 0.84), "rib", 0.03, 3)
     meshkit.box_uv(lid, 1.0)
     wax, flame = Shape(), Shape()
-    for y, height in ((-0.85, 0.22), (-0.72, 0.15), (0.8, 0.18)):
-        candle(wax, flame, (x + 0.15, y, FLOOR + 0.90), height, 0.03)
+    for out, y, height in TOMB_CANDLES:
+        wax.add(*meshkit.lathe([(0.0, 0.0008), (0.052, 0.0008), (0.050, 0.004), (0.036, 0.007), (0.0, 0.008)], 14), Matrix.Translation((x + out, y, top)))
+        candle(wax, flame, (x + out, y, top + 0.004), height, 0.026)
+    sanctum_books.build(x, 0.0, top)
     return [body, lid, wax.build("Tomb candles", "wax", sharp=60), flame.build("Tomb flames", "flame")]
 
 
