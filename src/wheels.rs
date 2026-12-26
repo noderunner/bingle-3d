@@ -20,6 +20,9 @@
 //!   of words says the choice's label and what it does.
 //! - **The table may be looked at first**: a button under the wheels takes them away for this
 //!   turn, and the choices are where they always were, on the panel.
+//! - **In a headset they are buttons on a slate of stone** in the air over the action buttons
+//!   ([`OnSlate`], `wheel_slate.rs`), and nothing is spread: the table is in view beside them, so there
+//!   is no button to put them away.
 //!
 //! The wheels are pieces of the game's look, drawn as the table's are: this module says what
 //! is spread over the window (`spread.rs`, which darkens it, draws what is laid on its stage
@@ -47,6 +50,7 @@ impl Plugin for WheelsPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Shown>()
             .init_resource::<Coming>()
+            .init_resource::<OnSlate>()
             .init_resource::<Dismissed>()
             .init_resource::<WatchStatus>()
             .add_systems(
@@ -216,6 +220,38 @@ pub struct Shown(pub Vec<Wheel>);
 #[derive(Resource, Debug, Default, PartialEq)]
 pub struct Coming(pub bool);
 
+/// Whether the wheels are buttons on a slate in the air (`wheel_slate.rs`, which says so) and not
+/// spread over the window; and then what is asked there and what each of [`Shown`] says, in the words of
+/// a spread.
+#[derive(Resource, Debug, Default, Clone, PartialEq)]
+pub struct OnSlate {
+    pub on: bool,
+    pub asked: Option<Spread>,
+}
+
+/// What of a choice is made on wheels, for whoever else would offer it (`action_panel.rs`).
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct Choosing<'w> {
+    shown: Option<Res<'w, Shown>>,
+    coming: Option<Res<'w, Coming>>,
+    slate: Option<Res<'w, OnSlate>>,
+}
+
+impl Choosing<'_> {
+    /// Whether there are wheels to be shown soon.
+    pub fn coming(&self) -> bool {
+        self.coming.as_ref().is_some_and(|c| c.0)
+    }
+
+    /// The wheels on the slate in the air: none while they are spread over the window.
+    pub fn on_slate(&self) -> &[Wheel] {
+        match (&self.shown, &self.slate) {
+            (Some(shown), Some(slate)) if slate.on => &shown.0,
+            _ => &[],
+        }
+    }
+}
+
 /// The player has taken this turn's wheels away, to look at the table.
 #[derive(Resource, Debug, Default, PartialEq, Eq)]
 struct Dismissed(bool);
@@ -252,7 +288,7 @@ fn follow(
     (waits, phase): (Waits, Option<Res<PhaseTold>>),
     mut dismissed: ResMut<Dismissed>,
     (mut shown, mut coming): (ResMut<Shown>, ResMut<Coming>),
-    mut open: ResMut<Open>,
+    (mut open, mut slate): (ResMut<Open>, ResMut<OnSlate>),
 ) {
     // Not before the move shown last has been seen, and the phase it brought read of: its banner
     // is over what the wheels would be laid on.
@@ -280,6 +316,9 @@ fn follow(
         shown.0 = now;
     }
     if shown.0.is_empty() {
+        if slate.asked.is_some() {
+            slate.asked = None;
+        }
         if open.0.as_ref().is_some_and(|s| s.who == WHO) {
             open.0 = None;
         }
@@ -320,6 +359,18 @@ fn follow(
         leave: Some(LOOK_FIRST.to_string()),
         any_click_ends: false,
         tray: false,
+    };
+    // On a slate, nothing is spread for them.
+    let spread = (!slate.on).then(|| wanted.clone());
+    let asked = slate.on.then_some(wanted);
+    if slate.asked != asked {
+        slate.asked = asked;
+    }
+    let Some(wanted) = spread else {
+        if open.0.as_ref().is_some_and(|s| s.who == WHO) {
+            open.0 = None;
+        }
+        return;
     };
     // The wheels come before whatever else is spread: the turn waits for them.
     if open.0.as_ref() != Some(&wanted) {
@@ -666,6 +717,32 @@ mod tests {
         app.update();
         assert_eq!(shown(&mut app), (Display::None, 0));
         assert!(app.world().resource::<Shown>().0.is_empty());
+    }
+
+    #[test]
+    fn on_a_slate_in_the_air_nothing_is_spread_and_the_slate_is_told_what_is_asked() {
+        let mut app = app();
+        app.world_mut().resource_mut::<OnSlate>().on = true;
+        *app.world_mut().resource_mut::<WatchStatus>() = watching(both());
+        app.update();
+        assert_eq!(shown(&mut app), (Display::None, 0));
+        assert!(app.world().resource::<Open>().0.is_none());
+        let asked = app.world().resource::<OnSlate>().asked.clone().unwrap();
+        let labels: Vec<_> = asked.items.iter().map(|i| i.label.as_str()).collect();
+        assert_eq!(labels, ["Leftwards", "Right"]);
+        assert_eq!(app.world().resource::<Shown>().0.len(), 2);
+        // Out of the headset they are spread, and in it again they are not.
+        app.world_mut().resource_mut::<OnSlate>().on = false;
+        app.update();
+        assert_eq!(shown(&mut app), (Display::Flex, 2));
+        assert_eq!(app.world().resource::<OnSlate>().asked, None);
+        app.world_mut().resource_mut::<OnSlate>().on = true;
+        app.update();
+        assert_eq!(shown(&mut app), (Display::None, 0));
+        // The turn over, nothing is asked.
+        app.world_mut().resource_mut::<WatchStatus>().turn = None;
+        app.update();
+        assert_eq!(app.world().resource::<OnSlate>().asked, None);
     }
 
     #[test]

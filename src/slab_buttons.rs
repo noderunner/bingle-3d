@@ -19,7 +19,8 @@
 //!   (`highlight.rs`), lights its positions on the board (`action_panel::PointedElsewhere`), and is felt in
 //!   the hand that points ([`Pulse`]). One chosen stays lit.
 //!
-//! What it does is told on a slate over the row (`slab_tooltip.rs`).
+//! What it does is told on a slate over the row (`slab_tooltip.rs`), and a choice shown as wheels is made on
+//! another in its place (`wheel_slate.rs`).
 //!
 //! `--vr-ui` has them in the window too, for the mouse, to look at them there.
 //!
@@ -83,17 +84,17 @@ const RESTS: f32 = -0.0014;
 const RAISED: f32 = 0.0;
 const PRESSED: f32 = -0.0036;
 const SUNK: f32 = -0.0038;
-const UNDER: f32 = -0.0095;
+pub(crate) const UNDER: f32 = -0.0095;
 
 /// How fast one goes to where it is to be (a share of the way a second), how long a press holds it down,
 /// and how much later each of a new row comes up than the one before it, in seconds.
 const QUICK: f32 = 18.0;
-const DOWN: f32 = 0.12;
-const AFTER: f32 = 0.022;
+pub(crate) const DOWN: f32 = 0.12;
+pub(crate) const AFTER: f32 = 0.022;
 
 /// How hard and how long the hand feels a button come under the beam, and one pressed.
-const FELT: (f32, f32) = (0.22, 0.012);
-const FELT_PRESSED: (f32, f32) = (0.45, 0.022);
+pub(crate) const FELT: (f32, f32) = (0.22, 0.012);
+pub(crate) const FELT_PRESSED: (f32, f32) = (0.45, 0.022);
 
 /// How high a picture's paint stands out of the field at the most, how far in from its outline it is that
 /// high, as a share of the picture's side, and how many squares of a net its field is made of each way.
@@ -143,14 +144,17 @@ pub struct SlabButtonsPlugin {
 
 /// Whether they are shown in the window (`--vr-ui`).
 #[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
-struct Preview(bool);
+pub(crate) struct Preview(pub(crate) bool);
 
 impl Plugin for SlabButtonsPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(Preview(self.preview))
             .insert_resource(ButtonsOnSlab(self.preview))
             .add_systems(Startup, load)
-            .add_plugins(crate::slab_tooltip::SlabTooltipPlugin);
+            .add_plugins((
+                crate::slab_tooltip::SlabTooltipPlugin,
+                crate::wheel_slate::WheelSlatePlugin,
+            ));
         add_systems(app);
     }
 }
@@ -558,10 +562,10 @@ impl SlabButton {
 /// How a button moves: how high it stands now, how long it still waits before it comes up, and how long
 /// it is still held down.
 #[derive(Component, Debug, Clone, Copy, PartialEq)]
-struct Motion {
-    height: f32,
-    waits: f32,
-    down: f32,
+pub(crate) struct Motion {
+    pub(crate) height: f32,
+    pub(crate) waits: f32,
+    pub(crate) down: f32,
 }
 
 /// The parts of a button whose material says whether it may be pressed: its button, and which they are.
@@ -789,6 +793,39 @@ impl Board<'_, '_> {
         let root = self.root.iter().next()?;
         let beside = self.beside.iter().find(|(_, of)| of.parent() == root);
         Some(beside.map_or(root, |(beside, _)| beside))
+    }
+}
+
+/// Where what hovers over the action buttons does: over the row of them, or over the middle of the margin
+/// they would lie on.
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct Under<'w, 's> {
+    rows: Query<'w, 's, (&'static Row, &'static GlobalTransform)>,
+    edge: Option<Res<'w, BoardEdge>>,
+    slab: Option<Res<'w, BoardOutline>>,
+}
+
+impl Under<'_, '_> {
+    /// The row's middle on the slab, and how deep it is; none with no row.
+    pub fn row(&self) -> Option<(Vec3, f32)> {
+        let (row, at) = self.rows.iter().next()?;
+        Some((
+            at.transform_point(Vec3::new(row.middle, 0.0, 0.0)),
+            row.deep,
+        ))
+    }
+
+    /// The same, or else the middle of the slab's margin on the player's side, however narrow that is.
+    pub fn row_or_margin(&self) -> Option<(Vec3, f32)> {
+        self.row().or_else(|| {
+            let nearest = |points: &[Vec2]| points.iter().map(|p| p.y).reduce(f32::max);
+            let (begins, ends) = (
+                nearest(&self.edge.as_ref()?.0)?,
+                nearest(&self.slab.as_ref()?.0)?,
+            );
+            let middle = Vec3::new(0.0, BOARD_HEIGHT, (begins + ends) / 2.0);
+            Some((middle, (ends - begins).max(0.0)))
+        })
     }
 }
 
@@ -1279,7 +1316,7 @@ fn step(time: Res<Time>, mut buttons: Query<(&SlabButton, &mut Motion, &mut Tran
 }
 
 /// A button's motion `passed` seconds on.
-fn moved(was: Motion, live: bool, up: bool, passed: f32) -> Motion {
+pub(crate) fn moved(was: Motion, live: bool, up: bool, passed: f32) -> Motion {
     if was.waits > 0.0 {
         return Motion {
             waits: (was.waits - passed).max(0.0),

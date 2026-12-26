@@ -71,6 +71,11 @@ impl Shape {
     pub fn whole(&self) -> Vec2 {
         self.tablet() + Vec2::splat(2.0 * RIM * self.grain)
     }
+
+    /// How far in front of the slate's middle its face is.
+    pub fn front(&self) -> f32 {
+        (FLOOR - SET_IN + LIES_OVER) * self.grain
+    }
 }
 
 /// A slate: what is moved and shown, and its face.
@@ -123,6 +128,23 @@ pub struct Making<'w> {
     meshes: ResMut<'w, Assets<Mesh>>,
     materials: ResMut<'w, Assets<StandardMaterial>>,
     server: Option<Res<'w, AssetServer>>,
+}
+
+impl Making<'_> {
+    /// A part of one of the client's models, for something that is laid on a slate.
+    pub fn part(&self, model: &'static str, name: &str) -> Handle<Mesh> {
+        (self.server.as_ref())
+            .map(|server| crate::assets::load_part(server, model, name))
+            .unwrap_or_default()
+    }
+
+    pub fn mesh(&mut self, mesh: Mesh) -> Handle<Mesh> {
+        self.meshes.add(mesh)
+    }
+
+    pub fn material(&mut self, material: StandardMaterial) -> Handle<StandardMaterial> {
+        self.materials.add(material)
+    }
 }
 
 /// Makes a slate, hidden, at the world's origin.
@@ -191,7 +213,7 @@ pub fn make_over(
 }
 
 /// The table's things lie face up (+y), their far side −z: stood up, their face is towards +z.
-fn stood() -> Quat {
+pub fn stood() -> Quat {
     Quat::from_rotation_x(std::f32::consts::FRAC_PI_2)
 }
 
@@ -260,7 +282,7 @@ fn lay_tablet(
         }
     }
     commands.entity(hung.quad).insert((
-        Transform::from_xyz(0.0, 0.0, (FLOOR - SET_IN + LIES_OVER) * grain),
+        Transform::from_xyz(0.0, 0.0, shape.front()),
         Visibility::Inherited,
         ChildOf(node),
     ));

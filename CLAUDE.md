@@ -945,7 +945,11 @@ A game's own rules and its players' words keep their terms.
   (`Turn::end_with`); *Look at the table first* takes them away for the turn. The wheels are
   pieces of the board's kit, laid by `board::show_spread`, and shown by `spread.rs`. `read`,
   `places` and `fit` have no Bevy systems in them. **Which way a wheel runs, and what shows
-  it, is the look's**: nothing here reads a choice's name.
+  it, is the look's**: nothing here reads a choice's name. **In a headset nothing is spread for them**
+  (`OnSlate`): `src/wheel_slate.rs` has each as a round button of stone (`models/wheel_button.glb`) on a slate
+  in the air over the action buttons, in the place of `slab_tooltip.rs`'s, which keeps away meanwhile, as the
+  choice does from the panel. It lays the buttons and a `Dish` in each, `board::fill_dishes` the wheel's pieces
+  in that, and a press is a `spread::Picked`, which `wheels.rs` hears as ever. `lay` has no Bevy systems in it.
 - `src/action_tray.rs`: choices shown as pieces floating in a row along the window's bottom,
   for a game whose look has `[action_tray]` (format 30): each of the look's choices the turn
   offers, left to right in the look's order, as `count` of its `piece` in the seat's color,

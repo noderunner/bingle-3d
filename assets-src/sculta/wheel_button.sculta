@@ -1,0 +1,29 @@
+# The button a wheel lies in on a slate of stone in the air (src/wheel_slate.rs), in Sculta's pipe
+# language (Sculta 0.4.7, https://github.com/wrong-nebula/sculta).
+# assets-src/blender/slab_button.py runs it.
+#
+# Millimetres, standing on z = 0, about the origin: a round boss of stone, its foot fluted, with a dish
+# sunk in its top for a round piece 40 mm across; a band of metal round the dish, four claws that reach a
+# little over the piece's edge as a jewel's setting does, and a stud between each two of them.
+units("mm")
+
+# How far out the boss goes, its dish and its band; how high the dish's floor is and the boss's top.
+out = 28
+dish = 20.8
+band = 23.2
+floor = 2.6
+top = 6.4
+
+def round_about(n, first, r, shape) = [shape | move((r, 0, 0)) | rot(0, 0, first + 360 * i / n) for i in range(n)]
+
+_boss = cylinder(r=out, h=top, segs=96, at=(0, 0, top / 2)) | bevel(top_rim, 1.6, segs=3)
+_flutes = union(round_about(32, 0, out + 0.75, cylinder(r=1.5, h=3.6, segs=14, at=(0, 0, 1.8))))
+body = _boss | cut(_flutes) | cut(cylinder(r=dish + 0.6, h=20, segs=96, at=(0, 0, floor + 10))) | mat("body", color=(0.1, 0.1, 0.12), roughness=0.6)
+
+_ring = cylinder(r=band, h=4.8, segs=96, at=(0, 0, top - 1.4)) | bevel(top_rim, 0.6, segs=2)
+_band = _ring | cut(cylinder(r=dish, h=20, segs=96, at=(0, 0, top)))
+# A claw: a tapered finger from the band in over the dish, its tip rounded.
+_finger = extrude2d([(1.9, -1.9), (1.9, 1.9), (-2.2, 1.15), (-2.9, 0), (-2.2, -1.15)], top - 0.3, top + 1.9) | bevel(top_rim, 0.6, segs=2)
+_claws = round_about(4, 45, 22.0, _finger)
+_studs = round_about(4, 0, 25.6, sphere(1.25, segs=16, at=(0, 0, top - 0.1)))
+trim = union([_band] + _claws + _studs) | mat("trim", color=(0.7, 0.55, 0.2), metallic=1, roughness=0.35)

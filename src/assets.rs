@@ -90,6 +90,7 @@ files![
     "models/tak/flat.glb",
     "models/tak/wall.glb",
     "models/tile_hex.glb",
+    "models/wheel_button.glb",
     "sounds/ambience/garden.ogg",
     "sounds/ambience/sanctum.ogg",
     "sounds/cheer.ogg",

@@ -184,6 +184,7 @@ mod vr_keyboard;
 mod vr_panels;
 mod warm;
 mod waves;
+mod wheel_slate;
 mod wheels;
 mod window_rests;
 mod wood_choice;
