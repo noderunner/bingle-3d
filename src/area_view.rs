@@ -179,12 +179,20 @@ fn look_closer(
         Some(zoom) => zoom.to_map(hit).xz(),
         None => hit.xz(),
     });
+    // One that is a globe over the map is no part of it (`globe.rs`): the round of it under its top.
+    let globe = zoom.as_ref().and_then(|z| Some(z.globe()?.0.clone()));
+    let globe = globe.filter(|g| g.cell == click.at);
+    let round = globe.map(|g| Rect::from_center_half_size(g.top().xz(), Vec2::splat(g.radius)));
+    let is_globe = round.is_some();
     let (Some(area), Some((middle, _))) = (
-        outlines.0.get(&click.at).and_then(|o| part(o, hit)),
+        round.or_else(|| outlines.0.get(&click.at).and_then(|o| part(o, hit))),
         places.position(&click.at),
     ) else {
         return;
     };
+    if click.map && is_globe {
+        return;
+    }
     if click.map && around.headset.as_ref().is_some_and(|h| h.0) {
         // Whoever wears one sees the board from where they are, and no camera of the window's says what of it.
         if let Some(mut zoom) = zoom {
@@ -221,6 +229,7 @@ fn look_closer(
     let mut there = Rect::from_corners(low.xz(), high.xz());
     // Of an area of a map drawn larger, what is in its window.
     if let Some((map, _)) = zoom.as_ref().and_then(|z| z.window())
+        && !is_globe
         && !there.intersect(map).is_empty()
     {
         there = there.intersect(map);

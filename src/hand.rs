@@ -386,6 +386,8 @@ fn hold(
 ) {
     for (held, mut t, vis) in &mut held {
         let at = match on.0 {
+            // On a globe over the board it is over that, not over the board behind it.
+            Some((hit, _)) if zoom.as_ref().is_some_and(|z| z.is_on_globe(hit)) => Some(hit),
             Some((hit, eye)) => Some(on_surface(hit, eye, held.board)),
             // Off the board (over a panel, say): over the board's edge where the pointer is
             // beyond it, so it waits there for the pointer to come back.

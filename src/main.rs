@@ -69,6 +69,7 @@ mod front_room;
 mod game_panel;
 mod gamepad;
 mod global_chat;
+mod globe;
 mod gpu_memory;
 mod graphics;
 mod grasp;
@@ -455,7 +456,7 @@ fn main() -> AppExit {
                 (
                     follow::FollowPlugin,
                     awakening::AwakeningPlugin,
-                    other_layout::OtherLayoutPlugin,
+                    (other_layout::OtherLayoutPlugin, globe::GlobePlugin),
                     clearing::ClearingPlugin,
                 ),
             ),

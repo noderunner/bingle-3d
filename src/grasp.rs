@@ -937,6 +937,8 @@ fn feel(
             top: at.transform_point(Vec3::Y * figure.top),
         })
     };
+    let globe = board.zoom.as_ref().and_then(|z| z.globe());
+    let is_globe = |cell: &str| globe.is_some_and(|(g, _)| g.cell == cell);
     let near: Vec<Figure> = (figures.iter())
         .filter(|(_, figure)| figure.gestures.is_some() == hands.out)
         .filter_map(|(entity, figure)| seen(entity, figure))
@@ -1005,14 +1007,20 @@ fn feel(
                 .ok()
                 .and_then(|(root, footing, heights)| {
                     let root = places.compute_global_transform(root).ok()?;
-                    let high = hovering.0.as_ref().map_or(0.0, |cell| heights.of(cell));
+                    let under = hovering.0.as_ref().filter(|cell| !is_globe(cell));
+                    let high = under.map_or(0.0, |cell| heights.of(cell));
                     Some(root.transform_point(Vec3::Y * footing.surface).y + high)
                 });
             let foot = |hold: Hold, grown: f32| {
                 hold.affine()
                     .transform_point3(lies.transform_point3(Vec3::Y * held.foot) * grown)
             };
-            let high = ground.map_or(0.0, |g| foot(free.moved(hand.kept), 1.0).y - g);
+            let over_globe = |foot: Vec3| Some((globe?.0, globe?.0.over(foot)?));
+            let height = |foot: Vec3| match over_globe(foot) {
+                Some((_, high)) => high,
+                None => ground.map_or(0.0, |g| foot.y - g),
+            };
+            let high = height(foot(free.moved(hand.kept), 1.0));
             let wanted = grown(held.large, high, real);
             let size = held.grown + (wanted - held.grown) * part(SIZES);
             // Off the board, the hand comes back to the player's own, with what it holds.
@@ -1022,11 +1030,19 @@ fn feel(
                 // Never into the ground under it.
                 holds.at.y += (ground + CLEAR - foot(holds, size).y).max(0.0);
             }
+            // Nor into a globe over the board, which it is held over when it is near that.
+            let over = over_globe(foot(holds, size));
+            if let Some((globe, high)) = over {
+                let out = (foot(holds, size) - globe.middle).normalize_or(Vec3::Y);
+                holds.at += out * (CLEAR - high).max(0.0);
+            }
             held.grown = size;
             let world = holds.affine() * Affine3A::from_scale(Vec3::splat(size)) * lies;
             if held.looks {
                 // No matter over what: it is put down on nothing.
                 aims = Aims::Nothing;
+            } else if let Some((globe, _)) = over {
+                aims = Aims::Under(globe.top() + Vec3::Y * FROM_ABOVE);
             } else if let Some(ground) = ground {
                 aims = Aims::Under(Vec3::from(world.translation).with_y(ground + FROM_ABOVE));
             }
@@ -1123,7 +1139,7 @@ fn hold(mut held: Query<(&mut InHand, &mut Transform)>) {
 }
 
 /// Puts it back where it stands, before anything reads where that is.
-fn unhold(mut held: Query<(&mut InHand, &mut Transform)>) {
+pub(crate) fn unhold(mut held: Query<(&mut InHand, &mut Transform)>) {
     for (mut held, mut at) in &mut held {
         if let Some(own) = held.own.take() {
             *at = own;

@@ -425,6 +425,19 @@ albedo = "textures/cards/back_albedo.jpg"
 tint = [0.2, 0.2, 0.25]
 "#;
 
+/// What makes an area of that a globe hanging over it (`globe.rs`), for a player who asks for it.
+#[cfg(test)]
+pub const GLOBE: &str = r#"
+[board.areas.globe]
+at = "nowhere"
+label = "Round Nowhere"
+model = "models/stone.glb"
+material = "slate"
+radius = 0.05
+over = [6, 4]
+high = 0.46
+"#;
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -78,7 +78,7 @@ pub const GROUPS: &[Group] = &[
             ),
             line(
                 "Drag",
-                "Carry a piece to where it goes, and let it go there",
+                "Carry a piece to where it goes; turn a globe that hangs over the board",
             ),
             keys(
                 "Enter",
@@ -213,6 +213,10 @@ pub const CONTROLLERS: Group = Group {
     name: "Controllers",
     bindings: &[
         line("Trigger", "Click what the beam points at"),
+        line(
+            "Trigger held, the beam on a globe over the board",
+            "Turn it with the hand",
+        ),
         line(
             "Grip or trigger held, a hand on a figure that may move",
             "Pick it up and carry it; let go where it is to stand",

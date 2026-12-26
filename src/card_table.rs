@@ -1657,12 +1657,14 @@ fn build(
             size: cloth_size * SEATED_VIEW,
             middle: cloth_size * SEATED_LOOK,
             extent: None,
+            over: None,
         }
     } else {
         BoardBuilt {
             size: cloth_size - Vec2::Y * unused,
             middle: Vec2::Y * -unused / 2.0,
             extent: None,
+            over: None,
         }
     };
     let looks = Looks::new(server, materials);

@@ -128,7 +128,7 @@ fn show_arcs(
     mut commands: Commands,
     watch: Res<WatchStatus>,
     mut drawn: ResMut<Drawn>,
-    roots: Query<(Entity, &Footing, &Heights)>,
+    roots: Query<(Entity, &Footing, &Heights, Option<&map_zoom::Zooms>)>,
     arcs: Query<Entity, With<JumpArc>>,
     mut meshes: ResMut<Assets<Mesh>>,
     appearances: Option<Res<Appearances>>,
@@ -152,7 +152,7 @@ fn show_arcs(
     }
     drawn.root = root;
     drawn.hops = hops;
-    let (Some((root, footing, heights)), Some(table), Some(material)) =
+    let (Some((root, footing, heights, map)), Some(table), Some(material)) =
         (board, &watch.table, drawn.material.clone())
     else {
         return;
@@ -173,6 +173,9 @@ fn show_arcs(
         // On a map drawn larger its ends stand no higher than their areas do (`map_zoom.rs`).
         let (up, tallest) = ([from, to].map(|c| heights.of(c)), footing.tallest);
         let wide = footing.pitch * WIDTH;
+        // To a globe over a map, which is not drawn larger with that, there is one on the whole map alone.
+        let globe = map.and_then(|m| m.globe.as_ref());
+        let hangs = globe.is_some_and(|g| [from, to].contains(&&g.cell));
         let arc = move |scale: f32| {
             let [a, b] = [(a, up[0]), (b, up[1])]
                 .map(|(end, up)| end - Vec3::Y * (up - map_zoom::on_raised(up, scale)));
@@ -190,7 +193,7 @@ fn show_arcs(
             (
                 map_zoom::Ground,
                 map_zoom::Aloft,
-                map_zoom::Shaped::by(move |scale| Some(arc(scale))),
+                map_zoom::Shaped::by(move |scale| (!hangs || scale == 1.0).then(|| arc(scale))),
             ),
             ChildOf(root),
         ));

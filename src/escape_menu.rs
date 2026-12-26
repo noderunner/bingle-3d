@@ -1529,16 +1529,16 @@ fn game_options(list: &mut ChildSpawnerCommands, f: &UiFonts, shown: &OptionsSho
     let layers = shown.layers.as_deref();
     let offered = layers.map_or(&[][..], |l| l.offered.as_slice());
     let layouts = shown.layouts.as_deref();
-    let other = layouts.and_then(|l| Some((l.offered.as_deref()?, l)));
-    if !offered.is_empty() || other.is_some() {
+    let laid = layouts.map_or(&[][..], |l| l.offered.as_slice());
+    if !offered.is_empty() || !laid.is_empty() {
         list.spawn(heading(f, "The map"));
     }
-    if let Some((label, layouts)) = other {
-        let on = layouts.lays(label);
+    for label in laid {
+        let on = layouts.is_some_and(|l| l.lays(label));
         list.spawn(choice(
             f,
             &crate::other_layout::row(label, on),
-            MenuAction::OtherLayout(label.into()),
+            MenuAction::OtherLayout(label.clone()),
             on,
             item_node(),
         ));
@@ -3102,7 +3102,7 @@ pub(crate) mod tests {
         choose(&mut app, MenuAction::GameOptions);
         app.update();
         assert!(!texts(&mut app).contains(&"The map".to_string()));
-        app.world_mut().resource_mut::<OtherLayouts>().offered = Some("Hook First".into());
+        app.world_mut().resource_mut::<OtherLayouts>().offered = vec!["Hook First".into()];
         app.update();
         let has = |app: &mut App, row: &str| texts(app).contains(&row.to_string());
         assert!(has(&mut app, "The map") && has(&mut app, "Hook First: Off"));
