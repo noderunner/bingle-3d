@@ -844,7 +844,8 @@ A game's own rules and its players' words keep their terms.
 - `src/assets.rs`: every file of `assets/` (but the fonts), compiled in and loaded as
   `embedded://<path>`; a test checks the list against the folder. The private folder's files
   (`read_private`) are read at start-up and found by the same paths (`all`), never in place
-  of ours. It also reads a model's
+  of ours. **No more than six threads run the systems** (`threads`): Bevy's transform workers never rest,
+  and more of them filled every fast core (plan, decision 50). It also reads a model's
   height and its parts' names from the file's own JSON. `src/textures.rs`: mipmaps for
   our JPEG textures when they load (Bevy 0.20 makes none), on the thread that reads each and never
   the main one (its `Loader` takes the place of Bevy's for PNG and JPEG). The files are made by the asset pipeline: **Blender 5.3 headless, run from scripts in

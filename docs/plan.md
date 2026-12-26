@@ -4966,3 +4966,25 @@ Proposed 2026-12-20, for the maintainer to settle (issue #132, and a build after
     **The board is framed with it**, looking a little beyond the board's middle, so that it is only as much
     farther off as it must be. A move between the two is seen from there. For what awakens on it the camera
     goes to the ball, since the map cannot be drawn larger to bring it nearer.
+
+50. **No more than six threads run the systems** (`assets::threads`, 2026-12-26). There was one for every core
+    left over: 16 on a Core Ultra 9 275HX, which has 8 fast cores and 16 slow ones. Once a second or oftener a
+    frame took 40 ms among frames of 10, in the window as in a headset.
+    **They were Bevy's transform workers.** Every thread that runs the systems takes part in working out where
+    everything stands (`propagate_parent_transforms`), and one with nothing to do asks for work over and over
+    without resting. Now and then they filled all 8 fast cores for some 35 ms, while threads that were ready to
+    run, some of them the client's own, waited behind them and most of the slow cores had nothing to do.
+    **Fewer threads cost nothing**: in the window, over 13 seconds with a board of pieces, as many runs as are given:
+
+    | threads | frames over 25 ms | the game's part of a frame, median | the slowest hundredth of them |
+    |---|---|---|---|
+    | 16 | 14, 21, 21 | 3.8 ms | 38 ms |
+    | 8 | 5, 1 | | |
+    | **6** | 2, 1, 1, 0 | 3.4 | 5 |
+    | 4 | 0, 2 | 3.5 | 6 |
+
+    In a Steam Frame, streamed to from the same machine with the trades of #375, pictures that came more than
+    45 ms after the last went from 12 and 15 in 13 seconds to 2 and 2, and those left came with stalls in SteamVR's
+    own video encoder. What is left in the window is mostly the wait for its next picture.
+    **To find such a thing, record it with Windows' own `wpr`** (`-start CPU.light`) and look at which threads
+    were ready and not running, not at the client's own times: those only say that everything was slow at once.

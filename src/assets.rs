@@ -760,10 +760,17 @@ pub fn model_animations(file: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// The most threads that run the systems, where Bevy would have one for every core left over. As it works
+/// out where everything stands (`propagate_parent_transforms`), each of them asks for more work over and
+/// over without resting. On a processor of 8 fast cores and 16 slow ones, 16 of them filled all the fast
+/// ones, and whoever they waited for was left in the queue behind them: 35 ms and more in which nothing
+/// else ran there either, once a second or oftener.
+const MOST_WORKERS: usize = 6;
+
 /// Bevy's threads, with more of them for reading files than the four at most it has: half the
 /// cores, up to eight. A game's pictures and models are many, and each is unpacked, and a
 /// picture's mipmaps made (`textures.rs`), on the thread that reads it. The threads that run the
-/// systems are as many as they were.
+/// systems are no more than `MOST_WORKERS`.
 pub fn threads() -> TaskPoolPlugin {
     let mut options = TaskPoolOptions::default();
     let cores = bevy::tasks::available_parallelism();
@@ -772,6 +779,7 @@ pub fn threads() -> TaskPoolPlugin {
     options.min_total_threads = cores + reading - usual;
     options.io.min_threads = reading;
     options.io.max_threads = reading;
+    options.compute.max_threads = MOST_WORKERS;
     TaskPoolPlugin {
         task_pool_options: options,
     }
@@ -834,6 +842,16 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn the_systems_never_have_a_thread_for_every_core() {
+        let options = threads().task_pool_options;
+        assert_eq!(options.compute.max_threads, MOST_WORKERS);
+        assert!(options.compute.min_threads <= MOST_WORKERS);
+        // Those that read files are as many as they were.
+        assert!((2..=8).contains(&options.io.max_threads));
+        assert_eq!(options.io.min_threads, options.io.max_threads);
+    }
 
     #[test]
     fn a_model_is_known_by_whether_it_has_a_second_set_of_coordinates() {
