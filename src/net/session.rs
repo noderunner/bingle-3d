@@ -411,6 +411,12 @@ impl Session {
         }
     }
 
+    pub fn remember_table_size(&mut self, size: f32) {
+        if let Err(e) = self.store.remember_table_size(size) {
+            bevy::log::warn!("could not save the config: {e}");
+        }
+    }
+
     pub fn remember_move_pace(&mut self, pace: &str) {
         if let Err(e) = self.store.remember_move_pace(pace) {
             bevy::log::warn!("could not save the config: {e}");

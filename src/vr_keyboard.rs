@@ -209,7 +209,9 @@ fn spawn_keyboard(
         &mut materials,
         KEYBOARD,
     );
-    commands.entity(hung.quad).insert(before_player());
+    commands
+        .entity(hung.quad)
+        .insert((before_player(), crate::table_size::AtTheEdge));
     commands.insert_resource(KeyboardInWorld(hung));
     let f = &*fonts;
     commands

@@ -81,9 +81,9 @@ const MODEL: &str = "models/grab_hand.glb";
 const HAND_SHADER: &str = "shaders/grasp_hand.wesl";
 const GROUND_SHADER: &str = "shaders/grasp_ground.wesl";
 
-/// How large the hand is against a real one: over the board, and on a figure, by how tall that is (for each
-/// metre of it), at the least and at the most.
-const REAL: f32 = 1.0;
+/// How large the hand is against a real one on a figure, by how tall that is (for each metre of it), at the
+/// least and at the most. A real one is as large as the room the player is tracked in is drawn: 1, and less
+/// about a table made larger (`table_size.rs`).
 const BY_HEIGHT: f32 = 14.0;
 const ON_FIGURE: [f32; 2] = [0.3, 0.8];
 /// How much larger than it stands a figure in the hand is at the most, and how high over what is under it it is
@@ -321,22 +321,23 @@ fn on_grip(side: Side) -> Quat {
 /// Where the player's own hand is about a controller at `at` whose grip is at `grip` from there: between the
 /// tips of its thumb and fingers, were they closed, and how it is turned.
 pub fn palm(at: Transform, grip: Transform, side: Side) -> Hold {
-    let grip = at.with_scale(Vec3::ONE) * grip;
+    let (real, grip) = (at.scale.x, at * grip);
     let turn = grip.rotation * on_grip(side);
     let hollow = HOLLOW * Vec3::new(side.sign(), 1.0, 1.0);
     Hold {
-        at: grip.translation + turn * (skeleton::between_tips(side, 1.0) - hollow) * REAL,
+        at: grip.translation + turn * (skeleton::between_tips(side, 1.0) - hollow) * real,
         turn,
     }
 }
 
 /// Where the hand is for the player's own at `palm`, with their chest at `chest`: the same place, but held far
-/// out it is beyond it, along the table, and the more so the further.
-pub fn stretched(palm: Hold, chest: Option<Vec3>) -> Hold {
+/// out it is beyond it, along the table, and the more so the further. How far out is in the player's own
+/// metres, which are `real` of the table's.
+pub fn stretched(palm: Hold, chest: Option<Vec3>, real: f32) -> Hold {
     let further = chest.map_or(Vec3::ZERO, |chest| {
         let out = (palm.at - chest).with_y(0.0);
-        let beyond = (out.length() - AT_EASE).max(0.0);
-        out.normalize_or_zero() * (FURTHER * beyond * beyond).min(FURTHEST)
+        let beyond = (out.length() / real - AT_EASE).max(0.0);
+        out.normalize_or_zero() * (FURTHER * beyond * beyond * real).min(FURTHEST)
     });
     Hold {
         at: palm.at + further,
@@ -344,27 +345,27 @@ pub fn stretched(palm: Hold, chest: Option<Vec3>) -> Hold {
     }
 }
 
-/// How large a hand is on a figure, against a real one.
-fn large_on(figure: &Figure) -> f32 {
-    let tall = figure.top.distance(figure.foot);
-    (tall * BY_HEIGHT).clamp(ON_FIGURE[0], ON_FIGURE[1])
+/// How large a hand is on a figure, a real one being `real`.
+fn large_on(figure: &Figure, real: f32) -> f32 {
+    let tall = figure.top.distance(figure.foot) / real;
+    (tall * BY_HEIGHT).clamp(ON_FIGURE[0], ON_FIGURE[1]) * real
 }
 
 /// How large a hand at `at` with nothing in it is: a real one, and the smaller the nearer it is to a figure.
-pub fn large_near(at: Vec3, figures: &[Figure]) -> f32 {
+pub fn large_near(at: Vec3, figures: &[Figure], real: f32) -> f32 {
     let nearest = figures.iter().map(|f| (f, off(at, f)));
     nearest
         .min_by(|a, b| a.1.total_cmp(&b.1))
-        .map_or(REAL, |(figure, off)| {
-            let on = large_on(figure);
-            on + (REAL - on) * smooth(REACH, SHRINKS_FROM, off)
+        .map_or(real, |(figure, off)| {
+            let on = large_on(figure, real);
+            on + (real - on) * smooth(REACH, SHRINKS_FROM, off)
         })
 }
 
 /// How much larger than it stands a figure is in a hand that is `large` on it, held `high` over what is under
 /// it: no more on the board, and well lifted as much as brings that hand to a real one's size.
-pub fn grown(large: f32, high: f32) -> f32 {
-    let most = (REAL / large).clamp(1.0, GROWS);
+pub fn grown(large: f32, high: f32, real: f32) -> f32 {
+    let most = (real / large).clamp(1.0, GROWS);
     1.0 + (most - 1.0) * smooth(0.0, LIFTED, high)
 }
 
@@ -437,7 +438,7 @@ pub struct GraspHand {
     kept: Hold,
     bent: f32,
     shown: f32,
-    /// How large it is, against a real one.
+    /// How large it is drawn.
     large: f32,
     now: Hold,
 }
@@ -457,7 +458,7 @@ impl GraspHand {
             kept: Hold::default(),
             bent: OPEN,
             shown: 0.0,
-            large: REAL,
+            large: 1.0,
             now: Hold::default(),
         }
     }
@@ -713,7 +714,7 @@ fn grip(
                 since: 0.0,
                 lies: None,
                 foot: figure.foot,
-                large: REAL,
+                large: 1.0,
                 grown: 1.0,
                 world: Transform::IDENTITY,
                 drawn: None,
@@ -927,8 +928,10 @@ fn feel(
         let Ok(at) = places.compute_global_transform(entity) else {
             continue;
         };
-        let chest = eyes.filter(|_| !mouse).map(|e| e - Vec3::Y * CHEST);
-        let free = stretched(palm(at.compute_transform(), hand.grip, hand.side), chest);
+        let at = at.compute_transform();
+        let real = at.scale.x;
+        let chest = eyes.filter(|_| !mouse).map(|e| e - Vec3::Y * CHEST * real);
+        let free = stretched(palm(at, hand.grip, hand.side), chest, real);
         // A beam that is pressing something goes on being one.
         let looks = hands.looks
             && !hand.full
@@ -969,7 +972,7 @@ fn feel(
                     .map(|figure| free.moved(hand.kept).affine().inverse() * figure.affine());
                 held.large = (figures.get(figure).ok())
                     .and_then(|(_, of)| seen(figure, of))
-                    .map_or(hand.large, |figure| large_on(&figure));
+                    .map_or(hand.large, |figure| large_on(&figure, real));
             }
             let lies = held.lies.unwrap_or_default();
             // What is under it, and how high over that it would be held were it as large as it stands.
@@ -987,7 +990,7 @@ fn feel(
                     .transform_point3(lies.transform_point3(Vec3::Y * held.foot) * grown)
             };
             let high = ground.map_or(0.0, |g| foot(free.moved(hand.kept), 1.0).y - g);
-            let wanted = grown(held.large, high);
+            let wanted = grown(held.large, high, real);
             let size = held.grown + (wanted - held.grown) * part(SIZES);
             // Off the board, the hand comes back to the player's own, with what it holds.
             hand.kept.at *= 1.0 - part(RETURNS) * smooth(0.0, LIFTED, high);
@@ -1051,8 +1054,8 @@ fn feel(
                 (None, None) => OPEN,
             };
             large = match &found {
-                Some((figure, _, true)) => large_on(figure),
-                _ => large_near(free.at, &free_figures),
+                Some((figure, _, true)) => large_on(figure, real),
+                _ => large_near(free.at, &free_figures, real),
             };
             hand.now = free.moved(aside);
         }
@@ -1433,6 +1436,9 @@ fn point_with_mouse(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// How large a real hand is about a table of its own size.
+    const REAL: f32 = 1.0;
     use crate::drag::DragPlugin;
     use crate::net::Request;
     use crate::net::api::{LegalSelection, Selections};
@@ -1510,7 +1516,7 @@ mod tests {
             at: Vec3::new(0.0, 0.2, z),
             ..default()
         };
-        let ahead = |z: f32| at(z).at - stretched(at(z), Some(chest)).at;
+        let ahead = |z: f32| at(z).at - stretched(at(z), Some(chest), REAL).at;
         // At ease it is the player's own.
         assert!(ahead(0.4).length() < 1e-6, "{}", ahead(0.4));
         // Held out it goes on beyond that, level, and the more so the further.
@@ -1520,31 +1526,63 @@ mod tests {
         // All of a table is within an arm's reach, and nothing beyond it.
         assert!((ahead(-2.0).length() - FURTHEST).abs() < 1e-5);
         // Where the player's head is, is not known: the player's own place.
-        assert_eq!(stretched(at(0.0), None), at(0.0));
+        assert_eq!(stretched(at(0.0), None, REAL), at(0.0));
     }
 
     #[test]
     fn a_hand_is_a_real_ones_size_over_the_board_and_small_on_a_small_figure() {
         let mut world = World::new();
         let small = [figure(&mut world, 0.0, 0.03)];
-        let high = |y: f32| large_near(Vec3::new(0.0, y, 0.0), &small);
+        let high = |y: f32| large_near(Vec3::new(0.0, y, 0.0), &small, REAL);
         assert_eq!(high(0.3), REAL);
-        assert_eq!(large_near(Vec3::ZERO, &[]), REAL);
+        assert_eq!(large_near(Vec3::ZERO, &[], REAL), REAL);
         // The nearer the smaller, all the way down, and on it as small as suits it.
         let way: Vec<f32> = [0.24, 0.2, 0.16, 0.13, 0.05].map(high).to_vec();
         assert!(way.is_sorted_by(|a, b| a >= b), "{way:?}");
         assert!(way[1] < REAL && way[2] > way[4], "{way:?}");
         assert!((way[4] - 0.42).abs() < 1e-5, "{way:?}");
         // On a taller one it is larger, and never a giant's or a real one's.
-        let tall = |tall: f32| large_on(&figure(&mut World::new(), 0.0, tall));
+        let tall = |tall: f32| large_on(&figure(&mut World::new(), 0.0, tall), REAL);
         assert!(tall(0.045) > tall(0.03) && tall(0.01) == ON_FIGURE[0]);
         assert_eq!(tall(0.2), ON_FIGURE[1]);
         // What it holds is as it stands on the board, and grows as it is lifted to what suits a real hand.
-        assert_eq!(grown(0.5, 0.0), 1.0);
-        assert_eq!(grown(0.5, -0.01), 1.0);
-        assert!(grown(0.5, 0.03) > 1.0 && grown(0.5, 0.06) > grown(0.5, 0.03));
-        assert_eq!(grown(0.5, 0.3) * 0.5, REAL);
-        assert_eq!(grown(0.3, 0.3), GROWS);
+        assert_eq!(grown(0.5, 0.0, REAL), 1.0);
+        assert_eq!(grown(0.5, -0.01, REAL), 1.0);
+        assert!(grown(0.5, 0.03, REAL) > 1.0 && grown(0.5, 0.06, REAL) > grown(0.5, 0.03, REAL));
+        assert_eq!(grown(0.5, 0.3, REAL) * 0.5, REAL);
+        assert_eq!(grown(0.3, 0.3, REAL), GROWS);
+    }
+
+    /// Everything the player's own is measured by the room they are tracked in, which is drawn half as large
+    /// about a table made twice as large.
+    #[test]
+    fn at_a_table_made_larger_the_hand_is_the_players_own_still() {
+        let half = 0.5;
+        let grip = usual_grip(Side::Right);
+        let at = Transform::from_xyz(0.2, 0.3, 0.4).with_rotation(Quat::from_rotation_x(-0.4));
+        let (own, less) = (
+            palm(at, grip, Side::Right),
+            palm(at.with_scale(Vec3::splat(half)), grip, Side::Right),
+        );
+        let off = |hold: Hold| hold.at - at.translation;
+        assert!((off(own) * half).distance(off(less)) < 1e-6);
+        assert!(own.turn.angle_between(less.turn) < 1e-3);
+        // Held as far out to the player it goes on as far, to them.
+        let further = |real: f32| {
+            let held = Hold {
+                at: Vec3::NEG_Z * 0.6 * real,
+                ..default()
+            };
+            (stretched(held, Some(Vec3::ZERO), real).at - held.at) / real
+        };
+        assert!(further(1.0).length() > 0.05);
+        assert!(further(1.0).distance(further(half)) < 1e-5);
+        // A real one's size over the board is so much less there, and on a figure it is what it is on one
+        // so much taller.
+        assert_eq!(large_near(Vec3::ZERO, &[], half), half);
+        let on = |tall: f32, real: f32| large_on(&figure(&mut World::new(), 0.0, tall), real);
+        assert!((on(0.02, half) - on(0.04, REAL) * half).abs() < 1e-6);
+        assert!((grown(0.2, 0.3, half) * 0.2 - half).abs() < 1e-6);
     }
 
     #[test]
@@ -1562,7 +1600,7 @@ mod tests {
                 let hold = beside(&figure, eyes, side);
                 assert!((hold.at.y - 0.04 * ABOUT).abs() < 1e-6, "about its head");
                 // The wrist and the knuckles are to the hand's own side of the line of sight, not on it.
-                let model = hold.model(side, large_on(&figure));
+                let model = hold.model(side, large_on(&figure, REAL));
                 for part in [Vec3::ZERO, Vec3::new(0.0, 0.0, -0.09)] {
                     let away = (model.transform_point(part) - figure.foot).dot(right);
                     assert!(away * side.sign() > 0.012, "{side:?} from {eyes}: {away}");

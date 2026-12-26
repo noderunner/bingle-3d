@@ -25,7 +25,7 @@ use bevy::post_process::dof::DepthOfField;
 use bevy::prelude::*;
 
 use crate::camera::{OrbitCamera, Orbited, Room, Steer};
-use crate::environment::{BoardStand, Chosen, Environments, Roam};
+use crate::environment::{BoardStand, Chosen, DrawnAt, Environments, Roam};
 use crate::escape_menu::{self, EscapeMenu};
 use crate::fonts::UiFonts;
 use crate::front::Front;
@@ -282,12 +282,12 @@ fn fly(
             .and_then(|(places, chosen)| Some((places.chosen(chosen)?, stand.as_deref())));
         let roam = place.map_or_else(Roam::default, |(place, stand)| {
             // A place drawn smaller about a large board ends the sooner.
-            let larger = place
+            let room = place
                 .pedestal
                 .as_ref()
                 .zip(stand.and_then(|s| s.0.as_ref()))
-                .map_or(1.0, |(said, stand)| stand.larger(said));
-            place.camera.roam.scaled(1.0 / larger)
+                .map_or_else(DrawnAt::default, |(said, stand)| stand.room(said, 1.0));
+            place.camera.roam.drawn(room)
         });
         flight.step(look, go, slowed(flight.at) * pace, dt, roam);
     }
@@ -522,7 +522,11 @@ mod tests {
             a_second(&mut f, Vec2::ZERO, Vec3::new(1.0, -1.0, 0.0), roam);
         }
         assert_eq!((f.at.x, f.at.y), (1.0, 0.1));
-        assert_eq!(roam.scaled(0.5).to, [0.5, 1.0, 0.5]);
+        let room = DrawnAt {
+            by: 0.5,
+            raised: 0.2,
+        };
+        assert_eq!(roam.drawn(room).to, [0.5, 1.1, 0.5]);
     }
 
     #[test]

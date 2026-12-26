@@ -4811,3 +4811,17 @@ Proposed 2026-12-20, for the maintainer to settle (issue #132, and a build after
     **What joins the two sides is a wormhole over all the map**, so a look may say how high they rise
     (`highest`): over the pieces beside it, which is enough between neighbors, it would go through whatever
     stands in the middle.
+46. **A table is made larger in a headset by drawing the player's room smaller** (`table_size.rs`, 2026-12-26).
+    A player may draw the table out by a grip on its corner, up to as much as the place holds with the seats
+    round it. Scaling the board itself would have reached everything that lies on one: its pieces' heights,
+    the lamps, fog and shaders of a scene, which are in the table's metres (decision 42), the hand's reach and
+    the zoomed map, whose root has a scale of its own (decision 39). The board stays as it is, and the
+    headset's tracking space is scaled instead, with the place and its seats, which was drawn smaller about a
+    large board already. To the player that is the same.
+    **The seats are moved, not scaled**: they are as large to the player at every size, as is what they hold,
+    their slate, their hands and the panels before them.
+    **The largest is worked out, not chosen**: the size at which a seat would first leave the floor or stand
+    in a candlestick, for the board and the seats of the game, and 2.5 at the most.
+    **A game's piece in the floor is built into it**, so that a seat may stand on it or beside it: it had
+    lain on the floor as a step, whose edge the seats would have been drawn through. The room is raised to
+    it and not the piece let down, since the seats and the pedestal stand at the height the table is at.

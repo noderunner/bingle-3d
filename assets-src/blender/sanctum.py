@@ -80,6 +80,21 @@ def floor():
     return shape.build("Floor", "floor", smooth=False)
 
 
+def floor_round():
+    """The same floor with a round opening in the middle, for a game's own piece built into it in place of the
+    dais, which reaches a little further (`[pedestal.inlay]` of `assets/environments/sanctum.toml`)."""
+    edge, r, steps = HALF + WALL, 2.6, 96
+    turn = [2.0 * math.pi * i / steps for i in range(steps)]
+    ring = [(r * math.cos(a), r * math.sin(a)) for a in turn]
+    # Each place of the ring joined to where the way out from it meets the walls.
+    far = [(x * edge / max(abs(x), abs(y)), y * edge / max(abs(x), abs(y))) for x, y in ring]
+    verts = [(x, y, FLOOR) for x, y in ring + far]
+    faces = [(i, i + steps, (i + 1) % steps + steps, (i + 1) % steps) for i in range(steps)]
+    shape = Shape()
+    shape.add(verts, faces, [[verts[i][:2] for i in face] for face in faces])
+    return shape.build("Floor round", "floor", smooth=False)
+
+
 def dais():
     """One step up, round, its edge worn round."""
     r = DAIS_RADIUS
@@ -711,6 +726,7 @@ def build(env):
     for other in (sanctum_stone.pedestal(), sanctum_stone.seat()):
         other.hide_render = True
     floor()
+    floor_round()
     dais()
     walls()
     roof()

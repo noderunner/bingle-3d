@@ -228,9 +228,12 @@ pub fn place_in_front(head: Transform) -> Transform {
     let flat = Vec3::new(ahead.x, 0.0, ahead.z)
         .try_normalize()
         .unwrap_or(Vec3::NEG_Z);
-    let at = head.translation + flat * AHEAD - Vec3::Y * BELOW;
+    // In the player's own metres, as the head is (`table_size.rs`).
+    let at = head.translation + (flat * AHEAD - Vec3::Y * BELOW) * head.scale;
     // The panel faces its +z: towards the head, so its −z looks away.
-    Transform::from_translation(at).looking_to(flat, Vec3::Y)
+    Transform::from_translation(at)
+        .looking_to(flat, Vec3::Y)
+        .with_scale(head.scale)
 }
 
 /// What an item does.
@@ -349,7 +352,9 @@ fn hang_game_panel(
         &mut materials,
         GAME,
     );
-    commands.entity(hung.quad).insert(beside_table());
+    commands
+        .entity(hung.quad)
+        .insert((beside_table(), crate::table_size::AtTheEdge));
     panel_grip::add_grips(
         &mut commands,
         &mut meshes,

@@ -72,6 +72,19 @@ floor = -0.76
 back = [[-0.25, 0.0, 0.06], [0.25, 1.25, 0.45]]
 # The floor a seat takes: half its width, and from its middle towards the board and away.
 footprint = [0.27, 0.26, 0.50]
+# The floor there is for them as the table is made larger in a headset, within the shelves, and what stands on
+# it: the four candlesticks, the two braziers, the tomb and the hearth. Each a box, x and z of two corners.
+within = [-4.1, -4.1, 4.1, 4.1]
+round = [
+    [-2.55, 2.05, -2.05, 2.55],
+    [-2.55, -2.55, -2.05, -2.05],
+    [2.05, 2.05, 2.55, 2.55],
+    [2.05, -2.55, 2.55, -2.05],
+    [-3.0, -4.0, -2.2, -3.2],
+    [2.2, -4.0, 3.0, -3.2],
+    [-4.34, -1.12, -3.36, 1.12],
+    [-1.3, -4.6, 1.3, -3.72],
+]
 # Where whoever sits there sits.
 sits = [0.0, 0.452, 0.0]
 # The tentacle at its back is alive, and the color of whoever sits there.
@@ -93,11 +106,15 @@ drips = [
     { at = [-0.261, 0.405, 0.185], along = 0.0, long = 0.10, falls = 0.06 },
 ]
 
-# A piece of the game's own laid in the floor in place of the dais, for a look that has one.
+# A piece of the game's own built into the floor in place of the dais, for a look that has one: the floor is
+# then one with a round opening for it, and the room stands so much higher about the table that it is level
+# with the piece, but for 3 mm. So the seats may stand on either.
 [pedestal.inlay]
-replaces = ["Dais"]
+replaces = ["Dais", "Floor"]
+brings = ["Floor round"]
 floor = -0.76
 reach = 2.75
+raises = 0.157
 
 # Lights beside the sun, where they stand (x to the right, y up, z towards the player), in
 # lumens, as Bevy counts a light's power. One with `aim` is a spot, lit within `cone` (where it

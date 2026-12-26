@@ -367,6 +367,7 @@ const CARRIED_VALUED: &[&str] = &[
     "--environment",
     "--max-fps",
     "--vr-refresh",
+    "--table-size",
 ];
 /// Every other option that takes a value, whose value is left out with it.
 const OTHER_VALUED: &[&str] = &[

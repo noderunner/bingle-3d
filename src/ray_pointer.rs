@@ -555,20 +555,21 @@ pub fn beam(meshes: &mut Assets<Mesh>, materials: &mut Assets<StandardMaterial>)
     )
 }
 
-/// A beam's place and length: from the pointer to what it points at.
-fn beam_transform(hit: Option<f32>) -> Transform {
-    let length = hit.unwrap_or(BEAM_AT_REST).max(0.001);
+/// A beam's place and length: from the pointer, drawn at `scale`, to what it points at, so far off in the world.
+fn beam_transform(hit: Option<f32>, scale: f32) -> Transform {
+    let length = hit.map_or(BEAM_AT_REST, |far| far / scale).max(0.001);
     Transform::from_xyz(0.0, 0.0, -length / 2.0).with_scale(Vec3::new(1.0, 1.0, length))
 }
 
 fn draw_beams(
-    pointers: Query<(&RayPointer, &Children), Changed<RayPointer>>,
+    pointers: Query<(&RayPointer, &GlobalTransform, &Children), Changed<RayPointer>>,
     mut beams: Query<(&mut Transform, &mut Visibility), With<Beam>>,
 ) {
-    for (pointer, children) in &pointers {
+    for (pointer, at, children) in &pointers {
+        let scale = at.scale().x.max(1e-6);
         for child in children.iter() {
             if let Ok((mut transform, mut visibility)) = beams.get_mut(child) {
-                *transform = beam_transform(pointer.hit);
+                *transform = beam_transform(pointer.hit, scale);
                 let shown = pointer.aims == Aims::Ahead || pointer.hit.is_some();
                 *visibility = if pointer.tracked && shown {
                     Visibility::Inherited
@@ -971,11 +972,13 @@ mod tests {
 
     #[test]
     fn the_beam_reaches_what_is_pointed_at() {
-        let at_rest = beam_transform(None);
+        let at_rest = beam_transform(None, 1.0);
         assert_eq!(at_rest.scale.z, BEAM_AT_REST);
-        let to = beam_transform(Some(0.8));
+        let to = beam_transform(Some(0.8), 1.0);
         assert_eq!(to.scale.z, 0.8);
         assert_eq!(to.translation.z, -0.4);
+        // From a hand in a room drawn half as large, it is as long in the world.
+        assert_eq!(beam_transform(Some(0.8), 0.5).scale.z * 0.5, 0.8);
     }
 
     /// A button a beam is on is lit as one under the mouse is, and the mouse is told of nothing.

@@ -87,6 +87,7 @@ files![
     "models/slate_hold.glb",
     "models/slate_tablet.glb",
     "models/stone.glb",
+    "models/table_grip.glb",
     "models/tak/flat.glb",
     "models/tak/wall.glb",
     "models/tile_hex.glb",
