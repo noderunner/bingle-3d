@@ -449,9 +449,11 @@ You are sat at the table when the headset is
 first tracked; press Home in the window to be sat again from where your head is. The window
 keeps the interface. Without a runtime the client says so and runs in its window alone.
 
-Each controller is a hand of dark glass where your own is, its first finger out, and a thin beam comes out
-of the fingertip. Pull the trigger on a cell or a piece to click it, as the mouse does. There is no beam
-from a hand that is on a figure, holds one or the slate, or is a fist (its grip held about nothing). The lower face button (A, or X on the left) plays the move being built, as Enter
+Each controller is a hand of dark glass where your own is, its first finger out. What it points at lights up,
+and no beam is drawn: a button, a tab or a panel's row is lit, a figure you may take is lit with an arc of light
+from your fingertip to it, and anywhere else on the table a small bead of light lies where you point. Pull the
+trigger on a cell or a piece to click it, as the mouse does. A hand that is on a figure, holds one or the slate,
+or is a fist (its grip held about nothing) points at nothing. The lower face button (A, or X on the left) plays the move being built, as Enter
 does, and the upper one (B or Y) goes back: in the move, or, while you look at the slate in your hand,
 in what you are reading there. The left stick walks you ahead or back and slides you
 sideways, and pressing it sits you at the table again; the right stick turns you and lifts or
@@ -467,7 +469,7 @@ the login screen and the main screen before you on a large screen: the games on 
 a time (the wide buttons at either side turn the page), *Resume* for the game you were in, and *Play* the
 largest button of a game you have picked. The place and the table are made once you open a game, and the room
 stays round you, saying *Setting the table…*, until all of it can be seen at once. In a game, its panel (the
-players, whose move it is, the clock, its buttons) stands at your front left. With the right hand's beam on one of
+players, whose move it is, the clock, its buttons) stands at your front left. With the right hand pointing at one of
 them, the right stick scrolls it. While a field that takes typing has the focus, a keyboard
 stands before you; *Hide* puts it away. All of it is back in the window when you leave the
 headset. SteamVR's controller bindings can change all of these.
@@ -476,7 +478,7 @@ In a game with a panel of actions, they lie on the edge of the board nearest you
 waits for you, and what the seats have there takes their place while it waits for another. The Steam Frame's
 right bumper (an Index's right trackpad, pressed) changes between the two at any time, until the game next
 waits for somebody else; on any controller, *Action buttons* in the menu does. Point at one
-and pull the trigger: it lights up, you feel it under the beam, and a slate over the row says what it
+and pull the trigger: it lights up, you feel it in the hand, and a slate over the row says what it
 does. One with several choices shows them
 in its place, with a button back. A choice shown as wheels in the window (which way round the seats play,
 which of them is first) is made on such a slate over the row, a stone button for each wheel, and nothing is
@@ -490,9 +492,16 @@ the grip to put it down; anywhere else, it goes back where it stood. The trigger
 board says what you moved, from where to where, and what your moves have cost so far. `--vr-hand` makes the
 mouse such a hand in the window.
 
+A figure out of reach comes to you. Point at it, and it glows, with an arc of light in your own paint from your
+finger to it. Close the grip and hold it: you have hold of the figure where it stands. Now pull your hand back
+fast, or flick your wrist up, and it flies over the table into your hand, where it is like any figure you picked
+up. Open the grip before you pull, and nothing has happened; open it while the figure flies, and it goes back.
+It takes the grip: the trigger, from afar, is a click. `--vr-pull` holds such a hand before you in the window:
+it points where the mouse does, the left button is its grip, and the mouse drawn down fast is the pull.
+
 While the game asks you for nothing on the board (another player's turn, or yours before you choose an
-action), you may pick up any figure to look at it: bring a hand to it. Close the grip, turn the figure about and look; open the grip anywhere, and it goes
-back where it stood.
+action), you may pick up any figure to look at it: bring a hand to it, or pull it to you from afar. Close the
+grip, turn the figure about and look; open the grip anywhere, and it goes back where it stood.
 
 In a game with a status board, the Frame's left bumper (an Index's left trackpad, pressed; *Slate in the
 hand* in the menu on any controller) brings up a slate in your left hand with that board on it, and puts

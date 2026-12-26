@@ -352,6 +352,7 @@ const CARRIED_FLAGS: &[&str] = &[
     "--hud",
     "--vr-ui",
     "--vr-hand",
+    "--vr-pull",
     "--vr-slate",
     "--vr-window",
     "--vr-mirror",

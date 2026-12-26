@@ -16,6 +16,7 @@ use bevy::mesh::VertexAttributeValues;
 use bevy::prelude::*;
 
 use crate::camera::OrbitCamera;
+use crate::ray_pointer::OfInterface;
 use crate::slates::Slate;
 use crate::vr_hud::HudHead;
 use crate::vr_panels::InHeadset;
@@ -152,6 +153,7 @@ pub fn make(commands: &mut Commands, making: &mut Making, name: &str, shape: Sha
     let node = commands
         .spawn((
             Name::new(name.to_string()),
+            OfInterface,
             Transform::default(),
             Visibility::Hidden,
         ))

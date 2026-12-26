@@ -634,9 +634,15 @@ fn main() -> AppExit {
     if opts.vr_slate && !in_headset {
         app.add_plugins(hand_slate::HandSlatePlugin { preview: true });
     }
-    // And a hand to move figures with, as its controllers are there (`--vr-hand`).
-    if opts.vr_hand && !in_headset {
-        app.add_plugins(grasp::GraspPlugin { preview: true });
+    // And a hand to move figures with, as its controllers are there: over the board (`--vr-hand`), or before the
+    // camera, to have them from afar with (`--vr-pull`).
+    let preview = match (opts.vr_pull, opts.vr_hand) {
+        (true, _) => Some(grasp::Preview::Afar),
+        (false, true) => Some(grasp::Preview::Near),
+        (false, false) => None,
+    };
+    if preview.is_some() && !in_headset {
+        app.add_plugins(grasp::GraspPlugin { preview });
     }
     app.add_plugins(link_open::LinkOpenPlugin {
         limited: opts.last_frame().is_some(),

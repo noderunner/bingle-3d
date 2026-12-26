@@ -8,8 +8,16 @@
 //!   somebody who sits.
 //! - **With nothing to take hold of near it, it points** ([`GraspHand::points`]): its first finger is stretched out
 //!   along the controller's aim, and the pointer's beam comes out of the tip of that
-//!   (`RayPointer::comes_from`). Near a figure it is a hand to take that with, and there is no beam; nor is there
-//!   from one that holds a figure or the slate, or whose grip is closed about nothing for longer than a tap.
+//!   (`RayPointer::comes_from`), which is not drawn. Near a figure it is a hand to take that with, and has no
+//!   beam; nor has one that holds a figure or the slate, or whose grip is closed about nothing for longer than a
+//!   tap.
+//! - **A figure it points at from afar comes to it when it is yanked at** (`grasp/yank.rs`): the figure glows as
+//!   one a hand is on does, and a strand of light in the player's paint is bent over from the fingertip to it
+//!   (`grasp/strand.rs`). The grip closed takes hold of it there ([`Pull`]), and nothing else happens until the
+//!   hand is drawn back fast or flicked up: then the figure is picked up as one beside the hand is, flies over
+//!   along that line ([`InHand`]'s flight) and is caught. From there on it is in the hand like any other. The
+//!   grip opened before the yank has done nothing; opened on the way, the figure goes back. Only the grip does it:
+//!   a trigger pulled from afar is a click.
 //! - **It is as large as what it is about** ([`large_near`]): a real one over the board, it gets smaller as it
 //!   comes near a figure, down to what suits one of that height ([`large_on`]), about where its tips meet. What
 //!   it holds grows with it as it is lifted off the board, and is as large as it stands once it is down on it
@@ -41,11 +49,15 @@
 //! What was moved is told on a slate past the board's far edge (`moved_slate.rs`). `--vr-hand` has one hand in
 //! the window, for the mouse, to look at it there: it is where the mouse points, and the left button is its grip.
 //!
+//! `--vr-pull` has one before the window's camera, to have figures from afar with.
+//!
 //! [`stretched`], [`nearest`], [`beside`], [`large_near`], [`grown`], [`comes_near`], [`looks_free`] and [`Hold`]
-//! have no Bevy systems in them.
+//! have no Bevy systems in them, nor has `yank.rs`.
 
 mod skeleton;
+mod strand;
 pub mod told;
+mod yank;
 
 use bevy::asset::io::embedded::EmbeddedAssetRegistry;
 use bevy::camera::visibility::NoFrustumCulling;
@@ -73,12 +85,13 @@ use crate::net::api::{Gesture, PieceOnBoard};
 use crate::net::{Net, WatchStatus};
 use crate::panel_art::made_light;
 use crate::play::{self, Hovering, LineAim, Outcome, PieceAim, SideAim, Spot, Stage, Turn};
-use crate::ray_pointer::{Aims, Pulse, RayPointer, RayPointerPlugin};
+use crate::ray_pointer::{self, Aims, Meets, Pulse, RayPointer, RayPointerPlugin};
 use crate::rig;
 use crate::stone_slate::Eyes;
 
 pub use skeleton::Side;
 use skeleton::{Pointing, smooth};
+use yank::{Flight, Yank};
 
 /// The model, and the shaders: compiled in, as every file the scene uses is.
 const MODEL: &str = "models/grab_hand.glb";
@@ -169,8 +182,16 @@ const BOTH: f32 = 0.35;
 /// is looked for.
 const CLEAR: f32 = 0.004;
 const FROM_ABOVE: f32 = 0.25;
-/// What the controller does as it takes hold.
+/// What the controller does as it takes hold, or catches what flew to it; and from afar, as it comes to point at a
+/// figure, as it takes hold of that, and as it yanks at it.
 const FELT: (f32, f32) = (0.6, 0.035);
+const FELT_AFAR: (f32, f32) = (0.15, 0.012);
+const FELT_TAUT: (f32, f32) = (0.3, 0.02);
+const FELT_YANK: (f32, f32) = (0.5, 0.03);
+/// Where on a figure the strand to it ends, up from its foot; and how far a figure has come when the hand it flies
+/// to closes on it.
+const STRUNG_AT: f32 = 0.6;
+const CATCHES: f32 = 0.75;
 /// How long the hands stay once there is nothing to take hold of: the server is asked about each move.
 const LINGERS: f32 = 0.35;
 
@@ -188,8 +209,17 @@ const DIMS: f32 = 6.0;
 const LIFT: f32 = 0.0006;
 
 pub struct GraspPlugin {
-    /// `--vr-hand`: a hand in the window, for the mouse.
-    pub preview: bool,
+    /// A hand in the window, for the mouse.
+    pub preview: Option<Preview>,
+}
+
+/// Which hand the mouse has in the window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Preview {
+    /// `--vr-hand`: one over the board, where the mouse points.
+    Near,
+    /// `--vr-pull`: one before the camera, that points there.
+    Afar,
 }
 
 /// What the hands are for now.
@@ -428,13 +458,24 @@ pub fn beside(figure: &Figure, eyes: Vec3, side: Side) -> Hold {
     }
 }
 
+/// A figure a hand has hold of from afar, and waits to be yanked at.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Pull {
+    figure: Entity,
+    yank: Yank,
+    /// Where the hand was, and how it was turned, as it took hold: how it holds the figure once it has it goes by
+    /// that, as it does by how it is beside one.
+    hold: Hold,
+}
+
 /// A controller that is a hand while the hands are out, on the entity of its `RayPointer`.
 #[derive(Component, Debug)]
 pub struct GraspHand {
     side: Side,
-    /// Whether its grip is closed (or its trigger), as whoever reads the controller says, and where the
-    /// controller has its grip from where it aims.
+    /// Whether its grip is closed (or its trigger), as whoever reads the controller says; whether the grip itself
+    /// is; and where the controller has its grip from where it aims.
     pub closed: bool,
+    pub squeezed: bool,
     pub grip: Transform,
     /// How long ago that was, until something is taken hold of or it opens.
     closing: Option<f32>,
@@ -448,6 +489,11 @@ pub struct GraspHand {
     /// The figure it is on, and the one it holds.
     on: Option<Entity>,
     holds: Option<Entity>,
+    /// The figure it points at from afar, the one it has hold of there, and the strand to either, or to one on its
+    /// way.
+    far: Option<Entity>,
+    pulls: Option<Pull>,
+    line: Option<strand::Line>,
     /// How far it is drawn from where the controller has it, and how far it was as it took hold.
     aside: Hold,
     kept: Hold,
@@ -463,6 +509,7 @@ impl GraspHand {
         GraspHand {
             side,
             closed: false,
+            squeezed: false,
             grip: usual_grip(side),
             closing: None,
             out: false,
@@ -471,6 +518,9 @@ impl GraspHand {
             full: false,
             on: None,
             holds: None,
+            far: None,
+            pulls: None,
+            line: None,
             aside: Hold::default(),
             kept: Hold::default(),
             bent: OPEN,
@@ -496,6 +546,12 @@ impl GraspHand {
         self.holds.is_some()
     }
 
+    /// Whether its grip is a figure's from afar, and was not only tapped there.
+    #[cfg(any(feature = "vr", test))]
+    pub fn has_hold_from_afar(&self) -> bool {
+        self.pulls.is_some() && self.closing.is_some_and(|since| since > TAPPED)
+    }
+
     /// Where it is, while it is there to take hold of something and does not point.
     #[cfg(any(feature = "vr", test))]
     pub fn is_at(&self) -> Option<Vec3> {
@@ -512,6 +568,8 @@ pub struct InHand {
     looks: bool,
     /// How long it has been in it.
     since: f32,
+    /// On its way there, one had from afar.
+    flight: Option<Flight>,
     lies: Option<Affine3A>,
     /// Its foot under its middle, on its model.
     foot: f32,
@@ -563,23 +621,33 @@ impl Plugin for GraspPlugin {
         .init_resource::<Model>()
         .add_systems(Update, (give_models, light_ground.after(Laid)));
         add_systems(app);
+        strand::add(app);
         app.add_systems(
             PostUpdate,
             show_hands.after(feel).before(TransformSystems::Propagate),
         );
-        if self.preview {
+        if self.preview.is_some() {
             app.insert_resource(Hands {
                 mouse: true,
                 ..default()
-            })
-            .add_systems(Startup, |mut commands: Commands| {
-                commands.spawn((
-                    MouseHand,
-                    GraspHand::new(Side::Right),
-                    RayPointer::bundle(8),
-                ));
-            })
-            .add_systems(PreUpdate, point_with_mouse);
+            });
+        }
+        match self.preview {
+            Some(Preview::Near) => {
+                app.add_systems(Startup, |mut commands: Commands| {
+                    commands.spawn((
+                        MouseHand,
+                        GraspHand::new(Side::Right),
+                        RayPointer::bundle(8),
+                    ));
+                })
+                .add_systems(PreUpdate, point_with_mouse);
+            }
+            Some(Preview::Afar) => {
+                app.add_systems(Startup, hold_before_camera)
+                    .add_systems(PreUpdate, pull_with_mouse);
+            }
+            None => {}
         }
     }
 }
@@ -622,7 +690,7 @@ fn come_out(
     menu: Option<Res<EscapeMenu>>,
     figures: Query<&Graspable>,
     held: Query<&InHand>,
-    all: Query<(&GraspHand, Has<MouseHand>)>,
+    all: Query<(&GraspHand, Has<MouseHand>, Has<HeldBeforeCamera>)>,
     time: Res<Time>,
     mut hovering: ResMut<Hovering>,
 ) {
@@ -645,7 +713,8 @@ fn come_out(
         hands.waits + time.delta_secs()
     };
     next.looks = closed && !next.out && (to_look_at || hands.looks && next.waits < LINGERS);
-    next.mouse_out = next.looks && all.iter().any(|(hand, mouse)| mouse && hand.out);
+    let is_mouse = |(hand, near, afar): (&GraspHand, bool, bool)| near && hand.out || afar;
+    next.mouse_out = next.looks && all.iter().any(is_mouse);
     if watch.is_changed() {
         next.paint = match (&watch.table, appearances) {
             (Some(table), Some(looks)) => table.yours().map_or(PLAIN, |seat| {
@@ -661,8 +730,8 @@ fn come_out(
     hands.set_if_neq(next);
 }
 
-/// Takes hold of the figure a hand is on as its grip closes, and tells of its opening. A hand whose figure the
-/// turn no longer has in hand lets go of it.
+/// Takes hold of the figure a hand is on as its grip closes, or has one it had hold of from afar as it yanks at
+/// that; and tells of its opening. A hand whose figure the turn no longer has in hand lets go of it.
 #[expect(
     clippy::too_many_arguments,
     reason = "a Bevy system takes what it reads as parameters"
@@ -674,14 +743,24 @@ fn grip(
     time: Res<Time>,
     mut watch: ResMut<WatchStatus>,
     mut drag: ResMut<Drag>,
-    mut all: Query<(Entity, &PointerId, &RayPointer, &mut GraspHand)>,
+    mut all: Query<(Entity, &PointerId, &RayPointer, &Transform, &mut GraspHand)>,
     figures: Query<(&Graspable, Option<&Children>)>,
     looked_at: Query<&InHand>,
     pickables: Query<(), With<Pickable>>,
     graphics: Option<Res<Graphics>>,
     (mut opened, mut pulses): (MessageWriter<Opened>, MessageWriter<Pulse>),
 ) {
-    for (entity, id, pointer, mut hand) in &mut all {
+    // Two grips closed on no figure are the map's.
+    let squeezed: Vec<Entity> = (all.iter())
+        .filter(|(.., h)| h.squeezed && !h.is_busy())
+        .map(|(e, ..)| e)
+        .collect();
+    let feels = |pointer: &PointerId, (strength, seconds): (f32, f32)| Pulse {
+        pointer: *pointer,
+        strength,
+        seconds,
+    };
+    for (entity, id, pointer, at, mut hand) in &mut all {
         let closed = hand.closed && pointer.tracked;
         if let Some(held) = hand.holds {
             if !closed && !looked_at.get(held).is_ok_and(|h| h.looks) {
@@ -698,10 +777,32 @@ fn grip(
         if hand.closing != closing {
             hand.closing = closing;
         }
-        let Some(on) = hand
-            .on
-            .filter(|_| hand.out && closing.is_some_and(|since| since <= JUST_CLOSED))
-        else {
+        let just = closing.is_some_and(|since| since <= JUST_CLOSED);
+        let alone = hand.squeezed && pointer.tracked && !squeezed.iter().any(|e| *e != entity);
+        let mut yanked = None;
+        if let Some(mut pull) = hand.pulls {
+            let there = (figures.get(pull.figure)).is_ok_and(|(f, _)| {
+                f.gestures.is_some() == hands.out && (hands.out || hands.looks)
+            });
+            hand.pulls = None;
+            if !(alone && there) {
+                // It takes hold of nothing more until it is opened.
+                hand.closing = closing.map(|_| f32::MAX);
+            } else if pull.yank.step(at, time.delta_secs()) {
+                yanked = Some(pull);
+            } else {
+                hand.pulls = Some(pull);
+            }
+        } else if let Some(figure) = hand.far.filter(|_| alone && just) {
+            hand.pulls = Some(Pull {
+                figure,
+                yank: Yank::begun(at),
+                hold: hand.now,
+            });
+            pulses.write(feels(id, FELT_TAUT));
+        }
+        let near = hand.on.filter(|_| hand.out && just);
+        let Some(on) = yanked.map(|p| p.figure).or(near) else {
             continue;
         };
         let Ok((figure, children)) = figures.get(on) else {
@@ -725,12 +826,14 @@ fn grip(
         }
         hand.holds = Some(on);
         hand.on = None;
+        hand.far = None;
         // Out of the pointer's way, with its parts: what is under it is what the pointer is over.
         commands.entity(on).insert((
             InHand {
                 hand: entity,
                 looks: figure.gestures.is_none(),
                 since: 0.0,
+                flight: yanked.map(|pull| Flight::new(pull.hold)),
                 lies: None,
                 foot: figure.foot,
                 large: 1.0,
@@ -746,11 +849,8 @@ fn grip(
                 commands.entity(*part).insert(Pickable::IGNORE);
             }
         }
-        pulses.write(Pulse {
-            pointer: *id,
-            strength: FELT.0,
-            seconds: FELT.1,
-        });
+        let felt = if yanked.is_some() { FELT_YANK } else { FELT };
+        pulses.write(feels(id, felt));
     }
 }
 
@@ -846,8 +946,8 @@ fn release(
     }
 }
 
-/// The figure a hand is on glows brighter, and as it did once the hand has left it; one that glowed in nothing
-/// glows a little, and then in nothing again.
+/// The figure a hand is on, or points at from afar, glows brighter, and as it did once the hand has left it; one
+/// that glowed in nothing glows a little, and then in nothing again.
 #[expect(
     clippy::type_complexity,
     reason = "a Bevy system takes what it reads as parameters"
@@ -858,7 +958,7 @@ fn brighten(
     figures: Query<(Entity, Option<&Aura>, Option<&Graspable>, Option<&Reached>), With<PieceAt>>,
 ) {
     for (entity, aura, figure, was) in &figures {
-        let on = all.iter().any(|h| h.on == Some(entity));
+        let on = (all.iter()).any(|h| [h.on, h.far].contains(&Some(entity)));
         if !on && was.is_none() {
             continue;
         }
@@ -922,8 +1022,15 @@ fn feel(
     board: Board,
     figures: Query<(Entity, &Graspable)>,
     parents: Query<&ChildOf>,
-    mut all: Query<(Entity, &mut GraspHand, &mut RayPointer, Has<MouseHand>)>,
+    mut all: Query<(
+        Entity,
+        &PointerId,
+        &mut GraspHand,
+        &mut RayPointer,
+        Has<MouseHand>,
+    )>,
     mut held: Query<(Entity, &mut InHand)>,
+    mut pulses: MessageWriter<Pulse>,
 ) {
     let part = |rate: f32| 1.0 - (-rate * time.delta_secs()).exp();
     let eyes = eyes.at().map(|e| e.translation);
@@ -943,13 +1050,14 @@ fn feel(
         .filter(|(_, figure)| figure.gestures.is_some() == hands.out)
         .filter_map(|(entity, figure)| seen(entity, figure))
         .collect();
+    let has = |h: &GraspHand| h.on.or(h.holds).or(h.pulls.map(|p| p.figure));
     let taken: Vec<(Entity, Option<Entity>)> =
-        all.iter().map(|(e, h, ..)| (e, h.on.or(h.holds))).collect();
-    for (entity, mut hand, mut pointer, mouse) in &mut all {
-        let Ok(at) = places.compute_global_transform(entity) else {
+        all.iter().map(|(e, _, h, ..)| (e, has(h))).collect();
+    for (entity, id, mut hand, mut pointer, mouse) in &mut all {
+        let Ok(place) = places.compute_global_transform(entity) else {
             continue;
         };
-        let at = at.compute_transform();
+        let at = place.compute_transform();
         let real = at.scale.x;
         let chest = eyes.filter(|_| !mouse).map(|e| e - Vec3::Y * CHEST * real);
         let free = stretched(palm(at, hand.grip, hand.side), chest, real);
@@ -977,6 +1085,9 @@ fn feel(
                 hand.points = false;
                 pointer.aims = Aims::Ahead;
             }
+            if hand.far.is_some() || hand.line.is_some() {
+                (hand.far, hand.line) = (None, None);
+            }
             if shown > 0.0 {
                 hand.now = free.moved(hand.aside);
             }
@@ -988,16 +1099,44 @@ fn feel(
             Aims::PastBoard
         };
         let mut points = false;
+        let mut line = None;
+        let others: Vec<Entity> = taken
+            .iter()
+            .filter(|(other, _)| *other != entity)
+            .filter_map(|(_, figure)| *figure)
+            .collect();
+        let free_figures: Vec<Figure> = near
+            .iter()
+            .filter(|f| !others.contains(&f.entity))
+            .copied()
+            .collect();
         let (aside, bent, large);
-        if let Some((figure, mut held)) = hand.holds.and_then(|f| held.get_mut(f).ok()) {
+        if let Some((figure, held)) = hand.holds.and_then(|f| held.get_mut(f).ok()) {
+            let held = held.into_inner();
             if held.lies.is_none() {
-                // Taken hold of now: it stays where it is, however far the hand had come.
-                hand.kept = hand.aside;
-                held.lies = (places.compute_global_transform(figure).ok())
-                    .map(|figure| free.moved(hand.kept).affine().inverse() * figure.affine());
-                held.large = (figures.get(figure).ok())
-                    .and_then(|(_, of)| seen(figure, of))
-                    .map_or(hand.large, |figure| large_on(&figure, real));
+                let stands = places.compute_global_transform(figure).ok();
+                let known = (figures.get(figure).ok()).and_then(|(_, of)| seen(figure, of));
+                held.large = known.map_or(hand.large, |figure| large_on(&figure, real));
+                if let (Some(flight), Some(known), Some(stands)) = (&mut held.flight, known, stands)
+                {
+                    // Had from afar: it will lie in the hand as it would had that been beside it, turned as it
+                    // was when it took hold.
+                    let mut there = beside(&known, eyes.unwrap_or(free.at), hand.side);
+                    there.turn = flight.hold.turn.slerp(there.turn, TAKES_ON);
+                    hand.kept = Hold {
+                        at: Vec3::ZERO,
+                        ..flight.hold.to(there)
+                    };
+                    held.lies = Some(there.affine().inverse() * stands.affine());
+                    let stands = stands.compute_transform();
+                    flight.sets_off(stands, stands.translation.distance(free.at) / real);
+                } else {
+                    // Taken hold of now: it stays where it is, however far the hand had come.
+                    held.flight = None;
+                    hand.kept = hand.aside;
+                    held.lies = stands
+                        .map(|figure| free.moved(hand.kept).affine().inverse() * figure.affine());
+                }
             }
             let lies = held.lies.unwrap_or_default();
             // What is under it, and how high over that it would be held were it as large as it stands.
@@ -1037,8 +1176,37 @@ fn feel(
                 holds.at += out * (CLEAR - high).max(0.0);
             }
             held.grown = size;
-            let world = holds.affine() * Affine3A::from_scale(Vec3::splat(size)) * lies;
-            if held.looks {
+            let mut world = holds.affine() * Affine3A::from_scale(Vec3::splat(size)) * lies;
+            bent = match &held.flight {
+                Some(flight) if flight.so_far() < CATCHES => OPEN,
+                _ => SHUT,
+            };
+            let flies = held.flight.is_some();
+            if let Some(flight) = &mut held.flight {
+                let to = Transform::from_matrix(Mat4::from(world));
+                if let Some(now) = flight.step(to, time.delta_secs()) {
+                    world = now.compute_affine();
+                    line = Some(strand::Line {
+                        from: holds.at,
+                        to: now.translation,
+                        holds: 1.0,
+                        taut: 1.0,
+                        flies: true,
+                        real,
+                    });
+                } else {
+                    held.flight = None;
+                    pulses.write(Pulse {
+                        pointer: *id,
+                        strength: FELT.0,
+                        seconds: FELT.1,
+                    });
+                }
+            }
+            if flies {
+                // Under it is nothing it could be put down on yet: let go of now, it goes back.
+                aims = Aims::Nothing;
+            } else if held.looks {
                 // No matter over what: it is put down on nothing.
                 aims = Aims::Nothing;
             } else if let Some((globe, _)) = over {
@@ -1053,21 +1221,11 @@ fn feel(
             held.drawn = Some(Transform::from_matrix(Mat4::from(within)));
             hand.now = holds;
             aside = hand.kept;
-            bent = SHUT;
             large = held.large * held.grown;
         } else {
-            let others: Vec<Entity> = taken
-                .iter()
-                .filter(|(other, _)| *other != entity)
-                .filter_map(|(_, figure)| *figure)
-                .collect();
-            let free_figures: Vec<Figure> = near
-                .iter()
-                .filter(|f| !others.contains(&f.entity))
-                .copied()
-                .collect();
+            let pulls = hand.pulls.is_some();
             let found = nearest(free.at, hand.on, &free_figures)
-                .filter(|_| out && !(presses && hand.points));
+                .filter(|_| out && !pulls && !(presses && hand.points));
             let on = found.filter(|(.., on)| *on).map(|(f, ..)| f.entity);
             if hand.on != on {
                 hand.on = on;
@@ -1085,8 +1243,12 @@ fn feel(
             });
             // Its grip closed about nothing, and not only tapped; or about the slate.
             let fist = hand.closed && !presses && hand.closing.is_some_and(|since| since > TAPPED);
-            let fist = fist || hand.full && !out;
-            if on.is_some() || fist {
+            let fist = (fist || hand.full && !out) && !pulls;
+            if pulls {
+                // It points on at what it has hold of, and at nothing else.
+                aims = Aims::Nothing;
+                points = true;
+            } else if on.is_some() || fist {
                 aims = Aims::Nothing;
             } else if found.is_none() && !mouse {
                 aims = Aims::Ahead;
@@ -1113,8 +1275,14 @@ fn feel(
         }
         let so_far = hand.pointing.so_far;
         let so_far = so_far + (f32::from(u8::from(points)) - so_far) * part(CLOSES);
+        let strung_at = |f: &Figure| f.foot.lerp(f.top, STRUNG_AT);
+        let pulled = (hand.pulls)
+            .and_then(|pull| Some((pull, *near.iter().find(|f| f.entity == pull.figure)?)));
+        let ahead = Vec3::from(at.forward());
+        // The finger stays on what the hand has hold of, however that is drawn back.
+        let ahead = pulled.map_or(ahead, |(_, f)| strung_at(&f) - hand.now.at);
         hand.pointing = Pointing {
-            to: hand.now.turn.inverse() * Vec3::from(at.forward()),
+            to: hand.now.turn.inverse() * ahead,
             so_far: if so_far < 1e-3 { 0.0 } else { so_far },
         };
         if pointer.aims != aims {
@@ -1123,7 +1291,48 @@ fn feel(
         if !mouse {
             let model = hand.now.model(hand.side, hand.large);
             let tip = skeleton::fingertip(hand.side, hand.bent, hand.pointing);
-            pointer.comes_from(model.transform_point(tip), BEFORE_TIP, &at);
+            let tip = model.transform_point(tip);
+            pointer.comes_from(tip, BEFORE_TIP, &at);
+            // A figure from afar: not one with a button or a bowl before it, which is what is pointed at then.
+            let far = match pulled {
+                Some((_, figure)) => Some(figure),
+                None => {
+                    yank::pointed_at(pointer.ray(&place), hand.far, &free_figures).filter(|_| {
+                        points
+                            && !presses
+                            && !hand.full
+                            && (hands.out || hands.looks)
+                            && matches!(pointer.meets(), Meets::Nothing | Meets::Board)
+                    })
+                }
+            };
+            if let Some(figure) = &far {
+                line = Some(strand::Line {
+                    from: tip,
+                    to: strung_at(figure),
+                    holds: f32::from(u8::from(pulled.is_some())),
+                    taut: pulled.map_or(0.0, |(pull, _)| pull.yank.taut()),
+                    flies: false,
+                    real,
+                });
+            }
+            let far = far.map(|f| f.entity);
+            if hand.far != far {
+                if far.is_some() {
+                    pulses.write(Pulse {
+                        pointer: *id,
+                        strength: FELT_AFAR.0,
+                        seconds: FELT_AFAR.1,
+                    });
+                }
+                hand.far = far;
+            }
+            if pointer.shown_otherwise != far.is_some() {
+                pointer.shown_otherwise = far.is_some();
+            }
+        }
+        if hand.line != line {
+            hand.line = line;
         }
     }
 }
@@ -1492,6 +1701,78 @@ fn point_with_mouse(
     let closed = buttons.pressed(MouseButton::Left) && (hand.closed || !over_ui.is_over_ui());
     if hand.closed != closed {
         hand.closed = closed;
+    }
+}
+
+/// The mouse as a hand held before the camera (`--vr-pull`): where the mouse was as its grip closed, in the
+/// window, and which way it pointed then.
+#[derive(Component, Default)]
+struct HeldBeforeCamera(Option<(Vec2, Dir3)>);
+
+/// Where that hand is before the camera, and how far it is drawn back for the mouse drawn down all of the window,
+/// in metres.
+const BEFORE_CAMERA: Vec3 = Vec3::new(0.13, -0.13, -0.42);
+const DRAWN_BACK: f32 = 0.7;
+
+fn hold_before_camera(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    let hand = (GraspHand::new(Side::Right), RayPointer::bundle(8));
+    commands
+        .spawn((HeldBeforeCamera::default(), hand))
+        .with_child(ray_pointer::bead(&mut meshes, &mut materials));
+}
+
+/// It points at the place of the board the mouse does (or the middle of the window, with no mouse there), and its
+/// grip is the left button. While that is down it keeps pointing where it did, and the mouse drawn down draws it
+/// back.
+fn pull_with_mouse(
+    buttons: Res<ButtonInput<MouseButton>>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    cameras: Query<(&Camera, &GlobalTransform), With<OrbitCamera>>,
+    roots: Query<(&GlobalTransform, &Footing), With<BoardRoot>>,
+    over_ui: PointerOverUi,
+    mut hands: Query<(
+        &mut Transform,
+        &mut RayPointer,
+        &mut GraspHand,
+        &mut HeldBeforeCamera,
+    )>,
+) {
+    let Ok((mut at, mut pointer, mut hand, mut held)) = hands.single_mut() else {
+        return;
+    };
+    let closed = buttons.pressed(MouseButton::Left) && (hand.closed || !over_ui.is_over_ui());
+    let found = (|| {
+        let window = windows.single().ok()?;
+        let cursor = window.cursor_position().unwrap_or(window.size() / 2.0);
+        let (camera, eye) = cameras.iter().find(|(c, _)| c.is_active)?;
+        let from = eye.transform_point(BEFORE_CAMERA);
+        // It is the finger that points there, a little aside of where the hand is held.
+        let finger = pointer.ray(&GlobalTransform::from(*at)).origin - at.translation;
+        let (root, footing) = roots.single().ok()?;
+        let ray = camera.viewport_to_world(eye, cursor).ok()?;
+        let ground = root.transform_point(Vec3::Y * footing.surface).y;
+        let along = (ground - ray.origin.y) / ray.direction.y;
+        let to = (along > 0.0).then(|| ray.origin + *ray.direction * along)?;
+        let (began, way) = (held.0).unwrap_or((cursor, Dir3::new(to - from - finger).ok()?));
+        held.0 = closed.then_some((began, way));
+        let back = (cursor.y - began.y) / window.height() * DRAWN_BACK;
+        Some(
+            Transform::from_translation(from - *way * back + Vec3::Y * back * 0.5)
+                .looking_to(way, Vec3::Y),
+        )
+    })();
+    if pointer.tracked != found.is_some() {
+        pointer.tracked = found.is_some();
+    }
+    if let Some(found) = found {
+        *at = found;
+    }
+    if hand.closed != closed {
+        (hand.closed, hand.squeezed) = (closed, closed);
     }
 }
 
@@ -2077,6 +2358,220 @@ mod tests {
         let world = table.app.world();
         assert!(world.get::<InHand>(table.figure).is_none());
         assert!(world.resource::<Hands>().out);
+    }
+
+    impl Table {
+        /// The controller held so far back that its ray goes from `from` to `to`.
+        fn aim(&mut self, from: Vec3, to: Vec3) {
+            let hand = self.hand;
+            let way = Transform::from_translation(from).looking_at(to, Vec3::Y);
+            *self.get::<Transform>(hand) = way;
+            for _ in 0..30 {
+                self.update();
+                let origin = self.ray().origin;
+                self.get::<Transform>(hand).translation += from - origin;
+            }
+            self.update();
+        }
+
+        /// The same, at the figure.
+        fn aim_at_figure(&mut self) {
+            self.aim(Vec3::new(0.1, 0.3, 0.7), Vec3::new(0.1, 0.02, 0.0));
+        }
+
+        fn ray(&self) -> Ray3d {
+            let world = self.app.world();
+            let place = world.get::<GlobalTransform>(self.hand).unwrap();
+            (world.get::<RayPointer>(self.hand).unwrap()).ray(place)
+        }
+
+        /// The grip itself, and not the trigger.
+        fn squeeze(&mut self, closed: bool) {
+            let hand = self.hand;
+            self.get::<GraspHand>(hand).squeezed = closed;
+            self.close(closed);
+        }
+
+        /// The hand drawn back a metre a second, for so many frames.
+        fn yank(&mut self, frames: usize) {
+            let hand = self.hand;
+            for _ in 0..frames {
+                self.get::<Transform>(hand).translation.z += 0.02;
+                self.update();
+            }
+        }
+
+        fn pointer(&self) -> &RayPointer {
+            self.app.world().get::<RayPointer>(self.hand).unwrap()
+        }
+
+        fn presses(&self) -> bool {
+            self.app.world().resource::<Drag>().pressed()
+        }
+    }
+
+    #[test]
+    fn a_figure_pointed_at_from_afar_glows_and_has_a_line_to_it() {
+        for mut table in [Table::new(), Table::to_look_at()] {
+            table.put(Vec3::new(0.6, 0.05, 0.0));
+            assert!(table.hand().far.is_none() && table.hand().line.is_none());
+            let glows = |t: &Table| t.aura().map_or(0.0, |a| a.width);
+            let before = glows(&table);
+            table.felt = 0;
+            table.aim_at_figure();
+            assert_eq!(table.hand().far, Some(table.figure));
+            assert!(!table.hand().is_busy() && table.hand().points);
+            assert_eq!(table.felt, 1, "it is felt once");
+            assert!(glows(&table) > before);
+            assert!(table.pointer().shown_otherwise, "and no bead there");
+            let line = table.hand().line.unwrap();
+            let [_, tip] = finger(table.hand());
+            assert!(line.from.distance(tip) < 1e-3);
+            assert!(line.to.distance(Vec3::new(0.1, 0.024, 0.0)) < 1e-3);
+            assert!(line.holds == 0.0 && !line.flies);
+            // A button before it is what is pointed at, and lights by itself.
+            let hand = table.hand;
+            table
+                .get::<RayPointer>(hand)
+                .meets_for_test(Meets::Interface, Some(0.3));
+            for _ in 0..30 {
+                table.update();
+            }
+            assert!(table.hand().far.is_none() && table.hand().line.is_none());
+            assert!(!table.pointer().shown_otherwise);
+            assert_eq!(glows(&table), before);
+        }
+    }
+
+    #[test]
+    fn a_figure_yanked_at_flies_over_and_is_caught() {
+        let mut table = Table::new();
+        table.aim_at_figure();
+        table.felt = 0;
+        table.squeeze(true);
+        // Taken hold of, and nothing has happened yet, however long it is held.
+        for _ in 0..40 {
+            table.update();
+        }
+        assert_eq!(table.felt, 1);
+        assert!(table.hand().pulls.is_some() && !table.hand().is_busy() && !table.presses());
+        assert!(table.hand().line.unwrap().holds == 1.0 && table.hand().bent < 0.95);
+        assert!(table.hand().has_hold_from_afar());
+        assert_eq!(table.aims(), Aims::Nothing);
+        assert_eq!(table.drawn(), Vec3::new(0.1, 0.0, 0.0));
+        // Yanked at, it is in hand as one picked up beside the hand is, and on its way.
+        table.yank(5);
+        assert!(table.hand().holds() && table.presses());
+        assert_eq!(table.felt, 2);
+        assert_eq!(table.moment(), Some(rig::HELD));
+        assert!(table.hand().line.unwrap().flies);
+        assert_eq!(table.aims(), Aims::Nothing, "nothing is under it yet");
+        let far = |t: &Table| t.drawn().distance(t.hand().now.at);
+        let (hand, off) = (table.hand().now.at, far(&table));
+        assert!(off > 0.3);
+        let (mut frames, mut bent) = (0, 0.0_f32);
+        while table.hand().line.is_some() {
+            let before = table.drawn();
+            table.update();
+            assert!(table.drawn().distance(before) < 0.09, "it jumps nowhere");
+            // How far it is over the straight way there.
+            let come = 1.0 - (hand.z - table.drawn().z) / hand.z;
+            bent = bent.max(table.drawn().y - hand.y * come);
+            frames += 1;
+            assert!(frames < 40);
+        }
+        assert!(frames > 8, "{frames}");
+        assert!(bent > 0.05, "in an arc: {bent}");
+        // Caught: that is felt, and it is in the hand like any other.
+        assert_eq!(table.felt, 3);
+        assert!(far(&table) < 0.1, "{}", far(&table));
+        for _ in 0..30 {
+            table.update();
+        }
+        assert!(table.hand().bent > 0.9);
+        let before = table.drawn();
+        let hand = table.hand;
+        table.get::<Transform>(hand).translation.x += 0.2;
+        table.update();
+        assert!((table.drawn().x - before.x - 0.2).abs() < 0.02);
+        assert_ne!(table.aims(), Aims::Nothing);
+        table.over(Some("a2"));
+        table.squeeze(false);
+        assert!(!table.hand().holds());
+        assert_eq!(table.told.len(), 1);
+    }
+
+    #[test]
+    fn a_figure_not_yanked_at_or_let_go_of_on_its_way_is_where_it_stood() {
+        let mut table = Table::new();
+        let before = table.turn().clone();
+        table.aim_at_figure();
+        table.squeeze(true);
+        assert!(!table.hand().has_hold_from_afar(), "no longer than a tap");
+        table.squeeze(false);
+        assert!(table.hand().pulls.is_none());
+        table.yank(5);
+        assert!(!table.hand().is_busy() && !table.presses());
+        assert_eq!(table.turn(), &before);
+        assert_eq!(table.requests.try_iter().count(), 0);
+        // On its way, over a space it could go to.
+        table.aim_at_figure();
+        table.squeeze(true);
+        table.yank(5);
+        assert!(table.hand().holds() && table.hand().line.is_some());
+        table.squeeze(false);
+        table.update();
+        assert!(!table.hand().holds() && !table.presses());
+        assert_eq!(table.turn(), &before);
+        assert_eq!(table.requests.try_iter().count(), 0);
+    }
+
+    #[test]
+    fn a_figure_to_look_at_is_had_from_afar_too_and_the_trigger_pulls_none() {
+        let mut table = Table::to_look_at();
+        table.aim_at_figure();
+        // The trigger is a click there, as from any pointer.
+        table.close(true);
+        assert!(table.hand().pulls.is_none());
+        table.yank(5);
+        assert!(!table.hand().holds());
+        table.close(false);
+        table.aim_at_figure();
+        table.squeeze(true);
+        table.yank(5);
+        assert!(table.hand().holds() && !table.presses());
+        for _ in 0..40 {
+            table.update();
+        }
+        assert!(table.hand().line.is_none());
+        assert!(table.drawn().distance(table.hand().now.at) < 0.1);
+        table.squeeze(false);
+        assert!(!table.hand().holds() && table.told.is_empty());
+    }
+
+    #[test]
+    fn both_grips_closed_are_the_maps_though_one_points_at_a_figure() {
+        let mut table = Table::new();
+        table.aim_at_figure();
+        let other = (
+            GraspHand::new(Side::Left),
+            RayPointer::bundle(1),
+            Transform::from_xyz(-0.6, 0.3, 0.3),
+        );
+        let other = table.app.world_mut().spawn(other).id();
+        table.get::<RayPointer>(other).tracked = true;
+        table.squeeze(true);
+        assert!(table.hand().pulls.is_some());
+        table.get::<GraspHand>(other).squeezed = true;
+        table.get::<GraspHand>(other).closed = true;
+        table.yank(5);
+        assert!(table.hand().pulls.is_none() && !table.hand().holds());
+        // Nor has the one still closed hold of anything once the other is open.
+        table.get::<GraspHand>(other).squeezed = false;
+        table.get::<GraspHand>(other).closed = false;
+        table.aim_at_figure();
+        table.yank(5);
+        assert!(!table.hand().holds() && !table.presses());
     }
 
     #[test]
