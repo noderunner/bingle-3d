@@ -251,6 +251,7 @@ fn tell(
                         cost: None,
                         strength: None,
                         pips: None,
+                        captors: Vec::new(),
                     })
                 };
                 let paint = now.0.as_ref().map_or(Color::WHITE, |n| n.paint);
@@ -477,6 +478,7 @@ mod tests {
             cost: Some("1".into()),
             strength: Some("0".into()),
             pips: None,
+            captors: Vec::new(),
         }
     }
 

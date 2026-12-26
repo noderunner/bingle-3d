@@ -137,10 +137,11 @@
 //!   face (`socket_words`, `face`, `tablet_words`), the words' `ink`; and the view's tablets
 //!   a choice offers, by the action each is chosen with (`offered`), which are then shown
 //!   large to be chosen among. A click on a slab shows it large to anybody.
-//! - `captives`: a pen beside each seat's emblem where the pieces of one of its details stand
-//!   (`captives.rs`): the detail (`detail`, by its id), the piece the pen is (`pen`), where it
-//!   lies (`at`), and its floor on the pen's model (`floor`, and `room`, where they stand on
-//!   it). A click on a pen shows it large to anybody.
+//! - `captives`: a light round each seat's emblem for each piece one of its details holds
+//!   (`captives.rs`), in the paint of its color: the detail (`detail`, by its id) and where the
+//!   lights are on the emblem's base (`lights`: how far out, how many places round it, where the
+//!   first is, how large each and how high). A seat's card says of each of its pieces who holds
+//!   it, by the same detail.
 //! - `pool`: a pool of water beside a seat's emblem, there while the pieces of one of its
 //!   details (`detail`) stand in it (`pools.rs`): the colors of the seats that may have one
 //!   (`seats`), the piece round it (`rim`), where it lies (`at`), the water on the rim's model
@@ -296,6 +297,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use bevy::prelude::*;
 use serde::Deserialize;
+use serde::de::IgnoredAny;
 
 use crate::assets;
 use crate::look::{self, MaterialSpec};
@@ -450,7 +452,9 @@ use crate::net::api::SeatDef;
 ///   only 90 would refuse them.
 /// - 92: a piece's `pyramid` (2026-12-26): a client that reads only 91 would refuse the key.
 /// - 93: `[rite]` (2026-12-26): a client that reads only 92 would refuse the key.
-pub const FORMAT: u32 = 93;
+/// - 94: `[captives] lights` (2026-12-26): a client that reads only 93 would refuse the key. The pen of 28
+///   (`pen`, `at`, `floor`, `room`) is no longer laid.
+pub const FORMAT: u32 = 94;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -544,7 +548,7 @@ pub struct Appearance {
     /// A slab beside each seat's emblem with places cut in it, and tablets lying in them
     /// (`slates.rs`).
     pub slates: Option<SlatesLook>,
-    /// A pen beside each seat's emblem where the pieces it holds stand (`captives.rs`).
+    /// The pieces each seat holds of others', as lights round its emblem (`captives.rs`).
     pub captives: Option<CaptivesLook>,
     /// A pool of water beside a seat's emblem, there while something stands in it (`pools.rs`).
     pub pool: Option<PoolLook>,
@@ -1214,50 +1218,83 @@ pub struct SlatesLook {
 /// The most places a slab may have.
 pub const MOST_PLACES: usize = 12;
 
-/// A pen beside each seat's emblem (`captives.rs`), for a game whose look has `[emblems]`:
-/// the pieces of one of the seat's details stand on its floor, each a model of its own, as
-/// small together as they need to be to fit. Where the pen lies is said from the emblem's middle
-/// as its seat sees it, as a tally's is; its floor in metres of the pen's model.
+/// What each seat holds of the others' pieces (`captives.rs`): the pieces of one of its details.
+/// Each is a light round its emblem in the paint of the color it was taken from, for a look
+/// with `[emblems]`, and on a seat's card each of its own pieces says who holds it.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CaptivesLook {
-    /// The seat's detail of kind `pieces` (`ext.view.seats.<seat>.details`, by its `id`) whose
-    /// pieces stand in the pen: each kind in its own color, as many as it counts.
+    /// The seat's detail of kind `pieces` (`ext.view.seats.<seat>.details`, by its `id`): each
+    /// kind in its own color, as many as it counts.
     pub detail: String,
-    /// The pen: its id in `pieces`. Nobody's: it wears its own material.
-    pub pen: String,
-    /// Where the pen's middle lies, from the emblem's middle: to the seat's right, towards
-    /// the seat.
-    pub at: [f32; 2],
-    /// How high the pen's floor is on its model, from its foot.
-    pub floor: f32,
-    /// The room on the floor the pieces stand in, on the pen's model: across, and from the
-    /// side away from the seat to the side towards it, about the model's middle.
-    pub room: [f32; 2],
+    /// (format 94) The lights on each emblem's base. None without.
+    pub lights: Option<LightsLook>,
+    /// The pen the pieces stood in beside the emblem, before format 94: read, and set aside.
+    #[serde(default)]
+    pub pen: IgnoredAny,
+    #[serde(default)]
+    pub at: IgnoredAny,
+    #[serde(default)]
+    pub floor: IgnoredAny,
+    #[serde(default)]
+    pub room: IgnoredAny,
+}
+
+/// Where the lights are on an emblem's base (`CaptivesLook::lights`): places evenly round it,
+/// as studs on its rim are, all in metres of the base's model.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LightsLook {
+    /// How far out from the base's middle they are.
+    pub ring: f32,
+    /// How many places there are round it. More lights than that stand between them.
+    pub places: u32,
+    /// Where the first is, in degrees from the side away from the seat, the way a clock goes.
+    pub first: f32,
+    /// How large each is: its radius.
+    pub radius: f32,
+    /// How high its foot is, from the model's.
+    pub high: f32,
+}
+
+/// The most places a look may have round an emblem for its lights.
+pub const MOST_LIGHTS: u32 = 24;
+
+impl LightsLook {
+    /// How many lights there may be: one on each place and one between each and the next.
+    pub fn most(&self) -> usize {
+        2 * self.places.min(MOST_LIGHTS) as usize
+    }
 }
 
 impl CaptivesLook {
-    fn problems(&self, pieces: &BTreeMap<String, PieceLook>, emblems: bool) -> Vec<String> {
+    fn problems(&self, emblems: bool) -> Vec<String> {
         let mut out = Vec::new();
-        if !emblems {
-            out.push("captives: the pens lie beside the seats' emblems, and there are none".into());
-        }
         if self.detail.is_empty() {
             out.push("captives: detail names a seat's detail".into());
         }
-        if !pieces.contains_key(&self.pen) {
-            out.push(format!("captives: no piece {}", self.pen));
+        let Some(lights) = &self.lights else {
+            return out;
+        };
+        if !emblems {
+            out.push("captives: the lights are on the seats' emblems, and there are none".into());
         }
-        let near = |x: &f32| x.is_finite() && x.abs() <= 1.0;
-        if !self.at.iter().all(near) || !near(&self.floor) {
-            out.push("captives: the pen is placed, and its floor, within a metre".into());
+        if !(1..=MOST_LIGHTS).contains(&lights.places) {
+            out.push(format!(
+                "captives: from 1 to {MOST_LIGHTS} places for lights"
+            ));
         }
-        if !self
-            .room
-            .iter()
-            .all(|x| x.is_finite() && *x > 0.0 && *x <= 1.0)
-        {
-            out.push("captives: the room is more than nothing, within a metre".into());
+        let small = |x: f32| x.is_finite() && x > 0.0 && x <= 1.0;
+        if !(small(lights.ring) && small(lights.radius)) {
+            out.push(
+                "captives: the lights are out from the middle, and of a size, within a metre"
+                    .into(),
+            );
+        }
+        if !(lights.high.is_finite() && lights.high.abs() <= 1.0 && lights.first.is_finite()) {
+            out.push(
+                "captives: the lights are at a height within a metre, the first at an angle".into(),
+            );
         }
         out
     }
@@ -6346,7 +6383,7 @@ impl Appearance {
             out.extend(slates.problems(&self.pieces, self.emblems.is_some()));
         }
         if let Some(captives) = &self.captives {
-            out.extend(captives.problems(&self.pieces, self.emblems.is_some()));
+            out.extend(captives.problems(self.emblems.is_some()));
         }
         if let Some(pool) = &self.pool {
             out.extend(pool.problems(&self.pieces, self.emblems.is_some()));
@@ -10134,52 +10171,50 @@ mod tests {
     }
 
     #[test]
-    fn a_look_may_lay_a_pen_beside_each_emblem_for_what_a_seat_holds() {
-        let look = Appearance::parse(
-            r#"
-            games = ["g"]
-            [pieces.dais]
-            model = "models/ring.glb"
-            [pieces.pen]
-            model = "models/ring.glb"
-            [emblems.seats.green]
-            base = "dais"
-            [captives]
-            detail = "captured"
+    fn a_look_may_light_an_emblem_for_what_a_seat_holds() {
+        let look = |captives: &str| {
+            Appearance::parse(&format!(
+                r#"
+                games = ["g"]
+                [pieces.dais]
+                model = "models/ring.glb"
+                [emblems.seats.green]
+                base = "dais"
+                [captives]
+                {captives}
+                "#
+            ))
+            .unwrap()
+        };
+        let good = look(
+            r#"detail = "captured"
+            lights = { ring = 0.0167, places = 8, first = 22.5, radius = 0.0017, high = 0.0036 }"#,
+        );
+        assert!(good.problems().is_empty(), "{:?}", good.problems());
+        let lights = good.captives.unwrap().lights.unwrap();
+        assert_eq!((lights.places, lights.most()), (8, 16));
+        // The pen of an older look is read, and nothing is made of it.
+        let old = look(
+            r#"detail = "captured"
             pen = "pen"
             at = [-0.05, -0.014]
             floor = 0.0026
-            room = [0.092, 0.038]
-            "#,
-        )
-        .unwrap();
-        assert!(look.problems().is_empty(), "{:?}", look.problems());
-        let captives = look.captives.as_ref().unwrap();
-        assert_eq!(
-            (captives.detail.as_str(), captives.pen.as_str()),
-            ("captured", "pen")
+            room = [0.092, 0.038]"#,
         );
-        assert_eq!(captives.at, [-0.05, -0.014]);
-        assert_eq!((captives.floor, captives.room), (0.0026, [0.092, 0.038]));
-        let wrong = Appearance::parse(
-            r#"
-            games = ["g"]
-            [captives]
-            detail = ""
-            pen = "cage"
-            at = [2.0, 0.0]
-            floor = 0.0
-            room = [0.0, 0.03]
-            "#,
-        )
-        .unwrap();
+        assert!(old.problems().is_empty(), "{:?}", old.problems());
+        assert!(old.captives.unwrap().lights.is_none());
+        let mut wrong = look(
+            r#"detail = ""
+            lights = { ring = 0.0, places = 0, first = 0.0, radius = 0.001, high = 2.0 }"#,
+        );
+        wrong.emblems = None;
         let problems = wrong.problems();
         for said in [
-            "captives: the pens lie beside the seats' emblems, and there are none",
+            "captives: the lights are on the seats' emblems, and there are none",
             "captives: detail names a seat's detail",
-            "captives: no piece cage",
-            "captives: the pen is placed, and its floor, within a metre",
-            "captives: the room is more than nothing, within a metre",
+            "captives: from 1 to 24 places for lights",
+            "captives: the lights are out from the middle, and of a size, within a metre",
+            "captives: the lights are at a height within a metre, the first at an angle",
         ] {
             assert!(problems.iter().any(|p| p == said), "{said}: {problems:?}");
         }

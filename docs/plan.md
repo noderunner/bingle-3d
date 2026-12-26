@@ -2649,6 +2649,9 @@ view's lists and the pieces.
 
 ### A pen beside each emblem for what a seat holds (2026-12-06)
 
+**Until 2026-12-26**: what a seat holds is lights on its emblem now (*What a seat holds, as lights on its
+emblem*, below), and no look's pen is laid.
+
 A game in which a seat captures the pieces of others and holds them until they go home wanted
 them seen on the table, by the seat that holds them (look format 28). Nothing here knows any
 game: the look names one of a seat's details of kind `pieces` (API 1.49) and the piece the pen
@@ -3322,11 +3325,10 @@ player's (`[board] front = "viewer"`, 2026-12-13).
   sanctum's sit at different distances, which a point would be right for only one of. Parallel
   also keeps a figure carried across the map facing the same way all the way.
 - **Wherever it stands** (`Kit::facing_of`): on the map, in a crowd, on a Gate (a badge's piece),
-  in a seat's tray or supply, on its emblem and in a pen (`captives::Floor::front`: the pen
-  is turned as its seat's emblem is, so the figure is turned back from it), and so while a move
+  in a seat's tray or supply and on its emblem, and so while a move
   is built (see-through), carried, rising out of a portal or falling as it leaves. A rigged
-  figure turns with its root, its clips as before. A pen looked at, and whatever else is spread
-  over the window, faces the camera as before; the board is laid again when the seat in front
+  figure turns with its root, its clips as before. Whatever is spread
+  over the window faces the camera as before; the board is laid again when the seat in front
   changes, which turns nothing a figure.
 
 ### Four things the pictures of a long game showed (2026-12-14)
@@ -4068,6 +4070,26 @@ Asked for by the maintainer. Look format 93.
 - **The next move waits until the wave has run out** (5.8 s); one the table shows meanwhile cuts it short. The map
   is seen whole while it plays, and the camera that follows play goes to where all of it is seen. Not while the
   pieces are kept still.
+
+### What a seat holds, as lights on its emblem (2026-12-26)
+
+The pen beside each emblem took as much of the margin as the slab of places did, for something there is
+little of, and its figures were small there. The maintainer asked for it to go (look format 94).
+
+- **On the table**: a light for each piece the seat's detail holds, in the paint of the color it was taken
+  from, on the places the look says stand round the emblem's base, in the base's model's own metres
+  (`[captives] lights`; `captives.rs`). They fill from the far side as a clock goes, and past the last
+  place stand between the first ones: as many again. **A light stays where it is** while others come and go
+  (`settled`), so one more is seen as one more, not as all of them moved along. One that comes kindles, and
+  one whose piece goes home dies down.
+- **On a seat's card**: on the portrait of each of its pieces, the emblem of whoever holds one, for each
+  held, on its page too. So the table says how many a seat holds and of whom, and the card which they are.
+- A light is a small dome in the paint and a glow on the stone round it, both unlit and with no bloom
+  asked of the camera, so they read in a headset as in the window.
+- **A look's old pen is read and set aside** (`pen`, `at`, `floor`, `room`), so a server's older look is
+  still drawn, without it.
+- The room it leaves is the slab's: the one look that had both has a slab half as large again, level with
+  the emblem.
 
 ### A turn ended by a tile of its own (2026-12-23)
 

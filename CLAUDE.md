@@ -927,8 +927,8 @@ A game's own rules and its players' words keep their terms.
   times what they are on the board; `board.rs` lays them (an `Emblem` node that is not scaled,
   its pieces under it with `OfKind`, so `dress_parts` and the outlines reach them). **Each
   seat's group lies square to a side of the margin** (`places`: its emblem and what lies
-  beside it, the box `board::emblem_group` makes of its base, the look's `reach` and the slab,
-  pen and tallies whose middle is in the margin), read from outside that side, wholly within
+  beside it, the box `board::emblem_group` makes of its base, the look's `reach` and the slab
+  and tallies whose middle is in the margin), read from outside that side, wholly within
   the margin there and clear of the side's ends, never askew across a corner or off the slab.
   The seats are shared among the sides in the order they sit (`share`: each to the side whose
   way out is nearest its own, of two as near the longer, then the one further round; a side
@@ -967,7 +967,7 @@ A game's own rules and its players' words keep their terms.
   tray style (`Spread::tray`), laid by `board::lay_action_tray`; `read` has no Bevy in it.
   **What a choice means is the server's, and what shows it the look's**: nothing here reads one.
 - `src/spread.rs`: things of the table shown large over the darkened window, side by side,
-  to be looked at or chosen among: the wheels, a pile of `tallies.rs`, a slab of `slates.rs`, a pen of `captives.rs`,
+  to be looked at or chosen among: the wheels, a pile of `tallies.rs`, a slab of `slates.rs`,
   the tablets a choice offers, or the action tray (`tray`: along the bottom, not darkened, the
   root letting the pointer through to the table, the one pointed at glowing: `Glow`). **It knows none of them**:
   whoever has something to show says so in `Open` (its words, how many, the paint the one
@@ -1022,17 +1022,17 @@ A game's own rules and its players' words keep their terms.
   only when what it holds changes: `Holds`) and what is spread (`lay_slates`, each turned
   about x by `spread::TILT` to face the camera). `offers` and `words_mesh` have no Bevy
   systems in them. **What a place or a tablet means is the view's**: nothing here reads one.
-- `src/captives.rs`: a pen beside each seat's emblem, for a game whose look has `[captives]`
-  (format 28) and `[emblems]`: the pieces of one of the seat's details of kind `pieces`
-  (`Position::view_detail_pieces`, by its id) stand on its floor, each a model of its own in
-  its color, facing the seat (one whose look says `front`, the seat in front: `Floor::front`),
-  in rows `lay` places in the look's room (full size while they
-  fit, else all smaller together). A click on a pen, or a piece in it, shows it large to
-  anybody (`spread.rs`, any click puts it back), seen low enough that the pieces show their
-  fronts (`board::PEN_TILT`). The board lays the pen and the node on its floor
-  (`board::lay_pen`), what stands there (`show_captives`, again only when it changes:
-  `Floor`; `stand_captives`) and what is spread (`lay_pen_looked`). `lay` and `held` have no
-  Bevy systems in them.
+- `src/captives.rs`: what each seat has captured, as lights round its emblem, for a game whose look
+  has `[captives]` (format 28; its `lights`, format 94) and `[emblems]`: one for each piece that one
+  of the seat's details of kind `pieces` holds (`Position::view_detail_pieces`, by its id), in the
+  paint of the color it was taken from, on the places the look says stand round the emblem's base (the
+  studs of a dais), then between them (`place`). One that comes kindles, one that goes dies down, and
+  the others stay where they are (`settled`). The board hangs the node they stand on over the base, in
+  its model's own metres (`board::hang_lamps`, `Lamps`); they only show. **On a seat's card each of its
+  own pieces has the emblem of whoever holds one, for each held** (`captors`, `card_sheet::Captor`,
+  `card::draw_captors`), by the same detail. The pen that lay beside the emblem before (`pen`, `at`,
+  `floor`, `room`) is still read in a look, and nothing is made of it. `held`, `captors`, `settled`,
+  `place` and `kindled` have no Bevy systems in them.
 - `src/reactions.rs`: when the player's seat is asked about what it may do on another's turn
   (`GET` and `PUT …/reactions`), read as *Game Options* opens and changed there. A change shows at
   once; an answer that does not know of one still on its way is set aside (`Reactions::arrived`).
@@ -1077,8 +1077,7 @@ A game's own rules and its players' words keep their terms.
   `Kit::facing_of`'s**: across the board from its seat's side, or, one whose look says
   `stands = "front"`, towards the player's side of the table (`FRONT`, +z, where the seat in
   front sits whoever it is: every such piece the same way, not turned to a point), give or
-  take a little; so wherever it stands (a stack, a crowd, a badge, a tray, a supply, an emblem,
-  a pen: `captives::Floor::front`) and as it is carried, rises or leaves. What is spread over
+  take a little; so wherever it stands (a stack, a crowd, a badge, a tray, a supply, an emblem) and as it is carried, rises or leaves. What is spread over
   the window faces the camera, whatever its look says. The board is one slab
   (`src/slab.rs`: its outline, rounded rim, a hollow cut into its top (`top_around`, `hollow`; its lip rounded, `rounded_hollow`, as round as the rim, which a look's `[board] round` sets (format 36); several, `top_with_holes`), grid lines, and the shading of a goal's cells,
   geometry with no systems) with the cells cut into it (a slab for each board of a game on
