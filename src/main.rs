@@ -65,6 +65,7 @@ mod frame_pace;
 mod free_camera;
 mod friends;
 mod front;
+mod front_room;
 mod game_panel;
 mod gamepad;
 mod global_chat;
@@ -366,6 +367,8 @@ fn main() -> AppExit {
                 );
                 true
             }));
+    #[cfg(not(feature = "vr"))]
+    let in_headset = false;
     #[cfg(feature = "vr")]
     let plugins = if in_headset {
         vr::with_headset(plugins)
@@ -442,6 +445,7 @@ fn main() -> AppExit {
                         || opts.test_hand.is_some()
                         || opts.view.is_some()
                         || opts.no_panels),
+                    headset: in_headset,
                 },
             ),
             (scene::ScenePlugin, sitters::SittersPlugin),
@@ -584,9 +588,6 @@ fn main() -> AppExit {
                 })),
             },
         ));
-    // A headset's eyes never bloom, so what glows is tuned for them there.
-    #[cfg(not(feature = "vr"))]
-    let in_headset = false;
     // The pointer, in place of the system's cursor: a headset's pointers are its
     // controllers' rays.
     if !in_headset {

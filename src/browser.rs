@@ -5,7 +5,7 @@
 //! its setup) and *Active* (the games being played or waiting for players).
 //!
 //! It is a panel over the table, shown while no game is open, and rebuilt whenever what it
-//! shows changes.
+//! shows changes. In a headset it is laid out to be pressed from further off (`browser/large.rs`).
 
 use bevy::picking::Pickable;
 use bevy::picking::hover::Hovered;
@@ -30,6 +30,9 @@ use crate::play;
 use crate::sign_in::{self, Signing};
 use crate::table::Said;
 use crate::test_room::{RoomAct, TestRoom};
+use crate::vr_panels::InHeadset;
+
+mod large;
 
 pub struct BrowserPlugin {
     /// A game to open the new game form for, once connected (`--new-game`).
@@ -43,13 +46,17 @@ impl Plugin for BrowserPlugin {
             .init_resource::<ChosenMembers>()
             .init_resource::<MainScreen>()
             .init_resource::<CardPictures>()
+            .init_resource::<InHeadset>()
             .add_systems(Startup, (spawn_panel, load_card_pictures))
             .add_systems(
                 Update,
                 (
+                    fit_panel.run_if(resource_changed::<InHeadset>),
                     new_game_on_start.run_if(resource_changed::<ServerStatus>),
                     rebuild_status.run_if(
-                        resource_changed::<ServerStatus>.or_eager(resource_changed::<Signing>),
+                        resource_changed::<ServerStatus>
+                            .or_eager(resource_changed::<Signing>)
+                            .or_eager(resource_changed::<InHeadset>),
                     ),
                     rebuild_list.run_if(
                         resource_changed::<ServerStatus>
@@ -60,6 +67,7 @@ impl Plugin for BrowserPlugin {
                             .or_eager(resource_changed::<Friends>)
                             .or_eager(resource_changed::<MainScreen>)
                             .or_eager(resource_changed::<CardPictures>)
+                            .or_eager(resource_changed::<InHeadset>)
                             .or_eager(crate::test_room::lists_changed),
                     ),
                     show_while_not_watching.run_if(resource_changed::<WatchStatus>),
@@ -117,6 +125,8 @@ pub(crate) struct MainScreen {
     pub tab: Tab,
     pub games: GamesView,
     pub family: Option<String>,
+    /// Which page of the list shows, where it is shown in pages (`browser/large.rs`).
+    pub page: usize,
 }
 
 /// The main screen's tabs that are built.
@@ -231,6 +241,10 @@ pub(crate) struct ChosenMembers(HashMap<String, String>);
 #[derive(Component)]
 struct BrowserPanel;
 
+/// The client's name at the panel's head.
+#[derive(Component)]
+struct Title;
+
 /// What the panel's rebuilt parts hang from: the server's status, the tabs (and the *Games*
 /// tab's choice of list) above the list, and the list.
 #[derive(Component)]
@@ -312,6 +326,8 @@ pub(crate) enum Action {
     OpenFamily(String),
     /// On the main screen: close the game's setup, back to every game.
     AllGames,
+    /// On the main screen, where its lists are shown in pages: turn to this one.
+    ShowPage(usize),
     /// The escape menu's (`escape_menu.rs` acts on it).
     Menu(crate::escape_menu::MenuAction),
     /// The game's chat (`chat.rs` acts on it).
@@ -359,28 +375,60 @@ pub(crate) enum Action {
     Room(crate::test_room::RoomAct),
 }
 
+/// The panel in the window, at its left.
+fn fit(node: &mut Node) {
+    (node.left, node.top, node.bottom) = (px(16), px(16), px(16));
+    // Clear of the column on the right and the friends' notices under it
+    // (`friends.rs`), as of the panel that stood there before them.
+    node.right = px(332);
+    node.max_width = px(1000);
+    node.padding = UiRect::all(px(16));
+}
+
+/// The panel, and not its title.
+type Panel = (With<BrowserPanel>, Without<Title>);
+
+/// Lays the panel out for the window, or for a headset's screen, with nothing seen through it there.
+fn fit_panel(
+    headset: Res<InHeadset>,
+    mut panels: Query<(&mut Node, &mut BackgroundColor), Panel>,
+    mut titles: Query<&mut Node, With<Title>>,
+) {
+    for (mut node, mut background) in &mut panels {
+        if headset.0 {
+            large::fit(&mut node);
+            background.0 = colors::PANEL.with_alpha(1.0);
+        } else {
+            fit(&mut node);
+            background.0 = colors::PANEL;
+        }
+    }
+    for mut title in &mut titles {
+        title.display = if headset.0 {
+            Display::None
+        } else {
+            Display::Flex
+        };
+    }
+}
+
 fn spawn_panel(mut commands: Commands, fonts: Res<UiFonts>) {
+    let mut node = Node {
+        position_type: PositionType::Absolute,
+        flex_direction: FlexDirection::Column,
+        row_gap: px(12),
+        border_radius: BorderRadius::all(px(10)),
+        ..default()
+    };
+    fit(&mut node);
     commands.spawn((
         BrowserPanel,
         crate::login::MainOnly,
-        Node {
-            position_type: PositionType::Absolute,
-            left: px(16),
-            top: px(16),
-            bottom: px(16),
-            // Clear of the column on the right and the friends' notices under it
-            // (`friends.rs`), as of the panel that stood there before them.
-            right: px(332),
-            max_width: px(1000),
-            flex_direction: FlexDirection::Column,
-            padding: UiRect::all(px(16)),
-            row_gap: px(12),
-            border_radius: BorderRadius::all(px(10)),
-            ..default()
-        },
+        node,
         BackgroundColor(colors::PANEL),
         children![
             (
+                Title,
                 Text::new("Bingle"),
                 fonts.semibold(24.0),
                 TextColor(colors::TEXT)
@@ -434,7 +482,7 @@ fn spawn_panel(mut commands: Commands, fonts: Res<UiFonts>) {
 fn rebuild_status(
     mut commands: Commands,
     status: Res<ServerStatus>,
-    signing: Res<Signing>,
+    (signing, headset): (Res<Signing>, Res<InHeadset>),
     fonts: Res<UiFonts>,
     status_area: Single<Entity, With<StatusArea>>,
 ) {
@@ -443,21 +491,33 @@ fn rebuild_status(
         .entity(*status_area)
         .despawn_related::<Children>()
         .with_children(|area| {
-            area.spawn(line(f.semibold(16.0), colors::TEXT, &status.server));
+            let ready = matches!(status.connection, Connection::Ready(_));
+            // In a headset the room is for the games: which server it is is said only if it is not there.
+            if !(headset.0 && ready) {
+                area.spawn(line(f.semibold(16.0), colors::TEXT, &status.server));
+            }
             match &status.connection {
                 Connection::Connecting => {
                     area.spawn(line(f.regular(14.0), colors::MUTED, "Connecting…"));
                 }
                 Connection::Ready(snap) => {
-                    area.spawn(line(
-                        f.regular(14.0),
-                        colors::GOOD,
-                        &format!(
-                            "Connected: Bingle {} (API {})",
-                            snap.version, snap.api_version
-                        ),
-                    ));
-                    sign_in::status(area, f, snap.account.as_ref(), snap.session_ended, &signing);
+                    if !headset.0 {
+                        area.spawn(line(
+                            f.regular(14.0),
+                            colors::GOOD,
+                            &format!(
+                                "Connected: Bingle {} (API {})",
+                                snap.version, snap.api_version
+                            ),
+                        ));
+                    }
+                    let size = if headset.0 {
+                        large::STATUS
+                    } else {
+                        Size::SMALL
+                    };
+                    let account = snap.account.as_ref();
+                    sign_in::status(area, f, account, snap.session_ended, &signing, size);
                 }
                 Connection::Failed(problem) => {
                     problem_block(area, f, problem);
@@ -485,7 +545,7 @@ fn rebuild_list(
     new_game: Res<NewGame>,
     screen: (Res<MainScreen>, Res<ChosenMembers>, Res<CardPictures>),
     (friends, global): (Res<Friends>, Res<crate::global_chat::GlobalChat>),
-    room: Res<TestRoom>,
+    (room, headset): (Res<TestRoom>, Res<InHeadset>),
     fonts: Res<UiFonts>,
     appearances: Res<Appearances>,
     head_area: Single<Entity, With<HeadArea>>,
@@ -494,7 +554,7 @@ fn rebuild_list(
     let (screen, chosen, pictures) = screen;
     let (area_id, mut scroll, mut area_node) = list_area.into_inner();
     // The chat tab has an area of its own; this list stands down for it.
-    let chat_tab = screen.tab == Tab::GlobalChat && new_game.form.is_none();
+    let chat_tab = screen.tab == Tab::GlobalChat && new_game.form.is_none() && !headset.0;
     let display = if chat_tab {
         Display::None
     } else {
@@ -508,13 +568,27 @@ fn rebuild_list(
         scroll.0 = Vec2::ZERO;
     }
     let f = &*fonts;
+    // A page that is the window's too, on a headset's screen.
+    let page = &if headset.0 {
+        f.larger(large::PAGE)
+    } else {
+        f.clone()
+    };
     // The tabs, over the lists only: a form stands alone.
     let tabs = matches!(status.connection, Connection::Ready(_)) && new_game.form.is_none();
     commands
         .entity(*head_area)
         .despawn_related::<Children>()
         .with_children(|head| {
-            if tabs {
+            if tabs && headset.0 {
+                let of = large::Head {
+                    screen: &screen,
+                    active: list.games.len(),
+                    arranges: !arranged(&status).is_empty(),
+                    own: &list.own,
+                };
+                large::head(head, f, &of);
+            } else if tabs {
                 tab_bar(head, f, screen.tab, &global.tab_label());
                 if screen.tab == Tab::Games {
                     let arranges = !arranged(&status).is_empty();
@@ -550,13 +624,17 @@ fn rebuild_list(
                         account: snap.account.is_some(),
                         layouts: &layouts,
                         appearances: &appearances,
+                        ends_first: headset.0,
                     };
-                    new_game::draw(area, f, form, &around)
+                    new_game::draw(area, page, form, &around)
                 }
                 None => match screen.games {
+                    GamesView::Active if headset.0 => {
+                        large::games(area, f, &list, &appearances, screen.page);
+                    }
                     GamesView::Active => games_being_played(area, f, &list, &appearances),
                     GamesView::TestRoom => {
-                        crate::test_room::panel::entry(area, f, &arranged(&status), &room);
+                        crate::test_room::panel::entry(area, page, &arranged(&status), &room);
                     }
                     GamesView::New => {
                         let families = families(&snap.defs);
@@ -565,6 +643,12 @@ fn rebuild_list(
                             .as_ref()
                             .and_then(|id| families.iter().find(|x| x.id == *id))
                         {
+                            Some(family) if headset.0 => {
+                                large::setup(area, f, family, &chosen, &pictures);
+                            }
+                            None if headset.0 => {
+                                large::gallery(area, f, &families, &chosen, &pictures, screen.page);
+                            }
                             Some(family) => setup(area, f, family, &chosen, &pictures),
                             None => gallery(area, f, &families, &chosen, &pictures),
                         }
@@ -998,6 +1082,38 @@ fn problem_block(area: &mut ChildSpawnerCommands, f: &UiFonts, problem: &Problem
     }
 }
 
+/// What the *Active* list may be narrowed by: a button's label, what it does, and whether it is on.
+fn filters(list: &GameList) -> Vec<(&'static str, Action, bool)> {
+    let (label, open_seats) = if list.query.open_seats {
+        ("Show full games too", false)
+    } else {
+        ("Only with a free seat", true)
+    };
+    let mut out = vec![
+        ("My Games", Action::MyGames(!list.mine), list.mine),
+        (label, Action::FreeSeats(open_seats), false),
+    ];
+    if list.query.family.is_some() {
+        let every = Action::FindGames {
+            family: None,
+            name: String::new(),
+        };
+        out.push(("Every game", every, false));
+    }
+    out
+}
+
+/// The paint of a seat of a game listed. The list gives each seat taken its one color (`color`), not every
+/// color it plays.
+fn paints_of(game: &OpenGame, seat: u32, appearances: &Appearances) -> Vec<Color> {
+    game.players
+        .iter()
+        .find(|p| p.seat == seat)
+        .map(|p| appearances.seat_paint(&game.game_def_id, &p.color, seat))
+        .into_iter()
+        .collect()
+}
+
 fn games_being_played(
     area: &mut ChildSpawnerCommands,
     f: &UiFonts,
@@ -1005,22 +1121,8 @@ fn games_being_played(
     appearances: &Appearances,
 ) {
     area.spawn(buttons()).with_children(|row| {
-        let (label, open_seats) = if list.query.open_seats {
-            ("Show full games too", false)
-        } else {
-            ("Only with a free seat", true)
-        };
-        row.spawn(chip(f, "My Games", Action::MyGames(!list.mine), list.mine));
-        row.spawn(button(f, label, Action::FreeSeats(open_seats)));
-        if list.query.family.is_some() {
-            row.spawn(button(
-                f,
-                "Every game",
-                Action::FindGames {
-                    family: None,
-                    name: String::new(),
-                },
-            ));
+        for (label, action, on) in filters(list) {
+            row.spawn(chip(f, label, action, on));
         }
     });
     if let Some(problem) = &list.problem {
@@ -1034,15 +1136,7 @@ fn games_being_played(
         match row {
             Row::Listed { game, mine } => {
                 let (title, detail) = describe_game(game);
-                // The list gives each seat taken its one color (`color`), not every color it plays.
-                let dots = |seat: u32| -> Vec<Color> {
-                    game.players
-                        .iter()
-                        .find(|p| p.seat == seat)
-                        .map(|p| appearances.seat_paint(&game.game_def_id, &p.color, seat))
-                        .into_iter()
-                        .collect()
-                };
+                let dots = |seat: u32| paints_of(game, seat, appearances);
                 area.spawn(card()).with_children(|card| {
                     card.spawn(line(f.semibold(15.0), colors::TEXT, &title));
                     card.spawn(said(f.regular(13.0), colors::MUTED, &detail, &dots, 10.0));
@@ -1302,6 +1396,23 @@ pub(crate) fn dotted_button(f: &UiFonts, label: &str, action: Action, paint: Col
 #[derive(Component)]
 pub(crate) struct Chosen(pub(crate) bool);
 
+/// How large a button is: its type, and the room at either side of that and over and under it.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Size {
+    pub text: f32,
+    beside: f32,
+    over: f32,
+}
+
+impl Size {
+    /// In the window.
+    pub const SMALL: Size = Size::new(14.0, 12.0, 6.0);
+
+    pub const fn new(text: f32, beside: f32, over: f32) -> Self {
+        Size { text, beside, over }
+    }
+}
+
 fn button_in(
     f: &UiFonts,
     label: &str,
@@ -1309,6 +1420,17 @@ fn button_in(
     chosen: bool,
     dot: Option<Color>,
 ) -> impl Bundle {
+    button_of(f, label, action, chosen, dot, Size::SMALL)
+}
+
+pub(crate) fn button_of(
+    f: &UiFonts,
+    label: &str,
+    action: Action,
+    chosen: bool,
+    dot: Option<Color>,
+    size: Size,
+) -> impl Bundle + use<> {
     let color = if chosen {
         colors::CHOSEN
     } else {
@@ -1320,8 +1442,8 @@ fn button_in(
         Chosen(chosen),
         Hovered::default(),
         Node {
-            padding: UiRect::axes(px(12), px(6)),
-            border_radius: BorderRadius::all(px(6)),
+            padding: UiRect::axes(px(size.beside * f.times()), px(size.over * f.times())),
+            border_radius: BorderRadius::all(px((size.over * f.times()).min(12.0))),
             column_gap: px(6),
             align_items: AlignItems::Center,
             ..default()
@@ -1335,7 +1457,7 @@ fn button_in(
             ),
             Spawn((
                 Text::new(label),
-                f.semibold(14.0),
+                f.semibold(size.text),
                 TextColor(colors::TEXT),
                 // Clicks land on the button, not its label.
                 Pickable::IGNORE,
@@ -1474,6 +1596,7 @@ fn on_activate(
             };
             find_games(&net, &mut list, query, name.clone());
             screen.games = GamesView::Active;
+            screen.page = 0;
             to_top();
         }
         Action::ShowTab(tab) => {
@@ -1484,9 +1607,11 @@ fn on_activate(
         Action::ShowGames(view) => {
             if screen.games != *view {
                 screen.games = *view;
+                screen.page = 0;
                 to_top();
             }
         }
+        Action::ShowPage(page) => screen.page = *page,
         Action::OpenFamily(family) => {
             screen.family = Some(family.clone());
             to_top();
@@ -1655,6 +1780,31 @@ mod tests {
                 retry_in: None,
             });
         (app, requests)
+    }
+
+    #[test]
+    fn the_panel_fills_a_headsets_screen_and_is_put_back_in_the_window() {
+        let mut app = App::new();
+        app.init_resource::<InHeadset>()
+            .insert_resource(UiFonts::for_test())
+            .add_systems(Startup, spawn_panel)
+            .add_systems(Update, fit_panel.run_if(resource_changed::<InHeadset>));
+        let look = |app: &mut App| {
+            app.update();
+            let world = app.world_mut();
+            let mut panels =
+                world.query_filtered::<(&Node, &BackgroundColor), With<BrowserPanel>>();
+            let (node, background) = panels.single(world).unwrap();
+            let (right, alpha) = (node.right, background.0.alpha());
+            let mut titles = world.query_filtered::<&Node, With<Title>>();
+            (right, alpha, titles.single(world).unwrap().display)
+        };
+        let window = look(&mut app);
+        assert_eq!((window.0, window.2), (px(332), Display::Flex));
+        app.world_mut().resource_mut::<InHeadset>().0 = true;
+        assert_eq!(look(&mut app), (px(0), 1.0, Display::None));
+        app.world_mut().resource_mut::<InHeadset>().0 = false;
+        assert_eq!(look(&mut app), window);
     }
 
     #[test]

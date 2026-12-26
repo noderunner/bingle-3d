@@ -92,6 +92,7 @@ pub fn add_grips(
             paints.clone(),
             NotShadowCaster,
             NotShadowReceiver,
+            crate::front_room::in_both(),
             Transform::from_translation(at),
             ChildOf(quad),
         ));

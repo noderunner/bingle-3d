@@ -26,6 +26,7 @@ impl Plugin for FontsPlugin {
             regular,
             semibold,
             serif,
+            times: 1.0,
         });
     }
 }
@@ -35,6 +36,7 @@ pub struct UiFonts {
     regular: Handle<Font>,
     semibold: Handle<Font>,
     serif: Handle<Font>,
+    times: f32,
 }
 
 impl UiFonts {
@@ -45,13 +47,27 @@ impl UiFonts {
             regular: Handle::default(),
             semibold: Handle::default(),
             serif: Handle::default(),
+            times: 1.0,
         }
+    }
+
+    /// The same, everything written with them so many times as large, and the buttons round their labels: a
+    /// page made for the window, on a headset's screen (`browser/large.rs`).
+    pub fn larger(&self, times: f32) -> Self {
+        UiFonts {
+            times: self.times * times,
+            ..self.clone()
+        }
+    }
+
+    pub fn times(&self) -> f32 {
+        self.times
     }
 
     pub fn regular(&self, px: f32) -> TextFont {
         TextFont {
             font: self.regular.clone().into(),
-            font_size: FontSize::Px(px),
+            font_size: FontSize::Px(px * self.times),
             ..default()
         }
     }
@@ -59,7 +75,7 @@ impl UiFonts {
     pub fn semibold(&self, px: f32) -> TextFont {
         TextFont {
             font: self.semibold.clone().into(),
-            font_size: FontSize::Px(px),
+            font_size: FontSize::Px(px * self.times),
             ..default()
         }
     }
@@ -68,7 +84,7 @@ impl UiFonts {
     pub fn serif(&self, px: f32) -> TextFont {
         TextFont {
             font: self.serif.clone().into(),
-            font_size: FontSize::Px(px),
+            font_size: FontSize::Px(px * self.times),
             ..default()
         }
     }

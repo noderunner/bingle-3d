@@ -271,12 +271,28 @@ A game's own rules and its players' words keep their terms.
   for the main screen to have all its pictures and a second of calm (`Front::scene`). **A system
   that builds or warms something of the scene runs under `front::scene_wanted`**, and one that
   waits for a resource to change under `front::changed_in_scene` (stacked `run_if`s each see the
-  change and lose it). The window's camera rests while the background covers it. Not in a headset,
-  nor where a run shows the scene with no game (`--showcase`, `--view` and the like).
+  change and lose it). The window's camera rests while the background covers it. Not where a run shows
+  the scene with no game (`--showcase`, `--view` and the like). In a headset the scene waits for a game
+  however calm the main screen is, and there is no background but `src/front_room.rs`.
+- `src/front_room.rs`: the plain room a headset's player is in while no game is open, and until the table of
+  the one opened is ready (plan, decision 47): one unlit mesh on a render layer of its own (`LAYER`), all the
+  eyes see while it covers (`FrontRoom::covers`). Meanwhile a small camera whose picture nobody sees
+  (`Scout`) looks at the table, so that it is loaded and its pipelines are made. **They are an eye's only if
+  the scout is one in all a pipeline's key says of a view** (format, samples, depth prepass, light, fog, a
+  projection of the custom kind: `AsAnEye`): what is changed of an eye (`vr.rs`, `scene.rs`) is changed of it
+  too, or the table is black for half a second as it is come to. The table is shown once nothing is loading or
+  compiled and the frames are calm, or after `MOST`. **What is to be seen in both the room and the table (a
+  hung panel, a hand, a beam) is on both layers: `in_both`.** Whatever waits for the table to be looked at
+  waits through `moment.rs`. `FrontRoom::after` has no Bevy systems in it.
 - `src/browser.rs`: the main screen: the server's status, the web page's tabs (only *Games* built),
   and in *Games* the cards of the games to start (*New*, with a game's setup when one is picked)
   or the games being played (*Active*). Its `Action` is what every panel's buttons do. The
   interface is blended in linear light: prefer opaque colors to faint see-through ones.
+  **In a headset it is laid out by `src/browser/large.rs`**, by the same actions: a head of one line with
+  *Resume* and the menu, cards and games by the page (`Pages`, `MainScreen::page`, `Action::ShowPage`) in
+  place of a list that scrolls, and *Play* the largest thing of a game picked. **What is added to the window's
+  lists is added there too.** A page that both share is written larger with `UiFonts::larger`, which the
+  buttons' padding follows.
   The cards' pictures are `CardPictures`: those `src/card_pictures.rs` draws, else a look's
   `[card.pictures]`. `src/card_pictures.rs`: each game in play drawn for its card, one at a
   time while no game is open, from the server's sample (`sample`: a card game's `sample_view`,

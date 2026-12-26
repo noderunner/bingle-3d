@@ -40,6 +40,7 @@ use bevy::picking::mesh_picking::ray_cast::{MeshRayCast, MeshRayCastSettings, Ra
 use bevy::picking::pointer::{Location, PointerAction, PointerButton, PointerId, PointerInput};
 use bevy::prelude::*;
 
+use crate::front_room::FrontRoom;
 use crate::play::Spot;
 
 pub struct RayPointerPlugin;
@@ -408,7 +409,7 @@ fn feed(
     reason = "a Bevy system takes what it reads as parameters"
 )]
 fn cast(
-    settings: Option<Res<MeshPickingSettings>>,
+    (settings, room): (Option<Res<MeshPickingSettings>>, Option<Res<FrontRoom>>),
     mut pointers: Query<(Entity, &PointerId, &GlobalTransform, &mut RayPointer)>,
     panels: Query<(
         &Panel,
@@ -429,6 +430,8 @@ fn cast(
     mut ray_cast: MeshRayCast,
     mut hits: MessageWriter<PointerHits>,
 ) {
+    // The table is there before the player sees it.
+    let unseen = room.is_some_and(|r| r.covers);
     let visibility = settings.map_or(RayCastVisibility::VisibleInView, |s| s.ray_cast_visibility);
     // A space of a board, or a part of something standing on one.
     let on_board =
@@ -515,8 +518,12 @@ fn cast(
             },
             early_exit_test: &|e| pickables.get(e).is_ok_and(|p| p.should_block_lower),
         };
-        let picks: Vec<(Entity, HitData)> = ray_cast
-            .cast_ray(ray, &settings)
+        let met = if unseen {
+            &[]
+        } else {
+            ray_cast.cast_ray(ray, &settings)
+        };
+        let picks: Vec<(Entity, HitData)> = met
             .iter()
             .map(|(hit_entity, hit)| {
                 (
@@ -612,6 +619,7 @@ pub fn beam(meshes: &mut Assets<Mesh>, materials: &mut Assets<StandardMaterial>)
         })),
         NotShadowCaster,
         NotShadowReceiver,
+        crate::front_room::in_both(),
         Visibility::Hidden,
     )
 }

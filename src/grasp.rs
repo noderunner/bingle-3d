@@ -1276,6 +1276,7 @@ fn give_models(
             // Its box is that of the hand held straight.
             NoFrustumCulling,
             (NotShadowCaster, NotShadowReceiver, Pickable::IGNORE),
+            crate::front_room::in_both(),
             ChildOf(root),
         ));
         commands.entity(root).insert(HandModel {

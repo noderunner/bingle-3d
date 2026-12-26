@@ -4259,7 +4259,8 @@ Steps:
    Bindings are suggested for the controllers OpenXR's core names, and SteamVR maps the
    headset's own onto them.
 5. **The rest of the interface in the world** (built; it works in the maintainer's headset): every UI root of the
-   window's but the game's panel is given to a screen across the table while a session runs
+   window's but the game's panel is given to a screen before the player while a session runs
+   (in a room of its own since 2026-12-26: decision 47)
    (the login screen, the main screen, friends), shown while no game is watched; the right
    stick scrolls a panel the beam is on; and a keyboard of our own (`src/vr_keyboard.rs`)
    stands before the player while a field that takes typing has the focus, sending what the
@@ -4910,3 +4911,20 @@ Proposed 2026-12-20, for the maintainer to settle (issue #132, and a build after
     **A game's piece in the floor is built into it**, so that a seat may stand on it or beside it: it had
     lain on the floor as a step, whose edge the seats would have been drawn through. The room is raised to
     it and not the piece let down, since the seats and the pedestal stand at the height the table is at.
+47. **A headset starts in a plain room, and goes to the table once that can be seen whole** (`front_room.rs`,
+    `browser/large.rs`, 2026-12-26). The window had had no place behind its menus since 2026-12-21
+    (`front.rs`), but a headset still built one: black until about five seconds after the start in the
+    simulated headset, then a table with nothing on it and the main screen small across it. The room is one
+    mesh of flat paint with no light, texture or file, and is there with the first picture.
+    **The place waits for a game, however calm the main screen is**: building it would hold up the frames a
+    head moves by.
+    **The table is looked at by another camera while it is set**, since the eyes, which see the room alone,
+    would have nothing of it loaded or compiled. A pipeline is made for a kind of view, so that camera has to
+    be an eye in all that says which: the format of its picture, its samples, its light, its first pass for
+    the depth, and that its projection is not Bevy's own. With a plain projection every pipeline was made
+    again as the eyes came to the table, half a second of black. Now they come to it finished, 2.2 seconds
+    after a board of chess is laid, and in 12 at the most.
+    **The main screen is another there, by the same actions**: large cards on pages in place of a small list
+    that scrolls, since a beam from an arm's length shakes and a stick that scrolls has to be known of. What
+    is long and seldom used, the new game's form and the test rooms, is the window's written larger, with what
+    makes the game over it. The global chat has never been in a headset, so its tab is not there either.
