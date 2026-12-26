@@ -115,6 +115,10 @@ pub struct Config {
     /// false when there is none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub vr_window: Option<bool>,
+    /// Whether the window shows what the player in a headset sees (`eye_mirror.rs`); true when there is
+    /// none, unless `vr_window` is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vr_mirror: Option<bool>,
     /// What the headset's picture gives up for speed (`vr_trades.rs`), as `--vr-trade` has it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub vr_trade: Option<String>,

@@ -117,8 +117,11 @@ Options:
   --vr-refresh HZ    in a headset, ask for this display rate (72, 90, 120...), where
                      its runtime lets an application choose (config.toml's
                      vr_refresh_rate keeps it)
-  --vr-window        go on drawing the table in the window while it is in a headset,
-                     for somebody else to watch: it takes from the headset's frames
+  --vr-mirror        show in the window what the player in a headset sees, for others
+                     to watch or to record: it does so anyway, unless config.toml's
+                     vr_mirror = false or vr_window = true says otherwise
+  --vr-window        draw the table in the window from the window's own camera instead
+                     while it is in a headset: it takes from the headset's frames
                      (config.toml's vr_window keeps it)
   --vr-trade LIST    what the headset's picture gives up for speed, such as
                      figures=8000,cascades=2,lamps=4,shadowedge=hard,msaa=2,
@@ -212,6 +215,8 @@ pub struct Options {
     pub vr_slate: bool,
     /// `--vr-window`: the window draws the table too while it is in a headset.
     pub vr_window: bool,
+    /// `--vr-mirror`: the window shows what the player in a headset sees, whatever is kept.
+    pub vr_mirror: bool,
     /// What the headset's picture gives up for speed (`vr_trades.rs`).
     pub vr_trade: Option<crate::vr_trades::Trades>,
     pub vr_hand: bool,
@@ -357,6 +362,7 @@ impl Options {
                 }
                 "--vr-slate" => opts.vr_slate = true,
                 "--vr-window" => opts.vr_window = true,
+                "--vr-mirror" => opts.vr_mirror = true,
                 "--vr-trade" => {
                     let list = value("a list")?;
                     opts.vr_trade = Some(crate::vr_trades::parse(&list)?);
@@ -747,6 +753,7 @@ mod tests {
             assert!(parse(&["--table-size", no]).is_err(), "{no}");
         }
         assert!(parse(&["--vr-window"]).unwrap().vr_window && !parse(&[]).unwrap().vr_window);
+        assert!(parse(&["--vr-mirror"]).unwrap().vr_mirror && !parse(&[]).unwrap().vr_mirror);
         assert!(parse(&["--vr-hand"]).unwrap().vr_hand && !parse(&[]).unwrap().vr_hand);
         assert!(parse(&["--no-bloom"]).unwrap().no_bloom);
         assert!(!parse(&[]).unwrap().no_bloom);

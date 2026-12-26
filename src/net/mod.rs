@@ -144,7 +144,9 @@ impl Plugin for NetPlugin {
                 max_fps: store.config.max_fps,
                 vr_refresh_rate: store.config.vr_refresh_rate,
             })
-            .insert_resource(crate::window_rests::Kept(store.config.vr_window))
+            .insert_resource(crate::window_rests::Kept(
+                crate::window_rests::Shows::asked(store.config.vr_window, store.config.vr_mirror),
+            ))
             .insert_resource(crate::vr_trades::Kept(store.config.vr_trade.clone()))
             .insert_resource(crate::display::Kept {
                 fullscreen: store.config.fullscreen,

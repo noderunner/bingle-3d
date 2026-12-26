@@ -337,9 +337,12 @@ PC's monitor, even when the picture is streamed to it. `vr_refresh_rate` in `con
 it offers), where the runtime lets an application choose (OpenXR's `XR_FB_display_refresh_rate`);
 otherwise the log says so, and the rate is set in the runtime's own settings (SteamVR's).
 
-While the table is in a headset the window only says so: drawing it there too takes from the
-headset's frames. `vr_window = true` in `config.toml` (or `--vr-window` for a run) has the window
-draw it as well, for somebody else in the room.
+While the table is in a headset the window shows what you see, for others to watch or to record: the picture
+of your left eye, cut to the window's shape, at whatever size you make the window. It is a copy, so nothing
+is drawn again for it. `vr_mirror = false` in `config.toml` turns it off, and the window then only says that
+the table is in the headset. `--vr-window` for a run (or `vr_window = true`) has the window draw the table
+from a camera of its own instead, which is still while your head moves and is turned with the mouse; that takes
+much more from the headset's frames. `--vr-mirror` shows what you see for a run, whatever `config.toml` says.
 
 Where the frames still do not keep up, `vr_trade` in `config.toml` (or `--vr-trade LIST` for a run) gives
 up some of the picture: `figures=8000,cascades=2,shadowedge=hard` can hardly be seen from a seat;

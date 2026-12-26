@@ -57,6 +57,8 @@ mod environment;
 mod environment_choice;
 mod escape_menu;
 #[cfg_attr(not(feature = "vr"), allow(dead_code))]
+mod eye_mirror;
+#[cfg_attr(not(feature = "vr"), allow(dead_code))]
 mod eye_shadows;
 mod families;
 mod fences;
@@ -602,10 +604,13 @@ fn main() -> AppExit {
         // Nor has it this: its controllers move the player about by themselves (`vr.rs`).
         app.add_plugins((free_camera::FreeCameraPlugin, gamepad::GamepadPlugin));
     }
-    // Nobody sees the window's own view of the table while it is in a headset.
+    // Nobody sees the window's own view of the table while it is in a headset, unless it is asked for.
     if in_headset {
         app.add_plugins(window_rests::WindowRestsPlugin {
-            draws: opts.vr_window,
+            asked: window_rests::Shows::asked(
+                opts.vr_window.then_some(true),
+                opts.vr_mirror.then_some(true),
+            ),
         });
         app.add_plugins(vr_trades::VrTradesPlugin {
             asked: opts.vr_trade,

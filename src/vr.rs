@@ -459,6 +459,7 @@ mod headset {
     use crate::board::BoardOutline;
     use crate::environment::{Chosen, Environments};
     use crate::escape_menu::{self, EscapeMenu};
+    use crate::eye_mirror::MirroredEye;
     use crate::eye_shadows::{EyeShadowsPlugin, ShadowsOf};
     use crate::frame_pace::{self, HeadsetRate};
     use crate::grasp::{GraspHand, GraspPlugin, Side};
@@ -943,13 +944,17 @@ mod headset {
     }
 
     /// The plugin's cameras are eyes: the scene lights them as such, and they draw the HUD. The second
-    /// reads the sun's shadows drawn for the first (`eye_shadows.rs`).
+    /// reads the sun's shadows drawn for the first (`eye_shadows.rs`), whose picture is the one the window
+    /// may show (`eye_mirror.rs`).
     fn mark_eye(eye: On<Add<XrCamera>>, eyes: Query<(Entity, &XrCamera)>, mut commands: Commands) {
         let mut this = commands.entity(eye.entity);
         this.insert((Headset, RenderLayers::from_layers(&[0, vr_hud::LAYER])));
         let second = eyes.get(eye.entity).is_ok_and(|(_, eye)| eye.0 == 1);
         if let Some((first, _)) = eyes.iter().find(|(_, eye)| second && eye.0 == 0) {
             this.insert(ShadowsOf(first));
+        }
+        if !second {
+            this.insert(MirroredEye);
         }
     }
 
