@@ -29,7 +29,7 @@ use bevy::pbr::{
 };
 use bevy::prelude::*;
 use bevy::render::camera::DirtySpecializations;
-use bevy::render::render_resource::AsBindGroup;
+use bevy::render::render_resource::{AsBindGroup, ShaderType};
 use bevy::render::sync_world::MainEntity;
 use bevy::render::{Extract, ExtractSchedule, RenderApp};
 use bevy::shader::ShaderRef;
@@ -56,10 +56,28 @@ pub type ToonMaterial = ExtendedMaterial<StandardMaterial, Toon>;
 
 /// What a toon material adds to a `StandardMaterial`: how many bands of light (`x`), and how much
 /// of the sun's light the darkest has (`y`).
+///
+/// **Bindless, as a `StandardMaterial` is**: all the toon materials there are lie in one array, and a mesh
+/// finds its own there. With a uniform of its own each was a binding of its own, so Bevy drew the pieces in
+/// it apart from all others, and readied that anew every frame for every eye and every map of the shadows.
+/// The indices (50, 100, 101) are clear of a `StandardMaterial`'s.
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone, Copy, PartialEq)]
+#[data(50, ToonTold, binding_array(101))]
+#[bindless(index_table(range(50..51), binding(100)))]
 pub struct Toon {
-    #[uniform(100)]
     pub bands: Vec4,
+}
+
+/// What its shader is told.
+#[derive(ShaderType, Debug, Clone, Copy, Default)]
+pub struct ToonTold {
+    bands: Vec4,
+}
+
+impl From<&Toon> for ToonTold {
+    fn from(toon: &Toon) -> ToonTold {
+        ToonTold { bands: toon.bands }
+    }
 }
 
 impl Toon {

@@ -1349,6 +1349,10 @@ A game's own rules and its players' words keep their terms.
   (`Toons::add`; the board's `Tools::material` does it), its twin is made and kept the same, and
   in the render world each mesh in it is pointed at the twin (`point_at_toons`). Build a look's
   material through `Toons::add` wherever toon should reach; a see-through copy is not toon.
+  **A material that many different pieces are drawn in must be bindless**, as this is (`#[bindless]`, its
+  settings in an array): otherwise each of them is a batch of its own in every eye, in its depth prepass
+  and in each map of the shadows, and is readied anew every frame there. The shader has both ways
+  (`@if(BINDLESS)`), for a graphics card that cannot.
   **Every material drawn by a shader of ours goes through that registry** (`Kind`): a look's
   material that burns has a `flame::FlameMaterial` for its twin instead, and one whose water
   moves a `waves::WavesMaterial`.
@@ -1594,8 +1598,9 @@ A game's own rules and its players' words keep their terms.
   its own in the clip (`rig::phase`: the nth of its kind to stand, n steps of the golden ratio
   round it), moved there once the clip is read; a moment played once starts at its first frame. A piece of two sides may be rigged: its lower half is a part of the rig, and
   `flip_pieces` plays `turns` as it lands; a die may not (`clip_problems`). **Every change of clip fades** over `FADE` (Bevy's `AnimationTransitions`);
-  the rest pose is a clip the client makes per kind (`rest_clip`), so holding still is playing
-  it. **Any entity drawing a skinned model's part is skinned** (a loose part, as
+  the rest pose is a clip the client makes per kind (`rest_clip`), so coming to hold still is playing
+  it, and **once a piece has faded into it, it is stopped** (`at_rest`): a clip that plays has every joint
+  written again each frame. **Any entity drawing a skinned model's part is skinned** (a loose part, as
   a warm board or `props::spawn` lays them, gets a rest skeleton of its own, and a model with a
   skin is registered even with no clips): Bevy draws a mesh with joints in its skinned pipeline,
   and one drawn without a `SkinnedMesh` fails the GPU's validation and quits the client. **An asset's
@@ -1723,7 +1728,8 @@ A game's own rules and its players' words keep their terms.
   in `config.toml` or `--vr-window` keeps it), and **the second eye draws no shadows of the sun**
   (`src/eye_shadows.rs`: `ShadowsOf` the first; `shared`, no Bevy systems, fits one set of cascades
   round what both see). All cameras' cascades are the same layers of one texture, so no other
-  camera that sees the sun may be drawn between the two eyes. A controller is a `RayPointer` at its aim; the four things asked of one (`Input`)
+  camera that sees the sun may be drawn between the two eyes. The second eye's maps are taken out of the
+  views as well (`draw_once`): Bevy gathers what is to be drawn for every view there is. A controller is a `RayPointer` at its aim; the four things asked of one (`Input`)
   and what is suggested for each kind of controller (`BINDINGS`) are data.
   `src/ray_pointer.rs`: a pointer that is a ray in the world, as one of Bevy's pointers: its
   own ray cast against what is `Pickable`, its trigger the primary button, so clicks reach
