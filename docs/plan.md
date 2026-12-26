@@ -1104,6 +1104,13 @@ nothing of (decision 9). First draft, for the maintainer's eye.
   mouth for the stone round it, and a wide cone into the room, which does not reach the shelves
   beside the breast (a light with no shadows shone through their sides). Both hang lower than the
   table's top, so none of it falls on the board.
+- **The tomb's candles and books** (2026-12-26, `sanctum_books.py`): old books lie on the tomb under the
+  west window, a pile laid down anyhow and a smaller one, and between them a great one open at two leaves
+  of writing in no alphabet, round a sign. Their shapes are Sculta's (`sculta/old_books.sculta`), their
+  leather one picture in three tints. The candles there had flames and lit nothing: they stand in three
+  groups about the books now, each with a lamp at its tallest wick, which reaches the wall behind and the
+  floor before the tomb and nothing of the table. Every candle's flame glows as the hearth does: the
+  material was `unlit`, which leaves its `glow` out, so it was a dull yellow and never wavered.
 - **Its books flickered** (fixed 2026-12-22) because they stood in one another: every spine is in
   the shelf's one plane, and a leaning book was turned into the one it leaned on, and each book
   of a pile was laid by its own thickness and not by those under it. Faces in one plane that look

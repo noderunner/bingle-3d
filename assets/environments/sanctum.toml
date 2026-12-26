@@ -166,6 +166,32 @@ range = 4.5
 radius = 0.05
 flicker = 0.12
 
+# The candles on the tomb, a lamp at the wick of the tallest of each group: they light the books among them,
+# the wall behind and the floor before it, and reach nothing of the table.
+[[lamps]]
+at = [-4.05, 0.27, 0.24]
+lumens = 22000.0
+color = [1.0, 0.62, 0.30]
+range = 2.4
+radius = 0.03
+flicker = 0.12
+
+[[lamps]]
+at = [-3.73, 0.21, -0.57]
+lumens = 22000.0
+color = [1.0, 0.62, 0.30]
+range = 2.4
+radius = 0.03
+flicker = 0.12
+
+[[lamps]]
+at = [-3.83, 0.22, 0.95]
+lumens = 14000.0
+color = [1.0, 0.62, 0.30]
+range = 2.4
+radius = 0.03
+flicker = 0.12
+
 # The hearth's fire. In its mouth, a light that reaches no farther than the stone round it; and
 # out of it into the room, a wide cone, so that the shelves on either side of the breast are not
 # lit through it: over the floor and what stands on it, and lower than the table's top, so that
@@ -344,9 +370,8 @@ roughness = 0.45
 translucency = 0.4
 
 [materials.flame]
-tint = [1.0, 0.72, 0.36]
+tint = [0.05, 0.03, 0.01]
 glow = [7.0, 3.6, 1.1]
-shading = "unlit"
 
 [materials.coals]
 tint = [0.10, 0.05, 0.03]
@@ -387,6 +412,52 @@ tint = [0.34, 0.33, 0.35]
 albedo = "textures/sanctum/books_albedo.jpg"
 roughness = 0.7
 reflectance = 0.35
+
+# The old books on the tomb: one leather in three tints, the edges of their leaves, brass gone dull, the two
+# leaves one of them is open at, and the ribbon in it.
+[materials.tome_umber]
+albedo = "textures/sanctum/leather_albedo.jpg"
+normal = "textures/sanctum/leather_normal.jpg"
+metres = 0.35
+tint = [0.52, 0.31, 0.17]
+roughness = 0.62
+reflectance = 0.4
+
+[materials.tome_oxblood]
+albedo = "textures/sanctum/leather_albedo.jpg"
+normal = "textures/sanctum/leather_normal.jpg"
+metres = 0.35
+tint = [0.36, 0.11, 0.09]
+roughness = 0.58
+reflectance = 0.4
+
+[materials.tome_moss]
+albedo = "textures/sanctum/leather_albedo.jpg"
+normal = "textures/sanctum/leather_normal.jpg"
+metres = 0.35
+tint = [0.20, 0.32, 0.20]
+roughness = 0.62
+reflectance = 0.4
+
+[materials.tome_leaf]
+albedo = "textures/sanctum/leaves_albedo.jpg"
+metres = 0.1
+roughness = 0.9
+reflectance = 0.2
+
+[materials.tome_metal]
+tint = [0.62, 0.46, 0.22]
+metallic = 1.0
+roughness = 0.48
+
+[materials.tome_script]
+albedo = "textures/sanctum/script_albedo.jpg"
+roughness = 0.85
+reflectance = 0.25
+
+[materials.tome_ribbon]
+tint = [0.42, 0.04, 0.05]
+roughness = 0.6
 
 # The window's leading, and the glass between it: the night outside.
 [materials.lattice]

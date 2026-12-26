@@ -1,0 +1,51 @@
+# The old books on the sanctum's tomb (assets/environments/sanctum.toml), in Sculta's pipe language (Sculta
+# 0.4.7, https://github.com/wrong-nebula/sculta). assets-src/blender/sanctum_books.py runs it, lays each
+# where it lies and gives it its materials.
+#
+# Millimetres, as large as such a book is. A closed one lies on z = 0 about the origin, its spine to the left
+# and its head away; the open one lies so too, its gutter along y. A part is named <book>_<stuff>.
+units("mm")
+
+# --- Closed: two boards, a round spine with raised bands, the leaves between them ------------------------
+def boards(w, h, t) = union([box(w, h, 6, at=(0, 0, 3)) | bevel(all, 1.6, segs=2), box(w, h, 6, at=(0, 0, t - 3)) | bevel(all, 1.6, segs=2)])
+def spine(w, h, t) = cyl(t / 2, h, segs=40, axis="y") | scale(0.5, 1, 1) | move(-w / 2 + 2, 0, t / 2)
+def bands(w, h, t, ys) = union([torus(t / 2, 3.2, segs=40, rings=8) | rot(90, 0, 0) | scale(0.5, 1, t / (t + 6.8)) | move(-w / 2 + 2, y * h, t / 2) for y in ys])
+def leaves(w, h, t) = box(w - 14, h - 16, t - 11.6, at=(-1, 0, t / 2))
+def corner(w, h, t, s, u) = extrude2d([(s * w / 2, u * h / 2), (s * (w / 2 - 44), u * h / 2), (s * (w / 2 - 30), u * (h / 2 - 16)), (s * (w / 2 - 16), u * (h / 2 - 30)), (s * w / 2, u * (h / 2 - 44))], t - 7, t + 1.6)
+def corners(w, h, t) = union([corner(w, h, t, s, u) | scale(1.008, 1.006, 1) for (s, u) in [(1, 1), (1, -1), (-0.86, 1), (-0.86, -1)]])
+def studs(w, h, t) = union([icosphere(4.6, 2, at=(s * (w / 2 - 14), u * (h / 2 - 14), t + 1.4)) for (s, u) in [(1, 1), (1, -1), (-0.86, 1), (-0.86, -1)]])
+def clasp(w, t, y) = union([box(34, 15, 3, at=(w / 2 - 13, y, t + 1)), box(3.2, 15, t + 2, at=(w / 2 + 3, y, t / 2 + 0.6)), cyl(5.2, 18, segs=18, axis="y") | move(w / 2 + 3, y, t / 2)])
+
+# The great one, with corners and clasps of metal, and a seal on its cover.
+grand_leather = union([boards(250, 330, 78), spine(250, 330, 78), bands(250, 330, 78, [-0.36, -0.13, 0.13, 0.36])])
+grand_leaf = leaves(250, 330, 78)
+grand_metal = union([corners(250, 330, 78), studs(250, 330, 78), clasp(250, 78, -92), clasp(250, 78, 92), torus(47, 4.2, segs=64, rings=10) | move(8, 0, 78.6), torus(34, 2.4, segs=56, rings=8) | move(8, 0, 78.4)] + [box(5, 70, 3.4) | rot(0, 0, 60 * i) | move(8, 0, 78.4) for i in range(3)] + [icosphere(9, 2) | scale(1, 1, 0.6) | move(8, 0, 79)])
+
+# A plainer one, and a small thick one with a strap round it.
+plain_leather = union([boards(205, 285, 54), spine(205, 285, 54), bands(205, 285, 54, [-0.38, -0.2, 0, 0.2, 0.38])])
+plain_leaf = leaves(205, 285, 54)
+plain_metal = union([torus(26, 1.8, segs=48, rings=8) | scale(1, 1.5, 1) | move(6, 0, 54.2), studs(205, 285, 54)])
+squat_leather = union([boards(165, 225, 66), spine(165, 225, 66), bands(165, 225, 66, [-0.34, 0, 0.34])])
+squat_leaf = leaves(165, 225, 66)
+squat_metal = union([box(171, 17, 2.6, at=(3, 30, 66.6)), box(3, 17, 68, at=(85, 30, 33.4)), box(24, 27, 5, at=(38, 30, 67.4)), corner(165, 225, 66, 1, 1) | scale(1.008, 1.006, 1), corner(165, 225, 66, 1, -1) | scale(1.008, 1.006, 1)])
+
+# --- Open: its boards flat, its leaves in two banks that rise out of the gutter --------------------------
+half = 205
+def bank(x, t) = 7 + t * (x / (x + 9)) * (1 - 0.42 * x * x / (half * half))
+def side(t, s) = extrude2d([(0, 6.4)] + [(s * x, bank(x, t)) for x in [0, 3, 7, 12, 19, 28, 40, 56, 76, 98, 122, 146, 170, 190, 203]] + [(s * 208, 6.4)], -142, 142) | rot(90, 0, 0)
+open_leaf = union([side(40, 1), side(31, -1)])
+open_leather = union([box(222, 304, 6, at=(s * 113, 0, 3)) | bevel(all, 1.6, segs=2) for s in [1, -1]] + [cyl(9, 304, segs=24, axis="y") | scale(1.2, 1, 0.5) | move(0, 0, 3.2)])
+def open_corner(s, u) = extrude2d([(s * 225, u * 153), (s * 184, u * 153), (s * 197, u * 140), (s * 211, u * 126), (s * 225, u * 112)], -0.6, 7.2)
+open_metal = union([open_corner(s, u) for (s, u) in [(1, 1), (1, -1), (-1, 1), (-1, -1)]])
+
+# The leaves lying uppermost, which are written on: each curls up at its near corner. Their picture is laid
+# on them from straight above.
+# How far past 0.42 of the way out, and how near past c, from 0 to 1 and squared: (a + abs(a)) * a / 2 is a
+# squared, or 0 where a is less than 0.
+def far(x) = (x / half - 0.42 + abs(x / half - 0.42)) * (x / half - 0.42) / (2 * 0.58 * 0.58)
+def near(y, c) = (c - y / 142 + abs(c - y / 142)) * (c - y / 142) / (2 * (c + 1) * (c + 1))
+def line(y, t, s, lift) = [(s * x, y, bank(x, t) + 0.7 + lift * far(x)) for x in [0.6, 3, 7, 12, 19, 28, 40, 54, 70, 88, 106, 124, 142, 158, 172, 185, 196, 204]]
+open_script = union([sheet([line(y, 40, 1, 34 * near(y, 0.5)) for y in [-140, -128, -114, -98, -80, -60, -38, -12, 20, 60, 100, 140]], t=0.5), sheet([line(y, 31, -1, 15 * near(y, 0.1)) for y in [-140, -128, -114, -98, -80, -60, -38, -12, 20, 60, 100, 140]], t=0.5)])
+
+# A ribbon to mark the place, from the head of the gutter over the right-hand leaf and down off its foot.
+open_ribbon = sweep([(-4.5, -0.35), (4.5, -0.35), (4.5, 0.35), (-4.5, 0.35)], nurbs([(3, 141, 30), (10, 90, 36), (15, 10, 40), (20, -80, 41), (24, -138, 41), (26, -156, 36), (28, -168, 14), (34, -186, 2), (46, -214, 1.2)], degree=3, segs=48))

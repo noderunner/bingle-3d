@@ -17,7 +17,8 @@ Drawn here:
   blotched on its back (albedo, relief and arm);
 - `cup`: a sucker of it, from its root over its lip into its cup;
 - `beam`: the moonlight seen in the air: bright down its middle and fading to each side, and in
-  at its ends.
+  at its ends;
+- `leather`, `leaves` and `script`: the old books on the tomb (`sanctum_books.py`).
 
 The same seed gives the same picture."""
 
@@ -26,6 +27,7 @@ import math
 import numpy as np
 
 import common
+import sanctum_books
 from surfaces import encode, normal_from_height, periodic_noise
 
 # name: (source prefix, source resolution, albedo size, normal size, arm size)
@@ -268,3 +270,4 @@ def run():
     carved()
     hide()
     beam()
+    sanctum_books.pictures()

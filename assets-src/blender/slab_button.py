@@ -56,6 +56,9 @@ def shapes(name):
     parts = []
     for obj in sorted(made, key=lambda o: o.name):
         part = obj.name.split(".")[0]
+        # Two parts of one shape share their mesh in the file; each is worked on by itself.
+        if obj.data.users > 1:
+            obj.data = obj.data.copy()
         obj.data.transform(obj.matrix_world)
         obj.parent = None
         obj.matrix_world.identity()
