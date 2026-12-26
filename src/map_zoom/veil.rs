@@ -2,6 +2,10 @@
 //! on past it runs out into a dark mist (`map_zoom/veil.wesl`), banked against the slab's stone. A side
 //! where the map ends has none, and a map seen whole none at all.
 //!
+//! **The void** is the same mist where there is no map at all: on a stage (`awakening.rs`, `View::staged`) one
+//! may end within its window, and the hollow it lies in is bare from there on. That is filled to the slab's
+//! lip with a dark that turns slowly, thick enough to hide the stone under it, and lapping over the map's edge.
+//!
 //! What stands in the air there (a wormhole between two areas, `wormholes.rs`) is cut at the window's side as
 //! the ground is, and would look sliced: its own shader has it fade out on the way there, by the same
 //! [`Edge`].
@@ -38,6 +42,8 @@ const FULL: f32 = 0.03;
 const SHEETS: u32 = 9;
 const UNDER_LIP: f32 = 0.0012;
 const NO_HOLLOW: f32 = 0.012;
+/// How far the void laps over the map's edge, against the window's shorter side.
+const LAPS: f32 = 0.12;
 /// How large the mist is while there is none: too small to be seen, but drawn, so that what it is drawn with
 /// is ready as the map is zoomed.
 const UNSEEN: f32 = 1e-4;
@@ -94,7 +100,33 @@ pub(super) struct VeilMaterial {
 struct Veil {
     window: Vec4,
     past: Vec4,
+    beyond: Vec4,
     shape: Vec4,
+}
+
+impl Veil {
+    fn new(wide: f32, void: bool) -> Self {
+        Veil {
+            window: Vec4::ZERO,
+            past: Vec4::ZERO,
+            beyond: Vec4::ZERO,
+            shape: Vec4::new(wide, SHEETS as f32, 1.0, if void { 1.0 } else { 0.0 }),
+        }
+    }
+
+    fn is_void(&self) -> bool {
+        self.shape.w > 0.5
+    }
+
+    /// Whether any of it is to be seen.
+    fn shows(&self) -> bool {
+        let sides = if self.is_void() {
+            self.beyond
+        } else {
+            self.past
+        };
+        sides != Vec4::ZERO
+    }
 }
 
 impl Material for VeilMaterial {
@@ -130,12 +162,13 @@ impl Material for VeilMaterial {
     }
 }
 
-/// The mist over the edges of a map's window, under the board's node for what is not on the map.
+/// The mist over the edges of a map's window, or the void past the map's own edge, under the board's node for
+/// what is not on the map.
 #[derive(Component, Debug)]
 pub(super) struct Mist;
 
-/// Its sheets, one over another from `low` to `high`, each a frame along the window's sides so wide, told how
-/// far up the pile it is (its texture coordinates' x).
+/// Its sheets, one over another from `low` to `high`, each a frame along the window's sides so wide (all of the
+/// window, where that is half of it), told how far up the pile it is (its texture coordinates' x).
 fn sheets(window: Rect, wide: f32, (low, high): (f32, f32)) -> Mesh {
     let (mut at, mut up, mut uvs, mut indices) = (vec![], vec![], vec![], vec![]);
     for sheet in 0..SHEETS {
@@ -211,28 +244,28 @@ fn gather(
             NO_HOLLOW
         };
         let low = map.ground + high / SHEETS as f32;
-        commands.spawn((
-            Name::new("Mist at the map's edge"),
-            Mist,
+        let laps = map.map.size().min_element() * LAPS;
+        for (name, veil, frame) in [
             // As far in as its rim ever billows.
-            Mesh3d(meshes.add(sheets(map.map, wide * 1.3, (low, map.ground + high)))),
-            MeshMaterial3d(materials.add(VeilMaterial {
-                veil: Veil {
-                    window: Vec4::ZERO,
-                    past: Vec4::ZERO,
-                    shape: Vec4::new(wide, SHEETS as f32, 1.0, 0.0),
-                },
-            })),
-            Transform::from_scale(Vec3::splat(UNSEEN)),
-            NoFrustumCulling,
-            NotShadowCaster,
-            Pickable::IGNORE,
-            ChildOf(beside),
-        ));
+            ("Mist at the map's edge", Veil::new(wide, false), wide * 1.3),
+            ("The void past the map", Veil::new(laps, true), f32::MAX),
+        ] {
+            commands.spawn((
+                Name::new(name),
+                Mist,
+                Mesh3d(meshes.add(sheets(map.map, frame, (low, map.ground + high)))),
+                MeshMaterial3d(materials.add(VeilMaterial { veil })),
+                Transform::from_scale(Vec3::splat(UNSEEN)),
+                NoFrustumCulling,
+                NotShadowCaster,
+                Pickable::IGNORE,
+                ChildOf(beside),
+            ));
+        }
     }
 }
 
-/// Has the mist be where the map goes on just now.
+/// Has the mist be where the map goes on just now, and the void where it is not.
 fn draw(
     zoom: Res<MapZoom>,
     graphics: Option<Res<Graphics>>,
@@ -240,18 +273,20 @@ fn draw(
     mut materials: ResMut<Assets<VeilMaterial>>,
 ) {
     let edge = zoom.edge();
+    let beyond = (zoom.window()).map_or(Vec4::ZERO, |(map, _)| zoom.drawn().beyond(map));
     let still = graphics.is_some_and(|g| g.still_pieces);
-    let size = if edge.past == Vec4::ZERO { UNSEEN } else { 1.0 };
     for (mut at, material) in &mut mists {
-        at.set_if_neq(Transform::from_scale(Vec3::splat(size)));
         let Some(was) = materials.get(&material.0).map(|m| m.veil) else {
             continue;
         };
         let now = Veil {
             window: edge.window,
             past: edge.past,
+            beyond,
             shape: was.shape.with_z(if still { 0.0 } else { 1.0 }),
         };
+        let size = if now.shows() { 1.0 } else { UNSEEN };
+        at.set_if_neq(Transform::from_scale(Vec3::splat(size)));
         if now != was
             && let Some(mut material) = materials.get_mut(&material.0)
         {
@@ -301,5 +336,33 @@ mod tests {
         }
         // From the lowest up, so that each is blended over those under it.
         assert!(at.iter().map(|p| p[1]).is_sorted());
+        // The void's are the whole of the window, with no hole in the middle.
+        let void = sheets(MAP, f32::MAX, (0.002, 0.024));
+        let Some(bevy::mesh::VertexAttributeValues::Float32x3(at)) =
+            void.attribute(Mesh::ATTRIBUTE_POSITION)
+        else {
+            panic!("positions");
+        };
+        let nearest = |p: &[f32; 3]| (p[2] - MAP.center().y).abs();
+        assert_eq!(at[4..8].iter().map(nearest).fold(0.0, f32::max), 0.0);
+    }
+
+    #[test]
+    fn the_void_is_there_only_where_the_map_ends_within_its_window() {
+        let mist = |view: View| Veil {
+            past: Edge::of(view, MAP).past,
+            beyond: view.beyond(MAP),
+            ..Veil::new(0.1, false)
+        };
+        let void = |view: View| Veil {
+            shape: Veil::new(0.1, true).shape,
+            ..mist(view)
+        };
+        let players = View::WHOLE.zoomed(3.0, MAP.min, MAP);
+        assert!(mist(players).shows() && !void(players).shows());
+        let corner = Rect::from_corners(MAP.min, MAP.min + 0.1);
+        let stage = View::staged(corner, corner.center(), MAP, MAP);
+        assert!(mist(stage).shows() && void(stage).shows());
+        assert!(!mist(View::WHOLE).shows() && !void(View::WHOLE).shows());
     }
 }

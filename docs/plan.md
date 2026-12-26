@@ -4928,3 +4928,15 @@ Proposed 2026-12-20, for the maintainer to settle (issue #132, and a build after
     that scrolls, since a beam from an arm's length shakes and a stick that scrolls has to be known of. What
     is long and seldom used, the new game's form and the test rooms, is the window's written larger, with what
     makes the game over it. The global chat has never been in a headset, so its tab is not there either.
+
+48. **A stage's area is in the middle, and past the map is the void** (`map_zoom/view.rs`, `veil.rs`,
+    2026-12-26; on decision 42). A map zoomed by its player always covers its window, so an area at the map's
+    edge stood at the window's, as much as 400 mm off the middle, and could be drawn no larger than it had
+    room for there. What awakens is now looked at in the middle wherever its area lies, as large as the area
+    lets it be; of one much longer than it is wide, the part about the piece.
+    **What the window then shows past the map is fogged**: the mist's own shader over the bare stone, dark at
+    the bottom, streaming, banked against the map's edge and reaching over it raggedly, so the straight cut of
+    the picture is not seen. It is there only while the map ends within its window, which the player's own zoom
+    never brings about: that keeps to the map as before.
+    **A scene keeps to the window too**: a long area drawn so large goes on past it, and its sea ran out over
+    the slab's stone and the seats.

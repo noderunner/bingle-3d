@@ -1,7 +1,8 @@
 //! What is made of a piece's awakening, beside the piece: the room's lights go down and take the color of
-//! its seat, the camera comes back to the middle of the table, and the map is drawn larger there, as a
-//! double-click with Ctrl held would (`area_view.rs`); then the piece awakens, and the lights, the map and
-//! the camera go back to how they were.
+//! its seat, the camera comes back to the middle of the table, and the map is drawn larger, the piece's area
+//! in the middle of what is seen though it is at the map's edge (`View::staged`; past that is the void,
+//! `map_zoom/veil.rs`); then the piece awakens, and the lights, the map and the camera go back to how they
+//! were.
 //!
 //! *Game Options* has it as *Atmospheric Awakening* ([`Atmospheric`], kept as `atmospheric_awakening` in
 //! `config.toml`; on when nothing is kept). Off, a piece awakens as before: on the whole map, the camera
@@ -250,7 +251,7 @@ impl Director<'_, '_> {
             // Who wears a headset sees all of it.
             let from = from.filter(|_| self.headset.is_none());
             let seen = from.and_then(|from| self.around.sees(from));
-            Some(View::filled(area, seen.unwrap_or(map), map))
+            Some(View::staged(area, foot.xz(), seen.unwrap_or(map), map))
         });
         awakening.stage = Some(Stage {
             seq,

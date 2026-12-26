@@ -1423,7 +1423,9 @@ A game's own rules and its players' words keep their terms.
   crag, and what is `Aloft` over the ground (wormholes, arcs), which `fit` leaves alone.
   **Where the map goes on past its window it runs out into mist** (`map_zoom/veil.rs`, `veil.wesl`: sheets
   over one another along the hollow's sides), and what is in the air there fades by the same `Edge`, which
-  its own shader is given (`wormhole.wesl`).
+  its own shader is given (`wormhole.wesl`). **Past the map's own edge is the void**: a darker mist over the
+  hollow's bare stone, by the same shader. Only a stage's view goes there (`View::staged`; `View::beyond` says
+  how far); the player's own always covers the window (`View::covering`).
   A shader of something on the map reads its local position where it wants a pattern to stay in place.
   A scene (`sea::Rising`) has the whole map while it plays, or its stage's (`awakening.rs`); what the camera follows is brought into the
   window (`MapZoom::brings`). A place a controller may choose is where it is drawn (`on_table`), if it is
@@ -1443,7 +1445,8 @@ A game's own rules and its players' words keep their terms.
   by a `Staged` how much later the scene begins (`LEAD`) and how the map lies by then. What there is to a
   stage is done by whoever has the thing: `scene::darken` the lights (`Awakening::light`), `map_zoom` the
   map (`Awakening::view`), `follow::attend` the camera, there and back. It ends by itself or as another
-  move is played. **A scene on a stage is made as large as the map is drawn** (`sea::Rising::on`: its
+  move is played. **The area is in the middle of the window though it lies at the map's edge**
+  (`View::staged`; plan, decision 48). **A scene on a stage is made as large as the map is drawn** (`sea::Rising::on`: its
   reach, height, eyes and area), and its own entity is as much smaller, so in the world it is in the
   table's metres, as its lamps, its fog and its shaders take it to be: **a place on the map is taken to the
   table by `Rising::on_table`, and a length of a scene's own that is a constant is right as it is**, unless
@@ -1520,7 +1523,8 @@ A game's own rules and its players' words keep their terms.
 - `src/plot.rs`: the ground a scene a piece awakens in (`sea::Rising`) may change: **the area it awakens
   in, and nothing of the board beside it**, whichever scene. `Plots::of` measures it once, as the scene
   begins (`Plot`: the outline, a picture of how far inside it each place is, and `clear`, how high over the
-  board the air is free of what stands beside it). Every shader of a scene has an `inside_area` that reads
+  board the air is free of what stands beside it), and of an area that goes on past the map's window only
+  what is in it. Every shader of a scene has an `inside_area` that reads
   that, a model that stands in one is cut there (`cast::Cut::within`), and only what is higher than `clear`
   may go past the outline, so nothing goes through a piece next to it. **Nothing is stood up behind a piece
   to be looked at from the front**, no wall, sky or picture: whoever looks may be across the room, straight
