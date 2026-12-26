@@ -16,6 +16,9 @@
 //!   picture has its words there, on a longer block ([`longer`]). What it costs is on a coin on its corner,
 //!   and a stud along its front stands for each of its piece the seat has. One that cannot be pressed now
 //!   lies deeper in the stone, its picture grey and its band iron.
+//! - **How large**: as large to the player, and as near to them along the edge, whatever the size they have
+//!   made the table (`table_size.rs`), so that all of them stay within reach: the row is laid as on a table of
+//!   its own size, and drawn so much smaller on the board as the player's room is ([`rests`]).
 //! - **Pointed at**, one that may be pressed comes up a little, is lit as a position of the board is
 //!   (`highlight.rs`), lights its positions on the board (`action_panel::PointedElsewhere`), and is felt in
 //!   the hand that points ([`Pulse`]). One chosen stays lit.
@@ -25,7 +28,8 @@
 //!
 //! `--vr-ui` has them in the window too, for the mouse, to look at them there.
 //!
-//! [`Follows`], [`room`], [`row`], [`lay`], [`relief`], [`over`] and [`longer`] have no Bevy systems in them.
+//! [`Follows`], [`room`], [`row`], [`lay`], [`rests`], [`relief`], [`over`] and [`longer`] have no Bevy systems in
+//! them.
 
 use std::collections::{HashMap, HashSet};
 
@@ -48,6 +52,7 @@ use crate::inscriptions::{Inscription, Inscriptions, WordsMaterial};
 use crate::net::{Net, WatchStatus};
 use crate::ray_pointer::Pulse;
 use crate::sounds::Cue;
+use crate::table_size::{Fitted, TableSize};
 use crate::track::{Space, Track};
 use crate::vr_panels::InHeadset;
 
@@ -180,10 +185,11 @@ fn follow_impulse(
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Lies;
 
-/// The row of them as it lies: its middle (x) from the node it is on, and how deep it is.
+/// The row of them, about the middle of the node it is on: how long it is, and how deep, on a table of its own
+/// size.
 #[derive(Component, Debug, Clone, Copy, PartialEq)]
 pub struct Row {
-    pub middle: f32,
+    pub long: f32,
     pub deep: f32,
 }
 
@@ -228,24 +234,34 @@ fn add_systems(app: &mut App) {
         .init_resource::<PointedElsewhere>()
         .init_resource::<Opened>()
         .init_resource::<Now>()
+        .init_resource::<TableSize>()
         .add_message::<Cue>()
         .add_message::<Pulse>()
         .add_systems(
             Update,
-            (follow_impulse, sync, carve, dress, point, make_way, step)
+            (
+                follow_impulse,
+                sync,
+                keep_size,
+                carve,
+                dress,
+                point,
+                make_way,
+                step,
+            )
                 .chain()
                 .in_set(Lies)
+                .after(Fitted)
                 .after(action_panel::Shows),
         );
 }
 
 /// The stretch of the slab's margin on the player's side that is free for a row: from where to where (x),
-/// the middle of the margin (z), how deep it is, and where the margin begins.
+/// how deep the margin is, and where it begins (z).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Room {
     pub from: f32,
     pub to: f32,
-    pub middle: f32,
     pub deep: f32,
     pub begins: f32,
 }
@@ -290,7 +306,6 @@ pub fn room(playing: &[Vec2], slab: &[Vec2], holes: &[(Vec2, f32)]) -> Option<Ro
     Some(Room {
         from,
         to,
-        middle: (begins + ends) / 2.0,
         deep,
         begins,
     })
@@ -387,10 +402,9 @@ pub fn lines(label: &str) -> String {
         .map_or_else(|| label.to_string(), |(a, b)| format!("{a}\n{b}"))
 }
 
-/// Where a row of buttons of these lengths (and whether each stands apart) lies in the room: how much
-/// larger than the model they are drawn, and the middle of each (x). About the table's middle, or as near
-/// as the room lets them be.
-pub fn lay(buttons: &[(f32, bool)], room: &Room) -> (f32, Vec<f32>) {
+/// A row of buttons of these lengths (and whether each stands apart) that is to lie in the room: how much
+/// larger than the model they are drawn, how long it is, and the middle of each (x) from its own.
+pub fn lay(buttons: &[(f32, bool)], room: &Room) -> (f32, f32, Vec<f32>) {
     let gap = |i: usize| match (i, buttons[i].1) {
         (0, _) => 0.0,
         (_, true) => APART,
@@ -400,9 +414,8 @@ pub fn lay(buttons: &[(f32, bool)], room: &Room) -> (f32, Vec<f32>) {
     let scale = LARGEST
         .min(room.deep * ACROSS / SIDE)
         .min((room.to - room.from) / long.max(1e-6));
-    let half = long * scale / 2.0;
-    let middle = 0.0_f32.max(room.from + half).min(room.to - half);
-    let mut at = middle - half;
+    let long = long * scale;
+    let mut at = -long / 2.0;
     let places = (0..buttons.len())
         .map(|i| {
             at += gap(i) * scale;
@@ -411,7 +424,18 @@ pub fn lay(buttons: &[(f32, bool)], room: &Room) -> (f32, Vec<f32>) {
             here
         })
         .collect();
-    (scale, places)
+    (scale, long, places)
+}
+
+/// Where a row this `long` lies in the room, on the board of a table made `size` times as large as its own:
+/// so much smaller there, which to the player is as large as ever. About the table's middle, or as near as the
+/// room lets it be; and as far from the slab's edge to them as where the margin is as deep as it is made, which
+/// is in its middle.
+pub fn rests(long: f32, room: &Room, size: f32) -> Transform {
+    let half = long / size / 2.0;
+    let x = 0.0_f32.max(room.from + half).min(room.to - half);
+    let z = room.begins + room.deep - room.deep / size / 2.0;
+    Transform::from_xyz(x, BOARD_HEIGHT, z).with_scale(Vec3::splat(1.0 / size))
 }
 
 /// How high each of `across` × `high` pixels of a picture stands, 0 to 1, from its opacity and how light
@@ -857,28 +881,50 @@ pub struct Under<'w, 's> {
     rows: Query<'w, 's, (&'static Row, &'static GlobalTransform)>,
     edge: Option<Res<'w, BoardEdge>>,
     slab: Option<Res<'w, BoardOutline>>,
+    size: Option<Res<'w, TableSize>>,
+}
+
+/// What is hovered over: its middle on the slab, how deep it is, and how many times its own size the table is
+/// (which is how much smaller all that is to stay as large to the player is drawn).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Ground {
+    pub middle: Vec3,
+    pub deep: f32,
+    pub size: f32,
 }
 
 impl Under<'_, '_> {
-    /// The row's middle on the slab, and how deep it is; none with no row.
-    pub fn row(&self) -> Option<(Vec3, f32)> {
+    /// The row; none where there is none.
+    pub fn row(&self) -> Option<Ground> {
         let (row, at) = self.rows.iter().next()?;
-        Some((
-            at.transform_point(Vec3::new(row.middle, 0.0, 0.0)),
-            row.deep,
-        ))
+        let size = self.size();
+        Some(Ground {
+            middle: at.translation(),
+            deep: row.deep / size,
+            size,
+        })
     }
 
-    /// The same, or else the middle of the slab's margin on the player's side, however narrow that is.
-    pub fn row_or_margin(&self) -> Option<(Vec3, f32)> {
+    fn size(&self) -> f32 {
+        self.size.as_ref().map_or(1.0, |size| size.now)
+    }
+
+    /// The same, or else where a row would lie in the slab's margin on the player's side, however narrow that
+    /// is.
+    pub fn row_or_margin(&self) -> Option<Ground> {
         self.row().or_else(|| {
             let nearest = |points: &[Vec2]| points.iter().map(|p| p.y).reduce(f32::max);
             let (begins, ends) = (
                 nearest(&self.edge.as_ref()?.0)?,
                 nearest(&self.slab.as_ref()?.0)?,
             );
-            let middle = Vec3::new(0.0, BOARD_HEIGHT, (begins + ends) / 2.0);
-            Some((middle, (ends - begins).max(0.0)))
+            let size = self.size();
+            let deep = (ends - begins).max(0.0) / size;
+            Some(Ground {
+                middle: Vec3::new(0.0, BOARD_HEIGHT, ends - deep / 2.0),
+                deep,
+                size,
+            })
         })
     }
 }
@@ -962,6 +1008,13 @@ fn sync(
     }
 }
 
+/// Keeps the row as large to the player, and as near, whatever the size of the table.
+fn keep_size(size: Res<TableSize>, mut rows: Query<(&Row, &Laid, &mut Transform)>) {
+    for (row, laid, mut at) in &mut rows {
+        at.set_if_neq(rests(row.long, &laid.room, size.now));
+    }
+}
+
 fn spawn_row(
     commands: &mut Commands,
     making: &mut Making,
@@ -970,20 +1023,15 @@ fn spawn_row(
     at_once: bool,
 ) {
     let lengths: Vec<(f32, bool)> = laid.drawn.iter().map(|d| (d.long, d.apart)).collect();
-    let (scale, places) = lay(&lengths, &laid.room);
-    let ends = places.first().zip(places.last());
-    let ends = ends.zip(lengths.first().zip(lengths.last()));
-    let middle = ends.map_or(0.0, |((a, b), (first, last))| {
-        (a - first.0 * scale / 2.0 + b + last.0 * scale / 2.0) / 2.0
-    });
+    let (scale, long, places) = lay(&lengths, &laid.room);
     let node = commands
         .spawn((
             Name::new("The action buttons"),
             Row {
-                middle,
+                long,
                 deep: SIDE * scale,
             },
-            Transform::from_xyz(0.0, BOARD_HEIGHT, laid.room.middle),
+            rests(long, &laid.room, 1.0),
             Visibility::default(),
             ChildOf(laid.parent),
         ))
@@ -1534,7 +1582,7 @@ mod tests {
     fn the_row_has_the_margin_on_the_player_s_side_that_a_track_leaves_free() {
         let (playing, slab) = (rect(0.5, 0.3), rect(0.56, 0.36));
         let all = room(&playing, &slab, &[]).unwrap();
-        assert!((all.deep - 0.06).abs() < 1e-6 && (all.middle - 0.33).abs() < 1e-6);
+        assert!((all.deep - 0.06).abs() < 1e-6);
         assert_eq!(all.begins, 0.3);
         assert!(all.from > -0.5 && all.to < 0.5 && (all.from + all.to).abs() < 1e-6);
         // Spaces at its right end shorten it there; those of the other sides do nothing.
@@ -1582,24 +1630,56 @@ mod tests {
         let room = Room {
             from: -0.5,
             to: 0.3,
-            middle: 0.33,
             deep: 0.06,
             begins: 0.3,
         };
         let few = [(SIDE, false), (SIDE, false), (SIDE, true)];
-        let (scale, xs) = lay(&few, &room);
+        let (scale, long, xs) = lay(&few, &room);
         assert!((scale - (0.06 * ACROSS / SIDE).min(LARGEST)).abs() < 1e-6);
         assert!(((xs[1] - xs[0]) - (SIDE + GAP) * scale).abs() < 1e-6);
         assert!(((xs[2] - xs[1]) - (SIDE + APART) * scale).abs() < 1e-6);
-        assert!((xs[0] + xs[2]).abs() < 1e-6, "about the table's middle");
+        assert!((xs[0] + xs[2]).abs() < 1e-6, "about its own middle");
+        assert!((xs[2] - xs[0] + SIDE * scale - long).abs() < 1e-6);
+        let at = rests(long, &room, 1.0);
+        assert_eq!(at.scale, Vec3::ONE);
+        assert!(at.translation.x == 0.0, "and the table's");
+        assert!((at.translation.z - 0.33).abs() < 1e-6, "and the margin's");
         // More than fit there are moved over, then smaller, and never out of the room.
         for many in [13, 40] {
-            let (scale, xs) = lay(&vec![(SIDE, false); many], &room);
+            let (scale, long, xs) = lay(&vec![(SIDE, false); many], &room);
             let half = SIDE * scale / 2.0;
-            assert!(xs[0] - half >= room.from - 1e-5, "{many}");
-            assert!(xs[many - 1] + half <= room.to + 1e-5, "{many}");
+            let x = rests(long, &room, 1.0).translation.x;
+            assert!(x + xs[0] - half >= room.from - 1e-5, "{many}");
+            assert!(x + xs[many - 1] + half <= room.to + 1e-5, "{many}");
         }
-        assert_eq!(lay(&[], &room).1, Vec::<f32>::new());
+        assert_eq!(lay(&[], &room).2, Vec::<f32>::new());
+    }
+
+    /// The player's own metres are the board's times the table's size (`table_size::measured`).
+    #[test]
+    fn a_row_is_as_large_and_as_near_to_the_player_on_a_larger_table() {
+        let room = Room {
+            from: -0.5,
+            to: 0.5,
+            deep: 0.06,
+            begins: 0.3,
+        };
+        let (_, long, _) = lay(&[(SIDE, false); 6], &room);
+        let edge = room.begins + room.deep;
+        for size in [1.0, 1.4, 2.5] {
+            let at = rests(long, &room, size);
+            assert!((at.scale * size - Vec3::ONE).length() < 1e-6, "{size}");
+            assert_eq!(at.translation.x, 0.0);
+            // On the slab, and as far in from its edge.
+            assert_eq!(at.translation.y, BOARD_HEIGHT);
+            assert!(((edge - at.translation.z) * size - 0.03).abs() < 1e-6);
+        }
+        // Beside a track's spaces, it is moved over no further than it has to be.
+        let beside = Room { from: 0.1, ..room };
+        for size in [1.0, 2.0] {
+            let x = rests(long, &beside, size).translation.x;
+            assert!((x - long / size / 2.0 - 0.1).abs() < 1e-6, "{size}");
+        }
     }
 
     #[test]
@@ -1860,6 +1940,36 @@ mod tests {
         app.world_mut().resource_mut::<Preview>().0 = true;
         app.update();
         assert_eq!(labels(&mut app).len(), 4);
+    }
+
+    #[test]
+    fn the_buttons_stay_as_they_are_to_the_player_as_the_table_grows() {
+        let (mut app, _requests) = app();
+        app.world_mut().resource_mut::<ButtonsOnSlab>().0 = true;
+        app.update();
+        // Each button as the player has it: where it is from the row's middle, and how large.
+        let seen = |app: &mut App, size: f32| -> Vec<(Entity, Vec3, f32)> {
+            app.insert_resource(TableSize::for_test(size));
+            app.update();
+            app.world_mut().run_schedule(PostUpdate);
+            let world = app.world_mut();
+            let mut rows = world.query_filtered::<&Transform, With<Row>>();
+            let row = *rows.single(world).unwrap();
+            let mut buttons = world.query::<(Entity, &SlabButton, &Transform)>();
+            (buttons.iter(world))
+                .map(|(e, _, at)| {
+                    let at = row.mul_transform(*at);
+                    let from = Vec3::new(at.translation.x, 0.0, 0.0);
+                    (e, from * size, at.scale.x * size)
+                })
+                .collect()
+        };
+        let own = seen(&mut app, 1.0);
+        assert_eq!(own.len(), 4);
+        for (was, now) in own.iter().zip(seen(&mut app, 2.0)) {
+            assert_eq!(was.0, now.0, "the same button, not laid anew");
+            assert!((was.1 - now.1).length() < 1e-5 && (was.2 - now.2).abs() < 1e-5);
+        }
     }
 
     #[test]
