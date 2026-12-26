@@ -1802,8 +1802,11 @@ A game's own rules and its players' words keep their terms.
   through `bevy_mod_openxr`). The plugin makes a camera for each eye under its tracking root;
   `seat_root` (no Bevy systems, tested without the feature) puts the root so the head is at a
   sitter's eye point. An eye is marked `scene::Headset`: lit, with none of the flat camera's
-  effects. **The window's camera rests while a session runs** (`src/window_rests.rs`; `vr_window`
-  in `config.toml` or `--vr-window` keeps it), and **the second eye draws no shadows of the sun**
+  effects. **The window's camera rests while a session runs** (`src/window_rests.rs`: `Shows`, what the
+  window has instead: what the player sees, `src/eye_mirror.rs`: the first eye's picture (`MirroredEye`)
+  copied in the render world once it is finished, never drawn again, and shown through
+  `eye_mirror/picture.wesl`; a few words with `vr_mirror = false` in `config.toml`; or the table all the same
+  with `vr_window` there or `--vr-window`), and **the second eye draws no shadows of the sun**
   (`src/eye_shadows.rs`: `ShadowsOf` the first; `shared`, no Bevy systems, fits one set of cascades
   round what both see). All cameras' cascades are the same layers of one texture, so no other
   camera that sees the sun may be drawn between the two eyes. The second eye's maps are taken out of the
