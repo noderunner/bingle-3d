@@ -187,7 +187,8 @@ fn look(
             .map(|at| at.with_y(high))
             .filter(on_map);
         let ahead = || {
-            let (from, way) = (at.translation(), Vec3::from(at.forward()));
+            let ray = pointer.ray(at);
+            let (from, way) = (ray.origin, Vec3::from(ray.direction));
             let along = (high - from.y) / way.y;
             (!pointer.on_panel() && along.is_finite() && along > 0.0)
                 .then(|| from + way * along)

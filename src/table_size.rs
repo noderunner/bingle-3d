@@ -296,7 +296,7 @@ fn pull(
         }
         return;
     };
-    let beam = Ray3d::new(place.translation(), place.forward());
+    let beam = ray.ray(place);
     let Some((along, distance)) = reach(corner, beam) else {
         return;
     };

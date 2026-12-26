@@ -160,7 +160,7 @@ fn hold(
             holds.remove(&entity);
             continue;
         };
-        let ray = Ray3d::new(place.translation(), place.forward());
+        let ray = pointer.ray(place);
         if holds.get(&entity).is_none_or(|h| h.grip != grip) {
             let (Ok((does, of, _)), Some(distance)) = (grips.get(grip), pointer.hit) else {
                 continue;

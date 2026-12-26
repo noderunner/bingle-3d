@@ -1812,9 +1812,14 @@ A game's own rules and its players' words keep their terms.
   another look's material in its place**: one whose pictures are still on their way to the graphics card then
   leaves it undrawn for good, so `wear_stone` makes a new part each time. `Eyes` is where the player's eyes are, in a headset or a window. `hovers`, `fit`,
   `Showing`, `Shape`, `Coming`, `facing`, `stretched`, `spans` and `laid` have no Bevy systems in them.
-- `src/grasp.rs`: figures moved by hand in a headset: while the board offers some (`Graspable`, which
-  `board::offer_to_hands` puts on each piece a click would pick up to be put somewhere, `picks::lifts`), the
-  controllers are hands (`GraspHand`, `Hands`) in place of beams. **A free hand is the player's own about the
+- `src/grasp.rs`: the player's hands in a headset, there for as long as the controllers are tracked
+  (`GraspHand`), and figures moved by them, while the board offers some (`Graspable`, which
+  `board::offer_to_hands` puts on each piece a click would pick up to be put somewhere, `picks::lifts`;
+  `Hands`). **A hand with nothing near it points** (`GraspHand::points`, `skeleton::Pointing`): its first finger
+  lies along the controller's aim and the pointer's ray comes out of its tip (`RayPointer::comes_from`), so
+  **whoever wants a controller's ray asks `RayPointer::ray`, never its entity's transform**. A hand on a figure,
+  with one or the slate in it, or closed about nothing (`TAPPED`) has no beam; one whose trigger is pulled
+  points on until it is let go, though it comes by a figure. **A free hand is the player's own about the
   controller**, as large and turned as that is: `palm`, from where the headset says the controller is held
   (OpenXR's grip pose, `vr::Input::Palm`; `usual_grip` where it does not). It gets smaller towards a figure
   (`large_near`, `large_on`), and what it holds grows with it as it is lifted (`grown`, by how high it is over
@@ -1829,7 +1834,7 @@ A game's own rules and its players' words keep their terms.
   (`models/grab_hand.glb`, which has no skeleton of its own) to its joints and bends them; `hand.wesl` draws it,
   `ground.wesl` the light over an area. **While the board waits for nothing any figure is `Graspable` with no
   gestures** (`looks_free`): picked up to be looked at, no drag, and back where it stands wherever the grip
-  opens. Each controller is a beam then and a hand only near a figure (`GraspHand::out`, `comes_near`; `full`
+  opens. A hand takes hold only near a figure then (`GraspHand::out`, `comes_near`; `full`
   where it has something else in it), while `Hands::out` is all of them out to move figures: the two are never
   at once. One in the hand to be moved holds the moment `rig::HELD`. `palm`, `stretched`, `nearest`, `beside`,
   `large_near`, `grown`, `comes_near`, `looks_free`, `Hold`

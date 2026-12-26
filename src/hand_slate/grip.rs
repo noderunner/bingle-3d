@@ -236,7 +236,7 @@ pub(super) fn pull(
     };
     let held = Transform::from_translation(stands.transform_point(held_corner()))
         .with_rotation(stands.rotation());
-    let beam = Ray3d::new(place.translation(), place.forward());
+    let beam = ray.ray(place);
     let Some((along, distance)) = reach(held, way(), beam) else {
         return;
     };
