@@ -134,6 +134,31 @@ pub struct Panel {
     pub image: Handle<Image>,
 }
 
+/// What stands out of a panel's face, for a panel that is not flat (`hand_slate/relief.rs`): where on it, in
+/// the interface's pixels, and how high, in metres. A pointer is on the front of what it is seen to be on.
+#[derive(Component, Clone, Debug, Default, PartialEq)]
+pub struct Relief(pub Vec<(Rect, f32)>);
+
+/// Where a ray meets a panel, how far off and at which pixel: what stands out of it first, the nearest.
+fn meets(
+    ray: Ray3d,
+    place: &GlobalTransform,
+    panel: &Panel,
+    relief: Option<&Relief>,
+) -> Option<(f32, Vec2)> {
+    let fronts = relief
+        .into_iter()
+        .flat_map(|r| &r.0)
+        .filter_map(|(at, high)| {
+            let raised = *place * Transform::from_xyz(0.0, 0.0, *high);
+            panel_hit(ray, &raised, panel.size, panel.pixels)
+                .filter(|(_, pixel)| at.contains(*pixel))
+        });
+    fronts
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .or_else(|| panel_hit(ray, place, panel.size, panel.pixels))
+}
+
 /// A handle a pointer takes hold of (`panel_grip.rs`): a rectangle `size` metres, centred on
 /// its origin and facing its +z, as a panel is. It is pointed at only while it is shown.
 #[derive(Component, Clone, Copy, Debug)]
@@ -201,6 +226,13 @@ impl RayPointer {
     /// Whether it points at a panel.
     pub fn on_panel(&self) -> bool {
         self.on_panel.is_some()
+    }
+
+    /// Whether it points at this panel.
+    pub fn is_on(&self, panel: &Panel) -> bool {
+        self.on_panel.as_ref().is_some_and(|at| {
+            matches!(&at.target, NormalizedRenderTarget::Image(image) if image.handle == panel.image)
+        })
     }
 
     /// Where on a panel's image it points, in the interface's pixels.
@@ -354,7 +386,12 @@ fn feed(
 fn cast(
     settings: Option<Res<MeshPickingSettings>>,
     mut pointers: Query<(Entity, &PointerId, &GlobalTransform, &mut RayPointer)>,
-    panels: Query<(&Panel, &GlobalTransform, &InheritedVisibility)>,
+    panels: Query<(
+        &Panel,
+        &GlobalTransform,
+        &InheritedVisibility,
+        Option<&Relief>,
+    )>,
     grips: Query<(
         Entity,
         &Grip,
@@ -433,9 +470,9 @@ fn cast(
         }
         let panel = panels
             .iter()
-            .filter(|(_, _, shown)| shown.get())
-            .filter_map(|(panel, at, _)| {
-                panel_hit(ray, at, panel.size, panel.pixels).map(|(distance, pixel)| {
+            .filter(|(_, _, shown, _)| shown.get())
+            .filter_map(|(panel, at, _, relief)| {
+                meets(ray, at, panel, relief).map(|(distance, pixel)| {
                     let location = Location {
                         target: NormalizedRenderTarget::Image(ImageRenderTarget {
                             handle: panel.image.clone(),
@@ -1009,5 +1046,35 @@ mod tests {
         tracked(&mut app, false);
         assert!(!hovered(&app));
         assert_eq!(app.world().resource::<Mouse>().0, 0);
+    }
+
+    #[test]
+    fn a_ray_ends_on_what_stands_out_of_a_panel_and_is_on_what_it_is_seen_to_be_on() {
+        let panel = Panel {
+            size: Vec2::ONE,
+            pixels: UVec2::splat(100),
+            scale: 1.0,
+            image: default(),
+        };
+        let place = GlobalTransform::IDENTITY;
+        let relief = Relief(vec![
+            (Rect::new(40.0, 40.0, 60.0, 60.0), 0.1),
+            (Rect::new(45.0, 45.0, 55.0, 55.0), 0.2),
+        ]);
+        let meets = |from: Vec3, to: Vec3| {
+            let ray = Ray3d::new(from, Dir3::new(to - from).unwrap());
+            meets(ray, &place, &panel, Some(&relief)).map(|(far, at)| (far, at.round()))
+        };
+        let ahead = |x: f32| meets(Vec3::new(x, 0.0, 1.0), Vec3::new(x, 0.0, 0.0)).unwrap();
+        assert!((ahead(0.0).0 - 0.8).abs() < 1e-5, "the highest");
+        assert!((ahead(0.08).0 - 0.9).abs() < 1e-5);
+        assert!((ahead(0.3).0 - 1.0).abs() < 1e-5, "the face itself");
+        // From the side it is on the front it meets, not on what is drawn behind that.
+        let aslant = meets(Vec3::new(1.0, 0.0, 1.1), Vec3::new(0.08, 0.0, 0.1)).unwrap();
+        assert_eq!(aslant.1, Vec2::new(58.0, 50.0));
+        assert_eq!(
+            meets(Vec3::new(2.0, 0.0, 1.0), Vec3::new(2.0, 0.0, 0.0)),
+            None
+        );
     }
 }

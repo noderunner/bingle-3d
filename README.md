@@ -441,7 +441,8 @@ keeps the interface. Without a runtime the client says so and runs in its window
 
 Each controller casts a thin beam. Pull the trigger on a cell or a piece to click it, as the
 mouse does. The lower face button (A, or X on the left) plays the move being built, as Enter
-does, and the upper one (B or Y) goes back. The left stick walks you ahead or back and slides you
+does, and the upper one (B or Y) goes back: in the move, or, while you look at the slate in your hand,
+in what you are reading there. The left stick walks you ahead or back and slides you
 sideways, and pressing it sits you at the table again; the right stick turns you and lifts or
 lowers you, and pressing it opens the escape menu (main menu, logout, quit) in front of you.
 On a game played on a map, hold both grips to take hold of it: pull your hands apart to zoom in and
@@ -484,7 +485,8 @@ In a game with a status board, the Frame's left bumper (an Index's left trackpad
 hand* in the menu on any controller) brings up a slate in your left hand with that board on it, and puts
 it away: the round, the phase and the scores, the seats, the chat and the history. Point at it with the
 other hand to turn its tabs, open a seat's card and read on in the book of the rules; the right stick
-scrolls. Left and right on the Frame's D-pad turn the tabs too. A section over the board says what you are
+scrolls, and B goes back a page, to the card, and to the board. Left and right on the Frame's D-pad turn the
+tabs too. A section over the board says what you are
 asked now ("Choose an action."), and on another player's turn whose it is. To make the slate larger or
 smaller, point at the round grip on its upper right corner, hold the trigger and move your hand away from
 the slate's lower left corner or towards it; it stays that size the next time (`vr_slate_size` in

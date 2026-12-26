@@ -18,14 +18,19 @@
 //!   until another press has it in the hand again.
 //! - **What a beam may click on it is lit and felt** as the beam comes onto it (`hand_slate/touch.rs`), as the
 //!   buttons on the board are.
+//! - **What is written on it stands out of it** (`hand_slate/relief.rs`): its frame, its tabs, the seats, and the
+//!   plates, tiles and covers of a seat's card.
+//! - **The button that goes back is the slate's while the player looks at it** (`hand_slate/back.rs`).
 //! - The left hand's button brings it up and puts it away ([`HandSlate`]), as the headset's menu does, and
 //!   while it is up that hand's directional pad turns its tabs ([`TurnTab`]).
 //!
 //! `--vr-slate` holds it before the window's camera, for the mouse, to look at it there.
 
 mod anchor;
+mod back;
 mod grip;
 mod prompt;
+mod relief;
 mod touch;
 
 use bevy::prelude::*;
@@ -33,6 +38,8 @@ use bevy::window::PrimaryWindow;
 
 pub use self::anchor::Floats;
 use self::anchor::{Anchor, Way};
+#[cfg_attr(not(feature = "vr"), allow(unused_imports))]
+pub use self::back::{AtSlate, StepBack};
 pub use self::grip::Kept;
 use self::grip::{Handle, HandleTrim, SizeGrip, SlateSize};
 use crate::action_panel::Now;
@@ -145,6 +152,8 @@ impl Plugin for HandSlatePlugin {
         }
         add_systems(app);
         touch::add(app);
+        relief::add(app);
+        back::add(app);
         if self.preview {
             app.add_plugins(RayPointerPlugin)
                 .insert_resource(Preview)

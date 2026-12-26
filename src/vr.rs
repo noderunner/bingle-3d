@@ -463,7 +463,9 @@ mod headset {
     use crate::frame_pace::{self, HeadsetRate};
     use crate::grasp::{GraspHand, GraspPlugin, Side};
     use crate::grip_taps::{Counted, Grip, GripTapsPlugin};
-    use crate::hand_slate::{Carried, Floats, HandSlate, HandSlatePlugin, LeftHand, TurnTab};
+    use crate::hand_slate::{
+        AtSlate, Carried, Floats, HandSlate, HandSlatePlugin, LeftHand, StepBack, TurnTab,
+    };
     use crate::map_zoom::{self, MapZoom, Pull};
     use crate::net::{Net, WatchStatus};
     use crate::play;
@@ -868,7 +870,11 @@ mod headset {
         net: Res<Net>,
         slate: (Option<Res<HandSlate>>, Option<Res<Floats>>),
         mut watch: ResMut<WatchStatus>,
-        mut opened: ResMut<Opened>,
+        (mut opened, at_slate, mut steps): (
+            ResMut<Opened>,
+            Option<Res<AtSlate>>,
+            MessageWriter<StepBack>,
+        ),
     ) {
         let Some(actions) = actions else {
             return;
@@ -914,8 +920,11 @@ mod headset {
         }
         if pressed(&actions.back) {
             info!("headset: the button that goes back");
-            // What an icon opened goes first, as with a controller in the window.
-            if !opened.shut() {
+            if at_slate.is_some_and(|at| at.0) {
+                // It is the slate's own while the player looks at that (`hand_slate/back.rs`).
+                steps.write(StepBack);
+            } else if !opened.shut() {
+                // What an icon opened goes first, as with a controller in the window.
                 play::back(&mut watch);
             }
         }

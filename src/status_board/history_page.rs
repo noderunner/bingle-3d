@@ -40,7 +40,7 @@ use crate::fonts::UiFonts;
 use crate::history::{HistoryAction, RowList, Steps};
 use crate::moves::MoveRecord;
 use crate::net::{LookBack, Net, WatchStatus};
-use crate::panel_art::{BONE, GOLD, sliced};
+use crate::panel_art::{BONE, GOLD, Raised, sliced};
 use crate::table::Table;
 
 /// A row at scale 1: how tall at least, and its emblem.
@@ -400,6 +400,7 @@ pub(crate) fn row(
         Button,
         Hovered::default(),
         Action::History(HistoryAction::Look(m.ply)),
+        Raised::Slip,
         Node {
             flex_shrink: 0.0,
             min_height: px(ROW * s),

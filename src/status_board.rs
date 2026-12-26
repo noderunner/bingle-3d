@@ -66,7 +66,7 @@ use crate::game_panel::SeatCards;
 use crate::net::WatchStatus;
 use crate::net::api::{Position, SeatDetail};
 use crate::panel_art::{
-    self, BONE, Edge, GOLD, LightUniform, RunningLight, ease_out, made_light_color, sliced,
+    self, BONE, Edge, GOLD, LightUniform, Raised, RunningLight, ease_out, made_light_color, sliced,
 };
 use crate::seating::Seating;
 use crate::side::{OnFace, SideColumn};
@@ -1343,6 +1343,7 @@ fn spawn_board(mut commands: Commands, column: Option<Single<Entity, With<SideCo
         .spawn((
             Name::new("Status board"),
             StatusBoard,
+            Raised::Sheet,
             Node {
                 display: Display::None,
                 flex_direction: FlexDirection::Column,
@@ -2196,13 +2197,16 @@ fn heading(
         Some(_) => (HEADING + TRACK_LINE, TITLE_LINE),
         None => (HEADING, HEADING),
     };
-    let mut whole = b.spawn(Node {
-        height: px(tall * s),
-        flex_direction: FlexDirection::Column,
-        justify_content: JustifyContent::Center,
-        flex_shrink: 0.0,
-        ..default()
-    });
+    let mut whole = b.spawn((
+        Node {
+            height: px(tall * s),
+            flex_direction: FlexDirection::Column,
+            justify_content: JustifyContent::Center,
+            flex_shrink: 0.0,
+            ..default()
+        },
+        Raised::Plate,
+    ));
     if let Some(page) = &sheet.heading.page {
         whole.insert((
             Opens::Page(page.clone()),
@@ -2556,6 +2560,7 @@ fn plaque_node(
                     ..default()
                 },
                 ImageNode::new(mark.clone()),
+                Raised::Boss,
                 if p.first {
                     Visibility::Inherited
                 } else {
@@ -2693,6 +2698,7 @@ fn medallion_node(
             flex_shrink: 0.0,
             ..default()
         },
+        Raised::Boss,
         Pickable::IGNORE,
     ))
     .with_children(|m| {
@@ -3137,6 +3143,7 @@ fn portraits(
                             ..default()
                         },
                         ImageNode::new(ring.clone()),
+                        Raised::Boss,
                         Pickable::IGNORE,
                     ));
                 }

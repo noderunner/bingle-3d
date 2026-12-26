@@ -53,7 +53,7 @@ use crate::fonts::UiFonts;
 use crate::game_panel::SeatCards;
 use crate::net::WatchStatus;
 use crate::net::api::Position;
-use crate::panel_art::{RunningLight, ease_out, made_light_color, sliced};
+use crate::panel_art::{Raised, RunningLight, ease_out, made_light_color, sliced};
 use crate::slab_tooltip::Load;
 use crate::words_card::{Plate, WordsPlate};
 
@@ -345,6 +345,16 @@ impl Reading {
         }
         self.shut();
         true
+    }
+
+    /// The button that goes back, in a headset: to the page read before this one, else as Esc does. Says
+    /// whether there was anything to go back from.
+    pub fn step_back(&mut self, cards: &mut SeatCards) -> bool {
+        if self.shown && self.deep() {
+            self.back();
+            return true;
+        }
+        self.escape(cards)
     }
 }
 
@@ -1155,6 +1165,7 @@ fn grows() -> Node {
 
 /// The frame round a panel: the board's.
 fn framed(root: &mut EntityCommands, pen: &mut Pen) {
+    root.insert(Raised::Sheet);
     match pen.picture(&pen.look.frame) {
         Some(image) => {
             root.insert((
@@ -1174,6 +1185,7 @@ fn framed(root: &mut EntityCommands, pen: &mut Pen) {
 
 /// Puts a picture of the look's behind a node, cut in nine, or a plain dark plate.
 fn plated(node: &mut EntityCommands, pen: &mut Pen, file: &Option<String>, cut: [f32; 4]) {
+    node.insert(Raised::Plate);
     match pen.picture(file) {
         Some(image) => {
             node.insert(sliced(image, cut, pen.s, Color::WHITE));
@@ -1213,6 +1225,7 @@ fn letter_words(
 /// Puts a slip of the look's behind a line that may be clicked, cut in nine: lit for a thing that
 /// is done. Plain, a faint ground.
 fn slipped(node: &mut EntityCommands, pen: &mut Pen, done: bool) {
+    node.insert(Raised::Slip);
     let card = &pen.look.card;
     let file = match &card.row_done {
         Some(_) if done => &card.row_done,
@@ -1410,7 +1423,7 @@ fn title(p: &mut ChildSpawnerCommands, pen: &mut Pen, text: &str, tally: Option<
     let figure = pen.face(PART_TYPE);
     let lettered = pen.face(PART_TYPE);
     let shadow = pen.shadow();
-    p.spawn((
+    let mut row = p.spawn((
         Node {
             height: px(TITLE * s),
             flex_shrink: 0.0,
@@ -1419,8 +1432,12 @@ fn title(p: &mut ChildSpawnerCommands, pen: &mut Pen, text: &str, tally: Option<
             ..default()
         },
         Pickable::IGNORE,
-    ))
-    .with_children(|row| {
+    ));
+    if !text.is_empty() {
+        // Between two rows of plates it is seen over the nearer from below too.
+        row.insert(Raised::Slip);
+    }
+    row.with_children(|row| {
         // A part with no title is set off by its rule alone.
         if !text.is_empty() {
             row.spawn((
@@ -1634,6 +1651,7 @@ fn heading(p: &mut ChildSpawnerCommands, pen: &mut Pen, card: &Card, plaque: &Pl
             overflow: Overflow::clip(),
             ..default()
         },
+        Raised::Plate,
         Pickable::IGNORE,
     ))
     .with_children(|h| {
@@ -1980,6 +1998,7 @@ fn figured(
             flex_shrink: 0.0,
             ..node
         },
+        Raised::Boss,
         Pickable::IGNORE,
     ));
     match image {
@@ -2043,12 +2062,15 @@ pub fn draw_piece(
 fn draw_tile(c: &mut ChildSpawnerCommands, pen: &mut Pen, tile: &Tile, size: Vec2) {
     let s = pen.s;
     let look = pen.look;
-    let mut node = c.spawn(Node {
-        width: px(size.x * s),
-        height: px(size.y * s),
-        flex_shrink: 0.0,
-        ..default()
-    });
+    let mut node = c.spawn((
+        Node {
+            width: px(size.x * s),
+            height: px(size.y * s),
+            flex_shrink: 0.0,
+            ..default()
+        },
+        Raised::Plate,
+    ));
     let portrait = tile.portrait.as_deref().map(&mut *pen.load);
     let frames = [
         &look.card.tile,
@@ -2345,12 +2367,15 @@ fn covered<'a>(
     } else {
         None
     };
-    let mut node = c.spawn(Node {
-        width: px(COVER.x * s),
-        height: px(COVER.y * s),
-        flex_shrink: 0.0,
-        ..default()
-    });
+    let mut node = c.spawn((
+        Node {
+            width: px(COVER.x * s),
+            height: px(COVER.y * s),
+            flex_shrink: 0.0,
+            ..default()
+        },
+        Raised::Plate,
+    ));
     match &image {
         Some(image) => {
             node.insert(ImageNode::new(image.clone()).with_mode(NodeImageMode::Stretch));
@@ -3537,6 +3562,34 @@ mod tests {
 
     /// The card and its leaf stand side by side left of the board, above the panels along the
     /// bottom, in every window from 1280×720 up; in a narrower one the leaf lies over the card.
+    #[test]
+    fn a_step_back_is_to_the_page_before_then_to_the_card_then_to_the_board() {
+        let mut cards = SeatCards::default();
+        cards.toggle("R", 1);
+        let mut reading = Reading::on_screen("R", 1);
+        let page = |entry: &str| {
+            Place::Entry(Id {
+                entry: entry.into(),
+                ..default()
+            })
+        };
+        reading.open(page("one"));
+        reading.on(page("two"), 40.0);
+        assert!(reading.step_back(&mut cards));
+        assert_eq!(reading.place(), Some(&page("one")));
+        assert!(reading.step_back(&mut cards));
+        assert_eq!((reading.place(), cards.open_in("R")), (None, Some(1)));
+        assert!(reading.step_back(&mut cards));
+        assert_eq!(cards.open_in("R"), None);
+        assert!(!Reading::default().step_back(&mut cards), "nothing is open");
+        // A page read alone goes with its leaf, once the first is come back to.
+        cards.open_alone("R", 1);
+        reading.open(page("one"));
+        reading.on(page("two"), 0.0);
+        assert!(reading.step_back(&mut cards) && cards.alone());
+        assert!(reading.step_back(&mut cards) && !cards.alone());
+    }
+
     #[test]
     fn the_card_and_its_leaf_stand_beside_the_board() {
         let full = stands(Vec2::new(1920.0, 1080.0), 1.0, 218.0);
