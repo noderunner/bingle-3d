@@ -18,7 +18,10 @@
 //! moment (`Play`) plays that clip once and goes back to standing, or to its rest pose, unless it
 //! is its last (`Final`). A piece not told to stand holds its rest pose: a ghost, one under
 //! another in a stack, one beyond the nearest [`MOST_STANDING`], and every piece while *Still
-//! pieces* is on (`graphics::Graphics::still_pieces`). Animations run on Bevy's virtual time,
+//! pieces* is on (`graphics::Graphics::still_pieces`). **Holding still costs nothing**: once a piece
+//! has faded into its rest pose its clip is stopped (`Dressed::settled`), since one that plays has each
+//! joint of the piece written, placed and sent to the graphics card again every frame, though none
+//! moves. Animations run on Bevy's virtual time,
 //! which a run a script limits steps by a fixed frame, so a picture at a frame is the same on any
 //! machine.
 //!
@@ -314,6 +317,8 @@ pub struct Dressed {
     /// Whether the standing clip playing on it has been moved to its own place in it: not
     /// until the clip is read, since the place is a share of its length.
     apart: bool,
+    /// Whether it has come to its rest pose and the clip of it has been stopped: nothing plays.
+    settled: bool,
 }
 
 #[cfg(test)]
@@ -325,6 +330,7 @@ impl Dressed {
             once: None,
             nth: None,
             apart: false,
+            settled: false,
         }
     }
 }
@@ -585,6 +591,7 @@ fn dress(
                 once: None,
                 nth: None,
                 apart: false,
+                settled: false,
             },
         ));
     }
@@ -656,6 +663,14 @@ pub enum Doing {
     Still,
 }
 
+/// Whether the rest pose is all that plays, whole: a frame has been drawn with every joint in it, since
+/// what faded out is let go of only after that.
+fn at_rest(player: &AnimationPlayer, rest: AnimationNodeIndex) -> bool {
+    let mut playing = player.playing_animations();
+    let alone = playing.next();
+    playing.next().is_none() && alone.is_some_and(|(node, a)| *node == rest && a.weight() >= 1.0)
+}
+
 /// What a piece does next: a moment given starts at once, a moment playing goes on until it is
 /// done, and then it goes round in the moment it holds, or stands or holds still as it is told.
 /// A moment its kind has no clip for is none.
@@ -715,13 +730,19 @@ fn play(
         let stand = stand.is_some_and(|s| s.0);
         // Into a clip, fading from whatever was playing; at once if nothing was.
         let main = transitions.get_main_animation();
-        match next(
+        let doing = next(
             given.map(|p| p.0.as_str()),
             once.is_some(),
             holds.map(|h| h.0.as_str()),
             stand,
             |m| graph.nodes.contains_key(m),
-        ) {
+        );
+        // Out of its rest pose: that plays again, for the clip to fade in from.
+        if dressed.settled && doing != Doing::Still {
+            player.play(graph.rest).repeat();
+            dressed.settled = false;
+        }
+        match doing {
             Doing::Once(moment) if !moment.is_empty() => {
                 let node = graph.nodes[&moment];
                 transitions.play(&mut player, node, FADE);
@@ -761,6 +782,9 @@ fn play(
                 dressed.once = None;
                 if main != Some(graph.rest) {
                     transitions.play(&mut player, graph.rest, FADE).repeat();
+                } else if !dressed.settled && at_rest(&player, graph.rest) {
+                    player.stop(graph.rest);
+                    dressed.settled = true;
                 }
             }
         }
@@ -1370,6 +1394,97 @@ mod tests {
         let player = app.world().get::<AnimationPlayer>(stays).expect("a player");
         let fall = player.animation(nodes[TAKEN]).expect("still held");
         assert!(fall.is_finished() && fall.seek_time() >= 0.5 && fall.weight() >= 1.0);
+    }
+
+    /// A piece that has come to its rest pose has nothing played on it and no joint written, and is
+    /// still where the pose has it; told to stand it fades out of the pose, as ever, and settles again.
+    #[test]
+    fn a_piece_at_rest_has_no_joint_written_and_fades_out_of_its_rest() {
+        #[derive(Resource, Default)]
+        struct Written(usize);
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            AssetPlugin::default(),
+            bevy::animation::AnimationPlugin,
+        ))
+        .init_asset::<Mesh>()
+        .init_asset::<SkinnedMeshInverseBindposes>()
+        .add_plugins(RigPlugin)
+        .init_resource::<Written>()
+        .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+            Duration::from_millis(40),
+        ))
+        .add_systems(
+            Last,
+            |mut written: ResMut<Written>,
+             joints: Query<(), (Changed<Transform>, With<AnimationTargetId>)>| {
+                written.0 = joints.iter().count();
+            },
+        );
+        let kind = app
+            .world_mut()
+            .resource_mut::<Assets<Mesh>>()
+            .add(Mesh::from(Cuboid::default()));
+        // Standing, its first joint is a metre above where it rests.
+        let skin = assets::model_skin(assets::RIGGED_PAWN).expect("a skin");
+        let rests = skin.joints[0].rest.translation;
+        let idle = {
+            let up = AnimatableKeyframeCurve::new([(0.0, rests + Vec3::Y), (4.0, rests + Vec3::Y)]);
+            let mut clip = AnimationClip::default();
+            clip.add_curve_to_target(
+                joint_target(&skin.joints[0]),
+                AnimatableCurve::new(
+                    animated_field!(Transform::translation),
+                    up.expect("two keys"),
+                ),
+            );
+            app.world_mut()
+                .resource_mut::<Assets<AnimationClip>>()
+                .add(clip)
+        };
+        app.world_mut()
+            .resource_scope(|world, mut rigs: Mut<Rigs>| {
+                let server = world.resource::<AssetServer>();
+                let looks = [(STANDS.to_string(), "idle".to_string())].into();
+                rigs.register(server, assets::RIGGED_PAWN, &kind, &[], &looks);
+                rigs.of.get_mut(&kind.id()).expect("registered").clips =
+                    vec![(STANDS.to_string(), idle)];
+            });
+        app.update();
+        let piece = app.world_mut().spawn((Mesh3d(kind), Stand(true))).id();
+        let height = |app: &App| {
+            let joint = app
+                .world()
+                .get::<SkinnedMesh>(piece)
+                .expect("a skin")
+                .joints[0];
+            app.world().get::<Transform>(joint).unwrap().translation.y - rests.y
+        };
+        let after = |app: &mut App, stands: Option<bool>, frames: usize| {
+            if let Some(stands) = stands {
+                app.world_mut().entity_mut(piece).insert(Stand(stands));
+            }
+            for _ in 0..frames {
+                app.update();
+            }
+        };
+        after(&mut app, None, 10);
+        assert!((height(&app) - 1.0).abs() < 1e-4, "it stands");
+        assert!(app.world().resource::<Written>().0 > 0);
+        for _ in 0..2 {
+            after(&mut app, Some(false), 3);
+            let fading = height(&app);
+            assert!(fading > 0.05 && fading < 0.95, "on its way down: {fading}");
+            after(&mut app, None, 10);
+            assert!(height(&app).abs() < 1e-5, "at rest");
+            assert_eq!(app.world().resource::<Written>().0, 0, "none written");
+            after(&mut app, Some(true), 3);
+            let fading = height(&app);
+            assert!(fading > 0.05 && fading < 0.95, "on its way up: {fading}");
+            after(&mut app, None, 10);
+            assert!((height(&app) - 1.0).abs() < 1e-4, "it stands again");
+        }
     }
 
     /// The rest pose's clip holds each joint of the skeleton where it rests, aimed at as the
