@@ -374,7 +374,11 @@ fn main() -> AppExit {
     let in_headset = false;
     #[cfg(feature = "vr")]
     let plugins = if in_headset {
-        vr::with_headset(plugins, opts.vr_trade.is_some_and(|t| t.pipelined))
+        let kept = config::Store::load(config::Store::default_dir())
+            .config
+            .vr_trade;
+        let trades = vr_trades::chosen(opts.vr_trade, kept.as_deref());
+        vr::with_headset(plugins, trades.pipelined)
     } else {
         plugins
     };

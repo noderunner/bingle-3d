@@ -50,7 +50,7 @@ pub struct Trades {
     pub hard_edges: bool,
     pub shadows: Option<usize>,
     pub msaa: Option<u32>,
-    /// Read as the client starts (`vr.rs`), so only `--vr-trade` has it and `config.toml` does not.
+    /// Read as the client starts, before there is an app (`vr::with_headset`).
     pub pipelined: bool,
 }
 
@@ -82,6 +82,16 @@ pub fn parse(text: &str) -> Result<Trades, String> {
     Ok(trades)
 }
 
+/// What is given up in this run: what `--vr-trade` asks, else what `config.toml` keeps.
+pub fn chosen(asked: Option<Trades>, kept: Option<&str>) -> Trades {
+    let kept = || {
+        parse(kept?)
+            .inspect_err(|e| warn!("config.toml: vr_trade: {e}"))
+            .ok()
+    };
+    asked.or_else(kept).unwrap_or_default()
+}
+
 /// For a run in a headset.
 pub struct VrTradesPlugin {
     /// `--vr-trade`, in place of what is kept.
@@ -90,13 +100,8 @@ pub struct VrTradesPlugin {
 
 impl Plugin for VrTradesPlugin {
     fn build(&self, app: &mut App) {
-        let kept = || {
-            let kept = app.world().get_resource::<Kept>()?.0.as_ref()?;
-            parse(kept)
-                .inspect_err(|e| warn!("config.toml: vr_trade: {e}"))
-                .ok()
-        };
-        let trades = self.asked.or_else(kept).unwrap_or_default();
+        let kept = app.world().get_resource::<Kept>();
+        let trades = chosen(self.asked, kept.and_then(|kept| kept.0.as_deref()));
         if trades == Trades::default() {
             return;
         }
@@ -416,6 +421,18 @@ mod tests {
         ] {
             assert!(parse(wrong).unwrap_err().contains(wrong), "{wrong}");
         }
+    }
+
+    #[test]
+    fn what_is_asked_goes_before_what_is_kept() {
+        let kept = Some("msaa=2,pipelined=on");
+        assert!(chosen(None, kept).pipelined);
+        assert_eq!(chosen(None, kept).msaa, Some(2));
+        // The whole list and not a word of it: one asked for alone leaves the others as they are.
+        let asked = parse("lamps=4").unwrap();
+        assert_eq!(chosen(Some(asked), kept), asked);
+        assert_eq!(chosen(None, None), Trades::default());
+        assert_eq!(chosen(None, Some("msaa=3")), Trades::default());
     }
 
     #[test]

@@ -45,7 +45,7 @@ picture and not by pass: the room's nine lamps cost 6.4 ms of it, and the pieces
 | `figures=4000` | 2.6 ms | leaning in, a figure is a little more angular |
 | `lamps=4` | 2.6 | the candlesticks and the hearth's glow no longer light what is round them; the table is lit as before |
 | `cascades=2` | 2.2 | the sun's shadows are a little coarser near by |
-| `msaa=2` | 2.0 | edges crawl more as the head moves (not judged in a headset) |
+| `msaa=2` | 2.0 | edges crawl more as the head moves (the one player who tried it in a headset saw none of it) |
 | `shadowedge=hard` | 1.9 | the edges of shadows are stepped, not soft |
 | `figures=8000` | 1.8 | nothing from a seat; leaning in, a little fine relief |
 | `lampshadows=off` | 1.7 | **wrong**: the lamp over the table shines through it, on its foot and the floor |
@@ -66,8 +66,22 @@ processor needs about 14 ms of a frame there, 4.5 of them the game and the rest 
 is quicker, or has less to do, the processor is the limit: with the trades above and without `pipelined` a frame
 is 14.4 ms, and with it 13.2.
 
-`pipelined=on` is not tried on a real headset, and is off for that reason alone. What it costs is that the
-hands are seen a frame later; the eyes are placed as they are drawn.
+What `pipelined=on` costs is that the hands are seen a frame later; the eyes are placed as they are drawn. It
+was tried on a Steam Frame together with `figures=4000,cascades=2,lamps=4,shadowedge=hard,msaa=2`, by one player
+at one table, who saw nothing wrong with the picture.
+
+## In a headset
+
+A Steam Frame, streamed to at 90 Hz from an RTX 5080 Laptop, 3036 × 3036 an eye, watching a board of pieces; three
+runs of each, pictures a second and the median of what the graphics card needs for one:
+
+| | pictures a second | graphics card |
+|---|---|---|
+| `main` | 35.9, 37.3, 36.9 | 23.7 ms |
+| `figures=8000,cascades=2,shadowedge=hard` | 42.3, 42.1, 42.9 | 20.1 |
+| `figures=4000,cascades=2,lamps=4,shadowedge=hard,msaa=2,pipelined=on` | 51.0, 51.8, 50.8 | 16.2 |
+
+The graphics card is the limit there still: 90 a second leaves it 11.1 ms.
 
 ## What is not tried yet
 
