@@ -1695,7 +1695,9 @@ A game's own rules and its players' words keep their terms.
   `mesh.wesl` is, so it bends with a rigged piece and shares its `SkinnedMesh`), front faces
   culled, one flat color, no prepass, no shadow, never picked. Registered by mesh
   (`Outlines::register`, in `Tools::piece_kit`) and given to every entity drawing it, as
-  `rig.rs` dresses; `Line` lines one entity alone. Hidden while its part is see-through.
+  `rig.rs` dresses; `Line` lines one entity alone. Hidden while its part is see-through. A piece that is
+  `Marked` has another line outside its own, for as long as something singles it out (`mark`, `unmark`: the
+  figure a hand would take, `grasp.rs`).
 - `src/toggles.rs`: the keys and the *Game Options* rows that turn the table's settings on and
   off, for the run: coordinates (C) and lighting the legal moves (L, `board::ShowLegalMoves`, off
   by default; `--legal-moves` starts with it on; nothing where the look says what is lit,
@@ -1874,8 +1876,10 @@ A game's own rules and its players' words keep their terms.
   controller**, as large and turned as that is: `palm`, from where the headset says the controller is held
   (OpenXR's grip pose, `vr::Input::Palm`; `usual_grip` where it does not). It gets smaller towards a figure
   (`large_near`, `large_on`), and what it holds grows with it as it is lifted (`grown`, by how high it is over
-  what is under it). A hand is drawn to the figure it is near
-  (`nearest`) and lies beside it, out of the player's line of sight (`beside`). **A figure in a hand is a drag
+  what is under it). **The figure a hand would take has a line round it** (`nearest`, `mark_out`,
+  `outline::Marked`), and the hand stays where the player has it: drawn onto the figure it was near, it stuck
+  among many. Only as it takes hold does it go to it, and lies beside it, out of the player's line of sight
+  (`beside`). **A figure in a hand is a drag
   as any other** (`drag::Press::grasped`, ended by `drag::Opened`, told of by `drag::LetGoOf`): what may go
   where is `Turn::carries_to`'s, and what is under it is found by the controller's own pointer looking
   straight down (`ray_pointer::Aims`). **It is moved only as it is drawn** (`hold` in `PostUpdate`, `unhold` in
@@ -1896,8 +1900,8 @@ A game's own rules and its players' words keep their terms.
   `nearest`, `beside`, `large_near`, `grown`, `comes_near`, `looks_free`, `Hold`
   and all of `skeleton.rs` have no Bevy systems in them. `--vr-hand` has one in the window, the mouse's.
   **A figure pointed at from afar is yanked over**: `far` is the one a pointing hand is on (`yank::pointed_at`:
-  the nearest to the ray by the angle, and it stays that one until another is clearly nearer), lit as one a hand
-  is near; the grip closed (`squeezed`, never the trigger, which is a click there) makes a `Pull` of it, and
+  the nearest to the ray by the angle, and it stays that one until another is clearly nearer), with the line round
+  it that one beside a hand has; the grip closed (`squeezed`, never the trigger, which is a click there) makes a `Pull` of it, and
   **nothing is asked of the turn until the `Yank`**, which is measured in the hand's own `Transform`, in the room
   the player is tracked in, so that walking about with a stick is none. Then it is picked up as one beside the
   hand is, with a `Flight` in its `InHand`: drawn on its way, over nothing it could be put on (`Aims::Nothing`),

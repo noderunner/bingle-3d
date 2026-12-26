@@ -450,8 +450,8 @@ first tracked; press Home in the window to be sat again from where your head is.
 keeps the interface. Without a runtime the client says so and runs in its window alone.
 
 Each controller is a hand of dark glass where your own is, its first finger out. What it points at lights up,
-and no beam is drawn: a button, a tab or a panel's row is lit, a figure you may take is lit with an arc of light
-from your fingertip to it, and anywhere else on the table a small bead of light lies where you point. Pull the
+and no beam is drawn: a button, a tab or a panel's row is lit, a figure you may take has a pale line
+round it and an arc of light from your fingertip to it, and anywhere else on the table a small bead of light lies where you point. Pull the
 trigger on a cell or a piece to click it, as the mouse does. A hand that is on a figure, holds one or the slate,
 or is a fist (its grip held about nothing) points at nothing. The lower face button (A, or X on the left) plays the move being built, as Enter
 does, and the upper one (B or Y) goes back: in the move, or, while you look at the slate in your hand,
@@ -484,15 +484,16 @@ in its place, with a button back. A choice shown as wheels in the window (which 
 which of them is first) is made on such a slate over the row, a stone button for each wheel, and nothing is
 opened in front of you for it. `--vr-ui` has all of this in the window too, for the mouse.
 
-While you may move figures on the board, the figures you may move glow. Reach for one: a hand gets smaller as it comes near a
-figure and is drawn to it, and held far out it goes further than your arm does, so the whole board is in
+While you may move figures on the board, the figures you may move glow. Reach for one: a hand gets smaller as it
+comes near a figure, and the one it would take has a pale line round it, which goes from one to the next as your
+hand does. Held far out, a hand goes further than your arm does, so the whole board is in
 reach. Close the grip to pick the figure up (you feel it): it grows with the hand as you lift it, and is its
 own size again as you bring it down. Carry it over an area, which lights up where the figure may go, and open
 the grip to put it down; anywhere else, it goes back where it stood. The trigger does the same. A tablet past the far edge of the
 board says what you moved, from where to where, and what your moves have cost so far. `--vr-hand` makes the
 mouse such a hand in the window.
 
-A figure out of reach comes to you. Point at it, and it glows, with an arc of light in your own paint from your
+A figure out of reach comes to you. Point at it, and it has a line round it, with an arc of light in your own paint from your
 finger to it. Close the grip and hold it: you have hold of the figure where it stands. Now pull your hand back
 fast, or flick your wrist up, and it flies over the table into your hand, where it is like any figure you picked
 up. Open the grip before you pull, and nothing has happened; open it while the figure flies, and it goes back.

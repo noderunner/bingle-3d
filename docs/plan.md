@@ -4403,6 +4403,12 @@ Steps:
    meets something of the table that says nothing by itself, an empty space or a bowl: without it there is no
    telling which of them the trigger would click. How far and how fast a yank is was reckoned at a desk, and is
    to be tuned in a headset. `--vr-pull` has such a hand in the window, for the mouse.
+   **A hand is no longer drawn onto the figure it is near** (2026-12-26, asked for by the maintainer after playing
+   so): in a dense crowd it stuck to one, and had to be pulled away from it to come to the next. It stays the
+   player's own, and the figure it would take has a pale line round it, outside its ink (`outline::Marked`). That
+   is the nearest to the place between the fingertips, and keeps the line only until another is an eighth nearer.
+   The hand goes to the figure as it takes hold of it. All that may be moved glow in the player's paint as they
+   did, so a brighter glow would not have told the one from the rest.
 11. Sitting at the seat played; comfort and settings; the window showing what the headset sees. The last is
    there (2026-12-26, asked for by the maintainer, to show the game to others and to record it; not yet tried in
    a headset): the first eye's finished picture is copied to one of the client's own and shown over the window
