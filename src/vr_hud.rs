@@ -237,13 +237,13 @@ pub fn dragged(slot: Slot, offset: f32, head: Transform, ray: Ray3d) -> Option<(
 }
 
 /// Where a beam meets the sphere the gadgets stand on: how far out towards `slot` that is, in
-/// degrees, and how far along the beam.
+/// degrees, and how far along the beam, in the world.
 fn pointed(slot: Slot, head: Transform, ray: Ray3d) -> Option<(f32, f32)> {
     let to_head = head.compute_affine().inverse();
     let origin = to_head.transform_point3(ray.origin);
     let along = to_head.transform_vector3(*ray.direction).try_normalize()?;
     let t = leaves_sphere(origin, along, DISTANCE)?;
-    Some((angle(slot, origin + along * t), t))
+    Some((angle(slot, origin + along * t), t * head.scale.x))
 }
 
 /// The game's phase and round, for the gadget over the middle of the view: as the game's view

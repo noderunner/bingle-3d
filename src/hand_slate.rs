@@ -46,6 +46,7 @@ use crate::sounds::Cue;
 use crate::status_board::card::CardSpot;
 use crate::status_board::{FACE_FOOT, OnBoard, Tabs, Turner};
 use crate::stone_slate::{self, BRONZE, Coming, Made, Making, Shape, StoneSlatePlugin, Trim};
+use crate::table_size::{TableSize, measured};
 use crate::vr_panels::{InHeadset, OnScreen, place_in_front};
 use crate::words_card::{Say, Saying};
 
@@ -72,8 +73,10 @@ fn held_corner() -> Vec3 {
 
 /// Where the middle of a slate `size` times as large is, that is held at `held` and turned as that is.
 fn stands(held: Transform, size: f32) -> Transform {
-    Transform::from_translation(held.translation - held.rotation * held_corner() * size)
+    let corner = held.scale * held_corner() * size;
+    Transform::from_translation(held.translation - held.rotation * corner)
         .with_rotation(held.rotation)
+        .with_scale(held.scale)
 }
 
 /// How far the slate leans back against the hand (which points down a little as it is held, and so leans
@@ -373,6 +376,8 @@ struct Was {
     floated: bool,
     /// On its way to the hand that has taken it again.
     way: Option<Way>,
+    /// How large the table was made then (`table_size.rs`).
+    table: Option<f32>,
 }
 
 /// Puts the slate in the hand, or leaves it where it floats, and shows it or hides it.
@@ -381,7 +386,7 @@ fn carry(
     slate: Option<Res<TheSlate>>,
     (open, face, hand): (Res<HandSlate>, Res<OnFace>, Res<LeftHand>),
     (size, mut floats): (Res<SlateSize>, ResMut<Floats>),
-    eyes: stone_slate::Eyes,
+    (eyes, table): (stone_slate::Eyes, Option<Res<TableSize>>),
     time: Res<Time>,
     mut up: ResMut<Up>,
     mut places: Query<&mut Transform, Without<OrbitCamera>>,
@@ -392,6 +397,12 @@ fn carry(
     let Some(slate) = slate else {
         return;
     };
+    // It floats in the player's own room, which is drawn as small as the table is made large.
+    let table = table.map_or(1.0, |t| t.now);
+    let before = was.table.replace(table).unwrap_or(table);
+    if before != table {
+        was.place = was.place.map(|place| measured(place, before, table));
+    }
     let wanted = open.open && face.0.is_some();
     if wanted && !up.0.drawn() && floats.0 {
         // Brought up again: where it was left, if the player would find it there.
@@ -433,7 +444,8 @@ fn carry(
     };
     if let (true, Some(place), Ok(mut at)) = (drawn, place, places.get_mut(slate.made.node)) {
         was.place = Some(place);
-        *at = stands(place, size.0).with_scale(Vec3::splat(up.0.size() * size.0));
+        let stands = stands(place, size.0);
+        *at = stands.with_scale(stands.scale * up.0.size() * size.0);
     }
     for made in [slate.made, slate.over] {
         stone_slate::show(made, drawn, &mut cameras, &mut seen);
@@ -803,6 +815,26 @@ mod tests {
         assert!(off > 0.01 && off < before.distance(there), "{off}");
         steps(&mut app, 20);
         assert!(slate_at(&app).distance(there) < 1e-5);
+    }
+
+    #[test]
+    fn it_is_as_large_to_the_player_and_floats_where_it_did_as_the_table_grows() {
+        let (mut app, right, anchor) = with_anchor();
+        let made = app.world().resource::<TheSlate>().made;
+        let scale = |app: &App| app.world().get::<Transform>(made.node).unwrap().scale.x;
+        app.insert_resource(TableSize::default());
+        press_anchor(&mut app, right, anchor);
+        let (before, own) = (slate_at(&app), scale(&app));
+        let mut size = TableSize::for_test(2.0);
+        app.insert_resource(size);
+        app.update();
+        assert!(slate_at(&app).distance(before / 2.0) < 1e-5);
+        assert!((scale(&app) - own / 2.0).abs() < 1e-5);
+        size.ask(1.0);
+        app.insert_resource(size);
+        app.update();
+        assert!(slate_at(&app).distance(before) < 1e-5);
+        assert!((scale(&app) - own).abs() < 1e-5);
     }
 
     #[test]

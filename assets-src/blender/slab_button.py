@@ -22,6 +22,10 @@ board (`src/slab_buttons.rs`), and a tablet to write on.
   (`src/wheel_slate.rs`), 56 mm across and 8.3 mm tall, standing on its origin, a dish 41.6 mm
   across sunk in its top, its floor 2.6 mm up. Its parts: `body`, the boss, and `trim`, the band
   round the dish, the claws that hold what lies in it and the studs.
+- `models/table_grip.glb`: the grip on the corner of the board's slab, which sizes the table
+  (`src/table_size.rs`), a post 42 mm across, from 29.5 mm under its origin, which is level with
+  the slab's top, to 8.6 mm over it. Its parts: `body`, and `trim`, its rim, its bands and the
+  arrow with two heads, along the way it is pulled.
 
 Their shapes are Sculta's (https://github.com/wrong-nebula/sculta, 0.4.7), `../sculta/`:
 `$SCULTA`, else `sculta` on `PATH`."""
@@ -73,6 +77,6 @@ def model(name):
 
 
 def run():
-    for name in ("slab_button", "slab_coin", "slate_tablet", "slate_grip", "slate_hold", "wheel_button"):
+    for name in ("slab_button", "slab_coin", "slate_tablet", "slate_grip", "slate_hold", "wheel_button", "table_grip"):
         bpy.ops.wm.read_factory_settings(use_empty=True)
         model(name)

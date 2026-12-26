@@ -97,6 +97,9 @@ Options:
   --vr-ui            put what a headset has of the interface on the table in the window
                      too: the action buttons on the board's margin, for the mouse, to
                      look at them
+  --table-size TIMES how large the table of a board on a pedestal is in a headset, for this
+                     run, against its own size (1 to 2.5; its grip there does the same);
+                     in the window, with --vr-ui, to look at it
   --vr-slate         hold the slate a headset's left hand has, with the status board on
                      it, before the window's camera, for the mouse, to look at it
   --vr-hand          move figures with the hand a headset's controllers are then, in the
@@ -129,7 +132,7 @@ Options:
 /// first shadows and the window's first resize to have settled.
 pub const DEFAULT_SCREENSHOT_FRAME: u32 = 60;
 
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub struct Options {
     /// Quit after this many frames.
     pub frames: Option<u32>,
@@ -200,6 +203,8 @@ pub struct Options {
     pub hud: bool,
     /// Put what a headset has of the interface on the table in the window too, to look at it.
     pub vr_ui: bool,
+    /// `--table-size`: how large the table is made in a headset.
+    pub table_size: Option<f32>,
     pub vr_slate: bool,
     /// `--vr-window`: the window draws the table too while it is in a headset.
     pub vr_window: bool,
@@ -335,6 +340,15 @@ impl Options {
                 "--desktop" => opts.desktop = true,
                 "--hud" => opts.hud = true,
                 "--vr-ui" => opts.vr_ui = true,
+                "--table-size" => {
+                    let v = value("how many times its own size")?;
+                    let size = v.parse().ok();
+                    let most = crate::environment::MOST_SIZE;
+                    let size = size.filter(|size: &f32| (1.0..=most).contains(size));
+                    opts.table_size = Some(
+                        size.ok_or_else(|| format!("--table-size: {v:?} is not 1 to {most}"))?,
+                    );
+                }
                 "--vr-slate" => opts.vr_slate = true,
                 "--vr-window" => opts.vr_window = true,
                 "--vr-hand" => opts.vr_hand = true,
@@ -717,6 +731,11 @@ mod tests {
         assert!(parse(&["--hud"]).unwrap().hud && !parse(&[]).unwrap().hud);
         assert!(parse(&["--vr-ui"]).unwrap().vr_ui && !parse(&[]).unwrap().vr_ui);
         assert!(parse(&["--vr-slate"]).unwrap().vr_slate && !parse(&[]).unwrap().vr_slate);
+        let large = parse(&["--table-size", "1.5"]).unwrap();
+        assert_eq!(large.table_size, Some(1.5));
+        for no in ["0.5", "9", "NaN", "large"] {
+            assert!(parse(&["--table-size", no]).is_err(), "{no}");
+        }
         assert!(parse(&["--vr-window"]).unwrap().vr_window && !parse(&[]).unwrap().vr_window);
         assert!(parse(&["--vr-hand"]).unwrap().vr_hand && !parse(&[]).unwrap().vr_hand);
         assert!(parse(&["--no-bloom"]).unwrap().no_bloom);

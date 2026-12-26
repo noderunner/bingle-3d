@@ -44,12 +44,12 @@ const SEAT_DISTANCE: f32 = 0.85;
 #[cfg(any(feature = "vr", test))]
 const HEAD_AHEAD: f32 = 0.1;
 
-/// Where the eyes of the player sat at the table are: on the first seat's side (+z), as the
-/// flat camera starts.
+/// Where the eyes of the player sat at the table are, in their own metres: on the first seat's side (+z), as
+/// the flat camera starts, and `further` out at a table made larger, whose edge is as much nearer them.
 #[cfg(any(feature = "vr", test))]
-fn eye_point(seat_distance: Option<f32>) -> Vec3 {
+fn eye_point(seat_distance: Option<f32>, further: f32) -> Vec3 {
     let distance = seat_distance.unwrap_or(SEAT_DISTANCE) - HEAD_AHEAD;
-    Vec3::new(0.0, EYE_HEIGHT, distance)
+    Vec3::new(0.0, EYE_HEIGHT, distance + further)
 }
 
 /// The angle round the vertical axis that turns "ahead" (−z) to this direction, if it has any
@@ -61,7 +61,8 @@ fn heading(direction: Vec3) -> Option<f32> {
 }
 
 /// Where the tracking root goes so that a head at `head`, in the room's space, is at `eye` and
-/// faces the table's middle. Only turned about the vertical: the room's "up" stays up.
+/// faces the table's middle. Only turned about the vertical: the room's "up" stays up. Both are in the
+/// player's own metres, as at a table of its own size (`table_size::measured`).
 #[cfg(any(feature = "vr", test))]
 fn seat_root(head: Transform, eye: Vec3) -> Transform {
     let wanted = heading(-eye).unwrap_or(0.0);
@@ -139,8 +140,10 @@ fn moved_root(root: Transform, head: Transform, sticks: Sticks, seconds: f32) ->
     let head_at = root.transform_point(head.translation);
     let facing = heading(root.rotation * head.rotation * Vec3::NEG_Z).unwrap_or(0.0);
     let along = Quat::from_rotation_y(facing);
-    let step = along * Vec3::new(sticks.slide, 0.0, -sticks.walk) * WALK_SPEED
-        + Vec3::Y * sticks.lift * LIFT_SPEED;
+    // In the player's own metres, which are less of the world's at a table made larger.
+    let step = (along * Vec3::new(sticks.slide, 0.0, -sticks.walk) * WALK_SPEED
+        + Vec3::Y * sticks.lift * LIFT_SPEED)
+        * root.scale.x;
     // To the right is clockwise from above: a negative angle about +y.
     let turn = Quat::from_rotation_y(-sticks.turn * TURN_SPEED * seconds);
     Transform {
@@ -453,6 +456,7 @@ pub use headset::{VrPlugin, with_headset};
 mod headset {
     use super::*;
     use crate::action_panel::Opened;
+    use crate::board::BoardOutline;
     use crate::environment::{Chosen, Environments};
     use crate::escape_menu::{self, EscapeMenu};
     use crate::eye_shadows::{EyeShadowsPlugin, ShadowsOf};
@@ -468,6 +472,9 @@ mod headset {
     use crate::sign_in::TakesTyping;
     use crate::slab_buttons::{ButtonsOnSlab, SlabButtonsPlugin};
     use crate::spread::Open;
+    use crate::table_size::{
+        AtTheEdge, Fitted, TableSize, TableSizePlugin, edge, measured, with_the_edge,
+    };
     use crate::vr_hud::{self, HudHead, HudReach, HudShown, HudSystems, VrHudPlugin};
     use crate::vr_keyboard::VrKeyboardPlugin;
     use crate::vr_panels::{
@@ -479,6 +486,7 @@ mod headset {
     use bevy::input_focus::InputFocus;
     use bevy::picking::pointer::PointerId;
     use bevy::render::pipelined_rendering::PipelinedRenderingPlugin;
+    use bevy::transform::TransformSystems;
     use bevy::window::{PresentMode, PrimaryWindow};
     use bevy::winit::{UpdateMode, WinitSettings};
     use bevy_mod_openxr::action_binding::{
@@ -547,6 +555,7 @@ mod headset {
                 VrHudPlugin { preview: false },
                 SlabButtonsPlugin { preview: false },
                 HandSlatePlugin { preview: false },
+                TableSizePlugin,
                 GraspPlugin { preview: false },
                 GripTapsPlugin,
                 EyeShadowsPlugin,
@@ -581,9 +590,22 @@ mod headset {
             )
             .add_systems(
                 Update,
-                (report_state, take_seat, place_escape_menu, place_spread),
+                (
+                    report_state,
+                    // Where the player sits is for the size the room is still drawn for.
+                    take_seat.before(Fitted),
+                    place_escape_menu,
+                    place_spread,
+                ),
             )
             .add_systems(PostUpdate, shake_hands.run_if(openxr_session_running))
+            .add_systems(
+                PostUpdate,
+                measure_room
+                    .before(tell_left_hand)
+                    .before(follow_head)
+                    .before(TransformSystems::Propagate),
+            )
             .add_systems(PostUpdate, tell_left_hand.before(Carried))
             .add_systems(
                 PostUpdate,
@@ -916,6 +938,36 @@ mod headset {
         }
     }
 
+    /// What stands where the player had it opened, or is the player's own room.
+    type InTheRoom = (
+        Or<(
+            With<XrTrackingRoot>,
+            With<MenuPanel>,
+            With<EscapePanel>,
+            With<SpreadPanel>,
+        )>,
+        Without<AtTheEdge>,
+    );
+
+    /// Draws the room the player is tracked in, and what was opened before them in it, as small as the table is
+    /// made large (`table_size.rs`).
+    fn measure_room(
+        (size, slab): (Res<TableSize>, Res<BoardOutline>),
+        mut rooms: Query<&mut Transform, InTheRoom>,
+        mut panels: Query<&mut Transform, (With<AtTheEdge>, Without<XrTrackingRoot>)>,
+        mut was: Local<Option<f32>>,
+    ) {
+        let before = was.replace(size.now).unwrap_or(1.0);
+        if before != size.now {
+            for mut at in &mut rooms {
+                *at = measured(*at, before, size.now);
+            }
+            for mut at in &mut panels {
+                *at = with_the_edge(*at, (before, size.now), edge(&slab.0));
+            }
+        }
+    }
+
     /// Tells the HUD where the head is, just after the headset's eyes have been placed for the
     /// frame, so that it moves with them.
     fn follow_head(
@@ -1095,7 +1147,8 @@ mod headset {
         };
         match holds.as_mut() {
             Some((pull, about)) => {
-                let pulled = pull.step([left, right], time.delta_secs());
+                let mut pulled = pull.step([left, right], time.delta_secs());
+                pulled.slide *= room.scale.x;
                 zoom.pull(pulled, *about);
             }
             None => {
@@ -1323,10 +1376,10 @@ mod headset {
     fn take_seat(
         keys: Res<ButtonInput<KeyCode>>,
         mut again: ResMut<SitAgain>,
-        chosen: Res<Chosen>,
-        all: Res<Environments>,
+        (chosen, all): (Res<Chosen>, Res<Environments>),
         eyes: Query<&Transform, With<XrCamera>>,
         mut roots: Query<&mut Transform, (With<XrTrackingRoot>, Without<XrCamera>)>,
+        (table, slab): (Res<TableSize>, Res<BoardOutline>),
         mut seated: Local<bool>,
     ) {
         // Until the runtime has located them, the eyes are both at the room's origin.
@@ -1346,8 +1399,9 @@ mod headset {
             .chosen(&chosen)
             .and_then(|env| env.seating.as_ref())
             .map(|seating| seating.distance);
+        let eye = eye_point(seat_distance, (table.now - 1.0) * edge(&slab.0));
         for mut root in &mut roots {
-            *root = seat_root(head, eye_point(seat_distance));
+            *root = measured(seat_root(head, eye), 1.0, table.now);
         }
         *seated = true;
         info!("headset: sat at the table (Home, or pressing the right stick, sits you again)");
@@ -1365,13 +1419,13 @@ mod tests {
 
     #[test]
     fn the_eyes_are_over_the_cushion_and_a_little_ahead_of_it() {
-        assert_eq!(eye_point(Some(0.86)), Vec3::new(0.0, EYE_HEIGHT, 0.76));
-        assert_eq!(eye_point(None).z, SEAT_DISTANCE - HEAD_AHEAD);
+        assert_eq!(eye_point(Some(0.86), 0.0), Vec3::new(0.0, EYE_HEIGHT, 0.76));
+        assert_eq!(eye_point(None, 0.0).z, SEAT_DISTANCE - HEAD_AHEAD);
     }
 
     #[test]
     fn a_head_anywhere_in_the_room_is_put_at_the_eye_point_facing_the_table() {
-        let eye = eye_point(None);
+        let eye = eye_point(None, 0.0);
         // Somewhere off the room's middle, at a chair's height, turned to the room's +x and
         // looking a little down.
         let head = Transform::from_xyz(1.3, 1.2, -0.4)
@@ -1406,13 +1460,43 @@ mod tests {
     /// Sat at the table, with the head somewhere in the room.
     fn sat() -> (Transform, Transform) {
         let head = Transform::from_xyz(0.4, 1.1, 0.2).with_rotation(Quat::from_rotation_y(0.7));
-        (seat_root(head, eye_point(None)), head)
+        (seat_root(head, eye_point(None, 0.0)), head)
+    }
+
+    #[test]
+    fn at_a_table_made_larger_the_player_sits_as_far_from_its_edge_and_goes_as_far() {
+        use crate::table_size::measured;
+        let head = sat().1;
+        // Twice as large, its edge 0.3 from the middle is as much further out.
+        let eye = eye_point(None, 0.3);
+        let root = measured(seat_root(head, eye), 1.0, 2.0);
+        let at = root.transform_point(head.translation);
+        let edge = |eye: Vec3, scale: f32| (eye.z - 0.3) / scale;
+        assert!((edge(at, root.scale.x) - edge(eye_point(None, 0.0), 1.0)).abs() < 1e-5);
+        assert!((at.y / root.scale.x - EYE_HEIGHT).abs() < 1e-5);
+        let sticks = Sticks {
+            slide: 1.0,
+            walk: -0.5,
+            lift: 0.7,
+            turn: 0.3,
+        };
+        let was = measured(root, 2.0, 1.0);
+        let (large, own) = (
+            moved_root(root, head, sticks, 0.5),
+            moved_root(was, head, sticks, 0.5),
+        );
+        let same = measured(own, 1.0, 2.0);
+        assert!(
+            close(large.translation, same.translation),
+            "{large:?} {same:?}"
+        );
+        assert!(large.rotation.angle_between(same.rotation) < 1e-3);
     }
 
     #[test]
     fn the_player_slides_sideways_and_is_lifted() {
         let (root, head) = sat();
-        let eye = eye_point(None);
+        let eye = eye_point(None, 0.0);
         let slide = Sticks {
             slide: 1.0,
             ..default()
@@ -1438,7 +1522,7 @@ mod tests {
     #[test]
     fn the_player_turns_where_they_are_and_walks_where_they_face() {
         let (root, head) = sat();
-        let eye = eye_point(None);
+        let eye = eye_point(None, 0.0);
         let turn = Sticks {
             turn: 1.0,
             ..default()
@@ -1650,7 +1734,7 @@ mod tests {
 
     #[test]
     fn a_head_looking_straight_down_leaves_the_room_as_it_is_turned() {
-        let eye = eye_point(None);
+        let eye = eye_point(None, 0.0);
         let head =
             Transform::from_xyz(0.2, 1.0, 0.3).with_rotation(Quat::from_rotation_x(-FRAC_PI_2));
         let root = seat_root(head, eye);

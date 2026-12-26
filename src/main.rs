@@ -158,6 +158,7 @@ mod status_board;
 mod stone_slate;
 mod supply;
 mod table;
+mod table_size;
 mod tags;
 mod tallies;
 mod test_hand;
@@ -599,9 +600,15 @@ fn main() -> AppExit {
     if opts.hud && !in_headset {
         app.add_plugins(vr_hud::VrHudPlugin { preview: true });
     }
+    if let Some(size) = opts.table_size {
+        app.insert_resource(table_size::AskedAtStart(size));
+    }
     // And what of the interface lies on the table there (`--vr-ui`).
     if opts.vr_ui && !in_headset {
-        app.add_plugins(slab_buttons::SlabButtonsPlugin { preview: true });
+        app.add_plugins((
+            slab_buttons::SlabButtonsPlugin { preview: true },
+            table_size::TableSizePlugin,
+        ));
     }
     // And the slate the left hand has there (`--vr-slate`).
     if opts.vr_slate && !in_headset {

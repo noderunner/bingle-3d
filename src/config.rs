@@ -126,6 +126,10 @@ pub struct Config {
     /// (`hand_slate/grip.rs`); 1 when there is none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub vr_slate_size: Option<f32>,
+    /// How large a headset player has made the table of a board on a pedestal, against its own size
+    /// (`table_size.rs`); 1 when there is none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vr_table_size: Option<f32>,
     /// The private folder of games' looks this client may not ship (`assets::read_private`):
     /// a game the server marks private is shown only when the folder has its look.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -399,6 +403,15 @@ impl Store {
             return Ok(());
         }
         self.config.vr_slate_size = Some(size);
+        self.save_config()
+    }
+
+    /// Remembers how large a headset player has made the table.
+    pub fn remember_table_size(&mut self, size: f32) -> io::Result<()> {
+        if self.config.vr_table_size == Some(size) {
+            return Ok(());
+        }
+        self.config.vr_table_size = Some(size);
         self.save_config()
     }
 
@@ -917,6 +930,18 @@ mod tests {
         assert!(text.contains("vr_slate_size = 1.25"), "{text}");
         let again = Store::load(Some(tmp.0.clone())).config;
         assert_eq!(again.vr_slate_size, Some(1.25));
+    }
+
+    #[test]
+    fn how_large_the_table_is_made_is_kept() {
+        let tmp = TempDir::new("table");
+        let mut store = Store::load(Some(tmp.0.clone()));
+        assert_eq!(store.config.vr_table_size, None);
+        store.remember_table_size(1.5).unwrap();
+        let text = std::fs::read_to_string(tmp.0.join("config.toml")).unwrap();
+        assert!(text.contains("vr_table_size = 1.5"), "{text}");
+        let again = Store::load(Some(tmp.0.clone())).config;
+        assert_eq!(again.vr_table_size, Some(1.5));
     }
 
     #[test]

@@ -59,9 +59,9 @@ pub fn at() -> Vec2 {
 }
 
 /// Whether somebody whose eyes are at `eyes`, looking along their −z, has what is at `place` before them and
-/// near by.
+/// near by, in their own metres.
 pub fn is_near(eyes: Transform, place: Vec3) -> bool {
-    let to = place - eyes.translation;
+    let to = (place - eyes.translation) / eyes.scale;
     to.length() <= NEAR && to.normalize_or_zero().dot(eyes.rotation * Vec3::NEG_Z) >= AHEAD
 }
 

@@ -189,6 +189,7 @@ impl Plugin for NetPlugin {
                 reach: store.config.hud_reach,
             })
             .insert_resource(crate::hand_slate::Kept(store.config.vr_slate_size))
+            .insert_resource(crate::table_size::Kept(store.config.vr_table_size))
             .insert_resource(MovePace(Pace::from_word(store.config.move_pace.as_deref())))
             .insert_resource(crate::ambience::Ambience(
                 crate::ambience::Level::from_word(store.config.ambience.as_deref()),
@@ -426,6 +427,8 @@ pub enum Request {
     /// How large the slate in a headset player's left hand is, against its own size
     /// (`hand_slate/grip.rs`), kept in the config.
     RememberSlateSize(f32),
+    /// How large a headset player has made the table (`table_size.rs`), kept in the config.
+    RememberTableSize(f32),
     /// Read the account's friends list.
     Friends,
     /// Change the friends list, or answer an invitation.
@@ -1388,6 +1391,10 @@ fn handle(
         }
         Request::RememberSlateSize(size) => {
             session.remember_slate_size(size);
+            None
+        }
+        Request::RememberTableSize(size) => {
+            session.remember_table_size(size);
             None
         }
         Request::Trust(fp) => Some(connected(session.trust(fp))),

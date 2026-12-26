@@ -493,6 +493,13 @@ stays in the air just where it is, and another pull has it in your hand again. P
 it is where you left it, or in your hand if that is behind you or far off. What you can click on it lights up
 as you point at it, and you feel it. `--vr-slate` holds it up in the window, for the mouse.
 
+Where the board stands on a pedestal with seats round it, you can make the table larger or smaller. Point at
+the round grip on the slab's corner at your right hand, hold the trigger and move your hand away from the
+middle of the table or towards it. The slab, the board and all that lies on it grow with it, up to as much
+as the room holds with everybody round the table; the seats and those who sit in them keep their size and
+move out with its edge. It stays that size the next time (`vr_table_size` in `config.toml`), and Home sits
+you at its edge again. `--table-size 1.5` sets it for one run, and with `--vr-ui` shows it in the window.
+
 On the Steam Frame, the client asks SteamVR for the Frame's own controllers (Valve's
 `XR_VALVE_frame_controller_interaction`), so the right *Menu* button opens the escape menu and
 the left *View* button the menu; A and B play the move and go back, as the D-pad's bottom and

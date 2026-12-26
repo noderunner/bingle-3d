@@ -690,7 +690,9 @@ A game's own rules and its players' words keep their terms.
   materials its model's parts are named for. A place may have a pedestal and a seat to go with it
   (`Pedestal`), drawn in place of its table for a look with `[environment] pedestal`: the board
   says how large its slab is and where the players sit (`BoardStand`, `Stand`); what of a seat is
-  alive (`[pedestal.alive]`) is `src/limbs.rs`'s. **Until it is known what the board stands on,
+  alive (`[pedestal.alive]`) is `src/limbs.rs`'s. A look's own piece in the floor (`[pedestal.inlay]`) is built
+  into it: the place draws a floor with an opening for it (`brings`) in place of its own, and stands so much
+  higher about the table that the two are level (`raises`), so a seat may stand on either. **Until it is known what the board stands on,
   neither is drawn** (`environment_choice::await_table`, `NoTableYet`): the wooden table was seen for a
   moment before the pedestal took its place. The place the table is in (`Chosen`), and the
   player's own choice (`Own`; the escape menu's *Game Options*, through
@@ -1807,6 +1809,18 @@ A game's own rules and its players' words keep their terms.
   what the moves cost in the corner. `grasp/told.rs` has what it says: what is spent is the counter the look's
   `[action_panel.costs]` words name, and its picture is the status board's. **It hides nothing of the board**
   from anybody on the player's side (`stands`). It is drawn on as any slate is (`slab_tooltip::Writing::draw`).
+- `src/table_size.rs`: how large the table of a board on a pedestal is in a headset, by a grip on the slab's
+  corner (`models/table_grip.glb`) that the player draws out or in, kept as `vr_table_size`. **The board is
+  never scaled: the player's room is** (`XrTrackingRoot`'s scale, `vr::measure_room`), and the place with it
+  (`environment::Stand::room`, `scene::move_out`: the seats keep their size to the player and stand further
+  out). So all that lies on a board goes on being measured in its own metres and knows nothing of it, and
+  **what is the player's own is measured by their room**: a length from their eyes or hand (how far off a
+  panel opens, how large a hand is, how far a stick goes) is multiplied by that transform's scale
+  (`HudHead`, `LeftHand`, a pointer's `GlobalTransform`), never a constant in the world. How large it may be
+  is `Stand::largest`: every seat within the place's `within` and clear of its `round`, which **a thing put
+  on such a place's floor is to be added to**. `AtTheEdge` is on what stands before the player at the
+  table's edge. `--table-size` with `--vr-ui` shows a size in the window. `reach`, `corner`, `measured`,
+  `with_the_edge` and `TableSize` have no Bevy systems in them.
 - `src/hand_slate.rs`: a slate in a headset player's left hand with the status board on it: **the column of
   the window's right itself** (`SideColumn`, and a seat's card), given to the slate's face while a game whose
   look has a status board is watched there (`lay`). `side::OnFace` says how large that face is, and **whatever
