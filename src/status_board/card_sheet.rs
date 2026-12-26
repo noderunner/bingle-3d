@@ -118,8 +118,8 @@ pub struct Rule {
     pub note: String,
 }
 
-/// A piece's tile: its portrait, what one costs and how strong it is, and how many of it are
-/// on the table, lost and left.
+/// A piece's tile: its portrait, what one costs and how strong it is, how many of it are on the
+/// table, lost and left, and who holds some of it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Tile {
     pub to: Option<Place>,
@@ -128,6 +128,16 @@ pub struct Tile {
     pub cost: Option<String>,
     pub strength: Option<String>,
     pub pips: Option<Pips>,
+    pub captors: Vec<Captor>,
+}
+
+/// A seat that holds some of a piece of another's (`captives.rs`): its paint, its emblem where
+/// the look has one for it, and how many it holds.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Captor {
+    pub paint: Color,
+    pub emblem: Option<String>,
+    pub count: u32,
 }
 
 /// How many of a piece are out of the pool, how many of them lost, and how many are left in it.
@@ -234,6 +244,8 @@ pub struct Page {
     pub art: Art,
     /// For a piece the position counts, how many are out and left: under its portrait.
     pub pips: Option<Pips>,
+    /// And who holds some of it: on its portrait.
+    pub captors: Vec<Captor>,
     /// How it stands, in a word or two: "Earned" or "Not yet earned", and whether it is; or
     /// where it is ("Available", the places it stands), which is neither.
     pub state: Option<(String, Option<bool>)>,
@@ -641,7 +653,33 @@ impl<'a> Reader<'a> {
             cost: figure(Measure::Cost),
             strength: figure(Measure::Strength),
             pips: self.pips(i.live),
+            captors: self.captors(seat, &i.entry.piece),
         }
+    }
+
+    /// Who holds some of seat `seat`'s pieces of a kind, and how many each: in the seats' order,
+    /// by the detail the look names (`[captives]`).
+    fn captors(&self, seat: u32, piece: &str) -> Vec<Captor> {
+        let info = &self.table.info;
+        let look = self.appearances.for_game(&info.id);
+        let Some(said) = look.and_then(|l| l.captives.as_ref()) else {
+            return Vec::new();
+        };
+        let Some(own) = info.seats.iter().find(|s| s.seat == seat) else {
+            return Vec::new();
+        };
+        let others = info.seats.iter().map(|s| s.seat).filter(|s| *s != seat);
+        crate::captives::captors(said, self.shown, others, (piece, &own.color))
+            .into_iter()
+            .filter_map(|(by, count)| {
+                let color = &info.seats.iter().find(|s| s.seat == by)?.color;
+                Some(Captor {
+                    paint: self.appearances.seat_paint(&info.id, color, by),
+                    emblem: self.look.emblems.get(color).cloned(),
+                    count,
+                })
+            })
+            .collect()
     }
 
     /// A piece by its kind, as the card of the seat that plays `color` has it: what one costs and how strong it
@@ -656,6 +694,7 @@ impl<'a> Reader<'a> {
         Some(Tile {
             to: None,
             pips: None,
+            captors: Vec::new(),
             ..self.tile(seat, &item)
         })
     }
@@ -874,6 +913,7 @@ impl<'a> Reader<'a> {
                     kind: folio.title.clone(),
                     art: Art::None,
                     pips: None,
+                    captors: Vec::new(),
                     state: None,
                     note: String::new(),
                     timing: String::new(),
@@ -911,6 +951,7 @@ impl<'a> Reader<'a> {
                     kind: folio.title.clone(),
                     art: Art::None,
                     pips: None,
+                    captors: Vec::new(),
                     state: None,
                     note: String::new(),
                     timing: String::new(),
@@ -1163,6 +1204,10 @@ impl<'a> Reader<'a> {
             kind: entry.kind.clone(),
             art,
             pips: self.pips(live),
+            captors: match entry.is {
+                Is::Piece => self.captors(self.whose(seat, id), &entry.piece),
+                _ => Vec::new(),
+            },
             state,
             note: found.map_or_else(String::new, |(section, live)| {
                 said(Some(live), section.note())
@@ -1271,6 +1316,8 @@ pub(super) mod tests {
         [pieces.knight]
         model = "models/chess/king.glb"
         picture = "knight.png"
+        [captives]
+        detail = "held"
         [status]
         emblems = { red = "red.png", blue = "blue.png" }
         [status.card]
@@ -1407,6 +1454,29 @@ pub(super) mod tests {
         })
     }
 
+    #[test]
+    fn a_piece_says_who_holds_some_of_it_and_how_many() {
+        let mut view = json!({ "seats": seats() });
+        view["seats"]["2"]["details"] = json!([
+            {"id": "held", "label": "Held", "kind": "pieces", "pieces": [
+                {"piece": "boy", "color": "red", "count": 2},
+                {"piece": "boy", "color": "blue", "count": 1}
+            ]}
+        ]);
+        let made = Made::new(view);
+        let reader = made.reader(true);
+        let tile = reader.piece_tile("boy", "red").unwrap();
+        assert!(tile.captors.is_empty(), "one only looked at does not say");
+        let to = entry(None, "page-boy");
+        let page = reader.page(1, &to, &Default::default()).unwrap();
+        assert_eq!(page.captors.len(), 1);
+        let by = &page.captors[0];
+        assert_eq!((by.count, by.emblem.as_deref()), (2, Some("blue.png")));
+        let to = entry(Some("red"), "knight");
+        let knight = reader.page(1, &to, &Default::default()).unwrap();
+        assert!(knight.captors.is_empty());
+    }
+
     /// A piece shown elsewhere is what its seat's card shows of it, and leads nowhere.
     #[test]
     fn a_piece_is_told_of_elsewhere_as_on_its_seats_card() {
@@ -1532,6 +1602,7 @@ pub(super) mod tests {
             Some("4"),
             "the number its words begin with"
         );
+        assert!(boy.captors.is_empty(), "nobody holds one of its own");
 
         let books = &card.parts[2];
         assert_eq!(books.tally, Some((1, 2)));

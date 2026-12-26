@@ -4,8 +4,8 @@
 //! rising round it (`highlight::Beacon`). So whose turn it is can be read off the board's edge,
 //! from any side of the table. They only show: nothing of them takes a click.
 //!
-//! Where they lie (`places`): each seat's emblem and what lies beside it (its group: a slab, a
-//! pen, its tallies) lie square to one side of the margin, read from outside that side, wholly
+//! Where they lie (`places`): each seat's emblem and what lies beside it (its group: a slab,
+//! its tallies) lie square to one side of the margin, read from outside that side, wholly
 //! within the margin there and clear of its ends, so nothing of it is askew across a corner or
 //! off the slab. The seats are shared among the board's sides in the order they sit
 //! (`seating.rs`): each to the side whose way out from the board is nearest its own, several on

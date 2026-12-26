@@ -203,7 +203,6 @@ impl Plugin for BoardPlugin {
                         (show_spread, fill_dishes),
                         show_tallies,
                         show_slates,
-                        show_captives,
                         show_pools,
                     )
                         .chain(),
@@ -257,7 +256,6 @@ impl Plugin for BoardPlugin {
             .init_resource::<crate::tallies::Looked>()
             .init_resource::<crate::slates::Shown>()
             .add_message::<crate::slates::Clicked>()
-            .init_resource::<crate::captives::Shown>()
             .init_resource::<crate::action_tray::Shown>()
             .init_resource::<crate::inscriptions::Inscriptions>()
             .init_resource::<ShowLegalMoves>()
@@ -6665,9 +6663,20 @@ fn build_board(
             if let Some(slates) = tools.look.and_then(|l| l.slates.as_ref()) {
                 lay_slate(commands, &kit, slates, &beside, &slab);
             }
-            // A pen beside it, where what the seat holds stands (`captives.rs`).
-            if let Some(captives) = tools.look.and_then(|l| l.captives.as_ref()) {
-                lay_pen(commands, &kit, captives, &beside, &slab);
+            // Lights on it for what the seat holds of others' (`captives.rs`).
+            if tools
+                .look
+                .and_then(|l| l.captives.as_ref()?.lights.as_ref())
+                .is_some()
+            {
+                let own = match base.stands {
+                    Stands::Front => FRONT - turn,
+                    _ => 0.0,
+                };
+                let on = Transform::from_xyz(0.0, base_at, 0.0)
+                    .with_rotation(Quat::from_rotation_y(own))
+                    .with_scale(Vec3::splat(by * base.size));
+                hang_lamps(commands, seat.seat, (node, on));
             }
             // What the seat has, counted beside its emblem (`tallies.rs`).
             if let Some(tallies) = tools.look.and_then(|l| l.tallies.as_ref()) {
@@ -6972,7 +6981,7 @@ struct Beside {
 /// (`emblems::places`' group), for a look with `[emblems]`: a box round the emblem's middle in
 /// its own frame at full size, x to the seat's right and y towards the seat, holding its base
 /// and the piece on it, as far along its side as the look's `reach` says, and the pieces beside
-/// it (a slab of places, a pen, each tally's piece and each pile's first) whose middle is within
+/// it (a slab of places, each tally's piece and each pile's first) whose middle is within
 /// the margin while the emblem is half way across it: one the look puts further out lies on the
 /// table beyond the board's edge, not in the margin. None for a seat the look gives no emblem.
 fn emblem_group(
@@ -7003,7 +7012,6 @@ fn emblem_group(
         emblem.piece.as_ref().and_then(|id| piece(id, [0.0, 0.0])),
         reach,
         look.slates.as_ref().and_then(|s| piece(&s.slate, s.at)),
-        look.captives.as_ref().and_then(|c| piece(&c.pen, c.at)),
     ];
     let tallies = look.tallies.iter().flat_map(|t| {
         t.counters
@@ -7217,100 +7225,16 @@ fn place_outline(kit: &Kit, said: &appearance::SlatesLook) -> Outline {
 /// How much larger than what lies in it a place's light is traced (`place_outline`).
 const PLACE_CLEAR: f32 = 1.08;
 
-/// Lays a seat's pen beside its emblem (`captives.rs`), under the emblem's node so it is turned
-/// as the emblem is and read from the seat's side: the pen, which a click looks at, and the
-/// node on its floor that `show_captives` stands what it holds under, in the pen's model's own
-/// metres.
-fn lay_pen(
-    commands: &mut Commands,
-    kit: &Kit,
-    said: &appearance::CaptivesLook,
-    beside: &Beside,
-    slab: &[Vec2],
-) {
-    use crate::captives::{Floor, Pen};
-    let Some(kind) = kit.pieces.get(&said.pen) else {
-        return;
-    };
-    let at = beside.place(said.at, slab);
-    let pen = commands
-        .spawn((
-            Name::new(format!("Pen of seat {}", beside.seat)),
-            Pen { seat: beside.seat },
-            Mesh3d(kind.mesh.clone()),
-            MeshMaterial3d(kit.wears(kind, "")),
-            Transform::from_translation(at - Vec3::Y * kind.foot * beside.by)
-                .with_scale(Vec3::splat(beside.by * kind.size)),
-            OfKind(said.pen.clone()),
-            Pickable::default(),
-            SimplifiedMesh(kind.hit.clone()),
-            ChildOf(beside.emblem),
-        ))
-        .observe(crate::captives::ask(beside.seat))
-        .id();
+/// Hangs a node for a seat's lights (`captives.rs`) over its emblem's base, in the base's model's
+/// own metres and turned as it is: the lights stand on places of the base.
+fn hang_lamps(commands: &mut Commands, seat: u32, (emblem, base): (Entity, Transform)) {
     commands.spawn((
-        Name::new("Pen's floor"),
-        Floor {
-            seat: beside.seat,
-            holds: Vec::new(),
-            // A piece that looks at the seat in front does, whoever's pen.
-            front: FRONT - beside.turn,
-        },
-        Transform::from_xyz(0.0, kind.foot / kind.size + said.floor, 0.0),
+        Name::new(format!("Lights of seat {seat}")),
+        crate::captives::Lamps { seat },
+        base,
         Visibility::default(),
-        ChildOf(pen),
+        ChildOf(emblem),
     ));
-}
-
-/// Stands what a pen holds on its floor (`floor`, a node at its height on the pen's model, in
-/// the model's metres): each piece a model of its own in its own color, facing the seat, which
-/// is towards +z there, or turned `front` there where its look says it looks at the seat in
-/// front (`Stands::Front`), placed by `captives::lay` in the look's room, as large as on the
-/// board against the pen as it lies by its emblem (drawn `unit` times its model's size there,
-/// against the board's pieces) while they fit. On the table (no `layer`) each is picked as the
-/// pen is: a click on one bubbles up to it. Spread over the window, each is on the spread's
-/// layer at once, and only shows.
-fn stand_captives(
-    commands: &mut Commands,
-    kit: &Kit,
-    said: &appearance::CaptivesLook,
-    (holds, unit): (&[crate::captives::Held], f32),
-    floor: Entity,
-    front: f32,
-    layer: Option<&RenderLayers>,
-) {
-    if unit <= 0.0 {
-        return;
-    }
-    let reach = holds
-        .iter()
-        .map(|h| kit.piece(&h.piece))
-        .map(|k| (k.high.x - k.low.x).max(k.high.z - k.low.z))
-        .fold(0.0, f32::max)
-        / unit;
-    let (scale, at) = crate::captives::lay(holds.len(), reach, Vec2::from(said.room));
-    for (held, spot) in holds.iter().zip(at) {
-        let kind = kit.piece(&held.piece);
-        // A piece looks to -z on its own.
-        let turn = match kind.stands {
-            Stands::Front => front,
-            _ => PI,
-        };
-        let mut made = commands.spawn((
-            Name::new(format!("Captive {} {}", held.color, held.piece)),
-            Mesh3d(kind.mesh.clone()),
-            MeshMaterial3d(kit.wears(kind, &held.color)),
-            Transform::from_xyz(spot.x, -kind.foot * scale / unit, spot.y)
-                .with_rotation(Quat::from_rotation_y(turn))
-                .with_scale(Vec3::splat(kind.size * scale / unit)),
-            OfKind(held.piece.clone()),
-            ChildOf(floor),
-        ));
-        match layer {
-            Some(layer) => made.insert(layer.clone()),
-            None => made.insert(Pickable::default()),
-        };
-    }
 }
 
 /// Lays a seat's pool beside its emblem (`pools.rs`), under the emblem's node so it is turned as
@@ -7467,63 +7391,6 @@ fn show_pools(
             .map(|(p, r)| (p, r * scale * 0.44))
             .collect();
         pool.holds = holds;
-    }
-}
-
-/// Keeps what stands in each seat's pen as the view's detail says (`captives.rs`). Laid again
-/// only where it has changed.
-fn show_captives(
-    mut commands: Commands,
-    watch: Res<WatchStatus>,
-    appearances: Option<Res<Appearances>>,
-    kits: KitOf,
-    floors: Query<(Entity, &crate::captives::Floor, Option<&Children>)>,
-    added: Query<(), Added<crate::captives::Floor>>,
-) {
-    if floors.is_empty() || (!watch.is_changed() && added.is_empty()) {
-        return;
-    }
-    let Some(table) = &watch.table else {
-        return;
-    };
-    let Some(look) = appearances
-        .as_ref()
-        .and_then(|all| all.for_game(&table.info.id))
-    else {
-        return;
-    };
-    let (Some(said), Some(emblems)) = (look.captives.as_ref(), look.emblems.as_ref()) else {
-        return;
-    };
-    let position = &table.state.state;
-    for (entity, floor, children) in &floors {
-        let wanted = crate::captives::held(said, position, floor.seat);
-        if wanted == floor.holds {
-            continue;
-        }
-        for child in children.into_iter().flatten() {
-            commands.entity(*child).despawn();
-        }
-        let Some(kit) = kits.of(entity) else {
-            continue;
-        };
-        let Some(pen) = kit.pieces.get(&said.pen) else {
-            continue;
-        };
-        let unit = emblems.scale() * pen.size;
-        stand_captives(
-            &mut commands,
-            kit,
-            said,
-            (&wanted, unit),
-            entity,
-            floor.front,
-            None,
-        );
-        commands.entity(entity).insert(crate::captives::Floor {
-            holds: wanted,
-            ..floor.clone()
-        });
     }
 }
 
@@ -10173,19 +10040,14 @@ fn show_spread(
     ),
     looked: Res<crate::tallies::Looked>,
     slates: Res<crate::slates::Shown>,
-    (pens, tray): (Res<crate::captives::Shown>, Res<crate::action_tray::Shown>),
+    tray: Res<crate::action_tray::Shown>,
     appearances: Option<Res<Appearances>>,
     watch: Res<WatchStatus>,
     roots: Query<&Kit, With<BoardRoot>>,
     stages: Query<Entity, With<crate::spread::Stage>>,
     mut writing: Writing,
 ) {
-    if shown.is_changed()
-        || looked.is_changed()
-        || slates.is_changed()
-        || pens.is_changed()
-        || tray.is_changed()
-    {
+    if shown.is_changed() || looked.is_changed() || slates.is_changed() || tray.is_changed() {
         for stage in &stages {
             commands.entity(stage).despawn();
         }
@@ -10221,16 +10083,6 @@ fn show_spread(
                 kit,
                 &mut writing,
             );
-        }
-    } else if let Some(seat) = pens.0 {
-        let look = appearances
-            .as_ref()
-            .and_then(|all| all.for_game(&table.info.id));
-        if let Some((said, emblems)) =
-            look.and_then(|l| Some((l.captives.as_ref()?, l.emblems.as_ref()?)))
-        {
-            let holds = crate::captives::held(said, &table.state.state, seat);
-            lay_pen_looked(&mut commands, said, (&holds, emblems.scale()), root, kit);
         }
     } else if !tray.0.is_empty() {
         lay_action_tray(&mut commands, &tray.0, root, kit);
@@ -10353,90 +10205,6 @@ fn lay_action_tray(
             ));
         }
     }
-}
-
-/// How far from straight above a pen looked at is seen, from the side towards its seat, where
-/// what stands in it faces: far enough that it is seen from the front, not from over its head.
-/// The pen is turned the other way from a slab looked at (`spread::TILT`), whose words are read
-/// from above.
-const PEN_TILT: f32 = -0.7;
-
-/// Lays a seat's pen looked at (`captives.rs`), with what stands in it as it stands by the
-/// seat's emblem, turned to face the player.
-fn lay_pen_looked(
-    commands: &mut Commands,
-    said: &appearance::CaptivesLook,
-    (holds, emblems): (&[crate::captives::Held], f32),
-    root: Entity,
-    kit: &Kit,
-) {
-    use crate::spread::{self, Model};
-    let Some(kind) = kit.pieces.get(&said.pen) else {
-        return;
-    };
-    let (across, deep) = (kind.high.x - kind.low.x, kind.high.z - kind.low.z);
-    let radius = across.max(deep) / 2.0 * kit.scale;
-    if radius <= 0.0 {
-        return;
-    }
-    let layer = RenderLayers::layer(spread::LAYER);
-    // Wider than deep: its share of the window is too, so it is drawn larger.
-    let wide = if deep > 0.0 {
-        (across / deep).max(1.0)
-    } else {
-        1.0
-    };
-    let (stage, laid) = spread_stage(commands, root, 1, (radius, wide), false);
-    let middle = (kind.high.y + kind.low.y) / 2.0 * kit.scale;
-    let node = commands
-        .spawn((
-            Name::new("Spread's pen"),
-            Model(0),
-            Transform::from_translation(laid.at(0)),
-            Visibility::default(),
-            ChildOf(stage),
-        ))
-        .id();
-    let standing = commands
-        .spawn((
-            Transform::from_rotation(Quat::from_rotation_x(PEN_TILT))
-                * Transform::from_xyz(0.0, -middle, 0.0).with_scale(Vec3::splat(kit.drawn(kind))),
-            Visibility::default(),
-            layer.clone(),
-            ChildOf(node),
-        ))
-        .id();
-    let foot = kind.foot / kind.size;
-    let pen = commands
-        .spawn((
-            Name::new("Pen looked at"),
-            Mesh3d(kind.mesh.clone()),
-            MeshMaterial3d(kit.wears(kind, "")),
-            Transform::from_xyz(0.0, -foot, 0.0),
-            OfKind(said.pen.clone()),
-            layer.clone(),
-            ChildOf(standing),
-        ))
-        .id();
-    let floor = commands
-        .spawn((
-            Name::new("Pen's floor looked at"),
-            Transform::from_xyz(0.0, foot + said.floor, 0.0),
-            Visibility::default(),
-            layer.clone(),
-            ChildOf(pen),
-        ))
-        .id();
-    // Every piece facing the player, the camera here, whatever its look says.
-    stand_captives(
-        commands,
-        kit,
-        said,
-        (holds, emblems * kind.size),
-        floor,
-        PI,
-        Some(&layer),
-    );
 }
 
 /// Lays what of the slabs is spread over the window (`slates.rs`): a seat's slab looked at,
@@ -19692,85 +19460,50 @@ tint = [0.7, 0.6, 0.4]
             }
         }
 
-        /// A made-up game of three seats whose look sits the player's seat in front: each
-        /// seat's emblem with a figure standing on it, and a pen beside it where what the seat
-        /// holds stands, the figures looking at the seat in front and a pawn at its pen's own
-        /// seat, as anything in a pen does.
-        fn facing_pens(mine: Option<u32>) -> (Appearance, Table) {
-            let look = Appearance::parse(&format!(
-                r#"
-                format = {}
-                games = ["t-pens-front"]
-                [board]
-                margin = 4.0
-                front = "viewer"
-                [pieces.dais]
-                model = "models/ring.glb"
-                [pieces.pen]
-                model = "models/ring.glb"
-                [pieces.figure]
-                model = "models/chess/king.glb"
-                stands = "front"
-                [pieces.pawn]
-                model = "models/chess/pawn.glb"
-                stands = "upright"
-                [emblems.seats.green]
-                base = "dais"
-                piece = "figure"
-                [emblems.seats.blue]
-                base = "dais"
-                piece = "figure"
-                [emblems.seats.red]
-                base = "dais"
-                piece = "figure"
-                [captives]
-                detail = "held"
-                pen = "pen"
-                at = [-0.04, -0.01]
-                floor = 0.002
-                room = [0.2, 0.06]
-                "#,
-                appearance::FORMAT
-            ))
-            .unwrap();
-            assert!(look.problems().is_empty(), "{:?}", look.problems());
-            let mut t = seated("t-pens-front", 3);
-            let held = |pieces: serde_json::Value| {
-                serde_json::json!({"details": [
-                    {"id": "held", "label": "Held", "kind": "pieces", "pieces": pieces}]})
-            };
-            t.state.state.ext = serde_json::json!({"view": {"seats": {
-                "1": held(serde_json::json!([{"piece": "figure", "color": "blue", "count": 2},
-                                             {"piece": "pawn", "color": "red", "count": 1}])),
-                "2": held(serde_json::json!([{"piece": "figure", "color": "red", "count": 1},
-                                             {"piece": "pawn", "color": "green", "count": 1}])),
-                "3": held(serde_json::json!([{"piece": "figure", "color": "green", "count": 3}])),
-            }}});
-            sit(&mut t, mine);
-            (look, t)
-        }
-
         #[test]
-        fn a_figure_on_an_emblem_or_in_a_pen_looks_at_the_seat_in_front_and_looked_at_the_player() {
-            use crate::captives::Floor;
+        fn a_figure_on_an_emblem_looks_at_the_seat_in_front() {
+            let look = || {
+                let look = Appearance::parse(&format!(
+                    r#"
+                    format = {}
+                    games = ["t-emblems-front"]
+                    [board]
+                    margin = 4.0
+                    front = "viewer"
+                    [pieces.dais]
+                    model = "models/ring.glb"
+                    [pieces.figure]
+                    model = "models/chess/king.glb"
+                    stands = "front"
+                    [emblems.seats.green]
+                    base = "dais"
+                    piece = "figure"
+                    [emblems.seats.blue]
+                    base = "dais"
+                    piece = "figure"
+                    [emblems.seats.red]
+                    base = "dais"
+                    piece = "figure"
+                    "#,
+                    appearance::FORMAT
+                ))
+                .unwrap();
+                assert!(look.problems().is_empty(), "{:?}", look.problems());
+                look
+            };
             for mine in [Some(2), Some(3), None] {
-                let (look, table) = facing_pens(mine);
-                let front = mine.map_or(0, |m| m as usize - 1);
+                let mut table = seated("t-emblems-front", 3);
+                sit(&mut table, mine);
                 let mut app = app();
-                app.insert_resource(Appearances(vec![look]));
+                app.insert_resource(Appearances(vec![look()]));
                 app.world_mut().resource_mut::<WatchStatus>().table = Some(table);
                 app.update();
                 app.update();
-                // The figure on each seat's emblem.
                 let mut q = app.world_mut().query::<(Entity, &Name)>();
-                let named: Vec<(Entity, String)> = q
+                let on_emblems: Vec<Entity> = q
                     .iter(app.world())
-                    .map(|(e, n)| (e, n.to_string()))
-                    .collect();
-                let on_emblems: Vec<Entity> = named
-                    .iter()
-                    .filter(|(_, n)| n == "Emblem's figure")
-                    .map(|(e, _)| *e)
+                    .filter(|(_, n)| n.as_str() == "Emblem's figure")
+                    .map(|(e, _)| e)
                     .collect();
                 assert_eq!(on_emblems.len(), 3);
                 for entity in on_emblems {
@@ -19779,53 +19512,6 @@ tint = [0.7, 0.6, 0.4]
                         off < 1e-3,
                         "the player in {mine:?}: an emblem's figure {off} off"
                     );
-                }
-                // What stands in each pen: its figures looking at the seat in front, on the
-                // table, and a pawn at its pen's own seat, which is towards +z on its floor.
-                let mut q = app.world_mut().query::<(&Floor, &Children)>();
-                let floors: Vec<(u32, Vec<Entity>)> = q
-                    .iter(app.world())
-                    .map(|(f, c)| (f.seat, c.to_vec()))
-                    .collect();
-                let mut stood = 0;
-                for (seat, children) in floors {
-                    for captive in children {
-                        let kind = app.world().get::<OfKind>(captive).unwrap().0.clone();
-                        let own = *app.world().get::<Transform>(captive).unwrap();
-                        let at = match kind.as_str() {
-                            "figure" => on_table(&app, captive),
-                            _ => own,
-                        };
-                        let off = off_from(&at, Vec2::Y);
-                        assert!(
-                            off < 1e-3,
-                            "the player in {mine:?}: a {kind} in seat {seat}'s pen {off} off"
-                        );
-                        // In the pen of a seat that is not in front, a figure does not look
-                        // at the pen's seat.
-                        if kind == "figure" && seat as usize - 1 != front {
-                            assert!(off_from(&own, Vec2::Y) > 0.5, "seat {seat}'s pen");
-                        }
-                        stood += 1;
-                    }
-                }
-                assert_eq!(stood, 8, "the player in {mine:?}");
-                // Looked at, a pen stands large facing the player, the camera there: every
-                // piece in it too, whatever its look says.
-                app.world_mut()
-                    .insert_resource(crate::captives::Shown(Some(3)));
-                app.update();
-                let mut q = app
-                    .world_mut()
-                    .query_filtered::<(&Name, &Transform), With<RenderLayers>>();
-                let looked: Vec<Transform> = q
-                    .iter(app.world())
-                    .filter(|(n, _)| n.starts_with("Captive"))
-                    .map(|(_, t)| *t)
-                    .collect();
-                assert_eq!(looked.len(), 3);
-                for at in looked {
-                    assert!(off_from(&at, Vec2::Y) < 1e-5, "{at:?}");
                 }
             }
         }
@@ -20216,7 +19902,7 @@ tint = [0.7, 0.6, 0.4]
             assert_eq!(slab_paint(&mut app), Color::srgb(0.1, 0.1, 0.12));
         }
 
-        /// A look with five seats' emblems on a small board, a slab, a pen and a lamp beside
+        /// A look with five seats' emblems on a small board, a slab and a lamp beside
         /// each: more than the board's sides have room for at full size.
         const ROUND: &str = r#"
             games = ["t-round"]
@@ -20228,8 +19914,6 @@ tint = [0.7, 0.6, 0.4]
             model = "models/ring.glb"
             [pieces.tile]
             model = "models/stone.glb"
-            [pieces.pen]
-            model = "models/ring.glb"
             [pieces.lamp]
             model = "models/stone.glb"
             size = 0.5
@@ -20256,12 +19940,6 @@ tint = [0.7, 0.6, 0.4]
             socket_words = [0.009, 0.006]
             face = 0.001
             tablet_words = [0.008, 0.005]
-            [captives]
-            detail = "held"
-            pen = "pen"
-            at = [-0.04, -0.02]
-            floor = 0.002
-            room = [0.02, 0.01]
             [tallies]
             [[tallies.counters]]
             counter = "gold"
@@ -20324,7 +20002,7 @@ tint = [0.7, 0.6, 0.4]
                     .map(|(_, kind, t, _)| (kind.0.clone(), *t))
                     .collect();
                 let kinds: BTreeSet<&str> = laid.iter().map(|(k, _)| k.as_str()).collect();
-                assert_eq!(kinds, BTreeSet::from(["dais", "lamp", "pen", "slab"]));
+                assert_eq!(kinds, BTreeSet::from(["dais", "lamp", "slab"]));
                 for (kind, t) in &laid {
                     let (low, high, size) = pieces[kind];
                     if kind == "dais" {
@@ -20899,39 +20577,43 @@ tint = [0.7, 0.6, 0.4]
             assert_eq!(laid[&(1, 1)].2, before);
         }
 
-        /// A made-up game with two seats' emblems and a pen beside each, its room 200 mm by 60
-        /// on the pen's model, where the pieces of each seat's detail `held` stand.
-        const PENS: &str = r#"
-            format = 28
-            games = ["t-pens"]
-            [board]
-            margin = 4.0
-            [pieces.dais]
-            model = "models/ring.glb"
-            [pieces.pen]
-            model = "models/ring.glb"
-            [pieces.pawn]
-            model = "models/chess/pawn.glb"
-            stands = "upright"
-            [pieces.king]
-            model = "models/chess/king.glb"
-            stands = "upright"
-            [emblems.seats.green]
-            base = "dais"
-            [emblems.seats.blue]
-            base = "dais"
-            [captives]
-            detail = "held"
-            pen = "pen"
-            at = [-0.04, -0.01]
-            floor = 0.002
-            room = [0.2, 0.06]
-        "#;
+        /// A made-up game with two seats' emblems, and `more` of a look for what the detail
+        /// `held` of each holds.
+        fn holding(more: &str) -> Appearance {
+            let look = Appearance::parse(&format!(
+                r#"
+                format = {}
+                games = ["t-held"]
+                [board]
+                margin = 4.0
+                [pieces.dais]
+                model = "models/ring.glb"
+                size = 0.5
+                [pieces.rim]
+                model = "models/ring.glb"
+                [pieces.pawn]
+                model = "models/chess/pawn.glb"
+                stands = "upright"
+                [pieces.king]
+                model = "models/chess/king.glb"
+                stands = "upright"
+                [emblems.seats.green]
+                base = "dais"
+                [emblems.seats.blue]
+                base = "dais"
+                {more}
+                "#,
+                appearance::FORMAT
+            ))
+            .unwrap();
+            assert!(look.problems().is_empty(), "{:?}", look.problems());
+            look
+        }
 
         /// Two seats, the first holding `pawns` of the second's pawns and a king of its own
         /// color, the second nothing.
-        fn penned(pawns: u32) -> Table {
-            let mut t = seated("t-pens", 2);
+        fn held(pawns: u32) -> Table {
+            let mut t = seated("t-held", 2);
             t.state.state.ext = serde_json::json!({"view": {"seats": {
                 "1": {"details": [
                     {"id": "pool", "label": "Pool", "kind": "pieces",
@@ -20944,137 +20626,71 @@ tint = [0.7, 0.6, 0.4]
             t
         }
 
-        /// What stands in each seat's pen, by seat: each piece's kind, the material it wears,
-        /// and where it stands on the pen's floor.
-        fn in_pens(
-            app: &mut App,
-        ) -> BTreeMap<u32, Vec<(String, AssetId<StandardMaterial>, Transform)>> {
-            use crate::captives::Floor;
-            let mut q = app.world_mut().query::<(&Floor, Option<&Children>)>();
-            let floors: Vec<(u32, Vec<Entity>)> = q
-                .iter(app.world())
-                .map(|(f, c)| (f.seat, c.map(|c| c.to_vec()).unwrap_or_default()))
-                .collect();
-            let mut out = BTreeMap::new();
-            for (seat, children) in floors {
-                let stood = children
-                    .into_iter()
-                    .filter_map(|e| {
-                        let entity = app.world().entity(e);
-                        Some((
-                            entity.get::<OfKind>()?.0.clone(),
-                            entity.get::<MeshMaterial3d<StandardMaterial>>()?.0.id(),
-                            *entity.get::<Transform>()?,
-                        ))
-                    })
-                    .collect();
-                out.insert(seat, stood);
-            }
-            out
-        }
-
         #[test]
-        fn each_seats_pen_lies_beside_its_emblem_what_it_holds_standing_in_it() {
-            use crate::captives::{Floor, Pen};
+        fn a_light_for_each_piece_a_seat_holds_stands_on_its_emblems_base() {
+            use crate::captives::{Lamp, Lamps, place};
             use crate::emblems::Emblem;
-            let look = Appearance::parse(PENS).unwrap();
-            assert!(look.problems().is_empty(), "{:?}", look.problems());
+            let look = holding(
+                r#"[captives]
+                detail = "held"
+                lights = { ring = 0.012, places = 8, first = 22.5, radius = 0.001, high = 0.004 }"#,
+            );
+            let said = look.captives.clone().unwrap().lights.unwrap();
             let mut app = app();
-            app.insert_resource(Appearances(vec![look]));
-            app.world_mut().resource_mut::<WatchStatus>().table = Some(penned(2));
+            app.insert_resource(Appearances(vec![look]))
+                .add_plugins(crate::captives::CaptivesPlugin);
+            app.world_mut().resource_mut::<WatchStatus>().table = Some(held(2));
             app.update();
             app.update();
-            // A pen under each seat's emblem, to its left and away from the seat, which a click
-            // looks at.
-            let mut q = app
-                .world_mut()
-                .query::<(&Pen, &ChildOf, &Transform, Has<Pickable>)>();
-            let mut pens: Vec<(Pen, Entity, Transform, bool)> = q
+            // The first seat's two pawns and its king; the second holds nothing.
+            let mut q = app.world_mut().query::<(&Lamp, &ChildOf, &Transform)>();
+            let mut lit: Vec<(usize, String, Entity, Vec3)> = q
                 .iter(app.world())
-                .map(|(p, of, at, picks)| (*p, of.parent(), *at, picks))
+                .map(|(l, of, at)| (l.nth, l.color.clone(), of.parent(), at.translation))
                 .collect();
-            pens.sort_by_key(|p| p.0.seat);
-            assert_eq!(pens.len(), 2);
-            for (pen, emblem, at, picks) in &pens {
-                assert_eq!(app.world().get::<Emblem>(*emblem).unwrap().seat, pen.seat);
-                assert!(at.translation.x < 0.0 && at.translation.z < 0.0, "{at:?}");
-                assert!(picks);
-            }
-            let laid = in_pens(&mut app);
-            assert!(laid[&2].is_empty());
-            let first = &laid[&1];
-            let kinds: Vec<&str> = first.iter().map(|(k, ..)| k.as_str()).collect();
-            assert_eq!(kinds, ["pawn", "pawn", "king"]);
-            // Each in its own color, facing the seat, within the room, and as large against the
-            // pen as on the board: they fit.
-            let materials = {
+            lit.sort_by_key(|l| l.0);
+            let colors: Vec<&str> = lit.iter().map(|l| l.1.as_str()).collect();
+            assert_eq!(colors, ["blue", "blue", "green"]);
+            let size = {
                 let mut q = app.world_mut().query::<&Kit>();
                 let kit = q.single(app.world()).unwrap();
-                (kit.materials["blue"].id(), kit.materials["green"].id())
+                kit.drawn(&kit.pieces["dais"])
             };
-            assert_eq!(first[0].1, materials.0);
-            assert_eq!(first[2].1, materials.1);
-            for (kind, _, at) in first {
-                let facing = at.rotation * Vec3::NEG_Z;
-                assert!(facing.z > 0.99, "{kind} faces the seat: {facing:?}");
-                assert!(at.translation.x.abs() <= 0.1 && at.translation.z.abs() <= 0.03);
-            }
-            // The emblems and the pen at their models' size: the look says no other.
-            let unit = 1.0;
-            let pawn = |app: &mut App| {
-                let mut q = app.world_mut().query::<&Kit>();
-                q.single(app.world()).unwrap().pieces["pawn"].size
-            };
-            let full = pawn(&mut app) / unit;
-            assert!(
-                (first[0].2.scale.x - full).abs() < 1e-6,
-                "{:?}",
-                first[0].2.scale
-            );
-            // Many more taken since: all smaller together, still within the room and apart.
-            app.world_mut().resource_mut::<WatchStatus>().table = Some(penned(30));
-            app.update();
-            app.update();
-            let laid = in_pens(&mut app);
-            let first = &laid[&1];
-            assert_eq!(first.len(), 31);
-            assert!(first.iter().all(|(_, _, at)| at.scale.x < full - 1e-6));
-            let (_, floor) = {
-                let mut q = app.world_mut().query::<(&Floor, Entity)>();
-                q.iter(app.world())
-                    .find(|(f, _)| f.seat == 1)
-                    .map(|(f, e)| (f.clone(), e))
-                    .unwrap()
-            };
-            assert!(app.world().get::<Children>(floor).is_some());
-            for (i, (_, _, a)) in first.iter().enumerate() {
-                assert!(a.translation.x.abs() <= 0.1 && a.translation.z.abs() <= 0.03);
-                for (_, _, b) in &first[..i] {
-                    assert!(a.translation.xz().distance(b.translation.xz()) > 1e-4);
-                }
+            for (nth, _, node, at) in lit {
+                // On the places of the base's model, which are as much smaller as it is drawn.
+                let on = place(&said, nth);
+                assert!(
+                    (at - Vec3::new(on.x, 0.004, on.y)).length() < 1e-6,
+                    "{at:?}"
+                );
+                let world = app.world();
+                assert_eq!(world.get::<Lamps>(node).unwrap().seat, 1);
+                assert!((world.get::<Transform>(node).unwrap().scale.x - size).abs() < 1e-6);
+                let emblem = world.get::<ChildOf>(node).unwrap().parent();
+                assert_eq!(world.get::<Emblem>(emblem).unwrap().seat, 1);
             }
         }
 
         #[test]
         fn a_pool_is_laid_for_the_seat_the_look_names_and_holds_what_its_detail_says() {
             use crate::pools::{Bed, Pool, Standing};
-            let look = PENS.replace("[captives]", "[pool]").replace(
-                r#"pen = "pen""#,
-                r#"rim = "pen"
+            let look = holding(
+                r#"[pool]
+                detail = "held"
+                rim = "rim"
                 seats = ["green"]
+                at = [0.09, -0.01]
+                room = [0.2, 0.06]
                 level = 0.003
                 deep = 0.001
                 water = [0.22, 0.08]
                 color = [0.0, 0.2, 0.2]
                 light = [0.5, 1.0, 0.9]"#,
             );
-            let look = look.replace("floor = 0.002", "").replace("-0.04", "0.09");
-            let look = Appearance::parse(&look).unwrap();
-            assert!(look.problems().is_empty(), "{:?}", look.problems());
             let mut app = app();
             app.insert_resource(Appearances(vec![look]));
             let empty = {
-                let mut t = penned(0);
+                let mut t = held(0);
                 t.state.state.ext = serde_json::json!({});
                 t
             };
@@ -21110,7 +20726,7 @@ tint = [0.7, 0.6, 0.4]
                 all.sort_by(|a, b| (&a.1, a.0).cmp(&(&b.1, b.0)));
                 all
             };
-            app.world_mut().resource_mut::<WatchStatus>().table = Some(penned(1));
+            app.world_mut().resource_mut::<WatchStatus>().table = Some(held(1));
             app.update();
             app.update();
             let first = standing(&mut app);
@@ -21121,7 +20737,7 @@ tint = [0.7, 0.6, 0.4]
             assert_eq!(kinds, [("king", "green", true), ("pawn", "blue", true)]);
             assert_eq!(pool(&mut app).0.feet.len(), 2);
             // Another comes: those there already are the same ones.
-            app.world_mut().resource_mut::<WatchStatus>().table = Some(penned(2));
+            app.world_mut().resource_mut::<WatchStatus>().table = Some(held(2));
             app.update();
             app.update();
             let more = standing(&mut app);
@@ -21132,53 +20748,12 @@ tint = [0.7, 0.6, 0.4]
                     .all(|(e, ..)| more.iter().any(|(m, ..)| m == e))
             );
             // And all go.
-            let mut gone = penned(0);
+            let mut gone = held(0);
             gone.state.state.ext = serde_json::json!({});
             app.world_mut().resource_mut::<WatchStatus>().table = Some(gone);
             app.update();
             app.update();
             assert!(standing(&mut app).is_empty() && pool(&mut app).0.holds.is_empty());
-        }
-
-        #[test]
-        fn a_pen_looked_at_is_laid_with_what_it_holds_facing_the_player() {
-            use crate::spread::{self, Model, Stage};
-            let mut app = app();
-            app.insert_resource(Appearances(vec![Appearance::parse(PENS).unwrap()]));
-            app.world_mut().resource_mut::<WatchStatus>().table = Some(penned(2));
-            app.update();
-            app.world_mut()
-                .insert_resource(crate::captives::Shown(Some(1)));
-            app.update();
-            let mut q = app.world_mut().query::<&Stage>();
-            let stages: Vec<Stage> = q.iter(app.world()).copied().collect();
-            assert_eq!(stages.len(), 1);
-            assert_eq!(stages[0].count, 1);
-            let mut q = app.world_mut().query_filtered::<Entity, With<Model>>();
-            let model = q.single(app.world()).unwrap();
-            let (mut kinds, mut all) = (Vec::new(), vec![model]);
-            while let Some(e) = all.pop() {
-                let entity = app.world().entity(e);
-                if let Some(kind) = entity.get::<OfKind>() {
-                    kinds.push(kind.0.clone());
-                    assert_eq!(
-                        entity.get::<RenderLayers>(),
-                        Some(&RenderLayers::layer(spread::LAYER))
-                    );
-                    assert!(entity.get::<Pickable>().is_none(), "only shown");
-                }
-                if let Some(more) = entity.get::<Children>() {
-                    all.extend(more.iter());
-                }
-            }
-            kinds.sort();
-            assert_eq!(kinds, ["king", "pawn", "pawn", "pen"]);
-            // Put back: nothing spread.
-            app.world_mut()
-                .insert_resource(crate::captives::Shown(None));
-            app.update();
-            let mut q = app.world_mut().query::<&Stage>();
-            assert_eq!(q.iter(app.world()).count(), 0);
         }
 
         #[test]

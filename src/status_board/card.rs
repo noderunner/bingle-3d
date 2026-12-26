@@ -36,8 +36,8 @@ use bevy::ui_widgets::{
 use bevy::window::PrimaryWindow;
 
 use super::card_sheet::{
-    Art, Block, Body, Card, Cell, Cover, Held, Link, Page, Part, Picture, Pips, Place, Reader,
-    Rule, Ruled, Task, Tile, Writ,
+    Art, Block, Body, Captor, Card, Cell, Cover, Held, Link, Page, Part, Picture, Pips, Place,
+    Reader, Rule, Ruled, Task, Tile, Writ,
 };
 use super::chat_page::{PRESS, press};
 use super::{
@@ -2153,6 +2153,9 @@ fn draw_tile(c: &mut ChildSpawnerCommands, pen: &mut Pen, tile: &Tile, size: Vec
                 ));
             }
         }
+        if !tile.captors.is_empty() {
+            draw_captors(n, pen, &tile.captors, size.x - 2.0 * (TILE_IN + CAPTOR_IN));
+        }
         // Its name, and its pips under it.
         let (type_size, lines) = tile_type(&tile.name, size.x - 2.0 * TILE_NAME);
         n.spawn((
@@ -2222,6 +2225,76 @@ fn draw_tile(c: &mut ChildSpawnerCommands, pen: &mut Pen, tile: &Tile, size: Vec
         }
     });
     clicked(&mut node, tile.to.clone().map(Go::Open), 3.0);
+}
+
+/// How large the emblem of who holds a piece is on its tile, how far in from the portrait's
+/// corner the first is, and how far from one to the next where there is room.
+const CAPTOR: f32 = 23.0;
+const CAPTOR_IN: f32 = 3.0;
+const CAPTOR_STEP: f32 = CAPTOR + 2.0;
+
+/// How far it is from each of `count` emblems in a row to the next, in room this wide: over each
+/// other where they do not fit side by side.
+fn captor_step(count: usize, room: f32) -> f32 {
+    match count {
+        0 | 1 => CAPTOR_STEP,
+        _ => CAPTOR_STEP.min((room - CAPTOR) / (count - 1) as f32),
+    }
+}
+
+/// Along the foot of a piece's portrait, an emblem for each of it that another seat holds: that
+/// seat's, ringed in its paint.
+fn draw_captors(c: &mut ChildSpawnerCommands, pen: &mut Pen, captors: &[Captor], room: f32) {
+    let s = pen.s;
+    let all: Vec<&Captor> = captors
+        .iter()
+        .flat_map(|by| std::iter::repeat_n(by, by.count as usize))
+        .collect();
+    let step = captor_step(all.len(), room);
+    for (i, by) in all.into_iter().enumerate() {
+        let light = made_light_color(by.paint);
+        let image = by.emblem.as_deref().map(&mut *pen.load);
+        c.spawn((
+            Name::new("Captor"),
+            Node {
+                position_type: PositionType::Absolute,
+                left: px((TILE_IN + CAPTOR_IN + step * i as f32) * s),
+                bottom: px((TILE_PLATE + CAPTOR_IN) * s),
+                width: px(CAPTOR * s),
+                height: px(CAPTOR * s),
+                border: UiRect::all(px(1.5 * s)),
+                border_radius: BorderRadius::all(px(CAPTOR / 2.0 * s)),
+                ..default()
+            },
+            BackgroundColor(if image.is_some() {
+                Color::srgb(0.05, 0.048, 0.06)
+            } else {
+                by.paint
+            }),
+            BorderColor::all(light),
+            BoxShadow::new(
+                Color::srgba(0.0, 0.0, 0.0, 0.8),
+                px(0),
+                px(1.0 * s),
+                px(0),
+                px(2.0 * s),
+            ),
+            Pickable::IGNORE,
+        ))
+        .with_children(|ring| {
+            if let Some(image) = image {
+                ring.spawn((
+                    Node {
+                        width: percent(100),
+                        height: percent(100),
+                        ..default()
+                    },
+                    ImageNode::new(image),
+                    Pickable::IGNORE,
+                ));
+            }
+        });
+    }
 }
 
 /// The type a tile's name is lettered in, in room this wide, and its lines: one while it can be
@@ -2948,6 +3021,7 @@ fn page_head(c: &mut ChildSpawnerCommands, pen: &mut Pen, page: &Page) {
                     cost: None,
                     strength: None,
                     pips: page.pips,
+                    captors: page.captors.clone(),
                 };
                 large_portrait(row, pen, &tile);
             }
@@ -3562,6 +3636,21 @@ mod tests {
 
     /// The card and its leaf stand side by side left of the board, above the panels along the
     /// bottom, in every window from 1280×720 up; in a narrower one the leaf lies over the card.
+    #[test]
+    fn captors_stand_side_by_side_until_the_portrait_is_full_then_over_one_another() {
+        assert_eq!(captor_step(1, 60.0), CAPTOR_STEP);
+        assert_eq!(captor_step(2, 60.0), CAPTOR_STEP, "two fit side by side");
+        for count in 3..=12 {
+            let step = captor_step(count, 60.0);
+            assert!(step < CAPTOR_STEP && step > 0.0);
+            let last = step * (count - 1) as f32 + CAPTOR;
+            assert!(
+                (last - 60.0).abs() < 1e-3,
+                "{count} end where the portrait does: {last}"
+            );
+        }
+    }
+
     #[test]
     fn a_step_back_is_to_the_page_before_then_to_the_card_then_to_the_board() {
         let mut cards = SeatCards::default();
