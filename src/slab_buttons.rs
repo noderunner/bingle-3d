@@ -50,7 +50,7 @@ use crate::hand::BoardEdge;
 use crate::highlight::{Lit, Outline};
 use crate::inscriptions::{Inscription, Inscriptions, WordsMaterial};
 use crate::net::{Net, WatchStatus};
-use crate::ray_pointer::Pulse;
+use crate::ray_pointer::{OfInterface, Pulse};
 use crate::sounds::Cue;
 use crate::table_size::{Fitted, TableSize};
 use crate::track::{Space, Track};
@@ -1027,6 +1027,7 @@ fn spawn_row(
     let node = commands
         .spawn((
             Name::new("The action buttons"),
+            OfInterface,
             Row {
                 long,
                 deep: SIDE * scale,

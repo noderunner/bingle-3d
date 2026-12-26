@@ -104,6 +104,9 @@ Options:
                      it, before the window's camera, for the mouse, to look at it
   --vr-hand          move figures with the hand a headset's controllers are then, in the
                      window: it is where the mouse points, and the left button is its grip
+  --vr-pull          the same hand held before the window's camera, to have figures from
+                     afar with: it points where the mouse does, the left button is its
+                     grip, and the mouse drawn down fast yanks
   --fullscreen       cover the screen, for this run (the default, unless
                      config.toml's fullscreen says; a run limited by --frames or
                      --screenshot is in a window unless this says)
@@ -219,7 +222,9 @@ pub struct Options {
     pub vr_mirror: bool,
     /// What the headset's picture gives up for speed (`vr_trades.rs`).
     pub vr_trade: Option<crate::vr_trades::Trades>,
+    /// `--vr-hand`, `--vr-pull`: a headset's hand in the window (`grasp.rs`).
     pub vr_hand: bool,
+    pub vr_pull: bool,
     /// `--fullscreen` (true) or `--windowed` (false), in place of the config's.
     pub fullscreen: Option<bool>,
     /// `--legal-moves`: the positions a click would be taken on start lit.
@@ -368,6 +373,7 @@ impl Options {
                     opts.vr_trade = Some(crate::vr_trades::parse(&list)?);
                 }
                 "--vr-hand" => opts.vr_hand = true,
+                "--vr-pull" => opts.vr_pull = true,
                 "--fullscreen" | "--windowed" if opts.fullscreen.is_some() => {
                     return Err("only one of --fullscreen and --windowed, once".into());
                 }
@@ -755,6 +761,7 @@ mod tests {
         assert!(parse(&["--vr-window"]).unwrap().vr_window && !parse(&[]).unwrap().vr_window);
         assert!(parse(&["--vr-mirror"]).unwrap().vr_mirror && !parse(&[]).unwrap().vr_mirror);
         assert!(parse(&["--vr-hand"]).unwrap().vr_hand && !parse(&[]).unwrap().vr_hand);
+        assert!(parse(&["--vr-pull"]).unwrap().vr_pull && !parse(&[]).unwrap().vr_pull);
         assert!(parse(&["--no-bloom"]).unwrap().no_bloom);
         assert!(!parse(&[]).unwrap().no_bloom);
         assert!(parse(&["--no-dof"]).unwrap().no_dof);

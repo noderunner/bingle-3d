@@ -4253,6 +4253,7 @@ Steps:
    pointers (`src/ray_pointer.rs`), so its trigger on a cell or a piece is the click the mouse
    makes, through `play.rs` unchanged. A face button plays the move and another goes back.
    The sticks move the player about: ahead and back and sideways, a turn, up and down.
+   The ray is no longer drawn (2026-12-26; step 10 says why).
 3. **A menu in the headset** (built; it works in the maintainer's headset): the left hand's
    menu button opens a panel in front of the player (`src/vr_panels.rs`), Bevy UI drawn into
    an image by a camera of its own and pressed with the same beam (`src/world_panel.rs`,
@@ -4383,6 +4384,21 @@ Steps:
    comes out of its first finger, which is held out along it while there is nothing to take hold of. Coming to a
    figure, the finger bends in with the others and the beam goes; so it does as a fist, and in the hand that has
    the slate. The hand has no seat's paint where the player has no seat.
+   **No straight beam, and figures pulled over from afar** (2026-12-26, asked for by the maintainer, after the
+   gloves of Half-Life: Alyx; not yet tried in a headset): a laser out of a fingertip was the one thing about the
+   hands that was a tool's and not a hand's. What is pointed at says so itself. A button, a tab or a handle is lit
+   as it was, and nothing is drawn to it. A figure that may be taken glows, and a strand of light in the player's
+   paint is bent over the table to it from the fingertip (`src/grasp/strand.rs`), beads running along it to the
+   hand, the way the figure will come. The grip closed takes hold of it there, and the hand drawn back fast, or
+   the wrist flicked up, has it fly over along that line and into the hand (`src/grasp/yank.rs`), where it is
+   carried as one picked up is, and to the rest of the client is the same drag. **Nothing has happened until the
+   yank**: the grip opened before it lets go of nothing, so tapping it twice still looks closer at a map, and
+   both grips are still the map's. Only the grip does it, since the trigger from afar is the click it always
+   was. A figure is small from there and a hand shakes, so the one nearest the ray is meant, within two degrees,
+   and stays so until another clearly is. **A bead of light is left** (`ray_pointer::bead`), only where the ray
+   meets something of the table that says nothing by itself, an empty space or a bowl: without it there is no
+   telling which of them the trigger would click. How far and how fast a yank is was reckoned at a desk, and is
+   to be tuned in a headset. `--vr-pull` has such a hand in the window, for the mouse.
 11. Sitting at the seat played; comfort and settings; the window showing what the headset sees. The last is
    there (2026-12-26, asked for by the maintainer, to show the game to others and to record it; not yet tried in
    a headset): the first eye's finished picture is copied to one of the client's own and shown over the window

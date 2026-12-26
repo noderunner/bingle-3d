@@ -1815,7 +1815,11 @@ A game's own rules and its players' words keep their terms.
   `src/ray_pointer.rs`: a pointer that is a ray in the world, as one of Bevy's pointers: its
   own ray cast against what is `Pickable`, its trigger the primary button, so clicks reach
   `play.rs` as the mouse's do, and points at a `Panel`, a UI drawn into an image and hung in
-  the world (compiled and tested without the feature). `src/world_panel.rs` hangs one: a
+  the world (compiled and tested without the feature). **The ray is not drawn** (plan, VR step 10): it says what
+  it `Meets`, and what is of the interface (a panel, a handle, anything under an `OfInterface`: **a new thing to
+  press that lies in the world as the table's do needs that**) lights up by itself. Only where it meets something
+  else of the table is there a `bead`, and not where a figure has a strand to it (`shown_otherwise`). "The beam",
+  here and in the code, is that ray. `src/world_panel.rs` hangs one: a
   camera drawing UI into an image, and the quad showing it. `src/vr_panels.rs`: the headset's
   menu, opened by `vr.rs` in front of the player; the game's panel, given to a panel beside
   the table while a session runs (`InHeadset`), with a bar over its top edge that carries it
@@ -1886,6 +1890,16 @@ A game's own rules and its players' words keep their terms.
   at once. One in the hand to be moved holds the moment `rig::HELD`. `palm`, `stretched`, `nearest`, `beside`,
   `large_near`, `grown`, `comes_near`, `looks_free`, `Hold`
   and all of `skeleton.rs` have no Bevy systems in them. `--vr-hand` has one in the window, the mouse's.
+  **A figure pointed at from afar is yanked over**: `far` is the one a pointing hand is on (`yank::pointed_at`:
+  the nearest to the ray by the angle, and it stays that one until another is clearly nearer), lit as one a hand
+  is near; the grip closed (`squeezed`, never the trigger, which is a click there) makes a `Pull` of it, and
+  **nothing is asked of the turn until the `Yank`**, which is measured in the hand's own `Transform`, in the room
+  the player is tracked in, so that walking about with a stick is none. Then it is picked up as one beside the
+  hand is, with a `Flight` in its `InHand`: drawn on its way, over nothing it could be put on (`Aims::Nothing`),
+  and in the hand like any other once that is over. `grasp/strand.rs` draws the hand's `Line` (`strand.wesl`, a
+  band bent and turned to each eye in the vertex shader) along the `Bend` the figure then flies by. `yank.rs` has
+  no Bevy systems in it. `--vr-pull` has a hand in the window that points from afar, and a trigger's hold of a
+  figure beside a hand is as it was.
   `src/moved_slate.rs`: what a hand has moved, on a slate of stone past the board's far edge, for as long as
   the moves are being made (`tell`): a line for all of one kind that went the same way, **never two** (`Laid`),
   with their portrait as the codex's card has it (`card_sheet::Reader::piece_tile`, `card::draw_piece`), and

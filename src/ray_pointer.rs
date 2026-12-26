@@ -22,6 +22,12 @@
 //! A pointer that is a hand among the figures of a board (`grasp.rs`) says what its ray is for
 //! meanwhile ([`Aims`]): past the board, for the panels and the buttons, or straight down from
 //! what it holds. Pointing, it has the ray come out of its first finger ([`RayPointer::comes_from`]).
+//!
+//! **The ray is not drawn.** What of the interface it is on lights up by itself ([`Meets::Interface`]: a panel's
+//! buttons, a handle, and what is laid under an [`OfInterface`]), and a figure to be had from afar has a line of
+//! its own (`grasp/strand.rs`). Only where it meets something else on the table is there a small bead of light
+//! ([`bead`]), so that the player sees which space or which bowl a trigger would click. "The beam", wherever the
+//! client speaks of one, is this ray.
 
 use bevy::asset::uuid::Uuid;
 use bevy::camera::{ImageRenderTarget, NormalizedRenderTarget};
@@ -64,7 +70,7 @@ impl Plugin for RayPointerPlugin {
                 )
                     .in_set(PickingSystems::Hover),
             )
-            .add_systems(Update, draw_beams);
+            .add_systems(Update, draw_beads);
     }
 }
 
@@ -83,9 +89,8 @@ pub struct Pulse {
 const PRESS_AT: f32 = 0.6;
 const RELEASE_AT: f32 = 0.35;
 
-/// How long the beam is drawn when it points at nothing, in metres, and how thick.
-const BEAM_AT_REST: f32 = 0.35;
-const BEAM_WIDTH: f32 = 0.0025;
+/// How large the bead is where a ray meets the table, from its middle, in the player's own metres.
+const BEAD: f32 = 0.0028;
 
 /// What a pointer's ray is for.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -93,22 +98,32 @@ pub enum Aims {
     /// Everything that may be pointed at along its −z.
     #[default]
     Ahead,
-    /// All of that but a board's spaces and what stands on them: the hand itself is at those. Its
-    /// beam is seen only where it meets something.
+    /// All of that but a board's spaces and what stands on them: the hand itself is at those.
     PastBoard,
     /// Nothing.
     Nothing,
-    /// Only the board's space straight under this place, with no beam.
+    /// Only the board's space straight under this place.
     Under(Vec3),
 }
 
-/// Where a pointer's ray comes from, in the pointer's own space, and how far along it the beam is first seen:
-/// what is that near is met all the same, as a panel is that the finger it comes out of has gone through.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
-struct Origin {
-    at: Vec3,
-    seen: f32,
+/// What the first thing along a pointer's ray is.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Meets {
+    #[default]
+    Nothing,
+    /// A space of a board, or what stands on one.
+    Board,
+    /// Anything else of the table: a bowl, a supply, a card.
+    Table,
+    /// Something that lights up by itself where it may be pressed: a panel, a handle, a button of the HUD's or
+    /// of stone.
+    Interface,
 }
+
+/// What is under this is of the interface, though it lies in the world as a thing of the table does: buttons of
+/// stone, a slate.
+#[derive(Component, Debug, Clone, Copy, Default)]
+pub struct OfInterface;
 
 /// On an entity with a place in the world: it points along its −z.
 #[derive(Component, Debug, Default)]
@@ -118,13 +133,16 @@ pub struct RayPointer {
     pub tracked: bool,
     /// What it is for now.
     pub aims: Aims,
-    /// Where its ray comes from.
-    from: Origin,
+    /// Where its ray comes from, in its own space.
+    from: Vec3,
     /// Whether its trigger is down, and whether Bevy's picking has been told so.
     pressed: bool,
     told: bool,
-    /// How far along the ray the nearest thing it could pick is.
+    /// How far along the ray the nearest thing it could pick is, and what that is.
     pub hit: Option<f32>,
+    meets: Meets,
+    /// Whether something else shows what it is on, and there is no bead.
+    pub shown_otherwise: bool,
     /// Where on a panel's image it points, if a panel is the nearest thing.
     on_panel: Option<Location>,
     /// The grip it points at, if one is the nearest thing, and the one it holds.
@@ -231,16 +249,24 @@ impl RayPointer {
 
     /// Its ray, with the pointer at `place`: whoever has to know where it points asks this.
     pub fn ray(&self, place: &GlobalTransform) -> Ray3d {
-        Ray3d::new(place.transform_point(self.from.at), place.forward())
+        Ray3d::new(place.transform_point(self.from), place.forward())
     }
 
     /// Its ray comes out of `tip`, a place in the world, and starts `before` that, in the pointer's own metres.
     pub fn comes_from(&mut self, tip: Vec3, before: f32, place: &Transform) {
         let tip = place.compute_affine().inverse().transform_point3(tip);
-        self.from = Origin {
-            at: tip + Vec3::Z * before,
-            seen: before,
-        };
+        self.from = tip + Vec3::Z * before;
+    }
+
+    /// What its ray meets first.
+    pub fn meets(&self) -> Meets {
+        self.meets
+    }
+
+    /// Meeting this, so far off, as `cast` would have it.
+    #[cfg(test)]
+    pub fn meets_for_test(&mut self, meets: Meets, hit: Option<f32>) {
+        (self.meets, self.hit) = (meets, hit);
     }
 
     /// Whether its trigger is down.
@@ -426,17 +452,27 @@ fn cast(
     )>,
     targets: Query<(Entity, &Target, &GlobalTransform, &InheritedVisibility)>,
     pickables: Query<&Pickable>,
-    (spots, parents): (Query<(), With<Spot>>, Query<&ChildOf>),
+    kinds: Query<(Has<Spot>, Has<OfInterface>)>,
+    parents: Query<&ChildOf>,
     mut ray_cast: MeshRayCast,
     mut hits: MessageWriter<PointerHits>,
 ) {
     // The table is there before the player sees it.
     let unseen = room.is_some_and(|r| r.covers);
     let visibility = settings.map_or(RayCastVisibility::VisibleInView, |s| s.ray_cast_visibility);
+    let any_up = |e: Entity, is: fn((bool, bool)) -> bool| {
+        let is = |e: Entity| kinds.get(e).is_ok_and(is);
+        is(e) || parents.iter_ancestors(e).any(is)
+    };
     // A space of a board, or a part of something standing on one.
-    let on_board =
-        |e: Entity| spots.contains(e) || parents.iter_ancestors(e).any(|a| spots.contains(a));
+    let on_board = |e: Entity| any_up(e, |(spot, _)| spot);
+    let of_interface = |e: Entity| any_up(e, |(_, interface)| interface);
     for (entity, id, place, mut pointer) in &mut pointers {
+        if pointer.meets != Meets::Nothing
+            && (!pointer.tracked || matches!(pointer.aims, Aims::Nothing | Aims::Under(_)))
+        {
+            pointer.meets = Meets::Nothing;
+        }
         if !pointer.tracked {
             if pointer.hit.is_some() || pointer.on_panel.is_some() || pointer.on_grip.is_some() {
                 pointer.hit = None;
@@ -488,6 +524,9 @@ fn cast(
             if pointer.on_grip != grip {
                 pointer.on_grip = grip;
             }
+            if pointer.meets != Meets::Interface {
+                pointer.meets = Meets::Interface;
+            }
             if let Some(target) = target {
                 let point = ray.get_point(distance);
                 let hit = HitData::new(entity, distance, Some(point), Some(-*ray.direction));
@@ -532,7 +571,13 @@ fn cast(
                 )
             })
             .collect();
-        let nearest = picks.iter().map(|(_, hit)| hit.depth).reduce(f32::min);
+        let first = picks.iter().min_by(|a, b| a.1.depth.total_cmp(&b.1.depth));
+        let nearest = first.map(|(_, hit)| hit.depth);
+        let meets = first.map_or(Meets::Nothing, |(e, _)| match *e {
+            e if on_board(e) => Meets::Board,
+            e if of_interface(e) => Meets::Interface,
+            _ => Meets::Table,
+        });
         // A panel in front hides what is behind it.
         let (nearest, on_panel) = match panel {
             Some((distance, location)) if nearest.is_none_or(|n| distance < n) => {
@@ -554,6 +599,13 @@ fn cast(
             }
             _ => (nearest, on_panel, None),
         };
+        let meets = match on_panel.is_some() || on_grip.is_some() {
+            true => Meets::Interface,
+            false => meets,
+        };
+        if pointer.meets != meets {
+            pointer.meets = meets;
+        }
         if pointer.on_grip != on_grip {
             pointer.on_grip = on_grip;
         }
@@ -603,15 +655,15 @@ fn on_top(
     grips.chain(targets).min_by(|a, b| a.0.total_cmp(&b.0))
 }
 
-/// The line drawn along a pointer's ray, as its child.
+/// The light where a pointer's ray meets the table, as the pointer's child.
 #[derive(Component)]
-pub struct Beam;
+pub struct Bead;
 
-/// A beam to give a pointer as a child: thin, unlit, and no part of the light.
-pub fn beam(meshes: &mut Assets<Mesh>, materials: &mut Assets<StandardMaterial>) -> impl Bundle {
+/// A bead to give a pointer as a child: small, unlit, and no part of the light.
+pub fn bead(meshes: &mut Assets<Mesh>, materials: &mut Assets<StandardMaterial>) -> impl Bundle {
     (
-        Beam,
-        Mesh3d(meshes.add(Cuboid::new(BEAM_WIDTH, BEAM_WIDTH, 1.0))),
+        Bead,
+        Mesh3d(meshes.add(Sphere::new(BEAD))),
         MeshMaterial3d(materials.add(StandardMaterial {
             base_color: Color::srgb(0.92, 0.96, 1.0),
             unlit: true,
@@ -619,35 +671,36 @@ pub fn beam(meshes: &mut Assets<Mesh>, materials: &mut Assets<StandardMaterial>)
         })),
         NotShadowCaster,
         NotShadowReceiver,
-        crate::front_room::in_both(),
+        Pickable::IGNORE,
         Visibility::Hidden,
     )
 }
 
-/// A beam's place and length: from where the pointer's is first seen, drawn at `scale`, to what it points at, so
-/// far off in the world.
-fn beam_transform(hit: Option<f32>, scale: f32, from: Origin) -> Transform {
-    let length = hit.map_or(BEAM_AT_REST, |far| far / scale - from.seen);
-    let length = length.max(0.001);
-    Transform::from_translation(from.at + Vec3::NEG_Z * (from.seen + length / 2.0))
-        .with_scale(Vec3::new(1.0, 1.0, length))
+/// Where a pointer's bead is, in its own space, which is drawn at `scale`; nowhere for one that meets nothing
+/// of the table, or whose place is shown otherwise.
+fn bead_at(pointer: &RayPointer, scale: f32) -> Option<Vec3> {
+    let on_table = matches!(pointer.meets, Meets::Board | Meets::Table);
+    let far = pointer
+        .hit
+        .filter(|_| pointer.tracked && on_table && !pointer.shown_otherwise)?;
+    Some(pointer.from + Vec3::NEG_Z * (far / scale))
 }
 
-fn draw_beams(
+fn draw_beads(
     pointers: Query<(&RayPointer, &GlobalTransform, &Children), Changed<RayPointer>>,
-    mut beams: Query<(&mut Transform, &mut Visibility), With<Beam>>,
+    mut beads: Query<(&mut Transform, &mut Visibility), With<Bead>>,
 ) {
     for (pointer, at, children) in &pointers {
-        let scale = at.scale().x.max(1e-6);
+        let place = bead_at(pointer, at.scale().x.max(1e-6));
         for child in children.iter() {
-            if let Ok((mut transform, mut visibility)) = beams.get_mut(child) {
-                *transform = beam_transform(pointer.hit, scale, pointer.from);
-                let shown = pointer.aims == Aims::Ahead || pointer.hit.is_some();
-                *visibility = if pointer.tracked && shown {
-                    Visibility::Inherited
-                } else {
-                    Visibility::Hidden
-                };
+            if let Ok((mut transform, mut visibility)) = beads.get_mut(child) {
+                if let Some(place) = place {
+                    transform.translation = place;
+                }
+                visibility.set_if_neq(match place {
+                    Some(_) => Visibility::Inherited,
+                    None => Visibility::Hidden,
+                });
             }
         }
     }
@@ -1043,23 +1096,51 @@ mod tests {
     }
 
     #[test]
-    fn the_beam_reaches_what_is_pointed_at() {
-        let at_rest = beam_transform(None, 1.0, default());
-        assert_eq!(at_rest.scale.z, BEAM_AT_REST);
-        let to = beam_transform(Some(0.8), 1.0, default());
-        assert_eq!(to.scale.z, 0.8);
-        assert_eq!(to.translation.z, -0.4);
-        // From a hand in a room drawn half as large, it is as long in the world.
-        assert_eq!(beam_transform(Some(0.8), 0.5, default()).scale.z * 0.5, 0.8);
-        // One that comes out of a fingertip starts there, and ends where it did.
-        let from = Origin {
-            at: Vec3::new(0.02, 0.01, 0.0),
-            seen: 0.06,
+    fn a_bead_lies_where_a_ray_meets_the_table_and_nowhere_on_the_interface() {
+        let mut p = RayPointer {
+            tracked: true,
+            ..default()
         };
-        let to = beam_transform(Some(0.8), 1.0, from);
-        let end = |z: f32| to.transform_point(Vec3::Z * z);
-        assert!(end(0.5).distance(Vec3::new(0.02, 0.01, -0.06)) < 1e-6);
-        assert!(end(-0.5).distance(Vec3::new(0.02, 0.01, -0.8)) < 1e-6);
+        assert_eq!(bead_at(&p, 1.0), None, "it meets nothing");
+        for on in [Meets::Board, Meets::Table] {
+            p.meets_for_test(on, Some(0.8));
+            assert_eq!(bead_at(&p, 1.0), Some(Vec3::NEG_Z * 0.8));
+        }
+        // From a hand in a room drawn half as large, it is as far off in the world.
+        assert_eq!(bead_at(&p, 0.5), Some(Vec3::NEG_Z * 1.6));
+        // A ray that comes out of a fingertip meets it on its own way.
+        p.comes_from(Vec3::new(0.02, 0.01, 0.0), 0.06, &Transform::IDENTITY);
+        let at = bead_at(&p, 1.0).unwrap();
+        assert!(at.distance(Vec3::new(0.02, 0.01, -0.74)) < 1e-6, "{at}");
+        p.shown_otherwise = true;
+        assert_eq!(bead_at(&p, 1.0), None);
+        p.shown_otherwise = false;
+        p.meets_for_test(Meets::Interface, Some(0.8));
+        assert_eq!(bead_at(&p, 1.0), None, "a button lights up by itself");
+    }
+
+    #[test]
+    fn what_a_ray_meets_is_told_apart() {
+        let (mut app, square, hand) = app();
+        let meets = |app: &mut App| {
+            settle(app);
+            pointer(app, hand).meets()
+        };
+        assert_eq!(meets(&mut app), Meets::Nothing, "not tracked");
+        pointer(&mut app, hand).tracked = true;
+        assert_eq!(meets(&mut app), Meets::Table);
+        app.world_mut().entity_mut(square).insert(Spot("a1".into()));
+        assert_eq!(meets(&mut app), Meets::Board);
+        // What hangs from something of the interface is that.
+        let slate = app.world_mut().spawn((OfInterface, Transform::default()));
+        let slate = slate.id();
+        app.world_mut()
+            .entity_mut(square)
+            .remove::<Spot>()
+            .insert(ChildOf(slate));
+        assert_eq!(meets(&mut app), Meets::Interface);
+        pointer(&mut app, hand).aims = Aims::Nothing;
+        assert_eq!(meets(&mut app), Meets::Nothing);
     }
 
     /// A button a beam is on is lit as one under the mouse is, and the mouse is told of nothing.

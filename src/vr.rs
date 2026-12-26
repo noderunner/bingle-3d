@@ -565,7 +565,7 @@ mod headset {
                 SlabButtonsPlugin { preview: false },
                 HandSlatePlugin { preview: false },
                 TableSizePlugin,
-                GraspPlugin { preview: false },
+                GraspPlugin { preview: None },
                 GripTapsPlugin,
                 EyeShadowsPlugin,
             ))
@@ -778,7 +778,7 @@ mod headset {
                     commands
                         .spawn((space, Hand(number), pointer))
                         .insert((GraspHand::new(side), Grip::default()))
-                        .with_child(ray_pointer::beam(&mut meshes, &mut materials));
+                        .with_child(ray_pointer::bead(&mut meshes, &mut materials));
                     info!("headset: a pointer for {}", HANDS[number]);
                 }
                 Err(e) => warn!("headset: no pointer for {}: {e}", HANDS[number]),
@@ -904,6 +904,7 @@ mod headset {
             let trigger = pointer.is_down() && pointer.holding().is_none();
             let closed = is_down(&actions.grip, &session, actions.hands[hand.0]);
             grasp.closed = closed || trigger;
+            grasp.squeezed = closed;
             // The slate is in the left one, unless it was let go of.
             grasp.full = hand.0 == 0
                 && slate.0.as_ref().is_some_and(|s| s.open)
@@ -1020,8 +1021,9 @@ mod headset {
             return;
         };
         let down = is_down(&actions.hud, &session, openxr::Path::NULL);
-        // Nor has a grip that took hold of a figure anything to do with the HUD.
-        let taken = grips_closed(&actions, &session) || hands.iter().any(|(_, h, _)| h.holds());
+        // Nor has a grip that took hold of a figure anything to do with the HUD, beside the hand or from afar.
+        let has = |hand: &GraspHand| hand.holds() || hand.has_hold_from_afar();
+        let taken = grips_closed(&actions, &session) || hands.iter().any(|(_, h, _)| has(h));
         let left = hands.iter().find(|(hand, ..)| hand.0 == 0);
         let tapped = left.map_or_else(Default::default, |(.., grip)| grip.tapped);
         if !press.step(down, taken, tapped) {

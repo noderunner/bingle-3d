@@ -212,9 +212,9 @@ pub const GROUPS: &[Group] = &[
 pub const CONTROLLERS: Group = Group {
     name: "Controllers",
     bindings: &[
-        line("Trigger", "Click what the beam points at"),
+        line("Trigger", "Click what the hand points at"),
         line(
-            "Trigger held, the beam on a globe over the board",
+            "Trigger held, pointing at a globe over the board",
             "Turn it with the hand",
         ),
         line(
@@ -224,6 +224,10 @@ pub const CONTROLLERS: Group = Group {
         line(
             "Grip held, a hand on any figure while nothing is asked",
             "Pick it up to look at it; let go, and it is back where it stood",
+        ),
+        line(
+            "Grip held, pointing at a figure from afar; then the hand yanked back or up",
+            "Have it fly into the hand",
         ),
         line("A or X (the lower face button)", "Play the move built"),
         line(
@@ -237,7 +241,7 @@ pub const CONTROLLERS: Group = Group {
         line("Left stick", "Walk ahead or back, slide sideways"),
         line(
             "Right stick",
-            "Turn, rise or sink; with the beam on a panel, scroll it",
+            "Turn, rise or sink; pointing at a panel, scroll it",
         ),
         line("Left stick, pressed", "Sit at the table again"),
         line("Right stick pressed, or the right Menu button", "This menu"),
