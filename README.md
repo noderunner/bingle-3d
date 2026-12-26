@@ -458,9 +458,9 @@ does, and the upper one (B or Y) goes back: in the move, or, while you look at t
 in what you are reading there. The left stick walks you ahead or back and slides you
 sideways, and pressing it sits you at the table again; the right stick turns you and lifts or
 lowers you, and pressing it opens the escape menu (main menu, logout, quit) in front of you.
-On a game played on a map, hold both grips to take hold of it: pull your hands apart to zoom in and
-put them together to zoom out, within the board, and move one hand, the other kept still, to move the
-map. Tap either grip twice to zoom in on the area you point at (or have your hand over), and once more on
+On a game played on a map, hold both grips, with the slate below in neither hand, to take hold of it: pull your
+hands apart to zoom in and put them together to zoom out, within the board, and move one hand, the other kept
+still, to move the map. Tap either grip twice to zoom in on the area you point at (or have your hand over), and once more on
 the same area to have the whole map back.
 The left controller's menu button (the Steam Frame's *View* button) opens a menu in front of
 you: play the move, go back, sit again, show the legal moves or the coordinates,
@@ -509,16 +509,16 @@ it away: the round, the phase and the scores, the seats, the chat and the histor
 other hand to turn its tabs, open a seat's card and read on in the book of the rules; the right stick
 scrolls, and B goes back a page, to the card, and to the board. Left and right on the Frame's D-pad turn the
 tabs too. A section over the board says what you are
-asked now ("Choose an action."), and on another player's turn whose it is. To make the slate larger or
-smaller, point at the round grip on its upper right corner, hold the trigger and move your hand away from
-the slate's lower left corner or towards it; it stays that size the next time (`vr_slate_size` in
-`config.toml`). To have both hands free, pull the trigger on the anchor on its upper left corner: the slate
-stays in the air just where it is, and another pull has it in your hand again. Put away and brought up again,
-it is where you left it, or in your hand if that is behind you or far off. What you can click on it lights up
-as you point at it, and you feel it. `--vr-slate` holds it up in the window, for the mouse.
+asked now ("Choose an action."), and on another player's turn whose it is. To have both hands free, press the
+grip of the hand that has the slate: it stays in the air just where it is. To take it again, bring either hand
+near any of its edges and press that hand's grip. Put away and brought up again, it is where you left it, or in
+your left hand if that is behind you or out of reach. To make the slate larger or smaller, bring a hand very
+near any of its corners: the hand is drawn onto the corner, and you feel it. Hold the grip and move the hand out
+or in; the slate stays that size the next time (`vr_slate_size` in `config.toml`). What you can click on it
+lights up as you point at it, and you feel it. `--vr-slate` holds it up in the window, for the mouse.
 
-Where the board stands on a pedestal with seats round it, you can make the table larger or smaller. Point at
-the round grip on the slab's corner at your right hand, hold the trigger and move your hand away from the
+Where the board stands on a pedestal with seats round it, you can make the table larger or smaller. Bring either
+hand very near any corner of the slab, until it is drawn onto it, hold the grip and move your hand away from the
 middle of the table or towards it. The slab, the board and all that lies on it grow with it, up to as much
 as the room holds with everybody round the table; the seats and those who sit in them keep their size and
 move out with its edge. The action buttons on the slab keep their size too, within your reach, and so does the

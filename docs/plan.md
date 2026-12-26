@@ -4331,12 +4331,16 @@ Steps:
    slate's face, with a seat's card and the book's pages over the board. `--vr-slate` holds it before
    the window's camera. Not tried in a headset yet: how it sits in the hand (`held`) is reckoned.
    Over the board, in the same stone, a section says what the player is asked now, as the window's
-   plaque does (`src/hand_slate/prompt.rs`), and a grip on the slate's upper right corner, held with
-   the other hand's beam, makes it from half to twice as large, growing out of the hand that holds it
-   (`src/hand_slate/grip.rs`); the size is kept. An anchor on the corner beside it lets go of the slate and
-   takes it again (`src/hand_slate/anchor.rs`, 2026-12-25): let go of, it stays in the world where it is, since
-   whoever puts it down puts it beside the table. It is in the hand again when it is brought up where the player
-   would not see it, or its button would seem to do nothing. What a beam may click on the slate is lit, by a
+   plaque does (`src/hand_slate/prompt.rs`), and any of its corners, drawn out or in with either hand,
+   makes it from half to twice as large, growing out of the hand that holds it
+   (`src/hand_slate/size.rs`); the size is kept. The grip of the hand that has it lets go of the slate, and
+   either hand's closed near an edge takes it again (`src/hand_slate/held.rs`, 2026-12-26, in place of an anchor
+   and a grip drawn on its corners): **a hand reaches for the thing itself, so nothing is drawn to be pointed
+   at**, and it is drawn onto a corner it comes very near, which says that it may be taken
+   (`src/grasp/handhold.rs`). An edge does so from hardly further off, though the grip takes one from 10 cm: a
+   hand drawn there from so far could not point at what is by the edge. Let go of, the slate stays in the world
+   where it is, since whoever puts it down puts it beside the table. It is in the hand again when it is brought
+   up where the player would not see it, or its button would seem to do nothing. What a beam may click on the slate is lit, by a
    shader of ours in the scene just over its face, and felt (`src/hand_slate/touch.rs`), as the buttons on the
    board are: it is told by the parts every button of the interface has, so the pages know nothing of it.
    What is on the slate stands out of it (`src/hand_slate/relief.rs`, 2026-12-26): a picture on a flat face
@@ -4929,8 +4933,8 @@ Proposed 2026-12-20, for the maintainer to settle (issue #132, and a build after
     (`highest`): over the pieces beside it, which is enough between neighbors, it would go through whatever
     stands in the middle.
 46. **A table is made larger in a headset by drawing the player's room smaller** (`table_size.rs`, 2026-12-26).
-    A player may draw the table out by a grip on its corner, up to as much as the place holds with the seats
-    round it. Scaling the board itself would have reached everything that lies on one: its pieces' heights,
+    A player may draw the table out by any of its corners, with either hand, up to as much as the place
+    holds with the seats round it. Scaling the board itself would have reached everything that lies on one: its pieces' heights,
     the lamps, fog and shaders of a scene, which are in the table's metres (decision 42), the hand's reach and
     the zoomed map, whose root has a scale of its own (decision 39). The board stays as it is, and the
     headset's tracking space is scaled instead, with the place and its seats, which was drawn smaller about a

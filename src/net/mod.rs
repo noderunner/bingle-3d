@@ -428,7 +428,7 @@ pub enum Request {
         reach: crate::vr_hud::HudReach,
     },
     /// How large the slate in a headset player's left hand is, against its own size
-    /// (`hand_slate/grip.rs`), kept in the config.
+    /// (`hand_slate/size.rs`), kept in the config.
     RememberSlateSize(f32),
     /// How large a headset player has made the table (`table_size.rs`), kept in the config.
     RememberTableSize(f32),

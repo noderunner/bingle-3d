@@ -11,21 +11,10 @@ board (`src/slab_buttons.rs`), and a tablet to write on.
   (`src/stone_slate.rs`), 40 mm each way, which the client draws as wide and as deep as it wants
   by moving its quarters apart. Its parts are the button's: `body`, its field's floor 1.1 mm up,
   and `trim`.
-- `models/slate_grip.glb`: the grip on the corner of the slate in a headset player's left hand,
-  which sizes it (`src/hand_slate/grip.rs`), 30 mm across, lying on its origin. Its parts: `body`,
-  the boss, and `trim`, the rim and the arrow with two heads, along the way it is pulled.
-- `models/slate_hold.glb`: the anchor on the corner beside it, which lets go of the slate and takes
-  it in the hand again (`src/hand_slate/anchor.rs`), as large and made as the grip is. Its parts:
-  `body`, the boss; `trim`, the rim; and its two signs, of which the client shows one: `held`, a
-  fist about a bar, and `free`, an open hand.
 - `models/wheel_button.glb`: the button a wheel lies in on a slate in the air
   (`src/wheel_slate.rs`), 56 mm across and 8.3 mm tall, standing on its origin, a dish 41.6 mm
   across sunk in its top, its floor 2.6 mm up. Its parts: `body`, the boss, and `trim`, the band
   round the dish, the claws that hold what lies in it and the studs.
-- `models/table_grip.glb`: the grip on the corner of the board's slab, which sizes the table
-  (`src/table_size.rs`), a post 42 mm across, from 29.5 mm under its origin, which is level with
-  the slab's top, to 8.6 mm over it. Its parts: `body`, and `trim`, its rim, its bands and the
-  arrow with two heads, along the way it is pulled.
 
 Their shapes are Sculta's (https://github.com/wrong-nebula/sculta, 0.4.7), `../sculta/`:
 `$SCULTA`, else `sculta` on `PATH`."""
@@ -80,6 +69,6 @@ def model(name):
 
 
 def run():
-    for name in ("slab_button", "slab_coin", "slate_tablet", "slate_grip", "slate_hold", "wheel_button", "table_grip"):
+    for name in ("slab_button", "slab_coin", "slate_tablet", "wheel_button"):
         bpy.ops.wm.read_factory_settings(use_empty=True)
         model(name)

@@ -5,7 +5,8 @@
 //! - **A tap** is a grip closed and opened again at once ([`Taps`]). Two of them soon after one another are the
 //!   player's; one is nobody's, but that a controller whose grip has something else to do too (it shows the HUD,
 //!   `vr.rs`) does that once it is known that no second one follows. A grip held is none, nor one closed with the
-//!   other: that holds the map (`map_zoom.rs`).
+//!   other: that holds the map (`map_zoom.rs`). Nor is one that lets go of the slate, or takes hold of that or of a
+//!   corner (`GraspHand::uses_grip`).
 //! - **What it points at** is where its beam meets the map; and of a controller that is a hand (`grasp.rs`), which
 //!   has no beam there, what lies under that. A tap on a figure picks it up and puts it back, and counts as well;
 //!   one that put it down somewhere else does not.
@@ -133,7 +134,7 @@ impl Plugin for GripTapsPlugin {
 
 /// Counts each grip's taps, while there is a map to look closer at.
 fn count(
-    mut grips: Query<(&PointerId, &RayPointer, &mut Grip)>,
+    mut grips: Query<(&PointerId, &RayPointer, &mut Grip, Option<&GraspHand>)>,
     mut let_go: MessageReader<LetGoOf>,
     zoom: Option<Res<MapZoom>>,
     time: Res<Time<Real>>,
@@ -143,8 +144,8 @@ fn count(
         .map(|l| l.pointer)
         .collect();
     let map = zoom.is_some_and(|z| z.zooms());
-    let both = grips.iter().filter(|(.., g)| g.closed).count() > 1;
-    for (id, pointer, mut grip) in &mut grips {
+    let both = grips.iter().filter(|(_, _, g, _)| g.closed).count() > 1;
+    for (id, pointer, mut grip, hand) in &mut grips {
         let closed = grip.closed && pointer.tracked;
         let (mut taps, mut tapped) = (Taps::default(), Tapped::No);
         if map {
@@ -153,7 +154,8 @@ fn count(
                 // Told of a moment after the grip that did it was opened.
                 taps.once = false;
             }
-            tapped = taps.step(closed, both, time.delta_secs());
+            let other = both || hand.is_some_and(GraspHand::uses_grip);
+            tapped = taps.step(closed, other, time.delta_secs());
         }
         if (grip.taps, grip.tapped) != (taps, tapped) {
             (grip.taps, grip.tapped) = (taps, tapped);
@@ -360,6 +362,19 @@ mod tests {
             assert!(table.taps(&[left], 1).is_empty());
             table.app.world_mut().write_message(LetGoOf { pointer, to });
             assert_eq!(table.taps(&[left], 1).len(), looks);
+            (0..12).for_each(|_| table.app.update());
+        }
+    }
+
+    #[test]
+    fn a_grip_that_a_corner_or_the_slate_has_is_no_tap() {
+        let mut table = Table::new();
+        let [left, _] = table.hands;
+        table.points(left, Vec3::new(0.2, 0.0, 0.1));
+        for (used, looks) in [(true, 0), (false, 1)] {
+            let hand = GraspHand::for_test(crate::grasp::Side::Left, used);
+            table.app.world_mut().entity_mut(left).insert(hand);
+            assert_eq!(table.taps(&[left], 2).len(), looks);
             (0..12).for_each(|_| table.app.update());
         }
     }
