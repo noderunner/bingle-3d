@@ -1839,8 +1839,15 @@ A game's own rules and its players' words keep their terms.
   it in the hand again (`Floats`); both are a `grip::Handle`, made and lit by `grip.rs`. `src/hand_slate/touch.rs`:
   what a beam may click on the slate is lit (`touch.wesl`, a quad over the face, in the scene) and felt once.
   **It goes by `ui_widgets::Button` and `TextInput`**: a new thing to click on the board has one of them, or it
-  is neither lit nor felt there. `anchor::{at, is_near, Way}` and `touch::{is_same, on_face}` have no Bevy
-  systems in them.
+  is neither lit nor felt there. `src/hand_slate/relief.rs`: what is on the slate stands out of it, a block for
+  each part, whose front is the face's own picture higher up (three meshes, made again only where something
+  moves). **What a part is, whoever draws it says** (`panel_art::Raised`: a `Sheet` with its rim, a `Plate`, a
+  `Slip`, a `Boss`, `Flat`); another `Button` is a plate, or a boss where it is round. **A panel drawn over
+  another is a `Sheet`**, or what it covers stands up through it. A beam ends on what stands there
+  (`ray_pointer::Relief`). `src/hand_slate/back.rs`: B, while the player looks at the slate or points at it
+  (`AtSlate`), goes a step back in what is read there (`StepBack`) and never in the move: **a new page or
+  panel on the slate has its step there**. `anchor::{at, is_near, Way}`, `touch::{is_same, on_face}`,
+  `relief::{stand, outline, Meshes}` and `back::is_looked_at` have no Bevy systems in them.
   `--vr-slate` holds it before the window's camera, the mouse its beam. **A node under a beam is `Hovered`
   as one under the mouse is** (`ray_pointer::lend_hover`; Bevy's own goes by the mouse alone).
 - `src/run_limit.rs`: `--frames` and `--screenshot`.

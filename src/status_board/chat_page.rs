@@ -33,7 +33,7 @@ use crate::fonts::UiFonts;
 use crate::friends::MESSAGE_MAX;
 use crate::net::WatchStatus;
 use crate::net::api::ChatLine;
-use crate::panel_art::{BONE, GOLD, made_light_color, sliced};
+use crate::panel_art::{BONE, GOLD, Raised, made_light_color, sliced};
 use crate::voice::PeerState;
 use crate::voice_chat::{Phase, VoiceAction, VoiceChat};
 
@@ -244,7 +244,12 @@ pub(super) fn spawn(
                 ..default()
             },
         ));
-        let mut rest = page.spawn((VoiceRest, GlobalZIndex(31), voice_options::node(s, on_face)));
+        let mut rest = page.spawn((
+            VoiceRest,
+            Raised::Sheet,
+            GlobalZIndex(31),
+            voice_options::node(s, on_face),
+        ));
         match frame {
             (Some(image), cut) => {
                 rest.insert(sliced(image, cut, s, Color::WHITE));
@@ -752,14 +757,17 @@ fn head(
     here: bool,
 ) {
     let s = art.s;
-    let mut node = p.spawn((Node {
-        height: px(VOICE * s),
-        flex_shrink: 0.0,
-        align_items: AlignItems::Center,
-        column_gap: px(8.0 * s),
-        padding: UiRect::horizontal(px(10.0 * s)),
-        ..default()
-    },));
+    let mut node = p.spawn((
+        Node {
+            height: px(VOICE * s),
+            flex_shrink: 0.0,
+            align_items: AlignItems::Center,
+            column_gap: px(8.0 * s),
+            padding: UiRect::horizontal(px(10.0 * s)),
+            ..default()
+        },
+        Raised::Plate,
+    ));
     match &art.head {
         Some(image) => {
             node.insert(sliced(image.clone(), art.head_cut, s, Color::WHITE));

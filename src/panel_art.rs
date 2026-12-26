@@ -1,6 +1,7 @@
 //! What a look's own panels share: the status board's (`status_board.rs`) and the action bar's
 //! (`action_panel/bar.rs`), each drawn in pictures of the look's. A picture cut in nine drawn
-//! over the whole of a node, padding too ([`sliced`]); the light that runs round a node in a
+//! over the whole of a node, padding too ([`sliced`]); what of a panel stands out where it lies on the table
+//! ([`Raised`]); the light that runs round a node in a
 //! seat's paint, or crowns it ([`RunningLight`], `light.wesl`, a `UiMaterial` of ours); the
 //! seat's paint made light ([`made_light`]); the lettering's paints; and an easing.
 //!
@@ -45,6 +46,21 @@ pub fn add_to(app: &mut App) {
 pub const BONE: Color = Color::srgb(0.925, 0.886, 0.784);
 pub const GOLD: Color = Color::srgb(0.886, 0.745, 0.431);
 pub const INK: Color = Color::srgba(0.04, 0.035, 0.055, 0.9);
+
+/// What a part of a panel is, where the panel lies on something of the table and its parts stand out of it
+/// (`hand_slate/relief.rs`). In the window nothing of it is seen.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Raised {
+    /// The whole of a panel: a rim round it, as wide as it is padded, and what is on it stands within.
+    Sheet,
+    /// A plate, or a slip half as thick.
+    Plate,
+    Slip,
+    /// A round thing, a little higher in its middle.
+    Boss,
+    /// Something to click that lies flat.
+    Flat,
+}
 
 /// A picture cut in nine, drawn at this scale over the whole of its node, padding too (Bevy
 /// draws a picture in the box inside the padding unless told): its corners at half their

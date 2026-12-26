@@ -4257,6 +4257,13 @@ Steps:
    would not see it, or its button would seem to do nothing. What a beam may click on the slate is lit, by a
    shader of ours in the scene just over its face, and felt (`src/hand_slate/touch.rs`), as the buttons on the
    board are: it is told by the parts every button of the interface has, so the pages know nothing of it.
+   What is on the slate stands out of it (`src/hand_slate/relief.rs`, 2026-12-26): a picture on a flat face
+   looked like a screen held in the hand. **The interface is not modelled a second time**: a block's front is
+   the picture of the interface itself, higher up, its edges rounded off and shaded, a shadow about its foot,
+   so that a page made for the window has its relief by saying which of its parts are plates.
+   The button that goes back is the slate's while the player looks at it (`src/hand_slate/back.rs`): from a page
+   to the one before, to the card, to the board. With nothing left to go back from it does nothing, so that a
+   press too many takes back no choice.
    A choice shown as wheels (the way round the seats play, which of them is first) was the last to open a pane
    in front of the player. It is made on a slate of its own now, over the row where a button is told of
    (`src/wheel_slate.rs`, 2026-12-26): a round button of stone for each, the wheel's own pieces lying in its

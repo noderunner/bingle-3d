@@ -27,6 +27,7 @@ use bevy::shader::ShaderRef;
 use bevy::ui::{CalculatedClip, InteractionDisabled, UiGlobalTransform};
 use bevy::ui_widgets::{Button, TextInput};
 
+use super::relief::Standing;
 use super::{SHAPE, TheSlate};
 use crate::action_panel::Now;
 use crate::panel_art::{GOLD, made_light};
@@ -61,6 +62,8 @@ pub struct Touch {
     round: f32,
     beam: Vec2,
     down: bool,
+    /// How high the button stands over the face, in metres.
+    up: f32,
 }
 
 /// What each pointer is on, and what it was on last, and how long ago.
@@ -68,6 +71,14 @@ pub struct Touch {
 pub(super) struct Touched {
     now: HashMap<Entity, Touch>,
     last: HashMap<Entity, (Touch, f32)>,
+}
+
+impl Touched {
+    /// Whether a pointer is on this button, and if one is, whether it is pressed.
+    pub(super) fn on(&self, button: Entity) -> Option<bool> {
+        let on = self.now.values().filter(|t| t.button == button);
+        on.map(|t| t.down).reduce(|a, b| a || b)
+    }
 }
 
 /// Whether two buttons a pointer was on, one after the other, are one, laid again or scrolled a little.
@@ -79,7 +90,7 @@ fn is_same(one: &Touch, other: &Touch) -> bool {
 
 /// Where a node of this size about `middle` is, but for what is clipped of it, with `scale` of those pixels to
 /// each of the face's; nothing where none of it is seen.
-fn on_face(
+pub(super) fn on_face(
     size: Vec2,
     middle: Vec2,
     clips: impl Iterator<Item = (Rect, Affine2)>,
@@ -110,7 +121,11 @@ pub(super) fn feel(
     pointers: Query<(Entity, &PointerId, &RayPointer)>,
     hovers: Option<Res<HoverMap>>,
     buttons: Query<(&ComputedNode, &UiGlobalTransform, Option<&CalculatedClip>), Clickable>,
-    (parents, targets): (Query<&ChildOf>, Query<&UiTargetCamera>),
+    (parents, targets, standing): (
+        Query<&ChildOf>,
+        Query<&UiTargetCamera>,
+        Option<Res<Standing>>,
+    ),
     time: Res<Time>,
     mut touched: ResMut<Touched>,
     mut pulses: MessageWriter<Pulse>,
@@ -148,6 +163,10 @@ pub(super) fn feel(
             round: (node.border_radius().top_left.max_element() / SHAPE.scale).max(ROUND),
             beam: beam.clamp(rect.min, rect.max) - rect.center(),
             down: pointer.is_down(),
+            // It, or what it lies on.
+            up: (standing.as_ref())
+                .and_then(|s| above().skip_while(|e| *e != button).find_map(|e| s.top(e)))
+                .unwrap_or(0.0),
         })
     };
     let Touched { now, last } = &mut *touched;
@@ -316,7 +335,7 @@ pub(super) fn shine(
 fn lies(on: &Touch) -> Transform {
     let middle = on.rect.center() - SHAPE.pixels.as_vec2() / 2.0;
     let size = (on.rect.size() + 2.0 * MARGIN) * SHAPE.metres;
-    Transform::from_translation((middle * Vec2::new(1.0, -1.0) * SHAPE.metres).extend(LIFT))
+    Transform::from_translation((middle * Vec2::new(1.0, -1.0) * SHAPE.metres).extend(on.up + LIFT))
         .with_scale(size.extend(1.0))
 }
 
@@ -528,6 +547,7 @@ mod tests {
             round: ROUND,
             beam: Vec2::ZERO,
             down: false,
+            up: 0.0,
         };
         let at = lies(&on);
         assert!(at.translation.xy().length() < 1e-6 && at.translation.z > 0.0);

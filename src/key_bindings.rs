@@ -226,6 +226,10 @@ pub const CONTROLLERS: Group = Group {
             "B or Y (the upper face button)",
             "Take back the last choice",
         ),
+        line(
+            "The same, looking at the slate in the left hand",
+            "Go back in what is read on it",
+        ),
         line("Left stick", "Walk ahead or back, slide sideways"),
         line(
             "Right stick",
