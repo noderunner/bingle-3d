@@ -137,6 +137,8 @@ impl Plugin for ActionPanelSystems {
                 )
                     .chain()
                     .in_set(Shows)
+                    // What is chosen on wheels is known by then, and not offered here as well.
+                    .after(spread::Waited)
                     .before(crate::cursor::Sense),
             )
             .add_systems(Update, explain.in_set(Say));
@@ -973,7 +975,7 @@ fn read(
     watching: Res<WatchStatus>,
     appearances: Option<Res<Appearances>>,
     opened: Res<Opened>,
-    (spread, coming): (Res<spread::Open>, Option<Res<crate::wheels::Coming>>),
+    (spread, wheels): (Res<spread::Open>, crate::wheels::Choosing),
     library: Option<Res<crate::codex::Library>>,
     waits: Waits,
     mut now: ResMut<Now>,
@@ -983,7 +985,7 @@ fn read(
     let next = (|| {
         // What is spread over the darkened window (the wheels of a choice) is the choice:
         // the same again here, behind it or before it comes, would only be in its way.
-        let spread = spread.darkens() || coming.is_some_and(|c| c.0);
+        let spread = spread.darkens() || wheels.coming();
         if !watching.is_watching() || spread {
             return None;
         }
@@ -1078,7 +1080,10 @@ fn read(
                 on
             })
             .collect();
-        let on_panel = |g: &Gesture| !on_board.contains(g);
+        // And what is chosen on the wheels' slate in the air (`wheel_slate.rs`) is chosen there alone.
+        let on_slate = wheels.on_slate();
+        let on_panel =
+            |g: &Gesture| !on_board.contains(g) && !on_slate.iter().any(|w| w.choice == *g);
         shown
             .slots
             .retain(|s| !matches!(&s.press, Press::Make(g) if !on_panel(g)));
@@ -2398,6 +2403,43 @@ mod tests {
             "{:?}",
             said.order
         );
+    }
+
+    /// What is chosen on the slate of the wheels in the air is not offered here as well, and the rest of the
+    /// panel is as it was.
+    #[test]
+    fn a_choice_made_on_the_wheels_slate_is_not_on_the_panel() {
+        use crate::wheels::{OnSlate, Shown as Wheels, Wheel};
+        let mut app = panel_app(&format!("{PANEL}{BAR}"));
+        app.update();
+        let keys = |app: &App| -> Vec<Key> {
+            let now = app.world().resource::<Now>().0.clone().unwrap();
+            now.shown.slots.iter().map(|s| s.key.clone()).collect()
+        };
+        let before = keys(&app);
+        let pass = Key::Choice("pass".into());
+        assert!(before.contains(&pass));
+        app.insert_resource(Wheels(vec![Wheel {
+            choice: Gesture {
+                kind: "action".into(),
+                value: "pass".into(),
+            },
+            label: "Pass".into(),
+            hint: String::new(),
+            base: "wheel".into(),
+            way: Default::default(),
+            seats: vec![],
+            emblem: false,
+        }]));
+        let slate = |on| OnSlate { on, asked: None };
+        app.insert_resource(slate(false));
+        app.update();
+        assert_eq!(keys(&app), before);
+        app.insert_resource(slate(true));
+        app.update();
+        let rest: Vec<Key> = before.into_iter().filter(|k| *k != pass).collect();
+        assert_eq!(keys(&app), rest);
+        assert!(!rest.is_empty());
     }
 
     /// What an icon's words are about is among the panel's other choices: the card of them goes

@@ -199,7 +199,7 @@ impl Plugin for BoardPlugin {
                         show_badges.run_if(
                             resource_changed::<WatchStatus>.or_eager(resource_changed::<Hovering>),
                         ),
-                        show_spread,
+                        (show_spread, fill_dishes),
                         show_tallies,
                         show_slates,
                         show_captives,
@@ -10119,7 +10119,10 @@ const WHEELS_AT: f32 = -5.0;
 #[allow(clippy::too_many_arguments)]
 fn show_spread(
     mut commands: Commands,
-    shown: Res<crate::wheels::Shown>,
+    (shown, on_slate): (
+        Res<crate::wheels::Shown>,
+        Option<Res<crate::wheels::OnSlate>>,
+    ),
     looked: Res<crate::tallies::Looked>,
     slates: Res<crate::slates::Shown>,
     (pens, tray): (Res<crate::captives::Shown>, Res<crate::action_tray::Shown>),
@@ -10145,7 +10148,8 @@ fn show_spread(
         return;
     };
     let root = kit.off_map;
-    if !shown.0.is_empty() {
+    // On a slate in the air the wheels are laid there (`fill_dishes`).
+    if !shown.0.is_empty() && !on_slate.is_some_and(|s| s.on) {
         let said = appearances
             .as_ref()
             .and_then(|all| all.for_game(&table.info.id)?.wheels.as_ref());
@@ -10557,9 +10561,13 @@ fn lay_looked(commands: &mut Commands, pieces: &[String], root: Entity, kit: &Ki
     }
 }
 
-/// Lays the wheels shown (`wheels.rs`: a choice among orders the seats may play in): for each
-/// a piece of the look, and each seat's piece lying on it where the base says what is on it
-/// rests, in the choice's order.
+/// How far out a wheel's piece reaches from its middle on the table, in metres.
+fn wheel_radius(kind: &PieceKit, kit: &Kit) -> f32 {
+    (kind.high.x - kind.low.x).max(kind.high.z - kind.low.z) / 2.0 * kit.scale
+}
+
+/// Lays the wheels shown (`wheels.rs`: a choice among orders the seats may play in), each on the stage
+/// of a spread.
 fn lay_wheels(
     commands: &mut Commands,
     shown: &[crate::wheels::Wheel],
@@ -10568,13 +10576,12 @@ fn lay_wheels(
     kit: &Kit,
 ) {
     use crate::spread::Model;
-    use crate::wheels;
     let layer = RenderLayers::layer(crate::spread::LAYER);
     // As large as the pieces are on the board; the camera frames the widest.
     let radius = shown
         .iter()
         .filter_map(|w| kit.pieces.get(&w.base))
-        .map(|k| (k.high.x - k.low.x).max(k.high.z - k.low.z) / 2.0 * kit.scale)
+        .map(|k| wheel_radius(k, kit))
         .fold(0.0, f32::max);
     if radius <= 0.0 {
         return;
@@ -10582,9 +10589,9 @@ fn lay_wheels(
     let count = shown.len();
     let (stage, laid) = spread_stage(commands, root, count, (radius, 1.0), false);
     for (i, wheel) in shown.iter().enumerate() {
-        let Some(base) = kit.pieces.get(&wheel.base) else {
+        if !kit.pieces.contains_key(&wheel.base) {
             continue;
-        };
+        }
         let node = commands
             .spawn((
                 Name::new(format!("Wheel: {}", wheel.label)),
@@ -10594,49 +10601,104 @@ fn lay_wheels(
                 ChildOf(stage),
             ))
             .id();
-        let mut lay = |id: &str, kind: &PieceKit, color: &str, at: Vec3, by: f32| {
-            commands.spawn((
-                Name::new(format!("Wheel's {id}")),
-                Mesh3d(kind.mesh.clone()),
-                MeshMaterial3d(kit.wears(kind, color)),
-                Transform::from_translation(at).with_scale(Vec3::splat(kit.drawn(kind) * by)),
-                OfKind(id.to_string()),
-                // At once, not a frame later when the stage's is handed down.
-                layer.clone(),
-                ChildOf(node),
-            ));
+        lay_wheel(commands, wheel, said, kit, node, Some(&layer));
+    }
+}
+
+/// Lays one wheel on `node`, its foot at the node's middle: a piece of the look, and each seat's piece
+/// lying on it where the base says what is on it rests, in the choice's order. On a render `layer` of
+/// its own, where it has one.
+fn lay_wheel(
+    commands: &mut Commands,
+    wheel: &crate::wheels::Wheel,
+    said: &appearance::WheelsLook,
+    kit: &Kit,
+    node: Entity,
+    layer: Option<&RenderLayers>,
+) {
+    use crate::wheels;
+    let Some(base) = kit.pieces.get(&wheel.base) else {
+        return;
+    };
+    let mut lay = |id: &str, kind: &PieceKit, color: &str, at: Vec3, by: f32| {
+        let mut piece = commands.spawn((
+            Name::new(format!("Wheel's {id}")),
+            Mesh3d(kind.mesh.clone()),
+            MeshMaterial3d(kit.wears(kind, color)),
+            Transform::from_translation(at).with_scale(Vec3::splat(kit.drawn(kind) * by)),
+            OfKind(id.to_string()),
+            ChildOf(node),
+        ));
+        if let Some(layer) = layer {
+            // At once, not a frame later when the stage's is handed down.
+            piece.insert(layer.clone());
+        }
+    };
+    // The piece of a seat's emblem is in its paint, as the board's is.
+    let color = match wheel.seats.first() {
+        Some(seated) if wheel.emblem => seated.color.as_str(),
+        _ => "",
+    };
+    let foot = Vec3::new(0.0, -base.foot * kit.scale, 0.0);
+    lay(&wheel.base, base, color, foot, 1.0);
+    if wheel.emblem {
+        return;
+    }
+    // The seats' pieces: what the look says of the base's model is as much larger as the
+    // base is drawn, and they are all as large as the widest leaves room for.
+    let out = said.radius * base.size;
+    let seats = wheel.seats.iter().map(|seated| {
+        let id = seated.piece.as_ref()?;
+        Some((seated, id, kit.pieces.get(id)?))
+    });
+    let widest = seats
+        .clone()
+        .flatten()
+        .map(|(_, _, kind)| kind.high.x - kind.low.x)
+        .fold(0.0, f32::max);
+    let by = said.scale() * wheels::fit(wheel.seats.len(), out, widest * said.scale());
+    let places = wheels::places(wheel.seats.len(), wheel.way, out * kit.scale);
+    for (seat, at) in seats.zip(places) {
+        let Some((seated, id, kind)) = seat else {
+            continue;
         };
-        // The piece of a seat's emblem is in its paint, as the board's is.
-        let color = match wheel.seats.first() {
-            Some(seated) if wheel.emblem => seated.color.as_str(),
-            _ => "",
-        };
-        let foot = Vec3::new(0.0, -base.foot * kit.scale, 0.0);
-        lay(&wheel.base, base, color, foot, 1.0);
-        if wheel.emblem {
+        let y = (base.rests - kind.foot * by) * kit.scale;
+        lay(id, kind, &seated.color, Vec3::new(at.x, y, at.y), by);
+    }
+}
+
+/// The board whose kit a wheel in a dish (`wheel_slate::Dish`) was laid from.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+struct LaidFrom(Entity);
+
+/// Lays in each dish of the slate in the air (`wheel_slate.rs`) the wheel it is for, as large as the dish,
+/// and again when the board it was laid from is built anew.
+fn fill_dishes(
+    mut commands: Commands,
+    appearances: Option<Res<Appearances>>,
+    watch: Res<WatchStatus>,
+    roots: Query<(Entity, &Kit), With<BoardRoot>>,
+    dishes: Query<(Entity, &crate::wheel_slate::Dish, Option<&LaidFrom>)>,
+) {
+    let (Some(table), Ok((root, kit))) = (&watch.table, roots.single()) else {
+        return;
+    };
+    for (node, dish, from) in &dishes {
+        if from == Some(&LaidFrom(root)) {
             continue;
         }
-        // The seats' pieces: what the look says of the base's model is as much larger as the
-        // base is drawn, and they are all as large as the widest leaves room for.
-        let out = said.radius * base.size;
-        let seats = wheel.seats.iter().map(|seated| {
-            let id = seated.piece.as_ref()?;
-            Some((seated, id, kit.pieces.get(id)?))
-        });
-        let widest = seats
-            .clone()
-            .flatten()
-            .map(|(_, _, kind)| kind.high.x - kind.low.x)
-            .fold(0.0, f32::max);
-        let by = said.scale() * wheels::fit(wheel.seats.len(), out, widest * said.scale());
-        let places = wheels::places(wheel.seats.len(), wheel.way, out * kit.scale);
-        for (seat, at) in seats.zip(places) {
-            let Some((seated, id, kind)) = seat else {
-                continue;
-            };
-            let y = (base.rests - kind.foot * by) * kit.scale;
-            lay(id, kind, &seated.color, Vec3::new(at.x, y, at.y), by);
-        }
+        let look = appearances
+            .as_ref()
+            .and_then(|all| all.for_game(&table.info.id)?.wheels.as_ref());
+        let radius = (kit.pieces.get(&dish.wheel.base)).map_or(0.0, |k| wheel_radius(k, kit));
+        let Some(said) = look.filter(|_| radius > 0.0) else {
+            continue;
+        };
+        commands.entity(node).despawn_related::<Children>().insert((
+            LaidFrom(root),
+            Transform::from_translation(dish.at).with_scale(Vec3::splat(dish.radius / radius)),
+        ));
+        lay_wheel(&mut commands, &dish.wheel, said, kit, node, None);
     }
 }
 
@@ -21245,6 +21307,71 @@ tint = [0.7, 0.6, 0.4]
             assert!(wheels_laid(&mut app).is_empty());
             let mut stages = app.world_mut().query::<&Stage>();
             assert_eq!(stages.iter(app.world()).count(), 0);
+        }
+
+        #[test]
+        fn a_wheel_on_the_slate_in_the_air_is_laid_in_its_dish_as_large_as_that() {
+            use crate::spread::Stage;
+            use crate::wheel_slate::Dish;
+            use crate::wheels::{OnSlate, Shown};
+            let mut app = app();
+            app.insert_resource(Appearances(vec![Appearance::parse(WHEELS).unwrap()]));
+            app.world_mut().resource_mut::<WatchStatus>().table = Some(seated("t-wheels", 3));
+            let on = OnSlate {
+                on: true,
+                asked: None,
+            };
+            app.insert_resource(on);
+            app.world_mut().resource_mut::<Shown>().0 = two_wheels();
+            let dishes = two_wheels().into_iter().map(|wheel| Dish {
+                wheel,
+                radius: 0.03,
+                at: Vec3::Y * 0.002,
+            });
+            let dishes: Vec<Entity> = dishes
+                .map(|d| app.world_mut().spawn((d, Transform::default())).id())
+                .collect();
+            app.update();
+            let mut stages = app.world_mut().query::<&Stage>();
+            assert_eq!(stages.iter(app.world()).count(), 0, "nothing is spread");
+            let mut found = app.world_mut().query::<(&OfKind, &ChildOf)>();
+            let mut laid = |app: &App, dish: Entity| {
+                let of: Vec<_> = found
+                    .iter(app.world())
+                    .filter(|(_, of)| of.parent() == dish)
+                    .map(|(kind, _)| kind.0.clone())
+                    .collect();
+                of
+            };
+            for (dish, base) in dishes.iter().zip(["dial", "back"]) {
+                let parts = laid(&app, *dish);
+                assert_eq!(parts.len(), 3);
+                assert!(parts.contains(&base.to_string()));
+                // As far out as the dish, whatever size it is on the board.
+                let at = *app.world().get::<Transform>(*dish).unwrap();
+                assert_eq!(at.translation, Vec3::Y * 0.002);
+                let mut kits = app.world_mut().query::<&Kit>();
+                let kit = kits.single(app.world()).unwrap();
+                let radius = wheel_radius(&kit.pieces[base], kit) * at.scale.x;
+                assert!((radius - 0.03).abs() < 1e-6, "{radius}");
+            }
+            // The board built again, they are its pieces.
+            let root = |app: &mut App| {
+                let mut roots = app.world_mut().query_filtered::<Entity, With<BoardRoot>>();
+                roots.single(app.world()).unwrap()
+            };
+            let was = root(&mut app);
+            app.world_mut().entity_mut(was).despawn();
+            app.world_mut().resource_mut::<WatchStatus>().set_changed();
+            for _ in 0..3 {
+                app.update();
+            }
+            assert_ne!(root(&mut app), was);
+            for dish in &dishes {
+                assert_eq!(laid(&app, *dish).len(), 3);
+                let now = LaidFrom(root(&mut app));
+                assert_eq!(app.world().get::<LaidFrom>(*dish), Some(&now));
+            }
         }
 
         #[test]

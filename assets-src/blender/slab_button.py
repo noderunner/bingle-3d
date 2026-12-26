@@ -18,6 +18,10 @@ board (`src/slab_buttons.rs`), and a tablet to write on.
   it in the hand again (`src/hand_slate/anchor.rs`), as large and made as the grip is. Its parts:
   `body`, the boss; `trim`, the rim; and its two signs, of which the client shows one: `held`, a
   fist about a bar, and `free`, an open hand.
+- `models/wheel_button.glb`: the button a wheel lies in on a slate in the air
+  (`src/wheel_slate.rs`), 56 mm across and 8.3 mm tall, standing on its origin, a dish 41.6 mm
+  across sunk in its top, its floor 2.6 mm up. Its parts: `body`, the boss, and `trim`, the band
+  round the dish, the claws that hold what lies in it and the studs.
 
 Their shapes are Sculta's (https://github.com/wrong-nebula/sculta, 0.4.7), `../sculta/`:
 `$SCULTA`, else `sculta` on `PATH`."""
@@ -69,6 +73,6 @@ def model(name):
 
 
 def run():
-    for name in ("slab_button", "slab_coin", "slate_tablet", "slate_grip", "slate_hold"):
+    for name in ("slab_button", "slab_coin", "slate_tablet", "slate_grip", "slate_hold", "wheel_button"):
         bpy.ops.wm.read_factory_settings(use_empty=True)
         model(name)

@@ -4257,6 +4257,11 @@ Steps:
    would not see it, or its button would seem to do nothing. What a beam may click on the slate is lit, by a
    shader of ours in the scene just over its face, and felt (`src/hand_slate/touch.rs`), as the buttons on the
    board are: it is told by the parts every button of the interface has, so the pages know nothing of it.
+   A choice shown as wheels (the way round the seats play, which of them is first) was the last to open a pane
+   in front of the player. It is made on a slate of its own now, over the row where a button is told of
+   (`src/wheel_slate.rs`, 2026-12-26): a round button of stone for each, the wheel's own pieces lying in its
+   dish, moved, lit and felt as the row's buttons are. The panel does not offer the choice meanwhile, and there
+   is no *Look at the table first*: the table is in view beside the slate.
 10. **Figures moved by hand** (2026-12-25; not yet tried in a headset): pointing at one of a crowd of small
    figures with a beam and pulling a trigger was fiddly, and nothing like moving a figure. So while the player
    may pick figures up to put them somewhere, each controller is a hand (`src/grasp.rs`), a model of ours of

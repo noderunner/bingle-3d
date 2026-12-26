@@ -7,6 +7,7 @@
 //!   way, leaning back to face the player's eyes and following them softly ([`hovers`]).
 //! - **What**: the button's picture, its words, the order it brings, what it does and what it costs. One
 //!   that cannot be pressed now is told of too. The words are as large as the room allows ([`fit`]).
+//! - Not while a choice is made on a slate in the same place (`wheel_slate.rs`).
 //! - It comes and goes at once but softly, and stays a moment as the beam crosses from one button to the
 //!   next ([`Showing`]). It is never picked.
 //!
@@ -19,8 +20,9 @@ use crate::appearance::Face;
 use crate::fonts::UiFonts;
 use crate::panel_art::{BONE, GOLD, made_light_color};
 use crate::ray_pointer::Panel;
-use crate::slab_buttons::{Pointed, Row, SlabButton};
+use crate::slab_buttons::{Pointed, SlabButton, Under};
 use crate::stone_slate::{self, Coming, Eyes, Made, Making, Places, Shape, Trim, on_foot};
+use crate::wheels::OnSlate;
 
 /// The slate: a face 264 by 132 mm, its words about 8 mm large, so that they are read at arm's length in
 /// a headset.
@@ -65,8 +67,8 @@ const SETTING: Setting = Setting {
     smallest: 19.0,
 };
 /// A line's height, and a character's width, against the size of the words.
-const LINE: f32 = 1.25;
-const CHARACTER: f32 = 0.5;
+pub const LINE: f32 = 1.25;
+pub const CHARACTER: f32 = 0.5;
 const QUIET: Color = Color::srgb(0.66, 0.64, 0.6);
 
 pub struct SlabTooltipPlugin;
@@ -156,8 +158,13 @@ impl Showing {
 /// Where the slate hovers over a row whose middle is `middle` on the slab and that is `deep` deep, for
 /// `eyes`: its foot over the row's far edge, leaning back until its face is towards them.
 pub fn hovers(middle: Vec3, deep: f32, eyes: Vec3) -> Transform {
+    hovers_so(SHAPE, middle, deep, eyes)
+}
+
+/// The same for a slate of another shape.
+pub fn hovers_so(shape: Shape, middle: Vec3, deep: f32, eyes: Vec3) -> Transform {
     let foot = middle + Vec3::new(0.0, OVER, -deep / 2.0 - BEHIND);
-    on_foot(foot, SHAPE, eyes)
+    on_foot(foot, shape, eyes)
 }
 
 /// How large words are written that are to fit in `room`: as large as they may, never too small to read.
@@ -234,13 +241,15 @@ pub fn page(commands: &mut Commands, made: Made, name: &str, (pad, between): (f3
 fn listen(
     pointed: Res<Pointed>,
     buttons: Query<&SlabButton>,
-    now: Res<Now>,
+    (now, wheels): (Res<Now>, Option<Res<OnSlate>>),
     time: Res<Time>,
     mut told: ResMut<Told>,
     mut showing: ResMut<Showing>,
 ) {
+    let free = !wheels.is_some_and(|w| w.asked.is_some());
     let said = pointed
         .0
+        .filter(|_| free)
         .and_then(|e| buttons.get(e).ok())
         .zip(now.0.as_ref())
         .map(|(button, now)| {
@@ -408,7 +417,7 @@ fn write_page(
 /// Puts the slate over the row, facing the eyes, and shows it or hides it.
 fn hover(
     slate: Option<Res<TheSlate>>,
-    rows: Query<(&Row, &GlobalTransform)>,
+    row: Under,
     eyes: Eyes,
     showing: Res<Showing>,
     time: Res<Time>,
@@ -417,10 +426,8 @@ fn hover(
     let Some(slate) = slate else {
         return;
     };
-    let wanted = rows.iter().next().zip(eyes.at()).map(|((row, at), eyes)| {
-        let middle = at.transform_point(Vec3::new(row.middle, 0.0, 0.0));
-        hovers(middle, row.deep, eyes.translation)
-    });
+    let wanted = (row.row().zip(eyes.at()))
+        .map(|((middle, deep), eyes)| hovers(middle, deep, eyes.translation));
     places.put(slate.made, wanted, showing.coming, time.delta_secs());
 }
 
@@ -428,6 +435,7 @@ fn hover(
 mod tests {
     use super::*;
     use crate::action_panel::{Emblem, Key, Press, Showing as Panel, Shown};
+    use crate::slab_buttons::Row;
     use crate::vr_hud::HudHead;
     use crate::vr_panels::InHeadset;
     use std::time::Duration;

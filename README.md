@@ -462,7 +462,9 @@ lays them on the edge of the board nearest you, as buttons in place of what the 
 puts them away again; on any controller, *Action buttons* in the menu does. Point at one
 and pull the trigger: it lights up, you feel it under the beam, and a slate over the row says what it
 does. One with several choices shows them
-in its place, with a button back. `--vr-ui` has them in the window too, for the mouse.
+in its place, with a button back. A choice shown as wheels in the window (which way round the seats play,
+which of them is first) is made on such a slate over the row, a stone button for each wheel, and nothing is
+opened in front of you for it. `--vr-ui` has all of this in the window too, for the mouse.
 
 While you may move figures on the board, your controllers are hands in place of beams, where your own hands
 are and as large, and the figures you may move glow. Reach for one: a hand gets smaller as it comes near a
