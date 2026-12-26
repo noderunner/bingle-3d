@@ -12,17 +12,22 @@
 //!   renderer has no pipeline left to compile, the window's camera sees nothing until a game is
 //!   opened.
 //!
-//! Not in a headset, whose panels hang in the place itself, nor where a run is to show the scene
-//! with no game in it (`--showcase`, `--models`, `--test-hand`, `--view`, `--no-panels`).
+//! **In a headset the scene waits for a game to be opened**, however calm the main screen is: building it
+//! would hold up the frames the player's head moves by. A plain room of their own stands in its place
+//! (`front_room.rs`), and nothing covers the screen that the interface is drawn on there.
+//!
+//! None of it where a run is to show the scene with no game in it (`--showcase`, `--models`,
+//! `--test-hand`, `--view`, `--no-panels`).
 
 use bevy::camera::visibility::RenderLayers;
 use bevy::prelude::*;
 
 use crate::camera::OrbitCamera;
 use crate::card_pictures::{Samples, Waiting};
+use crate::front_room::FrontRoomPlugin;
 use crate::game_panel::WatchOnStart;
-use crate::graphics::HeadsetRun;
 use crate::net::WatchStatus;
+use crate::vr_panels::InHeadset;
 
 /// How long the main screen has had all its pictures before the scene is built behind it.
 const CALM: f32 = 1.0;
@@ -32,17 +37,31 @@ const WARMED: f32 = 2.0;
 pub struct FrontPlugin {
     /// Not for a run that shows the scene with no game in it.
     pub on: bool,
+    /// For a run in a headset.
+    pub headset: bool,
 }
+
+/// Where it is worked out what is shown while no game is open.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Followed;
 
 impl Plugin for FrontPlugin {
     fn build(&self, app: &mut App) {
         if self.on {
             app.init_resource::<Front>()
                 .add_systems(Startup, spawn_background)
-                .add_systems(PreUpdate, (follow, rest, show).chain());
+                .add_systems(PreUpdate, (follow, rest, show).chain().in_set(Followed));
+            if self.headset {
+                app.insert_resource(OnlyForAGame)
+                    .add_plugins(FrontRoomPlugin);
+            }
         }
     }
 }
+
+/// The scene waits for a game to be opened: in a headset.
+#[derive(Resource)]
+struct OnlyForAGame;
 
 /// What is shown while no game is open. Without it, the scene is always there and seen.
 #[derive(Resource, Debug, Clone, Copy, PartialEq, Eq)]
@@ -112,19 +131,19 @@ fn follow(
     time: Res<Time<Real>>,
     watch: Res<WatchStatus>,
     on_start: Option<Res<WatchOnStart>>,
-    headset: Option<Res<HeadsetRun>>,
+    (only, headset): (Option<Res<OnlyForAGame>>, Option<Res<InHeadset>>),
     samples: Option<Res<Samples>>,
     mut front: ResMut<Front>,
     mut calm: Local<f32>,
 ) {
-    let game = headset.is_some() || in_a_game(&watch, on_start.as_deref());
-    if front.scene {
+    let game = in_a_game(&watch, on_start.as_deref());
+    if front.scene || only.is_some() {
         *calm = 0.0;
     } else if samples.is_some_and(|s| s.is_done()) {
         *calm += time.delta_secs();
     }
     let next = Front {
-        shown: !game,
+        shown: !game && !headset.is_some_and(|h| h.0),
         scene: front.scene || game || *calm >= CALM,
     };
     front.set_if_neq(next);
@@ -177,9 +196,12 @@ mod tests {
 
     fn app() -> App {
         let mut app = App::new();
-        app.add_plugins(FrontPlugin { on: true })
-            .init_resource::<Time<Real>>()
-            .init_resource::<WatchStatus>();
+        app.add_plugins(FrontPlugin {
+            on: true,
+            headset: false,
+        })
+        .init_resource::<Time<Real>>()
+        .init_resource::<WatchStatus>();
         app.world_mut().spawn(OrbitCamera::default());
         app
     }
@@ -271,10 +293,21 @@ mod tests {
     }
 
     #[test]
-    fn a_headset_and_a_game_at_the_start_have_the_scene_from_the_start() {
+    fn a_headsets_scene_waits_for_a_game_however_calm_the_main_screen_is() {
         let mut app = app();
-        app.insert_resource(HeadsetRun);
-        let front = after(&mut app, 0.0);
-        assert!(!front.shown && front.scene);
+        app.insert_resource(OnlyForAGame)
+            .insert_resource(InHeadset(true))
+            .insert_resource(Samples::done());
+        let front = after(&mut app, CALM * 5.0);
+        assert!(!front.shown, "nothing is behind the panels in the world");
+        assert!(!front.scene);
+
+        app.world_mut().resource_mut::<WatchStatus>().target = Some(Target::Room("ABC123".into()));
+        assert!(after(&mut app, 0.1).scene);
+
+        // With no session yet, or none any more, the window has it as ever.
+        app.world_mut().resource_mut::<WatchStatus>().target = None;
+        app.insert_resource(InHeadset(false));
+        assert!(after(&mut app, 0.1).shown);
     }
 }

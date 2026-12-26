@@ -25,7 +25,7 @@ use bevy::prelude::*;
 use bevy::text::{EditableText, TextCursorStyle};
 use bevy::ui_widgets::TextInput;
 
-use crate::browser::{Action, button, buttons, colors, line};
+use crate::browser::{Action, Size, button, button_of, buttons, colors, line};
 use crate::fonts::UiFonts;
 use crate::net::session::{Account, Code, Problem, SignIn};
 use crate::net::{Net, Request};
@@ -202,17 +202,19 @@ pub fn status(
     account: Option<&Account>,
     session_ended: bool,
     signing: &Signing,
+    size: Size,
 ) {
+    let (words, note) = (f.regular(size.text), f.regular(size.text - 1.0));
     if session_ended {
         area.spawn(line(
-            f.regular(13.0),
+            note.clone(),
             colors::WARN,
             "You were signed out: the server ended the session.",
         ));
     }
     if let Some(problem) = &signing.out_problem {
         area.spawn(line(
-            f.regular(13.0),
+            note.clone(),
             colors::WARN,
             &format!(
                 "Signed out here, but the server could not be told: {}",
@@ -227,23 +229,26 @@ pub fn status(
             } else {
                 format!("{} ({})", account.name(), account.handle)
             };
-            row.spawn(line(
-                f.regular(14.0),
-                colors::TEXT,
-                &format!("Signed in as {who}"),
-            ));
-            row.spawn(button(f, "Sign out", Action::SignOut));
+            row.spawn(line(words, colors::TEXT, &format!("Signed in as {who}")));
+            row.spawn(button_of(f, "Sign out", Action::SignOut, false, None, size));
         }
         None => {
-            row.spawn(line(f.regular(14.0), colors::MUTED, "Playing as a guest"));
+            row.spawn(line(words, colors::MUTED, "Playing as a guest"));
             if signing.form.is_none() {
-                row.spawn(button(f, "Sign in", Action::OpenSignIn));
+                row.spawn(button_of(
+                    f,
+                    "Sign in",
+                    Action::OpenSignIn,
+                    false,
+                    None,
+                    size,
+                ));
             }
         }
     });
     if account.is_some_and(|a| a.must_change_password) {
         area.spawn(line(
-            f.regular(13.0),
+            note.clone(),
             colors::WARN,
             "This account must change its password, on the server's web page, before it can \
              play.",

@@ -37,6 +37,7 @@ use bevy::anti_alias::taa::TemporalAntiAliasing;
 use bevy::camera::visibility::RenderLayers;
 use bevy::camera::{Exposure, Hdr};
 use bevy::core_pipeline::prepass::{DepthPrepass, MotionVectorPrepass, NormalPrepass};
+use bevy::ecs::system::EntityCommands;
 use bevy::gltf::{Gltf, GltfMaterial, GltfMesh, GltfNode};
 use bevy::light::cluster::{ClusterConfig, ClusterFarZMode, ClusterZConfig};
 use bevy::light::{
@@ -476,6 +477,17 @@ fn spawn_lamp(
     }
 }
 
+/// Takes from a camera what the environment gave it, so that it is given all of it again once it is lit.
+pub fn unlight(camera: &mut EntityCommands) {
+    camera.remove::<(
+        LitFor,
+        EnvironmentMapLight,
+        DistanceFog,
+        Skybox,
+        DepthPrepass,
+    )>();
+}
+
 /// A camera, the environment it is lit for, and where it orbits.
 type CameraToLight = (
     Entity,
@@ -492,7 +504,8 @@ type CameraToLight = (
 pub struct Headset;
 
 /// A 3D camera that draws something of its own apart from the table (what is spread over the
-/// window, `spread.rs`; a card's picture, `card_pictures.rs`): it gets none of the environment's light, nor its effects.
+/// window, `spread.rs`; a card's picture, `card_pictures.rs`; a headset's eye in the front room, `front_room.rs`):
+/// it gets none of the environment's light, nor its effects.
 #[derive(Component)]
 pub struct Apart;
 

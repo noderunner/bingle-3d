@@ -199,6 +199,8 @@ pub fn closed(menu: Option<&EscapeMenu>) -> bool {
 /// What the menu's items do.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MenuAction {
+    /// The menu opened from the interface (a headset's main screen).
+    Open,
     Resume,
     MainMenu,
     Settings,
@@ -548,6 +550,11 @@ struct Options<'w> {
     clipboard: Option<ResMut<'w, Clipboard>>,
 }
 
+/// What makes a button drawn elsewhere (a headset's main screen's) do its [`MenuAction`] as the menu's do.
+pub(crate) fn acts() -> impl Bundle {
+    observe(on_item)
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "a Bevy observer takes what it touches as parameters"
@@ -581,6 +588,7 @@ fn on_item(
         menu.copied = false;
     }
     match action {
+        MenuAction::Open => menu.open_at(Page::Menu),
         MenuAction::Settings => menu.page = Page::Settings,
         MenuAction::GameOptions => menu.page = Page::GameOptions,
         MenuAction::Profile => menu.page = Page::Profile,

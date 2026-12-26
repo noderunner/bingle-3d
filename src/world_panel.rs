@@ -108,6 +108,8 @@ pub fn hang_in(
             MeshMaterial3d(materials.add(material(image))),
             NotShadowCaster,
             NotShadowReceiver,
+            // It is as much of the front room as of the table's.
+            crate::front_room::in_both(),
             Transform::default(),
             Visibility::Hidden,
         ))

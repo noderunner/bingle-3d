@@ -16,6 +16,8 @@
 //!   nothing back, or the panel would go away between two of their choices.
 //! - **A selection shown a stage at a time** (`stages.rs`) holds back what would open over the
 //!   window until the last of them has been: the banners tell of each as it is shown.
+//! - **A table still being set** for a headset's player (`front_room.rs`) holds back all of it: they do not
+//!   see the table yet.
 //! - **A move just shown** holds back what opens over the window for an instant ([`FRESH`]): what
 //!   it starts is only known once the board has read it, a frame or two later.
 //!
@@ -28,6 +30,7 @@ use crate::appearance::Appearances;
 use crate::awakening::Awakening;
 use crate::battle::{self, Follow};
 use crate::clearing::Clearing;
+use crate::front_room::FrontRoom;
 use crate::net::WatchStatus;
 use crate::play::Turn;
 use crate::rite::Rite;
@@ -136,13 +139,17 @@ pub fn of(since: f64, fight: Option<Fight>, scene: bool, building: bool) -> Mome
     }
 }
 
-#[allow(clippy::type_complexity)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a Bevy system takes what it reads as parameters"
+)]
 fn look(
     watching: Res<WatchStatus>,
     appearances: Option<Res<Appearances>>,
     followed: Option<Res<Follow>>,
     (scenes, rites, clearings): (Query<&Rising>, Query<&Rite>, Query<&Clearing>),
-    (awakening, time): (Option<Res<Awakening>>, Res<Time>),
+    (awakening, room): (Option<Res<Awakening>>, Option<Res<FrontRoom>>),
+    time: Res<Time>,
     mut shown: Local<(Option<u64>, f64)>,
     mut moment: ResMut<Moment>,
 ) {
@@ -173,6 +180,7 @@ fn look(
     let building = watching.turn.as_ref().and_then(Turn::preview).is_some();
     let staged = awakening.is_some_and(|a| a.stage().is_some());
     let scene = staged
+        || room.is_some_and(|r| r.covers)
         || !clearings.is_empty()
         || scenes.iter().any(Rising::sleeps)
         || rites.iter().any(Rite::plays);

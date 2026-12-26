@@ -19,8 +19,10 @@
 //!   of the table, above where the screen stands, on a panel of its own shown while it shows:
 //!   the screen is not shown during a game.
 //! - **The screen**: everything else the window shows (the login screen, the main screen, the
-//!   friends' notices) is drawn on a screen as big as the window across the table, shown while
-//!   no game is being watched. Each of the window's UI roots is given to it while a session runs.
+//!   friends' notices) is drawn on a screen before the player, as large as may be read at ease, shown
+//!   while they are in the front room (`front_room.rs`): no game is being watched, or its table is not
+//!   ready yet. Each of the window's UI roots is given to it while a session runs. The main screen is
+//!   laid out for it (`browser/large.rs`).
 
 use bevy::picking::Pickable;
 use bevy::picking::hover::Hovered;
@@ -34,6 +36,7 @@ use crate::coordinates::ShowCoordinates;
 use crate::environment::{Chosen, Environments, Own};
 use crate::escape_menu::{self, EscapeMenu, MenuOverlay};
 use crate::fonts::UiFonts;
+use crate::front_room::FrontRoom;
 use crate::game_panel::{self, GamePanel};
 use crate::hand_slate::HandSlate;
 use crate::net::{Net, ServerStatus, WatchStatus, reconnect, stop_watching};
@@ -131,19 +134,19 @@ fn beside_table() -> Transform {
     Transform::from_translation(at).looking_to(away, Vec3::Y)
 }
 
-/// The screen: the window's size, the window's pixels drawn twice as fine, a millimetre to
-/// each, so 1.28 by 0.72 metres; nothing where the window's UI draws nothing.
-const SCREEN: Look = Look {
-    size: UVec2::new(1280, 720),
+/// The screen: 1.4 by 0.92 metres, about as wide as may be looked over without turning the head far, its
+/// type a third larger than a window's of the same size; nothing where the window's UI draws nothing.
+pub(crate) const SCREEN: Look = Look {
+    size: UVec2::new(1040, 680),
     scale: 2.0,
-    metres: 0.001,
+    metres: 0.00135,
     background: Color::NONE,
 };
 
-/// Where the screen stands: across the table from a player sat at it, a little above their
-/// eyes, facing them.
-fn across_table() -> Transform {
-    Transform::from_xyz(0.0, 0.55, -0.5)
+/// Where the screen stands: beyond where the table is, its middle a little under the eyes of a player sat
+/// there, facing them.
+fn before_player() -> Transform {
+    Transform::from_xyz(0.0, 0.41, -0.5)
 }
 
 /// The escape menu's panel: room for its widest page (the key bindings, 640 pixels) and a
@@ -594,7 +597,9 @@ fn hang_screen(
         &mut materials,
         SCREEN,
     );
-    commands.entity(hung.quad).insert(across_table());
+    commands
+        .entity(hung.quad)
+        .insert((before_player(), crate::table_size::AtTheEdge));
     commands.insert_resource(ScreenInWorld(hung));
 }
 
@@ -682,15 +687,18 @@ fn move_to_screen(
     }
 }
 
-/// Shows the screen in the world while it has the window's UI and no game is watched.
+/// Shows the screen in the world while it has the window's UI and no game is watched, or its table is still
+/// being set.
 fn show_screen(
     in_headset: Res<InHeadset>,
     watching: Res<WatchStatus>,
+    room: Option<Res<FrontRoom>>,
     hung: Res<ScreenInWorld>,
     mut cameras: Query<&mut Camera>,
     mut visibilities: Query<&mut Visibility>,
 ) {
-    let shown = in_headset.0 && !watching.is_watching();
+    let waits = room.is_some_and(|r| r.covers);
+    let shown = in_headset.0 && (waits || !watching.is_watching());
     world_panel::show(hung.0, shown, &mut cameras, &mut visibilities);
 }
 

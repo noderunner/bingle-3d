@@ -418,8 +418,8 @@ controller's driver shows the client the controller itself. An Xbox controller n
 this.
 
 **In a headset**: the place and the table at their real size, controllers that point and click,
-the login and main screens on a screen across the table, the game's panel beside it, a menu,
-and a keyboard. Build with the `vr` feature. A build with it starts in the headset by itself when
+a plain room with the login and main screens on a large screen in it, the game's panel beside the table, a
+menu, and a keyboard. Build with the `vr` feature. A build with it starts in the headset by itself when
 SteamVR (or Monado, or WiVRn) is already running, and in the window otherwise; `--vr` starts in
 the headset whatever is running (which starts SteamVR), and `--desktop` stays in the window.
 
@@ -452,9 +452,12 @@ map. Tap either grip twice to zoom in on the area you point at (or have your han
 the same area to have the whole map back.
 The left controller's menu button (the Steam Frame's *View* button) opens a menu in front of
 you: play the move, go back, sit again, show the legal moves or the coordinates,
-change the place, quit. The login screen and the main screen stand across the
-table as a screen the size of the window; in a game, its panel (the players, whose move it is,
-the clock, its buttons) stands at your front left instead. With the right hand's beam on one of
+change the place, quit. The client starts in a plain dark room, there with the headset's first picture, with
+the login screen and the main screen before you on a large screen: the games on large cards, a page of them at
+a time (the wide buttons at either side turn the page), *Resume* for the game you were in, and *Play* the
+largest button of a game you have picked. The place and the table are made once you open a game, and the room
+stays round you, saying *Setting the table…*, until all of it can be seen at once. In a game, its panel (the
+players, whose move it is, the clock, its buttons) stands at your front left. With the right hand's beam on one of
 them, the right stick scrolls it. While a field that takes typing has the focus, a keyboard
 stands before you; *Hide* puts it away. All of it is back in the window when you leave the
 headset. SteamVR's controller bindings can change all of these.

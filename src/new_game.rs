@@ -751,6 +751,9 @@ pub struct Around<'a> {
     /// The layouts of the game, by id: what each is called in full, and among them.
     pub layouts: &'a [(String, String, String)],
     pub appearances: &'a Appearances,
+    /// What makes the game stands over the form, in view however long that is, and not at its end: in a
+    /// headset, where a beam scrolls it.
+    pub ends_first: bool,
 }
 
 fn act(f: &UiFonts, label: &str, act: SetupAct, chosen: bool) -> impl Bundle {
@@ -823,6 +826,9 @@ pub fn draw(area: &mut ChildSpawnerCommands, f: &UiFonts, form: &Form, around: &
             row.spawn(button(f, "Cancel", Action::CancelNewGame));
         });
     }
+    if around.ends_first && !form.room {
+        draw_end(area, f, form, true);
+    }
     if let Some(picks) = &form.picks {
         draw_setups(area, f, form, picks, around);
         draw_picks(area, f, form, picks, around);
@@ -843,7 +849,13 @@ pub fn draw(area: &mut ChildSpawnerCommands, f: &UiFonts, form: &Form, around: &
         draw_real_time(area, f, form, around);
         draw_start(area, f, form);
     }
+    if !around.ends_first {
+        draw_end(area, f, form, false);
+    }
+}
 
+/// What makes the game, and what it still lacks.
+fn draw_end(area: &mut ChildSpawnerCommands, f: &UiFonts, form: &Form, stands_out: bool) {
     if let Some(missing) = form.missing() {
         area.spawn(line(f.regular(13.0), colors::WARN, missing));
     }
@@ -853,7 +865,7 @@ pub fn draw(area: &mut ChildSpawnerCommands, f: &UiFonts, form: &Form, around: &
         "Make the game"
     };
     area.spawn(buttons()).with_children(|row| {
-        row.spawn(button(f, make, Action::StartGame));
+        row.spawn(chip(f, make, Action::StartGame, stands_out));
         row.spawn(button(f, "Cancel", Action::CancelNewGame));
     });
 }
