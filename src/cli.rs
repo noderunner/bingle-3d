@@ -120,6 +120,10 @@ Options:
   --vr-window        go on drawing the table in the window while it is in a headset,
                      for somebody else to watch: it takes from the headset's frames
                      (config.toml's vr_window keeps it)
+  --vr-trade LIST    what the headset's picture gives up for speed, such as
+                     figures=8000,cascades=2,lamps=4,shadowedge=hard,msaa=2,
+                     lampshadows=off,shadows=1024,pipelined=on
+                     (config.toml's vr_trade keeps it)
   --frame-times      log how long a frame takes, and each pass of its drawing on the
                      processor and on the graphics card, every second
   --frames N         quit after N frames (for scripts and CI)
@@ -208,6 +212,8 @@ pub struct Options {
     pub vr_slate: bool,
     /// `--vr-window`: the window draws the table too while it is in a headset.
     pub vr_window: bool,
+    /// What the headset's picture gives up for speed (`vr_trades.rs`).
+    pub vr_trade: Option<crate::vr_trades::Trades>,
     pub vr_hand: bool,
     /// `--fullscreen` (true) or `--windowed` (false), in place of the config's.
     pub fullscreen: Option<bool>,
@@ -351,6 +357,10 @@ impl Options {
                 }
                 "--vr-slate" => opts.vr_slate = true,
                 "--vr-window" => opts.vr_window = true,
+                "--vr-trade" => {
+                    let list = value("a list")?;
+                    opts.vr_trade = Some(crate::vr_trades::parse(&list)?);
+                }
                 "--vr-hand" => opts.vr_hand = true,
                 "--fullscreen" | "--windowed" if opts.fullscreen.is_some() => {
                     return Err("only one of --fullscreen and --windowed, once".into());

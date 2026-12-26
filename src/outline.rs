@@ -179,6 +179,11 @@ impl Outlines {
             self.of.insert(mesh.id(), *look);
         }
     }
+
+    /// The shell drawn for this mesh, once one is made.
+    pub fn shell(&self, mesh: AssetId<Mesh>) -> Option<&Handle<Mesh>> {
+        self.shells.get(&mesh)?.as_ref()
+    }
 }
 
 /// A line round this one entity, whatever its mesh: for what is not a kind of piece (the

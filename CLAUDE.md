@@ -1791,6 +1791,12 @@ A game's own rules and its players' words keep their terms.
   tests; `check.rs` `--voice-check`. Tests connect two engines over loopback with no devices: **never
   open a real microphone or speaker from a test or an agent's run** (the build container reaches
   the host's sound): run clients with `--no-audio-devices`.
+- `src/vr_trades.rs`: what a headset's picture gives up for speed (`--vr-trade LIST`, `vr_trade` in
+  `config.toml`), nothing unless asked; what each saves is in `docs/vr-performance.md`, and measured
+  again there when one changes. `src/simplify.rs` (no Bevy systems) takes corners from a model and never
+  moves one, so a thinned model keeps its asset, skeleton and textures. **A model read from a file is put
+  back whole whenever Bevy reads that file again** (a part of it nobody held is asked for): what changes
+  a loaded mesh has to look at `AssetEvent::Modified` as well.
 - `src/vr.rs`: the table in a headset (`--vr`, only in a build with the `vr` feature: OpenXR
   through `bevy_mod_openxr`). The plugin makes a camera for each eye under its tracking root;
   `seat_root` (no Bevy systems, tested without the feature) puts the root so the head is at a

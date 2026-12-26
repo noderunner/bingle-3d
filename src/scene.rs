@@ -232,10 +232,10 @@ struct StoneSeat {
 /// A lamp of the environment: its power, how much it wavers and in its own way (`seed`), and
 /// whether it casts shadows when the player's *Graphics* has them.
 #[derive(Component, Debug, Clone, Copy, PartialEq)]
-struct LampLight {
+pub struct LampLight {
     /// Its power as it burns in the room at the size it is drawn, and as its file says, with how
     /// far it reaches and how large it is.
-    lumens: f32,
+    pub lumens: f32,
     said: [f32; 3],
     color: Color,
     flicker: f32,
@@ -244,6 +244,22 @@ struct LampLight {
     /// The pool of light on the table's top of a spot aimed at its middle: how high over that it hangs, and
     /// the angles its light begins to fade at and is gone at. A larger table lies in a wider one.
     pool: Option<[f32; 3]>,
+}
+
+#[cfg(test)]
+impl LampLight {
+    /// A lamp of this power, for a test.
+    pub fn of(lumens: f32) -> LampLight {
+        LampLight {
+            lumens,
+            said: [lumens, 0.0, 0.0],
+            color: Color::WHITE,
+            flicker: 0.0,
+            seed: 0.0,
+            shadows: false,
+            pool: None,
+        }
+    }
 }
 
 /// The environment a camera has been given the light of, by id.
