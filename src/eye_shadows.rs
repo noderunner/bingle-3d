@@ -19,6 +19,7 @@ use bevy::light::{CascadeShadowConfig, Cascades, SimulationLightSystems};
 use bevy::pbr::{ViewLightEntities, prepare_lights};
 use bevy::prelude::*;
 use bevy::render::extract_component::{ExtractComponent, ExtractComponentPlugin};
+use bevy::render::view::ExtractedView;
 use bevy::render::{Render, RenderApp, RenderSystems};
 
 /// Of a camera: it reads the sun's shadows as drawn for this other one, the one drawn just before it.
@@ -150,10 +151,14 @@ fn fit_to_both(
     }
 }
 
-/// The camera that reads another's shadows draws none of its own: they are in the texture already.
-fn draw_once(mut views: Query<(&ShadowsOf, &mut ViewLightEntities)>) {
+/// The camera that reads another's shadows draws none of its own: they are in the texture already. Its
+/// maps are no views either, for what is to be drawn in a view is gathered whether or not a camera then
+/// draws it. (`prepare_lights` makes them views again the next frame.)
+fn draw_once(mut commands: Commands, mut views: Query<(&ShadowsOf, &mut ViewLightEntities)>) {
     for (_, mut lights) in &mut views {
-        lights.lights.clear();
+        for map in lights.lights.drain(..) {
+            commands.entity(map).remove::<ExtractedView>();
+        }
     }
 }
 
@@ -161,6 +166,8 @@ fn draw_once(mut views: Query<(&ShadowsOf, &mut ViewLightEntities)>) {
 mod tests {
     use super::*;
     use bevy::light::CascadeShadowConfigBuilder;
+    use bevy::render::render_resource::TextureFormat;
+    use bevy::render::view::RetainedViewEntity;
 
     /// Corners of what an eye at `x` sees between two distances, looking ahead.
     fn seen(x: f32, turn: f32, near: f32, far: f32) -> Vec<Vec3A> {
@@ -259,13 +266,32 @@ mod tests {
     #[test]
     fn only_the_first_eye_draws_them() {
         let mut world = World::new();
-        let maps = || ViewLightEntities {
-            lights: vec![Entity::PLACEHOLDER; 4],
+        let mut maps = || -> Vec<Entity> {
+            let view = || ExtractedView {
+                retained_view_entity: RetainedViewEntity::new(Entity::PLACEHOLDER.into(), None, 0),
+                clip_from_view: Mat4::IDENTITY,
+                world_from_view: GlobalTransform::IDENTITY,
+                clip_from_world: None,
+                target_format: TextureFormat::Depth32Float,
+                viewport: UVec4::ZERO,
+                color_grading: default(),
+                invert_culling: false,
+            };
+            (0..4).map(|_| world.spawn(view()).id()).collect()
         };
-        let left = world.spawn(maps()).id();
-        let right = world.spawn((maps(), ShadowsOf(left))).id();
+        let (of_left, of_right) = (maps(), maps());
+        let lights = |of: &[Entity]| ViewLightEntities { lights: of.into() };
+        let left = world.spawn(lights(&of_left)).id();
+        let right = world.spawn((lights(&of_right), ShadowsOf(left))).id();
         world.run_system_cached(draw_once).unwrap();
         let drawn = |e| world.get::<ViewLightEntities>(e).unwrap().lights.len();
         assert_eq!((drawn(left), drawn(right)), (4, 0));
+        // Nor is anything gathered for the maps the second would have drawn.
+        let views = |of: &[Entity]| {
+            of.iter()
+                .filter(|e| world.entity(**e).contains::<ExtractedView>())
+                .count()
+        };
+        assert_eq!((views(&of_left), views(&of_right)), (4, 0));
     }
 }

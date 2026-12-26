@@ -4168,7 +4168,10 @@ Steps:
    `--vr-window` has it, for somebody else in the room; and the sun's shadows are drawn once for
    both eyes (`src/eye_shadows.rs`). Before, a frame had the table three times and the shadows
    three times; the two together took 28% off a frame on a crowded board (35.8 to 25.8 ms on an
-   RTX 2080 Ti at 2644 × 2644 an eye). With no runtime it says so and runs in the window alone.
+   RTX 2080 Ti at 2644 × 2644 an eye). A frame there also waits for the processor, which readies
+   every batch of every view again each frame: with the toon materials in one binding and no views
+   left for the maps the second eye does not draw, that went from 20.0 to 15.4 ms (a Core i9-9900K,
+   the pictures made small so that nothing else counted). With no runtime it says so and runs in the window alone.
 2. **A ray from each controller** (built; it works in the maintainer's headset): each is one of Bevy's
    pointers (`src/ray_pointer.rs`), so its trigger on a cell or a piece is the click the mouse
    makes, through `play.rs` unchanged. A face button plays the move and another goes back.

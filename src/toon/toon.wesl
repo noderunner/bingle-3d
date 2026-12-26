@@ -16,6 +16,7 @@ import bevy_pbr::render::{
     mesh_view_bindings as view_bindings,
     mesh_view_types::DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT,
     mesh_types::MESH_FLAGS_SHADOW_RECEIVER_BIT,
+    mesh_bindings::mesh,
     shadows,
 };
 import bevy_render::maths::PI;
@@ -25,14 +26,35 @@ struct Toon {
     bands: vec4<f32>,
 }
 
-@group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> toon: Toon;
+// Where this material's settings are, in the array of every toon material's.
+struct ToonIndices {
+    toon: u32,
+}
+
+// The bands of the material this instance is drawn in.
+@if(BINDLESS) {
+@group(constants::MATERIAL_BIND_GROUP) @binding(100) var<storage> toon_indices: array<ToonIndices>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(101) var<storage> toon_array: array<Toon>;
+
+fn bands_of(instance_index: u32) -> vec4<f32> {
+    let slot = mesh[instance_index].material_and_lightmap_bind_group_slot & 0xffffu;
+    return toon_array[toon_indices[slot].toon].bands;
+}
+}
+@else {
+@group(constants::MATERIAL_BIND_GROUP) @binding(50) var<uniform> toon: Toon;
+
+fn bands_of(instance_index: u32) -> vec4<f32> {
+    return toon.bands;
+}
+}
 
 // The band a share of the sun's light (0 to 1) falls in, as the share of it that band is drawn
 // with: from `shade` in the darkest to all of it in the lightest. A band's edge is softened over
 // a pixel or so, which keeps it from stepping along a line of pixels.
-fn band(lit: f32) -> f32 {
-    let count = max(toon.bands.x, 2.0);
-    let shade = toon.bands.y;
+fn band(lit: f32, bands: vec4<f32>) -> f32 {
+    let count = max(bands.x, 2.0);
+    let shade = bands.y;
     let x = clamp(lit, 0.0, 1.0) * count;
     let soft = max(fwidth(x), 1e-4);
     let step = floor(x) + clamp((fract(x) - (1.0 - soft)) / soft, 0.0, 1.0);
@@ -96,7 +118,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     }
 
     var out: FragmentOutput;
-    let light = room + full * band(share);
+    let light = room + full * band(share, bands_of(in.instance_index));
     // Its glow as `apply_pbr_lighting` adds it, which `white` left out.
     let glow = pbr_input.material.emissive.rgb * mix(1.0, exposure, pbr_input.material.emissive.a);
     out.color = vec4<f32>(albedo.rgb * light + glow * albedo.a, albedo.a);
