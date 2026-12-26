@@ -1887,8 +1887,13 @@ A game's own rules and its players' words keep their terms.
   gestures** (`looks_free`): picked up to be looked at, no drag, and back where it stands wherever the grip
   opens. A hand takes hold only near a figure then (`GraspHand::out`, `comes_near`; `full`
   where it has something else in it), while `Hands::out` is all of them out to move figures: the two are never
-  at once. One in the hand to be moved holds the moment `rig::HELD`. `palm`, `stretched`, `nearest`, `beside`,
-  `large_near`, `grown`, `comes_near`, `looks_free`, `Hold`
+  at once. **What a hand takes hold of that is no figure is a `Handhold`** (`grasp/handhold.rs`: a corner of the
+  table or the slate, an edge of the slate), an entity with nothing drawn at it whose owner says whether it is
+  `there`, and asks each hand what its grip is on (`takes`, after `grasp::Gripped`): a hand very near one is
+  drawn onto it, and near an edge the grip alone takes that. A grip closed so, or closed by a hand that is `full`
+  (which lets go of what it has), is `uses_grip`: **whoever else goes by a grip lets that one be**, as the taps
+  and the HUD's button do, and the map held with both (`has_use_for_grip`, known before it closes). One in the hand to be moved holds the moment `rig::HELD`. `palm`, `stretched`,
+  `nearest`, `beside`, `large_near`, `grown`, `comes_near`, `looks_free`, `Hold`
   and all of `skeleton.rs` have no Bevy systems in them. `--vr-hand` has one in the window, the mouse's.
   **A figure pointed at from afar is yanked over**: `far` is the one a pointing hand is on (`yank::pointed_at`:
   the nearest to the ray by the angle, and it stays that one until another is clearly nearer), lit as one a hand
@@ -1906,17 +1911,17 @@ A game's own rules and its players' words keep their terms.
   what the moves cost in the corner. `grasp/told.rs` has what it says: what is spent is the counter the look's
   `[action_panel.costs]` words name, and its picture is the status board's. **It hides nothing of the board**
   from anybody on the player's side (`stands`). It is drawn on as any slate is (`slab_tooltip::Writing::draw`).
-- `src/table_size.rs`: how large the table of a board on a pedestal is in a headset, by a grip on the slab's
-  corner (`models/table_grip.glb`) that the player draws out or in, kept as `vr_table_size`. **The board is
+- `src/table_size.rs`: how large the table of a board on a pedestal is in a headset, by any corner of the slab
+  (a `grasp::Handhold`) that the player draws out or in, kept as `vr_table_size`. **The board is
   never scaled: the player's room is** (`XrTrackingRoot`'s scale, `vr::measure_room`), and the place with it
   (`environment::Stand::room`, `scene::move_out`: the seats keep their size to the player and stand further
   out). So all that lies on a board goes on being measured in its own metres and knows nothing of it, and
   **what is the player's own is measured by their room**: a length from their eyes or hand (how far off a
   panel opens, how large a hand is, how far a stick goes) is multiplied by that transform's scale
-  (`HudHead`, `LeftHand`, a pointer's `GlobalTransform`), never a constant in the world. How large it may be
+  (`HudHead`, `HandsAt`, a pointer's `GlobalTransform`), never a constant in the world. How large it may be
   is `Stand::largest`: every seat within the place's `within` and clear of its `round`, which **a thing put
   on such a place's floor is to be added to**. `AtTheEdge` is on what stands before the player at the
-  table's edge. `--table-size` with `--vr-ui` shows a size in the window. `reach`, `corner`, `measured`,
+  table's edge. `--table-size` with `--vr-ui` shows a size in the window. `along`, `drawn`, `corner`, `measured`,
   `with_the_edge` and `TableSize` have no Bevy systems in them.
 - `src/hand_slate.rs`: a slate in a headset player's left hand with the status board on it: **the column of
   the window's right itself** (`SideColumn`, and a seat's card), given to the slate's face while a game whose
@@ -1924,16 +1929,17 @@ A game's own rules and its players' words keep their terms.
   of the column goes by the window's size goes by that instead** (`status_board::fit_face`,
   `card::stands_on`: the card and its leaf over the board, one at a time; the voice chat's options over the
   chat's page): a new part of it that stands beside the board in the window needs a place there. It is
-  placed from the hand (`LeftHand`, which `vr.rs` tells it; `held`), brought up by `HandSlate`, its tabs
+  placed from the hand that has it (`HandsAt`, which `vr.rs` tells it; `held`), brought up by `HandSlate`, its tabs
   turned by `TurnTab`; what the card of words says of what a beam is on is said at its foot (`say`).
   `src/hand_slate/prompt.rs`: what the player is asked now, on a second tablet in the same stone
   (`stone_slate::make_over`): the plaque's words (`game_panel::turn_words`) as a player in a headset is told
   them (`in_a_headset`: **a new hint that names a mouse or a key needs its words there**), and whose turn it
-  is on another seat's. `src/hand_slate/grip.rs`: the grip on the corner across from the hand, a
-  `ray_pointer::Grip` that sizes the slate about the corner that is held (`reach`, `sized`; `SlateSize`, kept
+  is on another seat's. `src/hand_slate/size.rs`: its four corners, by which either hand
+  sizes the slate, out of the hand that has it or the corner across (`way`; `SlateSize`, kept
   as `vr_slate_size`); **whatever is placed on the slate is placed at its own size and grows with it**.
-  `src/hand_slate/anchor.rs`: the anchor beside it, which lets go of the slate, to float where it is, and takes
-  it in the hand again (`Floats`); both are a `grip::Handle`, made and lit by `grip.rs`. `src/hand_slate/touch.rs`:
+  `src/hand_slate/held.rs`: which hand has it, and by what place on it (`Held`): that hand's grip lets go of it,
+  to float where it is, and either hand's takes it again by an edge. Both go by `grasp::Handhold`, and nothing is
+  drawn for either. `src/hand_slate/touch.rs`:
   what a beam may click on the slate is lit (`touch.wesl`, a quad over the face, in the scene) and felt once.
   **It goes by `ui_widgets::Button` and `TextInput`**: a new thing to click on the board has one of them, or it
   is neither lit nor felt there. `src/hand_slate/relief.rs`: what is on the slate stands out of it, a block for
@@ -1943,7 +1949,7 @@ A game's own rules and its players' words keep their terms.
   another is a `Sheet`**, or what it covers stands up through it. A beam ends on what stands there
   (`ray_pointer::Relief`). `src/hand_slate/back.rs`: B, while the player looks at the slate or points at it
   (`AtSlate`), goes a step back in what is read there (`StepBack`) and never in the move: **a new page or
-  panel on the slate has its step there**. `anchor::{at, is_near, Way}`, `touch::{is_same, on_face}`,
+  panel on the slate has its step there**. `held::{Held, is_near}`, `size::way`, `touch::{is_same, on_face}`,
   `relief::{stand, outline, Meshes}` and `back::is_looked_at` have no Bevy systems in them.
   `--vr-slate` holds it before the window's camera, the mouse its beam. **A node under a beam is `Hovered`
   as one under the mouse is** (`ray_pointer::lend_hover`; Bevy's own goes by the mouse alone).

@@ -465,13 +465,14 @@ mod headset {
     use crate::grasp::{GraspHand, GraspPlugin, Side};
     use crate::grip_taps::{Counted, Grip, GripTapsPlugin};
     use crate::hand_slate::{
-        AtSlate, Carried, Floats, HandSlate, HandSlatePlugin, LeftHand, StepBack, TurnTab,
+        AtSlate, Carried, HandSlate, HandSlatePlugin, HandsAt, Held, StepBack, TurnTab, in_hand,
     };
     use crate::map_zoom::{self, MapZoom, Pull};
     use crate::net::{Net, WatchStatus};
     use crate::play;
     use crate::ray_pointer::{self, Pulse, RayPointer, RayPointerPlugin};
     use crate::scene::Headset;
+    use crate::side::OnFace;
     use crate::sign_in::TakesTyping;
     use crate::slab_buttons::{ButtonsOnSlab, SlabButtonsPlugin};
     use crate::spread::Open;
@@ -611,11 +612,11 @@ mod headset {
             .add_systems(
                 PostUpdate,
                 measure_room
-                    .before(tell_left_hand)
+                    .before(tell_hands)
                     .before(follow_head)
                     .before(TransformSystems::Propagate),
             )
-            .add_systems(PostUpdate, tell_left_hand.before(Carried))
+            .add_systems(PostUpdate, tell_hands.before(Carried))
             .add_systems(
                 PostUpdate,
                 follow_head
@@ -875,7 +876,7 @@ mod headset {
         )>,
         menu: Option<Res<EscapeMenu>>,
         net: Res<Net>,
-        slate: (Option<Res<HandSlate>>, Option<Res<Floats>>),
+        (slate, face, held): (Res<HandSlate>, Res<OnFace>, Res<Held>),
         mut watch: ResMut<WatchStatus>,
         (mut opened, at_slate, mut steps): (
             ResMut<Opened>,
@@ -905,10 +906,7 @@ mod headset {
             let closed = is_down(&actions.grip, &session, actions.hands[hand.0]);
             grasp.closed = closed || trigger;
             grasp.squeezed = closed;
-            // The slate is in the left one, unless it was let go of.
-            grasp.full = hand.0 == 0
-                && slate.0.as_ref().is_some_and(|s| s.open)
-                && !slate.1.as_ref().is_some_and(|f| f.0);
+            grasp.full = in_hand(&slate, &face, &held, grasp.side());
             let taps = closed && escape_menu::closed(menu.as_deref());
             if grip.closed != taps {
                 grip.closed = taps;
@@ -1021,8 +1019,9 @@ mod headset {
             return;
         };
         let down = is_down(&actions.hud, &session, openxr::Path::NULL);
-        // Nor has a grip that took hold of a figure anything to do with the HUD, beside the hand or from afar.
-        let has = |hand: &GraspHand| hand.holds() || hand.has_hold_from_afar();
+        // Nor has a grip that took hold of a figure anything to do with the HUD, beside the hand or from afar, or one
+        // that let go of the slate or took hold of that or of a corner.
+        let has = |hand: &GraspHand| hand.holds() || hand.has_hold_from_afar() || hand.uses_grip();
         let taken = grips_closed(&actions, &session) || hands.iter().any(|(_, h, _)| has(h));
         let left = hands.iter().find(|(hand, ..)| hand.0 == 0);
         let tapped = left.map_or_else(Default::default, |(.., grip)| grip.tapped);
@@ -1081,18 +1080,23 @@ mod headset {
         }
     }
 
-    /// Tells the slate where the left hand is in the world, as it is this frame.
-    fn tell_left_hand(
+    /// Tells the slate where the hands are in the world, as they are this frame.
+    fn tell_hands(
         hands: Query<(&Hand, &RayPointer, &Transform)>,
         roots: Query<&Transform, (With<XrTrackingRoot>, Without<Hand>)>,
-        mut left: ResMut<LeftHand>,
+        mut told: ResMut<HandsAt>,
     ) {
-        let hand = hands
-            .iter()
-            .find(|(hand, pointer, _)| hand.0 == 0 && pointer.tracked);
-        left.0 = hand
-            .zip(roots.single().ok())
-            .map(|((_, _, at), root)| root.mul_transform(*at));
+        let root = roots.single().ok();
+        let at = |number: usize| {
+            let (.., at) = hands
+                .iter()
+                .find(|(hand, pointer, _)| hand.0 == number && pointer.tracked)?;
+            Some(root?.mul_transform(*at))
+        };
+        *told = HandsAt {
+            left: at(0),
+            right: at(1),
+        };
     }
 
     /// Has each hand feel what its pointer was told to (`ray_pointer::Pulse`).
@@ -1152,8 +1156,9 @@ mod headset {
             zoom.zooms()
                 && escape_menu::closed(menu.as_deref())
                 && grips_closed(&actions, &session)
-                // Held already, the map is not let go of for a figure that comes under a hand.
-                && (holds.is_some() || !grasping.iter().any(GraspHand::is_busy))
+                // Held already, the map is not let go of for a figure that comes under a hand. Nor is it held by a
+                // grip that lets go of the slate or takes it.
+                && (holds.is_some() || !grasping.iter().any(GraspHand::has_use_for_grip))
         });
         let hand = |number: usize| {
             let (.., at, world) = hands
@@ -1427,6 +1432,21 @@ mod headset {
         }
         *seated = true;
         info!("headset: sat at the table (Home, or pressing the right stick, sits you again)");
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        /// Bevy says so only as a system is first run, which no test has a headset for.
+        #[test]
+        fn no_system_of_the_hands_asks_for_the_same_thing_twice() {
+            let mut world = World::new();
+            IntoSystem::into_system(read_hands).initialize(&mut world);
+            IntoSystem::into_system(tell_hands).initialize(&mut world);
+            IntoSystem::into_system(toggle_hud).initialize(&mut world);
+            IntoSystem::into_system(hold_map).initialize(&mut world);
+        }
     }
 }
 

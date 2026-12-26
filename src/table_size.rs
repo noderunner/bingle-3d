@@ -1,6 +1,6 @@
 //! How large the table is in a headset, for a board that stands on a pedestal (`environment::Pedestal`): from
-//! as large as it is made to as large as the place has room for with its seats round it, by a grip on the
-//! slab's corner at the player's right hand. A beam on it, the trigger pulled and held, and the hand moved.
+//! as large as it is made to as large as the place has room for with its seats round it, by any corner of its slab.
+//! A hand on the corner, either one, its grip closed, and the hand moved.
 //!
 //! - **The board does not change size, the player does.** All that lies on a board is measured in the board's
 //!   own metres, which stay as they are: the room the player is tracked in is drawn so much smaller about the
@@ -8,59 +8,44 @@
 //!   To the player the table has grown, the place and those who sit there are as large as they were, and the
 //!   seats have moved out with its edge.
 //! - **So what is the player's own, and not the table's, is to be measured by their room**: `vr_hud::HudHead`
-//!   and `hand_slate::LeftHand` are scaled as that is, and so is whatever stands before the player.
+//!   and `hand_slate::HandsAt` are scaled as that is, and so is whatever stands before the player.
 //! - **How large it may be** is the place's to say (`environment::Stand::largest`), for the board and its seats.
-//! - **The corner goes with the beam** along the line from the table's middle ([`reach`]); taking hold of it
-//!   changes nothing by itself, wherever on it the beam is.
-//! - The size asked for is kept in `config.toml` as the grip is let go (`vr_table_size`). A board with less room
+//! - **Nothing is drawn on the corners**: a hand that comes very near one is drawn onto it (`grasp::Handhold`).
+//! - **The corner goes with the hand** along the line from the table's middle ([`along`], [`drawn`]); taking hold of
+//!   it changes nothing by itself, wherever beside it the hand is.
+//! - The size asked for is kept in `config.toml` as the corner is let go (`vr_table_size`). A board with less room
 //!   for it is as large as it may be, and the next has what was asked for again.
 //!
-//! In the window with `--vr-ui` the grip is there to be looked at, and `--table-size` says how large the table
-//! is. [`reach`], [`corner`], [`measured`] and [`TableSize`] have no Bevy systems in them.
+//! In the window with `--vr-ui` and `--vr-hand` the mouse's hand does it, and `--table-size` says how large the table
+//! is. [`along`], [`drawn`], [`corner`], [`measured`] and [`TableSize`] have no Bevy systems in them.
 
-use bevy::light::NotShadowReceiver;
 use bevy::picking::pointer::PointerId;
 use bevy::prelude::*;
 
 use crate::board::{BOARD_HEIGHT, BoardOutline};
 use crate::environment::{BoardStand, Chosen, Environments, MOST_SIZE};
+use crate::grasp::{self, GraspHand, Handhold, Kind};
 use crate::net::{Net, Request};
-use crate::ray_pointer::{Grip, Pulse, RayPointer};
+use crate::ray_pointer::Pulse;
 use crate::slab_buttons::Preview;
-use crate::sounds::Cue;
-use crate::stone_slate::{self, StoneSlatePlugin, Trim};
 use crate::vr_panels::InHeadset;
 
-/// The grip, its parts `body` and `trim`.
-pub const MODEL: &str = "models/table_grip.glb";
-
-/// How large a rectangle a beam takes it by, in metres, a little larger than it is drawn; and how far over the
-/// slab's top that lies, a little over its own.
-const TAKEN: Vec2 = Vec2::splat(0.062);
-const FACE: f32 = 0.009;
-/// How far out from the slab's edge its middle is.
-const OUT: f32 = 0.004;
-/// How much larger it is under a beam, and its paint while lit.
-const LARGER: f32 = 1.12;
-const LIT: Color = Color::srgb(1.0, 0.85, 0.4);
-/// How strongly and how long it is felt as a beam comes onto it, as it is taken, and as the table is as large or
-/// as small as it may be.
-const FELT: (f32, f32) = (0.22, 0.012);
-const FELT_TAKEN: (f32, f32) = (0.45, 0.022);
+/// How strongly and how long it is felt as the table is as large or as small as it may be.
 const FELT_END: (f32, f32) = (0.5, 0.03);
-/// A beam that goes along the table's top nearer than this (the sine of the angle) says nothing: it would meet
-/// it anywhere.
-const TOO_FLAT: f32 = 0.06;
-/// A table with no more room than this to grow has no grip.
+/// A table with no more room than this to grow has no corners to draw it by.
 const LEAST_ROOM: f32 = 1.05;
+/// The table's corners, by which way from its middle they are (x, z).
+const CORNERS: [Vec2; 4] = [
+    Vec2::new(1.0, 1.0),
+    Vec2::new(-1.0, 1.0),
+    Vec2::new(-1.0, -1.0),
+    Vec2::new(1.0, -1.0),
+];
 
 pub struct TableSizePlugin;
 
 impl Plugin for TableSizePlugin {
     fn build(&self, app: &mut App) {
-        if !app.is_plugin_added::<StoneSlatePlugin>() {
-            app.add_plugins(StoneSlatePlugin);
-        }
         add_systems(app);
     }
 }
@@ -70,9 +55,14 @@ fn add_systems(app: &mut App) {
         .init_resource::<InHeadset>()
         .init_resource::<BoardOutline>()
         .add_message::<Pulse>()
-        .add_message::<Cue>()
         .add_systems(Startup, (take_kept, make))
-        .add_systems(Update, (pull, fit, place, light).chain().in_set(Fitted));
+        .add_systems(
+            Update,
+            (pull, fit, place)
+                .chain()
+                .in_set(Fitted)
+                .after(grasp::Gripped),
+        );
 }
 
 /// The systems that say how large the table is, before whoever draws what stands round it.
@@ -177,48 +167,38 @@ pub fn with_the_edge(at: Transform, (from, to): (f32, f32), edge: f32) -> Transf
     own
 }
 
-/// Where the grip's middle is on the table (x, z): just off the slab's corner at the player's right hand, the
-/// place of its outline that is furthest that way.
-pub fn corner(outline: &[Vec2]) -> Option<Vec2> {
-    let furthest = |a: &&Vec2, b: &&Vec2| (a.x + a.y).total_cmp(&(b.x + b.y));
+/// Where the slab's corner this way from its middle is (x, z): the place of its outline that is furthest that way.
+pub fn corner(outline: &[Vec2], way: Vec2) -> Option<Vec2> {
+    let far = |p: &Vec2| p.dot(way);
     // A corner cut straight has two such places, and the middle of a rounded one lies between its points.
-    let first = outline.iter().max_by(furthest)?;
-    let as_far: Vec<Vec2> = outline
-        .iter()
-        .filter(|p| p.x + p.y > first.x + first.y - 1e-4)
+    let most = outline.iter().map(far).max_by(f32::total_cmp)?;
+    let as_far: Vec<Vec2> = (outline.iter())
+        .filter(|p| far(p) > most - 1e-4)
         .copied()
         .collect();
-    let middle = as_far.iter().sum::<Vec2>() / as_far.len() as f32;
-    Some(middle + Vec2::splat(OUT * std::f32::consts::FRAC_1_SQRT_2))
+    Some(as_far.iter().sum::<Vec2>() / as_far.len() as f32)
 }
 
-/// How far a beam reaches along the line from the table's middle to its `corner`, where it meets the height the
-/// grip is at, and how far along the beam that is. Nothing for a beam that meets it from below, or nearly along
-/// it, or on the far side of the middle.
-pub fn reach(corner: Vec2, ray: Ray3d) -> Option<(f32, f32)> {
-    let down = -ray.direction.y;
-    let distance = (ray.origin.y - BOARD_HEIGHT) / down;
-    if down < TOO_FLAT || distance <= 0.0 {
-        return None;
-    }
-    let along = ray.get_point(distance).xz().dot(corner.normalize_or_zero());
-    (along > 0.0).then_some((along, distance))
+/// How far a hand at `at` is along the line from the table's middle to its `corner`.
+pub fn along(corner: Vec2, at: Vec3) -> f32 {
+    at.xz().dot(corner.normalize_or_zero())
 }
 
-/// The grip.
-#[derive(Component, Debug, Default, Clone, Copy, PartialEq, Eq)]
-struct TableGrip {
-    lit: bool,
+/// How large a table is that was `size` as its `corner` was taken hold of, the hand having `moved` so far along that
+/// line since, in the player's own metres.
+pub fn drawn(size: f32, moved: f32, corner: Vec2) -> f32 {
+    size + moved / corner.length()
 }
 
-/// Its part that is painted.
+/// A corner of the table, to be drawn by: which way from its middle it is.
 #[derive(Component)]
-struct GripTrim;
+struct Corner(Vec2);
 
-/// The grip taken hold of: the pointer that has it, and how far along the table, in the table's own metres, its
-/// beam reached as it took it.
+/// A corner taken hold of: the hand that has it, how large the table was then, and how far along the way to the
+/// corner the hand was, in the player's own metres.
 struct Hold {
-    pointer: Entity,
+    hand: Entity,
+    size: f32,
     along: f32,
     /// Whether the table was as large or as small as it may be.
     at_end: bool,
@@ -235,60 +215,34 @@ fn take_kept(
     }
 }
 
-fn make(
-    mut commands: Commands,
-    server: Option<Res<AssetServer>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-) {
-    // A beam takes it by a rectangle whose face is its +z: here up.
-    let lies = Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2);
-    let grip = commands
-        .spawn((
-            Name::new("The table's grip"),
-            TableGrip::default(),
-            Grip { size: TAKEN },
-            Transform::from_rotation(lies),
-            Visibility::Hidden,
-        ))
-        .id();
-    let mut spawn = |part: &str| {
-        let mesh = (server.as_deref())
-            .map(|server| crate::assets::load_part(server, MODEL, part))
-            .unwrap_or_default();
-        commands
-            .spawn((
-                Name::new(format!("The table's grip: {part}")),
-                Mesh3d(mesh),
-                Transform::from_xyz(0.0, 0.0, -FACE).with_rotation(lies.inverse()),
-                Visibility::default(),
-                Pickable::IGNORE,
-                ChildOf(grip),
-            ))
-            .id()
-    };
-    let (body, trim) = (spawn("body"), spawn("trim"));
-    commands.entity(body).insert(MeshMaterial3d(
-        materials.add(stone_slate::dark(stone_slate::GROUND)),
-    ));
-    commands
-        .entity(trim)
-        .insert((GripTrim, Trim(stone_slate::BRONZE), NotShadowReceiver));
+fn make(mut commands: Commands) {
+    for way in CORNERS {
+        commands.spawn((
+            Name::new("A corner of the table"),
+            Corner(way),
+            Handhold::new(Kind::Corner),
+            Transform::default(),
+        ));
+    }
 }
 
-/// Makes the table as large as the pointer that holds its grip has it, and keeps that once it is let go.
+/// Makes the table as large as the hand that has one of its corners draws it, and keeps that once it is let go.
 fn pull(
     mut hold: Local<Option<Hold>>,
     outline: Res<BoardOutline>,
-    grips: Query<(), With<TableGrip>>,
-    mut pointers: Query<(Entity, &PointerId, &GlobalTransform, &mut RayPointer)>,
+    corners: Query<&Corner>,
+    hands: Query<(Entity, &PointerId, &GraspHand)>,
     mut size: ResMut<TableSize>,
     net: Option<Res<Net>>,
     mut pulses: MessageWriter<Pulse>,
 ) {
-    let holder = pointers
-        .iter_mut()
-        .find(|(.., p)| p.holding().is_some_and(|g| grips.contains(g)));
-    let (Some((pointer, id, place, mut ray)), Some(corner)) = (holder, corner(&outline.0)) else {
+    let has = |hand: &GraspHand| corner(&outline.0, corners.get(hand.takes()?).ok()?.0);
+    // The one that has it already goes on having it.
+    let before = hold.as_ref().map(|h| h.hand);
+    let holder = (hands.iter())
+        .filter_map(|(entity, id, hand)| Some((entity, id, hand.own_place(), has(hand)?)))
+        .max_by_key(|(entity, ..)| Some(*entity) == before);
+    let Some((entity, id, at, corner)) = holder else {
         if hold.take().is_some()
             && let Some(net) = net
         {
@@ -296,39 +250,30 @@ fn pull(
         }
         return;
     };
-    let beam = ray.ray(place);
-    let Some((along, distance)) = reach(corner, beam) else {
-        return;
-    };
-    ray.hit = Some(distance);
-    let mut feel = |(strength, seconds): (f32, f32)| {
-        let pointer = *id;
-        pulses.write(Pulse {
-            pointer,
-            strength,
-            seconds,
-        });
-    };
-    if hold.as_ref().is_none_or(|h| h.pointer != pointer) {
+    // The hand is in the table's metres, which are so much smaller to the player the larger it is.
+    let along = along(corner, at) * size.now;
+    if hold.as_ref().is_none_or(|h| h.hand != entity) {
         *hold = Some(Hold {
-            pointer,
+            hand: entity,
+            size: size.now,
             along,
             at_end: size.is_at_end(),
         });
-        feel(FELT_TAKEN);
     }
     let Some(hold) = hold.as_mut() else {
         return;
     };
-    // The beam is in the table's metres, which are so much smaller to the player the larger it is: what the hand
-    // has moved is as far as it is in the player's own.
     let mut wanted = *size;
-    wanted.ask(along * size.now / hold.along);
+    wanted.ask(drawn(hold.size, along - hold.along, corner));
     wanted.asked = wanted.now;
     size.set_if_neq(wanted);
     let at_end = size.is_at_end();
     if at_end && !hold.at_end {
-        feel(FELT_END);
+        pulses.write(Pulse {
+            pointer: *id,
+            strength: FELT_END.0,
+            seconds: FELT_END.1,
+        });
     }
     hold.at_end = at_end;
 }
@@ -355,55 +300,22 @@ fn fit(
     size.set_if_neq(fitted);
 }
 
-/// Puts the grip on the slab's corner, while there is room for a larger table.
+/// Has the corners where the slab's are, to be taken hold of while there is room for a larger table.
 fn place(
     size: Res<TableSize>,
     outline: Res<BoardOutline>,
-    mut grips: Query<(&mut Transform, &mut Visibility), With<TableGrip>>,
+    mut corners: Query<(&Corner, &mut Transform, &mut Handhold)>,
 ) {
-    let at = corner(&outline.0).filter(|_| size.may_grow());
-    for (mut place, mut seen) in &mut grips {
+    for (of, mut place, mut handhold) in &mut corners {
+        let at = corner(&outline.0, of.0).filter(|_| size.may_grow());
         if let Some(at) = at {
-            let to = Vec3::new(at.x, BOARD_HEIGHT + FACE, at.y);
+            let to = Vec3::new(at.x, BOARD_HEIGHT, at.y);
             if place.translation != to {
                 place.translation = to;
             }
         }
-        seen.set_if_neq(match at {
-            Some(_) => Visibility::Inherited,
-            None => Visibility::Hidden,
-        });
-    }
-}
-
-/// Lights the grip while a beam is on it or has it, which that hand feels.
-fn light(
-    pointers: Query<(&PointerId, &RayPointer)>,
-    mut grips: Query<(Entity, &mut TableGrip, &mut Transform)>,
-    mut trims: Query<&mut Trim, With<GripTrim>>,
-    mut pulses: MessageWriter<Pulse>,
-    mut cues: MessageWriter<Cue>,
-) {
-    for (entity, mut grip, mut at) in &mut grips {
-        let by = pointers.iter().find(|(_, p)| {
-            p.holding() == Some(entity) || (p.holding().is_none() && p.on_grip() == Some(entity))
-        });
-        let lit = by.is_some();
-        if grip.lit == lit {
-            continue;
-        }
-        grip.lit = lit;
-        if let Some((pointer, _)) = by {
-            pulses.write(Pulse {
-                pointer: *pointer,
-                strength: FELT.0,
-                seconds: FELT.1,
-            });
-            cues.write(Cue::Point);
-        }
-        at.scale = Vec3::splat(if lit { LARGER } else { 1.0 });
-        for mut trim in &mut trims {
-            trim.set_if_neq(Trim(if lit { LIT } else { stone_slate::BRONZE }));
+        if handhold.there != at.is_some() {
+            handhold.there = at.is_some();
         }
     }
 }
@@ -412,7 +324,7 @@ fn light(
 mod tests {
     use super::*;
     use crate::environment::{Side, Stand};
-    use bevy::picking::pointer::PointerMap;
+    use crate::grasp::both_hands;
     use std::f32::consts::FRAC_PI_4;
 
     /// A slab a metre by 0.6, its corners rounded by 0.06.
@@ -434,14 +346,21 @@ mod tests {
     }
 
     #[test]
-    fn the_grip_is_just_off_the_slabs_corner_at_the_players_right_hand() {
-        let at = corner(&outline()).unwrap();
+    fn the_corners_are_where_the_slabs_are() {
         let round = Vec2::new(0.44, 0.24) + Vec2::splat(0.06 * FRAC_PI_4.cos());
-        assert!(at.distance(round) < OUT + 1e-4, "{at}");
-        assert!(at.x > round.x && at.y > round.y);
+        for way in CORNERS {
+            let at = corner(&outline(), way).unwrap();
+            assert!(at.distance(round * way) < 1e-4, "{at}");
+        }
         // A square one's is its corner, and one cut straight has it in the middle of the cut.
+        let first = CORNERS[0];
         let square = [(-0.5, -0.3), (0.5, -0.3), (0.5, 0.3), (-0.5, 0.3)].map(Vec2::from);
-        assert!(corner(&square).unwrap().distance(Vec2::new(0.5, 0.3)) < OUT + 1e-4);
+        assert!(
+            corner(&square, first)
+                .unwrap()
+                .distance(Vec2::new(0.5, 0.3))
+                < 1e-4
+        );
         let cut = [
             (-0.5, -0.3),
             (0.5, -0.3),
@@ -450,37 +369,23 @@ mod tests {
             (-0.5, 0.3),
         ]
         .map(Vec2::from);
-        let at = corner(&cut).unwrap();
-        assert!(at.distance(Vec2::new(0.45, 0.25)) < OUT + 1e-4, "{at}");
-        assert_eq!(corner(&[]), None);
+        let at = corner(&cut, first).unwrap();
+        assert!(at.distance(Vec2::new(0.45, 0.25)) < 1e-4, "{at}");
+        assert_eq!(corner(&[], first), None);
         assert!((edge(&outline()) - 0.3).abs() < 1e-6 && edge(&[]) == 0.0);
     }
 
-    /// A beam from over the player's right side to a place on the slab's top.
-    fn beam(to: Vec2) -> Ray3d {
-        let from = Vec3::new(0.3, 0.4, 0.8);
-        let to = Vec3::new(to.x, BOARD_HEIGHT, to.y);
-        Ray3d::new(from, Dir3::new(to - from).unwrap())
-    }
-
     #[test]
-    fn a_beam_reaches_as_far_along_the_corners_line_as_it_is_drawn_out() {
-        let corner = Vec2::new(0.48, 0.28);
-        let along = |ray| reach(corner, ray).map(|(along, _)| along);
-        let on = along(beam(corner)).unwrap();
-        assert!((on - corner.length()).abs() < 1e-5);
-        assert!((along(beam(corner * 1.5)).unwrap() - on * 1.5).abs() < 1e-5);
-        // Across that line it says nothing more.
+    fn the_corner_goes_as_far_as_the_hand_along_its_line_and_minds_nothing_across_it() {
+        let corner = Vec2::new(0.48, -0.28);
+        let at = |on: Vec2, high: f32| along(corner, Vec3::new(on.x, high, on.y));
+        assert!((at(corner, 0.0) - corner.length()).abs() < 1e-6);
         let beside = corner + corner.perp().normalize() * 0.1;
-        assert!((along(beam(beside)).unwrap() - on).abs() < 1e-5);
-        let (_, far) = reach(corner, beam(corner)).unwrap();
-        assert!((beam(corner).get_point(far).y - BOARD_HEIGHT).abs() < 1e-5);
-        // Up, nearly level, or beyond the middle, it means no size.
-        let from = Vec3::new(0.3, 0.4, 0.8);
-        assert_eq!(along(Ray3d::new(from, Dir3::Y)), None);
-        let level = Dir3::new(Vec3::new(0.0, -0.02, -1.0)).unwrap();
-        assert_eq!(along(Ray3d::new(from, level)), None);
-        assert_eq!(along(beam(-corner)), None);
+        assert!((at(beside, 0.3) - corner.length()).abs() < 1e-6);
+        // Half as far again from the middle, it is half as large again, from wherever the hand began.
+        let moved = at(corner * 1.6, 0.0) - at(corner * 1.1, 0.0);
+        assert!((drawn(1.0, moved, corner) - 1.5).abs() < 1e-5);
+        assert_eq!(drawn(1.4, 0.0, corner), 1.4);
     }
 
     #[test]
@@ -541,16 +446,16 @@ mod tests {
         }
     }
 
-    /// In a headset, at a table on a pedestal for two in the sanctum, with one hand's pointer.
-    fn app() -> (App, Entity) {
+    /// In a headset, at a table on a pedestal for two in the sanctum, with both hands there.
+    fn app() -> (App, [Entity; 2]) {
         let mut app = App::new();
-        app.add_plugins((MinimalPlugins, AssetPlugin::default(), TransformPlugin))
-            .init_asset::<Mesh>()
-            .init_asset::<StandardMaterial>()
-            .init_resource::<PointerMap>()
+        app.add_plugins((MinimalPlugins, TransformPlugin))
             .init_resource::<Environments>()
             .insert_resource(Chosen("sanctum".into()))
-            .insert_resource(BoardOutline(outline()));
+            .insert_resource(BoardOutline(outline()))
+            .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+                std::time::Duration::from_millis(20),
+            ));
         add_systems(&mut app);
         app.insert_resource(InHeadset(true))
             .insert_resource(BoardStand(Some(Stand {
@@ -568,119 +473,117 @@ mod tests {
                 ],
                 ..default()
             })));
-        let hand = app.world_mut().spawn(RayPointer::bundle(1)).id();
+        let hands = both_hands::add(&mut app);
+        app.add_systems(
+            PostUpdate,
+            draw_hands
+                .before(grasp::Felt)
+                .before(bevy::transform::TransformSystems::Propagate),
+        );
         app.update();
-        (app, hand)
+        (app, hands)
     }
 
-    fn grip(app: &mut App) -> (Entity, Visibility) {
-        let mut grips = app
-            .world_mut()
-            .query_filtered::<(Entity, &Visibility), With<TableGrip>>();
-        let (entity, seen) = grips.single(app.world()).unwrap();
-        (entity, *seen)
-    }
+    /// Where a hand is in the player's own metres, which `vr.rs` draws as small as the table is made large, after
+    /// its size is said.
+    #[derive(Component)]
+    struct Own(Vec3);
 
-    /// Where the hand is and points, in the player's own metres, which `vr.rs` draws as small as the table is
-    /// made large, after its size is said.
-    #[derive(Resource)]
-    struct Hand(Ray3d);
-
-    fn draw_hand(
-        hand: Res<Hand>,
-        size: Res<TableSize>,
-        mut at: Query<&mut Transform, With<RayPointer>>,
-    ) {
-        for mut at in &mut at {
-            let own =
-                Transform::from_translation(hand.0.origin).looking_to(hand.0.direction, Vec3::Y);
+    fn draw_hands(size: Res<TableSize>, mut hands: Query<(&Own, &GraspHand, &mut Transform)>) {
+        for (own, hand, mut at) in &mut hands {
+            let own = Transform::from_translation(own.0 - hand.off_controller());
             *at = measured(own, 1.0, size.now);
         }
     }
 
-    /// Points the hand at the place of the player's own room where `to` of the table is at the size `at`, and
-    /// has some frames pass.
-    fn aim(app: &mut App, to: Vec2, at: f32) {
-        let from = Vec3::new(0.3, 0.4, 0.8);
-        let to = Vec3::new(to.x, BOARD_HEIGHT, to.y) * at;
-        app.insert_resource(Hand(Ray3d::new(from, Dir3::new(to - from).unwrap())));
-        for _ in 0..12 {
-            app.update();
-        }
+    /// Brings the hand to where, in the player's own metres, `to` of the table is at the size `at`.
+    fn bring(app: &mut App, hand: Entity, to: Vec2, at: f32) {
+        let to = Vec3::new(to.x, BOARD_HEIGHT + 0.01, to.y) * at;
+        app.world_mut().entity_mut(hand).insert(Own(to));
+        (0..30).for_each(|_| app.update());
+    }
+
+    fn there(app: &mut App) -> usize {
+        let mut corners = app.world_mut().query::<(&Corner, &Handhold)>();
+        corners.iter(app.world()).filter(|(_, h)| h.there).count()
     }
 
     #[test]
-    fn the_grip_is_there_only_where_the_table_may_be_made_larger() {
+    fn it_has_corners_to_be_drawn_by_only_where_it_may_be_made_larger() {
         let (mut app, _) = app();
-        assert_eq!(grip(&mut app).1, Visibility::Inherited);
+        assert_eq!(there(&mut app), 4);
         app.insert_resource(InHeadset(false));
         app.update();
-        assert_eq!(grip(&mut app).1, Visibility::Hidden, "in the window");
+        assert_eq!(there(&mut app), 0, "in the window");
         app.insert_resource(Preview(true));
         app.update();
-        assert_eq!(grip(&mut app).1, Visibility::Inherited, "to look at it");
+        assert_eq!(there(&mut app), 4, "to look at it");
         app.insert_resource(BoardStand(None));
         app.update();
-        assert_eq!(grip(&mut app).1, Visibility::Hidden, "a wooden table");
+        assert_eq!(there(&mut app), 0, "a wooden table");
     }
 
     #[test]
-    fn the_table_goes_with_the_hand_that_has_its_grip_and_that_is_kept() {
-        let (mut app, hand) = app();
-        let (net, asked) = Net::for_test();
-        app.insert_resource(net);
-        let (handle, _) = grip(&mut app);
-        let corner = corner(&outline()).unwrap();
-        app.add_systems(
-            PostUpdate,
-            draw_hand.before(bevy::transform::TransformSystems::Propagate),
-        );
-        let taken = corner * 1.02;
-        aim(&mut app, taken, 1.0);
+    fn the_table_goes_with_either_hand_on_any_corner_and_that_is_kept() {
         let now = |app: &App| app.world().resource::<TableSize>().now;
-        let hold = |app: &mut App| {
-            let mut pointer = app.world_mut().get_mut::<RayPointer>(hand).unwrap();
-            pointer.hold_for_test(handle, 0.5);
-            app.update();
-        };
-        hold(&mut app);
-        assert_eq!(now(&app), 1.0, "taken hold of, it is as it was");
-        for size in [1.5, 1.2, 1.7] {
-            aim(&mut app, taken, size);
-            assert!((now(&app) - size).abs() < 1e-3, "{} at {size}", now(&app));
+        for (n, way) in CORNERS.into_iter().enumerate() {
+            let (mut app, hands) = app();
+            let hand = hands[n % 2];
+            let (net, asked) = Net::for_test();
+            app.insert_resource(net);
+            let corner = corner(&outline(), way).unwrap();
+            // Brought near it, the hand is drawn onto it.
+            let taken = corner * 1.03;
+            bring(&mut app, hand, taken, 1.0);
+            let on = Vec3::new(corner.x, BOARD_HEIGHT, corner.y);
+            assert!(both_hands::drawn(&mut app, hand).distance(on) < 1e-3);
+            // A grip away from it is none of its.
+            both_hands::squeeze(&mut app, hands[(n + 1) % 2], true);
+            bring(&mut app, hand, taken, 1.3);
+            assert_eq!(now(&app), 1.0);
+            both_hands::squeeze(&mut app, hands[(n + 1) % 2], false);
+            bring(&mut app, hand, taken, 1.0);
+            both_hands::squeeze(&mut app, hand, true);
+            assert!(
+                (now(&app) - 1.0).abs() < 1e-4,
+                "taken hold of, it is as it was"
+            );
+            for size in [1.5, 1.2, 1.7] {
+                // As far as the hand goes, so far does the corner.
+                bring(&mut app, hand, taken + corner * (size - 1.0), 1.0);
+                assert!((now(&app) - size).abs() < 2e-3, "{} at {size}", now(&app));
+                let at = both_hands::drawn(&mut app, hand);
+                assert!(at.distance(on) < 1e-3, "still on it: {at}");
+            }
+            assert!(asked.try_recv().is_err(), "nothing kept while it is held");
+            bring(&mut app, hand, taken, 9.0);
+            let most = now(&app);
+            assert!(
+                (1.7..=MOST_SIZE).contains(&most),
+                "{most}: as there is room for"
+            );
+            both_hands::squeeze(&mut app, hand, false);
+            assert!(matches!(
+                asked.try_recv(),
+                Ok(Request::RememberTableSize(kept)) if kept == most
+            ));
+            assert_eq!(now(&app), most, "it stays so");
+            // Taken again where it is now, and pushed in: no smaller than it is made.
+            bring(&mut app, hand, corner, most);
+            both_hands::squeeze(&mut app, hand, true);
+            assert!((now(&app) - most).abs() < 1e-3);
+            bring(&mut app, hand, corner, 1.3);
+            assert!((now(&app) - 1.3).abs() < 2e-3, "{}", now(&app));
+            bring(&mut app, hand, corner, 0.4);
+            assert_eq!(now(&app), 1.0);
         }
-        assert!(asked.try_recv().is_err(), "nothing kept while it is held");
-        aim(&mut app, taken, 9.0);
-        let most = now(&app);
-        assert!(
-            (1.7..=MOST_SIZE).contains(&most),
-            "{most}: as there is room for"
-        );
-        *app.world_mut().get_mut::<RayPointer>(hand).unwrap() = RayPointer::default();
-        app.update();
-        assert!(matches!(
-            asked.try_recv(),
-            Ok(Request::RememberTableSize(kept)) if kept == most
-        ));
-        assert_eq!(now(&app), most, "it stays so");
-        // Taken again where it is now, and drawn in: no smaller than it is made.
-        aim(&mut app, taken, most);
-        hold(&mut app);
-        assert!((now(&app) - most).abs() < 1e-3);
-        aim(&mut app, taken, 1.3);
-        assert!((now(&app) - 1.3).abs() < 1e-3, "{}", now(&app));
-        aim(&mut app, taken, 0.4);
-        assert_eq!(now(&app), 1.0);
     }
 
     #[test]
     fn what_was_kept_is_how_large_it_starts_and_an_option_says_otherwise() {
         for (option, is) in [(None, 1.4), (Some(1.2), 1.2)] {
             let mut app = App::new();
-            app.add_plugins((MinimalPlugins, AssetPlugin::default()))
-                .init_asset::<Mesh>()
-                .init_asset::<StandardMaterial>()
-                .init_resource::<PointerMap>()
+            app.add_plugins(MinimalPlugins)
                 .insert_resource(Kept(Some(1.4)));
             if let Some(option) = option {
                 app.insert_resource(AskedAtStart(option));

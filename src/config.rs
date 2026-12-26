@@ -130,7 +130,7 @@ pub struct Config {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hud_reach: Option<crate::vr_hud::HudReach>,
     /// How large the slate in a headset player's left hand is, against its own size
-    /// (`hand_slate/grip.rs`); 1 when there is none.
+    /// (`hand_slate/size.rs`); 1 when there is none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub vr_slate_size: Option<f32>,
     /// How large a headset player has made the table of a board on a pedestal, against its own size
