@@ -516,7 +516,11 @@ fn light_cameras(
             },
         ));
         if headset {
-            commands.entity(camera).insert(Msaa::Sample4);
+            // The depth of everything first, so what is hidden is not painted: it is the painting
+            // that a headset's millions of pixels cost.
+            commands
+                .entity(camera)
+                .insert((Msaa::Sample4, DepthPrepass));
         } else {
             let focal = orbit.map_or(0.75, |o| o.radius);
             set_effects(&mut commands, camera, &graphics, focal, f_stops(env));
@@ -1679,6 +1683,7 @@ mod tests {
         assert!(world.get::<ScreenSpaceAmbientOcclusion>(eye).is_none());
         assert!(world.get::<DepthOfField>(eye).is_none());
         assert_eq!(world.get::<Msaa>(eye), Some(&Msaa::Sample4));
+        assert!(world.get::<DepthPrepass>(eye).is_some());
     }
 
     /// The effects a flat camera has, as names, for comparing.
@@ -1857,7 +1862,8 @@ mod tests {
             ..Graphics::default()
         };
         settle(&mut app);
-        assert_eq!(effects_of(&app, eye), Vec::<&str>::new());
+        // Its own, whatever is chosen: the depth it finds before it paints.
+        assert_eq!(effects_of(&app, eye), ["depth"]);
         assert_eq!(app.world().get::<Msaa>(eye), Some(&Msaa::Sample4));
         assert_eq!(effects_of(&app, hand), Vec::<&str>::new());
     }
