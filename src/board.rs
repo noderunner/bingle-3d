@@ -8412,7 +8412,7 @@ fn offer_to_hands(
         if gestures.is_some() || looks.unwrap_or(looked_at) && settled.contains(entity) {
             // On the model, whose size the piece's own place has in it.
             let kind = kit.piece(&at.piece.piece);
-            let foot = -kind.foot / kind.size;
+            let foot = kind.foot / kind.size;
             let top = foot + kind.height / kind.size;
             let same = |w: &Graspable| {
                 w.cell == at.cell
@@ -12768,6 +12768,14 @@ mod tests {
                 assert_eq!(offered(&mut app), [false, false], "{busy:?}");
                 app.insert_resource(Moment::default());
                 assert_eq!(offered(&mut app), [true, true]);
+            }
+            // A hand is told of all of one, from its foot on the board, though a stone's own middle is its origin.
+            let mut q = app.world_mut().query::<(&Graspable, &Transform)>();
+            for (piece, at) in q.iter(app.world()) {
+                let [foot, top] =
+                    [piece.foot, piece.top].map(|y| at.transform_point(Vec3::Y * y).y);
+                assert!(piece.foot < 0.0 && (foot - SURFACE).abs() < 1e-3, "{foot}");
+                assert!(top > foot + 1e-3, "{top}");
             }
         }
 
