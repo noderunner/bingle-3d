@@ -115,6 +115,9 @@ pub struct Config {
     /// false when there is none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub vr_window: Option<bool>,
+    /// What the headset's picture gives up for speed (`vr_trades.rs`), as `--vr-trade` has it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vr_trade: Option<String>,
     /// Whether a headset's HUD is shown (`vr_hud.rs`); true when there is none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hud: Option<bool>,

@@ -511,14 +511,20 @@ mod headset {
     /// Bevy's plugins with the headset's in them: the renderer is started on the device the
     /// OpenXR runtime asks for. With no runtime (SteamVR not running) the plugin says so in
     /// the log and the client runs in its window alone.
-    pub fn with_headset(plugins: PluginGroupBuilder) -> PluginGroupBuilder {
-        // Rendering in step with the simulation: the eyes' poses are a frame fresher.
+    pub fn with_headset(plugins: PluginGroupBuilder, pipelined: bool) -> PluginGroupBuilder {
+        // Rendering in step with the simulation, unless that is traded away (`vr_trades.rs`): what the
+        // hands do is a frame fresher.
+        let plugins = if pipelined {
+            plugins
+        } else {
+            plugins.disable::<PipelinedRenderingPlugin>()
+        };
         let mut exts = OxrInitPlugin::default().exts;
         // Asked for, not needed: a runtime without it says so in the log and goes on.
         exts.raw_mut().other.push(FRAME_EXTENSION.to_vec());
         // To choose the display's rate (`frame_pace::HeadsetRate`); not every runtime has it.
         exts.raw_mut().fb_display_refresh_rate = true;
-        add_xr_plugins(plugins.disable::<PipelinedRenderingPlugin>()).set(OxrInitPlugin {
+        add_xr_plugins(plugins).set(OxrInitPlugin {
             app_info: AppInfo {
                 name: "Bingle".into(),
                 // The package's version, as the runtime's own lists show it.

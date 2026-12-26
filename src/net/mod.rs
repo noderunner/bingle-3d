@@ -145,6 +145,7 @@ impl Plugin for NetPlugin {
                 vr_refresh_rate: store.config.vr_refresh_rate,
             })
             .insert_resource(crate::window_rests::Kept(store.config.vr_window))
+            .insert_resource(crate::vr_trades::Kept(store.config.vr_trade.clone()))
             .insert_resource(crate::display::Kept {
                 fullscreen: store.config.fullscreen,
                 resolution: store.config.resolution.as_deref().and_then(|r| {

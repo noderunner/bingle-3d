@@ -151,6 +151,7 @@ mod showcase;
 mod side;
 mod sides;
 mod sign_in;
+mod simplify;
 mod sitters;
 mod slab;
 mod slab_buttons;
@@ -189,6 +190,7 @@ mod vr_hud;
 mod vr_keyboard;
 #[cfg_attr(not(feature = "vr"), allow(dead_code))]
 mod vr_panels;
+mod vr_trades;
 mod warm;
 mod waves;
 mod wheel_slate;
@@ -372,7 +374,11 @@ fn main() -> AppExit {
     let in_headset = false;
     #[cfg(feature = "vr")]
     let plugins = if in_headset {
-        vr::with_headset(plugins)
+        let kept = config::Store::load(config::Store::default_dir())
+            .config
+            .vr_trade;
+        let trades = vr_trades::chosen(opts.vr_trade, kept.as_deref());
+        vr::with_headset(plugins, trades.pipelined)
     } else {
         plugins
     };
@@ -600,6 +606,9 @@ fn main() -> AppExit {
     if in_headset {
         app.add_plugins(window_rests::WindowRestsPlugin {
             draws: opts.vr_window,
+        });
+        app.add_plugins(vr_trades::VrTradesPlugin {
+            asked: opts.vr_trade,
         });
     }
     // The headset's HUD in the window, to look at it there (`--hud`); a headset has its own.
