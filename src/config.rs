@@ -111,6 +111,10 @@ pub struct Config {
     /// client choose; the runtime's own when there is none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub vr_refresh_rate: Option<u32>,
+    /// Whether the window goes on drawing the table while it is in a headset (`window_rests.rs`);
+    /// false when there is none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vr_window: Option<bool>,
     /// Whether a headset's HUD is shown (`vr_hud.rs`); true when there is none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hud: Option<bool>,

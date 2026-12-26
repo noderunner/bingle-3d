@@ -114,6 +114,9 @@ Options:
   --vr-refresh HZ    in a headset, ask for this display rate (72, 90, 120...), where
                      its runtime lets an application choose (config.toml's
                      vr_refresh_rate keeps it)
+  --vr-window        go on drawing the table in the window while it is in a headset,
+                     for somebody else to watch: it takes from the headset's frames
+                     (config.toml's vr_window keeps it)
   --frame-times      log how long a frame takes, and each pass of its drawing on the
                      processor and on the graphics card, every second
   --frames N         quit after N frames (for scripts and CI)
@@ -198,6 +201,8 @@ pub struct Options {
     /// Put what a headset has of the interface on the table in the window too, to look at it.
     pub vr_ui: bool,
     pub vr_slate: bool,
+    /// `--vr-window`: the window draws the table too while it is in a headset.
+    pub vr_window: bool,
     pub vr_hand: bool,
     /// `--fullscreen` (true) or `--windowed` (false), in place of the config's.
     pub fullscreen: Option<bool>,
@@ -331,6 +336,7 @@ impl Options {
                 "--hud" => opts.hud = true,
                 "--vr-ui" => opts.vr_ui = true,
                 "--vr-slate" => opts.vr_slate = true,
+                "--vr-window" => opts.vr_window = true,
                 "--vr-hand" => opts.vr_hand = true,
                 "--fullscreen" | "--windowed" if opts.fullscreen.is_some() => {
                     return Err("only one of --fullscreen and --windowed, once".into());
@@ -711,6 +717,7 @@ mod tests {
         assert!(parse(&["--hud"]).unwrap().hud && !parse(&[]).unwrap().hud);
         assert!(parse(&["--vr-ui"]).unwrap().vr_ui && !parse(&[]).unwrap().vr_ui);
         assert!(parse(&["--vr-slate"]).unwrap().vr_slate && !parse(&[]).unwrap().vr_slate);
+        assert!(parse(&["--vr-window"]).unwrap().vr_window && !parse(&[]).unwrap().vr_window);
         assert!(parse(&["--vr-hand"]).unwrap().vr_hand && !parse(&[]).unwrap().vr_hand);
         assert!(parse(&["--no-bloom"]).unwrap().no_bloom);
         assert!(!parse(&[]).unwrap().no_bloom);

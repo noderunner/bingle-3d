@@ -2,8 +2,8 @@
 //!
 //! First steps (docs/plan.md, VR): the environment chosen, at its real size, drawn for each
 //! eye, with the player sat at the table, and a controller in each hand that points and
-//! clicks, and a menu that opens in front of them (`vr_panels.rs`), and the game's panel beside the table. The window stays as it is,
-//! with the interface and the flat camera.
+//! clicks, and a menu that opens in front of them (`vr_panels.rs`), and the game's panel beside
+//! the table. The window's own camera rests meanwhile (`window_rests.rs`).
 //!
 //! **Where the player sits.** The headset's poses are in the room's own space, under the
 //! tracking root. The root is placed so that the head, wherever it is in the room, is at the

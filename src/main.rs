@@ -183,6 +183,7 @@ mod vr_panels;
 mod warm;
 mod waves;
 mod wheels;
+mod window_rests;
 mod wood_choice;
 mod words_card;
 mod world_panel;
@@ -584,6 +585,12 @@ fn main() -> AppExit {
         app.add_plugins(cursor::CursorPlugin);
         // Nor has it this: its controllers move the player about by themselves (`vr.rs`).
         app.add_plugins((free_camera::FreeCameraPlugin, gamepad::GamepadPlugin));
+    }
+    // Nobody sees the window's own view of the table while it is in a headset.
+    if in_headset {
+        app.add_plugins(window_rests::WindowRestsPlugin {
+            draws: opts.vr_window,
+        });
     }
     // The headset's HUD in the window, to look at it there (`--hud`); a headset has its own.
     if opts.hud && !in_headset {
