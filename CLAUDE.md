@@ -1577,6 +1577,14 @@ A game's own rules and its players' words keep their terms.
   cut into the shards they burst into (`blocks`, each corner told its block's and its shard's middle), moved
   in the vertex shader; `motes.wesl` dust, embers, the beam and the light of the eye. The mist is `air.rs`'s.
   Nothing in it flashes (tested).
+- `src/rite.rs`: a rite a seat performs, shown over the whole map (`[rite]`, the view's `rite`, format 93). **It
+  is no element of `Rising`**, since no piece comes of it: a component of its own (`Rite`), a child of the
+  board's root, which `sea.rs`'s weather, `map_zoom.rs`, `moment.rs` and `follow.rs` ask beside `Rising`.
+  `Hour::at` says how strong each part of it is at a moment, with no Bevy systems in it. Three shaders told of
+  one uniform (`Rites`), in the map's metres from its middle: `src/rite/ground.wesl` the sign, the lines, the
+  wave and the cracks, on a mesh of the areas each as high as it stands (`ground`); `sky.wesl` the heart;
+  `motes.wesl` streams, stars, the shaft and embers. It keeps the next move back until `HOLDS`; one played
+  meanwhile cuts it short. Nothing in it flashes (tested).
 - `src/breach.rs`: a piece that breaks up through the ground where it goes and destroys what stands there
   (a piece's `breach`, format 82), another of `Rising`'s elements, though nothing awakens: **the board
   begins it where a stage moves such a piece to a position and the next has fewer standing there**

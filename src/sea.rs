@@ -67,6 +67,7 @@ use crate::map_zoom::View;
 use crate::net::{MovePace, Paced, WatchStatus};
 use crate::pace::Pace;
 use crate::plot::{Plot, Plots};
+use crate::rite::Rite;
 use crate::scene::Weather;
 use crate::sounds::{Hush, Own};
 use crate::{abyss, blizzard, breach, icebound, masque, mire, pyramid, umbra};
@@ -1284,6 +1285,7 @@ fn pass(
     watch: Res<WatchStatus>,
     (pace, paced): (Option<Res<MovePace>>, Option<ResMut<Paced>>),
     (weather, awakening): (Option<ResMut<Weather>>, Option<Res<Awakening>>),
+    rites: Query<&Rite>,
     mut storms: Query<(Entity, &mut Rising, Option<&Cell>, Option<&breach::Struck>)>,
     (mut sounds, mut hushed): (MessageWriter<Own>, MessageWriter<Hush>),
 ) {
@@ -1360,6 +1362,11 @@ fn pass(
     }
     if let Some(awakening) = awakening {
         (now.dimmed, now.paint) = awakening.light();
+    }
+    for (down, paint) in rites.iter().map(Rite::light) {
+        if down > now.dimmed {
+            (now.dimmed, now.paint) = (down, paint);
+        }
     }
     if let Some(mut weather) = weather {
         weather.set_if_neq(now);

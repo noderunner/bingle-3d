@@ -121,6 +121,7 @@ mod props;
 mod pyramid;
 mod quick_row;
 mod rig;
+mod rite;
 // Used only by the headset so far.
 #[cfg_attr(not(feature = "vr"), allow(dead_code))]
 mod ray_pointer;
@@ -513,7 +514,7 @@ fn main() -> AppExit {
                     masque::MasquePlugin,
                     (abyss::AbyssPlugin, pyramid::PyramidPlugin),
                     (breach::BreachPlugin, breach::BreachSystems),
-                    (daze::DazePlugin, verdict::VerdictPlugin),
+                    (daze::DazePlugin, verdict::VerdictPlugin, rite::RitePlugin),
                 ),
                 (
                     toon::ToonPlugin,

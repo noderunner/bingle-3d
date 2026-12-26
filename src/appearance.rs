@@ -449,7 +449,8 @@ use crate::net::api::SeatDef;
 /// - 91: `[board.areas.landmarks]`, and a material's `shading = "engine"` (2026-12-26): a client that reads
 ///   only 90 would refuse them.
 /// - 92: a piece's `pyramid` (2026-12-26): a client that reads only 91 would refuse the key.
-pub const FORMAT: u32 = 92;
+/// - 93: `[rite]` (2026-12-26): a client that reads only 92 would refuse the key.
+pub const FORMAT: u32 = 93;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -504,6 +505,9 @@ pub struct Appearance {
     /// selection sent where they are by another's power (`daze.rs`). Not for a player whose pieces are
     /// still.
     pub dazed: Option<DazedLook>,
+    /// (format 93) A rite a seat performs is shown over the whole map (`rite.rs`): whose and from where, the
+    /// view says (`ext.view.rite`).
+    pub rite: Option<RiteLook>,
     /// How the positions the view tints are drawn, by the legend's key (`tints.rs`).
     #[serde(default)]
     pub tints: BTreeMap<String, TintLook>,
@@ -4310,6 +4314,37 @@ pub struct DazedLook {
     pub sound: Option<String>,
 }
 
+/// `[rite]`: a rite the view says a seat performed is shown over the map (`rite.rs`), in the seat's paint.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct RiteLook {
+    /// The light of its heart, of the stars round it and of the wave, sRGB: a cold white without.
+    pub light: Option<[f32; 3]>,
+    pub sounds: RiteSounds,
+}
+
+/// What is heard of it: as it gathers, and as its heart falls in and breaks.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct RiteSounds {
+    pub gathers: Option<String>,
+    pub breaks: Option<String>,
+}
+
+impl RiteLook {
+    fn problems(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        if (self.light.iter().flatten()).any(|c| !(0.0..=1.0).contains(c)) {
+            out.push("rite: light is three numbers from 0 to 1".into());
+        }
+        let sounds = [&self.sounds.gathers, &self.sounds.breaks];
+        for file in sounds.into_iter().flatten().filter(|f| !assets::exists(f)) {
+            out.push(format!("rite: no sound {file}"));
+        }
+        out
+    }
+}
+
 impl DazedLook {
     fn problems(&self) -> Vec<String> {
         let mut out = Vec::new();
@@ -6016,6 +6051,10 @@ impl Appearance {
         }
         out.extend(self.waiting.iter_mut().map(|w| &mut w.picture));
         out.extend(self.dazed.iter_mut().filter_map(|d| d.sound.as_mut()));
+        if let Some(rite) = &mut self.rite {
+            let sounds = [&mut rite.sounds.gathers, &mut rite.sounds.breaks];
+            out.extend(sounds.into_iter().flatten());
+        }
         if let Some(b) = &mut self.banner {
             out.extend(b.art.iter_mut().flat_map(|a| a.files_mut()));
             out.extend(b.end.iter_mut().flat_map(|e| e.files_mut()));
@@ -6059,6 +6098,9 @@ impl Appearance {
         }
         if let Some(dazed) = &self.dazed {
             out.extend(dazed.problems());
+        }
+        if let Some(rite) = &self.rite {
+            out.extend(rite.problems());
         }
         if let Some(waiting) = &self.waiting {
             out.extend(waiting.problems());
@@ -9294,6 +9336,33 @@ mod tests {
                 "dazed: no sound sounds/none.ogg",
                 "piece imp: spring: dust is three numbers from 0 to 1",
                 "sounds: no file sounds/none.ogg",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_rite_may_be_shown_over_the_whole_map() {
+        let with = |rite: &str| {
+            Appearance::parse(&format!(
+                "games = [\"g\"]\n[rite]\n{rite}\n[pieces.imp]\nmodel = \"models/chess/rook.glb\"\n"
+            ))
+            .unwrap()
+        };
+        let plain = with("");
+        assert!(plain.problems().is_empty(), "{:?}", plain.problems());
+        assert_eq!(plain.rite, Some(RiteLook::default()));
+        let mut whole = with(
+            "light = [1.0, 0.8, 0.6]\nsounds = { gathers = \"sounds/cheer.ogg\", breaks = \"sounds/thump.ogg\" }",
+        );
+        assert!(whole.problems().is_empty(), "{:?}", whole.problems());
+        let files = whole.files_mut();
+        assert_eq!(files.iter().filter(|f| f.starts_with("sounds/")).count(), 2);
+        let wrong = with("light = [1.0, 0.8, 6.0]\nsounds = { breaks = \"sounds/none.ogg\" }");
+        assert_eq!(
+            wrong.problems(),
+            [
+                "rite: light is three numbers from 0 to 1",
+                "rite: no sound sounds/none.ogg",
             ]
         );
     }

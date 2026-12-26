@@ -4050,6 +4050,25 @@ Asked for by the maintainer. Look format 92.
 - **What nobody played may awaken so too**: a stage of a selection (`ext.view.stages`) may name the `action`
   a player's piece would have come by, and the piece it puts down is shown as if it had (`Stage::played`).
 
+### A rite is seen over the whole map (2026-12-26)
+
+Asked for by the maintainer. Look format 93.
+
+- **A selection may be a rite that a seat performed** (the view's `rite`: `{color, at, signs}`, whose, from
+  which positions, and for how many signs), and a look may have it seen (`[rite]`, `rite.rs`). **What is seen,
+  in 7.2 s**, in the seat's paint: the room goes dark, and each of those positions kindles (0.25 to 1.05 s) and
+  sends up two strands of light wound about each other, while a great sign is drawn on the map (0.3 to 2.5 s), a
+  ring of letters of no alphabet about a star of seven points. The streams feed a black heart over the middle
+  of the map (1.4 to 3.5 s), a star going round it for each sign. It falls in on itself (3.7 s) and comes down
+  as a shaft of light (4.25 s), and a wave runs out to the map's edge (1.2 s): the land behind it lies black, its
+  cracks alight, and is itself again.
+- Whoever keeps such a position raises their hands, if the model can (its moment `calls`).
+- **The look says** the light of the heart and the wave (`light`) and two sounds (`sounds = { gathers, breaks }`).
+  Every one may be left out.
+- **The next move waits until the wave has run out** (5.8 s); one the table shows meanwhile cuts it short. The map
+  is seen whole while it plays, and the camera that follows play goes to where all of it is seen. Not while the
+  pieces are kept still.
+
 ### A turn ended by a tile of its own (2026-12-23)
 
 Asked for by the maintainer: *Submit* and *End Turn* in place of the one seal, so that a seat may go

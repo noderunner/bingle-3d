@@ -906,6 +906,11 @@ pub(crate) struct PieceAt {
 }
 
 impl PieceAt {
+    /// Whether it keeps what is built where it stands: it is on that, not among the crowd.
+    pub(crate) fn is_on_badge(&self) -> bool {
+        self.on_badge
+    }
+
     /// One standing alone, for a test of what else is on such an entity.
     #[cfg(test)]
     pub(crate) fn for_test(cell: &str, piece: &str, color: &str) -> Self {
@@ -18661,6 +18666,7 @@ piece = "tower"
                     crate::travel::TravelPlugin,
                     crate::daze::DazeSystems,
                     crate::verdict::VerdictPlugin,
+                    crate::rite::RiteSystems,
                 ))
                 .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
                     Duration::from_millis(50),
@@ -18682,6 +18688,8 @@ clips = { stands = "idle", dives = "spin", surfaces = "arrive" }
 breach = { sounds = { rumbles = "sounds/groan.ogg", stirs = "sounds/rise.ogg", bursts = "sounds/thump.ogg", closes = "sounds/tick.ogg" } }
 [dazed]
 sound = "sounds/cheer.ogg"
+[rite]
+sounds = { gathers = "sounds/roll.ogg", breaks = "sounds/thump.ogg" }
 [sounds]
 passes = "sounds/key.ogg"
 fails = "sounds/taken.ogg"
@@ -18871,6 +18879,65 @@ fails = "sounds/taken.ogg"
             assert!(off.xz().length() < 1e-5 && off.y > 0.005, "{off}");
             heard_until(&mut app, &mut secs, 2.0 + crate::daze::LENGTH);
             assert_eq!(how_many::<crate::daze::Dazed>(&mut app), 0);
+        }
+
+        #[test]
+        fn a_rite_is_shown_over_the_map_once_and_the_next_move_cuts_it_short() {
+            use crate::rite::{HOLDS, LENGTH, Rite};
+            let cells: &[(&str, &[(&str, &str)])] = &[
+                ("a1", &[("keeper", "white")]),
+                ("c3", &[("keeper", "white")]),
+            ];
+            let rites = |app: &mut App| how_many::<Rite>(app);
+            let begun = || {
+                let mut app = with_beasts_and_imps(cells);
+                // A map, as a picture with areas is.
+                let mut q = app
+                    .world_mut()
+                    .query_filtered::<Entity, With<super::BoardRoot>>();
+                let root = q.single(app.world()).unwrap();
+                app.world_mut().entity_mut(root).insert(map_zoom::Zooms {
+                    map: Rect::from_center_half_size(Vec2::ZERO, Vec2::splat(0.1)),
+                    ground: 0.0,
+                    sunk: 0.0,
+                    raised: default(),
+                });
+                app.update();
+                assert_eq!(rites(&mut app), 0);
+                let view =
+                    serde_json::json!({"rite": {"color": "white", "at": ["a1", "c3"], "signs": 1}});
+                shows(&mut app, cells, view, default());
+                app
+            };
+            let mut app = begun();
+            let mut secs = 0.0;
+            let mut heard = heard_until(&mut app, &mut secs, 0.5);
+            assert_eq!(rites(&mut app), 1);
+            assert_eq!(heard, ["sounds/roll.ogg"]);
+            heard.extend(heard_until(&mut app, &mut secs, HOLDS));
+            assert_eq!(heard, ["sounds/roll.ogg", "sounds/thump.ogg"]);
+            // Told once, however long the table shows that selection.
+            heard_until(&mut app, &mut secs, LENGTH + 0.3);
+            assert_eq!(rites(&mut app), 0);
+            assert!(heard_until(&mut app, &mut secs, LENGTH + 2.0).is_empty());
+            assert_eq!(rites(&mut app), 0);
+
+            let mut app = begun();
+            let mut secs = 0.0;
+            heard_until(&mut app, &mut secs, 1.0);
+            assert!(rites(&mut app) == 1);
+            let mut watch = app.world_mut().resource_mut::<WatchStatus>();
+            watch.table.as_mut().unwrap().apply(&Event::Move {
+                by: None,
+                impulse: 0,
+                made_for: false,
+                played: default(),
+                seq: 3,
+                state: stacks(3, cells),
+            });
+            let heard = heard_until(&mut app, &mut secs, 1.0 + crate::sea::CUT + 0.2);
+            assert_eq!(rites(&mut app), 0);
+            assert!(heard.is_empty(), "it never breaks: {heard:?}");
         }
 
         #[test]
