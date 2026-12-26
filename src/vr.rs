@@ -459,7 +459,7 @@ mod headset {
     use crate::frame_pace::{self, HeadsetRate};
     use crate::grasp::{GraspHand, GraspPlugin, Side};
     use crate::grip_taps::{Counted, Grip, GripTapsPlugin};
-    use crate::hand_slate::{Carried, HandSlate, HandSlatePlugin, LeftHand, TurnTab};
+    use crate::hand_slate::{Carried, Floats, HandSlate, HandSlatePlugin, LeftHand, TurnTab};
     use crate::map_zoom::{self, MapZoom, Pull};
     use crate::net::{Net, WatchStatus};
     use crate::play;
@@ -828,6 +828,10 @@ mod headset {
 
     /// What the controllers say this frame: where each is and how far its trigger is in, for
     /// its pointer; and the buttons that play the move and go back.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "a Bevy system takes what it reads as parameters"
+    )]
     fn read_hands(
         actions: Option<Res<Actions>>,
         session: Res<OxrSession>,
@@ -840,6 +844,7 @@ mod headset {
         )>,
         menu: Option<Res<EscapeMenu>>,
         net: Res<Net>,
+        slate: (Option<Res<HandSlate>>, Option<Res<Floats>>),
         mut watch: ResMut<WatchStatus>,
         mut opened: ResMut<Opened>,
     ) {
@@ -864,6 +869,10 @@ mod headset {
             let trigger = pointer.is_down() && pointer.holding().is_none();
             let closed = is_down(&actions.grip, &session, actions.hands[hand.0]);
             grasp.closed = closed || trigger;
+            // The slate is in the left one, unless it was let go of.
+            grasp.full = hand.0 == 0
+                && slate.0.as_ref().is_some_and(|s| s.open)
+                && !slate.1.as_ref().is_some_and(|f| f.0);
             let taps = closed && escape_menu::closed(menu.as_deref());
             if grip.closed != taps {
                 grip.closed = taps;

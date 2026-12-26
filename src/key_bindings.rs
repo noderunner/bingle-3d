@@ -217,6 +217,10 @@ pub const CONTROLLERS: Group = Group {
             "Grip or trigger held, a hand on a figure that may move",
             "Pick it up and carry it; let go where it is to stand",
         ),
+        line(
+            "Grip held, a hand on any figure while nothing is asked",
+            "Pick it up to look at it; let go, and it is back where it stood",
+        ),
         line("A or X (the lower face button)", "Play the move built"),
         line(
             "B or Y (the upper face button)",

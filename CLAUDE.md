@@ -1790,7 +1790,12 @@ A game's own rules and its players' words keep their terms.
   crowded board the last of those alike is the one that leaves, so `board::yield_place` makes the one held that
   one, and `board::set_down` has the new one start from the hand. `grasp/skeleton.rs` binds the model
   (`models/grab_hand.glb`, which has no skeleton of its own) to its joints and bends them; `hand.wesl` draws it,
-  `ground.wesl` the light over an area. `palm`, `stretched`, `nearest`, `beside`, `large_near`, `grown`, `Hold`
+  `ground.wesl` the light over an area. **While the board waits for nothing any figure is `Graspable` with no
+  gestures** (`looks_free`): picked up to be looked at, no drag, and back where it stands wherever the grip
+  opens. Each controller is a beam then and a hand only near a figure (`GraspHand::out`, `comes_near`; `full`
+  where it has something else in it), while `Hands::out` is all of them out to move figures: the two are never
+  at once. One in the hand to be moved holds the moment `rig::HELD`. `palm`, `stretched`, `nearest`, `beside`,
+  `large_near`, `grown`, `comes_near`, `looks_free`, `Hold`
   and all of `skeleton.rs` have no Bevy systems in them. `--vr-hand` has one in the window, the mouse's.
   `src/moved_slate.rs`: what a hand has moved, on a slate of stone past the board's far edge, for as long as
   the moves are being made (`tell`): a line for all of one kind that went the same way, **never two** (`Laid`),

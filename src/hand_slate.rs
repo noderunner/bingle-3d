@@ -31,7 +31,8 @@ mod touch;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 
-use self::anchor::{Anchor, Floats, Way};
+pub use self::anchor::Floats;
+use self::anchor::{Anchor, Way};
 pub use self::grip::Kept;
 use self::grip::{Handle, HandleTrim, SizeGrip, SlateSize};
 use crate::action_panel::Now;
