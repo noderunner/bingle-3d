@@ -252,7 +252,8 @@ pub const CONTROLLERS: Group = Group {
         ),
         line(
             "Right bumper on the Steam Frame, right trackpad pressed on an Index controller",
-            "Change between the action buttons on the board and what the seats have there",
+            "Change between the action buttons on the board and what the seats have there, which also change \
+             by themselves as it is your turn or another's",
         ),
         line(
             "Left bumper on the Steam Frame, left trackpad pressed on an Index controller",

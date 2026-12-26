@@ -4286,7 +4286,10 @@ Steps:
    panel's icons, as buttons lying on the board's margin on the player's side
    (`src/slab_buttons.rs`), in place of what the seats have there: a button (the Steam Frame's right
    bumper) changes between the two, since a margin has room for one of them and both are wanted, and
-   the headset's menu does for controllers with no button to spare. Each is a block of stone with the
+   the headset's menu does for controllers with no button to spare. They change by themselves too
+   (2026-12-26; `slab_buttons::Follows`): the buttons lie there as the game comes to wait for the player,
+   and what the seats have as it waits for another, once it has for a moment; what the player changes by
+   hand stays until then. Each is a block of stone with the
    look's own icon raised in it from the picture itself, so a look needs nothing new; the one under
    the beam comes up, is lit as a position is and is felt in the hand. `--vr-ui` has them in the
    window, for the mouse. Then what the button pointed at does, on a slate of stone that hovers over

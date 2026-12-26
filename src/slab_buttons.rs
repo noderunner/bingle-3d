@@ -3,8 +3,9 @@
 //!
 //! - **Where**: in a row along the margin of the board's slab on the player's side ([`room`]), in the
 //!   place of what lies there for the seats (their emblems, and what is laid beside those). **One or the
-//!   other lies there** ([`ButtonsOnSlab`]): a controller's button changes between them (`vr.rs`: the
-//!   Steam Frame's right bumper), and so does the headset's menu.
+//!   other lies there** ([`ButtonsOnSlab`]): the buttons as the game comes to wait for the player, and what the
+//!   seats have as it waits for another ([`Follows`]); and a controller's button changes between them at any
+//!   time (`vr.rs`: the Steam Frame's right bumper), as does the headset's menu, until that next changes.
 //! - **What**: what the panel shows (`action_panel::Now`), in its order, *Submit* and *End Turn* last
 //!   ([`row`]). Where an icon opens a row of choices, the choices take the place of the icons, after a
 //!   button that goes back to them. A press does what a click on the panel's own does
@@ -24,7 +25,7 @@
 //!
 //! `--vr-ui` has them in the window too, for the mouse, to look at them there.
 //!
-//! [`room`], [`row`], [`lay`], [`relief`], [`over`] and [`longer`] have no Bevy systems in them.
+//! [`Follows`], [`room`], [`row`], [`lay`], [`relief`], [`over`] and [`longer`] have no Bevy systems in them.
 
 use std::collections::{HashMap, HashSet};
 
@@ -122,6 +123,59 @@ const COIN_INK: Color = Color::srgb(0.1, 0.06, 0.02);
 #[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct ButtonsOnSlab(pub bool);
 
+/// How long the game must have waited for another seat before the player's buttons are put away, in
+/// seconds: what another does at once, between two choices of the player's, leaves them where they are.
+const LEAVES: f32 = 0.6;
+
+/// Whose impulse what lies on the margin was last changed for: the player's or another's, in which watch, and
+/// how long it has been the other way since.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub struct Follows {
+    of: Option<(u64, bool)>,
+    since: f32,
+}
+
+impl Follows {
+    /// Whether the buttons are to lie there from now on, or not, as the game of this `watch` comes to wait for
+    /// the player (`yours`) or for another seat: at once for the player, and for another once it has for a
+    /// moment. None while nothing changes, so what the player has put there meanwhile stays.
+    pub fn step(&mut self, watch: u64, yours: bool, seconds: f32) -> Option<bool> {
+        let was = self.of.filter(|(of, _)| *of == watch).map(|(_, was)| was);
+        if was == Some(yours) {
+            self.since = 0.0;
+            return None;
+        }
+        self.since += seconds;
+        if was == Some(true) && self.since < LEAVES {
+            return None;
+        }
+        *self = Follows {
+            of: Some((watch, yours)),
+            since: 0.0,
+        };
+        Some(yours)
+    }
+}
+
+/// Changes what lies on the margin with whose impulse it is.
+fn follow_impulse(
+    time: Res<Time>,
+    watch: Option<Res<WatchStatus>>,
+    (preview, headset): (Res<Preview>, Res<InHeadset>),
+    mut on: ResMut<ButtonsOnSlab>,
+    mut follows: Local<Follows>,
+) {
+    let Some(watch) = watch.filter(|_| preview.0 || headset.0) else {
+        return;
+    };
+    let Some(table) = &watch.table else {
+        return;
+    };
+    if let Some(buttons) = follows.step(watch.id(), table.to_play(), time.delta_secs()) {
+        on.set_if_neq(ButtonsOnSlab(buttons));
+    }
+}
+
 /// The systems that lay the buttons and say which is pointed at.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Lies;
@@ -178,7 +232,7 @@ fn add_systems(app: &mut App) {
         .add_message::<Pulse>()
         .add_systems(
             Update,
-            (sync, carve, dress, point, make_way, step)
+            (follow_impulse, sync, carve, dress, point, make_way, step)
                 .chain()
                 .in_set(Lies)
                 .after(action_panel::Shows),
@@ -1806,6 +1860,25 @@ mod tests {
         app.world_mut().resource_mut::<Preview>().0 = true;
         app.update();
         assert_eq!(labels(&mut app).len(), 4);
+    }
+
+    #[test]
+    fn the_buttons_come_as_the_game_waits_for_the_player_and_go_as_it_waits_for_another() {
+        let mut follows = Follows::default();
+        assert_eq!(follows.step(1, false, 0.1), Some(false), "a game opened");
+        assert_eq!(follows.step(1, false, 9.0), None);
+        assert_eq!(follows.step(1, true, 0.01), Some(true), "at once");
+        // The player may have changed it by hand since: it stays so.
+        assert_eq!(follows.step(1, true, 60.0), None);
+        // What another seat does in passing leaves them.
+        assert_eq!(follows.step(1, false, LEAVES * 0.8), None);
+        assert_eq!(follows.step(1, true, 0.01), None);
+        assert_eq!(follows.step(1, false, LEAVES * 0.8), None);
+        assert_eq!(follows.step(1, false, LEAVES * 0.3), Some(false));
+        assert_eq!(follows.step(1, true, 0.01), Some(true));
+        // Another game is looked at anew, whoever's impulse it is there.
+        assert_eq!(follows.step(2, true, 0.01), Some(true));
+        assert_eq!(follows.step(3, false, 0.01), Some(false));
     }
 
     #[test]

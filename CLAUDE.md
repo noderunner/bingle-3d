@@ -1796,7 +1796,7 @@ A game's own rules and its players' words keep their terms.
 - `src/slab_buttons.rs`: the action panel's icons as buttons lying on the margin of the board on the
   player's side, for a headset (`ButtonsOnSlab`, on and off from a controller's button or the headset's
   menu; `--vr-ui` has them in the window for the mouse): one or the other lies there, they or what the
-  seats have there (`make_way`). They draw from `action_panel::Now` and press through
+  seats have there (`make_way`), changed by whose impulse it is (`Follows`) and by hand. They draw from `action_panel::Now` and press through
   `action_panel::press`, so **what the panel shows and does is said once, there**; an icon's choices
   take the icons' place, after a button back. A button is a block (`models/slab_button.glb`) with the
   look's own picture raised in it (`relief`), or its words (`longer`), its band in the seat's paint; the

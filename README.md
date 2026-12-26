@@ -458,9 +458,10 @@ them, the right stick scrolls it. While a field that takes typing has the focus,
 stands before you; *Hide* puts it away. All of it is back in the window when you leave the
 headset. SteamVR's controller bindings can change all of these.
 
-In a game with a panel of actions, the Steam Frame's right bumper (an Index's right trackpad, pressed)
-lays them on the edge of the board nearest you, as buttons in place of what the seats have there, and
-puts them away again; on any controller, *Action buttons* in the menu does. Point at one
+In a game with a panel of actions, they lie on the edge of the board nearest you, as buttons, while the game
+waits for you, and what the seats have there takes their place while it waits for another. The Steam Frame's
+right bumper (an Index's right trackpad, pressed) changes between the two at any time, until the game next
+waits for somebody else; on any controller, *Action buttons* in the menu does. Point at one
 and pull the trigger: it lights up, you feel it under the beam, and a slate over the row says what it
 does. One with several choices shows them
 in its place, with a button back. A choice shown as wheels in the window (which way round the seats play,
