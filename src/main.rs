@@ -55,6 +55,8 @@ mod emblems;
 mod environment;
 mod environment_choice;
 mod escape_menu;
+#[cfg_attr(not(feature = "vr"), allow(dead_code))]
+mod eye_shadows;
 mod families;
 mod fences;
 mod fonts;
