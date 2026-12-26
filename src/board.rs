@@ -15074,11 +15074,17 @@ wood = "contrast"
             let under: Vec<Entity> = under.iter().collect();
             assert_eq!(under.len(), 3);
             assert!(world.get::<NotShadowCaster>(whole).is_none());
-            let lights = under.iter().filter(|e| world.get::<PointLight>(**e).is_some());
+            let lights = under
+                .iter()
+                .filter(|e| world.get::<PointLight>(**e).is_some());
             assert_eq!(lights.count(), 1);
-            let bright = under.iter().filter(|e| world.get::<NotShadowCaster>(**e).is_some());
+            let bright = under
+                .iter()
+                .filter(|e| world.get::<NotShadowCaster>(**e).is_some());
             assert_eq!(bright.count(), 1);
-            let glows = world.get::<MeshMaterial3d<StandardMaterial>>(under[1]).unwrap();
+            let glows = world
+                .get::<MeshMaterial3d<StandardMaterial>>(under[1])
+                .unwrap();
             assert!(world.resource::<Toons>().runs(glows.0.id()));
         }
 

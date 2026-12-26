@@ -448,7 +448,8 @@ use crate::net::api::SeatDef;
 ///   action the game does not have.
 /// - 91: `[board.areas.landmarks]`, and a material's `shading = "engine"` (2026-12-26): a client that reads
 ///   only 90 would refuse them.
-pub const FORMAT: u32 = 91;
+/// - 92: a piece's `pyramid` (2026-12-26): a client that reads only 91 would refuse the key.
+pub const FORMAT: u32 = 92;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -2850,7 +2851,7 @@ pub struct StatusHistory {
     pub again: Option<String>,
     pub stop: Option<String>,
     /// (format 71) The button on a row whose move put a piece on the board in a scene of its own
-    /// (a sea, a blizzard, the ice, the dark, a mire, a masque, an abyss), which plays it again; and the one on a row whose words are
+    /// (a sea, a blizzard, the ice, the dark, a mire, a masque, an abyss, a pyramid), which plays it again; and the one on a row whose words are
     /// longer than it shows, which shows all of them.
     pub replay: Option<String>,
     pub whole: Option<String>,
@@ -4128,7 +4129,45 @@ fn scene_problems(
     out
 }
 
-/// What is wrong with the masque or the abyss a piece awakens in, if its look gives it one.
+/// The pyramid of light a piece awakens within (`PieceLook::pyramid`, `pyramid.rs`).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PyramidLook {
+    /// Where the piece's eye is on its model, in its own metres, as it stands there awake: the beam comes
+    /// out of it, and the way it is from the model's middle is the way the piece looks. Near its top, toward
+    /// its front, without.
+    pub eye: Option<[f32; 3]>,
+    /// The light of the stones and of the lines on the ground, sRGB as a material's `tint`; the client's own
+    /// (a green) without.
+    pub stone: Option<[f32; 3]>,
+    /// The light of its eye; the client's own (a pale green) without.
+    pub gaze: Option<[f32; 3]>,
+    #[serde(default)]
+    pub sounds: PyramidSounds,
+}
+
+/// The sounds of a piece awakening within a pyramid, each a file of the client's: as the lines run in and
+/// the blocks lock together, as the piece is raised, as its eye opens, and as the walls burst. One not given
+/// is silent.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PyramidSounds {
+    pub gathers: Option<String>,
+    pub rises: Option<String>,
+    pub opens: Option<String>,
+    pub bursts: Option<String>,
+}
+
+impl PyramidSounds {
+    /// The files it names.
+    pub fn files(&self) -> impl Iterator<Item = &String> {
+        [&self.gathers, &self.rises, &self.opens, &self.bursts]
+            .into_iter()
+            .flatten()
+    }
+}
+
+/// What is wrong with the masque, the abyss or the pyramid a piece awakens in, if its look gives it one.
 fn masque_or_abyss_problems(
     piece: &PieceLook,
     materials: &BTreeMap<String, MaterialSpec>,
@@ -4140,8 +4179,13 @@ fn masque_or_abyss_problems(
         || piece.umbra.is_some()
         || piece.mire.is_some();
     for (there, what, more) in [
-        (piece.masque.is_some(), "a masque", piece.abyss.is_some()),
-        (piece.abyss.is_some(), "an abyss", false),
+        (
+            piece.masque.is_some(),
+            "a masque",
+            piece.abyss.is_some() || piece.pyramid.is_some(),
+        ),
+        (piece.abyss.is_some(), "an abyss", piece.pyramid.is_some()),
+        (piece.pyramid.is_some(), "a pyramid", false),
     ] {
         if there && piece.rises.is_empty() {
             out.push(format!("{what}, but no action it rises by"));
@@ -4168,6 +4212,16 @@ fn masque_or_abyss_problems(
             (&look.eyes, crate::abyss::EYES),
             &[("hot", look.hot), ("cold", look.cold), ("gaze", look.gaze)],
             look.wrack.as_ref(),
+            look.sounds.files().cloned(),
+            materials,
+        ));
+    }
+    if let Some(look) = &piece.pyramid {
+        out.extend(scene_problems(
+            "pyramid",
+            (look.eye.as_slice(), 1),
+            &[("stone", look.stone), ("gaze", look.gaze)],
+            None,
             look.sounds.files().cloned(),
             materials,
         ));
@@ -5151,6 +5205,15 @@ pub struct PieceLook {
     /// wakes `abyss::WAKES` - `abyss::RISE_AT` in. The wreckage is made for a piece 40 mm tall. As
     /// with a sea, not for a player whose pieces are still.
     pub abyss: Option<AbyssLook>,
+    /// (format 92) It awakens within a pyramid of light (`pyramid.rs`), in place of the portal and of the
+    /// others: lines of light run in over its area, blocks rise out of them and lock into a pyramid, the piece
+    /// is raised within, its eye opens and looks from side to side, and the walls burst: `{ eye = [x, y, z],
+    /// stone = [r, g, b], gaze = [r, g, b], sounds = { gathers = <file>, rises = <file>, opens = <file>,
+    /// bursts = <file> } }`, all of it to be left out. Its `rises` clip begins as it is raised
+    /// (`pyramid::RISE` seconds of it): it is to stay folded within the walls until they burst,
+    /// `pyramid::WAKES` - `pyramid::RISE_AT` in, and turn its head meanwhile as `pyramid::looks` says. As
+    /// with a sea, not for a player whose pieces are still.
+    pub pyramid: Option<PyramidLook>,
     /// (format 82) It breaks up through the ground where it goes and destroys what stands there
     /// (`breach.rs`): where a selection is shown in stages (`stages.rs`) and one moves it to a position
     /// that has something fewer standing there in the next, it goes down into the ground where it was,
@@ -5200,7 +5263,7 @@ impl PieceLook {
     }
 
     /// Where its eyes are on its model, in its own metres, for the scene it awakens in: a
-    /// blizzard they burn in, the dark whose great eye sinks into one, a masque or an abyss they
+    /// blizzard they burn in, the dark whose great eye sinks into one, a masque, an abyss or a pyramid they
     /// light in; and its maw, for a mire it bellows out of.
     pub fn eyes(&self) -> Vec<Vec3> {
         let snow = self.blizzard.iter().flat_map(|b| b.eyes.iter());
@@ -5208,10 +5271,12 @@ impl PieceLook {
         let mire = self.mire.iter().flat_map(|m| m.maw.iter());
         let masque = self.masque.iter().flat_map(|m| m.eyes.iter());
         let abyss = self.abyss.iter().flat_map(|a| a.eyes.iter());
+        let pyramid = self.pyramid.iter().flat_map(|p| p.eye.iter());
         snow.chain(dark)
             .chain(mire)
             .chain(masque)
             .chain(abyss)
+            .chain(pyramid)
             .map(|e| Vec3::from_array(*e))
             .collect()
     }
@@ -5859,6 +5924,14 @@ impl Appearance {
                         .flatten(),
                 );
                 out.extend(abyss.wrack.iter_mut().map(|a| &mut a.model));
+            }
+            if let Some(pyramid) = &mut piece.pyramid {
+                let s = &mut pyramid.sounds;
+                out.extend(
+                    [&mut s.gathers, &mut s.rises, &mut s.opens, &mut s.bursts]
+                        .into_iter()
+                        .flatten(),
+                );
             }
             if let Some(breach) = &mut piece.breach {
                 let s = &mut breach.sounds;
@@ -6902,11 +6975,7 @@ mod tests {
         assert!(look.problems().is_empty(), "{:?}", look.problems());
         assert!(look.materials["heart"].runs() && look.materials["heart"].alight());
         let mut look = look;
-        assert!(
-            look.files_mut()
-                .iter()
-                .any(|f| *f == "models/card.glb")
-        );
+        assert!(look.files_mut().iter().any(|f| *f == "models/card.glb"));
         // In the notch of the L, of a stuff the look does not have, as large as the table, blinding.
         let wrong = with(&format!(
             "area = \"hook\"\nat = [3, 3]\nmodel = \"models/card.glb\"\n{}\nsize = 9\n\
@@ -9148,6 +9217,43 @@ mod tests {
                 "piece beast: abyss: gaze is three numbers from 0 to 1",
                 "piece beast: abyss: no model models/none.glb",
                 "piece beast: abyss: no sound sounds/none.ogg",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_piece_may_awaken_within_a_pyramid_of_light() {
+        let with = |rest: &str| {
+            Appearance::parse(&format!(
+                "games = [\"g\"]\n[pieces.beast]\nmodel = \"models/chess/rook.glb\"\n{rest}"
+            ))
+            .unwrap()
+        };
+        let mut whole = with(
+            "rises = [\"call\"]\npyramid = { eye = [0.01, 0.03, 0.02], stone = [0.2, 1.0, 0.4], \
+             gaze = [0.6, 1.0, 0.5], sounds = { gathers = \"sounds/cheer.ogg\", \
+             rises = \"sounds/thump.ogg\", opens = \"sounds/cheer.ogg\", bursts = \"sounds/thump.ogg\" } }",
+        );
+        assert!(whole.problems().is_empty(), "{:?}", whole.problems());
+        assert_eq!(whole.pieces["beast"].eyes(), [Vec3::new(0.01, 0.03, 0.02)]);
+        let files = whole.files_mut();
+        assert_eq!(files.iter().filter(|f| f.starts_with("sounds/")).count(), 4);
+        // All of it may be left out.
+        let plain = with("rises = [\"call\"]\npyramid = {}");
+        assert!(plain.problems().is_empty(), "{:?}", plain.problems());
+        assert_eq!(
+            with(
+                "abyss = {}\npyramid = { eye = [0.0, 3.0, 0.0], gaze = [2.0, 0.0, 0.0], \
+                 sounds = { opens = \"sounds/none.ogg\" } }"
+            )
+            .problems(),
+            [
+                "piece beast: an abyss, but no action it rises by",
+                "piece beast: an abyss, and another scene: it awakens in one of them",
+                "piece beast: a pyramid, but no action it rises by",
+                "piece beast: pyramid: its eyes are not on the model",
+                "piece beast: pyramid: gaze is three numbers from 0 to 1",
+                "piece beast: pyramid: no sound sounds/none.ogg",
             ]
         );
     }

@@ -1569,6 +1569,14 @@ A game's own rules and its players' words keep their terms.
   the eyes. What hangs over the well is `air.rs`'s. What wheels round it is a model of the look's, drawn by
   `kept.wesl` (`KeptMaterial`), which cuts it off where the area ends. Nothing in it flashes (tested). The
   look's `within` (format 83) once said whether it kept to its area; every scene does now.
+- `src/pyramid.rs`: a piece that awakens within a pyramid of light (a piece's `pyramid`, format 92), another
+  of `Rising`'s elements. `Vigil::at` says how strong each part of it is at a moment and `looks` how far
+  aside the piece looks then, with no Bevy systems in either: **its `rises` clip turns its head by the same
+  times** (`LOOKS`, `ASIDE`), and the beam of its eye goes with it. Three shaders told of one uniform
+  (`Pyramid`): `src/pyramid/ground.wesl` the lines on the ground; `blocks.wesl` the walls, one mesh of blocks
+  cut into the shards they burst into (`blocks`, each corner told its block's and its shard's middle), moved
+  in the vertex shader; `motes.wesl` dust, embers, the beam and the light of the eye. The mist is `air.rs`'s.
+  Nothing in it flashes (tested).
 - `src/breach.rs`: a piece that breaks up through the ground where it goes and destroys what stands there
   (a piece's `breach`, format 82), another of `Rising`'s elements, though nothing awakens: **the board
   begins it where a stage moves such a piece to a position and the next has fewer standing there**

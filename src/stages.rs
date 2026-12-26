@@ -65,6 +65,9 @@ pub struct Stage {
     /// Whether they did what they were thrown for, where they were thrown for something: said over them
     /// once they lie still (`verdict.rs`).
     pub passes: Option<bool>,
+    /// The game's action a piece would have come by, had a seat called it: one that awakens by itself awakens as
+    /// it does for a seat (`board.rs`).
+    pub action: String,
     /// The piece moved in it, from a position (none where it comes onto the board) to another.
     pub piece: String,
     pub from: String,
@@ -130,6 +133,7 @@ impl Stage {
     /// nobody.
     pub fn played(&self) -> Played {
         Played {
+            action: self.action.clone(),
             piece: self.piece.clone(),
             color: self.color.clone(),
             from: self.from.clone(),
@@ -389,6 +393,24 @@ mod tests {
             },
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn a_stage_says_the_action_a_piece_would_have_come_by() {
+        let stage: Stage = serde_json::from_value(json!({
+            "lines": 2, "at": ["mill"], "action": "wake", "piece": "rider", "color": "grey",
+            "to": "mill",
+        }))
+        .unwrap();
+        let played = stage.played();
+        assert_eq!(
+            (played.action.as_str(), played.piece.as_str()),
+            ("wake", "rider")
+        );
+        assert_eq!((played.from.as_str(), played.to.as_str()), ("", "mill"));
+        assert_eq!(played.seat, None);
+        // Most say none.
+        assert!(Stage::default().played().action.is_empty());
     }
 
     #[test]

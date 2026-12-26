@@ -118,6 +118,7 @@ mod plot;
 mod pools;
 mod portal;
 mod props;
+mod pyramid;
 mod quick_row;
 mod rig;
 // Used only by the headset so far.
@@ -510,7 +511,7 @@ fn main() -> AppExit {
                     cast::CastPlugin,
                     mire::MirePlugin,
                     masque::MasquePlugin,
-                    abyss::AbyssPlugin,
+                    (abyss::AbyssPlugin, pyramid::PyramidPlugin),
                     (breach::BreachPlugin, breach::BreachSystems),
                     (daze::DazePlugin, verdict::VerdictPlugin),
                 ),

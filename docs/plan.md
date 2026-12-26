@@ -4035,6 +4035,21 @@ engine is to be seen running. Look format 91.
   which flares and dies down; small lamps go on and off, and its light lies on the ground and on what
   stands near. Nothing in it flashes.
 
+### A piece awakens within a pyramid of light (2026-12-26)
+
+Asked for by the maintainer. Look format 92.
+
+- **A piece may awaken within a pyramid of light** (`[pieces.<id>] pyramid`, `pyramid.rs`). **What is seen, in
+  12.1 s**: the light fails, and lines run in over the area from its outline (0.1 to 1.9 s); out of them blocks
+  of clouded glass rise and lock together, course by course (1.0 to 3.7 s), signs burning in some of them. A
+  shape is raised within (3.3 to 5.5 s). Its eye opens (5.7 s) and looks to its one side and to its other, its
+  gaze a beam that crosses the walls. They crack (from 7.0 s) and burst (8.2 s): every shard is flung out,
+  turning, and goes up as embers, and a square wave runs out over the ground. The lines go out (from 10.0 s).
+- **The look says** where its eye is (`eye`), the light of the stones and that of the eye (`stone`, `gaze`)
+  and its sounds (`sounds = { gathers, rises, opens, bursts }`). Every one may be left out.
+- **What nobody played may awaken so too**: a stage of a selection (`ext.view.stages`) may name the `action`
+  a player's piece would have come by, and the piece it puts down is shown as if it had (`Stage::played`).
+
 ### A turn ended by a tile of its own (2026-12-23)
 
 Asked for by the maintainer: *Submit* and *End Turn* in place of the one seal, so that a seat may go
