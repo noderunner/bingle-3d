@@ -4251,7 +4251,12 @@ Steps:
    Over the board, in the same stone, a section says what the player is asked now, as the window's
    plaque does (`src/hand_slate/prompt.rs`), and a grip on the slate's upper right corner, held with
    the other hand's beam, makes it from half to twice as large, growing out of the hand that holds it
-   (`src/hand_slate/grip.rs`); the size is kept.
+   (`src/hand_slate/grip.rs`); the size is kept. An anchor on the corner beside it lets go of the slate and
+   takes it again (`src/hand_slate/anchor.rs`, 2026-12-25): let go of, it stays in the world where it is, since
+   whoever puts it down puts it beside the table. It is in the hand again when it is brought up where the player
+   would not see it, or its button would seem to do nothing. What a beam may click on the slate is lit, by a
+   shader of ours in the scene just over its face, and felt (`src/hand_slate/touch.rs`), as the buttons on the
+   board are: it is told by the parts every button of the interface has, so the pages know nothing of it.
 10. **Figures moved by hand** (2026-12-25; not yet tried in a headset): pointing at one of a crowd of small
    figures with a beam and pulling a trigger was fiddly, and nothing like moving a figure. So while the player
    may pick figures up to put them somewhere, each controller is a hand (`src/grasp.rs`), a model of ours of

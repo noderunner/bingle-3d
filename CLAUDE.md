@@ -1812,6 +1812,12 @@ A game's own rules and its players' words keep their terms.
   is on another seat's. `src/hand_slate/grip.rs`: the grip on the corner across from the hand, a
   `ray_pointer::Grip` that sizes the slate about the corner that is held (`reach`, `sized`; `SlateSize`, kept
   as `vr_slate_size`); **whatever is placed on the slate is placed at its own size and grows with it**.
+  `src/hand_slate/anchor.rs`: the anchor beside it, which lets go of the slate, to float where it is, and takes
+  it in the hand again (`Floats`); both are a `grip::Handle`, made and lit by `grip.rs`. `src/hand_slate/touch.rs`:
+  what a beam may click on the slate is lit (`touch.wesl`, a quad over the face, in the scene) and felt once.
+  **It goes by `ui_widgets::Button` and `TextInput`**: a new thing to click on the board has one of them, or it
+  is neither lit nor felt there. `anchor::{at, is_near, Way}` and `touch::{is_same, on_face}` have no Bevy
+  systems in them.
   `--vr-slate` holds it before the window's camera, the mouse its beam. **A node under a beam is `Hovered`
   as one under the mouse is** (`ray_pointer::lend_hover`; Bevy's own goes by the mouse alone).
 - `src/run_limit.rs`: `--frames` and `--screenshot`.

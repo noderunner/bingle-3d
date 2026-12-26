@@ -9,7 +9,8 @@
 //! - Under a beam it comes up and is lit, and is felt in the hand, and again as it is taken.
 //! - The size ([`SlateSize`]) is kept in `config.toml` as it is let go (`vr_slate_size`).
 //!
-//! A pull on it is no click: to the pointer it is a `Grip`, as a panel's are (`panel_grip.rs`).
+//! A pull on it is no click: to the pointer it is a `Grip`, as a panel's are (`panel_grip.rs`). What it is made
+//! of and how it is lit is the anchor's too, on the corner beside it (`hand_slate/anchor.rs`): [`Handle`].
 //! [`reach`], [`sized`], [`within`] and [`at`] have no Bevy systems in them.
 
 use bevy::picking::pointer::PointerId;
@@ -31,10 +32,10 @@ pub const SMALLEST: f32 = 0.5;
 pub const LARGEST: f32 = 2.0;
 
 /// How large a rectangle a beam takes it by, in metres: larger than it is drawn.
-const TAKEN: Vec2 = Vec2::splat(0.044);
+pub(super) const TAKEN: Vec2 = Vec2::splat(0.044);
 /// How far in from the stone's corner its middle is, each way; how far over the stone the beam takes it, a
 /// little over its top; and how far its foot is set in the stone.
-const IN: f32 = 0.007;
+pub(super) const IN: f32 = 0.007;
 const FACE: f32 = 0.008;
 const SET_IN: f32 = 0.002;
 /// How much larger it is under a beam, how small it is drawn at the least on a small slate, and its paint
@@ -44,7 +45,7 @@ const LEAST: f32 = 0.8;
 const LIT: Color = Color::srgb(1.0, 0.85, 0.4);
 /// How strongly and how long it is felt as a beam comes onto it and as it is taken.
 const FELT: (f32, f32) = (0.22, 0.012);
-const FELT_TAKEN: (f32, f32) = (0.45, 0.022);
+pub(super) const FELT_TAKEN: (f32, f32) = (0.45, 0.022);
 /// A beam that goes along the slate's face nearer than this (the sine of the angle) says nothing: it would
 /// meet it anywhere.
 const TOO_FLAT: f32 = 0.08;
@@ -72,15 +73,19 @@ pub fn within(size: f32) -> f32 {
     }
 }
 
-/// The grip, on the slate; and whether it is lit.
+/// Something on a corner of the slate that a beam takes hold of, and whether it is lit.
 #[derive(Component, Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub(super) struct SizeGrip {
+pub(super) struct Handle {
     pub(super) lit: bool,
 }
 
-/// Its band and its arrow, which are in the player's paint until they are lit.
+/// The grip that sizes the slate.
 #[derive(Component)]
-pub(super) struct GripTrim;
+pub(super) struct SizeGrip;
+
+/// The band of a handle, and what is on its face, which are in the player's paint until it is lit.
+#[derive(Component)]
+pub(super) struct HandleTrim(pub(super) Entity);
 
 /// Where the grip's middle is on the slate, from the slate's: the stone's upper right corner, over the
 /// section there.
@@ -126,39 +131,69 @@ pub(super) fn make(
     server: Option<Res<AssetServer>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let grip = commands
+    let server = server.as_deref();
+    let name = "The slate's grip";
+    let (grip, _) = make_handle(
+        &mut commands,
+        server,
+        &mut materials,
+        slate.made.node,
+        (name, MODEL, at()),
+        ["trim"],
+    );
+    commands.entity(grip).insert(SizeGrip);
+}
+
+/// Makes a handle on the slate's `node`: its name, its model and where on the slate its middle is. The model
+/// has a part `body`, in the slate's dark stone, and these `trims`, in the player's paint, which are given
+/// back in their order.
+pub(super) fn make_handle<const N: usize>(
+    commands: &mut Commands,
+    server: Option<&AssetServer>,
+    materials: &mut Assets<StandardMaterial>,
+    node: Entity,
+    (name, model, at): (&str, &'static str, Vec2),
+    trims: [&str; N],
+) -> (Entity, [Entity; N]) {
+    let handle = commands
         .spawn((
-            Name::new("The slate's grip"),
-            SizeGrip::default(),
+            Name::new(name.to_string()),
+            Handle::default(),
             Grip { size: TAKEN },
-            Transform::from_translation(at().extend(FACE)),
+            Transform::from_translation(at.extend(FACE)),
             Visibility::default(),
-            ChildOf(slate.made.node),
+            ChildOf(node),
         ))
         .id();
     // It lies face up as it is made (+y): stood up, its face is towards +z and its far side up.
     let stood = Transform::from_xyz(0.0, 0.0, -FACE - SET_IN)
         .with_rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2));
-    for part in ["body", "trim"] {
+    let mut spawn = |part: &str| {
         let mesh = server
-            .as_ref()
-            .map(|server| crate::assets::load_part(server, MODEL, part))
+            .map(|server| crate::assets::load_part(server, model, part))
             .unwrap_or_default();
-        let mut made = commands.spawn((
-            Name::new(format!("The grip's {part}")),
-            Mesh3d(mesh),
-            stood,
-            Pickable::IGNORE,
-            ChildOf(grip),
-        ));
-        if part == "trim" {
-            made.insert((GripTrim, Trim(stone_slate::BRONZE)));
-        } else {
-            made.insert(MeshMaterial3d(
-                materials.add(stone_slate::dark(stone_slate::GROUND)),
-            ));
-        }
+        commands
+            .spawn((
+                Name::new(format!("{name}: {part}")),
+                Mesh3d(mesh),
+                stood,
+                Visibility::default(),
+                Pickable::IGNORE,
+                ChildOf(handle),
+            ))
+            .id()
+    };
+    let body = spawn("body");
+    let made = trims.map(&mut spawn);
+    commands.entity(body).insert(MeshMaterial3d(
+        materials.add(stone_slate::dark(stone_slate::GROUND)),
+    ));
+    for part in made {
+        commands
+            .entity(part)
+            .insert((HandleTrim(handle), Trim(stone_slate::BRONZE)));
     }
+    (handle, made)
 }
 
 /// The grip taken hold of: the pointer that has it, and how far its beam reached as it took it for each time
@@ -226,21 +261,21 @@ pub(super) fn pull(
     }
 }
 
-/// Lights the grip while a beam is on it or has it, which that hand feels, and keeps it no smaller than it
+/// Lights each handle while a beam is on it or has it, which that hand feels, and keeps it no smaller than it
 /// can be pointed at on a small slate.
 pub(super) fn light(
     pointers: Query<(&PointerId, &RayPointer)>,
     size: Res<SlateSize>,
-    mut grips: Query<(Entity, &mut SizeGrip, &mut Transform)>,
+    mut handles: Query<(Entity, &mut Handle, &mut Transform)>,
     mut pulses: MessageWriter<Pulse>,
     mut cues: MessageWriter<Cue>,
 ) {
-    for (entity, mut grip, mut at) in &mut grips {
+    for (entity, mut handle, mut at) in &mut handles {
         let by = pointers.iter().find(|(_, p)| {
             p.holding() == Some(entity) || (p.holding().is_none() && p.on_grip() == Some(entity))
         });
         let lit = by.is_some();
-        if let (Some((pointer, _)), false) = (by, grip.lit) {
+        if let (Some((pointer, _)), false) = (by, handle.lit) {
             pulses.write(Pulse {
                 pointer: *pointer,
                 strength: FELT.0,
@@ -248,7 +283,7 @@ pub(super) fn light(
             });
             cues.write(Cue::Point);
         }
-        grip.set_if_neq(SizeGrip { lit });
+        handle.set_if_neq(Handle { lit });
         let drawn = size.0.max(LEAST) / size.0 * if lit { LARGER } else { 1.0 };
         if at.scale.x != drawn {
             at.scale = Vec3::splat(drawn);
@@ -256,9 +291,9 @@ pub(super) fn light(
     }
 }
 
-/// The grip's band and arrow are in this paint, but while it is lit.
-pub(super) fn paint(paint: Color, grips: &Query<&SizeGrip>) -> Color {
-    if grips.iter().any(|g| g.lit) {
+/// The trim of a handle is in this paint, but while the handle is lit.
+pub(super) fn paint(paint: Color, of: &HandleTrim, handles: &Query<&Handle>) -> Color {
+    if handles.get(of.0).is_ok_and(|h| h.lit) {
         LIT
     } else {
         paint

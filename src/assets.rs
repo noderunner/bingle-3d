@@ -84,6 +84,7 @@ files![
     "models/slab_button.glb",
     "models/slab_coin.glb",
     "models/slate_grip.glb",
+    "models/slate_hold.glb",
     "models/slate_tablet.glb",
     "models/stone.glb",
     "models/tak/flat.glb",
