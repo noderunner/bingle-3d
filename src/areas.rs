@@ -65,6 +65,35 @@ pub fn area(polygon: &[Vec2]) -> f32 {
     twice_area(polygon).abs() / 2.0
 }
 
+/// What of a polygon is within a rectangle; nothing (no corners) of one that lies apart from it. One that goes
+/// out of it and in again is one polygon still, joined along the rectangle's sides by lines with nothing
+/// between them.
+pub fn within(polygon: &[Vec2], window: Rect) -> Vec<Vec2> {
+    // How far within each side of it a place is.
+    let sides: [fn(Vec2, Rect) -> f32; 4] = [
+        |p, w| p.x - w.min.x,
+        |p, w| w.max.x - p.x,
+        |p, w| p.y - w.min.y,
+        |p, w| w.max.y - p.y,
+    ];
+    let mut left = polygon.to_vec();
+    for inside in sides {
+        let mut next = Vec::with_capacity(left.len() + 4);
+        for (i, a) in left.iter().enumerate() {
+            let b = left[(i + 1) % left.len()];
+            let (da, db) = (inside(*a, window), inside(b, window));
+            if da >= 0.0 {
+                next.push(*a);
+            }
+            if (da > 0.0) != (db > 0.0) && da != 0.0 && db != 0.0 {
+                next.push(a.lerp(b, da / (da - db)));
+            }
+        }
+        left = next;
+    }
+    if left.len() < 3 { Vec::new() } else { left }
+}
+
 /// Whether a polygon holds a point: inside its outline, by how many of its sides a line from
 /// the point crosses. A point on a side is in or out by which side it is.
 fn polygon_holds(polygon: &[Vec2], p: Vec2) -> bool {
@@ -399,6 +428,37 @@ tint = [0.2, 0.2, 0.25]
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_polygon_is_cut_to_a_window() {
+        let window = Rect::new(0.0, 0.0, 4.0, 4.0);
+        let at = |all: &[(f32, f32)]| all.iter().map(|p| Vec2::from(*p)).collect::<Vec<_>>();
+        let square = at(&[(1.0, 1.0), (3.0, 1.0), (3.0, 3.0), (1.0, 3.0)]);
+        assert_eq!(within(&square, window), square, "all of it");
+        assert!(within(&at(&[(5.0, 1.0), (7.0, 1.0), (6.0, 3.0)]), window).is_empty());
+        let over = within(
+            &at(&[(-2.0, 1.0), (6.0, 1.0), (6.0, 3.0), (-2.0, 3.0)]),
+            window,
+        );
+        assert!((area(&over) - 8.0).abs() < 1e-5, "{over:?}");
+        assert!(over.iter().all(|p| window.contains(*p)));
+        // A hook that leaves it and comes back: both its arms, and nothing between them.
+        let hook = at(&[
+            (1.0, 0.0),
+            (6.0, 0.0),
+            (6.0, 4.0),
+            (1.0, 4.0),
+            (1.0, 3.0),
+            (5.0, 3.0),
+            (5.0, 1.0),
+            (1.0, 1.0),
+        ]);
+        let arms = within(&hook, window);
+        assert!((area(&arms) - 6.0).abs() < 1e-5, "{arms:?}");
+        let polygons = [arms];
+        assert!(holds(&polygons, Vec2::new(2.0, 0.5)) && holds(&polygons, Vec2::new(2.0, 3.5)));
+        assert!(!holds(&polygons, Vec2::new(3.0, 2.0)));
+    }
     use bevy::mesh::VertexAttributeValues;
 
     fn points(list: &[[f32; 2]]) -> Vec<Vec2> {

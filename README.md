@@ -84,7 +84,8 @@ move it, Shift faster, right-drag looks), and G or Esc goes back to the table. E
 gesture is listed in the escape menu, *Settings*, *Key Bindings*.
 
 As a piece awakens on such a map, the room's lights go down and take its player's color, the camera
-comes back to the middle of the table and the map is zoomed into the area; once it has awakened, all of it is
+comes back to the middle of the table and the map is zoomed into the area, which is brought to the middle
+though it lies at the map's edge (past that there is only a dark mist); once it has awakened, all of it is
 as you had it. *Atmospheric Awakening* in *Game Options* turns that off, and it awakens on the whole map.
 
 The client starts on a login screen: the server's address, with a light beside it once it has

@@ -1,6 +1,8 @@
 //! How a map lies in its window on the board: how large, and moved how far. A map at its own size fills
 //! the window; one drawn larger goes on past the window's edges, where nothing of it is seen, and always
-//! covers the whole of it. Arithmetic, with no systems and no game in it.
+//! covers the whole of it, but on a stage ([`View::staged`]): there what is shown is in the middle wherever on
+//! the map it is, and the window is bare past the map's edge ([`View::beyond`]). Arithmetic, with no systems
+//! and no game in it.
 
 use bevy::prelude::*;
 
@@ -10,6 +12,10 @@ pub const MOST: f32 = 5.0;
 /// it, each way, what is there already is left where it is.
 const FILLS: f32 = 0.8;
 const AT_EASE: f32 = 0.7;
+/// Of a long area, how much is shown on a stage to either side of what stands there, against how wide the area
+/// is the other way; and how much of the window what is shown there takes.
+const BESIDE: f32 = 1.1;
+const FILLS_STAGE: f32 = 0.92;
 
 /// How a map lies on the table: `scale` times its own size, and moved by `shift`, both in the board's
 /// plane (x, z).
@@ -117,15 +123,44 @@ impl View {
     /// camera has in its picture), and in the middle of that as far as the map's edges let it; whole where
     /// it fills that as it is.
     pub fn filled(part: Rect, seen: Rect, map: Rect) -> Self {
+        Self::centred(part, FILLS, seen, map).covering(map)
+    }
+
+    /// So large that this part of the map takes this share of what is `seen` of the window, and in the middle
+    /// of that wherever on the map it is.
+    fn centred(part: Rect, fills: f32, seen: Rect, map: Rect) -> Self {
         let within = seen.intersect(map);
         let within = if within.is_empty() { map } else { within };
-        let fits = within.size() * FILLS / part.size().max(Vec2::splat(1e-6));
+        let fits = within.size() * fills / part.size().max(Vec2::splat(1e-6));
         let scale = fits.min_element().clamp(1.0, MOST);
         View {
             scale,
             shift: within.center() - part.center() * scale,
         }
-        .covering(map)
+    }
+
+    /// As [`View::filled`], for what happens at `foot` in this area: the area is in the middle of what is
+    /// `seen` though it is at the map's edge, the window bare past that; and of one much longer than it is
+    /// wide, only what is about `foot`.
+    pub fn staged(area: Rect, foot: Vec2, seen: Rect, map: Rect) -> Self {
+        let most = area.size().min_element() * BESIDE;
+        let about = area.intersect(Rect::from_center_half_size(foot, Vec2::splat(most)));
+        let part = if about.is_empty() { area } else { about };
+        Self::centred(part, FILLS_STAGE, seen, map)
+    }
+
+    /// How far within each side of the window the map ends, on the table: the sides by least x, greatest x,
+    /// least z and greatest z, 0 where it covers the window as far as that.
+    pub fn beyond(&self, map: Rect) -> Vec4 {
+        let (least, most) = (self.on_table(map.min), self.on_table(map.max));
+        let bare = Vec4::new(
+            least.x - map.min.x,
+            map.max.x - most.x,
+            least.y - map.min.y,
+            map.max.y - most.y,
+        );
+        // Not what comes of reckoning it.
+        Vec4::select(bare.cmpgt(Vec4::splat(1e-5)), bare, Vec4::ZERO)
     }
 
     /// A part of the way from this to `to`: whatever both have in the same place stays there on the way.
@@ -267,6 +302,35 @@ mod tests {
             .scale,
             MOST
         );
+    }
+
+    #[test]
+    fn a_stage_is_in_the_middle_though_its_area_is_at_the_maps_edge() {
+        // In the far left corner of the map.
+        let area = Rect::from_corners(map().min, map().min + Vec2::new(0.12, 0.10));
+        let foot = area.center() + Vec2::new(0.01, 0.0);
+        let view = View::staged(area, foot, map(), map());
+        assert!(near(view.on_table(area.center()), map().center()));
+        assert!(view.scale > 3.9, "as large as one in the middle: {view:?}");
+        let bare = view.beyond(map());
+        assert!(bare.x > 0.1 && bare.z > 0.01, "{bare}");
+        assert_eq!((bare.y, bare.w), (0.0, 0.0));
+        // Where the map ends in the window, by that.
+        assert!((view.on_table(map().min).x - map().min.x - bare.x).abs() < 1e-6);
+        // Of a strip along the whole of an edge, what is about the piece.
+        let strip = Rect::from_corners(map().min, Vec2::new(map().max.x, map().min.y + 0.08));
+        let foot = strip.center() + Vec2::new(0.3, 0.0);
+        let view = View::staged(strip, foot, map(), map());
+        assert!(near(view.on_table(foot), map().center()), "{view:?}");
+        assert!(view.scale > 4.0 && View::filled(strip, map(), map()).scale < 1.1);
+        // The player's own map, or one on its way, is never bare.
+        for view in [
+            View::WHOLE,
+            View::filled(area, map(), map()),
+            View::WHOLE.towards(View::WHOLE.zoomed(3.0, map().min, map()), 0.4),
+        ] {
+            assert_eq!(view.beyond(map()), Vec4::ZERO);
+        }
     }
 
     #[test]

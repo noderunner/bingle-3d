@@ -1,5 +1,6 @@
 //! The ground a scene may change: the area its piece awakens in (`sea::Rising`), and nothing of the
-//! board beside it.
+//! board beside it; and of an area that goes on past the window a map drawn larger is seen in, only what is in
+//! that ([`Plots::ground`]).
 //!
 //! A scene is watched from anywhere: from across the room, from straight above, and by a player in a
 //! headset who leans over the table and looks round the back of it. So **what lies on the board ends at
@@ -24,6 +25,7 @@ use crate::board::{BadgeAt, PieceAt};
 use crate::highlight::{Outline, Trace};
 use crate::ice::{Field, field_image, field_over};
 use crate::landmarks::Landmark;
+use crate::map_zoom::Zooms;
 use crate::play::Spot;
 use crate::sea::{Element, Rising};
 
@@ -60,6 +62,7 @@ type Standing = Or<(With<PieceAt>, With<BadgeAt>, With<Landmark>)>;
 pub struct Plots<'w, 's> {
     areas: Query<'w, 's, Ground>,
     standing: Query<'w, 's, Stands, Standing>,
+    maps: Query<'w, 's, &'static Zooms>,
     images: Option<ResMut<'w, Assets<Image>>>,
 }
 
@@ -110,8 +113,17 @@ impl Plots<'_, '_> {
     }
 
     /// The polygons (x, z from `middle`, where the piece stands) of the area it rises in, on the board
-    /// `on`, as large as the map is while it plays; a round patch where the board draws none.
+    /// `on`, as large as the map is while it plays, and only what of it the map's window shows then; a round
+    /// patch where the board draws none.
     pub fn ground(&self, rising: &Rising, middle: Vec2, on: Entity) -> Vec<Vec<Vec2>> {
+        let view = rising.view;
+        // The window the map is seen in, from the piece's foot.
+        let window = (self.maps.get(on).ok())
+            .filter(|_| !view.is_whole())
+            .map(|m| {
+                let foot = view.on_table(middle);
+                Rect::from_corners(m.map.min - foot, m.map.max - foot)
+            });
         let polygons: Vec<Vec<Vec2>> = self
             .areas
             .iter()
@@ -120,13 +132,15 @@ impl Plots<'_, '_> {
             })
             .map(|(_, outline, at, _)| {
                 let from = at.translation.xz() - middle;
-                let large = rising.view.scale;
-                outline
-                    .corners
-                    .iter()
-                    .map(|p| (*p + from) * large)
-                    .collect()
+                let all: Vec<Vec2> = (outline.corners.iter())
+                    .map(|p| (*p + from) * view.scale)
+                    .collect();
+                match window {
+                    Some(window) => areas::within(&all, window),
+                    None => all,
+                }
             })
+            .filter(|p| !p.is_empty())
             .collect();
         if polygons.is_empty() {
             vec![crate::portal::round(rising.reach * 2.2)]
@@ -217,6 +231,52 @@ mod tests {
             polygons: vec![on.map(|(x, y)| Vec2::new(x as f32, y as f32) * 0.01).into()],
             ..default()
         }
+    }
+
+    /// On a stage, an area longer than the window ends where that does: no sea over the slab's stone.
+    #[test]
+    fn a_scenes_ground_ends_where_the_maps_window_does() {
+        use crate::map_zoom::View;
+        use bevy::ecs::system::RunSystemOnce;
+        let mut world = World::new();
+        let map = Rect::from_center_size(Vec2::ZERO, Vec2::new(0.8, 0.4));
+        let board = world.spawn(Zooms { map, ..default() }).id();
+        // A strip along the whole of the far side, about its own middle.
+        let strip = Rect::from_center_size(Vec2::ZERO, Vec2::new(0.8, 0.08));
+        let corners = vec![
+            strip.min,
+            Vec2::new(strip.max.x, strip.min.y),
+            strip.max,
+            Vec2::new(strip.min.x, strip.max.y),
+        ];
+        world.spawn((
+            Spot("strait".into()),
+            Outline::area(corners, 0.0),
+            Transform::from_xyz(0.0, 0.0, -0.16),
+            ChildOf(board),
+        ));
+        let foot = Vec2::new(0.1, -0.16);
+        let ground = |world: &mut World, view: View| {
+            let sea = Element::Sea(Default::default());
+            let mut rising = Rising::new("strait".into(), 0.02, 0.05, sea, 1);
+            rising.view = view;
+            let polygons = world
+                .run_system_once(move |plots: Plots| plots.ground(&rising, foot, board))
+                .unwrap();
+            let on_table = |p: &Vec2| *p + view.on_table(foot);
+            polygons[0].iter().map(on_table).collect::<Vec<_>>()
+        };
+        let whole = ground(&mut world, View::WHOLE);
+        assert!((areas::area(&whole) - 0.8 * 0.08).abs() < 1e-5);
+        let area = Rect::from_center_size(Vec2::new(0.0, -0.16), strip.size());
+        let view = View::staged(area, foot, map, map);
+        let seen = ground(&mut world, view);
+        assert!(view.scale > 3.0);
+        assert!(
+            seen.iter().all(|p| map.inflate(1e-5).contains(*p)),
+            "{seen:?}"
+        );
+        assert!((areas::area(&seen) - 0.8 * 0.08 * view.scale).abs() < 1e-3);
     }
 
     #[test]
