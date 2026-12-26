@@ -1840,8 +1840,11 @@ A game's own rules and its players' words keep their terms.
   `action_panel::press`, so **what the panel shows and does is said once, there**; an icon's choices
   take the icons' place, after a button back. A button is a block (`models/slab_button.glb`) with the
   look's own picture raised in it (`relief`), or its words (`longer`), its band in the seat's paint; the
-  one pointed at (`Pointed`) is lit by `highlight.rs` (`Lit`) and felt. `room`, `row`, `lay`, `length`, `lines`, `relief`, `over`, `longer` and `moved` have no Bevy
-  systems in them.
+  one pointed at (`Pointed`) is lit by `highlight.rs` (`Lit`) and felt. **The row is as large and as near to
+  the player whatever the table's size** (`table_size.rs`): `lay` lays it as on a table of its own size, and
+  its node is drawn as much smaller as their room is (`rests`, `keep_size`); what hovers over it goes by what
+  `Under` says (`Ground`: where, how deep, and the table's size) and is drawn as much smaller. `room`, `row`,
+  `lay`, `rests`, `length`, `lines`, `relief`, `over`, `longer` and `moved` have no Bevy systems in them.
 - `src/slab_tooltip.rs`: what the button pointed at does (the action panel's card: its `Slot`'s words), on a
   slate of stone over the row's middle, leaning back to the eyes (`hovers`); read only, a beam goes through
   it. Its words are as large as fit (`fit`), never smaller than is read in a headset.

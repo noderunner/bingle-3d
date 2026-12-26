@@ -100,7 +100,7 @@ pub fn stands(outline: &[Vec2], eyes: Vec3) -> Option<Transform> {
         .iter()
         .fold((f32::MAX, f32::MIN), |(l, r), p| (l.min(p.x), r.max(p.x)));
     let foot = Vec3::new((left + right) / 2.0, OVER, far - BEYOND);
-    let mut at = on_foot(foot, SHAPE, eyes);
+    let mut at = on_foot(foot, SHAPE, eyes, 1.0);
     // Turned to somebody at a side, its nearer end would be over the board: it stands further off for them.
     let half = SHAPE.whole() / 2.0;
     let near = [-half.x, half.x].map(|x| (at.rotation * Vec3::new(x, -half.y, 0.0)).z);

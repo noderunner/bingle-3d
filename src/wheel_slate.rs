@@ -444,7 +444,7 @@ fn hover(
         return;
     };
     let wanted = (under.row_or_margin().zip(eyes.at()))
-        .map(|((middle, deep), eyes)| hovers_so(SHAPE, middle, deep, eyes.translation));
+        .map(|(row, eyes)| hovers_so(SHAPE, row, eyes.translation));
     places.put(slate.made, wanted, told.coming, time.delta_secs());
 }
 
@@ -704,6 +704,12 @@ mod tests {
         // Over the slab's margin on the player's side, and leaning back to them.
         assert!(at.translation.y > 0.08 && at.translation.z < 0.33);
         assert!((at.rotation * Vec3::Z).z > 0.3);
+        // As large to the player on a larger table, and there nearer its edge.
+        app.insert_resource(crate::table_size::TableSize::for_test(2.0));
+        run(&mut app, 60);
+        let near = *app.world().get::<Transform>(slate).unwrap();
+        assert_eq!((at.scale, near.scale), (Vec3::ONE, Vec3::splat(0.5)));
+        assert!(near.translation.y < at.translation.y && near.translation.z > at.translation.z);
         // A dish in each for its wheel.
         let mut dishes = app.world_mut().query::<(&Dish, &ChildOf)>();
         let of: Vec<_> = dishes

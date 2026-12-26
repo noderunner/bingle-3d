@@ -20,7 +20,7 @@ use crate::appearance::Face;
 use crate::fonts::UiFonts;
 use crate::panel_art::{BONE, GOLD, made_light_color};
 use crate::ray_pointer::Panel;
-use crate::slab_buttons::{Pointed, SlabButton, Under};
+use crate::slab_buttons::{Ground, Pointed, SlabButton, Under};
 use crate::stone_slate::{self, Coming, Eyes, Made, Making, Places, Shape, Trim, on_foot};
 use crate::wheels::OnSlate;
 
@@ -155,16 +155,18 @@ impl Showing {
     }
 }
 
-/// Where the slate hovers over a row whose middle is `middle` on the slab and that is `deep` deep, for
-/// `eyes`: its foot over the row's far edge, leaning back until its face is towards them.
-pub fn hovers(middle: Vec3, deep: f32, eyes: Vec3) -> Transform {
-    hovers_so(SHAPE, middle, deep, eyes)
+/// Where the slate hovers over a row, for `eyes`: its foot over the row's far edge, leaning back until its
+/// face is towards them; and how large it is drawn, which to the player is as large as ever, whatever the size
+/// of the table.
+pub fn hovers(row: Ground, eyes: Vec3) -> Transform {
+    hovers_so(SHAPE, row, eyes)
 }
 
 /// The same for a slate of another shape.
-pub fn hovers_so(shape: Shape, middle: Vec3, deep: f32, eyes: Vec3) -> Transform {
-    let foot = middle + Vec3::new(0.0, OVER, -deep / 2.0 - BEHIND);
-    on_foot(foot, shape, eyes)
+pub fn hovers_so(shape: Shape, row: Ground, eyes: Vec3) -> Transform {
+    let Ground { middle, deep, size } = row;
+    let foot = middle + Vec3::new(0.0, OVER / size, -deep / 2.0 - BEHIND / size);
+    on_foot(foot, shape, eyes, 1.0 / size)
 }
 
 /// How large words are written that are to fit in `room`: as large as they may, never too small to read.
@@ -426,8 +428,7 @@ fn hover(
     let Some(slate) = slate else {
         return;
     };
-    let wanted = (row.row().zip(eyes.at()))
-        .map(|((middle, deep), eyes)| hovers(middle, deep, eyes.translation));
+    let wanted = (row.row().zip(eyes.at())).map(|(row, eyes)| hovers(row, eyes.translation));
     places.put(slate.made, wanted, showing.coming, time.delta_secs());
 }
 
@@ -448,7 +449,12 @@ mod tests {
             Vec3::new(0.3, 0.7, 0.6),
             Vec3::new(-0.2, 0.3, 0.9),
         ] {
-            let at = hovers(middle, 0.05, eyes);
+            let row = Ground {
+                middle,
+                deep: 0.05,
+                size: 1.0,
+            };
+            let at = hovers(row, eyes);
             let face = at.rotation * Vec3::Z;
             let to = (eyes - at.translation).normalize();
             assert!(face.dot(to) > 0.9995, "{eyes}");
@@ -457,6 +463,17 @@ mod tests {
             assert!((foot - Vec3::new(0.05, 0.03 + OVER, 0.33 - 0.025 - BEHIND)).length() < 1e-3);
             // Nothing of it is between the eyes and a button.
             assert!(at.translation.z < middle.z - 0.025);
+            // On a larger table all of it is as it was to the player, who is measured by their room.
+            let size = 1.8;
+            let larger = Ground {
+                middle: middle / size,
+                deep: 0.05 / size,
+                size,
+            };
+            let same = hovers(larger, eyes / size);
+            assert!((same.translation * size - at.translation).length() < 1e-5);
+            assert!((same.scale * size - at.scale).length() < 1e-5);
+            assert!(same.rotation.angle_between(at.rotation) < 1e-3);
         }
     }
 
@@ -536,7 +553,7 @@ mod tests {
             end: None,
         });
         let row = Row {
-            middle: 0.0,
+            long: 0.2,
             deep: 0.05,
         };
         let place = GlobalTransform::from_xyz(0.0, 0.03, 0.33);
@@ -581,6 +598,11 @@ mod tests {
         let at = *app.world().get::<Transform>(made.node).unwrap();
         assert_eq!(at.scale, Vec3::ONE);
         assert!((at.rotation * Vec3::Z).z > 0.3 && at.translation.y > 0.08);
+        // On a table made twice as large it is drawn half as large, which to the player is as large as ever.
+        app.insert_resource(crate::table_size::TableSize::for_test(2.0));
+        app.update();
+        let at = *app.world().get::<Transform>(made.node).unwrap();
+        assert_eq!(at.scale, Vec3::splat(0.5));
         // Nothing pointed at: it goes.
         app.world_mut().resource_mut::<Pointed>().0 = None;
         for _ in 0..40 {

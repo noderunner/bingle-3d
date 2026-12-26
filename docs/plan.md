@@ -4913,6 +4913,11 @@ Proposed 2026-12-20, for the maintainer to settle (issue #132, and a build after
     large board already. To the player that is the same.
     **The seats are moved, not scaled**: they are as large to the player at every size, as is what they hold,
     their slate, their hands and the panels before them.
+    **The action buttons are the player's too, though they lie on the slab** (asked for by the maintainer,
+    2026-12-26): grown with it, a row of them went out of reach at both ends. The row is laid as on a table of
+    its own size and drawn on the board as much smaller as the player's room is, about
+    the middle of the edge and as far in from it as ever, and so is the slate over it, or the one a choice of
+    wheels is made on. What the seats have on the margin grows with the table, as all else on the board.
     **The largest is worked out, not chosen**: the size at which a seat would first leave the floor or stand
     in a candlestick, for the board and the seats of the game, and 2.5 at the most.
     **A game's piece in the floor is built into it**, so that a seat may stand on it or beside it: it had
