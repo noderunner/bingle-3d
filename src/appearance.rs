@@ -49,7 +49,8 @@
 //!   how wide the `line` it draws between two areas is, which a mark round an area of the last
 //!   move is drawn over, as wide (`last_move.rs`); and which areas stand higher than the picture, how
 //!   much and with sides of what (`relief`: its `heights`, `sides` and `others`, `relief.rs`); and what
-//!   stands on it that is no piece (`landmarks.<name>`: a building, `landmarks.rs`);
+//!   stands on it that is no piece (`landmarks.<name>`: a building, `landmarks.rs`), and an area of it that
+//!   may be a globe hanging over it (`globe`, `globe.rs`);
 //! - `board.gather = "crowd"`: the pieces at one position stand side by side round its middle,
 //!   in the room it has, where they are otherwise a stack (the default, `stack`), each a model
 //!   of its own, and every piece of the board as small as the fullest position needs to fit
@@ -454,7 +455,8 @@ use crate::net::api::SeatDef;
 /// - 93: `[rite]` (2026-12-26): a client that reads only 92 would refuse the key.
 /// - 94: `[captives] lights` (2026-12-26): a client that reads only 93 would refuse the key. The pen of 28
 ///   (`pen`, `at`, `floor`, `room`) is no longer laid.
-pub const FORMAT: u32 = 94;
+/// - 95: `[board.areas.globe]` (2026-12-26): a client that reads only 94 would refuse the key.
+pub const FORMAT: u32 = 95;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -4743,7 +4745,43 @@ pub struct AreasLook {
     /// (`landmarks.rs`).
     #[serde(default)]
     pub landmarks: BTreeMap<String, LandmarkLook>,
+    /// (format 95) An area that is a globe hanging over the board for a player who asks for it, in place of
+    /// a flat one (`globe.rs`).
+    #[serde(default)]
+    pub globe: Option<GlobeLook>,
+    /// That area as it lies flat, while it is a globe (`AreasLook::hang`); no key of the file's.
+    #[serde(skip)]
+    pub flat: Option<AreaLook>,
 }
+
+/// An area as a globe that hangs over the board, which the player turns (`AreasLook::globe`, `globe.rs`).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GlobeLook {
+    /// The area it is.
+    pub at: String,
+    /// What *Game Options* calls it, which `config.toml` keeps while it is asked for.
+    pub label: String,
+    /// Its model, round its own middle, and a material of this file's.
+    pub model: String,
+    pub material: String,
+    /// How far from its middle its pieces stand, in metres ([`GLOBES`]): the ball its model is, but for what
+    /// stands out of it.
+    pub radius: f32,
+    /// The place of the picture it hangs over, in the canvas's units, and how high over the board's top its
+    /// middle is, in metres ([`GLOBE_HIGH`]).
+    pub over: [f32; 2],
+    pub high: f32,
+}
+
+/// The sizes a globe may have, and how high it may hang, in metres: clear of what stands on the board, and
+/// within reach of whoever sits at it.
+pub const GLOBES: std::ops::RangeInclusive<f32> = 0.02..=0.15;
+pub const GLOBE_HIGH: std::ops::RangeInclusive<f32> = 0.4..=1.0;
+/// How many corners the round area under a globe's top has, and how much of its radius its pieces have for
+/// room: more than an area as wide, since they stand all over it.
+const GLOBE_CORNERS: usize = 48;
+const GLOBE_ROOM: f32 = 1.6;
 
 /// Something that stands on a picture board and is no piece (`AreasLook::landmarks`): never picked, and
 /// nothing the game knows of.
@@ -4786,8 +4824,45 @@ pub const LANDMARK_LUMENS: f32 = 500.0;
 pub const LANDMARK_REACH: f32 = 0.5;
 
 impl AreasLook {
+    /// The globe one of its areas is now, if the player asked for it.
+    pub fn hung(&self) -> Option<&GlobeLook> {
+        self.globe.as_ref().filter(|_| self.flat.is_some())
+    }
+
+    /// Hangs its globe over the board, or lays that area flat again. Hung, the area is the round place under
+    /// the ball's highest point: where its pieces stand is said there, as anywhere, and `globe.rs` draws
+    /// them round the ball.
+    pub fn hang(&mut self, on: bool) {
+        let Some(globe) = self.globe.as_ref().filter(|_| on != self.flat.is_some()) else {
+            return;
+        };
+        if let Some(flat) = self.flat.take() {
+            self.at.insert(globe.at.clone(), flat);
+            return;
+        }
+        let units = globe.radius * self.canvas[0] / self.size[0];
+        let [x, y] = globe.over;
+        let corner = |i: usize| {
+            let (up, along) = (std::f32::consts::TAU * i as f32 / GLOBE_CORNERS as f32).sin_cos();
+            [x + units * along, y + units * up]
+        };
+        let round = AreaLook {
+            outline: vec![(0..GLOBE_CORNERS).map(corner).collect()],
+            stand: globe.over,
+            room: Some(units * GLOBE_ROOM),
+            plate: None,
+            pictured: false,
+        };
+        if let Some(area) = self.at.get_mut(&globe.at) {
+            self.flat = Some(std::mem::replace(area, round));
+        }
+    }
+
     /// How much higher than the picture an area stands, in metres: nothing for one that lies in it.
     pub fn height(&self, id: &str) -> f32 {
+        if let Some(globe) = self.hung().filter(|g| g.at == id) {
+            return self.sunk + globe.high + globe.radius;
+        }
         self.relief
             .as_ref()
             .and_then(|r| r.heights.get(id))
@@ -5561,6 +5636,9 @@ fn laid_problems(areas: &AreasLook, materials: &BTreeMap<String, MaterialSpec>) 
     if let Some(links) = &areas.links {
         out.extend(links_problems(links, areas));
     }
+    if let Some(globe) = &areas.globe {
+        out.extend(globe_problems(globe, areas, materials));
+    }
     for (name, landmark) in &areas.landmarks {
         let wrong = landmark_problems(landmark, areas, materials);
         out.extend(wrong.into_iter().map(|p| format!("landmark {name}: {p}")));
@@ -5760,6 +5838,45 @@ fn relief_problems(
     out
 }
 
+/// What is wrong with an area that may be a globe: an area it has, a name, a model the client has and a
+/// material, of a size and at a height that leave the board free, over the picture.
+fn globe_problems(
+    globe: &GlobeLook,
+    areas: &AreasLook,
+    materials: &BTreeMap<String, MaterialSpec>,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    if !areas.at.contains_key(&globe.at) {
+        out.push(format!(
+            "board: a globe for {}, which has no area",
+            globe.at
+        ));
+    }
+    if globe.label.trim().is_empty() {
+        out.push("board: a globe with no name for the player to ask for it by".into());
+    }
+    if !assets::exists(&globe.model) {
+        out.push(format!("board: no model {} for a globe", globe.model));
+    }
+    if !materials.contains_key(&globe.material) {
+        out.push(format!("board: no material {} for a globe", globe.material));
+    }
+    if !(GLOBES.contains(&globe.radius) && GLOBE_HIGH.contains(&globe.high)) {
+        out.push(format!(
+            "board: a globe is {} to {} metres from its middle to its top, and hangs {} to {} high",
+            GLOBES.start(),
+            GLOBES.end(),
+            GLOBE_HIGH.start(),
+            GLOBE_HIGH.end()
+        ));
+    }
+    let ([x, y], [across, down]) = (globe.over, areas.canvas);
+    if !((0.0..=across).contains(&x) && (0.0..=down).contains(&y)) {
+        out.push("board: a globe hangs over the picture".into());
+    }
+    out
+}
+
 /// What is wrong with something that stands on a picture board: a model the client has, a material for
 /// each of its parts, and a place in an area the look has.
 fn landmark_problems(
@@ -5855,7 +5972,9 @@ impl Appearance {
         names.sort();
         // Its board laid otherwise is another picture.
         let other = if self.board.other_laid { " other" } else { "" };
-        crate::downloads::cache::sha256(format!("{} {names:?}{other}", self.text).as_bytes())
+        let hung = self.board.areas().and_then(AreasLook::hung);
+        let globe = if hung.is_some() { " globe" } else { "" };
+        crate::downloads::cache::sha256(format!("{} {names:?}{other}{globe}", self.text).as_bytes())
     }
 
     /// A look a server offers for this game: read from its appearance files (by their paths),
@@ -6106,6 +6225,7 @@ impl Appearance {
             out.extend(areas.ice.as_mut().and_then(|i| i.sound.as_mut()));
             out.extend(areas.pit.as_mut().and_then(|p| p.sound.as_mut()));
             out.extend(areas.landmarks.values_mut().map(|l| &mut l.model));
+            out.extend(areas.globe.as_mut().map(|g| &mut g.model));
         }
         for m in self.materials.values_mut() {
             out.extend(
@@ -7236,6 +7356,72 @@ mod tests {
             ))
             .is_err()
         );
+    }
+
+    #[test]
+    fn an_area_of_a_picture_board_may_be_a_globe_over_it() {
+        let made_up =
+            |globe: &str| Appearance::parse(&format!("{}{globe}", crate::areas::MADE_UP)).unwrap();
+        let mut look = made_up(crate::areas::GLOBE);
+        assert!(look.problems().is_empty(), "{:?}", look.problems());
+        assert!(look.files_mut().iter().any(|f| *f == "models/stone.glb"));
+        // It lies flat as printed until it is hung, and again after.
+        let printed = look.board.areas().unwrap().clone();
+        let digest = look.digest();
+        assert_eq!(printed.hung(), None);
+        look.board.areas.as_mut().unwrap().hang(true);
+        assert_ne!(look.digest(), digest, "drawn otherwise");
+        let areas = look.board.areas().unwrap();
+        assert_eq!(areas.hung().unwrap().label, "Round Nowhere");
+        // The picture lies 0.1 m to a unit: a round place as wide as the ball, at its highest point.
+        let at = &areas.at["nowhere"];
+        assert_eq!((at.stand, at.plate.as_deref()), ([6.0, 4.0], None));
+        let far = |p: &[f32; 2]| Vec2::from(*p).distance(Vec2::new(6.0, 4.0));
+        assert!(at.outline[0].iter().all(|p| (far(p) - 0.5).abs() < 1e-5));
+        assert!((areas.height("nowhere") - 0.51).abs() < 1e-6);
+        assert_eq!(areas.at["hook"], printed.at["hook"]);
+        for on in [true, false, false] {
+            look.board.areas.as_mut().unwrap().hang(on);
+        }
+        assert_eq!(*look.board.areas().unwrap(), printed);
+
+        for (from, to, problem) in [
+            (
+                "\"nowhere\"",
+                "\"moor\"",
+                "board: a globe for moor, which has no area",
+            ),
+            (
+                "\"Round Nowhere\"",
+                "\" \"",
+                "board: a globe with no name for the player to ask for it by",
+            ),
+            (
+                "models/stone.glb",
+                "models/none.glb",
+                "board: no model models/none.glb for a globe",
+            ),
+            (
+                "\"slate\"",
+                "\"cheese\"",
+                "board: no material cheese for a globe",
+            ),
+            ("[6, 4]", "[9, 4]", "board: a globe hangs over the picture"),
+            (
+                "0.46",
+                "0.1",
+                "board: a globe is 0.02 to 0.15 metres from its middle to its top, and hangs 0.4 to 1 high",
+            ),
+            (
+                "0.05",
+                "0.5",
+                "board: a globe is 0.02 to 0.15 metres from its middle to its top, and hangs 0.4 to 1 high",
+            ),
+        ] {
+            let globe = crate::areas::GLOBE.replace(from, to);
+            assert_ne!(globe, crate::areas::GLOBE);
+            assert_eq!(made_up(&globe).problems(), [problem], "{to}");
+        }
     }
 
     #[test]

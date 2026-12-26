@@ -25,7 +25,7 @@ use bevy::prelude::*;
 use crate::areas;
 use crate::board::{BadgeAt, Leaving, PieceAt};
 use crate::landmarks::Landmark;
-use crate::map_zoom::{GoesWith, MapDrawn};
+use crate::map_zoom::{GoesWith, MapDrawn, MapZoom};
 use crate::net::{MovePace, Paced, WatchStatus};
 use crate::pace::Pace;
 use crate::plot::{Plot, top};
@@ -251,6 +251,17 @@ pub fn mouth(things: &[(Vec2, f32)], area: &[Vec<Vec2>]) -> Option<(Vec2, Vec<Ve
     Some((heart, corners))
 }
 
+/// The portals these go through: one round all of them, or, on a globe, which no flat one goes round, one
+/// under each.
+fn mouths(things: &[(Vec2, f32)], area: &[Vec<Vec2>], globe: bool) -> Vec<(Vec2, Vec<Vec2>)> {
+    if globe {
+        let each = things.iter().filter_map(|thing| mouth(&[*thing], area));
+        each.collect()
+    } else {
+        mouth(things, area).into_iter().collect()
+    }
+}
+
 /// What is in an area, and goes down: a piece, a badge's piece, one that was just taken off it, or what
 /// stands there on the map.
 type Thing = (
@@ -293,6 +304,7 @@ fn go_on(
     mut clearings: Query<(Entity, &mut Clearing, &ChildOf)>,
     things: Query<Through, (Things, Without<OnStage>)>,
     staged: Query<(Entity, &OnStage)>,
+    zoom: Option<Res<MapZoom>>,
     mut cues: MessageWriter<Cue>,
 ) {
     let seq = watch.table.as_ref().map(|t| t.state.move_seq);
@@ -332,18 +344,23 @@ fn go_on(
                 (at.translation.xz(), wide)
             })
             .collect();
-        let Some((heart, corners)) = mouth(&there, &clearing.area) else {
-            continue;
-        };
-        cues.write(Cue::Rise);
-        let at = Vec3::new(heart.x, clearing.ground + portal::LIFT, heart.y);
-        commands.spawn((
-            Name::new(format!("Portal under {}", clearing.cell)),
-            Portal::new(corners, 0.0, stays),
-            crate::board::PassagePortal(clearing.seq),
-            Transform::from_translation(at),
-            ChildOf(root.0),
-        ));
+        let globe = (zoom.as_ref())
+            .and_then(|z| z.globe())
+            .is_some_and(|(globe, _)| globe.cell == clearing.cell);
+        let mouths = mouths(&there, &clearing.area, globe);
+        if !mouths.is_empty() {
+            cues.write(Cue::Rise);
+        }
+        for (heart, corners) in mouths {
+            let at = Vec3::new(heart.x, clearing.ground + portal::LIFT, heart.y);
+            commands.spawn((
+                Name::new(format!("Portal under {}", clearing.cell)),
+                Portal::new(corners, 0.0, stays),
+                crate::board::PassagePortal(clearing.seq),
+                Transform::from_translation(at),
+                ChildOf(root.0),
+            ));
+        }
     }
 }
 
@@ -558,5 +575,19 @@ mod tests {
             assert!(areas::holds(&[hook()], heart + corner), "{corner}");
         }
         assert!(mouth(&[], &[hook()]).is_none());
+    }
+
+    #[test]
+    fn on_a_globe_a_portal_opens_under_each_and_elsewhere_one_under_all() {
+        let things = [(Vec2::new(0.0, 0.0), 0.004), (Vec2::new(0.1, 0.0), 0.004)];
+        let one = mouths(&things, &[], false);
+        assert_eq!(one.len(), 1);
+        let each = mouths(&things, &[], true);
+        assert_eq!(each.len(), 2);
+        for ((heart, open), (at, wide)) in each.iter().zip(things) {
+            assert!(heart.distance(at) < 1e-6);
+            assert!(open.iter().all(|c| c.length() > wide && c.length() < 0.01));
+        }
+        assert!(mouths(&[], &[], true).is_empty() && mouths(&[], &[], false).is_empty());
     }
 }

@@ -888,7 +888,8 @@ A game's own rules and its players' words keep their terms.
   (`[board.areas] under`, format 88), and wormholes between those that touch though they lie apart
   (`[board.areas.links]`, format 88, `wormholes.rs`), and the same areas laid otherwise for a player who
   asks (`[board.other]`, format 89, `other_layout.rs`), and what stands on it that is no piece
-  (`[board.areas.landmarks]`, format 91, `landmarks.rs`); and the pieces at one
+  (`[board.areas.landmarks]`, format 91, `landmarks.rs`), and an area of it as a globe over it
+  (`[board.areas.globe]`, format 95, `globe.rs`); and the pieces at one
   position side by side in place of a stack (`[board] gather = "crowd"`, `crowd_least`, format 8;
   `BoardLook::crowd`, `crowd.rs`); and a board of words before each seat (`[seat_boards]`,
   format 9; `seat_boards.rs`); and a status board of the seats (`[status]`, format 46;
@@ -1444,7 +1445,8 @@ A game's own rules and its players' words keep their terms.
   (`Kit::awakens`: one with a scene, or that comes by an action by which one with a scene does), and is told
   by a `Staged` how much later the scene begins (`LEAD`) and how the map lies by then. What there is to a
   stage is done by whoever has the thing: `scene::darken` the lights (`Awakening::light`), `map_zoom` the
-  map (`Awakening::view`), `follow::attend` the camera, there and back. It ends by itself or as another
+  map (`Awakening::view`), `follow::attend` the camera, there and back; on a globe the map stays and the
+  camera goes to that (`Hung::seen_from`). It ends by itself or as another
   move is played. **The area is in the middle of the window though it lies at the map's edge**
   (`View::staged`; plan, decision 48). **A scene on a stage is made as large as the map is drawn** (`sea::Rising::on`: its
   reach, height, eyes and area), and its own entity is as much smaller, so in the world it is in the
@@ -1484,9 +1486,19 @@ A game's own rules and its players' words keep their terms.
   and all that `[board.areas]` says over again, with a picture of its own; plan, decision 45). *Game Options*
   has a row of that label while the game watched has one, off until asked for, and `config.toml` keeps the
   labels asked for (`other_layouts`). `lay` says to each look which of the two it lays
-  (`BoardLook::other_laid`, no key of the file's), before `board::Laid`, and the board is built again
-  (`BoardRoot::other`). **What reads a board's areas asks `BoardLook::areas()`, never the field**: that is
+  (`BoardLook::other_laid`, no key of the file's) and whether its globe hangs (`AreasLook::hang`, `globe.rs`),
+  before `board::Laid`, and the board is built again (`BoardRoot::other`, `BoardRoot::globe`). **What reads a board's areas asks `BoardLook::areas()`, never the field**: that is
   the printed one whatever the player chose. No game is named here: the label is the look's.
+- `src/globe.rs`: an area as a globe that hangs over the board (`[board.areas.globe]`, format 95; plan,
+  decision 49), for a player who asks for it: a row of *Game Options* by the look's name for it, kept with the
+  other layouts' (`other_layout.rs`). A drag turns it, a click on it is a click on its position. **To whoever
+  lays, carries or lights a piece the area is flat** (`AreasLook::hang`): a round place in the air at the ball's
+  top (`Hung::top`), and only as it is drawn is what is there wrapped round the ball (`wrap` after
+  `map_zoom::fit`, `unwrap` before `unfit`). So **a place in the world near it is taken to the board, and back,
+  by `MapZoom` alone** (`to_map`, `on_table`, `is_on_globe`), never by the root's transform. The ball is
+  `Beside` the map: no zoom moves it. Neither it nor what stands on it casts a shadow on the board (`shade`).
+  What is flat and wider than a piece does not go round it: a clearing opens a portal under each piece there
+  (`clearing::mouths`). `Hung`, `places` and `met` have no Bevy systems in them.
 - `src/wormholes.rs`: wormholes between areas that touch though they lie apart (`[board.areas.links]`,
   format 88), as at the two edges of a map that goes round: a throat of light bent over from the one to
   the other (`Wormhole::mesh`), a mouth on each area's own top, light streaming both ways through it
@@ -1693,7 +1705,8 @@ A game's own rules and its players' words keep their terms.
   the table's middle or at a place on it. A board is framed in the whole window, or where a
   status board says panels cover its sides (`Room`) or the action panel says what it covers
   along the bottom (`Floor`), back far enough for its near corners to lie between them and
-  above it (`OrbitCamera::framing`); a camera still where it was put follows the room as it
+  above it (`OrbitCamera::framing`), and what hangs over the board in the window too
+  (`BoardBuilt::over`); a camera still where it was put follows the room as it
   changes, and once the player moves it, it is theirs. **The board is drawn in the middle of
   that room by shifting the lens** (`Lens`, `sub_view`: a `SubCameraView`), never by turning
   or moving the camera, so it still turns about the board's middle; Bevy culls by the
@@ -1746,7 +1759,8 @@ A game's own rules and its players' words keep their terms.
   goes back to the board as framed (`Homeward`, no Bevy systems: once the last move has been
   seen, or its turn confirmed; not for a reaction asked in another's turn, nor once they have
   moved the camera). To a piece that awakens on a stage it goes whoever played it and whether it follows
-  or not, and back to where it was (`attend`, `Attending::Stage`). Not for the player's own moves,
+  or not, and back to where it was (`attend`, `Attending::Stage`). A move between the board and what hangs
+  over it is seen from where the whole board is (`far_over`). Not for the player's own moves,
   while an earlier position is shown, or in a run a script frames (`--view`, `--center-on`).
 - `src/hud.rs`: text over the scene: the frame rate, in a debug build. Nothing else stands along
   the window's bottom: what the keys do is the menu's *Key Bindings*. Text that is only words is

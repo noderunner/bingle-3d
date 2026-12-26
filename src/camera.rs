@@ -234,19 +234,76 @@ impl OrbitCamera {
         let own = Rect::from_center_size(board.middle, board.size);
         let all = board.extent.map_or(own, |e| e.union(own));
         let near = all.max.y - board.middle.y;
+        let far = board.middle.y - all.min.y;
         let fov = PerspectiveProjection::default().fov;
-        if let Some(half) = room.half(window.x) {
-            let [across, down] = [board.size.x / 2.0, board.size.y / 2.0];
-            let whole = (across, down * Self::CORNERS_IN);
-            let fit = Self::radius_to_fit(whole, orbit.pitch, fov, window.y, half);
-            orbit.radius = fit.clamp(Self::NEAREST_FRAMED, Self::MAX_RADIUS);
+        // How far back it is to be, looking so far beyond the board's middle.
+        let radius = |beyond: f32| {
+            let mut radius = orbit.radius;
+            if let Some(half) = room.half(window.x) {
+                let [across, down] = [board.size.x / 2.0, board.size.y / 2.0];
+                let whole = (across, down * Self::CORNERS_IN + beyond);
+                let fit = Self::radius_to_fit(whole, orbit.pitch, fov, window.y, half);
+                radius = fit.clamp(Self::NEAREST_FRAMED, Self::MAX_RADIUS);
+            }
+            if let Some(half) = floor.half(window.y) {
+                let reach = (near + beyond, far - beyond);
+                let fit = Self::radius_to_fit_depth(reach, orbit.pitch, fov, window.y, half);
+                radius = radius.max(fit).min(Self::MAX_RADIUS);
+            }
+            radius
+        };
+        let Some((at, reach)) = board.over else {
+            orbit.radius = radius(0.0);
+            return orbit;
+        };
+        // What hangs over the board is drawn above it: looking a little beyond the board's middle has both
+        // in the window from nearer by, so just so far that it is as near as it may be.
+        let whole = (window / 2.0 - ROOM_MARGIN).max(window / 8.0);
+        let halves = Vec2::new(
+            room.half(window.x).unwrap_or(whole.x),
+            floor.half(window.y).unwrap_or(whole.y),
+        );
+        let shown = |beyond: f32| {
+            let at = at - orbit.focus + Vec3::Z * beyond;
+            Self::radius_to_show((at, reach), orbit.pitch, fov, window.y, halves)
+        };
+        let both = |beyond: f32| radius(beyond).max(shown(beyond));
+        let (mut least, mut most) = (0.0, board.size.y / 2.0);
+        // Either way from there it is further back, the more the farther.
+        for _ in 0..24 {
+            let third = (most - least) / 3.0;
+            if both(least + third) > both(most - third) {
+                least += third;
+            } else {
+                most -= third;
+            }
         }
-        if let Some(half) = floor.half(window.y) {
-            let far = board.middle.y - all.min.y;
-            let fit = Self::radius_to_fit_depth((near, far), orbit.pitch, fov, window.y, half);
-            orbit.radius = orbit.radius.max(fit).min(Self::MAX_RADIUS);
+        let beyond = if shown(0.0) > radius(0.0) { least } else { 0.0 };
+        OrbitCamera {
+            focus: orbit.focus - Vec3::Z * beyond,
+            radius: both(beyond).min(Self::MAX_RADIUS),
+            ..orbit
         }
-        orbit
+    }
+
+    /// How far back a camera at this pitch, looking from the player's side at a point on the table, must be
+    /// for something that hangs over the table (`at` from that point, and how far it reaches round there, in
+    /// metres) to be drawn within `halves` pixels of the window's middle, across and up, in a window `height`
+    /// pixels high seen through this vertical field of view.
+    pub fn radius_to_show(
+        (at, reach): (Vec3, f32),
+        pitch: f32,
+        fov: f32,
+        height: f32,
+        halves: Vec2,
+    ) -> f32 {
+        // It is as much nearer than the point looked at as it lies along the line of sight towards the
+        // camera, and as much over that line as it lies along the camera's own up.
+        let k = (height / 2.0) / (fov / 2.0).tan() / halves.max(Vec2::ONE);
+        let (sin, cos) = pitch.sin_cos();
+        let nearer = at.y * sin + at.z * cos;
+        let up = at.y * cos - at.z * sin;
+        nearer + ((at.x.abs() + reach) * k.x).max((up.abs() + reach) * k.y)
     }
 
     /// How far towards its near edge a board framed between panels still fits the room between
@@ -906,6 +963,7 @@ mod tests {
             size: Vec2::new(0.3, 0.2),
             middle: Vec2::new(0.0, 0.04),
             extent: None,
+            over: None,
         });
         app.update();
         for e in [a, b] {
@@ -989,6 +1047,7 @@ mod tests {
             size: Vec2::new(0.3, 0.2),
             middle: Vec2::ZERO,
             extent: None,
+            over: None,
         });
         app.update();
         assert_eq!(*app.world().get::<OrbitCamera>(camera).unwrap(), view);
@@ -1067,6 +1126,7 @@ mod tests {
             size: Vec2::new(1.1, 0.8),
             middle: Vec2::new(0.0, 0.05),
             extent: Some(Rect::new(-0.62, -0.4, 0.6, 0.52)),
+            over: None,
         };
         let window = Vec2::new(1280.0, 720.0);
         // Nothing covers the window's sides: framed as it always was.
@@ -1107,6 +1167,7 @@ mod tests {
         // What it has laid beside itself does not hold the camera back.
         let bare = BoardBuilt {
             extent: None,
+            over: None,
             ..board
         };
         assert_eq!(
@@ -1118,9 +1179,54 @@ mod tests {
             size: Vec2::new(0.2, 0.2),
             middle: Vec2::ZERO,
             extent: None,
+            over: None,
         };
         let framed = OrbitCamera::framing(&small, (room, Floor::default()), Some(window));
         assert_eq!(framed.radius, OrbitCamera::radius_to_frame(small.size));
+    }
+
+    /// What hangs over the board is in the window too, clear of the panels, and the board as well, from not
+    /// much further back; on a table with nothing over it nothing is other than it was.
+    #[test]
+    fn a_board_is_framed_with_what_hangs_over_it() {
+        let window = Vec2::new(1280.0, 720.0);
+        let bare = BoardBuilt {
+            size: Vec2::new(1.0, 0.55),
+            middle: Vec2::ZERO,
+            extent: None,
+            over: None,
+        };
+        let (at, reach) = (Vec3::new(0.3, 0.46, 0.18), 0.08);
+        let hung = BoardBuilt {
+            over: Some((at, reach)),
+            ..bare
+        };
+        let panels = Room {
+            left: 0.0,
+            right: 300.0,
+        };
+        for (room, floor) in [
+            (Room::default(), Floor::default()),
+            (panels, Floor::default()),
+            (panels, Floor(185.0)),
+        ] {
+            let was = OrbitCamera::framing(&bare, (room, floor), Some(window));
+            let orbit = OrbitCamera::framing(&hung, (room, floor), Some(window));
+            assert!(orbit.radius < 1.3 * was.radius, "{orbit:?} {was:?}");
+            let lens = Vec2::new(room.shift(), floor.shift());
+            let middle = window / 2.0 + Vec2::new(lens.x, -lens.y);
+            let drawn = |point: Vec3| drawn_through(&orbit, window, point, lens);
+            let ball = drawn(at);
+            // As far round it as it reaches, a little less for its being round.
+            for way in [Vec3::X, orbit.transform().up().as_vec3()] {
+                let edge = drawn(at + way * reach);
+                assert!(edge.y > 0.0, "{edge} {room:?} {floor:?}");
+                assert!(edge.x < window.x - room.right, "{edge} {room:?} {floor:?}");
+            }
+            assert!(ball.y < middle.y, "over the board: {ball}");
+            let near = drawn(Vec3::new(0.0, 0.0, 0.275));
+            assert!(near.y < window.y - floor.0, "{near} {room:?} {floor:?}");
+        }
     }
 
     /// The panels along the bottom cover a floor: the board's near edge is drawn above it, the
@@ -1131,6 +1237,7 @@ mod tests {
             size: Vec2::new(1.1, 0.8),
             middle: Vec2::new(0.0, 0.05),
             extent: Some(Rect::new(-0.62, -0.4, 0.6, 0.52)),
+            over: None,
         };
         let window = Vec2::new(1280.0, 720.0);
         let whole = OrbitCamera::framing(&board, Default::default(), Some(window));
@@ -1267,6 +1374,7 @@ mod tests {
             size: Vec2::new(1.1, 0.8),
             middle: Vec2::ZERO,
             extent: None,
+            over: None,
         };
         app.world_mut().write_message(board);
         app.update();

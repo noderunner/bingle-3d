@@ -507,6 +507,19 @@ fn framing(found: &[(Vec3, f32)], now: OrbitCamera, closest: f32, reach: f32) ->
     crate::aim::framing(found, angle, BACK, closest, reach)
 }
 
+/// How much higher one place is than another for the two to be seen only from where the whole board is: one
+/// is on the board and the other hangs over it (`globe.rs`).
+const HANGS: f32 = 0.2;
+
+/// Whether some of these places are on the board and others hang over it.
+fn far_over(found: &[(Vec3, f32)]) -> bool {
+    let heights = found.iter().map(|(at, _)| at.y);
+    let (low, high) = heights.fold((f32::INFINITY, f32::NEG_INFINITY), |(low, high), y| {
+        (low.min(y), high.max(y))
+    });
+    high - low > HANGS
+}
+
 /// How long after a scene begins the camera is still taken to it.
 const BEGINS: f32 = 0.3;
 
@@ -806,7 +819,15 @@ fn follow(
                     followed = None;
                 }
                 aim => {
-                    if let Some(found) = places.found(table, &aim, zoom.as_deref_mut()) {
+                    let found = places.found(table, &aim, zoom.as_deref_mut());
+                    let whole = (found.as_ref().filter(|f| far_over(f))).and_then(|_| {
+                        framed.framing(&start, (*places.room, *places.floor), window)
+                    });
+                    if let Some(orbit) = whole {
+                        // From the board to what hangs over it: where the board is framed, both are seen.
+                        glide.home(orbit);
+                        followed = this_move;
+                    } else if let Some(found) = found {
                         // A track is small: seen from a little further, with the table round it.
                         let least = if aim == Aim::Track { TRACK_LEAST } else { 0.0 };
                         let closest = places.closest.0.max(least);
@@ -1121,6 +1142,15 @@ mod tests {
         storm_at(&mut app, storm, crate::sea::WAKES);
         storm_at(&mut app, storm, crate::sea::LENGTH - 0.5);
         assert_eq!(glide_of(&app), Glide::default());
+    }
+
+    #[test]
+    fn what_hangs_over_the_board_is_seen_with_it_from_where_the_whole_board_is() {
+        let at = |y: f32| (Vec3::new(0.1, y, 0.1), 0.05);
+        assert!(far_over(&[at(0.02), at(0.5)]) && far_over(&[at(0.5), at(0.04), at(0.02)]));
+        // Areas of the board at heights of their own, and anything by itself.
+        assert!(!far_over(&[at(0.02), at(0.05)]));
+        assert!(!far_over(&[at(0.5)]) && !far_over(&[at(0.5), at(0.52)]) && !far_over(&[]));
     }
 
     #[test]

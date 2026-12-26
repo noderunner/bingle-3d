@@ -243,8 +243,14 @@ impl Director<'_, '_> {
                 view: stage.view.unwrap_or_default(),
             };
         }
-        let from = self.around.home();
-        let view = self.zoom.as_ref().and_then(|zoom| {
+        let home = self.around.home();
+        let globe = (self.zoom.as_ref())
+            .and_then(|zoom| zoom.globe())
+            .filter(|(globe, _)| globe.cell == cell);
+        // What hangs over the map is as large however that is drawn: the camera goes to it.
+        let from = home.map(|home| globe.map_or(home, |(globe, _)| globe.seen_from(foot, home)));
+        let view = self.zoom.as_ref().filter(|_| globe.is_none());
+        let view = view.and_then(|zoom| {
             let (map, _) = zoom.window()?;
             let area = self.outlines.single().ok()?.0.get(cell)?;
             let area = part(area, Some(foot.xz()))?;

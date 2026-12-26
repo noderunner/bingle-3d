@@ -77,7 +77,8 @@ S, D) pans it across the table, and the wheel zooms (or scrolls the panel, over 
 played on a map, Ctrl with the wheel zooms the map itself within the board, about the place under the
 pointer, and Ctrl with a middle-drag moves it; the camera stays where it is. Mist along the board's edge
 says that the map goes on there. A double-click on an area of
-a map brings the camera to it, and with Ctrl zooms the map into it instead; the same again goes back. C (or
+a map brings the camera to it, and with Ctrl zooms the map into it instead; the same again goes back. An area
+that hangs over the board as a globe is turned by dragging it, and clicked as any other. C (or
 *Coordinates* in the escape menu's *Game Options*) shows the board's coordinates, engraved along
 its edges. F5 connects again. G flies a free camera anywhere about the place (W, A, S, D, Q and E
 move it, Shift faster, right-drag looks), and G or Esc goes back to the table. Every key and
@@ -105,8 +106,8 @@ one to set it up) or *Active* (the games being played or waiting for
 players). Esc opens a menu, on the main screen or in a game: *Resume*, *Main Menu* (back to the
 main screen from a game; the game goes on), *Settings*, *Game Options* (where the table stands,
 the board's wood, whether the camera follows what the other seats play, *Atmospheric Awakening*,
-the coordinates and the legal moves lit, where the game has a use for them, and another layout of the map
-where its look has one), *Profile* (who you are
+the coordinates and the legal moves lit, where the game has a use for them, and, where its look has them,
+another layout of the map and an area of it as a globe over the board), *Profile* (who you are
 playing as, and your friends), *Resign* (in a game you play, asked once more), *Logout* and *Quit* (to the
 desktop). In a game it is headed by the game's name and its room code, which *Copy* puts on the
 clipboard. Esc goes back a page at a time.

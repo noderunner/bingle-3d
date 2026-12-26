@@ -272,6 +272,7 @@ mod tests {
                     ground: 0.0,
                     sunk: 0.0,
                     raised: Default::default(),
+                    globe: None,
                 }))
                 .init_resource::<PointerMap>()
                 .add_plugins(GripTapsPlugin);

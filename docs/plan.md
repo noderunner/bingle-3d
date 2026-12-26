@@ -4947,3 +4947,22 @@ Proposed 2026-12-20, for the maintainer to settle (issue #132, and a build after
     never brings about: that keeps to the map as before.
     **A scene keeps to the window too**: a long area drawn so large goes on past it, and its sea ran out over
     the slab's stone and the seats.
+
+49. **An area may be a globe that hangs over the board** (`globe.rs`, 2026-12-26). An area that is no place of
+    the map's own was a disc printed beside it. A look may now have it as a ball in the air
+    (`[board.areas.globe]`, look format 95), with its pieces standing all round it, which the player turns by
+    dragging it. It is asked for in *Game Options* by the name the look gives it, off until then, as another
+    layout is (decision 45).
+    **To all that lays, carries and lights pieces the area is flat**: a round place in the air at the ball's
+    highest point, as wide as the ball is from its top to its foot along the ground. Only as it is drawn is
+    what is there wrapped round the ball. So the crowd's own rule spreads the pieces, a selection or a drag
+    ends on it as anywhere, and nothing that asks where a position is had to learn of a ball.
+    **A place in the world and one on the board were already two things** (decision 39), and the one that takes
+    the one to the other (`MapZoom`) knows the ball as well.
+    **A drag of less than a few degrees is a click on the area**, so the hand that turns it is the hand that
+    plays there.
+    **The ball and what is on it cast no shadow on the board.** The lamp is right above, and the shadows lay on
+    the map as black blots that looked like something played there.
+    **The board is framed with it**, looking a little beyond the board's middle, so that it is only as much
+    farther off as it must be. A move between the two is seen from there. For what awakens on it the camera
+    goes to the ball, since the map cannot be drawn larger to bring it nearer.

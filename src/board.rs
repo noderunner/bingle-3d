@@ -63,6 +63,7 @@ use crate::counts::Counted;
 use crate::crowd;
 use crate::drag::{Drag, Dragging, Source};
 use crate::environment::{BoardStand, Stand};
+use crate::globe::{self, Ball, Hung};
 use crate::grasp::{Graspable, Released};
 use crate::hand::{BoardEdge, Carry, HandPlugin, Hands, Held, LIFT, PointerOnBoard, Rest, Route};
 use crate::highlight::{Lit, Outline, Tone};
@@ -604,6 +605,9 @@ pub struct BoardBuilt {
     /// (x, z): what a camera framing it between panels keeps in view (`camera::Room`). None:
     /// `size` round `middle`.
     pub extent: Option<Rect>,
+    /// What hangs over it (`globe.rs`), by its middle over the table and how far it reaches round there,
+    /// which is to be in view with it.
+    pub over: Option<(Vec3, f32)>,
 }
 
 /// Where every position of a board is on the table.
@@ -858,14 +862,95 @@ impl CellShape {
     }
 }
 
+/// Whether an area of this look's board is a globe that hangs over it now (`globe.rs`).
+fn has_globe(look: &Appearance) -> bool {
+    look.board.areas().is_some_and(|a| a.hung().is_some())
+}
+
+/// The globe that an area of a picture board is, if one of the game's is (`globe.rs`).
+fn globe_over(areas: &AreasLook, layout: &Layout) -> Option<Hung> {
+    let globe = areas.hung()?;
+    layout.centres.contains_key(&globe.at).then(|| Hung {
+        cell: globe.at.clone(),
+        middle: Canvas::of(areas)
+            .at(globe.over)
+            .extend(BOARD_HEIGHT + globe.high)
+            .xzy(),
+        radius: globe.radius,
+    })
+}
+
+/// How far round a globe the ring is that lights it, against its own radius, and how many corners it has.
+const GLOBE_RING: f32 = 1.22;
+const GLOBE_CORNERS: usize = 72;
+
+/// How far from a globe's middle a camera framing the board keeps in view, against its radius: the ball, and
+/// most of what stands on it.
+const GLOBE_SHOWN: f32 = 1.35;
+
+/// Hangs a globe over the board, on `beside`, which the map's zoom leaves alone: the ball, which is turned and
+/// takes the pointer, and round it, level, the outline its position is lit by.
+fn hang_globe(
+    commands: &mut Commands,
+    tools: &mut Tools,
+    beside: Entity,
+    look: &appearance::GlobeLook,
+    globe: &Hung,
+) {
+    let Some(spec) = (tools.look)
+        .and_then(|l| l.materials.get(&look.material))
+        .cloned()
+    else {
+        return;
+    };
+    let label = GltfAssetLabel::Primitive {
+        mesh: 0,
+        primitive: 0,
+    };
+    let ball: Handle<Mesh> = tools
+        .server
+        .load(label.from_asset(assets::path(&look.model)));
+    let ring = (0..GLOBE_CORNERS)
+        .map(|i| -(i as f32) * std::f32::consts::TAU / GLOBE_CORNERS as f32)
+        .map(|way| Vec2::from_angle(way) * globe.radius * GLOBE_RING)
+        .collect();
+    let middle = commands
+        .spawn((
+            Name::new(format!("Globe of {}", globe.cell)),
+            Transform::from_translation(globe.middle),
+            Visibility::default(),
+            Cell {
+                id: globe.cell.clone(),
+            },
+            Outline::area(ring, 0.0),
+            Spot(globe.cell.clone()),
+            ChildOf(beside),
+        ))
+        .id();
+    commands.spawn((
+        Name::new("Its ball"),
+        Ball,
+        Mesh3d(ball),
+        MeshMaterial3d(tools.material(&spec)),
+        Transform::default(),
+        // It would lie on the map, as large as a country.
+        NotShadowCaster,
+        Spot(globe.cell.clone()),
+        Pickable::default(),
+        ChildOf(middle),
+    ));
+}
+
 /// What the scene shows, so the board is built again only when the game changes, or the seat
 /// that sits in front of it (`seating.rs`), or the layout of its areas the player asks for.
 #[derive(Component, Default)]
 pub struct BoardRoot {
     room_code: String,
     front: usize,
-    /// Whether its areas lie as the look's other layout has them (`other_layout.rs`).
+    /// Whether its areas lie as the look's other layout has them (`other_layout.rs`), and whether one of
+    /// them is a globe over it (`globe.rs`).
     other: bool,
+    globe: bool,
 }
 
 impl BoardRoot {
@@ -1227,6 +1312,8 @@ struct Kit {
     /// What of the board is not on its map hangs from this, for a board that is a map
     /// (`map_zoom.rs`): the root itself for any other.
     off_map: Entity,
+    /// The position that is a globe over it, if one is (`globe.rs`).
+    globe: Option<Hung>,
     /// Where every position of the board is on the table, as it was built (`Layout::of`).
     layout: Layout,
     /// The generic piece, and each kind the game's look gives a model, by its id.
@@ -2295,8 +2382,15 @@ impl Kit {
         scale: f32,
     ) -> Stood {
         let (groups, reaches, on) = self.gathered(crowd, marks, cell, stack);
-        let stood = crowd::at_scale(&reaches, scale);
-        let (first, at) = badges::apart(stood.at, on.len());
+        let stood = match self.globe.as_ref().filter(|g| g.cell == cell) {
+            // All round a globe.
+            Some(globe) => {
+                let reaches: Vec<f32> = reaches.iter().map(|r| r * scale).collect();
+                globe::places(&reaches, globe.radius)
+            }
+            None => crowd::at_scale(&reaches, scale).at,
+        };
+        let (first, at) = badges::apart(stood, on.len());
         Stood {
             groups,
             crowd: crowd::Crowd { at, scale },
@@ -2820,8 +2914,11 @@ fn sync_board(
     let look = drawing.appearances.for_game(&table.info.id);
     let front = Seating::of(table, look).front;
     let other = look.is_some_and(|l| l.board.other_laid);
+    let globe = look.is_some_and(has_globe);
     let current = roots.iter().find(|(_, shown, _)| {
-        shown.room_code == table.room_code && shown.front == front && shown.other == other
+        shown.room_code == table.room_code
+            && shown.front == front
+            && (shown.other, shown.globe) == (other, globe)
     });
     let Some((root, _, kit)) = current else {
         for (old, ..) in &roots {
@@ -2890,6 +2987,7 @@ fn sync_board(
             size,
             middle,
             extent: Some(extent),
+            over: (kit.1.globe.as_ref()).map(|g| (g.middle, g.radius * GLOBE_SHOWN)),
         });
         // A board just built shows the position as it is, without dropping every piece.
         let root = kit.0;
@@ -4873,7 +4971,9 @@ fn raise_areas(
             Some((label, tools.material(&spec), on, lift))
         })
         .collect();
-    let there = |id: &str| layout.centres.contains_key(id);
+    // One that is a globe over the board now is no block.
+    let hung = areas.hung().map(|g| g.at.as_str());
+    let there = |id: &str| layout.centres.contains_key(id) && hung != Some(id);
     for (id, height) in relief.heights.iter().filter(|(id, _)| there(id)) {
         let outline = areas.at.get(id).into_iter().flat_map(|a| &a.outline);
         let polygons: Vec<Vec<Vec2>> = outline
@@ -5070,6 +5170,7 @@ fn build_board(
                 room_code: table.room_code.clone(),
                 front: seating.front,
                 other: tools.look.is_some_and(|l| l.board.other_laid),
+                globe: tools.look.is_some_and(has_globe),
             },
             Transform::default(),
             Visibility::default(),
@@ -5103,6 +5204,11 @@ fn build_board(
             .id(),
         None => root,
     };
+    let globe = pictured.and_then(|areas| globe_over(areas, layout));
+    let is_globe = |id: &String| globe.as_ref().is_some_and(|g| g.cell == *id);
+    if let Some((globe, look)) = globe.as_ref().zip(pictured.and_then(AreasLook::hung)) {
+        hang_globe(commands, tools, off_map, look, globe);
+    }
     let spare: Vec<(&String, Vec2)> = pictured
         .map(|areas| {
             let mut spare: Vec<(&String, Vec2)> = layout
@@ -5484,7 +5590,7 @@ fn build_board(
                 ..default()
             });
             for (id, area) in &areas.at {
-                if !layout.centres.contains_key(id) {
+                if !layout.centres.contains_key(id) || is_globe(id) {
                     continue;
                 }
                 let high = areas.height(id);
@@ -6434,6 +6540,7 @@ fn build_board(
     });
     let mut kit = Kit {
         off_map,
+        globe: globe.clone(),
         layout: layout.clone(),
         crowd,
         portal,
@@ -6469,7 +6576,7 @@ fn build_board(
             .collect(),
         edges: pictured.map_or_else(HashMap::new, |areas| {
             let canvas = Canvas::of(areas);
-            let high = areas.at.iter().filter(|(id, _)| areas.height(id) > 0.0);
+            let high = (areas.at.iter()).filter(|(id, _)| areas.height(id) > 0.0 && !is_globe(id));
             high.map(|(id, area)| {
                 let outline = area.outline.iter().map(|p| canvas.outline(p)).collect();
                 (id.clone(), outline)
@@ -6738,9 +6845,10 @@ fn build_board(
             let outline = area.outline.iter().map(|p| canvas.outline(p)).collect();
             (id.clone(), outline)
         };
+        let on_map = areas.at.iter().filter(|(id, _)| !is_globe(id));
         commands
             .entity(root)
-            .insert(area_view::Outlines(areas.at.iter().map(on_table).collect()));
+            .insert(area_view::Outlines(on_map.map(on_table).collect()));
     }
     // The map may be drawn larger in its hollow, where nothing goes from what is beside it to a
     // place on it, or stands on the wood: that has one size, whatever the map's is.
@@ -6751,7 +6859,7 @@ fn build_board(
         let [across, deep] = areas.size;
         let canvas = Canvas::of(areas);
         let raised = (areas.at.iter())
-            .filter(|(id, _)| layout.centres.contains_key(*id))
+            .filter(|(id, _)| layout.centres.contains_key(*id) && !is_globe(id))
             .map(|(id, area)| {
                 let outline = area.outline.iter().map(|p| canvas.outline(p)).collect();
                 (id.clone(), outline, areas.height(id))
@@ -6762,6 +6870,7 @@ fn build_board(
             ground: BOARD_HEIGHT - sunk,
             sunk,
             raised: map_zoom::Raised::new(raised),
+            globe,
         });
     }
     (root, kit)
@@ -18669,6 +18778,7 @@ fails = "sounds/taken.ogg"
                     ground: 0.0,
                     sunk: 0.0,
                     raised: default(),
+                    globe: None,
                 });
                 app.update();
                 assert_eq!(rites(&mut app), 0);
@@ -19168,6 +19278,71 @@ tint = [0.7, 0.6, 0.4]
             app.update();
             app.update();
             assert_eq!(piles(&mut app).len(), 3);
+        }
+
+        /// An area that is a globe over the board: the board says where it hangs, to the camera and to the
+        /// map's zoom, its pieces are laid all over the flat place at its top, and the ball is all that is
+        /// clicked there. Without being asked for, the area is where it is printed.
+        #[test]
+        fn an_area_asked_for_as_a_globe_hangs_over_the_board() {
+            use crate::globe::Ball;
+            let text = format!("{}{}", areas::MADE_UP, areas::GLOBE).replace(
+                "on = \"areas\"",
+                "on = \"areas\"\ngather = \"crowd\"\ncrowd_least = 0.2",
+            );
+            let cells: &[(&str, &[(&str, &str)])] = &[
+                ("hook", &[("stone", "white")]),
+                ("nowhere", &[("stone", "black"), ("stone", "white")]),
+            ];
+            for asked in [false, true] {
+                let mut app = app();
+                let mut look = Appearance::parse(&text).unwrap();
+                look.board.areas.as_mut().unwrap().hang(asked);
+                app.insert_resource(Appearances(vec![look]));
+                let table = map_table(&["hook", "isles", "nowhere"], cells);
+                app.world_mut().resource_mut::<WatchStatus>().table = Some(table);
+                app.update();
+                let built = app.world().resource::<Messages<BoardBuilt>>();
+                let over = built.iter_current_update_messages().last().unwrap().over;
+                let mut q = app.world_mut().query::<(&Ball, &Spot, &ChildOf)>();
+                let balls: Vec<(String, Entity)> = q
+                    .iter(app.world())
+                    .map(|(_, spot, of)| (spot.0.clone(), of.parent()))
+                    .collect();
+                let mut q = app.world_mut().query::<&map_zoom::Zooms>();
+                let globe = q.single(app.world()).unwrap().globe.clone();
+                let mut q = app.world_mut().query::<(&PieceAt, &Transform)>();
+                let there: Vec<Vec3> = q
+                    .iter(app.world())
+                    .filter(|(p, _)| p.cell == "nowhere")
+                    .map(|(_, at)| at.translation)
+                    .collect();
+                assert_eq!(there.len(), 2);
+                let flat = cells_under(&mut app, on_map(0.7, 7.0));
+                if !asked {
+                    assert_eq!((over, balls.len(), globe), (None, 0, None));
+                    assert_eq!(flat[0].1, "nowhere");
+                    assert!(there.iter().all(|at| at.y < 0.1));
+                    continue;
+                }
+                let globe = globe.unwrap();
+                let middle = on_map(6.0, 4.0).extend(BOARD_HEIGHT + 0.46).xzy();
+                assert!(globe.middle.distance(middle) < 1e-5, "{globe:?}");
+                assert_eq!((globe.cell.as_str(), globe.radius), ("nowhere", 0.05));
+                assert_eq!(over.unwrap().0, globe.middle);
+                assert_eq!(balls.len(), 1);
+                assert_eq!(balls[0].0, "nowhere");
+                assert_eq!(on_table(&app, balls[0].1).translation, globe.middle);
+                assert_eq!(flat, [], "nothing of it is left on the board");
+                // One stands at its top and the other beyond, both on its ground.
+                let top = globe.top().y;
+                // A stone's middle is half as high as it is.
+                let on_it = |at: &Vec3| (0.0..0.006).contains(&(at.y - top));
+                assert!(there.iter().all(on_it), "{there:?} {top}");
+                let off = |at: &Vec3| at.xz().distance(globe.middle.xz());
+                assert!(there.iter().any(|at| off(at) < 1e-3));
+                assert!(there.iter().any(|at| off(at) > 0.03));
+            }
         }
 
         /// The made-up picture board (`areas::MADE_UP`): a picture 8 by 8 lying 0.8 m across.
@@ -21853,6 +22028,7 @@ tint = [0.7, 0.6, 0.4]
                 size: Vec2::splat(0.9),
                 middle: Vec2::ZERO,
                 extent: None,
+                over: None,
             });
             let back = twice(&mut app, on_map(5.5, 0.5), false);
             assert!(back.home && back.asked);

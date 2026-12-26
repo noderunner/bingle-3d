@@ -28,6 +28,10 @@
 //! before the transforms go down the tree and taken off again before anything else runs, as a breach's
 //! trembling is: nothing that carries a piece knows of it.
 //!
+//! **An area may be a globe that hangs over the map** (`globe.rs`, which draws what stands there round it), and
+//! is as large and where it is however the map is drawn. It is flat to the board, and its places are taken to
+//! the world and back here, with all others: whoever asks [`MapZoom`] needs to know nothing of it.
+//!
 //! **What of the ground keeps its size on the table is drawn anew for each** ([`Shaped`]): the names and the
 //! signs over the picture, the lip and the crag of an area's edge.
 //!
@@ -68,6 +72,7 @@ use crate::awakening::Awakening;
 use crate::board::{BadgeAt, BoardRoot, PieceAt};
 use crate::camera::{OrbitCamera, Orbited, PIXELS_PER_LINE, PointerOverUi};
 use crate::free_camera::FreeCamera;
+use crate::globe::Hung;
 use crate::hand::Held;
 use crate::landmarks::Landmark;
 use crate::rite::Rite;
@@ -122,6 +127,8 @@ pub struct Zooms {
     pub sunk: f32,
     /// The areas of it that stand higher.
     pub raised: Raised,
+    /// The one that is a globe over it, if one is.
+    pub globe: Option<Hung>,
 }
 
 /// What of a board is not on its map: a child of the root that keeps its own size and place.
@@ -196,6 +203,8 @@ pub struct MapZoom {
     /// The wheel and the middle button are the map's.
     mouse: bool,
     pace: f32,
+    /// How the globe that hangs over it is turned.
+    turned: Quat,
 }
 
 impl MapZoom {
@@ -276,6 +285,26 @@ impl MapZoom {
         }
     }
 
+    /// The globe that hangs over it, and how it is turned.
+    pub fn globe(&self) -> Option<(&Hung, Quat)> {
+        Some((self.map.as_ref()?.globe.as_ref()?, self.turned))
+    }
+
+    pub fn turn_globe(&mut self, to: Quat) {
+        self.turned = to;
+    }
+
+    /// Whether a place in the world is on that globe, or on what stands there.
+    pub fn is_on_globe(&self, at: Vec3) -> bool {
+        self.off_globe(at).is_some()
+    }
+
+    /// Where on the board as it lies whole a place in the world is that is on the globe.
+    fn off_globe(&self, at: Vec3) -> Option<Vec3> {
+        let (globe, turned) = self.globe()?;
+        globe.flat(at, turned)
+    }
+
     /// The window it is seen in, and how high it lies.
     pub fn window(&self) -> Option<(Rect, f32)> {
         self.map.as_ref().map(|m| (m.map, m.ground))
@@ -288,16 +317,27 @@ impl MapZoom {
         let Some(map) = self.map.as_ref().map(|m| m.map) else {
             return places;
         };
-        let round = places.iter().map(|(_, r)| *r).fold(0.0, f32::max);
-        let at: Vec<Vec2> = places.iter().map(|(p, _)| p.xz()).collect();
-        let (was, to) = (self.wanted(), self.wanted().showing(&at, round, map));
+        // What is on the globe is seen however the map lies.
+        let hangs = |at: Vec3| self.globe().is_some_and(|(g, _)| g.holds(at) >= 1.0);
+        let on_map = places.iter().filter(|(p, _)| !hangs(*p));
+        let round = on_map.clone().map(|(_, r)| *r).fold(0.0, f32::max);
+        let at: Vec<Vec2> = on_map.map(|(p, _)| p.xz()).collect();
+        let was = self.wanted();
+        let to = match at.is_empty() {
+            true => was,
+            false => was.showing(&at, round, map),
+        };
+        let found = places
+            .into_iter()
+            .map(|(at, wide)| match hangs(at) {
+                true => (self.stands(at, to), wide),
+                false => (self.stands(at, to), wide * to.scale),
+            })
+            .collect();
         if to != was {
             (self.shows, self.pace) = (Some(to), BY_ITSELF);
         }
-        places
-            .into_iter()
-            .map(|(at, wide)| (self.stands(at, to), wide * to.scale))
-            .collect()
+        found
     }
 
     /// Back to how the player had it.
@@ -322,11 +362,18 @@ impl MapZoom {
     fn stands(&self, at: Vec3, view: View) -> Vec3 {
         let high = self.map.as_ref().map_or(0.0, |m| m.raised.at(at.xz()));
         let down = Vec3::Y * raised::lower(high, view.scale);
-        self.placed(view).transform_point(at - down)
+        let on_map = self.placed(view).transform_point(at - down);
+        self.globe().map_or(on_map, |(globe, turned)| {
+            let round = globe.wraps(Transform::from_translation(at), turned);
+            on_map.lerp(round.translation, globe.holds(at))
+        })
     }
 
     /// Where on the board, in its own metres, a place of the table is.
     pub fn to_map(&self, at: Vec3) -> Vec3 {
+        if let Some(at) = self.off_globe(at) {
+            return at;
+        }
         let on = self.to_root(at);
         let high = self.map.as_ref().map_or(0.0, |m| m.raised.at(on.xz()));
         on + Vec3::Y * raised::lower(high, self.drawn.scale)
@@ -335,6 +382,9 @@ impl MapZoom {
     /// Where a place of the table is in the board's root, for what hangs from that and stands on nothing (a
     /// piece held in the hand): [`MapZoom::to_map`] but for the ground's height there.
     pub fn to_root(&self, at: Vec3) -> Vec3 {
+        if let Some(at) = self.off_globe(at) {
+            return at;
+        }
         let root = self.placed(self.drawn);
         (at - root.translation) / root.scale
     }
@@ -349,7 +399,7 @@ impl MapZoom {
         let Some(map) = self.map.as_ref().filter(|_| !self.drawn.is_whole()) else {
             return true;
         };
-        map.map.contains(at.xz())
+        map.map.contains(at.xz()) || self.is_on_globe(at)
     }
 
     /// Where on the table something of the map is that was at this place of it when the map was drawn as it
@@ -358,7 +408,7 @@ impl MapZoom {
         let Some(map) = self.map.as_ref().filter(|_| was != self.drawn) else {
             return Some(at);
         };
-        if !map.map.contains(at.xz()) {
+        if !map.map.contains(at.xz()) || self.is_on_globe(at) {
             return Some(at);
         }
         let place = was.on_map(at.xz());
@@ -491,6 +541,9 @@ fn settle(
     if *room != board.room() {
         *room = board.room().to_string();
         *zoom = MapZoom::default();
+    }
+    if map.globe.is_none() {
+        zoom.turned = Quat::IDENTITY;
     }
     zoom.map = Some(map.clone());
     let staged = awakening.and_then(|a| a.view());
@@ -703,6 +756,13 @@ pub(crate) struct Fitted {
     high: Option<f32>,
 }
 
+impl Fitted {
+    /// How it stands on the board as it lies whole, where it is drawn otherwise now.
+    pub(crate) fn own(&self) -> Option<Transform> {
+        self.own
+    }
+}
+
 /// How fast a figure that nothing says the way of comes down, or up, to ground of another height as it goes
 /// over an area's edge: as [`BY_HAND`].
 const OVER_EDGE: f32 = 14.0;
@@ -764,7 +824,7 @@ type OnMap = (Without<Beside>, Without<Zooms>);
 /// Draws what is on the map as its size has it: the ground no higher on the table than ever, each figure on
 /// the ground it stands on, and smaller as it comes to the window's edge.
 #[allow(clippy::type_complexity)]
-fn fit(
+pub(crate) fn fit(
     mut commands: Commands,
     zoom: Res<MapZoom>,
     time: Res<Time>,
@@ -955,6 +1015,7 @@ mod tests {
                     ground: GROUND,
                     sunk: 0.02,
                     raised: raised(),
+                    globe: None,
                 },
                 Transform::default(),
             ))
@@ -1015,6 +1076,48 @@ mod tests {
 
     fn same(a: Rect, b: Rect) -> bool {
         a.min.distance(b.min) < 1e-4 && a.max.distance(b.max) < 1e-4
+    }
+
+    /// A globe over the map is where it is, and as large, however that is drawn; a place on it is one of the
+    /// board's and back, turned as it is.
+    #[test]
+    fn a_globe_over_the_map_is_taken_to_the_board_and_back() {
+        let globe = Hung {
+            cell: "pond".into(),
+            middle: Vec3::new(0.2, 0.46, 0.0),
+            radius: 0.05,
+        };
+        let mut zoom = MapZoom::of(Zooms {
+            map: MAP,
+            ground: GROUND,
+            sunk: 0.02,
+            raised: raised(),
+            globe: Some(globe.clone()),
+        });
+        zoom.turn_globe(Quat::from_rotation_z(0.8));
+        let (_, turned) = zoom.globe().unwrap();
+        let there = globe.top() + Vec3::new(0.03, 0.0, -0.05);
+        let drawn = globe.wraps(Transform::from_translation(there), turned);
+        for zoomed in [false, true] {
+            if zoomed {
+                zoom.zoom(3.0, MAP.min);
+                zoom.at_once();
+            }
+            assert!(zoom.is_on_globe(drawn.translation));
+            assert!(zoom.to_map(drawn.translation).distance(there) < 1e-5);
+            assert!(zoom.on_table(there).distance(drawn.translation) < 1e-5);
+            assert!(zoom.is_seen(there));
+        }
+        // What is looked at there leaves the map as the player has it.
+        let own = zoom.goal();
+        let brought = zoom.brings(vec![(there, 0.02)]);
+        assert_eq!(zoom.goal(), own);
+        assert!(brought[0].0.distance(drawn.translation) < 1e-5);
+        assert_eq!(brought[0].1, 0.02);
+        // A place on the board is as it would be with no globe.
+        let at = Vec3::new(0.0, GROUND, 0.05);
+        assert!(!zoom.is_on_globe(at));
+        assert!(zoom.to_map(zoom.on_table(at)).distance(at) < 1e-5);
     }
 
     #[test]
@@ -1280,6 +1383,7 @@ mod tests {
             ground: GROUND,
             sunk: 0.02,
             raised: raised(),
+            globe: None,
         });
         zoom.zoom(3.0, Vec2::new(0.1, 0.0));
         let own = zoom.goal();
@@ -1297,6 +1401,7 @@ mod tests {
             ground: GROUND,
             sunk: 0.02,
             raised: raised(),
+            globe: None,
         });
         let far = (Vec3::new(0.3, GROUND, 0.1), 0.03);
         assert_eq!(zoom.brings(vec![far]), [far], "whole, all is seen");
@@ -1326,6 +1431,7 @@ mod tests {
             ground: GROUND,
             sunk: 0.02,
             raised: raised(),
+            globe: None,
         });
         let part = Rect::from_center_size(Vec2::new(0.1, 0.05), Vec2::splat(0.08));
         zoom.zoom_to_part(part, None);
@@ -1357,6 +1463,7 @@ mod tests {
             ground: GROUND,
             sunk: 0.02,
             raised: raised(),
+            globe: None,
         });
         zoom.zoom(2.0, Vec2::ZERO);
         zoom.at_once();
@@ -1381,6 +1488,7 @@ mod tests {
             ground: GROUND,
             sunk: 0.02,
             raised: raised(),
+            globe: None,
         }))
         .init_resource::<ButtonInput<KeyCode>>()
         .init_resource::<ButtonInput<MouseButton>>()
