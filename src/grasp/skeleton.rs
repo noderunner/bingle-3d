@@ -69,6 +69,35 @@ const PINCHING: [Bent; FINGERS] = [
     [27.3, 58.9, 25.3, 21.1],
 ];
 
+/// One that points with its first finger: the others are in the palm, the thumb along them. The first is said
+/// by where it points ([`Pointing`]).
+const FIST: [Bent; FINGERS] = [
+    [16.0, 30.0, 34.0, -8.0],
+    [0.0, 0.0, 0.0, 0.0],
+    [58.0, 78.0, 44.0, 2.0],
+    [60.0, 80.0, 44.0, 0.0],
+    [58.0, 78.0, 42.0, -4.0],
+];
+/// The finger that points, and how far it turns from straight ahead to do so at the most.
+const POINTS: usize = 1;
+const TURNS: f32 = 0.7;
+
+/// A hand that points: which way, in the hand's own space, and how far it does (0 to 1).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Pointing {
+    pub to: Vec3,
+    pub so_far: f32,
+}
+
+impl Default for Pointing {
+    fn default() -> Self {
+        Pointing {
+            to: Vec3::NEG_Z,
+            so_far: 0.0,
+        }
+    }
+}
+
 /// The way the palm looks, which the fingers bend towards, and the way the thumb does: across it.
 const PALM: Vec3 = Vec3::NEG_Y;
 const ACROSS: Vec3 = Vec3::new(0.25, -1.0, 0.0);
@@ -117,17 +146,23 @@ pub fn rest(side: Side) -> Vec<Vec3> {
 }
 
 /// Where each joint is, and how it is turned, in a hand `closed` so far: 0 open, 1 about something small, a
-/// little more with nothing between its fingers. In the hand's own space, not each in the one before.
-pub fn posed(side: Side, closed: f32) -> Vec<Transform> {
+/// little more with nothing between its fingers; and pointing. In the hand's own space, not each in the one
+/// before.
+pub fn posed(side: Side, closed: f32, pointing: Pointing) -> Vec<Transform> {
     let mut out = vec![Transform::IDENTITY];
     for which in 0..FINGERS {
-        out.extend(bent(side, which, closed).0);
+        out.extend(bent(side, which, closed, pointing).0);
     }
     out
 }
 
-/// A finger's joints in a hand `closed` so far, and where its tip is then.
-fn bent(side: Side, which: usize, closed: f32) -> ([Transform; BENDS], Vec3) {
+/// Where the tip of the first finger is in such a hand: what it points with.
+pub fn fingertip(side: Side, closed: f32, pointing: Pointing) -> Vec3 {
+    bent(side, POINTS, closed, pointing).1
+}
+
+/// A finger's joints in a hand `closed` so far that is `pointing`, and where its tip is then.
+fn bent(side: Side, which: usize, closed: f32, pointing: Pointing) -> ([Transform; BENDS], Vec3) {
     let straight = finger(which);
     let towards = if which == 0 { ACROSS } else { PALM };
     let along = (straight[1] - straight[0]).normalize();
@@ -135,7 +170,8 @@ fn bent(side: Side, which: usize, closed: f32) -> ([Transform; BENDS], Vec3) {
     let hinge = side_axis(side, along.cross(towards).normalize());
     let angle = |i: usize| {
         let (open, shut) = (OPEN[which][i], PINCHING[which][i]);
-        (open + (shut - open) * closed).to_radians()
+        let bent = open + (shut - open) * closed;
+        (bent + (FIST[which][i] - bent) * pointing.so_far).to_radians()
     };
     let aside = Quat::from_rotation_y(angle(BENDS) * side.sign());
     let mut at = side.mirror(straight[0]);
@@ -143,6 +179,13 @@ fn bent(side: Side, which: usize, closed: f32) -> ([Transform; BENDS], Vec3) {
     let mut joints = [Transform::IDENTITY; BENDS];
     for (i, joint) in joints.iter_mut().enumerate() {
         turn *= Quat::from_axis_angle(hinge, angle(i));
+        if i == 0 && which == POINTS && pointing.so_far > 0.0 {
+            // From its root to its tip it lies along where it points.
+            let whole = side.mirror(straight[BENDS] - straight[0]).normalize();
+            let wanted = Quat::from_rotation_arc(whole, pointing.to.normalize_or(whole));
+            let wanted = Quat::IDENTITY.rotate_towards(wanted, TURNS);
+            turn = turn.slerp(wanted, pointing.so_far);
+        }
         *joint = Transform::from_translation(at).with_rotation(turn);
         at += turn * side.mirror(straight[i + 1] - straight[i]);
     }
@@ -161,7 +204,7 @@ fn side_axis(side: Side, axis: Vec3) -> Vec3 {
 /// Between the tips of the thumb and the two fingers beside it, in a hand `closed` so far: what it holds is
 /// there.
 pub fn between_tips(side: Side, closed: f32) -> Vec3 {
-    let tip = |which: usize| bent(side, which, closed).1;
+    let tip = |which: usize| bent(side, which, closed, Pointing::default()).1;
     (tip(0) + (tip(1) + tip(2)) / 2.0) / 2.0
 }
 
@@ -290,7 +333,7 @@ mod tests {
     #[test]
     fn a_closing_hand_brings_its_fingers_and_its_thumb_about_one_place() {
         for side in [Side::Right, Side::Left] {
-            let tip = |which, closed| bent(side, which, closed).1;
+            let tip = |which, closed| bent(side, which, closed, Pointing::default()).1;
             // Open, the fingers reach ahead and the thumb is well apart from them.
             assert!(tip(1, 0.0).z < -0.16 && tip(1, 0.0).distance(tip(0, 0.0)) > 0.06);
             // Closed, they are under the palm, with room for a figure between them and the thumb.
@@ -315,6 +358,41 @@ mod tests {
     }
 
     #[test]
+    fn a_hand_that_points_has_its_first_finger_along_that_and_the_others_in_its_palm() {
+        let up = Vec3::new(0.1, 0.2, -1.0).normalize();
+        for side in [Side::Right, Side::Left] {
+            let pointing = Pointing {
+                to: up,
+                so_far: 1.0,
+            };
+            let (joints, tip) = bent(side, POINTS, 0.4, pointing);
+            let way = (tip - joints[0].translation).normalize();
+            assert!(way.distance(up) < 1e-4, "{side:?}: {way}");
+            assert_eq!(fingertip(side, 0.4, pointing), tip);
+            for which in 2..FINGERS {
+                let other = bent(side, which, 0.4, pointing).1;
+                assert!(
+                    other.z > tip.z + 0.07 && other.y < -0.02,
+                    "{which}: {other}"
+                );
+            }
+            // Halfway there it is between the two, and it never bends back over the hand.
+            let half = Pointing {
+                so_far: 0.5,
+                ..pointing
+            };
+            let there = |p| bent(side, POINTS, 0.4, p).1;
+            let (from, to) = (there(Pointing::default()), there(half));
+            assert!(from.distance(to) > 1e-3 && to.distance(tip) > 1e-3);
+            let back = there(Pointing {
+                to: Vec3::Z,
+                so_far: 1.0,
+            });
+            assert!(back.z < -0.12, "{back}");
+        }
+    }
+
+    #[test]
     fn what_bends_is_shared_among_joints_and_the_palm_keeps_still() {
         let sum = |h: [(usize, f32); 4]| h.iter().map(|(_, w)| w).sum::<f32>();
         // The middle of the back of the hand, the wrist, and the tip of each finger.
@@ -334,7 +412,8 @@ mod tests {
             );
         }
         assert_eq!(rest(Side::Left).len(), 1 + FINGERS * BENDS);
-        assert_eq!(posed(Side::Right, 0.5).len(), 1 + FINGERS * BENDS);
+        let posed = posed(Side::Right, 0.5, Pointing::default());
+        assert_eq!(posed.len(), 1 + FINGERS * BENDS);
     }
 
     #[test]

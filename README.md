@@ -439,8 +439,9 @@ You are sat at the table when the headset is
 first tracked; press Home in the window to be sat again from where your head is. The window
 keeps the interface. Without a runtime the client says so and runs in its window alone.
 
-Each controller casts a thin beam. Pull the trigger on a cell or a piece to click it, as the
-mouse does. The lower face button (A, or X on the left) plays the move being built, as Enter
+Each controller is a hand of dark glass where your own is, its first finger out, and a thin beam comes out
+of the fingertip. Pull the trigger on a cell or a piece to click it, as the mouse does. There is no beam
+from a hand that is on a figure, holds one or the slate, or is a fist (its grip held about nothing). The lower face button (A, or X on the left) plays the move being built, as Enter
 does, and the upper one (B or Y) goes back: in the move, or, while you look at the slate in your hand,
 in what you are reading there. The left stick walks you ahead or back and slides you
 sideways, and pressing it sits you at the table again; the right stick turns you and lifts or
@@ -468,8 +469,7 @@ in its place, with a button back. A choice shown as wheels in the window (which 
 which of them is first) is made on such a slate over the row, a stone button for each wheel, and nothing is
 opened in front of you for it. `--vr-ui` has all of this in the window too, for the mouse.
 
-While you may move figures on the board, your controllers are hands in place of beams, where your own hands
-are and as large, and the figures you may move glow. Reach for one: a hand gets smaller as it comes near a
+While you may move figures on the board, the figures you may move glow. Reach for one: a hand gets smaller as it comes near a
 figure and is drawn to it, and held far out it goes further than your arm does, so the whole board is in
 reach. Close the grip to pick the figure up (you feel it): it grows with the hand as you lift it, and is its
 own size again as you bring it down. Carry it over an area, which lights up where the figure may go, and open
@@ -478,8 +478,7 @@ board says what you moved, from where to where, and what your moves have cost so
 mouse such a hand in the window.
 
 While the game asks you for nothing on the board (another player's turn, or yours before you choose an
-action), you may pick up any figure to look at it. Your controllers are beams then, and one becomes a hand as
-you bring it to a figure. Close the grip, turn the figure about and look; open the grip anywhere, and it goes
+action), you may pick up any figure to look at it: bring a hand to it. Close the grip, turn the figure about and look; open the grip anywhere, and it goes
 back where it stood.
 
 In a game with a status board, the Frame's left bumper (an Index's left trackpad, pressed; *Slate in the

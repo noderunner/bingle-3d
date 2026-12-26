@@ -1538,7 +1538,7 @@ fn drag(
             holds.remove(&entity);
             continue;
         };
-        let ray = Ray3d::new(place.translation(), place.forward());
+        let ray = pointer.ray(place);
         if holds.get(&entity).is_none_or(|h| h.grip != grip) {
             // Where it was taken, against the gadget's middle.
             let Some((at, _)) = pointed(slot, head, ray) else {

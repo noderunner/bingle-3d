@@ -21,7 +21,7 @@
 //!
 //! A pointer that is a hand among the figures of a board (`grasp.rs`) says what its ray is for
 //! meanwhile ([`Aims`]): past the board, for the panels and the buttons, or straight down from
-//! what it holds.
+//! what it holds. Pointing, it has the ray come out of its first finger ([`RayPointer::comes_from`]).
 
 use bevy::asset::uuid::Uuid;
 use bevy::camera::{ImageRenderTarget, NormalizedRenderTarget};
@@ -101,6 +101,14 @@ pub enum Aims {
     Under(Vec3),
 }
 
+/// Where a pointer's ray comes from, in the pointer's own space, and how far along it the beam is first seen:
+/// what is that near is met all the same, as a panel is that the finger it comes out of has gone through.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+struct Origin {
+    at: Vec3,
+    seen: f32,
+}
+
 /// On an entity with a place in the world: it points along its −z.
 #[derive(Component, Debug, Default)]
 #[require(Transform)]
@@ -109,6 +117,8 @@ pub struct RayPointer {
     pub tracked: bool,
     /// What it is for now.
     pub aims: Aims,
+    /// Where its ray comes from.
+    from: Origin,
     /// Whether its trigger is down, and whether Bevy's picking has been told so.
     pressed: bool,
     told: bool,
@@ -216,6 +226,20 @@ impl RayPointer {
                 0x6b1f_3d2a_9c44_4e07_8a51_b1e6_7c00_0000 + number as u128,
             )),
         )
+    }
+
+    /// Its ray, with the pointer at `place`: whoever has to know where it points asks this.
+    pub fn ray(&self, place: &GlobalTransform) -> Ray3d {
+        Ray3d::new(place.transform_point(self.from.at), place.forward())
+    }
+
+    /// Its ray comes out of `tip`, a place in the world, and starts `before` that, in the pointer's own metres.
+    pub fn comes_from(&mut self, tip: Vec3, before: f32, place: &Transform) {
+        let tip = place.compute_affine().inverse().transform_point3(tip);
+        self.from = Origin {
+            at: tip + Vec3::Z * before,
+            seen: before,
+        };
     }
 
     /// Whether its trigger is down.
@@ -446,7 +470,7 @@ fn cast(
             continue;
         }
         let past_board = pointer.aims == Aims::PastBoard;
-        let ray = Ray3d::new(place.translation(), place.forward());
+        let ray = pointer.ray(place);
         if let Some((distance, what)) = on_top(ray, &grips, &targets) {
             let (grip, target) = match what {
                 OnTopHit::Grip(grip) => (Some(grip), None),
@@ -592,10 +616,13 @@ pub fn beam(meshes: &mut Assets<Mesh>, materials: &mut Assets<StandardMaterial>)
     )
 }
 
-/// A beam's place and length: from the pointer, drawn at `scale`, to what it points at, so far off in the world.
-fn beam_transform(hit: Option<f32>, scale: f32) -> Transform {
-    let length = hit.map_or(BEAM_AT_REST, |far| far / scale).max(0.001);
-    Transform::from_xyz(0.0, 0.0, -length / 2.0).with_scale(Vec3::new(1.0, 1.0, length))
+/// A beam's place and length: from where the pointer's is first seen, drawn at `scale`, to what it points at, so
+/// far off in the world.
+fn beam_transform(hit: Option<f32>, scale: f32, from: Origin) -> Transform {
+    let length = hit.map_or(BEAM_AT_REST, |far| far / scale - from.seen);
+    let length = length.max(0.001);
+    Transform::from_translation(from.at + Vec3::NEG_Z * (from.seen + length / 2.0))
+        .with_scale(Vec3::new(1.0, 1.0, length))
 }
 
 fn draw_beams(
@@ -606,7 +633,7 @@ fn draw_beams(
         let scale = at.scale().x.max(1e-6);
         for child in children.iter() {
             if let Ok((mut transform, mut visibility)) = beams.get_mut(child) {
-                *transform = beam_transform(pointer.hit, scale);
+                *transform = beam_transform(pointer.hit, scale, pointer.from);
                 let shown = pointer.aims == Aims::Ahead || pointer.hit.is_some();
                 *visibility = if pointer.tracked && shown {
                     Visibility::Inherited
@@ -1009,13 +1036,22 @@ mod tests {
 
     #[test]
     fn the_beam_reaches_what_is_pointed_at() {
-        let at_rest = beam_transform(None, 1.0);
+        let at_rest = beam_transform(None, 1.0, default());
         assert_eq!(at_rest.scale.z, BEAM_AT_REST);
-        let to = beam_transform(Some(0.8), 1.0);
+        let to = beam_transform(Some(0.8), 1.0, default());
         assert_eq!(to.scale.z, 0.8);
         assert_eq!(to.translation.z, -0.4);
         // From a hand in a room drawn half as large, it is as long in the world.
-        assert_eq!(beam_transform(Some(0.8), 0.5).scale.z * 0.5, 0.8);
+        assert_eq!(beam_transform(Some(0.8), 0.5, default()).scale.z * 0.5, 0.8);
+        // One that comes out of a fingertip starts there, and ends where it did.
+        let from = Origin {
+            at: Vec3::new(0.02, 0.01, 0.0),
+            seen: 0.06,
+        };
+        let to = beam_transform(Some(0.8), 1.0, from);
+        let end = |z: f32| to.transform_point(Vec3::Z * z);
+        assert!(end(0.5).distance(Vec3::new(0.02, 0.01, -0.06)) < 1e-6);
+        assert!(end(-0.5).distance(Vec3::new(0.02, 0.01, -0.8)) < 1e-6);
     }
 
     /// A button a beam is on is lit as one under the mouse is, and the mouse is told of nothing.

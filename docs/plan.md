@@ -4370,6 +4370,11 @@ Steps:
    lit, and the figure goes back wherever the grip opens. Both grips closed at once are the map's still, though
    one of them met a figure. **A figure in the hand to be moved may have a moment of its own** (a piece's
    `clips`, `held`, look format 90), looped for as long as it is held: one that would rather be put down.
+   **The hands are always there** (2026-12-26, asked for by the maintainer): a controller that was a beam at one
+   moment and a hand at the next was two things to learn. It is the hand now, in the main menu too, and the beam
+   comes out of its first finger, which is held out along it while there is nothing to take hold of. Coming to a
+   figure, the finger bends in with the others and the beam goes; so it does as a fist, and in the hand that has
+   the slate. The hand has no seat's paint where the player has no seat.
 11. Sitting at the seat played; comfort and settings; the window showing what the headset sees.
 12. Hand tracking: the hands of step 10 following the player's own fingers.
 
