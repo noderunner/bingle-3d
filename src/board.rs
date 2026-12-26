@@ -66,6 +66,7 @@ use crate::environment::{BoardStand, Stand};
 use crate::grasp::{Graspable, Released};
 use crate::hand::{BoardEdge, Carry, HandPlugin, Hands, Held, LIFT, PointerOnBoard, Rest, Route};
 use crate::highlight::{Lit, Outline, Tone};
+use crate::landmarks;
 use crate::look::{self, MaterialSpec, seat_paint};
 use crate::map_zoom::{self, MapZoom};
 use crate::net::WatchStatus;
@@ -1139,7 +1140,7 @@ struct PartKit {
     own: Option<PartMaterial>,
     seats: HashMap<String, PartMaterial>,
     /// Its own material is a flame (`flame.rs`): it moves, so no line is drawn round it.
-    burns: bool,
+    alight: bool,
 }
 
 /// What a part is made of, and the same see-through.
@@ -2540,13 +2541,13 @@ impl Tools<'_> {
             self.rigs
                 .register(self.server, &look.model, &kit.mesh, &parts, &look.clips);
             // With a line round it, if its look asks for one: round every part but one that
-            // burns, which moves as its mesh does not.
+            // is light, which moves as its mesh does not.
             if let Some(line) = &look.outline {
                 let all: Vec<Handle<Mesh>> = std::iter::once(kit.mesh.clone())
                     .chain(
                         kit.parts
                             .iter()
-                            .filter(|p| !p.burns)
+                            .filter(|p| !p.alight)
                             .map(|p| p.mesh.clone()),
                     )
                     .chain(kit.sides.as_ref().map(|s| s.under.clone()))
@@ -2615,7 +2616,7 @@ impl Tools<'_> {
                 .get(part)
                 .and_then(|name| self.look?.materials.get(name))
                 .cloned();
-            let burns = own.as_ref().is_some_and(MaterialSpec::burns);
+            let alight = own.as_ref().is_some_and(MaterialSpec::alight);
             let own = own.map(|spec| self.part_material(&spec));
             let theirs: Vec<(String, MaterialSpec)> = self
                 .look
@@ -2639,7 +2640,7 @@ impl Tools<'_> {
                     .into_iter()
                     .map(|(word, spec)| (word, self.part_material(&spec)))
                     .collect(),
-                burns,
+                alight,
             });
         }
         out
@@ -4945,6 +4946,47 @@ fn raise_areas(
     }
 }
 
+/// What stands on the map and is no piece (`landmarks.rs`), each on the ground of its area, `base` being
+/// where the picture lies. None in an area the game has no position for.
+fn build_landmarks(
+    commands: &mut Commands,
+    tools: &mut Tools,
+    root: Entity,
+    areas: &AreasLook,
+    layout: &Layout,
+    base: f32,
+) {
+    let canvas = Canvas::of(areas);
+    let there = |cell: &str| layout.centres.contains_key(cell);
+    for (name, look) in areas.landmarks.iter().filter(|(_, l)| there(&l.area)) {
+        let parts = assets::model_parts(&look.model)
+            .iter()
+            .map(|part| {
+                let spec = (look.parts.get(part))
+                    .and_then(|name| tools.look?.materials.get(name))
+                    .cloned()
+                    .unwrap_or_default();
+                landmarks::Part {
+                    material: tools.material(&spec),
+                    alight: spec.alight(),
+                    engine: spec.runs(),
+                }
+            })
+            .collect();
+        let at = canvas.at(look.at);
+        let high = base + areas.height(&look.area) + PICTURE_LIFT;
+        let stands = landmarks::Stands {
+            cell: look.area.clone(),
+            foot: Vec3::new(at.x, high, at.y),
+            scale: look.size.unwrap_or(1.0),
+        };
+        let lined = landmarks::spawn(commands, tools.server, (name, look), stands, parts, root);
+        if let Some(line) = &look.outline {
+            tools.outlines.register(&lined, line);
+        }
+    }
+}
+
 /// A wormhole for each two areas the look says touch though they lie apart (`wormholes.rs`), its mouths
 /// over all that is printed on them, `base` being where the picture lies. None to one the game has no
 /// position for.
@@ -5427,6 +5469,7 @@ fn build_board(
             join_areas(commands, tools, root, areas, layout, BOARD_HEIGHT - sunk);
             // Those that stand higher, each a block cut out of the picture (`relief.rs`).
             raise_areas(commands, tools, root, areas, layout, BOARD_HEIGHT - sunk);
+            build_landmarks(commands, tools, root, areas, layout, BOARD_HEIGHT - sunk);
             // Each position's area a click lands on anywhere inside its outline, and nowhere
             // else: unseen over the picture, or a thin plate of its own where the look says. A
             // polygon each, so each is lit along its own outline (`highlight.rs`), all of an
@@ -14984,6 +15027,59 @@ wood = "contrast"
                 );
                 assert!((high - low - HIGH).abs() < 1e-6, "{kind}: {low} and {high}");
             }
+        }
+
+        /// What the look stands on the map stands on the ground of its area, as high as that is, whole and
+        /// out of a click's way, and lights what is near; one in an area the game does not have is not there.
+        #[test]
+        fn a_building_of_the_looks_stands_on_the_map_where_its_area_is() {
+            use crate::landmarks::Landmark;
+            let mut map = app();
+            let parts = "parts = { face = \"slate\", back = \"slate\", edge = \"heart\" }";
+            let building = |name: &str, area: &str, at: &str| {
+                format!(
+                    "[board.areas.landmarks.{name}]\narea = \"{area}\"\nat = {at}\n\
+                     model = \"models/card.glb\"\n{parts}\nsize = 1.5\nturn = 90\n\
+                     light = {{ color = [0.6, 0.3, 1.0], lumens = 40, high = 0.03, reach = 0.15 }}\n\n"
+                )
+            };
+            let look = Appearance::parse(&areas::MADE_UP.replace(
+                "[board.areas.at.hook]",
+                &format!(
+                    "[board.areas.relief]\nsides = \"slate\"\nheights = {{ hook = 0.01 }}\n\n\
+                     {}{}[materials.heart]\nshading = \"engine\"\n\n[board.areas.at.hook]",
+                    building("tower", "hook", "[1, 3]"),
+                    building("mill", "nowhere", "[1, 7]"),
+                ),
+            ))
+            .unwrap();
+            assert!(look.problems().is_empty(), "{:?}", look.problems());
+            map.insert_resource(Appearances(vec![look]));
+            let table = map_table(&["hook", "isles"], &[]);
+            map.world_mut().resource_mut::<WatchStatus>().table = Some(table);
+            map.update();
+            map.update();
+            let world = map.world_mut();
+            let mut q = world.query::<(Entity, &Landmark, &Transform, &Children, &Pickable)>();
+            let found: Vec<_> = q.iter(world).collect();
+            let [(whole, of, at, under, pick)] = found[..] else {
+                panic!("one, of the area the game has: {}", found.len())
+            };
+            assert_eq!((of.cell.as_str(), pick), ("hook", &Pickable::IGNORE));
+            // A picture 8 units and 0.8 m wide, its middle the board's; the hook stands 10 mm over it.
+            let want = Vec3::new(-0.3, BOARD_HEIGHT + 0.01 + PICTURE_LIFT, -0.1);
+            assert!(at.translation.distance(want) < 1e-5, "{}", at.translation);
+            assert!((at.scale - 1.5).abs().max_element() < 1e-6);
+            // Its two other parts, and its light; what of it is light itself throws no shadow.
+            let under: Vec<Entity> = under.iter().collect();
+            assert_eq!(under.len(), 3);
+            assert!(world.get::<NotShadowCaster>(whole).is_none());
+            let lights = under.iter().filter(|e| world.get::<PointLight>(**e).is_some());
+            assert_eq!(lights.count(), 1);
+            let bright = under.iter().filter(|e| world.get::<NotShadowCaster>(**e).is_some());
+            assert_eq!(bright.count(), 1);
+            let glows = world.get::<MeshMaterial3d<StandardMaterial>>(under[1]).unwrap();
+            assert!(world.resource::<Toons>().runs(glows.0.id()));
         }
 
         /// An area the view marks burnt away has a pit in each of its polygons: open and cooled

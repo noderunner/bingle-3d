@@ -868,7 +868,8 @@ A game's own rules and its players' words keep their terms.
   sides are made of), with a material seen between them in place of the picture where all of them do
   (`[board.areas] under`, format 88), and wormholes between those that touch though they lie apart
   (`[board.areas.links]`, format 88, `wormholes.rs`), and the same areas laid otherwise for a player who
-  asks (`[board.other]`, format 89, `other_layout.rs`); and the pieces at one
+  asks (`[board.other]`, format 89, `other_layout.rs`), and what stands on it that is no piece
+  (`[board.areas.landmarks]`, format 91, `landmarks.rs`); and the pieces at one
   position side by side in place of a stack (`[board] gather = "crowd"`, `crowd_least`, format 8;
   `BoardLook::crowd`, `crowd.rs`); and a board of words before each seat (`[seat_boards]`,
   format 9; `seat_boards.rs`); and a status board of the seats (`[status]`, format 46;
@@ -1101,7 +1102,7 @@ A game's own rules and its players' words keep their terms.
   when it changes.
   `src/look.rs`: generic defaults for how things look (a seat's paint in the standard look, the woods, the stone),
   and `MaterialSpec`, a material as data (its `wood` may be `board`, the board's, or `contrast`,
-  one that stands out against it: an inlay; `metallic` makes it a metal; `shading` draws it toon, unlit, or as a flame, `toon.rs` and `flame.rs`; `waves` has its water swell, shine and break on its shores, `waves.rs`; `space` makes it a window on outer space, `space.rs`); a wooden mesh needs texture coordinates in metres
+  one that stands out against it: an inlay; `metallic` makes it a metal; `shading` draws it toon, unlit, as a flame, or as an engine at work, `toon.rs`, `flame.rs` and `engine.rs`; `waves` has its water swell, shine and break on its shores, `waves.rs`; `space` makes it a window on outer space, `space.rs`); a wooden mesh needs texture coordinates in metres
   (`world_uvs`). Do not read `shape`, `style` or other fields ADR 0124 moves to `web.yaml`: they
   are leaving the API. Each seat's `connect` goals are found along their regions' outer sides
   (`goal_strips`): the rim there is stained, and the cells shaded, in its color; a goal every
@@ -1446,6 +1447,18 @@ A game's own rules and its players' words keep their terms.
   headset. No light and no shadow falls on it. It is for a picture board's `under`: a sheet over the
   picture and its layers (`Under the areas`, never picked), so every area of such a board must have a
   height. The picture stays under it, for what is cut out of that (the blocks, a breach).
+- `src/landmarks.rs`: what stands on a picture board and is nobody's piece (`[board.areas.landmarks.<name>]`,
+  format 91): a building, by its model, the material of each of its parts, and where in which area. The game
+  knows nothing of it and it is never picked. To the map's zoom it is a figure (`Landmark` is among what
+  `map_zoom::fit` asks the position of), a scene's air stays over it (`plot.rs`), and it goes down with all
+  else in its area while a piece awakens there (`clearing.rs`). **What moves or hides what stands on the
+  map must ask for `Landmark` too.** Its `light` follows its engine's pulse, if a part of it is one.
+- `src/engine.rs`: an engine at work, as a material (`shading = "engine"`, format 91): plasma that streams up
+  a flask, coils lit in turn as a pulse goes by, a globe with a net of light over it that takes the pulse in,
+  lamps, and the light all of it throws on the ground, in one mesh whose second texture coordinates say what
+  each corner is of (`src/engine/engine.wesl`). It writes the depth buffer though it is seen through, so the
+  mesh lists its triangles from the inside out. **`globe` and the shader's `globe_light` are the same sums**,
+  for the lamp beside it. No line is drawn round it, nor round a flame (`MaterialSpec::alight`).
 - `src/other_layout.rs`: another arrangement of a picture board's areas (`[board.other]`, format 89: a label,
   and all that `[board.areas]` says over again, with a picture of its own; plan, decision 45). *Game Options*
   has a row of that label while the game watched has one, off until asked for, and `config.toml` keeps the

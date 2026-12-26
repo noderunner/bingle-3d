@@ -52,6 +52,7 @@ mod display;
 mod downloads;
 mod drag;
 mod emblems;
+mod engine;
 mod environment;
 mod environment_choice;
 mod escape_menu;
@@ -129,6 +130,7 @@ mod relief;
 mod captives;
 mod flame;
 mod follow;
+mod landmarks;
 mod last_move;
 #[allow(dead_code)]
 mod release_signature;
@@ -514,12 +516,12 @@ fn main() -> AppExit {
                 ),
                 (
                     toon::ToonPlugin,
-                    flame::FlamePlugin,
+                    (flame::FlamePlugin, engine::EnginePlugin),
                     waves::WavesPlugin,
                     limbs::LimbsPlugin,
                     pools::PoolsPlugin,
                     ice::IcePlugin,
-                    pit::PitPlugin,
+                    (pit::PitPlugin, landmarks::LandmarksPlugin),
                     space::SpacePlugin,
                     wormholes::WormholesPlugin,
                 ),

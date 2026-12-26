@@ -68,6 +68,7 @@ use crate::board::{BadgeAt, BoardRoot, PieceAt};
 use crate::camera::{OrbitCamera, Orbited, PIXELS_PER_LINE, PointerOverUi};
 use crate::free_camera::FreeCamera;
 use crate::hand::Held;
+use crate::landmarks::Landmark;
 use crate::sea::Rising;
 use crate::travel::Traveller;
 
@@ -749,6 +750,7 @@ type StandsAt = (
     Option<&'static PieceAt>,
     Option<&'static BadgeAt>,
     Option<&'static Rising>,
+    Option<&'static Landmark>,
     Option<&'static Traveller>,
     Has<Held>,
 );
@@ -787,7 +789,7 @@ fn fit(
     // Of each figure: where its foot is, how high the ground is taken to be there, and how large it is drawn.
     let mut stand: HashMap<Entity, (Vec3, f32, f32)> = HashMap::new();
     for child in children {
-        let Ok((at, was, None, size, (piece, badge, scene, carried, held), (false, _))) =
+        let Ok((at, was, None, size, (piece, badge, scene, landmark, carried, held), (false, _))) =
             all.get(*child)
         else {
             continue;
@@ -796,7 +798,8 @@ fn fit(
         let position = piece
             .map(|p| &p.cell)
             .or(badge.map(|b| &b.cell))
-            .or(scene.map(|s| &s.cell));
+            .or(scene.map(|s| &s.cell))
+            .or(landmark.map(|l| &l.cell));
         let to = match (carried, position) {
             _ if held => 0.0,
             (Some(way), _) => {

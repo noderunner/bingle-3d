@@ -4021,6 +4021,20 @@ its picture had painted, with arrows for the areas that touch over the map's edg
 - It costs the graphics card about nothing: at 1920 by 1080 the opaque pass of such a map took 0.59 ms with
   the sky and 0.67 with the picture, and the see-through one 0.42 with fourteen wormholes and 0.40 without.
 
+### A building on a map, and its engine at work (2026-12-26)
+
+Asked for by the maintainer: a building a map only had as a mark on its picture is to stand there, and its
+engine is to be seen running. Look format 91.
+
+- **A look may stand a model on its map that is no piece** (`[board.areas.landmarks.<name>]`,
+  `landmarks.rs`): where in which area, each part's material, a line round it, and a light. It stands on its
+  area's ground, however high, is never picked, grows and goes with the map as that is zoomed, and goes
+  down through the portal with the pieces when something awakens there.
+- **An engine at work is a material** (`shading = "engine"`, `engine.rs`): every four and a half seconds a
+  pulse runs up a column of plasma, through coils that light in turn, into a globe under a net of light,
+  which flares and dies down; small lamps go on and off, and its light lies on the ground and on what
+  stands near. Nothing in it flashes.
+
 ### A turn ended by a tile of its own (2026-12-23)
 
 Asked for by the maintainer: *Submit* and *End Turn* in place of the one seal, so that a seat may go

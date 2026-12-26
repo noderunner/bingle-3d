@@ -48,7 +48,8 @@
 //!   and how far the picture lies `sunk` below the board's top, in a hollow cut as deep; and
 //!   how wide the `line` it draws between two areas is, which a mark round an area of the last
 //!   move is drawn over, as wide (`last_move.rs`); and which areas stand higher than the picture, how
-//!   much and with sides of what (`relief`: its `heights`, `sides` and `others`, `relief.rs`);
+//!   much and with sides of what (`relief`: its `heights`, `sides` and `others`, `relief.rs`); and what
+//!   stands on it that is no piece (`landmarks.<name>`: a building, `landmarks.rs`);
 //! - `board.gather = "crowd"`: the pieces at one position stand side by side round its middle,
 //!   in the room it has, where they are otherwise a stack (the default, `stack`), each a model
 //!   of its own, and every piece of the board as small as the fullest position needs to fit
@@ -445,7 +446,9 @@ use crate::net::api::SeatDef;
 ///   (2026-12-25): a client that reads only 88 would refuse the keys.
 /// - 90: the moment `held` of a piece's `clips` (2026-12-25): a client that reads only 89 would take it for an
 ///   action the game does not have.
-pub const FORMAT: u32 = 90;
+/// - 91: `[board.areas.landmarks]`, and a material's `shading = "engine"` (2026-12-26): a client that reads
+///   only 90 would refuse them.
+pub const FORMAT: u32 = 91;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -4610,7 +4613,51 @@ pub struct AreasLook {
     pub under: Option<String>,
     /// (format 88) Areas that touch though they lie apart, joined by wormholes (`wormholes.rs`).
     pub links: Option<AreaLinks>,
+    /// (format 91) What stands on the map and is no piece, by a name of the look's own: a building
+    /// (`landmarks.rs`).
+    #[serde(default)]
+    pub landmarks: BTreeMap<String, LandmarkLook>,
 }
+
+/// Something that stands on a picture board and is no piece (`AreasLook::landmarks`): never picked, and
+/// nothing the game knows of.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LandmarkLook {
+    /// The area it stands in, by its position's id: as high as that is, and not there in a game without it.
+    pub area: String,
+    /// Where in it, in the canvas's units.
+    pub at: [f32; 2],
+    /// A glTF file; its first mesh is the landmark, its foot at the origin.
+    pub model: String,
+    /// What each part of the model is made of, by the part's name: materials of this file's.
+    pub parts: BTreeMap<String, String>,
+    /// How large it is drawn against its model ([`SIZES`]), and how far it is turned, in degrees, to the
+    /// left as seen from above.
+    pub size: Option<f32>,
+    #[serde(default)]
+    pub turn: f32,
+    /// A line round it, as a piece's (`PieceLook::outline`): round every part but one that is light.
+    pub outline: Option<crate::outline::OutlineLook>,
+    pub light: Option<LandmarkLight>,
+}
+
+/// The light a landmark throws on what is near.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LandmarkLight {
+    /// Its color, sRGB, and how bright it is at its brightest.
+    pub color: [f32; 3],
+    pub lumens: f32,
+    /// How high over the landmark's foot it hangs, on its model, and how far it reaches, in metres.
+    pub high: f32,
+    pub reach: f32,
+}
+
+/// The brightest a landmark's light may be, in lumens, and the farthest it may reach, in metres: it lights
+/// what is near it, not the room.
+pub const LANDMARK_LUMENS: f32 = 500.0;
+pub const LANDMARK_REACH: f32 = 0.5;
 
 impl AreasLook {
     /// How much higher than the picture an area stands, in metres: nothing for one that lies in it.
@@ -5377,6 +5424,10 @@ fn laid_problems(areas: &AreasLook, materials: &BTreeMap<String, MaterialSpec>) 
     if let Some(links) = &areas.links {
         out.extend(links_problems(links, areas));
     }
+    for (name, landmark) in &areas.landmarks {
+        let wrong = landmark_problems(landmark, areas, materials);
+        out.extend(wrong.into_iter().map(|p| format!("landmark {name}: {p}")));
+    }
     let [wide, deep] = areas.size;
     let [across, down] = areas.canvas;
     let sized = AREA_SIZES.contains(&wide) && AREA_SIZES.contains(&deep);
@@ -5567,6 +5618,64 @@ fn relief_problems(
     for name in std::iter::once(&relief.sides).chain(relief.others.values()) {
         if !materials.contains_key(name) {
             out.push(format!("board: the sides of areas: no material {name}"));
+        }
+    }
+    out
+}
+
+/// What is wrong with something that stands on a picture board: a model the client has, a material for
+/// each of its parts, and a place in an area the look has.
+fn landmark_problems(
+    landmark: &LandmarkLook,
+    areas: &AreasLook,
+    materials: &BTreeMap<String, MaterialSpec>,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    match areas.at.get(&landmark.area) {
+        None => out.push(format!("no area {}", landmark.area)),
+        Some(area) => {
+            let point = |p: &[f32; 2]| Vec2::from_array(*p);
+            let of = |p: &Vec<[f32; 2]>| -> Vec<Vec2> { p.iter().map(point).collect() };
+            let polygons: Vec<Vec<Vec2>> = area.outline.iter().map(of).collect();
+            if !crate::areas::holds(&polygons, point(&landmark.at)) {
+                out.push(format!("it does not stand in {}", landmark.area));
+            }
+        }
+    }
+    if !assets::exists(&landmark.model) {
+        out.push(format!("no model {}", landmark.model));
+        return out;
+    }
+    let parts = assets::model_parts(&landmark.model);
+    for part in parts.iter().filter(|p| !landmark.parts.contains_key(*p)) {
+        out.push(format!("no material for its part {part}"));
+    }
+    for (part, name) in &landmark.parts {
+        if !parts.contains(part) {
+            out.push(format!("part {part} is none of the model's: {parts:?}"));
+        }
+        if !materials.contains_key(name) {
+            out.push(format!("no material {name}"));
+        }
+    }
+    if let Some(size) = landmark.size.filter(|s| !SIZES.contains(s)) {
+        out.push(format!(
+            "size {size} is not a number from {} to {}",
+            SIZES.start(),
+            SIZES.end()
+        ));
+    }
+    if !landmark.turn.is_finite() {
+        out.push("a turn that is no number".into());
+    }
+    out.extend(landmark.outline.iter().flat_map(|o| o.problems()));
+    if let Some(light) = &landmark.light {
+        let bright = light.lumens > 0.0 && light.lumens <= LANDMARK_LUMENS;
+        let far = light.reach > 0.0 && light.reach <= LANDMARK_REACH;
+        if !(bright && far && light.high.is_finite()) {
+            out.push(format!(
+                "a light of at most {LANDMARK_LUMENS} lumens that reaches at most {LANDMARK_REACH} metres"
+            ));
         }
     }
     out
@@ -5847,6 +5956,7 @@ impl Appearance {
             out.extend(areas.pieces.iter_mut().filter_map(|p| p.icon.as_mut()));
             out.extend(areas.ice.as_mut().and_then(|i| i.sound.as_mut()));
             out.extend(areas.pit.as_mut().and_then(|p| p.sound.as_mut()));
+            out.extend(areas.landmarks.values_mut().map(|l| &mut l.model));
         }
         for m in self.materials.values_mut() {
             out.extend(
@@ -6767,6 +6877,64 @@ mod tests {
              areas = [\"hook\"]\n\n[board.areas.pit]\nbadge = \"burnt\"",
         );
         assert!(iced.problems().is_empty(), "{:?}", iced.problems());
+    }
+
+    #[test]
+    fn a_picture_board_may_have_a_building_on_it_in_an_area_its_parts_of_the_looks_materials() {
+        let with = |said: &str| {
+            Appearance::parse(&format!(
+                "{}\n[materials.heart]\nshading = \"engine\"\nglow = [0.4, 0.1, 1.2]\n\
+                 [board.areas.landmarks.tower]\n{said}",
+                crate::areas::MADE_UP
+            ))
+            .unwrap()
+        };
+        let parts = assets::model_parts("models/card.glb");
+        let made = |of: &str| -> String {
+            let each = parts.iter().map(|p| format!("{p} = \"{of}\""));
+            format!("parts = {{ {} }}", each.collect::<Vec<_>>().join(", "))
+        };
+        let look = with(&format!(
+            "area = \"hook\"\nat = [1, 3]\nmodel = \"models/card.glb\"\n{}\nturn = 30\n\
+             light = {{ color = [0.6, 0.3, 1.0], lumens = 40, high = 0.03, reach = 0.15 }}",
+            made("heart")
+        ));
+        assert!(look.problems().is_empty(), "{:?}", look.problems());
+        assert!(look.materials["heart"].runs() && look.materials["heart"].alight());
+        let mut look = look;
+        assert!(
+            look.files_mut()
+                .iter()
+                .any(|f| *f == "models/card.glb")
+        );
+        // In the notch of the L, of a stuff the look does not have, as large as the table, blinding.
+        let wrong = with(&format!(
+            "area = \"hook\"\nat = [3, 3]\nmodel = \"models/card.glb\"\n{}\nsize = 9\n\
+             light = {{ color = [1, 1, 1], lumens = 9000, high = 0.03, reach = 0.15 }}",
+            made("brick")
+        ));
+        let problems = wrong.problems();
+        for want in [
+            "it does not stand in hook",
+            "no material brick",
+            "size 9 is not",
+            "a light of at most",
+        ] {
+            let said = format!("landmark tower: {want}");
+            assert!(
+                problems.iter().any(|p| p.starts_with(&said)),
+                "{want}: {problems:?}"
+            );
+        }
+        let nowhere =
+            with("area = \"shoal\"\nat = [1, 1]\nmodel = \"models/none.glb\"\nparts = {}");
+        assert_eq!(
+            nowhere.problems(),
+            [
+                "landmark tower: no area shoal",
+                "landmark tower: no model models/none.glb"
+            ]
+        );
     }
 
     #[test]
@@ -8666,7 +8834,7 @@ mod tests {
     fn a_figure_may_look_at_the_seat_in_front_and_a_knight_across_the_board() {
         let look = Appearance::parse(&format!(
             "format = {FORMAT}\ngames = [\"g\"]\n\
-             [pieces.figure]\nmodel = \"models/chess/king.glb\"\nstands = \"front\"\n\
+             [pieces.figure]\nmodel = \"models/card.glb\"\nstands = \"front\"\n\
              [pieces.knight]\nmodel = \"models/chess/knight.glb\"\nstands = \"forward\"\n"
         ))
         .unwrap();
@@ -8721,7 +8889,7 @@ mod tests {
                 "games = [\"g\"]\n[environment]\n{environment}\n\
                  [pieces.ring]\nmodel = \"models/chess/rook.glb\"\n\
                  [pieces.ring-red]\nmodel = \"models/chess/rook.glb\"\n\
-                 [pieces.guest]\nmodel = \"models/chess/king.glb\"\n"
+                 [pieces.guest]\nmodel = \"models/card.glb\"\n"
             ))
             .unwrap()
         };
