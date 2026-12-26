@@ -48,7 +48,8 @@
 //!   and how far the picture lies `sunk` below the board's top, in a hollow cut as deep; and
 //!   how wide the `line` it draws between two areas is, which a mark round an area of the last
 //!   move is drawn over, as wide (`last_move.rs`); and which areas stand higher than the picture, how
-//!   much and with sides of what (`relief`: its `heights`, `sides` and `others`, `relief.rs`);
+//!   much and with sides of what (`relief`: its `heights`, `sides` and `others`, `relief.rs`); and what
+//!   stands on it that is no piece (`landmarks.<name>`: a building, `landmarks.rs`);
 //! - `board.gather = "crowd"`: the pieces at one position stand side by side round its middle,
 //!   in the room it has, where they are otherwise a stack (the default, `stack`), each a model
 //!   of its own, and every piece of the board as small as the fullest position needs to fit
@@ -445,7 +446,11 @@ use crate::net::api::SeatDef;
 ///   (2026-12-25): a client that reads only 88 would refuse the keys.
 /// - 90: the moment `held` of a piece's `clips` (2026-12-25): a client that reads only 89 would take it for an
 ///   action the game does not have.
-pub const FORMAT: u32 = 90;
+/// - 91: `[board.areas.landmarks]`, and a material's `shading = "engine"` (2026-12-26): a client that reads
+///   only 90 would refuse them.
+/// - 92: a piece's `pyramid` (2026-12-26): a client that reads only 91 would refuse the key.
+/// - 93: `[rite]` (2026-12-26): a client that reads only 92 would refuse the key.
+pub const FORMAT: u32 = 93;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -500,6 +505,9 @@ pub struct Appearance {
     /// selection sent where they are by another's power (`daze.rs`). Not for a player whose pieces are
     /// still.
     pub dazed: Option<DazedLook>,
+    /// (format 93) A rite a seat performs is shown over the whole map (`rite.rs`): whose and from where, the
+    /// view says (`ext.view.rite`).
+    pub rite: Option<RiteLook>,
     /// How the positions the view tints are drawn, by the legend's key (`tints.rs`).
     #[serde(default)]
     pub tints: BTreeMap<String, TintLook>,
@@ -2847,7 +2855,7 @@ pub struct StatusHistory {
     pub again: Option<String>,
     pub stop: Option<String>,
     /// (format 71) The button on a row whose move put a piece on the board in a scene of its own
-    /// (a sea, a blizzard, the ice, the dark, a mire, a masque, an abyss), which plays it again; and the one on a row whose words are
+    /// (a sea, a blizzard, the ice, the dark, a mire, a masque, an abyss, a pyramid), which plays it again; and the one on a row whose words are
     /// longer than it shows, which shows all of them.
     pub replay: Option<String>,
     pub whole: Option<String>,
@@ -4125,7 +4133,45 @@ fn scene_problems(
     out
 }
 
-/// What is wrong with the masque or the abyss a piece awakens in, if its look gives it one.
+/// The pyramid of light a piece awakens within (`PieceLook::pyramid`, `pyramid.rs`).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PyramidLook {
+    /// Where the piece's eye is on its model, in its own metres, as it stands there awake: the beam comes
+    /// out of it, and the way it is from the model's middle is the way the piece looks. Near its top, toward
+    /// its front, without.
+    pub eye: Option<[f32; 3]>,
+    /// The light of the stones and of the lines on the ground, sRGB as a material's `tint`; the client's own
+    /// (a green) without.
+    pub stone: Option<[f32; 3]>,
+    /// The light of its eye; the client's own (a pale green) without.
+    pub gaze: Option<[f32; 3]>,
+    #[serde(default)]
+    pub sounds: PyramidSounds,
+}
+
+/// The sounds of a piece awakening within a pyramid, each a file of the client's: as the lines run in and
+/// the blocks lock together, as the piece is raised, as its eye opens, and as the walls burst. One not given
+/// is silent.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PyramidSounds {
+    pub gathers: Option<String>,
+    pub rises: Option<String>,
+    pub opens: Option<String>,
+    pub bursts: Option<String>,
+}
+
+impl PyramidSounds {
+    /// The files it names.
+    pub fn files(&self) -> impl Iterator<Item = &String> {
+        [&self.gathers, &self.rises, &self.opens, &self.bursts]
+            .into_iter()
+            .flatten()
+    }
+}
+
+/// What is wrong with the masque, the abyss or the pyramid a piece awakens in, if its look gives it one.
 fn masque_or_abyss_problems(
     piece: &PieceLook,
     materials: &BTreeMap<String, MaterialSpec>,
@@ -4137,8 +4183,13 @@ fn masque_or_abyss_problems(
         || piece.umbra.is_some()
         || piece.mire.is_some();
     for (there, what, more) in [
-        (piece.masque.is_some(), "a masque", piece.abyss.is_some()),
-        (piece.abyss.is_some(), "an abyss", false),
+        (
+            piece.masque.is_some(),
+            "a masque",
+            piece.abyss.is_some() || piece.pyramid.is_some(),
+        ),
+        (piece.abyss.is_some(), "an abyss", piece.pyramid.is_some()),
+        (piece.pyramid.is_some(), "a pyramid", false),
     ] {
         if there && piece.rises.is_empty() {
             out.push(format!("{what}, but no action it rises by"));
@@ -4165,6 +4216,16 @@ fn masque_or_abyss_problems(
             (&look.eyes, crate::abyss::EYES),
             &[("hot", look.hot), ("cold", look.cold), ("gaze", look.gaze)],
             look.wrack.as_ref(),
+            look.sounds.files().cloned(),
+            materials,
+        ));
+    }
+    if let Some(look) = &piece.pyramid {
+        out.extend(scene_problems(
+            "pyramid",
+            (look.eye.as_slice(), 1),
+            &[("stone", look.stone), ("gaze", look.gaze)],
+            None,
             look.sounds.files().cloned(),
             materials,
         ));
@@ -4251,6 +4312,37 @@ pub struct DazedLook {
     pub paint: Option<[f32; 3]>,
     /// As they come: one for each piece.
     pub sound: Option<String>,
+}
+
+/// `[rite]`: a rite the view says a seat performed is shown over the map (`rite.rs`), in the seat's paint.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct RiteLook {
+    /// The light of its heart, of the stars round it and of the wave, sRGB: a cold white without.
+    pub light: Option<[f32; 3]>,
+    pub sounds: RiteSounds,
+}
+
+/// What is heard of it: as it gathers, and as its heart falls in and breaks.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct RiteSounds {
+    pub gathers: Option<String>,
+    pub breaks: Option<String>,
+}
+
+impl RiteLook {
+    fn problems(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        if (self.light.iter().flatten()).any(|c| !(0.0..=1.0).contains(c)) {
+            out.push("rite: light is three numbers from 0 to 1".into());
+        }
+        let sounds = [&self.sounds.gathers, &self.sounds.breaks];
+        for file in sounds.into_iter().flatten().filter(|f| !assets::exists(f)) {
+            out.push(format!("rite: no sound {file}"));
+        }
+        out
+    }
 }
 
 impl DazedLook {
@@ -4610,7 +4702,51 @@ pub struct AreasLook {
     pub under: Option<String>,
     /// (format 88) Areas that touch though they lie apart, joined by wormholes (`wormholes.rs`).
     pub links: Option<AreaLinks>,
+    /// (format 91) What stands on the map and is no piece, by a name of the look's own: a building
+    /// (`landmarks.rs`).
+    #[serde(default)]
+    pub landmarks: BTreeMap<String, LandmarkLook>,
 }
+
+/// Something that stands on a picture board and is no piece (`AreasLook::landmarks`): never picked, and
+/// nothing the game knows of.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LandmarkLook {
+    /// The area it stands in, by its position's id: as high as that is, and not there in a game without it.
+    pub area: String,
+    /// Where in it, in the canvas's units.
+    pub at: [f32; 2],
+    /// A glTF file; its first mesh is the landmark, its foot at the origin.
+    pub model: String,
+    /// What each part of the model is made of, by the part's name: materials of this file's.
+    pub parts: BTreeMap<String, String>,
+    /// How large it is drawn against its model ([`SIZES`]), and how far it is turned, in degrees, to the
+    /// left as seen from above.
+    pub size: Option<f32>,
+    #[serde(default)]
+    pub turn: f32,
+    /// A line round it, as a piece's (`PieceLook::outline`): round every part but one that is light.
+    pub outline: Option<crate::outline::OutlineLook>,
+    pub light: Option<LandmarkLight>,
+}
+
+/// The light a landmark throws on what is near.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LandmarkLight {
+    /// Its color, sRGB, and how bright it is at its brightest.
+    pub color: [f32; 3],
+    pub lumens: f32,
+    /// How high over the landmark's foot it hangs, on its model, and how far it reaches, in metres.
+    pub high: f32,
+    pub reach: f32,
+}
+
+/// The brightest a landmark's light may be, in lumens, and the farthest it may reach, in metres: it lights
+/// what is near it, not the room.
+pub const LANDMARK_LUMENS: f32 = 500.0;
+pub const LANDMARK_REACH: f32 = 0.5;
 
 impl AreasLook {
     /// How much higher than the picture an area stands, in metres: nothing for one that lies in it.
@@ -5104,6 +5240,15 @@ pub struct PieceLook {
     /// wakes `abyss::WAKES` - `abyss::RISE_AT` in. The wreckage is made for a piece 40 mm tall. As
     /// with a sea, not for a player whose pieces are still.
     pub abyss: Option<AbyssLook>,
+    /// (format 92) It awakens within a pyramid of light (`pyramid.rs`), in place of the portal and of the
+    /// others: lines of light run in over its area, blocks rise out of them and lock into a pyramid, the piece
+    /// is raised within, its eye opens and looks from side to side, and the walls burst: `{ eye = [x, y, z],
+    /// stone = [r, g, b], gaze = [r, g, b], sounds = { gathers = <file>, rises = <file>, opens = <file>,
+    /// bursts = <file> } }`, all of it to be left out. Its `rises` clip begins as it is raised
+    /// (`pyramid::RISE` seconds of it): it is to stay folded within the walls until they burst,
+    /// `pyramid::WAKES` - `pyramid::RISE_AT` in, and turn its head meanwhile as `pyramid::looks` says. As
+    /// with a sea, not for a player whose pieces are still.
+    pub pyramid: Option<PyramidLook>,
     /// (format 82) It breaks up through the ground where it goes and destroys what stands there
     /// (`breach.rs`): where a selection is shown in stages (`stages.rs`) and one moves it to a position
     /// that has something fewer standing there in the next, it goes down into the ground where it was,
@@ -5153,7 +5298,7 @@ impl PieceLook {
     }
 
     /// Where its eyes are on its model, in its own metres, for the scene it awakens in: a
-    /// blizzard they burn in, the dark whose great eye sinks into one, a masque or an abyss they
+    /// blizzard they burn in, the dark whose great eye sinks into one, a masque, an abyss or a pyramid they
     /// light in; and its maw, for a mire it bellows out of.
     pub fn eyes(&self) -> Vec<Vec3> {
         let snow = self.blizzard.iter().flat_map(|b| b.eyes.iter());
@@ -5161,10 +5306,12 @@ impl PieceLook {
         let mire = self.mire.iter().flat_map(|m| m.maw.iter());
         let masque = self.masque.iter().flat_map(|m| m.eyes.iter());
         let abyss = self.abyss.iter().flat_map(|a| a.eyes.iter());
+        let pyramid = self.pyramid.iter().flat_map(|p| p.eye.iter());
         snow.chain(dark)
             .chain(mire)
             .chain(masque)
             .chain(abyss)
+            .chain(pyramid)
             .map(|e| Vec3::from_array(*e))
             .collect()
     }
@@ -5377,6 +5524,10 @@ fn laid_problems(areas: &AreasLook, materials: &BTreeMap<String, MaterialSpec>) 
     if let Some(links) = &areas.links {
         out.extend(links_problems(links, areas));
     }
+    for (name, landmark) in &areas.landmarks {
+        let wrong = landmark_problems(landmark, areas, materials);
+        out.extend(wrong.into_iter().map(|p| format!("landmark {name}: {p}")));
+    }
     let [wide, deep] = areas.size;
     let [across, down] = areas.canvas;
     let sized = AREA_SIZES.contains(&wide) && AREA_SIZES.contains(&deep);
@@ -5572,6 +5723,64 @@ fn relief_problems(
     out
 }
 
+/// What is wrong with something that stands on a picture board: a model the client has, a material for
+/// each of its parts, and a place in an area the look has.
+fn landmark_problems(
+    landmark: &LandmarkLook,
+    areas: &AreasLook,
+    materials: &BTreeMap<String, MaterialSpec>,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    match areas.at.get(&landmark.area) {
+        None => out.push(format!("no area {}", landmark.area)),
+        Some(area) => {
+            let point = |p: &[f32; 2]| Vec2::from_array(*p);
+            let of = |p: &Vec<[f32; 2]>| -> Vec<Vec2> { p.iter().map(point).collect() };
+            let polygons: Vec<Vec<Vec2>> = area.outline.iter().map(of).collect();
+            if !crate::areas::holds(&polygons, point(&landmark.at)) {
+                out.push(format!("it does not stand in {}", landmark.area));
+            }
+        }
+    }
+    if !assets::exists(&landmark.model) {
+        out.push(format!("no model {}", landmark.model));
+        return out;
+    }
+    let parts = assets::model_parts(&landmark.model);
+    for part in parts.iter().filter(|p| !landmark.parts.contains_key(*p)) {
+        out.push(format!("no material for its part {part}"));
+    }
+    for (part, name) in &landmark.parts {
+        if !parts.contains(part) {
+            out.push(format!("part {part} is none of the model's: {parts:?}"));
+        }
+        if !materials.contains_key(name) {
+            out.push(format!("no material {name}"));
+        }
+    }
+    if let Some(size) = landmark.size.filter(|s| !SIZES.contains(s)) {
+        out.push(format!(
+            "size {size} is not a number from {} to {}",
+            SIZES.start(),
+            SIZES.end()
+        ));
+    }
+    if !landmark.turn.is_finite() {
+        out.push("a turn that is no number".into());
+    }
+    out.extend(landmark.outline.iter().flat_map(|o| o.problems()));
+    if let Some(light) = &landmark.light {
+        let bright = light.lumens > 0.0 && light.lumens <= LANDMARK_LUMENS;
+        let far = light.reach > 0.0 && light.reach <= LANDMARK_REACH;
+        if !(bright && far && light.high.is_finite()) {
+            out.push(format!(
+                "a light of at most {LANDMARK_LUMENS} lumens that reaches at most {LANDMARK_REACH} metres"
+            ));
+        }
+    }
+    out
+}
+
 /// Only the format an appearance file says it is written in: read before the rest, since a
 /// file of a later format may say what this client cannot read.
 #[derive(Deserialize)]
@@ -5751,6 +5960,14 @@ impl Appearance {
                 );
                 out.extend(abyss.wrack.iter_mut().map(|a| &mut a.model));
             }
+            if let Some(pyramid) = &mut piece.pyramid {
+                let s = &mut pyramid.sounds;
+                out.extend(
+                    [&mut s.gathers, &mut s.rises, &mut s.opens, &mut s.bursts]
+                        .into_iter()
+                        .flatten(),
+                );
+            }
             if let Some(breach) = &mut piece.breach {
                 let s = &mut breach.sounds;
                 out.extend(
@@ -5834,6 +6051,10 @@ impl Appearance {
         }
         out.extend(self.waiting.iter_mut().map(|w| &mut w.picture));
         out.extend(self.dazed.iter_mut().filter_map(|d| d.sound.as_mut()));
+        if let Some(rite) = &mut self.rite {
+            let sounds = [&mut rite.sounds.gathers, &mut rite.sounds.breaks];
+            out.extend(sounds.into_iter().flatten());
+        }
         if let Some(b) = &mut self.banner {
             out.extend(b.art.iter_mut().flat_map(|a| a.files_mut()));
             out.extend(b.end.iter_mut().flat_map(|e| e.files_mut()));
@@ -5847,6 +6068,7 @@ impl Appearance {
             out.extend(areas.pieces.iter_mut().filter_map(|p| p.icon.as_mut()));
             out.extend(areas.ice.as_mut().and_then(|i| i.sound.as_mut()));
             out.extend(areas.pit.as_mut().and_then(|p| p.sound.as_mut()));
+            out.extend(areas.landmarks.values_mut().map(|l| &mut l.model));
         }
         for m in self.materials.values_mut() {
             out.extend(
@@ -5876,6 +6098,9 @@ impl Appearance {
         }
         if let Some(dazed) = &self.dazed {
             out.extend(dazed.problems());
+        }
+        if let Some(rite) = &self.rite {
+            out.extend(rite.problems());
         }
         if let Some(waiting) = &self.waiting {
             out.extend(waiting.problems());
@@ -6767,6 +6992,60 @@ mod tests {
              areas = [\"hook\"]\n\n[board.areas.pit]\nbadge = \"burnt\"",
         );
         assert!(iced.problems().is_empty(), "{:?}", iced.problems());
+    }
+
+    #[test]
+    fn a_picture_board_may_have_a_building_on_it_in_an_area_its_parts_of_the_looks_materials() {
+        let with = |said: &str| {
+            Appearance::parse(&format!(
+                "{}\n[materials.heart]\nshading = \"engine\"\nglow = [0.4, 0.1, 1.2]\n\
+                 [board.areas.landmarks.tower]\n{said}",
+                crate::areas::MADE_UP
+            ))
+            .unwrap()
+        };
+        let parts = assets::model_parts("models/card.glb");
+        let made = |of: &str| -> String {
+            let each = parts.iter().map(|p| format!("{p} = \"{of}\""));
+            format!("parts = {{ {} }}", each.collect::<Vec<_>>().join(", "))
+        };
+        let look = with(&format!(
+            "area = \"hook\"\nat = [1, 3]\nmodel = \"models/card.glb\"\n{}\nturn = 30\n\
+             light = {{ color = [0.6, 0.3, 1.0], lumens = 40, high = 0.03, reach = 0.15 }}",
+            made("heart")
+        ));
+        assert!(look.problems().is_empty(), "{:?}", look.problems());
+        assert!(look.materials["heart"].runs() && look.materials["heart"].alight());
+        let mut look = look;
+        assert!(look.files_mut().iter().any(|f| *f == "models/card.glb"));
+        // In the notch of the L, of a stuff the look does not have, as large as the table, blinding.
+        let wrong = with(&format!(
+            "area = \"hook\"\nat = [3, 3]\nmodel = \"models/card.glb\"\n{}\nsize = 9\n\
+             light = {{ color = [1, 1, 1], lumens = 9000, high = 0.03, reach = 0.15 }}",
+            made("brick")
+        ));
+        let problems = wrong.problems();
+        for want in [
+            "it does not stand in hook",
+            "no material brick",
+            "size 9 is not",
+            "a light of at most",
+        ] {
+            let said = format!("landmark tower: {want}");
+            assert!(
+                problems.iter().any(|p| p.starts_with(&said)),
+                "{want}: {problems:?}"
+            );
+        }
+        let nowhere =
+            with("area = \"shoal\"\nat = [1, 1]\nmodel = \"models/none.glb\"\nparts = {}");
+        assert_eq!(
+            nowhere.problems(),
+            [
+                "landmark tower: no area shoal",
+                "landmark tower: no model models/none.glb"
+            ]
+        );
     }
 
     #[test]
@@ -8666,7 +8945,7 @@ mod tests {
     fn a_figure_may_look_at_the_seat_in_front_and_a_knight_across_the_board() {
         let look = Appearance::parse(&format!(
             "format = {FORMAT}\ngames = [\"g\"]\n\
-             [pieces.figure]\nmodel = \"models/chess/king.glb\"\nstands = \"front\"\n\
+             [pieces.figure]\nmodel = \"models/card.glb\"\nstands = \"front\"\n\
              [pieces.knight]\nmodel = \"models/chess/knight.glb\"\nstands = \"forward\"\n"
         ))
         .unwrap();
@@ -8721,7 +9000,7 @@ mod tests {
                 "games = [\"g\"]\n[environment]\n{environment}\n\
                  [pieces.ring]\nmodel = \"models/chess/rook.glb\"\n\
                  [pieces.ring-red]\nmodel = \"models/chess/rook.glb\"\n\
-                 [pieces.guest]\nmodel = \"models/chess/king.glb\"\n"
+                 [pieces.guest]\nmodel = \"models/card.glb\"\n"
             ))
             .unwrap()
         };
@@ -8985,6 +9264,43 @@ mod tests {
     }
 
     #[test]
+    fn a_piece_may_awaken_within_a_pyramid_of_light() {
+        let with = |rest: &str| {
+            Appearance::parse(&format!(
+                "games = [\"g\"]\n[pieces.beast]\nmodel = \"models/chess/rook.glb\"\n{rest}"
+            ))
+            .unwrap()
+        };
+        let mut whole = with(
+            "rises = [\"call\"]\npyramid = { eye = [0.01, 0.03, 0.02], stone = [0.2, 1.0, 0.4], \
+             gaze = [0.6, 1.0, 0.5], sounds = { gathers = \"sounds/cheer.ogg\", \
+             rises = \"sounds/thump.ogg\", opens = \"sounds/cheer.ogg\", bursts = \"sounds/thump.ogg\" } }",
+        );
+        assert!(whole.problems().is_empty(), "{:?}", whole.problems());
+        assert_eq!(whole.pieces["beast"].eyes(), [Vec3::new(0.01, 0.03, 0.02)]);
+        let files = whole.files_mut();
+        assert_eq!(files.iter().filter(|f| f.starts_with("sounds/")).count(), 4);
+        // All of it may be left out.
+        let plain = with("rises = [\"call\"]\npyramid = {}");
+        assert!(plain.problems().is_empty(), "{:?}", plain.problems());
+        assert_eq!(
+            with(
+                "abyss = {}\npyramid = { eye = [0.0, 3.0, 0.0], gaze = [2.0, 0.0, 0.0], \
+                 sounds = { opens = \"sounds/none.ogg\" } }"
+            )
+            .problems(),
+            [
+                "piece beast: an abyss, but no action it rises by",
+                "piece beast: an abyss, and another scene: it awakens in one of them",
+                "piece beast: a pyramid, but no action it rises by",
+                "piece beast: pyramid: its eyes are not on the model",
+                "piece beast: pyramid: gaze is three numbers from 0 to 1",
+                "piece beast: pyramid: no sound sounds/none.ogg",
+            ]
+        );
+    }
+
+    #[test]
     fn a_small_piece_may_spring_up_and_one_sent_may_have_stars_round_its_head() {
         let with = |rest: &str| {
             Appearance::parse(&format!(
@@ -9020,6 +9336,33 @@ mod tests {
                 "dazed: no sound sounds/none.ogg",
                 "piece imp: spring: dust is three numbers from 0 to 1",
                 "sounds: no file sounds/none.ogg",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_rite_may_be_shown_over_the_whole_map() {
+        let with = |rite: &str| {
+            Appearance::parse(&format!(
+                "games = [\"g\"]\n[rite]\n{rite}\n[pieces.imp]\nmodel = \"models/chess/rook.glb\"\n"
+            ))
+            .unwrap()
+        };
+        let plain = with("");
+        assert!(plain.problems().is_empty(), "{:?}", plain.problems());
+        assert_eq!(plain.rite, Some(RiteLook::default()));
+        let mut whole = with(
+            "light = [1.0, 0.8, 0.6]\nsounds = { gathers = \"sounds/cheer.ogg\", breaks = \"sounds/thump.ogg\" }",
+        );
+        assert!(whole.problems().is_empty(), "{:?}", whole.problems());
+        let files = whole.files_mut();
+        assert_eq!(files.iter().filter(|f| f.starts_with("sounds/")).count(), 2);
+        let wrong = with("light = [1.0, 0.8, 6.0]\nsounds = { breaks = \"sounds/none.ogg\" }");
+        assert_eq!(
+            wrong.problems(),
+            [
+                "rite: light is three numbers from 0 to 1",
+                "rite: no sound sounds/none.ogg",
             ]
         );
     }

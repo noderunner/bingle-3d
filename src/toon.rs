@@ -16,8 +16,9 @@
 //! **Every material drawn by a shader of ours is kept here**: one that burns (`shading =
 //! "flame"`, `flame.rs`) is registered by the same `Toons::add`, has a twin of its own kind
 //! (a `FlameMaterial`), and is pointed at by the same system; and so is one whose water moves
-//! near its shore (`waves`, `waves.rs`: a `WavesMaterial`), and one that is a window on outer
-//! space (`space`, `space.rs`: a `SpaceMaterial`).
+//! near its shore (`waves`, `waves.rs`: a `WavesMaterial`), one that is a window on outer
+//! space (`space`, `space.rs`: a `SpaceMaterial`), and one that is an engine at work (`shading =
+//! "engine"`, `engine.rs`: an `EngineMaterial`).
 
 use std::collections::HashMap;
 
@@ -34,6 +35,7 @@ use bevy::render::sync_world::MainEntity;
 use bevy::render::{Extract, ExtractSchedule, RenderApp};
 use bevy::shader::ShaderRef;
 
+use crate::engine::EngineMaterial;
 use crate::flame::FlameMaterial;
 use crate::look::MaterialSpec;
 use crate::space::{Space, SpaceMaterial};
@@ -126,6 +128,7 @@ impl Plugin for ToonSystems {
         app.init_resource::<Toons>()
             .init_asset::<ToonMaterial>()
             .init_asset::<FlameMaterial>()
+            .init_asset::<EngineMaterial>()
             .init_asset::<WavesMaterial>()
             .init_asset::<SpaceMaterial>()
             .add_systems(PostUpdate, make_toons.after(AssetEventSystems));
@@ -144,13 +147,14 @@ struct Twin {
     made: Option<UntypedHandle>,
 }
 
-/// How a registered material is drawn: toon, in its bands, as a flame, with water that moves
+/// How a registered material is drawn: toon, in its bands, as a flame, as an engine, with water that moves
 /// where its field says, or as a window on outer space.
 #[derive(Debug, Clone, PartialEq)]
 enum Kind {
     Toon(Toon),
     /// Inked as a piece's is, or (`true`) burning as a place's fire does: light, seen through.
     Flame(bool),
+    Engine,
     Waves(Handle<Image>),
     Space(Box<Space>),
 }
@@ -197,6 +201,7 @@ impl Toons {
         let kind = match spec.toon() {
             Some(toon) => Kind::Toon(toon),
             None if spec.burns() => Kind::Flame(false),
+            None if spec.runs() => Kind::Engine,
             None => match (&spec.space, &spec.waves) {
                 (Some(space), _) => Kind::Space(Box::new(Space::of(space))),
                 (None, Some(file)) => Kind::Waves(crate::textures::load(server, file)),
@@ -222,6 +227,14 @@ impl Toons {
     #[cfg(test)]
     pub fn twin(&self, of: AssetId<StandardMaterial>) -> Option<Handle<ToonMaterial>> {
         self.of.get(&of)?.made.clone()?.try_typed().ok()
+    }
+
+    /// Whether a material is drawn as an engine at work (`engine.rs`).
+    #[cfg(test)]
+    pub fn runs(&self, of: AssetId<StandardMaterial>) -> bool {
+        self.of
+            .get(&of)
+            .is_some_and(|twin| matches!(twin.kind, Kind::Engine))
     }
 
     /// The twin with moving water a material is drawn in, once it has been made.
@@ -257,7 +270,10 @@ fn make_toons(
     mut events: MessageReader<AssetEvent<StandardMaterial>>,
     materials: Res<Assets<StandardMaterial>>,
     mut twins: ResMut<Assets<ToonMaterial>>,
-    mut flames: ResMut<Assets<FlameMaterial>>,
+    (mut flames, mut engines): (
+        ResMut<Assets<FlameMaterial>>,
+        ResMut<Assets<EngineMaterial>>,
+    ),
     mut waters: ResMut<Assets<WavesMaterial>>,
     mut spaces: ResMut<Assets<SpaceMaterial>>,
 ) {
@@ -317,6 +333,21 @@ fn make_toons(
                     }
                     None => {
                         twin.made = Some(flames.add(flame).untyped());
+                        toons.set_changed();
+                    }
+                }
+            }
+            (Kind::Engine, made) => {
+                let engine = EngineMaterial::of(base);
+                match made {
+                    Some(handle) => {
+                        if let Some(mut m) = engines.get_mut(handle.id().typed::<EngineMaterial>())
+                        {
+                            *m = engine;
+                        }
+                    }
+                    None => {
+                        twin.made = Some(engines.add(engine).untyped());
                         toons.set_changed();
                     }
                 }

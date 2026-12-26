@@ -66,6 +66,7 @@ use crate::environment::{BoardStand, Stand};
 use crate::grasp::{Graspable, Released};
 use crate::hand::{BoardEdge, Carry, HandPlugin, Hands, Held, LIFT, PointerOnBoard, Rest, Route};
 use crate::highlight::{Lit, Outline, Tone};
+use crate::landmarks;
 use crate::look::{self, MaterialSpec, seat_paint};
 use crate::map_zoom::{self, MapZoom};
 use crate::net::WatchStatus;
@@ -905,6 +906,11 @@ pub(crate) struct PieceAt {
 }
 
 impl PieceAt {
+    /// Whether it keeps what is built where it stands: it is on that, not among the crowd.
+    pub(crate) fn is_on_badge(&self) -> bool {
+        self.on_badge
+    }
+
     /// One standing alone, for a test of what else is on such an entity.
     #[cfg(test)]
     pub(crate) fn for_test(cell: &str, piece: &str, color: &str) -> Self {
@@ -1139,7 +1145,7 @@ struct PartKit {
     own: Option<PartMaterial>,
     seats: HashMap<String, PartMaterial>,
     /// Its own material is a flame (`flame.rs`): it moves, so no line is drawn round it.
-    burns: bool,
+    alight: bool,
 }
 
 /// What a part is made of, and the same see-through.
@@ -2540,13 +2546,13 @@ impl Tools<'_> {
             self.rigs
                 .register(self.server, &look.model, &kit.mesh, &parts, &look.clips);
             // With a line round it, if its look asks for one: round every part but one that
-            // burns, which moves as its mesh does not.
+            // is light, which moves as its mesh does not.
             if let Some(line) = &look.outline {
                 let all: Vec<Handle<Mesh>> = std::iter::once(kit.mesh.clone())
                     .chain(
                         kit.parts
                             .iter()
-                            .filter(|p| !p.burns)
+                            .filter(|p| !p.alight)
                             .map(|p| p.mesh.clone()),
                     )
                     .chain(kit.sides.as_ref().map(|s| s.under.clone()))
@@ -2615,7 +2621,7 @@ impl Tools<'_> {
                 .get(part)
                 .and_then(|name| self.look?.materials.get(name))
                 .cloned();
-            let burns = own.as_ref().is_some_and(MaterialSpec::burns);
+            let alight = own.as_ref().is_some_and(MaterialSpec::alight);
             let own = own.map(|spec| self.part_material(&spec));
             let theirs: Vec<(String, MaterialSpec)> = self
                 .look
@@ -2639,7 +2645,7 @@ impl Tools<'_> {
                     .into_iter()
                     .map(|(word, spec)| (word, self.part_material(&spec)))
                     .collect(),
-                burns,
+                alight,
             });
         }
         out
@@ -4945,6 +4951,47 @@ fn raise_areas(
     }
 }
 
+/// What stands on the map and is no piece (`landmarks.rs`), each on the ground of its area, `base` being
+/// where the picture lies. None in an area the game has no position for.
+fn build_landmarks(
+    commands: &mut Commands,
+    tools: &mut Tools,
+    root: Entity,
+    areas: &AreasLook,
+    layout: &Layout,
+    base: f32,
+) {
+    let canvas = Canvas::of(areas);
+    let there = |cell: &str| layout.centres.contains_key(cell);
+    for (name, look) in areas.landmarks.iter().filter(|(_, l)| there(&l.area)) {
+        let parts = assets::model_parts(&look.model)
+            .iter()
+            .map(|part| {
+                let spec = (look.parts.get(part))
+                    .and_then(|name| tools.look?.materials.get(name))
+                    .cloned()
+                    .unwrap_or_default();
+                landmarks::Part {
+                    material: tools.material(&spec),
+                    alight: spec.alight(),
+                    engine: spec.runs(),
+                }
+            })
+            .collect();
+        let at = canvas.at(look.at);
+        let high = base + areas.height(&look.area) + PICTURE_LIFT;
+        let stands = landmarks::Stands {
+            cell: look.area.clone(),
+            foot: Vec3::new(at.x, high, at.y),
+            scale: look.size.unwrap_or(1.0),
+        };
+        let lined = landmarks::spawn(commands, tools.server, (name, look), stands, parts, root);
+        if let Some(line) = &look.outline {
+            tools.outlines.register(&lined, line);
+        }
+    }
+}
+
 /// A wormhole for each two areas the look says touch though they lie apart (`wormholes.rs`), its mouths
 /// over all that is printed on them, `base` being where the picture lies. None to one the game has no
 /// position for.
@@ -5427,6 +5474,7 @@ fn build_board(
             join_areas(commands, tools, root, areas, layout, BOARD_HEIGHT - sunk);
             // Those that stand higher, each a block cut out of the picture (`relief.rs`).
             raise_areas(commands, tools, root, areas, layout, BOARD_HEIGHT - sunk);
+            build_landmarks(commands, tools, root, areas, layout, BOARD_HEIGHT - sunk);
             // Each position's area a click lands on anywhere inside its outline, and nowhere
             // else: unseen over the picture, or a thin plate of its own where the look says. A
             // polygon each, so each is lit along its own outline (`highlight.rs`), all of an
@@ -14986,6 +15034,65 @@ wood = "contrast"
             }
         }
 
+        /// What the look stands on the map stands on the ground of its area, as high as that is, whole and
+        /// out of a click's way, and lights what is near; one in an area the game does not have is not there.
+        #[test]
+        fn a_building_of_the_looks_stands_on_the_map_where_its_area_is() {
+            use crate::landmarks::Landmark;
+            let mut map = app();
+            let parts = "parts = { face = \"slate\", back = \"slate\", edge = \"heart\" }";
+            let building = |name: &str, area: &str, at: &str| {
+                format!(
+                    "[board.areas.landmarks.{name}]\narea = \"{area}\"\nat = {at}\n\
+                     model = \"models/card.glb\"\n{parts}\nsize = 1.5\nturn = 90\n\
+                     light = {{ color = [0.6, 0.3, 1.0], lumens = 40, high = 0.03, reach = 0.15 }}\n\n"
+                )
+            };
+            let look = Appearance::parse(&areas::MADE_UP.replace(
+                "[board.areas.at.hook]",
+                &format!(
+                    "[board.areas.relief]\nsides = \"slate\"\nheights = {{ hook = 0.01 }}\n\n\
+                     {}{}[materials.heart]\nshading = \"engine\"\n\n[board.areas.at.hook]",
+                    building("tower", "hook", "[1, 3]"),
+                    building("mill", "nowhere", "[1, 7]"),
+                ),
+            ))
+            .unwrap();
+            assert!(look.problems().is_empty(), "{:?}", look.problems());
+            map.insert_resource(Appearances(vec![look]));
+            let table = map_table(&["hook", "isles"], &[]);
+            map.world_mut().resource_mut::<WatchStatus>().table = Some(table);
+            map.update();
+            map.update();
+            let world = map.world_mut();
+            let mut q = world.query::<(Entity, &Landmark, &Transform, &Children, &Pickable)>();
+            let found: Vec<_> = q.iter(world).collect();
+            let [(whole, of, at, under, pick)] = found[..] else {
+                panic!("one, of the area the game has: {}", found.len())
+            };
+            assert_eq!((of.cell.as_str(), pick), ("hook", &Pickable::IGNORE));
+            // A picture 8 units and 0.8 m wide, its middle the board's; the hook stands 10 mm over it.
+            let want = Vec3::new(-0.3, BOARD_HEIGHT + 0.01 + PICTURE_LIFT, -0.1);
+            assert!(at.translation.distance(want) < 1e-5, "{}", at.translation);
+            assert!((at.scale - 1.5).abs().max_element() < 1e-6);
+            // Its two other parts, and its light; what of it is light itself throws no shadow.
+            let under: Vec<Entity> = under.iter().collect();
+            assert_eq!(under.len(), 3);
+            assert!(world.get::<NotShadowCaster>(whole).is_none());
+            let lights = under
+                .iter()
+                .filter(|e| world.get::<PointLight>(**e).is_some());
+            assert_eq!(lights.count(), 1);
+            let bright = under
+                .iter()
+                .filter(|e| world.get::<NotShadowCaster>(**e).is_some());
+            assert_eq!(bright.count(), 1);
+            let glows = world
+                .get::<MeshMaterial3d<StandardMaterial>>(under[1])
+                .unwrap();
+            assert!(world.resource::<Toons>().runs(glows.0.id()));
+        }
+
         /// An area the view marks burnt away has a pit in each of its polygons: open and cooled
         /// on the board as it is built, opening from its middle once a move burns it, heard then,
         /// lighting what is near; and closed again, its sheet gone, where the mark is taken back.
@@ -18559,6 +18666,7 @@ piece = "tower"
                     crate::travel::TravelPlugin,
                     crate::daze::DazeSystems,
                     crate::verdict::VerdictPlugin,
+                    crate::rite::RiteSystems,
                 ))
                 .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
                     Duration::from_millis(50),
@@ -18580,6 +18688,8 @@ clips = { stands = "idle", dives = "spin", surfaces = "arrive" }
 breach = { sounds = { rumbles = "sounds/groan.ogg", stirs = "sounds/rise.ogg", bursts = "sounds/thump.ogg", closes = "sounds/tick.ogg" } }
 [dazed]
 sound = "sounds/cheer.ogg"
+[rite]
+sounds = { gathers = "sounds/roll.ogg", breaks = "sounds/thump.ogg" }
 [sounds]
 passes = "sounds/key.ogg"
 fails = "sounds/taken.ogg"
@@ -18769,6 +18879,65 @@ fails = "sounds/taken.ogg"
             assert!(off.xz().length() < 1e-5 && off.y > 0.005, "{off}");
             heard_until(&mut app, &mut secs, 2.0 + crate::daze::LENGTH);
             assert_eq!(how_many::<crate::daze::Dazed>(&mut app), 0);
+        }
+
+        #[test]
+        fn a_rite_is_shown_over_the_map_once_and_the_next_move_cuts_it_short() {
+            use crate::rite::{HOLDS, LENGTH, Rite};
+            let cells: &[(&str, &[(&str, &str)])] = &[
+                ("a1", &[("keeper", "white")]),
+                ("c3", &[("keeper", "white")]),
+            ];
+            let rites = |app: &mut App| how_many::<Rite>(app);
+            let begun = || {
+                let mut app = with_beasts_and_imps(cells);
+                // A map, as a picture with areas is.
+                let mut q = app
+                    .world_mut()
+                    .query_filtered::<Entity, With<super::BoardRoot>>();
+                let root = q.single(app.world()).unwrap();
+                app.world_mut().entity_mut(root).insert(map_zoom::Zooms {
+                    map: Rect::from_center_half_size(Vec2::ZERO, Vec2::splat(0.1)),
+                    ground: 0.0,
+                    sunk: 0.0,
+                    raised: default(),
+                });
+                app.update();
+                assert_eq!(rites(&mut app), 0);
+                let view =
+                    serde_json::json!({"rite": {"color": "white", "at": ["a1", "c3"], "signs": 1}});
+                shows(&mut app, cells, view, default());
+                app
+            };
+            let mut app = begun();
+            let mut secs = 0.0;
+            let mut heard = heard_until(&mut app, &mut secs, 0.5);
+            assert_eq!(rites(&mut app), 1);
+            assert_eq!(heard, ["sounds/roll.ogg"]);
+            heard.extend(heard_until(&mut app, &mut secs, HOLDS));
+            assert_eq!(heard, ["sounds/roll.ogg", "sounds/thump.ogg"]);
+            // Told once, however long the table shows that selection.
+            heard_until(&mut app, &mut secs, LENGTH + 0.3);
+            assert_eq!(rites(&mut app), 0);
+            assert!(heard_until(&mut app, &mut secs, LENGTH + 2.0).is_empty());
+            assert_eq!(rites(&mut app), 0);
+
+            let mut app = begun();
+            let mut secs = 0.0;
+            heard_until(&mut app, &mut secs, 1.0);
+            assert!(rites(&mut app) == 1);
+            let mut watch = app.world_mut().resource_mut::<WatchStatus>();
+            watch.table.as_mut().unwrap().apply(&Event::Move {
+                by: None,
+                impulse: 0,
+                made_for: false,
+                played: default(),
+                seq: 3,
+                state: stacks(3, cells),
+            });
+            let heard = heard_until(&mut app, &mut secs, 1.0 + crate::sea::CUT + 0.2);
+            assert_eq!(rites(&mut app), 0);
+            assert!(heard.is_empty(), "it never breaks: {heard:?}");
         }
 
         #[test]

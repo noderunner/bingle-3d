@@ -30,6 +30,7 @@ use crate::battle::{self, Follow};
 use crate::clearing::Clearing;
 use crate::net::WatchStatus;
 use crate::play::Turn;
+use crate::rite::Rite;
 use crate::sea::Rising;
 
 pub struct MomentPlugin;
@@ -57,7 +58,7 @@ pub const FRESH: f64 = 0.12;
 /// What the table is showing, if it is something to be waited for.
 #[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Moment {
-    /// Something plays on the table: a battle's parts, its dice, a piece awakening.
+    /// Something plays on the table: a battle's parts, its dice, a piece awakening, a rite.
     pub plays: bool,
     /// A move was shown this instant.
     pub fresh: bool,
@@ -140,8 +141,8 @@ fn look(
     watching: Res<WatchStatus>,
     appearances: Option<Res<Appearances>>,
     followed: Option<Res<Follow>>,
-    (scenes, awakening, clearings): (Query<&Rising>, Option<Res<Awakening>>, Query<&Clearing>),
-    time: Res<Time>,
+    (scenes, rites, clearings): (Query<&Rising>, Query<&Rite>, Query<&Clearing>),
+    (awakening, time): (Option<Res<Awakening>>, Res<Time>),
     mut shown: Local<(Option<u64>, f64)>,
     mut moment: ResMut<Moment>,
 ) {
@@ -171,7 +172,10 @@ fn look(
         .and_then(|(look, followed)| followed.fight(look, now));
     let building = watching.turn.as_ref().and_then(Turn::preview).is_some();
     let staged = awakening.is_some_and(|a| a.stage().is_some());
-    let scene = staged || !clearings.is_empty() || scenes.iter().any(Rising::sleeps);
+    let scene = staged
+        || !clearings.is_empty()
+        || scenes.iter().any(Rising::sleeps)
+        || rites.iter().any(Rite::plays);
     moment.set_if_neq(Moment {
         staged: table.staged().is_some(),
         ..of(now - shown.1, fight, scene, building)

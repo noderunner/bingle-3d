@@ -128,7 +128,8 @@ pub struct MaterialSpec {
     /// no shine: `toon.rs`), or `unlit`, exactly its color whatever the light (and so as if
     /// pasted on, since no shadow falls on it either), or `flame`, a flame that burns: its
     /// `tint` the dark body of it and its `glow` the light licking up it, on a mesh made to be
-    /// one (`flame.rs`).
+    /// one (`flame.rs`), or (format 91) `engine`, a machine's heart at work: its `glow` the light in
+    /// it and its `tint` the metal and the glass round that, on a mesh made to be one (`engine.rs`).
     pub shading: Option<Shading>,
     /// A toon material's bands of light (`toon::BANDS_LEAST` to `BANDS_MOST`; `BANDS` when it
     /// does not say), and how much of the sun's light the darkest has (0 to 1; `SHADE`).
@@ -151,6 +152,7 @@ pub enum Shading {
     Toon,
     Unlit,
     Flame,
+    Engine,
 }
 
 impl MaterialSpec {
@@ -225,6 +227,16 @@ impl MaterialSpec {
     /// Whether it is a flame that burns (`flame.rs`).
     pub fn burns(&self) -> bool {
         self.shading == Some(Shading::Flame)
+    }
+
+    /// Whether it is an engine at work (`engine.rs`).
+    pub fn runs(&self) -> bool {
+        self.shading == Some(Shading::Engine)
+    }
+
+    /// Whether it is light itself, and moves as its mesh does not: no line is drawn round it.
+    pub fn alight(&self) -> bool {
+        self.burns() || self.runs()
     }
 
     /// The same, with `board` for a wood replaced by the board's wood, and `contrast` by the

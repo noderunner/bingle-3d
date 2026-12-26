@@ -1,6 +1,6 @@
 //! A piece that rises out of a sea, under a storm (or awakens in a blizzard, out of the ice, out of
-//! the dark, out of a mire, in a masque or out of an abyss, which `blizzard.rs`, `icebound.rs`,
-//! `umbra.rs`, `mire.rs`, `masque.rs` and `abyss.rs` draw and this module tells the time of:
+//! the dark, out of a mire, in a masque, out of an abyss or within a pyramid, which `blizzard.rs`,
+//! `icebound.rs`, `umbra.rs`, `mire.rs`, `masque.rs`, `abyss.rs` and `pyramid.rs` draw and this module tells the time of:
 //! [`Element`]), for a piece whose look says `sea` (format 58),
 //! in place of the portal the others its look says it `rises` by come out of (`portal.rs`):
 //! a storm gathers over the area it is called up in, the room darkens and rain falls there; the area
@@ -55,7 +55,8 @@ use bevy::shader::ShaderRef;
 
 use crate::air::{AirMaterial, Airs};
 use crate::appearance::{
-    AbyssLook, BlizzardLook, BreachLook, IceboundLook, MasqueLook, MireLook, SeaLook, UmbraLook,
+    AbyssLook, BlizzardLook, BreachLook, IceboundLook, MasqueLook, MireLook, PyramidLook, SeaLook,
+    UmbraLook,
 };
 use crate::awakening::{Awakening, Staged};
 use crate::board::BoardFloor;
@@ -66,9 +67,10 @@ use crate::map_zoom::View;
 use crate::net::{MovePace, Paced, WatchStatus};
 use crate::pace::Pace;
 use crate::plot::{Plot, Plots};
+use crate::rite::Rite;
 use crate::scene::Weather;
 use crate::sounds::{Hush, Own};
-use crate::{abyss, blizzard, breach, icebound, masque, mire, umbra};
+use crate::{abyss, blizzard, breach, icebound, masque, mire, pyramid, umbra};
 
 /// Where the shaders are loaded from: compiled in, as every file the scene uses is.
 const SEA_SHADER: &str = "shaders/sea.wesl";
@@ -253,7 +255,7 @@ fn strikes(secs: f32) -> Option<(usize, f32)> {
 
 /// What a piece awakens in, as its look says: a sea under a storm (this module's), a blizzard
 /// (`blizzard.rs`), a glacier it breaks out of (`icebound.rs`), the dark (`umbra.rs`), a mire
-/// (`mire.rs`), a masque (`masque.rs`) or an abyss (`abyss.rs`); or, of a piece that was there before,
+/// (`mire.rs`), a masque (`masque.rs`), an abyss (`abyss.rs`) or a pyramid of light (`pyramid.rs`); or, of a piece that was there before,
 /// the ground it breaks up through where it goes (`breach.rs`), which `Element::of` gives none.
 #[derive(Debug, Clone)]
 pub enum Element {
@@ -264,6 +266,7 @@ pub enum Element {
     Mire(MireLook),
     Masque(MasqueLook),
     Abyss(AbyssLook),
+    Pyramid(PyramidLook),
     Breach(BreachLook, breach::Act),
 }
 
@@ -278,6 +281,7 @@ impl Element {
             Element::Mire(_) => (mire::RISE_AT, mire::RISE),
             Element::Masque(_) => (masque::RISE_AT, masque::RISE),
             Element::Abyss(_) => (abyss::RISE_AT, abyss::RISE),
+            Element::Pyramid(_) => (pyramid::RISE_AT, pyramid::RISE),
             Element::Breach(_, act) => (act.times().bursts, act.times().raise),
         }
     }
@@ -293,6 +297,7 @@ impl Element {
             Element::Mire(_) => (mire::DRAINS, mire::HOLDS, mire::LENGTH),
             Element::Masque(_) => (masque::CLOSES, masque::HOLDS, masque::LENGTH),
             Element::Abyss(_) => (abyss::CLOSES, abyss::HOLDS, abyss::LENGTH),
+            Element::Pyramid(_) => (pyramid::CLOSES, pyramid::HOLDS, pyramid::LENGTH),
             Element::Breach(_, act) => {
                 let when = act.times();
                 (when.mends, when.holds, when.length)
@@ -311,6 +316,7 @@ impl Element {
             Element::Mire(_) => mire::PLAYS,
             Element::Masque(_) => masque::PLAYS,
             Element::Abyss(_) => abyss::PLAYS,
+            Element::Pyramid(_) => pyramid::PLAYS,
             Element::Breach(_, act) => act.times().plays,
         };
         (plays, self.passes().2)
@@ -377,6 +383,15 @@ impl Element {
                     (abyss::CLOSES, s.closes.as_ref()),
                 ]
             }
+            Element::Pyramid(look) => {
+                let s = &look.sounds;
+                vec![
+                    (0.0, s.gathers.as_ref()),
+                    (pyramid::RISE_AT, s.rises.as_ref()),
+                    (pyramid::OPENS, s.opens.as_ref()),
+                    (pyramid::WAKES, s.bursts.as_ref()),
+                ]
+            }
             Element::Breach(look, act) => {
                 let (s, when) = (&look.sounds, act.times());
                 match act {
@@ -437,6 +452,7 @@ impl Element {
             .or_else(|| look.mire.clone().map(Element::Mire))
             .or_else(|| look.masque.clone().map(Element::Masque))
             .or_else(|| look.abyss.clone().map(Element::Abyss))
+            .or_else(|| look.pyramid.clone().map(Element::Pyramid))
     }
 }
 
@@ -528,6 +544,8 @@ impl Rising {
             Element::Mire(_) => (0.55, 2.35, 3.2, 0.06, 0.21),
             Element::Masque(_) => (0.62, 2.6, 3.4, 0.06, 0.19),
             Element::Abyss(_) => (0.24, 2.8, 4.0, 0.06, 0.50),
+            // From farther off, for all of it is higher than the piece.
+            Element::Pyramid(_) => (0.80, 3.3, 5.0, 0.06, 0.24),
             // From farther off for small ones, of which several may come at once.
             Element::Breach(_, breach::Act::Springs) => (0.55, 5.6, 9.5, 0.10, 0.42),
             Element::Breach(..) => (0.52, 2.9, 5.2, 0.06, 0.40),
@@ -1267,6 +1285,7 @@ fn pass(
     watch: Res<WatchStatus>,
     (pace, paced): (Option<Res<MovePace>>, Option<ResMut<Paced>>),
     (weather, awakening): (Option<ResMut<Weather>>, Option<Res<Awakening>>),
+    rites: Query<&Rite>,
     mut storms: Query<(Entity, &mut Rising, Option<&Cell>, Option<&breach::Struck>)>,
     (mut sounds, mut hushed): (MessageWriter<Own>, MessageWriter<Hush>),
 ) {
@@ -1323,6 +1342,7 @@ fn pass(
             Element::Masque(_) => Some(masque::Play::at(rising.secs, rising.cut).dark),
             // Dimmed: what is in the well is a light of its own.
             Element::Abyss(_) => Some(0.65 * abyss::Fall::at(rising.secs, rising.cut).dark),
+            Element::Pyramid(_) => Some(0.9 * pyramid::Vigil::at(rising.secs, rising.cut).dark),
             Element::Breach(..) => Some(0.0),
         };
         if let Some(dark) = dark {
@@ -1342,6 +1362,11 @@ fn pass(
     }
     if let Some(awakening) = awakening {
         (now.dimmed, now.paint) = awakening.light();
+    }
+    for (down, paint) in rites.iter().map(Rite::light) {
+        if down > now.dimmed {
+            (now.dimmed, now.paint) = (down, paint);
+        }
     }
     if let Some(mut weather) = weather {
         weather.set_if_neq(now);

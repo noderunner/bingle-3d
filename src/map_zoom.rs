@@ -33,7 +33,8 @@
 //!
 //! Where the map goes on past its window it runs out into a mist (`map_zoom/veil.rs`).
 //!
-//! **The map is seen whole while a piece awakens or breaks through the ground** (`sea::Rising`), unless the
+//! **The map is seen whole while a rite is shown over it (`rite::Rite`), and while a piece awakens or breaks
+//! through the ground** (`sea::Rising`), unless the
 //! player has a stage set for what awakens (`awakening.rs`), which has the map drawn larger where it does. The
 //! map keeps still meanwhile, since such a scene is made in the world's metres, as large as the map was when it
 //! began (`sea::Rising::on`). The player's view of it comes back after. And where the camera
@@ -68,6 +69,8 @@ use crate::board::{BadgeAt, BoardRoot, PieceAt};
 use crate::camera::{OrbitCamera, Orbited, PIXELS_PER_LINE, PointerOverUi};
 use crate::free_camera::FreeCamera;
 use crate::hand::Held;
+use crate::landmarks::Landmark;
+use crate::rite::Rite;
 use crate::sea::Rising;
 use crate::travel::Traveller;
 
@@ -476,7 +479,7 @@ fn settle(
     time: Res<Time>,
     mut roots: Query<(&BoardRoot, &Zooms, &mut Transform, &Children), Without<Beside>>,
     mut besides: Query<&mut Transform, With<Beside>>,
-    (scenes, awakening): (Query<&Rising>, Option<Res<Awakening>>),
+    (scenes, rites, awakening): (Query<&Rising>, Query<&Rite>, Option<Res<Awakening>>),
     mut room: Local<String>,
 ) {
     let zoom = zoom.bypass_change_detection();
@@ -491,7 +494,8 @@ fn settle(
     }
     zoom.map = Some(map.clone());
     let staged = awakening.and_then(|a| a.view());
-    let scene = staged.is_some() || scenes.iter().any(Rising::plays);
+    let scene =
+        staged.is_some() || scenes.iter().any(Rising::plays) || rites.iter().any(Rite::plays);
     if (scene, staged) != (zoom.scene, zoom.staged) {
         // One that is not staged has begun already.
         let begun = scene && staged.is_none() && zoom.staged.is_none();
@@ -749,6 +753,7 @@ type StandsAt = (
     Option<&'static PieceAt>,
     Option<&'static BadgeAt>,
     Option<&'static Rising>,
+    Option<&'static Landmark>,
     Option<&'static Traveller>,
     Has<Held>,
 );
@@ -787,7 +792,7 @@ fn fit(
     // Of each figure: where its foot is, how high the ground is taken to be there, and how large it is drawn.
     let mut stand: HashMap<Entity, (Vec3, f32, f32)> = HashMap::new();
     for child in children {
-        let Ok((at, was, None, size, (piece, badge, scene, carried, held), (false, _))) =
+        let Ok((at, was, None, size, (piece, badge, scene, landmark, carried, held), (false, _))) =
             all.get(*child)
         else {
             continue;
@@ -796,7 +801,8 @@ fn fit(
         let position = piece
             .map(|p| &p.cell)
             .or(badge.map(|b| &b.cell))
-            .or(scene.map(|s| &s.cell));
+            .or(scene.map(|s| &s.cell))
+            .or(landmark.map(|l| &l.cell));
         let to = match (carried, position) {
             _ if held => 0.0,
             (Some(way), _) => {

@@ -31,6 +31,8 @@ pub enum Scene {
     Leaves,
     /// Stars round its head: another's power sent it there.
     Dazed,
+    /// The rite its seat performs, from every position its color stands at that a badge is on.
+    Rite,
     /// A die thrown for something where it stands, which does it or does not.
     Dice(bool),
 }
@@ -102,6 +104,9 @@ pub fn of(
     }
     if look.dazed.is_some() {
         out.push(("Dazed".into(), Scene::Dazed));
+    }
+    if look.rite.is_some() {
+        out.push(("Its seat's rite".into(), Scene::Rite));
     }
     if look.battle.is_some() {
         out.push(("A die that does it".into(), Scene::Dice(true)));
@@ -223,6 +228,23 @@ pub fn play(position: &Position, actor: &Actor, scene: &Scene) -> Vec<Beat> {
             }]);
             vec![tell(with_view(position, "dazed", mark), placed("")), real()]
         }
+        Scene::Rite => {
+            let color = &actor.piece.color;
+            let stands = |at: &str| {
+                let there = position.cells.get(at).into_iter().flatten();
+                there.clone().any(|p| p.color == *color)
+            };
+            let mut at: Vec<String> = position.badges().into_keys().collect();
+            at.retain(|at| stands(at));
+            if at.is_empty() {
+                at.push(actor.at.clone());
+            }
+            let rite = json!({ "color": color, "at": at, "signs": 2 });
+            vec![
+                tell(with_view(position, "rite", rite), Played::default()),
+                real(),
+            ]
+        }
         Scene::Dice(passes) => {
             let thrown = json!([{
                 "at": [actor.at], "color": actor.piece.color, "passes": passes,
@@ -286,7 +308,7 @@ mod tests {
     #[test]
     fn a_scene_is_of_what_the_look_gives_the_piece() {
         let look: Appearance = toml::from_str(
-            "games = [\"g\"]\n[dazed]\n[badges.bridge]\npiece = \"span\"\n\
+            "games = [\"g\"]\n[dazed]\n[rite]\n[badges.bridge]\npiece = \"span\"\n\
              [pieces.worm]\nmodel = \"pawn\"\nrises = [\"call-up\"]\n\
              clips = { stands = \"idle\", gnash = \"bite\" }\n[pieces.worm.breach]\n\
              [pieces.span]\nmodel = \"pawn\"\n",
@@ -311,6 +333,7 @@ mod tests {
                 "Breaks up: a piece swallowed",
                 "Gnash",
                 "Dazed",
+                "Its seat's rite",
             ]
         );
         assert!(!labels(Some(&look), false).contains(&"Breaks up: a piece swallowed".to_string()));

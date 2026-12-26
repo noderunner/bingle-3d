@@ -24,6 +24,7 @@ use bevy::prelude::*;
 
 use crate::areas;
 use crate::board::{BadgeAt, Leaving, PieceAt};
+use crate::landmarks::Landmark;
 use crate::map_zoom::{GoesWith, MapDrawn};
 use crate::net::{MovePace, Paced, WatchStatus};
 use crate::pace::Pace;
@@ -250,28 +251,32 @@ pub fn mouth(things: &[(Vec2, f32)], area: &[Vec<Vec2>]) -> Option<(Vec2, Vec<Ve
     Some((heart, corners))
 }
 
-/// What is in an area, and goes down: a piece, a badge's piece, or one that was just taken off it.
+/// What is in an area, and goes down: a piece, a badge's piece, one that was just taken off it, or what
+/// stands there on the map.
 type Thing = (
     Option<&'static PieceAt>,
     Option<&'static BadgeAt>,
     Option<&'static Leaving>,
+    Option<&'static Landmark>,
 );
 
 /// Any of them.
-type Things = Or<(With<PieceAt>, With<BadgeAt>, With<Leaving>)>;
+type Things = Or<(With<PieceAt>, With<BadgeAt>, With<Leaving>, With<Landmark>)>;
 
 /// The area a thing is in.
 fn cell_of<'a>(
-    (piece, badge, leaving): (
+    (piece, badge, leaving, landmark): (
         Option<&'a PieceAt>,
         Option<&'a BadgeAt>,
         Option<&'a Leaving>,
+        Option<&'a Landmark>,
     ),
 ) -> Option<&'a str> {
     piece
         .map(|p| p.cell.as_str())
         .or(badge.map(|b| b.cell.as_str()))
         .or(leaving.map(|l| l.from.as_str()))
+        .or(landmark.map(|l| l.cell.as_str()))
 }
 
 /// What comes through a portal: where it stands, how wide it is, and which area it is in.

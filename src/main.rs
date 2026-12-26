@@ -52,6 +52,7 @@ mod display;
 mod downloads;
 mod drag;
 mod emblems;
+mod engine;
 mod environment;
 mod environment_choice;
 mod escape_menu;
@@ -117,8 +118,10 @@ mod plot;
 mod pools;
 mod portal;
 mod props;
+mod pyramid;
 mod quick_row;
 mod rig;
+mod rite;
 // Used only by the headset so far.
 #[cfg_attr(not(feature = "vr"), allow(dead_code))]
 mod ray_pointer;
@@ -129,6 +132,7 @@ mod relief;
 mod captives;
 mod flame;
 mod follow;
+mod landmarks;
 mod last_move;
 #[allow(dead_code)]
 mod release_signature;
@@ -508,18 +512,18 @@ fn main() -> AppExit {
                     cast::CastPlugin,
                     mire::MirePlugin,
                     masque::MasquePlugin,
-                    abyss::AbyssPlugin,
+                    (abyss::AbyssPlugin, pyramid::PyramidPlugin),
                     (breach::BreachPlugin, breach::BreachSystems),
-                    (daze::DazePlugin, verdict::VerdictPlugin),
+                    (daze::DazePlugin, verdict::VerdictPlugin, rite::RitePlugin),
                 ),
                 (
                     toon::ToonPlugin,
-                    flame::FlamePlugin,
+                    (flame::FlamePlugin, engine::EnginePlugin),
                     waves::WavesPlugin,
                     limbs::LimbsPlugin,
                     pools::PoolsPlugin,
                     ice::IcePlugin,
-                    pit::PitPlugin,
+                    (pit::PitPlugin, landmarks::LandmarksPlugin),
                     space::SpacePlugin,
                     wormholes::WormholesPlugin,
                 ),

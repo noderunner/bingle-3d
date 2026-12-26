@@ -23,6 +23,7 @@ use crate::areas;
 use crate::board::{BadgeAt, PieceAt};
 use crate::highlight::{Outline, Trace};
 use crate::ice::{Field, field_image, field_over};
+use crate::landmarks::Landmark;
 use crate::play::Spot;
 use crate::sea::{Element, Rising};
 
@@ -48,10 +49,11 @@ type Stands = (
     &'static Aabb,
     Option<&'static PieceAt>,
     Option<&'static BadgeAt>,
+    Option<&'static Landmark>,
 );
 
 /// What stands on the board.
-type Standing = Or<(With<PieceAt>, With<BadgeAt>)>;
+type Standing = Or<(With<PieceAt>, With<BadgeAt>, With<Landmark>)>;
 
 /// What finds the ground of a scene that begins, as one system parameter.
 #[derive(SystemParam)]
@@ -72,8 +74,11 @@ impl Plots<'_, '_> {
         let tops = self
             .standing
             .iter()
-            .filter_map(|(at, of, size, piece, badge)| {
-                let cell = piece.map(|p| &p.cell).or(badge.map(|b| &b.cell));
+            .filter_map(|(at, of, size, piece, badge, landmark)| {
+                let cell = piece
+                    .map(|p| &p.cell)
+                    .or(badge.map(|b| &b.cell))
+                    .or(landmark.map(|l| &l.cell));
                 let beside = of.0 == on
                     && (at.translation - foot).xz().length() * by < BESIDE
                     && !(clears && cell == Some(&rising.cell));

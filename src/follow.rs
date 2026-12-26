@@ -766,7 +766,12 @@ fn follow(
             };
             let seats: Vec<u32> = table.game.seats.iter().map(|s| s.seat).collect();
             let this_move = played.seat.map(|s| (s, played.impulse));
-            let aim = if heralded.is_empty() {
+            // A rite is seen from where all of the map is.
+            let rite = look.is_some_and(|l| l.rite.is_some())
+                && crate::rite::performed(&table.state.state).is_some();
+            let aim = if rite {
+                Aim::Board
+            } else if heralded.is_empty() {
                 aim(
                     (&before.position, &table.state.state),
                     played,
