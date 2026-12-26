@@ -356,7 +356,10 @@ A game's own rules and its players' words keep their terms.
   word. **What the game's log has a heading for has a banner of its own** (`[banner] opens`,
   `opened`, format 64; a heading that only starts so, `BannerLook::opened_by`, format 70), with a
   scene in place of the border (`[banner.art.scenes]`, `banners/scene.wesl`), which may name the
-  banner by the round (`title`, format 73). **How a game ended is its last banner**
+  banner by the round (`title`, format 73). **A heading the player's own pending move brings is told
+  then** (`brings`, `Watcher::foretell`: the first seat has chosen the order, so the round has begun),
+  not again as the move is played; and a table read once the others began it opens with its first round
+  (`begins`). **How a game ended is its last banner**
   (`[banner.end]`, format 73, `src/banners/standings.rs`): who won, and every seat in the order it
   finished (`order`: the winner, those that could have won, the others, each by what they are
   ranked by), with its counters and its tokens; it stands until it is clicked away. The shaders are kept warm from the game's opening (`warm.rs`). `tones`, `scale`, `icon`,

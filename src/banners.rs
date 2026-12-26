@@ -382,6 +382,8 @@ pub struct Sight {
     pub more: Option<Opened>,
     /// The phases the game's log opened since the position before, whoever's move brought them.
     pub opened: Vec<Opened>,
+    /// The phase a game that has only begun is in, as a table of it is opened (`begins`).
+    pub begins: Option<Opened>,
 }
 
 /// A phase the game's log opened with a heading (`BannerLook::opens`): its value, what its
@@ -429,6 +431,70 @@ pub fn opened(look: Option<&BannerLook>, lines: &mut Vec<Line>) -> Vec<Opened> {
     out
 }
 
+/// The phases the game's log says a move still being built has opened (`Watcher::foretell`): the
+/// first of the seats to play a round chooses something before the round (the order they play
+/// in, say), and what they do in it is the same move, sent once it is whole. The round has begun
+/// for them as they have chosen. Only while the turn goes on: what the end of a move brings
+/// waits for it to be sent. With them, the phase the view says then.
+pub fn brings(
+    table: &Table,
+    turn: &crate::play::Turn,
+    look: &BannerLook,
+) -> Option<(Vec<Opened>, Option<Phase>)> {
+    if turn.stage != crate::play::Stage::Choosing || turn.can_send() {
+        return None;
+    }
+    let ext = &turn.preview()?.ext;
+    let ply = |e: &serde_json::Value| e["ply"].as_u64();
+    let last = |ext: &serde_json::Value| ext["log"].as_array()?.iter().filter_map(ply).max();
+    let to = last(ext)?;
+    let from = last(&table.state.state.ext).unwrap_or(0) + 1;
+    let mut lines = logged(ext, from..=to);
+    let mut opened = opened(Some(look), &mut lines);
+    opened.retain(|o| look.words(&o.value).is_some());
+    Some((opened, phase_of(&ext["view"], look))).filter(|(opened, _)| !opened.is_empty())
+}
+
+/// The phase a game that has only begun is in, by the heading its log has for it, where others
+/// have played before the player saw the table: it would be told by no move of theirs. None once
+/// a seat of this client's has played, nor after the first round.
+pub fn begins(table: &Table, look: &BannerLook) -> Option<Opened> {
+    let ext = &table.state.state.ext;
+    let log = ext["log"].as_array()?;
+    let phase = phase_of(&ext["view"], look).filter(|p| p.round == Some(1))?;
+    let mine = |seat: u64| (table.game.seats.iter()).any(|s| s.yours && u64::from(s.seat) == seat);
+    if !table.game.seats.iter().any(|s| s.yours)
+        || log.iter().filter_map(|e| e["seat"].as_u64()).any(mine)
+    {
+        return None;
+    }
+    let mut opened = opened(Some(look), &mut logged(ext, 0..=u64::MAX));
+    // What was done since is the log's to tell, not its heading's.
+    let begun = opened.drain(..).rfind(|o| o.value == phase.value)?;
+    Some(Opened {
+        lines: Vec::new(),
+        ..begun
+    })
+}
+
+/// The lines of the selections numbered so in a position's log, as a banner has them.
+fn logged(ext: &serde_json::Value, steps: std::ops::RangeInclusive<u64>) -> Vec<Line> {
+    let entries = ext["log"].as_array().into_iter().flatten();
+    let mut steps: Vec<u64> = (entries.filter_map(|e| e["ply"].as_u64()))
+        .filter(|p| steps.contains(p))
+        .collect();
+    steps.dedup();
+    let of = |step: u64| {
+        (crate::moves::brief(ext, step, 0).into_iter()).map(move |words| Line {
+            words: crate::chat::cut(&words, LINE_LONGEST),
+            deed: None,
+            by: None,
+            step,
+        })
+    };
+    steps.into_iter().flat_map(of).collect()
+}
+
 /// What the table last showed, to tell a change seen from one read: the watch, the move event
 /// its position was told by, the last seat the turn was seen passing to, the phase, and what
 /// another seat was asked (whose, and the words).
@@ -440,6 +506,8 @@ pub struct Watcher {
     phase: Option<Phase>,
     asked: Option<(u32, String)>,
     turn: Option<Turn>,
+    /// The phases told ahead of the move that brings them (`foretell`), with their rounds.
+    foretold: Vec<(String, Option<i64>)>,
 }
 
 impl Watcher {
@@ -461,6 +529,11 @@ impl Watcher {
             self.turn = glance.turn;
             self.phase = glance.phase;
             self.asked = glance.seat.zip(glance.asked);
+            if fresh {
+                self.foretold.clear();
+                let begins = sight.begins.map(|o| vec![o]).unwrap_or_default();
+                return self.foretell(sight.watch, begins, self.phase.clone());
+            }
             return Vec::new();
         }
         let new_move = sight.told != self.told;
@@ -478,9 +551,11 @@ impl Watcher {
         // whether the log has a heading for it or not.
         let round = glance.phase.as_ref().and_then(|p| p.round);
         let now = glance.phase.as_ref().map(|p| &p.value);
+        let foretold = |value: &String| self.foretold.contains(&(value.clone(), round));
         let changed = glance.phase != self.phase;
+        let news = changed && !now.is_some_and(foretold);
         let (mut last, before): (Vec<_>, Vec<_>) = (sight.opened.into_iter())
-            .filter(|_| new_move)
+            .filter(|o| new_move && !foretold(&o.value))
             .partition(|o| changed && Some(&o.value) == now);
         out.extend(before.into_iter().map(|opened| Says::Phase {
             value: opened.value,
@@ -493,7 +568,7 @@ impl Watcher {
                 words: Some(words),
                 round,
                 value,
-            }) = &glance.phase
+            }) = glance.phase.as_ref().filter(|_| news)
             {
                 out.push(Says::Phase {
                     value: value.clone(),
@@ -523,6 +598,40 @@ impl Watcher {
             self.asked = asked;
         }
         out
+    }
+
+    /// What a move still being built has brought on already, by the position the server shows of
+    /// it: the phases its log opened (`opened`), and the one the view says then. Each is told
+    /// once: not again as the choice is taken back and made again, nor by the move as it is
+    /// played.
+    pub fn foretell(&mut self, watch: u64, opened: Vec<Opened>, phase: Option<Phase>) -> Vec<Says> {
+        if self.watch != Some(watch) {
+            return Vec::new();
+        }
+        let round = phase.as_ref().and_then(|p| p.round);
+        let mut out = Vec::new();
+        for o in opened {
+            let told = (o.value.clone(), round);
+            if self.foretold.contains(&told) {
+                continue;
+            }
+            self.foretold.push(told);
+            // The one the view goes on in is called what its phase is, with its round.
+            let now = (phase.as_ref()).filter(|p| p.value == o.value && self.phase != phase);
+            let words = now.and_then(|p| p.words.clone());
+            out.push(Says::Phase {
+                round: round.filter(|_| o.round || words.is_some()),
+                words: words.unwrap_or(o.words),
+                value: o.value,
+                lines: o.lines,
+            });
+        }
+        out
+    }
+
+    /// Whether this watch is one it has not looked at.
+    pub fn is_new(&self, watch: u64) -> bool {
+        self.watch != Some(watch)
     }
 
     /// The move event the table was last seen told by: the words told since are those of the
@@ -621,22 +730,24 @@ fn told_lines(table: &Table, after: Option<Tick>) -> Vec<Line> {
     (from..=*seq).flat_map(of).collect()
 }
 
+/// The phase a position's view says, in the look's words.
+fn phase_of(view: &serde_json::Value, look: &BannerLook) -> Option<Phase> {
+    let value = match &view[look.phase.as_str()] {
+        serde_json::Value::String(s) if !s.trim().is_empty() => s.trim().to_string(),
+        serde_json::Value::Number(n) => n.to_string(),
+        _ => return None,
+    };
+    let round = look.round.as_deref().and_then(|key| view[key].as_i64());
+    Some(Phase {
+        words: look.words(&value).map(str::to_string),
+        value,
+        round,
+    })
+}
+
 /// What the table shows that a banner tells of, with the game's look (`[banner]`).
 pub fn glance(table: &Table, look: Option<&BannerLook>) -> Glance {
-    let view = &table.state.state.ext["view"];
-    let phase = look.and_then(|look| {
-        let value = match &view[look.phase.as_str()] {
-            serde_json::Value::String(s) if !s.trim().is_empty() => s.trim().to_string(),
-            serde_json::Value::Number(n) => n.to_string(),
-            _ => return None,
-        };
-        let round = look.round.as_deref().and_then(|key| view[key].as_i64());
-        Some(Phase {
-            words: look.words(&value).map(str::to_string),
-            value,
-            round,
-        })
-    });
+    let phase = look.and_then(|look| phase_of(&table.state.state.ext["view"], look));
     let seat = table.state.impulse_seat;
     let others = seat.filter(|n| !table.game.seats.iter().any(|s| s.seat == *n && s.yours));
     let asked = others
@@ -1405,7 +1516,10 @@ fn notice(
     let opened: Vec<Opened> = opened.collect();
     let glance = glance(table, look);
     let owner = glance.owner();
-    let says = watcher.look(Sight {
+    let new = look.filter(|_| watcher.is_new(watch.id()));
+    let begins = new.and_then(|look| begins(table, look));
+    let mut says = watcher.look(Sight {
+        begins,
         watch: watch.id(),
         told,
         glance,
@@ -1415,6 +1529,14 @@ fn notice(
         more,
         opened,
     });
+    // What the player has chosen may have begun a round, though their move is not sent yet.
+    if watch.is_changed()
+        && table.to_play()
+        && let Some((opened, phase)) =
+            (look.zip(watch.turn.as_ref())).and_then(|(look, turn)| brings(table, turn, look))
+    {
+        says.extend(watcher.foretell(watch.id(), opened, phase));
+    }
     if table.again.is_some() {
         // An earlier position is shown: what the banners say of the game stands.
         let gated = shown.fade.all_mut().any(|(b, _)| b.ok);
@@ -2489,6 +2611,143 @@ mod tests {
         let mut own = lines(&words);
         assert!(super::opened(Some(&BannerLook::default()), &mut own).is_empty());
         assert_eq!(own.len(), words.len());
+    }
+
+    /// The look of a game whose seats choose an order before each round, and its position as it is
+    /// then (`said` of the choice, by its number) or before it.
+    fn rounds() -> BannerLook {
+        toml::from_str(
+            r#"
+            phase = "step"
+            round = "round"
+            [phases]
+            order = "Order"
+            sow = "Sowing"
+            [opens]
+            order = "Order"
+            sow = "Round *"
+            "#,
+        )
+        .unwrap()
+    }
+
+    fn round_view(step: &str, round: i64, log: serde_json::Value) -> serde_json::Value {
+        serde_json::json!({"log": log, "view": {"step": step, "round": round}})
+    }
+
+    /// The player's turn once they have chosen the order, which the server's preview tells of:
+    /// `more` where they have still to play in the round.
+    fn order_chosen(ext: serde_json::Value, more: bool) -> crate::play::Turn {
+        use crate::net::api::{Gesture, LegalSelection, Position, Selections};
+        let sel = |name: &str| LegalSelection {
+            notation: name.into(),
+            action: name.into(),
+            gestures: vec![Gesture {
+                kind: "action".into(),
+                value: name.into(),
+            }],
+            ..default()
+        };
+        let answer = |made: &[&str], options: &[&str], state| Selections {
+            seat: 1,
+            ply: 4,
+            made: made.iter().map(ToString::to_string).collect(),
+            options: options.iter().map(|o| sel(o)).collect(),
+            complete: options.is_empty(),
+            may_end: false,
+            state,
+        };
+        let mut turn = crate::play::Turn::new(1);
+        turn.answered(answer(&[], &["left", "right"], None));
+        turn.end_with(&sel("left").gestures[0]);
+        let after = Position { ext, ..default() };
+        let options: &[&str] = if more { &["dig", "sow"] } else { &[] };
+        turn.answered(answer(&["left"], options, Some(after)));
+        turn
+    }
+
+    #[test]
+    fn a_round_begins_as_its_first_seat_has_chosen_the_order_not_once_its_move_is_sent() {
+        let look = rounds();
+        let mut table = table();
+        table.state.state.ext = round_view(
+            "order",
+            2,
+            serde_json::json!([{"ply": 6, "seat": 2, "lines": ["— Order —"]}]),
+        );
+        let after = || {
+            round_view(
+                "sow",
+                2,
+                serde_json::json!([
+                    {"ply": 6, "seat": 2, "lines": ["— Order —"]},
+                    {"ply": 7, "seat": 1, "lines": ["Red goes left.", "— Round 2 —", "Red begins."]},
+                ]),
+            )
+        };
+        let (opened, phase) = brings(&table, &order_chosen(after(), true), &look).unwrap();
+        assert_eq!(opened.len(), 1, "what was told before is not told again");
+        assert!(
+            brings(&table, &order_chosen(after(), false), &look).is_none(),
+            "what the end of a move brings waits for it to be sent"
+        );
+        let order = || phase_of(&table.state.state.ext["view"], &look);
+        let mut w = Watcher::default();
+        w.look(sight(Some(6), 1, order()));
+        let says = w.foretell(1, opened.clone(), phase.clone());
+        assert_eq!(
+            says,
+            [Says::Phase {
+                value: "sow".into(),
+                words: "Sowing".into(),
+                round: Some(2),
+                lines: opened[0].lines.clone(),
+            }]
+        );
+        assert_eq!(opened[0].lines[0].words, "Red begins.");
+        // Taken back and chosen again, or as the move is played: it has been said.
+        assert_eq!(w.look(sight(Some(6), 1, order())), []);
+        assert_eq!(w.foretell(1, opened.clone(), phase.clone()), []);
+        let sent = Sight {
+            opened,
+            ..sight(Some(7), 1, phase)
+        };
+        assert_eq!(w.look(sent), []);
+        // The next round is another.
+        let next = w.look(sight(Some(9), 1, self::phase("order", 3, Some("Order"))));
+        assert_eq!(next.len(), 1);
+    }
+
+    #[test]
+    fn a_game_the_others_began_opens_with_its_first_round() {
+        let look = rounds();
+        let mut table = table();
+        let begun = |round, last: u64| {
+            serde_json::json!({
+                "log": [
+                    {"ply": 1, "seat": 2, "lines": ["— Order —", "Blue goes left.", "— Round 1 —"]},
+                    {"ply": 2, "seat": last, "lines": ["It digs."]},
+                ],
+                "view": {"step": "sow", "round": round},
+            })
+        };
+        table.state.state.ext = begun(1, 3);
+        let opens = begins(&table, &look).unwrap();
+        assert_eq!((&*opens.words, opens.lines.len()), ("Round 1", 0));
+        let mut w = Watcher::default();
+        let first = Sight {
+            begins: Some(opens),
+            ..sight(None, 1, phase("sow", 1, Some("Sowing")))
+        };
+        assert!(
+            matches!(&w.look(first.clone())[..], [Says::Phase { words, .. }] if words == "Round 1")
+        );
+        assert_eq!(w.look(first), [], "once");
+        // Not a game the player has played in, nor one further on.
+        table.state.state.ext = begun(1, 1);
+        assert_eq!(begins(&table, &look), None);
+        table.state.state.ext = begun(2, 3);
+        assert_eq!(begins(&table, &look), None);
     }
 
     #[test]
