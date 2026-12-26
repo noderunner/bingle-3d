@@ -353,6 +353,7 @@ const CARRIED_FLAGS: &[&str] = &[
     "--vr-ui",
     "--vr-hand",
     "--vr-slate",
+    "--vr-window",
     "--no-bloom",
     "--no-dof",
     "--legal-moves",

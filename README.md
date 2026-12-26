@@ -335,6 +335,10 @@ PC's monitor, even when the picture is streamed to it. `vr_refresh_rate` in `con
 it offers), where the runtime lets an application choose (OpenXR's `XR_FB_display_refresh_rate`);
 otherwise the log says so, and the rate is set in the runtime's own settings (SteamVR's).
 
+While the table is in a headset the window only says so: drawing it there too takes from the
+headset's frames. `vr_window = true` in `config.toml` (or `--vr-window` for a run) has the window
+draw it as well, for somebody else in the room.
+
 `--showcase` lays every piece's model on the table, with the dice and a few playing cards of the
 usual deck, and nothing else: to look at them. `--card-face FILE` and `--card-back FILE` try a picture (a JPEG or
 a PNG, 5 to 7) on the cards' sides. In front of them the tallest piece passes from one portal to

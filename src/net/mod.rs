@@ -144,6 +144,7 @@ impl Plugin for NetPlugin {
                 max_fps: store.config.max_fps,
                 vr_refresh_rate: store.config.vr_refresh_rate,
             })
+            .insert_resource(crate::window_rests::Kept(store.config.vr_window))
             .insert_resource(crate::display::Kept {
                 fullscreen: store.config.fullscreen,
                 resolution: store.config.resolution.as_deref().and_then(|r| {

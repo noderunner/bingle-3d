@@ -1719,7 +1719,11 @@ A game's own rules and its players' words keep their terms.
   through `bevy_mod_openxr`). The plugin makes a camera for each eye under its tracking root;
   `seat_root` (no Bevy systems, tested without the feature) puts the root so the head is at a
   sitter's eye point. An eye is marked `scene::Headset`: lit, with none of the flat camera's
-  effects. A controller is a `RayPointer` at its aim; the four things asked of one (`Input`)
+  effects. **The window's camera rests while a session runs** (`src/window_rests.rs`; `vr_window`
+  in `config.toml` or `--vr-window` keeps it), and **the second eye draws no shadows of the sun**
+  (`src/eye_shadows.rs`: `ShadowsOf` the first; `shared`, no Bevy systems, fits one set of cascades
+  round what both see). All cameras' cascades are the same layers of one texture, so no other
+  camera that sees the sun may be drawn between the two eyes. A controller is a `RayPointer` at its aim; the four things asked of one (`Input`)
   and what is suggested for each kind of controller (`BINDINGS`) are data.
   `src/ray_pointer.rs`: a pointer that is a ray in the world, as one of Bevy's pointers: its
   own ray cast against what is `Pickable`, its trigger the primary button, so clicks reach

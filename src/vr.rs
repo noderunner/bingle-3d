@@ -2,8 +2,9 @@
 //!
 //! First steps (docs/plan.md, VR): the environment chosen, at its real size, drawn for each
 //! eye, with the player sat at the table, and a controller in each hand that points and
-//! clicks, and a menu that opens in front of them (`vr_panels.rs`), and the game's panel beside the table. The window stays as it is,
-//! with the interface and the flat camera.
+//! clicks, and a menu that opens in front of them (`vr_panels.rs`), and the game's panel beside
+//! the table. The window's own camera rests meanwhile (`window_rests.rs`), and the second eye reads
+//! the sun's shadows drawn for the first (`eye_shadows.rs`).
 //!
 //! **Where the player sits.** The headset's poses are in the room's own space, under the
 //! tracking root. The root is placed so that the head, wherever it is in the room, is at the
@@ -454,6 +455,7 @@ mod headset {
     use crate::action_panel::Opened;
     use crate::environment::{Chosen, Environments};
     use crate::escape_menu::{self, EscapeMenu};
+    use crate::eye_shadows::{EyeShadowsPlugin, ShadowsOf};
     use crate::frame_pace::{self, HeadsetRate};
     use crate::grasp::{GraspHand, GraspPlugin, Side};
     use crate::grip_taps::{Counted, Grip, GripTapsPlugin};
@@ -547,6 +549,7 @@ mod headset {
                 HandSlatePlugin { preview: false },
                 GraspPlugin { preview: false },
                 GripTapsPlugin,
+                EyeShadowsPlugin,
             ))
             .configure_sets(PreUpdate, Counted.after(read_hands))
             .add_observer(mark_eye)
@@ -893,11 +896,15 @@ mod headset {
         }
     }
 
-    /// The plugin's cameras are eyes: the scene lights them as such, and they draw the HUD.
-    fn mark_eye(eye: On<Add<XrCamera>>, mut commands: Commands) {
-        commands
-            .entity(eye.entity)
-            .insert((Headset, RenderLayers::from_layers(&[0, vr_hud::LAYER])));
+    /// The plugin's cameras are eyes: the scene lights them as such, and they draw the HUD. The second
+    /// reads the sun's shadows drawn for the first (`eye_shadows.rs`).
+    fn mark_eye(eye: On<Add<XrCamera>>, eyes: Query<(Entity, &XrCamera)>, mut commands: Commands) {
+        let mut this = commands.entity(eye.entity);
+        this.insert((Headset, RenderLayers::from_layers(&[0, vr_hud::LAYER])));
+        let second = eyes.get(eye.entity).is_ok_and(|(_, eye)| eye.0 == 1);
+        if let Some((first, _)) = eyes.iter().find(|(_, eye)| second && eye.0 == 0) {
+            this.insert(ShadowsOf(first));
+        }
     }
 
     /// Tells the HUD where the head is, just after the headset's eyes have been placed for the

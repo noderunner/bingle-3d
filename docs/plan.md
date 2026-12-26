@@ -4163,8 +4163,12 @@ Steps:
 1. **A spike** (built; it runs in the maintainer's headset through SteamVR on Windows):
    `--vr`, in a build with the `vr` feature, starts an OpenXR session, and the environment
    chosen is drawn for each eye with the player sat at the table (`src/vr.rs`). An eye has the
-   environment's light and MSAA, and none of the flat camera's effects. The window keeps the
-   interface and the flat camera. With no runtime it says so and runs in the window alone.
+   environment's light and MSAA, and none of the flat camera's effects. The window says the table
+   is in the headset and draws no table of its own (`src/window_rests.rs`), unless `vr_window` or
+   `--vr-window` has it, for somebody else in the room; and the sun's shadows are drawn once for
+   both eyes (`src/eye_shadows.rs`). Before, a frame had the table three times and the shadows
+   three times; the two together took 28% off a frame on a crowded board (35.8 to 25.8 ms on an
+   RTX 2080 Ti at 2644 × 2644 an eye). With no runtime it says so and runs in the window alone.
 2. **A ray from each controller** (built; it works in the maintainer's headset): each is one of Bevy's
    pointers (`src/ray_pointer.rs`), so its trigger on a cell or a piece is the click the mouse
    makes, through `play.rs` unchanged. A face button plays the move and another goes back.
