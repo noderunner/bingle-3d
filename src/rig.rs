@@ -302,6 +302,11 @@ pub struct Holds(pub String);
 #[derive(Component, Debug, Clone, PartialEq, Eq)]
 pub struct Play(pub String);
 
+/// Ends a moment a piece is playing, by the look's name for it, before it is done: the piece fades to what it
+/// does next (`FADE`). Nothing to one that is not playing it. Taken off at once.
+#[derive(Component, Debug, Clone, PartialEq, Eq)]
+pub struct Ends(pub String);
+
 /// The moment a piece is given, or is playing, is its last: it stays as that leaves it, rather
 /// than going back to standing or to its rest pose (a piece taken off the table, which would come
 /// back up out of its own fall as it shrinks away).
@@ -711,12 +716,16 @@ fn play(
         Option<&Stand>,
         Option<&Play>,
         Option<&Holds>,
+        Option<&Ends>,
         Has<Final>,
     )>,
 ) {
-    for (entity, mut dressed, mut player, mut transitions, stand, given, holds, is_final) in
+    for (entity, mut dressed, mut player, mut transitions, stand, given, holds, ends, is_final) in
         &mut pieces
     {
+        if ends.is_some() {
+            commands.entity(entity).remove::<Ends>();
+        }
         let Some(rig) = rigs.of.get(&dressed.mesh) else {
             continue;
         };
@@ -729,7 +738,8 @@ fn play(
         // A clip that is done holds its last frame for as long as nothing is played over it.
         let once = dressed
             .once
-            .filter(|node| is_final || player.animation(*node).is_some_and(|a| !a.is_finished()));
+            .filter(|node| is_final || player.animation(*node).is_some_and(|a| !a.is_finished()))
+            .filter(|node| ends.is_none_or(|e| graph.nodes.get(&e.0) != Some(node)));
         let stand = stand.is_some_and(|s| s.0);
         // Into a clip, fading from whatever was playing; at once if nothing was.
         let main = transitions.get_main_animation();
@@ -1397,6 +1407,19 @@ mod tests {
         let player = app.world().get::<AnimationPlayer>(stays).expect("a player");
         let fall = player.animation(nodes[TAKEN]).expect("still held");
         assert!(fall.is_finished() && fall.seek_time() >= 0.5 && fall.weight() >= 1.0);
+        // One ended before it is done leaves the piece standing; told to end another, it goes on.
+        for (ended, does) in [(ARRIVES, TAKEN), (TAKEN, STANDS)] {
+            app.world_mut()
+                .entity_mut(gets_up)
+                .insert(Play(TAKEN.into()));
+            app.update();
+            app.world_mut()
+                .entity_mut(gets_up)
+                .insert(Ends(ended.into()));
+            app.update();
+            assert_eq!(main(&app, gets_up), Some(nodes[does]));
+            assert!(app.world().get::<Ends>(gets_up).is_none());
+        }
     }
 
     /// A piece that has come to its rest pose has nothing played on it and no joint written, and is
