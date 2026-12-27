@@ -4300,6 +4300,26 @@ Asked for by the maintainer: a dark soundtrack for the sanctum, a way to turn th
   drawn again while it is dragged, and a headset's beam that slips off the panel meanwhile stays where it was on it.
 - **Not done**: nobody has listened yet (an agent cannot); music for the garden; music that follows the game.
 
+### A piece comes down with the moon (2026-12-27)
+
+Asked for by the maintainer, for one piece of the private overlay's.
+
+- **A piece may come down with the moon** (`[pieces.<id>] moonlit`, look format 101, `moonlit.rs`; `eyes`, `moon`
+  and `round` say where its eyes are and the moon it bears behind its head, `pale` and `gaze` are its two paints,
+  `cats` what leaps out of it, and it has four sounds). **What is seen, in thirteen seconds**: night falls and a
+  moon waxes over the area, which turns to grey dust and craters under it as it fills; black cats leap down out
+  of its face, a dozen of them, and sit in a ring looking up; it opens, and is a cat's eye, that looks at whoever
+  is looking, to the one side, to the other, and down; it comes down, its slit wide, and closes, and stands on
+  the ground; it draws in off the piece that is within it, up into the moon that has behind its head; the piece
+  strikes the ground, its eyes light, and a ring of light goes out over the dust as the cats bow; then they leap
+  up over it, one after another, into its moon, and the dust goes.
+- **What stands in a scene may have a second clip** (an actor's `then`), which goes on from the first: the cats
+  come at times of their own and all attend at one.
+- **The eye looks at the player**, whoever looks and from however high, and only then about: level, it was the
+  lid that was seen from the table.
+- **In a small area the cats are smaller**, so that there are some: at one size there was no room for any in the
+  smallest.
+
 ### After that
 
 - The rest of a game: clocks, undo and take-back requests, draw offers, replay by itself and analysis;

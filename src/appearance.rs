@@ -462,7 +462,9 @@ use crate::net::api::SeatDef;
 /// - 98: a piece's `gateway` (2026-12-27): a client that reads only 97 would refuse the key.
 /// - 99: a piece's `slumber` (2026-12-27): a client that reads only 98 would refuse the key.
 /// - 100: a piece's `genesis` (2026-12-27): a client that reads only 99 would refuse the key.
-pub const FORMAT: u32 = 100;
+/// - 101: a piece's `moonlit`, and the second clip of what stands in a scene (`then`) (2026-12-27): a client
+///   that reads only 100 would refuse the keys.
+pub const FORMAT: u32 = 101;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -2908,7 +2910,7 @@ pub struct StatusHistory {
     pub stop: Option<String>,
     /// (format 71) The button on a row whose move put a piece on the board in a scene of its own
     /// (a sea, a blizzard, the ice, the dark, a mire, a masque, an abyss, a pyramid, a gateway, a heap it slept
-    /// under, the first slime), which plays it again; and the one on a row whose words are
+    /// under, the first slime, the moon), which plays it again; and the one on a row whose words are
     /// longer than it shows, which shows all of them.
     pub replay: Option<String>,
     pub whole: Option<String>,
@@ -3850,7 +3852,8 @@ pub struct MireLook {
 /// skeleton, looking out of the picture's front as a piece does, and the one clip it plays through
 /// the scene, made to that scene's times: what stands round a mire (`MireLook::young`), a masque's
 /// stage (`MasqueLook::stage`), an abyss's wreckage (`AbyssLook::wrack`), what was built where one
-/// breaks up through the ground (`BreachLook::wreck`).
+/// breaks up through the ground (`BreachLook::wreck`), the cats that come out of a moon
+/// (`MoonlitLook::cats`).
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ActorLook {
@@ -3862,6 +3865,8 @@ pub struct ActorLook {
     pub parts: BTreeMap<String, String>,
     /// Its clip, by its name in the model.
     pub clip: String,
+    /// (format 101) The clip that follows that one, for a scene that has two.
+    pub then: Option<String>,
 }
 
 /// The sounds of a piece awakening out of a mire, each a file of the client's: as the mire
@@ -3949,8 +3954,10 @@ fn actor_problems(
     if assets::model_skin(model).is_none() {
         out.push(format!("{scene}: {model} has no skeleton"));
     }
-    if !assets::model_animations(model).contains(&actor.clip) {
-        out.push(format!("{scene}: {model} has no clip {}", actor.clip));
+    let clips = assets::model_animations(model);
+    let asked = [&actor.clip].into_iter().chain(&actor.then);
+    for clip in asked.filter(|c| !clips.contains(c)) {
+        out.push(format!("{scene}: {model} has no clip {clip}"));
     }
     out
 }
@@ -4350,8 +4357,64 @@ impl GenesisSounds {
     }
 }
 
-/// What is wrong with the masque, the abyss, the pyramid, the gateway, the heap of stone or the first
-/// slime a piece awakens in, if its look gives it one.
+/// The moon a piece comes down with as it awakens (`PieceLook::moonlit`, `moonlit.rs`).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MoonlitLook {
+    /// Where the piece's eyes are on its model, in its own metres, as it stands there awake: they light as it
+    /// wakes, and the way they are from the moon it bears is the way it looks. Two at the most; none, and no light
+    /// is seen in them.
+    #[serde(default)]
+    pub eyes: Vec<[f32; 3]>,
+    /// Where the middle is of the moon it bears on its model (a disc behind its head), the same: the moon it came
+    /// down with draws back into that. Without, it goes where most have their head.
+    pub moon: Option<[f32; 3]>,
+    /// And how far that reaches from there, in metres; a centimetre without.
+    pub round: Option<f32>,
+    /// The moon's light, sRGB as a material's `tint`; the client's own (a cold white) without.
+    pub pale: Option<[f32; 3]>,
+    /// The light of its eyes, of the moon's and of what is woken; the client's own (a green) without.
+    pub gaze: Option<[f32; 3]>,
+    /// What leaps out of the moon and sits round the piece: cats. Its `clip` begins `moonlit::LEAD` before it
+    /// springs, its `then` at `moonlit::ATTENDS`, both to that module's times. None without.
+    pub cats: Option<ActorLook>,
+    #[serde(default)]
+    pub sounds: MoonlitSounds,
+}
+
+impl MoonlitLook {
+    /// Its eyes, and after them the middle of the moon it bears and a place on the edge of that.
+    fn features(&self) -> impl Iterator<Item = [f32; 3]> {
+        let round = self.round.unwrap_or(0.01);
+        let moon = self.moon.into_iter();
+        let moon = moon.flat_map(move |[x, y, z]| [[x, y, z], [x + round, y, z]]);
+        self.eyes.iter().copied().chain(moon)
+    }
+}
+
+/// The sounds of a piece coming down with the moon, each a file of the client's: as that comes up, as the cats leap
+/// out of it, as it opens, comes down and draws back, and as the piece wakes, until they have gone again. One not
+/// given is silent.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MoonlitSounds {
+    pub gathers: Option<String>,
+    pub leaps: Option<String>,
+    pub opens: Option<String>,
+    pub wakes: Option<String>,
+}
+
+impl MoonlitSounds {
+    /// The files it names.
+    pub fn files(&self) -> impl Iterator<Item = &String> {
+        [&self.gathers, &self.leaps, &self.opens, &self.wakes]
+            .into_iter()
+            .flatten()
+    }
+}
+
+/// What is wrong with the masque, the abyss, the pyramid, the gateway, the heap of stone, the first slime or the
+/// moon a piece awakens in, if its look gives it one.
 fn masque_or_abyss_problems(
     piece: &PieceLook,
     materials: &BTreeMap<String, MaterialSpec>,
@@ -4369,6 +4432,7 @@ fn masque_or_abyss_problems(
         (piece.gateway.is_some(), "a gateway"),
         (piece.slumber.is_some(), "a slumber"),
         (piece.genesis.is_some(), "a genesis"),
+        (piece.moonlit.is_some(), "a moon"),
     ];
     for (i, (there, what)) in scenes.into_iter().enumerate() {
         let more = scenes[i + 1..].iter().any(|(there, _)| *there);
@@ -4448,6 +4512,26 @@ fn masque_or_abyss_problems(
             look.sounds.files().cloned(),
             materials,
         ));
+    }
+    if let Some(look) = &piece.moonlit {
+        out.extend(scene_problems(
+            "moonlit",
+            (&look.eyes, crate::moonlit::EYES),
+            &[("pale", look.pale), ("gaze", look.gaze)],
+            look.cats.as_ref(),
+            look.sounds.files().cloned(),
+            materials,
+        ));
+        let moon = look.moon.iter().flatten();
+        if moon.into_iter().any(|v| !v.is_finite() || v.abs() > 0.5) {
+            out.push("moonlit: the moon it bears is not on the model".to_string());
+        }
+        if look.round.is_some_and(|r| !(0.001..=0.1).contains(&r)) {
+            out.push("moonlit: round is from 0.001 to 0.1".to_string());
+        }
+        if look.cats.as_ref().is_some_and(|cats| cats.then.is_none()) {
+            out.push("moonlit: its cats have no second clip (then)".to_string());
+        }
     }
     out
 }
@@ -5573,6 +5657,17 @@ pub struct PieceLook {
     /// until that is torn open, `genesis::WAKES` - `genesis::RISE_AT` in. The stone is drawn as tall as its
     /// place asks, whatever its model's height. As with a sea, not for a player whose pieces are still.
     pub genesis: Option<GenesisLook>,
+    /// (format 101) It comes down with the moon as it awakens (`moonlit.rs`), in place of the portal and of the
+    /// others: a moon waxes over its area, cats leap down out of it and sit round, it opens as an eye, looks
+    /// about, comes down and closes, the piece raised within it; and it draws back into the moon the piece bears
+    /// behind its head, into which the cats leap in their turn: `{ eyes = [[x, y, z], ...], moon = [x, y, z],
+    /// round = <metres>, pale = [r, g, b], gaze = [r, g, b], cats = { model = <file>, material = <name>,
+    /// parts = { <part> = <name> }, clip = <name>, then = <name> }, sounds = { gathers = <file>, leaps =
+    /// <file>, opens = <file>, wakes = <file> } }`, all of it to be left out. Its `rises` clip begins as it is
+    /// raised (`moonlit::RISE` seconds of it): it is to stay folded within the moon until that has drawn back off
+    /// it (from `moonlit::DRAWS`), and wake at `moonlit::WAKES`, both less `moonlit::RISE_AT`. As with a sea, not
+    /// for a player whose pieces are still.
+    pub moonlit: Option<MoonlitLook>,
     /// (format 82) It breaks up through the ground where it goes and destroys what stands there
     /// (`breach.rs`): where a selection is shown in stages (`stages.rs`) and one moves it to a position
     /// that has something fewer standing there in the next, it goes down into the ground where it was,
@@ -5623,8 +5718,8 @@ impl PieceLook {
 
     /// Where its eyes are on its model, in its own metres, for the scene it awakens in: a
     /// blizzard they burn in, the dark whose great eye sinks into one, a masque, an abyss or a pyramid they
-    /// light in; its maw, for a mire it bellows out of; and its eyes and then its mouth, for a heap it slept
-    /// under.
+    /// light in; its maw, for a mire it bellows out of; its eyes and then its mouth, for a heap it slept
+    /// under; and its eyes and then the moon it bears, for one it comes down with.
     pub fn eyes(&self) -> Vec<Vec3> {
         let snow = self.blizzard.iter().flat_map(|b| b.eyes.iter());
         let dark = self.umbra.iter().flat_map(|u| u.eye.iter());
@@ -5639,7 +5734,9 @@ impl PieceLook {
             .chain(abyss)
             .chain(pyramid)
             .chain(slumber)
-            .map(|e| Vec3::from_array(*e))
+            .copied()
+            .chain(self.moonlit.iter().flat_map(MoonlitLook::features))
+            .map(Vec3::from_array)
             .collect()
     }
 
@@ -5650,7 +5747,9 @@ impl PieceLook {
         let wrack = self.abyss.iter().filter_map(|a| a.wrack.as_ref());
         let wreck = self.breach.iter().filter_map(|b| b.wreck.as_ref());
         let stones = self.genesis.iter().filter_map(|g| g.stones.as_ref());
-        young.chain(stage).chain(wrack).chain(wreck).chain(stones)
+        let cats = self.moonlit.iter().filter_map(|m| m.cats.as_ref());
+        let first = young.chain(stage).chain(wrack).chain(wreck);
+        first.chain(stones).chain(cats)
     }
 }
 
@@ -6370,6 +6469,15 @@ impl Appearance {
                     .flatten(),
                 );
                 out.extend(genesis.stones.iter_mut().map(|a| &mut a.model));
+            }
+            if let Some(moonlit) = &mut piece.moonlit {
+                let s = &mut moonlit.sounds;
+                out.extend(
+                    [&mut s.gathers, &mut s.leaps, &mut s.opens, &mut s.wakes]
+                        .into_iter()
+                        .flatten(),
+                );
+                out.extend(moonlit.cats.iter_mut().map(|a| &mut a.model));
             }
             if let Some(breach) = &mut piece.breach {
                 let s = &mut breach.sounds;
@@ -9884,6 +9992,48 @@ mod tests {
                 "piece beast: slumber: gaze is three numbers from 0 to 1",
                 "piece beast: slumber: no sound sounds/none.ogg",
                 "piece beast: slumber: its mouth is not on the model",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_piece_may_come_down_with_the_moon() {
+        let with = |rest: &str| {
+            Appearance::parse(&format!(
+                "games = [\"g\"]\n[pieces.beast]\nmodel = \"models/chess/rook.glb\"\n{rest}"
+            ))
+            .unwrap()
+        };
+        let mut whole = with(
+            "rises = [\"call\"]\nmoonlit = { eyes = [[0.01, 0.05, 0.02], [-0.01, 0.05, 0.02]], \
+             moon = [0.0, 0.04, 0.0], round = 0.009, pale = [0.8, 0.9, 1.0], gaze = [0.6, 1.0, 0.2], \
+             sounds = { gathers = \"sounds/cheer.ogg\", leaps = \"sounds/thump.ogg\", \
+             opens = \"sounds/cheer.ogg\", wakes = \"sounds/thump.ogg\" } }",
+        );
+        assert!(whole.problems().is_empty(), "{:?}", whole.problems());
+        let files = whole.files_mut();
+        assert_eq!(files.iter().filter(|f| f.starts_with("sounds/")).count(), 4);
+        // The moon it bears comes after the eyes, and a place on its edge.
+        let eyes = whole.pieces["beast"].eyes();
+        assert_eq!((eyes.len(), eyes[2]), (4, Vec3::new(0.0, 0.04, 0.0)));
+        assert!((eyes[3].distance(eyes[2]) - 0.009).abs() < 1e-6);
+        // All of it may be left out.
+        let plain = with("rises = [\"call\"]\nmoonlit = {}");
+        assert!(plain.problems().is_empty(), "{:?}", plain.problems());
+        assert_eq!(
+            with(
+                "slumber = {}\nmoonlit = { gaze = [2.0, 0.0, 0.0], moon = [0.0, 3.0, 0.0], round = 0.2, \
+                 sounds = { leaps = \"sounds/none.ogg\" } }"
+            )
+            .problems(),
+            [
+                "piece beast: a slumber, but no action it rises by",
+                "piece beast: a slumber, and another scene: it awakens in one of them",
+                "piece beast: a moon, but no action it rises by",
+                "piece beast: moonlit: gaze is three numbers from 0 to 1",
+                "piece beast: moonlit: no sound sounds/none.ogg",
+                "piece beast: moonlit: the moon it bears is not on the model",
+                "piece beast: moonlit: round is from 0.001 to 0.1",
             ]
         );
     }

@@ -1604,10 +1604,11 @@ A game's own rules and its players' words keep their terms.
   reflected on it worked out and not drawn again; `motes.wesl` fireflies, bubbles, spray and the piece's
   breath. The mist, with the moon's shaft in it, is `air.rs`'s. Nothing in it flashes (tested).
 - `src/cast.rs`: what stands in such a scene beside the piece (`ActorLook`: a mire's trees, a masque's
-  stage, an abyss's wreckage), registered with `rig.rs` as a piece's model is as soon as the look is
-  known (`make_ready`, so nothing is waited for), found by its look (`Cast::of`), spawned at once and
+  stage, an abyss's wreckage, a moon's cats), registered with `rig.rs` as a piece's model is as soon as the
+  look is known (`make_ready`, so nothing is waited for), found by its look (`Cast::of`), spawned at once and
   drawn too small to see until it is wanted (`Actor::spawn`, `UNSEEN`), its one clip started when the
-  scene says (`Actor::plays`). A scene with a front is turned once, as it begins, to where it is to be
+  scene says (`Actor::plays`), and a second after it where the look has one (`then`, `Actor::goes_on`). A
+  scene with a front is turned once, as it begins, to where it is to be
   looked at from (`Looker::faces`, `Faces`). `front` has no Bevy systems in it. **What
   is cut off** (`spawn_cut`, `Cut`, `src/cast/kept.wesl`) is told where in the world as it moves (`tell`), and
   **is cut in the depth prepass too** (`kept_prepass.wesl`): left out of that it has no motion vectors, and
@@ -1670,6 +1671,17 @@ A game's own rules and its players' words keep their terms.
   specks. The stones are a model of the look's (`cast.rs`) at places `mire.rs`'s `stood` finds, moved by the
   scene and not by a clip. The mist is `air.rs`'s. The piece is raised under the egg, which hides it until the
   heap is torn open (`WAKES`). Nothing in it flashes (tested).
+- `src/moonlit.rs`: a piece that comes down with the moon as it awakens (a piece's `moonlit`, format 101),
+  another of `Rising`'s elements. `Night::at` says how strong each part of it is at a moment, `Orb::at` where the
+  moon is, `looks` which way its eye looks, and `places` where the cats that leap out of it sit; none has Bevy
+  systems in it. **Its eye looks at whoever looks at it**, from however high (`cast::Looker::above`): one that
+  looked level was seen from the table as a lid. The piece is raised within the moon, which hides it until that
+  draws back off it into the one it bears on its model (`Orb::at`'s `borne`: the look's `moon` and `round`). Three
+  shaders told of one uniform (`Moonlit`): `src/moonlit/moon.wesl` the moon and its eye; `ground.wesl` the dust
+  the area turns to, its craters, the cats' shadows and the ring of light; `motes.wesl` all that glitters and
+  shines. The haze is `air.rs`'s. **The cats are a model of the look's of two clips** (`cast.rs`), made to this
+  module's times; this module carries each along its way, and they are smaller in a small area (`sits`). Nothing
+  in it flashes (tested).
 - `src/rite.rs`: a rite a seat performs, shown over the whole map (`[rite]`, the view's `rite`, format 93). **It
   is no element of `Rising`**, since no piece comes of it: a component of its own (`Rite`), a child of the
   board's root, which `sea.rs`'s weather, `map_zoom.rs`, `moment.rs` and `follow.rs` ask beside `Rising`.
