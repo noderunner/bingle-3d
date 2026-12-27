@@ -476,9 +476,9 @@ change the place, quit. The client starts in a plain dark room, there with the h
 the login screen and the main screen before you on a large screen: the games on large cards, a page of them at
 a time (the wide buttons at either side turn the page), *Resume* for the game you were in, and *Play* the
 largest button of a game you have picked. The place and the table are made once you open a game, and the room
-stays round you, saying *Setting the table…*, until all of it can be seen at once. In a game, its panel (the
-players, whose move it is, the clock, its buttons) stands at your front left. With the right hand pointing at one of
-them, the right stick scrolls it. While a field that takes typing has the focus, a keyboard
+stays round you, saying *Setting the table…*, until all of it can be seen at once. In a game's lobby and once it is
+over, its panel (the players, the clock, its buttons) stands at your front left; while it is played, what is there
+is on the slate in your hand (below). With the right hand pointing at a panel, the right stick scrolls it. While a field that takes typing has the focus, a keyboard
 stands before you; *Hide* puts it away. All of it is back in the window when you leave the
 headset. SteamVR's controller bindings can change all of these.
 
@@ -499,9 +499,18 @@ comes near a figure, and the one it would take has a pale line round it, which g
 hand does. Held far out, a hand goes further than your arm does, so the whole board is in
 reach. Close the grip to pick the figure up (you feel it): it grows with the hand as you lift it, and is its
 own size again as you bring it down. Carry it over an area, which lights up where the figure may go, and open
-the grip to put it down; anywhere else, it goes back where it stood. The trigger does the same. A tablet past the far edge of the
-board says what you moved, from where to where, and what your moves have cost so far. `--vr-hand` makes the
-mouse such a hand in the window.
+the grip to put it down; anywhere else, it goes back where it stood. The trigger does the same. It is so in every
+game played on a board, and with what lies beside the board too: take a stone from its bowl or from over it, a
+piece from your supply, a tile from the stock. A stack comes whole, by its top piece. Where a game has you place a
+piece with no bowl or supply to take it from, that piece waits for you beside the board. A piece that a click
+would take off the board (a ring you may remove) you pick up, and put down anywhere away from where it stood. In
+a game with a panel of actions a tablet past the far edge of the board says what you moved, from where to where,
+and what your moves have cost so far. `--vr-hand` makes the mouse such a hand in the window.
+
+Cards are held the same way. Of your own hand of cards, those you may play now can be taken: bring a hand to
+one (it has a blue rim) or pull it to you from afar, and open the grip over the table to play it. Where it will lie
+glows. Let go of it where the others stand in the fan, or off the table, and it goes back. The trigger on a card
+still plays it at once. In a patience a card comes with those on it, and goes on a pile that takes them.
 
 A figure out of reach comes to you. Point at it, and it has a line round it, with an arc of light in your own paint from your
 finger to it. Close the grip and hold it: you have hold of the figure where it stands. Now pull your hand back
@@ -518,9 +527,11 @@ Point at a pile of your own tokens that lie face down and pull the trigger to se
 to you, turning over as they come, and what they come to together stands over them. Any click sends them back.
 They stand where what a button does is told, near you or across the board.
 
-In a game with a status board, the Frame's left bumper (an Index's left trackpad, pressed; *Slate in the
-hand* in the menu on any controller) brings up a slate in your left hand with that board on it, and puts
-it away: the round, the phase and the scores, the seats, the chat and the history. Point at it with the
+In any game, the Frame's left bumper (an Index's left trackpad, pressed; *Slate in the
+hand* in the menu on any controller) brings up a slate in your left hand with the game's menu on it, and puts
+it away. In most games that is the game's panel: the players, the clock, your choices and the buttons that play a
+move and take it back, with the chat and the moves opening over it. It comes up by itself as the game begins. In a
+game with a status board it is that: the round, the phase and the scores, the seats, the chat and the history. Point at it with the
 other hand to turn its tabs, open a seat's card and read on in the book of the rules; the right stick
 scrolls, and B goes back a page, to the card, and to the board. Left and right on the Frame's D-pad turn the
 tabs too. A section over the board says what you are
@@ -532,11 +543,13 @@ near any of its corners: the hand is drawn onto the corner, and you feel it. Hol
 or in; the slate stays that size the next time (`vr_slate_size` in `config.toml`). What you can click on it
 lights up as you point at it, and you feel it. `--vr-slate` holds it up in the window, for the mouse.
 
-Where the board stands on a pedestal with seats round it, you can make the table larger or smaller. Bring either
-hand very near any corner of the slab, until it is drawn onto it, hold the grip and move your hand away from the
+You can make the table larger or smaller, in any game with a board. Bring either
+hand very near any corner of the board's slab, until it is drawn onto it, hold the grip and move your hand away from the
 middle of the table or towards it. The slab, the board and all that lies on it grow with it, up to as much
 as the room holds with everybody round the table; the seats and those who sit in them keep their size and
-move out with its edge. The action buttons on the slab keep their size too, within your reach, and so does the
+move out with its edge. A slab on a table gets no thicker. A place's own table is made wider only once the board no
+longer fits it; the sanctum's is as wide as the game on it needs, at any size: small for a chessboard, wider for a
+board with bowls beside it. The action buttons on the slab keep their size too, within your reach, and so does the
 slate that says what they do. It stays that size the next time (`vr_table_size` in `config.toml`), and Home sits
 you at its edge again. `--table-size 1.5` sets it for one run, and with `--vr-ui` shows it in the window.
 

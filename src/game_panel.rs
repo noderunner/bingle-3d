@@ -42,6 +42,8 @@ use crate::net::api::{
 };
 use crate::net::{Connection, Net, Resign, ServerStatus, Target, WatchStatus, watch};
 use crate::play::{Stage, Turn};
+use crate::side::{self, OnFace};
+use crate::status_board::FACE_FOOT;
 use crate::table::{Said, Table};
 use crate::voice_chat::{self, VoiceChat};
 
@@ -56,6 +58,7 @@ impl Plugin for GamePanelPlugin {
             .init_resource::<SeatCards>()
             .init_resource::<PiecePictures>()
             .init_resource::<Aside>()
+            .init_resource::<PanelOnSlate>()
             .init_resource::<crate::action_panel::PanelAim>()
             .add_systems(Startup, spawn_panel)
             .add_systems(
@@ -79,7 +82,11 @@ impl Plugin for GamePanelPlugin {
 fn redraw(
     (watching, voice, chat): (Res<WatchStatus>, Res<VoiceChat>, Res<ChatButton>),
     (steps, downloads, cards): (Res<Steps>, Res<Downloads>, Res<SeatCards>),
-    (aim, aside): (Res<crate::action_panel::PanelAim>, Res<Aside>),
+    (aim, aside, slate): (
+        Res<crate::action_panel::PanelAim>,
+        Res<Aside>,
+        Res<PanelOnSlate>,
+    ),
 ) -> bool {
     watching.is_changed()
         || voice.is_changed()
@@ -89,6 +96,7 @@ fn redraw(
         || cards.is_changed()
         || aim.is_changed()
         || aside.is_changed()
+        || slate.is_changed()
 }
 
 /// Whether the panel stands aside now: the game watched is played, and its look has a status
@@ -96,6 +104,19 @@ fn redraw(
 /// headset's panel); the action panel takes over what it said of the turn.
 #[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Aside(pub bool);
+
+/// Whether the panel is on the slate in a headset player's hand (`hand_slate.rs`): that of a game with no status
+/// board, which has that there. It is written larger there, and the chat and the moves, while open, cover it.
+#[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct PanelOnSlate(pub bool);
+
+/// Whether the game watched is being played, with no problem reaching it: not while it opens, in its lobby, nor
+/// at its end, when the panel has the way on.
+pub fn is_played(watching: &WatchStatus) -> bool {
+    let table = watching.table.as_ref();
+    table.is_some_and(|t| !t.test_room() && t.live().status == "active")
+        && watching.problem.is_none()
+}
 
 /// Whether the panel stands aside while game `game` is played: its look has a status board,
 /// which shows the seats, and on its tabs the chat, the voice chat and the moves.
@@ -108,14 +129,9 @@ pub fn aside_in_play(appearances: &Appearances, game: &str) -> bool {
 /// shown of its past), with no problem to say. While it opens, in its lobby, at its end and
 /// while the server cannot be reached, the panel shows: it has the words and the way back.
 pub fn stands_aside(watching: &WatchStatus, appearances: &Appearances) -> bool {
-    let Some(table) = &watching.table else {
-        return false;
-    };
     // A test room's panel stands where this one would, which `rebuild` leaves to it.
-    !table.test_room()
-        && aside_in_play(appearances, &table.info.id)
-        && table.live().status == "active"
-        && watching.problem.is_none()
+    is_played(watching)
+        && (watching.table.as_ref()).is_some_and(|t| aside_in_play(appearances, &t.info.id))
 }
 
 fn stand_aside(
@@ -328,19 +344,33 @@ fn spawn_panel(mut commands: Commands) {
 
 /// The panel scrolls rather than run past the window (a seat's card open, the server's long
 /// words): it reaches down no further than a margin above the window's bottom. Hung in a
-/// headset's world it is as tall as it is.
+/// headset's world it is as tall as it is; on the slate in a hand it is as wide as that, and leaves
+/// its foot free.
 fn fit_panel(
     windows: Query<&Window, With<PrimaryWindow>>,
-    panel: Single<(&mut Node, Has<UiTargetCamera>), With<GamePanel>>,
+    (slate, face): (Res<PanelOnSlate>, Option<Res<OnFace>>),
+    (chat, steps): (Res<ChatButton>, Res<Steps>),
+    panel: Single<(&mut Node, &mut Visibility, Has<UiTargetCamera>), With<GamePanel>>,
 ) {
-    let (mut node, hung) = panel.into_inner();
-    let wanted = match windows.single() {
-        Ok(window) if !hung => px(tallest(window.height())),
-        _ => Val::Auto,
+    let (mut node, mut seen, hung) = panel.into_inner();
+    let face = face.and_then(|f| f.0).filter(|_| slate.0);
+    let wanted = match (face, windows.single()) {
+        (Some(face), _) => (px(0), px(face.x), px(face.y - FACE_FOOT)),
+        (None, Ok(window)) if !hung => (px(MARGIN), px(WIDTH), px(tallest(window.height()))),
+        _ if hung => (px(0), px(WIDTH), Val::Auto),
+        _ => (px(MARGIN), px(WIDTH), Val::Auto),
     };
-    if node.max_height != wanted {
-        node.max_height = wanted;
+    if (node.left, node.width, node.max_height) != wanted {
+        (node.left, node.width, node.max_height) = wanted;
+        node.top = node.left;
     }
+    // What covers it there would otherwise have it stand up through it.
+    let covered = face.is_some() && (chat.covers() || steps.covers());
+    seen.set_if_neq(if covered {
+        Visibility::Hidden
+    } else {
+        Visibility::Inherited
+    });
 }
 
 /// How tall the panel may be in a window this high: from its margin at the top to a margin
@@ -358,7 +388,7 @@ fn rebuild(
     watching: Res<WatchStatus>,
     voice: Res<VoiceChat>,
     (chat, steps, aside): (Res<ChatButton>, Res<Steps>, Res<Aside>),
-    fonts: Res<UiFonts>,
+    (fonts, slate): (Res<UiFonts>, Res<PanelOnSlate>),
     appearances: Res<Appearances>,
     downloads: Res<Downloads>,
     (cards, mut pictures, server): (Res<SeatCards>, ResMut<PiecePictures>, Res<AssetServer>),
@@ -377,7 +407,7 @@ fn rebuild(
         commands.entity(panel).despawn_related::<Children>();
         return;
     }
-    let f = &*fonts;
+    let f = &side::written(&fonts, slate.0);
     commands
         .entity(panel)
         .despawn_related::<Children>()
@@ -408,7 +438,8 @@ fn rebuild(
                         }
                         score_sheet(p, f, table, &appearances);
                         if let Some(turn) = &watching.turn {
-                            your_turn(p, f, table, turn, &appearances);
+                            // On the slate, what is asked is said over it.
+                            your_turn(p, f, (table, turn), &appearances, !slate.0);
                         }
                     }
                     waiting_for_players(p, f, table);
@@ -421,8 +452,8 @@ fn rebuild(
                         if !on_board {
                             voice_chat::draw(p, f, &voice, table);
                         }
-                        chat::draw_button(p, f, &chat);
-                        history::draw_button(p, f, &steps);
+                        chat::draw_button(p, f, &chat, slate.0);
+                        history::draw_button(p, f, &steps, slate.0);
                     }
                 }
                 None if downloads.holds(watching.id()) => {
@@ -1278,20 +1309,22 @@ pub fn offered_label(table: &Table, choice: &Gesture) -> String {
     }
 }
 
-/// What the player may do on their impulse.
+/// What the player may do on their impulse, and what is asked of them where the panel `says` it.
 fn your_turn(
     p: &mut ChildSpawnerCommands,
     f: &UiFonts,
-    table: &Table,
-    turn: &Turn,
+    (table, turn): (&Table, &Turn),
     appearances: &Appearances,
+    says: bool,
 ) {
-    let words = turn_words(table, turn, appearances);
-    if let Some(problem) = &words.problem {
-        p.spawn(line(f.regular(13.0), colors::WARN, problem));
-    }
-    if !words.hint.is_empty() {
-        p.spawn(line(f.regular(14.0), colors::TEXT, &words.hint));
+    if says {
+        let words = turn_words(table, turn, appearances);
+        if let Some(problem) = &words.problem {
+            p.spawn(line(f.regular(13.0), colors::WARN, problem));
+        }
+        if !words.hint.is_empty() {
+            p.spawn(line(f.regular(14.0), colors::TEXT, &words.hint));
+        }
     }
     let choices = offered(table, turn, appearances);
     let can_play = turn.can_play() && !by_panel(appearances, &table.info.id);
@@ -2358,6 +2391,7 @@ mod tests {
             .init_resource::<SeatCards>()
             .init_resource::<crate::action_panel::PanelAim>()
             .init_resource::<Aside>()
+            .init_resource::<PanelOnSlate>()
             .init_resource::<Drawn>()
             .add_systems(Update, (|mut d: ResMut<Drawn>| d.0 += 1).run_if(redraw));
         app.update();
@@ -2575,6 +2609,7 @@ mod tests {
             .init_resource::<SeatCards>()
             .init_resource::<PiecePictures>()
             .init_resource::<Aside>()
+            .init_resource::<PanelOnSlate>()
             .init_resource::<crate::action_panel::PanelAim>()
             .add_systems(Startup, spawn_panel)
             .add_systems(Update, (stand_aside, rebuild.run_if(redraw)).chain());
@@ -2668,6 +2703,33 @@ mod tests {
         assert!(!has(&words, "Voice chat"), "{words:?}");
     }
 
+    /// On the slate in a hand the panel is as wide as that, over its foot, and the chat covers it.
+    #[test]
+    fn the_panel_fills_the_slate_and_the_window_has_it_as_it_was() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<PanelOnSlate>()
+            .init_resource::<OnFace>()
+            .init_resource::<ChatButton>()
+            .init_resource::<Steps>()
+            .add_systems(Startup, spawn_panel)
+            .add_systems(Update, fit_panel);
+        let is = |app: &mut App| {
+            app.update();
+            let mut panel = app.world_mut().query_filtered::<&Node, With<GamePanel>>();
+            let node = panel.single(app.world()).unwrap();
+            (node.left, node.top, node.width, node.max_height)
+        };
+        let window = (px(MARGIN), px(MARGIN), px(WIDTH), Val::Auto);
+        assert_eq!(is(&mut app), window);
+        app.insert_resource(PanelOnSlate(true))
+            .insert_resource(OnFace(Some(Vec2::new(640.0, 960.0))));
+        let tall = px(960.0 - FACE_FOOT);
+        assert_eq!(is(&mut app), (px(0), px(0), px(640), tall));
+        app.insert_resource(PanelOnSlate(false));
+        assert_eq!(is(&mut app), window);
+    }
+
     /// The words the card says of the player's turn are what the action panel's plaque says
     /// where the card stands aside: one reading of them.
     #[test]
@@ -2693,7 +2755,7 @@ mod tests {
         assert_eq!(words.hint, "Click where to play.");
         let mut world = World::new();
         world.commands().spawn(Node::default()).with_children(|p| {
-            your_turn(p, &UiFonts::for_test(), &table, &turn, &appearances);
+            your_turn(p, &UiFonts::for_test(), (&table, &turn), &appearances, true);
         });
         world.flush();
         let mut texts = world.query::<&Text>();

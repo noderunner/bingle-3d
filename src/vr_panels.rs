@@ -8,7 +8,9 @@
 //!   told, if anywhere (`slab_tooltip.rs`); the place; quit.
 //! - **The game's panel** (`game_panel.rs`) stands beside the table, at the player's front
 //!   left, while a headset's session runs (`InHeadset`): the same panel as the window's,
-//!   drawn into the world instead of the window, and back in the window when the session ends.
+//!   drawn into the world instead of the window, and back in the window when the session ends. While the
+//!   game is played, or whenever the slate in the player's hand is up, it is on that instead (`hand_slate.rs`),
+//!   but for a game with a status board.
 //!   A bar over its top edge carries it with the beam and a corner beside the bar sizes it
 //!   (`panel_grip.rs`): it stays where it was put for the run.
 //! - **The escape menu** (`escape_menu.rs`) opens in front of the player (`vr.rs` places it),
@@ -39,7 +41,7 @@ use crate::escape_menu::{self, EscapeMenu, MenuOverlay};
 use crate::fonts::UiFonts;
 use crate::front_room::FrontRoom;
 use crate::game_panel::{self, GamePanel};
-use crate::hand_slate::HandSlate;
+use crate::hand_slate::{self, HandSlate};
 use crate::net::{Net, Request, ServerStatus, WatchStatus, reconnect, stop_watching};
 use crate::panel_grip::{self, PanelGripPlugin};
 use crate::play;
@@ -74,7 +76,10 @@ impl Plugin for VrPanelsPlugin {
                 (
                     show_menu,
                     color_items,
-                    move_game_panel.run_if(resource_changed::<InHeadset>),
+                    move_game_panel.after(hand_slate::Laid).run_if(
+                        resource_changed::<InHeadset>
+                            .or_eager(resource_exists_and_changed::<game_panel::PanelOnSlate>),
+                    ),
                     show_game_panel,
                     (move_to_screen, show_screen).chain(),
                     move_escape_menu.run_if(resource_changed::<InHeadset>),
@@ -739,35 +744,40 @@ fn show_menu(
 }
 
 /// Gives the game's panel to the world while a headset's session runs, and back to the
-/// window when it ends.
+/// window when it ends; but while it is on the slate in a hand, which takes it (`hand_slate.rs`).
 fn move_game_panel(
     mut commands: Commands,
     in_headset: Res<InHeadset>,
+    slate: Option<Res<game_panel::PanelOnSlate>>,
     hung: Res<GamePanelInWorld>,
-    mut panels: Query<(Entity, &mut Node), With<GamePanel>>,
+    panels: Query<Entity, With<GamePanel>>,
 ) {
-    for (panel, mut node) in &mut panels {
+    if slate.is_some_and(|s| s.0) {
+        return;
+    }
+    for panel in &panels {
         if in_headset.0 {
             commands.entity(panel).insert(UiTargetCamera(hung.0.camera));
-            (node.left, node.top) = (px(0), px(0));
         } else {
             commands.entity(panel).remove::<UiTargetCamera>();
-            (node.left, node.top) = (px(game_panel::MARGIN), px(game_panel::MARGIN));
         }
     }
 }
 
 /// Shows the game's panel in the world while it is there and a game is being watched, but while
-/// it stands aside (`game_panel::Aside`).
+/// it stands aside (`game_panel::Aside`) or is on the slate in a hand (`game_panel::PanelOnSlate`).
 fn show_game_panel(
     in_headset: Res<InHeadset>,
     watching: Res<WatchStatus>,
-    aside: Option<Res<game_panel::Aside>>,
+    (aside, slate): (
+        Option<Res<game_panel::Aside>>,
+        Option<Res<game_panel::PanelOnSlate>>,
+    ),
     hung: Res<GamePanelInWorld>,
     mut cameras: Query<&mut Camera>,
     mut visibilities: Query<&mut Visibility>,
 ) {
-    let aside = aside.is_some_and(|a| a.0);
+    let aside = aside.is_some_and(|a| a.0) || slate.is_some_and(|s| s.0);
     let shown = in_headset.0 && watching.is_watching() && !aside;
     world_panel::show(hung.0, shown, &mut cameras, &mut visibilities);
 }

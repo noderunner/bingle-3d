@@ -34,7 +34,8 @@
 //! A headset's hand that takes hold of a figure itself (`grasp.rs`) begins a press here that is a drag from
 //! the start ([`Press::grasped`]), and says when it opens ([`Opened`]): what is held is let go of as any drag
 //! is, but over its own space it is put back there rather than left in hand. What became of it is told
-//! ([`LetGoOf`]).
+//! ([`LetGoOf`]). **What a hand picks up is what a drag from there would carry**, by the same code
+//! ([`pick_up`], [`take_beside`]), and it may be let go of where a drag would drop it ([`drops_at`]).
 //!
 //! **A second click where the first was, soon after it, is a double-click** on a board that is a map
 //! ([`Clicks`], for the mouse alone), which looks closer at the area (`area_view.rs`): it is no click of the
@@ -52,6 +53,7 @@ use bevy::picking::pointer::{PointerAction, PointerButton, PointerId, PointerInp
 use bevy::prelude::*;
 
 use crate::area_view::{DoubleClicked, Outlines};
+use crate::card_table::CardLift;
 use crate::escape_menu::{self, EscapeMenu};
 use crate::grasp::Hands;
 use crate::net::api::Gesture;
@@ -91,7 +93,14 @@ pub struct Drag(pub Option<Press>, pub Option<CardPress>);
 impl Drag {
     /// Whether what is dragged is held in a hand (`grasp.rs`).
     pub fn is_grasped(&self) -> bool {
-        self.0.as_ref().is_some_and(|p| p.grasped)
+        self.grasped_by().is_some()
+    }
+
+    /// The pointer of the hand that holds it.
+    pub fn grasped_by(&self) -> Option<PointerId> {
+        let piece = self.0.as_ref().filter(|p| p.grasped).map(|p| p.pointer);
+        let card = self.1.as_ref().filter(|p| p.grasped).map(|p| p.pointer);
+        piece.or(card)
     }
 
     /// The space whose piece is carried under the pointer, while one is: the board holds the
@@ -104,11 +113,25 @@ impl Drag {
     }
 
     /// Whether what waits in hand beside the board (over a bowl, a supply, the stock) is
-    /// carried under the pointer.
+    /// carried under the pointer. One held in a hand is where that is.
     pub fn carried_beside(&self) -> bool {
         self.0
             .as_ref()
-            .is_some_and(|p| p.carrying && p.beside.is_some())
+            .is_some_and(|p| p.carrying && p.beside.is_some() && !p.grasped)
+    }
+
+    /// The space whose piece a hand holds, or whose stack it holds by the top piece.
+    pub fn grasped_at(&self) -> Option<&str> {
+        self.0
+            .as_ref()
+            .filter(|p| p.grasped && p.beside.is_none())
+            .map(|p| p.spot.as_str())
+    }
+
+    /// What lies beside the board that a hand took hold of, while it holds what it took from there.
+    pub fn grasped_beside(&self) -> Option<Entity> {
+        let press = self.0.as_ref().filter(|p| p.grasped)?;
+        press.beside.as_ref().map(|b| b.entity)
     }
 
     /// Whether the button is down after a press on the board, a drag or not yet.
@@ -116,9 +139,15 @@ impl Drag {
         self.0.is_some() || self.1.is_some()
     }
 
-    /// The press whose cards are carried under the pointer, while they are.
+    /// The press whose cards are carried under the pointer, while they are. Those held in a hand are where that
+    /// is.
     pub fn carried_cards(&self) -> Option<&CardPress> {
-        self.1.as_ref().filter(|p| p.carrying)
+        self.1.as_ref().filter(|p| p.carrying && !p.grasped)
+    }
+
+    /// The press of a hand that holds cards, while it does.
+    pub fn grasped_cards(&self) -> Option<&CardPress> {
+        self.1.as_ref().filter(|p| p.grasped)
     }
 }
 
@@ -133,7 +162,7 @@ pub struct LetGoOf {
     pub to: Option<String>,
 }
 
-/// A press on a patience's cards: on a card, or on a pile's place.
+/// A press on a patience's cards: on a card, or on a pile's place. Or a card held in a hand, in any game.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CardPress {
     /// The pointer pressed.
@@ -150,6 +179,32 @@ pub struct CardPress {
     pub left: bool,
     /// Whether it carries the cards in hand under the pointer.
     pub carrying: bool,
+    /// Whether they are held in a hand (`grasp.rs`), which is told of by its opening (`Opened`).
+    pub grasped: bool,
+    /// The choice that plays the card, where that is what putting it down does.
+    pub play: Option<Gesture>,
+}
+
+impl CardPress {
+    /// The card (and those on it) a hand has picked up.
+    pub fn grasped(
+        pointer: PointerId,
+        entity: Entity,
+        card: &CardLift,
+        before: Option<Turn>,
+    ) -> Self {
+        CardPress {
+            pointer,
+            entity,
+            zone: card.zone.clone(),
+            from_top: card.from_top,
+            before,
+            left: true,
+            carrying: true,
+            grasped: true,
+            play: card.play.clone(),
+        }
+    }
 }
 
 /// What letting go of a press on cards does with the pointer `over` a pile (or none):
@@ -186,6 +241,9 @@ pub struct Press {
     /// Whether a hand has taken hold of the piece itself (`grasp.rs`): there is no button to let go, the
     /// hand says when it opens.
     pub grasped: bool,
+    /// Whether what a hand has hold of goes nowhere, but off the board (`Turn::takes_off`): put down anywhere
+    /// but on its own space, it is the click there.
+    pub takes_off: bool,
     pub pointed: Pointed,
 }
 
@@ -201,7 +259,24 @@ impl Press {
             carrying: true,
             beside: None,
             grasped: true,
+            takes_off: false,
             pointed: Pointed::default(),
+        }
+    }
+
+    /// The same, of a piece that is lifted off the board: nothing is made of that before it is put down.
+    pub fn taking_off(pointer: PointerId, spot: String, before: Option<Turn>) -> Self {
+        Press {
+            takes_off: true,
+            ..Press::grasped(pointer, spot, before)
+        }
+    }
+
+    /// The same, of what was taken from beside the board and waits in hand there already.
+    pub fn grasped_beside(pointer: PointerId, beside: Beside, before: Option<Turn>) -> Self {
+        Press {
+            beside: Some(beside),
+            ..Press::grasped(pointer, String::new(), before)
         }
     }
 }
@@ -308,6 +383,7 @@ pub fn let_go(
     match over {
         // A hand that opens holds nothing on: it stands there again.
         Some(at) if at == press.spot && press.grasped => LetGo::Restore,
+        _ if press.takes_off => LetGo::Drop(press.spot.clone()),
         Some(at) if at == press.spot => LetGo::Stay,
         Some(at) if turn.is_some_and(|t| t.carries_to(at, occupied(at))) => {
             LetGo::Drop(at.to_string())
@@ -331,6 +407,23 @@ pub fn let_go_beside(press: &Press, turn: Option<&Turn>, over: Option<&str>, aim
     }
 }
 
+/// Whether what `press` holds would be put down on `over` were it let go of there: what the ground under a
+/// figure in a hand is lit by (`grasp.rs`). Not for what goes on a side, which the board shows there itself.
+pub fn drops_at(
+    press: &Press,
+    turn: Option<&Turn>,
+    over: &str,
+    occupied: impl Fn(&str) -> bool,
+) -> bool {
+    let what = match press.beside {
+        // It goes on no space.
+        None if press.takes_off => return false,
+        Some(_) => let_go_beside(press, turn, Some(over), false),
+        None => let_go(press, turn, Some(over), occupied),
+    };
+    matches!(what, LetGo::Drop(_))
+}
+
 /// Whether what `takes` names is in hand already, so leaving it with the button down takes
 /// nothing more: the stone the turn holds by itself, the choice in hand, or what is taken up.
 fn in_hand(turn: &Turn, takes: &Takes) -> bool {
@@ -344,32 +437,71 @@ fn in_hand(turn: &Turn, takes: &Takes) -> bool {
         }
 }
 
+/// Whether anything waits in hand beside the board, to carry.
+pub fn waits(turn: &Turn) -> bool {
+    turn.auto_hand().is_some() || turn.in_hand_choice().is_some() || turn.taken().is_some()
+}
+
+/// Makes the click on what `takes` names, where that is not in hand already.
+fn take(turn: &mut Turn, takes: &Takes) -> Outcome {
+    if in_hand(turn, takes) {
+        return Outcome::Ignored;
+    }
+    match takes {
+        Takes::Choice(g) => turn.gesture(g),
+        Takes::TakeUp(c) => turn.take_up(c),
+        Takes::TakeToPlace(c) => turn.take_to_place(c),
+        Takes::InHand => Outcome::Ignored,
+    }
+}
+
+/// Whether a press on what lies beside the board would carry something from there now ([`take_beside`]), by
+/// what a click on it does.
+pub fn takes_up(turn: &Turn, takes: &Takes) -> bool {
+    if turn.stage != Stage::Choosing {
+        return false;
+    }
+    if in_hand(turn, takes) {
+        return waits(turn);
+    }
+    let mut taken = turn.clone();
+    take(&mut taken, takes) == Outcome::Changed && waits(&taken)
+}
+
 /// Takes up what `takes` names, as a click on it does, unless it is in hand already. Whether
 /// anything waits in hand beside the board then, to carry.
-fn take_beside(net: &Net, watch: &mut ResMut<WatchStatus>, takes: &Takes) -> bool {
-    let Some(turn) = watch.turn.as_ref() else {
+pub fn take_beside(net: &Net, watch: &mut ResMut<WatchStatus>, takes: &Takes) -> bool {
+    let Some(turn) = watch.bypass_change_detection().turn.as_mut() else {
         return false;
     };
-    if !in_hand(turn, takes) {
-        let mut take = |f: &dyn Fn(&mut Turn) -> Outcome| {
-            if let Some(turn) = watch.bypass_change_detection().turn.as_mut()
-                && f(turn) != Outcome::Ignored
-            {
-                watch.set_changed();
-            }
-        };
-        match takes {
-            Takes::Choice(g) => {
-                play::gesture(net, watch, g);
-            }
-            Takes::TakeUp(c) => take(&|t| t.take_up(c)),
-            Takes::TakeToPlace(c) => take(&|t| t.take_to_place(c)),
-            Takes::InHand => {}
-        }
+    let outcome = take(turn, takes);
+    if outcome != Outcome::Ignored {
+        watch.set_changed();
+        play::follow(net, watch, outcome);
     }
-    watch.turn.as_ref().is_some_and(|t| {
-        t.auto_hand().is_some() || t.in_hand_choice().is_some() || t.taken().is_some()
-    })
+    watch.turn.as_ref().is_some_and(waits)
+}
+
+/// Picks up the piece a press on the space `pressed` may carry (`Turn::grabs`), as a click there does, unless
+/// it is in hand already: the space it is carried from, and whether it is carried. A like piece standing in for
+/// the one the gestures name is carried as that one (`alike.rs`): the board holds the piece pressed, by the
+/// position named.
+pub fn pick_up(
+    net: &Net,
+    watch: &mut ResMut<WatchStatus>,
+    aims: (&SideAim, &LineAim, &PieceAim),
+    pressed: &str,
+) -> (String, bool) {
+    let spot = play::counts_as(watch, pressed).unwrap_or_else(|| pressed.to_string());
+    let in_hand =
+        |watch: &WatchStatus| watch.turn.as_ref().and_then(Turn::in_hand_at) == Some(&*spot);
+    let grabs = watch.turn.as_ref().is_some_and(|t| t.grabs(&spot));
+    // Pressed on another like piece than the one in hand: that one is taken instead.
+    if grabs && (!in_hand(watch) || pressed != spot) {
+        play::click_at(net, watch, aims, pressed);
+    }
+    let carried = grabs && in_hand(watch);
+    (spot, carried)
 }
 
 /// Whether `pointer` is still over `pressed` (or a part of it), by picking's hover map.
@@ -412,11 +544,25 @@ pub fn restore(watch: &mut ResMut<WatchStatus>, before: Option<Turn>) {
 }
 
 /// What a click on a [`Source`] makes, as `play::on_click` finds it.
-type SourceClick = (
+pub type SourceClick = (
     Option<&'static Choice>,
     Option<&'static TakeUp>,
     Option<&'static TakeToPlace>,
 );
+
+impl Takes {
+    /// What a click on a [`Source`] with these takes up.
+    pub fn of(
+        (choice, take_up, to_place): (Option<&Choice>, Option<&TakeUp>, Option<&TakeToPlace>),
+    ) -> Self {
+        match (choice, take_up, to_place) {
+            (Some(c), ..) => Takes::Choice(c.0.clone()),
+            (_, Some(t), _) => Takes::TakeUp(t.0.clone()),
+            (.., Some(t)) => Takes::TakeToPlace(t.0.clone()),
+            _ => Takes::InHand,
+        }
+    }
+}
 
 /// A press of the primary button on a space of the board, or on what lies beside it (a
 /// [`Source`]), begins one. Presses bubble up from a piece's parts to the piece (a bowl's heap
@@ -439,13 +585,8 @@ fn on_press(
     }
     let (spot, beside) = if let Ok(spot) = spots.get(press.entity) {
         (spot.0.clone(), None)
-    } else if let Ok((choice, take_up, to_place)) = sources.get(press.entity) {
-        let takes = match (choice, take_up, to_place) {
-            (Some(c), ..) => Takes::Choice(c.0.clone()),
-            (_, Some(t), _) => Takes::TakeUp(t.0.clone()),
-            (.., Some(t)) => Takes::TakeToPlace(t.0.clone()),
-            _ => Takes::InHand,
-        };
+    } else if let Ok(click) = sources.get(press.entity) {
+        let takes = Takes::of(click);
         let entity = press.entity;
         (String::new(), Some(Beside { entity, takes }))
     } else {
@@ -459,6 +600,7 @@ fn on_press(
         carrying: false,
         beside,
         grasped: false,
+        takes_off: false,
         pointed: Pointed {
             window: press.pointer.location().position,
             table: press.hit.position,
@@ -532,17 +674,7 @@ fn follow(
     let press = drag.0.as_ref().expect("a press");
     if press.beside.is_none() && !press.left && over != Some(press.spot.as_str()) {
         let pressed = press.spot.clone();
-        // A like piece standing in for the one the gestures name is carried as that one
-        // (`alike.rs`): the board holds the piece pressed, by the position named.
-        let spot = play::counts_as(&watch, &pressed).unwrap_or_else(|| pressed.clone());
-        let grabs = watch.turn.as_ref().is_some_and(|t| t.grabs(&spot));
-        let in_hand = watch.turn.as_ref().and_then(Turn::in_hand_at) == Some(spot.as_str());
-        // Pressed on another like piece than the one in hand: that one is taken instead.
-        if grabs && (!in_hand || pressed != spot) {
-            play::click_at(&net, &mut watch, (&aim, &line, &piece), &pressed);
-        }
-        let carrying =
-            grabs && watch.turn.as_ref().and_then(Turn::in_hand_at) == Some(spot.as_str());
+        let (spot, carrying) = pick_up(&net, &mut watch, (&aim, &line, &piece), &pressed);
         let press = drag.0.as_mut().expect("a press");
         press.left = true;
         press.carrying = carrying;
@@ -590,7 +722,11 @@ fn follow(
             play::click_at(&net, &mut watch, (&aim, &line, &piece), &at);
         }
         LetGo::Drop(at) => {
-            if play::click_at(&net, &mut watch, (&aim, &line, &piece), &at) == Outcome::Ignored {
+            let made = match press.takes_off {
+                true => play::take_off(&net, &mut watch, &at),
+                false => play::click_at(&net, &mut watch, (&aim, &line, &piece), &at),
+            };
+            if made == Outcome::Ignored {
                 restore(&mut watch, press.before);
             } else {
                 to = Some(at);
@@ -1028,6 +1164,56 @@ mod tests {
             match to {
                 Some(_) => assert_eq!(table.turn().made_notations(), ["a1-a3"]),
                 None => assert_eq!(*table.turn(), before),
+            }
+        }
+    }
+
+    #[test]
+    fn what_a_hand_takes_from_beside_the_board_is_asked_first_and_is_put_down_where_it_opens() {
+        let turn = supply();
+        let flat = Takes::Choice(piece("flat"));
+        assert!(takes_up(&turn, &flat));
+        assert!(!takes_up(&turn, &Takes::Choice(piece("none"))));
+        let mut table = Table::new(turn.clone());
+        let bowl = table.source(Choice(piece("flat")));
+        let beside = Beside {
+            entity: bowl,
+            takes: flat,
+        };
+        let world = table.app.world_mut();
+        world
+            .resource_mut::<WatchStatus>()
+            .turn
+            .as_mut()
+            .unwrap()
+            .gesture(&piece("flat"));
+        let press = Press::grasped_beside(PointerId::Mouse, beside, Some(turn.clone()));
+        world.resource_mut::<Drag>().0 = Some(press.clone());
+        // It is in the hand, and not under a pointer.
+        assert!(!table.carried_beside());
+        let drag = table.app.world().resource::<Drag>();
+        assert_eq!(
+            (drag.grasped_beside(), drag.grasped_at()),
+            (Some(bowl), None)
+        );
+        let held = table.turn().clone();
+        let targets = held.targets();
+        let to = targets.iter().next().expect("somewhere to go").clone();
+        assert!(drops_at(&press, Some(&held), &to, |_| false));
+        assert!(!drops_at(&press, Some(&held), "e5", |_| false));
+        for over in [None, Some(to.as_str())] {
+            let world = table.app.world_mut();
+            world.resource_mut::<WatchStatus>().turn = Some(held.clone());
+            world.resource_mut::<Drag>().0 = Some(press.clone());
+            table.over(over);
+            table
+                .app
+                .world_mut()
+                .write_message(Opened(PointerId::Mouse));
+            table.app.update();
+            match over {
+                Some(_) => assert_eq!(table.turn().made.len(), 1),
+                None => assert_eq!(*table.turn(), turn),
             }
         }
     }

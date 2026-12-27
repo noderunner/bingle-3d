@@ -95,12 +95,13 @@ pub(super) fn add_systems(app: &mut App) {
 
 /// Follows what is open: the chat's tab while the chat is, the history's while it is.
 pub(super) fn follow(
-    on: Res<OnBoard>,
+    (on, face): (Res<OnBoard>, Option<Res<crate::side::OnFace>>),
     chat: Option<Res<GameChat>>,
     back: Option<Res<LookBack>>,
     mut tabs: ResMut<Tabs>,
 ) {
-    let (chosen, unread) = if on.0 {
+    // On the slate in a hand, a game with no board has the same pages (`game_panel::PanelOnSlate`).
+    let (chosen, unread) = if on.0 || face.is_some_and(|f| f.0.is_some()) {
         let chat_open = chat.as_ref().is_some_and(|c| c.open);
         let history_open = back.as_ref().is_some_and(|b| b.open);
         let unread = chat.as_ref().map_or(0, |c| c.unread());

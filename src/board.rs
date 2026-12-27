@@ -38,6 +38,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bevy::app::Propagate;
+use bevy::camera::primitives::Aabb;
 use bevy::camera::visibility::{RenderLayers, VisibilitySystems};
 use bevy::ecs::system::SystemParam;
 use bevy::gltf::GltfAssetLabel;
@@ -61,10 +62,10 @@ use crate::breach::{self, Breaching, Diving, Printed, Struck, Swallowed};
 use crate::clearing::{self, Clearing};
 use crate::counts::Counted;
 use crate::crowd;
-use crate::drag::{Drag, Dragging, Source};
+use crate::drag::{Drag, Dragging, Source, Takes};
 use crate::environment::{BoardStand, Stand};
 use crate::globe::{self, Ball, Hung};
-use crate::grasp::{Graspable, Released};
+use crate::grasp::{GoesAlong, Graspable, InHand, Lifts, PutBack, Released, Waits};
 use crate::hand::{BoardEdge, Carry, HandPlugin, Hands, Held, LIFT, PointerOnBoard, Rest, Route};
 use crate::highlight::{Lit, Outline, Tone};
 use crate::landmarks;
@@ -179,7 +180,8 @@ impl Plugin for BoardPlugin {
                             .or_eager(resource_changed::<ShowLegalMoves>)
                             .or_eager(resource_changed::<LineAim>)
                             .or_eager(resource_changed::<PanelAim>)
-                            .or_eager(resource_changed::<RoomAim>),
+                            .or_eager(resource_changed::<RoomAim>)
+                            .or_eager(resource_changed::<Drag>),
                     ),
                     hold_dragged
                         .run_if(resource_changed::<Drag>.or_eager(resource_changed::<WatchStatus>)),
@@ -212,7 +214,9 @@ impl Plugin for BoardPlugin {
                         show_given,
                         show_picks,
                         glow_tinted,
-                        offer_to_hands.run_if(resource_exists::<crate::grasp::Hands>),
+                        (offer_beside, offer_to_hands)
+                            .chain()
+                            .run_if(resource_exists::<crate::grasp::Hands>),
                     )
                         .chain(),
                     (
@@ -223,7 +227,7 @@ impl Plugin for BoardPlugin {
                     )
                         .chain(),
                     fence_aim,
-                    hold_beside,
+                    (hold_beside, hand_over, take_along, go_home).chain(),
                     drop_pieces,
                     flip_pieces,
                     pass_pieces,
@@ -236,10 +240,16 @@ impl Plugin for BoardPlugin {
             .add_systems(
                 Update,
                 (
-                    yield_place.before(sync_board),
+                    (put_aside, yield_place).chain().before(sync_board),
                     set_down.after(sync_board).before(drop_pieces),
+                    (note_gap, bring_home)
+                        .after(Dragging)
+                        .after(crate::grasp::LetGo)
+                        .before(sync_board),
                 ),
             )
+            .add_message::<PutBack>()
+            .init_resource::<Gap>()
             .init_resource::<BoardWood>()
             .init_resource::<Drag>()
             .init_resource::<BoardOutline>()
@@ -1359,6 +1369,8 @@ struct Kit {
     leaves: HashMap<String, String>,
     /// Where a stone taken from each color's bowl waits, by color word.
     bowls: HashMap<String, Vec3>,
+    /// Where one that comes from no bowl waits for a hand of a headset (`by_the_board`).
+    hand: Vec3,
     /// Each seat's supply beside the board, by its color word, and each kind of piece's pool;
     /// how far the supply reaches to either side, for the camera.
     supply: HashMap<String, Vec<SupplyPool>>,
@@ -1693,6 +1705,13 @@ struct InSupply {
     index: usize,
 }
 
+impl InSupply {
+    /// The line it is in (`Kit::source_of`).
+    fn source(&self) -> String {
+        format!("{}/{}", self.color, self.pool)
+    }
+}
+
 /// What a piece lying beside the board is of, for whoever says what is under the pointer
 /// (`piece_words.rs`).
 #[derive(SystemParam)]
@@ -1907,6 +1926,14 @@ impl Kit {
     /// it is put (a tray has its own: `in_tray`).
     fn drawn(&self, kind: &PieceKit) -> f32 {
         self.scale * kind.size
+    }
+
+    /// Where on its model a piece's foot and its top are, up its own middle.
+    fn span(&self, id: &str) -> (f32, f32) {
+        // On the model, whose size the piece's own place has in it.
+        let kind = self.piece(id);
+        let foot = kind.foot / kind.size;
+        (foot, foot + kind.height / kind.size)
     }
 
     /// Where its pieces stand and how tall the tallest is (`Footing`).
@@ -2911,6 +2938,8 @@ fn sync_board(
         for (root, ..) in &roots {
             commands.entity(root).despawn();
         }
+        commands.insert_resource(BoardOutline::default());
+        commands.insert_resource(BesideBoard::default());
         commands.insert_resource(BoardStand::default());
         return;
     }
@@ -6622,6 +6651,7 @@ fn build_board(
             })
             .unwrap_or_default(),
         bowls: bowls_at,
+        hand: by_the_board(outline.iter().map(|(point, _)| *point), front),
         piece_color,
         dress,
         ghosts,
@@ -6815,6 +6845,7 @@ fn build_board(
     }
     // The track, where the margin has room for it, and the slab's top cut round its spaces and
     // the picture's hollow.
+    let track_cut = (track.as_ref()).map_or(0.0, |(said, _)| track_sunk(said, &kit));
     if let (Some((said, numbers)), Some(outline)) = (track, slabs.first()) {
         let holes = lay_track(
             commands,
@@ -6875,8 +6906,21 @@ fn build_board(
             raised: map_zoom::Raised::new(raised),
             globe,
         });
+    } else if !on_table {
+        // It is no thicker on a table made larger, but for what is cut into it.
+        commands.entity(root).insert(crate::table_size::Slab {
+            outlines: (slabs.iter())
+                .map(|outline| outline.iter().map(|(at, _)| *at).collect())
+                .collect(),
+            cut: sunk.max(track_cut),
+        });
     }
     (root, kit)
+}
+
+/// How deep a track's spaces are cut into the slab.
+fn track_sunk(said: &appearance::TrackLook, kit: &Kit) -> f32 {
+    (said.sunk * kit.scale).min(BOARD_HEIGHT * 0.9)
 }
 
 /// How many corners a track's space has round it.
@@ -6919,7 +6963,7 @@ fn lay_track(
     // between two allow.
     let lip = crate::track::lip(&row, tools.look.and_then(|l| l.board.round).unwrap_or(0.0));
     let Row { centres, size } = row;
-    let floor = BOARD_HEIGHT - (said.sunk * kit.scale).min(BOARD_HEIGHT * 0.9);
+    let floor = BOARD_HEIGHT - track_sunk(said, kit);
     let srgb = |[r, g, b]: [f32; 3]| Color::srgb(r, g, b);
     let node = commands
         .spawn((
@@ -8384,54 +8428,421 @@ fn show_picks(
     }
 }
 
+/// A piece on the board as `offer_to_hands` sees it: what it is and where it is drawn, how it is carried, what a
+/// click on it makes, and what it is offered as already.
+type OfferedPiece = (
+    Entity,
+    &'static PieceAt,
+    Option<&'static Spot>,
+    Option<&'static Carry>,
+    Option<&'static Picked>,
+    Option<&'static Graspable>,
+);
+
 /// Marks each piece the hands of a headset may take hold of (`grasp.rs`), and takes the mark off one they no longer
-/// may: each a click on would pick up, to be put somewhere by the next (`picks::lifts`); or, while the board waits
-/// for nothing and nothing plays on it, every one, to be looked at (`grasp::looks_free`). After `show_picks`, which
-/// says what a click on each makes.
+/// may: to be put somewhere, each a press on would carry, the top one of its space (`play::may_carry`), and each a
+/// click on takes away, to be lifted off the board (`play::may_take_off`); or, for a
+/// look that has the pieces themselves clicked, each a click on would pick up (`picks::lifts`); or, while the board
+/// waits for nothing and nothing plays on it, every one, to be looked at (`grasp::looks_free`). None while a hand
+/// holds one. After `show_picks`, which says what a click on each makes, and `offer_beside`.
 #[expect(
+    clippy::too_many_arguments,
     clippy::type_complexity,
     reason = "a Bevy system takes what it reads as parameters"
 )]
 fn offer_to_hands(
     mut commands: Commands,
     watch: Res<WatchStatus>,
+    (drag, appearances): (Res<Drag>, Option<Res<Appearances>>),
     moment: Option<Res<crate::moment::Moment>>,
     roots: Query<&Kit, With<BoardRoot>>,
-    pieces: Query<(Entity, &PieceAt, Option<&Picked>, Option<&Graspable>)>,
+    pieces: Query<OfferedPiece>,
+    beside: Query<&Graspable, With<Source>>,
     settled: Query<(), (With<Rest>, Without<Ghost>, Without<Dropping>)>,
+    mut carries: Local<Option<BTreeMap<String, Lifts>>>,
 ) {
     let (Ok(kit), turn) = (roots.single(), watch.turn.as_ref()) else {
         return;
     };
-    let picked = pieces.iter().any(|(_, _, picked, ..)| picked.is_some());
+    let look = (watch.table.as_ref())
+        .zip(appearances.as_ref())
+        .and_then(|(table, all)| all.for_game(&table.info.id));
+    let by_picks = look.is_some_and(|l| l.action_panel.is_some());
+    if watch.is_changed() || carries.is_none() {
+        *carries = Some(match by_picks {
+            true => BTreeMap::new(),
+            false => {
+                let off = crate::play::may_take_off(&watch).into_iter();
+                let put = crate::play::may_carry(&watch).into_iter();
+                let off = off.map(|cell| (cell, Lifts::Off));
+                off.chain(put.map(|cell| (cell, Lifts::Piece))).collect()
+            }
+        });
+    }
+    let nowhere = BTreeMap::new();
+    let grasped = drag.is_grasped();
+    let carries = carries.as_ref().filter(|_| !grasped).unwrap_or(&nowhere);
+    // The one a press on each space would carry, by its place there: what is in hand is over what stands there.
+    let yours = (watch.table.as_ref()).and_then(|t| Some(t.yours()?.color.as_str()));
+    let crowd = kit.crowd.is_some();
+    let mut tops: HashMap<&str, ((u8, bool, usize), Entity)> = HashMap::new();
+    for (entity, at, spot, carry, ..) in &pieces {
+        let cell = spot.map_or(at.cell.as_str(), |s| s.0.as_str());
+        if !carries.contains_key(cell) {
+            continue;
+        }
+        let over = match carry {
+            Some(Carry::Held { .. } | Carry::Over { .. }) => 2,
+            Some(Carry::Put(_)) => 1,
+            None => 0,
+        };
+        let own = crowd && yours == Some(at.piece.color.as_str());
+        let rank = (over, own, at.layer);
+        let top = tops.entry(cell).or_insert((rank, entity));
+        if rank > top.0 {
+            *top = (rank, entity);
+        }
+    }
+    let picked = pieces
+        .iter()
+        .any(|(_, _, _, _, picked, _)| picked.is_some());
+    let taken = picked || grasped || !carries.is_empty() || !beside.is_empty();
     let still = !moment.is_some_and(|m| m.plays || m.staged);
-    let looks = crate::grasp::looks_free(turn, picked).map(|free| free && still);
-    for (entity, at, picked, was) in &pieces {
-        let gestures = picked
-            .filter(|p| p.1 == Glow::Moves)
+    let looks = crate::grasp::looks_free(turn, taken).map(|free| free && still);
+    for (entity, at, spot, _, picked, was) in &pieces {
+        let cell = spot.map_or(&at.cell, |s| &s.0);
+        let picks = picked
+            .filter(|p| p.1 == Glow::Moves && !grasped)
             .and_then(|p| p.0.as_ref())
             .filter(|gestures| turn.is_some_and(|t| crate::picks::lifts(t, gestures)));
-        let looked_at = was.is_some_and(|w| w.gestures.is_none());
-        if gestures.is_some() || looks.unwrap_or(looked_at) && settled.contains(entity) {
-            // On the model, whose size the piece's own place has in it.
-            let kind = kit.piece(&at.piece.piece);
-            let foot = kind.foot / kind.size;
-            let top = foot + kind.height / kind.size;
-            let same = |w: &Graspable| {
-                w.cell == at.cell
-                    && w.gestures.as_ref() == gestures
-                    && (w.foot, w.top) == (foot, top)
+        let lifts = match picks {
+            Some(gestures) => Some(Lifts::Picked(gestures.clone())),
+            None => (tops.get(cell.as_str()))
+                .filter(|(_, top)| *top == entity)
+                .and_then(|_| carries.get(cell).cloned()),
+        };
+        let looked_at = was.is_some_and(|w| w.lifts.is_none());
+        if lifts.is_some() || looks.unwrap_or(looked_at) && settled.contains(entity) {
+            let (foot, top) = kit.span(&at.piece.piece);
+            let cell = match lifts {
+                Some(Lifts::Piece | Lifts::Off) => cell.clone(),
+                _ => at.cell.clone(),
             };
-            if !was.is_some_and(same) {
-                commands.entity(entity).insert(Graspable {
-                    cell: at.cell.clone(),
-                    gestures: gestures.cloned(),
-                    foot,
-                    top,
-                });
-            }
+            offer(&mut commands, entity, was, cell, lifts, (foot, top));
         } else if was.is_some() {
             commands.entity(entity).remove::<Graspable>();
+        }
+    }
+}
+
+/// Offers something to the hands, if it is not so already.
+fn offer(
+    commands: &mut Commands,
+    entity: Entity,
+    was: Option<&Graspable>,
+    cell: String,
+    lifts: Option<Lifts>,
+    (foot, top): (f32, f32),
+) {
+    let now = Graspable {
+        cell,
+        lifts,
+        foot: Vec3::Y * foot,
+        top: Vec3::Y * top,
+    };
+    if was != Some(&now) {
+        commands.entity(entity).insert(now);
+    }
+}
+
+/// What lies beside the board as `offer_beside` sees it: what a click on it takes up, how large it is, whether it
+/// is a piece or a bowl of them, and what it is offered as already.
+type OfferedBeside = (
+    Entity,
+    crate::drag::SourceClick,
+    Option<&'static Aabb>,
+    (Has<InSupply>, Has<InStock>),
+    Option<&'static Graspable>,
+);
+
+/// Something offered to the hands that is no longer anything they may be offered: cards are `card_table.rs`'s to say.
+type NoLongerAnything = (
+    With<Graspable>,
+    Without<Source>,
+    Without<PieceAt>,
+    Without<crate::card_table::CardAt>,
+);
+
+/// Marks what lies beside the board that the hands may take something from (`drag::Source`): a bowl, a piece of
+/// the player's supply, a tile of the stock, or what waits in hand over one, while a drag from it would carry
+/// something (`drag::takes_up`). None while a hand holds a piece.
+fn offer_beside(
+    mut commands: Commands,
+    watch: Res<WatchStatus>,
+    drag: Res<Drag>,
+    sources: Query<OfferedBeside, With<Source>>,
+    waiting: Query<(), InHandBeside>,
+    gone: Query<Entity, NoLongerAnything>,
+    mut known: Local<Vec<(Takes, bool)>>,
+) {
+    for entity in &gone {
+        commands.entity(entity).remove::<Graspable>();
+    }
+    if watch.is_changed() {
+        known.clear();
+    }
+    let turn = watch.turn.as_ref().filter(|_| !drag.is_grasped());
+    for (entity, click, bounds, (supply, stock), was) in &sources {
+        let takes = Takes::of(click);
+        // A line of like pieces all take the same.
+        let free = turn.is_some_and(|turn| match known.iter().find(|(t, _)| *t == takes) {
+            Some((_, free)) => *free,
+            None => {
+                let free = crate::drag::takes_up(turn, &takes);
+                known.push((takes.clone(), free));
+                free
+            }
+        });
+        // How large it is is known once its model is read.
+        let Some(bounds) = bounds.filter(|_| free) else {
+            if was.is_some() {
+                commands.entity(entity).remove::<Graspable>();
+            }
+            continue;
+        };
+        let (middle, half) = (bounds.center.y, bounds.half_extents.y);
+        let itself = supply || stock || waiting.contains(entity);
+        let lifts = Some(Lifts::Beside { takes, itself });
+        let span = (middle - half, middle + half);
+        offer(&mut commands, entity, was, String::new(), lifts, span);
+    }
+}
+
+/// What the board says each frame of what the hands may take from beside it, in another module's test.
+#[cfg(test)]
+pub fn offers_beside(app: &mut App) {
+    app.add_systems(PostUpdate, offer_beside);
+}
+
+/// What a hand took from beside the board is that hand's once it waits there (`grasp::Waits`).
+fn hand_over(
+    mut commands: Commands,
+    drag: Res<Drag>,
+    kits: Query<&Kit, With<BoardRoot>>,
+    pieces: Query<(BesidePiece, Has<Waits>), InHandBeside>,
+) {
+    let Ok(kit) = kits.single() else {
+        return;
+    };
+    let grasped = drag.grasped_beside().is_some();
+    for ((entity, bowl, stock, fence, carry, _), waits) in &pieces {
+        let span = match (bowl, stock, fence) {
+            (Some(b), ..) if b.cell.is_none() => Some(kit.span(&b.piece)),
+            (_, Some(s), _) if s.cell.is_none() => Some(kit.span(&s.kind)),
+            (.., Some(HeldFence(None))) => (kit.fences.as_ref()).map(|f| (f.foot, -f.foot)),
+            _ => None,
+        };
+        let in_hand = grasped && matches!(carry, Some(Carry::Held { .. }));
+        match span.filter(|_| in_hand) {
+            Some((foot, top)) if !waits => {
+                commands.entity(entity).insert(Waits { foot, top });
+            }
+            None if waits => {
+                commands.entity(entity).remove::<Waits>();
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The rest of a stack a hand holds by its top piece goes along with that (`grasp::GoesAlong`), out of the
+/// pointer's way as it is.
+#[expect(
+    clippy::type_complexity,
+    reason = "a Bevy system takes what it reads as parameters"
+)]
+fn take_along(
+    mut commands: Commands,
+    drag: Res<Drag>,
+    held: Query<(Entity, &InHand), With<PieceAt>>,
+    stack: Query<
+        (Entity, &Spot, &Carry, Option<&Children>),
+        (With<PieceAt>, Without<InHand>, Without<GoesAlong>),
+    >,
+    parts: Query<(), With<Pickable>>,
+) {
+    let (Some(at), Some((top, _))) = (
+        drag.grasped_at(),
+        held.iter().find(|(_, held)| held.is_moved()),
+    ) else {
+        return;
+    };
+    for (entity, spot, carry, children) in &stack {
+        if spot.0 != at || !matches!(carry, Carry::Held { .. } | Carry::Over { .. }) {
+            continue;
+        }
+        commands
+            .entity(entity)
+            .insert((GoesAlong::new(top), Pickable::IGNORE));
+        for part in children
+            .into_iter()
+            .flatten()
+            .filter(|p| parts.contains(**p))
+        {
+            commands.entity(*part).insert(Pickable::IGNORE);
+        }
+    }
+}
+
+/// The place in a line beside the board (a supply's, by its source; the stock's, by its kind) whose piece a hand
+/// took: it stays empty while the hand has that, and the others where they are.
+#[derive(Resource, Debug, Default, Clone, PartialEq, Eq)]
+struct Gap(Option<(String, usize)>);
+
+impl Gap {
+    fn of(&self, line: &str) -> Option<usize> {
+        self.0.as_ref().filter(|(l, _)| l == line).map(|(_, i)| *i)
+    }
+
+    /// The places of a line of so many slots that `count` pieces lie in.
+    fn filled(&self, line: &str, slots: usize, count: usize) -> Vec<usize> {
+        let gap = self.of(line);
+        (0..slots).filter(|i| Some(*i) != gap).take(count).collect()
+    }
+}
+
+fn note_gap(drag: Res<Drag>, lines: Query<AnyOf<(&InSupply, &InStock)>>, mut gap: ResMut<Gap>) {
+    let Some(from) = drag.grasped_beside() else {
+        gap.set_if_neq(Gap::default());
+        return;
+    };
+    // The piece itself is gone from there once the hand has it.
+    let at = match lines.get(from) {
+        Ok((Some(piece), _)) => (piece.source(), piece.index),
+        Ok((_, Some(tile))) => (tile.kind.clone(), tile.index),
+        _ => return,
+    };
+    gap.set_if_neq(Gap(Some(at)));
+}
+
+/// What a hand let go of where it may not go, on its way back into its bowl or its place in the stock: gone once it
+/// is there, after so many seconds.
+#[derive(Component, Debug)]
+struct GoesHome(f32);
+
+/// How far into its bowl what goes back there sinks, at the full pitch.
+const INTO_BOWL: f32 = 0.02;
+
+/// What was in a hand as `bring_home` sees it: how it is drawn, where the board has it rest and under what, and
+/// whether it came from a bowl or the stock.
+type BroughtHome = (
+    &'static Mesh3d,
+    &'static MeshMaterial3d<StandardMaterial>,
+    &'static Rest,
+    &'static ChildOf,
+    Option<&'static FromBowl>,
+    Has<FromStock>,
+);
+
+/// Has what a hand let go of over nothing go back to where it was taken from, from where the hand had it: the board
+/// has it in hand no longer. What still waits in hand goes back over there by itself, and a piece of a supply is
+/// laid back in its line (`show_supply`).
+fn bring_home(
+    mut commands: Commands,
+    mut put_back: MessageReader<PutBack>,
+    watch: Res<WatchStatus>,
+    roots: Query<&Kit, With<BoardRoot>>,
+    figures: Query<BroughtHome>,
+) {
+    for back in put_back.read() {
+        let Ok(kit) = roots.single() else {
+            continue;
+        };
+        if watch.turn.as_ref().is_some_and(crate::drag::waits) {
+            continue;
+        }
+        let Ok((mesh, material, home, root, bowl, tile)) = figures.get(back.figure) else {
+            continue;
+        };
+        if bowl.is_some_and(|b| kit.supply_pool(&b.source).is_some()) {
+            continue;
+        }
+        let mut home = home.0;
+        if !tile {
+            home.translation.y -= INTO_BOWL * kit.scale;
+        }
+        commands.spawn((
+            Name::new("Put back"),
+            GoesHome(crate::hand::ACROSS + crate::hand::LOWER),
+            mesh.clone(),
+            material.clone(),
+            back.from,
+            Rest(home),
+            Carry::Put(home),
+            ChildOf(root.parent()),
+        ));
+    }
+}
+
+/// How long what a hand lifted off the board and put down takes to go, in seconds.
+const GOES_IN: f32 = 0.2;
+
+/// What a hand has lifted off the board and put down: gone after so long, smaller until then.
+#[derive(Component, Debug)]
+struct PutAside {
+    secs: f32,
+    large: Vec3,
+}
+
+/// What a hand lifted off the board (`Turn::take_off`) goes from where it was put down: the piece itself, which
+/// is not drawn there any more, may yet be taken back.
+fn put_aside(
+    mut commands: Commands,
+    time: Res<Time>,
+    mut released: MessageReader<Released>,
+    figures: Query<(
+        &PieceAt,
+        &Mesh3d,
+        &MeshMaterial3d<StandardMaterial>,
+        &ChildOf,
+    )>,
+    mut going: Query<(Entity, &mut PutAside, &mut Transform)>,
+) {
+    for gone in released.read() {
+        let Ok((at, mesh, material, root)) = figures.get(gone.figure) else {
+            continue;
+        };
+        if gone.to.as_ref() != Some(&at.cell) {
+            continue;
+        }
+        commands.spawn((
+            Name::new("Put aside"),
+            PutAside {
+                secs: 0.0,
+                large: gone.from.scale,
+            },
+            OfKind(at.piece.piece.clone()),
+            mesh.clone(),
+            material.clone(),
+            gone.from,
+            ChildOf(root.parent()),
+        ));
+    }
+    for (entity, mut going, mut at) in &mut going {
+        going.secs += time.delta_secs();
+        let so_far = (going.secs / GOES_IN).min(1.0);
+        at.scale = going.large * (1.0 - so_far * so_far).max(1e-3);
+        if so_far >= 1.0 {
+            commands.entity(entity).despawn();
+        }
+    }
+}
+
+fn go_home(mut commands: Commands, time: Res<Time>, mut all: Query<(Entity, &mut GoesHome)>) {
+    for (entity, mut left) in &mut all {
+        left.0 -= time.delta_secs();
+        if left.0 <= 0.0 {
+            commands.entity(entity).despawn();
         }
     }
 }
@@ -8485,6 +8896,7 @@ const LOOKED_FOR: f32 = 0.5;
 fn set_down(
     mut commands: Commands,
     time: Res<Time>,
+    roots: Query<&Kit, With<BoardRoot>>,
     mut released: MessageReader<Released>,
     mut waits: Local<Option<(Released, f32)>>,
     mut new: Query<
@@ -8492,8 +8904,10 @@ fn set_down(
         (Added<PieceAt>, Without<Carry>),
     >,
 ) {
+    // Anywhere else that figure itself is carried there.
+    let crowd = roots.single().is_ok_and(|kit| kit.crowd.is_some());
     for gone in released.read() {
-        *waits = gone.to.is_some().then(|| (gone.clone(), LOOKED_FOR));
+        *waits = (gone.to.is_some() && crowd).then(|| (gone.clone(), LOOKED_FOR));
     }
     let Some((gone, left)) = waits.as_mut() else {
         return;
@@ -8694,7 +9108,7 @@ fn show_turn(
     roots: Query<(Entity, &Kit), With<BoardRoot>>,
     cells: Query<LitCell>,
     mut pieces: Query<TurnPiece>,
-    (ghosts, in_flight): (Query<Entity, With<Ghost>>, Query<&FromBowl>),
+    (ghosts, in_flight, drag): (Query<Entity, With<Ghost>>, Query<&FromBowl>, Res<Drag>),
     (mut shifted, mut found): (ResMut<Shifted>, Local<ShiftsFound>),
 ) {
     for ghost in &ghosts {
@@ -8710,8 +9124,16 @@ fn show_turn(
     // And where the game's look says, whenever a click on a position is all the turn can go on
     // by (the Gate a summoned god appears at, once the action is chosen).
     let asked = kit.lit_when_asked && turn.is_some_and(Turn::asks_for_a_position);
-    // Where the look says what is lit, the player's setting is not asked.
-    let lit = (legal.0 && !kit.lit_when_asked) || asked || turn.is_some_and(Turn::holding);
+    // Where the look says what is lit, the player's setting is not asked. What a hand of a headset holds may go on
+    // what is lit, but where that is nearly everywhere (a stone on an empty board): there only the ground under it
+    // is (`grasp.rs`).
+    let in_a_hand = drag.is_grasped() && {
+        let empty = cells.iter().map(|(_, c, ..)| &c.id);
+        let empty = empty.filter(|id| table.state.state.cells.get(*id).is_none_or(Vec::is_empty));
+        targets.len() * 4 < empty.count() * 3
+    };
+    let holding = turn.is_some_and(Turn::holding);
+    let lit = (legal.0 && !kit.lit_when_asked) || asked || holding || in_a_hand;
     // What the look always lights is lit whatever the player's setting, and what stands in for it.
     let mut always = turn
         .map(|t| t.targets_of(&kit.always_lit))
@@ -9728,6 +10150,24 @@ fn nth_placed<'t>(turn: &'t Turn) -> impl Iterator<Item = (&'t LegalSelection, u
 /// The source of the stone a turn holds by itself in a game with no bowl to take it from.
 const HAND: &str = "hand";
 
+/// Where that waits for a hand of a headset to take it, on the table: just off the near side of what lies there
+/// (the board's `outline`, and the player's tray, which reaches as far as `front`), towards their right hand.
+fn by_the_board(outline: impl Iterator<Item = Vec2>, front: f32) -> Vec3 {
+    let (right, near) = outline.fold((0.0, front), |(right, near), p| {
+        (f32::max(right, p.x), f32::max(near, p.y))
+    });
+    Vec3::new(
+        (right * TO_THE_RIGHT).min(NO_FURTHER),
+        0.0,
+        near + OFF_THE_BOARD,
+    )
+}
+
+/// How far to the right of the board's middle that is, of the way to its side, and at most; and how far off it.
+const TO_THE_RIGHT: f32 = 0.6;
+const NO_FURTHER: f32 = 0.16;
+const OFF_THE_BOARD: f32 = 0.045;
+
 /// The color word the pieces this client's seat places are played in: its own, but in an
 /// opening in which each seat places another's (Tak's first stones), the other seat's.
 fn placing_color(table: &Table) -> &str {
@@ -9771,13 +10211,14 @@ fn taken_from(turn: Option<&Turn>, kit: &Kit, yours: &str, source: &str) -> usiz
 /// where it was taken from, lifted and bobbing (another kind of the same pool chosen with the
 /// wheel, it becomes that); each placed is carried from there to its cell and set down, solid.
 /// One in hand that is then placed goes on from where it waits. One the server's preview has
-/// moved on from where it was placed (`Shifted`) is carried on there.
+/// moved on from where it was placed (`Shifted`) is carried on there. Where there are hands to take it
+/// (`grasp.rs`), the piece every click places waits for them though the game has no bowl for it.
 fn bowl_stones(
     mut commands: Commands,
     watch: Res<WatchStatus>,
     roots: Query<(Entity, &Kit), With<BoardRoot>>,
     stones: Query<(Entity, &FromBowl, Option<&ShownOn>)>,
-    shifted: Res<Shifted>,
+    (shifted, gap, hands): (Res<Shifted>, Res<Gap>, Option<Res<crate::grasp::Hands>>),
 ) {
     let mut left: Vec<(Entity, FromBowl)> = stones.iter().map(|(e, f, _)| (e, f.clone())).collect();
     let shown_on: HashMap<Entity, &str> = stones
@@ -9814,15 +10255,26 @@ fn bowl_stones(
                 let color = source.split_once('/').map_or("", |(c, _)| c);
                 let have = pool.count(table, color);
                 let shown = have.saturating_sub(taken_from(Some(turn), kit, yours, source));
+                let index = gap.of(source).unwrap_or(shown);
                 let slot = pool
                     .slots
-                    .get(shown.min(pool.slots.len().saturating_sub(1)));
+                    .get(index.min(pool.slots.len().saturating_sub(1)));
                 slot.map_or(Vec3::ZERO, |t| t.translation.with_y(pool.height))
+            }
+            None if source == HAND => {
+                let kind = kit.piece(id);
+                kit.hand - Vec3::Y * kind.foot * kit.scale
             }
             None => kit.bowls.get(source).copied().unwrap_or_default(),
         };
+        let kind = kit.piece(id);
+        let one = match kind.die {
+            true => props::die_showing(1),
+            false => Quat::IDENTITY,
+        };
         Transform::from_translation(at + Vec3::Y * 0.012 * kit.scale)
-            .with_scale(Vec3::splat(kit.drawn(kit.piece(id))))
+            .with_rotation(one)
+            .with_scale(Vec3::splat(kit.drawn(kind)))
     };
     for (s, nth) in nth_placed(turn) {
         let cell = s.to.as_deref().unwrap_or_default();
@@ -9963,11 +10415,21 @@ fn bowl_stones(
         }
     };
     // The stone a turn holds by itself (every click places one), or what a move leaves: lifted
-    // over its bowl, where it has one, as a stone taken from it is; with none, nothing is held.
-    let auto = turn.auto_hand().or(leaving).and_then(|piece| {
-        let (source, _) = kit.source_for(&Gesture::piece(piece), yours)?;
-        Some((source, piece.to_string()))
-    });
+    // over its bowl, where it has one, as a stone taken from it is; with none, nothing is held, but for a hand
+    // to take.
+    let own = turn.auto_hand();
+    let to_take = || {
+        let only = || Some(table.info.pieces.first()?.id.as_str());
+        let piece = own.filter(|_| hands.is_some())?;
+        let piece = Some(piece).filter(|p| !p.is_empty()).or_else(only)?;
+        Some((HAND.to_string(), piece.to_string()))
+    };
+    let auto = (own.or(leaving))
+        .and_then(|piece| {
+            let (source, _) = kit.source_for(&Gesture::piece(piece), yours)?;
+            Some((source, piece.to_string()))
+        })
+        .or_else(to_take);
     // A click on what was chosen puts it back, as one on its source does; on the stone the
     // turn holds by itself, there is nothing to put back.
     let click = turn
@@ -10039,9 +10501,11 @@ fn show_supply(
     mut commands: Commands,
     watch: Res<WatchStatus>,
     roots: Query<(Entity, &Kit), With<BoardRoot>>,
-    shown: Query<(Entity, &InSupply)>,
+    shown: Query<(Entity, &InSupply, &Transform)>,
+    (gap, mut put_back): (Res<Gap>, MessageReader<PutBack>),
     mut before: Local<Drawn>,
 ) {
+    let mut let_go = put_back.read().last().map(|b| b.from);
     let (Some(table), Ok((root, kit))) = (&watch.table, roots.single()) else {
         return;
     };
@@ -10070,15 +10534,17 @@ fn show_supply(
                         .is_some_and(|had| count > *had)
             });
             before.held.insert((color.clone(), pool.id.clone()), count);
+            let source = format!("{color}/{}", pool.id);
             if color == yours {
-                let source = format!("{color}/{}", pool.id);
                 count = count.saturating_sub(taken_from(turn, kit, yours, &source));
             }
-            let count = count.min(pool.slots.len());
-            for (entity, piece) in &shown {
+            let filled = gap.filled(&source, pool.slots.len(), count);
+            let mut moves_up: Vec<Transform> = Vec::new();
+            for (entity, piece, at) in &shown {
                 if piece.color == *color && piece.pool == pool.id {
-                    if piece.index >= count {
+                    if !filled.contains(&piece.index) {
                         commands.entity(entity).despawn();
+                        moves_up.push(*at);
                     } else {
                         have.push(piece);
                     }
@@ -10086,7 +10552,7 @@ fn show_supply(
             }
             let kind = kit.piece(&pool.piece);
             let material = kit.wears(kind, color);
-            for index in 0..count {
+            for index in filled {
                 let there = InSupply {
                     color: color.clone(),
                     pool: pool.id.clone(),
@@ -10120,6 +10586,12 @@ fn show_supply(
                         Carry::Put(place),
                     ));
                     drawn += 1;
+                } else if color == yours
+                    && let Some(from) = let_go.take().or_else(|| moves_up.pop())
+                {
+                    // Out of a hand that let go of it over nothing; or the last of the line, into the place
+                    // of one a hand took from among them, now that it is on the board.
+                    piece.insert((from, Rest(place)));
                 }
                 if color == yours {
                     piece.insert((
@@ -10834,10 +11306,11 @@ fn show_badges(
 
 /// What `show_tints` keeps of the stock: the pieces in it, and the one taken from it.
 type StockParts<'w, 's> = (
-    Query<'w, 's, Entity, With<InStock>>,
+    Query<'w, 's, (Entity, &'static InStock, Option<&'static TakeToPlace>)>,
     Query<'w, 's, (Entity, &'static FromStock)>,
     Query<'w, 's, Entity, With<TileGhost>>,
     Res<'w, Hovering>,
+    Res<'w, Gap>,
 );
 
 /// A see-through piece of the stock's on the position the pointer is over, where the one in
@@ -10853,7 +11326,7 @@ fn show_tints(
     watch: Res<WatchStatus>,
     roots: Query<(Entity, &Kit), With<BoardRoot>>,
     drawn: Query<(Entity, &TintAt)>,
-    (stocked, in_hand, ghosts, hovering): StockParts,
+    (stocked, in_hand, ghosts, hovering, gap): StockParts,
 ) {
     let (Some(table), Ok((root, kit))) = (&watch.table, roots.single()) else {
         return;
@@ -10997,11 +11470,8 @@ fn show_tints(
             placed.iter().filter(|(_, k)| k == kind).count() + usize::from(taken == Some(kind));
         (counts.get(kind).copied().unwrap_or(0) as usize).saturating_sub(out)
     };
-    // The stock as it stands, laid again: a piece of a kind the player may take now is taken
-    // up by a click.
-    for entity in &stocked {
-        commands.entity(entity).despawn();
-    }
+    // The stock as it stands: a piece of a kind the player may take now is taken up by a click. One that is there
+    // already stays, since a hand may have hold of it.
     let rest_at = |kind: &str, index: usize, at: Vec2| {
         let mut put = kit.set_down(kind, "", Vec3::new(at.x, 0.0, at.y), (kind, index), 0.0);
         put.translation.y -= kit.surface;
@@ -11011,7 +11481,19 @@ fn show_tints(
         let count = shown(kind).min(slots.len());
         let piece = kit.piece(kind);
         let material = piece.material.clone().unwrap_or_default();
-        for (index, at) in slots.iter().enumerate().take(count) {
+        let filled = gap.filled(kind, slots.len(), count);
+        let take = &takes[kind.as_str()];
+        let mut have: Vec<usize> = Vec::new();
+        for (entity, tile, was) in stocked.iter().filter(|(_, tile, _)| tile.kind == *kind) {
+            let same = was.map_or(&[][..], |w| w.0.as_slice()) == take.as_slice();
+            if same && filled.contains(&tile.index) {
+                have.push(tile.index);
+            } else {
+                commands.entity(entity).despawn();
+            }
+        }
+        for index in filled.into_iter().filter(|i| !have.contains(i)) {
+            let at = &slots[index];
             let mut spawned = commands.spawn((
                 Name::new(format!("{kind} in the stock")),
                 Mesh3d(piece.mesh.clone()),
@@ -11023,12 +11505,8 @@ fn show_tints(
                 },
                 ChildOf(root),
             ));
-            if !takes[kind.as_str()].is_empty() {
-                spawned.insert((
-                    Pickable::default(),
-                    TakeToPlace(takes[kind.as_str()].clone()),
-                    Source,
-                ));
+            if !take.is_empty() {
+                spawned.insert((Pickable::default(), TakeToPlace(take.clone()), Source));
             }
         }
     }
@@ -11079,7 +11557,8 @@ fn show_tints(
     // last, where it has more than places).
     let next_in = |kind: &str| {
         let slots = &stock.slots.iter().find(|(k, _)| k == kind)?.1;
-        let index = shown(kind).min(slots.len().checked_sub(1)?);
+        let index = gap.of(kind).unwrap_or(shown(kind));
+        let index = index.min(slots.len().checked_sub(1)?);
         Some(rest_at(kind, index, slots[index]))
     };
     if let Some((cell, kind)) = placed.first() {
@@ -12823,7 +13302,7 @@ mod tests {
                     .world_mut()
                     .query_filtered::<Option<&Graspable>, With<PieceAt>>();
                 q.iter(app.world())
-                    .map(|g| g.is_some_and(|g| g.gestures.is_none()))
+                    .map(|g| g.is_some_and(|g| g.lifts.is_none()))
                     .collect()
             };
             assert_eq!(offered(&mut app), [false, false], "there are no hands");
@@ -12847,9 +13326,11 @@ mod tests {
             // A hand is told of all of one, from its foot on the board, though a stone's own middle is its origin.
             let mut q = app.world_mut().query::<(&Graspable, &Transform)>();
             for (piece, at) in q.iter(app.world()) {
-                let [foot, top] =
-                    [piece.foot, piece.top].map(|y| at.transform_point(Vec3::Y * y).y);
-                assert!(piece.foot < 0.0 && (foot - SURFACE).abs() < 1e-3, "{foot}");
+                let [foot, top] = [piece.foot, piece.top].map(|on_it| at.transform_point(on_it).y);
+                assert!(
+                    piece.foot.y < 0.0 && (foot - SURFACE).abs() < 1e-3,
+                    "{foot}"
+                );
                 assert!(top > foot + 1e-3, "{top}");
             }
         }
@@ -13888,6 +14369,7 @@ wood = "contrast"
                 carrying: true,
                 beside: None,
                 grasped: false,
+                takes_off: false,
                 pointed: Default::default(),
             });
             let under = Vec3::new(0.01, SURFACE, 0.02);
@@ -14073,6 +14555,7 @@ wood = "contrast"
                             carrying: true,
                             beside: None,
                             grasped: false,
+                            takes_off: false,
                             pointed: Default::default(),
                         });
                         let under = Vec3::new(0.01, SURFACE, 0.02);
@@ -14323,6 +14806,7 @@ wood = "contrast"
                             carrying: true,
                             beside: None,
                             grasped: false,
+                            takes_off: false,
                             pointed: Default::default(),
                         });
                         let under = Vec3::new(0.01, SURFACE, 0.02);
@@ -16196,6 +16680,7 @@ wood = "contrast"
                 carrying: true,
                 beside: None,
                 grasped: false,
+                takes_off: false,
                 pointed: Default::default(),
             });
             app.update();
@@ -16570,9 +17055,16 @@ wood = "contrast"
             app.world_mut().resource_mut::<Hovering>().0 = Some("b3".into());
             app.update();
             assert!(ghosts(&mut app).is_empty(), "nor where no green may go");
+            let mut lying = app.world_mut().query_filtered::<Entity, With<InStock>>();
+            let lie: BTreeSet<Entity> = lying.iter(app.world()).collect();
             app.world_mut().resource_mut::<Hovering>().0 = None;
             app.update();
             assert!(ghosts(&mut app).is_empty());
+            assert_eq!(
+                lying.iter(app.world()).collect::<BTreeSet<_>>(),
+                lie,
+                "those of the stock stay the ones they were: a hand may have hold of one"
+            );
             // Laid with a click on a hex it may go on: carried there, not shown see-through.
             let mut watch = app.world_mut().resource_mut::<WatchStatus>();
             let turn = watch.turn.as_mut().unwrap();
@@ -17067,6 +17559,7 @@ wood = "contrast"
                     takes: Takes::InHand,
                 }),
                 grasped: false,
+                takes_off: false,
                 pointed: Default::default(),
             });
             let under = Vec3::new(0.01, SURFACE, 0.02);
@@ -22629,7 +23122,7 @@ tint = [0.7, 0.6, 0.4]
                 let figure = stood.iter().find(|s| first(&app, s.entity)).unwrap();
                 let (figure, at) = (figure.entity, figure.rest.translation);
                 let offered = |app: &App| app.world().get::<Graspable>(figure).cloned();
-                assert_eq!(offered(&app).unwrap().gestures.is_some(), moves);
+                assert_eq!(offered(&app).unwrap().lifts.is_some(), moves);
 
                 both_hands::aim(&mut app, hand, at + Vec3::new(0.0, 0.3, 0.6), at);
                 assert_eq!(both_hands::has(&mut app, hand), [Some(figure), None]);
@@ -22646,6 +23139,376 @@ tint = [0.7, 0.6, 0.4]
                     .translation()
                     .distance(both_hands::drawn(&mut app, hand));
                 assert!(off < 0.1, "{off} from the hand, to be moved: {moves}");
+            }
+        }
+
+        /// The app with both of a player's hands, twenty milliseconds a frame, and a size for what lies beside the
+        /// board, which Bevy works out from a mesh that is read.
+        fn with_hands(mut app: App) -> (App, Entity) {
+            app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+                Duration::from_millis(20),
+            ));
+            app.add_plugins((TransformPlugin, crate::drag::DragPlugin));
+            app.add_systems(
+                PostUpdate,
+                |mut commands: Commands, all: Query<Entity, (With<Source>, Without<Aabb>)>| {
+                    for entity in &all {
+                        commands.entity(entity).insert(Aabb {
+                            center: Vec3A::new(0.0, 0.003, 0.0),
+                            half_extents: Vec3A::new(0.008, 0.003, 0.008),
+                        });
+                    }
+                },
+            );
+            let [_, hand] = crate::grasp::both_hands::add(&mut app);
+            (app, hand)
+        }
+
+        /// A game this client plays the first seat of, with these moves to choose among, once all has come to rest.
+        fn to_play(app: &mut App, mut table: Table, options: Vec<crate::net::api::LegalSelection>) {
+            white_is_yours(&mut table);
+            let mut watch = app.world_mut().resource_mut::<WatchStatus>();
+            watch.table = Some(table);
+            watch.turn = Some(tak_turn(options));
+            (0..60).for_each(|_| app.update());
+        }
+
+        /// The hand points at something from afar, takes hold of it and yanks it over.
+        fn yank(app: &mut App, hand: Entity, at: Vec3) {
+            use crate::grasp::both_hands;
+            both_hands::aim(app, hand, at + Vec3::new(0.0, 0.3, 0.6), at);
+            both_hands::squeeze(app, hand, true);
+            for _ in 0..5 {
+                both_hands::get::<Transform>(app, hand).translation.z += 0.02;
+                app.update();
+            }
+            (0..40).for_each(|_| app.update());
+        }
+
+        /// It opens over this position, or over none.
+        fn opens_over(app: &mut App, hand: Entity, over: Option<&str>) {
+            app.world_mut().resource_mut::<Hovering>().0 = over.map(String::from);
+            crate::grasp::both_hands::squeeze(app, hand, false);
+        }
+
+        fn is_in(app: &mut App, hand: Entity, figure: Entity) {
+            let at = app.world().get::<GlobalTransform>(figure).unwrap();
+            let off = (at.translation()).distance(crate::grasp::both_hands::drawn(app, hand));
+            assert!(off < 0.1, "{off} from the hand");
+        }
+
+        fn steps_on(from: &str, to: &str) -> crate::net::api::LegalSelection {
+            let mut step = option(&[("pos", from), ("pos", to)], Some(from));
+            step.to = Some(to.into());
+            step
+        }
+
+        /// In any game a hand takes hold of the piece a press on would carry, and of no other, and puts it down
+        /// where it may go as a drag does.
+        #[test]
+        fn a_hand_takes_what_a_press_would_carry_in_a_game_with_no_look_and_puts_it_down() {
+            use crate::grasp::both_hands;
+            let stone = [("stone", "white")];
+            let cells: &[(&str, &[(&str, &str)])] = &[
+                ("a1", &stone),
+                ("b1", &stone),
+                ("c3", &[("stone", "black")]),
+            ];
+            for to in [Some("a3"), Some("b2"), None] {
+                let (mut app, hand) = with_hands(app());
+                to_play(
+                    &mut app,
+                    grid_table("g", cells),
+                    vec![steps_on("a1", "a2"), steps_on("a1", "a3")],
+                );
+                let mut offered = app.world_mut().query::<(Entity, &PieceAt, &Graspable)>();
+                let all: Vec<_> = offered.iter(app.world()).collect();
+                assert_eq!(all.len(), 1, "only the one that may move");
+                let (figure, at, graspable) = all[0];
+                assert_eq!(
+                    (at.cell.as_str(), &graspable.lifts),
+                    ("a1", &Some(Lifts::Piece))
+                );
+                let stood = app
+                    .world()
+                    .get::<GlobalTransform>(figure)
+                    .unwrap()
+                    .translation();
+                let before = app.world().resource::<WatchStatus>().turn.clone();
+                yank(&mut app, hand, stood);
+                assert_eq!(both_hands::has(&mut app, hand), [None, Some(figure)]);
+                is_in(&mut app, hand, figure);
+                // Where it may go is lit while it is held, whatever the player's setting.
+                let lit = |app: &mut App| {
+                    let mut lit = app.world_mut().query_filtered::<&Cell, With<Lit>>();
+                    let mut all: Vec<_> = lit.iter(app.world()).map(|c| c.id.clone()).collect();
+                    all.sort();
+                    all
+                };
+                assert_eq!(lit(&mut app), ["a2", "a3"]);
+                opens_over(&mut app, hand, to);
+                assert_eq!(both_hands::has(&mut app, hand)[1], None, "{to:?}");
+                let turn = app.world().resource::<WatchStatus>().turn.clone();
+                if to == Some("a3") {
+                    let made = turn.unwrap().made;
+                    assert_eq!(made.len(), 1);
+                    assert_eq!(made[0].to.as_deref(), Some("a3"));
+                } else {
+                    assert_eq!(turn, before, "{to:?}: it goes back");
+                    assert!(lit(&mut app).is_empty());
+                    (0..60).for_each(|_| app.update());
+                    let back = app.world().get::<GlobalTransform>(figure).unwrap();
+                    assert!(back.translation().distance(stood) < 1e-4, "{to:?}");
+                }
+            }
+        }
+
+        /// A piece of the player's supply is taken from its line by a hand: its place stays empty until it is put
+        /// back there or on the board.
+        #[test]
+        fn a_hand_takes_a_piece_from_the_supply_and_puts_it_back_or_on_the_board() {
+            use crate::grasp::both_hands;
+            let in_line = |app: &mut App| {
+                let mut q = app.world_mut().query::<(Entity, &InSupply)>();
+                let mut all: Vec<(usize, Entity)> = (q.iter(app.world()))
+                    .filter(|(_, s)| s.color == "white" && s.pool == "stone")
+                    .map(|(e, s)| (s.index, e))
+                    .collect();
+                all.sort();
+                all
+            };
+            let places =
+                |all: &[(usize, Entity)]| -> Vec<usize> { all.iter().map(|a| a.0).collect() };
+            let (mut app, hand) = with_hands(with_looks());
+            let place = |piece: &str, to: &str| {
+                let mut place = option(&[("piece", piece), ("pos", to)], None);
+                place.to = Some(to.into());
+                place
+            };
+            let options = vec![place("flat", "a1"), place("flat", "b2"), place("cap", "a1")];
+            to_play(&mut app, tak_table(&[], (3, 1), (2, 0)), options);
+            let line = in_line(&mut app);
+            assert_eq!(places(&line), [0, 1, 2]);
+            assert!(
+                line.iter()
+                    .all(|(_, e)| app.world().get::<Graspable>(*e).is_some())
+            );
+            for to in [None, Some("b2")] {
+                let line = in_line(&mut app);
+                let taken = line[1].1;
+                let lay = app
+                    .world()
+                    .get::<GlobalTransform>(taken)
+                    .unwrap()
+                    .translation();
+                yank(&mut app, hand, lay);
+                let held = both_hands::has(&mut app, hand)[1].expect("it is in the hand");
+                assert!(
+                    app.world().get::<FromBowl>(held).is_some(),
+                    "the one in hand"
+                );
+                is_in(&mut app, hand, held);
+                assert_eq!(places(&in_line(&mut app)), [0, 2], "its place is empty");
+                opens_over(&mut app, hand, to);
+                (0..90).for_each(|_| app.update());
+                assert_eq!(both_hands::has(&mut app, hand)[1], None);
+                let line = places(&in_line(&mut app));
+                let made =
+                    (app.world().resource::<WatchStatus>().turn.as_ref()).map(|t| t.made.len());
+                match to {
+                    None => assert_eq!((line, made), (vec![0, 1, 2], Some(0)), "laid back"),
+                    Some(_) => assert_eq!((line, made), (vec![0, 1], Some(1)), "on the board"),
+                }
+            }
+        }
+
+        /// A stone the turn holds by itself waits over its bowl, and a hand takes it from there.
+        #[test]
+        fn a_hand_takes_the_stone_that_waits_over_a_bowl_and_places_it() {
+            use crate::grasp::both_hands;
+            let (mut app, hand) = with_hands(with_looks());
+            let place = |to: &str| {
+                let mut place = option(&[("piece", "stone"), ("pos", to)], None);
+                place.to = Some(to.into());
+                place
+            };
+            to_play(
+                &mut app,
+                grid_table("go-9x9", &[]),
+                vec![
+                    place("a1"),
+                    place("b2"),
+                    option(&[("action", "pass")], None),
+                ],
+            );
+            let mut waiting = app.world_mut().query::<(Entity, &FromBowl)>();
+            let (stone, _) = waiting.single(app.world()).unwrap();
+            for to in [None, Some("b2")] {
+                let at = app
+                    .world()
+                    .get::<GlobalTransform>(stone)
+                    .unwrap()
+                    .translation();
+                yank(&mut app, hand, at);
+                assert_eq!(both_hands::has(&mut app, hand)[1], Some(stone), "{to:?}");
+                is_in(&mut app, hand, stone);
+                opens_over(&mut app, hand, to);
+                (0..60).for_each(|_| app.update());
+                let from = app.world().get::<FromBowl>(stone).unwrap();
+                assert_eq!(from.cell.as_deref(), to);
+            }
+        }
+
+        /// A piece that a click takes away goes nowhere: a hand lifts it off the board, and it is gone once it is
+        /// put down off its own space, over another or over none.
+        #[test]
+        fn a_hand_lifts_a_piece_off_the_board_and_puts_it_down_anywhere_else() {
+            use crate::grasp::both_hands;
+            let ring = [("ring", "white")];
+            let cells: &[(&str, &[(&str, &str)])] = &[("a1", &ring), ("b1", &ring), ("c3", &ring)];
+            for (to, waits, gone) in [
+                (Some("a1"), 40, false),
+                (Some("b2"), 40, true),
+                (None, 40, true),
+                // Let go of on its way to the hand.
+                (None, 0, false),
+            ] {
+                let (mut app, hand) = with_hands(app());
+                let off = |at: &str| option(&[("pos", at)], Some(at));
+                to_play(&mut app, grid_table("g", cells), vec![off("a1"), off("b1")]);
+                let mut offered = app.world_mut().query::<(Entity, &PieceAt, &Graspable)>();
+                let mut all: Vec<_> = (offered.iter(app.world()))
+                    .map(|(e, at, g)| (at.cell.clone(), g.lifts.clone(), e))
+                    .collect();
+                all.sort_by(|a, b| a.0.cmp(&b.0));
+                let said: Vec<_> = all.iter().map(|(at, l, _)| (at.as_str(), l)).collect();
+                let lifts = Some(Lifts::Off);
+                assert_eq!(said, [("a1", &lifts), ("b1", &lifts)]);
+                let figure = all[0].2;
+                let stood = app.world().get::<GlobalTransform>(figure).unwrap();
+                let stood = stood.translation();
+                let before = app.world().resource::<WatchStatus>().turn.clone();
+                both_hands::aim(&mut app, hand, stood + Vec3::new(0.0, 0.3, 0.6), stood);
+                both_hands::squeeze(&mut app, hand, true);
+                for _ in 0..5 {
+                    both_hands::get::<Transform>(&mut app, hand).translation.z += 0.02;
+                    app.update();
+                }
+                (0..waits).for_each(|_| app.update());
+                assert_eq!(both_hands::has(&mut app, hand)[1], Some(figure));
+                assert_eq!(
+                    app.world().resource::<WatchStatus>().turn,
+                    before,
+                    "nothing is made of it while it is held"
+                );
+                opens_over(&mut app, hand, to);
+                assert_eq!(both_hands::has(&mut app, hand)[1], None);
+                let made = |app: &App| {
+                    let turn = app.world().resource::<WatchStatus>().turn.clone();
+                    turn.unwrap().made.len()
+                };
+                assert_eq!(made(&app), usize::from(gone), "{to:?} after {waits}");
+                app.update();
+                let seen = app.world().get::<Visibility>(figure) != Some(&Visibility::Hidden);
+                assert_eq!(seen, !gone, "{to:?} after {waits}");
+                let mut aside = app.world_mut().query::<&PutAside>();
+                assert_eq!(aside.iter(app.world()).count(), usize::from(gone));
+                (0..60).for_each(|_| app.update());
+                assert_eq!(aside.iter(app.world()).count(), 0);
+                if gone {
+                    // Taken back, it stands there again.
+                    let mut watch = app.world_mut().resource_mut::<WatchStatus>();
+                    watch.turn = before;
+                    (0..60).for_each(|_| app.update());
+                    assert_ne!(
+                        app.world().get::<Visibility>(figure),
+                        Some(&Visibility::Hidden)
+                    );
+                }
+                let now = app.world().get::<GlobalTransform>(figure).unwrap();
+                assert!(now.translation().distance(stood) < 1e-4);
+            }
+        }
+
+        /// Where a click places the one kind of piece there is and the game has no bowl for it, one waits by the
+        /// board for a hand to take, and is there for nobody else.
+        #[test]
+        fn with_no_bowl_the_piece_that_is_placed_waits_by_the_board_for_a_hand() {
+            use crate::grasp::both_hands;
+            let place = |to: &str| {
+                let mut place = option(&[("pos", to)], None);
+                (place.to, place.piece) = (Some(to.into()), Some("token".into()));
+                place
+            };
+            let options = || vec![place("a1"), place("b2")];
+            let table = || grid_table("g", &[("c3", &[("token", "black")])]);
+            let mut window = app();
+            to_play(&mut window, table(), options());
+            let mut waiting = window.world_mut().query::<&FromBowl>();
+            assert_eq!(waiting.iter(window.world()).count(), 0);
+
+            let (mut app, hand) = with_hands(app());
+            to_play(&mut app, table(), options());
+            let outline = app.world().resource::<BoardOutline>().0.clone();
+            let near = outline.iter().map(|p| p.y).fold(f32::MIN, f32::max);
+            for to in [None, Some("b2")] {
+                let mut waiting = app
+                    .world_mut()
+                    .query::<(Entity, &FromBowl, &GlobalTransform)>();
+                let (token, from, at) = waiting.single(app.world()).unwrap();
+                assert_eq!((from.piece.as_str(), &from.cell), ("token", &None));
+                let at = at.translation();
+                assert!(at.z > near && at.z < near + 0.08 && at.x > 0.0, "{at}");
+                yank(&mut app, hand, at);
+                assert_eq!(both_hands::has(&mut app, hand)[1], Some(token), "{to:?}");
+                is_in(&mut app, hand, token);
+                opens_over(&mut app, hand, to);
+                (0..60).for_each(|_| app.update());
+                let turn = app.world().resource::<WatchStatus>().turn.clone();
+                let made = turn.unwrap().made;
+                assert_eq!(made.first().and_then(|s| s.to.as_deref()), to);
+                assert_eq!(both_hands::has(&mut app, hand)[1], None);
+            }
+            let mut waiting = app.world_mut().query::<&FromBowl>();
+            assert_eq!(waiting.iter(app.world()).count(), 0, "it is on the board");
+        }
+
+        /// A stack is taken whole by its top piece, and the rest of it comes along.
+        #[test]
+        fn a_hand_takes_a_stack_by_its_top_and_the_rest_goes_along() {
+            use crate::grasp::both_hands;
+            let (mut app, hand) = with_hands(with_looks());
+            let two: &[(&str, &str)] = &[("flat", "black"), ("flat", "white")];
+            let options = vec![
+                option(&[("pos", "b2"), ("count", "1"), ("pos", "b3")], Some("b2")),
+                option(
+                    &[("pos", "b2"), ("count", "2"), ("pos", "b3"), ("pos", "b3")],
+                    Some("b2"),
+                ),
+            ];
+            to_play(&mut app, tak_table(&[("b2", two)], (3, 1), (2, 0)), options);
+            let mut stack = app.world_mut().query::<(Entity, &PieceAt)>();
+            let mut stack: Vec<(usize, Entity)> = stack
+                .iter(app.world())
+                .map(|(e, at)| (at.layer, e))
+                .collect();
+            stack.sort();
+            let [(_, under), (_, top)] = stack[..] else {
+                panic!("{stack:?}");
+            };
+            let at =
+                |app: &App, e: Entity| app.world().get::<GlobalTransform>(e).unwrap().translation();
+            let stood = [at(&app, under), at(&app, top)];
+            yank(&mut app, hand, stood[1]);
+            assert_eq!(both_hands::has(&mut app, hand)[1], Some(top));
+            assert!(app.world().get::<GoesAlong>(under).is_some());
+            is_in(&mut app, hand, top);
+            is_in(&mut app, hand, under);
+            opens_over(&mut app, hand, None);
+            (0..60).for_each(|_| app.update());
+            assert!(app.world().get::<GoesAlong>(under).is_none());
+            for (e, was) in [under, top].into_iter().zip(stood) {
+                assert!(at(&app, e).distance(was) < 1e-4, "back where it stood");
             }
         }
 

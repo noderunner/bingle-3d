@@ -252,6 +252,8 @@ pub struct Turn {
     /// The menus of the game's look's action panel (`ActionIcon::menu`): a piece one of their
     /// `choices` would put on the board is chosen there first (`Turn::in_a_menu`).
     pub menus: Vec<crate::appearance::ActionIcon>,
+    /// Where a hand has lifted a piece off the board (`Turn::take_off`): that is gone from there.
+    lifted_off: BTreeSet<String>,
 }
 
 /// A turn that the seat ends itself: how the look tells (`EndingLook`), and what the position
@@ -323,6 +325,7 @@ impl Turn {
             choose_alone: false,
             at_once: Vec::new(),
             menus: Vec::new(),
+            lifted_off: BTreeSet::new(),
         }
     }
 
@@ -590,6 +593,49 @@ impl Turn {
         }
         let mut clicked = self.clone();
         clicked.gesture(&Gesture::pos(at)) == Outcome::Changed && clicked.in_hand_at() == Some(at)
+    }
+
+    /// Whether a click on `at` is all of a selection that has the piece there go nowhere: a hand may then lift
+    /// that off the board, and the click is made as it is put down off its space (`take_off`).
+    pub fn takes_off(&self, at: &str) -> bool {
+        if self.stage != Stage::Choosing || self.in_hand_at().is_some() {
+            return false;
+        }
+        let goes_nowhere = |s: &LegalSelection| {
+            s.from.as_deref() == Some(at)
+                && s.to.is_none()
+                && s.aim.is_none()
+                && s.path.is_empty()
+                && s.converts_to.is_empty()
+                && s.captures.iter().all(|c| c == at)
+        };
+        let mut clicked = self.clone();
+        clicked.gesture(&Gesture::pos(at)) == Outcome::Ask
+            && clicked.made.len() > self.made.len()
+            && clicked.made.last().is_some_and(goes_nowhere)
+    }
+
+    /// The click on `at` whose piece a hand has lifted off the board (`takes_off`): it is not drawn there again
+    /// (`taking`), unless the server's position after it has it there still.
+    pub fn take_off(&mut self, at: &str) -> Outcome {
+        let outcome = self.gesture(&Gesture::pos(at));
+        if outcome != Outcome::Ignored {
+            self.lifted_off.insert(at.to_string());
+        }
+        outcome
+    }
+
+    /// Where a hand has lifted off pieces that the move being built has gone, as far as is known.
+    fn gone_by_hand(&self) -> impl Iterator<Item = &str> {
+        let after = self.preview().filter(|_| self.stage != Stage::Asking);
+        let gone = move |at: &&str| {
+            after.is_none_or(|after| after.cells.get(*at).is_none_or(Vec::is_empty))
+        };
+        (self.made.iter())
+            .filter(|s| s.to.is_none())
+            .filter_map(|s| s.from.as_deref())
+            .filter(|at| self.lifted_off.contains(*at))
+            .filter(gone)
     }
 
     /// Whether a click on `cell` moves what is in hand (`in_hand_at`) there, so a drag may let
@@ -1640,12 +1686,14 @@ impl Turn {
     /// The positions whose pieces the move being built takes, as far as is known (API 1.10's
     /// `captures`): those the selections made take, and once the player has chosen something
     /// towards the next, those every selection it could still become takes (a jump's piece
-    /// captured, not spared; a pin's target once clicked is a selection made).
+    /// captured, not spared; a pin's target once clicked is a selection made); and those a hand has lifted
+    /// off (`take_off`).
     pub fn taking(&self) -> BTreeSet<&str> {
         let mut out: BTreeSet<&str> = self
             .made
             .iter()
             .flat_map(|s| s.captures.iter().map(String::as_str))
+            .chain(self.gone_by_hand())
             .collect();
         if self.stage == Stage::Choosing && self.gestures.len() > self.forced {
             let mut each = self.matching().map(|o| {
@@ -2426,6 +2474,45 @@ pub fn counts_as(watch: &WatchStatus, at: &str) -> Option<String> {
         &table.state.state.cells,
     )
     .remove(at)
+}
+
+/// The spaces a press on carries the piece there (`Turn::grabs`), a like piece standing in for one the gestures
+/// name with them: what a headset's hand may take hold of (`grasp.rs`).
+pub fn may_carry(watch: &WatchStatus) -> BTreeSet<String> {
+    let (Some(turn), Some(table)) = (watch.turn.as_ref(), watch.table.as_ref()) else {
+        return BTreeSet::new();
+    };
+    let cells = &table.state.state.cells;
+    let mut named = turn.targets();
+    named.extend(turn.afresh_targets());
+    let alike = crate::alike::stand_ins(&named, &turn.options, &table.info.board.regions, cells);
+    let stands = |at: &str| cells.get(at).is_some_and(|s| !s.is_empty());
+    let mut out: BTreeSet<String> = (named.into_iter())
+        .filter(|at| stands(at) && turn.grabs(at))
+        .collect();
+    let others = alike.into_iter().filter(|(_, of)| out.contains(of));
+    let others: Vec<String> = others.map(|(at, _)| at).collect();
+    out.extend(others);
+    out.extend(turn.in_hand_at().map(str::to_string));
+    out
+}
+
+/// The spaces whose piece a hand may lift off the board (`Turn::takes_off`): one that stands there alone, since of
+/// a stack the hand would hold only the top.
+pub fn may_take_off(watch: &WatchStatus) -> BTreeSet<String> {
+    let (Some(turn), Some(table)) = (watch.turn.as_ref(), watch.table.as_ref()) else {
+        return BTreeSet::new();
+    };
+    let cells = &table.state.state.cells;
+    let stands = |at: &str| cells.get(at).is_some_and(|s| s.len() == 1);
+    (turn.targets().into_iter())
+        .filter(|at| stands(at) && turn.takes_off(at))
+        .collect()
+}
+
+/// A hand has put the piece on `at` down off the board (`Turn::take_off`). What it did.
+pub fn take_off(net: &Net, watch: &mut ResMut<WatchStatus>, at: &str) -> Outcome {
+    entered(net, watch, |turn| turn.take_off(at))
 }
 
 /// The positions whose pieces stand in for one a click is taken on now (`alike.rs`), lit with

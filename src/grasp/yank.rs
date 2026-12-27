@@ -62,10 +62,19 @@ fn aside(ray: Ray3d, figure: &Figure) -> Option<(f32, f32)> {
 }
 
 /// The figure a ray is on: the nearest to it, but that the one it `was` on keeps it until another is clearly
-/// nearer.
-pub fn pointed_at(ray: Ray3d, was: Option<Entity>, figures: &[Figure]) -> Option<Figure> {
+/// nearer. Where it comes near the middle of none, the one it `meets`: the rim of something wide and low, a bowl.
+/// Of cards, which lie over one another, it is the very one it meets, whatever else it is near.
+pub fn pointed_at(
+    ray: Ray3d,
+    was: Option<Entity>,
+    meets: Option<Entity>,
+    figures: &[Figure],
+) -> Option<Figure> {
     let counts = |(off, far): (f32, f32)| off + far * BEHIND;
-    let of = |f: &Figure| aside(ray, f).map(|a| (*f, a));
+    if let Some(card) = figures.iter().find(|f| f.flat && Some(f.entity) == meets) {
+        return Some(*card);
+    }
+    let of = |f: &Figure| aside(ray, f).filter(|_| !f.flat).map(|a| (*f, a));
     let first = (figures.iter())
         .filter_map(of)
         .filter(|(_, (off, _))| *off <= AIMED)
@@ -74,7 +83,9 @@ pub fn pointed_at(ray: Ray3d, was: Option<Entity>, figures: &[Figure]) -> Option
         .find(|f| Some(f.entity) == was)
         .and_then(of)
         .filter(|(_, (off, _))| *off <= KEPT);
+    let met = figures.iter().find(|f| Some(f.entity) == meets);
     match (first, kept) {
+        (None, _) if met.is_some() => met.copied(),
         (Some(first), Some(kept)) if counts(first.1) + NEARER < counts(kept.1) => Some(first.0),
         (_, Some((kept, _))) => Some(kept),
         (first, None) => first.map(|(f, _)| f),
@@ -187,10 +198,17 @@ impl Flight {
         }
     }
 
+    /// It stood there, and not where it is said to as it sets off: what lay beside the board on its edge is held
+    /// as it is put down.
+    pub fn out_of(mut self, from: Option<Transform>) -> Self {
+        self.from = from;
+        self
+    }
+
     /// It stands here as it sets off, so far from the hand in the player's own metres.
     pub fn sets_off(&mut self, from: Transform, far: f32) {
         self.lasts = (FLIES[0] + far * FLIES[1]).min(FLIES[2]);
-        self.from = Some(from);
+        self.from.get_or_insert(from);
     }
 
     /// How far it has come, 0 to 1.
@@ -221,7 +239,27 @@ mod tests {
             entity: world.spawn_empty().id(),
             foot: Vec3::new(x, 0.0, z),
             top: Vec3::new(x, 0.03, z),
+            flat: false,
         }
+    }
+
+    /// Cards in a fan are as near a ray as each other: the one it meets is meant, and none where it meets none.
+    #[test]
+    fn of_cards_the_one_a_ray_meets_is_pointed_at() {
+        let mut world = World::new();
+        let all = [0.0, 0.01, 0.02].map(|x| Figure {
+            flat: true,
+            ..figure(&mut world, x, -0.3)
+        });
+        let hand = Vec3::new(0.0, 0.3, 0.5);
+        let way = Dir3::new(Vec3::new(0.0, 0.015, -0.3) - hand).unwrap();
+        let on = |was: usize, meets: Option<usize>| {
+            let meets = meets.map(|i| all[i].entity);
+            pointed_at(Ray3d::new(hand, way), Some(all[was].entity), meets, &all).map(|f| f.entity)
+        };
+        assert_eq!(on(0, Some(2)), Some(all[2].entity));
+        assert_eq!(on(2, Some(1)), Some(all[1].entity));
+        assert_eq!(on(0, None), None);
     }
 
     #[test]
@@ -234,10 +272,11 @@ mod tests {
         ];
         let [a, b, behind] = all.map(|f| f.entity);
         let hand = Vec3::new(0.0, 0.3, 0.5);
-        let on = |x: f32, z: f32, was: Option<Entity>| {
+        let meeting = |x: f32, z: f32, was: Option<Entity>, meets: Option<Entity>| {
             let way = Dir3::new(Vec3::new(x, 0.015, z) - hand).unwrap();
-            pointed_at(Ray3d::new(hand, way), was, &all).map(|f| f.entity)
+            pointed_at(Ray3d::new(hand, way), was, meets, &all).map(|f| f.entity)
         };
+        let on = |x: f32, z: f32, was: Option<Entity>| meeting(x, z, was, None);
         assert_eq!(on(0.0, -0.3, None), Some(a));
         assert_eq!(on(0.06, -0.3, None), Some(b));
         assert_eq!(on(0.0, -0.5, None), Some(behind));
@@ -250,11 +289,16 @@ mod tests {
         assert_eq!(on(0.033, -0.3, None), Some(b));
         assert_eq!(on(0.033, -0.3, Some(a)), Some(a));
         assert_eq!(on(0.055, -0.3, Some(a)), Some(b));
+        // The rim of a wide one, well beside its middle, is on it all the same, whichever it was on; but one whose
+        // middle it is at is what is meant.
+        assert_eq!(meeting(-0.12, -0.3, None, Some(a)), Some(a));
+        assert_eq!(meeting(-0.055, -0.3, Some(a), Some(b)), Some(b));
+        assert_eq!(meeting(0.0, -0.3, None, Some(b)), Some(a));
         // Nothing behind the hand is pointed at, nor one that is gone.
         let away = Ray3d::new(hand, Dir3::Z);
-        assert_eq!(pointed_at(away, Some(a), &all), None);
+        assert_eq!(pointed_at(away, Some(a), None, &all), None);
         let gone = world.spawn_empty().id();
-        assert_eq!(on(-0.12, -0.3, Some(gone)), None);
+        assert_eq!(meeting(-0.12, -0.3, Some(gone), Some(gone)), None);
     }
 
     /// A hand pointing ahead and a little down, moved in steps of a hundredth of a second: whether that was a

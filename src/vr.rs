@@ -36,18 +36,27 @@
 use bevy::prelude::*;
 
 #[cfg(any(feature = "vr", test))]
+use crate::environment::SEAT_DISTANCE;
+#[cfg(any(feature = "vr", test))]
 use crate::grip_taps::Tapped;
 
 /// How far above the table top the eyes of someone sat at it are, in metres: kneeling on a
 /// cushion at a low table, or on a chair at a higher one.
 #[cfg(any(feature = "vr", test))]
 const EYE_HEIGHT: f32 = 0.45;
-/// How far from the table's middle someone sits where the environment has no cushions, and
-/// how far ahead of a cushion's middle the head of whoever kneels on it is.
-#[cfg(any(feature = "vr", test))]
-const SEAT_DISTANCE: f32 = 0.85;
+/// How far ahead of a cushion's middle the head of whoever kneels on it is.
 #[cfg(any(feature = "vr", test))]
 const HEAD_AHEAD: f32 = 0.1;
+/// A table laid whose seat is further than this from where the player was sat has them sat again.
+#[cfg(any(feature = "vr", test))]
+const SEAT_ELSEWHERE: f32 = 0.08;
+
+/// Whether a player sat so far from the table's middle is to be sat again at a table whose seat is there now, once a
+/// game lies on it: one laid for another game may be wider or narrower (`table_size.rs`).
+#[cfg(any(feature = "vr", test))]
+fn sits_elsewhere(sat: f32, seat: f32, laid: bool) -> bool {
+    laid && (sat - seat).abs() > SEAT_ELSEWHERE
+}
 
 /// Where the eyes of the player sat at the table are, in their own metres: on the first seat's side (+z), as
 /// the flat camera starts, and `further` out at a table made larger, whose edge is as much nearer them.
@@ -526,9 +535,7 @@ mod headset {
     use crate::sign_in::TakesTyping;
     use crate::slab_buttons::{ButtonsOnSlab, SlabButtonsPlugin};
     use crate::spread::Open;
-    use crate::table_size::{
-        AtTheEdge, Fitted, TableSize, TableSizePlugin, edge, measured, with_the_edge,
-    };
+    use crate::table_size::{AtTheEdge, Fitted, TableSize, edge, measured, with_the_edge};
     use crate::vr_hud::{self, HudHead, HudReach, HudShown, HudSystems, VrHudPlugin};
     use crate::vr_keyboard::VrKeyboardPlugin;
     use crate::vr_panels::{
@@ -618,7 +625,6 @@ mod headset {
                 VrHudPlugin { preview: false },
                 SlabButtonsPlugin { preview: false },
                 HandSlatePlugin { preview: false },
-                TableSizePlugin,
                 GraspPlugin { preview: None },
                 GripTapsPlugin,
                 EyeShadowsPlugin,
@@ -1597,7 +1603,8 @@ mod headset {
     }
 
     /// Sits the player at the table: when the headset is first tracked, when another
-    /// environment is chosen, and when Home or the controller's button for it is pressed.
+    /// environment is chosen, when a table is laid whose seat is nearer or further off, and when Home
+    /// or the controller's button for it is pressed.
     fn take_seat(
         keys: Res<ButtonInput<KeyCode>>,
         mut again: ResMut<SitAgain>,
@@ -1605,7 +1612,7 @@ mod headset {
         eyes: Query<&Transform, With<XrCamera>>,
         mut roots: Query<&mut Transform, (With<XrTrackingRoot>, Without<XrCamera>)>,
         (table, slab): (Res<TableSize>, Res<BoardOutline>),
-        mut seated: Local<bool>,
+        (mut seated, mut sat): (Local<bool>, Local<f32>),
     ) {
         // Until the runtime has located them, the eyes are both at the room's origin.
         let tracked = eyes.iter().any(|eye| eye.translation != Vec3::ZERO);
@@ -1614,21 +1621,21 @@ mod headset {
             return;
         }
         let asked = std::mem::take(&mut again.0) || keys.just_pressed(KeyCode::Home);
-        if *seated && !chosen.is_changed() && !asked {
+        let seating = (all.chosen(&chosen)).and_then(|env| env.seating.as_ref());
+        let seat_distance = table.seat.or(seating.map(|seating| seating.distance));
+        let seat = seat_distance.unwrap_or(SEAT_DISTANCE);
+        let elsewhere = sits_elsewhere(*sat, seat, table.seat.is_some() || !slab.0.is_empty());
+        if *seated && !chosen.is_changed() && !asked && !elsewhere {
             return;
         }
         let Some(head) = head_in_room(eyes.iter()) else {
             return;
         };
-        let seat_distance = all
-            .chosen(&chosen)
-            .and_then(|env| env.seating.as_ref())
-            .map(|seating| seating.distance);
         let eye = eye_point(seat_distance, (table.now - 1.0) * edge(&slab.0));
         for mut root in &mut roots {
             *root = measured(seat_root(head, eye), 1.0, table.now);
         }
-        *seated = true;
+        (*seated, *sat) = (true, seat);
         info!("headset: sat at the table (Home, or pressing the right stick, sits you again)");
     }
 
@@ -1661,6 +1668,13 @@ mod tests {
     fn the_eyes_are_over_the_cushion_and_a_little_ahead_of_it() {
         assert_eq!(eye_point(Some(0.86), 0.0), Vec3::new(0.0, EYE_HEIGHT, 0.76));
         assert_eq!(eye_point(None, 0.0).z, SEAT_DISTANCE - HEAD_AHEAD);
+    }
+
+    #[test]
+    fn a_player_is_sat_again_at_a_table_laid_wider_or_narrower_and_not_as_one_is_cleared() {
+        assert!(sits_elsewhere(1.25, 0.85, true));
+        assert!(!sits_elsewhere(1.25, 0.85, false), "nothing lies on it");
+        assert!(!sits_elsewhere(0.85, 0.9, true), "about where they are");
     }
 
     #[test]

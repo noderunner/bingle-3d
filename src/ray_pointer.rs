@@ -25,7 +25,7 @@
 //!
 //! **The ray is not drawn.** What of the interface it is on lights up by itself ([`Meets::Interface`]: a panel's
 //! buttons, a handle, and what is laid under an [`OfInterface`]), and a figure to be had from afar and what may be
-//! clicked on a flat panel ([`Clickables`]) have a line bent over to them from the hand (`grasp/strand.rs`). Only
+//! clicked on a panel ([`Clickables`]) have a line bent over to them from the hand (`grasp/strand.rs`). Only
 //! where it meets something else on the table is there a small bead of light ([`bead`]), so that the player sees
 //! which space or which bowl a trigger would click. "The beam", wherever the client speaks of one, is this ray.
 
@@ -50,6 +50,8 @@ use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::{Button, TextInput};
 
 use crate::front_room::FrontRoom;
+use crate::grasp::Graspable;
+use crate::hand::Surface;
 use crate::play::Spot;
 
 pub struct RayPointerPlugin;
@@ -105,7 +107,7 @@ pub enum Aims {
     PastBoard,
     /// Nothing.
     Nothing,
-    /// Only the board's space straight under this place.
+    /// Only the board's space straight under this place, or the card or the cloth there.
     Under(Vec3),
 }
 
@@ -114,9 +116,9 @@ pub enum Aims {
 pub enum Meets {
     #[default]
     Nothing,
-    /// A space of a board, or what stands on one.
+    /// A space of a board, or what stands on one; or what lies beside it that a hand may take a piece from.
     Board,
-    /// Anything else of the table: a bowl, a supply, a card.
+    /// Anything else of the table: a card, the cloth, a bowl nothing may be taken from now.
     Table,
     /// Something that lights up by itself where it may be pressed: a panel, a handle, a button of the HUD's or
     /// of stone.
@@ -144,6 +146,8 @@ pub struct RayPointer {
     /// How far along the ray the nearest thing it could pick is, and what that is.
     pub hit: Option<f32>,
     meets: Meets,
+    /// The figure a hand may take that this is, or is a part of.
+    figure: Option<Entity>,
     /// Whether something else shows what it is on, and there is no bead.
     pub shown_otherwise: bool,
     /// Where on a panel's image it points, if a panel is the nearest thing.
@@ -264,6 +268,11 @@ impl RayPointer {
     /// What its ray meets first.
     pub fn meets(&self) -> Meets {
         self.meets
+    }
+
+    /// The figure a hand may take that its ray meets first.
+    pub fn figure(&self) -> Option<Entity> {
+        self.figure
     }
 
     /// Meeting this, so far off, as `cast` would have it.
@@ -490,7 +499,8 @@ fn cast(
     )>,
     targets: Query<(Entity, &Target, &GlobalTransform, &InheritedVisibility)>,
     pickables: Query<&Pickable>,
-    kinds: Query<(Has<Spot>, Has<OfInterface>)>,
+    kinds: Query<(Has<Spot>, Has<OfInterface>, Option<&Graspable>)>,
+    cloths: Query<(), With<Surface>>,
     parents: Query<&ChildOf>,
     mut ray_cast: MeshRayCast,
     mut hits: MessageWriter<PointerHits>,
@@ -498,18 +508,24 @@ fn cast(
     // The table is there before the player sees it.
     let unseen = room.is_some_and(|r| r.covers);
     let visibility = settings.map_or(RayCastVisibility::VisibleInView, |s| s.ray_cast_visibility);
-    let any_up = |e: Entity, is: fn((bool, bool)) -> bool| {
+    let any_up = |e: Entity, is: fn((bool, bool, Option<&Graspable>)) -> bool| {
         let is = |e: Entity| kinds.get(e).is_ok_and(is);
         is(e) || parents.iter_ancestors(e).any(is)
     };
     // A space of a board, or a part of something standing on one.
-    let on_board = |e: Entity| any_up(e, |(spot, _)| spot);
-    let of_interface = |e: Entity| any_up(e, |(_, interface)| interface);
+    let on_board = |e: Entity| any_up(e, |(spot, ..)| spot);
+    // Cards, and what they lie on.
+    let on_cloth =
+        |e: Entity| cloths.contains(e) || parents.iter_ancestors(e).any(|up| cloths.contains(up));
+    // Or something beside it that a hand may take a piece from: to a hand that is as a piece on the board.
+    let to_take = |e: Entity| any_up(e, |(spot, _, to_take)| spot || to_take.is_some());
+    let of_interface = |e: Entity| any_up(e, |(_, interface, _)| interface);
     for (entity, id, place, mut pointer) in &mut pointers {
         if pointer.meets != Meets::Nothing
             && (!pointer.tracked || matches!(pointer.aims, Aims::Nothing | Aims::Under(_)))
         {
             pointer.meets = Meets::Nothing;
+            pointer.figure = None;
         }
         if !pointer.tracked {
             if pointer.hit.is_some() || pointer.on_panel.is_some() || pointer.on_grip.is_some() {
@@ -535,7 +551,10 @@ fn cast(
             if let Aims::Under(at) = pointer.aims {
                 let settings = MeshRayCastSettings {
                     visibility,
-                    filter: &|e| pickables.get(e).is_ok_and(|p| p.is_hoverable) && on_board(e),
+                    filter: &|e| {
+                        pickables.get(e).is_ok_and(|p| p.is_hoverable)
+                            && (on_board(e) || on_cloth(e))
+                    },
                     early_exit_test: &|_| true,
                 };
                 let down = Ray3d::new(at, Dir3::NEG_Y);
@@ -591,7 +610,7 @@ fn cast(
         let settings = MeshRayCastSettings {
             visibility,
             filter: &|e| {
-                pickables.get(e).is_ok_and(|p| p.is_hoverable) && !(past_board && on_board(e))
+                pickables.get(e).is_ok_and(|p| p.is_hoverable) && !(past_board && to_take(e))
             },
             early_exit_test: &|e| pickables.get(e).is_ok_and(|p| p.should_block_lower),
         };
@@ -612,9 +631,14 @@ fn cast(
         let first = picks.iter().min_by(|a, b| a.1.depth.total_cmp(&b.1.depth));
         let nearest = first.map(|(_, hit)| hit.depth);
         let meets = first.map_or(Meets::Nothing, |(e, _)| match *e {
-            e if on_board(e) => Meets::Board,
+            e if to_take(e) => Meets::Board,
             e if of_interface(e) => Meets::Interface,
             _ => Meets::Table,
+        });
+        let to_be_had = |e: Entity| kinds.get(e).is_ok_and(|(.., to_take)| to_take.is_some());
+        let figure = first.and_then(|(e, _)| match to_be_had(*e) {
+            true => Some(*e),
+            false => parents.iter_ancestors(*e).find(|e| to_be_had(*e)),
         });
         // A panel in front hides what is behind it.
         let (nearest, on_panel) = match panel {
@@ -641,8 +665,9 @@ fn cast(
             true => Meets::Interface,
             false => meets,
         };
-        if pointer.meets != meets {
-            pointer.meets = meets;
+        let figure = figure.filter(|_| meets == Meets::Board);
+        if (pointer.meets, pointer.figure) != (meets, figure) {
+            (pointer.meets, pointer.figure) = (meets, figure);
         }
         if pointer.on_grip != on_grip {
             pointer.on_grip = on_grip;
@@ -1169,6 +1194,21 @@ mod tests {
         assert_eq!(meets(&mut app), Meets::Table);
         app.world_mut().entity_mut(square).insert(Spot("a1".into()));
         assert_eq!(meets(&mut app), Meets::Board);
+        assert_eq!(pointer(&mut app, hand).figure(), None, "a bare space");
+        // A part of a figure a hand may take is that figure.
+        let bowl = app.world_mut().spawn((
+            Transform::default(),
+            Graspable {
+                cell: String::new(),
+                lifts: None,
+                foot: Vec3::ZERO,
+                top: Vec3::Y * 0.1,
+            },
+        ));
+        let bowl = bowl.id();
+        app.world_mut().entity_mut(square).insert(ChildOf(bowl));
+        assert_eq!(meets(&mut app), Meets::Board);
+        assert_eq!(pointer(&mut app, hand).figure(), Some(bowl));
         // What hangs from something of the interface is that.
         let slate = app.world_mut().spawn((OfInterface, Transform::default()));
         let slate = slate.id();
@@ -1177,6 +1217,7 @@ mod tests {
             .remove::<Spot>()
             .insert(ChildOf(slate));
         assert_eq!(meets(&mut app), Meets::Interface);
+        assert_eq!(pointer(&mut app, hand).figure(), None);
         pointer(&mut app, hand).aims = Aims::Nothing;
         assert_eq!(meets(&mut app), Meets::Nothing);
     }

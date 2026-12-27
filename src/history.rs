@@ -27,7 +27,7 @@ use crate::fonts::UiFonts;
 use crate::moves::MoveRecord;
 use crate::net::past::{LookBack, listed};
 use crate::net::{AgainRun, Net, Paced, WatchStatus};
-use crate::side::SideColumn;
+use crate::side::{self, OnFace, SideColumn};
 use crate::status_board::history_page::{self, RowArt};
 use crate::status_board::{OnBoard, on_board};
 use crate::table::Table;
@@ -61,6 +61,7 @@ impl Plugin for HistoryPlugin {
                 Update,
                 (
                     (open_at_start, keys, tell_steps, show_panel),
+                    draw_steps_there.run_if(resource_changed::<Steps>.or_eager(bare_steps)),
                     draw_rows.run_if(
                         resource_changed::<LookBack>
                             .or_eager(resource_changed::<WatchStatus>)
@@ -127,6 +128,11 @@ pub struct Steps {
 }
 
 impl Steps {
+    /// Whether the list is there, over the game's panel where both are on one face.
+    pub fn covers(&self) -> bool {
+        self.shown && self.open && !self.on_board
+    }
+
     /// The move shown.
     pub fn at(&self) -> Option<u64> {
         self.at
@@ -192,12 +198,13 @@ pub fn draw_steps(p: &mut ChildSpawnerCommands, f: &UiFonts, steps: &Steps) {
     }
 }
 
-/// The history's button, on the game's panel.
-pub fn draw_button(p: &mut ChildSpawnerCommands, f: &UiFonts, steps: &Steps) {
+/// The history's button, on the game's panel, with its key but on a slate in the hand.
+pub fn draw_button(p: &mut ChildSpawnerCommands, f: &UiFonts, steps: &Steps, on_slate: bool) {
     if steps.shown && !steps.on_board {
         p.spawn(buttons()).with_children(|row| {
             let toggle = Action::History(HistoryAction::Toggle);
-            row.spawn(chip(f, "History (H)", toggle, steps.open));
+            let name = if on_slate { "History" } else { "History (H)" };
+            row.spawn(chip(f, name, toggle, steps.open));
         });
     }
 }
@@ -355,13 +362,39 @@ struct Told;
 #[derive(Component)]
 pub(crate) struct Row(pub(crate) u64);
 
+/// Where the steps are on the panel itself, on a face where it covers the game's panel, which has them otherwise.
+#[derive(Component)]
+struct StepsThere;
+
+fn bare_steps(added: Query<(), Added<StepsThere>>) -> bool {
+    !added.is_empty()
+}
+
+fn draw_steps_there(
+    mut commands: Commands,
+    steps: Res<Steps>,
+    fonts: Res<UiFonts>,
+    there: Query<Entity, With<StepsThere>>,
+) {
+    for there in &there {
+        let f = &side::written(&fonts, true);
+        commands
+            .entity(there)
+            .despawn_related::<Children>()
+            .with_children(|p| draw_steps(p, f, &steps));
+    }
+}
+
+/// How tall the panel is in the window, where there is room.
+const TALL: f32 = 480.0;
+
 fn spawn_panel(mut commands: Commands, column: Single<Entity, With<SideColumn>>) {
     commands.entity(*column).with_child((
         HistoryPanel,
         Node {
             display: Display::None,
             flex_direction: FlexDirection::Column,
-            height: px(480),
+            height: px(TALL),
             // The room the panel above leaves it.
             min_height: px(0),
             flex_shrink: 1.0,
@@ -384,21 +417,26 @@ fn show_panel(
     mut commands: Commands,
     back: Res<LookBack>,
     watch: Res<WatchStatus>,
-    headset: Option<Res<InHeadset>>,
+    (headset, face): (Option<Res<InHeadset>>, Option<Res<OnFace>>),
     on: Option<Res<OnBoard>>,
     fonts: Res<UiFonts>,
     panel: Single<(Entity, &mut Node, Option<&Children>), With<HistoryPanel>>,
     mut page: ResMut<Page>,
+    mut was_on_face: Local<bool>,
 ) {
     let (panel, mut node, children) = panel.into_inner();
     let shown = back.open
         && watch.table.is_some()
-        && !headset.is_some_and(|h| h.0)
+        && side::is_seen(headset.as_deref(), face.as_deref())
         && !on_board(on.as_deref());
-    if shown == children.is_some_and(|c| !c.is_empty()) {
+    let on_face = face.is_some_and(|f| f.0.is_some());
+    let moved = std::mem::replace(&mut *was_on_face, on_face) != on_face;
+    let standing = children.is_some_and(|c| !c.is_empty());
+    if shown == standing && !(moved && standing) {
         return;
     }
     node.display = if shown { Display::Flex } else { Display::None };
+    side::fill_face(&mut node, on_face, TALL);
     let mut panel = commands.entity(panel);
     panel.despawn_related::<Children>();
     if !shown {
@@ -406,7 +444,7 @@ fn show_panel(
     }
     // The list is drawn anew.
     page.set_changed();
-    let f = &*fonts;
+    let f = &side::written(&fonts, on_face);
     panel.with_children(|p| {
         p.spawn(line(f.semibold(15.0), colors::TEXT, "Moves"));
         p.spawn((RowList, chat::list()));
@@ -422,6 +460,20 @@ fn show_panel(
                 ..default()
             },
         ));
+        if on_face {
+            p.spawn((
+                StepsThere,
+                Node {
+                    flex_direction: FlexDirection::Column,
+                    flex_shrink: 0.0,
+                    ..default()
+                },
+            ));
+            p.spawn(buttons()).with_children(|row| {
+                let toggle = Action::History(HistoryAction::Toggle);
+                row.spawn(button(f, side::BACK_TO_GAME, toggle));
+            });
+        }
     });
 }
 
@@ -571,7 +623,7 @@ fn draw_rows(
     back: Res<LookBack>,
     page: Res<Page>,
     appearances: Res<Appearances>,
-    fonts: Res<UiFonts>,
+    (fonts, face): (Res<UiFonts>, Option<Res<OnFace>>),
     list: Query<(Entity, Option<&RowArt>), With<RowList>>,
     told: Query<Entity, With<Told>>,
     unfolded: Option<Res<history_page::Unfolded>>,
@@ -581,7 +633,8 @@ fn draw_rows(
     let (Ok((list, art)), Some(table)) = (list.single(), &watch.table) else {
         return;
     };
-    let f = &*fonts;
+    let on_face = art.is_none() && face.is_some_and(|f| f.0.is_some());
+    let f = &side::written(&fonts, on_face);
     let moves = listed(&watch);
     let shown = window(moves.len(), page.0);
     let target = back.target();

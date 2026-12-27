@@ -770,6 +770,21 @@ impl Glide {
     }
 }
 
+/// How high over the table what is held before the window's camera has to be: over a small board's pieces.
+const OVER_TABLE: f32 = 0.12;
+
+/// How much nearer to the window's camera, and as much smaller, something held before it is to be, for these places
+/// of it (as the camera sees them) to be clear of the table: 1 where they are. It looks the same from there. A small
+/// board is seen from so near that the table would hide it.
+pub fn nearer(camera: &Transform, places: impl IntoIterator<Item = Vec3>) -> f32 {
+    let high = (camera.translation.y - OVER_TABLE).max(0.05);
+    let down = places.into_iter().map(|p| -(camera.rotation * p).y);
+    down.fold(
+        1.0,
+        |by, down| if down * by > high { high / down } else { by },
+    )
+}
+
 /// How fast a camera carried by itself comes to where it goes (`bar::approach`'s rate): most of
 /// the way in half a second.
 const GLIDE_RATE: f32 = 5.0;
@@ -934,6 +949,18 @@ mod tests {
             (orbit.focus.length() - OrbitCamera::MAX_PAN).abs() < EPS,
             "not off the table"
         );
+    }
+
+    #[test]
+    fn what_is_held_before_a_camera_near_the_table_is_nearer_to_be_clear_of_it() {
+        let at = |high: f32| Transform::from_xyz(0.0, high, high).looking_at(Vec3::ZERO, Vec3::Y);
+        let places = [Vec3::new(-0.3, 0.2, -0.6), Vec3::new(-0.3, -0.3, -0.6)];
+        assert_eq!(nearer(&at(1.5), places), 1.0);
+        let camera = at(0.4);
+        let by = nearer(&camera, places);
+        assert!(by < 0.8 && by > 0.2, "{by}");
+        let low = places.map(|p| camera.transform_point(p * by).y);
+        assert!((low[0].min(low[1]) - OVER_TABLE).abs() < 1e-5, "{low:?}");
     }
 
     #[test]

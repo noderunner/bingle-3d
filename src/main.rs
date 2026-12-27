@@ -622,15 +622,14 @@ fn main() -> AppExit {
     if opts.hud && !in_headset {
         app.add_plugins(vr_hud::VrHudPlugin { preview: true });
     }
+    // How wide the place's own table is, for the game on it; and how large a headset's player has made it.
     if let Some(size) = opts.table_size {
         app.insert_resource(table_size::AskedAtStart(size));
     }
+    app.add_plugins(table_size::TableSizePlugin);
     // And what of the interface lies on the table there (`--vr-ui`).
     if opts.vr_ui && !in_headset {
-        app.add_plugins((
-            slab_buttons::SlabButtonsPlugin { preview: true },
-            table_size::TableSizePlugin,
-        ));
+        app.add_plugins(slab_buttons::SlabButtonsPlugin { preview: true });
     }
     // And the slate the left hand has there (`--vr-slate`).
     if opts.vr_slate && !in_headset {

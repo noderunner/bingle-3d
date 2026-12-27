@@ -4442,8 +4442,9 @@ Steps:
    was all, which said little about where on a wide screen the hand was pointing. The strand a figure from afar has
    is bent over from the fingertip to the place on the button the beam is on, and flares up while the trigger is
    down; between two buttons it swings over, and beside them, or on one that is turned off, there is none, so it
-   says that a click there does something. It is for every flat panel (`world_panel::Flat`) and nothing else: what
-   is made of stone, the slate in the hand and the buttons on the board, is lit by a shader of its own already.
+   says that a click there does something. It was for the flat panels alone, since what is on the slate in the hand is
+   lit by a shader of its own already; played in a headset (2026-12-27), it was missed there, and it is for every
+   panel now. The buttons on the board, which are no panel, are still only lit.
 11. Sitting at the seat played; comfort and settings; the window showing what the headset sees. The last is
    there (2026-12-26, asked for by the maintainer, to show the game to others and to record it; not yet tried in
    a headset): the first eye's finished picture is copied to one of the client's own and shown over the window
@@ -4471,6 +4472,43 @@ Steps:
    (`XR_EXT_hand_joints_motion_range`, which SteamVR has, would let the client ask). Not tried: the Index's
    controllers (SteamVR takes what is suggested for them), and the fingers by touch alone. Bare hands, with no
    controller (a pinch for the trigger), are still to come.
+13. **The same hands in every game** (2026-12-27, asked for by the maintainer; not yet tried in a headset). Steps 9
+   and 10 were built for a game whose look has a panel of actions, a status board and a pedestal, and each part
+   asked for one of them. None does now.
+   **What a hand may take is what a press may drag** (`drag.rs`, `play::may_carry`), in a game with no look too: a
+   piece on the board, with those of its stack that go along, and what lies beside it (a bowl, the stone that waits
+   over it, a supply, the stock, a bowl of fences). A bowl gives a piece of what is in it; of a line of pieces the
+   very one leaves, and its place stays empty until it is put back. So there is one rule of what may be carried, and
+   the hand, the yank, the line round what it would take and the light where it goes all follow from it. The places
+   it may go are lit while it is held, whatever the player has set, but where nearly every place is one.
+   **Any table may be made larger**: one with no pedestal by its slab's corners as well. A place says which of its
+   nodes are its table and how much floor there is (`[seating.table]`); the table is made wider only once the board
+   no longer fits it, and the cushions go out with its edge.
+   **The game's menu is on the slate**: with no status board, the game's own panel, written larger, with its chat
+   and its moves over it. It comes up by itself as the game begins, once, since the player's choices and the button
+   that plays a move are there alone. In the lobby and at the end, with the slate put away, it stands beside the
+   table as it did, so that the way on is never out of sight.
+   **After it was played in a headset** (the same day; what follows is not yet tried in one):
+   **What a click only takes off the board could not be picked up**, since no drag carries it: a ring removed at the
+   end of a turn. A hand lifts it, and puts it down anywhere but where it stood (`Lifts::Off`,
+   `play::may_take_off`); only one that stands alone, as of a stack the hand would hold the top. And **a piece placed
+   by a click on a space, with no bowl and no supply to take it from**, was nowhere to be picked up: it waits beside
+   the board while there are hands (`Kit::hand`).
+   **The slate of what was moved is only for a game with a panel of actions.** Where one piece is moved, or one ball
+   put down, the board shows it, and the slate was large and said nothing.
+   **A larger board is not a thicker one** (`table_size/slab.rs`): the player's room is what is scaled, so the slab
+   grew in height with it. It is let down into the table by what is too much, with all that is on it, and what
+   stands beside it stays on the table. Not one on a pedestal, nor a map that zooms.
+   **The sanctum's table is as wide as its game needs** (`TableTop::least`): two metres of wood round a board of 28
+   centimetres left it lost in the middle. What lies beside a board counts, and nobody sits nearer than they did; a
+   player already sat down is sat again where the table's edge has moved. The garden's keeps its size: it is a part of
+   the place, low, with cushions round it.
+   **Cards are taken by hand too.** They had been left to the trigger, which plays a card at a pull, with no way to
+   think better of it, and a fan's cards are narrow to point at. Only those that may be played now are offered. One is
+   reached for along the strip of it that is seen, has a rim (the line round a figure is a shell, and a card has no
+   inside to push it out from), and is pointed at by where the ray meets it, never by the angle, since the cards of a
+   fan are as near a ray as each other. It is played by being put down well away from the fan, over the cloth: any
+   place there will do, and the one where it will lie glows.
 
 Open: the headset sets the room's floor aside (the head is put at a sitter's eye point, so any
 chair does); whether the floor should count where the player really kneels. CI does not build

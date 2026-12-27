@@ -59,6 +59,16 @@ node = "Stool"
 distance = 1.25
 floor = -0.76
 
+# The table they stand round: how far from its middle its top reaches, and how far out a stool may stand, on the
+# dais still, as the table is made wider. It is as wide as the game on it needs, with a little room round that: a small
+# board has a small one, and a board made larger in a headset a larger one. `least` is how far a small one reaches.
+[seating.table]
+nodes = ["Table", "Feet"]
+reach = 0.98
+least = 0.3
+round = true
+within = 1.9
+
 # For a game whose look has its board stand on a pedestal (`[environment] pedestal`), in place of
 # the table and the stools: a pedestal of carved stone, as large as the board's slab, and a high
 # seat of the same stone at each player's side of it.

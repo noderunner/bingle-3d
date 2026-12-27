@@ -1,5 +1,5 @@
-//! The status board on a slate of stone in a headset player's left hand (`stone_slate.rs`): how the game
-//! stands, the seats, the chat, the history, and the book of reference, all of what stands at the window's
+//! The game's menu on a slate of stone in a headset player's left hand (`stone_slate.rs`). For a game whose look
+//! has a status board, that: how the game stands, the seats, the chat, the history, and the book of reference, all of what stands at the window's
 //! right (`side.rs`, `status_board.rs`), pointed at and clicked with the other hand's beam.
 //!
 //! - **It is that very column**, given to the slate's face (`side::OnFace`) while a game whose look has a
@@ -7,6 +7,9 @@
 //!   here. A seat's card and the pages of the book lie over the board there, one at a time, each with its
 //!   way back and its cross (`card::stands_on`); what a small button under the board does, which the card
 //!   of words says in the window, is said at the slate's foot ([`say`]).
+//! - **For any other game it is the game's own panel** (`game_panel::PanelOnSlate`), written larger, and the
+//!   column's chat and moves cover it while one is open ([`lay`]). It comes up by itself as such a game is first
+//!   played ([`bring_up`]). Before and after, put away, the panel stands beside the table (`vr_panels.rs`).
 //! - **It is held by its lower left corner**, over the hand and leaning back to the eyes ([`held`]), and
 //!   goes with the hand (`HandsAt`, which `vr.rs` tells it): clear of that hand's own beam, and with its
 //!   face to the other. The stone hides what is behind it from a beam.
@@ -44,16 +47,18 @@ pub use self::held::in_hand;
 pub use self::size::Kept;
 use self::size::SlateSize;
 use crate::action_panel::Now;
-use crate::camera::OrbitCamera;
+use crate::appearance::Appearances;
+use crate::camera::{OrbitCamera, nearer};
 use crate::fonts::UiFonts;
-use crate::game_panel::SeatCards;
+use crate::game_panel::{self, GamePanel, PanelOnSlate, SeatCards};
 use crate::grasp::{self, Side};
+use crate::net::WatchStatus;
 use crate::panel_art::{BONE, GOLD};
 use crate::ray_pointer::{Panel, Pulse, RayPointer, RayPointerPlugin, panel_hit};
 use crate::side::{OnFace, SideColumn};
 use crate::sounds::Cue;
 use crate::status_board::card::CardSpot;
-use crate::status_board::{FACE_FOOT, OnBoard, Tabs, Turner};
+use crate::status_board::{FACE_FOOT, OnBoard, Tab, Tabs, Turner};
 use crate::stone_slate::{self, Coming, Made, Making, Shape, StoneSlatePlugin, Trim};
 use crate::table_size::TableSize;
 use crate::vr_panels::{InHeadset, OnScreen, place_in_front};
@@ -141,6 +146,10 @@ struct Preview;
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Carried;
 
+/// Where what is on the slate is given to it, for who gives the game's panel to anything else after.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Laid;
+
 /// How far it has come.
 #[derive(Resource, Debug, Default, Clone, Copy)]
 struct Up(Coming);
@@ -193,6 +202,7 @@ fn add_systems(app: &mut App) {
         .init_resource::<InHeadset>()
         .init_resource::<OnFace>()
         .init_resource::<OnBoard>()
+        .init_resource::<PanelOnSlate>()
         .init_resource::<Up>()
         .init_resource::<Now>()
         .init_resource::<Saying>()
@@ -208,7 +218,7 @@ fn add_systems(app: &mut App) {
         .add_systems(
             Update,
             (
-                lay,
+                (bring_up, lay).chain().in_set(Laid),
                 turn_tabs,
                 (held::take, size::pull, held::offer)
                     .chain()
@@ -258,37 +268,77 @@ fn make(mut commands: Commands, mut making: Making) {
     });
 }
 
+/// Whether the game watched has its panel on the slate: it has no status board, whose slate it is otherwise. A test
+/// room has a panel of its own.
+fn has_menu(on_board: &OnBoard, watching: Option<&WatchStatus>) -> bool {
+    let table = watching.and_then(|w| w.table.as_ref());
+    !on_board.0 && table.is_some_and(|t| !t.test_room())
+}
+
+/// Brings the slate up by itself, for a game whose panel is on it, once as the game is first played: what may be
+/// chosen and the button that plays a move are there alone. And as the chat or the moves are opened on that panel
+/// beside the table.
+fn bring_up(
+    (on_board, in_headset): (Res<OnBoard>, Res<InHeadset>),
+    (watching, tabs): (Option<Res<WatchStatus>>, Option<Res<Tabs>>),
+    mut slate: ResMut<HandSlate>,
+    mut brought: Local<Option<String>>,
+    mut page: Local<Tab>,
+) {
+    let before = std::mem::replace(&mut *page, tabs.map_or(Tab::Seats, |t| t.chosen));
+    let Some(watching) = watching.filter(|w| in_headset.0 && has_menu(&on_board, Some(w))) else {
+        return;
+    };
+    let room = watching.table.as_ref().map(|t| t.room_code.clone());
+    let begins = game_panel::is_played(&watching) && *brought != room;
+    if begins {
+        *brought = room;
+    }
+    let opened = before == Tab::Seats && *page != Tab::Seats;
+    if (begins || opened) && !slate.open {
+        slate.open = true;
+    }
+}
+
 /// What stands in the window by itself, and is the slate's in a headset.
-type OnSlate = Or<(With<SideColumn>, With<CardSpot>)>;
+type OnTheFace = Or<(With<SideColumn>, With<CardSpot>, With<GamePanel>)>;
 
 /// Lays the column and the card on the slate, up or not, while a status board is there and the player is
-/// in a headset, and gives them back to the window otherwise.
+/// in a headset, and gives them back to the window otherwise. For a game with no status board, the column and the
+/// game's panel; but that stands beside the table (`vr_panels.rs`) while the slate is put away and the game is not
+/// being played, so that the way on is never out of sight.
 fn lay(
     mut commands: Commands,
     slate: Option<Res<TheSlate>>,
     (on_board, in_headset): (Res<OnBoard>, Res<InHeadset>),
-    preview: Option<Res<Preview>>,
-    mut face: ResMut<OnFace>,
-    roots: Query<(Entity, Option<&UiTargetCamera>), OnSlate>,
+    (preview, open): (Option<Res<Preview>>, Res<HandSlate>),
+    watching: Option<Res<WatchStatus>>,
+    (mut face, mut panel): (ResMut<OnFace>, ResMut<PanelOnSlate>),
+    roots: Query<(Entity, Option<&UiTargetCamera>, Has<GamePanel>), OnTheFace>,
 ) {
     let Some(slate) = slate else {
         return;
     };
-    let here = on_board.0 && (in_headset.0 || preview.is_some());
+    let watching = watching.as_deref();
+    let menu = has_menu(&on_board, watching);
+    let here = (on_board.0 || menu) && (in_headset.0 || preview.is_some());
+    let menu = here && menu && (open.open || watching.is_some_and(game_panel::is_played));
     let camera = slate.made.hung.camera;
-    for (root, target) in &roots {
+    for (root, target, is_panel) in &roots {
         let is = target.is_some_and(|t| t.0 == camera);
-        if here && !is {
+        let wanted = if is_panel { menu } else { here };
+        if wanted && !is {
             // It may have been on the screen (`vr_panels.rs`).
             commands
                 .entity(root)
                 .remove::<OnScreen>()
                 .insert(UiTargetCamera(camera));
-        } else if !here && is {
+        } else if !wanted && is {
             commands.entity(root).remove::<UiTargetCamera>();
         }
     }
     face.set_if_neq(OnFace(here.then_some(SHAPE.pixels.as_vec2())));
+    panel.set_if_neq(PanelOnSlate(menu));
 }
 
 /// Turns the tabs as asked, while the slate is up.
@@ -311,13 +361,27 @@ fn turn_tabs(
 }
 
 /// The bands round the slate's face and the section's are in the paint of the player's seat.
-fn paint(slate: Option<Res<TheSlate>>, now: Res<Now>, mut trims: Query<&mut Trim>) {
-    let (Some(slate), Some(now)) = (slate, now.0.as_ref()) else {
+fn paint(
+    slate: Option<Res<TheSlate>>,
+    now: Res<Now>,
+    (watching, appearances): (Option<Res<WatchStatus>>, Option<Res<Appearances>>),
+    mut trims: Query<&mut Trim>,
+) {
+    // Where there is no action panel to say it, as the seat is shown anywhere.
+    let seat = || {
+        let table = watching.as_ref()?.table.as_ref()?;
+        let yours = table.yours()?.seat;
+        let seat = table.info.seats.iter().find(|s| s.seat == yours)?;
+        let paints = appearances.as_ref()?.seat_paints(&table.info.id, seat);
+        paints.first().copied()
+    };
+    let paint = now.0.as_ref().map(|now| now.paint).or_else(seat);
+    let (Some(slate), Some(paint)) = (slate, paint) else {
         return;
     };
     for band in [slate.made.trim, slate.over.trim] {
         if let Ok(mut trim) = trims.get_mut(band) {
-            trim.set_if_neq(Trim(now.paint));
+            trim.set_if_neq(Trim(paint));
         }
     }
 }
@@ -445,11 +509,14 @@ fn hold_before_camera(cameras: Query<&Transform, With<OrbitCamera>>, mut hands: 
     // As it is at its own size: made larger, it grows out of the hand.
     let (held, own) = (held(), stands(held(), held_corner().xy(), 1.0));
     let rotation = camera.rotation * held.rotation.inverse();
-    let middle = camera.transform_point(BEFORE_CAMERA);
+    let low = -SHAPE.whole() / 2.0;
+    let corners = [low.x, -low.x].map(|x| BEFORE_CAMERA + Vec3::new(x, low.y, 0.0));
+    let by = nearer(camera, corners);
+    let middle = camera.transform_point(BEFORE_CAMERA * by);
     hands.left = Some(Transform {
-        translation: middle - rotation * own.translation,
+        translation: middle - rotation * own.translation * by,
         rotation,
-        scale: Vec3::ONE,
+        scale: Vec3::splat(by),
     });
 }
 
@@ -573,11 +640,52 @@ mod tests {
         app.update();
         app.update();
         assert_eq!(on(&mut app), (true, Some(Vec2::new(640.0, 960.0))));
-        // A game with no such board leaves the column where it was.
+        // With no game there is nothing to lay on it.
         app.world_mut().resource_mut::<OnBoard>().0 = false;
         app.update();
         app.update();
         assert_eq!(on(&mut app), (false, None));
+    }
+
+    /// A game with no status board has its panel on the slate, which comes up by itself as the game begins; put
+    /// away, that is gone while the game is played, and beside the table before and after.
+    #[test]
+    fn it_has_the_panel_of_a_game_with_no_status_board() {
+        let mut app = app();
+        app.world_mut().resource_mut::<OnBoard>().0 = false;
+        let panel = app.world_mut().spawn((GamePanel, Node::default())).id();
+        let mut table = crate::table::tests::table(3);
+        table.state.status = "waiting".into();
+        app.world_mut().resource_mut::<WatchStatus>().table = Some(table);
+        let step = |app: &mut App| {
+            (0..3).for_each(|_| app.update());
+            let camera = app.world().resource::<TheSlate>().made.hung.camera;
+            let target = app.world().get::<UiTargetCamera>(panel).map(|t| t.0);
+            let on = app.world().resource::<PanelOnSlate>().0;
+            assert_eq!(on, target == Some(camera));
+            (app.world().resource::<HandSlate>().open, on)
+        };
+        let status = |app: &mut App, status: &str| {
+            let mut watch = app.world_mut().resource_mut::<WatchStatus>();
+            watch.table.as_mut().unwrap().state.status = status.into();
+        };
+        assert_eq!(step(&mut app), (false, false), "in its lobby");
+        status(&mut app, "active");
+        assert_eq!(step(&mut app), (true, true), "as it begins");
+        assert!(app.world().resource::<OnFace>().0.is_some());
+        app.world_mut().resource_mut::<HandSlate>().open = false;
+        assert_eq!(step(&mut app), (false, true), "put away, it stays so");
+        status(&mut app, "finished");
+        assert_eq!(
+            step(&mut app),
+            (false, false),
+            "over, it is beside the table"
+        );
+        app.world_mut().resource_mut::<HandSlate>().open = true;
+        assert_eq!(step(&mut app), (true, true), "or in the hand");
+        app.world_mut().resource_mut::<InHeadset>().0 = false;
+        assert!(!step(&mut app).1, "the window's again");
+        assert_eq!(app.world().resource::<OnFace>().0, None);
     }
 
     #[test]

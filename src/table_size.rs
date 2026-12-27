@@ -1,6 +1,6 @@
-//! How large the table is in a headset, for a board that stands on a pedestal (`environment::Pedestal`): from
-//! as large as it is made to as large as the place has room for with its seats round it, by any corner of its slab.
-//! A hand on the corner, either one, its grip closed, and the hand moved.
+//! How large the table is in a headset, for any board: from as large as it is made to as large as the place has room
+//! for with its seats round it, by any corner of its slab. A hand on the corner, either one, its grip closed, and the
+//! hand moved.
 //!
 //! - **The board does not change size, the player does.** All that lies on a board is measured in the board's
 //!   own metres, which stay as they are: the room the player is tracked in is drawn so much smaller about the
@@ -9,7 +9,14 @@
 //!   seats have moved out with its edge.
 //! - **So what is the player's own, and not the table's, is to be measured by their room**: `vr_hud::HudHead`
 //!   and `hand_slate::HandsAt` are scaled as that is, and so is whatever stands before the player.
-//! - **How large it may be** is the place's to say (`environment::Stand::largest`), for the board and its seats.
+//! - **The slab is as thick as it was** (`table_size/slab.rs`): it is let down into the table by what is too much.
+//! - **How large it may be** is the place's to say, for the board and its seats: on a pedestal
+//!   (`environment::Stand::largest`), on the place's own table (`environment::Seating::largest`), or on a table
+//!   with no edge to it, as large as any may be. **The place's own table is as wide as what lies on it needs**
+//!   ([`TableSize::wide`]), at any size and in the window too, where the place says how small it may be
+//!   (`environment::TableTop::least`); any other is made wider only once that no longer fits. Its cushions go with its
+//!   edge, and so does the player's own seat ([`TableSize::seat`]). What there is beside a board that the board does
+//!   not lay, and what a card game lays, says itself how much of the table it takes ([`Takes`]).
 //! - **Nothing is drawn on the corners**: a hand that comes very near one is drawn onto it (`grasp::Handhold`).
 //! - **The corner goes with the hand** along the line from the table's middle ([`along`], [`drawn`]); taking hold of
 //!   it changes nothing by itself, wherever beside it the hand is.
@@ -19,16 +26,22 @@
 //! In the window with `--vr-ui` and `--vr-hand` the mouse's hand does it, and `--table-size` says how large the table
 //! is. [`along`], [`drawn`], [`corner`], [`measured`] and [`TableSize`] have no Bevy systems in them.
 
+mod slab;
+
+use bevy::ecs::system::SystemParam;
 use bevy::picking::pointer::PointerId;
 use bevy::prelude::*;
+use bevy::transform::TransformSystems;
 
-use crate::board::{BOARD_HEIGHT, BoardOutline};
-use crate::environment::{BoardStand, Chosen, Environments, MOST_SIZE};
+use crate::board::{BOARD_HEIGHT, BesideBoard, BoardOutline};
+use crate::environment::{BoardStand, Chosen, Environments, MOST_SIZE, NoTableYet};
 use crate::grasp::{self, GraspHand, Handhold, Kind};
 use crate::net::{Net, Request};
 use crate::ray_pointer::Pulse;
 use crate::slab_buttons::Preview;
 use crate::vr_panels::InHeadset;
+
+pub use slab::Slab;
 
 /// How strongly and how long it is felt as the table is as large or as small as it may be.
 const FELT_END: (f32, f32) = (0.5, 0.03);
@@ -62,8 +75,20 @@ fn add_systems(app: &mut App) {
                 .chain()
                 .in_set(Fitted)
                 .after(grasp::Gripped),
+        )
+        .add_systems(First, slab::put_back.after(grasp::unhold))
+        .add_systems(
+            PostUpdate,
+            slab::let_down
+                .before(grasp::Felt)
+                .before(TransformSystems::Propagate),
         );
 }
+
+/// How far on the table something reaches that no board says of (`BoardOutline`, `BesideBoard`): its corners there
+/// (x, z).
+#[derive(Component, Debug, Clone, PartialEq)]
+pub struct Takes(pub Vec<Vec2>);
 
 /// The systems that say how large the table is, before whoever draws what stands round it.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
@@ -78,6 +103,13 @@ pub struct TableSize {
     largest: f32,
     /// How large it is.
     pub now: f32,
+    /// How many times wider than it is made the place's own table is, for what lies on it.
+    pub wide: f32,
+    /// How far from the table's middle a seat is at the table's own size, where the place's is as wide as what lies on
+    /// it needs; none where the seats are where the place has them.
+    pub seat: Option<f32>,
+    /// How far the board's slab is let down into the table, in the board's metres (`table_size/slab.rs`).
+    pub sunk: f32,
 }
 
 impl Default for TableSize {
@@ -86,6 +118,9 @@ impl Default for TableSize {
             asked: 1.0,
             largest: 1.0,
             now: 1.0,
+            wide: 1.0,
+            seat: None,
+            sunk: 0.0,
         }
     }
 }
@@ -114,6 +149,7 @@ impl TableSize {
             asked: size,
             largest: size,
             now: size,
+            ..default()
         }
     }
 
@@ -278,25 +314,69 @@ fn pull(
     hold.at_end = at_end;
 }
 
-/// Says how large the table may be: more than it is made only in a headset (or to look at it), and with a board
-/// on a pedestal on it.
+/// The place the table is in, as chosen.
+#[derive(SystemParam)]
+struct Place<'w> {
+    all: Option<Res<'w, Environments>>,
+    chosen: Option<Res<'w, Chosen>>,
+    stand: Option<Res<'w, BoardStand>>,
+    yet: Option<Res<'w, NoTableYet>>,
+    outline: Res<'w, BoardOutline>,
+    beside: Option<Res<'w, BesideBoard>>,
+}
+
+impl Place<'_> {
+    /// How far what lies on the table reaches: the board, what it has beside it, and whatever says so itself.
+    fn lies<'a>(&self, more: impl Iterator<Item = &'a Takes>) -> Vec<Vec2> {
+        let mut lies = self.outline.0.clone();
+        let beside = self.beside.iter().flat_map(|b| &b.0);
+        lies.extend(beside.flat_map(|b| {
+            let Rect { min, max } = *b;
+            [min, max, Vec2::new(min.x, max.y), Vec2::new(max.x, min.y)]
+        }));
+        lies.extend(more.flat_map(|t| &t.0));
+        lies
+    }
+}
+
+/// Says how large the table may be: more than it is made only in a headset (or to look at it), and with a board on
+/// it; how wide the place's own table is for that; and how far the slab is let down.
 fn fit(
-    all: Option<Res<Environments>>,
-    chosen: Option<Res<Chosen>>,
-    stand: Option<Res<BoardStand>>,
+    place: Place,
+    (more, slabs): (Query<&Takes>, Query<&Slab>),
     headset: Res<InHeadset>,
     preview: Option<Res<Preview>>,
     mut size: ResMut<TableSize>,
 ) {
     let there = headset.0 || preview.is_some_and(|p| p.0);
-    let place = all.as_deref().zip(chosen.as_deref());
-    let said = place.and_then(|(all, chosen)| all.chosen(chosen)?.pedestal.as_ref());
-    let largest = said
-        .zip(stand.as_ref().and_then(|s| s.0.as_ref()))
-        .filter(|_| there)
-        .map_or(1.0, |(said, stand)| stand.largest(said));
+    let env = place.all.as_deref().zip(place.chosen.as_deref());
+    let env = env.and_then(|(all, chosen)| all.chosen(chosen));
+    let stand = place.stand.as_ref().and_then(|s| s.0.as_ref());
+    let waits = place.yet.as_ref().is_some_and(|y| y.0);
+    let board = there && !waits && !place.outline.0.is_empty();
     let mut fitted = *size;
-    fitted.allow(largest);
+    (fitted.wide, fitted.seat, fitted.sunk) = (1.0, None, 0.0);
+    let room = slabs.iter().next().map_or(0.0, Slab::room);
+    let may =
+        |fitted: &mut TableSize, largest: f32| fitted.allow(if board { largest } else { 1.0 });
+    match env.map(|env| (env, &env.pedestal, stand, &env.seating)) {
+        Some((_, Some(said), Some(stand), _)) => may(&mut fitted, stand.largest(said)),
+        Some((.., Some(seating))) => {
+            let lies = place.lies(more.iter());
+            may(&mut fitted, seating.largest(&lies));
+            if !waits && !lies.is_empty() {
+                fitted.wide = seating.table.wide(&lies, fitted.now);
+                fitted.seat = seating.seat(&lies);
+            }
+            fitted.sunk = slab::sunk(fitted.now, room);
+        }
+        // Cloth as far as the eye sees.
+        Some((env, ..)) if env.ground.is_some() => {
+            may(&mut fitted, MOST_SIZE);
+            fitted.sunk = slab::sunk(fitted.now, room);
+        }
+        _ => fitted.allow(1.0),
+    }
     size.set_if_neq(fitted);
 }
 
@@ -309,7 +389,7 @@ fn place(
     for (of, mut place, mut handhold) in &mut corners {
         let at = corner(&outline.0, of.0).filter(|_| size.may_grow());
         if let Some(at) = at {
-            let to = Vec3::new(at.x, BOARD_HEIGHT, at.y);
+            let to = Vec3::new(at.x, BOARD_HEIGHT - size.sunk, at.y);
             if place.translation != to {
                 place.translation = to;
             }
@@ -323,7 +403,7 @@ fn place(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::environment::{Side, Stand};
+    use crate::environment::{self, Side, Stand};
     use crate::grasp::both_hands;
     use std::f32::consts::FRAC_PI_4;
 
@@ -518,9 +598,136 @@ mod tests {
         app.insert_resource(Preview(true));
         app.update();
         assert_eq!(there(&mut app), 4, "to look at it");
+        // On the place's own table it may be too; with no board there is nothing to draw by.
         app.insert_resource(BoardStand(None));
         app.update();
-        assert_eq!(there(&mut app), 0, "a wooden table");
+        assert_eq!(there(&mut app), 4, "a wooden table");
+        app.insert_resource(BoardOutline::default());
+        app.update();
+        assert_eq!(there(&mut app), 0, "no board");
+    }
+
+    #[test]
+    fn a_board_in_any_place_may_be_made_larger_and_its_table_is_as_wide_as_it_needs() {
+        for place in ["room", "garden", "sanctum"] {
+            let (mut app, _) = app();
+            // A board that fits the smallest of them as it is.
+            let lies: Vec<Vec2> = outline().iter().map(|p| *p * 0.6).collect();
+            app.insert_resource(BoardStand(None))
+                .insert_resource(BoardOutline(lies.clone()))
+                .insert_resource(Chosen(place.into()));
+            app.update();
+            let size = *app.world().resource::<TableSize>();
+            assert!(size.may_grow(), "{place}: {}", size.largest);
+            let narrow = place == "sanctum";
+            assert_eq!((size.now, size.wide < 1.0), (1.0, narrow), "{place}");
+            assert!(narrow || size.wide == 1.0, "{place}: as it is made");
+            app.world_mut().resource_mut::<TableSize>().asked = size.largest;
+            app.update();
+            let size = *app.world().resource::<TableSize>();
+            assert_eq!(size.now, size.largest, "{place}");
+            // What lies on the place's own table still lies on it.
+            let all = Environments::built_in();
+            if let Some(seating) = &all.get(place).unwrap().seating {
+                let far = |p: &Vec2| match seating.table.round {
+                    true => p.length(),
+                    false => p.abs().max_element(),
+                };
+                let reach = lies.iter().map(far).fold(0.0, f32::max);
+                let table = seating.table.reach * size.wide;
+                assert!(
+                    reach * size.now <= table + 1e-4,
+                    "{place}: {reach} on {table}"
+                );
+                assert!(
+                    seating.out(size.wide) <= seating.table.within + 1e-4,
+                    "{place}"
+                );
+            }
+        }
+    }
+
+    /// In the window as in a headset, with nobody asking for a larger board.
+    #[test]
+    fn a_table_that_says_how_small_it_may_be_is_as_wide_as_its_game_needs() {
+        let (mut app, _) = app();
+        app.insert_resource(InHeadset(false))
+            .insert_resource(BoardStand(None))
+            .insert_resource(BoardOutline::default())
+            .insert_resource(Chosen("sanctum".into()));
+        app.world_mut().remove_resource::<Preview>();
+        let all = Environments::built_in();
+        let seating = all.get("sanctum").unwrap().seating.clone().unwrap();
+        let mut at = |lies: &[Vec2]| {
+            app.insert_resource(BoardOutline(lies.to_vec()));
+            app.update();
+            *app.world().resource::<TableSize>()
+        };
+        let as_made = at(&[]);
+        assert_eq!((as_made.wide, as_made.seat), (1.0, None), "nothing on it");
+        let square = |half: f32| -> Vec<Vec2> {
+            (CORNERS.iter())
+                .map(|c| *c * half / std::f32::consts::SQRT_2)
+                .collect()
+        };
+        let mut before = 0.0;
+        for reach in [0.1, 0.3, 0.6, 1.0] {
+            let size = at(&square(reach));
+            let radius = size.wide * seating.table.reach;
+            // Room round it, and not much more; and no smaller than a table is.
+            assert!(radius >= reach + 0.08, "{reach}: {radius}");
+            assert!(
+                radius <= (reach + 0.12).max(0.3 + 1e-4),
+                "{reach}: {radius}"
+            );
+            assert!(radius > before, "{reach}");
+            before = radius;
+            // Its seats are by its edge, and nobody sits nearer to a board than at any other table.
+            let seat = size.seat.unwrap();
+            assert!(seat >= environment::SEAT_DISTANCE && seat > radius + 0.2);
+            assert!(seat < (radius + 0.3).max(environment::SEAT_DISTANCE + 1e-4));
+            assert_eq!((size.now, size.sunk), (1.0, 0.0));
+        }
+        // What the board says nothing of counts as well: a clock, or a card game's cloth with no board at all.
+        app.insert_resource(BoardOutline::default());
+        app.world_mut().spawn(Takes(square(0.5)));
+        app.update();
+        let cards = app.world().resource::<TableSize>().wide * seating.table.reach;
+        assert!((0.58..0.62).contains(&cards), "{cards}");
+    }
+
+    #[test]
+    fn a_slab_made_larger_is_let_down_into_a_table_and_not_into_a_pedestal() {
+        for (place, on_a_pedestal) in [("room", false), ("sanctum", false), ("sanctum", true)] {
+            let (mut app, _) = app();
+            app.insert_resource(Chosen(place.into()));
+            if !on_a_pedestal {
+                app.insert_resource(BoardStand(None));
+            }
+            let slab = Slab {
+                outlines: vec![outline()],
+                cut: 0.0,
+            };
+            let root = app.world_mut().spawn((slab, Transform::default())).id();
+            app.world_mut().spawn((Transform::default(), ChildOf(root)));
+            app.world_mut().resource_mut::<TableSize>().asked = 1.4;
+            (0..3).for_each(|_| app.update());
+            let size = *app.world().resource::<TableSize>();
+            assert!(size.now > 1.0, "{place}");
+            let down = app.world().get::<Transform>(root).unwrap().translation.y;
+            assert_eq!(down, -size.sunk);
+            let over = (BOARD_HEIGHT + down) * size.now;
+            if on_a_pedestal {
+                assert_eq!(down, 0.0, "it is part of that");
+            } else {
+                assert!((over - BOARD_HEIGHT).abs() < 1e-5, "{place}: {over}");
+            }
+            // The corners are where its are.
+            let mut corners = app.world_mut().query::<(&Corner, &Transform)>();
+            for (_, at) in corners.iter(app.world()) {
+                assert!((at.translation.y - BOARD_HEIGHT - down).abs() < 1e-6);
+            }
+        }
     }
 
     #[test]

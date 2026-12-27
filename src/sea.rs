@@ -1508,7 +1508,11 @@ impl Plugin for SeaSystems {
             .init_resource::<BoardFloor>()
             .add_message::<Own>()
             .add_message::<Hush>()
-            .add_systems(Update, (gather, pass, draw).chain());
+            // A scene's time goes on from the frame the board lays it in, as its piece's does.
+            .add_systems(
+                Update,
+                (gather, pass, draw).chain().after(crate::board::Laid),
+            );
     }
 }
 

@@ -507,6 +507,8 @@ mod tests {
             before: None,
             left: true,
             carrying: true,
+            grasped: false,
+            play: None,
         });
         assert_eq!(after(&mut app, 20), None);
     }

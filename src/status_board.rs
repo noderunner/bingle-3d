@@ -3653,14 +3653,17 @@ fn widen_column(
         Some(_) => (WIDTH * board.fit.scale).max(crate::side::WIDTH),
         None => crate::side::WIDTH,
     };
-    // In the middle of a face of its own, under the crest.
-    let (right, top, bottom) = match face.0 {
+    // In the middle of a face of its own, under the crest; or all of that, over its foot, for the panels of a
+    // game that has no board.
+    let (width, right, top, bottom) = match face.0 {
+        Some(face) if board.sheet.is_none() => (face.x, 0.0, 0.0, FACE_FOOT),
         Some(face) => (
+            width,
             (face.x - width) / 2.0,
             CREST_OUT * board.fit.scale + FACE_SIDE,
             0.0,
         ),
-        None => (COLUMN_RIGHT, COLUMN_TOP, COLUMN_BOTTOM),
+        None => (width, COLUMN_RIGHT, COLUMN_TOP, COLUMN_BOTTOM),
     };
     let wanted = (px(width), px(right), px(top), px(bottom));
     for mut node in &mut column {

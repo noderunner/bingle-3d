@@ -229,6 +229,10 @@ pub const CONTROLLERS: Group = Group {
             "Grip held, pointing at a figure from afar; then the hand yanked back or up",
             "Have it fly into the hand",
         ),
+        line(
+            "Grip held, a hand on a corner of the board or of the slate, then moved",
+            "Make the table or the slate larger or smaller",
+        ),
         line("A or X (the lower face button)", "Play the move built"),
         line(
             "B or Y (the upper face button)",
@@ -265,7 +269,7 @@ pub const CONTROLLERS: Group = Group {
         ),
         line(
             "Left bumper on the Steam Frame, left trackpad pressed on an Index controller",
-            "Bring up the slate in the left hand, with the status board on it, or put it away",
+            "Bring up the slate in the left hand, with the game's menu on it, or put it away",
         ),
         line(
             "Left or right on the Steam Frame's directional pad",
