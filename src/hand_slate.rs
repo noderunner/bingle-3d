@@ -432,7 +432,7 @@ fn say(
         }
         if !words.meaning.is_empty() {
             foot.spawn((
-                Text::new(words.meaning.clone()),
+                Text::new(crate::words_card::parts(&words.meaning).join("\n")),
                 fonts.regular(WORDS - 1.0),
                 TextColor(BONE),
             ));

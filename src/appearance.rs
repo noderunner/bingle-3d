@@ -5353,7 +5353,8 @@ pub struct PieceLook {
     /// The actions, by id, that put this piece on the board by a portal (`board::Rising`): a
     /// portal opens where it arrives and it rises out of it, in place of being set down.
     /// One whose move names no position (an answer to a question) raises the piece wherever it
-    /// arrives by it.
+    /// arrives by it. An action the game lists by its choices (`card-call.beast`, a move's action
+    /// and what it names) raises it by that choice alone.
     #[serde(default)]
     pub rises: Vec<String>,
     /// It rises out of a sea that floods its area under a storm (`sea.rs`), in place of the

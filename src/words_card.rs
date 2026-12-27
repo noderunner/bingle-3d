@@ -46,6 +46,20 @@ pub enum Mark {
     Dot(Color),
 }
 
+/// A line of a meaning that is only this is a rule across the card, between what is over it and
+/// what is under it.
+const RULE: &str = "---";
+
+/// The parts of a meaning, between its rules ([`RULE`]).
+pub fn parts(meaning: &str) -> Vec<String> {
+    let lines: Vec<&str> = meaning.lines().collect();
+    lines
+        .split(|line| line.trim() == RULE)
+        .map(|part| part.join("\n"))
+        .filter(|part| !part.trim().is_empty())
+        .collect()
+}
+
 /// What the card shows. A meaning or a note that is empty is not shown.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Words {
@@ -120,8 +134,13 @@ struct Heading;
 #[derive(Component)]
 struct Order;
 
+/// The column of the meaning's parts, with a rule between two ([`parts`]).
 #[derive(Component)]
 struct Meaning;
+
+/// A rule between two parts of the meaning.
+#[derive(Component)]
+struct MeaningRule;
 
 #[derive(Component)]
 struct Note;
@@ -177,9 +196,12 @@ fn spawn_card(mut commands: Commands, fonts: Option<Res<UiFonts>>) {
             ),
             (
                 Meaning,
-                Text::new(""),
-                fonts.regular(13.0),
-                TextColor(colors::TEXT),
+                Node {
+                    display: Display::None,
+                    flex_direction: FlexDirection::Column,
+                    row_gap: px(6),
+                    ..default()
+                },
                 Pickable::IGNORE,
             ),
             (
@@ -199,31 +221,25 @@ fn dress(
     plate: Res<WordsPlate>,
     fonts: Option<Res<UiFonts>>,
     card: Query<Entity, With<WordsCard>>,
-    mut meanings: Query<&mut TextColor, With<Meaning>>,
 ) {
     let (true, Ok(card), Some(_)) = (plate.is_changed(), card.single(), fonts) else {
         return;
     };
     let mut card = commands.entity(card);
-    let words = match &plate.0 {
+    match &plate.0 {
         Some(plate) => {
             card.insert((
                 sliced(plate.image.clone(), plate.cut, 1.0, Color::WHITE),
                 BackgroundColor(Color::NONE),
                 BorderColor::all(Color::NONE),
             ));
-            BONE
         }
         None => {
             card.remove::<ImageNode>().insert((
                 BackgroundColor(colors::PANEL),
                 BorderColor::all(colors::BORDER),
             ));
-            colors::TEXT
         }
-    };
-    for mut color in &mut meanings {
-        color.0 = words;
     }
 }
 
@@ -265,9 +281,8 @@ type TheCard = (
 /// The row of marks.
 type TheOrder = (With<Order>, Without<Meaning>, Without<Note>);
 
-/// The lines under the heading.
-type Line = Or<(With<Meaning>, With<Note>)>;
-type LineParts = (&'static mut Text, &'static mut Node, Has<Note>);
+/// The column of the meaning's parts.
+type TheMeaning = (With<Meaning>, Without<Note>);
 
 /// Shows what is said beside the pointer, or over what it is about, or hides the card.
 #[allow(clippy::too_many_arguments)]
@@ -278,9 +293,10 @@ fn show(
     windows: Query<&Window, With<PrimaryWindow>>,
     mut card: Query<(&mut Node, &ComputedNode), TheCard>,
     headings: Query<Entity, With<Heading>>,
-    mut lines: Query<LineParts, Line>,
+    mut meanings: Query<(Entity, &mut Node), TheMeaning>,
+    mut notes: Query<(&mut Text, &mut Node), With<Note>>,
     mut orders: Query<(Entity, &mut Node), TheOrder>,
-    (mut headed, mut marked): (Local<Vec<Run>>, Local<Vec<Mark>>),
+    (mut headed, mut marked, mut meant): (Local<Vec<Run>>, Local<Vec<Mark>>, Local<String>),
 ) {
     let Ok((mut node, laid)) = card.single_mut() else {
         return;
@@ -288,6 +304,7 @@ fn show(
     // On another plate even the same heading is lettered again.
     if plate.is_changed() {
         headed.clear();
+        meant.clear();
     }
     let pointer = windows
         .single()
@@ -371,16 +388,55 @@ fn show(
                 }
             });
     }
-    for (mut text, mut line, note) in &mut lines {
-        let words = if note { &said.note } else { &said.meaning };
-        if text.0 != *words {
-            text.0.clone_from(words);
-        }
-        let display = if words.is_empty() {
+    let display = |words: &str| {
+        if words.is_empty() {
             Display::None
         } else {
             Display::Flex
-        };
+        }
+    };
+    for (meaning, mut column) in &mut meanings {
+        if *meant != said.meaning {
+            meant.clone_from(&said.meaning);
+            let (ink, rule) = match plate.0 {
+                Some(_) => (BONE, GOLD.with_alpha(0.45)),
+                None => (colors::TEXT, colors::BORDER),
+            };
+            let mut column = commands.entity(meaning);
+            column.despawn_children().with_children(|column| {
+                for (i, part) in parts(&meant).into_iter().enumerate() {
+                    if i > 0 {
+                        let across = Node {
+                            height: px(1),
+                            flex_shrink: 0.0,
+                            ..default()
+                        };
+                        column.spawn((
+                            MeaningRule,
+                            across,
+                            BackgroundColor(rule),
+                            Pickable::IGNORE,
+                        ));
+                    }
+                    column.spawn((
+                        Text::new(part),
+                        fonts.regular(13.0),
+                        TextColor(ink),
+                        Pickable::IGNORE,
+                    ));
+                }
+            });
+        }
+        let display = display(&said.meaning);
+        if column.display != display {
+            column.display = display;
+        }
+    }
+    for (mut text, mut line) in &mut notes {
+        if text.0 != said.note {
+            text.0.clone_from(&said.note);
+        }
+        let display = display(&said.note);
         if line.display != display {
             line.display = display;
         }
@@ -509,9 +565,33 @@ mod tests {
                 .iter(app.world())
                 .all(|(_, p)| p == Some(&Pickable::IGNORE))
         );
+        // A line of three dashes is a rule across the card, and is not lettered.
+        let meaning = |app: &mut App, words: &str| {
+            let mut said = app.world_mut().resource_mut::<Said>();
+            said.0.as_mut().unwrap().meaning = words.into();
+            app.update();
+            let mut rules = app.world_mut().query::<&MeaningRule>();
+            let rules = rules.iter(app.world()).count();
+            let mut texts = app.world_mut().query::<&Text>();
+            let dashes = texts.iter(app.world()).any(|t| t.0.contains(RULE));
+            (rules, dashes)
+        };
+        let two = "Gives:\n---\nEmber\nLeaps.\n---\nMoss\nCreeps.";
+        assert_eq!(meaning(&mut app, two), (2, false));
+        assert_eq!(meaning(&mut app, "Leaps."), (0, false));
         app.world_mut().resource_mut::<Said>().0 = None;
         app.update();
         assert_eq!(shown(&mut app).display, Display::None);
+    }
+
+    #[test]
+    fn a_meaning_is_parted_at_its_rules() {
+        assert_eq!(
+            parts("One line -- and another.\nMore."),
+            ["One line -- and another.\nMore."]
+        );
+        assert_eq!(parts("A\n---\nB\nC\n---\n"), ["A", "B\nC"]);
+        assert!(parts("").is_empty());
     }
 
     /// While a look has a plate for it the card is drawn on that, its heading lettered as the
