@@ -3432,7 +3432,8 @@ what the rulebook has settled about it, and so on. It had listed the seat's deta
 - **It is drawn in the look's art** (`[status.card]`, format 51), lettered as the board is, its
   heading the plaque grown large; a look with none of it has a plain card, and a game with no codex
   its seats' details, as before. The card of words beside the pointer is on the look's plate too
-  (`words_card::WordsPlate`).
+  (`words_card::WordsPlate`). A line of a hint that is only `---` is drawn as a rule across the
+  card (`words_card::parts`, 2026-12-27), between the things one choice gives.
 - **Its size follows the window's height** as the board's does and never goes under the panels along
   the bottom; where a window is too narrow for both, the leaf lies over the card. It is drawn again
   only when what it says changes, and keeps where it was scrolled to.
