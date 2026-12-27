@@ -1907,7 +1907,7 @@ A game's own rules and its players' words keep their terms.
   `there`, and asks each hand what its grip is on (`takes`, after `grasp::Gripped`): a hand very near one is
   drawn onto it, and near an edge the grip alone takes that. A grip closed so, or closed by a hand that is `full`
   (which lets go of what it has), is `uses_grip`: **whoever else goes by a grip lets that one be**, as the taps
-  and the HUD's button do, and the map held with both (`has_use_for_grip`, known before it closes). One in the hand to be moved holds the moment `rig::HELD`. `palm`, `stretched`,
+  and the HUD's button do, and the map held with both (`has_use_for_grip`, known before it closes). One in the hand, to be moved or looked at, holds the moment `rig::HELD`. **What a hand has hold of is `InHand`'s to say, never `Graspable`'s**: the board takes that off every figure in the frame one is picked up to be moved. `palm`, `stretched`,
   `nearest`, `beside`, `large_near`, `grown`, `comes_near`, `looks_free`, `Hold`
   and all of `skeleton.rs` have no Bevy systems in them. `--vr-hand` has one in the window, the mouse's.
   **A figure pointed at from afar is yanked over**: `far` is the one a pointing hand is on (`yank::pointed_at`:
