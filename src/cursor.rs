@@ -21,7 +21,7 @@ use bevy::picking::hover::HoverMap;
 use bevy::picking::pointer::PointerId;
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
-use bevy::ui_widgets::Button;
+use bevy::ui_widgets::{Button, Slider};
 use bevy::window::{CursorOptions, PrimaryWindow};
 
 use crate::free_camera::FreeCamera;
@@ -154,6 +154,9 @@ type Pointer<'w> = (
     Option<Res<'w, Hands>>,
 );
 
+/// What of the interface takes a click, but for fields.
+type Clicked = Or<(With<Button>, With<Slider>)>;
+
 /// Whether a click where the pointer is would do something, and where the pointer is shown. The
 /// system's cursor is hidden over the window, always; the pointer is hidden off it, and while
 /// anything is held under it or it is a hand itself (`--vr-hand`), but over the interface.
@@ -161,7 +164,7 @@ fn decide(
     under: Res<Under>,
     table: Res<Takes>,
     held: Query<(), With<Held>>,
-    buttons: Query<Has<InteractionDisabled>, With<Button>>,
+    buttons: Query<Has<InteractionDisabled>, Clicked>,
     fields: Query<(), TakesTyping>,
     mut windows: Query<(&Window, &mut CursorOptions), With<PrimaryWindow>>,
     (mut shown, none, free, plays, hands): Pointer,

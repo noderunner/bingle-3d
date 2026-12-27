@@ -589,7 +589,12 @@ pub(crate) mod tests {
 
     #[test]
     fn the_clients_own_files_keep_to_its_limits() {
-        for (f, bytes) in assets::FILES {
+        // But a place's music, minutes long (`music.rs`): an environment names it, and no
+        // server sends one of those.
+        let files = assets::FILES
+            .iter()
+            .filter(|(f, _)| !f.starts_with("sounds/music/"));
+        for (f, bytes) in files {
             if let Some(kind) = Kind::of(f).filter(|k| *k != Kind::Look) {
                 assert_eq!(contents(kind, bytes), Ok(()), "{f}");
             }

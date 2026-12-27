@@ -88,6 +88,15 @@ Mono Ogg Vorbis at 32 kHz, a few hundred kilobytes each. Its levels and its seam
 `ambience::tests` checks them as the client decodes it; nobody but a person can say how it
 sounds.
 
+The places' music (`sounds/music/sanctum.ogg`) is composed and synthesised, nothing in it recorded:
+`python3 assets-src/sounds/music.py`, on the host, with numpy and ffmpeg. The score is data at the
+head of its second half (chords, a bass, a motif, a lament), the instruments are functions over it,
+and each is laid on a stem of its own, brought to its level in `PIECES` and heard partly through a
+hall; `--stems` writes each by itself into `target/sounds/` too. It is made on a buffer that runs on
+from its end into its start, the hall with it, so it has no seam. Stereo Ogg Vorbis at 32 kHz, some
+two megabytes for four minutes, made in under a minute. Its level and its seam are printed, and
+`music::tests` checks them as the client decodes it.
+
 How the client reads them:
 
 - **Woods** are mapped by position, in metres (`look::world_uvs`), so a wood's texture must be

@@ -94,6 +94,7 @@ files![
     "sounds/cheer.ogg",
     "sounds/groan.ogg",
     "sounds/key.ogg",
+    "sounds/music/sanctum.ogg",
     "sounds/rise.ogg",
     "sounds/roll.ogg",
     "sounds/taken.ogg",
@@ -303,6 +304,11 @@ fn find(file: &str) -> Option<&'static [u8]> {
         return fetched.get(file).copied();
     }
     all().find(|(f, _)| *f == file).map(|(_, bytes)| bytes)
+}
+
+/// The bytes of a file, wherever it is, for what is read as it is played (`music.rs`).
+pub fn bytes(file: &str) -> Option<&'static [u8]> {
+    find(file)
 }
 
 /// Files read from the private folder: each by its path in it, and its bytes.

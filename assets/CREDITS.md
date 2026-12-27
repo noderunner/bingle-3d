@@ -35,6 +35,9 @@ everything in the garden but its rocks: the table, the cushions, the platform, t
 maple, the bamboo, the shrubs, the lantern, the basin, the pond, the fence, the leaves, the trees
 beyond the fence and the hills; and all of the sanctum but its floor's and its walls' stone.
 
+The places' music (`sounds/music/`) is composed and synthesised by the pipeline's own script
+(`assets-src/sounds/music.py`), with nothing recorded or sampled in it.
+
 The places' ambience (`sounds/ambience/`) is cut from recordings that are CC0 too, from
 [Freesound](https://freesound.org) (`assets-src/sounds/ambience.py`):
 

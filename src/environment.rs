@@ -21,6 +21,8 @@
 //!   materials whose glow wavers with them;
 //! - `ambience`: a quiet loop of the place's own sound (an Ogg file of `assets/sounds/`), played
 //!   under the game's own as long as the table stands there (`ambience.rs`). None, no sound.
+//! - `music`: the place's music (an Ogg file of `assets/sounds/`), played over and over at the
+//!   player's volume as long as the table stands there (`music.rs`). None, no music.
 //!
 //! A game's look may suggest one (`[environment] suggests`): the table stands there while the
 //! game is watched by a player who has never chosen a place (`Own`), and nowhere else.
@@ -79,6 +81,8 @@ pub struct Environment {
     pub flames: Vec<String>,
     /// A quiet loop of the place's own sound, under the game's (`ambience.rs`).
     pub ambience: Option<String>,
+    /// The place's music (`music.rs`).
+    pub music: Option<String>,
     #[serde(default)]
     pub materials: BTreeMap<String, MaterialSpec>,
 }
@@ -745,6 +749,7 @@ impl Environment {
             Some(&self.sky.specular),
             self.sky.backdrop.as_ref(),
             self.ambience.as_ref(),
+            self.music.as_ref(),
         ];
         for file in files.into_iter().flatten() {
             if !assets::exists(file) {

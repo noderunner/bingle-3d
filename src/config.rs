@@ -107,6 +107,12 @@ pub struct Config {
     /// there is none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ambience: Option<String>,
+    /// Whether the place's music is played (`music.rs`); true when there is none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub music: Option<bool>,
+    /// How loud the place's music is, 0 to 100 (`music.rs`); 50 when there is none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub music_volume: Option<u32>,
     /// The display rate to ask a headset for, in Hz (72, 90, 120…), where its runtime lets the
     /// client choose; the runtime's own when there is none.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -450,6 +456,25 @@ impl Store {
             return Ok(());
         }
         self.config.ambience = Some(level.to_string());
+        self.save_config()
+    }
+
+    /// Remembers whether the place's music is played (`music.rs`).
+    pub fn remember_music(&mut self, on: bool) -> io::Result<()> {
+        if self.config.music == Some(on) {
+            return Ok(());
+        }
+        self.config.music = Some(on);
+        self.save_config()
+    }
+
+    /// Remembers how loud the place's music is, 0 to 100 (`music.rs`).
+    pub fn remember_music_volume(&mut self, volume: u8) -> io::Result<()> {
+        let volume = Some(u32::from(volume));
+        if self.config.music_volume == volume {
+            return Ok(());
+        }
+        self.config.music_volume = volume;
         self.save_config()
     }
 
@@ -833,6 +858,23 @@ mod tests {
             Store::load(Some(tmp.0.clone())).config.chess_clock,
             Some(false)
         );
+    }
+
+    #[test]
+    fn whether_there_is_music_and_how_loud_is_kept() {
+        let tmp = TempDir::new("music");
+        let mut store = Store::load(Some(tmp.0.clone()));
+        let c = &store.config;
+        assert_eq!((c.music, c.music_volume), (None, None));
+        store.remember_music(false).unwrap();
+        store.remember_music_volume(35).unwrap();
+        let text = fs::read_to_string(tmp.0.join("config.toml")).unwrap();
+        assert!(
+            text.contains("music = false") && text.contains("music_volume = 35"),
+            "{text}"
+        );
+        let again = Store::load(Some(tmp.0.clone())).config;
+        assert_eq!((again.music, again.music_volume), (Some(false), Some(35)));
     }
 
     #[test]

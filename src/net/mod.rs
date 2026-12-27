@@ -199,7 +199,9 @@ impl Plugin for NetPlugin {
             .insert_resource(MovePace(Pace::from_word(store.config.move_pace.as_deref())))
             .insert_resource(crate::ambience::Ambience(
                 crate::ambience::Level::from_word(store.config.ambience.as_deref()),
-            ));
+            ))
+            .insert_resource(crate::music::MusicOn(store.config.music.unwrap_or(true)))
+            .insert_resource(crate::music::MusicVolume::kept(store.config.music_volume));
         // The games the private folder has a look for are shown, though the server marks them
         // private (`appearance.rs` reads the folder before this).
         let private_looks = app
@@ -422,6 +424,10 @@ pub enum Request {
     RememberMovePace(&'static str),
     /// How loud the place's ambience is (`ambience.rs`), kept in the config.
     RememberAmbience(&'static str),
+    /// Whether the place's music is played (`music.rs`), kept in the config.
+    RememberMusic(bool),
+    /// How loud the place's music is, 0 to 100 (`music.rs`), kept in the config.
+    RememberMusicVolume(u8),
     /// What a controller's buttons do and how its sticks feel (`gamepad.rs`), kept in the config.
     RememberController(crate::gamepad::Kept),
     /// Whether a headset's HUD is shown, and where its gadgets stand (`vr_hud.rs`), kept in
@@ -1387,6 +1393,14 @@ fn handle(
         }
         Request::RememberAmbience(level) => {
             session.remember_ambience(level);
+            None
+        }
+        Request::RememberMusic(on) => {
+            session.remember_music(on);
+            None
+        }
+        Request::RememberMusicVolume(volume) => {
+            session.remember_music_volume(volume);
             None
         }
         Request::RememberController(kept) => {
