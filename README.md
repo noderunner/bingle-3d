@@ -453,7 +453,15 @@ Each controller is a hand of dark glass where your own is, its first finger out.
 and no beam is drawn: a button, a tab or a panel's row is lit, a figure you may take has a pale line
 round it and an arc of light from your fingertip to it, and anywhere else on the table a small bead of light lies where you point. Pull the
 trigger on a cell or a piece to click it, as the mouse does. A hand that is on a figure, holds one or the slate,
-or is a fist (its grip held about nothing) points at nothing. The lower face button (A, or X on the left) plays the move being built, as Enter
+or is a fist (its grip held about nothing) points at nothing.
+
+With controllers that feel your fingers (the Steam Frame's, the Index's), the hand's fingers are yours: lift one off
+the controller and it is held out, rest your thumb on a button and it lies down, pull the trigger and the first
+finger goes in with it, which does not move what you point at. A hand that takes hold of something closes about
+that instead, until it lets go. The log says how each hand's fingers are known: from SteamVR's own reckoning of
+their joints, or, where a runtime has none, from which buttons you touch.
+
+The lower face button (A, or X on the left) plays the move being built, as Enter
 does, and the upper one (B or Y) goes back: in the move, or, while you look at the slate in your hand,
 in what you are reading there. The left stick walks you ahead or back and slides you
 sideways, and pressing it sits you at the table again; the right stick turns you and lifts or

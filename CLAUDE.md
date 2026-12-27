@@ -1888,7 +1888,14 @@ A game's own rules and its players' words keep their terms.
   with one or the slate in it, or closed about nothing (`TAPPED`) has no beam; one whose trigger is pulled
   points on until it is let go, though it comes by a figure. **A free hand is the player's own about the
   controller**, as large and turned as that is: `palm`, from where the headset says the controller is held
-  (OpenXR's grip pose, `vr::Input::Palm`; `usual_grip` where it does not). It gets smaller towards a figure
+  (OpenXR's grip pose, `vr::Input::Palm`; `usual_grip` where it does not), or from the joints of their own hand
+  (`grip_for`). **Its fingers are the player's own where they are known** (`GraspHand::fingers`,
+  `grasp/fingers.rs`): by the joints the runtime tells of (`Joints`, `vr::Skeletons`: only where they are is read,
+  never how they are turned), else by what they touch (`Touched`, `vr::Input::ThumbOn` and those after it: **a
+  path a kind of controller does not have has all of its bindings refused**). In a hand that has something, or is
+  drawn onto something, they are as made (`GraspHand::follows` eases between the two). **The ray starts where the
+  finger would be held out** (`Pose::as_made`), whatever the player's does, or a trigger pulled would turn the aim
+  aside. It gets smaller towards a figure
   (`large_near`, `large_on`), and what it holds grows with it as it is lifted (`grown`, by how high it is over
   what is under it). **The figure a hand would take has a line round it** (`nearest`, `mark_out`,
   `outline::Marked`), and the hand stays where the player has it: drawn onto the figure it was near, it stuck
@@ -1912,7 +1919,7 @@ A game's own rules and its players' words keep their terms.
   (which lets go of what it has), is `uses_grip`: **whoever else goes by a grip lets that one be**, as the taps
   and the HUD's button do, and the map held with both (`has_use_for_grip`, known before it closes). One in the hand, to be moved or looked at, holds the moment `rig::HELD`. **What a hand has hold of is `InHand`'s to say, never `Graspable`'s**: the board takes that off every figure in the frame one is picked up to be moved. `palm`, `stretched`,
   `nearest`, `beside`, `large_near`, `grown`, `comes_near`, `looks_free`, `Hold`
-  and all of `skeleton.rs` have no Bevy systems in them. `--vr-hand` has one in the window, the mouse's.
+  `grip_for` and all of `skeleton.rs` and `fingers.rs` have no Bevy systems in them. `--vr-hand` has one in the window, the mouse's.
   **A figure pointed at from afar is yanked over**: `far` is the one a pointing hand is on (`yank::pointed_at`:
   the nearest to the ray by the angle, and it stays that one until another is clearly nearer), with the line round
   it that one beside a hand has; the grip closed (`squeezed`, never the trigger, which is a click there) makes a `Pull` of it, and

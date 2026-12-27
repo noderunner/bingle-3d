@@ -4436,7 +4436,24 @@ Steps:
    it was given a rest, which was the table a third time, from a camera that is nobody's; that is still
    `--vr-window`. An eye's picture is as good as square, so a wide window shows its middle. The head's every
    movement is in it: a picture held steadier than the head would have to be drawn on its own.
-12. Hand tracking: the hands of step 10 following the player's own fingers.
+12. **The hands of step 10 following the player's own fingers** (2026-12-27, asked for by the maintainer, and tried
+   by them in a headset with the Steam Frame's controllers: the hands follow theirs): with a controller in the
+   hand, built. The Steam Frame's and the Index's feel each finger along the handle and on the buttons, and SteamVR
+   works out from that where the joints of the hand are, which it tells an OpenXR game as it would of a bare one
+   (`XR_EXT_hand_tracking`; seen with the Frame's, whose fingers were drawn by their joints). The plugin asked for
+   that all along, and nothing read it. Each length of the model's fingers is laid along the player's own
+   (`src/grasp/fingers.rs`), and the hand lies about the controller where their joints have it, in place of where
+   that was reckoned to be. Where a runtime has no joints to tell of, the fingers go by what they touch: the thumb
+   on a button, the first finger on the trigger, the others on the grip. The log says which it is.
+   Two things are not the player's own. **A hand that has something in it is made to be about that**, since a real
+   fist would go through the figure. And **the ray starts where the first finger would be held out**, though the
+   finger drawn is bent on the trigger: by the finger itself, a trigger pulled would turn the aim aside just as it
+   counts. So a hand that points with its finger on the trigger no longer looks as if it pointed; held out, the
+   finger lies along the ray as it did.
+   Open: whether a fist is drawn shut or as about the controller is the runtime's to say
+   (`XR_EXT_hand_joints_motion_range`, which SteamVR has, would let the client ask). Not tried: the Index's
+   controllers (SteamVR takes what is suggested for them), and the fingers by touch alone. Bare hands, with no
+   controller (a pinch for the trigger), are still to come.
 
 Open: the headset sets the room's floor aside (the head is put at a sitter's eye point, so any
 chair does); whether the floor should count where the player really kneels. CI does not build
