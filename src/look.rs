@@ -129,7 +129,9 @@ pub struct MaterialSpec {
     /// pasted on, since no shadow falls on it either), or `flame`, a flame that burns: its
     /// `tint` the dark body of it and its `glow` the light licking up it, on a mesh made to be
     /// one (`flame.rs`), or (format 91) `engine`, a machine's heart at work: its `glow` the light in
-    /// it and its `tint` the metal and the glass round that, on a mesh made to be one (`engine.rs`).
+    /// it and its `tint` the metal and the glass round that, on a mesh made to be one (`engine.rs`), or
+    /// (format 97) `rift`, a hole torn in the air and what is behind it: its `glow` the light along
+    /// its edge and its `tint` the dark it opens on, on a mesh made to be one (`rift.rs`).
     pub shading: Option<Shading>,
     /// A toon material's bands of light (`toon::BANDS_LEAST` to `BANDS_MOST`; `BANDS` when it
     /// does not say), and how much of the sun's light the darkest has (0 to 1; `SHADE`).
@@ -153,6 +155,7 @@ pub enum Shading {
     Unlit,
     Flame,
     Engine,
+    Rift,
 }
 
 impl MaterialSpec {
@@ -234,9 +237,14 @@ impl MaterialSpec {
         self.shading == Some(Shading::Engine)
     }
 
+    /// Whether it is a hole torn in the air (`rift.rs`).
+    pub fn torn(&self) -> bool {
+        self.shading == Some(Shading::Rift)
+    }
+
     /// Whether it is light itself, and moves as its mesh does not: no line is drawn round it.
     pub fn alight(&self) -> bool {
-        self.burns() || self.runs()
+        self.burns() || self.runs() || self.torn()
     }
 
     /// The same, with `board` for a wood replaced by the board's wood, and `contrast` by the

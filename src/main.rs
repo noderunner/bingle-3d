@@ -124,6 +124,7 @@ mod portal;
 mod props;
 mod pyramid;
 mod quick_row;
+mod rift;
 mod rig;
 mod rite;
 // Used only by the headset so far.
@@ -532,7 +533,7 @@ fn main() -> AppExit {
                 ),
                 (
                     toon::ToonPlugin,
-                    (flame::FlamePlugin, engine::EnginePlugin),
+                    (flame::FlamePlugin, engine::EnginePlugin, rift::RiftPlugin),
                     waves::WavesPlugin,
                     limbs::LimbsPlugin,
                     pools::PoolsPlugin,

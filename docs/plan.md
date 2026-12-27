@@ -4099,6 +4099,23 @@ little of, and its figures were small there. The maintainer asked for it to go (
 - The room it leaves is the slab's: the one look that had both has a slab half as large again, level with
   the emblem.
 
+### A hole torn in the air is a material (2026-12-26)
+
+A figure that climbs out of a rift was to have the rift's inside painted on it. The maintainer asked for a
+shader in place of the flat picture. Look format 97.
+
+- **A material may be a rift** (`shading = "rift"`, `rift.rs`): nothing of it lies on the surface it is drawn
+  on. Each point of it looks on along its own line of sight, through nine layers of cloud that wind down a
+  throat, past stars at three depths, to a light far off at its end. So what is behind moves against the edge
+  as the camera does, and in a headset it is deep.
+- **Its `glow` is the light it is torn with**, brightest along the edge and licking in from there, and its
+  `tint` the dark it opens on. A seat's look may give a piece's part such a material, so that each seat's
+  piece comes through a rift of its own light.
+- **It goes with its mesh as any other does**, so a skeleton's bone tears it open and shuts it, and what is
+  behind grows and shrinks with it. What it asks of the mesh is at the head of `rift/rift.wesl`.
+- **No line is drawn round a part that is light in every seat's look**, as none was round one that is light in
+  the piece's own (`PartKit::alight`).
+
 ### A turn ended by a tile of its own (2026-12-23)
 
 Asked for by the maintainer: *Submit* and *End Turn* in place of the one seal, so that a seat may go
