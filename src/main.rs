@@ -132,6 +132,7 @@ mod quick_row;
 mod rift;
 mod rig;
 mod rite;
+mod scourge;
 // Used only by the headset so far.
 #[cfg_attr(not(feature = "vr"), allow(dead_code))]
 mod ray_pointer;
@@ -543,7 +544,12 @@ fn main() -> AppExit {
                         nova::NovaPlugin,
                     ),
                     (breach::BreachPlugin, breach::BreachSystems),
-                    (daze::DazePlugin, verdict::VerdictPlugin, rite::RitePlugin),
+                    (
+                        daze::DazePlugin,
+                        verdict::VerdictPlugin,
+                        rite::RitePlugin,
+                        scourge::ScourgePlugin,
+                    ),
                 ),
                 (
                     toon::ToonPlugin,

@@ -736,10 +736,12 @@ fn follow(
         if staged {
             heralded = stage.into_iter().filter(|id| on_board(id)).collect();
         }
+        // Who dies in a scene that goes on is gone from its stage before that is over (`scourge.rs`).
+        let scourged = scenes.iter().any(crate::scourge::burns);
         if awakening.is_some_and(|a| a.is_of(moves)) {
             // It is seen on its stage, where `attend` has the camera, and goes back to as it was.
             followed = None;
-        } else if table.staged().is_none() && told.is_some_and(|t| t.stage > 0) {
+        } else if !scourged && table.staged().is_none() && told.is_some_and(|t| t.stage > 0) {
             // Its stages have been seen.
             followed = None;
             if on.0
@@ -764,9 +766,10 @@ fn follow(
                 glide.to(framing(&found, now, places.closest.0, places.reach.0));
                 homeward.visit();
             }
-        } else if scenes
-            .iter()
-            .any(|s| s.plays() && matches!(s.element, crate::sea::Element::Breach(..)))
+        } else if scourged
+            || scenes
+                .iter()
+                .any(|s| s.plays() && matches!(s.element, crate::sea::Element::Breach(..)))
         {
             // What a piece bursting out of the ground destroys is seen in that scene, which goes on:
             // the camera is `attend`'s until it is over.

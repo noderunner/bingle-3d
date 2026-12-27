@@ -33,6 +33,8 @@ pub enum Scene {
     Dazed,
     /// The rite its seat performs, from every position its color stands at that a badge is on.
     Rite,
+    /// Its seat scourges the area it stands in.
+    Scourge,
     /// A die thrown for something where it stands, which does it or does not.
     Dice(bool),
 }
@@ -107,6 +109,9 @@ pub fn of(
     }
     if look.rite.is_some() {
         out.push(("Its seat's rite".into(), Scene::Rite));
+    }
+    if look.scourge.is_some() {
+        out.push(("Its area scourged".into(), Scene::Scourge));
     }
     if look.battle.is_some() {
         out.push(("A die that does it".into(), Scene::Dice(true)));
@@ -245,6 +250,13 @@ pub fn play(position: &Position, actor: &Actor, scene: &Scene) -> Vec<Beat> {
                 real(),
             ]
         }
+        Scene::Scourge => {
+            let cast = json!({ "color": actor.piece.color, "at": actor.at, "dice": 5 });
+            vec![
+                tell(with_view(position, "scourge", cast), Played::default()),
+                real(),
+            ]
+        }
         Scene::Dice(passes) => {
             let thrown = json!([{
                 "at": [actor.at], "color": actor.piece.color, "passes": passes,
@@ -308,7 +320,7 @@ mod tests {
     #[test]
     fn a_scene_is_of_what_the_look_gives_the_piece() {
         let look: Appearance = toml::from_str(
-            "games = [\"g\"]\n[dazed]\n[rite]\n[badges.bridge]\npiece = \"span\"\n\
+            "games = [\"g\"]\n[dazed]\n[rite]\n[scourge]\n[badges.bridge]\npiece = \"span\"\n\
              [pieces.worm]\nmodel = \"pawn\"\nrises = [\"call-up\"]\n\
              clips = { stands = \"idle\", gnash = \"bite\" }\n[pieces.worm.breach]\n\
              [pieces.span]\nmodel = \"pawn\"\n",
@@ -334,6 +346,7 @@ mod tests {
                 "Gnash",
                 "Dazed",
                 "Its seat's rite",
+                "Its area scourged",
             ]
         );
         assert!(!labels(Some(&look), false).contains(&"Breaks up: a piece swallowed".to_string()));
