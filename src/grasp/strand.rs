@@ -1,7 +1,7 @@
-//! The line drawn from a hand to a figure it points at from afar, and to one that flies into it (`grasp.rs`): a
-//! strand of light in the player's paint, bent up over the table, by a shader of our own (`grasp/strand.wesl`).
-//! Each hand has one. What it is between is the hand's to say ([`Line`]); here it comes and goes softly, swings
-//! over from one figure to the next, and has its beads run to the hand.
+//! The line drawn from a hand to a figure it points at from afar, to one that flies into it, and to what it may
+//! click on a flat panel (`grasp.rs`): a strand of light in the player's paint, bent up over the table, by a shader
+//! of our own (`grasp/strand.wesl`). Each hand has one. What it is between is the hand's to say ([`Line`]); here it
+//! comes and goes softly, swings over from one figure or button to the next, and has its beads run to the hand.
 
 use bevy::asset::io::embedded::EmbeddedAssetRegistry;
 use bevy::camera::visibility::NoFrustumCulling;
@@ -33,12 +33,13 @@ const RUNS: [f32; 2] = [0.9, 5.0];
 /// and is drawn after what lies on that.
 const NEARER: f32 = 1.0;
 
-/// What a hand's strand is between now, in the world: from its fingertip, or its palm, to the figure.
+/// What a hand's strand is between now, in the world: from its fingertip, or its palm, to the figure or the place on
+/// a button.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Line {
     pub from: Vec3,
     pub to: Vec3,
-    /// How far the hand has hold of the figure, and how taut that is drawn, each 0 to 1.
+    /// How far the hand has hold of the figure (or presses the button), and how taut that is drawn, each 0 to 1.
     pub holds: f32,
     pub taut: f32,
     /// The figure is on its way: the strand's end goes with it, and does not swing after it.
@@ -168,7 +169,7 @@ fn give_strands(
             strand: StrandUniform::default(),
         });
         commands.spawn((
-            Name::new("Strand to a figure"),
+            Name::new("Strand from a hand"),
             Mesh3d(meshes.add(band())),
             MeshMaterial3d(material.clone()),
             Strand {
@@ -181,6 +182,8 @@ fn give_strands(
             },
             Transform::default(),
             Visibility::Hidden,
+            // The main screen hangs in the front room.
+            crate::front_room::in_both(),
             // Where it is only its shader knows.
             NoFrustumCulling,
             (NotShadowCaster, NotShadowReceiver, Pickable::IGNORE),
@@ -257,7 +260,9 @@ fn draw_strands(
 
 #[cfg(test)]
 mod tests {
+    use super::super::Side;
     use super::*;
+    use bevy::camera::visibility::RenderLayers;
 
     fn line(to: f32) -> Line {
         Line {
@@ -309,6 +314,20 @@ mod tests {
             strand.step(None, 0.01);
         }
         assert_eq!((strand.line, strand.there), (None, 0.0));
+    }
+
+    #[test]
+    fn a_strand_is_seen_in_the_front_room_as_at_the_table() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<StrandMaterial>>()
+            .add_systems(Update, give_strands);
+        app.world_mut().spawn(GraspHand::new(Side::Left));
+        app.update();
+        let mut strands = app.world_mut().query::<(&Strand, &RenderLayers)>();
+        let (_, layers) = strands.single(app.world()).unwrap();
+        assert_eq!(*layers, crate::front_room::in_both());
     }
 
     #[test]

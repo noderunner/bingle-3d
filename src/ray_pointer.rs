@@ -24,14 +24,15 @@
 //! what it holds. Pointing, it has the ray come out of its first finger ([`RayPointer::comes_from`]).
 //!
 //! **The ray is not drawn.** What of the interface it is on lights up by itself ([`Meets::Interface`]: a panel's
-//! buttons, a handle, and what is laid under an [`OfInterface`]), and a figure to be had from afar has a line of
-//! its own (`grasp/strand.rs`). Only where it meets something else on the table is there a small bead of light
-//! ([`bead`]), so that the player sees which space or which bowl a trigger would click. "The beam", wherever the
-//! client speaks of one, is this ray.
+//! buttons, a handle, and what is laid under an [`OfInterface`]), and a figure to be had from afar and what may be
+//! clicked on a flat panel ([`Clickables`]) have a line bent over to them from the hand (`grasp/strand.rs`). Only
+//! where it meets something else on the table is there a small bead of light ([`bead`]), so that the player sees
+//! which space or which bowl a trigger would click. "The beam", wherever the client speaks of one, is this ray.
 
 use bevy::asset::uuid::Uuid;
 use bevy::camera::{ImageRenderTarget, NormalizedRenderTarget};
 use bevy::ecs::entity::EntityHashMap;
+use bevy::ecs::system::SystemParam;
 use bevy::input::mouse::MouseScrollUnit;
 use bevy::input::touch::TouchPhase;
 use bevy::light::{NotShadowCaster, NotShadowReceiver};
@@ -45,6 +46,8 @@ use bevy::picking::mesh_picking::MeshPickingSettings;
 use bevy::picking::mesh_picking::ray_cast::{MeshRayCast, MeshRayCastSettings, RayCastVisibility};
 use bevy::picking::pointer::{Location, PointerAction, PointerButton, PointerId, PointerInput};
 use bevy::prelude::*;
+use bevy::ui::InteractionDisabled;
+use bevy::ui_widgets::{Button, TextInput};
 
 use crate::front_room::FrontRoom;
 use crate::play::Spot;
@@ -269,6 +272,13 @@ impl RayPointer {
         (self.meets, self.hit) = (meets, hit);
     }
 
+    /// On a panel so far off, as `cast` would have it.
+    #[cfg(test)]
+    pub fn on_panel_for_test(&mut self, hit: f32) {
+        self.meets_for_test(Meets::Interface, Some(hit));
+        self.on_panel = Some(nowhere());
+    }
+
     /// Whether its trigger is down.
     pub fn is_down(&self) -> bool {
         self.pressed
@@ -334,6 +344,34 @@ fn nowhere() -> Location {
             height: 1,
         },
         position: Vec2::ZERO,
+    }
+}
+
+/// Whatever of an interface may be clicked: a button, or a field to write in, but none that is turned off.
+type Clickable = (
+    Or<(With<Button>, With<TextInput>)>,
+    Without<InteractionDisabled>,
+);
+
+/// What the pointers are on that may be clicked, of the interfaces drawn on the panels.
+#[derive(SystemParam)]
+pub struct Clickables<'w, 's> {
+    hovers: Option<Res<'w, HoverMap>>,
+    all: Query<'w, 's, (), Clickable>,
+    parents: Query<'w, 's, &'static ChildOf>,
+    targets: Query<'w, 's, &'static UiTargetCamera>,
+}
+
+impl Clickables<'_, '_> {
+    /// What this pointer is on, and the camera that draws the panel it is on.
+    pub fn under(&self, pointer: &PointerId) -> Option<(Entity, Entity)> {
+        // The topmost, and what it is a part of.
+        let hits = self.hovers.as_ref()?.get(pointer)?;
+        let (hit, _) = (hits.iter()).min_by(|a, b| a.1.depth.total_cmp(&b.1.depth))?;
+        let above = || std::iter::once(*hit).chain(self.parents.iter_ancestors(*hit));
+        let on = above().find(|e| self.all.contains(*e))?;
+        let camera = self.targets.get(above().last()?).ok()?.0;
+        Some((on, camera))
     }
 }
 

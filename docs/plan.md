@@ -4393,9 +4393,9 @@ Steps:
    **No straight beam, and figures pulled over from afar** (2026-12-26, asked for by the maintainer, after the
    gloves of Half-Life: Alyx; not yet tried in a headset): a laser out of a fingertip was the one thing about the
    hands that was a tool's and not a hand's. What is pointed at says so itself. A button, a tab or a handle is lit
-   as it was, and nothing is drawn to it. A figure that may be taken glows, and a strand of light in the player's
-   paint is bent over the table to it from the fingertip (`src/grasp/strand.rs`), beads running along it to the
-   hand, the way the figure will come. The grip closed takes hold of it there, and the hand drawn back fast, or
+   as it was, and nothing is drawn to it (but on the flat panels, since the same day: below). A figure that may be
+   taken glows, and a strand of light in the player's paint is bent over the table to it from the fingertip
+   (`src/grasp/strand.rs`), beads running along it to the hand, the way the figure will come. The grip closed takes hold of it there, and the hand drawn back fast, or
    the wrist flicked up, has it fly over along that line and into the hand (`src/grasp/yank.rs`), where it is
    carried as one picked up is, and to the rest of the client is the same drag. **Nothing has happened until the
    yank**: the grip opened before it lets go of nothing, so tapping it twice still looks closer at a map, and
@@ -4420,6 +4420,13 @@ Steps:
    from where they lie to where a button's words are told, and what they come to is on one more over them, in the
    seat's paint. Only those that still count come: the ones turned up lie face up on the table already. They stand
    where the player chose for the words, over the row where those are turned off.
+   **What may be clicked on a panel has the strand too** (2026-12-26, asked for by the maintainer; not yet tried in
+   a headset): in the menus, the main screen and a game's setup a button under the beam changed its shade and that
+   was all, which said little about where on a wide screen the hand was pointing. The strand a figure from afar has
+   is bent over from the fingertip to the place on the button the beam is on, and flares up while the trigger is
+   down; between two buttons it swings over, and beside them, or on one that is turned off, there is none, so it
+   says that a click there does something. It is for every flat panel (`world_panel::Flat`) and nothing else: what
+   is made of stone, the slate in the hand and the buttons on the board, is lit by a shader of its own already.
 11. Sitting at the seat played; comfort and settings; the window showing what the headset sees. The last is
    there (2026-12-26, asked for by the maintainer, to show the game to others and to record it; not yet tried in
    a headset): the first eye's finished picture is copied to one of the client's own and shown over the window

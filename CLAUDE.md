@@ -1823,8 +1823,11 @@ A game's own rules and its players' words keep their terms.
   it `Meets`, and what is of the interface (a panel, a handle, anything under an `OfInterface`: **a new thing to
   press that lies in the world as the table's do needs that**) lights up by itself. Only where it meets something
   else of the table is there a `bead`, and not where a figure has a strand to it (`shown_otherwise`). "The beam",
-  here and in the code, is that ray. `src/world_panel.rs` hangs one: a
-  camera drawing UI into an image, and the quad showing it. `src/vr_panels.rs`: the headset's
+  here and in the code, is that ray. `Clickables` says which button or field of a panel a pointer is on (one that
+  is turned off is none). `src/world_panel.rs` hangs one: a
+  camera drawing UI into an image, and the quad showing it; one that `hang` hangs is `Flat`, and a hand has a
+  strand to what may be clicked there (`grasp.rs`), one that `hang_in` does is the face of something that lights
+  its own buttons. `src/vr_panels.rs`: the headset's
   menu, opened by `vr.rs` in front of the player; the game's panel, given to a panel beside
   the table while a session runs (`InHeadset`), with a bar over its top edge that carries it
   and a corner that sizes it (`src/panel_grip.rs`: each a `ray_pointer::Grip`, held while the
@@ -1917,7 +1920,8 @@ A game's own rules and its players' words keep their terms.
   the player is tracked in, so that walking about with a stick is none. Then it is picked up as one beside the
   hand is, with a `Flight` in its `InHand`: drawn on its way, over nothing it could be put on (`Aims::Nothing`),
   and in the hand like any other once that is over. `grasp/strand.rs` draws the hand's `Line` (`strand.wesl`, a
-  band bent and turned to each eye in the vertex shader) along the `Bend` the figure then flies by. `yank.rs` has
+  band bent and turned to each eye in the vertex shader) along the `Bend` the figure then flies by, and to the
+  place on a `Flat` panel's button the beam is on (it is on the front room's layer too). `yank.rs` has
   no Bevy systems in it. `--vr-pull` has a hand in the window that points from afar, and a trigger's hold of a
   figure beside a hand is as it was.
   `src/moved_slate.rs`: what a hand has moved, on a slate of stone past the board's far edge, for as long as
