@@ -18,6 +18,10 @@
 //!   is, flies over along that line ([`InHand`]'s flight) and is caught. From there on it is in the hand like any
 //!   other. The grip opened before the yank has done nothing; opened on the way, the figure goes back. Only the
 //!   grip does it: a trigger pulled from afar is a click.
+//! - **What it may click on a flat panel has the same strand** (the menus, the main screen, a game's setup, the
+//!   keyboard: `world_panel::Flat`, `ray_pointer::Clickables`): it ends where the beam is, and is as bright as one
+//!   that has hold of a figure while the trigger is down. The slate in the hand and the buttons of stone have a
+//!   light of their own, and none.
 //! - **It is as large as what it is about** ([`large_near`]): a real one over the board, it gets smaller as it
 //!   comes near a figure, down to what suits one of that height ([`large_on`]), about where its tips meet. What
 //!   it holds grows with it as it is lifted off the board, and is as large as it stands once it is down on it
@@ -97,10 +101,11 @@ use crate::net::{Net, WatchStatus};
 use crate::outline::{Marked, OutlineLook};
 use crate::panel_art::made_light;
 use crate::play::{self, Hovering, LineAim, Outcome, PieceAim, SideAim, Spot, Stage, Turn};
-use crate::ray_pointer::{self, Aims, Meets, Pulse, RayPointer, RayPointerPlugin};
+use crate::ray_pointer::{self, Aims, Clickables, Meets, Pulse, RayPointer, RayPointerPlugin};
 use crate::rig;
 use crate::sounds::Cue;
 use crate::stone_slate::Eyes;
+use crate::world_panel::Flat;
 
 pub use handhold::{Handhold, Kind};
 use handhold::{Lies, OnHandhold};
@@ -521,8 +526,8 @@ pub struct GraspHand {
     /// The figure its grip would take, and the one it holds.
     on: Option<Entity>,
     holds: Option<Entity>,
-    /// The figure it points at from afar, the one it has hold of there, and the strand to either, or to one on its
-    /// way.
+    /// The figure it points at from afar, the one it has hold of there, and the strand to either, to one on its way,
+    /// or to what it may click on a panel.
     far: Option<Entity>,
     pulls: Option<Pull>,
     line: Option<strand::Line>,
@@ -1117,7 +1122,7 @@ fn feel(
     board: Board,
     figures: Query<(Entity, &Graspable)>,
     handholds: Query<(Entity, &Handhold)>,
-    parents: Query<&ChildOf>,
+    (parents, clickables, flat): (Query<&ChildOf>, Clickables, Query<(), With<Flat>>),
     mut all: Query<(
         Entity,
         &PointerId,
@@ -1471,6 +1476,17 @@ fn feel(
                     to: strung_at(figure),
                     holds: f32::from(u8::from(pulled.is_some())),
                     taut: pulled.map_or(0.0, |(pull, _)| pull.yank.taut()),
+                    flies: false,
+                    real,
+                });
+            } else if let Some(hit) = pointer.hit.filter(|_| points && pointer.on_panel())
+                && (clickables.under(id)).is_some_and(|(_, camera)| flat.contains(camera))
+            {
+                line = Some(strand::Line {
+                    from: tip,
+                    to: pointer.ray(&place).get_point(hit),
+                    holds: f32::from(u8::from(pointer.is_down())),
+                    taut: 0.0,
                     flies: false,
                     real,
                 });
@@ -2027,7 +2043,12 @@ mod tests {
     use crate::net::Request;
     use crate::net::api::{LegalSelection, Selections};
     use crate::play::Turn;
+    use bevy::ecs::entity::EntityHashMap;
+    use bevy::picking::backend::HitData;
+    use bevy::picking::hover::HoverMap;
     use bevy::time::TimeUpdateStrategy;
+    use bevy::ui::InteractionDisabled;
+    use bevy::ui_widgets::Button;
     use std::sync::mpsc::Receiver;
     use std::time::Duration;
 
@@ -2817,6 +2838,58 @@ mod tests {
             assert!(!table.pointer().shown_otherwise);
             assert!(!table.is_marked());
         }
+    }
+
+    #[test]
+    fn what_may_be_clicked_on_a_flat_panel_has_a_strand_to_it_and_nothing_else_has() {
+        let mut table = Table::to_look_at();
+        table.aim(Vec3::new(0.6, 0.3, 0.7), Vec3::new(0.6, 0.35, 0.0));
+        let hand = table.hand;
+        table.get::<RayPointer>(hand).on_panel_for_test(0.5);
+        let world = table.app.world_mut();
+        world.init_resource::<HoverMap>();
+        let [flat, slate] = [world.spawn(Flat).id(), world.spawn_empty().id()];
+        let root = world.spawn(UiTargetCamera(flat)).id();
+        let button = world.spawn((Button, ChildOf(root))).id();
+        let word = world.spawn(ChildOf(button)).id();
+        let over = |table: &mut Table, what: Entity| {
+            let id = *table.app.world().get::<PointerId>(hand).unwrap();
+            let hits: EntityHashMap<HitData> = [(what, HitData::new(flat, 0.0, None, None))].into();
+            let mut hovers = table.app.world_mut().resource_mut::<HoverMap>();
+            hovers.insert(id, hits);
+            table.update();
+            table.hand().line
+        };
+        // The beam is on its word, and so on it: the strand goes from the finger to where that is.
+        let line = over(&mut table, word).unwrap();
+        let [_, tip] = finger(table.hand());
+        assert!(line.from.distance(tip) < 1e-3);
+        assert!(line.to.distance(table.ray().get_point(0.5)) < 1e-3);
+        assert!(line.holds == 0.0 && line.taut == 0.0 && !line.flies);
+        assert!(table.hand().far.is_none());
+        // Pressed, it is as bright as one that has hold of a figure.
+        table.get::<RayPointer>(hand).squeeze(1.0);
+        assert_eq!(over(&mut table, button).unwrap().holds, 1.0);
+        table.get::<RayPointer>(hand).squeeze(0.0);
+        // Beside it on the panel, and on one that is turned off, there is none.
+        assert_eq!(over(&mut table, root), None);
+        let mut off = table.app.world_mut().entity_mut(button);
+        off.insert(InteractionDisabled);
+        assert_eq!(over(&mut table, word), None);
+        let mut on = table.app.world_mut().entity_mut(button);
+        on.remove::<InteractionDisabled>();
+        assert!(over(&mut table, word).is_some());
+        // Nor from a hand with the slate in it, nor on the slate, which has a light of its own.
+        table.get::<GraspHand>(hand).full = true;
+        assert_eq!(over(&mut table, word), None);
+        table.get::<GraspHand>(hand).full = false;
+        for _ in 0..30 {
+            table.update();
+        }
+        assert!(over(&mut table, word).is_some());
+        let mut root = table.app.world_mut().entity_mut(root);
+        root.insert(UiTargetCamera(slate));
+        assert_eq!(over(&mut table, word), None);
     }
 
     #[test]

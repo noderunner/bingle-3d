@@ -19,19 +19,17 @@ use std::collections::HashMap;
 use bevy::asset::io::embedded::EmbeddedAssetRegistry;
 use bevy::light::{NotShadowCaster, NotShadowReceiver};
 use bevy::math::Affine2;
-use bevy::picking::hover::HoverMap;
 use bevy::picking::pointer::PointerId;
 use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, ShaderType};
 use bevy::shader::ShaderRef;
-use bevy::ui::{CalculatedClip, InteractionDisabled, UiGlobalTransform};
-use bevy::ui_widgets::{Button, TextInput};
+use bevy::ui::{CalculatedClip, UiGlobalTransform};
 
 use super::relief::Standing;
 use super::{SHAPE, TheSlate};
 use crate::action_panel::Now;
 use crate::panel_art::{GOLD, made_light};
-use crate::ray_pointer::{Pulse, RayPointer};
+use crate::ray_pointer::{Clickables, Pulse, RayPointer};
 
 /// Where the shader is loaded from: compiled in, as every file the scene uses is.
 const SHADER: &str = "shaders/slate_touch.wesl";
@@ -105,12 +103,6 @@ pub(super) fn on_face(
     (!seen.is_empty()).then(|| Rect::from_corners(seen.min / scale, seen.max / scale))
 }
 
-/// Whatever may be clicked.
-type Clickable = (
-    Or<(With<Button>, With<TextInput>)>,
-    Without<InteractionDisabled>,
-);
-
 /// Finds what each beam is on, and has its hand feel that.
 #[expect(
     clippy::too_many_arguments,
@@ -119,32 +111,22 @@ type Clickable = (
 pub(super) fn feel(
     slate: Option<Res<TheSlate>>,
     pointers: Query<(Entity, &PointerId, &RayPointer)>,
-    hovers: Option<Res<HoverMap>>,
-    buttons: Query<(&ComputedNode, &UiGlobalTransform, Option<&CalculatedClip>), Clickable>,
-    (parents, targets, standing): (
-        Query<&ChildOf>,
-        Query<&UiTargetCamera>,
-        Option<Res<Standing>>,
-    ),
+    clickables: Clickables,
+    nodes: Query<(&ComputedNode, &UiGlobalTransform, Option<&CalculatedClip>)>,
+    (parents, standing): (Query<&ChildOf>, Option<Res<Standing>>),
     time: Res<Time>,
     mut touched: ResMut<Touched>,
     mut pulses: MessageWriter<Pulse>,
 ) {
-    let (Some(slate), Some(hovers)) = (slate, hovers) else {
+    let Some(slate) = slate else {
         return;
     };
     let found = |id: &PointerId, pointer: &RayPointer| -> Option<Touch> {
-        // The topmost, and what it is a part of.
-        let (hit, _) = (hovers.get(id)?.iter()).min_by(|a, b| a.1.depth.total_cmp(&b.1.depth))?;
-        let above = || std::iter::once(*hit).chain(parents.iter_ancestors(*hit));
-        let on_slate = above()
-            .last()
-            .and_then(|root| targets.get(root).ok())
-            .is_some_and(|target| target.0 == slate.made.hung.camera);
-        let button = above()
-            .find(|e| buttons.contains(*e))
-            .filter(|_| on_slate)?;
-        let (node, at, clip) = buttons.get(button).ok()?;
+        let (button, camera) = clickables.under(id)?;
+        if camera != slate.made.hung.camera {
+            return None;
+        }
+        let (node, at, clip) = nodes.get(button).ok()?;
         let clips = match clip {
             Some(CalculatedClip::FullyClipped) => return None,
             Some(CalculatedClip::Rects(clips)) => clips.as_slice(),
@@ -165,7 +147,10 @@ pub(super) fn feel(
             down: pointer.is_down(),
             // It, or what it lies on.
             up: (standing.as_ref())
-                .and_then(|s| above().skip_while(|e| *e != button).find_map(|e| s.top(e)))
+                .and_then(|s| {
+                    let mut above = std::iter::once(button).chain(parents.iter_ancestors(button));
+                    above.find_map(|e| s.top(e))
+                })
                 .unwrap_or(0.0),
         })
     };
@@ -358,7 +343,10 @@ mod tests {
     use crate::world_panel::Hung;
     use bevy::ecs::entity::EntityHashMap;
     use bevy::picking::backend::HitData;
+    use bevy::picking::hover::HoverMap;
     use bevy::time::TimeUpdateStrategy;
+    use bevy::ui::InteractionDisabled;
+    use bevy::ui_widgets::Button;
     use std::time::Duration;
 
     struct Face {

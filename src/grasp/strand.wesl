@@ -1,7 +1,8 @@
-// The line between a hand and a figure it points at from afar (`grasp/strand.rs`): a strand of light in the paint
-// of whoever's hand it is, bent up over the table from the fingertip to the figure. Beads of light run along it to
-// the hand, the way the figure will come. With the figure taken hold of it is brighter and thicker, a second
-// strand winds about it, and it trembles the more the tauter it is drawn.
+// The line between a hand and a figure it points at from afar, or a button of a panel (`grasp/strand.rs`): a strand
+// of light in the paint of whoever's hand it is, bent up over the table from the fingertip to the figure. Beads of
+// light run along it to the hand, the way the figure will come. With the figure taken hold of, or the button
+// pressed, it is brighter and thicker and a second strand winds about it, and it trembles the more the tauter it is
+// drawn.
 //
 // The mesh is a band: a vertex's position is how far along the strand it is (0 at the hand, 1 at the figure) and
 // which side of it (-1 or 1). It is bent and turned to each eye here. Blended premultiplied, and nearly only
