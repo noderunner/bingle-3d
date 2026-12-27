@@ -18,6 +18,7 @@ use bevy::window::PrimaryWindow;
 
 use crate::play::Spot;
 use crate::sounds::Cue;
+use crate::table_size::TableSize;
 
 pub struct HandPlugin;
 
@@ -227,7 +228,8 @@ pub struct Surface;
 type OnTable = Or<(With<Spot>, With<Surface>)>;
 
 /// Where the pointer is over the board, while it is: what it is on (a space or a piece), and
-/// where it looks from, both in the world.
+/// where it looks from, both on the board's terms: in the world, but for a slab let down into the
+/// table (`table_size/slab.rs`).
 #[derive(Resource, Debug, Default, Clone, Copy, PartialEq)]
 pub struct PointerOnBoard(pub Option<(Vec3, Vec3)>);
 
@@ -248,6 +250,7 @@ fn point(
     eyes: &Query<&GlobalTransform>,
     entity: Entity,
     hit: &HitData,
+    size: Option<&TableSize>,
     on: &mut PointerOnBoard,
 ) {
     let Some(at) = hit.position.filter(|_| spots.contains(entity)) else {
@@ -256,6 +259,8 @@ fn point(
     let eye = eyes
         .get(hit.camera)
         .map_or(at + Vec3::Y, |e| e.translation());
+    let down = Vec3::Y * size.map_or(0.0, |s| s.sunk);
+    let (at, eye) = (at + down, eye + down);
     if on.0 != Some((at, eye)) {
         on.0 = Some((at, eye));
     }
@@ -265,18 +270,22 @@ fn on_move(
     moved: On<PointerMove>,
     spots: Query<(), OnTable>,
     eyes: Query<&GlobalTransform>,
+    size: Option<Res<TableSize>>,
     mut on: ResMut<PointerOnBoard>,
 ) {
-    point(&spots, &eyes, moved.entity, &moved.hit, &mut on);
+    let size = size.as_deref();
+    point(&spots, &eyes, moved.entity, &moved.hit, size, &mut on);
 }
 
 fn on_over(
     over: On<PointerOver>,
     spots: Query<(), OnTable>,
     eyes: Query<&GlobalTransform>,
+    size: Option<Res<TableSize>>,
     mut on: ResMut<PointerOnBoard>,
 ) {
-    point(&spots, &eyes, over.entity, &over.hit, &mut on);
+    let size = size.as_deref();
+    point(&spots, &eyes, over.entity, &over.hit, size, &mut on);
 }
 
 /// Off a space or piece: off the board, unless the pointer is over another at once (its
@@ -381,9 +390,13 @@ fn hold(
     edge: Res<BoardEdge>,
     windows: Query<&Window, With<PrimaryWindow>>,
     cameras: Query<(&Camera, &GlobalTransform), With<crate::camera::OrbitCamera>>,
-    zoom: Option<Res<crate::map_zoom::MapZoom>>,
+    (zoom, size): (
+        Option<Res<crate::map_zoom::MapZoom>>,
+        Option<Res<TableSize>>,
+    ),
     mut held: Query<(&Held, &mut Transform, Option<&mut Visibility>)>,
 ) {
+    let sunk = size.map_or(0.0, |s| s.sunk);
     for (held, mut t, vis) in &mut held {
         let at = match on.0 {
             // On a globe over the board it is over that, not over the board behind it.
@@ -399,7 +412,7 @@ fn hold(
                 if down.abs() < 1e-6 {
                     return None;
                 }
-                let along = (held.board - ray.origin.y) / down;
+                let along = (held.board - sunk - ray.origin.y) / down;
                 (along > 0.0).then(|| {
                     let on = ray.origin + *ray.direction * along;
                     let kept = within(&edge.0, on.xz());

@@ -1213,7 +1213,12 @@ A game's own rules and its players' words keep their terms.
   leaving it lifts what a click would and holds the anchor under the pointer (`hold_cards`),
   let go over a pile a click would put them on it is that click (`click_pile`, the one
   function for a click there, which every click on a patience's cards is), anywhere else the
-  turn is as it was. Cards go where the position puts them by `hand::Carry::Put`,
+  turn is as it was. **A headset's hand takes hold of the same cards** (`offer_to_hands`, `pick_up`: a `CardPress` that is
+  `grasped`, so a drag from the start; `seen_of` is the strip of one a hand reaches for, `Rim` what the one it would take
+  has round it): in a patience as a drag, and of the player's own hand one that may be played now, which is played by
+  being put down well out of the fan and over the cloth (`puts_down`; `LandingMark` glows where it will lie, and
+  `PlayedByHand` keeps it there while the move is sent). A card's root has a `grasp::Ground` in place of a board's
+  `Footing`. Cards go where the position puts them by `hand::Carry::Put`,
   one after another, turned over on the way when they were face down where they came from.
   **A finished trick is held** (`Holding`, `hold_trick`, `keep_trick`; Bingle's ADR 0182, API 1.45):
   when the position one move on has a view zone with `from` whose cards differ from the zone's in the
@@ -1831,11 +1836,10 @@ A game's own rules and its players' words keep their terms.
   else of the table is there a `bead`, and not where a figure has a strand to it (`shown_otherwise`). "The beam",
   here and in the code, is that ray. `Clickables` says which button or field of a panel a pointer is on (one that
   is turned off is none). `src/world_panel.rs` hangs one: a
-  camera drawing UI into an image, and the quad showing it; one that `hang` hangs is `Flat`, and a hand has a
-  strand to what may be clicked there (`grasp.rs`), one that `hang_in` does is the face of something that lights
-  its own buttons. `src/vr_panels.rs`: the headset's
+  camera drawing UI into an image, and the quad showing it, which `hang` hangs in the air and `hang_in` on
+  something; a hand has a strand to what may be clicked on any (`grasp.rs`). `src/vr_panels.rs`: the headset's
   menu, opened by `vr.rs` in front of the player; the game's panel, given to a panel beside
-  the table while a session runs (`InHeadset`), with a bar over its top edge that carries it
+  the table while a session runs (`InHeadset`) and it is not on the slate in the player's hand, with a bar over its top edge that carries it
   and a corner that sizes it (`src/panel_grip.rs`: each a `ray_pointer::Grip`, held while the
   trigger is down and never a click; `carry` and `size` have no Bevy systems in them); and
   every other UI root of the window's, given to a screen across the table then; the escape
@@ -1886,9 +1890,17 @@ A game's own rules and its players' words keep their terms.
   leaves it undrawn for good, so `wear_stone` makes a new part each time. `Eyes` is where the player's eyes are, in a headset or a window. `hovers`, `fit`,
   `Showing`, `Shape`, `Coming`, `facing`, `stretched`, `spans` and `laid` have no Bevy systems in them.
 - `src/grasp.rs`: the player's hands in a headset, there for as long as the controllers are tracked
-  (`GraspHand`), and figures moved by them, while the board offers some (`Graspable`, which
-  `board::offer_to_hands` puts on each piece a click would pick up to be put somewhere, `picks::lifts`;
-  `Hands`). **A hand with nothing near it points** (`GraspHand::points`, `skeleton::Pointing`): its first finger
+  (`GraspHand`), and pieces moved by them, in every game, while the board offers some (`Graspable`, `Hands`).
+  **What a hand may take is what a press may drag**, and nothing here says it: `board::offer_to_hands` offers the
+  pieces on the board (`Lifts::Piece`, by `play::may_carry`; where a look has pieces chosen by a click,
+  `Lifts::Picked`, by `picks::lifts`) and `board::offer_beside` what lies beside it (`Lifts::Beside`, every
+  `drag::Source`, by `drag::takes_up`), so **a new thing to drag is one to grasp once it is a `Source`**. What is
+  taken from beside the board is what the board then has wait in hand (`Waits`, `take_over`), and what is under the
+  piece on top of a stack goes along (`GoesAlong`). A piece that a click only takes off the board is lifted off it
+  (`Lifts::Off`, `play::may_take_off`) and put down anywhere but where it stood, and one that is placed with no bowl
+  or supply to come from waits beside the board while there are `Hands` (`board::Kit::hand`). Cards are
+  `card_table::offer_to_hands`'s (`Lifts::Card`). **A new kind of thing offered is to be left alone by the others' offers**
+  (`board::NoLongerAnything`): one that did not know the cards took every one back in the same frame. **A hand with nothing near it points** (`GraspHand::points`, `skeleton::Pointing`): its first finger
   lies along the controller's aim and the pointer's ray comes out of its tip (`RayPointer::comes_from`), so
   **whoever wants a controller's ray asks `RayPointer::ray`, never its entity's transform**. A hand on a figure,
   with one or the slate in it, or closed about nothing (`TAPPED`) has no beam; one whose trigger is pulled
@@ -1927,24 +1939,25 @@ A game's own rules and its players' words keep their terms.
   `nearest`, `beside`, `large_near`, `grown`, `comes_near`, `looks_free`, `Hold`
   `grip_for` and all of `skeleton.rs` and `fingers.rs` have no Bevy systems in them. `--vr-hand` has one in the window, the mouse's.
   **A figure pointed at from afar is yanked over**: `far` is the one a pointing hand is on (`yank::pointed_at`:
-  the nearest to the ray by the angle, and it stays that one until another is clearly nearer), with the line round
+  the nearest to the ray by the angle, and it stays that one until another is clearly nearer; else the one the ray
+  meets, the rim of a bowl; of cards, `Figure::flat`, only ever the one the ray meets), with the line round
   it that one beside a hand has; the grip closed (`squeezed`, never the trigger, which is a click there) makes a `Pull` of it, and
   **nothing is asked of the turn until the `Yank`**, which is measured in the hand's own `Transform`, in the room
   the player is tracked in, so that walking about with a stick is none. Then it is picked up as one beside the
   hand is, with a `Flight` in its `InHand`: drawn on its way, over nothing it could be put on (`Aims::Nothing`),
   and in the hand like any other once that is over. `grasp/strand.rs` draws the hand's `Line` (`strand.wesl`, a
   band bent and turned to each eye in the vertex shader) along the `Bend` the figure then flies by, and to the
-  place on a `Flat` panel's button the beam is on (it is on the front room's layer too). `yank.rs` has
+  place on a panel's button the beam is on (it is on the front room's layer too). `yank.rs` has
   no Bevy systems in it. `--vr-pull` has a hand in the window that points from afar, and a trigger's hold of a
   figure beside a hand is as it was.
   `src/moved_slate.rs`: what a hand has moved, on a slate of stone past the board's far edge, for as long as
-  the moves are being made (`tell`): a line for all of one kind that went the same way, **never two** (`Laid`),
+  the moves are being made (`tell`), only for a game whose look has `[action_panel]`: a line for all of one kind that went the same way, **never two** (`Laid`),
   with their portrait as the codex's card has it (`card_sheet::Reader::piece_tile`, `card::draw_piece`), and
   what the moves cost in the corner. `grasp/told.rs` has what it says: what is spent is the counter the look's
   `[action_panel.costs]` words name, and its picture is the status board's. **It hides nothing of the board**
   from anybody on the player's side (`stands`; `stands_at` for whatever else is to stand there). It is drawn on
   as any slate is (`slab_tooltip::Writing::draw`), and makes way for what else is told there.
-- `src/table_size.rs`: how large the table of a board on a pedestal is in a headset, by any corner of the slab
+- `src/table_size.rs`: how large the table is in a headset, whatever the board stands on, by any corner of the slab
   (a `grasp::Handhold`) that the player draws out or in, kept as `vr_table_size`. **The board is
   never scaled: the player's room is** (`XrTrackingRoot`'s scale, `vr::measure_room`), and the place with it
   (`environment::Stand::room`, `scene::move_out`: the seats keep their size to the player and stand further
@@ -1953,12 +1966,22 @@ A game's own rules and its players' words keep their terms.
   panel opens, how large a hand is, how far a stick goes) is multiplied by that transform's scale
   (`HudHead`, `HandsAt`, a pointer's `GlobalTransform`), never a constant in the world. How large it may be
   is `Stand::largest`: every seat within the place's `within` and clear of its `round`, which **a thing put
-  on such a place's floor is to be added to**. `AtTheEdge` is on what stands before the player at the
+  on such a place's floor is to be added to**; on a place's own table it is `Seating::largest`, and that place says
+  which of its nodes are the table (`[seating.table]`), which is made wider only once what lies on it no longer
+  fits (`TableTop::wide`), its cushions going out with its edge; or, where the place says how small it may be (`least`),
+  is always as wide as that needs, in the window too (so `TableSizePlugin` is in every run), the player sat again where
+  its edge has moved (`TableSize::seat`). **What lies on the table that the board does not lay says how much of it that
+  takes** (`Takes`: the chess clock, a card game's cloth). **The slab gets no thicker** (`table_size/slab.rs`): the root
+  of a board with a `Slab` is let down into the table (`TableSize::sunk`), and what stands beside the slab lifted by as
+  much, only as it is drawn, so a place in the world is taken to such a board's by that too. `AtTheEdge` is on what stands before the player at the
   table's edge. `--table-size` with `--vr-ui` shows a size in the window. `along`, `drawn`, `corner`, `measured`,
   `with_the_edge` and `TableSize` have no Bevy systems in them.
-- `src/hand_slate.rs`: a slate in a headset player's left hand with the status board on it: **the column of
-  the window's right itself** (`SideColumn`, and a seat's card), given to the slate's face while a game whose
-  look has a status board is watched there (`lay`). `side::OnFace` says how large that face is, and **whatever
+- `src/hand_slate.rs`: a slate in a headset player's left hand with the game's menu on it: **the column of
+  the window's right itself** (`SideColumn`, and a seat's card), given to the slate's face while a game is watched
+  there (`lay`), and for a game whose look has no status board the game's panel under it
+  (`game_panel::PanelOnSlate`), which the chat or the moves cover while open. Such a slate comes up by itself as the
+  game begins (`bring_up`); put away before and after play, the panel stands beside the table as `vr_panels.rs` has
+  it. What is written on the face is larger (`side::written`). `side::OnFace` says how large that face is, and **whatever
   of the column goes by the window's size goes by that instead** (`status_board::fit_face`,
   `card::stands_on`: the card and its leaf over the board, one at a time; the voice chat's options over the
   chat's page): a new part of it that stands beside the board in the window needs a place there. It is

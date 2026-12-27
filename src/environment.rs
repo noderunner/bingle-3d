@@ -297,6 +297,96 @@ pub struct Seating {
     /// How far from the table's middle each lies, and the floor's height (the table top is 0).
     pub distance: f32,
     pub floor: f32,
+    pub table: TableTop,
+}
+
+/// The place's own table, which its cushions lie round, for a board that is made larger on it in a headset
+/// (`table_size.rs`).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TableTop {
+    /// The nodes of the model that are it.
+    pub nodes: Vec<String>,
+    /// How far from its middle its top reaches, whichever way: half a square one's side, or a round one's radius.
+    pub reach: f32,
+    #[serde(default)]
+    pub round: bool,
+    /// How far from its middle a cushion may lie: the floor there is for them.
+    pub within: f32,
+    /// A table that is as wide as what lies on it needs: how far from its middle it reaches at the least. None: it is
+    /// never narrower than it is made, and wider only once what lies on it no longer fits.
+    pub least: Option<f32>,
+}
+
+/// How much of a table made wider there is round what lies on it, in metres; and of one that is as wide as that needs.
+const TABLE_RIM: f32 = 0.03;
+const TABLE_ROOM: f32 = 0.1;
+/// How far from the table's middle someone sits at a board on it, where the place has no cushions; and no nearer, at a
+/// table that is narrower than it is made.
+pub const SEAT_DISTANCE: f32 = 0.85;
+
+impl TableTop {
+    /// How far from the middle what lies on it reaches, as far as its own shape goes.
+    fn taken(&self, lies: &[Vec2]) -> f32 {
+        let far = |p: &Vec2| match self.round {
+            true => p.length(),
+            false => p.abs().max_element(),
+        };
+        lies.iter().map(far).fold(0.0, f32::max)
+    }
+
+    /// How many times wider than it is made it is, for what `lies` on it (places x, z) made `size` times as
+    /// large: as wide as that needs, or, where the place does not say how small it may be, as it was until that no
+    /// longer fits.
+    pub fn wide(&self, lies: &[Vec2], size: f32) -> f32 {
+        let taken = self.taken(lies);
+        if let Some(least) = self.least {
+            return (taken * size + TABLE_ROOM).max(least) / self.reach.max(1e-3);
+        }
+        let needs = |size: f32| ((taken * size + TABLE_RIM) / self.reach.max(1e-3)).max(1.0);
+        needs(size) / needs(1.0)
+    }
+}
+
+impl Seating {
+    /// How far from the table's middle the cushions lie round a table so many times wider: as far from its edge as they
+    /// are made, and never nearer the middle than somebody sits.
+    pub fn out(&self, wide: f32) -> f32 {
+        (self.distance + (wide - 1.0) * self.table.reach).max(self.distance.min(SEAT_DISTANCE))
+    }
+
+    /// How far from its middle that is with this on the table, at the table's own size, where the table is as wide as
+    /// that needs.
+    pub fn seat(&self, lies: &[Vec2]) -> Option<f32> {
+        (self.table.least).map(|_| self.out(self.table.wide(lies, 1.0)))
+    }
+
+    /// Where the cushions of so many seats lie round a table made `size` times as large, and so many times wider:
+    /// as large to the player as they were.
+    pub fn cushions(&self, seats: usize, size: f32, wide: f32) -> Vec<Transform> {
+        let room = DrawnAt::about(size);
+        (seat_places(seats, self.out(wide)).into_iter())
+            .map(|(at, turn)| {
+                Transform::from_translation(room.at(Vec3::new(at.x, self.floor, at.y)))
+                    .with_rotation(Quat::from_rotation_y(turn))
+                    .with_scale(Vec3::splat(room.by))
+            })
+            .collect()
+    }
+
+    /// How many times larger what `lies` on the table may be made, for the cushions to have room round it.
+    pub fn largest(&self, lies: &[Vec2]) -> f32 {
+        sizes()
+            .take_while(|size| self.out(self.table.wide(lies, *size)) <= self.table.within)
+            .last()
+            .unwrap_or(1.0)
+    }
+}
+
+/// The sizes a table may have in a headset, from as large as it is made.
+fn sizes() -> impl Iterator<Item = f32> {
+    let steps = ((MOST_SIZE - 1.0) / LARGER_BY).round() as u32;
+    (0..=steps).map(|i| 1.0 + i as f32 * LARGER_BY)
 }
 
 /// What a board stands on in place of the table, for a game whose look asks for it: a pedestal
@@ -376,6 +466,14 @@ impl Default for DrawnAt {
 }
 
 impl DrawnAt {
+    /// As it is about the place's own table made so many times as large.
+    pub fn about(size: f32) -> Self {
+        DrawnAt {
+            by: 1.0 / size,
+            raised: 0.0,
+        }
+    }
+
     /// Where a place of the room is on the table's terms.
     pub fn at(&self, place: Vec3) -> Vec3 {
         (place + Vec3::Y * self.raised) * self.by
@@ -472,12 +570,7 @@ impl Stand {
                     && round.iter().all(|thing| clear(&foot, thing))
             })
         };
-        let steps = ((MOST_SIZE - 1.0) / LARGER_BY).round() as u32;
-        (0..=steps)
-            .map(|i| 1.0 + i as f32 * LARGER_BY)
-            .take_while(|size| fits(*size))
-            .last()
-            .unwrap_or(1.0)
+        sizes().take_while(|size| fits(*size)).last().unwrap_or(1.0)
     }
 
     /// How the room is drawn about this board, its table `size` times as large as it is made.
@@ -715,6 +808,12 @@ impl Environment {
         }
         if self.seating.is_some() && self.model.is_none() {
             out.push("seating, with no model to take a cushion from".into());
+        }
+        if let Some(seating) = &self.seating {
+            let table = &seating.table;
+            if table.nodes.is_empty() || table.reach <= 0.0 || table.within < seating.distance {
+                out.push("seating: a table that is nowhere, or no floor for the cushions".into());
+            }
         }
         if Vec3::from_array(self.sun.from).length() < 1e-3 {
             out.push("the sun shines from nowhere".into());

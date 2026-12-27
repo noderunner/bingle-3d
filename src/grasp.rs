@@ -18,10 +18,10 @@
 //!   is, flies over along that line ([`InHand`]'s flight) and is caught. From there on it is in the hand like any
 //!   other. The grip opened before the yank has done nothing; opened on the way, the figure goes back. Only the
 //!   grip does it: a trigger pulled from afar is a click.
-//! - **What it may click on a flat panel has the same strand** (the menus, the main screen, a game's setup, the
-//!   keyboard: `world_panel::Flat`, `ray_pointer::Clickables`): it ends where the beam is, and is as bright as one
-//!   that has hold of a figure while the trigger is down. The slate in the hand and the buttons of stone have a
-//!   light of their own, and none.
+//! - **What it may click on a panel has the same strand** (the menus, the main screen, a game's setup, the
+//!   keyboard, the slate in the other hand: `ray_pointer::Clickables`): it ends where the beam is, and is as bright
+//!   as one that has hold of a figure while the trigger is down. The buttons of stone on the board have a light of
+//!   their own, and none.
 //! - **Its fingers are the player's own** (`grasp/fingers.rs`, [`GraspHand::fingers`]), where the headset says how
 //!   they lie about the controller or what they touch: the first finger is bent on the trigger and held out off
 //!   it, the thumb is up or down, and each of the others opens and closes with theirs. So is the place of the
@@ -38,8 +38,12 @@
 //!   between its tips ([`nearest`]), so in a crowd the line goes from one to the next as the hand does; the one
 //!   that has it keeps it only as far as keeps it from flickering between two. What may be taken hold of is the
 //!   board's to say ([`Graspable`]).
-//! - **The grip closed on a figure picks it up** ([`grip`]): it makes the gestures a click on it does and begins
-//!   a drag (`drag::Press::grasped`), so that everything that knows of a drag knows of this one. Only now does
+//! - **The grip closed on a figure picks it up** ([`grip`]): it does what a press on it that is then dragged does
+//!   and begins a drag (`drag::Press::grasped`), so that everything that knows of a drag knows of this one.
+//!   [`Lifts`] is what that is: the gestures of a click on that very figure, for a look whose pieces are chosen so
+//!   (`picks.rs`), a press on its space in any other game, or on what lies beside the board. What is taken from
+//!   there is what the board then has wait in hand ([`Waits`], [`take_over`]), which goes back over nothing
+//!   ([`PutBack`]). The rest of a stack goes along with the piece on it ([`GoesAlong`]). Only now does
 //!   the hand go to it: about its upper part and from the player's own side ([`beside`]), so that the figure is
 //!   seen past it. From then on it goes with the hand, turned and tilted with it ([`InHand`]); only its drawing
 //!   does: before anything else runs it is back where it stands, as with a breach's trembling. A trigger does
@@ -98,8 +102,9 @@ use bevy::window::PrimaryWindow;
 
 use crate::appearance::Appearances;
 use crate::board::{BoardRoot, Footing, Heights, Laid, PieceAt};
-use crate::camera::{OrbitCamera, PointerOverUi};
-use crate::drag::{Drag, Dragging, LetGoOf, Opened, Press};
+use crate::camera::{OrbitCamera, PointerOverUi, nearer};
+use crate::card_table::{self, CardLift};
+use crate::drag::{self, Beside, CardPress, Drag, Dragging, LetGoOf, Opened, Press, Takes};
 use crate::escape_menu::{self, EscapeMenu};
 use crate::graphics::Graphics;
 use crate::highlight::Outline;
@@ -113,7 +118,6 @@ use crate::ray_pointer::{self, Aims, Clickables, Meets, Pulse, RayPointer, RayPo
 use crate::rig;
 use crate::sounds::Cue;
 use crate::stone_slate::Eyes;
-use crate::world_panel::Flat;
 
 #[cfg(feature = "vr")]
 pub use fingers::{Curls, Joints};
@@ -279,15 +283,64 @@ impl Hands {
     }
 }
 
-/// A figure that may be picked up, as the board says: where it stands, the gestures a click on it makes where it
-/// is picked up to be put somewhere (none, where it is only looked at), and where on its model its foot and its
-/// top are.
+/// What taking hold of something picks up, to be put somewhere: what a click on it, or a drag from there, would.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Lifts {
+    /// The gestures a click on a piece makes, for a look that has pieces chosen so (`picks.rs`).
+    Picked(Vec<Gesture>),
+    /// The piece a press on its space may carry (`drag::pick_up`), and with it all of a stack it is on that goes
+    /// with it.
+    Piece,
+    /// The piece a click on its space takes off the board (`Turn::takes_off`): it is lifted off, and put down
+    /// anywhere else.
+    Off,
+    /// What lies beside the board (`drag::take_beside`): the thing `itself`, or one out of a bowl of them. The
+    /// board says which piece that is, once it waits in hand ([`Waits`]).
+    Beside { takes: Takes, itself: bool },
+    /// A card, and in a patience those on it (`card_table::pick_up`).
+    Card(CardLift),
+}
+
+/// Something that may be picked up, as the board says: the space it stands on (none, beside the board), what taking
+/// hold of it picks up, to be put somewhere (nothing, where it is only looked at), and where on its model its foot
+/// and its top are: the ends of the line up its middle, or along what is seen of a card.
 #[derive(Component, Debug, Clone, PartialEq)]
 pub struct Graspable {
     pub cell: String,
-    pub gestures: Option<Vec<Gesture>>,
+    pub lifts: Option<Lifts>,
+    pub foot: Vec3,
+    pub top: Vec3,
+}
+
+/// How high the ground is in its space, on what is laid that is no board (a cloth with cards): what a hand holds
+/// there is over that.
+#[derive(Component, Debug, Clone, Copy, PartialEq)]
+pub struct Ground(pub f32);
+
+/// What a hand took from beside the board, as the board has it wait there: it is that hand's from now on. Where on
+/// its model its foot and its top are.
+#[derive(Component, Debug, Clone, Copy, PartialEq)]
+pub struct Waits {
     pub foot: f32,
     pub top: f32,
+}
+
+/// One of a stack whose top piece a hand holds: it goes with that, standing to it as it does.
+#[derive(Component, Debug)]
+pub struct GoesAlong {
+    with: Entity,
+    drawn: Option<Transform>,
+    own: Option<Transform>,
+}
+
+impl GoesAlong {
+    pub fn new(with: Entity) -> Self {
+        GoesAlong {
+            with,
+            drawn: None,
+            own: None,
+        }
+    }
 }
 
 /// Whether figures may be picked up to be looked at, as far as the turn goes (`picked`: a click on some piece
@@ -367,12 +420,14 @@ impl Hold {
     }
 }
 
-/// A figure within a hand's reach, in the world: its foot and its top.
+/// A figure within a hand's reach, in the world: its foot and its top. One that is `flat` (a card) lies over and
+/// under others like it, and is pointed at only where it is seen.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Figure {
     pub entity: Entity,
     pub foot: Vec3,
     pub top: Vec3,
+    pub flat: bool,
 }
 
 /// Where a controller of this side has its grip from where it aims, where the headset does not say.
@@ -454,14 +509,17 @@ pub fn grown(large: f32, high: f32, real: f32) -> f32 {
 }
 
 /// How far a hand at `at` is from a figure: from the line up its middle, which goes on a little over its head,
-/// a height counting for less than the way across.
+/// a height counting for less than the way across. Of a card the line is as long as what is seen of it, and no
+/// longer: over its edge is the next.
 fn off(at: Vec3, figure: &Figure) -> f32 {
     let up = figure.top - figure.foot;
     let tall = up.length().max(1e-4);
     let way = up / tall;
-    let along = (at - figure.foot)
-        .dot(way)
-        .clamp(tall * 0.3, tall + OVER_HEAD);
+    let ends = match figure.flat {
+        true => [0.0, tall],
+        false => [tall * 0.3, tall + OVER_HEAD],
+    };
+    let along = (at - figure.foot).dot(way).clamp(ends[0], ends[1]);
     let away = at - (figure.foot + way * along);
     Vec3::new(away.x, away.y * HEIGHT_COUNTS, away.z).length()
 }
@@ -550,6 +608,8 @@ pub struct GraspHand {
     /// The figure its grip would take, and the one it holds.
     on: Option<Entity>,
     holds: Option<Entity>,
+    /// It has taken something from beside the board, and waits for the board to say which piece that is.
+    awaits: Option<Awaits>,
     /// The figure it points at from afar, the one it has hold of there, and the strand to either, to one on its way,
     /// or to what it may click on a panel.
     far: Option<Entity>,
@@ -592,6 +652,7 @@ impl GraspHand {
             was_full: false,
             on: None,
             holds: None,
+            awaits: None,
             far: None,
             pulls: None,
             line: None,
@@ -677,6 +738,11 @@ impl GraspHand {
         self.closed && self.holds.is_none() && self.closing.is_some_and(|since| since > JUST_CLOSED)
     }
 
+    /// Whether it is this one its grip would take, beside it or from afar.
+    pub fn would_take(&self, figure: Entity) -> bool {
+        [self.on, self.far].contains(&Some(figure))
+    }
+
     /// Whether it holds a figure.
     pub fn holds(&self) -> bool {
         self.holds.is_some()
@@ -708,14 +774,53 @@ pub struct InHand {
     flight: Option<Flight>,
     lies: Option<Affine3A>,
     /// Where on its model its foot and its top are: the board says so of it (`Graspable`) only until it is in hand.
-    foot: f32,
-    top: f32,
+    foot: Vec3,
+    top: Vec3,
     /// How large the hand was on it, and how much larger than it stands it is now.
     large: f32,
     grown: f32,
     world: Transform,
     drawn: Option<Transform>,
     own: Option<Transform>,
+}
+
+impl InHand {
+    fn new(hand: Entity, foot: Vec3, top: Vec3) -> Self {
+        InHand {
+            hand,
+            looks: false,
+            since: 0.0,
+            flight: None,
+            lies: None,
+            foot,
+            top,
+            large: 1.0,
+            grown: 1.0,
+            world: Transform::IDENTITY,
+            drawn: None,
+            own: None,
+        }
+    }
+
+    /// Whether it is held to be put somewhere, and not only looked at.
+    pub fn is_moved(&self) -> bool {
+        !self.looks
+    }
+
+    /// Where it is held, in the space it stands in; not while it is still on its way to the hand.
+    pub fn is_at(&self) -> Option<Vec3> {
+        self.drawn
+            .filter(|_| self.flight.is_none())
+            .map(|at| at.translation)
+    }
+}
+
+/// How a hand was that took something from beside the board, and where that stood in the world, if it is the very
+/// thing.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Awaits {
+    hold: Hold,
+    from: Option<Transform>,
 }
 
 /// A figure let go of: where on the board it was held, in the board's own space, and where it goes, if not back.
@@ -727,9 +832,21 @@ pub struct Released {
     pub from: Transform,
 }
 
+/// What was taken from beside the board let go of where it may not go: where it was held, in the board's own space.
+/// It goes back from there.
+#[derive(Message, Debug, Clone, Copy, PartialEq)]
+pub struct PutBack {
+    pub figure: Entity,
+    pub from: Transform,
+}
+
 /// Where the grips have been read: which have closed, and on what ([`GraspHand::gripped`]).
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Gripped;
+
+/// Where what a hand held is let go of, once it is known what became of it.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct LetGo;
 
 /// Where the hands are put where they are drawn, once whatever they may take hold of is.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
@@ -802,6 +919,7 @@ fn add_systems(app: &mut App) {
     app.init_resource::<Hands>()
         .init_resource::<Drag>()
         .add_message::<Released>()
+        .add_message::<PutBack>()
         .add_message::<Opened>()
         .add_message::<LetGoOf>()
         .add_message::<Pulse>()
@@ -811,13 +929,13 @@ fn add_systems(app: &mut App) {
             Update,
             (
                 (come_out, grip.in_set(Gripped)).chain().before(Dragging),
-                release.after(Dragging).before(Laid),
+                release.in_set(LetGo).after(Dragging).before(Laid),
                 mark_out.after(Laid),
             ),
         )
         .add_systems(
             PostUpdate,
-            (feel.in_set(Felt), hold)
+            (take_over, feel.in_set(Felt), hold)
                 .chain()
                 .after(MapDrawn)
                 .before(TransformSystems::Propagate),
@@ -841,7 +959,7 @@ fn come_out(
     time: Res<Time>,
     mut hovering: ResMut<Hovering>,
 ) {
-    let some = figures.iter().any(|f| f.gestures.is_some()) || held.iter().any(|h| !h.looks);
+    let some = figures.iter().any(|f| f.lifts.is_some()) || held.iter().any(|h| !h.looks);
     let asking = (watch.turn.as_ref()).is_some_and(|t| t.stage == Stage::Asking);
     let mut next = *hands;
     next.idle = match some {
@@ -852,7 +970,7 @@ fn come_out(
     };
     let closed = escape_menu::closed(menu.as_deref());
     next.out = closed && (some || hands.out && next.idle < LINGERS);
-    let to_look_at = figures.iter().any(|f| f.gestures.is_none());
+    let to_look_at = figures.iter().any(|f| f.lifts.is_none());
     // The board lays its figures again as a move is shown: for a moment there may be none.
     next.waits = if to_look_at {
         0.0
@@ -892,7 +1010,7 @@ fn grip(
     mut watch: ResMut<WatchStatus>,
     mut drag: ResMut<Drag>,
     mut all: Query<(Entity, &PointerId, &RayPointer, &Transform, &mut GraspHand)>,
-    figures: Query<(&Graspable, Option<&Children>)>,
+    figures: Query<(&Graspable, Option<&Children>, Option<&GlobalTransform>)>,
     looked_at: Query<&InHand>,
     pickables: Query<(), With<Pickable>>,
     graphics: Option<Res<Graphics>>,
@@ -927,8 +1045,15 @@ fn grip(
         }
         let closed = hand.closed && pointer.tracked;
         if let Some(held) = hand.holds {
-            if !closed && !looked_at.get(held).is_ok_and(|h| h.looks) {
-                opened.write(Opened(*id));
+            let held = looked_at.get(held);
+            if !closed && !held.is_ok_and(|h| h.looks) {
+                let flies = held.is_ok_and(|h| h.flight.is_some());
+                if flies && drag.0.as_ref().is_some_and(|p| p.takes_off) {
+                    // On its way to the hand still: it goes back, as any other let go of then does.
+                    drag::cancel(&mut drag, &mut watch);
+                } else {
+                    opened.write(Opened(*id));
+                }
             }
             continue;
         }
@@ -950,9 +1075,8 @@ fn grip(
         let alone = hand.squeezed && pointer.tracked && !squeezed.iter().any(|e| *e != entity);
         let mut yanked = None;
         if let Some(mut pull) = hand.pulls {
-            let there = (figures.get(pull.figure)).is_ok_and(|(f, _)| {
-                f.gestures.is_some() == hands.out && (hands.out || hands.looks)
-            });
+            let there = (figures.get(pull.figure))
+                .is_ok_and(|(f, ..)| f.lifts.is_some() == hands.out && (hands.out || hands.looks));
             hand.pulls = None;
             if !(alone && there) {
                 // It takes hold of nothing more until it is opened.
@@ -974,21 +1098,63 @@ fn grip(
         let Some(on) = yanked.map(|p| p.figure).or(near) else {
             continue;
         };
-        let Ok((figure, children)) = figures.get(on) else {
+        let Ok((figure, children, stands)) = figures.get(on) else {
             continue;
         };
-        if drag.pressed() || figure.gestures.is_some() != hands.out {
+        if drag.pressed() || figure.lifts.is_some() != hands.out {
             continue;
         }
         hand.closing = Some(f32::MAX);
-        if let Some(gestures) = &figure.gestures {
-            let before = watch.turn.clone();
-            let aim = PieceAim(Some((figure.cell.clone(), gestures.clone())));
-            let nothing = (&SideAim::default(), &LineAim::default(), &aim);
-            if play::click_at(&net, &mut watch, nothing, &figure.cell) == Outcome::Ignored {
+        let before = watch.turn.clone();
+        let nothing = (&SideAim::default(), &LineAim::default());
+        let felt = if yanked.is_some() { FELT_YANK } else { FELT };
+        match &figure.lifts {
+            None => {}
+            Some(Lifts::Picked(gestures)) => {
+                let aim = PieceAim(Some((figure.cell.clone(), gestures.clone())));
+                let aims = (nothing.0, nothing.1, &aim);
+                if play::click_at(&net, &mut watch, aims, &figure.cell) == Outcome::Ignored {
+                    continue;
+                }
+                drag.0 = Some(Press::grasped(*id, figure.cell.clone(), before));
+            }
+            Some(Lifts::Piece) => {
+                let aims = (nothing.0, nothing.1, &PieceAim::default());
+                let (spot, carried) = drag::pick_up(&net, &mut watch, aims, &figure.cell);
+                if !carried {
+                    drag::restore(&mut watch, before);
+                    continue;
+                }
+                drag.0 = Some(Press::grasped(*id, spot, before));
+            }
+            Some(Lifts::Off) => {
+                drag.0 = Some(Press::taking_off(*id, figure.cell.clone(), before));
+            }
+            Some(Lifts::Beside { takes, itself }) => {
+                if !drag::take_beside(&net, &mut watch, takes) {
+                    drag::restore(&mut watch, before);
+                    continue;
+                }
+                let beside = Beside {
+                    entity: on,
+                    takes: takes.clone(),
+                };
+                drag.0 = Some(Press::grasped_beside(*id, beside, before));
+                hand.awaits = Some(Awaits {
+                    hold: yanked.map_or(hand.now, |pull| pull.hold),
+                    from: stands.filter(|_| *itself).map(|s| s.compute_transform()),
+                });
+                (hand.on, hand.far) = (None, None);
+                pulses.write(feels(id, felt));
                 continue;
             }
-            drag.0 = Some(Press::grasped(*id, figure.cell.clone(), before));
+            Some(Lifts::Card(card)) => {
+                if !card_table::pick_up(&net, &mut watch, card) {
+                    drag::restore(&mut watch, before);
+                    continue;
+                }
+                drag.1 = Some(CardPress::grasped(*id, on, card, before));
+            }
         }
         if !graphics.as_ref().is_some_and(|g| g.still_pieces) {
             commands.entity(on).insert(rig::Holds(rig::HELD.into()));
@@ -996,31 +1162,54 @@ fn grip(
         hand.holds = Some(on);
         hand.on = None;
         hand.far = None;
-        // Out of the pointer's way, with its parts: what is under it is what the pointer is over.
-        commands.entity(on).insert((
-            InHand {
-                hand: entity,
-                looks: figure.gestures.is_none(),
-                since: 0.0,
-                flight: yanked.map(|pull| Flight::new(pull.hold)),
-                lies: None,
-                foot: figure.foot,
-                top: figure.top,
-                large: 1.0,
-                grown: 1.0,
-                world: Transform::IDENTITY,
-                drawn: None,
-                own: None,
-            },
-            Pickable::IGNORE,
-        ));
-        for part in children.into_iter().flatten() {
-            if pickables.contains(*part) {
-                commands.entity(*part).insert(Pickable::IGNORE);
-            }
-        }
-        let felt = if yanked.is_some() { FELT_YANK } else { FELT };
+        let mut held = InHand::new(entity, figure.foot, figure.top);
+        held.looks = figure.lifts.is_none();
+        held.flight = yanked.map(|pull| Flight::new(pull.hold));
+        commands.entity(on).insert(held);
+        let pick = Pickable::IGNORE;
+        let parts = children.into_iter().flatten();
+        picked_as(&mut commands, pick, on, parts, &pickables);
         pulses.write(feels(id, felt));
+    }
+}
+
+/// Puts a figure with its parts out of the pointer's way (what is under it is what the pointer is over), or back
+/// in it.
+fn picked_as<'a>(
+    commands: &mut Commands,
+    pick: Pickable,
+    figure: Entity,
+    parts: impl Iterator<Item = &'a Entity>,
+    pickables: &Query<(), With<Pickable>>,
+) {
+    commands.entity(figure).insert(pick);
+    for part in parts.filter(|part| pickables.contains(**part)) {
+        commands.entity(*part).insert(pick);
+    }
+}
+
+/// What a hand has taken from beside the board is in it once the board has that wait: it flies the little way from
+/// where it lay, or the long one it was yanked.
+fn take_over(
+    mut commands: Commands,
+    mut all: Query<(Entity, &mut GraspHand)>,
+    waiting: Query<(Entity, &Waits, Option<&Children>), Without<InHand>>,
+    pickables: Query<(), With<Pickable>>,
+) {
+    for (figure, waits, children) in &waiting {
+        let Some((entity, mut hand)) = all.iter_mut().find(|(_, h)| h.awaits.is_some()) else {
+            return;
+        };
+        let Some(awaits) = hand.awaits.take() else {
+            return;
+        };
+        hand.holds = Some(figure);
+        let [foot, top] = [waits.foot, waits.top].map(|y| Vec3::Y * y);
+        let mut held = InHand::new(entity, foot, top);
+        held.flight = Some(Flight::new(awaits.hold).out_of(awaits.from));
+        commands.entity(figure).insert(held);
+        let parts = children.into_iter().flatten();
+        picked_as(&mut commands, Pickable::IGNORE, figure, parts, &pickables);
     }
 }
 
@@ -1040,14 +1229,15 @@ fn release(
     mut all: Query<(Entity, &PointerId, &RayPointer, &mut GraspHand)>,
     mut figures: Query<(
         Entity,
-        &PieceAt,
+        Option<&PieceAt>,
         &mut InHand,
         &mut Transform,
         Option<&Children>,
         Option<&rig::Holds>,
     )>,
+    mut stack: Query<(Entity, &GoesAlong, &mut Transform, Option<&Children>), Without<InHand>>,
     pickables: Query<(), With<Pickable>>,
-    mut released: MessageWriter<Released>,
+    (mut released, mut put_back): (MessageWriter<Released>, MessageWriter<PutBack>),
 ) {
     let told: Vec<LetGoOf> = let_go.read().cloned().collect();
     // A grip that has just closed on nothing.
@@ -1068,7 +1258,7 @@ fn release(
             let closed = (hand.as_ref()).is_some_and(|(.., p, h)| h.closed && p.tracked);
             hands.looks && closed && !both.contains(&held.hand)
         } else {
-            (drag.0.as_ref()).is_some_and(|p| p.grasped && Some(p.pointer) == id)
+            id.is_some() && drag.grasped_by() == id
         };
         if still {
             continue;
@@ -1082,17 +1272,29 @@ fn release(
                 at.translation = zoom.to_map(held.world.translation);
             }
         }
-        commands
-            .entity(entity)
-            .remove::<InHand>()
-            .insert(Pickable::default());
+        commands.entity(entity).remove::<InHand>();
         if moment.is_some_and(|m| m.0 == rig::HELD) {
             commands.entity(entity).remove::<rig::Holds>();
         }
-        for part in children.into_iter().flatten() {
-            if pickables.contains(*part) {
-                commands.entity(*part).insert(Pickable::default());
+        let parts = children.into_iter().flatten();
+        picked_as(
+            &mut commands,
+            Pickable::default(),
+            entity,
+            parts,
+            &pickables,
+        );
+        for (one, along, mut at, children) in &mut stack {
+            if along.with != entity {
+                continue;
             }
+            // Those that went with it go on from where they were too.
+            if let Some(drawn) = along.drawn {
+                *at = drawn;
+            }
+            commands.entity(one).remove::<GoesAlong>();
+            let parts = children.into_iter().flatten();
+            picked_as(&mut commands, Pickable::default(), one, parts, &pickables);
         }
         if held.looks {
             continue;
@@ -1101,30 +1303,55 @@ fn release(
             .iter()
             .find(|l| Some(l.pointer) == id)
             .and_then(|l| l.to.clone());
-        released.write(Released {
-            figure: entity,
-            piece: piece.piece.clone(),
-            to,
-            from: *at,
-        });
+        let from = *at;
+        if let Some(piece) = piece {
+            released.write(Released {
+                figure: entity,
+                piece: piece.piece.clone(),
+                to,
+                from,
+            });
+        } else if to.is_none() {
+            put_back.write(PutBack {
+                figure: entity,
+                from,
+            });
+        }
     }
     // One whose figure is gone holds nothing.
     for (.., mut hand) in &mut all {
-        if hand.holds.is_some_and(|f| !figures.contains(f)) && !drag.is_grasped() {
+        if drag.is_grasped() {
+            continue;
+        }
+        if hand.holds.is_some_and(|f| !figures.contains(f)) {
             hand.holds = None;
+        }
+        if hand.awaits.is_some() {
+            hand.awaits = None;
         }
     }
 }
+
+/// What a line is put round, or taken off.
+type MayBeMarked = Or<(With<Graspable>, With<Marked>)>;
+type MarkedFigure = (
+    Entity,
+    &'static Transform,
+    Has<Marked>,
+    Option<&'static Graspable>,
+);
 
 /// Puts a line round the figure a hand would take, beside it or from afar, and takes it off once it is another.
 /// What it glows in, as one that may be moved does, it goes on glowing in.
 fn mark_out(
     mut commands: Commands,
     all: Query<&GraspHand>,
-    figures: Query<(Entity, &Transform, Has<Marked>), With<PieceAt>>,
+    figures: Query<MarkedFigure, MayBeMarked>,
 ) {
-    for (entity, at, marked) in &figures {
-        let on = (all.iter()).any(|h| [h.on, h.far].contains(&Some(entity)));
+    for (entity, at, marked, figure) in &figures {
+        // A card's is its own (`card_table.rs`): it has no solid to push a line out of.
+        let is_card = figure.is_some_and(|f| matches!(f.lifts, Some(Lifts::Card(_))));
+        let on = !is_card && (all.iter()).any(|h| h.would_take(entity));
         if on && !marked {
             // As wide on any figure, however large its model is drawn.
             let width = LINE / at.scale.x.max(1e-3);
@@ -1140,7 +1367,25 @@ fn mark_out(
 #[derive(SystemParam)]
 struct Board<'w, 's> {
     roots: Query<'w, 's, (Entity, &'static Footing, &'static Heights), With<BoardRoot>>,
+    grounds: Query<'w, 's, (Entity, &'static Ground)>,
     zoom: Option<Res<'w, MapZoom>>,
+}
+
+/// How high in the world what the table's things are put on is: a board, or a cloth with cards.
+#[derive(SystemParam)]
+struct Level<'w, 's> {
+    boards: Query<'w, 's, (&'static GlobalTransform, &'static Footing), With<BoardRoot>>,
+    cloths: Query<'w, 's, (&'static GlobalTransform, &'static Ground)>,
+}
+
+impl Level<'_, '_> {
+    fn high(&self) -> Option<f32> {
+        let board = self.boards.single().map(|(at, f)| (at, f.surface));
+        let (at, high) = board
+            .or_else(|_| self.cloths.single().map(|(at, g)| (at, g.0)))
+            .ok()?;
+        Some(at.transform_point(Vec3::Y * high).y)
+    }
 }
 
 /// Where each hand is now, what it is near, and where what it holds is: worked out once everything on the map is
@@ -1157,7 +1402,7 @@ fn feel(
     board: Board,
     figures: Query<(Entity, &Graspable)>,
     handholds: Query<(Entity, &Handhold)>,
-    (parents, clickables, flat): (Query<&ChildOf>, Clickables, Query<(), With<Flat>>),
+    (parents, clickables): (Query<&ChildOf>, Clickables),
     mut all: Query<(
         Entity,
         &PointerId,
@@ -1170,18 +1415,32 @@ fn feel(
 ) {
     let part = |rate: f32| 1.0 - (-rate * time.delta_secs()).exp();
     let eyes = eyes.at().map(|e| e.translation);
-    let stands = |entity: Entity, foot: f32, top: f32| {
+    let stands = |entity: Entity, foot: Vec3, top: Vec3| {
         let at = places.compute_global_transform(entity).ok()?;
-        let [foot, top] = [foot, top].map(|y| at.transform_point(Vec3::Y * y));
-        Some(Figure { entity, foot, top })
+        let [foot, top] = [foot, top].map(|at_it| at.transform_point(at_it));
+        Some(Figure {
+            entity,
+            foot,
+            top,
+            flat: false,
+        })
     };
-    let is_seen = |f: &Figure| board.zoom.as_ref().is_none_or(|z| z.is_seen(f.foot));
+    // What lies beside the board is on no map.
+    let is_seen = |figure: &Graspable, f: &Figure| {
+        matches!(figure.lifts, Some(Lifts::Beside { .. }))
+            || board.zoom.as_ref().is_none_or(|z| z.is_seen(f.foot))
+    };
     let globe = board.zoom.as_ref().and_then(|z| z.globe());
     let is_globe = |cell: &str| globe.is_some_and(|(g, _)| g.cell == cell);
     let near: Vec<Figure> = (figures.iter())
-        .filter(|(_, figure)| figure.gestures.is_some() == hands.out)
-        .filter_map(|(entity, figure)| stands(entity, figure.foot, figure.top))
-        .filter(is_seen)
+        .filter(|(_, figure)| figure.lifts.is_some() == hands.out)
+        .filter_map(|(entity, figure)| {
+            let stands = stands(entity, figure.foot, figure.top)?;
+            is_seen(figure, &stands).then_some(Figure {
+                flat: matches!(figure.lifts, Some(Lifts::Card(_))),
+                ..stands
+            })
+        })
         .collect();
     let lie: Vec<Lies> = (handholds.iter())
         .filter(|(_, handhold)| handhold.there)
@@ -1330,10 +1589,15 @@ fn feel(
                     let under = hovering.0.as_ref().filter(|cell| !is_globe(cell));
                     let high = under.map_or(0.0, |cell| heights.of(cell));
                     Some(root.transform_point(Vec3::Y * footing.surface).y + high)
+                })
+                .or_else(|| {
+                    let (root, ground) = board.grounds.single().ok()?;
+                    let root = places.compute_global_transform(root).ok()?;
+                    Some(root.transform_point(Vec3::Y * ground.0).y)
                 });
             let foot = |hold: Hold, grown: f32| {
                 hold.affine()
-                    .transform_point3(lies.transform_point3(Vec3::Y * held.foot) * grown)
+                    .transform_point3(lies.transform_point3(held.foot) * grown)
             };
             let over_globe = |foot: Vec3| Some((globe?.0, globe?.0.over(foot)?));
             let height = |foot: Vec3| match over_globe(foot) {
@@ -1505,15 +1769,19 @@ fn feel(
             // A figure from afar: not one with a button or a bowl before it, which is what is pointed at then.
             let far = match pulled {
                 Some((_, figure)) => Some(figure),
-                None => {
-                    yank::pointed_at(pointer.ray(&place), hand.far, &free_figures).filter(|_| {
-                        points
-                            && !presses
-                            && !hand.full
-                            && (hands.out || hands.looks)
-                            && matches!(pointer.meets(), Meets::Nothing | Meets::Board)
-                    })
-                }
+                None => yank::pointed_at(
+                    pointer.ray(&place),
+                    hand.far,
+                    pointer.figure(),
+                    &free_figures,
+                )
+                .filter(|_| {
+                    points
+                        && !presses
+                        && !hand.full
+                        && (hands.out || hands.looks)
+                        && matches!(pointer.meets(), Meets::Nothing | Meets::Board)
+                }),
             };
             if let Some(figure) = &far {
                 line = Some(strand::Line {
@@ -1525,7 +1793,7 @@ fn feel(
                     real,
                 });
             } else if let Some(hit) = pointer.hit.filter(|_| points && pointer.on_panel())
-                && (clickables.under(id)).is_some_and(|(_, camera)| flat.contains(camera))
+                && clickables.under(id).is_some()
             {
                 line = Some(strand::Line {
                     from: tip,
@@ -1557,20 +1825,42 @@ fn feel(
     }
 }
 
-/// Draws what is held where the hand has it.
-fn hold(mut held: Query<(&mut InHand, &mut Transform)>) {
+/// Draws what is held where the hand has it, and the stack it is the top of with it.
+fn hold(
+    mut held: Query<(&mut InHand, &mut Transform)>,
+    mut stack: Query<(&mut GoesAlong, &mut Transform), Without<InHand>>,
+) {
     for (mut held, mut at) in &mut held {
         if let Some(drawn) = held.drawn {
             held.own = Some(*at);
             *at = drawn;
         }
     }
+    for (mut along, mut at) in &mut stack {
+        let Some((own, drawn)) =
+            (held.get(along.with).ok()).and_then(|(held, _)| Some((held.own?, held.drawn?)))
+        else {
+            continue;
+        };
+        let to_top = own.compute_affine().inverse() * at.compute_affine();
+        let now = Transform::from_matrix(Mat4::from(drawn.compute_affine() * to_top));
+        (along.own, along.drawn) = (Some(*at), Some(now));
+        *at = now;
+    }
 }
 
 /// Puts it back where it stands, before anything reads where that is.
-pub(crate) fn unhold(mut held: Query<(&mut InHand, &mut Transform)>) {
+pub(crate) fn unhold(
+    mut held: Query<(&mut InHand, &mut Transform)>,
+    mut stack: Query<(&mut GoesAlong, &mut Transform), Without<InHand>>,
+) {
     for (mut held, mut at) in &mut held {
         if let Some(own) = held.own.take() {
+            *at = own;
+        }
+    }
+    for (mut along, mut at) in &mut stack {
+        if let Some(own) = along.own.take() {
             *at = own;
         }
     }
@@ -1804,7 +2094,7 @@ struct GroundLight {
 fn light_ground(
     mut commands: Commands,
     (hands, hovering, watch, time): (Res<Hands>, Res<Hovering>, Res<WatchStatus>, Res<Time>),
-    held: Query<&InHand>,
+    (drag, held): (Res<Drag>, Query<&InHand>),
     cells: Query<(Entity, &Spot, &Mesh3d, Option<&Cut>), (With<Outline>, Without<PieceAt>)>,
     mut lights: Query<(Entity, &ChildOf, &mut GroundLight)>,
     mut materials: ResMut<Assets<GroundMaterial>>,
@@ -1813,9 +2103,10 @@ fn light_ground(
     let wanted = hovering.0.as_deref().filter(|at| {
         let stands =
             |t: &crate::table::Table| t.state.state.cells.get(*at).is_some_and(|s| !s.is_empty());
+        let occupied = |_: &str| watch.table.as_ref().is_some_and(stands);
         under.is_some()
-            && (watch.turn.as_ref())
-                .is_some_and(|t| t.carries_to(at, watch.table.as_ref().is_some_and(stands)))
+            && (drag.0.as_ref())
+                .is_some_and(|press| drag::drops_at(press, watch.turn.as_ref(), at, occupied))
     });
     let mut lit: Vec<Entity> = Vec::new();
     for (entity, over, mut light) in &mut lights {
@@ -1885,7 +2176,7 @@ fn point_with_mouse(
     buttons: Res<ButtonInput<MouseButton>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     cameras: Query<(&Camera, &GlobalTransform), With<OrbitCamera>>,
-    roots: Query<(&GlobalTransform, &Footing), With<BoardRoot>>,
+    level: Level,
     over_ui: PointerOverUi,
     mut hands: Query<(&mut Transform, &mut RayPointer, &mut GraspHand), With<MouseHand>>,
 ) {
@@ -1896,9 +2187,8 @@ fn point_with_mouse(
         let cursor = windows.single().ok()?.cursor_position()?;
         let (camera, eye) = cameras.iter().find(|(c, _)| c.is_active)?;
         let ray = camera.viewport_to_world(eye, cursor).ok()?;
-        let (root, footing) = roots.single().ok()?;
         let lifts = if hand.holds() { MOUSE_LIFTS } else { 0.0 };
-        let ground = root.transform_point(Vec3::Y * footing.surface).y;
+        let ground = level.high()?;
         let along = (ground - ray.origin.y) / ray.direction.y;
         let to = (along > 0.0).then(|| ray.origin + *ray.direction * along)?;
         let to = to + Vec3::Y * (MOUSE_OVER + lifts);
@@ -1928,6 +2218,8 @@ struct HeldBeforeCamera(Option<(Vec2, Dir3)>);
 /// in metres.
 const BEFORE_CAMERA: Vec3 = Vec3::new(0.13, -0.13, -0.42);
 const DRAWN_BACK: f32 = 0.7;
+/// How far it reaches below that and ahead.
+const BELOW: Vec3 = Vec3::new(0.0, -0.05, -0.15);
 
 fn hold_before_camera(
     mut commands: Commands,
@@ -1936,7 +2228,7 @@ fn hold_before_camera(
 ) {
     let hand = (GraspHand::new(Side::Right), RayPointer::bundle(8));
     commands
-        .spawn((HeldBeforeCamera::default(), hand))
+        .spawn((HeldBeforeCamera::default(), hand, Visibility::default()))
         .with_child(ray_pointer::bead(&mut meshes, &mut materials));
 }
 
@@ -1947,7 +2239,7 @@ fn pull_with_mouse(
     buttons: Res<ButtonInput<MouseButton>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     cameras: Query<(&Camera, &GlobalTransform), With<OrbitCamera>>,
-    roots: Query<(&GlobalTransform, &Footing), With<BoardRoot>>,
+    level: Level,
     over_ui: PointerOverUi,
     mut hands: Query<(
         &mut Transform,
@@ -1964,20 +2256,21 @@ fn pull_with_mouse(
         let window = windows.single().ok()?;
         let cursor = window.cursor_position().unwrap_or(window.size() / 2.0);
         let (camera, eye) = cameras.iter().find(|(c, _)| c.is_active)?;
-        let from = eye.transform_point(BEFORE_CAMERA);
+        let by = nearer(&eye.compute_transform(), [BEFORE_CAMERA + BELOW]);
+        let from = eye.transform_point(BEFORE_CAMERA * by);
         // It is the finger that points there, a little aside of where the hand is held.
         let finger = pointer.ray(&GlobalTransform::from(*at)).origin - at.translation;
-        let (root, footing) = roots.single().ok()?;
         let ray = camera.viewport_to_world(eye, cursor).ok()?;
-        let ground = root.transform_point(Vec3::Y * footing.surface).y;
+        let ground = level.high()?;
         let along = (ground - ray.origin.y) / ray.direction.y;
         let to = (along > 0.0).then(|| ray.origin + *ray.direction * along)?;
         let (began, way) = (held.0).unwrap_or((cursor, Dir3::new(to - from - finger).ok()?));
         held.0 = closed.then_some((began, way));
-        let back = (cursor.y - began.y) / window.height() * DRAWN_BACK;
+        let back = (cursor.y - began.y) / window.height() * DRAWN_BACK * by;
         Some(
             Transform::from_translation(from - *way * back + Vec3::Y * back * 0.5)
-                .looking_to(way, Vec3::Y),
+                .looking_to(way, Vec3::Y)
+                .with_scale(Vec3::splat(by)),
         )
     })();
     if pointer.tracked != found.is_some() {
@@ -2104,6 +2397,7 @@ mod tests {
             entity: world.spawn_empty().id(),
             foot: Vec3::new(x, 0.0, 0.0),
             top: Vec3::new(x, tall, 0.0),
+            flat: false,
         }
     }
 
@@ -2280,7 +2574,7 @@ mod tests {
     ) {
         let begun = (watch.turn.as_ref()).is_some_and(|t| !t.gestures.is_empty());
         for (entity, offered) in &figures {
-            if begun && let Some(offered) = offered.filter(|o| o.gestures.is_some()) {
+            if begun && let Some(offered) = offered.filter(|o| o.lifts.is_some()) {
                 *taken_off = Some(offered.clone());
                 commands.entity(entity).remove::<Graspable>();
             } else if !begun && let Some(offered) = taken_off.take() {
@@ -2345,9 +2639,9 @@ mod tests {
                     PieceAt::for_test("a1", "pawn", "white"),
                     Graspable {
                         cell: "a1".into(),
-                        gestures: Some(vec![Gesture::pos("a1")]),
-                        foot: 0.0,
-                        top: 0.04,
+                        lifts: Some(Lifts::Picked(vec![Gesture::pos("a1")])),
+                        foot: Vec3::ZERO,
+                        top: Vec3::Y * 0.04,
                     },
                     Transform::from_xyz(0.1, 0.0, 0.0),
                     Pickable::default(),
@@ -2566,7 +2860,7 @@ mod tests {
         /// What a click on the figure makes now.
         fn waits_for(&mut self, gestures: Option<Vec<Gesture>>) {
             let figure = self.figure;
-            self.get::<Graspable>(figure).gestures = gestures;
+            self.get::<Graspable>(figure).lifts = gestures.map(Lifts::Picked);
             for _ in 0..30 {
                 self.update();
             }
@@ -2962,20 +3256,21 @@ mod tests {
     }
 
     #[test]
-    fn what_may_be_clicked_on_a_flat_panel_has_a_strand_to_it_and_nothing_else_has() {
+    fn what_may_be_clicked_on_a_panel_has_a_strand_to_it_and_nothing_else_has() {
         let mut table = Table::to_look_at();
         table.aim(Vec3::new(0.6, 0.3, 0.7), Vec3::new(0.6, 0.35, 0.0));
         let hand = table.hand;
         table.get::<RayPointer>(hand).on_panel_for_test(0.5);
         let world = table.app.world_mut();
         world.init_resource::<HoverMap>();
-        let [flat, slate] = [world.spawn(Flat).id(), world.spawn_empty().id()];
-        let root = world.spawn(UiTargetCamera(flat)).id();
+        let panel = world.spawn_empty().id();
+        let root = world.spawn(UiTargetCamera(panel)).id();
         let button = world.spawn((Button, ChildOf(root))).id();
         let word = world.spawn(ChildOf(button)).id();
         let over = |table: &mut Table, what: Entity| {
             let id = *table.app.world().get::<PointerId>(hand).unwrap();
-            let hits: EntityHashMap<HitData> = [(what, HitData::new(flat, 0.0, None, None))].into();
+            let hits: EntityHashMap<HitData> =
+                [(what, HitData::new(panel, 0.0, None, None))].into();
             let mut hovers = table.app.world_mut().resource_mut::<HoverMap>();
             hovers.insert(id, hits);
             table.update();
@@ -3000,7 +3295,7 @@ mod tests {
         let mut on = table.app.world_mut().entity_mut(button);
         on.remove::<InteractionDisabled>();
         assert!(over(&mut table, word).is_some());
-        // Nor from a hand with the slate in it, nor on the slate, which has a light of its own.
+        // Nor from a hand with the slate in it: the other's has one to what is on that.
         table.get::<GraspHand>(hand).full = true;
         assert_eq!(over(&mut table, word), None);
         table.get::<GraspHand>(hand).full = false;
@@ -3008,9 +3303,6 @@ mod tests {
             table.update();
         }
         assert!(over(&mut table, word).is_some());
-        let mut root = table.app.world_mut().entity_mut(root);
-        root.insert(UiTargetCamera(slate));
-        assert_eq!(over(&mut table, word), None);
     }
 
     #[test]

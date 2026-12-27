@@ -31,7 +31,7 @@ use crate::friends::MESSAGE_MAX;
 use crate::net::api::ChatLine;
 use crate::net::session::Problem;
 use crate::net::{Connection, Net, Request, ServerStatus, WatchStatus};
-use crate::side::SideColumn;
+use crate::side::{self, OnFace, SideColumn};
 use crate::sign_in::text_field;
 use crate::status_board::chat_page::{self, BoardField, LineArt};
 use crate::status_board::{OnBoard, on_board};
@@ -357,26 +357,33 @@ pub struct ChatButton {
 
 impl ChatButton {
     /// Whether the game's panel has the button: not while the status board is the chat's
-    /// place, nor in a headset.
+    /// place, nor in a headset with nowhere to show it.
     pub fn shown(&self) -> bool {
         self.shown
     }
 
-    fn label(&self) -> String {
+    /// Whether the chat is there, over the game's panel where both are on one face.
+    pub fn covers(&self) -> bool {
+        self.shown && self.open
+    }
+
+    /// Its words, with its key but on a slate in the hand.
+    fn label(&self, on_slate: bool) -> String {
+        let name = if on_slate { "Chat" } else { "Chat (T)" };
         match self.unread {
-            0 => "Chat (T)".to_string(),
-            n => format!("Chat (T)  ·  {n}"),
+            0 => name.to_string(),
+            n => format!("{name}  ·  {n}"),
         }
     }
 }
 
 /// The chat's button, on the game's panel.
-pub fn draw_button(p: &mut ChildSpawnerCommands, f: &UiFonts, chat: &ChatButton) {
+pub fn draw_button(p: &mut ChildSpawnerCommands, f: &UiFonts, chat: &ChatButton, on_slate: bool) {
     if chat.shown() {
         p.spawn(buttons()).with_children(|row| {
             row.spawn(chip(
                 f,
-                &chat.label(),
+                &chat.label(on_slate),
                 Action::Chat(ChatAction::Toggle),
                 chat.open,
             ));
@@ -386,13 +393,14 @@ pub fn draw_button(p: &mut ChildSpawnerCommands, f: &UiFonts, chat: &ChatButton)
 
 fn tell_button(
     chat: Res<GameChat>,
-    headset: Option<Res<InHeadset>>,
+    (headset, face): (Option<Res<InHeadset>>, Option<Res<OnFace>>),
     on: Option<Res<OnBoard>>,
     mut button: ResMut<ChatButton>,
 ) {
-    // In a headset nothing of the window is seen during a game, the panel neither; and the
+    // In a headset nothing of the window is seen during a game but on the slate in a hand; and the
     // status board's tab stands for the button.
-    let shown = chat.place.is_some() && !headset.is_some_and(|h| h.0) && !on_board(on.as_deref());
+    let seen = side::is_seen(headset.as_deref(), face.as_deref());
+    let shown = chat.place.is_some() && seen && !on_board(on.as_deref());
     button.set_if_neq(ChatButton {
         shown,
         open: chat.open,
@@ -597,13 +605,16 @@ impl Following {
     }
 }
 
+/// How tall the panel is in the window, where there is room.
+const TALL: f32 = 400.0;
+
 fn spawn_panel(mut commands: Commands, column: Single<Entity, With<SideColumn>>) {
     commands.entity(*column).with_child((
         ChatPanel,
         Node {
             display: Display::None,
             flex_direction: FlexDirection::Column,
-            height: px(400),
+            height: px(TALL),
             // The room the panel above leaves it.
             min_height: px(0),
             flex_shrink: 1.0,
@@ -791,24 +802,25 @@ fn empty_field(mut chat: ResMut<GameChat>, mut field: Query<&mut EditableText, W
 fn show_panel(
     mut commands: Commands,
     chat: Res<GameChat>,
-    headset: Option<Res<InHeadset>>,
+    (headset, face): (Option<Res<InHeadset>>, Option<Res<OnFace>>),
     on: Option<Res<OnBoard>>,
     fonts: Res<UiFonts>,
     mut focus: ResMut<InputFocus>,
     panel: Single<(Entity, &mut Node, Option<&Children>), With<ChatPanel>>,
     field_now: Query<Entity, (With<WriteField>, Without<BoardField>)>,
-    mut was: Local<Option<Place>>,
+    mut was: Local<(Option<Place>, bool)>,
 ) {
     let (panel, mut node, children) = panel.into_inner();
     // A game with a status board has none: its chat is the board's.
     let shown = chat.open
         && chat.place.is_some()
-        && !headset.is_some_and(|h| h.0)
+        && side::is_seen(headset.as_deref(), face.as_deref())
         && !on_board(on.as_deref());
+    let on_face = face.is_some_and(|f| f.0.is_some());
     let standing = children.is_some_and(|c| !c.is_empty());
-    let moved = *was != chat.place;
+    let moved = was.0 != chat.place || was.1 != on_face;
     if moved {
-        was.clone_from(&chat.place);
+        *was = (chat.place.clone(), on_face);
     }
     if shown == standing && !(moved && standing) {
         return;
@@ -817,12 +829,13 @@ fn show_panel(
         focus.clear();
     }
     node.display = if shown { Display::Flex } else { Display::None };
+    side::fill_face(&mut node, on_face, TALL);
     let mut panel = commands.entity(panel);
     panel.despawn_related::<Children>();
     if !shown {
         return;
     }
-    let f = &*fonts;
+    let f = &side::written(&fonts, on_face);
     panel.with_children(|p| {
         p.spawn(line(f.semibold(15.0), colors::TEXT, "Chat"));
         p.spawn((LineList, list()));
@@ -838,6 +851,14 @@ fn show_panel(
             .observe(on_write_key);
         p.spawn(buttons()).with_children(|row| {
             row.spawn(button(f, "Send", Action::Chat(ChatAction::Send)));
+            if on_face {
+                // The game's panel, whose button closes it, is under it.
+                row.spawn(button(
+                    f,
+                    side::BACK_TO_GAME,
+                    Action::Chat(ChatAction::Toggle),
+                ));
+            }
         });
     });
 }
@@ -849,7 +870,7 @@ fn draw_list(
     chat: Res<GameChat>,
     watching: Res<WatchStatus>,
     appearances: Res<Appearances>,
-    fonts: Res<UiFonts>,
+    (fonts, face): (Res<UiFonts>, Option<Res<OnFace>>),
     list: Query<(Entity, Option<&Children>, Option<&LineArt>), With<LineList>>,
     drawn: Query<&SaidLine>,
 ) {
@@ -865,7 +886,8 @@ fn draw_list(
     if again {
         list.despawn_related::<Children>();
     }
-    let f = &*fonts;
+    let on_face = art.is_none() && face.is_some_and(|f| f.0.is_some());
+    let f = &side::written(&fonts, on_face);
     list.with_children(|p| {
         if lines.is_empty() {
             let words = if table.test_room() {
@@ -1187,7 +1209,8 @@ mod tests {
         app.update();
         let button = *app.world().resource::<ChatButton>();
         assert_eq!((button.shown, button.unread), (true, 1), "not one's own");
-        assert_eq!(button.label(), "Chat (T)  ·  1");
+        assert_eq!(button.label(false), "Chat (T)  ·  1");
+        assert_eq!(button.label(true), "Chat  ·  1", "no key in a headset");
 
         // The game opened again: read again, with what is unread still unread.
         app.world_mut()

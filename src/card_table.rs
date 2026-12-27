@@ -21,6 +21,11 @@
 //! is that click, and anywhere else they go back. A press and a release on the card is the
 //! click. Every click on a patience's cards and places is such a press and release.
 //!
+//! **A headset's hand takes hold of them itself** (`grasp.rs`; [`offer_to_hands`], [`pick_up`]): in a
+//! patience what a drag would carry, and of the player's own hand in a game of several seats a card
+//! that may be played now, which it plays by putting it down on the table well away from the others
+//! ([`puts_down`]).
+//!
 //! A game of several seats is laid round the table by its look (`Layout::seated`), seen from
 //! the seat this client plays: its own hand fanned in front of it, the others' standing in the
 //! air, a trick in the middle with each card towards who played it (the zone's captions), and
@@ -40,7 +45,7 @@ use std::time::Duration;
 use bevy::light::NotShadowCaster;
 use bevy::picking::Pickable;
 use bevy::picking::events::{PointerClick, PointerOut, PointerOver, PointerPress};
-use bevy::picking::pointer::{PointerAction, PointerButton, PointerInput};
+use bevy::picking::pointer::{PointerAction, PointerButton, PointerId, PointerInput};
 use bevy::prelude::*;
 
 use crate::appearance::{Appearance, Appearances, CardsLook, DealingLook};
@@ -49,9 +54,10 @@ use crate::board::BoardBuilt;
 use crate::card_layout::{self, Layout, Placed};
 use crate::cursor::{Locate, Located, Sense, Takes, Under, asked};
 use crate::deal::{self, Dealing, Dealt, Deck};
-use crate::drag::{self, CardPress, Drag, LetGo};
+use crate::drag::{self, CardPress, Drag, Dragging, LetGo, LetGoOf, Opened};
 use crate::escape_menu::{self, EscapeMenu};
-use crate::hand::{BoardEdge, Carry, Hands, Held, Rest, Route, Surface};
+use crate::grasp::{self, GoesAlong, Graspable, Ground, Lifts};
+use crate::hand::{self, BoardEdge, Carry, Hands, Held, Rest, Route, Surface};
 use crate::hand_strip::{HandStrip, StripCard};
 use crate::highlight::{Lit, Outline};
 use crate::look::{self, MaterialSpec};
@@ -74,6 +80,7 @@ impl Plugin for CardTablePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Aimed>()
             .init_resource::<PutOn>()
+            .init_resource::<PlayedByHand>()
             .init_resource::<Together>()
             .init_resource::<Appearances>()
             .init_resource::<Drag>()
@@ -83,6 +90,8 @@ impl Plugin for CardTablePlugin {
             .init_resource::<Dealing>()
             .init_resource::<Holding>()
             .add_message::<PointerInput>()
+            .add_message::<Opened>()
+            .add_message::<LetGoOf>()
             .add_observer(on_press)
             .add_message::<BoardBuilt>()
             .add_message::<Cue>()
@@ -104,9 +113,10 @@ impl Plugin for CardTablePlugin {
                 (
                     cut_deal,
                     let_go,
-                    follow_cards,
+                    follow_cards.in_set(Dragging),
                     hold_cards.run_if(resource_changed::<Drag>),
-                    hold_trick,
+                    // From where a hand let go of them.
+                    hold_trick.after(grasp::LetGo),
                     sync_cards.run_if(
                         resource_changed::<WatchStatus>
                             .or_eager(resource_changed::<Holding>)
@@ -121,6 +131,9 @@ impl Plugin for CardTablePlugin {
                     follow_hand,
                     stand_out,
                     fill_strip,
+                    (offer_to_hands, take_along, mark_out, show_landing)
+                        .chain()
+                        .run_if(resource_exists::<grasp::Hands>),
                 )
                     .chain()
                     .before(Hands),
@@ -168,6 +181,17 @@ const TAKEN_LIFT: f32 = 0.006;
 /// player.
 const SEATED_VIEW: f32 = 0.7;
 const SEATED_LOOK: Vec2 = Vec2::new(-0.1, 0.1);
+/// How far from where it lay in the fan, along the table, a card is let go of to be played, and
+/// how far off the cloth it still is, in metres.
+const PUT_AWAY: f32 = 0.1;
+const OFF_CLOTH: f32 = 0.05;
+/// How wide the rim round the card a hand would take is, and what it is in: a hand's own blue, since
+/// a line as pale as the one round a piece it would take (`grasp.rs`) is not seen on a card.
+const RIM: f32 = 0.0026;
+const RIM_PAINT: Color = Color::linear_rgb(0.1, 0.3, 1.0);
+/// How much of a card's length (or, where a strip across it is seen, of its width) a hand reaches
+/// for it along.
+const REACHED: f32 = 0.9;
 /// How many sides the outline of a round cloth has, for what is held to keep within.
 const ROUND: usize = 24;
 
@@ -314,6 +338,8 @@ struct CardRoot {
     room_code: String,
     layout: Layout,
     looks: Looks,
+    /// The rim round the card a hand would take.
+    rim: (Handle<Mesh>, Handle<StandardMaterial>),
     /// How the game's look lays it out, when it does (not a patience).
     by_look: Option<CardsLook>,
     /// The seat the table is seen from, its place among the game's, when it is laid round
@@ -331,7 +357,7 @@ struct CardRoot {
 /// A card: what the position calls it (its id, or its zone and place for one face down), where
 /// it lies, and whether its face is shown.
 #[derive(Component, Debug, Clone, PartialEq)]
-struct CardAt {
+pub struct CardAt {
     key: String,
     zone: String,
     /// 1 for the top card of its pile.
@@ -373,6 +399,29 @@ struct CardGhost;
 /// The mark by the card that took a finished trick (`Holding`), a glow like a pile's.
 #[derive(Component)]
 struct TakenMark;
+
+/// The glow where a card held in a hand will lie once it is played.
+#[derive(Component)]
+struct LandingMark;
+
+/// The pale rim round the card a hand would take.
+#[derive(Component)]
+struct Rim;
+
+/// What a hand picks up as it takes hold of a card: the card and those on it, as a click would
+/// lift them in a patience (`from_top`, 1 for the top card); or the card alone, which `play` is
+/// the choice of once it is put down.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CardLift {
+    pub zone: String,
+    pub from_top: Option<usize>,
+    pub play: Option<Gesture>,
+}
+
+/// The card a hand put down to play it, while its move is sent: its key, the pile it is of, and
+/// where it lies meanwhile.
+#[derive(Resource, Debug, Default, Clone, PartialEq)]
+struct PlayedByHand(Option<(String, String, Transform)>);
 
 /// A finished trick kept where it was played (Bingle's ADR 0182): the position says where its
 /// cards were last together (`from`) and who took them (`taken_by`), so nothing here knows a
@@ -633,6 +682,11 @@ fn face_file(cards: Option<&Cards>, id: &str) -> Option<String> {
 
 /// A card's corners round its middle (x, z), wound as a cell's are, for a glow to trace.
 fn card_corners() -> Vec<Vec2> {
+    corners_out(0.0)
+}
+
+/// The same, `by` further out all round.
+fn corners_out(by: f32) -> Vec<Vec2> {
     let half = CARD_SIZE.xy() / 2.0 - Vec2::splat(CORNER);
     // From the near left corner's arc round, the way a cell's corners go.
     let centres = [
@@ -646,10 +700,30 @@ fn card_corners() -> Vec<Vec2> {
     for (centre, start) in centres.into_iter().zip(starts) {
         for i in 0..=3 {
             let a = start - i as f32 / 3.0 * std::f32::consts::FRAC_PI_2;
-            out.push(centre + Vec2::from_angle(a) * CORNER);
+            out.push(centre + Vec2::from_angle(a) * (CORNER + by));
         }
     }
     out
+}
+
+/// What the rim round a card is drawn with: a plate a little larger than the card, which lies in
+/// the middle of its thickness and is seen only past its edges.
+fn rim_mesh() -> Mesh {
+    let corners = corners_out(RIM);
+    let positions: Vec<[f32; 3]> = corners.iter().map(|c| [c.x, 0.0, c.y]).collect();
+    let around = 1..corners.len() as u32 - 1;
+    Mesh::new(
+        bevy::mesh::PrimitiveTopology::TriangleList,
+        bevy::asset::RenderAssetUsages::default(),
+    )
+    .with_inserted_attribute(
+        Mesh::ATTRIBUTE_NORMAL,
+        vec![[0.0, 1.0, 0.0]; positions.len()],
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+    .with_inserted_indices(bevy::mesh::Indices::U32(
+        around.flat_map(|i| [0, i, i + 1]).collect(),
+    ))
 }
 
 /// Each pile's cards, bottom first, by zone: the position's, for the piles the layout has. A
@@ -893,9 +967,14 @@ fn sync_cards(
     (mut meshes, mut materials): (ResMut<Assets<Mesh>>, ResMut<Assets<StandardMaterial>>),
     mut roots: Query<(Entity, &mut CardRoot)>,
     cards: Query<Existing>,
-    (put_on, together, appearances): (Res<PutOn>, Res<Together>, Res<Appearances>),
+    (put_on, played, together, appearances): (
+        Res<PutOn>,
+        Res<PlayedByHand>,
+        Res<Together>,
+        Res<Appearances>,
+    ),
     (mut built, mut cues): (MessageWriter<BoardBuilt>, MessageWriter<Cue>),
-    in_headset: Res<InHeadset>,
+    (in_headset, hands): (Res<InHeadset>, Option<Res<grasp::Hands>>),
     (time, mut dealing): (Res<Time>, ResMut<Dealing>),
     (holding, marks): (Res<Holding>, Query<Entity, With<TakenMark>>),
     mut looked: Local<Option<u64>>,
@@ -912,7 +991,7 @@ fn sync_cards(
     };
     let by_look = look(table).and_then(|l| l.cards.as_ref());
     let seen_from = by_look.filter(|l| l.seated()).map_or(0, |_| viewer(table));
-    let strip = !in_headset.0;
+    let strip = !in_headset.0 && hands.is_none();
     let dealing_look = look(table).map(|l| l.dealing.clone()).unwrap_or_default();
     // A game that was waiting to start is laid again once it has: its start is dealt.
     let started = |r: &CardRoot| r.waiting && table.state.status == "active";
@@ -958,6 +1037,10 @@ fn sync_cards(
     let turn = watch.turn.as_ref();
     let held = in_hand(turn);
     let put = put_down(turn).zip(put_on.0.clone());
+    // One a hand put down lies there until the position has it somewhere else.
+    let sent =
+        turn.is_some_and(|t| matches!(t.stage, Stage::Asking | Stage::Ready | Stage::Sending));
+    let played = played.0.as_ref().filter(|_| sent);
     // The piles whose choice is chosen together with others: their top card hovers.
     let chosen = together.at(table.state.move_seq);
     let lifted_piles: HashSet<&str> = root_data
@@ -1097,6 +1180,10 @@ fn sync_cards(
                         }
                         continue;
                     }
+                    let put_at = put_at.or_else(|| {
+                        let (key, of, landing) = played?;
+                        (*key == k && of == zone).then_some(*landing)
+                    });
                     let goal = put_at.unwrap_or(rest);
                     // Let go where it lies: it settles back by itself.
                     if hovering && goal == rest && !moved(old_rest.0, rest) {
@@ -1561,6 +1648,7 @@ fn build(
     let root = commands
         .spawn((
             Name::new("Cards"),
+            Ground(BASE),
             Transform::default(),
             Visibility::default(),
         ))
@@ -1647,6 +1735,9 @@ fn build(
             Vec2::new(half.x, -half.y),
         ]
     };
+    commands
+        .entity(root)
+        .insert(crate::table_size::Takes(edge.clone()));
     // Framed as dealt, with room for the columns to grow by half their reach: a long one
     // reaches beyond the picture rather than every deal being seen from afar.
     let unused = layout.room / 2.0;
@@ -1668,12 +1759,23 @@ fn build(
         }
     };
     let looks = Looks::new(server, materials);
+    let rim = materials.add(StandardMaterial {
+        base_color: RIM_PAINT,
+        unlit: true,
+        double_sided: true,
+        cull_mode: None,
+        // Drawn with what is seen through, though it hides what is behind it: such a thing is
+        // not there until its pipeline is made, where a solid one is black.
+        alpha_mode: AlphaMode::Blend,
+        ..default()
+    });
     (
         root,
         CardRoot {
             room_code: table.room_code.clone(),
             layout,
             looks,
+            rim: (meshes.add(rim_mesh()), rim),
             by_look,
             viewer: seen_from,
             strip,
@@ -2046,8 +2148,12 @@ fn on_press(
     watch: Res<WatchStatus>,
     menu: Option<Res<EscapeMenu>>,
     mut drag: ResMut<Drag>,
-    dealing: Res<Dealing>,
+    (dealing, hands): (Res<Dealing>, Option<Res<grasp::Hands>>),
 ) {
+    // The mouse is a hand, which has its own way of taking hold (`offer_to_hands`).
+    if hands.is_some_and(|h| h.has_mouse()) && press.pointer.id == PointerId::Mouse {
+        return;
+    }
     if press.button != PointerButton::Primary
         || dealing.holds_clicks()
         || drag.pressed()
@@ -2067,26 +2173,84 @@ fn on_press(
         before: watch.turn.clone(),
         left: false,
         carrying: false,
+        grasped: false,
+        play: None,
     });
+}
+
+/// Picks up what a hand has taken hold of. A card that is played as it is put down is only in the
+/// hand until then, and nothing is chosen.
+pub fn pick_up(net: &Net, watch: &mut ResMut<WatchStatus>, card: &CardLift) -> bool {
+    if card.play.is_some() {
+        return true;
+    }
+    let held = |w: &WatchStatus| in_hand(w.turn.as_ref()).is_some_and(|(z, _)| z == card.zone);
+    // Lifted already, by a click, they are taken as they are.
+    if !held(watch) {
+        click_pile(net, watch, &mut PutOn::default(), &card.zone, card.from_top);
+    }
+    held(watch)
+}
+
+/// Where a card the player plays from their hand will lie: on the trick, towards them; on a table
+/// with no trick, in its middle.
+fn landing(root: &CardRoot, position: &Position) -> Transform {
+    let look = root.by_look.as_ref();
+    let shown = |zone: &str| {
+        look.and_then(|l| l.piles.get(zone)?.unless.as_ref())
+            .is_none()
+    };
+    let trick = (root.layout.piles.iter())
+        .find(|(zone, pile)| pile.spread == card_layout::Spread::Played && shown(zone))
+        .map(|(zone, _)| zone);
+    let on = trick.and_then(|zone| {
+        let there = piles(position, &root.layout, look)
+            .get(zone)
+            .map_or(0, Vec::len);
+        let mut towards = vec![None; there];
+        towards.push(Some(0.0));
+        let lies = root
+            .layout
+            .lie_towards(zone, &vec![true; there + 1], &towards, BASE);
+        lies.last().copied()
+    });
+    on.unwrap_or_else(|| {
+        Transform::from_xyz(0.0, BASE + CARD_SIZE.z / 2.0, 0.0)
+            .with_rotation(props::card_lies(true))
+    })
+}
+
+/// Whether a card of the fan that lay at `from` is put on the table where a hand opens at `at`:
+/// well out of the fan, and over the cloth (its outline `cloth`).
+fn puts_down(from: Vec3, at: Vec3, cloth: &[Vec2]) -> bool {
+    from.xz().distance(at.xz()) > PUT_AWAY
+        && hand::within(cloth, at.xz()).distance(at.xz()) <= OFF_CLOTH
 }
 
 /// Follows a press on the cards while the button is down: the pointer leaving what was
 /// pressed (a drag, lifting what a click there would), and the button let go (the click, the
 /// click on the pile let go over, or the turn as it was). A turn that ends ends it; the escape
-/// menu cancels it.
+/// menu cancels it. Cards held in a hand are let go of as that opens.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn follow_cards(
     mut drag: ResMut<Drag>,
-    mut inputs: MessageReader<PointerInput>,
+    (mut inputs, mut opened): (MessageReader<PointerInput>, MessageReader<Opened>),
+    mut let_go_of: MessageWriter<LetGoOf>,
+    (mut played, edge): (ResMut<PlayedByHand>, Option<Res<BoardEdge>>),
+    held: Query<(&CardAt, &Rest, Option<&grasp::InHand>)>,
+    roots: Query<&CardRoot>,
     (pointed, aimed): (Res<Pointed>, Res<Aimed>),
     menu: Option<Res<EscapeMenu>>,
     net: Res<Net>,
     mut watch: ResMut<WatchStatus>,
     mut put_on: ResMut<PutOn>,
 ) {
-    let Some(pointer) = drag.1.as_ref().map(|p| p.pointer) else {
+    let Some((pointer, grasped)) = drag.1.as_ref().map(|p| (p.pointer, p.grasped)) else {
         inputs.clear();
+        opened.clear();
         return;
     };
+    let opens = opened.read().filter(|o| o.0 == pointer).count() > 0;
     let released = inputs
         .read()
         .filter(|i| {
@@ -2095,6 +2259,7 @@ fn follow_cards(
         })
         .count()
         > 0;
+    let released = if grasped { opens } else { released };
     let asked_at = |t: &Option<Turn>| t.as_ref().map(|t| t.asked_at);
     if drag
         .1
@@ -2139,6 +2304,24 @@ fn follow_cards(
         return;
     }
     let press = drag.1.take().expect("a press");
+    let mut to = None;
+    if let Some(choice) = &press.play {
+        let landing = (watch.table.as_ref()).and_then(|table| {
+            let (card, rest, held) = held.get(press.entity).ok()?;
+            let cloth = edge.as_ref().map_or(&[][..], |e| &e.0);
+            let root = roots.iter().find(|r| r.room_code == table.room_code)?;
+            puts_down(rest.0.translation, held?.is_at()?, cloth)
+                .then(|| (card.key.clone(), landing(root, &table.state.state)))
+        });
+        if let Some((key, at)) = landing
+            && play::gesture(&net, &mut watch, choice) != Outcome::Ignored
+        {
+            played.0 = Some((key, press.zone.clone(), at));
+            to = Some(press.zone);
+        }
+        let_go_of.write(LetGoOf { pointer, to });
+        return;
+    }
     let turn = watch.turn.clone();
     match drag::let_go_cards(&press, aimed.0.as_deref(), |at| puts_on(turn.as_ref(), at)) {
         LetGo::Click(zone) => {
@@ -2147,11 +2330,207 @@ fn follow_cards(
         LetGo::Drop(at) => {
             if click_pile(&net, &mut watch, &mut put_on, &at, None) == Outcome::Ignored {
                 drag::restore(&mut watch, press.before);
+            } else {
+                to = Some(at);
             }
         }
         LetGo::Restore => drag::restore(&mut watch, press.before),
         LetGo::Stay | LetGo::Nothing => {}
     }
+    if grasped {
+        let_go_of.write(LetGoOf { pointer, to });
+    }
+}
+
+/// The line a hand reaches for a card along, on the card: the ends of what is seen of it past the
+/// one over it (`over`: where that lies from this one), or of its whole length, its foot first.
+fn seen_of(over: Option<Vec3>) -> (Vec3, Vec3) {
+    let half = CARD_SIZE.xy() / 2.0;
+    let whole = (
+        Vec2::new(0.0, REACHED * half.y),
+        Vec2::new(0.0, -REACHED * half.y),
+    );
+    let (foot, top) = match over.map(|o| Vec2::new(o.x, o.z)) {
+        // Past it, no part of it is hidden.
+        Some(by) if by.x.abs() < 2.0 * half.x && by.y.abs() < 2.0 * half.y => {
+            // The middle of the strip left on the side away from it.
+            let off = |by: f32, half: f32| -by.signum() * (half - by.abs() / 2.0);
+            if by.x.abs() < 1e-4 && by.y.abs() < 1e-4 {
+                whole
+            } else if by.x.abs() >= by.y.abs() {
+                let x = Vec2::X * off(by.x, half.x);
+                (whole.0 + x, whole.1 + x)
+            } else {
+                let z = off(by.y, half.y);
+                let x = REACHED * half.x;
+                (Vec2::new(-x, z), Vec2::new(x, z))
+            }
+        }
+        _ => whole,
+    };
+    (Vec3::new(foot.x, 0.0, foot.y), Vec3::new(top.x, 0.0, top.y))
+}
+
+/// A card as it is offered: where it lies, what it is offered as now, and whether it is on its way.
+type OfferedCard = (
+    Entity,
+    &'static CardAt,
+    &'static Rest,
+    Option<&'static Graspable>,
+    Has<Carry>,
+);
+
+/// Offers the cards a click or a drag would move to the hands (`grasp.rs`): a card of the player's
+/// that may be played now, or in a patience one that may be lifted, and those lifted already. None
+/// while a hand holds some, nor while the cards are being dealt.
+fn offer_to_hands(
+    mut commands: Commands,
+    (watch, drag, dealing): (Res<WatchStatus>, Res<Drag>, Res<Dealing>),
+    roots: Query<&CardRoot>,
+    cards: Query<OfferedCard>,
+) {
+    let root =
+        (watch.table.as_ref()).and_then(|t| roots.iter().find(|r| r.room_code == t.room_code));
+    let turn = (watch.turn.as_ref())
+        .filter(|t| t.stage == Stage::Choosing && !drag.is_grasped() && !dealing.running);
+    let choices = turn.map(Turn::choices).unwrap_or_default();
+    let held = in_hand(turn);
+    let lifts = |at: &CardAt| {
+        let (root, turn) = (root?, turn?);
+        let lift = CardLift {
+            zone: at.zone.clone(),
+            from_top: at.shown.then_some(at.from_top),
+            play: None,
+        };
+        if let Some(look) = &root.by_look {
+            let play = card_choice(look, &at.key, &choices).filter(|_| at.known)?;
+            return Some(CardLift {
+                play: Some(play),
+                ..lift
+            });
+        }
+        if let Some((zone, count)) = &held {
+            return (*zone == at.zone && *count == at.from_top).then_some(lift);
+        }
+        let click = patience::click(&at.zone, lift.from_top, None, &choices, &turn.options);
+        let is_lifted = |g: &Gesture| patience::lifted(std::slice::from_ref(g)).is_some();
+        matches!(click, Click::Gesture(g) if is_lifted(&g)).then_some(lift)
+    };
+    for (entity, at, rest, was, carried) in &cards {
+        // Not while it is on its way somewhere, unless it is only lifted.
+        let lift = lifts(at).filter(|_| !carried || held.is_some());
+        let Some(lift) = lift else {
+            if was.is_some() {
+                commands.entity(entity).remove::<Graspable>();
+            }
+            continue;
+        };
+        // What is seen of it past the next of its pile, but for those that go with it.
+        let next = (at.from_top > 1 && lift.play.is_some() || at.from_top > 1 && held.is_none())
+            .then(|| {
+                let on_it = |c: &CardAt| c.zone == at.zone && c.from_top + 1 == at.from_top;
+                cards.iter().find(|(_, c, ..)| on_it(c))
+            })
+            .flatten();
+        let over = next.map(|(_, _, over, ..)| {
+            let from = over.0.translation - rest.0.translation;
+            rest.0.rotation.inverse() * from
+        });
+        let (foot, top) = seen_of(over);
+        let now = Graspable {
+            cell: at.zone.clone(),
+            lifts: Some(Lifts::Card(lift)),
+            foot,
+            top,
+        };
+        if was != Some(&now) {
+            commands.entity(entity).insert(now);
+        }
+    }
+}
+
+/// Those on a card a hand holds go along with it.
+fn take_along(
+    mut commands: Commands,
+    drag: Res<Drag>,
+    cards: Query<Entity, (With<InHand>, Without<GoesAlong>)>,
+) {
+    let Some(press) = drag.grasped_cards() else {
+        return;
+    };
+    for card in cards.iter().filter(|card| *card != press.entity) {
+        commands.entity(card).insert(GoesAlong::new(press.entity));
+    }
+}
+
+/// Puts a pale rim round the card a hand would take, and takes it off once it is another.
+fn mark_out(
+    mut commands: Commands,
+    hands: Query<&grasp::GraspHand>,
+    roots: Query<&CardRoot>,
+    cards: Query<(Entity, &Parts), With<Graspable>>,
+    rims: Query<(Entity, &ChildOf), With<Rim>>,
+) {
+    let on = (cards.iter())
+        .filter(|(card, _)| hands.iter().any(|h| h.would_take(*card)))
+        .filter_map(|(_, parts)| parts.0.first().copied());
+    let on: HashSet<Entity> = on.collect();
+    let mut has: HashSet<Entity> = HashSet::new();
+    for (rim, of) in &rims {
+        if on.contains(&of.parent()) {
+            has.insert(of.parent());
+        } else {
+            commands.entity(rim).despawn();
+        }
+    }
+    let Ok(root) = roots.single() else {
+        return;
+    };
+    // By its first part, which stands out of the fan with the others.
+    for part in on.difference(&has) {
+        commands.spawn((
+            Name::new("Rim of a card"),
+            Rim,
+            Mesh3d(root.rim.0.clone()),
+            MeshMaterial3d(root.rim.1.clone()),
+            (
+                NotShadowCaster,
+                bevy::light::NotShadowReceiver,
+                Pickable::IGNORE,
+            ),
+            ChildOf(*part),
+        ));
+    }
+}
+
+/// While a hand holds a card to be played, where it will lie glows.
+fn show_landing(
+    mut commands: Commands,
+    drag: Res<Drag>,
+    watch: Res<WatchStatus>,
+    roots: Query<(Entity, &CardRoot)>,
+    marks: Query<Entity, With<LandingMark>>,
+) {
+    let holds = drag.grasped_cards().is_some_and(|p| p.play.is_some());
+    if !holds {
+        marks.iter().for_each(|m| commands.entity(m).despawn());
+        return;
+    }
+    let (Some(table), Ok((root, shown)), true) =
+        (watch.table.as_ref(), roots.single(), marks.is_empty())
+    else {
+        return;
+    };
+    let at = landing(shown, &table.state.state);
+    commands.spawn((
+        Name::new("Where the card will lie"),
+        LandingMark,
+        Lit,
+        Outline::space(card_corners(), 0.0),
+        Transform::from_translation(at.translation + Vec3::Y * (CARD_SIZE.z / 2.0)),
+        Visibility::default(),
+        ChildOf(root),
+    ));
 }
 
 /// While a drag carries the cards in hand, what they follow is held under the pointer.
@@ -3936,5 +4315,188 @@ mod tests {
         )]);
         let (deck, zone) = deck_of(&full, &piles, Some("nowhere"));
         assert_eq!((deck, zone), (Deck::default(), None));
+    }
+
+    #[test]
+    fn a_hand_reaches_for_a_card_along_what_is_seen_of_it() {
+        let half = CARD_SIZE.xy() / 2.0;
+        let line = |over: Option<Vec3>| {
+            let (foot, top) = seen_of(over);
+            assert!((foot.y, top.y) == (0.0, 0.0));
+            (foot.xz(), top.xz())
+        };
+        let (foot, top) = line(None);
+        assert!(foot.x == 0.0 && top.x == 0.0 && foot.y > 0.0 && top.y < 0.0);
+        // The next in a fan lies to its right: its left strip is seen.
+        let (foot, top) = line(Some(Vec3::new(0.02, 0.001, 0.002)));
+        assert!((foot.x - (0.01 - half.x)).abs() < 1e-6 && foot.x == top.x);
+        assert!(foot.y > top.y);
+        // The next in a column lies nearer the player: the strip along its far edge is.
+        let (foot, top) = line(Some(Vec3::new(0.0, 0.001, 0.02)));
+        assert!((foot.y - (0.01 - half.y)).abs() < 1e-6 && foot.y == top.y);
+        assert!(foot.x < top.x);
+        // One beside it hides nothing.
+        assert_eq!(line(Some(Vec3::X * 0.2)), line(None));
+    }
+
+    #[test]
+    fn a_card_is_put_down_well_out_of_the_fan_and_over_the_cloth() {
+        let cloth = [[-0.5, -0.5], [-0.5, 0.5], [0.5, 0.5], [0.5, -0.5]].map(Vec2::from);
+        let from = Vec3::new(0.0, 0.05, 0.4);
+        let down = |x: f32, y: f32, z: f32| puts_down(from, Vec3::new(x, y, z), &cloth);
+        assert!(down(0.0, 0.1, 0.1) && down(0.3, 0.3, 0.4));
+        assert!(!down(0.05, 0.4, 0.38), "lifted only");
+        assert!(!down(0.0, 0.1, 0.8), "drawn back off the table");
+    }
+
+    /// With both hands out over a table on which everything has come to rest.
+    fn with_hands(mut app: App) -> (App, Entity) {
+        app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+            Duration::from_millis(20),
+        ));
+        app.add_plugins((TransformPlugin, crate::hand::HandPlugin));
+        // The board offers what is its own, and leaves the cards alone.
+        crate::board::offers_beside(&mut app);
+        let [_, hand] = grasp::both_hands::add(&mut app);
+        (app, hand)
+    }
+
+    fn some_frames(app: &mut App) {
+        (0..60).for_each(|_| app.update());
+    }
+
+    fn offered(app: &mut App) -> Vec<Entity> {
+        let mut q = app.world_mut().query_filtered::<Entity, With<Graspable>>();
+        q.iter(app.world()).collect()
+    }
+
+    /// The hand at the middle of the line it reaches for this card along, and its grip closed.
+    fn takes(app: &mut App, hand: Entity, card: Entity) {
+        use grasp::both_hands;
+        let of = app.world().get::<Graspable>(card).unwrap().clone();
+        let at = app.world().get::<GlobalTransform>(card).unwrap();
+        let at = at.transform_point(of.foot.lerp(of.top, 0.5)) + Vec3::Y * 0.01;
+        both_hands::put(app, hand, at);
+        (0..20).for_each(|_| app.update());
+        both_hands::squeeze(app, hand, true);
+        assert_eq!(both_hands::has(app, hand)[1], Some(card), "in the hand");
+    }
+
+    fn is_at(app: &App, card: Entity) -> Vec3 {
+        app.world()
+            .get::<GlobalTransform>(card)
+            .unwrap()
+            .translation()
+    }
+
+    /// A card of the fan that may be played is taken by a hand, and no other; put on the table it
+    /// is played and stays there meanwhile, and let go of anywhere else it goes back.
+    #[test]
+    fn a_hand_takes_a_card_out_of_the_fan_and_plays_it_by_putting_it_on_the_table() {
+        use grasp::both_hands;
+        let (mut app, hand) = with_hands(held_app());
+        let mut turn = Turn::new(1);
+        turn.clicks_only = true;
+        turn.options = vec![play_of(&["card-hearts-A"])];
+        turn.stage = Stage::Choosing;
+        watch(&mut app, tricks(1, mid_trick()), Some(turn));
+        some_frames(&mut app);
+        let ace = card(&mut app, "hearts-A");
+        assert_eq!(offered(&mut app), [ace], "only the one that may be played");
+        let lay = is_at(&app, ace);
+        let stage = |app: &App| {
+            let turn = &app.world().resource::<WatchStatus>().turn;
+            turn.as_ref().unwrap().stage
+        };
+        let glows = |app: &mut App| {
+            let mut q = app
+                .world_mut()
+                .query_filtered::<&Transform, (With<LandingMark>, With<Lit>)>();
+            q.iter(app.world()).next().copied()
+        };
+        // Lifted straight up, and let go of: nothing is played.
+        for to in [Vec3::new(0.0, 0.25, 0.0), Vec3::new(0.0, 0.1, 0.4)] {
+            takes(&mut app, hand, ace);
+            assert!(
+                offered(&mut app).is_empty(),
+                "nothing else, while it is held"
+            );
+            assert!(glows(&mut app).is_some());
+            both_hands::put(&mut app, hand, lay + to);
+            some_frames(&mut app);
+            assert!(
+                is_at(&app, ace).distance(lay) > 0.1,
+                "it goes with the hand"
+            );
+            both_hands::squeeze(&mut app, hand, false);
+            some_frames(&mut app);
+            assert_eq!(stage(&app), Stage::Choosing);
+            assert!(is_at(&app, ace).distance(lay) < 1e-3, "back in the fan");
+            assert!(glows(&mut app).is_none());
+        }
+        // Over the table: it is played, and lies on the trick while that is sent.
+        takes(&mut app, hand, ace);
+        let landing = glows(&mut app).unwrap().translation;
+        assert!(landing.z > 0.03, "towards the player: {landing}");
+        both_hands::put(&mut app, hand, Vec3::new(0.1, 0.15, -0.05));
+        some_frames(&mut app);
+        both_hands::squeeze(&mut app, hand, false);
+        some_frames(&mut app);
+        assert_ne!(stage(&app), Stage::Choosing, "sent");
+        assert!(
+            is_at(&app, ace).distance(landing) < 2e-3,
+            "{}",
+            is_at(&app, ace)
+        );
+        assert_eq!(both_hands::has(&mut app, hand)[1], None);
+        // Refused, it goes back to the fan.
+        let mut status = app.world_mut().resource_mut::<WatchStatus>();
+        status.turn.as_mut().unwrap().stage = Stage::Choosing;
+        some_frames(&mut app);
+        assert!(is_at(&app, ace).distance(lay) < 1e-3);
+    }
+
+    /// In a patience a hand lifts a card and those on it, and puts them on a pile they may go on.
+    #[test]
+    fn a_hand_lifts_a_run_of_a_patience_and_puts_it_where_it_may_go() {
+        use grasp::both_hands;
+        for to in [None, Some("t2")] {
+            let (mut app, hand) = with_hands(app());
+            watch(&mut app, run_table(), Some(run_turn()));
+            some_frames(&mut app);
+            let [two, ace] = ["spades-2", "hearts-A"].map(|k| card(&mut app, k));
+            let mut both = offered(&mut app);
+            both.sort();
+            let mut all = [two, ace];
+            all.sort();
+            assert_eq!(both, all);
+            let lay = is_at(&app, two);
+            let apart = is_at(&app, ace) - lay;
+            takes(&mut app, hand, two);
+            both_hands::put(&mut app, hand, lay + Vec3::new(0.1, 0.2, 0.0));
+            some_frames(&mut app);
+            let [with, held] = [is_at(&app, ace), is_at(&app, two)];
+            assert!(held.distance(lay) > 0.1);
+            assert!(
+                (with.distance(held) - apart.length()).abs() < 0.02,
+                "the ace goes with it: {with} {held}"
+            );
+            app.world_mut().resource_mut::<Aimed>().0 = to.map(String::from);
+            both_hands::squeeze(&mut app, hand, false);
+            some_frames(&mut app);
+            let turn = app.world().resource::<WatchStatus>().turn.clone().unwrap();
+            let Some(to) = to else {
+                assert!(turn.gestures.is_empty() && turn.stage == Stage::Choosing);
+                assert!(is_at(&app, two).distance(lay) < 1e-3, "both back");
+                assert!((is_at(&app, ace) - lay).distance(apart) < 1e-3);
+                continue;
+            };
+            assert_eq!(turn.made.last().unwrap().notation, "t1-t2");
+            let world = app.world_mut();
+            let mut places = world.query_filtered::<(&PileOf, &GlobalTransform), With<Place>>();
+            let place = places.iter(world).find(|(p, _)| p.0 == to).unwrap().1;
+            let place = place.translation();
+            assert!(is_at(&app, two).xz().distance(place.xz()) < 1e-3);
+        }
     }
 }

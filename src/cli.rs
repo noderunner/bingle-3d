@@ -97,10 +97,10 @@ Options:
   --vr-ui            put what a headset has of the interface on the table in the window
                      too: the action buttons on the board's margin, for the mouse, to
                      look at them
-  --table-size TIMES how large the table of a board on a pedestal is in a headset, for this
+  --table-size TIMES how large the table is in a headset, for this
                      run, against its own size (1 to 2.5; its corners there do the same);
                      in the window, with --vr-ui, to look at it
-  --vr-slate         hold the slate a headset's left hand has, with the status board on
+  --vr-slate         hold the slate a headset's left hand has, with the game's menu on
                      it, before the window's camera, for the mouse, to look at it
   --vr-hand          move figures with the hand a headset's controllers are then, in the
                      window: it is where the mouse points, and the left button is its grip

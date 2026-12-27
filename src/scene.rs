@@ -203,6 +203,11 @@ struct InlayOnly;
 #[derive(Component, Clone, Copy)]
 struct InRoom(Transform);
 
+/// One of the parts that are the place's own table (`environment::TableTop`): it is made wider for a board that
+/// no longer fits on it (`table_size.rs`).
+#[derive(Component)]
+struct OfTable;
+
 impl InRoom {
     /// Where it is in a room drawn so.
     fn at(&self, room: DrawnAt) -> Transform {
@@ -289,8 +294,8 @@ struct Built {
     seat: Vec<Piece>,
     /// What stands on the floor.
     laid: Option<Furniture>,
-    /// How large the table was made as that was last put in its place.
-    sized: f32,
+    /// How large the table was made as that was last put in its place, and how much wider.
+    sized: [f32; 2],
     /// The materials whose texture moves, and how far a second.
     drifting: Vec<(Handle<StandardMaterial>, Vec2)>,
     /// The materials whose glow wavers with the flames, and their glow when still.
@@ -423,6 +428,7 @@ fn build_environment(
             Name::new("Table"),
             Part,
             Ground,
+            InRoom(Transform::IDENTITY),
             Visibility::default(),
             Mesh3d(meshes.add(mesh)),
             MeshMaterial3d(materials.add(spec.build(&server))),
@@ -977,6 +983,10 @@ fn spawn_model(
         if stone.is_some_and(|s| s.replaces.contains(&node.name)) {
             entity.insert(TableOnly);
         }
+        let own = env.seating.as_ref().map(|s| &s.table);
+        if own.is_some_and(|t| t.nodes.contains(&node.name)) {
+            entity.insert(OfTable);
+        }
         let floor = stone.and_then(|s| s.inlay.as_ref());
         if floor.is_some_and(|f| f.replaces.contains(&node.name)) {
             entity.insert(FloorOnly);
@@ -1094,12 +1104,12 @@ fn furnish(
             Visibility::Inherited
         };
     }
-    let size = size.now;
+    let (size, wide) = (size.now, size.wide);
     let drawn = match (&wanted, stone) {
         (Furniture::Pedestal(stand), Some(said)) => stand.room(said, size),
-        _ => DrawnAt::default(),
+        _ => DrawnAt::about(size),
     };
-    room.draw_at(drawn, size);
+    room.draw_at(drawn, size, wide);
     let put = |commands: &mut Commands, name: String, at: Transform, pieces: &[Piece]| {
         let entity = commands
             .spawn((Name::new(name), Furnished, Part, at, Visibility::default()))
@@ -1155,24 +1165,20 @@ fn furnish(
             }
         }
         (Furniture::Table(seats), _, Some(seating)) => {
-            for (i, (at, turn)) in environment::seat_places(*seats, seating.distance)
-                .into_iter()
-                .enumerate()
-            {
-                let at = Transform::from_xyz(at.x, seating.floor, at.y)
-                    .with_rotation(Quat::from_rotation_y(turn));
+            for (i, at) in seating.cushions(*seats, size, wide).into_iter().enumerate() {
                 let name = format!("Cushion of seat {}", i + 1);
-                put(&mut commands, name, at, &built.cushion);
+                let cushion = put(&mut commands, name, at, &built.cushion);
+                commands.entity(cushion).insert(Stood::Seat(i));
             }
         }
         _ => {}
     }
     built.laid = Some(wanted);
-    built.sized = size;
+    built.sized = [size, wide];
 }
 
-/// Moves what stands round a board on a pedestal, and draws the room, as the table is made larger or smaller
-/// (`table_size.rs`): nothing is made again, so it may change every frame.
+/// Moves what stands round a board, on a pedestal or on the place's own table, and draws the room, as the table
+/// is made larger or smaller (`table_size.rs`): nothing is made again, so it may change every frame.
 fn move_out(
     all: Res<Environments>,
     size: Res<TableSize>,
@@ -1180,20 +1186,35 @@ fn move_out(
     mut stood: Query<(&Stood, &mut Transform), Without<InRoom>>,
     mut room: RoomParts,
 ) {
-    if built.sized == size.now {
+    let now = [size.now, size.wide];
+    if built.sized == now {
         return;
     }
-    let Some(Furniture::Pedestal(stand)) = &built.laid else {
+    let Some(env) = all.get(&built.id) else {
         return;
     };
-    let Some(said) = all.get(&built.id).and_then(|e| e.pedestal.as_ref()) else {
-        return;
+    let [size, wide] = now;
+    // The seats, what is under the board, what is in the floor, and how the room is drawn.
+    let (seats, under, laid, drawn) = match (&built.laid, &env.pedestal, &env.seating) {
+        (Some(Furniture::Pedestal(stand)), Some(said), _) => (
+            stand.seats(said, size),
+            Some(stand.pedestal(said, size)),
+            (stand.inlay.as_ref()).and_then(|(piece, _)| stand.inlay(said, piece, size)),
+            stand.room(said, size),
+        ),
+        (Some(Furniture::Table(seats)), _, Some(seating)) => (
+            seating.cushions(*seats, size, wide),
+            None,
+            None,
+            DrawnAt::about(size),
+        ),
+        // A place with nothing but what the board lies on.
+        (None, None, None) => (Vec::new(), None, None, DrawnAt::about(size)),
+        _ => return,
     };
-    let seats = stand.seats(said, size.now);
-    let laid = (stand.inlay.as_ref()).and_then(|(piece, _)| stand.inlay(said, piece, size.now));
     for (what, mut at) in &mut stood {
         let to = match what {
-            Stood::Pedestal => Some(stand.pedestal(said, size.now)),
+            Stood::Pedestal => under,
             Stood::Inlay => laid,
             Stood::Seat(i) => seats.get(*i).copied(),
         };
@@ -1201,14 +1222,15 @@ fn move_out(
             *at = to;
         }
     }
-    room.draw_at(stand.room(said, size.now), size.now);
-    built.sized = size.now;
+    room.draw_at(drawn, size, wide);
+    built.sized = now;
 }
 
 /// A thing of the room, and its light, if it is a lamp.
 type RoomPart = (
     &'static InRoom,
     &'static mut Transform,
+    Has<OfTable>,
     Option<&'static mut LampLight>,
     Option<&'static mut PointLight>,
     Option<&'static mut SpotLight>,
@@ -1221,11 +1243,18 @@ struct RoomParts<'w, 's> {
 }
 
 impl RoomParts<'_, '_> {
-    /// Draws the room so, about a table `size` times as large as it is made. A lamp so much nearer has so
-    /// much less power, that it lights what it did as brightly.
-    fn draw_at(&mut self, room: DrawnAt, size: f32) {
-        for (made, mut at, lamp, point, spot) in &mut self.parts {
-            at.set_if_neq(made.at(room));
+    /// Draws the room so, about a table `size` times as large as it is made, its own table `wide` times wider
+    /// than it is made, and as high. A lamp so much nearer has so much less power, that it lights what it did as
+    /// brightly.
+    fn draw_at(&mut self, room: DrawnAt, size: f32, wide: f32) {
+        for (made, mut at, of_table, lamp, point, spot) in &mut self.parts {
+            let mut drawn = made.at(room);
+            if of_table {
+                let by = Vec3::new(wide, 1.0, wide);
+                drawn.translation *= by;
+                drawn.scale *= by;
+            }
+            at.set_if_neq(drawn);
             let Some(mut lamp) = lamp else {
                 continue;
             };

@@ -60,6 +60,13 @@ node = "Cushion"
 distance = 0.86
 floor = -0.33
 
+# The table they lie round: how far from its middle its top reaches, and how far out a cushion may lie, on the
+# tatami still, as the table is made wider for a board made larger in a headset.
+[seating.table]
+nodes = ["Table"]
+reach = 0.47
+within = 1.9
+
 # Parts that cast no shadow, by material.
 [shadows]
 none = ["water", "treeline", "hills", "lantern_glow", "trickle", "lily", "carp"]

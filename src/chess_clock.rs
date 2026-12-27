@@ -454,7 +454,18 @@ fn sync_clock(
             running: None,
         },
     );
-    commands.entity(clock).insert((Watched, ChildOf(root)));
+    // Turned to the board, its length is along that's side.
+    let half = Vec2::new(DEPTH, LENGTH) / 2.0;
+    let corners = [
+        half,
+        -half,
+        Vec2::new(half.x, -half.y),
+        Vec2::new(-half.x, half.y),
+    ];
+    let takes = crate::table_size::Takes(corners.map(|c| at + c).to_vec());
+    commands
+        .entity(clock)
+        .insert((Watched, takes, ChildOf(root)));
     drawn.clock = Some(clock);
 }
 

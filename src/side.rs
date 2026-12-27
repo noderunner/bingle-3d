@@ -10,7 +10,9 @@ use bevy::picking::Pickable;
 use bevy::prelude::*;
 
 use crate::chat::GameChat;
+use crate::fonts::UiFonts;
 use crate::net::LookBack;
+use crate::vr_panels::InHeadset;
 
 pub struct SidePlugin;
 
@@ -22,9 +24,38 @@ impl Plugin for SidePlugin {
 }
 
 /// The face the column is laid on in place of the window, how large in its own pixels: the slate in a
-/// headset player's left hand (`hand_slate.rs`). None while it stands in the window.
+/// headset player's left hand (`hand_slate.rs`). None while it stands in the window. For a game with no
+/// status board, the chat and the moves cover the whole face there, over the game's panel (`game_panel::PanelOnSlate`).
 #[derive(Resource, Debug, Default, Clone, Copy, PartialEq)]
 pub struct OnFace(pub Option<Vec2>);
+
+/// How much larger the panels made for the window are written on that face, which is held at arm's length.
+const WRITTEN: f32 = 1.6;
+
+/// Whether a game's panels are to be seen: in the window, and in a headset on a face for them.
+pub fn is_seen(headset: Option<&InHeadset>, face: Option<&OnFace>) -> bool {
+    !headset.is_some_and(|h| h.0) || face.is_some_and(|f| f.0.is_some())
+}
+
+/// The fonts a panel made for the window is written with: larger where it is `on_face`.
+pub fn written(fonts: &UiFonts, on_face: bool) -> UiFonts {
+    fonts.larger(if on_face { WRITTEN } else { 1.0 })
+}
+
+/// What the button that closes one says on a face, where it covers the game's panel.
+pub const BACK_TO_GAME: &str = "Back to the game";
+
+/// Has a panel of the column fill the face it is on, or be as tall as it is in the window.
+pub fn fill_face(node: &mut Mut<Node>, on_face: bool, tall: f32) {
+    let (height, grows) = if on_face {
+        (Val::Auto, 1.0)
+    } else {
+        (px(tall), 0.0)
+    };
+    if (node.height, node.flex_grow) != (height, grows) {
+        (node.height, node.flex_grow) = (height, grows);
+    }
+}
 
 /// The column, whose children are the panels, spawned in `Startup`.
 #[derive(Component)]

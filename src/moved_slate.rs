@@ -4,6 +4,8 @@
 //! to; and in the corner under those what the moves have cost so far, by the status board's picture of what that
 //! is (`grasp/told.rs`).
 //!
+//! - **For which games**: only for one whose look has `[action_panel]`, where a move is made of many pieces moved
+//!   for something that is spent. In any other the board shows the one piece moved, and says all there is to say.
 //! - **What there is to say of a kind is on one line, and never on two**: its words are as large as the longest
 //!   has room for ([`Laid`]). Past [`MOST`] lines the first ones make way, and the foot says how many did.
 //! - **Where**: its foot is beyond the far edge and over the slab's top, and it leans back to face the player's
@@ -216,7 +218,7 @@ struct Moved {
     said: Option<Said>,
 }
 
-/// Keeps what the moves have come to, as the server has it.
+/// Keeps what the moves have come to, as the server has it: of a game whose look has an action panel.
 fn tell(
     mut let_go: MessageReader<LetGoOf>,
     watch: Option<Res<WatchStatus>>,
@@ -236,7 +238,8 @@ fn tell(
         Some((table, turn)) if matches!(turn.stage, Stage::Choosing | Stage::Ready) => {
             let game = &table.info.id;
             let look = appearances.as_ref().and_then(|a| a.for_game(game));
-            let moves = told(table, turn, look.and_then(|l| l.action_panel.as_ref()));
+            let panel = look.and_then(|l| l.action_panel.as_ref());
+            let moves = panel.and_then(|panel| told(table, turn, Some(panel)));
             let said = moves.filter(|_| next.by_hand).map(|moves| {
                 let status = look.and_then(|l| l.status.clone()).unwrap_or_default();
                 let reader = appearances.as_ref().map(|appearances| Reader {
@@ -676,5 +679,18 @@ mod tests {
         put_down(&mut app, None);
         run(&mut app, 10);
         assert!(!seen(&app));
+
+        // The same move of a game with no action panel is told by the board alone.
+        for panel in [Some(made::look()), None] {
+            let told = panel.is_some();
+            app.world_mut().resource_mut::<Appearances>().0[0].action_panel = panel;
+            let mut turn = made::turn();
+            made::make(&mut turn, 0);
+            made::answered(&mut turn, 8);
+            app.world_mut().resource_mut::<WatchStatus>().turn = Some(turn);
+            put_down(&mut app, Some("b2"));
+            run(&mut app, 5);
+            assert_eq!(seen(&app), told);
+        }
     }
 }

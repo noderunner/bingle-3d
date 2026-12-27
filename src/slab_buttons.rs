@@ -909,6 +909,10 @@ impl Under<'_, '_> {
         self.size.as_ref().map_or(1.0, |size| size.now)
     }
 
+    fn sunk(&self) -> f32 {
+        self.size.as_ref().map_or(0.0, |size| size.sunk)
+    }
+
     /// The same, or else where a row would lie in the slab's margin on the player's side, however narrow that
     /// is.
     pub fn row_or_margin(&self) -> Option<Ground> {
@@ -921,7 +925,7 @@ impl Under<'_, '_> {
             let size = self.size();
             let deep = (ends - begins).max(0.0) / size;
             Some(Ground {
-                middle: Vec3::new(0.0, BOARD_HEIGHT, ends - deep / 2.0),
+                middle: Vec3::new(0.0, BOARD_HEIGHT - self.sunk(), ends - deep / 2.0),
                 deep,
                 size,
             })
