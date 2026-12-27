@@ -459,7 +459,8 @@ use crate::net::api::SeatDef;
 /// - 95: `[board.areas.globe]` (2026-12-26): a client that reads only 94 would refuse the key.
 /// - 96: `[[tallies.piles]] total` (2026-12-26): a client that reads only 95 would refuse the key.
 /// - 97: a material's `shading = "rift"` (2026-12-26): a client that reads only 96 would refuse it.
-pub const FORMAT: u32 = 97;
+/// - 98: a piece's `gateway` (2026-12-27): a client that reads only 97 would refuse the key.
+pub const FORMAT: u32 = 98;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -2904,7 +2905,7 @@ pub struct StatusHistory {
     pub again: Option<String>,
     pub stop: Option<String>,
     /// (format 71) The button on a row whose move put a piece on the board in a scene of its own
-    /// (a sea, a blizzard, the ice, the dark, a mire, a masque, an abyss, a pyramid), which plays it again; and the one on a row whose words are
+    /// (a sea, a blizzard, the ice, the dark, a mire, a masque, an abyss, a pyramid, a gateway), which plays it again; and the one on a row whose words are
     /// longer than it shows, which shows all of them.
     pub replay: Option<String>,
     pub whole: Option<String>,
@@ -4220,7 +4221,41 @@ impl PyramidSounds {
     }
 }
 
-/// What is wrong with the masque, the abyss or the pyramid a piece awakens in, if its look gives it one.
+/// The gateway a piece comes through as it awakens (`PieceLook::gateway`, `gateway.rs`).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GatewayLook {
+    /// The light of the lock's lines and signs, sRGB as a material's `tint`; the client's own (a gold)
+    /// without.
+    pub light: Option<[f32; 3]>,
+    /// The color of the sky that is seen through it; the client's own (a violet) without.
+    pub sky: Option<[f32; 3]>,
+    #[serde(default)]
+    pub sounds: GatewaySounds,
+}
+
+/// The sounds of a piece coming through a gateway, each a file of the client's: as the lock draws itself
+/// and the key comes down, as that turns, as the gateway opens, and as it bursts. One not given is silent.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GatewaySounds {
+    pub gathers: Option<String>,
+    pub turns: Option<String>,
+    pub opens: Option<String>,
+    pub bursts: Option<String>,
+}
+
+impl GatewaySounds {
+    /// The files it names.
+    pub fn files(&self) -> impl Iterator<Item = &String> {
+        [&self.gathers, &self.turns, &self.opens, &self.bursts]
+            .into_iter()
+            .flatten()
+    }
+}
+
+/// What is wrong with the masque, the abyss, the pyramid or the gateway a piece awakens in, if its look
+/// gives it one.
 fn masque_or_abyss_problems(
     piece: &PieceLook,
     materials: &BTreeMap<String, MaterialSpec>,
@@ -4235,10 +4270,19 @@ fn masque_or_abyss_problems(
         (
             piece.masque.is_some(),
             "a masque",
-            piece.abyss.is_some() || piece.pyramid.is_some(),
+            piece.abyss.is_some() || piece.pyramid.is_some() || piece.gateway.is_some(),
         ),
-        (piece.abyss.is_some(), "an abyss", piece.pyramid.is_some()),
-        (piece.pyramid.is_some(), "a pyramid", false),
+        (
+            piece.abyss.is_some(),
+            "an abyss",
+            piece.pyramid.is_some() || piece.gateway.is_some(),
+        ),
+        (
+            piece.pyramid.is_some(),
+            "a pyramid",
+            piece.gateway.is_some(),
+        ),
+        (piece.gateway.is_some(), "a gateway", false),
     ] {
         if there && piece.rises.is_empty() {
             out.push(format!("{what}, but no action it rises by"));
@@ -4274,6 +4318,16 @@ fn masque_or_abyss_problems(
             "pyramid",
             (look.eye.as_slice(), 1),
             &[("stone", look.stone), ("gaze", look.gaze)],
+            None,
+            look.sounds.files().cloned(),
+            materials,
+        ));
+    }
+    if let Some(look) = &piece.gateway {
+        out.extend(scene_problems(
+            "gateway",
+            (&[], 0),
+            &[("light", look.light), ("sky", look.sky)],
             None,
             look.sounds.files().cloned(),
             materials,
@@ -5371,6 +5425,14 @@ pub struct PieceLook {
     /// `pyramid::WAKES` - `pyramid::RISE_AT` in, and turn its head meanwhile as `pyramid::looks` says. As
     /// with a sea, not for a player whose pieces are still.
     pub pyramid: Option<PyramidLook>,
+    /// (format 98) It comes through a gateway as it awakens (`gateway.rs`), in place of the portal and of the
+    /// others: a lock of rings draws itself on the ground, a key comes down and turns in it, the rings leave
+    /// the ground and whirl, a ball of another sky swells up between them, and its skin bursts, the piece
+    /// within it: `{ light = [r, g, b], sky = [r, g, b], sounds = { gathers = <file>, turns = <file>, opens =
+    /// <file>, bursts = <file> } }`, all of it to be left out. Its `rises` clip begins as it is raised
+    /// (`gateway::RISE` seconds of it): it is to stay folded within the ball until that bursts,
+    /// `gateway::WAKES` - `gateway::RISE_AT` in. As with a sea, not for a player whose pieces are still.
+    pub gateway: Option<GatewayLook>,
     /// (format 82) It breaks up through the ground where it goes and destroys what stands there
     /// (`breach.rs`): where a selection is shown in stages (`stages.rs`) and one moves it to a position
     /// that has something fewer standing there in the next, it goes down into the ground where it was,
@@ -6130,6 +6192,14 @@ impl Appearance {
                 let s = &mut pyramid.sounds;
                 out.extend(
                     [&mut s.gathers, &mut s.rises, &mut s.opens, &mut s.bursts]
+                        .into_iter()
+                        .flatten(),
+                );
+            }
+            if let Some(gateway) = &mut piece.gateway {
+                let s = &mut gateway.sounds;
+                out.extend(
+                    [&mut s.gathers, &mut s.turns, &mut s.opens, &mut s.bursts]
                         .into_iter()
                         .flatten(),
                 );
@@ -9533,6 +9603,41 @@ mod tests {
                 "piece beast: pyramid: its eyes are not on the model",
                 "piece beast: pyramid: gaze is three numbers from 0 to 1",
                 "piece beast: pyramid: no sound sounds/none.ogg",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_piece_may_come_through_a_gateway() {
+        let with = |rest: &str| {
+            Appearance::parse(&format!(
+                "games = [\"g\"]\n[pieces.beast]\nmodel = \"models/chess/rook.glb\"\n{rest}"
+            ))
+            .unwrap()
+        };
+        let mut whole = with(
+            "rises = [\"call\"]\ngateway = { light = [1.0, 0.8, 0.4], sky = [0.4, 0.2, 1.0], \
+             sounds = { gathers = \"sounds/cheer.ogg\", turns = \"sounds/thump.ogg\", \
+             opens = \"sounds/cheer.ogg\", bursts = \"sounds/thump.ogg\" } }",
+        );
+        assert!(whole.problems().is_empty(), "{:?}", whole.problems());
+        let files = whole.files_mut();
+        assert_eq!(files.iter().filter(|f| f.starts_with("sounds/")).count(), 4);
+        // All of it may be left out.
+        let plain = with("rises = [\"call\"]\ngateway = {}");
+        assert!(plain.problems().is_empty(), "{:?}", plain.problems());
+        assert_eq!(
+            with(
+                "pyramid = {}\ngateway = { sky = [2.0, 0.0, 0.0], \
+                 sounds = { turns = \"sounds/none.ogg\" } }"
+            )
+            .problems(),
+            [
+                "piece beast: a pyramid, but no action it rises by",
+                "piece beast: a pyramid, and another scene: it awakens in one of them",
+                "piece beast: a gateway, but no action it rises by",
+                "piece beast: gateway: sky is three numbers from 0 to 1",
+                "piece beast: gateway: no sound sounds/none.ogg",
             ]
         );
     }

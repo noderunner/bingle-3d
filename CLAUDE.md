@@ -1625,6 +1625,16 @@ A game's own rules and its players' words keep their terms.
   cut into the shards they burst into (`blocks`, each corner told its block's and its shard's middle), moved
   in the vertex shader; `motes.wesl` dust, embers, the beam and the light of the eye. The mist is `air.rs`'s.
   Nothing in it flashes (tested).
+- `src/gateway.rs`: a piece that comes through a gateway as it awakens (a piece's `gateway`, format 98),
+  another of `Rising`'s elements. `Hinge::at` says how strong each part of it is at a moment, `ring` and `key`
+  where each ring of the lock and its key are, and `Size::of` how large all of it is in its area; none has
+  Bevy systems in it. Four shaders told of one uniform (`Gateway`): `src/gateway/ground.wesl` the lock's lines
+  and keyhole; `works.wesl` the rings and the key, solid, bent and laid in the vertex shader; `sky.wesl` the
+  ball, **a sphere drawn twice, from within and then from without**, whose sky is found along the line of
+  sight; `globes.wesl` globes, dust and the light about the ball. The mist is `air.rs`'s. The piece is raised
+  within the ball, which hides it until that bursts, so its `rises` clip may do as it likes till then. **A
+  shader's clock goes on as a scene cut short fades**, so it is told of a moment that never came by `comes`.
+  Nothing in it flashes (tested).
 - `src/rite.rs`: a rite a seat performs, shown over the whole map (`[rite]`, the view's `rite`, format 93). **It
   is no element of `Rising`**, since no piece comes of it: a component of its own (`Rite`), a child of the
   board's root, which `sea.rs`'s weather, `map_zoom.rs`, `moment.rs` and `follow.rs` ask beside `Rising`.
