@@ -460,7 +460,8 @@ use crate::net::api::SeatDef;
 /// - 96: `[[tallies.piles]] total` (2026-12-26): a client that reads only 95 would refuse the key.
 /// - 97: a material's `shading = "rift"` (2026-12-26): a client that reads only 96 would refuse it.
 /// - 98: a piece's `gateway` (2026-12-27): a client that reads only 97 would refuse the key.
-pub const FORMAT: u32 = 98;
+/// - 99: a piece's `slumber` (2026-12-27): a client that reads only 98 would refuse the key.
+pub const FORMAT: u32 = 99;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -2905,7 +2906,8 @@ pub struct StatusHistory {
     pub again: Option<String>,
     pub stop: Option<String>,
     /// (format 71) The button on a row whose move put a piece on the board in a scene of its own
-    /// (a sea, a blizzard, the ice, the dark, a mire, a masque, an abyss, a pyramid, a gateway), which plays it again; and the one on a row whose words are
+    /// (a sea, a blizzard, the ice, the dark, a mire, a masque, an abyss, a pyramid, a gateway, a heap it slept
+    /// under), which plays it again; and the one on a row whose words are
     /// longer than it shows, which shows all of them.
     pub replay: Option<String>,
     pub whole: Option<String>,
@@ -4254,8 +4256,56 @@ impl GatewaySounds {
     }
 }
 
-/// What is wrong with the masque, the abyss, the pyramid or the gateway a piece awakens in, if its look
-/// gives it one.
+/// The heap of stone a piece has slept under until it awakens (`PieceLook::slumber`, `slumber.rs`).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SlumberLook {
+    /// Where the piece's eyes are on its model, in its own metres, as it stands there awake: they light as it
+    /// opens them. Two at the most; none, and no light is seen in them.
+    #[serde(default)]
+    pub eyes: Vec<[f32; 3]>,
+    /// Where its mouth is, wide open, the same: all there is about it is drawn in there as it yawns, and
+    /// blown out again. Half way up its front without.
+    pub mouth: Option<[f32; 3]>,
+    /// The light in the cracks of the stone, sRGB as a material's `tint`; the client's own (an ember's)
+    /// without.
+    pub light: Option<[f32; 3]>,
+    /// The light of its eyes, and of those of what wells up round it; the client's own (a yellow) without.
+    pub gaze: Option<[f32; 3]>,
+    #[serde(default)]
+    pub sounds: SlumberSounds,
+}
+
+impl SlumberLook {
+    /// Its eyes, and its mouth after them.
+    fn features(&self) -> impl Iterator<Item = &[f32; 3]> {
+        self.eyes.iter().chain(&self.mouth)
+    }
+}
+
+/// The sounds of a piece awakening from under a heap of stone, each a file of the client's: as the stones
+/// come up and the heap breathes, as that opens, as the piece draws its breath, and as it lets that go. One
+/// not given is silent.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SlumberSounds {
+    pub gathers: Option<String>,
+    pub opens: Option<String>,
+    pub yawns: Option<String>,
+    pub wakes: Option<String>,
+}
+
+impl SlumberSounds {
+    /// The files it names.
+    pub fn files(&self) -> impl Iterator<Item = &String> {
+        [&self.gathers, &self.opens, &self.yawns, &self.wakes]
+            .into_iter()
+            .flatten()
+    }
+}
+
+/// What is wrong with the masque, the abyss, the pyramid, the gateway or the heap of stone a piece awakens
+/// in, if its look gives it one.
 fn masque_or_abyss_problems(
     piece: &PieceLook,
     materials: &BTreeMap<String, MaterialSpec>,
@@ -4266,24 +4316,15 @@ fn masque_or_abyss_problems(
         || piece.icebound.is_some()
         || piece.umbra.is_some()
         || piece.mire.is_some();
-    for (there, what, more) in [
-        (
-            piece.masque.is_some(),
-            "a masque",
-            piece.abyss.is_some() || piece.pyramid.is_some() || piece.gateway.is_some(),
-        ),
-        (
-            piece.abyss.is_some(),
-            "an abyss",
-            piece.pyramid.is_some() || piece.gateway.is_some(),
-        ),
-        (
-            piece.pyramid.is_some(),
-            "a pyramid",
-            piece.gateway.is_some(),
-        ),
-        (piece.gateway.is_some(), "a gateway", false),
-    ] {
+    let scenes = [
+        (piece.masque.is_some(), "a masque"),
+        (piece.abyss.is_some(), "an abyss"),
+        (piece.pyramid.is_some(), "a pyramid"),
+        (piece.gateway.is_some(), "a gateway"),
+        (piece.slumber.is_some(), "a slumber"),
+    ];
+    for (i, (there, what)) in scenes.into_iter().enumerate() {
+        let more = scenes[i + 1..].iter().any(|(there, _)| *there);
         if there && piece.rises.is_empty() {
             out.push(format!("{what}, but no action it rises by"));
         }
@@ -4332,6 +4373,20 @@ fn masque_or_abyss_problems(
             look.sounds.files().cloned(),
             materials,
         ));
+    }
+    if let Some(look) = &piece.slumber {
+        out.extend(scene_problems(
+            "slumber",
+            (&look.eyes, crate::slumber::EYES),
+            &[("light", look.light), ("gaze", look.gaze)],
+            None,
+            look.sounds.files().cloned(),
+            materials,
+        ));
+        let mouth = look.mouth.iter().flatten();
+        if mouth.into_iter().any(|v| !v.is_finite() || v.abs() > 0.5) {
+            out.push("slumber: its mouth is not on the model".to_string());
+        }
     }
     out
 }
@@ -5434,6 +5489,18 @@ pub struct PieceLook {
     /// (`gateway::RISE` seconds of it): it is to stay folded within the ball until that bursts,
     /// `gateway::WAKES` - `gateway::RISE_AT` in. As with a sea, not for a player whose pieces are still.
     pub gateway: Option<GatewayLook>,
+    /// (format 99) It has slept under a heap of stone until it awakens (`slumber.rs`), in place of the portal
+    /// and of the others: columns of black rock come up out of the ground and heap themselves up, the heap
+    /// breathes, something wells up out of the cracks round it and opens its eyes, the heap opens and the
+    /// piece is carried up on it asleep, yawns the light out of the air and breathes it out again: `{ eyes =
+    /// [[x, y, z], ...], mouth = [x, y, z], light = [r, g, b], gaze = [r, g, b], sounds = { gathers = <file>,
+    /// opens = <file>, yawns = <file>, wakes = <file> } }`, all of it to be left out. Its `rises` clip begins
+    /// as it is raised (`slumber::RISE` seconds of it): it is to stand `slumber::LIFT` of its height higher
+    /// from its first moment, on the columns, and be let down again over `slumber::DOWN` seconds from
+    /// `slumber::CLOSES` - `slumber::RISE_AT` in; to be asleep, start to draw breath at `slumber::YAWNS` and
+    /// let it go, its eyes opening, at `slumber::WAKES`, both less `slumber::RISE_AT`. As with a sea, not for
+    /// a player whose pieces are still.
+    pub slumber: Option<SlumberLook>,
     /// (format 82) It breaks up through the ground where it goes and destroys what stands there
     /// (`breach.rs`): where a selection is shown in stages (`stages.rs`) and one moves it to a position
     /// that has something fewer standing there in the next, it goes down into the ground where it was,
@@ -5484,7 +5551,8 @@ impl PieceLook {
 
     /// Where its eyes are on its model, in its own metres, for the scene it awakens in: a
     /// blizzard they burn in, the dark whose great eye sinks into one, a masque, an abyss or a pyramid they
-    /// light in; and its maw, for a mire it bellows out of.
+    /// light in; its maw, for a mire it bellows out of; and its eyes and then its mouth, for a heap it slept
+    /// under.
     pub fn eyes(&self) -> Vec<Vec3> {
         let snow = self.blizzard.iter().flat_map(|b| b.eyes.iter());
         let dark = self.umbra.iter().flat_map(|u| u.eye.iter());
@@ -5492,11 +5560,13 @@ impl PieceLook {
         let masque = self.masque.iter().flat_map(|m| m.eyes.iter());
         let abyss = self.abyss.iter().flat_map(|a| a.eyes.iter());
         let pyramid = self.pyramid.iter().flat_map(|p| p.eye.iter());
+        let slumber = self.slumber.iter().flat_map(SlumberLook::features);
         snow.chain(dark)
             .chain(mire)
             .chain(masque)
             .chain(abyss)
             .chain(pyramid)
+            .chain(slumber)
             .map(|e| Vec3::from_array(*e))
             .collect()
     }
@@ -6201,6 +6271,14 @@ impl Appearance {
                 let s = &mut gateway.sounds;
                 out.extend(
                     [&mut s.gathers, &mut s.turns, &mut s.opens, &mut s.bursts]
+                        .into_iter()
+                        .flatten(),
+                );
+            }
+            if let Some(slumber) = &mut piece.slumber {
+                let s = &mut slumber.sounds;
+                out.extend(
+                    [&mut s.gathers, &mut s.opens, &mut s.yawns, &mut s.wakes]
                         .into_iter()
                         .flatten(),
                 );
@@ -9639,6 +9717,46 @@ mod tests {
                 "piece beast: a gateway, but no action it rises by",
                 "piece beast: gateway: sky is three numbers from 0 to 1",
                 "piece beast: gateway: no sound sounds/none.ogg",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_piece_may_have_slept_under_a_heap_of_stone() {
+        let with = |rest: &str| {
+            Appearance::parse(&format!(
+                "games = [\"g\"]\n[pieces.beast]\nmodel = \"models/chess/rook.glb\"\n{rest}"
+            ))
+            .unwrap()
+        };
+        let mut whole = with(
+            "rises = [\"call\"]\nslumber = { eyes = [[0.01, 0.05, 0.02], [-0.01, 0.05, 0.02]], \
+             mouth = [0.0, 0.04, 0.02], light = [1.0, 0.5, 0.1], gaze = [1.0, 0.8, 0.2], \
+             sounds = { gathers = \"sounds/cheer.ogg\", opens = \"sounds/thump.ogg\", \
+             yawns = \"sounds/cheer.ogg\", wakes = \"sounds/thump.ogg\" } }",
+        );
+        assert!(whole.problems().is_empty(), "{:?}", whole.problems());
+        let files = whole.files_mut();
+        assert_eq!(files.iter().filter(|f| f.starts_with("sounds/")).count(), 4);
+        // The mouth comes after the eyes.
+        let eyes = whole.pieces["beast"].eyes();
+        assert_eq!((eyes.len(), eyes[2]), (3, Vec3::new(0.0, 0.04, 0.02)));
+        // All of it may be left out.
+        let plain = with("rises = [\"call\"]\nslumber = {}");
+        assert!(plain.problems().is_empty(), "{:?}", plain.problems());
+        assert_eq!(
+            with(
+                "gateway = {}\nslumber = { gaze = [2.0, 0.0, 0.0], mouth = [0.0, 3.0, 0.0], \
+                 sounds = { yawns = \"sounds/none.ogg\" } }"
+            )
+            .problems(),
+            [
+                "piece beast: a gateway, but no action it rises by",
+                "piece beast: a gateway, and another scene: it awakens in one of them",
+                "piece beast: a slumber, but no action it rises by",
+                "piece beast: slumber: gaze is three numbers from 0 to 1",
+                "piece beast: slumber: no sound sounds/none.ogg",
+                "piece beast: slumber: its mouth is not on the model",
             ]
         );
     }

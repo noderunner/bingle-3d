@@ -161,6 +161,7 @@ mod slab;
 mod slab_buttons;
 mod slab_tooltip;
 mod slates;
+mod slumber;
 mod sounds;
 mod space;
 mod spread;
@@ -532,6 +533,7 @@ fn main() -> AppExit {
                         abyss::AbyssPlugin,
                         pyramid::PyramidPlugin,
                         gateway::GatewayPlugin,
+                        slumber::SlumberPlugin,
                     ),
                     (breach::BreachPlugin, breach::BreachSystems),
                     (daze::DazePlugin, verdict::VerdictPlugin, rite::RitePlugin),

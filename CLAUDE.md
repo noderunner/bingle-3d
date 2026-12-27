@@ -1635,6 +1635,17 @@ A game's own rules and its players' words keep their terms.
   within the ball, which hides it until that bursts, so its `rises` clip may do as it likes till then. **A
   shader's clock goes on as a scene cut short fades**, so it is told of a moment that never came by `comes`.
   Nothing in it flashes (tested).
+- `src/slumber.rs`: a piece that is found asleep under a heap of rock and yawns as it awakens (a piece's
+  `slumber`, format 99), another of `Rising`'s elements. `Sleep::at` says how strong each part of it is at a
+  moment, `Ooze::at` what each of those that well up round it does, `spots` where they stand and `columns` the
+  ground broken up; none has Bevy systems in it. Three shaders told of one uniform (`Slumber`):
+  `src/slumber/stones.wesl` the columns, one mesh of them cut out of the area's outline, each moved in the
+  vertex shader and lit as anything on the table is, and the light under them; `ooze.wesl` what wells up;
+  `motes.wesl` sparks, steam, what is drawn in to its mouth, its breath and the light of its eyes. The haze is
+  `air.rs`'s. **A column has no hollow in it** (`hollowless`), or its top is drawn over what is not the area. The
+  piece sits on a seat of the columns, `LIFT` over the board, and **its `rises` clip stands it so high and lets
+  it down again** as they go (`DOWN`). It asks for more than a storm's dark as it yawns (`scene::Weather`).
+  Nothing in it flashes (tested).
 - `src/rite.rs`: a rite a seat performs, shown over the whole map (`[rite]`, the view's `rite`, format 93). **It
   is no element of `Rising`**, since no piece comes of it: a component of its own (`Rite`), a child of the
   board's root, which `sea.rs`'s weather, `map_zoom.rs`, `moment.rs` and `follow.rs` ask beside `Rising`.

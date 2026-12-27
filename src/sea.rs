@@ -1,7 +1,7 @@
 //! A piece that rises out of a sea, under a storm (or awakens in a blizzard, out of the ice, out of
-//! the dark, out of a mire, in a masque, out of an abyss, within a pyramid or through a gateway, which
-//! `blizzard.rs`, `icebound.rs`, `umbra.rs`, `mire.rs`, `masque.rs`, `abyss.rs`, `pyramid.rs` and
-//! `gateway.rs` draw and this module tells the time of:
+//! the dark, out of a mire, in a masque, out of an abyss, within a pyramid, through a gateway or from under
+//! a heap of stone, which `blizzard.rs`, `icebound.rs`, `umbra.rs`, `mire.rs`, `masque.rs`, `abyss.rs`,
+//! `pyramid.rs`, `gateway.rs` and `slumber.rs` draw and this module tells the time of:
 //! [`Element`]), for a piece whose look says `sea` (format 58),
 //! in place of the portal the others its look says it `rises` by come out of (`portal.rs`):
 //! a storm gathers over the area it is called up in, the room darkens and rain falls there; the area
@@ -57,7 +57,7 @@ use bevy::shader::ShaderRef;
 use crate::air::{AirMaterial, Airs};
 use crate::appearance::{
     AbyssLook, BlizzardLook, BreachLook, GatewayLook, IceboundLook, MasqueLook, MireLook,
-    PyramidLook, SeaLook, UmbraLook,
+    PyramidLook, SeaLook, SlumberLook, UmbraLook,
 };
 use crate::awakening::{Awakening, Staged};
 use crate::board::BoardFloor;
@@ -71,7 +71,7 @@ use crate::plot::{Plot, Plots};
 use crate::rite::Rite;
 use crate::scene::Weather;
 use crate::sounds::{Hush, Own};
-use crate::{abyss, blizzard, breach, gateway, icebound, masque, mire, pyramid, umbra};
+use crate::{abyss, blizzard, breach, gateway, icebound, masque, mire, pyramid, slumber, umbra};
 
 /// Where the shaders are loaded from: compiled in, as every file the scene uses is.
 const SEA_SHADER: &str = "shaders/sea.wesl";
@@ -256,8 +256,10 @@ fn strikes(secs: f32) -> Option<(usize, f32)> {
 
 /// What a piece awakens in, as its look says: a sea under a storm (this module's), a blizzard
 /// (`blizzard.rs`), a glacier it breaks out of (`icebound.rs`), the dark (`umbra.rs`), a mire
-/// (`mire.rs`), a masque (`masque.rs`), an abyss (`abyss.rs`), a pyramid of light (`pyramid.rs`) or a
-/// gateway (`gateway.rs`); or, of a piece that was there before, the ground it breaks up through where it goes (`breach.rs`), which `Element::of` gives none.
+/// (`mire.rs`), a masque (`masque.rs`), an abyss (`abyss.rs`), a pyramid of light (`pyramid.rs`), a
+/// gateway (`gateway.rs`) or the heap of stone it slept under (`slumber.rs`); or, of a piece that was
+/// there before, the ground it breaks up through where it goes (`breach.rs`), which `Element::of`
+/// gives none.
 #[derive(Debug, Clone)]
 pub enum Element {
     Sea(SeaLook),
@@ -269,6 +271,7 @@ pub enum Element {
     Abyss(AbyssLook),
     Pyramid(PyramidLook),
     Gateway(GatewayLook),
+    Slumber(SlumberLook),
     Breach(BreachLook, breach::Act),
 }
 
@@ -285,6 +288,7 @@ impl Element {
             Element::Abyss(_) => (abyss::RISE_AT, abyss::RISE),
             Element::Pyramid(_) => (pyramid::RISE_AT, pyramid::RISE),
             Element::Gateway(_) => (gateway::RISE_AT, gateway::RISE),
+            Element::Slumber(_) => (slumber::RISE_AT, slumber::RISE),
             Element::Breach(_, act) => (act.times().bursts, act.times().raise),
         }
     }
@@ -302,6 +306,7 @@ impl Element {
             Element::Abyss(_) => (abyss::CLOSES, abyss::HOLDS, abyss::LENGTH),
             Element::Pyramid(_) => (pyramid::CLOSES, pyramid::HOLDS, pyramid::LENGTH),
             Element::Gateway(_) => (gateway::CLOSES, gateway::HOLDS, gateway::LENGTH),
+            Element::Slumber(_) => (slumber::CLOSES, slumber::HOLDS, slumber::LENGTH),
             Element::Breach(_, act) => {
                 let when = act.times();
                 (when.mends, when.holds, when.length)
@@ -322,6 +327,7 @@ impl Element {
             Element::Abyss(_) => abyss::PLAYS,
             Element::Pyramid(_) => pyramid::PLAYS,
             Element::Gateway(_) => gateway::PLAYS,
+            Element::Slumber(_) => slumber::PLAYS,
             Element::Breach(_, act) => act.times().plays,
         };
         (plays, self.passes().2)
@@ -406,6 +412,15 @@ impl Element {
                     (gateway::WAKES, s.bursts.as_ref()),
                 ]
             }
+            Element::Slumber(look) => {
+                let s = &look.sounds;
+                vec![
+                    (0.0, s.gathers.as_ref()),
+                    (slumber::OPENS, s.opens.as_ref()),
+                    (slumber::YAWNS, s.yawns.as_ref()),
+                    (slumber::WAKES, s.wakes.as_ref()),
+                ]
+            }
             Element::Breach(look, act) => {
                 let (s, when) = (&look.sounds, act.times());
                 match act {
@@ -441,7 +456,8 @@ pub struct Rising {
     pub tall: f32,
     pub element: Element,
     /// Where its eyes are, from its foot, for a blizzard that shows them first, and the dark's great
-    /// eye that sinks into one, for a masque and for an abyss; or its maw, for a mire.
+    /// eye that sinks into one, for a masque and for an abyss; or its maw, for a mire; or its eyes and
+    /// then its mouth, for a heap it slept under.
     pub eyes: Vec<Vec3>,
     /// The moves played when it began: another cuts it short.
     pub seq: u64,
@@ -468,6 +484,7 @@ impl Element {
             .or_else(|| look.abyss.clone().map(Element::Abyss))
             .or_else(|| look.pyramid.clone().map(Element::Pyramid))
             .or_else(|| look.gateway.clone().map(Element::Gateway))
+            .or_else(|| look.slumber.clone().map(Element::Slumber))
     }
 }
 
@@ -563,6 +580,8 @@ impl Rising {
             Element::Pyramid(_) => (0.80, 3.3, 5.0, 0.06, 0.24),
             // And looking down on the lock enough to see its rings turn.
             Element::Gateway(_) => (0.62, 3.4, 5.0, 0.06, 0.34),
+            // From near enough to look it in the mouth, over the stones before it.
+            Element::Slumber(_) => (0.50, 3.2, 4.6, 0.06, 0.32),
             // From farther off for small ones, of which several may come at once.
             Element::Breach(_, breach::Act::Springs) => (0.55, 5.6, 9.5, 0.10, 0.42),
             Element::Breach(..) => (0.52, 2.9, 5.2, 0.06, 0.40),
@@ -1361,6 +1380,8 @@ fn pass(
             Element::Abyss(_) => Some(0.65 * abyss::Fall::at(rising.secs, rising.cut).dark),
             Element::Pyramid(_) => Some(0.9 * pyramid::Vigil::at(rising.secs, rising.cut).dark),
             Element::Gateway(_) => Some(0.9 * gateway::Hinge::at(rising.secs, rising.cut).dark),
+            // Darker than any storm, at the most: it draws in the light itself.
+            Element::Slumber(_) => Some(1.4 * slumber::Sleep::at(rising.secs, rising.cut).dark),
             Element::Breach(..) => Some(0.0),
         };
         if let Some(dark) = dark {
