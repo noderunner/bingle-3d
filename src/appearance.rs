@@ -25,7 +25,8 @@
 //! - `materials.<name>`: those materials (`look::MaterialSpec`); one may be drawn flat, as a
 //!   cel is inked (`shading = "toon"`, with `bands` of light and how much of the sun the darkest
 //!   has, its `shade`: `toon.rs`), or be exactly its color whatever the light
-//!   (`shading = "unlit"`);
+//!   (`shading = "unlit"`), or be a flame, an engine at work or a rift (`flame.rs`, `engine.rs`,
+//!   `rift.rs`);
 //! - `board.on`: `points` for a game played where the board's lines cross, as Go is, rather
 //!   than in its spaces (the default, `cells`); `table` for one played on the table itself, with
 //!   no board, its positions unseen until lit. The web page's `style: points` and `style: free`
@@ -457,7 +458,8 @@ use crate::net::api::SeatDef;
 ///   (`pen`, `at`, `floor`, `room`) is no longer laid.
 /// - 95: `[board.areas.globe]` (2026-12-26): a client that reads only 94 would refuse the key.
 /// - 96: `[[tallies.piles]] total` (2026-12-26): a client that reads only 95 would refuse the key.
-pub const FORMAT: u32 = 96;
+/// - 97: a material's `shading = "rift"` (2026-12-26): a client that reads only 96 would refuse it.
+pub const FORMAT: u32 = 97;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -7812,6 +7814,10 @@ mod tests {
         let unlit = look("shading = \"unlit\"").unwrap();
         assert!(unlit.problems().is_empty());
         assert_eq!(unlit.materials["paint"].toon(), None);
+        // A rift is light of its own, so no line is drawn round it.
+        let rift = look("shading = \"rift\"\nglow = [0.2, 1.0, 0.3]").unwrap();
+        assert!(rift.problems().is_empty(), "{:?}", rift.problems());
+        assert!(rift.materials["paint"].torn() && rift.materials["paint"].alight());
         // A way light falls that the client does not have is no look it reads.
         assert!(look("shading = \"pencil\"").is_err());
         for (keys, says) in [

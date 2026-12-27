@@ -1123,7 +1123,7 @@ A game's own rules and its players' words keep their terms.
   when it changes.
   `src/look.rs`: generic defaults for how things look (a seat's paint in the standard look, the woods, the stone),
   and `MaterialSpec`, a material as data (its `wood` may be `board`, the board's, or `contrast`,
-  one that stands out against it: an inlay; `metallic` makes it a metal; `shading` draws it toon, unlit, as a flame, or as an engine at work, `toon.rs`, `flame.rs` and `engine.rs`; `waves` has its water swell, shine and break on its shores, `waves.rs`; `space` makes it a window on outer space, `space.rs`); a wooden mesh needs texture coordinates in metres
+  one that stands out against it: an inlay; `metallic` makes it a metal; `shading` draws it toon, unlit, as a flame, as an engine at work, or as a rift, `toon.rs`, `flame.rs`, `engine.rs` and `rift.rs`; `waves` has its water swell, shine and break on its shores, `waves.rs`; `space` makes it a window on outer space, `space.rs`); a wooden mesh needs texture coordinates in metres
   (`world_uvs`). Do not read `shape`, `style` or other fields ADR 0124 moves to `web.yaml`: they
   are leaving the API. Each seat's `connect` goals are found along their regions' outer sides
   (`goal_strips`): the rim there is stained, and the cells shaded, in its color; a goal every
@@ -1485,6 +1485,12 @@ A game's own rules and its players' words keep their terms.
   each corner is of (`src/engine/engine.wesl`). It writes the depth buffer though it is seen through, so the
   mesh lists its triangles from the inside out. **`globe` and the shader's `globe_light` are the same sums**,
   for the lamp beside it. No line is drawn round it, nor round a flame (`MaterialSpec::alight`).
+- `src/rift.rs`: a hole torn in the air, as a material (`shading = "rift"`, format 97): clouds winding down a
+  throat, stars and a far light, each point drawn along its own line of sight (`src/rift/rift.wesl`), so that
+  it is deep from every side and in a headset. **It asks more of a mesh than others do**: where on the rift
+  each corner is (first texture coordinates), how far in from its edge (second), and tangents. It is opaque,
+  casts no shadow, and no line is drawn round it (`MaterialSpec::alight`), nor round any part that is light in
+  every seat's look (`PartKit::alight`).
 - `src/other_layout.rs`: another arrangement of a picture board's areas (`[board.other]`, format 89: a label,
   and all that `[board.areas]` says over again, with a picture of its own; plan, decision 45). *Game Options*
   has a row of that label while the game watched has one, off until asked for, and `config.toml` keeps the

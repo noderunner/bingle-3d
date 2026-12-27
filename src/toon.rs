@@ -17,8 +17,9 @@
 //! "flame"`, `flame.rs`) is registered by the same `Toons::add`, has a twin of its own kind
 //! (a `FlameMaterial`), and is pointed at by the same system; and so is one whose water moves
 //! near its shore (`waves`, `waves.rs`: a `WavesMaterial`), one that is a window on outer
-//! space (`space`, `space.rs`: a `SpaceMaterial`), and one that is an engine at work (`shading =
-//! "engine"`, `engine.rs`: an `EngineMaterial`).
+//! space (`space`, `space.rs`: a `SpaceMaterial`), one that is an engine at work (`shading =
+//! "engine"`, `engine.rs`: an `EngineMaterial`), and one that is a hole torn in the air (`shading =
+//! "rift"`, `rift.rs`: a `RiftMaterial`).
 
 use std::collections::HashMap;
 
@@ -38,6 +39,7 @@ use bevy::shader::ShaderRef;
 use crate::engine::EngineMaterial;
 use crate::flame::FlameMaterial;
 use crate::look::MaterialSpec;
+use crate::rift::RiftMaterial;
 use crate::space::{Space, SpaceMaterial};
 use crate::waves::{Waves, WavesMaterial};
 
@@ -129,6 +131,7 @@ impl Plugin for ToonSystems {
             .init_asset::<ToonMaterial>()
             .init_asset::<FlameMaterial>()
             .init_asset::<EngineMaterial>()
+            .init_asset::<RiftMaterial>()
             .init_asset::<WavesMaterial>()
             .init_asset::<SpaceMaterial>()
             .add_systems(PostUpdate, make_toons.after(AssetEventSystems));
@@ -147,14 +150,15 @@ struct Twin {
     made: Option<UntypedHandle>,
 }
 
-/// How a registered material is drawn: toon, in its bands, as a flame, as an engine, with water that moves
-/// where its field says, or as a window on outer space.
+/// How a registered material is drawn: toon, in its bands, as a flame, as an engine, as a rift, with water
+/// that moves where its field says, or as a window on outer space.
 #[derive(Debug, Clone, PartialEq)]
 enum Kind {
     Toon(Toon),
     /// Inked as a piece's is, or (`true`) burning as a place's fire does: light, seen through.
     Flame(bool),
     Engine,
+    Rift,
     Waves(Handle<Image>),
     Space(Box<Space>),
 }
@@ -202,6 +206,7 @@ impl Toons {
             Some(toon) => Kind::Toon(toon),
             None if spec.burns() => Kind::Flame(false),
             None if spec.runs() => Kind::Engine,
+            None if spec.torn() => Kind::Rift,
             None => match (&spec.space, &spec.waves) {
                 (Some(space), _) => Kind::Space(Box::new(Space::of(space))),
                 (None, Some(file)) => Kind::Waves(crate::textures::load(server, file)),
@@ -237,6 +242,12 @@ impl Toons {
             .is_some_and(|twin| matches!(twin.kind, Kind::Engine))
     }
 
+    /// The rift a material is drawn as, once it has been made.
+    #[cfg(test)]
+    pub fn rift(&self, of: AssetId<StandardMaterial>) -> Option<Handle<RiftMaterial>> {
+        self.of.get(&of)?.made.clone()?.try_typed().ok()
+    }
+
     /// The twin with moving water a material is drawn in, once it has been made.
     #[cfg(test)]
     pub fn waves(&self, of: AssetId<StandardMaterial>) -> Option<Handle<WavesMaterial>> {
@@ -263,6 +274,13 @@ impl Toons {
     }
 }
 
+/// The materials of what is light itself: a flame's, an engine's, a rift's.
+type Lights<'w> = (
+    ResMut<'w, Assets<FlameMaterial>>,
+    ResMut<'w, Assets<EngineMaterial>>,
+    ResMut<'w, Assets<RiftMaterial>>,
+);
+
 /// Makes the twin of each material newly registered, makes each again when its standard one has
 /// changed, and lets each go with its standard one.
 fn make_toons(
@@ -270,10 +288,7 @@ fn make_toons(
     mut events: MessageReader<AssetEvent<StandardMaterial>>,
     materials: Res<Assets<StandardMaterial>>,
     mut twins: ResMut<Assets<ToonMaterial>>,
-    (mut flames, mut engines): (
-        ResMut<Assets<FlameMaterial>>,
-        ResMut<Assets<EngineMaterial>>,
-    ),
+    (mut flames, mut engines, mut rifts): Lights,
     mut waters: ResMut<Assets<WavesMaterial>>,
     mut spaces: ResMut<Assets<SpaceMaterial>>,
 ) {
@@ -348,6 +363,20 @@ fn make_toons(
                     }
                     None => {
                         twin.made = Some(engines.add(engine).untyped());
+                        toons.set_changed();
+                    }
+                }
+            }
+            (Kind::Rift, made) => {
+                let rift = RiftMaterial::of(base);
+                match made {
+                    Some(handle) => {
+                        if let Some(mut m) = rifts.get_mut(handle.id().typed::<RiftMaterial>()) {
+                            *m = rift;
+                        }
+                    }
+                    None => {
+                        twin.made = Some(rifts.add(rift).untyped());
                         toons.set_changed();
                     }
                 }
@@ -626,6 +655,36 @@ mod tests {
         let twin = toons.space(sky.id()).expect("a twin with the sky in it");
         let windows = app.world().resource::<Assets<SpaceMaterial>>();
         assert_eq!(windows.get(&twin).unwrap().extension, Space::of(&look));
+    }
+
+    #[test]
+    fn a_rift_has_a_twin_of_its_own_light_which_follows_it() {
+        let mut app = app();
+        let torn = add(
+            &mut app,
+            &MaterialSpec {
+                tint: Some([0.02, 0.0, 0.1]),
+                glow: Some([0.2, 1.0, 0.3]),
+                shading: Some(Shading::Rift),
+                ..default()
+            },
+        );
+        app.update();
+        let hot = |app: &App| {
+            let world = app.world();
+            let twin = world.resource::<Toons>().rift(torn.id()).expect("a rift");
+            let rifts = world.resource::<Assets<RiftMaterial>>();
+            (twin.clone(), rifts.get(&twin).unwrap().rift.hot)
+        };
+        let (twin, light) = hot(&app);
+        assert_eq!(light, Vec4::new(0.2, 1.0, 0.3, 1.0));
+        app.world_mut()
+            .resource_mut::<Assets<StandardMaterial>>()
+            .get_mut(&torn)
+            .unwrap()
+            .emissive = LinearRgba::rgb(1.0, 0.1, 0.0);
+        app.update();
+        assert_eq!(hot(&app), (twin, Vec4::new(1.0, 0.1, 0.0, 1.0)));
     }
 
     #[test]

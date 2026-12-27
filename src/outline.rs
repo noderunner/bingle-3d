@@ -184,6 +184,12 @@ impl Outlines {
         }
     }
 
+    /// Whether what draws this mesh has a line round it.
+    #[cfg(test)]
+    pub fn lines(&self, mesh: &Handle<Mesh>) -> bool {
+        self.of.contains_key(&mesh.id())
+    }
+
     /// The shell of this mesh, or that it has none (`shell_of`), made where it is not yet; nothing while the mesh
     /// is not loaded.
     fn shell_for(

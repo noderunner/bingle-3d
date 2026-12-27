@@ -1227,7 +1227,7 @@ struct PartKit {
     mesh: Handle<Mesh>,
     own: Option<PartMaterial>,
     seats: HashMap<String, PartMaterial>,
-    /// Its own material is a flame (`flame.rs`): it moves, so no line is drawn round it.
+    /// It is light whoever's piece it is (`MaterialSpec::alight`): no line is drawn round it.
     alight: bool,
 }
 
@@ -2713,8 +2713,6 @@ impl Tools<'_> {
                 .get(part)
                 .and_then(|name| self.look?.materials.get(name))
                 .cloned();
-            let alight = own.as_ref().is_some_and(MaterialSpec::alight);
-            let own = own.map(|spec| self.part_material(&spec));
             let theirs: Vec<(String, MaterialSpec)> = self
                 .look
                 .into_iter()
@@ -2724,6 +2722,11 @@ impl Tools<'_> {
                     Some((word.clone(), spec.clone()))
                 })
                 .collect();
+            let alight = match &own {
+                Some(spec) => spec.alight(),
+                None => !theirs.is_empty() && theirs.iter().all(|(_, spec)| spec.alight()),
+            };
+            let own = own.map(|spec| self.part_material(&spec));
             out.push(PartKit {
                 mesh: self.server.load(
                     GltfAssetLabel::Primitive {
@@ -24409,6 +24412,60 @@ metallic = 1.0
             assert_eq!(gilt.metallic, 1.0);
             assert_eq!(gilt.base_color.alpha(), 1.0);
             assert_eq!(black_part, black.3, "nothing said: as the piece itself");
+        }
+
+        /// A part which is light in every seat's look has no line round it, whichever seat's; one which
+        /// is a thing in any of them has its line, as the piece itself has.
+        #[test]
+        fn a_part_that_is_light_in_every_seats_look_has_no_line_round_it() {
+            for (other, lined) in [("rift", false), ("lacquer", true)] {
+                let mut app = app();
+                let look = Appearance::parse(&format!(
+                    r#"
+games = ["t-table"]
+
+[pieces.die]
+model = "models/die.glb"
+stands = "fitted"
+outline = {{ width = 0.0003, color = [0.0, 0.0, 0.0] }}
+
+[seats.white]
+parts = {{ pips = "gilt" }}
+
+[seats.black]
+parts = {{ pips = "jet" }}
+
+[materials.gilt]
+tint = [0.1, 0.05, 0.2]
+glow = [1.0, 0.8, 0.4]
+shading = "rift"
+
+[materials.jet]
+tint = [0.05, 0.05, 0.06]
+{}
+"#,
+                    if other == "rift" {
+                        "shading = \"rift\""
+                    } else {
+                        "clearcoat = 1.0"
+                    },
+                ))
+                .unwrap();
+                assert!(look.problems().is_empty(), "{:?}", look.problems());
+                app.insert_resource(Appearances(vec![look]));
+                app.world_mut().resource_mut::<WatchStatus>().table = Some(grid_table(
+                    "t-table",
+                    &[("a1", &[("die", "white")]), ("c3", &[("die", "black")])],
+                ));
+                app.update();
+                app.update();
+                let mut kits = app.world_mut().query::<&Kit>();
+                let kit = kits.single(app.world()).unwrap();
+                let die = kit.piece("die");
+                let outlines = app.world().resource::<Outlines>();
+                assert!(outlines.lines(&die.mesh), "{other}: the piece itself");
+                assert_eq!(outlines.lines(&die.parts[0].mesh), lined, "{other}");
+            }
         }
 
         #[test]
