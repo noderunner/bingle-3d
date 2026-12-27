@@ -4243,6 +4243,24 @@ Asked for by the maintainer, for one piece of the private overlay's.
 - **On the ground all of it is cut off at the area's outline**, the lock's rings too, which in a narrow area are
   larger than there is room for; in the air they go past it only over what stands beside it.
 
+### A piece is found asleep under a heap of rock (2026-12-27)
+
+Asked for by the maintainer, for one piece of the private overlay's.
+
+- **A piece may have slept under the ground** (`[pieces.<id>] slumber`, look format 99, `slumber.rs`; `eyes` and
+  `mouth` say where those are, `light` and `gaze` are its two paints, and it has four sounds). **What is seen,
+  in thirteen seconds**: the ground breaks into columns of black rock, from its middle out, that heap
+  themselves up over a light far down between them; the heap breathes, twice, its cracks brighter as it fills
+  and steaming as it sinks; black things well up round it, stand and open their eyes; it opens, and the piece
+  is carried up asleep on a seat of the same columns; it yawns, and the sparks, the steam, those that stand
+  round it and at last the light of the room are drawn in to its mouth; it lets that go, the stones leap as
+  the breath goes over them, and it is awake; then they sink, its seat the last.
+- **The room goes darker than in any storm, and only for the yawn**: a scene may ask for more than a storm's
+  dark (`Weather`), which takes from the lights what a storm leaves of them. It goes over a second and comes
+  back once.
+- **The columns are cut out of the area's own outline**, each without a hollow, and are lower towards it: a
+  heap cut off sheer at a coast was a glowing wall from the front.
+
 ### After that
 
 - The rest of a game: clocks, undo and take-back requests, draw offers, replay by itself and analysis;

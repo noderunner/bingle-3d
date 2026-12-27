@@ -1348,9 +1348,10 @@ fn flicker(
 }
 
 /// A storm over the table (`sea.rs`), as the room's light is told of it: how dark it makes the
-/// room (0 not at all, 1 as dark as a storm does), and its lightning, how bright (0 to 1) and
-/// where it comes from; and how far the lights are down for what awakens (`awakening.rs`; 0 to 1),
-/// and the paint they take then, linear. None of it, the room is as its environment says.
+/// room (0 not at all, 1 as dark as a storm does, more where the light itself is drawn out of
+/// it), and its lightning, how bright (0 to 1) and where it comes from; and how far the lights
+/// are down for what awakens (`awakening.rs`; 0 to 1), and the paint they take then, linear. None
+/// of it, the room is as its environment says.
 #[derive(Resource, Debug, Clone, Copy, PartialEq, Default)]
 pub struct Weather {
     pub dark: f32,
@@ -1378,7 +1379,7 @@ const FILLS: f32 = 0.024;
 impl Weather {
     /// How much is left of a light of which `left` is in the darkest of a storm.
     fn lit(&self, left: f32) -> f32 {
-        1.0 - self.dark.max(self.dimmed * DOWN) * (1.0 - left)
+        (1.0 - self.dark.max(self.dimmed * DOWN) * (1.0 - left)).max(0.0)
     }
 
     /// The paint as a light has it: as bright as any, however dark the paint is.
