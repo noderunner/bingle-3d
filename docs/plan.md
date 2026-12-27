@@ -2438,6 +2438,8 @@ rises out of a portal that opens where it arrives, while one of its color there 
   An action whose move names no position (`board::called_up`, 2026-12-23) raises such a piece
   wherever it is new on the board, whoever played it and whoever's it is: one that is called for
   first, and comes only once the other seats have answered, comes by the last of their answers.
+  An action that is many choices, each listed by the game as its own, is named with the one that
+  raises the piece (`board::choice_of`, 2026-12-27: a move's action and what it names, joined).
 - **Two moments** (`rig::RISES`, `rig::CALLS`): the piece plays `rises` as it starts up, and the
   pieces of its color where it rises that have a `calls` clip play it as the move is shown: only
   the one on a badge's piece there (a gate's keeper), if one of them is. A figure's clip of

@@ -12088,9 +12088,8 @@ fn play_moments(
     // A piece that rose out of a portal by the action played its `rises` as it did.
     let rose = |i: usize| {
         kits.single().is_ok_and(|kit| {
-            kit.piece(&found[i].1.piece.piece)
-                .rises
-                .contains(&played.action)
+            let rises = &kit.piece(&found[i].1.piece.piece).rises;
+            rises.contains(&played.action) || rises.contains(&choice_of(played))
         })
     };
     let chosen = rig::moments(played, &on_board, |i, m| {
@@ -12113,16 +12112,23 @@ fn play_moments(
 /// actions its look says it `rises` by: a move that put it there; or one that names no position
 /// at all, for a piece called for earlier that comes only as something else is settled (the last
 /// of the other seats has answered), wherever it comes and whoever's it is: the move's color is
-/// then the seat's that answered.
+/// then the seat's that answered. An action may be named with one choice of it
+/// ([`choice_of`]), which then says the piece, whatever the choice is called.
 fn called_up(rises: &[String], played: &crate::net::api::Played, at: &PieceAt) -> bool {
     let nowhere = played.to.is_empty()
         && played.from.is_empty()
         && played.aim.is_empty()
         && played.path.is_empty();
     let its_own = played.color.is_empty() || played.color == at.piece.color;
-    rises.contains(&played.action)
-        && (played.piece.is_empty() || played.piece == at.piece.piece)
-        && (nowhere || (played.to == at.cell && its_own))
+    let named = rises.contains(&played.action)
+        && (played.piece.is_empty() || played.piece == at.piece.piece);
+    (named || rises.contains(&choice_of(played))) && (nowhere || (played.to == at.cell && its_own))
+}
+
+/// The one choice of its action a move made, as a game with a button for each lists it among its
+/// actions: the action and what it names, joined (`card` and `call.beast`: `card-call.beast`).
+fn choice_of(played: &crate::net::api::Played) -> String {
+    format!("{}-{}", played.action, played.piece)
 }
 
 /// The moments a look names that are no action of its game, nor one of the client's own: each
@@ -12644,6 +12650,27 @@ mod tests {
         assert!(!by("answer", "keeper", "blue", "", ""), "another kind");
         assert!(!by("answer", "", "", "", "a1"), "from somewhere is a place");
         assert!(!by("step", "", "", "", ""));
+    }
+
+    /// An action of several choices raises the piece that one of them names, by that one alone.
+    #[test]
+    fn a_piece_is_called_up_by_one_choice_of_an_action() {
+        let at = kneeler("b1", "beast", "red", 0, false);
+        let rises = ["card-call.beast".to_string()];
+        let by = |piece: &str, to: &str| {
+            let played = crate::net::api::Played {
+                action: "card".into(),
+                piece: piece.into(),
+                color: "red".into(),
+                to: to.into(),
+                ..default()
+            };
+            called_up(&rises, &played, &at)
+        };
+        assert!(by("call.beast", "b1"));
+        assert!(!by("call.beast", "a1"), "put elsewhere");
+        assert!(!by("call.keeper", "b1"), "another choice");
+        assert!(!by("", "b1"), "no choice at all");
     }
 
     #[test]
