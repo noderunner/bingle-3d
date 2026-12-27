@@ -60,7 +60,7 @@ use bevy::shader::ShaderRef;
 use crate::air::{AirMaterial, Airs};
 use crate::appearance::{
     AbyssLook, BlizzardLook, BreachLook, GatewayLook, GenesisLook, IceboundLook, MasqueLook,
-    MireLook, MoonlitLook, NovaLook, PyramidLook, SeaLook, SlumberLook, UmbraLook,
+    MireLook, MoonlitLook, NovaLook, PyramidLook, ScourgeLook, SeaLook, SlumberLook, UmbraLook,
 };
 use crate::awakening::{Awakening, Staged};
 use crate::board::{BoardFloor, PieceAt};
@@ -76,7 +76,7 @@ use crate::scene::Weather;
 use crate::sounds::{Hush, Own};
 use crate::{
     abyss, blizzard, breach, gateway, genesis, icebound, masque, mire, moonlit, nova, pyramid, rig,
-    slumber, umbra,
+    scourge, slumber, umbra,
 };
 
 /// Where the shaders are loaded from: compiled in, as every file the scene uses is.
@@ -265,7 +265,8 @@ fn strikes(secs: f32) -> Option<(usize, f32)> {
 /// (`mire.rs`), a masque (`masque.rs`), an abyss (`abyss.rs`), a pyramid of light (`pyramid.rs`), a
 /// gateway (`gateway.rs`), the heap of stone it slept under (`slumber.rs`), the first slime (`genesis.rs`), the
 /// light of the moon it comes down with (`moonlit.rs`) or a star (`nova.rs`); or, of a piece that was there before, the ground it
-/// breaks up through where it goes (`breach.rs`), which `Element::of` gives none.
+/// breaks up through where it goes (`breach.rs`), which `Element::of` gives none; or of no piece at all, an area
+/// that a seat scourges (`scourge.rs`).
 #[derive(Debug, Clone)]
 pub enum Element {
     Sea(SeaLook),
@@ -282,6 +283,7 @@ pub enum Element {
     Moonlit(MoonlitLook),
     Nova(NovaLook),
     Breach(BreachLook, breach::Act),
+    Scourge(ScourgeLook, scourge::Wrath),
 }
 
 impl Element {
@@ -302,6 +304,8 @@ impl Element {
             Element::Moonlit(_) => (moonlit::RISE_AT, moonlit::RISE),
             Element::Nova(look) => (look.act.times().rise_at, look.act.times().rise),
             Element::Breach(_, act) => (act.times().bursts, act.times().raise),
+            // Nothing is raised by it: this is when the tear is ripped open.
+            Element::Scourge(..) => scourge::OPENS,
         }
     }
 
@@ -329,6 +333,7 @@ impl Element {
                 let when = act.times();
                 (when.mends, when.holds, when.length)
             }
+            Element::Scourge(..) => (scourge::SEVERS, scourge::HOLDS, scourge::LENGTH),
         }
     }
 
@@ -350,6 +355,7 @@ impl Element {
             Element::Moonlit(_) => moonlit::PLAYS,
             Element::Nova(look) => look.act.times().plays,
             Element::Breach(_, act) => act.times().plays,
+            Element::Scourge(..) => scourge::PLAYS,
         };
         (plays, self.passes().2)
     }
@@ -472,6 +478,11 @@ impl Element {
                     (when.closes, s.closes.as_ref()),
                 ]
             }
+            Element::Scourge(look, _) => vec![
+                (0.0, look.sounds.tears.as_ref()),
+                (scourge::STRIKES, look.sounds.burns.as_ref()),
+                (scourge::SEVERS, look.sounds.shuts.as_ref()),
+            ],
             Element::Breach(look, act) => {
                 let (s, when) = (&look.sounds, act.times());
                 match act {
@@ -649,6 +660,8 @@ impl Rising {
             // From farther off for small ones, of which several may come at once.
             Element::Breach(_, breach::Act::Springs) => (0.55, 5.6, 9.5, 0.10, 0.42),
             Element::Breach(..) => (0.52, 2.9, 5.2, 0.06, 0.40),
+            // From far enough off for the tear, and from above enough to see what is drawn on the ground.
+            Element::Scourge(..) => (0.88, 4.9, 6.5, 0.10, 0.36),
         };
         OrbitCamera {
             focus: foot + Vec3::Y * self.tall * up,
@@ -1460,6 +1473,7 @@ fn pass(
             Element::Moonlit(_) => Some(moonlit::Night::at(rising.secs, rising.cut).dark),
             Element::Nova(ref look) => Some(nova::Now::at(look.act, rising.secs, rising.cut).dark),
             Element::Breach(..) => Some(0.0),
+            Element::Scourge(..) => Some(1.15 * scourge::Now::at(rising.secs, rising.cut).dark),
         };
         if let Some(dark) = dark {
             now.dark = now.dark.max(dark);

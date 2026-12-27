@@ -19157,6 +19157,7 @@ piece = "tower"
                     crate::daze::DazeSystems,
                     crate::verdict::VerdictPlugin,
                     crate::rite::RiteSystems,
+                    crate::scourge::ScourgeSystems,
                 ))
                 .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
                     Duration::from_millis(50),
@@ -19180,6 +19181,8 @@ breach = { sounds = { rumbles = "sounds/groan.ogg", stirs = "sounds/rise.ogg", b
 sound = "sounds/cheer.ogg"
 [rite]
 sounds = { gathers = "sounds/roll.ogg", breaks = "sounds/thump.ogg" }
+[scourge]
+sounds = { tears = "sounds/roll.ogg", burns = "sounds/thump.ogg", shuts = "sounds/key.ogg" }
 [sounds]
 passes = "sounds/key.ogg"
 fails = "sounds/taken.ogg"
@@ -19429,6 +19432,98 @@ fails = "sounds/taken.ogg"
             let heard = heard_until(&mut app, &mut secs, 1.0 + crate::sea::CUT + 0.2);
             assert_eq!(rites(&mut app), 0);
             assert!(heard.is_empty(), "it never breaks: {heard:?}");
+        }
+
+        #[test]
+        fn a_scourged_area_is_seen_once_and_who_dies_there_goes_with_the_light() {
+            use crate::highlight::Outline;
+            use crate::play::Spot;
+            use crate::scourge::{HOLDS, LENGTH, TAKES};
+            use crate::sea::{Element, Rising};
+            let cells: &[(&str, &[(&str, &str)])] =
+                &[("a1", &[("keeper", "white")]), ("c3", &[("imp", "black")])];
+            let scenes = |app: &mut App| {
+                let mut q = app.world_mut().query::<&Rising>();
+                let ours =
+                    |r: &&Rising| matches!(r.element, Element::Scourge(..)) && r.cell == "c3";
+                q.iter(app.world()).filter(ours).count()
+            };
+            let begun = |area: bool| {
+                let mut app = with_beasts_and_imps(cells);
+                let mut q = app
+                    .world_mut()
+                    .query_filtered::<Entity, With<super::BoardRoot>>();
+                let root = q.single(app.world()).unwrap();
+                app.world_mut().entity_mut(root).insert(map_zoom::Zooms {
+                    map: Rect::from_center_half_size(Vec2::ZERO, Vec2::splat(0.1)),
+                    ground: 0.0,
+                    sunk: 0.0,
+                    raised: default(),
+                    globe: None,
+                });
+                if area {
+                    let corners = [(-1, -1), (1, -1), (1, 1), (-1, 1)];
+                    let corners = corners.map(|(x, y)| Vec2::new(x as f32, y as f32) * 0.03);
+                    app.world_mut().spawn((
+                        Spot("c3".into()),
+                        Outline::area(corners.into(), 0.0),
+                        Transform::from_xyz(0.02, 0.0, 0.02),
+                        ChildOf(root),
+                    ));
+                }
+                app.update();
+                assert_eq!(scenes(&mut app), 0);
+                // It is dead in the position itself, and stands in the stage before that.
+                let view = serde_json::json!({
+                    "scourge": {"color": "white", "at": "c3", "dice": 3},
+                    "stages": [{"at": ["c3"], "cells": {"c3": [{"piece": "imp", "color": "black"}]}}],
+                });
+                shows(&mut app, &cells[..1], view, default());
+                app
+            };
+            let imps = |app: &mut App| {
+                let mut q = app.world_mut().query::<&PieceAt>();
+                q.iter(app.world()).filter(|p| p.cell == "c3").count()
+            };
+            let mut app = begun(true);
+            let mut secs = 0.0;
+            let mut heard = heard_until(&mut app, &mut secs, 1.0);
+            assert_eq!((scenes(&mut app), imps(&mut app)), (1, 1));
+            assert_eq!(heard, ["sounds/roll.ogg"]);
+            heard.extend(heard_until(&mut app, &mut secs, TAKES - 0.1));
+            assert_eq!((scenes(&mut app), imps(&mut app)), (1, 1));
+            // Dead in the light it breaks up in, and the scene goes on.
+            heard.extend(heard_until(&mut app, &mut secs, HOLDS - 0.2));
+            assert_eq!(
+                heard,
+                ["sounds/roll.ogg", "sounds/thump.ogg", "sounds/key.ogg"]
+            );
+            assert_eq!((scenes(&mut app), imps(&mut app)), (1, 0));
+            // Told once, however long the table shows that selection.
+            heard_until(&mut app, &mut secs, LENGTH + 4.0);
+            assert_eq!((scenes(&mut app), imps(&mut app)), (0, 0));
+
+            // The next move cuts it short.
+            let mut app = begun(true);
+            let mut secs = 0.0;
+            heard_until(&mut app, &mut secs, 1.0);
+            let mut watch = app.world_mut().resource_mut::<WatchStatus>();
+            watch.table.as_mut().unwrap().apply(&Event::Move {
+                by: None,
+                impulse: 0,
+                made_for: false,
+                played: default(),
+                seq: 3,
+                state: stacks(3, cells),
+            });
+            let heard = heard_until(&mut app, &mut secs, 1.0 + crate::sea::CUT + 0.2);
+            assert_eq!(scenes(&mut app), 0);
+            assert!(heard.is_empty(), "the beam never comes: {heard:?}");
+
+            // Where the board has no area of that name there is nothing to burn.
+            let mut app = begun(false);
+            heard_until(&mut app, &mut 0.0, 0.5);
+            assert_eq!(scenes(&mut app), 0);
         }
 
         #[test]

@@ -465,7 +465,8 @@ use crate::net::api::SeatDef;
 /// - 101: a piece's `moonlit`, and the second clip of what stands in a scene (`then`) (2026-12-27): a client
 ///   that reads only 100 would refuse the keys.
 /// - 102: a piece's `nova` (2026-12-27): a client that reads only 101 would refuse the key.
-pub const FORMAT: u32 = 102;
+/// - 103: `[scourge]` (2026-12-27): a client that reads only 102 would refuse the key.
+pub const FORMAT: u32 = 103;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -523,6 +524,9 @@ pub struct Appearance {
     /// (format 93) A rite a seat performs is shown over the whole map (`rite.rs`): whose and from where, the
     /// view says (`ext.view.rite`).
     pub rite: Option<RiteLook>,
+    /// (format 103) An area a seat scourges is seen to be: the air over it is torn open, and a beam comes down
+    /// (`scourge.rs`). Whose, where and how hard, the view says (`ext.view.scourge`).
+    pub scourge: Option<ScourgeLook>,
     /// How the positions the view tints are drawn, by the legend's key (`tints.rs`).
     #[serde(default)]
     pub tints: BTreeMap<String, TintLook>,
@@ -4721,6 +4725,39 @@ impl RiteLook {
     }
 }
 
+/// `[scourge]`: an area the view says a seat scourged is burnt by a beam out of a tear in the air (`scourge.rs`).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ScourgeLook {
+    /// The light of the beam and of all that it burns, sRGB: the seat's paint without.
+    pub light: Option<[f32; 3]>,
+    pub sounds: ScourgeSounds,
+}
+
+/// What is heard of it: as the air is torn open, as the beam comes down, and as it is cut off and the tear shuts.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ScourgeSounds {
+    pub tears: Option<String>,
+    pub burns: Option<String>,
+    pub shuts: Option<String>,
+}
+
+impl ScourgeLook {
+    fn problems(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        if (self.light.iter().flatten()).any(|c| !(0.0..=1.0).contains(c)) {
+            out.push("scourge: light is three numbers from 0 to 1".into());
+        }
+        let s = &self.sounds;
+        let sounds = [&s.tears, &s.burns, &s.shuts].into_iter().flatten();
+        for file in sounds.filter(|f| !assets::exists(f)) {
+            out.push(format!("scourge: no sound {file}"));
+        }
+        out
+    }
+}
+
 impl DazedLook {
     fn problems(&self) -> Vec<String> {
         let mut out = Vec::new();
@@ -6665,6 +6702,11 @@ impl Appearance {
             let sounds = [&mut rite.sounds.gathers, &mut rite.sounds.breaks];
             out.extend(sounds.into_iter().flatten());
         }
+        if let Some(scourge) = &mut self.scourge {
+            let s = &mut scourge.sounds;
+            let sounds = [&mut s.tears, &mut s.burns, &mut s.shuts];
+            out.extend(sounds.into_iter().flatten());
+        }
         if let Some(b) = &mut self.banner {
             out.extend(b.art.iter_mut().flat_map(|a| a.files_mut()));
             out.extend(b.end.iter_mut().flat_map(|e| e.files_mut()));
@@ -6712,6 +6754,9 @@ impl Appearance {
         }
         if let Some(rite) = &self.rite {
             out.extend(rite.problems());
+        }
+        if let Some(scourge) = &self.scourge {
+            out.extend(scourge.problems());
         }
         if let Some(waiting) = &self.waiting {
             out.extend(waiting.problems());
@@ -10244,6 +10289,34 @@ mod tests {
             [
                 "rite: light is three numbers from 0 to 1",
                 "rite: no sound sounds/none.ogg",
+            ]
+        );
+    }
+
+    #[test]
+    fn an_area_may_be_seen_scourged() {
+        let with = |scourge: &str| {
+            Appearance::parse(&format!(
+                "games = [\"g\"]\n[scourge]\n{scourge}\n[pieces.imp]\nmodel = \"models/chess/rook.glb\"\n"
+            ))
+            .unwrap()
+        };
+        let plain = with("");
+        assert!(plain.problems().is_empty(), "{:?}", plain.problems());
+        assert_eq!(plain.scourge, Some(ScourgeLook::default()));
+        let mut whole = with(
+            "light = [0.6, 0.2, 1.0]\n[scourge.sounds]\ntears = \"sounds/cheer.ogg\"\n\
+             burns = \"sounds/thump.ogg\"\nshuts = \"sounds/thump.ogg\"",
+        );
+        assert!(whole.problems().is_empty(), "{:?}", whole.problems());
+        let files = whole.files_mut();
+        assert_eq!(files.iter().filter(|f| f.starts_with("sounds/")).count(), 3);
+        let wrong = with("light = [0.6, -0.2, 1.0]\nsounds = { burns = \"sounds/none.ogg\" }");
+        assert_eq!(
+            wrong.problems(),
+            [
+                "scourge: light is three numbers from 0 to 1",
+                "scourge: no sound sounds/none.ogg",
             ]
         );
     }

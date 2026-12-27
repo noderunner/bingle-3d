@@ -294,7 +294,7 @@ fn run(
     mut paced: Option<ResMut<Paced>>,
     pace: Option<Res<MovePace>>,
     moment: Option<Res<Moment>>,
-    scenes: Query<(&crate::sea::Rising, &crate::breach::Struck)>,
+    scenes: Query<(&crate::sea::Rising, Option<&crate::breach::Struck>)>,
 ) {
     let now = time.elapsed_secs_f64();
     let id = watch.id();
@@ -326,8 +326,13 @@ fn run(
     };
     let secs = if hurried { 0.0 } else { staged.secs() * pace };
     // A battle, or a piece awakening, is seen to its end first; but one that breaks up through the
-    // ground destroys what is there as it does, in the middle of its scene (`breach.rs`).
-    let bursts = crate::breach::goes_on(scenes.iter(), tick);
+    // ground destroys what is there as it does, in the middle of its scene (`breach.rs`), and so does what an
+    // area is scourged with (`scourge.rs`).
+    let struck = scenes.iter().filter_map(|(r, struck)| Some((r, struck?)));
+    let bursts = crate::breach::goes_on(struck, tick).or_else(|| {
+        let scenes = scenes.iter().map(|(rising, _)| rising);
+        crate::scourge::goes_on(scenes, table.state.move_seq, tick)
+    });
     match bursts {
         Some(bursts) if !bursts => return,
         Some(_) => {}

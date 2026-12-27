@@ -4339,6 +4339,26 @@ to: theirs were to be shorter and simpler, and its the grandest of the three.
   piece, an arm of each light; its eyes light one after another; it roars, and all of it is wound up into its heart.
 - **The galaxy is thinned before the piece**, for whoever looks and from wherever: it hid the face it was all for.
 
+### An area is scourged (2026-12-27)
+
+Asked for by the maintainer. Look format 103.
+
+- **A selection may be one that scourges an area** (the view's `scourge`: `{color, at, dice}`, whose, where, and with
+  how many dice), and a look may have it seen (`[scourge]`, `scourge.rs`). **What is seen, in 6.6 s**: the air over
+  the area cracks, and is ripped open on somewhere else (0.5 to 1.1 s); what is loose is drawn up into the tear, and
+  something gathers in it; a beam comes down (1.75 s) and is drawn over the ground along a coil, from the outline in to
+  the middle. Behind it the ground is molten, and a third of a second after it has gone by bursts into flame, one
+  place after another; the land burns black out from there, its cracks alight. It pours at the middle, and is cut off
+  (4.2 s): a wave of light runs out to the outline, the ground behind it is itself again, and the tear shuts.
+- **What stands there stays**, and trembles as the beam goes by. Whom the game kills with nothing left to choose falls
+  as the beam is cut off, in the light, by a stage before the position it led to; whoever has to choose is asked after it.
+- The more dice, the thicker the beam.
+- **The look says** the light of all of it (`light`, the seat's paint without) and three sounds
+  (`sounds = { tears, burns, shuts }`). Every one may be left out.
+- The area is made large and the room dark for it, as for a piece that awakens, and it goes by the same setting. The next
+  move waits for it (5.25 s); one the table shows meanwhile cuts it short. Not while the pieces are kept still.
+- The test room has it, of any piece: *Its area scourged*.
+
 ### After that
 
 - The rest of a game: clocks, undo and take-back requests, draw offers, replay by itself and analysis;

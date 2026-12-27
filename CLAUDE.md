@@ -1701,6 +1701,17 @@ A game's own rules and its players' words keep their terms.
   wave and the cracks, on a mesh of the areas each as high as it stands (`ground`); `sky.wesl` the heart;
   `motes.wesl` streams, stars, the shaft and embers. It keeps the next move back until `HOLDS`; one played
   meanwhile cuts it short. Nothing in it flashes (tested).
+- `src/scourge.rs`: an area a seat scourges: the air over it is torn open and a beam comes down that is drawn over
+  the ground (`[scourge]`, the view's `scourge`, format 103). An element of `Rising` though no piece comes of it, for
+  the stage, the plot, the haze and the waiting; its system `begin` starts it, on a selection the view says it of,
+  about the middle of the area by that name. **What stands there stays** (`plot.rs` keeps the tear clear over it) and
+  trembles (`shiver`, put back by `breach::unshake`). **A stage is over in the middle of it** (`goes_on`, as
+  `breach.rs`'s), so whom the game kills with nothing asked falls in the light (`TAKES`), and `follow.rs` leaves the
+  camera with it until it is over (`burns`). `Now::at` says how strong
+  each part is, `path` where the beam goes and when: 32 places the shaders are told, evenly apart in time, and
+  `motes.wesl` finds where it was by the time alone (`lands`, tested to agree). Three shaders told of one uniform
+  (`Scourge`): `src/scourge/ground.wesl` what melts, burns, cracks and heals, `tear.wesl` the tear, one quad turned to
+  whoever looks, and `motes.wesl` the beam and all else in the air. Nothing in it flashes (tested).
 - `src/breach.rs`: a piece that breaks up through the ground where it goes and destroys what stands there
   (a piece's `breach`, format 82), another of `Rising`'s elements, though nothing awakens: **the board
   begins it where a stage moves such a piece to a position and the next has fewer standing there**
