@@ -19,6 +19,11 @@
 //! is the runtime's to decide: SteamVR maps a controller it knows onto one of these, and lets
 //! the player change it.
 //!
+//! **The player's own fingers.** A controller that feels them has the hand drawn with theirs (`grasp/fingers.rs`):
+//! by the joints of their hand where the runtime tells of those (`Skeletons`; SteamVR does for the Steam Frame's
+//! and the Index's, which feel each finger along the handle), else by what they touch (`Input::ThumbOn` and those
+//! after it).
+//!
 //! **The HUD** (`vr_hud.rs`) is carried with the head: this module tells it where the head is
 //! each frame, after the headset's eyes are placed, and turns it on and off from a button (the
 //! Steam Frame's right Y; the left grip of controllers with no button to spare).
@@ -258,6 +263,12 @@ enum Input {
     /// Turn the slate's tabs, while it is up.
     TabLeft,
     TabRight,
+    /// Whether each hand's thumb is on the stick or a button, its first finger on the trigger and the others on
+    /// the grip, and how far that is in: how its fingers lie, where the runtime does not say where they are.
+    ThumbOn,
+    TriggerOn,
+    GripOn,
+    GripIn,
     /// Each hand's own shaking (`ray_pointer::Pulse`): not something asked of it, but told it.
     Shake,
 }
@@ -311,6 +322,24 @@ const BINDINGS: &[(&str, &[(Input, &str)])] = &[
             (Input::TabRight, "/user/hand/left/input/dpad_right/click"),
             (Input::Grip, "/user/hand/left/input/squeeze/value"),
             (Input::Grip, "/user/hand/right/input/squeeze/value"),
+            (Input::ThumbOn, "/user/hand/left/input/thumbstick/touch"),
+            (Input::ThumbOn, "/user/hand/left/input/dpad_up/touch"),
+            (Input::ThumbOn, "/user/hand/left/input/dpad_down/touch"),
+            (Input::ThumbOn, "/user/hand/left/input/dpad_left/touch"),
+            (Input::ThumbOn, "/user/hand/left/input/dpad_right/touch"),
+            (Input::ThumbOn, "/user/hand/left/input/view/touch"),
+            (Input::ThumbOn, "/user/hand/right/input/thumbstick/touch"),
+            (Input::ThumbOn, "/user/hand/right/input/a/touch"),
+            (Input::ThumbOn, "/user/hand/right/input/b/touch"),
+            (Input::ThumbOn, "/user/hand/right/input/x/touch"),
+            (Input::ThumbOn, "/user/hand/right/input/y/touch"),
+            (Input::ThumbOn, "/user/hand/right/input/menu/touch"),
+            (Input::TriggerOn, "/user/hand/left/input/trigger/touch"),
+            (Input::TriggerOn, "/user/hand/right/input/trigger/touch"),
+            (Input::GripOn, "/user/hand/left/input/squeeze/touch"),
+            (Input::GripOn, "/user/hand/right/input/squeeze/touch"),
+            (Input::GripIn, "/user/hand/left/input/squeeze/value"),
+            (Input::GripIn, "/user/hand/right/input/squeeze/value"),
             (Input::Shake, "/user/hand/left/output/haptic"),
             (Input::Shake, "/user/hand/right/output/haptic"),
         ],
@@ -362,6 +391,19 @@ const BINDINGS: &[(&str, &[(Input, &str)])] = &[
             (Input::Hud, "/user/hand/left/input/squeeze/value"),
             (Input::Grip, "/user/hand/left/input/squeeze/value"),
             (Input::Grip, "/user/hand/right/input/squeeze/value"),
+            (Input::ThumbOn, "/user/hand/left/input/thumbstick/touch"),
+            (Input::ThumbOn, "/user/hand/left/input/trackpad/touch"),
+            (Input::ThumbOn, "/user/hand/left/input/a/touch"),
+            (Input::ThumbOn, "/user/hand/left/input/b/touch"),
+            (Input::ThumbOn, "/user/hand/right/input/thumbstick/touch"),
+            (Input::ThumbOn, "/user/hand/right/input/trackpad/touch"),
+            (Input::ThumbOn, "/user/hand/right/input/a/touch"),
+            (Input::ThumbOn, "/user/hand/right/input/b/touch"),
+            (Input::TriggerOn, "/user/hand/left/input/trigger/touch"),
+            (Input::TriggerOn, "/user/hand/right/input/trigger/touch"),
+            // Its grip has no touch of its own: its value is how the hand is felt to close about it.
+            (Input::GripIn, "/user/hand/left/input/squeeze/value"),
+            (Input::GripIn, "/user/hand/right/input/squeeze/value"),
             (Input::Shake, "/user/hand/left/output/haptic"),
             (Input::Shake, "/user/hand/right/output/haptic"),
         ],
@@ -409,6 +451,14 @@ const BINDINGS: &[(&str, &[(Input, &str)])] = &[
 const FRAME_EXTENSION: &[u8] = b"XR_VALVE_frame_controller_interaction\0";
 #[cfg(any(feature = "vr", test))]
 const FRAME_PROFILE: &str = "/interaction_profiles/valve/frame_controller_valve";
+
+/// Whether this is only felt of a hand, to draw its fingers by: a button that is pressed for something else is
+/// touched too.
+#[cfg(test)]
+fn is_felt(input: Input) -> bool {
+    use Input::*;
+    matches!(input, ThumbOn | TriggerOn | GripOn | GripIn)
+}
 
 /// The two hands, as OpenXR names them.
 #[cfg(any(feature = "vr", test))]
@@ -462,7 +512,7 @@ mod headset {
     use crate::eye_mirror::MirroredEye;
     use crate::eye_shadows::{EyeShadowsPlugin, ShadowsOf};
     use crate::frame_pace::{self, HeadsetRate};
-    use crate::grasp::{GraspHand, GraspPlugin, Side};
+    use crate::grasp::{self, Curls, GraspHand, GraspPlugin, Joints, Side, Touched};
     use crate::grip_taps::{Counted, Grip, GripTapsPlugin};
     use crate::hand_slate::{
         AtSlate, Carried, HandSlate, HandSlatePlugin, HandsAt, Held, StepBack, TurnTab, in_hand,
@@ -487,6 +537,7 @@ mod headset {
     };
     use bevy::app::PluginGroupBuilder;
     use bevy::camera::visibility::RenderLayers;
+    use bevy::ecs::system::SystemParam;
     use bevy::input_focus::InputFocus;
     use bevy::picking::pointer::PointerId;
     use bevy::render::pipelined_rendering::PipelinedRenderingPlugin;
@@ -502,13 +553,15 @@ mod headset {
     use bevy_mod_openxr::init::OxrInitPlugin;
     use bevy_mod_openxr::resources::OxrInstance;
     use bevy_mod_openxr::session::OxrSession;
+    use bevy_mod_openxr::spaces::OxrSpaceLocationFlags;
     use bevy_mod_openxr::types::{AppInfo, Version};
     use bevy_mod_openxr::{add_xr_plugins, openxr_session_running};
     use bevy_mod_xr::camera::XrCamera;
+    use bevy_mod_xr::hands::{HandBone, HandSide, XrHandBoneEntities};
     use bevy_mod_xr::session::{
         XrPreDestroySession, XrSessionCreated, XrState, XrTrackingRoot, session_available,
     };
-    use bevy_mod_xr::spaces::XrSpaceLocationFlags;
+    use bevy_mod_xr::spaces::{XrSpaceLocationFlags, XrSpaceSyncSet};
 
     /// Bevy's plugins with the headset's in them: the renderer is started on the device the
     /// OpenXR runtime asks for. With no runtime (SteamVR not running) the plugin says so in
@@ -585,7 +638,8 @@ mod headset {
                     ask_for_actions.before(OxrActionSetSyncSet),
                     (
                         read_hands,
-                        tell_grips,
+                        // By where the aim and the joints are in the same frame.
+                        (tell_grips, tell_fingers).after(XrSpaceSyncSet),
                         move_about,
                         open_menu,
                         open_escape_menu,
@@ -646,6 +700,10 @@ mod headset {
         slate: openxr::Action<bool>,
         tab_left: openxr::Action<bool>,
         tab_right: openxr::Action<bool>,
+        thumb_on: openxr::Action<bool>,
+        trigger_on: openxr::Action<bool>,
+        grip_on: openxr::Action<bool>,
+        grip_in: openxr::Action<f32>,
         shake: openxr::Action<openxr::Haptic>,
         hands: [openxr::Path; 2],
     }
@@ -678,6 +736,10 @@ mod headset {
                 slate: set.create_action("slate", "The slate in the left hand", &[])?,
                 tab_left: set.create_action("tab_left", "The slate's tab to the left", &[])?,
                 tab_right: set.create_action("tab_right", "The slate's tab to the right", &[])?,
+                thumb_on: set.create_action("thumb_on", "The thumb on a button", &hands)?,
+                trigger_on: set.create_action("trigger_on", "A finger on the trigger", &hands)?,
+                grip_on: set.create_action("grip_on", "Fingers on the grip", &hands)?,
+                grip_in: set.create_action("grip_in", "How far the grip is in", &hands)?,
                 shake: set.create_action("shake", "Feel what is pointed at", &hands)?,
                 set,
                 hands,
@@ -702,6 +764,10 @@ mod headset {
                 Input::Slate => self.slate.as_raw(),
                 Input::TabLeft => self.tab_left.as_raw(),
                 Input::TabRight => self.tab_right.as_raw(),
+                Input::ThumbOn => self.thumb_on.as_raw(),
+                Input::TriggerOn => self.trigger_on.as_raw(),
+                Input::GripOn => self.grip_on.as_raw(),
+                Input::GripIn => self.grip_in.as_raw(),
                 Input::Shake => self.shake.as_raw(),
             }
         }
@@ -827,20 +893,152 @@ mod headset {
         }
     }
 
+    /// The joints of the player's hands, as the runtime tells of them (`XR_EXT_hand_tracking`): the plugin asks
+    /// where they are each frame, for as long as there is a session.
+    #[derive(SystemParam)]
+    struct Skeletons<'w, 's> {
+        hands: Query<'w, 's, (&'static HandSide, &'static XrHandBoneEntities)>,
+        bones: Query<'w, 's, (&'static Transform, &'static OxrSpaceLocationFlags), With<HandBone>>,
+    }
+
+    impl Skeletons<'_, '_> {
+        /// Those of this hand, in the room, while all of them are known. That one is worked out from what a
+        /// controller feels and not seen does not matter, and a runtime may say so by not calling it tracked.
+        fn of(&self, side: Side) -> Option<Joints> {
+            let (_, bones) = self.hands.iter().find(|(of, _)| {
+                matches!(
+                    (of, side),
+                    (HandSide::Left, Side::Left) | (HandSide::Right, Side::Right)
+                )
+            })?;
+            let at = |bone: HandBone| {
+                let (at, known) = self.bones.get(bones.0[bone as usize]).ok()?;
+                known.pos_valid().then_some(at.translation)
+            };
+            use HandBone::*;
+            let fingers = [
+                [ThumbMetacarpal, ThumbProximal, ThumbDistal, ThumbTip],
+                [IndexProximal, IndexIntermediate, IndexDistal, IndexTip],
+                [MiddleProximal, MiddleIntermediate, MiddleDistal, MiddleTip],
+                [RingProximal, RingIntermediate, RingDistal, RingTip],
+                [LittleProximal, LittleIntermediate, LittleDistal, LittleTip],
+            ];
+            let mut joints = Joints {
+                wrist: at(Wrist)?,
+                fingers: [[Vec3::ZERO; 4]; 5],
+            };
+            for (finger, bones) in joints.fingers.iter_mut().zip(fingers) {
+                for (joint, bone) in finger.iter_mut().zip(bones) {
+                    *joint = at(bone)?;
+                }
+            }
+            Some(joints)
+        }
+    }
+
     /// Tells each hand where its controller is held from where it aims: that is the controller's own, the same
-    /// however it is moved. Until the headset has said it, a usual one's stands (`grasp::usual_grip`).
+    /// however it is moved. It is where the joints of the player's own hand have it, else where the controller
+    /// says its grip is; until the headset has said either, a usual one's stands (`grasp::usual_grip`).
     fn tell_grips(
         mut hands: Query<(&Hand, &Transform, &XrSpaceLocationFlags, &mut GraspHand)>,
         palms: Query<(&Palm, &Transform, &XrSpaceLocationFlags)>,
+        skeletons: Skeletons,
+        time: Res<Time>,
     ) {
         let seen = |at: &XrSpaceLocationFlags| at.position_tracked && at.rotation_tracked;
-        for (palm, held, _) in palms.iter().filter(|(.., at)| seen(at)) {
-            for (_, aims, _, mut hand) in
-                (hands.iter_mut()).filter(|(hand, _, at, _)| hand.0 == palm.0 && seen(at))
-            {
-                hand.grip = Transform::from_matrix((aims.to_matrix()).inverse() * held.to_matrix());
+        for (of, aims, _, mut hand) in hands.iter_mut().filter(|(_, _, at, _)| seen(at)) {
+            let side = hand.side();
+            let own = (skeletons.of(side)).and_then(|joints| joints.about(aims, side));
+            let grip = own.map(|own| grasp::grip_for(own, side)).or_else(|| {
+                let (_, held, _) =
+                    (palms.iter()).find(|(palm, _, at)| palm.0 == of.0 && seen(at))?;
+                let from_aim = aims.to_matrix().inverse() * held.to_matrix();
+                Some(Transform::from_matrix(from_aim))
+            });
+            if let Some(grip) = grip {
+                // Not at once: the joints are worked out apart from where the controller is, and one a little
+                // behind the other would have a hand that is moved fast tremble.
+                let share = grasp::comes(time.delta_secs());
+                hand.grip.translation = hand.grip.translation.lerp(grip.translation, share);
+                hand.grip.rotation = hand.grip.rotation.slerp(grip.rotation, share);
             }
         }
+    }
+
+    /// What a hand's fingers are drawn by.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum FingersBy {
+        Joints,
+        Touch,
+    }
+
+    /// Tells each hand how the player's own fingers lie: as their joints do, else by what they touch, which is on
+    /// or off, so that they go there and are not there at once.
+    fn tell_fingers(
+        actions: Option<Res<Actions>>,
+        session: Res<OxrSession>,
+        mut hands: Query<(&Hand, &Transform, &RayPointer, &mut GraspHand)>,
+        skeletons: Skeletons,
+        time: Res<Time>,
+        (mut curled, mut last): (Local<[Curls; 2]>, Local<[Option<FingersBy>; 2]>),
+    ) {
+        let Some(actions) = actions else {
+            return;
+        };
+        for (of, aims, pointer, mut hand) in &mut hands {
+            if !pointer.tracked {
+                continue;
+            }
+            let side = hand.side();
+            let own = (skeletons.of(side))
+                .filter(|joints| joints.about(aims, side).is_some())
+                .and_then(|joints| joints.fingers(side));
+            let touched = touched(&actions, &session, actions.hands[of.0]);
+            let curls = &mut curled[of.0];
+            if let Some(touched) = touched {
+                let share = grasp::comes(time.delta_secs());
+                for (curl, to) in curls.iter_mut().zip(touched.curls()) {
+                    *curl += (to - *curl) * share;
+                }
+            }
+            let felt = touched.map(|_| grasp::curled(side, *curls));
+            let by = match (&own, &felt) {
+                (Some(_), _) => Some(FingersBy::Joints),
+                (None, Some(_)) => Some(FingersBy::Touch),
+                (None, None) => None,
+            };
+            if last[of.0] != by {
+                last[of.0] = by;
+                let how = match by {
+                    Some(FingersBy::Joints) => "as the runtime says its joints are",
+                    Some(FingersBy::Touch) => "by what they touch",
+                    None => "as they are made: nothing is known of the player's",
+                };
+                info!("headset: the fingers of {} are drawn {how}", HANDS[of.0]);
+            }
+            hand.fingers = own.or(felt);
+        }
+    }
+
+    /// What a hand touches of its controller; none, where that does not feel it.
+    fn touched(actions: &Actions, session: &OxrSession, hand: openxr::Path) -> Option<Touched> {
+        let on = |action: &openxr::Action<bool>| {
+            let state = action.state(session, hand).ok()?;
+            state.is_active.then_some(state.current_state)
+        };
+        let pressed = |action: &openxr::Action<f32>| {
+            let state = action.state(session, hand).ok();
+            state
+                .filter(|s| s.is_active)
+                .map_or(0.0, |s| s.current_state)
+        };
+        Some(Touched {
+            trigger: on(&actions.trigger_on)?,
+            thumb: on(&actions.thumb_on).unwrap_or(false),
+            trigger_in: pressed(&actions.select),
+            grip: on(&actions.grip_on).unwrap_or(false),
+            grip_in: pressed(&actions.grip_in),
+        })
     }
 
     /// A controller's aim, and its grip.
@@ -1746,6 +1944,35 @@ mod tests {
     }
 
     #[test]
+    fn the_steam_frame_and_the_index_feel_the_thumb_and_the_fingers_of_either_hand() {
+        for kind in ["valve/frame", "valve/index"] {
+            let (_, bindings) = BINDINGS.iter().find(|(p, _)| p.contains(kind)).unwrap();
+            for hand in HANDS {
+                let felt = |input: Input| -> Vec<&str> {
+                    let of = |(i, p): &&(Input, &str)| *i == input && p.starts_with(hand);
+                    bindings.iter().filter(of).map(|(_, p)| *p).collect()
+                };
+                assert_eq!(
+                    felt(Input::TriggerOn),
+                    [format!("{hand}/input/trigger/touch")]
+                );
+                assert_eq!(felt(Input::GripIn), [format!("{hand}/input/squeeze/value")]);
+                // The thumb on the stick, or on any button it may press.
+                let thumb = felt(Input::ThumbOn);
+                assert!(thumb.contains(&format!("{hand}/input/thumbstick/touch").as_str()));
+                assert!(thumb.iter().all(|p| p.ends_with("/touch")), "{thumb:?}");
+                let presses = (bindings.iter())
+                    .filter(|(i, p)| !is_felt(*i) && p.starts_with(hand) && p.ends_with("/click"))
+                    .filter(|(_, p)| !p.contains("bumper"));
+                for (_, path) in presses {
+                    let touch = path.replace("/click", "/touch");
+                    assert!(thumb.contains(&touch.as_str()), "{kind}: {touch}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn every_kind_of_controller_points_and_clicks_with_either_hand() {
         for (profile, bindings) in BINDINGS {
             assert!(profile.starts_with("/interaction_profiles/"));
@@ -1765,11 +1992,13 @@ mod tests {
                 // other one holds a map (`HudPress`).
                 let does = bindings
                     .iter()
-                    .filter(|(input, p)| p == path && *input != Input::Grip)
+                    .filter(|(input, p)| p == path && *input != Input::Grip && !is_felt(*input))
                     .count();
                 let holds = bindings.iter().filter(|b| **b == (Input::Grip, *path));
                 let holds = holds.count();
-                assert!(does <= 1 && holds <= 1 && does + holds > 0, "{path}");
+                let felt = bindings.iter().filter(|(i, p)| p == path && is_felt(*i));
+                let felt = felt.count();
+                assert!(does <= 1 && holds <= 1 && felt <= 1, "{path}");
             }
         }
     }

@@ -22,6 +22,13 @@
 //!   keyboard: `world_panel::Flat`, `ray_pointer::Clickables`): it ends where the beam is, and is as bright as one
 //!   that has hold of a figure while the trigger is down. The slate in the hand and the buttons of stone have a
 //!   light of their own, and none.
+//! - **Its fingers are the player's own** (`grasp/fingers.rs`, [`GraspHand::fingers`]), where the headset says how
+//!   they lie about the controller or what they touch: the first finger is bent on the trigger and held out off
+//!   it, the thumb is up or down, and each of the others opens and closes with theirs. So is the place of the
+//!   hand about the controller, by the joints of theirs ([`grip_for`]). A hand that has something in it, or is
+//!   drawn onto something, is made to be about that instead: a real fist would go through the figure. The
+//!   pointer's ray starts where the finger would be were it held out, whatever that does: a trigger pulled would
+//!   turn the aim aside otherwise, just as it counts.
 //! - **It is as large as what it is about** ([`large_near`]): a real one over the board, it gets smaller as it
 //!   comes near a figure, down to what suits one of that height ([`large_on`]), about where its tips meet. What
 //!   it holds grows with it as it is lifted off the board, and is as large as it stands once it is down on it
@@ -66,9 +73,10 @@
 //!
 //! `--vr-pull` has one before the window's camera, to have figures from afar with.
 //!
-//! [`stretched`], [`nearest`], [`beside`], [`large_near`], [`grown`], [`comes_near`], [`looks_free`] and [`Hold`]
-//! have no Bevy systems in them, nor has `yank.rs`.
+//! [`grip_for`], [`stretched`], [`nearest`], [`beside`], [`large_near`], [`grown`], [`comes_near`], [`looks_free`] and [`Hold`]
+//! have no Bevy systems in them, nor have `yank.rs` and `fingers.rs`.
 
+mod fingers;
 mod handhold;
 mod skeleton;
 mod strand;
@@ -107,10 +115,13 @@ use crate::sounds::Cue;
 use crate::stone_slate::Eyes;
 use crate::world_panel::Flat;
 
+#[cfg(feature = "vr")]
+pub use fingers::{Curls, Joints};
+pub use fingers::{Fingers, Touched, curled};
 pub use handhold::{Handhold, Kind};
 use handhold::{Lies, OnHandhold};
 pub use skeleton::Side;
-use skeleton::{Pointing, smooth};
+use skeleton::{Pointing, Pose, smooth};
 use yank::{Flight, Yank};
 
 /// The model, and the shaders: compiled in, as every file the scene uses is.
@@ -382,6 +393,15 @@ fn on_grip(side: Side) -> Quat {
     Quat::from_rotation_x(ASLANT) * Quat::from_mat3(&axes)
 }
 
+/// Where a controller has its grip from where it aims, for the hand about it to lie at `hand` from there: what has
+/// [`palm`] put the model at that.
+#[cfg(any(feature = "vr", test))]
+pub fn grip_for(hand: Transform, side: Side) -> Transform {
+    let hollow = HOLLOW * Vec3::new(side.sign(), 1.0, 1.0);
+    Transform::from_translation(hand.translation + hand.rotation * hollow)
+        .with_rotation(hand.rotation * on_grip(side).inverse())
+}
+
 /// Where the player's own hand is about a controller at `at` whose grip is at `grip` from there: between the
 /// tips of its thumb and fingers, were they closed, and how it is turned.
 pub fn palm(at: Transform, grip: Transform, side: Side) -> Hold {
@@ -499,6 +519,10 @@ pub struct GraspHand {
     pub closed: bool,
     pub squeezed: bool,
     pub grip: Transform,
+    /// How the player's own fingers are, where that is known, as whoever reads the controller says; and as they were
+    /// last, with how far the hand is drawn so (0 to 1).
+    pub fingers: Option<Fingers>,
+    follows: Option<(Fingers, f32)>,
     /// How long ago that was, until something is taken hold of or it opens.
     closing: Option<f32>,
     /// Whether it may take hold of a figure now, and does not only point.
@@ -550,6 +574,8 @@ impl GraspHand {
             closed: false,
             squeezed: false,
             grip: usual_grip(side),
+            fingers: None,
+            follows: None,
             closing: None,
             out: false,
             points: false,
@@ -593,6 +619,15 @@ impl GraspHand {
 
     pub fn side(&self) -> Side {
         self.side
+    }
+
+    /// How its fingers are drawn.
+    fn pose(&self) -> Pose {
+        Pose {
+            closed: self.bent,
+            pointing: self.pointing,
+            own: self.follows,
+        }
     }
 
     /// The handhold its grip is closed on, until that is opened.
@@ -1449,14 +1484,24 @@ fn feel(
             to: hand.now.turn.inverse() * ahead,
             so_far: if so_far < 1e-3 { 0.0 } else { so_far },
         };
+        // Its fingers are the player's own, but about something it has.
+        let has = hand.holds.is_some() || hand.reaches.is_some() || hand.full;
+        let own = f32::from(u8::from(hand.fingers.is_some() && !has));
+        let (last, share) = hand.follows.unzip();
+        let share = share.unwrap_or(0.0);
+        let share = share + (own - share) * part(CLOSES);
+        hand.follows = (hand.fingers.or(last))
+            .filter(|_| share > 1e-3)
+            .map(|fingers| (fingers, share));
         if pointer.aims != aims {
             pointer.aims = aims;
         }
         if !mouse {
             let model = hand.now.model(hand.side, hand.large);
-            let tip = skeleton::fingertip(hand.side, hand.bent, hand.pointing);
-            let tip = model.transform_point(tip);
-            pointer.comes_from(tip, BEFORE_TIP, &at);
+            let tip = |pose: &Pose| model.transform_point(skeleton::fingertip(hand.side, pose));
+            // By the finger as it would be held out: the player's own moves as it pulls the trigger.
+            pointer.comes_from(tip(&hand.pose().as_made()), BEFORE_TIP, &at);
+            let tip = tip(&hand.pose());
             // A figure from afar: not one with a button or a bowl before it, which is what is pointed at then.
             let far = match pulled {
                 Some((_, figure)) => Some(figure),
@@ -1720,12 +1765,7 @@ fn show_hands(
             continue;
         }
         *at = hand.now.model(model.side, hand.large * hand.shown);
-        for (joint, posed) in
-            model
-                .joints
-                .iter()
-                .zip(skeleton::posed(model.side, hand.bent, hand.pointing))
-        {
+        for (joint, posed) in (model.joints.iter()).zip(skeleton::posed(model.side, &hand.pose())) {
             if let Ok((mut at, _)) = places.get_mut(*joint) {
                 at.set_if_neq(posed);
             }
@@ -1902,7 +1942,7 @@ fn hold_before_camera(
 
 /// It points at the place of the board the mouse does (or the middle of the window, with no mouse there), and its
 /// grip is the left button. While that is down it keeps pointing where it did, and the mouse drawn down draws it
-/// back.
+/// back. Its fingers are as about a controller, the first held out from it.
 fn pull_with_mouse(
     buttons: Res<ButtonInput<MouseButton>>,
     windows: Query<&Window, With<PrimaryWindow>>,
@@ -1949,6 +1989,13 @@ fn pull_with_mouse(
     if hand.closed != closed {
         (hand.closed, hand.squeezed) = (closed, closed);
     }
+    let touched = Touched {
+        thumb: true,
+        grip: true,
+        grip_in: f32::from(u8::from(closed)),
+        ..default()
+    };
+    hand.fingers = Some(curled(hand.side, touched.curls()));
 }
 
 /// A player's two hands in another module's test, as `vr.rs` has them there: the left, the right.
@@ -2668,8 +2715,8 @@ mod tests {
     /// Where a hand's first finger is in the world: its first joint, and its tip.
     fn finger(hand: &GraspHand) -> [Vec3; 2] {
         let model = hand.now.model(hand.side, hand.large);
-        let posed = skeleton::posed(hand.side, hand.bent, hand.pointing);
-        let tip = skeleton::fingertip(hand.side, hand.bent, hand.pointing);
+        let posed = skeleton::posed(hand.side, &hand.pose());
+        let tip = skeleton::fingertip(hand.side, &hand.pose());
         [posed[4].translation, tip].map(|at| model.transform_point(at))
     }
 
@@ -2699,6 +2746,80 @@ mod tests {
             table.put(Vec3::new(0.12, 0.05, 0.01));
             assert!(!table.hand().points && table.hand().on.is_some());
             assert_eq!(table.aims(), Aims::Nothing, "no beam from a hand on one");
+        }
+    }
+
+    /// Fingers as they are about a controller, the first so far on its trigger.
+    fn about_controller(trigger_in: f32) -> Fingers {
+        let touched = Touched {
+            thumb: true,
+            trigger: true,
+            trigger_in,
+            grip: true,
+            ..default()
+        };
+        curled(Side::Right, touched.curls())
+    }
+
+    #[test]
+    fn a_trigger_pulled_bends_the_finger_and_does_not_turn_the_aim_aside() {
+        let mut table = Table::new();
+        table.put(Vec3::new(0.5, 0.05, 0.0));
+        let hand = table.hand;
+        let made = (table.ray(), finger(table.hand())[1]);
+        let mut with = |fingers: Option<Fingers>| {
+            table.get::<GraspHand>(hand).fingers = fingers;
+            (0..30).for_each(|_| table.update());
+            assert!(table.hand().points);
+            (table.ray(), finger(table.hand())[1])
+        };
+        let on = with(Some(about_controller(0.0)));
+        let pulled = with(Some(about_controller(1.0)));
+        // The finger is where the player's own is, and goes in with the trigger.
+        assert!(on.1.distance(made.1) > 0.03 && pulled.1.distance(on.1) > 0.01);
+        for (ray, _) in [on, pulled] {
+            assert!(ray.origin.distance(made.0.origin) < 1e-4);
+            assert!(ray.direction.distance(*made.0.direction) < 1e-4);
+        }
+        // Nothing known of them any more, the hand is as it is made to be.
+        assert!(with(None).1.distance(made.1) < 1e-3);
+    }
+
+    #[test]
+    fn a_hand_has_the_players_fingers_until_it_has_something_in_it() {
+        let mut table = Table::new();
+        let hand = table.hand;
+        table.get::<GraspHand>(hand).fingers = Some(about_controller(0.0));
+        let follows = |table: &Table| table.hand().follows.map_or(0.0, |(_, share)| share);
+        (0..30).for_each(|_| table.update());
+        assert!(table.hand().on.is_some() && follows(&table) > 0.99);
+        // About a figure it is made to be about that: the player's own would go through it.
+        table.close(true);
+        table.put(Vec3::new(0.12, 0.05, 0.01));
+        assert!(table.hand().holds() && follows(&table) < 0.01);
+        table.close(false);
+        (0..30).for_each(|_| table.update());
+        assert!(!table.hand().holds() && follows(&table) > 0.99);
+        // Nor are they in the hand that has the slate.
+        table.get::<GraspHand>(hand).full = true;
+        (0..30).for_each(|_| table.update());
+        assert!(follows(&table) < 0.01);
+    }
+
+    #[test]
+    fn a_hand_lies_where_the_joints_of_the_players_own_have_it() {
+        for side in [Side::Right, Side::Left] {
+            let own = Transform::from_xyz(0.02, -0.03, 0.11).with_rotation(Quat::from_euler(
+                EulerRot::YXZ,
+                0.3,
+                0.5,
+                -0.2,
+            ));
+            let at = Transform::from_xyz(0.4, 1.0, -0.2).with_rotation(Quat::from_rotation_y(1.0));
+            let model = palm(at, grip_for(own, side), side).model(side, REAL);
+            let wanted = at * own;
+            assert!(model.translation.distance(wanted.translation) < 1e-5);
+            assert!(model.rotation.angle_between(wanted.rotation) < 1e-3);
         }
     }
 
