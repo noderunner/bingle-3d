@@ -4221,6 +4221,25 @@ play from (puzzles).
   turn it is and the position. A game against bots or against oneself starts from it by the ordinary
   `start_state`, so any server that has the game plays it.
 
+### A piece comes through a gateway (2026-12-27)
+
+Asked for by the maintainer, for one piece of the private overlay's.
+
+- **A piece may awaken through a gateway** (`[pieces.<id>] gateway`, look format 98, `gateway.rs`; `light` and
+  `sky` are its two paints, and it has four sounds). **What is seen, in twelve seconds**: a lock of five rings
+  draws itself on the ground, each ring falling twice nearer its place as a tumbler does; a silver key comes
+  down out of the air, goes in over the slot and turns, and the rings' marks fall into line; the rings leave the
+  ground and whirl round a ball of another sky that swells up out of the keyhole, with great globes in it; that
+  bursts from its crown down, and there is the piece, among what is left of it; the rings lie down about it one
+  after another, and the lock goes out.
+- **The ball is a place and not a picture of one**: each point of it is drawn along its own line of sight, so
+  its stars and clouds stay where they are as whoever looks goes round it, and each eye of a headset sees them
+  as deep as they look.
+- **The piece is hidden by the ball while it is raised**, and by nothing stood before it, so it is as well
+  hidden from behind and from above.
+- **On the ground all of it is cut off at the area's outline**, the lock's rings too, which in a narrow area are
+  larger than there is room for; in the air they go past it only over what stands beside it.
+
 ### After that
 
 - The rest of a game: clocks, undo and take-back requests, draw offers, replay by itself and analysis;

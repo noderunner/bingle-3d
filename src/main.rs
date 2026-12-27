@@ -70,6 +70,7 @@ mod front;
 mod front_room;
 mod game_panel;
 mod gamepad;
+mod gateway;
 mod global_chat;
 mod globe;
 mod gpu_memory;
@@ -527,7 +528,11 @@ fn main() -> AppExit {
                     cast::CastPlugin,
                     mire::MirePlugin,
                     masque::MasquePlugin,
-                    (abyss::AbyssPlugin, pyramid::PyramidPlugin),
+                    (
+                        abyss::AbyssPlugin,
+                        pyramid::PyramidPlugin,
+                        gateway::GatewayPlugin,
+                    ),
                     (breach::BreachPlugin, breach::BreachSystems),
                     (daze::DazePlugin, verdict::VerdictPlugin, rite::RitePlugin),
                 ),
