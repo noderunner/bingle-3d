@@ -1682,6 +1682,17 @@ A game's own rules and its players' words keep their terms.
   shines. The haze is `air.rs`'s. **The cats are a model of the look's of two clips** (`cast.rs`), made to this
   module's times; this module carries each along its way, and they are smaller in a small area (`sits`). Nothing
   in it flashes (tested).
+- `src/nova.rs`: a piece that awakens out of a star (a piece's `nova`, format 102), another of `Rising`'s elements,
+  in one of three acts (`Act`: `burst`, a star that is flung open; `collapse`, a black one that falls in; `union`,
+  the two at once, and much the longest). `Act::times` says when each thing of an act happens (`Times`), `Now::at`
+  how strong each part of it is at a moment, `wheel` how the two of a union go round one another, and `Lay` where
+  each ball is and how large; none has Bevy systems in it. The piece is raised within a ball that covers it
+  (`Lay::covers`, tested). **Its eyes are lit where they are at rest**, so the piece's `emerge` is to be still
+  while they are, and `gleams` puts them out before it moves to wake. Three shaders told of one uniform (`Nova`):
+  `src/nova/orb.wesl` the balls, each one from every side; `ground.wesl` what breaks open, runs in or creeps over
+  the area; `motes.wesl` all that is in the air, the galaxy among it: sheets of gas laid over one another, not
+  puffs, which looked like wool, thinned where they would hide the piece from whoever looks (`aside`). It has the
+  numbers of `wheel`, for the trails (tested). The haze is `air.rs`'s. Nothing in it flashes (tested).
 - `src/rite.rs`: a rite a seat performs, shown over the whole map (`[rite]`, the view's `rite`, format 93). **It
   is no element of `Rising`**, since no piece comes of it: a component of its own (`Rite`), a child of the
   board's root, which `sea.rs`'s weather, `map_zoom.rs`, `moment.rs` and `follow.rs` ask beside `Rising`.
