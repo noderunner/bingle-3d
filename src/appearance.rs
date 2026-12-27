@@ -461,7 +461,8 @@ use crate::net::api::SeatDef;
 /// - 97: a material's `shading = "rift"` (2026-12-26): a client that reads only 96 would refuse it.
 /// - 98: a piece's `gateway` (2026-12-27): a client that reads only 97 would refuse the key.
 /// - 99: a piece's `slumber` (2026-12-27): a client that reads only 98 would refuse the key.
-pub const FORMAT: u32 = 99;
+/// - 100: a piece's `genesis` (2026-12-27): a client that reads only 99 would refuse the key.
+pub const FORMAT: u32 = 100;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -2907,7 +2908,7 @@ pub struct StatusHistory {
     pub stop: Option<String>,
     /// (format 71) The button on a row whose move put a piece on the board in a scene of its own
     /// (a sea, a blizzard, the ice, the dark, a mire, a masque, an abyss, a pyramid, a gateway, a heap it slept
-    /// under), which plays it again; and the one on a row whose words are
+    /// under, the first slime), which plays it again; and the one on a row whose words are
     /// longer than it shows, which shows all of them.
     pub replay: Option<String>,
     pub whole: Option<String>,
@@ -4304,8 +4305,53 @@ impl SlumberSounds {
     }
 }
 
-/// What is wrong with the masque, the abyss, the pyramid, the gateway or the heap of stone a piece awakens
-/// in, if its look gives it one.
+/// The first slime a piece is born of as it awakens (`PieceLook::genesis`, `genesis.rs`).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GenesisLook {
+    /// The color of its flesh, which is that of the egg and the cells, sRGB as a material's `tint`; the
+    /// client's own (a rose) without.
+    pub flesh: Option<[f32; 3]>,
+    /// The light of their eyes and of the signs on the stones; the client's own (a yellow green) without.
+    pub glow: Option<[f32; 3]>,
+    /// The color of the slime; the client's own (a grey green) without.
+    pub slime: Option<[f32; 3]>,
+    /// The stone that stands round it, seven times, its faces as `genesis::FACE` says; none without.
+    pub stones: Option<ActorLook>,
+    #[serde(default)]
+    pub sounds: GenesisSounds,
+}
+
+/// The sounds of a piece born of the first slime, each a file of the client's: as the slime wells up, as
+/// the stones are thrust up out of it, from when the egg swells until all that came of it look up, as the
+/// heap is torn open, and as all of it is called back. One not given is silent.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GenesisSounds {
+    pub wells: Option<String>,
+    pub stones: Option<String>,
+    pub divides: Option<String>,
+    pub wakes: Option<String>,
+    pub returns: Option<String>,
+}
+
+impl GenesisSounds {
+    /// The files it names.
+    pub fn files(&self) -> impl Iterator<Item = &String> {
+        [
+            &self.wells,
+            &self.stones,
+            &self.divides,
+            &self.wakes,
+            &self.returns,
+        ]
+        .into_iter()
+        .flatten()
+    }
+}
+
+/// What is wrong with the masque, the abyss, the pyramid, the gateway, the heap of stone or the first
+/// slime a piece awakens in, if its look gives it one.
 fn masque_or_abyss_problems(
     piece: &PieceLook,
     materials: &BTreeMap<String, MaterialSpec>,
@@ -4322,6 +4368,7 @@ fn masque_or_abyss_problems(
         (piece.pyramid.is_some(), "a pyramid"),
         (piece.gateway.is_some(), "a gateway"),
         (piece.slumber.is_some(), "a slumber"),
+        (piece.genesis.is_some(), "a genesis"),
     ];
     for (i, (there, what)) in scenes.into_iter().enumerate() {
         let more = scenes[i + 1..].iter().any(|(there, _)| *there);
@@ -4387,6 +4434,20 @@ fn masque_or_abyss_problems(
         if mouth.into_iter().any(|v| !v.is_finite() || v.abs() > 0.5) {
             out.push("slumber: its mouth is not on the model".to_string());
         }
+    }
+    if let Some(look) = &piece.genesis {
+        out.extend(scene_problems(
+            "genesis",
+            (&[], 0),
+            &[
+                ("flesh", look.flesh),
+                ("glow", look.glow),
+                ("slime", look.slime),
+            ],
+            look.stones.as_ref(),
+            look.sounds.files().cloned(),
+            materials,
+        ));
     }
     out
 }
@@ -5501,6 +5562,17 @@ pub struct PieceLook {
     /// let it go, its eyes opening, at `slumber::WAKES`, both less `slumber::RISE_AT`. As with a sea, not for
     /// a player whose pieces are still.
     pub slumber: Option<SlumberLook>,
+    /// (format 100) It is born of the first slime as it awakens (`genesis.rs`), in place of the portal and of
+    /// the others: slime wells up over its area, great stones are thrust up out of it all round and the signs
+    /// on them burn, an egg with one eye swells up and divides, to the beat of a heart, into a heap of cells,
+    /// which look at whoever looks; the heap is torn open, the piece within it; the cells creep away, and are
+    /// called back: `{ flesh = [r, g, b], glow = [r, g, b], slime = [r, g, b], stones = { model = <file>,
+    /// material = <name>, parts = { <part> = <name> }, clip = <name> }, sounds = { wells = <file>, stones =
+    /// <file>, divides = <file>, wakes = <file>, returns = <file> } }`, all of it to be left out. Its `rises`
+    /// clip begins as it is raised (`genesis::RISE` seconds of it): it is to stay folded within the heap
+    /// until that is torn open, `genesis::WAKES` - `genesis::RISE_AT` in. The stone is drawn as tall as its
+    /// place asks, whatever its model's height. As with a sea, not for a player whose pieces are still.
+    pub genesis: Option<GenesisLook>,
     /// (format 82) It breaks up through the ground where it goes and destroys what stands there
     /// (`breach.rs`): where a selection is shown in stages (`stages.rs`) and one moves it to a position
     /// that has something fewer standing there in the next, it goes down into the ground where it was,
@@ -5577,7 +5649,8 @@ impl PieceLook {
         let stage = self.masque.iter().filter_map(|m| m.stage.as_ref());
         let wrack = self.abyss.iter().filter_map(|a| a.wrack.as_ref());
         let wreck = self.breach.iter().filter_map(|b| b.wreck.as_ref());
-        young.chain(stage).chain(wrack).chain(wreck)
+        let stones = self.genesis.iter().filter_map(|g| g.stones.as_ref());
+        young.chain(stage).chain(wrack).chain(wreck).chain(stones)
     }
 }
 
@@ -6282,6 +6355,21 @@ impl Appearance {
                         .into_iter()
                         .flatten(),
                 );
+            }
+            if let Some(genesis) = &mut piece.genesis {
+                let s = &mut genesis.sounds;
+                out.extend(
+                    [
+                        &mut s.wells,
+                        &mut s.stones,
+                        &mut s.divides,
+                        &mut s.wakes,
+                        &mut s.returns,
+                    ]
+                    .into_iter()
+                    .flatten(),
+                );
+                out.extend(genesis.stones.iter_mut().map(|a| &mut a.model));
             }
             if let Some(breach) = &mut piece.breach {
                 let s = &mut breach.sounds;
@@ -9717,6 +9805,45 @@ mod tests {
                 "piece beast: a gateway, but no action it rises by",
                 "piece beast: gateway: sky is three numbers from 0 to 1",
                 "piece beast: gateway: no sound sounds/none.ogg",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_piece_may_be_born_of_the_first_slime() {
+        let with = |rest: &str| {
+            Appearance::parse(&format!(
+                "games = [\"g\"]\n[pieces.beast]\nmodel = \"models/chess/rook.glb\"\n{rest}"
+            ))
+            .unwrap()
+        };
+        let mut whole = with(
+            "rises = [\"call\"]\ngenesis = { flesh = [0.8, 0.4, 0.5], glow = [0.8, 1.0, 0.4], \
+             slime = [0.3, 0.4, 0.3], sounds = { wells = \"sounds/cheer.ogg\", \
+             stones = \"sounds/thump.ogg\", divides = \"sounds/cheer.ogg\", \
+             wakes = \"sounds/thump.ogg\", returns = \"sounds/cheer.ogg\" } }",
+        );
+        assert!(whole.problems().is_empty(), "{:?}", whole.problems());
+        assert_eq!(whole.pieces["beast"].actors().count(), 0);
+        let files = whole.files_mut();
+        assert_eq!(files.iter().filter(|f| f.starts_with("sounds/")).count(), 5);
+        // All of it may be left out.
+        let plain = with("rises = [\"call\"]\ngenesis = {}");
+        assert!(plain.problems().is_empty(), "{:?}", plain.problems());
+        assert_eq!(
+            with(
+                "gateway = {}\ngenesis = { slime = [2.0, 0.0, 0.0], \
+                 stones = { model = \"models/none.glb\", clip = \"stands\" }, \
+                 sounds = { divides = \"sounds/none.ogg\" } }"
+            )
+            .problems(),
+            [
+                "piece beast: a gateway, but no action it rises by",
+                "piece beast: a gateway, and another scene: it awakens in one of them",
+                "piece beast: a genesis, but no action it rises by",
+                "piece beast: genesis: slime is three numbers from 0 to 1",
+                "piece beast: genesis: no model models/none.glb",
+                "piece beast: genesis: no sound sounds/none.ogg",
             ]
         );
     }

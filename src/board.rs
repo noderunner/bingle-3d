@@ -18668,6 +18668,14 @@ rises = ["conjure"]
             }
             let risen = beast(&mut app);
             let rest = app.world().get::<Rising>(risen).unwrap().rest;
+            // Whether this moment of its look's is what it is at.
+            let doing = |app: &App, moment: &str| {
+                let mesh = app.world().get::<Mesh3d>(risen).unwrap().id();
+                let node = app.world().resource::<Rigs>().node(mesh, moment);
+                let at = app.world().get::<AnimationTransitions>(risen);
+                node.is_some() && at.and_then(AnimationTransitions::get_main_animation) == node
+            };
+            assert!(doing(&app, rig::RISES));
             app.world_mut()
                 .resource_mut::<Messages<crate::sounds::Hush>>()
                 .clear();
@@ -18693,6 +18701,8 @@ rises = ["conjure"]
                 rest.translation
             );
             assert_eq!(hushed, ["sounds/cheer.ogg", "sounds/thump.ogg"]);
+            // Nor does it go on with what it did in the scene.
+            assert!(!doing(&app, rig::RISES) && doing(&app, rig::STANDS));
             assert_eq!(how_many::<crate::sea::Rising>(&mut app), 1, "it fades");
             for _ in 0..24 {
                 app.update();

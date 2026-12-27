@@ -1646,6 +1646,17 @@ A game's own rules and its players' words keep their terms.
   piece sits on a seat of the columns, `LIFT` over the board, and **its `rises` clip stands it so high and lets
   it down again** as they go (`DOWN`). It asks for more than a storm's dark as it yawns (`scene::Weather`).
   Nothing in it flashes (tested).
+- `src/genesis.rs`: a piece that is born of the first slime as it awakens (a piece's `genesis`, format 100),
+  another of `Rising`'s elements. `Dawn::at` says how strong each part of it is at a moment, `Brood` where each
+  cell is (the egg, all it divides into, and where each creeps to), and `stone` where each of the stones round
+  it is; none has Bevy systems in it. Four shaders told of one uniform (`Genesis`): `src/genesis/slime.wesl`
+  the slime, a sheet raised in the vertex shader; `cells.wesl` the cells, **each a ball whose every corner is
+  drawn in to the wall between it and any other it is pressed to**, so one that divides is two balls in the
+  same place that move apart, and the eye in each is found along the line of sight; `signs.wesl` the signs on the
+  stones, on faces that lie where the stone's model has them (`FACE`); `motes.wesl` bubbles, gobs and
+  specks. The stones are a model of the look's (`cast.rs`) at places `mire.rs`'s `stood` finds, moved by the
+  scene and not by a clip. The mist is `air.rs`'s. The piece is raised under the egg, which hides it until the
+  heap is torn open (`WAKES`). Nothing in it flashes (tested).
 - `src/rite.rs`: a rite a seat performs, shown over the whole map (`[rite]`, the view's `rite`, format 93). **It
   is no element of `Rising`**, since no piece comes of it: a component of its own (`Rite`), a child of the
   board's root, which `sea.rs`'s weather, `map_zoom.rs`, `moment.rs` and `follow.rs` ask beside `Rising`.

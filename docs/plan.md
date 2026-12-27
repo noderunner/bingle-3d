@@ -4261,6 +4261,29 @@ Asked for by the maintainer, for one piece of the private overlay's.
 - **The columns are cut out of the area's own outline**, each without a hollow, and are lower towards it: a
   heap cut off sheer at a coast was a glowing wall from the front.
 
+### A piece is born of the first slime (2026-12-27)
+
+Asked for by the maintainer, for one piece of the private overlay's.
+
+- **A piece may awaken out of the first slime** (`[pieces.<id>] genesis`, look format 100, `genesis.rs`; `flesh`,
+  `glow` and `slime` are its paints, `stones` the model that stands round it, and it has five sounds). **What is
+  seen, in thirteen seconds**: slime wells up in spots that run together over the area, blisters bursting in
+  it; great stones are thrust up out of it and signs write themselves on them, whose light runs through the slime
+  to its middle; there an egg as large as the piece swells up, and an eye opens in it and looks about; to the
+  beat of a heart the eye divides and the egg after it, five times; the heart stops, the light sinks, and all
+  thirty-two eyes look at whoever looks at them; they shut, the heap is torn open, and there is the piece; the cells
+  slough off it, fall into the slime and creep away, an eye in each; and all of it is called back, and the piece
+  takes it in.
+- **The eyes look at whoever looks, from whichever side**, so the heap has no back: each client's are turned to
+  its own player, and a headset's to its wearer.
+- **The cells are not a clip**: how a heap of balls presses itself into flats and furrows is worked out for each
+  corner as it is drawn, so it is as smooth near as far, and a model of it need not be carried.
+- **The stones are moved by the scene**, so where there is room for fewer there are fewer, each clear of what stands
+  on the board; their model has no more of a skeleton than a scene's models must.
+- **A scene cut short ends what its piece was doing in it** (`rig::Ends`), here and in every other awakening: the
+  piece's clip is made to the scene, and went on alone for as long as it had left, so a piece that was still small
+  or folded up while something hid it stood on the board like that for seconds. It fades to its stance now.
+
 ### After that
 
 - The rest of a game: clocks, undo and take-back requests, draw offers, replay by itself and analysis;

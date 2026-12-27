@@ -71,6 +71,7 @@ mod front_room;
 mod game_panel;
 mod gamepad;
 mod gateway;
+mod genesis;
 mod global_chat;
 mod globe;
 mod gpu_memory;
@@ -534,6 +535,7 @@ fn main() -> AppExit {
                         pyramid::PyramidPlugin,
                         gateway::GatewayPlugin,
                         slumber::SlumberPlugin,
+                        genesis::GenesisPlugin,
                     ),
                     (breach::BreachPlugin, breach::BreachSystems),
                     (daze::DazePlugin, verdict::VerdictPlugin, rite::RitePlugin),

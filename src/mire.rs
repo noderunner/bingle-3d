@@ -193,17 +193,29 @@ pub struct Place {
     pub late: f32,
 }
 
-/// Where they stand round a piece that reaches so far and is so tall, as it is seen from `toward`
+/// Where they stand round a piece that reaches so far and is so tall ([`stood`]).
+pub fn places(piece: (f32, f32), toward: Vec2, plot: &Plot, others: &[Vec2]) -> Vec<Place> {
+    stood((&PLACES, LATEST), piece, toward, plot, others)
+}
+
+/// Where what is to stand at these places (as [`PLACES`] says them), the farthest so much later than the
+/// first, does so round a piece that reaches so far and is so tall, as it is seen from `toward`
 /// (level, 1 long), on this ground and clear of what else stands on the board (`others`, from the
 /// piece's foot): each looking at the piece, and a little at whoever looks. The less room there is the
 /// smaller they are, and the nearer; and one that has none is moved round the piece until it has, or
 /// left out.
-pub fn places((reach, tall): (f32, f32), toward: Vec2, plot: &Plot, others: &[Vec2]) -> Vec<Place> {
-    let (near, far) = PLACES
+pub fn stood(
+    (wanted, latest): (&[(f32, f32, f32)], f32),
+    (reach, tall): (f32, f32),
+    toward: Vec2,
+    plot: &Plot,
+    others: &[Vec2],
+) -> Vec<Place> {
+    let (near, far) = wanted
         .iter()
         .fold((f32::MAX, 0.0f32), |(lo, hi), p| (lo.min(p.1), hi.max(p.1)));
     let mut all: Vec<Place> = Vec::new();
-    for (i, (round, off, size)) in PLACES.into_iter().enumerate() {
+    for (i, (round, off, size)) in wanted.iter().copied().enumerate() {
         let free = MOVED.iter().find_map(|moved| {
             let round = round + moved;
             let way = Vec2::from_angle(round.to_radians()).rotate(-toward);
@@ -235,7 +247,7 @@ pub fn places((reach, tall): (f32, f32), toward: Vec2, plot: &Plot, others: &[Ve
             tall,
             // The front of a model is its -z.
             yaw: (-looks.x).atan2(-looks.y) + (chance(83_001 + i as u32) - 0.5) * 0.5,
-            late: LATEST * (0.8 * (off - near) / (far - near) + 0.2 * chance(83_101 + i as u32)),
+            late: latest * (0.8 * (off - near) / (far - near) + 0.2 * chance(83_101 + i as u32)),
         });
     }
     all

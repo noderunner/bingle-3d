@@ -1,7 +1,8 @@
 //! A piece that rises out of a sea, under a storm (or awakens in a blizzard, out of the ice, out of
-//! the dark, out of a mire, in a masque, out of an abyss, within a pyramid, through a gateway or from under
-//! a heap of stone, which `blizzard.rs`, `icebound.rs`, `umbra.rs`, `mire.rs`, `masque.rs`, `abyss.rs`,
-//! `pyramid.rs`, `gateway.rs` and `slumber.rs` draw and this module tells the time of:
+//! the dark, out of a mire, in a masque, out of an abyss, within a pyramid, through a gateway, from under
+//! a heap of stone or out of the first slime, which `blizzard.rs`, `icebound.rs`, `umbra.rs`, `mire.rs`,
+//! `masque.rs`, `abyss.rs`, `pyramid.rs`, `gateway.rs`, `slumber.rs` and `genesis.rs` draw and this module
+//! tells the time of:
 //! [`Element`]), for a piece whose look says `sea` (format 58),
 //! in place of the portal the others its look says it `rises` by come out of (`portal.rs`):
 //! a storm gathers over the area it is called up in, the room darkens and rain falls there; the area
@@ -19,7 +20,8 @@
 //! board's root where the piece stands); this module does the rest and takes it away again. The
 //! next move waits until the storm has all but passed (`net::Paced::hold`), and so does whatever
 //! would be laid over it (`moment.rs`);
-//! one that comes sooner cuts it short (`Rising::cut`), and all of it fades at once.
+//! one that comes sooner cuts it short (`Rising::cut`), and all of it fades at once, the piece to how it
+//! stands (`rig::Ends`).
 //!
 //! Drawn by three shaders of our own: the water (`sea/sea.wesl`, a `StandardMaterial` extended,
 //! so the room's light and the lightning's fall on it), on a grid over each polygon of the area
@@ -56,11 +58,11 @@ use bevy::shader::ShaderRef;
 
 use crate::air::{AirMaterial, Airs};
 use crate::appearance::{
-    AbyssLook, BlizzardLook, BreachLook, GatewayLook, IceboundLook, MasqueLook, MireLook,
-    PyramidLook, SeaLook, SlumberLook, UmbraLook,
+    AbyssLook, BlizzardLook, BreachLook, GatewayLook, GenesisLook, IceboundLook, MasqueLook,
+    MireLook, PyramidLook, SeaLook, SlumberLook, UmbraLook,
 };
 use crate::awakening::{Awakening, Staged};
-use crate::board::BoardFloor;
+use crate::board::{BoardFloor, PieceAt};
 use crate::camera::OrbitCamera;
 use crate::cast::Looker;
 use crate::environment::{Chosen, Environments};
@@ -71,7 +73,9 @@ use crate::plot::{Plot, Plots};
 use crate::rite::Rite;
 use crate::scene::Weather;
 use crate::sounds::{Hush, Own};
-use crate::{abyss, blizzard, breach, gateway, icebound, masque, mire, pyramid, slumber, umbra};
+use crate::{
+    abyss, blizzard, breach, gateway, genesis, icebound, masque, mire, pyramid, rig, slumber, umbra,
+};
 
 /// Where the shaders are loaded from: compiled in, as every file the scene uses is.
 const SEA_SHADER: &str = "shaders/sea.wesl";
@@ -257,9 +261,9 @@ fn strikes(secs: f32) -> Option<(usize, f32)> {
 /// What a piece awakens in, as its look says: a sea under a storm (this module's), a blizzard
 /// (`blizzard.rs`), a glacier it breaks out of (`icebound.rs`), the dark (`umbra.rs`), a mire
 /// (`mire.rs`), a masque (`masque.rs`), an abyss (`abyss.rs`), a pyramid of light (`pyramid.rs`), a
-/// gateway (`gateway.rs`) or the heap of stone it slept under (`slumber.rs`); or, of a piece that was
-/// there before, the ground it breaks up through where it goes (`breach.rs`), which `Element::of`
-/// gives none.
+/// gateway (`gateway.rs`), the heap of stone it slept under (`slumber.rs`) or the first slime
+/// (`genesis.rs`); or, of a piece that was there before, the ground it breaks up through where it goes
+/// (`breach.rs`), which `Element::of` gives none.
 #[derive(Debug, Clone)]
 pub enum Element {
     Sea(SeaLook),
@@ -272,6 +276,7 @@ pub enum Element {
     Pyramid(PyramidLook),
     Gateway(GatewayLook),
     Slumber(SlumberLook),
+    Genesis(GenesisLook),
     Breach(BreachLook, breach::Act),
 }
 
@@ -289,6 +294,7 @@ impl Element {
             Element::Pyramid(_) => (pyramid::RISE_AT, pyramid::RISE),
             Element::Gateway(_) => (gateway::RISE_AT, gateway::RISE),
             Element::Slumber(_) => (slumber::RISE_AT, slumber::RISE),
+            Element::Genesis(_) => (genesis::RISE_AT, genesis::RISE),
             Element::Breach(_, act) => (act.times().bursts, act.times().raise),
         }
     }
@@ -307,6 +313,7 @@ impl Element {
             Element::Pyramid(_) => (pyramid::CLOSES, pyramid::HOLDS, pyramid::LENGTH),
             Element::Gateway(_) => (gateway::CLOSES, gateway::HOLDS, gateway::LENGTH),
             Element::Slumber(_) => (slumber::CLOSES, slumber::HOLDS, slumber::LENGTH),
+            Element::Genesis(_) => (genesis::RETURNS, genesis::HOLDS, genesis::LENGTH),
             Element::Breach(_, act) => {
                 let when = act.times();
                 (when.mends, when.holds, when.length)
@@ -328,6 +335,7 @@ impl Element {
             Element::Pyramid(_) => pyramid::PLAYS,
             Element::Gateway(_) => gateway::PLAYS,
             Element::Slumber(_) => slumber::PLAYS,
+            Element::Genesis(_) => genesis::PLAYS,
             Element::Breach(_, act) => act.times().plays,
         };
         (plays, self.passes().2)
@@ -421,6 +429,16 @@ impl Element {
                     (slumber::WAKES, s.wakes.as_ref()),
                 ]
             }
+            Element::Genesis(look) => {
+                let s = &look.sounds;
+                vec![
+                    (0.0, s.wells.as_ref()),
+                    (genesis::STONES_AT, s.stones.as_ref()),
+                    (genesis::EGG.0, s.divides.as_ref()),
+                    (genesis::WAKES, s.wakes.as_ref()),
+                    (genesis::RETURNS, s.returns.as_ref()),
+                ]
+            }
             Element::Breach(look, act) => {
                 let (s, when) = (&look.sounds, act.times());
                 match act {
@@ -485,6 +503,7 @@ impl Element {
             .or_else(|| look.pyramid.clone().map(Element::Pyramid))
             .or_else(|| look.gateway.clone().map(Element::Gateway))
             .or_else(|| look.slumber.clone().map(Element::Slumber))
+            .or_else(|| look.genesis.clone().map(Element::Genesis))
     }
 }
 
@@ -582,6 +601,8 @@ impl Rising {
             Element::Gateway(_) => (0.62, 3.4, 5.0, 0.06, 0.34),
             // From near enough to look it in the mouth, over the stones before it.
             Element::Slumber(_) => (0.50, 3.2, 4.6, 0.06, 0.32),
+            // From above enough to see what creeps away over the slime, and the stones behind it.
+            Element::Genesis(_) => (0.48, 2.9, 3.7, 0.06, 0.27),
             // From farther off for small ones, of which several may come at once.
             Element::Breach(_, breach::Act::Springs) => (0.55, 5.6, 9.5, 0.10, 0.42),
             Element::Breach(..) => (0.52, 2.9, 5.2, 0.06, 0.40),
@@ -1323,6 +1344,7 @@ fn pass(
     (weather, awakening): (Option<ResMut<Weather>>, Option<Res<Awakening>>),
     rites: Query<&Rite>,
     mut storms: Query<(Entity, &mut Rising, Option<&Cell>, Option<&breach::Struck>)>,
+    pieces: Query<(Entity, &PieceAt)>,
     (mut sounds, mut hushed): (MessageWriter<Own>, MessageWriter<Hush>),
 ) {
     let seq = watch.table.as_ref().map(|t| t.state.move_seq);
@@ -1343,6 +1365,15 @@ fn pass(
             for (_, file) in rising.element.sounds() {
                 if let Some(file) = file {
                     hushed.write(Hush(file.clone()));
+                }
+            }
+            // What the piece does is made to the scene, and is over with it: it would stand there for seconds
+            // as it was to be while something hid it.
+            for (piece, at) in &pieces {
+                if at.cell == rising.cell {
+                    commands
+                        .entity(piece)
+                        .try_insert(rig::Ends(rig::RISES.into()));
                 }
             }
         }
@@ -1382,6 +1413,7 @@ fn pass(
             Element::Gateway(_) => Some(0.9 * gateway::Hinge::at(rising.secs, rising.cut).dark),
             // Darker than any storm, at the most: it draws in the light itself.
             Element::Slumber(_) => Some(1.4 * slumber::Sleep::at(rising.secs, rising.cut).dark),
+            Element::Genesis(_) => Some(genesis::Dawn::at(rising.secs, rising.cut).dark),
             Element::Breach(..) => Some(0.0),
         };
         if let Some(dark) = dark {
