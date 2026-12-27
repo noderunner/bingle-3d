@@ -4320,6 +4320,25 @@ Asked for by the maintainer, for one piece of the private overlay's.
 - **In a small area the cats are smaller**, so that there are some: at one size there was no room for any in the
   smallest.
 
+### A piece awakens out of a star (2026-12-27)
+
+Asked for by the maintainer, for three pieces of the private overlay's of which the third is what the first two come
+to: theirs were to be shorter and simpler, and its the grandest of the three.
+
+- **A piece may awaken out of a star** (`[pieces.<id>] nova`, look format 102, `nova.rs`; `act` says which of three
+  scenes it is, `eyes` and `heart` where its eyes are, in the order they light, and its heart, `hot` and `cold` are
+  its two lights, and it has up to five sounds).
+- **`burst`, in five seconds**: a spark over the ground is a star, that swells with three beats as the ground
+  breaks open under it; it is torn apart from within and flung out as embers, and there the piece is, roaring.
+- **`collapse`, in five**: the same the other way about. All there is runs inward to a black ball with a ring of
+  light round it; that falls in on itself, down into the piece's own heart, and threads of light creep out of it
+  over the ground.
+- **`union`, in fourteen**: a sky of stars opens; a star and a black one wheel about one another, each drawing its
+  light after it, the dark one feeding on the bright, nearer and faster until they meet; they are one, half of
+  each, whirling; it stops, and for a moment nothing moves; it opens along a spiral, and is a galaxy about the
+  piece, an arm of each light; its eyes light one after another; it roars, and all of it is wound up into its heart.
+- **The galaxy is thinned before the piece**, for whoever looks and from wherever: it hid the face it was all for.
+
 ### After that
 
 - The rest of a game: clocks, undo and take-back requests, draw offers, replay by itself and analysis;

@@ -464,7 +464,8 @@ use crate::net::api::SeatDef;
 /// - 100: a piece's `genesis` (2026-12-27): a client that reads only 99 would refuse the key.
 /// - 101: a piece's `moonlit`, and the second clip of what stands in a scene (`then`) (2026-12-27): a client
 ///   that reads only 100 would refuse the keys.
-pub const FORMAT: u32 = 101;
+/// - 102: a piece's `nova` (2026-12-27): a client that reads only 101 would refuse the key.
+pub const FORMAT: u32 = 102;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -4413,8 +4414,65 @@ impl MoonlitSounds {
     }
 }
 
-/// What is wrong with the masque, the abyss, the pyramid, the gateway, the heap of stone, the first slime or the
-/// moon a piece awakens in, if its look gives it one.
+/// The star a piece awakens out of (`PieceLook::nova`, `nova.rs`).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NovaLook {
+    /// Which of the three it is: a star that bursts, a dark one that falls in, or both, that become one.
+    #[serde(default)]
+    pub act: crate::nova::Act,
+    /// Where the piece's eyes are on its model, in its own metres, as it stands there awake: they light one after
+    /// another, in this order, as it wakes. `nova::EYES` at the most; none, and no light is seen in them.
+    #[serde(default)]
+    pub eyes: Vec<[f32; 3]>,
+    /// Where what burns in it is on its model, the same: a dark star falls into it, and a galaxy is wound up into it.
+    /// Without, where most have theirs.
+    pub heart: Option<[f32; 3]>,
+    /// The light of the star and of the piece's eyes, and that about the dark one, sRGB as a material's `tint`; the
+    /// client's own (a gold and a violet) without.
+    pub hot: Option<[f32; 3]>,
+    pub cold: Option<[f32; 3]>,
+    #[serde(default)]
+    pub sounds: NovaSounds,
+}
+
+impl NovaLook {
+    /// Its eyes, and after them its heart.
+    fn features(&self) -> impl Iterator<Item = &[f32; 3]> {
+        self.eyes.iter().chain(&self.heart)
+    }
+}
+
+/// The sounds of a piece awakening out of a star, each a file of the client's: as that is lit, as the two meet, as the
+/// piece is laid bare, as its eyes light (or as it wakes, where they do at once), and as all of it goes. One not given
+/// is silent.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NovaSounds {
+    pub gathers: Option<String>,
+    pub meets: Option<String>,
+    pub bursts: Option<String>,
+    pub opens: Option<String>,
+    pub closes: Option<String>,
+}
+
+impl NovaSounds {
+    /// The files it names.
+    pub fn files(&self) -> impl Iterator<Item = &String> {
+        [
+            &self.gathers,
+            &self.meets,
+            &self.bursts,
+            &self.opens,
+            &self.closes,
+        ]
+        .into_iter()
+        .flatten()
+    }
+}
+
+/// What is wrong with the masque, the abyss, the pyramid, the gateway, the heap of stone, the first slime, the moon
+/// or the star a piece awakens in, if its look gives it one.
 fn masque_or_abyss_problems(
     piece: &PieceLook,
     materials: &BTreeMap<String, MaterialSpec>,
@@ -4433,6 +4491,7 @@ fn masque_or_abyss_problems(
         (piece.slumber.is_some(), "a slumber"),
         (piece.genesis.is_some(), "a genesis"),
         (piece.moonlit.is_some(), "a moon"),
+        (piece.nova.is_some(), "a star"),
     ];
     for (i, (there, what)) in scenes.into_iter().enumerate() {
         let more = scenes[i + 1..].iter().any(|(there, _)| *there);
@@ -4531,6 +4590,20 @@ fn masque_or_abyss_problems(
         }
         if look.cats.as_ref().is_some_and(|cats| cats.then.is_none()) {
             out.push("moonlit: its cats have no second clip (then)".to_string());
+        }
+    }
+    if let Some(look) = &piece.nova {
+        out.extend(scene_problems(
+            "nova",
+            (&look.eyes, crate::nova::EYES),
+            &[("hot", look.hot), ("cold", look.cold)],
+            None,
+            look.sounds.files().cloned(),
+            materials,
+        ));
+        let heart = look.heart.iter().flatten();
+        if heart.into_iter().any(|v| !v.is_finite() || v.abs() > 0.5) {
+            out.push("nova: its heart is not on the model".to_string());
         }
     }
     out
@@ -5668,6 +5741,16 @@ pub struct PieceLook {
     /// it (from `moonlit::DRAWS`), and wake at `moonlit::WAKES`, both less `moonlit::RISE_AT`. As with a sea, not
     /// for a player whose pieces are still.
     pub moonlit: Option<MoonlitLook>,
+    /// (format 102) It awakens out of a star (`nova.rs`), in place of the portal and of the others: `{ act =
+    /// "burst" | "collapse" | "union", eyes = [[x, y, z], ...], heart = [x, y, z], hot = [r, g, b], cold =
+    /// [r, g, b], sounds = { gathers = <file>, meets = <file>, bursts = <file>, opens = <file>, closes =
+    /// <file> } }`, all of it to be left out. A star that is lit over its area and bursts; a dark one that all
+    /// there is runs into, and that falls in on itself, into the piece's heart; or both, which wheel about one
+    /// another until they are one, and that opens and is a galaxy about the piece, whose eyes light one after
+    /// another. Its `rises` clip begins as it is raised (`nova::Times::rise_at`, for its `rise`): it is to stay
+    /// folded until what hides it goes (`bursts`), and wake at `wakes`, both less `rise_at`. As with a sea, not for a
+    /// player whose pieces are still.
+    pub nova: Option<NovaLook>,
     /// (format 82) It breaks up through the ground where it goes and destroys what stands there
     /// (`breach.rs`): where a selection is shown in stages (`stages.rs`) and one moves it to a position
     /// that has something fewer standing there in the next, it goes down into the ground where it was,
@@ -5719,7 +5802,8 @@ impl PieceLook {
     /// Where its eyes are on its model, in its own metres, for the scene it awakens in: a
     /// blizzard they burn in, the dark whose great eye sinks into one, a masque, an abyss or a pyramid they
     /// light in; its maw, for a mire it bellows out of; its eyes and then its mouth, for a heap it slept
-    /// under; and its eyes and then the moon it bears, for one it comes down with.
+    /// under; its eyes and then the moon it bears, for one it comes down with; and its eyes and then its heart, for a
+    /// star.
     pub fn eyes(&self) -> Vec<Vec3> {
         let snow = self.blizzard.iter().flat_map(|b| b.eyes.iter());
         let dark = self.umbra.iter().flat_map(|u| u.eye.iter());
@@ -5736,6 +5820,7 @@ impl PieceLook {
             .chain(slumber)
             .copied()
             .chain(self.moonlit.iter().flat_map(MoonlitLook::features))
+            .chain(self.nova.iter().flat_map(NovaLook::features).copied())
             .map(Vec3::from_array)
             .collect()
     }
@@ -6478,6 +6563,20 @@ impl Appearance {
                         .flatten(),
                 );
                 out.extend(moonlit.cats.iter_mut().map(|a| &mut a.model));
+            }
+            if let Some(nova) = &mut piece.nova {
+                let s = &mut nova.sounds;
+                out.extend(
+                    [
+                        &mut s.gathers,
+                        &mut s.meets,
+                        &mut s.bursts,
+                        &mut s.opens,
+                        &mut s.closes,
+                    ]
+                    .into_iter()
+                    .flatten(),
+                );
             }
             if let Some(breach) = &mut piece.breach {
                 let s = &mut breach.sounds;
@@ -10034,6 +10133,50 @@ mod tests {
                 "piece beast: moonlit: no sound sounds/none.ogg",
                 "piece beast: moonlit: the moon it bears is not on the model",
                 "piece beast: moonlit: round is from 0.001 to 0.1",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_piece_may_awaken_out_of_a_star() {
+        let with = |rest: &str| {
+            Appearance::parse(&format!(
+                "games = [\"g\"]\n[pieces.beast]\nmodel = \"models/chess/rook.glb\"\n{rest}"
+            ))
+        };
+        let mut whole = with(
+            "rises = [\"call\"]\nnova = { act = \"union\", eyes = [[0.01, 0.05, 0.02], [-0.01, 0.05, 0.02]], \
+             heart = [0.0, 0.04, 0.0], hot = [1.0, 0.5, 0.2], cold = [0.4, 0.4, 1.0], \
+             sounds = { gathers = \"sounds/cheer.ogg\", meets = \"sounds/thump.ogg\", \
+             bursts = \"sounds/cheer.ogg\", opens = \"sounds/thump.ogg\", closes = \"sounds/cheer.ogg\" } }",
+        )
+        .unwrap();
+        assert!(whole.problems().is_empty(), "{:?}", whole.problems());
+        let files = whole.files_mut();
+        assert_eq!(files.iter().filter(|f| f.starts_with("sounds/")).count(), 5);
+        // Its heart comes after its eyes.
+        let eyes = whole.pieces["beast"].eyes();
+        assert_eq!((eyes.len(), eyes[2]), (3, Vec3::new(0.0, 0.04, 0.0)));
+        // All of it may be left out, and it bursts then.
+        let plain = with("rises = [\"call\"]\nnova = {}").unwrap();
+        assert!(plain.problems().is_empty(), "{:?}", plain.problems());
+        let act = plain.pieces["beast"].nova.as_ref().unwrap().act;
+        assert_eq!(act, crate::nova::Act::Burst);
+        assert!(with("rises = [\"call\"]\nnova = { act = \"fizzle\" }").is_err());
+        assert_eq!(
+            with(
+                "moonlit = {}\nnova = { hot = [2.0, 0.0, 0.0], heart = [0.0, 3.0, 0.0], \
+                 sounds = { bursts = \"sounds/none.ogg\" } }"
+            )
+            .unwrap()
+            .problems(),
+            [
+                "piece beast: a moon, but no action it rises by",
+                "piece beast: a moon, and another scene: it awakens in one of them",
+                "piece beast: a star, but no action it rises by",
+                "piece beast: nova: hot is three numbers from 0 to 1",
+                "piece beast: nova: no sound sounds/none.ogg",
+                "piece beast: nova: its heart is not on the model",
             ]
         );
     }

@@ -1,8 +1,8 @@
 //! A piece that rises out of a sea, under a storm (or awakens in a blizzard, out of the ice, out of
 //! the dark, out of a mire, in a masque, out of an abyss, within a pyramid, through a gateway, from under
-//! a heap of stone, out of the first slime or down with the moon, which `blizzard.rs`, `icebound.rs`,
-//! `umbra.rs`, `mire.rs`, `masque.rs`, `abyss.rs`, `pyramid.rs`, `gateway.rs`, `slumber.rs`, `genesis.rs`
-//! and `moonlit.rs` draw and this module
+//! a heap of stone, out of the first slime, down with the moon or out of a star, which `blizzard.rs`, `icebound.rs`,
+//! `umbra.rs`, `mire.rs`, `masque.rs`, `abyss.rs`, `pyramid.rs`, `gateway.rs`, `slumber.rs`, `genesis.rs`,
+//! `moonlit.rs` and `nova.rs` draw and this module
 //! tells the time of:
 //! [`Element`]), for a piece whose look says `sea` (format 58),
 //! in place of the portal the others its look says it `rises` by come out of (`portal.rs`):
@@ -60,7 +60,7 @@ use bevy::shader::ShaderRef;
 use crate::air::{AirMaterial, Airs};
 use crate::appearance::{
     AbyssLook, BlizzardLook, BreachLook, GatewayLook, GenesisLook, IceboundLook, MasqueLook,
-    MireLook, MoonlitLook, PyramidLook, SeaLook, SlumberLook, UmbraLook,
+    MireLook, MoonlitLook, NovaLook, PyramidLook, SeaLook, SlumberLook, UmbraLook,
 };
 use crate::awakening::{Awakening, Staged};
 use crate::board::{BoardFloor, PieceAt};
@@ -75,7 +75,7 @@ use crate::rite::Rite;
 use crate::scene::Weather;
 use crate::sounds::{Hush, Own};
 use crate::{
-    abyss, blizzard, breach, gateway, genesis, icebound, masque, mire, moonlit, pyramid, rig,
+    abyss, blizzard, breach, gateway, genesis, icebound, masque, mire, moonlit, nova, pyramid, rig,
     slumber, umbra,
 };
 
@@ -263,8 +263,8 @@ fn strikes(secs: f32) -> Option<(usize, f32)> {
 /// What a piece awakens in, as its look says: a sea under a storm (this module's), a blizzard
 /// (`blizzard.rs`), a glacier it breaks out of (`icebound.rs`), the dark (`umbra.rs`), a mire
 /// (`mire.rs`), a masque (`masque.rs`), an abyss (`abyss.rs`), a pyramid of light (`pyramid.rs`), a
-/// gateway (`gateway.rs`), the heap of stone it slept under (`slumber.rs`), the first slime (`genesis.rs`) or
-/// the light of the moon it comes down with (`moonlit.rs`); or, of a piece that was there before, the ground it
+/// gateway (`gateway.rs`), the heap of stone it slept under (`slumber.rs`), the first slime (`genesis.rs`), the
+/// light of the moon it comes down with (`moonlit.rs`) or a star (`nova.rs`); or, of a piece that was there before, the ground it
 /// breaks up through where it goes (`breach.rs`), which `Element::of` gives none.
 #[derive(Debug, Clone)]
 pub enum Element {
@@ -280,6 +280,7 @@ pub enum Element {
     Slumber(SlumberLook),
     Genesis(GenesisLook),
     Moonlit(MoonlitLook),
+    Nova(NovaLook),
     Breach(BreachLook, breach::Act),
 }
 
@@ -299,6 +300,7 @@ impl Element {
             Element::Slumber(_) => (slumber::RISE_AT, slumber::RISE),
             Element::Genesis(_) => (genesis::RISE_AT, genesis::RISE),
             Element::Moonlit(_) => (moonlit::RISE_AT, moonlit::RISE),
+            Element::Nova(look) => (look.act.times().rise_at, look.act.times().rise),
             Element::Breach(_, act) => (act.times().bursts, act.times().raise),
         }
     }
@@ -319,6 +321,10 @@ impl Element {
             Element::Slumber(_) => (slumber::CLOSES, slumber::HOLDS, slumber::LENGTH),
             Element::Genesis(_) => (genesis::RETURNS, genesis::HOLDS, genesis::LENGTH),
             Element::Moonlit(_) => (moonlit::LEAVES, moonlit::HOLDS, moonlit::LENGTH),
+            Element::Nova(look) => {
+                let when = look.act.times();
+                (when.closes, when.holds, when.length)
+            }
             Element::Breach(_, act) => {
                 let when = act.times();
                 (when.mends, when.holds, when.length)
@@ -342,6 +348,7 @@ impl Element {
             Element::Slumber(_) => slumber::PLAYS,
             Element::Genesis(_) => genesis::PLAYS,
             Element::Moonlit(_) => moonlit::PLAYS,
+            Element::Nova(look) => look.act.times().plays,
             Element::Breach(_, act) => act.times().plays,
         };
         (plays, self.passes().2)
@@ -454,6 +461,17 @@ impl Element {
                     (moonlit::WAKES, s.wakes.as_ref()),
                 ]
             }
+            Element::Nova(look) => {
+                let (s, when) = (&look.sounds, look.act.times());
+                let opens = when.opens.map_or(when.wakes, |(first, _)| first);
+                vec![
+                    (0.0, s.gathers.as_ref()),
+                    (when.meets, s.meets.as_ref()),
+                    (when.bursts, s.bursts.as_ref()),
+                    (opens, s.opens.as_ref()),
+                    (when.closes, s.closes.as_ref()),
+                ]
+            }
             Element::Breach(look, act) => {
                 let (s, when) = (&look.sounds, act.times());
                 match act {
@@ -520,6 +538,7 @@ impl Element {
             .or_else(|| look.slumber.clone().map(Element::Slumber))
             .or_else(|| look.genesis.clone().map(Element::Genesis))
             .or_else(|| look.moonlit.clone().map(Element::Moonlit))
+            .or_else(|| look.nova.clone().map(Element::Nova))
     }
 }
 
@@ -621,6 +640,12 @@ impl Rising {
             Element::Genesis(_) => (0.48, 2.9, 3.7, 0.06, 0.27),
             // From farther off, for the moon hangs over it.
             Element::Moonlit(_) => (0.88, 3.7, 5.4, 0.06, 0.20),
+            // From nearer for one star than for two, and from above enough to see the ground under them.
+            Element::Nova(ref look) => match look.act {
+                nova::Act::Burst => (0.55, 3.5, 4.9, 0.06, 0.30),
+                nova::Act::Collapse => (0.50, 3.2, 5.0, 0.06, 0.30),
+                nova::Act::Union => (0.52, 3.5, 5.4, 0.06, 0.30),
+            },
             // From farther off for small ones, of which several may come at once.
             Element::Breach(_, breach::Act::Springs) => (0.55, 5.6, 9.5, 0.10, 0.42),
             Element::Breach(..) => (0.52, 2.9, 5.2, 0.06, 0.40),
@@ -1433,6 +1458,7 @@ fn pass(
             Element::Slumber(_) => Some(1.4 * slumber::Sleep::at(rising.secs, rising.cut).dark),
             Element::Genesis(_) => Some(genesis::Dawn::at(rising.secs, rising.cut).dark),
             Element::Moonlit(_) => Some(moonlit::Night::at(rising.secs, rising.cut).dark),
+            Element::Nova(ref look) => Some(nova::Now::at(look.act, rising.secs, rising.cut).dark),
             Element::Breach(..) => Some(0.0),
         };
         if let Some(dark) = dark {

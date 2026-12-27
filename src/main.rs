@@ -110,6 +110,7 @@ mod moves;
 mod music;
 mod net;
 mod new_game;
+mod nova;
 mod other_layout;
 mod outline;
 mod pace;
@@ -539,6 +540,7 @@ fn main() -> AppExit {
                         slumber::SlumberPlugin,
                         genesis::GenesisPlugin,
                         moonlit::MoonlitPlugin,
+                        nova::NovaPlugin,
                     ),
                     (breach::BreachPlugin, breach::BreachSystems),
                     (daze::DazePlugin, verdict::VerdictPlugin, rite::RitePlugin),
