@@ -284,6 +284,11 @@ silent. Each is a loop cut from CC0 recordings, crossfaded as the place changes.
 Ambience* goes round *Quiet* (the default), *On* and *Off* (`ambience` in `config.toml`: `off`,
 `quiet` or `on`).
 
+A place may have music too: the sanctum's is slow and dark, a choir, low strings, a piano and a far
+bell in a stone vault, four minutes that run on into their own start. *Settings, Music* turns it on
+or off (`music`), and the slider under it says how loud it is (`music_volume`, 0 to 100; 50 until you
+move it).
+
 ```sh
 cargo run -- --environment garden --play-bot go-9x9
 cargo run -- --environment garden --view 60,15,2 --frames 200 --screenshot garden.png

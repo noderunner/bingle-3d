@@ -90,16 +90,16 @@ pub struct Loop {
 }
 
 /// Each loop `dt` seconds on, as the place has `wanted` (none: no sound, or *Off*): the one of
-/// that file comes up to `level`'s gain (back, if it was going), any other goes down towards
-/// nothing, a full level's change in [`FADE`]. True when `wanted` has no loop yet and one is to
-/// be started (at nothing, to come up).
-pub fn step(loops: &mut [Loop], wanted: Option<&str>, level: Level, dt: f32) -> bool {
+/// that file comes up to `gain` (back, if it was going), any other goes down towards nothing,
+/// a full level's change in [`FADE`]. True when `wanted` has no loop yet and one is to be
+/// started (at nothing, to come up). The place's music goes by it too (`music.rs`).
+pub fn step(loops: &mut [Loop], wanted: Option<&str>, gain: f32, dt: f32) -> bool {
     let mut have = false;
     for l in loops.iter_mut() {
         // At most one of a file comes back: another of it stays on its way out.
         l.going = have || wanted != Some(l.file.as_str());
         have |= !l.going;
-        let target = if l.going { 0.0 } else { level.gain() };
+        let target = if l.going { 0.0 } else { gain };
         let change = dt / FADE;
         l.gain = if l.gain < target {
             (l.gain + change).min(target)
@@ -142,7 +142,7 @@ fn follow(
         .and_then(|e| e.ambience.as_deref())
         .filter(|_| level.0 != Level::Off && front.is_none_or(|f| !f.shown));
     let mut loops: Vec<Loop> = playing.iter().map(|(_, l, _)| l.clone()).collect();
-    let start = step(&mut loops, wanted, level.0, time.delta_secs());
+    let start = step(&mut loops, wanted, level.0.gain(), time.delta_secs());
     for ((entity, mut l, sink), now) in playing.iter_mut().zip(loops) {
         if let Some(mut sink) = sink
             && (sink.volume() != Volume::Linear(now.gain))
@@ -196,7 +196,7 @@ mod tests {
 
     #[test]
     fn a_place_comes_up_slowly_and_another_crossfades_in_as_it_goes() {
-        let level = Level::On;
+        let level = Level::On.gain();
         // Nothing yet: the place's loop is started, at nothing.
         assert!(step(&mut [], Some("a.ogg"), level, 0.1));
         let mut loops = vec![playing("a.ogg", 0.0)];
@@ -219,16 +219,16 @@ mod tests {
     #[test]
     fn off_or_a_place_with_none_fades_out_and_quiet_is_half() {
         let mut loops = vec![playing("a.ogg", 1.0)];
-        assert!(!step(&mut loops, None, Level::Quiet, FADE / 10.0));
+        assert!(!step(&mut loops, None, Level::Quiet.gain(), FADE / 10.0));
         assert!(loops[0].going);
-        assert!(!step(&mut loops, None, Level::Quiet, FADE));
+        assert!(!step(&mut loops, None, Level::Quiet.gain(), FADE));
         assert_eq!(loops[0].gain, 0.0);
         let mut loops = vec![playing("a.ogg", 1.0)];
-        step(&mut loops, Some("a.ogg"), Level::Quiet, FADE);
+        step(&mut loops, Some("a.ogg"), Level::Quiet.gain(), FADE);
         assert_eq!(loops[0].gain, 0.5);
         // Two of one file (one came back as another was going): one plays.
         let mut loops = vec![playing("a.ogg", 0.5), playing("a.ogg", 0.2)];
-        assert!(!step(&mut loops, Some("a.ogg"), Level::On, 0.1));
+        assert!(!step(&mut loops, Some("a.ogg"), Level::On.gain(), 0.1));
         assert!(!loops[0].going && loops[1].going);
     }
 

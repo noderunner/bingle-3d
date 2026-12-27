@@ -435,6 +435,18 @@ impl Session {
         }
     }
 
+    pub fn remember_music(&mut self, on: bool) {
+        if let Err(e) = self.store.remember_music(on) {
+            bevy::log::warn!("could not save the config: {e}");
+        }
+    }
+
+    pub fn remember_music_volume(&mut self, volume: u8) {
+        if let Err(e) = self.store.remember_music_volume(volume) {
+            bevy::log::warn!("could not save the config: {e}");
+        }
+    }
+
     pub fn remember_controller(&mut self, kept: crate::gamepad::Kept) {
         if let Err(e) = self.store.remember_controller(kept) {
             bevy::log::warn!("could not save the config: {e}");

@@ -4284,6 +4284,22 @@ Asked for by the maintainer, for one piece of the private overlay's.
   piece's clip is made to the scene, and went on alone for as long as it had left, so a piece that was still small
   or folded up while something hid it stood on the board like that for seconds. It fades to its stance now.
 
+### A place has its music (2026-12-27)
+
+Asked for by the maintainer: a dark soundtrack for the sanctum, a way to turn the music off, and a slider.
+
+- **An environment may name a piece of music** (`music`), played over and over under the game while the table
+  stands there (`music.rs`), beside its ambience and faded as that is. The sanctum has one; the garden and the plain
+  table none. **Composed and synthesised, not recorded** (`assets-src/sounds/music.py`): four minutes in D
+  minor, a drone, a men's choir, low strings, a felted piano's four notes and a far bell, which run on into their
+  own start. -20 dBFS RMS in its file; at the usual volume 12 dB under that, below the effects.
+- **It is decoded as it is played.** Bevy's own loop keeps every sample it has decoded, some sixty megabytes here.
+- ***Settings, Music***: *On* (the default) or *Off* (`music` in `config.toml`), and under it a slider from 0 to 100
+  (`music_volume`, 50 by default), heard as it is dragged and kept once let go of, with a button at each end for a
+  controller, whose directional pad goes from button to button. It is the client's first slider: the page is not
+  drawn again while it is dragged, and a headset's beam that slips off the panel meanwhile stays where it was on it.
+- **Not done**: nobody has listened yet (an agent cannot); music for the garden; music that follows the game.
+
 ### After that
 
 - The rest of a game: clocks, undo and take-back requests, draw offers, replay by itself and analysis;

@@ -9,7 +9,8 @@
 //!
 //! Its pages ([`Page`]):
 //! - *Settings*: fullscreen or a window and the resolution (`display.rs`), the chess clock,
-//!   banners, the move pace, the ambience and game links; and two pages of its own: *Graphics*
+//!   banners, the move pace, the ambience, the music and how loud it is (a slider, `volume.rs`)
+//!   and game links; and two pages of its own: *Graphics*
 //!   (the effects drawn, `graphics.rs`; in a headset, *Adjust HUD*, `vr_hud.rs`, instead, and where
 //!   what an action button does is told, `slab_tooltip.rs`),
 //!   *Key Bindings* (what every key and gesture does, `key_bindings.rs`) and, not in a headset,
@@ -30,6 +31,8 @@
 //! and that Esc does nothing else (`escape_gives_up_field`, for every field of the client's).
 //! A page taller than the window scrolls.
 
+mod volume;
+
 use bevy::clipboard::Clipboard;
 use bevy::ecs::system::SystemParam;
 use bevy::input::InputSystems;
@@ -37,7 +40,7 @@ use bevy::input_focus::{InputFocus, InputFocusSystems};
 use bevy::picking::Pickable;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
-use bevy::ui_widgets::{Activate, Button, ScrollArea, observe};
+use bevy::ui_widgets::{Activate, Button, ScrollArea, SliderDragState, observe};
 
 use bevy::window::{Monitor, OnMonitor, PrimaryMonitor, PrimaryWindow};
 
@@ -66,6 +69,7 @@ use crate::graphics::{
 use crate::key_bindings::{self, Group};
 use crate::link_open::LinkSetting;
 use crate::login::{self, LoginScreen, Screen};
+use crate::music::{MusicOn, MusicVolume};
 use crate::net::{
     Connection, LookBack, MovePace, Net, Request, Resign, ServerStatus, WatchStatus, reconnect,
     stop_watching,
@@ -98,6 +102,8 @@ impl Plugin for EscapeMenuPlugin {
                     close_off_the_main_screen.run_if(resource_changed::<Screen>),
                     close_once_resigned,
                     show.run_if(redraw),
+                    volume::draw.run_if(resource_exists_and_changed::<MusicVolume>),
+                    volume::keep.run_if(resource_exists::<MusicVolume>),
                     color_items,
                 )
                     .chain(),
@@ -236,6 +242,10 @@ pub enum MenuAction {
     MovePace,
     /// How loud the place's ambience is, to its next level (`ambience.rs`).
     Ambience,
+    /// The place's music, or none (`music.rs`).
+    Music,
+    /// The place's music so much louder, or quieter (`volume.rs`).
+    MusicVolume(i8),
     /// Whether game links open this program (`link_open.rs`).
     OpenLinks,
     /// In a headset: show the HUD with its grips, to set how far out its gadgets stand
@@ -513,7 +523,7 @@ fn heading(f: &UiFonts, text: &str) -> impl Bundle {
 }
 
 /// What the settings' other rows change: the frame limit, what the run holds off, the chess
-/// clock, banners, game links, the move pace, the ambience and the controller.
+/// clock, banners, game links, the move pace, the ambience, the controller and the music.
 type Rows<'w> = (
     Option<ResMut<'w, FrameTime>>,
     Option<ResMut<'w, HeldOff>>,
@@ -524,6 +534,8 @@ type Rows<'w> = (
     Option<ResMut<'w, Ambience>>,
     Option<ResMut<'w, Controller>>,
     Option<ResMut<'w, Rebinding>>,
+    Option<ResMut<'w, MusicOn>>,
+    Option<ResMut<'w, MusicVolume>>,
 );
 
 /// What leaving changes: back to the main screen, to the login screen, or out.
@@ -572,7 +584,19 @@ fn on_item(
     mut leaving: Leaving,
     display: Option<ResMut<DisplaySettings>>,
     graphics: Option<ResMut<Graphics>>,
-    (frame_time, held_off, clock, banners, links, pace, ambience, controller, rebinding): Rows,
+    (
+        frame_time,
+        held_off,
+        clock,
+        banners,
+        links,
+        pace,
+        ambience,
+        controller,
+        rebinding,
+        music,
+        volume,
+    ): Rows,
     hud: Option<ResMut<HudAdjust>>,
     mut options: Options,
 ) {
@@ -651,6 +675,19 @@ fn on_item(
             if let Some(mut ambience) = ambience {
                 ambience.0 = ambience.0.next();
                 net.send(Request::RememberAmbience(ambience.0.word()));
+            }
+        }
+        MenuAction::Music => {
+            if let Some(mut music) = music {
+                music.0 = !music.0;
+                net.send(Request::RememberMusic(music.0));
+            }
+        }
+        // Kept by `volume::keep`, as the slider's is.
+        MenuAction::MusicVolume(by) => {
+            if let Some(mut volume) = volume {
+                let next = volume.moved(*by);
+                volume.set_if_neq(next);
             }
         }
         MenuAction::OpenLinks => {
@@ -960,6 +997,9 @@ struct SettingsShown<'w> {
     links: Option<Res<'w, LinkSetting>>,
     pace: Option<Res<'w, MovePace>>,
     ambience: Option<Res<'w, Ambience>>,
+    music: Option<Res<'w, MusicOn>>,
+    /// Not among what the page is drawn again for: its row follows it by itself (`volume.rs`).
+    volume: Option<Res<'w, MusicVolume>>,
     headset: Option<Res<'w, HeadsetRun>>,
     tips: Option<Res<'w, ActionTips>>,
     controller: Option<Res<'w, Controller>>,
@@ -1004,6 +1044,7 @@ impl SettingsShown<'_> {
             || changed(&self.links)
             || changed(&self.pace)
             || changed(&self.ambience)
+            || changed(&self.music)
             || changed(&self.headset)
             || changed(&self.tips)
             || changed(&self.controller)
@@ -1033,15 +1074,22 @@ impl OptionsShown<'_> {
 }
 
 /// Whether the menu is drawn again: it opened, closed or changed page, or, while it is open,
-/// something a page shows changed.
+/// something a page shows changed. What changes while its slider is dragged waits until that is
+/// let go of (a game goes on meanwhile): drawn again, the page would have another in its place.
 fn redraw(
     menu: Res<EscapeMenu>,
     watching: Res<WatchStatus>,
     settings: SettingsShown,
     options: OptionsShown,
+    sliders: Query<&SliderDragState, With<volume::Volume>>,
+    mut due: Local<bool>,
 ) -> bool {
-    menu.is_changed()
-        || (menu.open && (watching.is_changed() || settings.changed() || options.changed()))
+    *due |= menu.open && (watching.is_changed() || settings.changed() || options.changed());
+    let now = menu.is_changed() || (*due && !volume::dragged(&sliders));
+    if now {
+        *due = false;
+    }
+    now
 }
 
 /// The friends' page's node, apart from the card and the overlay it stands in.
@@ -1204,6 +1252,10 @@ fn show(
                 .ambience
                 .as_deref()
                 .map_or_else(Default::default, |a| a.0);
+            let music = (
+                settings.music.as_deref().copied().unwrap_or_default().0,
+                settings.volume.as_deref().copied().unwrap_or_default(),
+            );
             let headset = (settings.headset.as_deref())
                 .map(|_| settings.tips.as_deref().copied().unwrap_or_default());
             list.with_children(|list| {
@@ -1213,7 +1265,7 @@ fn show(
                     f,
                     display,
                     monitor,
-                    (clock, banners, links, pace, ambience),
+                    (clock, banners, links, pace, ambience, music),
                     headset,
                 );
             });
@@ -1635,12 +1687,13 @@ fn settings(
     f: &UiFonts,
     display: DisplaySettings,
     monitor: Option<((u32, u32), Vec<bevy::window::VideoMode>)>,
-    (clock, banners, links, pace, ambience): (
+    (clock, banners, links, pace, ambience, (music, loud)): (
         bool,
         bool,
         Option<bool>,
         crate::pace::Pace,
         crate::ambience::Level,
+        (bool, MusicVolume),
     ),
     headset: Option<ActionTips>,
 ) {
@@ -1722,6 +1775,14 @@ fn settings(
         ambience != crate::ambience::Level::Off,
         item_node(),
     ));
+    list.spawn(choice(
+        f,
+        if music { "Music: On" } else { "Music: Off" },
+        MenuAction::Music,
+        music,
+        item_node(),
+    ));
+    volume::row(list, f, music, loud);
     // Only where links can be opened here, and the run may change it.
     if let Some(on) = links {
         list.spawn(choice(
@@ -2096,7 +2157,7 @@ pub(crate) mod tests {
     }
 
     /// The menu drawn as well: its parts spawned, and drawn again as it changes.
-    fn drawn() -> (App, std::sync::mpsc::Receiver<Request>) {
+    pub fn drawn() -> (App, std::sync::mpsc::Receiver<Request>) {
         let (mut app, requests) = app();
         app.insert_resource(UiFonts::for_test())
             .add_systems(Startup, spawn_menu)

@@ -40,14 +40,14 @@ use bevy::picking::PickingSystems;
 use bevy::picking::backend::{HitData, PointerHits};
 use bevy::picking::events::pointer_events;
 use bevy::picking::hover::{
-    HoverMap, generate_hovermap, update_is_directly_hovered, update_is_hovered,
+    HoverMap, PointerCaptureMap, generate_hovermap, update_is_directly_hovered, update_is_hovered,
 };
 use bevy::picking::mesh_picking::MeshPickingSettings;
 use bevy::picking::mesh_picking::ray_cast::{MeshRayCast, MeshRayCastSettings, RayCastVisibility};
 use bevy::picking::pointer::{Location, PointerAction, PointerButton, PointerId, PointerInput};
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
-use bevy::ui_widgets::{Button, TextInput};
+use bevy::ui_widgets::{Button, Slider, TextInput};
 
 use crate::front_room::FrontRoom;
 use crate::grasp::Graspable;
@@ -152,6 +152,8 @@ pub struct RayPointer {
     pub shown_otherwise: bool,
     /// Where on a panel's image it points, if a panel is the nearest thing.
     on_panel: Option<Location>,
+    /// Where on one it was told to be last.
+    was_on_panel: Option<Location>,
     /// The grip it points at, if one is the nearest thing, and the one it holds.
     on_grip: Option<Entity>,
     holding: Option<Entity>,
@@ -356,9 +358,10 @@ fn nowhere() -> Location {
     }
 }
 
-/// Whatever of an interface may be clicked: a button, or a field to write in, but none that is turned off.
+/// Whatever of an interface may be clicked: a button, a slider, or a field to write in, but none that is
+/// turned off.
 type Clickable = (
-    Or<(With<Button>, With<TextInput>)>,
+    Or<(With<Button>, With<Slider>, With<TextInput>)>,
     Without<InteractionDisabled>,
 );
 
@@ -421,14 +424,30 @@ fn take_hover_back(hovers: Option<ResMut<HoverMap>>, mut own: ResMut<MousesOwn>)
     };
 }
 
+/// Where on a panel a pointer is: where it points, or, while it drags something of one's (a slider, which
+/// has it captured) and is aimed past that panel, where it was on it last. Told to be nowhere, it would have
+/// dragged what it holds there: a slider pulled past its end would be back at its start.
+fn place(on: Option<&Location>, was: Option<&Location>, drags: bool) -> Option<Location> {
+    let on = on.filter(|on| !drags || was.is_none_or(|was| was.target == on.target));
+    on.or(was.filter(|_| drags)).cloned()
+}
+
 /// Tells Bevy's picking that the pointer is there, and when its trigger goes down and up. One
 /// that is lost lets go.
 fn feed(
     mut pointers: Query<(&PointerId, &mut RayPointer)>,
+    captured: Option<Res<PointerCaptureMap>>,
     mut inputs: MessageWriter<PointerInput>,
 ) {
     for (id, mut pointer) in &mut pointers {
-        let location = pointer.on_panel.clone().unwrap_or_else(nowhere);
+        let drags = captured.as_ref().is_some_and(|c| c.is_captured(id));
+        let there = place(
+            pointer.on_panel.as_ref(),
+            pointer.was_on_panel.as_ref(),
+            drags,
+        );
+        let location = there.clone().unwrap_or_else(nowhere);
+        pointer.was_on_panel = there;
         if pointer.tracked {
             inputs.write(PointerInput::new(
                 *id,
@@ -1156,6 +1175,30 @@ mod tests {
             })
             .collect();
         assert_eq!(ys, vec![1.5]);
+    }
+
+    #[test]
+    fn a_pointer_that_drags_a_slider_stays_on_its_panel() {
+        let at = |x: f32, wide: u32| Location {
+            target: NormalizedRenderTarget::None {
+                width: wide,
+                height: 9,
+            },
+            position: Vec2::new(x, 5.0),
+        };
+        let (here, before, other) = (at(40.0, 9), at(30.0, 9), at(40.0, 7));
+        // Dragging or not, where it points; past the panel, only a drag holds it there.
+        for drags in [false, true] {
+            let now = place(Some(&here), Some(&before), drags);
+            assert_eq!(now.as_ref(), Some(&here));
+        }
+        assert_eq!(place(None, Some(&before), false), None);
+        assert_eq!(place(None, Some(&before), true).as_ref(), Some(&before));
+        // Over another panel, it is on that one, but for what it drags.
+        let on_other = |drags| place(Some(&other), Some(&before), drags);
+        assert_eq!(on_other(false).as_ref(), Some(&other));
+        assert_eq!(on_other(true).as_ref(), Some(&before));
+        assert_eq!(place(None, None, true), None);
     }
 
     #[test]

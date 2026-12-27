@@ -106,6 +106,7 @@ mod moment;
 mod move_tiles;
 mod moved_slate;
 mod moves;
+mod music;
 mod net;
 mod new_game;
 mod other_layout;
@@ -572,6 +573,9 @@ fn main() -> AppExit {
                     on: !opts.no_audio_devices,
                 },
                 ambience::AmbiencePlugin {
+                    on: !opts.no_audio_devices,
+                },
+                music::MusicPlugin {
                     on: !opts.no_audio_devices,
                 },
             ),

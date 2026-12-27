@@ -705,7 +705,7 @@ A game's own rules and its players' words keep their terms.
   plain table in a dim room (`room`), and places modelled by the pipeline (`garden`, `sanctum`).
   Its sun, its sky's light, mist, exposure, the camera's reach, cushions, lamps beside the sun
   (`Lamp`: a flame, or a spot whose pool the board lies in, `flicker` and `flames`), its
-  `ambience` (a loop of the place's sound, `src/ambience.rs`), and the
+  `ambience` (a loop of the place's sound, `src/ambience.rs`), its `music` (`src/music.rs`), and the
   materials its model's parts are named for. A place may have a pedestal and a seat to go with it
   (`Pedestal`), drawn in place of its table for a look with `[environment] pedestal`: the board
   says how large its slab is and where the players sit (`BoardStand`, `Stand`); what of a seat is
@@ -1272,6 +1272,19 @@ A game's own rules and its players' words keep their terms.
   scanned textures are), each crossfaded into its own start so it has no seam, about -35 dBFS
   RMS with its peaks under -20: well under the effects. A test decodes each as the client does
   and checks its seam and its level. **An agent cannot listen: measure, and ask for a listen.**
+- `src/music.rs`: a place's music, the environment's `music`: a piece played over and over for as
+  long as the table stands there, faded as the ambience is (`ambience::step`), unless the player has it
+  off (*Settings*' *Music*, `MusicOn`, `music` in `config.toml`, on by default), at their volume
+  (`MusicVolume`, `music_volume`, 0 to 100, 50 by default), which is heard at once and never faded. **A
+  piece is minutes long, so it is decoded as it is played** (`Track`, `Endless`): never play one with
+  `PlaybackSettings::LOOP`, which keeps all it has decoded. The pieces are composed and synthesised by
+  `assets-src/sounds/music.py` (numpy), on a buffer whose end runs on into its start; a test
+  decodes each as the client does and checks its level and its seam. A place's music is held to no
+  limit of a downloaded sound's (`downloads/check.rs`): no server sends one.
+  `src/escape_menu/volume.rs` is the volume's row, a slider between two buttons. **What a page's
+  slider changes must not draw that page again** (`SettingsShown` leaves the volume out, `redraw`
+  waits while it is dragged): the one being dragged would be gone. It changes its row in place
+  instead (`draw`), and the volume is written to `config.toml` once let go of (`keep`).
 - `src/props.rs`: a playing card, a die, and a two-sided disc and its ring, as the pipeline
   makes them: a model's parts by name (a card's `face`, `back` and `edge`; a disc's `light` and
   `dark`; a ring's `piece` and `trim`), a card turned over, a die turned to show a number (and
