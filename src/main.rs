@@ -103,6 +103,7 @@ mod masque;
 mod mire;
 mod model_view;
 mod moment;
+mod moonlit;
 mod move_tiles;
 mod moved_slate;
 mod moves;
@@ -537,6 +538,7 @@ fn main() -> AppExit {
                         gateway::GatewayPlugin,
                         slumber::SlumberPlugin,
                         genesis::GenesisPlugin,
+                        moonlit::MoonlitPlugin,
                     ),
                     (breach::BreachPlugin, breach::BreachSystems),
                     (daze::DazePlugin, verdict::VerdictPlugin, rite::RitePlugin),

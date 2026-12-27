@@ -1,13 +1,13 @@
 //! What stands in a scene a piece awakens in beside the piece itself: models of the look's
-//! (`ActorLook`), each with a skeleton and one clip made to that scene's times (`mire.rs`'s trees,
-//! `masque.rs`'s stage, `abyss.rs`'s wreckage).
+//! (`ActorLook`), each with a skeleton and one clip made to that scene's times, or two (`mire.rs`'s
+//! trees, `masque.rs`'s stage, `abyss.rs`'s wreckage, `moonlit.rs`'s cats).
 //!
 //! They are read as soon as the look of the game watched is known, so that nothing is waited for
 //! when a scene begins, and registered with `rig.rs` as a piece's model is. A scene asks for the one
 //! its look names ([`Cast::of`]), spawns it as it starts ([`Actor::spawn`]) and has it play its clip
-//! ([`Actor::plays`]). **It is spawned at once and drawn far too small to see until it is wanted**
-//! ([`UNSEEN`]): one first drawn as it was to appear was black for a moment, while what draws it was
-//! made ready.
+//! ([`Actor::plays`], [`Actor::goes_on`]). **It is spawned at once and drawn far too small to see until
+//! it is wanted** ([`UNSEEN`]): one first drawn as it was to appear was black for a moment, while what
+//! draws it was made ready.
 //!
 //! **What stands on the board ends at the outline of the area the scene is in** ([`Cut`],
 //! `cast/kept.wesl`), up to where the air is clear of what stands beside that (`plot.rs`), and at the
@@ -34,12 +34,14 @@ use crate::look::MaterialSpec;
 use crate::net::WatchStatus;
 use crate::plot::Plot;
 use crate::rig::{self, Rigs};
+use crate::sea::Rising;
 use crate::toon::Toons;
 use crate::vr_hud::HudHead;
 use crate::{assets, props};
 
-/// The moment an actor's clip is played as.
+/// The moments an actor's clip is played as, and its second.
 const MOMENT: &str = "scene";
+const THEN: &str = "scene, then";
 /// How large one is drawn while it is not to be seen.
 pub const UNSEEN: f32 = 0.004;
 
@@ -206,6 +208,7 @@ pub struct Actor {
     /// How tall the model is.
     pub tall: f32,
     clip: Handle<AnimationClip>,
+    then: Option<Handle<AnimationClip>>,
 }
 
 impl Cast {
@@ -252,10 +255,32 @@ impl Looker<'_, '_> {
             .or_else(|| self.cameras.iter().next().map(|(_, at)| at.translation()))
     }
 
+    /// Whether the window's camera is carried to what awakens (`follow.rs`), keeping its angle.
+    fn carried(&self) -> bool {
+        self.follows.as_ref().is_some_and(|f| f.0)
+            && self.start.as_ref().is_none_or(|start| start.0.is_none())
+    }
+
+    /// How steeply whoever looks at a scene with its foot there looks down on it (radians): from where they
+    /// will, as [`Looker::faces`] has it.
+    pub fn above(&self, foot: Vec3, scene: &Rising) -> f32 {
+        let staged = self.awakening.as_ref().and_then(|a| a.stage());
+        let staged = staged.and_then(|stage| stage.from);
+        let orbit = self.cameras.iter().next().map(|(orbit, _)| orbit);
+        let eye = match (self.head.as_ref().and_then(|head| head.0), staged, orbit) {
+            (Some(head), ..) => Some(head.translation),
+            (None, Some(from), _) => Some(from.transform().translation),
+            (None, None, Some(orbit)) if self.carried() => {
+                Some(scene.seen_from(foot, orbit.yaw).transform().translation)
+            }
+            _ => self.eye(),
+        };
+        eye.map_or(0.0, |eye| steeply(eye, foot))
+    }
+
     /// How one with its foot there is turned.
     pub fn faces(&self, foot: Vec3) -> Faces {
-        let carried = self.follows.as_ref().is_some_and(|f| f.0)
-            && self.start.as_ref().is_none_or(|start| start.0.is_none());
+        let carried = self.carried();
         // In a headset it is the player's own head, wherever the window's camera is.
         if let Some(head) = self.head.as_ref().and_then(|head| head.0) {
             return Faces(toward(Some(head.translation), foot));
@@ -267,6 +292,12 @@ impl Looker<'_, '_> {
         }
         Faces(front(self.cameras.iter().next(), carried, foot))
     }
+}
+
+/// How steeply one looks down from there on a foot (radians).
+fn steeply(eye: Vec3, foot: Vec3) -> f32 {
+    let way = eye - foot;
+    way.y.atan2(way.xz().length().max(1e-4))
 }
 
 /// The way from `foot` to where it will be looked at from: from where the camera looks now where it is
@@ -325,24 +356,28 @@ fn make_ready(
                     )
                 })
                 .collect();
-            let clips = BTreeMap::from([(MOMENT.to_string(), actor.clip.clone())]);
+            let mut clips = BTreeMap::from([(MOMENT.to_string(), actor.clip.clone())]);
+            clips.extend(actor.then.clone().map(|then| (THEN.to_string(), then)));
             if let Some((first, others)) = parts.split_first() {
                 let others: Vec<_> = others.iter().map(|(mesh, _)| mesh.clone()).collect();
                 rigs.register(&server, &actor.model, &first.0, &others, &clips);
             }
-            let clip = assets::model_animations(&actor.model)
-                .iter()
-                .position(|c| *c == actor.clip)
-                .map(|i| {
-                    let label = GltfAssetLabel::Animation(i);
-                    server.load(label.from_asset(assets::path(&actor.model)))
-                })
-                .unwrap_or_default();
+            let clip = |name: &String| {
+                assets::model_animations(&actor.model)
+                    .iter()
+                    .position(|c| c == name)
+                    .map(|i| {
+                        let label = GltfAssetLabel::Animation(i);
+                        server.load(label.from_asset(assets::path(&actor.model)))
+                    })
+                    .unwrap_or_default()
+            };
             Actor {
                 look: (*actor).clone(),
                 parts,
                 tall: assets::model_span(&actor.model).map_or(0.0, |(low, high)| high - low),
-                clip,
+                clip: clip(&actor.clip),
+                then: actor.then.as_ref().map(clip),
             }
         })
         .collect();
@@ -443,18 +478,45 @@ impl Actor {
         begun: &mut bool,
         since: f32,
     ) -> bool {
-        let length = clips
-            .and_then(|c| c.get(&self.clip))
-            .map_or(0.0, AnimationClip::duration);
-        if since >= 0.0 && !*begun && length > 0.0 {
-            *begun = true;
-            commands
-                .entity(entity)
-                .insert(rig::Play(MOMENT.to_string()));
-        }
-        let fade = rig::FADE.as_secs_f32() + 0.05;
-        *begun && since > fade && since < length - 0.1
+        begins(commands, clips, (entity, MOMENT), &self.clip, begun, since)
     }
+
+    /// The same of its second clip, which is faded into from the first: to be asked before that is over,
+    /// and to be shown for as long as either says so.
+    pub fn goes_on(
+        &self,
+        commands: &mut Commands,
+        clips: Option<&Assets<AnimationClip>>,
+        entity: Entity,
+        begun: &mut bool,
+        since: f32,
+    ) -> bool {
+        self.then
+            .as_ref()
+            .is_some_and(|then| begins(commands, clips, (entity, THEN), then, begun, since))
+    }
+}
+
+/// Has it play this clip as that moment once it is due, and says whether it is to be seen by it.
+fn begins(
+    commands: &mut Commands,
+    clips: Option<&Assets<AnimationClip>>,
+    (entity, moment): (Entity, &str),
+    clip: &Handle<AnimationClip>,
+    begun: &mut bool,
+    since: f32,
+) -> bool {
+    let length = clips
+        .and_then(|c| c.get(clip))
+        .map_or(0.0, AnimationClip::duration);
+    if since >= 0.0 && !*begun && length > 0.0 {
+        *begun = true;
+        commands
+            .entity(entity)
+            .insert(rig::Play(moment.to_string()));
+    }
+    let fade = rig::FADE.as_secs_f32() + 0.05;
+    *begun && since > fade && since < length - 0.1
 }
 
 /// Reads them, before a scene that begins asks for them.
@@ -488,8 +550,18 @@ impl Plugin for CastPlugin {
 
 #[cfg(test)]
 mod tests {
+    use std::f32::consts::FRAC_PI_4;
+
     use super::*;
-    use crate::sea::{Element, Rising};
+    use crate::sea::Element;
+
+    #[test]
+    fn a_scene_knows_how_steeply_it_is_looked_down_on() {
+        let foot = Vec3::new(0.3, 0.1, 0.0);
+        assert!(steeply(foot + Vec3::X, foot).abs() < 1e-6);
+        assert!((steeply(foot + Vec3::X + Vec3::Y, foot) - FRAC_PI_4).abs() < 1e-6);
+        assert!(steeply(foot + Vec3::Y, foot) > 1.56);
+    }
 
     #[test]
     fn a_scene_is_turned_to_where_it_will_be_looked_at_from() {
