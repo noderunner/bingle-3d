@@ -4382,8 +4382,9 @@ Steps:
    seat's turn, and on the player's until they choose an action. A controller is a beam then, which the buttons
    and the panels need, and a hand only near a figure. It is no drag: nothing is asked of the turn, no area is
    lit, and the figure goes back wherever the grip opens. Both grips closed at once are the map's still, though
-   one of them met a figure. **A figure in the hand to be moved may have a moment of its own** (a piece's
-   `clips`, `held`, look format 90), looped for as long as it is held: one that would rather be put down.
+   one of them met a figure. **A figure in the hand may have a moment of its own** (a piece's `clips`, `held`, look
+   format 90), looped for as long as it is held: one that would rather be put down. It has it whoever's it is, and
+   also while it is only looked at (2026-12-26, asked for by the maintainer; at first only one to be moved had).
    **The hands are always there** (2026-12-26, asked for by the maintainer): a controller that was a beam at one
    moment and a hand at the next was two things to learn. It is the hand now, in the main menu too, and the beam
    comes out of its first finger, which is held out along it while there is nothing to take hold of. Coming to a

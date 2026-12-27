@@ -47,7 +47,10 @@
 //!   wherever the grip opens it goes back to where it stands. It is put back too once the board does wait for
 //!   something ([`Hands::looks`]), and where the other grip closes on nothing just after: that is the map taken
 //!   hold of with both (`map_zoom.rs`).
-//! - **A figure in the hand to be moved has a moment of its own** (`rig::HELD`), which its look may give it.
+//! - **A figure in the hand has a moment of its own** (`rig::HELD`), which its look may give it, whoever's it is and
+//!   whether it is to be moved or only looked at.
+//! - **What a hand has hold of it knows by itself** ([`InHand`]): the board offers no figure to be moved once the
+//!   turn has one in hand, not even that one, so its [`Graspable`] is gone in the frame it is picked up.
 //!
 //! - **A corner of the table or of the slate, and the slate's edge, are taken hold of as well**
 //!   (`grasp/handhold.rs`): a hand that comes very near one is drawn onto it, and its grip closed there is that
@@ -664,8 +667,9 @@ pub struct InHand {
     /// On its way there, one had from afar.
     flight: Option<Flight>,
     lies: Option<Affine3A>,
-    /// Its foot under its middle, on its model.
+    /// Where on its model its foot and its top are: the board says so of it (`Graspable`) only until it is in hand.
     foot: f32,
+    top: f32,
     /// How large the hand was on it, and how much larger than it stands it is now.
     large: f32,
     grown: f32,
@@ -945,9 +949,9 @@ fn grip(
                 continue;
             }
             drag.0 = Some(Press::grasped(*id, figure.cell.clone(), before));
-            if !graphics.as_ref().is_some_and(|g| g.still_pieces) {
-                commands.entity(on).insert(rig::Holds(rig::HELD.into()));
-            }
+        }
+        if !graphics.as_ref().is_some_and(|g| g.still_pieces) {
+            commands.entity(on).insert(rig::Holds(rig::HELD.into()));
         }
         hand.holds = Some(on);
         hand.on = None;
@@ -961,6 +965,7 @@ fn grip(
                 flight: yanked.map(|pull| Flight::new(pull.hold)),
                 lies: None,
                 foot: figure.foot,
+                top: figure.top,
                 large: 1.0,
                 grown: 1.0,
                 world: Transform::IDENTITY,
@@ -1125,21 +1130,18 @@ fn feel(
 ) {
     let part = |rate: f32| 1.0 - (-rate * time.delta_secs()).exp();
     let eyes = eyes.at().map(|e| e.translation);
-    let seen = |entity: Entity, figure: &Graspable| {
+    let stands = |entity: Entity, foot: f32, top: f32| {
         let at = places.compute_global_transform(entity).ok()?;
-        let foot = at.transform_point(Vec3::Y * figure.foot);
-        let seen = board.zoom.as_ref().is_none_or(|z| z.is_seen(foot));
-        seen.then(|| Figure {
-            entity,
-            foot,
-            top: at.transform_point(Vec3::Y * figure.top),
-        })
+        let [foot, top] = [foot, top].map(|y| at.transform_point(Vec3::Y * y));
+        Some(Figure { entity, foot, top })
     };
+    let is_seen = |f: &Figure| board.zoom.as_ref().is_none_or(|z| z.is_seen(f.foot));
     let globe = board.zoom.as_ref().and_then(|z| z.globe());
     let is_globe = |cell: &str| globe.is_some_and(|(g, _)| g.cell == cell);
     let near: Vec<Figure> = (figures.iter())
         .filter(|(_, figure)| figure.gestures.is_some() == hands.out)
-        .filter_map(|(entity, figure)| seen(entity, figure))
+        .filter_map(|(entity, figure)| stands(entity, figure.foot, figure.top))
+        .filter(is_seen)
         .collect();
     let lie: Vec<Lies> = (handholds.iter())
         .filter(|(_, handhold)| handhold.there)
@@ -1244,8 +1246,9 @@ fn feel(
         if let Some((figure, held)) = hand.holds.and_then(|f| held.get_mut(f).ok()) {
             let held = held.into_inner();
             if held.lies.is_none() {
+                // The board offers it to nobody any more: what it is the hand knows by itself.
+                let known = stands(figure, held.foot, held.top);
                 let stands = places.compute_global_transform(figure).ok();
-                let known = (figures.get(figure).ok()).and_then(|(_, of)| seen(figure, of));
                 held.large = known.map_or(hand.large, |figure| large_on(&figure, real));
                 // Where it is drawn now: it goes on from there.
                 let was = free.moved(hand.aside);
@@ -1983,6 +1986,24 @@ pub mod both_hands {
         }
     }
 
+    /// The controller held so far back that its ray goes from `from` to `to`, and some frames passed.
+    pub fn aim(app: &mut App, hand: Entity, from: Vec3, to: Vec3) {
+        *get::<Transform>(app, hand) = Transform::from_translation(from).looking_at(to, Vec3::Y);
+        for _ in 0..30 {
+            app.update();
+            let place = GlobalTransform::from(*get::<Transform>(app, hand));
+            let origin = get::<RayPointer>(app, hand).ray(&place).origin;
+            get::<Transform>(app, hand).translation += from - origin;
+        }
+        app.update();
+    }
+
+    /// The figure it points at from afar, and the one it holds.
+    pub fn has(app: &mut App, hand: Entity) -> [Option<Entity>; 2] {
+        let of = get::<GraspHand>(app, hand);
+        [of.far, of.holds]
+    }
+
     /// The grip itself closed or opened, and a few frames passed.
     pub fn squeeze(app: &mut App, hand: Entity, closed: bool) {
         let mut of = get::<GraspHand>(app, hand);
@@ -2181,6 +2202,25 @@ mod tests {
     #[derive(Resource, Default)]
     struct Stood(Option<Transform>);
 
+    /// As the board does (`board::offer_to_hands`): once the turn has one in hand none is offered to be moved,
+    /// not even that one, until the turn is as it was.
+    fn offer(
+        mut commands: Commands,
+        watch: Res<WatchStatus>,
+        figures: Query<(Entity, Option<&Graspable>), With<PieceAt>>,
+        mut taken_off: Local<Option<Graspable>>,
+    ) {
+        let begun = (watch.turn.as_ref()).is_some_and(|t| !t.gestures.is_empty());
+        for (entity, offered) in &figures {
+            if begun && let Some(offered) = offered.filter(|o| o.gestures.is_some()) {
+                *taken_off = Some(offered.clone());
+                commands.entity(entity).remove::<Graspable>();
+            } else if !begun && let Some(offered) = taken_off.take() {
+                commands.entity(entity).insert(offered);
+            }
+        }
+    }
+
     struct Table {
         app: App,
         requests: Receiver<Request>,
@@ -2223,9 +2263,12 @@ mod tests {
             add_systems(&mut app);
             app.add_systems(
                 Update,
-                |figures: Query<&Transform, With<Graspable>>, mut stood: ResMut<Stood>| {
-                    stood.0 = figures.iter().next().copied();
-                },
+                (
+                    |figures: Query<&Transform, With<PieceAt>>, mut stood: ResMut<Stood>| {
+                        stood.0 = figures.iter().next().copied();
+                    },
+                    offer.in_set(Laid),
+                ),
             );
             app.world_mut().resource_mut::<WatchStatus>().turn = Some(turn);
             let figure = app
@@ -2580,7 +2623,7 @@ mod tests {
         assert_eq!(table.felt, 1);
         assert_eq!(table.aims(), Aims::Nothing, "nothing under it is lit");
         assert!(!table.app.world().resource::<Drag>().pressed());
-        assert_eq!(table.moment(), None, "only one to be moved minds it");
+        assert_eq!(table.moment(), Some(rig::HELD), "whoever's it is");
         // It goes with the hand, and for all others stands where it did.
         let before = table.drawn();
         table.put(Vec3::new(0.32, 0.10, 0.06));
@@ -2591,6 +2634,7 @@ mod tests {
         table.over(Some("a2"));
         table.close(false);
         assert!(!table.hand().holds());
+        assert_eq!(table.moment(), None);
         assert!(table.told.is_empty() && table.requests.try_iter().count() == 0);
         let world = table.app.world();
         assert!(world.get::<InHand>(table.figure).is_none());
@@ -2870,8 +2914,10 @@ mod tests {
         table.close(false);
         table.aim_at_figure();
         table.squeeze(true);
+        assert_eq!(table.moment(), None, "it stands there still");
         table.yank(5);
         assert!(table.hand().holds() && !table.presses());
+        assert_eq!(table.moment(), Some(rig::HELD));
         for _ in 0..40 {
             table.update();
         }
@@ -2933,21 +2979,22 @@ mod tests {
     }
 
     #[test]
-    fn a_figure_in_the_hand_to_be_moved_has_a_moment_of_its_own_until_it_is_let_go() {
-        let mut table = Table::new();
-        assert_eq!(table.moment(), None);
-        table.close(true);
-        assert_eq!(table.moment(), Some(rig::HELD));
-        table.close(false);
-        assert_eq!(table.moment(), None);
-        // Not with the pieces kept still.
-        table.app.insert_resource(Graphics {
-            still_pieces: true,
-            ..default()
-        });
-        table.close(true);
-        assert!(table.hand().holds());
-        assert_eq!(table.moment(), None);
+    fn a_figure_in_the_hand_has_a_moment_of_its_own_until_it_is_let_go() {
+        for mut table in [Table::new(), Table::to_look_at()] {
+            assert_eq!(table.moment(), None);
+            table.close(true);
+            assert_eq!(table.moment(), Some(rig::HELD));
+            table.close(false);
+            assert_eq!(table.moment(), None);
+            // Not with the pieces kept still.
+            table.app.insert_resource(Graphics {
+                still_pieces: true,
+                ..default()
+            });
+            table.close(true);
+            assert!(table.hand().holds());
+            assert_eq!(table.moment(), None);
+        }
     }
 
     #[test]

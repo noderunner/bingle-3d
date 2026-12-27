@@ -22571,6 +22571,81 @@ tint = [0.7, 0.6, 0.4]
             );
         }
 
+        /// The board offers no figure to be moved once the turn has one in hand, not even that one: a hand has to
+        /// know by itself what it took hold of.
+        #[test]
+        fn a_figure_yanked_at_comes_to_the_hand_from_among_others_to_be_moved_or_looked_at() {
+            use crate::grasp::{Graspable, both_hands};
+            use crate::net::api::{Gesture, LegalSelection, Selections};
+            use crate::play::Turn;
+
+            for moves in [true, false] {
+                let mut app = with_crowd_look("[action_panel]\nmoves = [\"go\"]");
+                app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+                    Duration::from_millis(20),
+                ));
+                app.add_plugins((TransformPlugin, crate::drag::DragPlugin));
+                let [_, hand] = both_hands::add(&mut app);
+                let pawn = ("pawn", "white");
+                let cells: &[(&str, &[(&str, &str)])] =
+                    &[("b2", &[pawn, pawn, pawn]), ("a1", &[("king", "black")])];
+                let mut table = grid_table("t-crowd", cells);
+                white_is_yours(&mut table);
+                let seq = table.state.move_seq;
+                app.world_mut().resource_mut::<WatchStatus>().table = Some(table);
+                if moves {
+                    let mut turn = Turn::new(seq);
+                    turn.answered(Selections {
+                        seat: 1,
+                        ply: 3,
+                        made: vec![],
+                        options: vec![LegalSelection {
+                            notation: "pawn b2-c3".into(),
+                            action: "go".into(),
+                            from: Some("b2".into()),
+                            to: Some("c3".into()),
+                            piece: Some("pawn".into()),
+                            gestures: vec![
+                                Gesture::pos("b2"),
+                                Gesture::piece("pawn"),
+                                Gesture::pos("c3"),
+                            ],
+                            ..Default::default()
+                        }],
+                        complete: false,
+                        may_end: false,
+                        state: None,
+                    });
+                    turn.prefer = vec!["go".into()];
+                    app.world_mut().resource_mut::<WatchStatus>().turn = Some(turn);
+                }
+                // Until they have come to rest.
+                (0..60).for_each(|_| app.update());
+                let first = |app: &App, e: Entity| app.world().get::<PieceAt>(e).unwrap().nth == 0;
+                let stood = stood_at(&mut app, "b2");
+                let figure = stood.iter().find(|s| first(&app, s.entity)).unwrap();
+                let (figure, at) = (figure.entity, figure.rest.translation);
+                let offered = |app: &App| app.world().get::<Graspable>(figure).cloned();
+                assert_eq!(offered(&app).unwrap().gestures.is_some(), moves);
+
+                both_hands::aim(&mut app, hand, at + Vec3::new(0.0, 0.3, 0.6), at);
+                assert_eq!(both_hands::has(&mut app, hand), [Some(figure), None]);
+                both_hands::squeeze(&mut app, hand, true);
+                for _ in 0..5 {
+                    both_hands::get::<Transform>(&mut app, hand).translation.z += 0.02;
+                    app.update();
+                }
+                assert_eq!(both_hands::has(&mut app, hand), [None, Some(figure)]);
+                assert_eq!(offered(&app).is_some(), !moves);
+                (0..40).for_each(|_| app.update());
+                let now = app.world().get::<GlobalTransform>(figure).unwrap();
+                let off = now
+                    .translation()
+                    .distance(both_hands::drawn(&mut app, hand));
+                assert!(off < 0.1, "{off} from the hand, to be moved: {moves}");
+            }
+        }
+
         #[test]
         fn a_crowd_is_made_smaller_only_as_far_as_fits_its_position_where_the_look_allows() {
             let mut app = with_crowd_look("crowd_least = 0.3");
