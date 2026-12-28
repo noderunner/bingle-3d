@@ -4402,6 +4402,24 @@ back into the button and nothing is chosen. The trigger is a click on the button
 so is read off the turn (`Turn::brings`: every selection the choice goes on to puts one new piece at a
 position), so no game says anything for it. The slate over the row tells of it.
 
+### Who is first, where a battle is, and what is built is seen and heard (2026-12-28)
+
+Look format 105. Each is a look's to ask for, and none names a game.
+
+- **A marker beside whoever plays first** (`[first]`, `src/first.rs`): it stands on the board's rim beside their
+  emblem and points along the rim to whoever plays next. The view says who is first and which way round play goes,
+  so it turns about where a game turns the order round, and is carried across as another seat becomes the first.
+- **A flag where a battle is fought** (`[battle.flag]`, `src/battle/flag.rs`): it drops into the position as the battle
+  begins, with a sound, both sides' emblems on it. The card over the board says where a battle is in words, and in
+  a headset it may be behind the player's back.
+- **A piece may be heard as it plays a moment** (a piece's `sounds`, by the moment of its `clips`): what stands where
+  something is built works at it, and is heard at it. An action that names no piece is played by all of that seat's
+  there, but where one of them stands on a badge it is that one's to do. The outline of a part that its bone
+  draws larger, as a tool taken into the hand, is as thin as the rest of the piece's.
+- **A piece that goes from place to place is heard** (`[sounds] moves`), in every seat's hands.
+- **A piece may lie on a tablet** (the view's `on` of a tablet, a piece and its color): what one seat laid on
+  another's to keep it from being used, which until now was a line of its words.
+
 ### After that
 
 - The rest of a game: clocks, undo and take-back requests, draw offers, replay by itself and analysis;

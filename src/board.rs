@@ -58,6 +58,7 @@ use crate::areas::{self, Canvas};
 use crate::assets;
 use crate::awakening::Director;
 use crate::badges;
+use crate::battle::flag::{self, Flag};
 use crate::breach::{self, Breaching, Diving, Printed, Struck, Swallowed};
 use crate::clearing::{self, Clearing};
 use crate::counts::Counted;
@@ -128,7 +129,7 @@ impl Plugin for BoardPlugin {
             // drawn is worked out, so a piece is never seen undressed.
             .add_systems(
                 PostUpdate,
-                (dress_sides, dress_parts)
+                (dress_sides, (dress_parts, bear_emblems).chain())
                     .before(bevy::transform::TransformSystems::Propagate)
                     .before(rig::RigSystems),
             )
@@ -160,6 +161,7 @@ impl Plugin for BoardPlugin {
                     call_moments,
                     taken_moments,
                     fight_moments,
+                    plant_flag.after(crate::battle::Followed),
                     leave_pieces,
                     choose_standing,
                 )
@@ -4112,6 +4114,144 @@ fn fight_moments(
     }
 }
 
+/// How far from its middle the foot of a battle's flag is, against how tall it is.
+const FLAG_FOOT: f32 = 0.10;
+
+/// What each side's part of a battle's flag is to be drawn in: the part, by its place among those after its
+/// model's first, and the seat's emblem on it; or nothing, for a side with no emblem.
+#[derive(Component)]
+struct Bears([(usize, Option<Handle<StandardMaterial>>); 2]);
+
+/// A seat's emblem as a battle's flag bears it, drawn on its cloth: with some light of its own, for it is to be
+/// told by its color, whatever the light over the table is.
+fn borne(server: &AssetServer, file: &str) -> StandardMaterial {
+    let picture = crate::textures::load(server, file);
+    StandardMaterial {
+        base_color_texture: Some(picture.clone()),
+        emissive_texture: Some(picture),
+        emissive: LinearRgba::gray(0.55),
+        alpha_mode: AlphaMode::Blend,
+        perceptual_roughness: 0.9,
+        reflectance: 0.1,
+        ..default()
+    }
+}
+
+/// Keeps a flag planted where a battle is fought, while its card is up (`[battle.flag]`, `battle/flag.rs`):
+/// dropped there as the battle begins, or standing there where that was not seen, or for a player whose pieces
+/// are still. One whose battle is over, or another's, goes.
+#[allow(clippy::too_many_arguments)]
+fn plant_flag(
+    mut commands: Commands,
+    followed: Option<Res<crate::battle::Follow>>,
+    watch: Res<WatchStatus>,
+    boards: Query<(Entity, &Kit), With<BoardRoot>>,
+    pieces: Query<crate::battle::Stander, With<PieceAt>>,
+    mut flags: Query<&mut Flag>,
+    mut drawing: Drawing,
+) {
+    let Drawing {
+        meshes,
+        materials,
+        server,
+        appearances,
+        graphics,
+        ..
+    } = &mut drawing;
+    let wanted = (|| {
+        let followed = followed.as_ref().filter(|f| f.visible)?;
+        let (battle, table) = (followed.battle.as_ref()?, watch.table.as_ref()?);
+        let look = appearances.for_game(&table.info.id)?;
+        let said = look.battle.as_ref()?.flag.as_ref()?;
+        let [one, other] = battle.sides.first_chunk::<2>()?;
+        let color = |side: &crate::battle::Side| {
+            let seat = table.info.seats.iter().find(|s| s.seat == side.seat);
+            (side.color.clone()).or_else(|| Some(seat?.color.clone()))
+        };
+        let of = (battle.area.clone(), [color(one)?, color(other)?]);
+        Some((of, look, said, followed.seen_to_begin()))
+    })();
+    let mut planted = false;
+    for mut flag in &mut flags {
+        let stays = wanted.as_ref().is_some_and(|(of, ..)| flag.of == *of);
+        if stays && flag.gone.is_none() {
+            planted = true;
+        } else if flag.gone.is_none() {
+            flag.gone = Some(0.0);
+        }
+    }
+    let (Some((of, look, said, seen)), Ok((root, kit))) = (wanted, boards.single()) else {
+        return;
+    };
+    let found = kit
+        .pieces
+        .get(&said.piece)
+        .zip(kit.layout.centres.get(&of.0));
+    let Some((kind, centre)) = found.filter(|_| !planted) else {
+        return;
+    };
+    // It keeps clear of what stands there: a battle is of pieces, which are to be laid first.
+    let Some(standing) = crate::battle::standing(root, &pieces, meshes) else {
+        return;
+    };
+    let by = kit.drawn(kind);
+    let tall = kind.height * kit.scale;
+    let area = (look.board.areas()).and_then(|a| Some((Canvas::of(a), a.at.get(&of.0)?)));
+    let ground: Option<Vec<Vec<Vec2>>> = (area.as_ref())
+        .map(|(canvas, area)| area.outline.iter().map(|p| canvas.outline(p)).collect());
+    let room = area
+        .and_then(|(canvas, area)| Some(area.room? * canvas.size.x / canvas.units.x))
+        .unwrap_or(kit.layout.pitch * 0.5);
+    let at = flag::spot(centre.xz(), room, tall * FLAG_FOOT, &standing, |p| {
+        (ground.as_ref()).is_none_or(|of| areas::holds(of, p))
+    });
+    let top = kit.top(&of.0);
+    let stands =
+        Transform::from_xyz(at.x, top - kind.foot * kit.scale, at.y).with_scale(Vec3::splat(by));
+    let names = assets::model_parts(&look.pieces[&said.piece].model);
+    let bears = [0, 1].map(|side| {
+        let part = names.iter().skip(1).position(|n| *n == said.emblems[side]);
+        let file = said.pictures.get(&of.1[side]);
+        (
+            part.unwrap_or(usize::MAX),
+            file.map(|f| materials.add(borne(server, f))),
+        )
+    });
+    let still = graphics.as_ref().is_some_and(|g| g.still_pieces);
+    let flag = Flag::new(of, stands, tall, said.sound.clone(), !seen || still);
+    let mut from = stands;
+    from.translation.y += flag::pose(flag.secs).0 * tall;
+    commands.spawn((
+        Name::new(format!("Flag of the battle at {}", flag.of.0)),
+        Mesh3d(kind.mesh.clone()),
+        MeshMaterial3d(kit.wears(kind, "")),
+        from,
+        OfKind(said.piece.clone()),
+        Bears(bears),
+        flag,
+        map_zoom::RestsOn(top - kit.surface),
+        Pickable::IGNORE,
+        ChildOf(root),
+    ));
+}
+
+/// Draws the emblems a flag bears on its parts, once it is dressed (`dress_parts`).
+fn bear_emblems(mut commands: Commands, flags: Query<(&Parts, &Bears), Changed<Parts>>) {
+    for (Parts(children), Bears(emblems)) in &flags {
+        for (part, emblem) in emblems {
+            let Some(child) = children.get(*part) else {
+                continue;
+            };
+            let mut child = commands.entity(*child);
+            match emblem {
+                Some(emblem) => child.insert(MeshMaterial3d(emblem.clone())),
+                None => child.insert(Visibility::Hidden),
+            };
+            child.insert(NotShadowCaster);
+        }
+    }
+}
+
 /// What one of a crowd is set down by (`stance`), in place of its position and its place in
 /// the position's list: its position, kind and color, so it stands the same way however many
 /// it stands for and wherever the server lists them.
@@ -6699,6 +6839,10 @@ fn build_board(
             .into_iter()
             .map(|(point, _)| point)
             .collect();
+        // The piece beside whoever plays first (`first.rs`), and where it may stand.
+        let first = (tools.look.and_then(|l| l.first.as_ref()))
+            .and_then(|f| Some((f, kit.pieces.get(&f.piece)?)));
+        let mut beside_first = Vec::new();
         // The cut the tallies' numbers are engraved with, made when the first is laid.
         let mut ink: Option<Handle<StandardMaterial>> = None;
         for (seat, place) in seats.iter().zip(places) {
@@ -6797,6 +6941,14 @@ fn build_board(
             if let Some(pool) = pool {
                 lay_pool(commands, &kit, pool, &beside, &slab);
             }
+            if let Some((first, kind)) = first {
+                let on_emblem = beside.place(first.at, &slab) - Vec3::Y * kind.foot * by;
+                let round = Quat::from_rotation_y(turn);
+                let stands = Transform::from_translation(at.extend(0.0).xzy() + round * on_emblem)
+                    .with_rotation(round)
+                    .with_scale(Vec3::splat(by * kind.size));
+                beside_first.push((seat.seat, stands));
+            }
             // A slab of places beside it (`slates.rs`).
             if let Some(slates) = tools.look.and_then(|l| l.slates.as_ref()) {
                 lay_slate(commands, &kit, slates, &beside, &slab);
@@ -6829,6 +6981,22 @@ fn build_board(
                 });
                 lay_tallies(commands, &kit, tallies, &beside, &slab, ink);
             }
+        }
+        if let Some((first, kind)) = first {
+            commands.spawn((
+                Name::new("Beside the first player"),
+                crate::first::Marker {
+                    beside: beside_first,
+                    clockwise: seating.clockwise,
+                },
+                Mesh3d(kind.mesh.clone()),
+                MeshMaterial3d(kit.wears(kind, "")),
+                Transform::default(),
+                Visibility::Hidden,
+                OfKind(first.piece.clone()),
+                Pickable::IGNORE,
+                ChildOf(off_map),
+            ));
         }
     }
     // A piece of each kind lying in its socket on the bag's tray, and how many of it the bag
@@ -7644,6 +7812,24 @@ impl Writing<'_> {
             made,
             layer,
         );
+        let on = tablet.on.as_ref();
+        let Some((on, stood)) = on.and_then(|on| Some((on, kit.pieces.get(&on.piece)?))) else {
+            return;
+        };
+        let mut figure = commands.spawn((
+            Name::new(format!("{} on a tablet", on.piece)),
+            Mesh3d(stood.mesh.clone()),
+            MeshMaterial3d(kit.wears(stood, &on.color)),
+            on_a_tablet(stood, said.tablet_words, foot + said.face),
+            OfKind(on.piece.clone()),
+            rig::Stand(true),
+            Pickable::IGNORE,
+            ChildOf(made),
+        ));
+        if let Some(layer) = layer {
+            // With all it is made of.
+            figure.insert((layer.clone(), Propagate(layer.clone())));
+        }
     }
 
     /// What a place of a slab holds: the tablet lying in it, or its own words on its floor.
@@ -7668,6 +7854,16 @@ impl Writing<'_> {
             ),
         }
     }
+}
+
+/// Where a piece that lies on a tablet stands on its face, `y` up: on the half towards the reader, whose
+/// title it leaves to be read, and as large as that half has room for, or as its model is.
+fn on_a_tablet(kind: &PieceKit, room: [f32; 2], y: f32) -> Transform {
+    let half = kind.low.abs().max(kind.high.abs());
+    let wide = 2.0 * half.x.max(half.z).max(1e-4);
+    let by = (room[0].min(room[1]) * 0.8 / wide).min(1.0);
+    Transform::from_xyz(0.0, y - kind.foot * by, room[1] * 0.12)
+        .with_scale(Vec3::splat(by * kind.size))
 }
 
 /// Keeps each place of a seat's slab as the view says (`slates.rs`): the tablet lying in it,
@@ -12137,6 +12333,7 @@ fn play_moments(
             Without<Rising>,
         ),
     >,
+    mut own: MessageWriter<crate::sounds::Own>,
 ) {
     let Some(table) = &watch.table else {
         *pending = None;
@@ -12178,9 +12375,12 @@ fn play_moments(
             rises.contains(&played.action) || rises.contains(&choice_of(played))
         })
     };
-    let chosen = rig::moments(played, &on_board, |i, m| {
+    let mut chosen = rig::moments(played, &on_board, |i, m| {
         rigs.has_moment(found[i].2.id(), m) && !((m == rig::ARRIVES || m == rig::MOVES) && rose(i))
     });
+    if played.piece.is_empty() {
+        its_own(&mut chosen, |i| found[i].1.on_badge);
+    }
     if chosen.is_empty() {
         *left -= time.delta_secs();
         if *left <= 0.0 {
@@ -12188,9 +12388,15 @@ fn play_moments(
         }
         return;
     }
+    // Each sound of theirs once, however many play it.
+    let look = appearances.for_game(&table.info.id);
+    let mut heard = BTreeSet::new();
     for (i, moment) in chosen {
+        let kind = look.and_then(|l| l.pieces.get(&found[i].1.piece.piece));
+        heard.extend(kind.and_then(|k| k.sounds.get(&moment)).cloned());
         commands.entity(found[i].0).insert(rig::Play(moment));
     }
+    own.write_batch(heard.into_iter().map(crate::sounds::Own));
     *pending = None;
 }
 
@@ -12241,6 +12447,14 @@ fn unknown_moments(
                 .map(move |a| format!("piece {id}: rises by {a}, which is no action of the game"))
         }))
         .collect()
+}
+
+/// Of the pieces that would play an action that names none (something built where they stand), the one on a
+/// badge there does it, where one is: it is its.
+fn its_own(chosen: &mut Vec<(usize, String)>, on_badge: impl Fn(usize) -> bool) {
+    if chosen.iter().any(|(i, _)| on_badge(*i)) {
+        chosen.retain(|(i, _)| on_badge(*i));
+    }
 }
 
 /// A rigged piece carried off to a tray plays its `taken` moment.
@@ -12559,6 +12773,24 @@ fn rehearse(
     let both = RenderLayers::from_layers(&[0, crate::spread::LAYER]);
     commands.entity(whole).insert(Propagate(both));
     let mut drawn = samples(&mut drawing, game);
+    // Every seat's emblem as a battle's flag bears it: its picture is read before the first battle.
+    let flag = (drawing.appearances.for_game(game))
+        .and_then(|l| l.battle.as_ref()?.flag.as_ref())
+        .map(|f| f.pictures.values().cloned().collect::<Vec<_>>());
+    for file in flag.into_iter().flatten() {
+        let emblem = drawing.materials.add(borne(&drawing.server, &file));
+        let sheet = drawing
+            .meshes
+            .add(Plane3d::default().mesh().size(0.01, 0.01));
+        let on = crate::loading::speck(&mut commands);
+        commands.spawn((
+            Mesh3d(sheet),
+            MeshMaterial3d(emblem),
+            Transform::default(),
+            Pickable::IGNORE,
+            ChildOf(on),
+        ));
+    }
     // Each see-through too, as the piece under the pointer is and one that is being put somewhere.
     let mut seen = Vec::new();
     for (mesh, material) in drawn.clone() {
@@ -19881,6 +20113,223 @@ clips = {{ stands = "idle", taken = "arrive", fights = "spin" }}
             assert_ne!(main_clip(&app, away), clip_node(&app, away, rig::FIGHTS));
         }
 
+        /// What stands where something is built plays the clip its look has for that action, and is heard once,
+        /// however many play it; what stands elsewhere, or is another's, does not.
+        #[test]
+        fn those_who_build_something_play_the_action_and_are_heard_once() {
+            let cells: &[(&str, &[(&str, &str)])] = &[
+                (
+                    "a1",
+                    &[("pawn", "white"), ("pawn", "white"), ("pawn", "black")],
+                ),
+                ("b1", &[("pawn", "white")]),
+            ];
+            let mut app = with_falling_pawns("t-builds", &[]);
+            let mut look = app.world().resource::<Appearances>().0[0].clone();
+            let pawn = look.pieces.get_mut("pawn").unwrap();
+            pawn.clips.insert("build".into(), "spin".into());
+            pawn.sounds.insert("build".into(), "builds.ogg".into());
+            app.insert_resource(Appearances(vec![look]));
+            let mut table = grid_table("t-builds", cells);
+            table.room_code = "another".into();
+            app.world_mut().resource_mut::<WatchStatus>().table = Some(table);
+            for _ in 0..3 {
+                app.update();
+            }
+            let mut watch = app.world_mut().resource_mut::<WatchStatus>();
+            watch.table.as_mut().unwrap().apply(&Event::Move {
+                by: None,
+                impulse: 0,
+                made_for: false,
+                played: crate::net::api::Played {
+                    action: "build".into(),
+                    to: "a1".into(),
+                    color: "white".into(),
+                    ..default()
+                },
+                seq: 2,
+                state: stacks(2, cells),
+            });
+            let mut heard = Vec::new();
+            for _ in 0..2 {
+                app.update();
+                let mut said = app
+                    .world_mut()
+                    .resource_mut::<Messages<crate::sounds::Own>>();
+                heard.extend(said.drain().map(|m| m.0));
+            }
+            assert_eq!(heard, ["builds.ogg"]);
+            let mut q = app.world_mut().query::<(Entity, &PieceAt)>();
+            let all: Vec<(Entity, PieceAt)> =
+                q.iter(app.world()).map(|(e, at)| (e, at.clone())).collect();
+            assert_eq!(all.len(), 4);
+            for (e, at) in all {
+                let plays = main_clip(&app, e) == clip_node(&app, e, "build");
+                assert_eq!(
+                    plays,
+                    at.cell == "a1" && at.piece.color == "white",
+                    "{at:?}"
+                );
+            }
+            // One that stands on a badge there builds it alone.
+            let all = || vec![(0, "build".to_string()), (3, "build".to_string())];
+            let (mut chosen, mut none) = (all(), all());
+            its_own(&mut chosen, |i| i == 3);
+            assert_eq!(chosen, [(3, "build".to_string())]);
+            its_own(&mut none, |_| false);
+            assert_eq!(none.len(), 2);
+        }
+
+        /// A look whose battles are marked by a flag, a card here, whose back and edge bear the emblems of the
+        /// two sides; and whose first player has a stone beside their emblem.
+        const FLAGGED: &str = r#"
+            games = ["t-flag"]
+            [board]
+            margin = 4.0
+            [pieces.dais]
+            model = "models/ring.glb"
+            [pieces.arrow]
+            model = "models/stone.glb"
+            [pieces.card]
+            model = "models/card.glb"
+            [emblems.seats.green]
+            base = "dais"
+            [emblems.seats.blue]
+            base = "dais"
+            [first]
+            view = "starts"
+            way = "round"
+            piece = "arrow"
+            at = [-0.05, 0.01]
+            [battle]
+            view = "fight"
+            title = "Fight at {}"
+            parts = [["throw", "Throw"]]
+            roll = "throw"
+            faces = [[6, "Hit"]]
+            results = []
+            [battle.flag]
+            piece = "card"
+            emblems = ["back", "edge"]
+            pictures = { green = "textures/stamp/square_albedo.png" }
+        "#;
+
+        #[test]
+        fn a_flag_stands_where_a_battle_is_fought_with_each_sides_emblem_until_it_is_over() {
+            let look = Appearance::parse(FLAGGED).unwrap();
+            assert!(look.problems().is_empty(), "{:?}", look.problems());
+            let mut app = app();
+            app.insert_resource(Appearances(vec![look]))
+                .add_systems(Update, crate::battle::flag::wave.after(plant_flag))
+                .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+                    Duration::from_millis(50),
+                ));
+            let mut table = seated("t-flag", 2);
+            table.state = stacks(1, &[("b2", &[("dais", "green")])]);
+            app.world_mut().resource_mut::<WatchStatus>().table = Some(table);
+            for _ in 0..3 {
+                app.update();
+            }
+            let side = |seat: u32| crate::battle::Side {
+                seat,
+                name: None,
+                color: None,
+                dice: Vec::new(),
+                takes: Vec::new(),
+                left: None,
+            };
+            let mut follow = crate::battle::Follow::default();
+            follow.battle = Some(crate::battle::Battle {
+                area: "b2".into(),
+                area_name: "b2".into(),
+                by: None,
+                part: None,
+                resolved: false,
+                sides: vec![side(2), side(1)],
+                abilities: Vec::new(),
+                earlier: None,
+            });
+            follow.visible = true;
+            app.insert_resource(follow.clone());
+            for _ in 0..3 {
+                app.update();
+            }
+            let mut q = app
+                .world_mut()
+                .query::<(Entity, &Flag, &Transform, &Parts)>();
+            let (flag, planted, at, parts) = q.single(app.world()).expect("one flag");
+            let (planted, at, parts) = (planted.clone(), *at, parts.0.clone());
+            assert_eq!(planted.of.0, "b2");
+            assert_eq!(planted.of.1, ["blue", "green"], "who began it first");
+            // It was not seen to begin: it stands there already, clear of what stands in the middle.
+            assert_eq!(at, planted.stands);
+            let centre = {
+                let mut q = app.world_mut().query::<&Kit>();
+                q.single(app.world()).unwrap().layout.centres["b2"]
+            };
+            assert!(at.translation.z < centre.z, "behind: {at:?} {centre:?}");
+            // The emblem of the side that has one is drawn on its part, and the other's part is not seen.
+            let [first, second] = parts[..] else {
+                panic!("two parts after the first: {parts:?}");
+            };
+            assert_eq!(
+                app.world().get::<Visibility>(first),
+                Some(&Visibility::Hidden)
+            );
+            let worn = app.world().get::<MeshMaterial3d<StandardMaterial>>(second);
+            let materials = app.world().resource::<Assets<StandardMaterial>>();
+            let emblem = materials.get(&worn.unwrap().0).unwrap();
+            assert!(emblem.base_color_texture.is_some());
+            assert_eq!(emblem.alpha_mode, AlphaMode::Blend);
+            // The battle's card goes, and it is drawn up and gone.
+            follow.visible = false;
+            app.insert_resource(follow);
+            for _ in 0..12 {
+                app.update();
+            }
+            assert!(app.world().get_entity(flag).is_err());
+        }
+
+        #[test]
+        fn the_first_player_has_a_piece_beside_their_emblem_that_points_to_who_is_next() {
+            use crate::first::Marker;
+            let look = Appearance::parse(FLAGGED).unwrap();
+            let mut app = app();
+            app.insert_resource(Appearances(vec![look]))
+                .add_plugins(crate::first::FirstPlugin);
+            let mut table = seated("t-flag", 2);
+            table.state.state.ext = serde_json::json!({"view": {"starts": 2, "round": 1}});
+            app.world_mut().resource_mut::<WatchStatus>().table = Some(table.clone());
+            for _ in 0..2 {
+                app.update();
+            }
+            let marker = |app: &mut App| {
+                let mut q = app
+                    .world_mut()
+                    .query::<(&Marker, &Transform, &Visibility)>();
+                let (marker, at, seen) = q.single(app.world()).expect("one marker");
+                (marker.clone(), *at, *seen)
+            };
+            let (laid, at, seen) = marker(&mut app);
+            assert_eq!(seen, Visibility::Inherited);
+            assert_eq!(laid.beside.len(), 2, "a place beside each emblem");
+            // Beside the second seat's emblem, to that seat's left, turned as the seat sits.
+            let (_, emblem, _) = emblems(&mut app)[1].clone();
+            let off = emblem.rotation.inverse() * (at.translation - emblem.translation);
+            assert!(off.x < 0.0 && off.z > 0.0, "{off}");
+            let on = laid.stands(2, true).unwrap();
+            assert_eq!(at, on);
+            // It points the other way where play goes back round.
+            let back = laid.stands(2, false).unwrap();
+            assert!((back.rotation * Vec3::X).dot(on.rotation * Vec3::X) < -0.999);
+            assert_eq!(back.translation, on.translation);
+            // Nobody is first: it is not seen.
+            table.state.state.ext = serde_json::json!({});
+            app.world_mut().resource_mut::<WatchStatus>().table = Some(table);
+            app.update();
+            assert_eq!(marker(&mut app).2, Visibility::Hidden);
+        }
+
         /// A game with no board (`board.on = "table"`) whose pieces have a part of their own:
         /// the die's pips, inked.
         fn with_table_look() -> App {
@@ -21590,6 +22039,37 @@ tint = [0.7, 0.6, 0.4]
             let laid = places(&mut app);
             assert_eq!(laid[&(1, 0)].0, ["tile"]);
             assert_eq!(laid[&(1, 1)].2, before);
+            // A piece laid on it stands on its face, no wider than it, and goes with it.
+            let on = |piece: serde_json::Value| {
+                slated(
+                    serde_json::json!({"words": "Pay 4.", "done": true, "tablet":
+                    {"title": "Grab", "words": "It grabs.", "on": piece}}),
+                )
+            };
+            for (piece, kinds) in [
+                (
+                    serde_json::json!({"piece": "dais", "color": "blue"}),
+                    vec!["tile", "dais"],
+                ),
+                (
+                    serde_json::json!({"piece": "unknown", "color": "blue"}),
+                    vec!["tile"],
+                ),
+                (serde_json::Value::Null, vec!["tile"]),
+            ] {
+                app.world_mut().resource_mut::<WatchStatus>().table = Some(on(piece));
+                app.update();
+                app.update();
+                assert_eq!(places(&mut app)[&(1, 0)].0, kinds);
+            }
+            let mut q = app.world_mut().query::<&Kit>();
+            let kit = q.single(app.world()).unwrap();
+            let (dais, room) = (&kit.pieces["dais"], [0.008, 0.005]);
+            let at = on_a_tablet(dais, room, 0.002);
+            let wide = 2.0 * dais.high.x * at.scale.x / dais.size;
+            assert!((wide - 0.004).abs() < 1e-6, "{wide}");
+            assert!((at.translation.y + dais.foot * at.scale.y / dais.size - 0.002).abs() < 1e-6);
+            assert!(at.translation.z > 0.0, "its title is left to be read");
         }
 
         /// A made-up game with two seats' emblems, and `more` of a look for what the detail
@@ -21827,6 +22307,7 @@ tint = [0.7, 0.6, 0.4]
                 title: title.into(),
                 words: "Does it.".into(),
                 color: color.into(),
+                on: None,
             };
             let offer = |value: &str, tablet| Offer {
                 choice: Gesture {

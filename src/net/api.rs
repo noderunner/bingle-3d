@@ -1884,12 +1884,13 @@ pub struct Socket {
 }
 
 /// A tablet, as the view says: its title, its words, and the color word whose paint its rim
-/// is (empty for nobody's).
+/// is (empty for nobody's); and the piece that lies on it, where one does.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 pub struct Tablet {
     pub title: String,
     pub words: String,
     pub color: String,
+    pub on: Option<PieceOnBoard>,
 }
 
 impl Tablet {
@@ -1900,6 +1901,7 @@ impl Tablet {
             title: text("title"),
             words: text("words"),
             color: text("color"),
+            on: PieceOnBoard::deserialize(&value["on"]).ok(),
         };
         (!tablet.title.is_empty() || !tablet.words.is_empty()).then_some(tablet)
     }
@@ -2371,7 +2373,7 @@ impl Position {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize)]
 pub struct PieceOnBoard {
     /// The piece's type.
     pub piece: String,
@@ -3851,14 +3853,15 @@ mod tests {
                 "seats":{"2":{"places":[
                     {"words":"Pay 4.","choices":["pay-4",7]},
                     {"words":"Pay 6.","done":true,"tablet":{"title":"Hidden","words":"Before\nIt hides.","color":"blue"},"choices":["hide"]},
-                    {"words":"Win.","done":true,"tablet":{}}
+                    {"words":"Win.","done":true,"tablet":{}},
+                    {"words":"Lose.","done":true,"tablet":{"title":"Held","on":{"piece":"imp","color":"red"}}}
                 ]}},
                 "tiles":{"pick-a":{"title":"A","words":"a"},"pick-b":{"words":"b"},"odd":3}
             }}}"#,
         )
         .unwrap();
         let places = p.view_sockets(2, "places");
-        assert_eq!(places.len(), 3);
+        assert_eq!(places.len(), 4);
         assert_eq!(
             places[0],
             Socket {
@@ -3873,6 +3876,7 @@ mod tests {
             title: "Hidden".into(),
             words: "Before\nIt hides.".into(),
             color: "blue".into(),
+            on: None,
         };
         assert!(places[1].done);
         assert_eq!(places[1].tablet.as_ref(), Some(&hidden));
@@ -3880,6 +3884,9 @@ mod tests {
         assert!(places[2].choices.is_empty());
         // A tablet with nothing on it is none.
         assert!(places[2].done && places[2].tablet.is_none());
+        // One with a piece lying on it.
+        let on = places[3].tablet.as_ref().and_then(|t| t.on.as_ref());
+        assert_eq!(on.map(|p| (&*p.piece, &*p.color)), Some(("imp", "red")));
         assert!(p.view_sockets(1, "places").is_empty());
         assert!(p.view_sockets(2, "absent").is_empty());
         let tiles = p.view_tablets("tiles");

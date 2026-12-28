@@ -62,6 +62,7 @@ mod eye_mirror;
 mod eye_shadows;
 mod families;
 mod fences;
+mod first;
 mod fonts;
 mod frame_pace;
 mod free_camera;
@@ -556,6 +557,7 @@ fn main() -> AppExit {
                         verdict::VerdictPlugin,
                         rite::RitePlugin,
                         scourge::ScourgePlugin,
+                        first::FirstPlugin,
                     ),
                 ),
                 (

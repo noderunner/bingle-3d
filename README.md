@@ -80,7 +80,9 @@ says that the map goes on there. A double-click on an area of
 a map brings the camera to it, and with Ctrl zooms the map into it instead; the same again goes back. An area
 that hangs over the board as a globe is turned by dragging it, and clicked as any other. In a battle where you
 say which of your units takes each hit, click the unit, or drag the glowing die onto it (in a headset, pick the die up
-and put it down there). C (or
+and put it down there). Where a game's look has them, a flag with both sides' emblems stands where a battle is
+fought until it is over, and a marker on the board's rim lies beside whoever plays first and points to who is
+next. C (or
 *Coordinates* in the escape menu's *Game Options*) shows the board's coordinates, engraved along
 its edges. F5 connects again. G flies a free camera anywhere about the place (W, A, S, D, Q and E
 move it, Shift faster, right-drag looks), and G or Esc goes back to the table. Every key and
@@ -127,7 +129,8 @@ it came from, and the pointer stays as it is. Picking up,
 setting down and playing each make a sound, in every game, and a crowd cheers when
 you win and groans when you lose (none with `--no-audio-devices`); so do a piece taken off the
 board, each of a battle's dice as it lands, and a piece rising out of a portal, softly, and a
-game's look may give any of them a sound of its own. A choice that is not a cell, such as
+game's look may give any of them a sound of its own, and one to a piece that goes from place to place, whoever
+moves it. A choice that is not a cell, such as
 swapping sides in Hex, is a button on the panel. The client only offers what the server lists as legal, and sends
 the move by its notation. *Watch* on a game of your own in the list (one you left) takes your seat
 again.
