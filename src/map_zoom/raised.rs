@@ -51,6 +51,17 @@ impl Raised {
             .fold(0.0, f32::max)
     }
 
+    /// How high it is under something laid down so far across, each way from its middle: the highest there is
+    /// under any of it, so that nothing of the ground stands up through it.
+    pub fn beneath(&self, middle: Vec2, half: f32) -> f32 {
+        let steps = [-1.0, -0.5, 0.0, 0.5, 1.0];
+        steps
+            .iter()
+            .flat_map(|x| steps.map(|z| Vec2::new(*x, z)))
+            .map(|step| self.at(middle + step * half))
+            .fold(0.0, f32::max)
+    }
+
     /// How high it is under what stands at this position, and is just now at this place of the map: its
     /// own area's height at it, the ground's on the way there.
     pub fn under(&self, position: &str, place: Vec2) -> f32 {
@@ -126,6 +137,20 @@ mod tests {
         }
         assert_eq!(raised.at(Vec2::new(0.0, 0.3)), 0.0, "off the map");
         assert_eq!(Raised::default().at(Vec2::ZERO), 0.0);
+    }
+
+    #[test]
+    fn what_is_laid_across_an_edge_lies_on_the_higher_side() {
+        let raised = raised();
+        let at = |x: f32| raised.beneath(Vec2::new(x, 0.0), 0.01);
+        assert_eq!(at(0.0), 0.003);
+        assert_eq!(
+            at(-0.045),
+            0.012,
+            "its middle on the isle, its side on the hill"
+        );
+        assert_eq!(at(0.062), 0.0);
+        assert_eq!(at(0.055), 0.003);
     }
 
     #[test]

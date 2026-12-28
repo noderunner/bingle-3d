@@ -1465,7 +1465,8 @@ A game's own rules and its players' words keep their terms.
   `GoesWith`. **Only the plane grows: an area is as high on the table as ever** (so none stands over the
   slab's lip), and what stands on it is as much larger as the map from there up. `fit` sees to both just
   before the transforms go down the tree, `Ground` made as much thinner and figures let down by the height
-  under them (`map_zoom/raised.rs`: `Raised` on `Zooms`), and `unfit` takes it off again before anything
+  under them (`map_zoom/raised.rs`: `Raised` on `Zooms`; what comes to rest on no position, as a die does, says
+  that height itself: `RestsOn`), and `unfit` takes it off again before anything
   else runs. What of the ground is not simply larger with the map has a `Shaped`, its mesh made anew for
   each size: a layer's patches (names and signs, each as large on the table as ever), an area's lip and
   crag, and what is `Aloft` over the ground (wormholes, arcs), which `fit` leaves alone.

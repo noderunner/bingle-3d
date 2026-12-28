@@ -18,7 +18,8 @@
 //! - **The dice are thrown** onto the battle's position as the card comes to the part they are
 //!   rolled in (`BattleLook::roll`), and again if they change there (a reroll): each side's in
 //!   a row of its own, in its seat's paint, each tumbling down to show the face it rolled, clear
-//!   of the pieces and within the board's picture (`arrange`); each sounds as it lands
+//!   of the pieces and within the board's picture (`arrange`), on the ground where it lands, which
+//!   may be another area's, higher or lower than the battle's (`ground`); each sounds as it lands
 //!   (`sounds::Cue::Roll`). What a face means is the card's to say. Where the look pictures the dice's sides (`BattleLook::pictures`)
 //!   they are blank dice with those pictures on them in place of pips, the rest blank.
 //! - **Any other dice are thrown the same way**: those of a stage a selection is shown in
@@ -68,6 +69,7 @@ use crate::game_panel;
 use crate::grasp::InHand;
 use crate::hand::Held;
 use crate::look;
+use crate::map_zoom::{RestsOn, Zooms};
 use crate::net::api::Position;
 use crate::net::{MovePace, Paced, WatchStatus, confirms_at};
 use crate::pace::Pace;
@@ -1359,6 +1361,22 @@ pub fn arrange(
         .collect()
 }
 
+/// How high the ground is under a die that lies at `at` (x, z), a cube `side` along: on a map whose areas
+/// have heights of their own, the highest there is under any of it, for it may lie on another area than the
+/// one it was thrown for; on any other board, the highest of the places it was thrown for.
+fn ground(
+    at: Vec2,
+    side: f32,
+    map: Option<&Zooms>,
+    heights: &Heights,
+    thrown_for: &[String],
+) -> f32 {
+    match map {
+        Some(map) if map.map.contains(at) => map.raised.beneath(at, side * 0.6),
+        _ => (thrown_for.iter().map(|id| heights.of(id))).fold(0.0, f32::max),
+    }
+}
+
 /// A number from 0 to 1, the same for the same seed.
 fn scatter(seed: u32) -> f32 {
     let mut x = seed.wrapping_mul(0x9E37_79B9) ^ 0x85EB_CA6B;
@@ -1374,7 +1392,7 @@ fn dice(
     followed: Res<Follow>,
     watching: Res<WatchStatus>,
     appearances: Res<Appearances>,
-    roots: Query<(Entity, &Footing, &Heights)>,
+    roots: Query<(Entity, &Footing, &Heights, Option<&Zooms>)>,
     pieces: Query<(&Transform, &SimplifiedMesh, &ChildOf), With<PieceAt>>,
     (server, show): (Res<AssetServer>, Option<Res<Show>>),
     mut drawn: ResMut<Drawn>,
@@ -1382,15 +1400,15 @@ fn dice(
 ) {
     let board = roots.single().ok();
     let wanted = (|| {
-        let (root, footing, heights) = board?;
+        let (root, footing, heights, map) = board?;
         let table = watching.table.as_ref()?;
         let cast = Cast::fought(&followed, table, &appearances)
             .or_else(|| Cast::staged(show.as_deref(), table, &appearances))?;
-        Some((root, footing, heights, cast))
+        Some((root, footing, heights, map, cast))
     })();
     let key = wanted
         .as_ref()
-        .map(|(root, _, _, cast)| (*root, cast.clone()));
+        .map(|(root, .., cast)| (*root, cast.clone()));
     if drawn.key == key {
         return;
     }
@@ -1418,7 +1436,8 @@ fn dice(
         commands.entity(thing).despawn();
     }
     drawn.key = key;
-    let (Some((root, footing, heights, cast)), Some(table)) = (wanted, watching.table.as_ref())
+    let (Some((root, footing, heights, map, cast)), Some(table)) =
+        (wanted, watching.table.as_ref())
     else {
         return;
     };
@@ -1440,9 +1459,6 @@ fn dice(
         .clamp(props::DIE_SIDE * 0.6, props::DIE_SIDE * 2.5)
         .max(far * 2.0 * DIE_AMONG);
     let scale = side_len / props::DIE_SIDE;
-    // On the highest of the places they are thrown for, where a picture's areas stand higher or lower.
-    let high = cast.at.iter().map(|id| heights.of(id)).fold(0.0, f32::max);
-    let rest_y = footing.surface + high + side_len / 2.0;
     let counts: Vec<usize> = cast.rows.iter().map(Vec::len).collect();
     // Ahead of what stands there: most of the way to the edge of the room a picture board's
     // area has round where its pieces stand, or most of a pitch on any other board.
@@ -1520,7 +1536,8 @@ fn dice(
             let pips = if dark { &pips_dark } else { &pips_light };
             let pictures = if dark { &sides_dark } else { &sides_light };
             let seed = (s as u32) * 31 + i as u32 + face as u32 * 7;
-            let to = to.extend(rest_y).xzy();
+            let under = ground(to, side_len, map, heights, &cast.at);
+            let to = to.extend(footing.surface + under + side_len / 2.0).xzy();
             let out = if s == 0 { -1.0 } else { 1.0 };
             let from = to + Vec3::new(out * side_len * 4.0, side_len * 9.0, side_len * 5.0);
             let lies =
@@ -1545,6 +1562,7 @@ fn dice(
                     axis,
                     at: start,
                 },
+                RestsOn(under),
                 ChildOf(root),
             ));
             if cast.battle {
@@ -1728,6 +1746,8 @@ fn tumble(time: Res<Time>, mut dice: Query<Tumbling, LetBe>, mut cues: MessageWr
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
+
     use serde_json::json;
 
     use super::*;
@@ -2401,6 +2421,36 @@ mod tests {
                 assert!(a.distance(*b) >= 1.0);
             }
         }
+    }
+
+    /// A die lies on the area it lands on, not at the height of the one its battle is in.
+    #[test]
+    fn a_die_lies_on_the_ground_where_it_lands() {
+        let square = |x: f32| {
+            let r = Rect::from_center_half_size(Vec2::new(x, 0.0), Vec2::splat(0.05));
+            let (a, b) = (Vec2::new(r.max.x, r.min.y), Vec2::new(r.min.x, r.max.y));
+            vec![vec![r.min, a, r.max, b]]
+        };
+        let map = Zooms {
+            map: Rect::from_center_half_size(Vec2::ZERO, Vec2::new(0.2, 0.1)),
+            raised: crate::map_zoom::Raised::new([
+                ("low".to_string(), square(-0.05), 0.004),
+                ("high".to_string(), square(0.05), 0.013),
+            ]),
+            ..default()
+        };
+        let all = [("low".to_string(), 0.004), ("high".to_string(), 0.013)];
+        let heights = Heights::from(HashMap::from(all));
+        let under = |x: f32, map: Option<&Zooms>, of: &str| {
+            ground(Vec2::new(x, 0.0), 0.01, map, &heights, &[of.to_string()])
+        };
+        assert_eq!(under(-0.05, Some(&map), "low"), 0.004);
+        assert_eq!(under(0.05, Some(&map), "low"), 0.013, "not sunk in it");
+        assert_eq!(under(-0.05, Some(&map), "high"), 0.004, "nor over it");
+        assert_eq!(under(-0.003, Some(&map), "low"), 0.013, "across the edge");
+        // Off the map, or on a board that has none, the place it was thrown for says.
+        assert_eq!(under(0.3, Some(&map), "low"), 0.004);
+        assert_eq!(under(0.05, None, "low"), 0.004);
     }
 
     /// The most a die laid at any of `rows` reaches: a cube of 1, turned as it may lie.

@@ -2768,7 +2768,7 @@ board's material. The picture, its areas and the pieces on them are as much lowe
 a position the look gives no area stays on the top beside it (`Kit::raised`), and so do the
 emblems, tallies and seat boards on the margin. Every picture board may say it, of any size.
 
-- **Not done**: what is drawn from `Footing` alone (arrows, a battle's dice) stands at the
+- **Not done**: what is drawn from `Footing` alone (arrows) stands at the
   picture's height, so on a position beside a sunk picture it is under the top. No look has such
   a position yet.
 
@@ -4384,6 +4384,14 @@ Asked for by the maintainer, after a game. Look format 104.
 - **A piece may be put down where others stand**, where a position's pieces stand side by side. A piece picked
   up that no click had chosen could not be let go of over a position with anything on it, as on a board of one
   piece a space: with a retreat to choose, only the empty areas took it.
+
+### Dice lie on the area they land on (2026-12-28)
+
+A battle's dice were laid at the height of the area it is in. They land in front of what stands there, in
+rows longer than most areas are wide, so many of them lay on a neighbour with a height of its own: sunk in
+the block of a higher one, or in the air over a lower one, in the window as in a headset. Each die now lies
+on the highest ground there is under any of it (`battle::ground`, `Raised::beneath`), and says so to the
+zoomed map (`map_zoom::RestsOn`), which took the ground under its middle.
 
 ### After that
 
