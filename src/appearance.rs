@@ -6534,6 +6534,39 @@ impl Appearance {
         only(&mut self.board.marks, game);
     }
 
+    /// Whether anything of it is shown large over the table (`spread.rs`): wheels to choose among, a tray of
+    /// actions, or what lies in a seat's piles.
+    pub fn spreads(&self) -> bool {
+        self.wheels.is_some() || self.action_tray.is_some() || self.tallies.is_some()
+    }
+
+    /// Whether anything of it comes or goes through a portal (`portal.rs`).
+    pub fn opens_portals(&self) -> bool {
+        self.board.passage == Passage::Portal || self.pieces.values().any(|p| !p.rises.is_empty())
+    }
+
+    /// Every file it names, as often as it does.
+    pub fn files(&self) -> Vec<String> {
+        // Which they are is said once, where they may be renamed.
+        let mut all = self.clone();
+        all.files_mut().into_iter().map(std::mem::take).collect()
+    }
+
+    /// Those of them that are laid on something on the table, and so are read as `textures::load` reads
+    /// them: what its materials are made of, the pictures on a battle's dice, and a grid's tiles. The
+    /// other pictures are the interface's.
+    pub fn textures(&self) -> std::collections::HashSet<String> {
+        let materials = self
+            .materials
+            .values()
+            .flat_map(|m| [&m.albedo, &m.normal, &m.arm, &m.waves])
+            .flatten();
+        let dice = self.battle.iter().flat_map(|b| b.pictures.values());
+        let grid = self.grid.iter();
+        let tiles = grid.flat_map(|g| g.pictures.values().chain(&g.covered));
+        materials.chain(dice).chain(tiles).cloned().collect()
+    }
+
     /// Every file it names: models, pictures, textures and sounds.
     pub fn files_mut(&mut self) -> Vec<&mut String> {
         let mut out: Vec<&mut String> = Vec::new();

@@ -274,16 +274,27 @@ A game's own rules and its players' words keep their terms.
   change and lose it). The window's camera rests while the background covers it. Not where a run shows
   the scene with no game (`--showcase`, `--view` and the like). In a headset the scene waits for a game
   however calm the main screen is, and there is no background but `src/front_room.rs`.
+- `src/loading.rs`, `src/stock.rs`: the loading screen, and what is done behind it (plan, decision 51). A game
+  opened is held (`Stock`, `Held`) until every file its look names is read, each once
+  (`Appearance::files`, and `textures` for which are read as a material's); then its table is laid, what may be
+  shown later is rehearsed, and the table is seen once nothing loads, no pipeline is waited for and the
+  frames are calm (`Loading::covers`), or nothing has gone on for `STUCK`. **Whoever adds something that is
+  first seen in the middle of a game** (a material of its own, a scene, a kind of mesh) **lays one out in the
+  `Rehearse` schedule**, marked `Rehearsal` or under `loading::speck`, or it is not there for its first tenth of
+  a second. `RUST_LOG=bingle_3d::loading=debug` names each pipeline that is made with the table in sight: play
+  the thing once and look. Behind the picture all there is is drawn, wherever the camera looks (`draw_all`). What a rehearsal lays out is on no position, makes no sound and is gone before the
+  table is seen. A headset's front room waits for the same. `--loading-screen` keeps the screen up for a
+  picture of it; a frame it covers does not count for `--frames`.
 - `src/front_room.rs`: the plain room a headset's player is in while no game is open, and until the table of
   the one opened is ready (plan, decision 47): one unlit mesh on a render layer of its own (`LAYER`), all the
   eyes see while it covers (`FrontRoom::covers`). Meanwhile a small camera whose picture nobody sees
   (`Scout`) looks at the table, so that it is loaded and its pipelines are made. **They are an eye's only if
   the scout is one in all a pipeline's key says of a view** (format, samples, depth prepass, light, fog, a
   projection of the custom kind: `AsAnEye`): what is changed of an eye (`vr.rs`, `scene.rs`) is changed of it
-  too, or the table is black for half a second as it is come to. The table is shown once nothing is loading or
-  compiled and the frames are calm, or after `MOST`. **What is to be seen in both the room and the table (a
+  too, or the table is black for half a second as it is come to. When the table is shown is
+  `loading.rs`'s to say. **What is to be seen in both the room and the table (a
   hung panel, a hand, a beam) is on both layers: `in_both`.** Whatever waits for the table to be looked at
-  waits through `moment.rs`. `FrontRoom::after` has no Bevy systems in it.
+  waits through `moment.rs`. `Loading::after` has no Bevy systems in it.
 - `src/browser.rs`: the main screen: the server's status, the web page's tabs (only *Games* built),
   and in *Games* the cards of the games to start (*New*, with a game's setup when one is picked)
   or the games being played (*Active*). Its `Action` is what every panel's buttons do. The

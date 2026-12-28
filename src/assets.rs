@@ -210,6 +210,7 @@ files![
     "textures/icons/confirm_albedo.png",
     "textures/icons/follow_albedo.png",
     "textures/icons/layers_albedo.png",
+    "textures/loading/table_albedo.jpg",
     "textures/pointer/pointer_albedo.png",
     "textures/sanctum/beam_albedo.png",
     "textures/sanctum/books_albedo.jpg",
@@ -304,6 +305,11 @@ fn find(file: &str) -> Option<&'static [u8]> {
         return fetched.get(file).copied();
     }
     all().find(|(f, _)| *f == file).map(|(_, bytes)| bytes)
+}
+
+/// How many bytes a file has, or none if the client does not have it.
+pub fn size(file: &str) -> usize {
+    find(file).map_or(0, <[u8]>::len)
 }
 
 /// The bytes of a file, wherever it is, for what is read as it is played (`music.rs`).
@@ -747,6 +753,30 @@ pub fn model_skin(file: &str) -> Option<ModelSkin> {
     })
 }
 
+/// What of a model there is to be drawn with: how many parts each of its meshes has, in the file's
+/// order, how many skeletons it is bound to, and how many clips it has.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ModelHas {
+    pub primitives: Vec<usize>,
+    pub skins: usize,
+    pub animations: usize,
+}
+
+pub fn model_has(file: &str) -> ModelHas {
+    let Some(doc) = model_json(file) else {
+        return ModelHas::default();
+    };
+    let list = |key: &str| doc[key].as_array().map(Vec::as_slice).unwrap_or_default();
+    ModelHas {
+        primitives: list("meshes")
+            .iter()
+            .map(|m| m["primitives"].as_array().map_or(0, Vec::len))
+            .collect(),
+        skins: list("skins").len(),
+        animations: list("animations").len(),
+    }
+}
+
 /// The names of a model's animations, in the file's order (Bevy's `GltfAssetLabel::Animation`
 /// is the place in it).
 pub fn model_animations(file: &str) -> Vec<String> {
@@ -772,16 +802,20 @@ const MOST_WORKERS: usize = 6;
 
 /// Bevy's threads, with more of them for reading files than the four at most it has: half the
 /// cores, up to eight. A game's pictures and models are many, and each is unpacked, and a
-/// picture's mipmaps made (`textures.rs`), on the thread that reads it. The threads that run the
-/// systems are no more than `MOST_WORKERS`.
+/// picture's mipmaps made (`textures.rs`), on the thread that reads it. As many compile shaders, for the
+/// loading screen has a hundred to wait for (`loading.rs`); they rest while there are none. The threads
+/// that run the systems are no more than `MOST_WORKERS`.
 pub fn threads() -> TaskPoolPlugin {
     let mut options = TaskPoolOptions::default();
     let cores = bevy::tasks::available_parallelism();
     let usual = (cores / 4).clamp(1, options.io.max_threads);
     let reading = (cores / 2).clamp(2, 8).max(usual);
-    options.min_total_threads = cores + reading - usual;
+    let compiling = reading;
+    options.min_total_threads = cores + (reading - usual) + (compiling - usual);
     options.io.min_threads = reading;
     options.io.max_threads = reading;
+    options.async_compute.min_threads = compiling;
+    options.async_compute.max_threads = compiling;
     options.compute.max_threads = MOST_WORKERS;
     TaskPoolPlugin {
         task_pool_options: options,
@@ -854,6 +888,8 @@ mod tests {
         // Those that read files are as many as they were.
         assert!((2..=8).contains(&options.io.max_threads));
         assert_eq!(options.io.min_threads, options.io.max_threads);
+        // And those that compile shaders.
+        assert_eq!(options.async_compute.max_threads, options.io.max_threads);
     }
 
     #[test]

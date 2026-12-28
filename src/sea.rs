@@ -67,6 +67,7 @@ use crate::board::{BoardFloor, PieceAt};
 use crate::camera::OrbitCamera;
 use crate::cast::Looker;
 use crate::environment::{Chosen, Environments};
+use crate::loading::{Rehearsal, Rehearse, Stage};
 use crate::map_zoom::View;
 use crate::net::{MovePace, Paced, WatchStatus};
 use crate::pace::Pace;
@@ -532,6 +533,9 @@ pub struct Rising {
     pub view: View,
     /// How many of its sounds have been played (`Rising::sounds`).
     told: usize,
+    /// One laid out behind the loading screen, for its shaders (`loading.rs`): it stays at its beginning, and
+    /// nothing waits for it, looks at it or hears of it.
+    rehearsed: bool,
 }
 
 impl Element {
@@ -567,6 +571,15 @@ impl Rising {
             small: 1.0,
             view: View::WHOLE,
             told: 0,
+            rehearsed: false,
+        }
+    }
+
+    /// One laid out behind the loading screen, on no position.
+    fn rehearsal(element: Element) -> Rising {
+        Rising {
+            rehearsed: true,
+            ..Rising::new(String::new(), 0.03, 0.08, element, 0)
         }
     }
 
@@ -624,7 +637,7 @@ impl Rising {
 
     /// Whether the scene is still to be looked at.
     pub fn plays(&self) -> bool {
-        self.cut.is_none() && self.secs < self.element.lasts().0
+        !self.rehearsed && self.cut.is_none() && self.secs < self.element.lasts().0
     }
 
     /// Where the scene is best seen from, for a camera carried to what others play
@@ -1408,6 +1421,9 @@ fn pass(
     let mut now = Weather::default();
     let mut left: f32 = 0.0;
     for (entity, mut rising, cell, struck) in &mut storms {
+        if rising.rehearsed {
+            continue;
+        }
         rising.secs += time.delta_secs();
         // One of a stage is over with the stage, until the table has gone on from it.
         let left_behind = Some(rising.seq) != seq
@@ -1602,6 +1618,52 @@ fn draw(
     }
 }
 
+/// Lays out one of each scene the look's pieces may come in, and what its areas are scourged with.
+fn rehearse(mut commands: Commands, stage: Stage) {
+    let (Some(look), Some((root, middle))) = (stage.look(), stage.board()) else {
+        return;
+    };
+    let mut springs = false;
+    let mut scenes: Vec<Element> = Vec::new();
+    for piece in look.pieces.values() {
+        scenes.extend(Element::of(piece));
+        let breaks_up = piece.breach.clone();
+        scenes.extend(breaks_up.map(|b| Element::Breach(b, breach::Act::Takes)));
+        // They differ in their paint alone.
+        if let Some(spring) = piece.spring.as_ref().filter(|_| !springs) {
+            springs = true;
+            scenes.push(Element::Breach(spring.breach(), breach::Act::Springs));
+        }
+    }
+    let wrath = scourge::Wrath {
+        paint: Vec3::ONE,
+        might: 1.0,
+    };
+    let scourge = look.scourge.clone();
+    scenes.extend(scourge.map(|s| Element::Scourge(s, wrath)));
+    for element in scenes {
+        let breaks_up = matches!(element, Element::Breach(..));
+        let scene = Rising::rehearsal(element);
+        let foot = middle + Vec3::Y * crate::portal::LIFT;
+        let mut scene = commands.spawn((
+            Name::new("A scene rehearsed"),
+            Rehearsal,
+            scene.lies(foot),
+            scene,
+            Visibility::default(),
+            ChildOf(root),
+        ));
+        if breaks_up {
+            scene.insert(breach::Struck {
+                tick: default(),
+                built: Some(Transform::from_translation(foot)),
+                room: None,
+                edge: Vec::new(),
+            });
+        }
+    }
+}
+
 pub struct SeaPlugin;
 
 impl Plugin for SeaPlugin {
@@ -1638,6 +1700,7 @@ impl Plugin for SeaSystems {
             .init_resource::<BoardFloor>()
             .add_message::<Own>()
             .add_message::<Hush>()
+            .add_systems(Rehearse, rehearse)
             // A scene's time goes on from the frame the board lays it in, as its piece's does.
             .add_systems(
                 Update,
@@ -1649,7 +1712,10 @@ impl Plugin for SeaSystems {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::appearance::{Appearance, Appearances};
     use bevy::mesh::VertexAttributeValues;
+    use bevy::time::TimeUpdateStrategy;
+    use std::time::Duration;
 
     /// Every moment of a storm, a hundredth of a second apart.
     fn moments() -> impl Iterator<Item = f32> {
@@ -1842,5 +1908,41 @@ mod tests {
         assert!(beside.deck.0 > 0.3);
         // Water no deeper than an area takes, nor than the piece's ankles.
         assert!(stands(0.12, 0.03) <= 0.012 && stands(0.12, 0.006) < 0.003);
+    }
+
+    #[test]
+    fn a_scene_rehearsed_stays_at_its_beginning_and_nobody_hears_of_it() {
+        const LOOK: &str = "format = 103\ngames = [\"made-up\"]\n\
+            [pieces.whale]\nmodel = \"models/whale.glb\"\nrises = [\"call\"]\nsea = {}\nbreach = {}\n\
+            [pieces.ant]\nmodel = \"models/ant.glb\"\nspring = {}\n\
+            [pieces.bee]\nmodel = \"models/bee.glb\"\nspring = {}\n";
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs(9)))
+            .init_resource::<WatchStatus>()
+            .insert_resource(Appearances(vec![Appearance::parse(LOOK).unwrap()]))
+            .add_plugins(SeaSystems);
+        let board = (crate::board::BoardRoot::default(), Transform::default());
+        app.world_mut().spawn(board);
+        crate::loading::rehearse_for_test(&mut app, "made-up");
+        for _ in 0..5 {
+            app.update();
+        }
+        let world = app.world_mut();
+        assert!(
+            world
+                .resource_mut::<Messages<Own>>()
+                .drain()
+                .next()
+                .is_none()
+        );
+        assert_eq!(*world.resource::<Weather>(), Weather::default());
+        let mut scenes = world.query_filtered::<&Rising, With<Rehearsal>>();
+        let scenes: Vec<&Rising> = scenes.iter(world).collect();
+        // Out of the sea, up through the ground, and one of those that spring up.
+        assert_eq!(scenes.len(), 3);
+        for scene in scenes {
+            assert!(scene.secs == 0.0 && scene.cut.is_none() && !scene.plays());
+        }
     }
 }

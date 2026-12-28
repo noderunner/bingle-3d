@@ -22,6 +22,7 @@ use crate::appearance::{Appearances, AreasLook};
 use crate::board::{CELL_SCALE, CellShape, Footing, Layout, PICTURE_LIFT, Surface};
 use crate::counts;
 use crate::highlight::{self, Outline, Trace};
+use crate::loading::{Rehearse, Stage};
 use crate::look;
 use crate::net::WatchStatus;
 use crate::play::Spot;
@@ -33,7 +34,8 @@ impl Plugin for LastMovePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Drawn>()
             .init_resource::<Made>()
-            .add_systems(Update, show);
+            .add_systems(Update, show)
+            .add_systems(Rehearse, rehearse);
     }
 }
 
@@ -96,6 +98,56 @@ struct Drawn {
 #[derive(Resource, Default)]
 struct Made {
     paints: HashMap<([u32; 3], bool), Handle<StandardMaterial>>,
+}
+
+/// What marks a square or an area of the last move.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    /// A band round an area.
+    Band,
+    /// A square or a hexagon tinted whole.
+    Tint,
+    /// A ring round a point, or in a cell of another shape.
+    Ring,
+}
+
+impl Kind {
+    fn of(surface: Surface) -> Self {
+        match surface {
+            Surface::Areas => Kind::Band,
+            Surface::Cells(CellShape::Square | CellShape::Hexagon)
+            | Surface::Table(CellShape::Square | CellShape::Hexagon) => Kind::Tint,
+            _ => Kind::Ring,
+        }
+    }
+
+    /// Its material, in a shade of a paint.
+    fn material(self, shade: Srgba) -> StandardMaterial {
+        match self {
+            // Seen from either side: the band's winding is the light's.
+            Kind::Band => StandardMaterial {
+                cull_mode: None,
+                double_sided: true,
+                ..counts::flat(Color::Srgba(shade))
+            },
+            Kind::Tint => StandardMaterial {
+                alpha_mode: AlphaMode::Blend,
+                ..counts::flat(Color::Srgba(shade.with_alpha(SEEN)))
+            },
+            Kind::Ring => counts::flat(Color::Srgba(shade)),
+        }
+    }
+}
+
+/// The mesh of a tint or a ring, on squares that far apart.
+fn mark(surface: Surface, pitch: f32) -> Mesh {
+    match surface {
+        Surface::Cells(shape @ (CellShape::Square | CellShape::Hexagon))
+        | Surface::Table(shape @ (CellShape::Square | CellShape::Hexagon)) => {
+            shape.flat(pitch * CELL_SCALE)
+        }
+        _ => Torus::new(pitch * 0.40, pitch * 0.47).into(),
+    }
 }
 
 /// A seat's paint in the shade of a square: darker where a piece started, lighter elsewhere.
@@ -168,69 +220,56 @@ fn show(
     let paint = paint_of(table, &appearances, marks.seat);
     // A square or a hexagon is tinted whole; a point or a cell of another shape has a ring; an
     // area a band round its edge, each of its parts (an island) its own.
-    let (mark, tinted) = match Surface::of(&table.info.board, look) {
-        Surface::Areas => {
-            let pictured = look.and_then(|l| l.board.areas());
-            let line = pictured.and_then(AreasLook::line_width);
-            for (area, spot, outline) in &areas {
-                let Some((_, started)) = marks.squares.iter().find(|(s, _)| *s == spot.0) else {
-                    continue;
-                };
-                if outline.trace != Trace::Area {
-                    continue;
-                }
-                let darker = if line.is_some() { LINE_DARKER } else { DARKER };
-                let c = shade_by(paint, *started, darker).to_srgba();
-                let material = made
-                    .paints
-                    .entry((
-                        [c.red.to_bits(), c.green.to_bits(), c.blue.to_bits()],
-                        false,
-                    ))
-                    .or_insert_with(|| {
-                        // Seen from either side: the band's winding is the light's.
-                        materials.add(StandardMaterial {
-                            cull_mode: None,
-                            double_sided: true,
-                            ..counts::flat(Color::Srgba(c))
-                        })
-                    })
-                    .clone();
-                // What the area shows: the picture, a little over its entity, or a plate of
-                // its own at its top (`board.rs`).
-                let plate = pictured
-                    .and_then(|p| p.at.get(&spot.0))
-                    .is_some_and(|a| a.plate.is_some());
-                let shown = if plate { outline.top } else { PICTURE_LIFT };
-                for (from, to, y) in bands(line, *started, outline.top, shown) {
-                    drawn.things.push(
-                        commands
-                            .spawn((
-                                Name::new(format!("Last move {}", spot.0)),
-                                Ring,
-                                Mesh3d(meshes.add(highlight::area_band(outline, from, to, y))),
-                                MeshMaterial3d(material.clone()),
-                                Transform::default(),
-                                NotShadowCaster,
-                                NotShadowReceiver,
-                                Pickable::IGNORE,
-                                ChildOf(area),
-                            ))
-                            .id(),
-                    );
-                }
+    let surface = Surface::of(&table.info.board, look);
+    let kind = Kind::of(surface);
+    let tinted = kind == Kind::Tint;
+    if kind == Kind::Band {
+        let pictured = look.and_then(|l| l.board.areas());
+        let line = pictured.and_then(AreasLook::line_width);
+        for (area, spot, outline) in &areas {
+            let Some((_, started)) = marks.squares.iter().find(|(s, _)| *s == spot.0) else {
+                continue;
+            };
+            if outline.trace != Trace::Area {
+                continue;
             }
-            return;
+            let darker = if line.is_some() { LINE_DARKER } else { DARKER };
+            let c = shade_by(paint, *started, darker).to_srgba();
+            let material = made
+                .paints
+                .entry((
+                    [c.red.to_bits(), c.green.to_bits(), c.blue.to_bits()],
+                    false,
+                ))
+                .or_insert_with(|| materials.add(kind.material(c)))
+                .clone();
+            // What the area shows: the picture, a little over its entity, or a plate of
+            // its own at its top (`board.rs`).
+            let plate = pictured
+                .and_then(|p| p.at.get(&spot.0))
+                .is_some_and(|a| a.plate.is_some());
+            let shown = if plate { outline.top } else { PICTURE_LIFT };
+            for (from, to, y) in bands(line, *started, outline.top, shown) {
+                drawn.things.push(
+                    commands
+                        .spawn((
+                            Name::new(format!("Last move {}", spot.0)),
+                            Ring,
+                            Mesh3d(meshes.add(highlight::area_band(outline, from, to, y))),
+                            MeshMaterial3d(material.clone()),
+                            Transform::default(),
+                            NotShadowCaster,
+                            NotShadowReceiver,
+                            Pickable::IGNORE,
+                            ChildOf(area),
+                        ))
+                        .id(),
+                );
+            }
         }
-        Surface::Cells(shape @ (CellShape::Square | CellShape::Hexagon))
-        | Surface::Table(shape @ (CellShape::Square | CellShape::Hexagon)) => {
-            (meshes.add(shape.flat(footing.pitch * CELL_SCALE)), true)
-        }
-        _ => (
-            meshes.add(Torus::new(footing.pitch * 0.40, footing.pitch * 0.47)),
-            false,
-        ),
-    };
+        return;
+    }
+    let mark = meshes.add(mark(surface, footing.pitch));
     for (square, started) in &marks.squares {
         let Some(centre) = layout.centres.get(square) else {
             continue;
@@ -242,16 +281,7 @@ fn show(
                 [c.red.to_bits(), c.green.to_bits(), c.blue.to_bits()],
                 tinted,
             ))
-            .or_insert_with(|| {
-                materials.add(if tinted {
-                    StandardMaterial {
-                        alpha_mode: AlphaMode::Blend,
-                        ..counts::flat(Color::Srgba(c.with_alpha(SEEN)))
-                    }
-                } else {
-                    counts::flat(Color::Srgba(c))
-                })
-            })
+            .or_insert_with(|| materials.add(kind.material(c)))
             .clone();
         drawn.things.push(
             commands
@@ -269,6 +299,41 @@ fn show(
                 .id(),
         );
     }
+}
+
+/// One mark as this game's are, before anything has moved (`loading.rs`).
+fn rehearse(
+    mut commands: Commands,
+    stage: Stage,
+    watch: Res<WatchStatus>,
+    boards: Query<&Footing>,
+    areas: Query<&Outline, With<Spot>>,
+    (mut meshes, mut materials): (ResMut<Assets<Mesh>>, ResMut<Assets<StandardMaterial>>),
+) {
+    let painted = watch.table.as_ref().filter(|t| t.info.seats.len() >= 3);
+    let (Some(table), Ok(footing)) = (painted, boards.single()) else {
+        return;
+    };
+    let surface = Surface::of(&table.info.board, stage.look());
+    let kind = Kind::of(surface);
+    let mesh = if kind == Kind::Band {
+        let Some(outline) = areas.iter().find(|o| o.trace == Trace::Area) else {
+            return;
+        };
+        highlight::area_band(outline, 0.0, AREA_BAND, 0.0)
+    } else {
+        mark(surface, footing.pitch)
+    };
+    let on = crate::loading::speck(&mut commands);
+    commands.spawn((
+        Mesh3d(meshes.add(mesh)),
+        MeshMaterial3d(materials.add(kind.material(Srgba::WHITE))),
+        Transform::default(),
+        NotShadowCaster,
+        NotShadowReceiver,
+        Pickable::IGNORE,
+        ChildOf(on),
+    ));
 }
 
 #[cfg(test)]

@@ -33,6 +33,7 @@ Options:
   --call HANDLE      ring this friend once they can be rung, or answer them if they
                      are ringing (signed in)
   --voice            join the voice chat of the game you play, once seated
+  --loading-screen   keep the loading screen over the game opened, for a picture of it
   --no-audio-devices open no microphone and no speaker in a call (for tests)
   --relay-only       connect calls only through the server's relay (TURN), as a
                      browser's iceTransportPolicy \"relay\": to try the relay, or to
@@ -237,6 +238,8 @@ pub struct Options {
     pub center_on: Option<Vec<crate::aim::Target>>,
     /// `--no-panels`: every panel hidden.
     pub no_panels: bool,
+    /// Keep the loading screen up (`loading.rs`).
+    pub loading_screen: bool,
     /// `--max-fps`: the most frames a second, in place of the config's.
     pub max_fps: Option<u32>,
     /// `--vr-refresh`: the headset's display rate to ask for, in place of the config's.
@@ -382,6 +385,7 @@ impl Options {
                 "--no-bloom" => opts.no_bloom = true,
                 "--no-dof" => opts.no_dof = true,
                 "--no-panels" => opts.no_panels = true,
+                "--loading-screen" => opts.loading_screen = true,
                 "--center-on" => {
                     let v = value("POSITION[,POSITION...]")?;
                     let targets = crate::aim::StartAim::targets(&v)

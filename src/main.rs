@@ -95,6 +95,7 @@ mod link;
 mod link_channel;
 mod link_handler;
 mod link_open;
+mod loading;
 mod lobby;
 mod login;
 mod look;
@@ -171,6 +172,7 @@ mod space;
 mod spread;
 mod stages;
 mod status_board;
+mod stock;
 mod stone_slate;
 mod supply;
 mod table;
@@ -392,6 +394,12 @@ fn main() -> AppExit {
     } else {
         plugins
     };
+    // These show the scene with no game in it.
+    let has_front = !(opts.showcase
+        || opts.models.is_some()
+        || opts.test_hand.is_some()
+        || opts.view.is_some()
+        || opts.no_panels);
     app.add_plugins(plugins);
     // In place of Bevy's way with a frame the graphics card refuses, which is to end the program.
     app.add_plugins(refused_frames::RefusedFramesPlugin);
@@ -429,7 +437,7 @@ fn main() -> AppExit {
             link: opts.link.clone(),
         })
         // The looks a server offers, fetched as the games are listed and opened.
-        .add_plugins(downloads::DownloadsPlugin)
+        .add_plugins((downloads::DownloadsPlugin, stock::StockPlugin))
         .insert_resource(status_board::card::OpenAtStart(opts.card.clone()))
         .insert_resource(camera::StartView(
             opts.view
@@ -456,13 +464,13 @@ fn main() -> AppExit {
             (
                 fonts::FontsPlugin,
                 front::FrontPlugin {
-                    // These show the scene with no game in it.
-                    on: !(opts.showcase
-                        || opts.models.is_some()
-                        || opts.test_hand.is_some()
-                        || opts.view.is_some()
-                        || opts.no_panels),
+                    on: has_front,
                     headset: in_headset,
+                },
+                loading::LoadingPlugin {
+                    on: has_front,
+                    headset: in_headset,
+                    stays: opts.loading_screen,
                 },
             ),
             (scene::ScenePlugin, sitters::SittersPlugin),

@@ -57,6 +57,7 @@ impl Plugin for PortalSystems {
     fn build(&self, app: &mut App) {
         app.init_resource::<BloomOn>()
             .init_resource::<Drawn>()
+            .add_systems(crate::loading::Rehearse, rehearse)
             .add_systems(
                 PostUpdate,
                 (tune, dress, open)
@@ -430,6 +431,20 @@ fn dress(
             e.insert(MeshMaterial3d(material.clone()));
         }
     }
+}
+
+/// Opens one behind the loading screen, for its shaders (`loading.rs`).
+fn rehearse(mut commands: Commands, stage: crate::loading::Stage) {
+    if !stage
+        .look()
+        .is_some_and(crate::appearance::Appearance::opens_portals)
+    {
+        return;
+    }
+    let on = crate::loading::speck(&mut commands);
+    let long = 60.0;
+    let portal = Portal::new(round(0.01), 0.0, long);
+    commands.spawn((portal, Transform::default(), ChildOf(on)));
 }
 
 /// The smallest a portal is drawn, as a share of its outline: shut is hidden, not a point.

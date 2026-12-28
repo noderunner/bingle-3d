@@ -12463,7 +12463,8 @@ pub struct WarmBoardsPlugin;
 
 impl Plugin for WarmBoardsPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Update, warm_boards.run_if(crate::front::scene_wanted));
+        app.add_systems(Update, warm_boards.run_if(crate::front::scene_wanted))
+            .add_systems(crate::loading::Rehearse, rehearse);
     }
 }
 
@@ -12495,6 +12496,80 @@ fn warm_boards(
     {
         return;
     }
+    let whole = warm::whole(&mut commands, Warm::Boards);
+    let drawn = samples(&mut drawing, None);
+    lay_samples(&mut commands, &drawing.materials, whole, drawn);
+}
+
+/// Lays out what this game's look has that may not be on its board yet, behind the loading screen, for the
+/// shaders (`loading.rs`): its pieces in every seat's paint, see-through ones too, and what its board is made
+/// of.
+fn rehearse(
+    mut commands: Commands,
+    stage: crate::loading::Stage,
+    mut drawing: Drawing,
+    laid: Query<Covered, Without<bevy::mesh::skinning::SkinnedMesh>>,
+) {
+    let Some(game) = stage.game() else {
+        return;
+    };
+    let whole = crate::loading::speck(&mut commands);
+    // Seen as a spread shows them too (`spread.rs`).
+    let both = RenderLayers::from_layers(&[0, crate::spread::LAYER]);
+    commands.entity(whole).insert(Propagate(both));
+    let mut drawn = samples(&mut drawing, Some(game));
+    // Each see-through too, as the piece under the pointer is and one that is being put somewhere.
+    let mut seen = Vec::new();
+    for (mesh, material) in drawn.clone() {
+        let solid = drawing.materials.get(&material).cloned();
+        let Some(mut ghost) = solid.filter(|_| !seen.contains(&mesh.id())) else {
+            continue;
+        };
+        seen.push(mesh.id());
+        ghost.base_color = ghost.base_color.with_alpha(0.5);
+        ghost.alpha_mode = AlphaMode::Blend;
+        drawn.push((mesh, drawing.materials.add(ghost)));
+    }
+    // One that bends and one that does not, glowing, as those that may be chosen do.
+    for bends in [true, false] {
+        let found = (drawn.iter()).find(|(m, _)| drawing.rigs.is_skinned(m.id()) == bends);
+        let Some((mesh, material)) = found.cloned() else {
+            continue;
+        };
+        let on = crate::loading::speck(&mut commands);
+        let glow = crate::aura::Aura {
+            width: 0.0005,
+            color: crate::aura::RED,
+            inlays: false,
+        };
+        commands.spawn((
+            Mesh3d(mesh),
+            MeshMaterial3d(material),
+            Transform::default(),
+            glow,
+            Pickable::IGNORE,
+            ChildOf(on),
+        ));
+    }
+    // What lies on the table and is hidden for now, as the last move's ring is before the first.
+    let hidden = laid.iter().filter(|(_, _, seen)| !seen.get());
+    drawn.extend(hidden.map(|(mesh, material, _)| (mesh.0.clone(), material.0.clone())));
+    lay_samples(&mut commands, &drawing.materials, whole, drawn);
+}
+
+/// What is drawn, and whether it is hidden, by itself or with what it lies on.
+type Covered = (
+    &'static Mesh3d,
+    &'static MeshMaterial3d<StandardMaterial>,
+    &'static InheritedVisibility,
+);
+
+/// What boards are made of, and pieces: each mesh with each material it is drawn in. Of every look and the
+/// standard one, or `only` of this game's.
+fn samples(
+    drawing: &mut Drawing,
+    only: Option<&str>,
+) -> Vec<(Handle<Mesh>, Handle<StandardMaterial>)> {
     let Drawing {
         meshes,
         materials,
@@ -12505,7 +12580,7 @@ fn warm_boards(
         appearances,
         wood,
         ..
-    } = &mut drawing;
+    } = drawing;
     let mut drawn: Vec<(Handle<Mesh>, Handle<StandardMaterial>)> = Vec::new();
     // The board: its top, sides, cells and lines are all on meshes alike, whatever they are
     // made of.
@@ -12516,7 +12591,13 @@ fn warm_boards(
         steps: 5,
     };
     let top = meshes.add(look::world_uvs(slab::top(&outline, &rim), Vec3::ZERO));
-    for look in std::iter::once(None).chain(appearances.0.iter().map(Some)) {
+    let looks: Vec<Option<&Appearance>> = match only {
+        Some(game) => vec![appearances.for_game(game)],
+        None => std::iter::once(None)
+            .chain(appearances.0.iter().map(Some))
+            .collect(),
+    };
+    for look in looks {
         let mut tools = Tools {
             server,
             meshes,
@@ -12585,9 +12666,18 @@ fn warm_boards(
             }
         }
     }
+    drawn
+}
+
+/// Lays one of each kind of these out under `whole`.
+fn lay_samples(
+    commands: &mut Commands,
+    materials: &Assets<StandardMaterial>,
+    whole: Entity,
+    drawn: Vec<(Handle<Mesh>, Handle<StandardMaterial>)>,
+) {
     // One of each pipeline: a mesh (its vertex attributes) with a kind of material.
     let mut made = Vec::new();
-    let whole = warm::whole(&mut commands, Warm::Boards);
     for (mesh, material) in drawn {
         let Some(m) = materials.get(&material) else {
             continue;
@@ -22319,6 +22409,49 @@ tint = [0.7, 0.6, 0.4]
                 .query_filtered::<&Visibility, With<LastMoveMark>>();
             let shown: Vec<&Visibility> = rings.iter(plain.world()).collect();
             assert_eq!(shown, [&Visibility::Inherited]);
+        }
+
+        /// What a rehearsal lays out, each mesh with its material.
+        fn rehearsed(app: &mut App) -> Vec<(Handle<Mesh>, Handle<StandardMaterial>)> {
+            crate::loading::rehearse_for_test(app, "t-map");
+            let world = app.world_mut();
+            let mut wholes = world.query_filtered::<Entity, With<crate::loading::Rehearsal>>();
+            let wholes: Vec<Entity> = wholes.iter(world).collect();
+            let mut drawn = world.query::<(&Mesh3d, &MeshMaterial3d<StandardMaterial>, &ChildOf)>();
+            drawn
+                .iter(world)
+                .filter(|(_, _, on)| wholes.contains(&on.parent()))
+                .map(|(mesh, material, _)| (mesh.0.clone(), material.0.clone()))
+                .collect()
+        }
+
+        #[test]
+        fn the_ring_that_is_hidden_until_the_first_move_is_rehearsed() {
+            let mut app = app();
+            app.add_systems(crate::loading::Rehearse, rehearse);
+            let cells: &[(&str, &[(&str, &str)])] = &[("hook", &[("stone", "white")])];
+            let table = map_table(&["hook", "isles"], cells);
+            app.world_mut().resource_mut::<WatchStatus>().table = Some(table);
+            app.update();
+            let ring = named(&mut app, "Last move").remove(0);
+            assert!(rehearsed(&mut app).contains(&ring));
+        }
+
+        #[test]
+        fn a_last_moves_band_is_rehearsed_at_a_table_that_paints_it() {
+            for seats in [2, 3] {
+                let mut app = with_map_look();
+                app.add_plugins(crate::last_move::LastMovePlugin);
+                let mut table = map_table(&["hook", "isles"], &[]);
+                table.info.seats = vec![table.info.seats[0].clone(); seats];
+                app.world_mut().resource_mut::<WatchStatus>().table = Some(table);
+                app.update();
+                let bands = rehearsed(&mut app);
+                assert_eq!(bands.len(), seats - 2);
+                let materials = app.world().resource::<Assets<StandardMaterial>>();
+                let of = |(_, made): &(_, Handle<_>)| materials.get(made).unwrap().double_sided;
+                assert!(bands.iter().all(of));
+            }
         }
 
         #[test]

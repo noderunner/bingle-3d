@@ -34,6 +34,7 @@ use crate::browser::CardPictures;
 use crate::net::api::{GameDef, GameInfo};
 use crate::net::session::Opened;
 use crate::net::{self, Connection, Net, Request, ServerStatus, WatchStatus};
+use crate::stock::{Held, Stock};
 
 pub struct DownloadsPlugin;
 
@@ -47,10 +48,15 @@ impl Plugin for DownloadsPlugin {
                 ask_for_pictures.run_if(resource_changed::<ServerStatus>),
             )
                 .chain()
+                .in_set(Fetched)
                 .after(net::poll_network),
         );
     }
 }
+
+/// Where the looks that have come are taken in.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Fetched;
 
 /// Where each game's look from the server stands in this run, and the game held while its look
 /// is fetched.
@@ -73,15 +79,6 @@ pub enum Look {
     LeftOut(String),
     /// The player played on without it; asked for again when the game is opened again.
     Skipped,
-}
-
-/// A game opened, waiting for its look to be drawn.
-#[derive(Debug)]
-struct Held {
-    watch: u64,
-    opened: Box<Opened>,
-    /// Something happened in the game while it waited: read it again once it is drawn.
-    missed: bool,
 }
 
 impl Downloads {
@@ -109,16 +106,18 @@ impl Downloads {
             game,
             scope: Scope::Whole,
         });
-        self.held = Some(Held {
-            watch,
-            opened,
-            missed: false,
-        });
+        self.held = Some(Held::new(watch, opened));
     }
 
     /// Whether this watch's game is held, waiting for its look.
     pub fn holds(&self, watch: u64) -> bool {
         self.held.as_ref().is_some_and(|h| h.watch == watch)
+    }
+
+    /// The game held, if it is of this watch.
+    pub fn held(&self, watch: u64) -> Option<&GameInfo> {
+        let held = self.held.as_ref().filter(|h| h.watch == watch)?;
+        Some(&held.opened.info)
     }
 
     /// Something happened in the held game: it is read again once it is drawn.
@@ -151,24 +150,12 @@ impl Downloads {
         let game = held.opened.info.id.clone();
         net.send(Request::AbandonLook { game: game.clone() });
         self.looks.insert(game, Look::Skipped);
-        draw(net, watch, held);
+        held.lay(net, watch);
     }
 
     #[cfg(test)]
     pub fn look(&self, game: &str) -> Option<&Look> {
         self.looks.get(game)
-    }
-}
-
-/// Draws a game held for its look, if it is still the one watched.
-fn draw(net: &Net, watch: &mut WatchStatus, held: Held) {
-    if held.watch != watch.id() {
-        return;
-    }
-    let id = watch.id();
-    net::open_table(watch, *held.opened);
-    if held.missed {
-        net.send(Request::Reload { watch: id });
     }
 }
 
@@ -238,6 +225,7 @@ fn take_news(
     registry: Res<EmbeddedAssetRegistry>,
     server: Res<AssetServer>,
     mut pictures: ResMut<CardPictures>,
+    mut stock: Option<ResMut<Stock>>,
 ) {
     for news in std::mem::take(&mut downloads.news) {
         let (game, scope, result) = match news {
@@ -304,7 +292,11 @@ fn take_news(
         if scope == Scope::Whole
             && let Some(held) = downloads.held.take_if(|h| h.opened.info.id == game)
         {
-            draw(&net, &mut watch, held);
+            // Now that it has a look, what that names is to be read (`stock.rs`).
+            match &mut stock {
+                Some(stock) if stock.wants(&held.opened.info, &appearances) => stock.hold(held),
+                _ => held.lay(&net, &mut watch),
+            }
         }
     }
 }
@@ -501,6 +493,26 @@ albedo = "textures/jade.png"
                 .try_iter()
                 .any(|r| matches!(r, Request::Reload { watch: w } if w == watch))
         );
+    }
+
+    #[test]
+    fn a_held_game_goes_on_to_wait_for_what_its_look_names() {
+        let (mut app, _inbox) = app();
+        app.init_resource::<Stock>();
+        let watch = hold(&mut app);
+        app.world_mut().resource_mut::<Downloads>().missed(watch);
+        let files = vec![
+            file("appearance/made-up.toml", LOOK.as_bytes()),
+            file("models/man.glb", &model()),
+            file("textures/jade.png", &check::tests::png(8, 8)),
+            file("pictures/card.png", &check::tests::png(8, 8)),
+        ];
+        done(&mut app, files, Vec::new());
+        let world = app.world();
+        assert!(world.resource::<Downloads>().held(watch).is_none());
+        assert!(world.resource::<WatchStatus>().table.is_none());
+        let held = world.resource::<Stock>().holds(watch).expect("held on");
+        assert_eq!(held.id, "made-up-1.0.0");
     }
 
     #[test]

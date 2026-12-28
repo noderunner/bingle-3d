@@ -1,5 +1,7 @@
 //! `--frames` and `--screenshot`: run for a fixed number of frames, optionally saving what the
 //! window shows, then quit. Used by CI to prove that the app starts, renders and exits cleanly.
+//! A frame in which the loading screen stands over the window (`loading.rs`) is not counted: however long a
+//! game takes to load, the picture is of its table, so many frames on.
 
 use std::path::PathBuf;
 
@@ -34,8 +36,28 @@ pub struct RunLimitPlugin(pub RunLimit);
 
 impl Plugin for RunLimitPlugin {
     fn build(&self, app: &mut App) {
-        app.insert_resource(self.0.clone())
-            .add_systems(Last, stop_at_last_frame);
+        app.insert_resource(self.0.clone()).add_systems(
+            Last,
+            (
+                wait_for_the_table.run_if(crate::loading::stands),
+                stop_at_last_frame,
+            )
+                .chain(),
+        );
+    }
+}
+
+/// The longest it waits for one, in seconds: a server that never answers ends the run too.
+const WAITS: f32 = 120.0;
+
+fn wait_for_the_table(
+    time: Option<Res<Time<Real>>>,
+    mut waited: Local<f32>,
+    mut limit: ResMut<RunLimit>,
+) {
+    *waited += time.map_or(0.0, |t| t.delta_secs());
+    if *waited < WAITS {
+        limit.last_frame += 1;
     }
 }
 

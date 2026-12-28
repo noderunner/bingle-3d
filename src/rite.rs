@@ -34,10 +34,11 @@ use bevy::render::render_resource::{
 use bevy::shader::ShaderRef;
 use serde::Deserialize;
 
-use crate::appearance::{self, Appearances};
+use crate::appearance::{self, Appearances, RiteLook};
 use crate::board::{BadgeAt, PieceAt};
 use crate::environment::{Chosen, Environments};
 use crate::highlight::{Outline, Trace};
+use crate::loading::{Rehearsal, Rehearse, Stage};
 use crate::map_zoom::Zooms;
 use crate::net::api::Position;
 use crate::net::{MovePace, Paced, WatchStatus};
@@ -522,8 +523,6 @@ fn begin(
         ))
         .id();
     let Some(mut makers) = makers else { return };
-    let noise = makers.shared.noise.clone();
-    let unseen = (NotShadowCaster, NoFrustumCulling, Pickable::IGNORE);
     let areas: Vec<(Vec<Vec2>, f32)> = (boards.areas.iter())
         .filter(|(_, outline, _, on)| outline.trace == Trace::Area && on.0 == root)
         .map(|(_, outline, at, _)| {
@@ -532,6 +531,28 @@ fn begin(
             (corners.collect(), by.y.max(0.0))
         })
         .collect();
+    let lux = rooms
+        .as_ref()
+        .zip(room.as_ref())
+        .and_then(|(all, one)| all.chosen(one))
+        .map_or(0.0, |room| room.key_light().illuminance);
+    lay_out(&mut commands, &mut makers, entity, rite, look, &areas, lux);
+}
+
+/// Puts what a rite is drawn with under it: what lies on these areas, the heart, the streams, and its lights,
+/// in a room so bright.
+fn lay_out(
+    commands: &mut Commands,
+    makers: &mut Makers,
+    entity: Entity,
+    rite: Rites,
+    look: &RiteLook,
+    areas: &[(Vec<Vec2>, f32)],
+    lux: f32,
+) {
+    let (light, half) = (rite.paint.truncate(), rite.map.xy());
+    let noise = makers.shared.noise.clone();
+    let unseen = (NotShadowCaster, NoFrustumCulling, Pickable::IGNORE);
     let on_ground = makers.grounds.add(GroundMaterial {
         rite,
         noise: noise.clone(),
@@ -539,7 +560,7 @@ fn begin(
     commands.spawn((
         Name::new("The sign and the wave"),
         Part::Ground(on_ground.clone()),
-        Mesh3d(makers.meshes.add(ground(&areas))),
+        Mesh3d(makers.meshes.add(ground(areas))),
         MeshMaterial3d(on_ground),
         Transform::default(),
         unseen.clone(),
@@ -569,11 +590,6 @@ fn begin(
         ChildOf(entity),
     ));
     // A lamp of so many lumens gives so many lux at a distance: 1 / 4π of them over its square.
-    let lux = rooms
-        .as_ref()
-        .zip(room.as_ref())
-        .and_then(|(all, one)| all.chosen(one))
-        .map_or(0.0, |room| room.key_light().illuminance);
     let lumens = lux * 2.0 * std::f32::consts::TAU * HIGH * HIGH;
     let pale = look.light.unwrap_or(PALE);
     for (name, part, color) in [
@@ -601,6 +617,34 @@ fn begin(
             ChildOf(entity),
         ));
     }
+}
+
+/// Lays one out behind the loading screen, for its shaders (`loading.rs`): nothing goes on with it.
+fn rehearse(mut commands: Commands, stage: Stage, makers: Option<Makers>) {
+    let (Some(look), Some((root, middle)), Some(mut makers)) = (
+        stage.look().and_then(|l| l.rite.as_ref()),
+        stage.board(),
+        makers,
+    ) else {
+        return;
+    };
+    let entity = commands
+        .spawn((
+            Name::new("A rite rehearsed"),
+            Rehearsal,
+            Transform::from_translation(middle),
+            Visibility::default(),
+            ChildOf(root),
+        ))
+        .id();
+    let rite = Rites {
+        now: Vec4::new(0.0, 1.0, 0.0, STREAMS),
+        map: Vec4::new(0.1, 0.1, 0.1, STRIKES),
+        paint: Vec4::ONE,
+        ..default()
+    };
+    let area = vec![(crate::portal::round(0.05), 0.0)];
+    lay_out(&mut commands, &mut makers, entity, rite, look, &area, 0.0);
 }
 
 /// Goes on with it: its sounds as they fall due, the next move held back, what its shaders are told; cuts it
@@ -716,7 +760,8 @@ pub struct RiteSystems;
 
 impl Plugin for RiteSystems {
     fn build(&self, app: &mut App) {
-        app.add_systems(Update, (begin, pass).chain());
+        app.add_systems(Update, (begin, pass).chain())
+            .add_systems(Rehearse, rehearse);
     }
 }
 

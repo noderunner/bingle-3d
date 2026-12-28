@@ -5301,3 +5301,20 @@ Proposed 2026-12-20, for the maintainer to settle (issue #132, and a build after
     own video encoder. What is left in the window is mostly the wait for its next picture.
     **To find such a thing, record it with Windows' own `wpr`** (`-start CPU.light`) and look at which threads
     were ready and not running, not at the client's own times: those only say that everything was slow at once.
+
+51. **A game is opened behind a picture, and is seen when all of it is there** (`loading.rs`, `stock.rs`,
+    2026-12-27). A game of many figures was black for four seconds, then a bare board, then figures
+    without their textures that came one by one until the thirteenth second, with the first question already
+    asked over it; and what first showed in the middle of a game was not there for its first frames.
+    **The game is held until its files are read, and its table laid after that**, as it was already held for a
+    look that is downloaded: nothing that builds a board has to know of it. All the look names is read, and not
+    only what is on the table at first, and stays until another game's look is opened.
+    **Each file is read once.** Bevy 0.20 reads a model again for every part of it that is asked for before it is
+    here, a dozen times for a figure with clips; so it is read as a whole first.
+    **What comes later is rehearsed**: a shader is compiled the first time something is drawn with it, so one of
+    everything a look may show is drawn once behind the picture. Each part of the client lays out its own, since
+    only it knows of what; a line in the log names what was missed. What a table keeps hidden at first, and what
+    the camera does not look at yet, is drawn there too.
+    **It never waits for ever**: a file that cannot be read is done with, a table that never comes to rest is
+    seen after twelve seconds in which nothing went on, and an error takes the picture away at once.
+    **The picture is of no game**, for any is opened behind it.

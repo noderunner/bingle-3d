@@ -29,9 +29,10 @@ use bevy::render::render_resource::{
 use bevy::shader::ShaderRef;
 use serde::Deserialize;
 
-use crate::appearance::Appearances;
+use crate::appearance::{Appearances, DazedLook};
 use crate::board::PieceAt;
 use crate::hand::Rest;
+use crate::loading::{Rehearse, Stage, speck};
 use crate::net::api::Position;
 use crate::net::{MovePace, Paced, WatchStatus};
 use crate::pace::Pace;
@@ -309,55 +310,93 @@ fn come(
                 ChildOf(parent.parent()),
             ))
             .id();
-        let paint = linear(look.paint.unwrap_or(BLUE));
-        let unseen = (NotShadowCaster, NoFrustumCulling, Pickable::IGNORE);
-        let shape = meshes.add(star());
-        // Past white in its own paint, so that it blooms. It hides what is behind it, but is drawn with what
-        // is seen through: what is solid is black for the first frames it is ever drawn in, where a piece
-        // is there too soon for the driver to have made ready.
-        let light = plain.add(StandardMaterial {
-            base_color: LinearRgba::from_vec4((paint * 2.6 + Vec3::splat(0.55)).extend(1.0)).into(),
-            unlit: true,
-            fog_enabled: false,
-            alpha_mode: AlphaMode::Blend,
-            ..default()
-        });
-        for nth in 0..STARS {
-            commands.spawn((
-                Name::new("A star"),
-                Part::Star(nth),
-                Mesh3d(shape.clone()),
-                MeshMaterial3d(light.clone()),
-                Transform::default(),
-                unseen.clone(),
-                ChildOf(ring),
-            ));
-        }
-        if let (Some(shared), Some(whirls)) = (&shared, &mut whirls) {
-            let corners = [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0f32, 1.0]];
-            commands.spawn((
-                Name::new("The ring of light"),
-                Part::Whirl,
-                Mesh3d(meshes.add(sheet(
-                    corners.map(|[x, z]| [x * SHEET, 0.0, z * SHEET]).into(),
-                    vec![[0.0, 1.0, 0.0]; 4],
-                    corners.map(|c| c.map(|v| v * SHEET)).into(),
-                    vec![0, 2, 1, 0, 3, 2],
-                ))),
-                MeshMaterial3d(whirls.add(WhirlMaterial {
-                    whirl: Whirl {
-                        now: Vec4::new(0.0, 0.0, 0.0, STARS as f32),
-                        paint: paint.extend(0.0),
-                    },
-                    noise: shared.noise.clone(),
-                })),
-                Transform::default(),
-                unseen,
-                ChildOf(ring),
-            ));
-        }
+        let makers = (&mut *meshes, &mut *plain, whirls.as_deref_mut());
+        lay_out(&mut commands, ring, look, makers, shared.as_deref());
     }
     waiting.left = left;
+}
+
+/// Puts the stars of a ring, and its light, under it.
+fn lay_out(
+    commands: &mut Commands,
+    ring: Entity,
+    look: &DazedLook,
+    (meshes, plain, whirls): (
+        &mut Assets<Mesh>,
+        &mut Assets<StandardMaterial>,
+        Option<&mut Assets<WhirlMaterial>>,
+    ),
+    shared: Option<&Shared>,
+) {
+    let paint = linear(look.paint.unwrap_or(BLUE));
+    let unseen = (NotShadowCaster, NoFrustumCulling, Pickable::IGNORE);
+    let shape = meshes.add(star());
+    // Past white in its own paint, so that it blooms. It hides what is behind it, but is drawn with what
+    // is seen through: what is solid is black for the first frames it is ever drawn in, where a piece
+    // is there too soon for the driver to have made ready.
+    let light = plain.add(StandardMaterial {
+        base_color: LinearRgba::from_vec4((paint * 2.6 + Vec3::splat(0.55)).extend(1.0)).into(),
+        unlit: true,
+        fog_enabled: false,
+        alpha_mode: AlphaMode::Blend,
+        ..default()
+    });
+    for nth in 0..STARS {
+        commands.spawn((
+            Name::new("A star"),
+            Part::Star(nth),
+            Mesh3d(shape.clone()),
+            MeshMaterial3d(light.clone()),
+            Transform::default(),
+            unseen.clone(),
+            ChildOf(ring),
+        ));
+    }
+    if let (Some(shared), Some(whirls)) = (shared, whirls) {
+        let corners = [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0f32, 1.0]];
+        commands.spawn((
+            Name::new("The ring of light"),
+            Part::Whirl,
+            Mesh3d(meshes.add(sheet(
+                corners.map(|[x, z]| [x * SHEET, 0.0, z * SHEET]).into(),
+                vec![[0.0, 1.0, 0.0]; 4],
+                corners.map(|c| c.map(|v| v * SHEET)).into(),
+                vec![0, 2, 1, 0, 3, 2],
+            ))),
+            MeshMaterial3d(whirls.add(WhirlMaterial {
+                whirl: Whirl {
+                    now: Vec4::new(0.0, 0.0, 0.0, STARS as f32),
+                    paint: paint.extend(0.0),
+                },
+                noise: shared.noise.clone(),
+            })),
+            Transform::default(),
+            unseen,
+            ChildOf(ring),
+        ));
+    }
+}
+
+/// Lays one out behind the loading screen, for its shaders (`loading.rs`): over no piece.
+#[expect(
+    clippy::type_complexity,
+    reason = "a Bevy system takes what it reads as parameters"
+)]
+fn rehearse(
+    mut commands: Commands,
+    stage: Stage,
+    (mut meshes, mut plain, mut whirls): (
+        ResMut<Assets<Mesh>>,
+        ResMut<Assets<StandardMaterial>>,
+        Option<ResMut<Assets<WhirlMaterial>>>,
+    ),
+    shared: Option<Res<Shared>>,
+) {
+    if let Some(look) = stage.look().and_then(|l| l.dazed.as_ref()) {
+        let ring = speck(&mut commands);
+        let makers = (&mut *meshes, &mut *plain, whirls.as_deref_mut());
+        lay_out(&mut commands, ring, look, makers, shared.as_deref());
+    }
 }
 
 /// Has each ring come once its piece has landed, with its sound; goes on with it over the piece, has the
@@ -464,7 +503,8 @@ pub struct DazeSystems;
 
 impl Plugin for DazeSystems {
     fn build(&self, app: &mut App) {
-        app.add_systems(Update, (come, wheel).chain().after(crate::hand::Hands));
+        app.add_systems(Update, (come, wheel).chain().after(crate::hand::Hands))
+            .add_systems(Rehearse, rehearse);
     }
 }
 

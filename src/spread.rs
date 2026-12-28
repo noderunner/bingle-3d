@@ -28,6 +28,7 @@ use bevy::prelude::*;
 use bevy::render::render_resource::TextureFormat;
 use bevy::ui_widgets::{Activate, Button, observe};
 
+use crate::appearance::Appearance;
 use crate::aura::Aura;
 use crate::browser::colors;
 use crate::environment::{Chosen, Environments};
@@ -44,6 +45,7 @@ impl Plugin for SpreadPlugin {
             .add_message::<Picked>()
             .add_message::<Left>()
             .add_systems(Startup, spawn_overlay)
+            .add_systems(crate::loading::Rehearse, rehearse)
             .add_systems(
                 Update,
                 (rebuild, (film, place, point, lean)).chain().in_set(Draw),
@@ -532,41 +534,15 @@ fn film(
         );
         image.asset_usage = RenderAssetUsages::RENDER_WORLD;
         let image = images.add(image);
-        let layer = RenderLayers::layer(LAYER);
         let side = 2.0 * of.radius * SPREAD;
-        // From over the player's side of them, so the far rim is a little higher.
-        let from = Vec3::new(0.0, TILT.cos(), TILT.sin()) * (of.radius * 40.0);
+        let shows = Vec2::new(side * columns as f32, side / wide * rows as f32);
+        let from = of.radius * 40.0;
         let camera = commands
-            .spawn((
-                Name::new("Camera of the spread"),
-                Camera3d::default(),
-                Camera {
-                    // Drawn before the window's cameras, whose interface shows it.
-                    order: -4,
-                    clear_color: ClearColorConfig::Custom(Color::NONE),
-                    ..default()
-                },
-                RenderTarget::Image(ImageRenderTarget {
-                    handle: image.clone(),
-                    scale_factor: 1.0,
-                }),
-                Projection::Orthographic(OrthographicProjection {
-                    scaling_mode: ScalingMode::Fixed {
-                        width: side * columns as f32,
-                        height: side / wide * rows as f32,
-                    },
-                    ..OrthographicProjection::default_3d()
-                }),
-                Transform::from_translation(from).looking_at(Vec3::ZERO, Vec3::Y),
-                Lens,
-                crate::scene::Apart,
-                layer.clone(),
-                ChildOf(stage),
-            ))
+            .spawn((camera(image.clone(), shows, from), Lens, ChildOf(stage)))
             .id();
-        if let (Some(environments), Some(chosen)) = (&environments, &chosen)
-            && let Some(env) = environments.chosen(chosen)
-        {
+        let env = (environments.as_ref().zip(chosen.as_ref())).and_then(|(all, c)| all.chosen(c));
+        if let Some(env) = env {
+            let layer = RenderLayers::layer(LAYER);
             let sun = crate::scene::light_overlay(&mut commands, camera, env, &server, layer);
             commands.entity(sun).insert(ChildOf(stage));
         }
@@ -574,6 +550,60 @@ fn film(
             picture.image = image.clone();
             *seen = Visibility::Inherited;
         }
+    }
+}
+
+/// A camera that draws the stage's layer into this picture, as much of it as `shows`, from so far off.
+fn camera(image: Handle<Image>, shows: Vec2, far: f32) -> impl Bundle {
+    // From over the player's side of them, so the far rim is a little higher.
+    let from = Vec3::new(0.0, TILT.cos(), TILT.sin()) * far;
+    (
+        Name::new("Camera of the spread"),
+        Camera3d::default(),
+        Camera {
+            // Drawn before the window's cameras, whose interface shows it.
+            order: -4,
+            clear_color: ClearColorConfig::Custom(Color::NONE),
+            ..default()
+        },
+        RenderTarget::Image(ImageRenderTarget {
+            handle: image,
+            scale_factor: 1.0,
+        }),
+        Projection::Orthographic(OrthographicProjection {
+            scaling_mode: ScalingMode::Fixed {
+                width: shows.x,
+                height: shows.y,
+            },
+            ..OrthographicProjection::default_3d()
+        }),
+        Transform::from_translation(from).looking_at(Vec3::ZERO, Vec3::Y),
+        crate::scene::Apart,
+        RenderLayers::layer(LAYER),
+    )
+}
+
+/// Looks at what `board.rs` lays out on this layer behind the loading screen (`loading.rs`), as a stage is
+/// looked at: a shader is compiled for a kind of view, and this one is not the table's.
+fn rehearse(
+    mut commands: Commands,
+    stage: crate::loading::Stage,
+    mut images: ResMut<Assets<Image>>,
+    (environments, chosen): (Option<Res<Environments>>, Option<Res<Chosen>>),
+    server: Res<AssetServer>,
+) {
+    if !stage.look().is_some_and(Appearance::spreads) {
+        return;
+    }
+    let mut image = Image::new_target_texture(64, 64, TextureFormat::Rgba8UnormSrgb, None);
+    image.asset_usage = RenderAssetUsages::RENDER_WORLD;
+    let seen = camera(images.add(image), Vec2::splat(0.01), 1.0);
+    let camera = commands.spawn((seen, crate::loading::Rehearsal)).id();
+    let env = (environments.as_ref().zip(chosen.as_ref())).and_then(|(all, c)| all.chosen(c));
+    if let Some(env) = env {
+        let layer = RenderLayers::layer(LAYER);
+        let sun = crate::scene::light_overlay(&mut commands, camera, env, &server, layer);
+        commands.entity(sun).insert(crate::loading::Rehearsal);
     }
 }
 
