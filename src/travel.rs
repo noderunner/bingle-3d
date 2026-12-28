@@ -6,7 +6,8 @@
 //! What a selection carried is what its `move` event says (`Played`: the kind of piece, whose,
 //! from and to); nothing is worked out by comparing positions. The board (`board::carry_moved`)
 //! finds the model the piece joined where it went, and lays a copy of it where it stood, which
-//! this carries there (`Traveller`); a model new there waits unseen until the copy lands. While
+//! this carries there (`Traveller`); a model new there waits unseen until the copy lands, which is heard
+//! where the game's look has a sound for it (`sounds::Cue::Move`). While
 //! one is carried, the next move waits for it (`net::Paced::hold`). Never while an earlier
 //! position is shown.
 //!
@@ -18,12 +19,13 @@ use crate::hand::{self, Route};
 use crate::net::api::Played;
 use crate::net::{MovePace, Paced};
 use crate::pace::Pace;
+use crate::sounds::Cue;
 
 pub struct TravelPlugin;
 
 impl Plugin for TravelPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Update, fly);
+        app.add_message::<Cue>().add_systems(Update, fly);
     }
 }
 
@@ -84,7 +86,7 @@ impl Traveller {
                 delay: 0.0,
                 over: OVER * scale,
                 across: ACROSS,
-                lands: None,
+                lands: Some(Cue::Move),
             },
             secs: 0.0,
             arrives,
@@ -106,6 +108,7 @@ fn fly(
     paced: Option<ResMut<Paced>>,
     mut travellers: Query<(Entity, &mut Traveller, &mut Transform)>,
     mut shown: Query<&mut Visibility, Without<Traveller>>,
+    mut cues: MessageWriter<Cue>,
 ) {
     let mut longest: f32 = 0.0;
     for (entity, mut traveller, mut at) in &mut travellers {
@@ -121,6 +124,9 @@ fn fly(
                     *seen = Visibility::Inherited;
                 }
                 commands.entity(entity).despawn();
+                if let Some(cue) = traveller.route.lands {
+                    cues.write(cue);
+                }
             }
         }
     }

@@ -43,6 +43,8 @@
 //!   `sounds::Cue::Fight`): as the card comes up, not for one a game was opened in the middle of.
 //! - **What was rolled may be given out by hand** (`[battle.assign]`, format 104, `battle/assign.rs`): the
 //!   enemy's dice that show it picked up and put down on the units it falls to.
+//! - **A flag is planted where it is fought** (`[battle.flag]`, format 105, `battle/flag.rs`), with both
+//!   seats' emblems on it, for as long as the card is up.
 //! - **It is not hurried.** While the card steps through the parts, the dice tumble, and for a
 //!   moment once it is over, the next move waits (`net::Paced::hold`, `Follow::busy`): a bot's
 //!   battle is seen part by part, its dice landing and what each side took, before play goes on.
@@ -82,6 +84,7 @@ use crate::textures;
 use crate::warm::{self, Warm};
 
 pub mod assign;
+pub mod flag;
 
 pub struct BattlePlugin;
 
@@ -104,7 +107,9 @@ impl Plugin for BattlePlugin {
             )
             .init_resource::<fight::Shown>()
             .add_systems(Update, fight::come.after(card))
-            .add_systems(Update, keep_in_room);
+            .add_systems(Update, keep_in_room)
+            .add_message::<crate::sounds::Own>()
+            .add_systems(Update, flag::wave.after(Followed));
         assign::add(app);
     }
 }
@@ -613,6 +618,11 @@ impl Follow {
     /// Whether the battle shown is over, in the position it ended in.
     pub fn over(&self) -> bool {
         self.visible && self.battle.as_ref().is_some_and(|b| b.resolved)
+    }
+
+    /// Whether the battle shown was seen to begin, and is not one a game was opened in the middle of.
+    pub fn seen_to_begin(&self) -> bool {
+        self.begun.is_some()
     }
 
     /// When the dice thrown last lie still, if they were seen to be thrown.
@@ -1386,6 +1396,34 @@ fn scatter(seed: u32) -> f32 {
     (x & 0xFFFF) as f32 / 65535.0
 }
 
+/// A piece on a board: where it stands, the box a click finds it on, and what it is on.
+pub type Stander = (
+    &'static Transform,
+    &'static SimplifiedMesh,
+    &'static ChildOf,
+);
+
+/// Where the pieces of the board at `root` stand (x, z), by the boxes a click finds them on: none until there
+/// are any and each has its box.
+pub fn standing(
+    root: Entity,
+    pieces: &Query<Stander, With<PieceAt>>,
+    meshes: &Assets<Mesh>,
+) -> Option<Vec<Rect>> {
+    let all: Option<Vec<Rect>> = pieces
+        .iter()
+        .filter(|(.., parent)| parent.parent() == root)
+        .map(|(at, hit, _)| {
+            let aabb = meshes.get(&hit.0)?.get_aabb()?;
+            let half = Vec3::from(aabb.half_extents) * at.scale;
+            let wide = half.x.max(half.z);
+            let middle = at.translation + at.rotation * (Vec3::from(aabb.center) * at.scale);
+            Some(Rect::from_center_half_size(middle.xz(), Vec2::splat(wide)))
+        })
+        .collect();
+    all.filter(|all| !all.is_empty())
+}
+
 #[allow(clippy::too_many_arguments)]
 fn dice(
     mut commands: Commands,
@@ -1393,7 +1431,7 @@ fn dice(
     watching: Res<WatchStatus>,
     appearances: Res<Appearances>,
     roots: Query<(Entity, &Footing, &Heights, Option<&Zooms>)>,
-    pieces: Query<(&Transform, &SimplifiedMesh, &ChildOf), With<PieceAt>>,
+    pieces: Query<Stander, With<PieceAt>>,
     (server, show): (Res<AssetServer>, Option<Res<Show>>),
     mut drawn: ResMut<Drawn>,
     (mut meshes, mut materials): (ResMut<Assets<Mesh>>, ResMut<Assets<StandardMaterial>>),
@@ -1412,23 +1450,9 @@ fn dice(
     if drawn.key == key {
         return;
     }
-    // Where the board's pieces stand, by the boxes a click finds them on, once they are laid:
-    // the dice keep clear of them, so they wait for that.
-    let standing: Option<Vec<Rect>> = wanted.as_ref().and_then(|(root, ..)| {
-        let under = pieces
-            .iter()
-            .filter(|(.., parent)| parent.parent() == *root);
-        let all: Option<Vec<Rect>> = under
-            .map(|(at, hit, _)| {
-                let aabb = meshes.get(&hit.0)?.get_aabb()?;
-                let half = Vec3::from(aabb.half_extents) * at.scale;
-                let wide = half.x.max(half.z);
-                let middle = at.translation + at.rotation * (Vec3::from(aabb.center) * at.scale);
-                Some(Rect::from_center_half_size(middle.xz(), Vec2::splat(wide)))
-            })
-            .collect();
-        all.filter(|all| !all.is_empty())
-    });
+    // Where the board's pieces stand, once they are laid: the dice keep clear of them, so they
+    // wait for that.
+    let standing = (wanted.as_ref()).and_then(|(root, ..)| standing(*root, &pieces, &meshes));
     if wanted.is_some() && standing.is_none() {
         return;
     }
@@ -1844,6 +1868,7 @@ mod tests {
             pictures: Default::default(),
             banner: None,
             assign: None,
+            flag: None,
         }
     }
 

@@ -266,6 +266,7 @@ pub fn among(info: &GameInfo, choices: &[Gesture], color: &str) -> Vec<Offer> {
                     .map(|a| a.hint.clone())
                     .unwrap_or_default(),
                 color: color.to_string(),
+                on: None,
             },
             choice: choice.clone(),
         })

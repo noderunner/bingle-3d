@@ -285,7 +285,10 @@
 //!   hand too, the enemy's dice picked up and put down on the units they fall to
 //!   (`battle/assign.rs`): the `action` whose selections give one out, the view's field of a side
 //!   that says how many are `left` to give out to its units, and what each of the `parts` that
-//!   give something out does, as `faces` says it.
+//!   give something out does, as `faces` says it. `battle.flag` (format 105): what is planted where the
+//!   battle is fought, with both sides' emblems on it (`battle/flag.rs`).
+//! - `first` (format 105): a piece lying on the board's rim beside the seat that plays first, pointing the
+//!   way the turns go round the table (`first.rs`).
 //!
 //! - `format`: the format of appearance file it is written in ([`FORMAT`]), which a look a
 //!   server offers must say (`downloads.rs`): one written for a later format is left out.
@@ -473,7 +476,9 @@ use crate::net::api::SeatDef;
 /// - 103: `[scourge]` (2026-12-27): a client that reads only 102 would refuse the key.
 /// - 104: `[battle.assign]`, and `[track] zigzag` (2026-12-27): a client that reads only 103 would refuse
 ///   the keys.
-pub const FORMAT: u32 = 104;
+/// - 105: `[first]`, `[battle.flag]`, `[sounds] moves`, and a piece's `sounds` (2026-12-28): a client that
+///   reads only 104 would refuse the keys.
+pub const FORMAT: u32 = 105;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -561,6 +566,9 @@ pub struct Appearance {
     /// A piece set into the board's margin on each seat's side, lit while it is the seat's
     /// impulse (`emblems.rs`).
     pub emblems: Option<EmblemsLook>,
+    /// (format 105) A piece on the board's rim beside the seat that plays first, pointing the way the turns go
+    /// round (`first.rs`). Only with `[emblems]`.
+    pub first: Option<FirstLook>,
     /// A choice among orders the seats may play in, shown as a wheel for each (`wheels.rs`).
     pub wheels: Option<WheelsLook>,
     /// Choices shown as pieces in a row along the window's bottom (`action_tray.rs`).
@@ -754,6 +762,44 @@ pub struct EmblemsLook {
     /// holds (`[track]`, the other seats' emblems) keeps clear of that. Without, as far as its
     /// base and the pieces beside it reach (`board::emblem_group`), which it never cuts short.
     pub reach: Option<[f32; 2]>,
+}
+
+/// A piece on the board's rim beside the seat that plays first, pointing the way the turns go round the table
+/// (`first.rs`), for a game whose look has `[emblems]`. Its model points to its own left (-x) as it is read from
+/// its +z side.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FirstLook {
+    /// The view's key whose value is the first player's seat, or a list of seats whose first it is
+    /// (`ext.view.<view>`).
+    pub view: String,
+    /// The view's key that says which way play goes round: 1 or more in the game's own order of its seats,
+    /// less than nothing against it. Always in their order without.
+    pub way: Option<String>,
+    /// The piece: its id in `pieces`. Nobody's: it wears its own material.
+    pub piece: String,
+    /// Where it stands from the middle of the seat's emblem, to the seat's right and towards the seat, as a
+    /// tally's place is said.
+    pub at: [f32; 2],
+}
+
+impl FirstLook {
+    fn problems(&self, pieces: &BTreeMap<String, PieceLook>, emblems: bool) -> Vec<String> {
+        let mut out = Vec::new();
+        if !pieces.contains_key(&self.piece) {
+            out.push(format!("first: no piece {}", self.piece));
+        }
+        if self.view.trim().is_empty() || self.way.as_ref().is_some_and(|w| w.trim().is_empty()) {
+            out.push("first: a key of the view with no name".into());
+        }
+        if !self.at.iter().all(|m| m.is_finite() && m.abs() <= 1.0) {
+            out.push("first: at is within a metre of the emblem's middle".into());
+        }
+        if !emblems {
+            out.push("first: stands beside [emblems], which there are none of".into());
+        }
+        out
+    }
 }
 
 /// One seat's emblem (`EmblemsLook::seats`).
@@ -1952,6 +1998,52 @@ pub struct BattleLook {
     pub banner: Option<String>,
     /// (format 104) How what was rolled is given out to the units it falls to.
     pub assign: Option<AssignLook>,
+    /// (format 105) What is planted where it is fought.
+    pub flag: Option<FlagLook>,
+}
+
+/// What is planted where a battle is fought (`battle/flag.rs`): it drops into the battle's position as the battle
+/// begins, stands there until it is over, and bears the emblems of the seats that fight it.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FlagLook {
+    /// Its piece, by its id in `pieces`.
+    pub piece: String,
+    /// The parts of its model that bear an emblem, by their names: the side's that began the battle, and the
+    /// other's. Each is laid out over the whole of a square picture.
+    pub emblems: [String; 2],
+    /// What each seat's emblem is, by its color word: a square picture, drawn as it is.
+    pub pictures: BTreeMap<String, String>,
+    /// As it strikes the ground.
+    pub sound: Option<String>,
+}
+
+impl FlagLook {
+    fn problems(&self, pieces: &BTreeMap<String, PieceLook>) -> Vec<String> {
+        let mut out = Vec::new();
+        match pieces.get(&self.piece) {
+            None => out.push(format!("battle.flag: no piece {}", self.piece)),
+            Some(piece) => {
+                let parts = assets::model_parts(&piece.model);
+                for part in &self.emblems {
+                    if !parts.iter().skip(1).any(|p| p == part) {
+                        out.push(format!(
+                            "battle.flag: {part} is none of the model's parts after its first: {parts:?}"
+                        ));
+                    }
+                }
+            }
+        }
+        if self.emblems[0] == self.emblems[1] {
+            out.push("battle.flag: both emblems on one part".into());
+        }
+        for file in self.pictures.values().chain(&self.sound) {
+            if !assets::exists(file) {
+                out.push(format!("battle.flag: no file {file}"));
+            }
+        }
+        out
+    }
 }
 
 /// What of a battle's dice is given out by hand (`battle/assign.rs`): while the player's selection is one of
@@ -4002,6 +4094,20 @@ fn actor_problems(
     out
 }
 
+/// What is wrong with what is heard as a piece plays its clips (`PieceLook::sounds`).
+fn heard_problems(piece: &PieceLook) -> Vec<String> {
+    let mut out = Vec::new();
+    for (moment, file) in &piece.sounds {
+        if !piece.clips.contains_key(moment) {
+            out.push(format!("a sound for {moment}, which it has no clip for"));
+        }
+        if !assets::exists(file) {
+            out.push(format!("no sound {file}"));
+        }
+    }
+    out
+}
+
 /// The masque a piece awakens in (`PieceLook::masque`, `masque.rs`).
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -4717,6 +4823,10 @@ pub struct SoundLook {
     /// given is silent.
     pub passes: Option<String>,
     pub fails: Option<String>,
+    /// (format 105) A piece that goes from one position to another: another seat's as it is set down
+    /// (`travel.rs`), and the player's own as their move puts it there, on a board where pieces gather as a
+    /// crowd (on any other their own is set down with `put`). One not given is silent.
+    pub moves: Option<String>,
 }
 
 /// The stars round the head of a piece that another's power sent where it is (`[dazed]`, `daze.rs`).
@@ -5695,6 +5805,10 @@ pub struct PieceLook {
     /// the game, by its id, played once when a move does it (a "devour").
     #[serde(default)]
     pub clips: BTreeMap<String, String>,
+    /// (format 105) What is heard as one of its `clips` is played once for a move shown, by the clip's moment:
+    /// an action of the game's, `arrives` or `moves`. Once, however many pieces play it.
+    #[serde(default)]
+    pub sounds: BTreeMap<String, String>,
     /// The actions, by id, that put this piece on the board by a portal (`board::Rising`): a
     /// portal opens where it arrives and it rises out of it, in place of being set down.
     /// One whose move names no position (an answer to a question) raises the piece wherever it
@@ -6574,6 +6688,7 @@ impl Appearance {
             out.push(&mut piece.model);
             out.extend(piece.picture.iter_mut());
             out.extend(piece.pictures.values_mut());
+            out.extend(piece.sounds.values_mut());
             if let Some(b) = &mut piece.blizzard {
                 let s = &mut b.sounds;
                 out.extend([&mut s.gathers, &mut s.laughs].into_iter().flatten());
@@ -6738,6 +6853,7 @@ impl Appearance {
                 &mut s.fight,
                 &mut s.passes,
                 &mut s.fails,
+                &mut s.moves,
             ]
             .into_iter()
             .flatten(),
@@ -6763,6 +6879,9 @@ impl Appearance {
         }
         if let Some(b) = &mut self.battle {
             out.extend(b.pictures.values_mut());
+            if let Some(flag) = &mut b.flag {
+                out.extend(flag.pictures.values_mut().chain(&mut flag.sound));
+            }
         }
         out.extend(self.waiting.iter_mut().map(|w| &mut w.picture));
         out.extend(self.dazed.iter_mut().filter_map(|d| d.sound.as_mut()));
@@ -6810,6 +6929,9 @@ impl Appearance {
         }
         if let Some(battle) = &self.battle {
             out.extend(battle.problems());
+            if let Some(flag) = &battle.flag {
+                out.extend(flag.problems(&self.pieces));
+            }
             if let Some(phase) = &battle.banner {
                 let art = self.banner.as_ref().and_then(|b| b.art.as_ref());
                 if !art.is_some_and(|a| a.scenes.contains_key(phase)) {
@@ -6924,6 +7046,7 @@ impl Appearance {
                     .chain(masque_or_abyss_problems(piece, &self.materials))
                     .chain(breach_problems(piece, &self.materials))
                     .chain(spring_problems(piece))
+                    .chain(heard_problems(piece))
                     .map(|p| format!("piece {id}: {p}")),
             );
         }
@@ -7008,6 +7131,7 @@ impl Appearance {
             &sounds.fight,
             &sounds.passes,
             &sounds.fails,
+            &sounds.moves,
         ]
         .into_iter()
         .flatten()
@@ -7056,6 +7180,9 @@ impl Appearance {
         }
         if let Some(emblems) = &self.emblems {
             out.extend(emblems.problems(&self.pieces));
+        }
+        if let Some(first) = &self.first {
+            out.extend(first.problems(&self.pieces, self.emblems.is_some()));
         }
         if let Some(tallies) = &self.tallies {
             out.extend(tallies.problems(&self.pieces, self.emblems.is_some()));
@@ -8786,6 +8913,79 @@ mod tests {
         };
         assert!(about(look("fought")).is_empty());
         assert_eq!(about(look("won")), ["battle: no banner's scene \"won\""]);
+    }
+
+    /// What lies beside whoever plays first, what is planted where a battle is fought and what a piece is heard
+    /// with are each of the look's own pieces, files and moments.
+    #[test]
+    fn a_look_has_the_piece_the_parts_and_the_moments_it_names() {
+        let look = |first: &str, flag: &str, sounds: &str| {
+            Appearance::parse(&format!(
+                r#"games = ["g"]
+                [pieces.card]
+                model = "models/card.glb"
+                [pieces.pawn]
+                model = "models/rigged_pawn.glb"
+                clips = {{ build = "spin" }}
+                sounds = {{ {sounds} }}
+                [first]
+                view = "starts"
+                at = [-0.05, 0.0]
+                {first}
+                [battle]
+                view = "fight"
+                title = "Fight at {{}}"
+                parts = [["throw", "Throw"]]
+                roll = "throw"
+                [battle.flag]
+                {flag}"#,
+            ))
+            .unwrap()
+        };
+        let about = |look: Appearance| {
+            let all = look.problems().into_iter();
+            let own = |p: &String| {
+                ["first", "battle.flag", "piece pawn: "]
+                    .iter()
+                    .any(|k| p.starts_with(k))
+            };
+            all.filter(own).collect::<Vec<_>>()
+        };
+        let emblems = ["first: stands beside [emblems], which there are none of"];
+        let mut good = look(
+            "piece = \"card\"",
+            "piece = \"card\"\nemblems = [\"back\", \"edge\"]\nsound = \"sounds/thump.ogg\"\n\
+             pictures = { red = \"textures/stamp/square_albedo.png\" }",
+            "build = \"sounds/cheer.ogg\"",
+        );
+        // Its files are looked for in what the server sent, as every other is.
+        let files: Vec<String> = good.files_mut().into_iter().map(|f| f.clone()).collect();
+        for file in [
+            "sounds/thump.ogg",
+            "sounds/cheer.ogg",
+            "textures/stamp/square_albedo.png",
+        ] {
+            assert!(files.iter().any(|f| f == file), "{file} in {files:?}");
+        }
+        assert_eq!(about(good), emblems);
+        let bad = look(
+            "piece = \"arrow\"",
+            "piece = \"card\"\nemblems = [\"face\", \"face\"]\nsound = \"sounds/none.ogg\"\npictures = {}",
+            "dig = \"sounds/none.ogg\"",
+        );
+        let said = about(bad);
+        let front = "battle.flag: face is none of the model's parts after its first: [\"face\", \"back\", \"edge\"]";
+        for one in [
+            "first: no piece arrow",
+            front,
+            "battle.flag: both emblems on one part",
+            "battle.flag: no file sounds/none.ogg",
+            "piece pawn: a sound for dig, which it has no clip for",
+            "piece pawn: no sound sounds/none.ogg",
+        ] {
+            assert!(said.iter().any(|p| p == one), "{one} in {said:?}");
+        }
+        assert_eq!(said.len(), 8, "{said:?}");
     }
 
     /// How a game ended is said in the banners' art, by counters, each token by its worth or its

@@ -282,7 +282,7 @@ A game's own rules and its players' words keep their terms.
   first seen in the middle of a game** (a material of its own, a scene, a kind of mesh) **lays one out in the
   `Rehearse` schedule**, marked `Rehearsal` or under `loading::speck`, or it is not there for its first tenth of
   a second. `RUST_LOG=bingle_3d::loading=debug` names each pipeline that is made with the table in sight: play
-  the thing once and look. Behind the picture all there is is drawn, wherever the camera looks (`draw_all`). What a rehearsal lays out is on no position, makes no sound and is gone before the
+  the thing once and look (not with `--view` or `--no-panels`: they have no loading screen, and nothing is rehearsed). Behind the picture all there is is drawn, wherever the camera looks (`draw_all`). What a rehearsal lays out is on no position, makes no sound and is gone before the
   table is seen. A headset's front room waits for the same. `--loading-screen` keeps the screen up for a
   picture of it; a frame it covers does not count for `--frames`.
 - `src/front_room.rs`: the plain room a headset's player is in while no game is open, and until the table of
@@ -1015,6 +1015,12 @@ A game's own rules and its players' words keep their terms.
   the card of words still says them. What the player did comes back as `Picked` and `Left`,
   with the opener's name. One at a time: whoever opens one runs in `Waited` or after it, before
   `Draw`, and the wheels come first. `centre` and `tile` have no Bevy systems in them.
+- `src/first.rs`: a piece on the board's rim beside the emblem of the seat that plays first, pointing to whoever
+  plays next, for a game whose look has `[first]` (format 105) and `[emblems]`: the seat and the way round are the
+  view's (`FirstLook::view`, `way`; `said`), its place beside each emblem the board's (`Marker::beside`,
+  `board::beside_first`), and as either changes it is carried over the board or turned where it stands
+  (`carried`). Which hand of a seat the next one sits at is `Seating::clockwise`'s. It is laid with the board, unseen
+  until the view names a seat. `said`, `Marker::stands` and `carried` have no Bevy systems in them.
 - `src/tallies.rs`: what each seat has, counted on the table beside its emblem, for a game
   whose look has `[tallies]` (format 23) and `[emblems]`: a counter of the view
   (`Position::view_count`) as a piece and its number engraved in the board beside it (the
@@ -1040,7 +1046,8 @@ A game's own rules and its players' words keep their terms.
   look has `[slates]` (format 25) and `[emblems]`: in each place the view's words for it
   (`Position::view_sockets`), and where the view says, a tablet lying in it, its rim in the
   paint of the color the view gives it and its title and words on its face. A click on a slab
-  shows it large to anybody (`spread.rs`, any click puts it back). **A place that makes a
+  shows it large to anybody (`spread.rs`, any click puts it back). **What lies on a tablet** (the view's `on`: a piece and its color, format 105) stands on it, as large as the
+  tablet has room for (`board::on_a_tablet`), on the table and wherever the slab is looked at. **A place that makes a
   choice**: where the view names the choices a place stands for (`Socket::choices`: a
   requirement taken as an action, the ability of the tablet lying in it) and the turn offers
   one next (`choosable`), the place of the player's own slab is lit (`Lamp`, `highlight::Lit`,
@@ -1287,7 +1294,12 @@ A game's own rules and its players' words keep their terms.
   the board where no tray keeps it, a battle's die landing, a piece rising out of a portal), the
   same for every game (`Cue::default_file`) unless its
   appearance gives others (`[sounds]`). `cues`, `taken` and `ended`
-  read them from the turn's and the table's changes, with no Bevy in them; a carried piece sounds as it lands (`hand.rs`), a die as it lands (`battle.rs`), a piece as it starts up out of a portal (`board::rise_pieces`). The files are synthesised
+  read them from the turn's and the table's changes, with no Bevy in them; a carried piece sounds as it lands (`hand.rs`), a die as it lands (`battle.rs`), a piece as it starts up out of a portal (`board::rise_pieces`). **A piece that
+  went from one position to another** is heard where the look has `moves` (format 105), whoever moved it and however
+  it is shown, once for a move: the turn's own as it is put there, another seat's as it is set down (`travel.rs`),
+  and those nothing carries (several at once) as the position shows them there (`went`). A piece's own `sounds`
+  (format 105) are heard as it plays the clip of the same moment (`board::play_moments`, `Own`), once however many
+  play it. The files are synthesised
   by `assets-src/sounds/sounds.py` (Python's standard library and ffmpeg, on the host), never
   recorded. `--no-audio-devices` leaves Bevy's audio out, so no speaker is opened.
 - `src/ambience.rs`: a place's ambience, the environment's `ambience`: a quiet loop played
@@ -1811,7 +1823,8 @@ A game's own rules and its players' words keep their terms.
 - `src/outline.rs`: a dark line round a piece (`outline` in a look, `outline/outline.wesl`): the
   piece's mesh drawn again by a child (`Shell`), a copy whose normals are averaged where faces
   meet (`shell_of`), pushed out along them in the vertex shader (skinned as Bevy's own
-  `mesh.wesl` is, so it bends with a rigged piece and shares its `SkinnedMesh`), front faces
+  `mesh.wesl` is, so it bends with a rigged piece and shares its `SkinnedMesh`; a part its bone draws larger than
+  the piece, as a tool that is small in a figure's hand until it is used, has no thicker line for it), front faces
   culled, one flat color, no prepass, no shadow, never picked. Registered by mesh
   (`Outlines::register`, in `Tools::piece_kit`) and given to every entity drawing it, as
   `rig.rs` dresses; `Line` lines one entity alone. Hidden while its part is see-through. A piece that is
@@ -2064,6 +2077,12 @@ A game's own rules and its players' words keep their terms.
   What a hand has put down has an arc from where it was to where it is (`src/arcs.rs`, `Turn::ways`), one for
   all that went the same way, for as long as the move is being built: only for a game whose look has
   `[action_panel]`, and only once a hand has put something down in it (`ByHand`, by `drag::LetGoOf`).
+- `src/battle/flag.rs`: a flag planted where a battle is fought (`[battle.flag]`, format 105), with the emblems of
+  both sides on parts of its model, in the window and in a headset: it falls into the battle's position as the
+  battle begins, is heard as it strikes, stands there while the battle's card is up and is drawn up and away after.
+  `board::plant_flag` plants it, behind what stands there and clear of it (`spot`), for the dice fall before
+  that; a battle that was not seen to begin (`Follow::seen_to_begin`) has it standing. Its emblems have light of their
+  own (`board::borne`), and every seat's is rehearsed. `spot` and `pose` have no Bevy systems in them.
 - `src/battle/assign.rs`: a battle's dice given out by hand (`[battle.assign]`, format 104), in the window and in a
   headset: while the turn's next choice is the look's `action`, the other side's dice that show what the part
   under way gives out are lit (`showing`), picked up (`DiePress` in `drag::Drag`, `grasp::Lifts::Die`) and put
