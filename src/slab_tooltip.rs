@@ -8,7 +8,7 @@
 //!   following them softly ([`hovers`]). Or **across the board**, past its far edge, where it hides nothing of
 //!   that ([`hovers_across`]): as much larger as it is further off. It makes way for a banner there. Or nowhere.
 //! - **What**: the button's picture, its words, the order it brings, what it does and what it costs. One
-//!   that cannot be pressed now is told of too. The words are as large as the room allows ([`fit`]).
+//!   that cannot be pressed now is told of too, and of one a hand's grip takes a piece out of, that it does. The words are as large as the room allows ([`fit`]).
 //! - Not while a choice is made on a slate in the same place (`wheel_slate.rs`), nor while the tokens of a pile
 //!   are looked at there (`tokens_aloft.rs`).
 //! - It comes and goes at once but softly, and stays a moment as the beam crosses from one button to the
@@ -24,6 +24,7 @@ use crate::appearance::Face;
 use crate::banners::BannerShowing;
 use crate::board::BoardOutline;
 use crate::fonts::UiFonts;
+use crate::grasp::Brings;
 use crate::panel_art::{BONE, GOLD, made_light_color};
 use crate::ray_pointer::Panel;
 use crate::slab_buttons::{Ground, Pointed, SlabButton, Under};
@@ -80,6 +81,9 @@ const SETTING: Setting = Setting {
 };
 /// A line's height, and a character's width, against the size of the words.
 pub const LINE: f32 = 1.25;
+
+/// What is told of a button that brings a piece (`grasp::Brings`).
+const TO_THE_HAND: &str = "Grip it to take one in your hand.";
 pub const CHARACTER: f32 = 0.5;
 const QUIET: Color = Color::srgb(0.66, 0.64, 0.6);
 
@@ -316,7 +320,7 @@ pub fn page(commands: &mut Commands, made: Made, name: &str, (pad, between): (f3
 /// What the button pointed at says; the last one's while the slate is still seen.
 fn listen(
     pointed: Res<Pointed>,
-    buttons: Query<&SlabButton>,
+    buttons: Query<(&SlabButton, Has<Brings>)>,
     (now, wheels, aloft): (Res<Now>, Option<Res<OnSlate>>, Option<Res<Aloft>>),
     (tips, banner): (Res<ActionTips>, Res<BannerShowing>),
     time: Res<Time>,
@@ -336,9 +340,14 @@ fn listen(
         .filter(|_| free)
         .and_then(|e| buttons.get(e).ok())
         .zip(now.0.as_ref())
-        .map(|(button, now)| {
+        .map(|((button, brings), now)| {
             let face = now.bar.as_ref().map(|b| b.face).unwrap_or_default();
-            Said::of(&button.slot, now.paint, face)
+            let mut said = Said::of(&button.slot, now.paint, face);
+            if brings {
+                let after = if said.note.is_empty() { "" } else { "\n" };
+                said.note = format!("{}{after}{TO_THE_HAND}", said.note);
+            }
+            said
         });
     let next = showing.step(said.is_some(), time.delta_secs());
     if *showing != next {

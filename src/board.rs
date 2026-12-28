@@ -191,7 +191,9 @@ impl Plugin for BoardPlugin {
                             .or_eager(resource_changed::<LineAim>),
                     ),
                     bowl_stones.run_if(
-                        resource_changed::<WatchStatus>.or_eager(resource_changed::<Shifted>),
+                        resource_changed::<WatchStatus>
+                            .or_eager(resource_changed::<Shifted>)
+                            .or_eager(resource_changed::<Drag>),
                     ),
                     show_supply.run_if(resource_changed::<WatchStatus>),
                     show_fences.run_if(resource_changed::<WatchStatus>),
@@ -3057,10 +3059,7 @@ fn sync_board(
         .collect();
     // What left the board and was captured goes to its captor's tray, rather than away. Where
     // pieces stand as a crowd, they make room for what the move being built puts down.
-    let in_flight: Vec<&str> = from_bowls
-        .iter()
-        .filter_map(|(f, _)| f.cell.as_deref())
-        .collect();
+    let in_flight = flown_to(kit, from_bowls.iter().map(|(f, _)| f));
     let coming = watch
         .turn
         .as_ref()
@@ -4553,7 +4552,7 @@ fn make_room(
     if watch.is_changed() || kit.crowd.is_none() || table.looked_at().is_some() {
         return;
     }
-    let in_flight: Vec<&str> = in_flight.iter().filter_map(|f| f.cell.as_deref()).collect();
+    let in_flight = flown_to(kit, in_flight);
     let turn = watch.turn.as_ref();
     let coming = turn
         .map(|t| coming(kit, table, t, hovering.0.as_deref(), &in_flight))
@@ -8767,12 +8766,13 @@ fn bring_home(
         let Ok(kit) = roots.single() else {
             continue;
         };
-        if watch.turn.as_ref().is_some_and(crate::drag::waits) {
-            continue;
-        }
         let Ok((mesh, material, home, root, bowl, tile)) = figures.get(back.figure) else {
             continue;
         };
+        let of_button = bowl.is_some_and(|b| b.source == BUTTON);
+        if !of_button && watch.turn.as_ref().is_some_and(crate::drag::waits) {
+            continue;
+        }
         if bowl.is_some_and(|b| kit.supply_pool(&b.source).is_some()) {
             continue;
         }
@@ -9583,7 +9583,14 @@ fn show_turn(
     }
     // What the move being built puts down, see-through: where a crowd stands, among the others
     // where it will stand once it is there (`crowd_coming`), as large as it will then be.
-    let in_flight: Vec<&str> = in_flight.iter().filter_map(|f| f.cell.as_deref()).collect();
+    let mut by_hand: Vec<(&str, &str)> = (turn.placings())
+        .filter_map(|s| Some((s.to.as_deref()?, out_of_button(turn, s, kit, in_flight)?)))
+        .map(|(cell, f)| (cell, f.piece.as_str()))
+        .collect();
+    let mut in_flight = flown_to(kit, in_flight);
+    if kit.crowd.is_none() {
+        in_flight.extend(by_hand.iter().map(|(cell, _)| *cell));
+    }
     let coming = coming(kit, table, turn, hovering.0.as_deref(), &in_flight);
     let crowd_cells = kit
         .crowd
@@ -9605,6 +9612,11 @@ fn show_turn(
         let k = put_at.entry(cell).or_default();
         let nth = *k;
         *k += 1;
+        // Put there by a hand, it is there itself (`bowl_stones`).
+        if let Some(i) = by_hand.iter().position(|hand| *hand == (cell, id)) {
+            by_hand.remove(i);
+            continue;
+        }
         let Some(centre) = layout.centres.get(cell) else {
             continue;
         };
@@ -10159,6 +10171,36 @@ fn nth_placed<'t>(turn: &'t Turn) -> impl Iterator<Item = (&'t LegalSelection, u
 /// The source of the stone a turn holds by itself in a game with no bowl to take it from.
 const HAND: &str = "hand";
 
+/// The source of a piece a hand took out of the button of its choice (`grasp::Brings`), which lies on the slab and
+/// has no place among the board's own.
+const BUTTON: &str = "button";
+
+/// What a hand took out of a button and `s`, a selection made, puts on the board: it is there already, or is let go
+/// of now, the last made putting it there.
+fn out_of_button<'f>(
+    turn: &Turn,
+    s: &LegalSelection,
+    kit: &Kit,
+    taken: impl IntoIterator<Item = &'f FromBowl>,
+) -> Option<&'f FromBowl> {
+    let named = || (s.gestures.iter()).find_map(|g| kit.choice_pieces.get(&g.value));
+    let piece = s.piece.as_ref().or_else(named)?;
+    let let_go = turn.in_hand_choice().is_none() && turn.made.last() == Some(s);
+    taken.into_iter().find(|f| {
+        let there = f.cell.is_some() && f.cell == s.to;
+        f.source == BUTTON && f.piece == *piece && (there || let_go && f.cell.is_none())
+    })
+}
+
+/// The positions something is on its way to that comes from a bowl or a supply, shown there by itself. Not what a
+/// hand took out of a button, where pieces stand as a crowd: the others make room for that as for what is only
+/// shown see-through.
+fn flown_to<'f>(kit: &Kit, taken: impl IntoIterator<Item = &'f FromBowl>) -> Vec<&'f str> {
+    let by_itself = |f: &&FromBowl| kit.crowd.is_none() || f.source != BUTTON;
+    let taken = taken.into_iter().filter(by_itself);
+    taken.filter_map(|f| f.cell.as_deref()).collect()
+}
+
 /// Where that waits for a hand of a headset to take it, on the table: just off the near side of what lies there
 /// (the board's `outline`, and the player's tray, which reaches as far as `front`), towards their right hand.
 fn by_the_board(outline: impl Iterator<Item = Vec2>, front: f32) -> Vec3 {
@@ -10221,11 +10263,12 @@ fn taken_from(turn: Option<&Turn>, kit: &Kit, yours: &str, source: &str) -> usiz
 /// wheel, it becomes that); each placed is carried from there to its cell and set down, solid.
 /// One in hand that is then placed goes on from where it waits. One the server's preview has
 /// moved on from where it was placed (`Shifted`) is carried on there. Where there are hands to take it
-/// (`grasp.rs`), the piece every click places waits for them though the game has no bowl for it.
+/// (`grasp.rs`), the piece every click places waits for them though the game has no bowl for it; and what one took
+/// out of a button (`Drag::out_of_button`) comes from there.
 fn bowl_stones(
     mut commands: Commands,
-    watch: Res<WatchStatus>,
-    roots: Query<(Entity, &Kit), With<BoardRoot>>,
+    (watch, drag): (Res<WatchStatus>, Res<Drag>),
+    roots: Query<(Entity, &Kit, &GlobalTransform), With<BoardRoot>>,
     stones: Query<(Entity, &FromBowl, Option<&ShownOn>)>,
     (shifted, gap, hands): (Res<Shifted>, Res<Gap>, Option<Res<crate::grasp::Hands>>),
 ) {
@@ -10234,7 +10277,7 @@ fn bowl_stones(
         .iter()
         .filter_map(|(e, _, on)| Some((e, on?.0.as_str())))
         .collect();
-    let (Some(table), Some(turn), Ok((root, kit))) =
+    let (Some(table), Some(turn), Ok((root, kit, stands))) =
         (&watch.table, watch.turn.as_ref(), roots.single())
     else {
         for (entity, _) in left {
@@ -10242,6 +10285,15 @@ fn bowl_stones(
         }
         return;
     };
+    let all: Vec<FromBowl> = left.iter().map(|(_, f)| f.clone()).collect();
+    // What a hand holds that came out of a button, and where on the board that is.
+    let of_button = (drag.out_of_button())
+        .filter(|(choice, _)| turn.in_hand_choice() == Some(choice))
+        .and_then(|(choice, at)| {
+            let named = kit.choice_pieces.get(&choice.value).map(String::as_str);
+            let at = stands.affine().inverse().transform_point3(at);
+            Some((turn.brings(choice, named)?, at))
+        });
     let yours = table.yours().map_or("", |s| s.color.as_str());
     let placing = placing_color(table);
     let layout = &kit.layout;
@@ -10274,6 +10326,11 @@ fn bowl_stones(
                 let kind = kit.piece(id);
                 kit.hand - Vec3::Y * kind.foot * kit.scale
             }
+            None if source == BUTTON => {
+                let kind = kit.piece(id);
+                let at = of_button.as_ref().map_or(kit.hand, |(_, at)| *at);
+                at - Vec3::Y * kind.foot * kit.scale
+            }
             None => kit.bowls.get(source).copied().unwrap_or_default(),
         };
         let kind = kit.piece(id);
@@ -10288,7 +10345,11 @@ fn bowl_stones(
     for (s, nth) in nth_placed(turn) {
         let cell = s.to.as_deref().unwrap_or_default();
         // From a bowl or the supply.
-        let Some((source, id)) = kit.source_of_placing(s, yours) else {
+        let by_hand = || {
+            let taken = out_of_button(turn, s, kit, &all)?;
+            Some((taken.source.clone(), taken.piece.clone()))
+        };
+        let Some((source, id)) = kit.source_of_placing(s, yours).or_else(by_hand) else {
             continue;
         };
         let id = id.as_str();
@@ -10303,13 +10364,27 @@ fn bowl_stones(
             continue;
         };
         let stack = cells.get(on).map_or(&[][..], Vec::as_slice);
-        let to = kit.put_on(
-            id,
-            kit.color_of(id, placing),
-            *centre,
-            (on, stack),
-            (&Marks::of(&table.state.state), cells),
-        );
+        // Among a crowd, where it was shown it would stand.
+        let in_crowd = || {
+            let coming = coming(kit, table, turn, None, &flown_to(kit, &all));
+            let with = crowd_cells(table, kit, Some(turn), &coming);
+            let new = coming.iter().filter(|(c, _)| *c == on).count();
+            let place = (with.get(on)?.len() + nth).checked_sub(new)?;
+            let marks = Marks::of(&table.state.state);
+            kit.crowd_coming(&marks, &with, (on, place), *centre)
+        };
+        let to = Some(())
+            .filter(|()| source == BUTTON)
+            .and_then(|()| in_crowd());
+        let to = to.unwrap_or_else(|| {
+            kit.put_on(
+                id,
+                kit.color_of(id, placing),
+                *centre,
+                (on, stack),
+                (&Marks::of(&table.state.state), cells),
+            )
+        });
         if let Some((entity, _)) = take(&|f| f.cell.as_deref() == Some(cell)) {
             // Placed already: carried on, if the preview has moved it.
             let mut e = commands.entity(entity);
@@ -10445,8 +10520,10 @@ fn bowl_stones(
         .in_hand_choice()
         .filter(|_| auto.is_none())
         .map(|g| Choice(g.clone()));
-    if let Some((source, id)) =
-        auto.or_else(|| turn.in_hand_choice().and_then(|g| kit.source_for(g, yours)))
+    let from_button = || Some((BUTTON.to_string(), of_button.as_ref()?.0.clone()));
+    if let Some((source, id)) = auto
+        .or_else(|| turn.in_hand_choice().and_then(|g| kit.source_for(g, yours)))
+        .or_else(from_button)
     {
         let id = id.as_str();
         let held = FromBowl {
@@ -11210,7 +11287,7 @@ fn show_badges(
     let mut sounds: Vec<&String> = Vec::new();
     let position = &table.state.state;
     // Among the pieces as the move being built leaves them, as they are drawn (`wanted_pieces`).
-    let in_flight: Vec<&str> = in_flight.iter().filter_map(|f| f.cell.as_deref()).collect();
+    let in_flight = flown_to(kit, in_flight);
     let turn = watch.turn.as_ref();
     let marks = Marks::during(position, turn);
     let coming = turn
@@ -17638,6 +17715,7 @@ wood = "contrast"
                 beside: Some(Beside {
                     entity: held,
                     takes: Takes::InHand,
+                    button: None,
                 }),
                 grasped: false,
                 takes_off: false,
@@ -23585,6 +23663,119 @@ tint = [0.7, 0.6, 0.4]
                 (0..60).for_each(|_| app.update());
                 let from = app.world().get::<FromBowl>(stone).unwrap();
                 assert_eq!(from.cell.as_deref(), to);
+            }
+        }
+
+        /// A grip closed on the button of a choice that brings a piece has that come out of the button into the hand:
+        /// let go of over a space it may go to it stands there, among a crowd where it was shown it would; over none
+        /// it goes back into the button, and the choice is not made.
+        #[test]
+        fn a_hand_takes_a_piece_out_of_the_button_of_its_choice_and_puts_it_on_the_board() {
+            use crate::grasp::{Brings, both_hands};
+            use bevy::picking::hover::HoverMap;
+            let act = |value: &str| Gesture {
+                kind: "action".into(),
+                value: value.into(),
+            };
+            let hail_a = |piece: &str, to: &str| {
+                let hail = format!("hail-{piece}");
+                let mut hail = option(&[("action", &hail), ("pos", to)], None);
+                (hail.to, hail.piece) = (Some(to.into()), Some(piece.into()));
+                hail
+            };
+            let hail = |to: &str| hail_a("rook", to);
+            for (gather, to) in [
+                ("stack", Some("b2")),
+                ("crowd", Some("b2")),
+                ("crowd", Some("c3")),
+                ("stack", None),
+            ] {
+                let (mut app, hand) = with_hands(app());
+                app.init_resource::<HoverMap>();
+                let crowd = if gather == "crowd" {
+                    "[board]\ngather = \"crowd\"\n"
+                } else {
+                    ""
+                };
+                let look = format!(
+                    "games = [\"g\"]\n{crowd}[pieces.rook]\nmodel = \"models/chess/rook.glb\"\n\
+                     [pieces.pawn]\nmodel = \"models/chess/pawn.glb\"\n"
+                );
+                let look = Appearance::parse(&look).unwrap();
+                app.insert_resource(Appearances(vec![look]));
+                let two = [("pawn", "white"), ("pawn", "black")];
+                let table = grid_table("g", &[("b2", &two[..])]);
+                let options = vec![hail("a1"), hail("b2"), hail_a("pawn", "a1")];
+                to_play(&mut app, table, options);
+                let before = app.world().resource::<WatchStatus>().turn.clone();
+                let brings = Brings(act("hail-rook"));
+                let lies = Vec3::new(0.05, SURFACE, 0.12);
+                let button = (brings, Transform::from_translation(lies));
+                let button = app.world_mut().spawn(button).id();
+                app.update();
+                let held = |app: &mut App| {
+                    let mut taken = app.world_mut().query::<(Entity, &FromBowl)>();
+                    let taken: Vec<_> = (taken.iter(app.world()))
+                        .map(|(e, f)| (e, f.piece.clone(), f.cell.clone()))
+                        .collect();
+                    taken
+                };
+                // Closed over nothing, it takes none.
+                both_hands::squeeze(&mut app, hand, true);
+                assert_eq!(held(&mut app), [], "{gather}");
+                both_hands::squeeze(&mut app, hand, false);
+                let pointer = *app.world().get::<PointerId>(hand).unwrap();
+                let hit = bevy::picking::backend::HitData::new(hand, 0.3, None, None);
+                let mut over = app.world_mut().resource_mut::<HoverMap>();
+                over.entry(pointer).or_default().insert(button, hit);
+                both_hands::squeeze(&mut app, hand, true);
+                let taken = held(&mut app);
+                let [(figure, piece, None)] = &taken[..] else {
+                    panic!("{gather}: {taken:?}");
+                };
+                assert_eq!(piece, "rook");
+                assert_eq!(both_hands::has(&mut app, hand)[1], Some(*figure));
+                let turn = app.world().resource::<WatchStatus>().turn.clone().unwrap();
+                assert_eq!(turn.in_hand_choice(), Some(&act("hail-rook")));
+                (0..60).for_each(|_| app.update());
+                is_in(&mut app, hand, *figure);
+                // The button goes as the choice is made; and where it may go is lit.
+                app.world_mut().entity_mut(button).despawn();
+                let mut lit = app.world_mut().query_filtered::<&Cell, With<Lit>>();
+                assert_eq!(lit.iter(app.world()).count(), 2);
+                opens_over(&mut app, hand, to);
+                assert_eq!(both_hands::has(&mut app, hand)[1], None);
+                let ghosts = |app: &mut App| {
+                    let mut ghosts = app.world_mut().query_filtered::<(), With<Ghost>>();
+                    ghosts.iter(app.world()).count()
+                };
+                if to != Some("b2") {
+                    let turn = &app.world().resource::<WatchStatus>().turn;
+                    assert_eq!(*turn, before, "{gather} {to:?}");
+                    assert!(held(&mut app).is_empty(), "it is none of the board's");
+                    assert_eq!(how_many::<GoesHome>(&mut app), 1);
+                    (0..60).for_each(|_| app.update());
+                    assert_eq!(how_many::<GoesHome>(&mut app), 0);
+                    continue;
+                }
+                let turn = app.world().resource::<WatchStatus>().turn.as_ref().unwrap();
+                assert_eq!(turn.made, [hail("b2")]);
+                assert_eq!(
+                    held(&mut app),
+                    [(*figure, "rook".into(), to.map(String::from))]
+                );
+                assert_eq!(ghosts(&mut app), 0, "it is there itself");
+                (0..60).for_each(|_| app.update());
+                let stands =
+                    |app: &App, e: Entity| app.world().get::<Transform>(e).unwrap().translation;
+                let at = stands(&app, *figure);
+                let mut others = app.world_mut().query_filtered::<Entity, With<PieceAt>>();
+                let others: Vec<Entity> = others.iter(app.world()).collect();
+                assert_eq!(others.len(), 2);
+                for other in others {
+                    let off = stands(&app, other).xz().distance(at.xz());
+                    assert_eq!(off > 0.004, gather == "crowd", "{gather}: {off}");
+                }
             }
         }
 

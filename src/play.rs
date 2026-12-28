@@ -861,6 +861,24 @@ impl Turn {
             .then(|| &self.gestures[i])
     }
 
+    /// The kind of piece `choice` puts in the player's hand, made now or made already, to be put down where a click
+    /// then says: all its selections put one new piece down at a position, of the one kind they name, or, where they
+    /// name none, of the kind the look has the choice stand for (`stands_for`).
+    pub fn brings(&self, choice: &Gesture, stands_for: Option<&str>) -> Option<String> {
+        let mut made = self.clone();
+        let taken = made.in_hand_choice() == Some(choice)
+            || made.gesture(choice) == Outcome::Changed && made.in_hand_choice() == Some(choice);
+        let puts = |s: &LegalSelection| s.from.is_none() && s.to.is_some() && made.puts(s);
+        if !taken || !made.matching().all(puts) {
+            return None;
+        }
+        let mut kinds = made.matching().map(|s| s.piece.as_deref().or(stands_for));
+        let first = kinds.next()??;
+        kinds
+            .all(|kind| kind == Some(first))
+            .then(|| first.to_string())
+    }
+
     /// The kind of piece the player holds without taking it from anywhere, at the start of a
     /// selection where every click on the board places one piece of that kind, and that is all
     /// it does (Go, Hex, Othello: a stone, waiting over its bowl). Choices that are not clicks

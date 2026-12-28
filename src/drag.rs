@@ -141,6 +141,16 @@ impl Drag {
         press.beside.as_ref().map(|b| b.entity)
     }
 
+    /// The choice whose piece a hand took out of a button, and where in the world that is, while it holds it.
+    pub fn out_of_button(&self) -> Option<(&Gesture, Vec3)> {
+        let press = self.0.as_ref().filter(|p| p.grasped)?;
+        let beside = press.beside.as_ref()?;
+        match &beside.takes {
+            Takes::Choice(choice) => Some((choice, beside.button?)),
+            _ => None,
+        }
+    }
+
     /// Whether the button is down after a press on the board, a drag or not yet.
     pub fn pressed(&self) -> bool {
         self.0.is_some() || self.1.is_some() || self.2.is_some()
@@ -338,11 +348,13 @@ impl Clicks {
 #[derive(Component, Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Source;
 
-/// A press on a [`Source`]: what was pressed, and what a click there takes up.
+/// A press on a [`Source`], or a grip closed on a button that brings a piece (`grasp::Brings`): what was pressed,
+/// and what a click there takes up; and of a button, where in the world it is.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Beside {
     pub entity: Entity,
     pub takes: Takes,
+    pub button: Option<Vec3>,
 }
 
 /// What a click on a [`Source`] takes up, as `play::on_click` makes it.
@@ -611,7 +623,14 @@ fn on_press(
     } else if let Ok(click) = sources.get(press.entity) {
         let takes = Takes::of(click);
         let entity = press.entity;
-        (String::new(), Some(Beside { entity, takes }))
+        (
+            String::new(),
+            Some(Beside {
+                entity,
+                takes,
+                button: None,
+            }),
+        )
     } else {
         return;
     };
@@ -1197,6 +1216,7 @@ mod tests {
         let beside = Beside {
             entity: bowl,
             takes: flat,
+            button: None,
         };
         let world = table.app.world_mut();
         world

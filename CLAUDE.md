@@ -1973,7 +1973,8 @@ A game's own rules and its players' words keep their terms.
   one pointed at (`Pointed`) is lit by `highlight.rs` (`Lit`) and felt. **The row is as large and as near to
   the player whatever the table's size** (`table_size.rs`): `lay` lays it as on a table of its own size, and
   its node is drawn as much smaller as their room is (`rests`, `keep_size`); what hovers over it goes by what
-  `Under` says (`Ground`: where, how deep, and the table's size) and is drawn as much smaller. `room`, `row`,
+  `Under` says (`Ground`: where, how deep, and the table's size) and is drawn as much smaller. One whose choice
+  puts a new piece on the board (`Turn::brings`, a new kind of choice needs nothing more) has `grasp::Brings`. `room`, `row`,
   `lay`, `rests`, `length`, `lines`, `relief`, `over`, `longer` and `moved` have no Bevy systems in them.
 - `src/slab_tooltip.rs`: what the button pointed at does (the action panel's card: its `Slot`'s words), on a
   slate of stone over the row's middle, leaning back to the eyes (`hovers`); read only, a beam goes through
@@ -2004,7 +2005,10 @@ A game's own rules and its players' words keep their terms.
   taken from beside the board is what the board then has wait in hand (`Waits`, `take_over`), and what is under the
   piece on top of a stack goes along (`GoesAlong`). A piece that a click only takes off the board is lifted off it
   (`Lifts::Off`, `play::may_take_off`) and put down anywhere but where it stood, and one that is placed with no bowl
-  or supply to come from waits beside the board while there are `Hands` (`board::Kit::hand`). Cards are
+  or supply to come from waits beside the board while there are `Hands` (`board::Kit::hand`). **A grip closed on a
+  button that brings a piece (`Brings`) makes its choice and begins the same drag** (`drag::Beside::button` is where
+  the button is, since it is gone by the next frame): `board::bowl_stones` lays the piece there as one of the source
+  `BUTTON`, which goes to the hand (`Waits`), to its place on the board, or back. Cards are
   `card_table::offer_to_hands`'s (`Lifts::Card`). **A new kind of thing offered is to be left alone by the others' offers**
   (`board::NoLongerAnything`): one that did not know the cards took every one back in the same frame. **A hand with nothing near it points** (`GraspHand::points`, `skeleton::Pointing`): its first finger
   lies along the controller's aim and the pointer's ray comes out of its tip (`RayPointer::comes_from`), so
