@@ -51,7 +51,9 @@ use bevy::prelude::*;
 use bevy::render::camera::{MipBias, TemporalJitter};
 
 use crate::camera::{OrbitCamera, Reach};
-use crate::environment::{self, BoardStand, Chosen, DrawnAt, Environments, NoTableYet, Own, Stand};
+use crate::environment::{
+    self, BoardStand, Chosen, DrawnAt, Environments, Measure, NoTableYet, Own, Stand,
+};
 use crate::front::{changed_in_scene, scene_wanted};
 use crate::graphics::{AmbientOcclusion, AntiAliasing, Graphics, HeadsetRun};
 use crate::net::WatchStatus;
@@ -295,7 +297,7 @@ struct Built {
     /// What stands on the floor.
     laid: Option<Furniture>,
     /// How large the table was made as that was last put in its place, and how much wider.
-    sized: [f32; 2],
+    sized: (Measure, f32),
     /// The materials whose texture moves, and how far a second.
     drifting: Vec<(Handle<StandardMaterial>, Vec2)>,
     /// The materials whose glow wavers with the flames, and their glow when still.
@@ -1088,10 +1090,11 @@ fn furnish(
         commands.entity(entity).despawn();
     }
     let floor = match (&wanted, stone) {
-        (Furniture::Pedestal(stand), Some(said)) => stand
-            .inlay
-            .as_ref()
-            .and_then(|(piece, seats)| Some((piece, seats, stand.inlay(said, piece, size.now)?))),
+        (Furniture::Pedestal(stand), Some(said)) => {
+            stand.inlay.as_ref().and_then(|(piece, seats)| {
+                Some((piece, seats, stand.inlay(said, piece, size.measure())?))
+            })
+        }
         _ => None,
     };
     for (mut part, table, dais, brought) in &mut parts {
@@ -1104,9 +1107,10 @@ fn furnish(
             Visibility::Inherited
         };
     }
-    let (size, wide) = (size.now, size.wide);
+    let (table, wide) = (size.measure(), size.wide);
+    let size = table.size;
     let drawn = match (&wanted, stone) {
-        (Furniture::Pedestal(stand), Some(said)) => stand.room(said, size),
+        (Furniture::Pedestal(stand), Some(said)) => stand.room(said, table),
         _ => DrawnAt::about(size),
     };
     room.draw_at(drawn, size, wide);
@@ -1119,7 +1123,7 @@ fn furnish(
     };
     match (&wanted, stone, &env.seating) {
         (Furniture::Pedestal(stand), Some(said), _) => {
-            let at = stand.pedestal(said, size);
+            let at = stand.pedestal(said, table);
             let stone = put(&mut commands, "Pedestal".into(), at, &built.pedestal);
             commands.entity(stone).insert(Stood::Pedestal);
             if let Some((piece, seats, at)) = floor {
@@ -1127,7 +1131,7 @@ fn furnish(
                 commands.entity(laid).insert(Stood::Inlay);
                 sitters::lay(&mut commands, &mut figures, laid, piece, seats);
             }
-            let places = stand.seats(said, size).into_iter().zip(&stand.sides);
+            let places = stand.seats(said, table).into_iter().zip(&stand.sides);
             for (i, (at, side)) in places.enumerate() {
                 // In its player's paint, what of it takes any.
                 let pieces: Vec<Piece> = built
@@ -1174,7 +1178,7 @@ fn furnish(
         _ => {}
     }
     built.laid = Some(wanted);
-    built.sized = [size, wide];
+    built.sized = (table, wide);
 }
 
 /// Moves what stands round a board, on a pedestal or on the place's own table, and draws the room, as the table
@@ -1186,21 +1190,22 @@ fn move_out(
     mut stood: Query<(&Stood, &mut Transform), Without<InRoom>>,
     mut room: RoomParts,
 ) {
-    let now = [size.now, size.wide];
+    let now = (size.measure(), size.wide);
     if built.sized == now {
         return;
     }
     let Some(env) = all.get(&built.id) else {
         return;
     };
-    let [size, wide] = now;
+    let (table, wide) = now;
+    let size = table.size;
     // The seats, what is under the board, what is in the floor, and how the room is drawn.
     let (seats, under, laid, drawn) = match (&built.laid, &env.pedestal, &env.seating) {
         (Some(Furniture::Pedestal(stand)), Some(said), _) => (
-            stand.seats(said, size),
-            Some(stand.pedestal(said, size)),
-            (stand.inlay.as_ref()).and_then(|(piece, _)| stand.inlay(said, piece, size)),
-            stand.room(said, size),
+            stand.seats(said, table),
+            Some(stand.pedestal(said, table)),
+            (stand.inlay.as_ref()).and_then(|(piece, _)| stand.inlay(said, piece, table)),
+            stand.room(said, table),
         ),
         (Some(Furniture::Table(seats)), _, Some(seating)) => (
             seating.cushions(*seats, size, wide),

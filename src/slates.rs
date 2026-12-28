@@ -11,7 +11,9 @@
 //!   its own material), its title and words written on its face. The board lays them
 //!   (`board.rs`: a [`Slate`] for each slab, a [`Place`] for each place).
 //! - **Looked at by anybody**: a click on a slab shows it large over the darkened window
-//!   (`spread.rs`), turned to face the player; any click puts it back.
+//!   (`spread.rs`), turned to face the player; any click puts it back. **Not in a headset** ([`ByHand`]): there it
+//!   is a thing that is picked up with the grip, drawn larger by its edges and let go of (`slates/in_hand.rs`), and
+//!   a click on it does nothing but what its places do.
 //! - **A place that makes a choice**: where the view says what choices a place stands for
 //!   (a requirement taken as an action, the ability of the tablet lying in it: `Socket::choices`)
 //!   and the turn being played offers one of them next, the place is lit on the player's own
@@ -33,6 +35,8 @@
 //!
 //! [`offers`], [`choosable`] and [`within`] have no Bevy systems in it.
 
+pub mod in_hand;
+
 use bevy::picking::events::PointerClick;
 use bevy::prelude::*;
 
@@ -51,10 +55,12 @@ pub struct SlatesPlugin;
 
 impl Plugin for SlatesPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Asked>()
+        app.add_plugins(in_hand::InHandPlugin)
+            .init_resource::<Asked>()
             .init_resource::<Shown>()
             .init_resource::<Dismissed>()
             .init_resource::<Among>()
+            .init_resource::<ByHand>()
             .init_resource::<WatchStatus>()
             .add_message::<Clicked>()
             .add_message::<spread::Picked>()
@@ -87,10 +93,13 @@ pub const LOOKED: &str = "slate";
 /// The words of the button that takes the tablets away for this turn.
 const LOOK_FIRST: &str = "Look at the table first";
 
-/// A seat's slab on the table: whose. Its places are under it.
-#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+/// A seat's slab on the table: whose; and in its model's own metres what of its x and z it covers, read from its
+/// +z side, and how high its top is. Its places are under it.
+#[derive(Component, Debug, Clone, Copy, PartialEq)]
 pub struct Slate {
     pub seat: u32,
+    pub covers: Rect,
+    pub top: f32,
 }
 
 /// A place of a seat's slab, by its place in the view's list: what is written in it and what
@@ -137,6 +146,11 @@ pub struct Offer {
     pub choice: Gesture,
     pub tablet: Tablet,
 }
+
+/// Whether the player has hands to pick a slab up with (`slates/in_hand.rs`), so that a click on one does not
+/// show it over the window.
+#[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct ByHand(pub bool);
 
 /// The slab the player has asked to look at: whose.
 #[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -310,7 +324,7 @@ fn light(
 
 /// A click on a place of the player's own slab, on the table or on it looked at: its choice
 /// made, or several of them offered as tablets. A click on the table anywhere else on a slab
-/// looks at it.
+/// looks at it, but where it is taken in the hand for that.
 #[allow(clippy::too_many_arguments)]
 fn choose(
     mut clicked: MessageReader<Clicked>,
@@ -320,7 +334,7 @@ fn choose(
     appearances: Option<Res<Appearances>>,
     net: Option<Res<Net>>,
     mut watching: ResMut<WatchStatus>,
-    (mut asked, mut among): (ResMut<Asked>, ResMut<Among>),
+    (mut asked, mut among, by_hand): (ResMut<Asked>, ResMut<Among>, Res<ByHand>),
     mut cues: MessageWriter<Cue>,
 ) {
     // Where each click landed: the seat's slab, whether it was looked at, and the place.
@@ -374,7 +388,7 @@ fn choose(
             .unwrap_or_default();
         match (choices.as_slice(), &net) {
             ([], _) | (_, None) => {
-                if !looked {
+                if !looked && !by_hand.0 {
                     asked.0 = Some(seat);
                 }
             }
@@ -531,11 +545,12 @@ fn look(
     mut left: MessageReader<spread::Left>,
     watching: Res<WatchStatus>,
     appearances: Option<Res<Appearances>>,
-    mut asked: ResMut<Asked>,
+    (mut asked, by_hand): (ResMut<Asked>, Res<ByHand>),
     mut shown: ResMut<Shown>,
     mut open: ResMut<Open>,
 ) {
-    if left.read().any(|l| l.0 == LOOKED) || open.0.as_ref().is_some_and(|s| s.who != LOOKED) {
+    let taken = open.0.as_ref().is_some_and(|s| s.who != LOOKED);
+    if left.read().any(|l| l.0 == LOOKED) || taken || by_hand.0 {
         asked.set_if_neq(Asked(None));
     }
     let now = (|| {
@@ -575,8 +590,12 @@ fn look(
 }
 
 /// Says that a click on a slab does something: it looks at it.
-fn sense(under: Res<Under>, slates: Query<(), With<Slate>>, mut takes: ResMut<Takes>) {
-    if under.ui {
+fn sense(
+    (under, by_hand): (Res<Under>, Res<ByHand>),
+    slates: Query<(), With<Slate>>,
+    mut takes: ResMut<Takes>,
+) {
+    if under.ui || by_hand.0 {
         return;
     }
     if under.chain.iter().any(|e| slates.contains(*e)) {
@@ -1204,6 +1223,17 @@ mod tests {
             app.update();
             assert_eq!(app.world().resource::<Asked>().0, Some(seat));
         }
+        // A player with hands picks it up for that, and one looked at as they come is put back.
+        app.insert_resource(crate::vr_panels::InHeadset(true));
+        app.update();
+        assert_eq!(app.world().resource::<Asked>().0, None);
+        app.world_mut().write_message(Clicked {
+            seat: 1,
+            at: Some(Vec3::new(0.2, 0.0, 0.0)),
+        });
+        app.update();
+        assert_eq!(app.world().resource::<Asked>().0, None);
+        assert_eq!(*app.world().resource::<Shown>(), Shown::Nothing);
     }
 
     #[test]

@@ -708,7 +708,11 @@ A game's own rules and its players' words keep their terms.
   `ambience` (a loop of the place's sound, `src/ambience.rs`), its `music` (`src/music.rs`), and the
   materials its model's parts are named for. A place may have a pedestal and a seat to go with it
   (`Pedestal`), drawn in place of its table for a look with `[environment] pedestal`: the board
-  says how large its slab is and where the players sit (`BoardStand`, `Stand`); what of a seat is
+  says how large its slab is and where the players sit (`BoardStand`, `Stand`). **Where the seats of many players have
+  no room round it, how they are given some depends on who looks** (`Measure::to_life`, `TableSize::measure`): in the
+  window all of the place is drawn smaller (`Stand::larger`), in a headset the place and its seats are always as large
+  as life and the seats drawn up round the table's corners instead (`Stand::drawn_up`, `Round`), or the player is a
+  giant among them. What of a seat is
   alive (`[pedestal.alive]`) is `src/limbs.rs`'s. A look's own piece in the floor (`[pedestal.inlay]`) is built
   into it: the place draws a floor with an opening for it (`brings`) in place of its own, and stands so much
   higher about the table that the two are level (`raises`), so a seat may stand on either. **Until it is known what the board stands on,
@@ -1029,7 +1033,14 @@ A game's own rules and its players' words keep their terms.
   one next (`choosable`), the place of the player's own slab is lit (`Lamp`, `highlight::Lit`,
   on the table and on the slab looked at), and a click within it (`within` its outline; on the
   slab looked at, through `spread::ray`) makes that choice, or offers several as tablets
-  (`Among`); anywhere else on a slab it looks. **A tablet clicked sends the move once it is
+  (`Among`); anywhere else on a slab it looks. **In a headset a slab is picked up instead** (`ByHand`,
+  `src/slates/in_hand.rs`): all of it is a `grasp::Handhold`, the grip has it from beside it or from afar, it turns to
+  the player in the hand, the other hand draws it larger by its edges and corners (`Pull`, `sizes`), and let go of
+  anywhere it goes back to where it lies, as large as it was. Off the table its words are shown from a larger
+  picture, once that is written (`sharpen`, `Inscriptions::sharper`). It is moved only as it is drawn (`carry` in
+  `PostUpdate`, `put_back` in `First`), so whatever reads where a slab lies in `Update` reads that; a click there
+  makes a place's choice and shows nothing. `Hold`, `reads`, `corner`, `way`, `sizes` and `between` have no Bevy
+  systems in them. **A tablet clicked sends the move once it is
   whole** (`Turn::send_with`): at once where its choice is all of it, else once the player has
   made the rest (where, whom); and a place's choices are never taken for the player because
   they are all the turn offers (the turn's `keep`, `slates::choices`). **Tablets a choice offers**
@@ -2010,9 +2021,10 @@ A game's own rules and its players' words keep their terms.
   opens. A hand takes hold only near a figure then (`GraspHand::out`, `comes_near`; `full`
   where it has something else in it), while `Hands::out` is all of them out to move figures: the two are never
   at once. **What a hand takes hold of that is no figure is a `Handhold`** (`grasp/handhold.rs`: a corner of the
-  table or the slate, an edge of the slate), an entity with nothing drawn at it whose owner says whether it is
+  table or the slate, an edge of the slate, all of a seat's slab, `Kind::Flat`), an entity with nothing drawn at it whose owner says whether it is
   `there`, and asks each hand what its grip is on (`takes`, after `grasp::Gripped`): a hand very near one is
-  drawn onto it, and near an edge the grip alone takes that. A grip closed so, or closed by a hand that is `full`
+  drawn onto it, and near an edge the grip alone takes that. What is flat is a thing of its own, so it is had from afar
+  too, as a figure is, and comes to the hand (`GraspHand::carries`): its owner brings it. A grip closed so, or closed by a hand that is `full`
   (which lets go of what it has), is `uses_grip`: **whoever else goes by a grip lets that one be**, as the taps
   and the HUD's button do, and the map held with both (`has_use_for_grip`, known before it closes). One in the hand, to be moved or looked at, holds the moment `rig::HELD`. **What a hand has hold of is `InHand`'s to say, never `Graspable`'s**: the board takes that off every figure in the frame one is picked up to be moved. `palm`, `stretched`,
   `nearest`, `beside`, `large_near`, `grown`, `comes_near`, `looks_free`, `Hold`
@@ -2040,7 +2052,7 @@ A game's own rules and its players' words keep their terms.
   (a `grasp::Handhold`) that the player draws out or in, kept as `vr_table_size`. **The board is
   never scaled: the player's room is** (`XrTrackingRoot`'s scale, `vr::measure_room`), and the place with it
   (`environment::Stand::room`, `scene::move_out`: the seats keep their size to the player and stand further
-  out). So all that lies on a board goes on being measured in its own metres and knows nothing of it, and
+  out). In a headset the place is as large as life at every size and with any number of seats (`TableSize::to_life`). So all that lies on a board goes on being measured in its own metres and knows nothing of it, and
   **what is the player's own is measured by their room**: a length from their eyes or hand (how far off a
   panel opens, how large a hand is, how far a stick goes) is multiplied by that transform's scale
   (`HudHead`, `HandsAt`, a pointer's `GlobalTransform`), never a constant in the world. How large it may be

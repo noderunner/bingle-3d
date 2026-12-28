@@ -752,7 +752,11 @@ mod tests {
             .add(StandardMaterial::default());
         let lies = world
             .spawn((
-                Slate { seat: 1 },
+                Slate {
+                    seat: 1,
+                    covers: Rect::new(-0.04, -0.04, 0.04, 0.04),
+                    top: 0.0,
+                },
                 Mesh3d(slab.clone()),
                 MeshMaterial3d(stone),
             ))

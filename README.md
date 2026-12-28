@@ -528,6 +528,12 @@ While the game asks you for nothing on the board (another player's turn, or your
 action), you may pick up any figure to look at it: bring a hand to it, or pull it to you from afar. Close the
 grip, turn the figure about and look; open the grip anywhere, and it goes back where it stood.
 
+In a game that lays a slab with places cut in it beside each seat's emblem, pick a slab up to read it, yours or
+anybody's: bring a hand to it and close the grip, or point at it and pull it to you from afar. It turns to face you
+in your hand. Take any edge or corner of it with the other hand's grip and move that hand out or in to make it larger
+or smaller. Open the grip that holds it, anywhere, and it goes back where it lay, as large as it was. A place on
+your own that is lit is still clicked with the trigger, on the table or in your hand.
+
 Point at a pile of your own tokens that lie face down and pull the trigger to see what they are worth: they fly
 to you, turning over as they come, and what they come to together stands over them. Any click sends them back.
 They stand where what a button does is told, near you or across the board.

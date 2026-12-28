@@ -7312,7 +7312,11 @@ fn lay_slate(
     let slate = commands
         .spawn((
             Name::new(format!("Slate of seat {}", beside.seat)),
-            Slate { seat: beside.seat },
+            Slate {
+                seat: beside.seat,
+                covers: Rect::from_corners(kind.low.xz() / kind.size, kind.high.xz() / kind.size),
+                top: kind.high.y / kind.size,
+            },
             Mesh3d(kind.mesh.clone()),
             MeshMaterial3d(kit.wears(kind, "")),
             Transform::from_translation(at - Vec3::Y * kind.foot * beside.by)
@@ -7568,7 +7572,7 @@ const WORDS_LIFT: f32 = 0.0002;
 /// 2160 pixels tall shows a tablet's face about 500 across, and the words are shown from a
 /// picture larger than they are seen (`inscriptions::WordsMaterial`).
 const WORDS_ON_TABLE: u32 = 384;
-const WORDS_LOOKED_AT: u32 = 1280;
+pub const WORDS_LOOKED_AT: u32 = 1280;
 
 impl Writing<'_> {
     /// Words lying flat on what `parent` is, at height `y` of its model, in the room `room`

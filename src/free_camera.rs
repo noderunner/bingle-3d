@@ -29,6 +29,7 @@ use crate::environment::{BoardStand, Chosen, DrawnAt, Environments, Roam};
 use crate::escape_menu::{self, EscapeMenu};
 use crate::fonts::UiFonts;
 use crate::front::Front;
+use crate::table_size::TableSize;
 
 pub struct FreeCameraPlugin;
 
@@ -213,7 +214,7 @@ fn fly(
     steer: Res<Steer>,
     (focus, menu): (Option<Res<InputFocus>>, Option<Res<EscapeMenu>>),
     (places, chosen): (Option<Res<Environments>>, Option<Res<Chosen>>),
-    stand: Option<Res<BoardStand>>,
+    (stand, size): (Option<Res<BoardStand>>, Option<Res<TableSize>>),
     mut free: ResMut<FreeCamera>,
     mut cameras: Query<(&OrbitCamera, &mut Transform)>,
 ) {
@@ -282,11 +283,12 @@ fn fly(
             .and_then(|(places, chosen)| Some((places.chosen(chosen)?, stand.as_deref())));
         let roam = place.map_or_else(Roam::default, |(place, stand)| {
             // A place drawn smaller about a large board ends the sooner.
+            let table = size.as_ref().map_or_else(default, |s| s.measure());
             let room = place
                 .pedestal
                 .as_ref()
                 .zip(stand.and_then(|s| s.0.as_ref()))
-                .map_or_else(DrawnAt::default, |(said, stand)| stand.room(said, 1.0));
+                .map_or_else(DrawnAt::default, |(said, stand)| stand.room(said, table));
             place.camera.roam.drawn(room)
         });
         flight.step(look, go, slowed(flight.at) * pace, dt, roam);

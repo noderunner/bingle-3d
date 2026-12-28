@@ -2644,7 +2644,8 @@ view's lists and the pieces.
   (768). A picture of words has no smaller levels, so on the table, far off, it shimmers a
   little; there it is too small to read anyway.
 - **Looked at by anybody**: a click on a slab shows it large over the darkened window (the
-  spread's), standing to face the player; any click puts it back. Public, at any time. A
+  spread's), standing to face the player; any click puts it back. Public, at any time. In a headset it is
+  picked up instead (*VR*, step 14). A
   spread's stage says how much wider than deep each thing's share is (`Stage::wide`), so a
   slab fills the window's width rather than a square.
 - **Tablets to choose among**: where the view lists the tablets a choice offers
@@ -4650,6 +4651,19 @@ Steps:
    inside to push it out from), and is pointed at by where the ray meets it, never by the angle, since the cards of a
    fan are as near a ray as each other. It is played by being put down well away from the fan, over the cloth: any
    place there will do, and the one where it will lie glows.
+14. **A seat's slab picked up to be read** (2026-12-27, asked for by the maintainer; not yet tried in a headset).
+   A click on a slab beside an emblem hung a flat picture of it before the player, the window's own view of it, with
+   the table dimmed behind. Now a click there does nothing but what the slab's places do, and the grip takes the
+   thing itself, anybody's, in either hand (`slates/in_hand.rs`): from beside it, or from afar with the pull that
+   brings a figure over.
+   **It turns to the player as it comes**, held by its lower corner: a slab lies flat, small, and most of them the
+   other way round, so held as it was taken the hand would lie over its words and the player would have to turn
+   their wrist about. **The other hand draws it larger by any edge or corner**, out of the hand that has it, up to
+   55 centimetres. Its words are then shown from the large picture that the view over the window has, once that is
+   written, since the small one it lies there with looked soft so near. The size is not kept, as the menu slate's is:
+   let go of anywhere, it goes back to where it lies and is as large as it was.
+   **The grip is held, not pressed once**, unlike the menu slate's: that one is carried for a whole game, and this
+   is looked at for a moment and dropped.
 
 Open: the headset sets the room's floor aside (the head is put at a sitter's eye point, so any
 chair does); whether the floor should count where the player really kneels. CI does not build
@@ -5188,6 +5202,13 @@ Proposed 2026-12-20, for the maintainer to settle (issue #132, and a build after
     **A game's piece in the floor is built into it**, so that a seat may stand on it or beside it: it had
     lain on the floor as a step, whose edge the seats would have been drawn through. The room is raised to
     it and not the piece let down, since the seats and the pedestal stand at the height the table is at.
+    **In a headset the room is as large as life, however many sit at the table** (2026-12-27, asked for by the
+    maintainer; not yet tried in one). Seats that would have stood through each other round a board had been
+    given room by drawing all of the place smaller, seats and sitters with it: by half with seven or eight
+    players. In the window nobody can tell, and it is still so there. In a headset the player keeps their own size,
+    and sat among figures of half of it as a giant. There the seats now keep theirs, and are drawn up round the
+    table's corners along a rounded line until none touches the next, and only as far out as that needs: seven stand
+    as near the table as two do, and eight 6 centimetres further off.
 47. **A headset starts in a plain room, and goes to the table once that can be seen whole** (`front_room.rs`,
     `browser/large.rs`, 2026-12-26). The window had had no place behind its menus since 2026-12-21
     (`front.rs`), but a headset still built one: black until about five seconds after the start in the

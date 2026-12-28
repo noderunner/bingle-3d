@@ -484,6 +484,25 @@ impl DrawnAt {
     }
 }
 
+/// How large a table on a pedestal is, for what stands round it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Measure {
+    /// How many times as large as it is made the table is.
+    pub size: f32,
+    /// Whether the room, its seats and who sits in them are to be as large as life to whoever is at the table:
+    /// a player in a headset is among them, and sees how large they are against themself.
+    pub to_life: bool,
+}
+
+impl Default for Measure {
+    fn default() -> Self {
+        Measure {
+            size: 1.0,
+            to_life: false,
+        }
+    }
+}
+
 /// What the board being shown stands on, for a look that asks for a pedestal: the box of its
 /// slab on the table (x, z), and where each seat's side of it is, in the order they sit
 /// (`Side`); and what the look puts in the room (`EnvironmentLook`). None for any other game,
@@ -540,27 +559,20 @@ pub const MOST_SIZE: f32 = 2.5;
 impl Stand {
     /// How many times larger against the room this board and its pedestal are than they are
     /// made: 1, or as much as it takes for its seats to stand round it clear of each other. The
-    /// board is what everything on the table is measured by, so it is the room, with the seats
-    /// in it, that is drawn so much smaller, about the middle of the table's top.
+    /// board is what everything on the table is measured by, so in a window it is the room, with the
+    /// seats in it, that is drawn so much smaller, about the middle of the table's top. Not in a headset,
+    /// where the player would be a giant in it: there the seats are drawn up closer ([`Stand::drawn_up`]).
     pub fn larger(&self, said: &Pedestal) -> f32 {
-        let apart = |by: f32| {
-            let boxes: Vec<[Vec2; 4]> = self.sides.iter().map(|s| s.floor(said, by)).collect();
-            boxes
-                .iter()
-                .enumerate()
-                .all(|(i, a)| boxes[..i].iter().all(|b| clear(a, b)))
-        };
         let steps = ((MOST_LARGER - 1.0) / LARGER_BY).round() as u32;
         (0..=steps)
             .map(|i| 1.0 + i as f32 * LARGER_BY)
-            .find(|by| apart(*by))
+            .find(|by| apart(said, &self.beside(said, *by)))
             .unwrap_or(MOST_LARGER)
     }
 
-    /// How many times larger than that the table may be made in this place, for its seats, which keep their
+    /// How many times larger than it is made the table may be in this place, for its seats, which keep their
     /// size and move out with its edge, to stand clear of what else is there: 1 for one with no more room.
     pub fn largest(&self, said: &Pedestal) -> f32 {
-        let own = self.larger(said);
         let [x, z, x1, z1] = said.within;
         let floor = Rect::new(x, z, x1, z1);
         let round = said.round.iter().map(|[x, z, x1, z1]| {
@@ -568,8 +580,8 @@ impl Stand {
         });
         let round: Vec<[Vec2; 4]> = round.collect();
         let fits = |size: f32| {
-            let mut feet = self.sides.iter().map(|s| s.floor(said, own * size));
-            feet.all(|foot| {
+            self.drawn_up(said, size).iter().all(|place| {
+                let foot = place.floor(said);
                 foot.iter().all(|corner| floor.contains(*corner))
                     && round.iter().all(|thing| clear(&foot, thing))
             })
@@ -577,47 +589,99 @@ impl Stand {
         sizes().take_while(|size| fits(*size)).last().unwrap_or(1.0)
     }
 
-    /// How the room is drawn about this board, its table `size` times as large as it is made.
-    pub fn room(&self, said: &Pedestal, size: f32) -> DrawnAt {
+    /// Where the seats stand beside a board drawn `by` times larger against the room: each straight before its
+    /// player's side of it.
+    fn beside(&self, said: &Pedestal, by: f32) -> Vec<Stands> {
+        let stands = |side: &Side| Stands {
+            at: side.at * by + way(side.turn) * said.beside,
+            turn: side.turn,
+        };
+        self.sides.iter().map(stands).collect()
+    }
+
+    /// Where the seats stand round a table `size` times as large as it is made, all as large as life: beside it,
+    /// and where they would be in each other's way there, as people draw up their chairs to a table that is
+    /// small for them. They are spread round its corners, each no further from its own side of it than it must
+    /// be, and once that is not enough they all sit further back.
+    fn drawn_up(&self, said: &Pedestal, size: f32) -> Vec<Stands> {
+        let beside = self.beside(said, size);
+        if apart(said, &beside) {
+            return beside;
+        }
+        let slab = Rect::from_corners(self.slab.min * size, self.slab.max * size);
+        let spread = |far: f32| {
+            let round = Round {
+                slab,
+                off: said.beside - said.footprint[1] + (far - 1.0).max(0.0),
+            };
+            round.seats(&self.sides, size, far.min(1.0), said.footprint[1])
+        };
+        let steps = (SPREADS / SPREAD_BY).round() as u32;
+        let Some(first) = (1..=steps)
+            .map(|i| i as f32 * SPREAD_BY)
+            .find(|far| apart(said, &spread(*far)))
+        else {
+            return spread(SPREADS);
+        };
+        // As little as is enough, or they would jump from step to step as the table is made larger.
+        let (mut less, mut enough) = (first - SPREAD_BY, first);
+        for _ in 0..8 {
+            let middle = (less + enough) / 2.0;
+            match apart(said, &spread(middle)) {
+                true => enough = middle,
+                false => less = middle,
+            }
+        }
+        spread(enough)
+    }
+
+    /// How the room is drawn about this board.
+    pub fn room(&self, said: &Pedestal, table: Measure) -> DrawnAt {
         let floor = said.inlay.as_ref().filter(|_| self.inlay.is_some());
         DrawnAt {
-            by: 1.0 / (self.larger(said) * size),
+            by: match table.to_life {
+                true => 1.0 / table.size,
+                false => 1.0 / (self.larger(said) * table.size),
+            },
             raised: floor.map_or(0.0, |f| f.raises),
         }
     }
 
-    /// Where the pedestal stands, and how much larger than modelled: its top is the slab's box. A table
-    /// `size` times as large is wider, and no higher.
-    pub fn pedestal(&self, said: &Pedestal, size: f32) -> Transform {
+    /// Where the pedestal stands, and how much larger than modelled: its top is the slab's box. A larger
+    /// table is wider, and no higher.
+    pub fn pedestal(&self, said: &Pedestal, table: Measure) -> Transform {
         let (middle, wide) = (self.slab.center(), self.slab.size());
         Transform::from_xyz(middle.x, 0.0, middle.y).with_scale(Vec3::new(
             wide.x / said.size[0],
-            self.room(said, size).by,
+            self.room(said, table).by,
             wide.y / said.size[1],
         ))
     }
 
     /// Where a piece laid in the floor lies: under the board's middle, as wide as the place
     /// says, what rests on it level with the floor.
-    pub fn inlay(&self, said: &Pedestal, laid: &Laid, size: f32) -> Option<Transform> {
+    pub fn inlay(&self, said: &Pedestal, laid: &Laid, table: Measure) -> Option<Transform> {
         let inlay = said.inlay.as_ref()?;
         let (low, high) = crate::assets::model_bounds(&laid.shown.model)?;
-        let room = self.room(said, size).by;
+        let room = self.room(said, table).by;
         let by = inlay.reach / high.x.max(-low.x).max(1e-6) * room;
         let middle = self.slab.center();
         let y = inlay.floor * room - laid.rests * by;
         Some(Transform::from_xyz(middle.x, y, middle.y).with_scale(Vec3::splat(by)))
     }
 
-    /// Where each seat stands: beside the slab at its player's side, looking at the board.
-    pub fn seats(&self, said: &Pedestal, size: f32) -> Vec<Transform> {
-        let room = self.room(said, size).by;
-        self.sides
-            .iter()
-            .map(|side| {
-                let at = side.at + side.out() * said.beside * room;
-                Transform::from_xyz(at.x, said.floor * room, at.y)
-                    .with_rotation(Quat::from_rotation_y(side.turn))
+    /// Where each seat stands: beside the slab at its player's side, or as near that as the others leave room
+    /// for, looking at the board.
+    pub fn seats(&self, said: &Pedestal, table: Measure) -> Vec<Transform> {
+        let room = self.room(said, table).by;
+        let stands = match table.to_life {
+            true => self.drawn_up(said, table.size),
+            false => self.beside(said, 1.0 / room),
+        };
+        (stands.into_iter())
+            .map(|Stands { at, turn }| {
+                Transform::from_xyz(at.x * room, said.floor * room, at.y * room)
+                    .with_rotation(Quat::from_rotation_y(turn))
                     .with_scale(Vec3::splat(room))
             })
             .collect()
@@ -645,18 +709,29 @@ impl Stand {
     }
 }
 
-impl Side {
-    /// The way out from the board.
-    fn out(&self) -> Vec2 {
-        Vec2::new(self.turn.sin(), self.turn.cos())
-    }
+/// How far seats drawn up to a table go from beside it: 1 is spread evenly round it, and beyond that they are so
+/// many metres further back. How far at the most, and by what steps that is looked for.
+const SPREADS: f32 = 2.5;
+const SPREAD_BY: f32 = 0.05;
 
-    /// The corners of the floor its seat takes, round a board drawn `by` times larger against
-    /// the room, in the room's measure.
-    fn floor(&self, said: &Pedestal, by: f32) -> [Vec2; 4] {
+/// The way that is turned so far about the vertical (x, z).
+fn way(turn: f32) -> Vec2 {
+    Vec2::new(turn.sin(), turn.cos())
+}
+
+/// Where a seat stands on the floor, in the room's measure, and the turn of its back.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Stands {
+    at: Vec2,
+    turn: f32,
+}
+
+impl Stands {
+    /// The corners of the floor it takes.
+    fn floor(&self, said: &Pedestal) -> [Vec2; 4] {
         let [half, towards, away] = said.footprint;
-        let (out, across) = (self.out(), self.out().perp());
-        let at = self.at * by + out * said.beside;
+        let (at, out) = (self.at, way(self.turn));
+        let across = out.perp();
         let half = half + BETWEEN_SEATS / 2.0;
         [
             at + across * half - out * towards,
@@ -664,6 +739,109 @@ impl Side {
             at - across * half + out * away,
             at + across * half + out * away,
         ]
+    }
+}
+
+/// Whether seats standing there are clear of each other.
+fn apart(said: &Pedestal, seats: &[Stands]) -> bool {
+    let floor: Vec<[Vec2; 4]> = seats.iter().map(|s| s.floor(said)).collect();
+    (floor.iter().enumerate()).all(|(i, a)| floor[..i].iter().all(|b| clear(a, b)))
+}
+
+/// The line round a slab that is so far off it everywhere, and so goes round its corners: where the fronts of
+/// seats drawn up to it are. A place on it is how far along it is from the middle of the player's side, the way the
+/// turns go.
+struct Round {
+    slab: Rect,
+    off: f32,
+}
+
+impl Round {
+    /// Half the slab's side that looks out by so many quarter turns.
+    fn half(&self, quarter: usize) -> f32 {
+        let half = self.slab.half_size();
+        if quarter.is_multiple_of(2) {
+            half.x
+        } else {
+            half.y
+        }
+    }
+
+    /// How long a corner is.
+    fn corner(&self) -> f32 {
+        self.off * TAU / 4.0
+    }
+
+    fn long(&self) -> f32 {
+        4.0 * (self.half(0) + self.half(1) + self.corner())
+    }
+
+    /// Where the middle of that side is.
+    fn middle(&self, quarter: usize) -> f32 {
+        self.long() * (quarter / 2) as f32 / 2.0
+            + if quarter.is_multiple_of(2) {
+                0.0
+            } else {
+                self.long() / 4.0
+            }
+    }
+
+    /// The place before this side of a slab `size` times as large as it is made.
+    fn before(&self, side: &Side, size: f32) -> f32 {
+        let quarters = side.turn.rem_euclid(TAU) / (TAU / 4.0) + 1e-3;
+        let (quarter, turned) = (quarters as usize % 4, quarters.fract() - 1e-3);
+        let along = match turned.abs() < 2e-3 {
+            true => (side.at * size - self.slab.center()).dot(-way(side.turn).perp()),
+            false => self.half(quarter) + turned * self.corner(),
+        };
+        self.middle(quarter) + along
+    }
+
+    /// Where a place on it is, and its way out there.
+    fn at(&self, along: f32) -> Stands {
+        // From where the side of the player's begins.
+        let mut left = (along + self.half(0)).rem_euclid(self.long());
+        let mut quarter = 0;
+        while quarter < 3 && left >= 2.0 * self.half(quarter) + self.corner() {
+            left -= 2.0 * self.half(quarter) + self.corner();
+            quarter += 1;
+        }
+        let half = self.half(quarter);
+        let out = way(quarter as f32 * TAU / 4.0);
+        let on = left.min(2.0 * half) - half;
+        let turn = quarter as f32 * TAU / 4.0 + (left - 2.0 * half).max(0.0) / self.off;
+        let edge = self.slab.center() + out * self.half(quarter + 1) - out.perp() * on;
+        Stands {
+            at: edge + way(turn) * self.off,
+            turn,
+        }
+    }
+
+    /// Where the seats of a slab's `sides` stand, `share` of the way from before their own to as far from each other
+    /// along it as there is room for, their fronts on it and `towards` before them.
+    fn seats(&self, sides: &[Side], size: f32, share: f32, towards: f32) -> Vec<Stands> {
+        let mut before: Vec<(usize, f32)> = sides
+            .iter()
+            .map(|side| self.before(side, size).rem_euclid(self.long()))
+            .enumerate()
+            .collect();
+        before.sort_by(|a, b| a.1.total_cmp(&b.1));
+        let each = self.long() / sides.len() as f32;
+        let off = before
+            .iter()
+            .enumerate()
+            .map(|(i, (_, at))| at - i as f32 * each);
+        let first = off.sum::<f32>() / sides.len() as f32;
+        let mut seats: Vec<(usize, Stands)> = (before.iter().enumerate())
+            .map(|(i, (side, at))| {
+                let along = at + (first + i as f32 * each - at) * share;
+                let front = self.at(along);
+                let at = front.at + way(front.turn) * towards;
+                (*side, Stands { at, ..front })
+            })
+            .collect();
+        seats.sort_by_key(|(side, _)| *side);
+        seats.into_iter().map(|(_, stands)| stands).collect()
     }
 }
 
@@ -1399,13 +1577,13 @@ mod tests {
             ..default()
         };
         assert_eq!(stand.larger(&said), 1.0, "room for two");
-        let top = stand.pedestal(&said, 1.0);
+        let top = stand.pedestal(&said, default());
         let corner = Vec3::new(said.size[0] / 2.0, 0.0, said.size[1] / 2.0);
         assert!((top * corner).distance(Vec3::new(0.6, 0.0, 0.2)) < 1e-5);
         assert!((top * -corner).distance(Vec3::new(-0.6, 0.0, -0.4)) < 1e-5);
         assert_eq!(top.scale.y, 1.0);
 
-        let seats = stand.seats(&said, 1.0);
+        let seats = stand.seats(&said, default());
         let front = Vec3::new(0.1, said.floor, 0.2 + said.beside);
         assert!(seats[0].translation.distance(front) < 1e-5);
         let right = Vec3::new(0.6 + said.beside, said.floor, -0.1);
@@ -1458,7 +1636,7 @@ mod tests {
             "{by}"
         );
         // The seats, as they stand, clear of each other, and of the board as they were made.
-        let seats = stand.seats(&said, 1.0);
+        let seats = stand.seats(&said, default());
         for (i, a) in seats.iter().enumerate() {
             assert!((a.scale.x - 1.0 / by).abs() < 1e-5);
             assert!((a.translation.y - said.floor / by).abs() < 1e-5);
@@ -1468,11 +1646,65 @@ mod tests {
             }
         }
         // The pedestal's top is the board's still, and its foot on the floor, where the seats are.
-        let foot = stand.pedestal(&said, 1.0) * Vec3::new(0.0, said.floor, 0.0);
+        let foot = stand.pedestal(&said, default()) * Vec3::new(0.0, said.floor, 0.0);
         assert!((foot.y - seats[0].translation.y).abs() < 1e-5);
         // An eye behind a seat so much smaller is behind it still.
         let eye = seats[1].translation + Vec3::new(0.0, 0.7, 0.9) / by;
         assert!(stand.in_the_way(&said, &seats[1], false, eye));
+    }
+
+    /// However many sit round it, to a player in a headset each of them is as large as life, and the room too.
+    #[test]
+    fn a_player_in_a_headset_is_no_giant_among_many_seats() {
+        let all = Environments::built_in();
+        let said = all.get("sanctum").unwrap().pedestal.clone().unwrap();
+        let life = |size: f32| Measure {
+            size,
+            to_life: true,
+        };
+        for count in 1..=8 {
+            let stand = round_a_board(count);
+            let clear_of_all = |size: f32| apart(&said, &stand.drawn_up(&said, size));
+            for size in [1.0, 1.2, 1.7, 2.2] {
+                let seats = stand.seats(&said, life(size));
+                // The player's own room is drawn so much smaller, the larger the table.
+                assert!((stand.room(&said, life(size)).by * size - 1.0).abs() < 1e-5);
+                assert!(clear_of_all(size), "{count}: {size}");
+                for (seat, side) in seats.iter().zip(&stand.sides) {
+                    assert!((seat.scale.x * size - 1.0).abs() < 1e-5, "{count}: {size}");
+                    assert!((seat.translation.y * size - said.floor).abs() < 1e-5);
+                    // By the table's edge, not far from their own side of it, and looking over the board.
+                    let at = seat.translation.xz() * size;
+                    let edge = at.clamp(stand.slab.min * size, stand.slab.max * size);
+                    let off = at.distance(edge);
+                    assert!(
+                        (said.beside - 1e-4..0.8).contains(&off),
+                        "{count}: {size}: {off}"
+                    );
+                    let looks = (seat.rotation * Vec3::NEG_Z).xz();
+                    assert!(looks.distance((edge - at) / off) < 1e-3, "{count}: {size}");
+                    assert!(at.distance(side.at * size) < 1.1, "{count}: {size}: {at}");
+                }
+                let board = stand.pedestal(&said, life(size));
+                assert!((board.scale.x * said.size[0] - stand.slab.width()).abs() < 1e-5);
+            }
+            // As the table is made larger they move with it, and never jump.
+            let mut before = stand.drawn_up(&said, 1.0);
+            for step in 1..=300 {
+                let now = stand.drawn_up(&said, 1.0 + step as f32 / 200.0);
+                for (a, b) in before.iter().zip(&now) {
+                    assert!(a.at.distance(b.at) < 0.03, "{count}: {step}: {a:?} {b:?}");
+                }
+                before = now;
+            }
+        }
+        // With room for them all it is as in a window.
+        let two = round_a_board(2);
+        assert_eq!(two.seats(&said, life(1.0)), two.seats(&said, default()));
+        // And with too little room there, the window's seats are drawn smaller.
+        let eight = round_a_board(8);
+        assert!(eight.larger(&said) > 1.3);
+        assert!(eight.seats(&said, default())[0].scale.x < 0.8);
     }
 
     /// This many seats round a board about as large as the largest there are, as `board::stand_of` has them:
@@ -1506,14 +1738,14 @@ mod tests {
         let said = all.get("sanctum").unwrap().pedestal.clone().unwrap();
         for count in 1..=8 {
             let stand = round_a_board(count);
-            let (own, most) = (stand.larger(&said), stand.largest(&said));
+            let most = stand.largest(&said);
             assert!((1.3..=MOST_SIZE).contains(&most), "{count} seats: {most}");
             // At every size on the way there each seat is on the floor, clear of the others and of what
             // else stands there, and as large to the player, whose room is drawn so much smaller.
             for step in 0..=10 {
                 let size = 1.0 + (most - 1.0) * step as f32 / 10.0;
-                let feet: Vec<_> = (stand.sides.iter())
-                    .map(|s| s.floor(&said, own * size))
+                let feet: Vec<_> = (stand.drawn_up(&said, size).iter())
+                    .map(|s| s.floor(&said))
                     .collect();
                 for (i, foot) in feet.iter().enumerate() {
                     assert!(foot.iter().all(|p| p.abs().max_element() <= 4.1));
@@ -1524,9 +1756,13 @@ mod tests {
                         assert!(clear(foot, &thing), "{count}: {size}");
                     }
                 }
-                for seat in stand.seats(&said, size) {
-                    assert!((seat.scale.x * size * own - 1.0).abs() < 1e-5);
-                    let floor = seat.translation.y * size * own;
+                let table = Measure {
+                    size,
+                    to_life: true,
+                };
+                for seat in stand.seats(&said, table) {
+                    assert!((seat.scale.x * size - 1.0).abs() < 1e-5);
+                    let floor = seat.translation.y * size;
                     assert!((floor - said.floor).abs() < 1e-5, "on the floor still");
                 }
             }
@@ -1574,7 +1810,11 @@ mod tests {
         let (floor, opened) = (made("Floor"), made("Floor round"));
         assert!(!floor.is_empty() && !opened.is_empty());
         let high = |at: &Vec3, stand: &Stand| {
-            let room = stand.room(said, 1.4);
+            let table = Measure {
+                size: 1.4,
+                to_life: true,
+            };
+            let room = stand.room(said, table);
             room.at(*at).y / room.by
         };
         let under = inlay.floor - high(&opened[0], &stand);
@@ -1595,7 +1835,7 @@ mod tests {
             sides: vec![side(Vec2::new(0.0, 0.3), 0.0)],
             ..default()
         };
-        let seat = stand.seats(&said, 1.0)[0];
+        let seat = stand.seats(&said, default())[0];
         // Beside the back, over the lap.
         let eye = seat.translation + Vec3::new(0.8, 1.0, -0.12);
         assert!(!stand.in_the_way(&said, &seat, false, eye));
