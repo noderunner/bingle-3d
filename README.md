@@ -78,7 +78,9 @@ played on a map, Ctrl with the wheel zooms the map itself within the board, abou
 pointer, and Ctrl with a middle-drag moves it; the camera stays where it is. Mist along the board's edge
 says that the map goes on there. A double-click on an area of
 a map brings the camera to it, and with Ctrl zooms the map into it instead; the same again goes back. An area
-that hangs over the board as a globe is turned by dragging it, and clicked as any other. C (or
+that hangs over the board as a globe is turned by dragging it, and clicked as any other. In a battle where you
+say which of your units takes each hit, click the unit, or drag the glowing die onto it (in a headset, pick the die up
+and put it down there). C (or
 *Coordinates* in the escape menu's *Game Options*) shows the board's coordinates, engraved along
 its edges. F5 connects again. G flies a free camera anywhere about the place (W, A, S, D, Q and E
 move it, Shift faster, right-drag looks), and G or Esc goes back to the table. Every key and
@@ -509,8 +511,8 @@ game played on a board, and with what lies beside the board too: take a stone fr
 piece from your supply, a tile from the stock. A stack comes whole, by its top piece. Where a game has you place a
 piece with no bowl or supply to take it from, that piece waits for you beside the board. A piece that a click
 would take off the board (a ring you may remove) you pick up, and put down anywhere away from where it stood. In
-a game with a panel of actions a tablet past the far edge of the board says what you moved, from where to where,
-and what your moves have cost so far. `--vr-hand` makes the mouse such a hand in the window.
+a game with a panel of actions an arc over the board shows where each figure you put down came from, until you
+send the move. `--vr-hand` makes the mouse such a hand in the window.
 
 Cards are held the same way. Of your own hand of cards, those you may play now can be taken: bring a hand to
 one (it has a blue rim) or pull it to you from afar, and open the grip over the table to play it. Where it will lie

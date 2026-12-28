@@ -105,7 +105,6 @@ mod model_view;
 mod moment;
 mod moonlit;
 mod move_tiles;
-mod moved_slate;
 mod moves;
 mod music;
 mod net;

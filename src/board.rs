@@ -6948,20 +6948,24 @@ fn lay_track(
     wood: &Handle<StandardMaterial>,
 ) -> Vec<Vec<Vec2>> {
     use crate::track::{LIT, Lit, Number, Row, Space, Track};
+    let round = tools.look.and_then(|l| l.board.round).unwrap_or(0.0);
     let Some(row) = crate::track::row(
         &kit.edge,
         margin,
         taken,
-        numbers.len() + 1,
-        said.size * kit.scale,
-        said.gap * kit.scale,
+        (
+            numbers.len() + 1,
+            said.size * kit.scale,
+            said.gap * kit.scale,
+        ),
         said.corner,
+        said.zigzag.then_some(round.max(RIM_RADIUS)),
     ) else {
         return Vec::new();
     };
     // Each space's lip rounded as the slab's edges are, no more than its size and the stone
     // between two allow.
-    let lip = crate::track::lip(&row, tools.look.and_then(|l| l.board.round).unwrap_or(0.0));
+    let lip = crate::track::lip(&row, round);
     let Row { centres, size } = row;
     let floor = BOARD_HEIGHT - track_sunk(said, kit);
     let srgb = |[r, g, b]: [f32; 3]| Color::srgb(r, g, b);
@@ -8290,7 +8294,7 @@ fn line_aim(
 /// it is then one on its position).
 /// And what it glows in (`picks::Pick::glow`).
 #[derive(Component, Debug, Clone, PartialEq, Eq)]
-struct Picked(Option<Vec<Gesture>>, Glow);
+pub struct Picked(pub Option<Vec<Gesture>>, pub Glow);
 
 /// What a click on each piece a click chooses by makes, by its position and its place there
 /// (`picks::by_piece`), and what it glows in (`picks::glow_of`): for a piece beside a badge, and
@@ -8569,12 +8573,14 @@ type OfferedBeside = (
     Option<&'static Graspable>,
 );
 
-/// Something offered to the hands that is no longer anything they may be offered: cards are `card_table.rs`'s to say.
+/// Something offered to the hands that is no longer anything they may be offered: cards are `card_table.rs`'s to
+/// say, and a battle's dice `battle/assign.rs`'s.
 type NoLongerAnything = (
     With<Graspable>,
     Without<Source>,
     Without<PieceAt>,
     Without<crate::card_table::CardAt>,
+    Without<crate::battle::assign::Rolled>,
 );
 
 /// Marks what lies beside the board that the hands may take something from (`drag::Source`): a bowl, a piece of
@@ -13092,14 +13098,15 @@ mod tests {
             (facings(&info, Seating::first(4))["black"] - TAU / 4.0).abs() < 1e-6,
             "four"
         );
-        // The third in front: it looks from the player's side, and the first from the place
-        // after the fourth's.
-        let third = facings(&info, Seating { front: 2, seats: 4 });
+        // The third in front: it looks from the player's side, the next in the order of play from its left
+        // hand, and the one before from its right.
+        let third = facings(&info, Seating::round(2, 4));
         assert!(third["red"].abs() < 1e-6, "in front");
         assert!(
-            (third["blue"] - TAU / 4.0).abs() < 1e-6,
+            (third["blue"] - 3.0 * TAU / 4.0).abs() < 1e-6,
             "next in the order of play"
         );
+        assert!((third["black"] - TAU / 4.0).abs() < 1e-6, "the one before");
         assert!((third["white"] - TAU / 2.0).abs() < 1e-6, "across");
         info.seats.clear();
         assert!(facings(&info, Seating::first(0)).is_empty());
@@ -20194,10 +20201,10 @@ tint = [0.7, 0.6, 0.4]
         }
 
         /// The way a seat's pieces look across the board from its place at the table, the
-        /// seat at `front` in front (`facings`): `seat` and `front` its index and that one's
-        /// among `n`.
+        /// seat at `front` in front and the others clockwise from it (`facings`): `seat` and
+        /// `front` its index and that one's among `n`.
         fn across(seat: usize, front: usize, n: usize) -> Vec2 {
-            let turn = TAU * ((seat + n - front) % n) as f32 / n as f32;
+            let turn = TAU * ((front + n - seat) % n) as f32 / n as f32;
             Vec2::new(-turn.sin(), -turn.cos())
         }
 

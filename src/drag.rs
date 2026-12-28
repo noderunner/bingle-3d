@@ -52,7 +52,9 @@ use bevy::picking::hover::HoverMap;
 use bevy::picking::pointer::{PointerAction, PointerButton, PointerId, PointerInput};
 use bevy::prelude::*;
 
+use crate::appearance::Appearances;
 use crate::area_view::{DoubleClicked, Outlines};
+use crate::battle::assign::DiePress;
 use crate::card_table::CardLift;
 use crate::escape_menu::{self, EscapeMenu};
 use crate::grasp::Hands;
@@ -88,7 +90,11 @@ impl Plugin for DragPlugin {
 /// A press of the pointer's primary button on the board, while the button is down: the one
 /// place that knows whether a drag is under way.
 #[derive(Resource, Debug, Default, Clone, PartialEq)]
-pub struct Drag(pub Option<Press>, pub Option<CardPress>);
+pub struct Drag(
+    pub Option<Press>,
+    pub Option<CardPress>,
+    pub Option<DiePress>,
+);
 
 impl Drag {
     /// Whether what is dragged is held in a hand (`grasp.rs`).
@@ -100,7 +106,8 @@ impl Drag {
     pub fn grasped_by(&self) -> Option<PointerId> {
         let piece = self.0.as_ref().filter(|p| p.grasped).map(|p| p.pointer);
         let card = self.1.as_ref().filter(|p| p.grasped).map(|p| p.pointer);
-        piece.or(card)
+        let die = self.2.as_ref().filter(|p| p.grasped).map(|p| p.pointer);
+        piece.or(card).or(die)
     }
 
     /// The space whose piece is carried under the pointer, while one is: the board holds the
@@ -136,7 +143,7 @@ impl Drag {
 
     /// Whether the button is down after a press on the board, a drag or not yet.
     pub fn pressed(&self) -> bool {
-        self.0.is_some() || self.1.is_some()
+        self.0.is_some() || self.1.is_some() || self.2.is_some()
     }
 
     /// The press whose cards are carried under the pointer, while they are. Those held in a hand are where that
@@ -366,6 +373,18 @@ pub enum LetGo {
     Nothing,
 }
 
+/// Whether what stands at `at` keeps a piece carried there from standing there too, so that a click there may be
+/// something done to it (`Turn::carries_to`'s `occupied`). Never where the pieces at a position stand side by side
+/// (`[board] gather = "crowd"`: the areas of a map): one that goes there goes among them.
+pub fn occupied(watch: &WatchStatus, looks: Option<&Appearances>, at: &str) -> bool {
+    let Some(table) = &watch.table else {
+        return false;
+    };
+    let look = looks.and_then(|all| all.for_game(&table.info.id));
+    look.is_none_or(|look| look.board.crowd().is_none())
+        && (table.state.state.cells.get(at)).is_some_and(|stack| !stack.is_empty())
+}
+
 /// What letting go of `press` with the pointer `over` a space (or none) does, by the turn as
 /// it is now. `occupied` says whether a piece stands on a space (`Turn::carries_to`).
 pub fn let_go(
@@ -505,7 +524,7 @@ pub fn pick_up(
 }
 
 /// Whether `pointer` is still over `pressed` (or a part of it), by picking's hover map.
-fn still_over(
+pub(crate) fn still_over(
     map: Option<&HoverMap>,
     pointer: PointerId,
     pressed: Entity,
@@ -521,6 +540,10 @@ fn still_over(
 /// board: the press is let go of without a click, and the turn is as it was before it. Whether
 /// there was one (so it is not also a step back).
 pub fn cancel(drag: &mut ResMut<Drag>, watch: &mut ResMut<WatchStatus>) -> bool {
+    // A die changes nothing of the turn before it is put down.
+    if drag.2.take().is_some() {
+        return true;
+    }
     if let Some(press) = drag.1.take() {
         if press.carrying {
             restore(watch, press.before);
@@ -622,7 +645,7 @@ fn follow(
     mut watch: ResMut<WatchStatus>,
     (hover, parents): (Option<Res<HoverMap>>, Query<&ChildOf>),
     (time, maps, mut clicks): (Res<Time>, Query<(), With<Outlines>>, Local<Clicks>),
-    keys: Option<Res<ButtonInput<KeyCode>>>,
+    (keys, looks): (Option<Res<ButtonInput<KeyCode>>>, Option<Res<Appearances>>),
     (mut doubled, mut let_go_of): (MessageWriter<DoubleClicked>, MessageWriter<LetGoOf>),
 ) {
     let Some((pointer, grasped)) = drag.0.as_ref().map(|p| (p.pointer, p.grasped)) else {
@@ -684,13 +707,7 @@ fn follow(
         return;
     }
     let press = drag.0.take().expect("a press");
-    let occupied = |at: &str| {
-        watch
-            .table
-            .as_ref()
-            .and_then(|t| t.state.state.cells.get(at))
-            .is_some_and(|s| !s.is_empty())
-    };
+    let occupied = |at: &str| occupied(&watch, looks.as_deref(), at);
     let what = if press.beside.is_some() {
         let_go_beside(&press, watch.turn.as_ref(), over, aim.choice.is_some())
     } else {
@@ -743,8 +760,9 @@ fn follow(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::appearance::Appearance;
     use crate::net::Request;
-    use crate::net::api::{Gesture, LegalSelection, Selections};
+    use crate::net::api::{Gesture, LegalSelection, PieceOnBoard, Selections};
     use crate::play::Stage;
     use bevy::camera::NormalizedRenderTarget;
     use bevy::picking::backend::HitData;
@@ -1415,6 +1433,50 @@ mod tests {
         assert_eq!(t.held_at(), Some("a1"));
         assert!(t.carries_to("a2", false));
         assert!(!t.carries_to("b2", true));
+    }
+
+    /// A unit driven off a1, to an empty area or to one with pieces in it, as a hand or the pointer holds it.
+    #[test]
+    fn where_pieces_stand_side_by_side_one_is_put_down_among_others() {
+        let falls_back = |to: &str| LegalSelection {
+            notation: format!("back-{to}"),
+            action: "back".into(),
+            from: Some("a1".into()),
+            to: Some(to.into()),
+            gestures: vec![piece("unit"), Gesture::pos(to)],
+            ..Default::default()
+        };
+        let mut turn = Turn::new(1);
+        turn.answered(answer(vec![falls_back("a2"), falls_back("a3")]));
+        turn.gesture(&Gesture::pos("a1"));
+        assert_eq!(turn.held_at(), Some("a1"));
+        let stands = PieceOnBoard {
+            piece: "unit".into(),
+            color: "blue".into(),
+        };
+        for (gather, to, goes) in [
+            ("crowd", "a2", true),
+            ("crowd", "a3", true),
+            ("stack", "a2", false),
+            ("stack", "a3", true),
+        ] {
+            let mut table = Table::new(turn.clone());
+            let look = format!("format = 8\ngames = [\"g\"]\n[board]\ngather = \"{gather}\"\n");
+            let look: Appearance = toml::from_str(&look).expect("a look");
+            table.app.insert_resource(Appearances(vec![look]));
+            let mut game = crate::table::tests::table(1);
+            game.state.state.cells = [("a2".to_string(), vec![stands.clone()])].into();
+            let world = table.app.world_mut();
+            world.resource_mut::<WatchStatus>().table = Some(game);
+            let press = Press::grasped(PointerId::Mouse, "a1".into(), Some(turn.clone()));
+            world.resource_mut::<Drag>().0 = Some(press);
+            table.over(Some(to));
+            (table.app.world_mut()).write_message(Opened(PointerId::Mouse));
+            table.app.update();
+            let made = table.turn().made_notations();
+            let wanted: &[String] = &[format!("back-{to}")];
+            assert_eq!(made, if goes { wanted } else { &[] }, "{gather}, {to}");
+        }
     }
 
     fn place(gestures: &[Gesture], to: &str) -> LegalSelection {

@@ -78,7 +78,7 @@ pub const GROUPS: &[Group] = &[
             ),
             line(
                 "Drag",
-                "Carry a piece to where it goes; turn a globe that hangs over the board",
+                "Carry a piece to where it goes, or a glowing die to the unit that takes it; turn a globe",
             ),
             keys(
                 "Enter",
@@ -218,8 +218,8 @@ pub const CONTROLLERS: Group = Group {
             "Turn it with the hand",
         ),
         line(
-            "Grip or trigger held, a hand on a figure that may move",
-            "Pick it up and carry it; let go where it is to stand",
+            "Grip or trigger held, a hand on a figure that may move, or on a glowing die",
+            "Pick it up and carry it; let go where it is to stand, or on the unit that takes the die",
         ),
         line(
             "Grip held, a hand on any figure while nothing is asked",

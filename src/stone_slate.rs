@@ -1,5 +1,5 @@
 //! A slate of stone in the air that is written on: how a headset tells the player something, as a
-//! thing of the table and not a pane of glass (`slab_tooltip.rs`, `moved_slate.rs`).
+//! thing of the table and not a pane of glass (`slab_tooltip.rs`, `wheel_slate.rs`).
 //!
 //! It is the slab the look lays beside the seats (`slates.rs`: its own model in its own material, as
 //! large as it is asked for), a dark tablet laid in it over its places (`models/slate_tablet.glb`, its
@@ -10,7 +10,8 @@
 //! face with nodes given its camera (`UiTargetCamera`). It stands about its own middle, its face towards
 //! +z and its top towards +y, as a panel of `world_panel.rs` does; [`facing`] turns it to somebody.
 //!
-//! [`Shape`], [`facing`], [`on_foot`], [`stretched`] and [`spans`] have no Bevy systems in them.
+//! [`Shape`], [`facing`], [`on_foot`], [`stands_so`], [`stands_at`], [`stretched`] and [`spans`] have no Bevy
+//! systems in them.
 
 use bevy::mesh::VertexAttributeValues;
 use bevy::prelude::*;
@@ -316,6 +317,33 @@ pub fn leaning(foot: Vec3, tall: f32, eyes: Vec3) -> Transform {
         at.translation = foot + at.rotation * Vec3::Y * tall / 2.0;
     }
     at
+}
+
+/// How far past the board's far edge the foot is of what stands across it, and how far over the slab, in metres.
+const BEYOND: f32 = 0.04;
+const OVER: f32 = 0.05;
+
+/// Where a slate of this shape, drawn `large` times its size, stands past the far edge of a board of this
+/// outline (x, z), leaning back to face `eyes`: it hides nothing of the board from them, and is out of the
+/// hands' way. Nowhere with no board.
+pub fn stands_so(shape: Shape, large: f32, outline: &[Vec2], eyes: Vec3) -> Option<Transform> {
+    Some(stands_at(shape.whole() * large, outline, eyes)?.with_scale(Vec3::splat(large)))
+}
+
+/// The same for anything of this size, in metres.
+pub fn stands_at(size: Vec2, outline: &[Vec2], eyes: Vec3) -> Option<Transform> {
+    let far = outline.iter().map(|p| p.y).reduce(f32::min)?;
+    let (left, right) = outline
+        .iter()
+        .fold((f32::MAX, f32::MIN), |(l, r), p| (l.min(p.x), r.max(p.x)));
+    let foot = Vec3::new((left + right) / 2.0, OVER, far - BEYOND);
+    let mut at = leaning(foot, size.y, eyes);
+    // Turned to somebody at a side, its nearer end would be over the board: it stands further off for them.
+    let half = size / 2.0;
+    let near = [-half.x, half.x].map(|x| (at.rotation * Vec3::new(x, -half.y, 0.0)).z);
+    let over = at.translation.z + near[0].max(near[1]) - foot.z;
+    at.translation.z -= over.max(0.0);
+    Some(at)
 }
 
 /// How fast a slate turns after the eyes (a share of the way a second).
@@ -777,5 +805,37 @@ mod tests {
             Some(&Visibility::Hidden)
         );
         assert!(!world.get::<Camera>(made.hung.camera).unwrap().is_active);
+    }
+
+    #[test]
+    fn what_stands_past_the_far_edge_hides_nothing_of_the_board() {
+        let shape = Shape {
+            pixels: UVec2::new(960, 430),
+            metres: 0.00082,
+            scale: 1.5,
+            grain: 4.0,
+        };
+        let board = [(-0.5, -0.3), (0.5, -0.3), (0.5, 0.3), (-0.5, 0.3)].map(Vec2::from);
+        assert_eq!(stands_so(shape, 1.0, &[], Vec3::Y), None);
+        // Sat at the table, leaning over it, standing, and off to a side.
+        for eyes in [
+            Vec3::new(0.0, 0.45, 0.75),
+            Vec3::new(0.0, 0.6, 0.35),
+            Vec3::new(0.0, 0.95, 0.7),
+            Vec3::new(0.6, 0.5, 0.6),
+        ] {
+            let at = stands_so(shape, 1.0, &board, eyes).unwrap();
+            let half = shape.whole() / 2.0;
+            for (x, y) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+                let corner = at.transform_point((Vec2::new(x, y) * half).extend(0.0));
+                // Over the table where it is past the edge: a line from the eyes to it comes down on nothing
+                // nearer.
+                assert!(corner.z < -0.3, "{corner} from {eyes}");
+                assert!(corner.y > 0.03, "{corner} from {eyes}");
+            }
+            // Its face is towards them.
+            let to = (eyes - at.translation).normalize();
+            assert!((at.rotation * Vec3::Z).dot(to) > 0.95);
+        }
     }
 }

@@ -10,7 +10,9 @@
 //! margin, in the longest stretch the seats' emblems and what lies beside them leave free
 //! (each seat's group, `emblems::places`), the far side first where two are as long; or, where
 //! the look says `corner`, round the corner with the most room, or the one at the player's right
-//! hand (`round_corner`); the board cuts
+//! hand (`round_corner`). With the look's `zigzag` the spaces are staggered in two lanes, one either
+//! side of the margin's middle ([`lanes`]), as close to one another as ever, so that the row is much
+//! shorter. The board cuts
 //! the spaces and lays the numbers (`board.rs`), and `mark` here puts the marker where the view
 //! says.
 
@@ -92,6 +94,19 @@ pub fn lip(row: &Row, round: f32) -> f32 {
 
 /// The most of the margin's width a space may take.
 const ACROSS_MARGIN: f32 = 0.8;
+/// How far a zigzag's lanes keep, with their spaces' lips, from where the slab's edges begin to round.
+const FROM_EDGE: f32 = 0.0005;
+
+/// How far either side of the margin's middle a zigzag's two lanes are, for spaces `size` across and `gap`
+/// apart in a margin `margin` wide whose edges are rounded `round`: as far as three spaces are all `gap` from
+/// one another, which is as short as a row of them gets, or as the flat of the margin has room for. None with
+/// no room: the spaces lie in one lane.
+pub fn lanes(margin: f32, round: f32, size: f32, gap: f32) -> f32 {
+    let lip = round.min(size * LIP_OF_SPACE).min(gap * LIP_OF_GAP);
+    let room = margin - 2.0 * (round + lip + FROM_EDGE) - size;
+    room.min((size + gap) * 0.75f32.sqrt()).max(0.0) / 2.0
+}
+
 /// How far apart two stretches' lengths may be and still count as as long as each other.
 const AS_LONG: f32 = 0.002;
 /// How near a length or a distance may come to another and still count as reaching it.
@@ -110,14 +125,16 @@ const NEAR: f32 = 1e-5;
 /// With `corner`, the row turns one of the outline's corners instead ([`round_corner`]: the
 /// freest, or the one at the player's right hand), where one is free; along a side as above
 /// where none is.
+///
+/// With `zigzag`, how much the margin's edges are rounded, the spaces lie in two lanes by turns ([`lanes`]),
+/// each `gap` from every other at least.
 pub fn row(
     playing: &[Vec2],
     margin: f32,
     taken: &[(Vec2, Vec2)],
-    count: usize,
-    size: f32,
-    gap: f32,
+    (count, size, gap): (usize, f32, f32),
     corner: CornerLook,
+    zigzag: Option<f32>,
 ) -> Option<Row> {
     let positive = |x: f32| x.is_finite() && x > 0.0;
     if count == 0 || playing.len() < 3 || !positive(size) || !positive(margin) {
@@ -127,13 +144,14 @@ pub fn row(
     // The margin's width bounds a space, and so the row, the gaps shrinking with it.
     let narrow = (margin * ACROSS_MARGIN / size).min(1.0);
     let (size, gap) = (size * narrow, gap * narrow);
+    let off = zigzag.map_or(0.0, |round| lanes(margin, round, size, gap));
     let at = match corner {
         CornerLook::Turns(false) => None,
         CornerLook::Turns(true) => Some(None),
         CornerLook::At(at) => Some(Some(at)),
     };
     if let Some(at) = at
-        && let Some(row) = round_corner(playing, margin, taken, (count, size, gap), at)
+        && let Some(row) = round_corner(playing, margin, taken, (count, size, gap, off), at)
     {
         return Some(row);
     }
@@ -160,6 +178,10 @@ pub fn row(
     // runs towards them.
     if along.x < -1e-4 || (along.x.abs() <= 1e-4 && along.y < 0.0) {
         along = -along;
+    }
+    if off > 0.0 {
+        let (centres, size) = Bend::straight(middle, along, long).lay(count, size, gap, off)?;
+        return Some(Row { centres, size });
     }
     // The row as long as the stretch at most.
     let fit = (long / length(size, gap)).min(1.0);
@@ -279,6 +301,22 @@ impl Bend {
         })
     }
 
+    /// No corner, but a stretch of one side, `long` about `middle`.
+    fn straight(middle: Vec2, along: Vec2, long: f32) -> Self {
+        Self {
+            corner: middle,
+            came: middle,
+            came_along: along,
+            before: long / 2.0,
+            radius: 0.0,
+            from: Vec2::new(along.y, -along.x).to_angle(),
+            turn: 0.0,
+            goes: middle,
+            goes_along: along,
+            after: long / 2.0,
+        }
+    }
+
     fn arc(&self) -> f32 {
         self.radius * self.turn
     }
@@ -297,6 +335,87 @@ impl Bend {
         } else {
             self.goes + self.goes_along * (s - before - arc)
         }
+    }
+
+    /// The way out of the board from the point `s` along it.
+    fn out(&self, s: f32) -> Vec2 {
+        let turned = match s - self.before {
+            on if on <= 0.0 => 0.0,
+            on if on < self.arc() => on / self.radius,
+            _ => self.turn,
+        };
+        Vec2::from_angle(self.from + turned)
+    }
+
+    /// `count` places along it from `first` on, `off` either side of it by turns, the first one on the outside
+    /// where `outer`: each as near the last as it can be with all of them `d` apart. How far along each is, and
+    /// where.
+    fn staggered(
+        &self,
+        first: f32,
+        count: usize,
+        d: f32,
+        off: f32,
+        outer: bool,
+    ) -> Vec<(f32, Vec2)> {
+        let at = |s: f32, k: usize| {
+            let side = if k.is_multiple_of(2) == outer {
+                off
+            } else {
+                -off
+            };
+            self.point(s) + self.out(s) * side
+        };
+        let mut laid = vec![(first, at(first, 0))];
+        for k in 1..count {
+            let clear = |s: f32| {
+                let here = at(s, k);
+                let near = laid.iter().rev().take(6);
+                near.clone().all(|(_, p)| p.distance(here) >= d)
+            };
+            let fine = d / 64.0;
+            let from = laid[k - 1].0;
+            // It is clear of them all no more than twice as far on, wherever it bends.
+            let steps = (1..=256).map(|n| from + n as f32 * fine);
+            let mut hi = steps.clone().find(|s| clear(*s)).unwrap_or(from + 4.0 * d);
+            let mut lo = hi - fine;
+            for _ in 0..16 {
+                let mid = (lo + hi) / 2.0;
+                if clear(mid) { hi = mid } else { lo = mid }
+            }
+            laid.push((hi, at(hi, k)));
+        }
+        laid
+    }
+
+    /// Where a zigzag of `count` spaces lies along it, as [`Bend::lay`] has a row: the shorter of the one that
+    /// begins outside and the one that begins inside. None where neither is within it.
+    fn zigzag(&self, count: usize, size: f32, gap: f32, off: f32) -> Option<Vec<Vec2>> {
+        let middle = self.before + self.arc() / 2.0;
+        let (least, most) = (size / 2.0, self.length() - size / 2.0);
+        let laid = |outer: bool| {
+            let from = |first: f32| self.staggered(first, count, size + gap, off, outer);
+            let last = |row: &[(f32, Vec2)]| row.last().map_or(0.0, |l| l.0);
+            // How long it is depends on where it bends: it settles in a few turns.
+            let mut row = from(middle);
+            for _ in 0..12 {
+                let long = last(&row) - row[0].0;
+                let first = (middle - long / 2.0).min(most - long).max(least);
+                if (first - row[0].0).abs() < NEAR / 4.0 {
+                    break;
+                }
+                row = from(first);
+            }
+            let long = last(&row) - row[0].0;
+            let holds = row[0].0 >= least - NEAR && last(&row) <= most + NEAR;
+            holds.then_some((long, row))
+        };
+        let shorter = |a: (f32, Vec<_>), b: (f32, Vec<_>)| if b.0 < a.0 - NEAR { b } else { a };
+        let (_, row) = match (laid(true), laid(false)) {
+            (Some(a), Some(b)) => shorter(a, b),
+            (a, b) => a.or(b)?,
+        };
+        Some(row.into_iter().map(|(_, at)| at).collect())
     }
 
     /// Where along it the point `d` from the point at `s` is, going on (`way` 1) or back (-1):
@@ -399,8 +518,29 @@ impl Bend {
 
     /// Where a row of `count` spaces `size` across and `gap` apart lies along it: centred on
     /// the corner where it fits so, else pushed along to the end it overran; smaller where it
-    /// is longer than the whole. Their places along it, and how wide they are.
-    fn lay(&self, count: usize, size: f32, gap: f32) -> Option<(Vec<f32>, f32)> {
+    /// is longer than the whole. Where their middles are, and how wide they are. In two lanes, `off` either
+    /// side of it, where that is anything.
+    fn lay(&self, count: usize, size: f32, gap: f32, off: f32) -> Option<(Vec<Vec2>, f32)> {
+        if off > 0.0 {
+            let by = |k: f32| self.zigzag(count, size * k, gap * k, off * k);
+            if let Some(row) = by(1.0) {
+                return Some((row, size));
+            }
+            let (mut lo, mut hi, mut fits) = (0.0f32, 1.0f32, None);
+            for _ in 0..12 {
+                let mid = (lo + hi) / 2.0;
+                match by(mid) {
+                    Some(row) => (lo, fits) = (mid, Some((row, size * mid))),
+                    None => hi = mid,
+                }
+            }
+            return fits;
+        }
+        let (places, size) = self.lay_in_line(count, size, gap)?;
+        Some((places.iter().map(|s| self.point(*s)).collect(), size))
+    }
+
+    fn lay_in_line(&self, count: usize, size: f32, gap: f32) -> Option<(Vec<f32>, f32)> {
         let d = size + gap;
         let centred = self.centred(count, d);
         if self.holds(&centred, size) {
@@ -449,7 +589,7 @@ fn round_corner(
     playing: &[Vec2],
     margin: f32,
     taken: &[(Vec2, Vec2)],
-    (count, size, gap): (usize, f32, f32),
+    (count, size, gap, off): (usize, f32, f32, f32),
     at: Option<CornerAt>,
 ) -> Option<Row> {
     let n = playing.len();
@@ -464,10 +604,9 @@ fn round_corner(
         let Some(bend) = Bend::at(playing[i], came, goes, margin) else {
             continue;
         };
-        let Some((places, laid)) = bend.lay(count, size, gap) else {
+        let Some((mut centres, laid)) = bend.lay(count, size, gap, off) else {
             continue;
         };
-        let mut centres: Vec<Vec2> = places.iter().map(|s| bend.point(*s)).collect();
         // Clear of what lies in the margin by the corner, which neither side may have seen.
         let apart = laid / 2.0 + gap * laid / size;
         let clear = centres.iter().all(|c| {
@@ -602,7 +741,7 @@ mod tests {
 
     #[test]
     fn a_row_lies_in_the_longest_free_stretch_of_the_far_side_in_the_margins_middle() {
-        let row = row(&wide(), 0.12, &seats(), 9, 0.03, 0.006, NONE).unwrap();
+        let row = row(&wide(), 0.12, &seats(), (9, 0.03, 0.006), NONE, None).unwrap();
         assert_eq!(row.centres.len(), 9);
         assert_eq!(row.size, 0.03);
         // Along the far side, half way across its margin.
@@ -625,18 +764,18 @@ mod tests {
     #[test]
     fn a_row_shrinks_to_its_stretch_and_to_the_margin_and_needs_a_space() {
         // Eleven spaces do not fit in 0.384: all of it, each space smaller.
-        let long = row(&wide(), 0.12, &seats(), 11, 0.03, 0.006, NONE).unwrap();
+        let long = row(&wide(), 0.12, &seats(), (11, 0.03, 0.006), NONE, None).unwrap();
         let length = 11.0 * long.size + 10.0 * long.size * 0.2;
         assert!((length - 0.384).abs() < 1e-4, "{length}");
         assert!(long.size < 0.03);
         // A narrow margin: no wider than most of it.
-        let narrow = row(&wide(), 0.03, &[], 3, 0.03, 0.006, NONE).unwrap();
+        let narrow = row(&wide(), 0.03, &[], (3, 0.03, 0.006), NONE, None).unwrap();
         assert!((narrow.size - 0.024).abs() < 1e-6);
         // Nothing round the board: the far side's whole length, centred.
-        let free = row(&wide(), 0.12, &[], 3, 0.03, 0.006, NONE).unwrap();
+        let free = row(&wide(), 0.12, &[], (3, 0.03, 0.006), NONE, None).unwrap();
         assert!(free.centres[1].distance(Vec2::new(0.0, -0.285)) < 1e-5);
-        assert_eq!(row(&wide(), 0.12, &[], 0, 0.03, 0.006, NONE), None);
-        assert_eq!(row(&[], 0.12, &[], 3, 0.03, 0.006, NONE), None);
+        assert_eq!(row(&wide(), 0.12, &[], (0, 0.03, 0.006), NONE, None), None);
+        assert_eq!(row(&[], 0.12, &[], (3, 0.03, 0.006), NONE, None), None);
     }
 
     /// How far `c` lies outside the [`wide`] map: as far as the middle of its margin all round
@@ -682,7 +821,7 @@ mod tests {
     #[test]
     fn a_row_may_keep_to_the_corner_at_the_players_right_hand() {
         let right = CornerLook::At(CornerAt::Right);
-        let laid = row(&wide(), 0.12, &seats(), 9, 0.03, 0.006, right).unwrap();
+        let laid = row(&wide(), 0.12, &seats(), (9, 0.03, 0.006), right, None).unwrap();
         assert_eq!((laid.centres.len(), laid.size), (9, 0.03));
         goes_round(&laid, 0.12, &seats(), 0.006);
         let (side, near, round) = by_corner(&laid, 1.0, 1.0);
@@ -690,15 +829,15 @@ mod tests {
         // With less room than any other corner it is still that one, its spaces smaller.
         let mut tight = seats();
         tight.push((Vec2::new(0.51, 0.1), Vec2::new(0.51, 0.13)));
-        let freest = row(&wide(), 0.12, &tight, 9, 0.03, 0.006, FREEST).unwrap();
+        let freest = row(&wide(), 0.12, &tight, (9, 0.03, 0.006), FREEST, None).unwrap();
         assert_eq!(by_corner(&freest, 1.0, 1.0), (0, 0, 0));
-        let laid = row(&wide(), 0.12, &tight, 9, 0.03, 0.006, right).unwrap();
+        let laid = row(&wide(), 0.12, &tight, (9, 0.03, 0.006), right, None).unwrap();
         let (side, near, round) = by_corner(&laid, 1.0, 1.0);
         assert_eq!(side + near + round, 9, "{laid:?}");
         // Something in that corner itself: the row turns another.
         let at = Vec2::new(0.51, 0.285);
         tight.push((at, at - Vec2::new(0.03, 0.0)));
-        let laid = row(&wide(), 0.12, &tight, 9, 0.03, 0.006, right).unwrap();
+        let laid = row(&wide(), 0.12, &tight, (9, 0.03, 0.006), right, None).unwrap();
         assert_eq!(by_corner(&laid, 1.0, 1.0).2, 0, "{laid:?}");
     }
 
@@ -717,7 +856,7 @@ mod tests {
 
     #[test]
     fn a_row_may_turn_the_far_left_corner_where_all_have_as_much_room() {
-        let row = row(&wide(), 0.12, &seats(), 9, 0.03, 0.006, FREEST).unwrap();
+        let row = row(&wide(), 0.12, &seats(), (9, 0.03, 0.006), FREEST, None).unwrap();
         assert_eq!((row.centres.len(), row.size), (9, 0.03));
         goes_round(&row, 0.12, &seats(), 0.006);
         // Every corner has as much room by those seats: the far ones first, then the left.
@@ -739,7 +878,7 @@ mod tests {
                 (at, at - Vec2::new(x * 0.03, 0.0))
             })
             .to_vec();
-        let row = row(&wide(), 0.12, &taken, 9, 0.03, 0.006, FREEST).unwrap();
+        let row = row(&wide(), 0.12, &taken, (9, 0.03, 0.006), FREEST, None).unwrap();
         goes_round(&row, 0.12, &taken, 0.006);
         let (right, near, round) = by_corner(&row, 1.0, 1.0);
         assert_eq!(right + near + round, 9, "{row:?}");
@@ -752,8 +891,8 @@ mod tests {
         let mut all = taken.clone();
         let at = Vec2::new(0.51, 0.285);
         all.push((at, at - Vec2::new(0.03, 0.0)));
-        let along = super::row(&wide(), 0.12, &all, 9, 0.03, 0.006, FREEST).unwrap();
-        let without = super::row(&wide(), 0.12, &all, 9, 0.03, 0.006, NONE).unwrap();
+        let along = super::row(&wide(), 0.12, &all, (9, 0.03, 0.006), FREEST, None).unwrap();
+        let without = super::row(&wide(), 0.12, &all, (9, 0.03, 0.006), NONE, None).unwrap();
         assert_eq!(along, without);
     }
 
@@ -765,7 +904,7 @@ mod tests {
         taken[3] = (Vec2::new(-0.51, -0.169), Vec2::new(-0.51, 0.2));
         // And the right side nearly all taken, so that corner is still the freest.
         taken[1] = (Vec2::new(0.51, -0.2), Vec2::new(0.51, 0.2));
-        let row = row(&wide(), 0.12, &taken, 9, 0.03, 0.006, FREEST).unwrap();
+        let row = row(&wide(), 0.12, &taken, (9, 0.03, 0.006), FREEST, None).unwrap();
         goes_round(&row, 0.12, &taken, 0.006);
         assert_eq!(row.size, 0.03);
         let first = row.centres[0];
@@ -776,10 +915,158 @@ mod tests {
         assert!(left == 1 && round >= 1 && far >= 4, "{left} {far} {round}");
         // Thirty spaces do not fit round any corner: all of the freest, each smaller, still a
         // step apart.
-        let long = super::row(&wide(), 0.12, &seats(), 30, 0.03, 0.006, FREEST).unwrap();
+        let long = super::row(&wide(), 0.12, &seats(), (30, 0.03, 0.006), FREEST, None).unwrap();
         assert_eq!(long.centres.len(), 30);
         assert!(long.size < 0.03);
         goes_round(&long, 0.12, &seats(), 0.006 * long.size / 0.03);
+    }
+
+    /// How long a row is: as far as its two ends are from one another, or, of one round a corner, by the way
+    /// round its middles.
+    fn reach(row: &Row) -> f32 {
+        let far = |axis: fn(&Vec2) -> f32| {
+            let all = || row.centres.iter().map(axis);
+            all().fold(f32::MIN, f32::max) - all().fold(f32::MAX, f32::min)
+        };
+        far(|c| c.x) + far(|c| c.y)
+    }
+
+    /// No two spaces of a row nearer than a gap, and each of them near enough the one before.
+    fn packed(row: &Row, gap: f32) {
+        let step = row.size + gap;
+        for (k, c) in row.centres.iter().enumerate() {
+            for (j, other) in row.centres.iter().enumerate().skip(k + 1) {
+                let apart = c.distance(*other);
+                assert!(apart >= step - 1e-4, "{k} to {j}: {apart}");
+            }
+        }
+        let steps = row.centres.windows(2).map(|p| p[0].distance(p[1]));
+        assert!(steps.fold(0.0, f32::max) < step * 1.5, "{row:?}");
+    }
+
+    #[test]
+    fn a_zigzag_along_a_side_lies_in_two_lanes_and_is_shorter() {
+        let (margin, round) = (0.12, 0.009);
+        let straight = row(&wide(), margin, &seats(), (9, 0.03, 0.006), NONE, None).unwrap();
+        let zigzag = row(
+            &wide(),
+            margin,
+            &seats(),
+            (9, 0.03, 0.006),
+            NONE,
+            Some(round),
+        )
+        .unwrap();
+        assert_eq!((zigzag.centres.len(), zigzag.size), (9, 0.03));
+        packed(&zigzag, 0.006);
+        // Room for as short a row as there is: half a step on for each, by turns either side of the middle.
+        let off = lanes(margin, round, 0.03, 0.006);
+        assert!((off - 0.036 * 0.75f32.sqrt() / 2.0).abs() < 1e-6, "{off}");
+        for (k, c) in zigzag.centres.iter().enumerate() {
+            let side = if k % 2 == 0 { 1.0 } else { -1.0 };
+            let first = (zigzag.centres[0].y + 0.285).signum();
+            assert!((c.y + 0.285 - side * first * off).abs() < 1e-5, "{k}: {c}");
+        }
+        let (long, short) = (reach(&straight), 8.0 * 0.018 + 2.0 * off);
+        assert!((reach(&zigzag) - short).abs() < 1e-3, "{}", reach(&zigzag));
+        assert!(reach(&zigzag) < long * 0.65);
+        // From left to right all the same, in the middle of the same stretch.
+        assert!(zigzag.centres.windows(2).all(|p| p[0].x < p[1].x));
+        let middle = |r: &Row| (r.centres[0].x + r.centres[8].x) / 2.0;
+        assert!((middle(&zigzag) - middle(&straight)).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_zigzag_keeps_to_the_flat_of_the_margin() {
+        // A margin with little room beside a space: the lanes are nearer, the row longer, and each space with
+        // its lip is still clear of both rounded edges.
+        for (margin, round) in [(0.07, 0.009), (0.06, 0.009), (0.05, 0.004)] {
+            let (size, gap) = (0.02475, 0.0045);
+            let off = lanes(margin, round, size, gap);
+            assert!(off > 0.0);
+            let row = row(
+                &wide(),
+                margin,
+                &seats(),
+                (9, size, gap),
+                FREEST,
+                Some(round),
+            )
+            .unwrap();
+            packed(&row, gap);
+            let lip = lip(&row, round);
+            for c in &row.centres {
+                let out = off_the_map(*c);
+                assert!(out - size / 2.0 - lip >= round - 1e-4, "{margin}: {c}");
+                assert!(
+                    out + size / 2.0 + lip <= margin - round + 1e-4,
+                    "{margin}: {c}"
+                );
+            }
+        }
+        // None at all: one lane, as without.
+        assert_eq!(lanes(0.035, 0.009, 0.02475, 0.0045), 0.0);
+        let at = |zigzag| row(&wide(), 0.035, &[], (9, 0.02475, 0.0045), FREEST, zigzag);
+        assert_eq!(at(Some(0.009)), at(None));
+    }
+
+    #[test]
+    fn a_zigzag_round_a_corner_is_centred_on_it_and_clear_of_what_is_taken() {
+        let (margin, round) = (0.12, 0.009);
+        let straight = row(&wide(), margin, &seats(), (9, 0.03, 0.006), FREEST, None).unwrap();
+        let zigzag = row(
+            &wide(),
+            margin,
+            &seats(),
+            (9, 0.03, 0.006),
+            FREEST,
+            Some(round),
+        )
+        .unwrap();
+        assert_eq!((zigzag.centres.len(), zigzag.size), (9, 0.03));
+        packed(&zigzag, 0.006);
+        assert!(reach(&zigzag) < reach(&straight) * 0.8, "{zigzag:?}");
+        // By the same corner, the first at the left.
+        let (left, far, turning) = by_corner(&zigzag, -1.0, -1.0);
+        assert_eq!(left + far + turning, 9, "{zigzag:?}");
+        assert!(
+            left >= 1 && far >= 1 && turning >= 1,
+            "{left} {far} {turning}"
+        );
+        assert!(zigzag.centres[0].x < zigzag.centres[8].x);
+        for c in &zigzag.centres {
+            for (p, q) in seats() {
+                assert!(distance_to(*c, p, q) >= 0.015 + 0.006 - 1e-4);
+            }
+        }
+        // One side of the corner short: pushed along the other.
+        let mut taken = seats();
+        taken[3] = (Vec2::new(-0.51, -0.169), Vec2::new(-0.51, 0.2));
+        taken[1] = (Vec2::new(0.51, -0.2), Vec2::new(0.51, 0.2));
+        let pushed = row(
+            &wide(),
+            margin,
+            &taken,
+            (9, 0.03, 0.006),
+            FREEST,
+            Some(round),
+        )
+        .unwrap();
+        packed(&pushed, 0.006);
+        assert_eq!(pushed.size, 0.03);
+        // And one of far too many spaces: all of it, each smaller.
+        let long = row(
+            &wide(),
+            margin,
+            &seats(),
+            (60, 0.03, 0.006),
+            FREEST,
+            Some(round),
+        )
+        .unwrap();
+        assert_eq!(long.centres.len(), 60);
+        assert!(long.size < 0.03);
+        packed(&long, 0.006 * long.size / 0.03);
     }
 
     /// How much of the slab's top round `holes` its triangles cover, against what they should.
@@ -806,8 +1093,13 @@ mod tests {
             .map(|(p, n)| p - n * round)
             .collect();
         let (_, hollow) = slab::rounded_hollow(&map, 0.0, round, (0.03, 0.005), 5);
-        for (size, gap, corner) in [(0.02475, 0.0045, FREEST), (0.033, 0.006, NONE)] {
-            let row = row(&map, margin, &seats(), 9, size, gap, corner).unwrap();
+        for (size, gap, corner, zigzag) in [
+            (0.02475, 0.0045, FREEST, None),
+            (0.033, 0.006, NONE, None),
+            (0.02475, 0.0045, FREEST, Some(round)),
+            (0.02475, 0.0045, NONE, Some(round)),
+        ] {
+            let row = row(&map, margin, &seats(), (9, size, gap), corner, zigzag).unwrap();
             let lip = lip(&row, round);
             assert!(lip > 0.0 && lip <= 0.4 * gap + 1e-6, "{lip}");
             let mut holes: Vec<Vec<Vec2>> = row

@@ -72,7 +72,7 @@
 //!   one's ([`GraspHand::takes`]) and does nothing else. So is a grip closed with something in the hand already
 //!   ([`GraspHand::full`]): that is let go of. What comes of it is told where it is known.
 //!
-//! What was moved is told on a slate past the board's far edge (`moved_slate.rs`). `--vr-hand` has one hand in
+//! What a hand has moved has an arc from where it was to where it is (`arcs.rs`). `--vr-hand` has one hand in
 //! the window, for the mouse, to look at it there: it is where the mouse points, and the left button is its grip.
 //!
 //! `--vr-pull` has one before the window's camera, to have figures from afar with.
@@ -84,7 +84,6 @@ mod fingers;
 mod handhold;
 mod skeleton;
 mod strand;
-pub mod told;
 mod yank;
 
 use bevy::asset::io::embedded::EmbeddedAssetRegistry;
@@ -101,6 +100,7 @@ use bevy::transform::TransformSystems;
 use bevy::window::PrimaryWindow;
 
 use crate::appearance::Appearances;
+use crate::battle::assign::{DiePress, Falls};
 use crate::board::{BoardRoot, Footing, Heights, Laid, PieceAt};
 use crate::camera::{OrbitCamera, PointerOverUi, nearer};
 use crate::card_table::{self, CardLift};
@@ -301,6 +301,8 @@ pub enum Lifts {
     Beside { takes: Takes, itself: bool },
     /// A card, and in a patience those on it (`card_table::pick_up`).
     Card(CardLift),
+    /// A die of a battle, whose result is given to whom it is put down on (`battle/assign.rs`).
+    Die,
 }
 
 /// Something that may be picked up, as the board says: the space it stands on (none, beside the board), what taking
@@ -818,6 +820,11 @@ impl InHand {
             .filter(|_| self.flight.is_none())
             .map(|at| at.translation)
     }
+
+    /// The same, in the world.
+    pub fn is_in_world(&self) -> Option<Vec3> {
+        self.is_at().map(|_| self.world.translation)
+    }
 }
 
 /// How a hand was that took something from beside the board, and where that stood in the world, if it is the very
@@ -882,7 +889,6 @@ impl Plugin for GraspPlugin {
             app.add_plugins(RayPointerPlugin);
         }
         app.add_plugins((
-            crate::moved_slate::MovedSlatePlugin,
             MaterialPlugin::<HandMaterial>::default(),
             MaterialPlugin::<GroundMaterial>::default(),
         ))
@@ -1170,6 +1176,7 @@ fn grip(
                 }
                 drag.1 = Some(CardPress::grasped(*id, on, card, before));
             }
+            Some(Lifts::Die) => drag.2 = Some(DiePress::grasped(*id, on, &watch)),
         }
         if !graphics.as_ref().is_some_and(|g| g.still_pieces) {
             commands.entity(on).insert(rig::Holds(rig::HELD.into()));
@@ -1354,6 +1361,7 @@ type MarkedFigure = (
     &'static Transform,
     Has<Marked>,
     Option<&'static Graspable>,
+    Has<Falls>,
 );
 
 /// Puts a line round the figure a hand would take, beside it or from afar, and takes it off once it is another.
@@ -1363,9 +1371,13 @@ fn mark_out(
     all: Query<&GraspHand>,
     figures: Query<MarkedFigure, MayBeMarked>,
 ) {
-    for (entity, at, marked, figure) in &figures {
+    for (entity, at, marked, figure, falls) in &figures {
         // A card's is its own (`card_table.rs`): it has no solid to push a line out of.
         let is_card = figure.is_some_and(|f| matches!(f.lifts, Some(Lifts::Card(_))));
+        // Nor is one that a die in the hand is over its own to say.
+        if falls {
+            continue;
+        }
         let on = !is_card && (all.iter()).any(|h| h.would_take(entity));
         if on && !marked {
             // As wide on any figure, however large its model is drawn.
@@ -2135,16 +2147,14 @@ struct GroundLight {
 fn light_ground(
     mut commands: Commands,
     (hands, hovering, watch, time): (Res<Hands>, Res<Hovering>, Res<WatchStatus>, Res<Time>),
-    (drag, held): (Res<Drag>, Query<&InHand>),
+    (drag, held, looks): (Res<Drag>, Query<&InHand>, Option<Res<Appearances>>),
     cells: Query<(Entity, &Spot, &Mesh3d, Option<&Cut>), (With<Outline>, Without<PieceAt>)>,
     mut lights: Query<(Entity, &ChildOf, &mut GroundLight)>,
     mut materials: ResMut<Assets<GroundMaterial>>,
 ) {
     let under = held.iter().next().map(|h| h.world.translation.xz());
     let wanted = hovering.0.as_deref().filter(|at| {
-        let stands =
-            |t: &crate::table::Table| t.state.state.cells.get(*at).is_some_and(|s| !s.is_empty());
-        let occupied = |_: &str| watch.table.as_ref().is_some_and(stands);
+        let occupied = |at: &str| drag::occupied(&watch, looks.as_deref(), at);
         under.is_some()
             && (drag.0.as_ref())
                 .is_some_and(|press| drag::drops_at(press, watch.turn.as_ref(), at, occupied))

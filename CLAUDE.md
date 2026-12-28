@@ -939,7 +939,9 @@ A game's own rules and its players' words keep their terms.
 - `src/seating.rs`: who sits where round a board (`Seating`, no Bevy): the first seat in
   front, on the player's side, or, where the look says `[board] front = "viewer"` (format 41),
   the seat this client plays (of several, the first; a spectator's, the first seat), the others
-  round the table from it in the order of play; the board itself does not turn. **Whatever lays
+  round the table from it in the order of play, the way the clock goes (`clockwise`), so that they sit as
+  a wheel that turns with the clock names them (with the first seat in front, the other way, as the board
+  has their sides); the board itself does not turn. **Whatever lays
   something for a seat lays it at the seat's place** (`Seating::place`, `sat`: the seats as they
   sit), never at its index among the game's seats; the board is built again when the seat in
   front changes.
@@ -1076,7 +1078,9 @@ A game's own rules and its players' words keep their terms.
   (each seat's group, `emblems::places`), the far side first, the first space at the left as
   the player's side sees it, smaller where it must be; with the
   look's `corner` (format 39), round the corner with the most room, in an arc about it, each
-  space as far from the last (`round_corner`), along a side where no corner is free. The board
+  space as far from the last (`round_corner`), along a side where no corner is free. With the look's
+  `zigzag` (format 104) the spaces lie in two lanes by turns, as far apart as the flat of the margin has
+  room for (`lanes`), each the gap from every other (`Bend::staggered`), so the row is much shorter. The board
   lays it (`board::lay_track`) last, then the slab's top, cut round its spaces and the
   picture's hollow (`slab::top_with_holes`, ear clipping); `mark` puts the marker, a dark
   `highlight::Beacon` in the look's paint, on the `Space` the view says. Nothing of it is
@@ -2041,13 +2045,16 @@ A game's own rules and its players' words keep their terms.
   place on a panel's button the beam is on (it is on the front room's layer too). `yank.rs` has
   no Bevy systems in it. `--vr-pull` has a hand in the window that points from afar, and a trigger's hold of a
   figure beside a hand is as it was.
-  `src/moved_slate.rs`: what a hand has moved, on a slate of stone past the board's far edge, for as long as
-  the moves are being made (`tell`), only for a game whose look has `[action_panel]`: a line for all of one kind that went the same way, **never two** (`Laid`),
-  with their portrait as the codex's card has it (`card_sheet::Reader::piece_tile`, `card::draw_piece`), and
-  what the moves cost in the corner. `grasp/told.rs` has what it says: what is spent is the counter the look's
-  `[action_panel.costs]` words name, and its picture is the status board's. **It hides nothing of the board**
-  from anybody on the player's side (`stands`; `stands_at` for whatever else is to stand there). It is drawn on
-  as any slate is (`slab_tooltip::Writing::draw`), and makes way for what else is told there.
+  What a hand has put down has an arc from where it was to where it is (`src/arcs.rs`, `Turn::ways`), one for
+  all that went the same way, for as long as the move is being built: only for a game whose look has
+  `[action_panel]`, and only once a hand has put something down in it (`ByHand`, by `drag::LetGoOf`).
+- `src/battle/assign.rs`: a battle's dice given out by hand (`[battle.assign]`, format 104), in the window and in a
+  headset: while the turn's next choice is the look's `action`, the other side's dice that show what the part
+  under way gives out are lit (`showing`), picked up (`DiePress` in `drag::Drag`, `grasp::Lifts::Die`) and put
+  down on one of the units a click would choose (`Falls`, the nearest within reach), which **is the click on
+  that unit** (`play::click_at`): no rule is here. As many lie there as the view's field `left` says are still
+  to be given out (`spend`), so a unit clicked takes a die off the table too, and a choice taken back puts it
+  there again. `showing`, `spend` and `falls_to` have no Bevy systems in them.
 - `src/table_size.rs`: how large the table is in a headset, whatever the board stands on, by any corner of the slab
   (a `grasp::Handhold`) that the player draws out or in, kept as `vr_table_size`. **The board is
   never scaled: the player's room is** (`XrTrackingRoot`'s scale, `vr::measure_room`), and the place with it

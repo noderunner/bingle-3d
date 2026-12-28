@@ -6,8 +6,7 @@
 //!   the row, whichever button is pointed at, so that it stays put as the beam goes along them: its foot over the
 //!   row's far edge, so it covers no button and is in no beam's way, leaning back to face the player's eyes and
 //!   following them softly ([`hovers`]). Or **across the board**, past its far edge, where it hides nothing of
-//!   that ([`hovers_across`]): as much larger as it is further off, in the place of what a hand has moved
-//!   (`moved_slate.rs`), which makes way for it, as it does itself for a banner. Or nowhere.
+//!   that ([`hovers_across`]): as much larger as it is further off. It makes way for a banner there. Or nowhere.
 //! - **What**: the button's picture, its words, the order it brings, what it does and what it costs. One
 //!   that cannot be pressed now is told of too. The words are as large as the room allows ([`fit`]).
 //! - Not while a choice is made on a slate in the same place (`wheel_slate.rs`), nor while the tokens of a pile
@@ -25,11 +24,12 @@ use crate::appearance::Face;
 use crate::banners::BannerShowing;
 use crate::board::BoardOutline;
 use crate::fonts::UiFonts;
-use crate::moved_slate::stands_so;
 use crate::panel_art::{BONE, GOLD, made_light_color};
 use crate::ray_pointer::Panel;
 use crate::slab_buttons::{Ground, Pointed, SlabButton, Under};
-use crate::stone_slate::{self, Coming, Eyes, Made, Making, Places, Shape, Trim, on_foot};
+use crate::stone_slate::{
+    self, Coming, Eyes, Made, Making, Places, Shape, Trim, on_foot, stands_so,
+};
 use crate::tallies::Aloft;
 use crate::wheels::OnSlate;
 
@@ -206,11 +206,6 @@ pub struct Showing {
 }
 
 impl Showing {
-    /// Whether any of it is seen.
-    pub fn is_seen(&self) -> bool {
-        self.coming.drawn()
-    }
-
     /// It `passed` seconds on, with a button pointed at or not.
     fn step(self, pointed: bool, passed: f32) -> Self {
         let stays = if pointed {
