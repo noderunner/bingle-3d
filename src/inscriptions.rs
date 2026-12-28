@@ -21,11 +21,12 @@
 //!   blank. Whenever they are begun, they are drawn until the renderer is done compiling
 //!   ([`COMPILES`] at the most).
 //! - **Kept**: an inscription asked for again (the same words, as large) is the same picture
-//!   and the same material, for as long as the client runs; a game has few of them.
+//!   and the same material, for as long as the client runs; a game has few of them. What is shown may be
+//!   had again in a larger picture ([`Inscriptions::sharper`]), for a thing that comes nearer.
 //!
 //! [`fit`] and [`refit`] have no Bevy systems in them.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Duration;
 
 use bevy::asset::io::embedded::EmbeddedAssetRegistry;
@@ -63,6 +64,17 @@ impl Plugin for InscriptionsPlugin {
 fn add_systems(app: &mut App) {
     app.init_resource::<Inscriptions>()
         .add_systems(Update, (refit_words, finish, write).chain());
+}
+
+/// Words written with no renderer, each in its few frames.
+#[cfg(test)]
+pub fn add_for_test(app: &mut App) {
+    app.add_plugins(AssetPlugin::default())
+        .init_asset::<Image>()
+        .init_asset::<WordsMaterial>()
+        .insert_resource(UiFonts::for_test());
+    add_systems(app);
+    app.world_mut().resource_mut::<Inscriptions>().warm_up = Duration::ZERO;
 }
 
 /// What words on the table are shown in.
@@ -148,6 +160,8 @@ pub struct Inscriptions {
     written: HashMap<Inscription, Handle<Image>>,
     shown: HashMap<Inscription, Handle<WordsMaterial>>,
     waiting: VecDeque<(Inscription, Handle<Image>)>,
+    /// The pictures whose cameras are done.
+    done: HashSet<AssetId<Image>>,
     /// When the run's first inscription began to be written, and how long its cameras draw.
     first: Option<Duration>,
     warm_up: Duration,
@@ -159,6 +173,7 @@ impl Default for Inscriptions {
             written: HashMap::new(),
             shown: HashMap::new(),
             waiting: VecDeque::new(),
+            done: HashSet::new(),
             first: None,
             warm_up: WARM_UP,
         }
@@ -216,6 +231,23 @@ impl Inscriptions {
         });
         self.shown.insert(inscription.clone(), made.clone());
         made
+    }
+
+    /// The material for the words that `shown` shows, in a picture `across` pixels wide: asked for the first
+    /// time it is begun, and there is none until it is written, so that they are never seen blank.
+    pub fn sharper(
+        &mut self,
+        shown: &Handle<WordsMaterial>,
+        across: u32,
+        images: &mut Assets<Image>,
+        materials: &mut Assets<WordsMaterial>,
+    ) -> Option<Handle<WordsMaterial>> {
+        let (said, _) = self.shown.iter().find(|(_, made)| *made == shown)?;
+        let mut said = said.clone();
+        let high = said.pixels.y as f32 * across as f32 / said.pixels.x as f32;
+        said.pixels = UVec2::new(across, high.round() as u32);
+        let made = self.material(&said, images, materials);
+        (self.done.contains(&self.written[&said].id())).then_some(made)
     }
 
     /// How many inscriptions are still to be written.
@@ -317,6 +349,7 @@ pub fn refit(
 /// they may be made to fill their room.
 #[derive(Component)]
 struct Writer {
+    picture: AssetId<Image>,
     node: Entity,
     title: Option<Entity>,
     words: Option<Entity>,
@@ -348,6 +381,7 @@ fn write(
         let Some((inscription, image)) = inscriptions.waiting.pop_front() else {
             break;
         };
+        let picture = image.id();
         let camera = commands
             .spawn((
                 Name::new("Camera of an inscription"),
@@ -415,6 +449,7 @@ fn write(
             })
             .id();
         commands.entity(camera).insert(Writer {
+            picture,
             node,
             title,
             words,
@@ -478,6 +513,7 @@ const GAP: f32 = 0.45;
 /// are counted from when it is done ([`COMPILES`] at the most).
 fn finish(
     mut commands: Commands,
+    mut inscriptions: ResMut<Inscriptions>,
     mut writers: Query<(Entity, &mut Writer)>,
     time: Res<Time<Real>>,
     waiting: Option<Res<Waiting>>,
@@ -489,6 +525,7 @@ fn finish(
         } else if writer.left == 0 && time.elapsed() >= writer.until {
             commands.entity(writer.node).despawn();
             commands.entity(camera).despawn();
+            inscriptions.done.insert(writer.picture);
         } else {
             writer.left = writer.left.saturating_sub(1);
         }
@@ -498,15 +535,12 @@ fn finish(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::ecs::system::RunSystemOnce;
 
     fn app() -> App {
         let mut app = App::new();
-        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
-            .init_asset::<Image>()
-            .init_asset::<WordsMaterial>()
-            .insert_resource(UiFonts::for_test());
-        add_systems(&mut app);
-        app.world_mut().resource_mut::<Inscriptions>().warm_up = Duration::ZERO;
+        app.add_plugins(MinimalPlugins);
+        add_for_test(&mut app);
         app
     }
 
@@ -572,6 +606,35 @@ mod tests {
         assert_eq!(
             app.world_mut().query::<&Text>().iter(app.world()).count(),
             0
+        );
+    }
+
+    #[test]
+    fn the_same_words_are_had_in_a_larger_picture_once_that_is_written() {
+        let mut app = app();
+        let small = Inscription::new("Title", "Words.", [0.03, 0.02], 300, Color::BLACK);
+        let made = ask(&mut app, &small);
+        let sharper = |app: &mut App, shown: &Handle<WordsMaterial>| {
+            let shown = shown.clone();
+            let ask = move |mut all: ResMut<Inscriptions>,
+                            mut images: ResMut<Assets<Image>>,
+                            mut materials: ResMut<Assets<WordsMaterial>>| {
+                all.sharper(&shown, 900, &mut images, &mut materials)
+            };
+            app.world_mut().run_system_once(ask).unwrap()
+        };
+        assert_eq!(sharper(&mut app, &made), None, "not written yet");
+        for _ in 0..(FRAMES + 3) {
+            app.update();
+        }
+        let large = sharper(&mut app, &made).expect("written");
+        assert_ne!(large, made);
+        let same = Inscription::new("Title", "Words.", [0.03, 0.02], 900, Color::BLACK);
+        assert_eq!(ask(&mut app, &same), large);
+        assert_eq!(
+            sharper(&mut app, &Handle::default()),
+            None,
+            "no inscription"
         );
     }
 

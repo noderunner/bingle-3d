@@ -226,12 +226,17 @@ pub const CONTROLLERS: Group = Group {
             "Pick it up to look at it; let go, and it is back where it stood",
         ),
         line(
-            "Grip held, pointing at a figure from afar; then the hand yanked back or up",
+            "Grip held, a hand on the slab beside a seat's emblem",
+            "Pick it up to read it; let go, and it is back where it lay",
+        ),
+        line(
+            "Grip held, pointing at a figure or a slab from afar; then the hand yanked back or up",
             "Have it fly into the hand",
         ),
         line(
-            "Grip held, a hand on a corner of the board or of the slate, then moved",
-            "Make the table or the slate larger or smaller",
+            "Grip held, a hand on a corner of the board or of the slate, or on an edge of a slab in the other \
+             hand, then moved",
+            "Make the table, the slate or the slab larger or smaller",
         ),
         line("A or X (the lower face button)", "Play the move built"),
         line(

@@ -67,7 +67,7 @@
 //! - **What a hand has hold of it knows by itself** ([`InHand`]): the board offers no figure to be moved once the
 //!   turn has one in hand, not even that one, so its [`Graspable`] is gone in the frame it is picked up.
 //!
-//! - **A corner of the table or of the slate, and the slate's edge, are taken hold of as well**
+//! - **A corner of the table or of the slate, the slate's edge, and a seat's slab, are taken hold of as well**
 //!   (`grasp/handhold.rs`): a hand that comes very near one is drawn onto it, and its grip closed there is that
 //!   one's ([`GraspHand::takes`]) and does nothing else. So is a grip closed with something in the hand already
 //!   ([`GraspHand::full`]): that is let go of. What comes of it is told where it is known.
@@ -225,6 +225,8 @@ const FELT_YANK: (f32, f32) = (0.5, 0.03);
 /// The same as it comes onto a handhold, and as it takes hold of that or lets go of what is in it.
 const FELT_ON: (f32, f32) = (0.22, 0.012);
 const FELT_TAKEN: (f32, f32) = (0.45, 0.022);
+/// How far behind what is flat a pointer may say its ray ends, and be on it: what lies on that is no thicker.
+const LIES_ON: f32 = 0.012;
 /// How far ahead of where its thumb and fingers meet the tip of a finger that points is.
 const TIP_AHEAD: f32 = 0.075;
 /// Where on a figure the strand to it ends, up from its foot; and how far a figure has come when the hand it flies
@@ -593,6 +595,8 @@ pub struct GraspHand {
     /// The handhold it is on, and the one its grip is closed on.
     reaches: Option<OnHandhold>,
     takes: Option<Entity>,
+    /// What it took hold of is flat, and so a thing of its own that is in the hand now: it has come to that.
+    carries: bool,
     /// The one its grip would take though it is on nothing.
     by_grip: Option<OnHandhold>,
     /// Whether its grip was closed; whether it has closed just now; and whether, closed, it is a handhold's or let
@@ -643,6 +647,7 @@ impl GraspHand {
             full: false,
             reaches: None,
             takes: None,
+            carries: false,
             by_grip: None,
             was_squeezed: false,
             gripped: false,
@@ -979,7 +984,7 @@ fn come_out(
     };
     next.looks = closed && !next.out && (to_look_at || hands.looks && next.waits < LINGERS);
     next.mouse_out = all.iter().any(|(hand, near, afar)| {
-        next.looks && (near && hand.out || afar) || near && hand.reaches.is_some()
+        next.looks && (near && hand.out || afar) || near && (hand.reaches.is_some() || hand.carries)
     });
     if watch.is_changed() {
         next.paint = match (&watch.table, appearances) {
@@ -1011,7 +1016,7 @@ fn grip(
     mut drag: ResMut<Drag>,
     mut all: Query<(Entity, &PointerId, &RayPointer, &Transform, &mut GraspHand)>,
     figures: Query<(&Graspable, Option<&Children>, Option<&GlobalTransform>)>,
-    looked_at: Query<&InHand>,
+    (looked_at, handholds): (Query<&InHand>, Query<&Handhold>),
     pickables: Query<(), With<Pickable>>,
     graphics: Option<Res<Graphics>>,
     (mut opened, mut pulses): (MessageWriter<Opened>, MessageWriter<Pulse>),
@@ -1026,6 +1031,7 @@ fn grip(
         strength,
         seconds,
     };
+    let is_flat = |e: Entity| (handholds.get(e)).is_ok_and(|h| matches!(h.kind, Kind::Flat(_)));
     for (entity, id, pointer, at, mut hand) in &mut all {
         let squeezes = hand.squeezed && pointer.tracked;
         let gripped = squeezes && !hand.was_squeezed;
@@ -1033,13 +1039,14 @@ fn grip(
             (hand.was_squeezed, hand.gripped) = (squeezes, gripped);
         }
         if !squeezes && hand.used {
-            (hand.used, hand.takes) = (false, None);
+            (hand.used, hand.takes, hand.carries) = (false, None, false);
         }
         let reaches = hand.reaches.or(hand.by_grip);
         if gripped && (hand.full || reaches.is_some()) {
             // With something in the hand, that is let go of.
             hand.reaches = reaches.filter(|_| !hand.full);
             hand.takes = hand.reaches.map(|r| r.entity);
+            hand.carries = hand.takes.is_some_and(is_flat);
             hand.used = true;
             pulses.write(feels(id, FELT_TAKEN));
         }
@@ -1076,7 +1083,8 @@ fn grip(
         let mut yanked = None;
         if let Some(mut pull) = hand.pulls {
             let there = (figures.get(pull.figure))
-                .is_ok_and(|(f, ..)| f.lifts.is_some() == hands.out && (hands.out || hands.looks));
+                .is_ok_and(|(f, ..)| f.lifts.is_some() == hands.out && (hands.out || hands.looks))
+                || handholds.get(pull.figure).is_ok_and(|h| h.there);
             hand.pulls = None;
             if !(alone && there) {
                 // It takes hold of nothing more until it is opened.
@@ -1093,6 +1101,13 @@ fn grip(
                 hold: hand.now,
             });
             pulses.write(feels(id, FELT_TAUT));
+        }
+        if let Some(flat) = yanked.map(|p| p.figure).filter(|e| is_flat(*e)) {
+            // It is had as by a grip closed on it, and comes to the hand.
+            (hand.takes, hand.used, hand.carries) = (Some(flat), true, true);
+            (hand.far, hand.closing) = (None, Some(f32::MAX));
+            pulses.write(feels(id, FELT_YANK));
+            continue;
         }
         let near = hand.on.filter(|_| hand.out && just);
         let Some(on) = yanked.map(|p| p.figure).or(near) else {
@@ -1461,13 +1476,14 @@ fn feel(
         let chest = eyes.filter(|_| !mouse).map(|e| e - Vec3::Y * CHEST * real);
         let own = palm(at, hand.grip, hand.side);
         // What is in it is where the controller is, and the hand with it.
-        let free = match hand.full {
+        let full = hand.full || hand.carries;
+        let free = match full {
             true => own,
             false => stretched(own, chest, real),
         };
         let further = free.at - own.at;
-        if hand.was_full != hand.full {
-            hand.was_full = hand.full;
+        if hand.was_full != full {
+            hand.was_full = full;
             // It is drawn on from where it was.
             let by = hand.further - further;
             hand.aside.at += by;
@@ -1504,7 +1520,7 @@ fn feel(
         // Said below, where it is on nothing at all.
         hand.by_grip = None;
         // The mouse is an arrow but for what it takes hold of; a controller is a hand wherever it is.
-        let there = pointer.tracked && (out || reaches.is_some() || !mouse);
+        let there = pointer.tracked && (out || reaches.is_some() || hand.carries || !mouse);
         let shown = hand.shown + (f32::from(u8::from(there)) - hand.shown) * part(APPEARS);
         let shown = if !there && shown < 0.01 { 0.0 } else { shown };
         if hand.shown != shown {
@@ -1705,7 +1721,7 @@ fn feel(
             });
             // Its grip closed about nothing, and not only tapped; or about the slate.
             let fist = hand.closed && !presses && hand.closing.is_some_and(|since| since > TAPPED);
-            let fist = (fist || hand.full && !out) && !pulls;
+            let fist = (fist || hand.full && !out || hand.carries) && !pulls;
             if pulls {
                 // It points on at what it has hold of, and at nothing else.
                 aims = Aims::Nothing;
@@ -1741,15 +1757,21 @@ fn feel(
         let strung_at = |f: &Figure| f.foot.lerp(f.top, STRUNG_AT);
         let pulled = (hand.pulls)
             .and_then(|pull| Some((pull, *near.iter().find(|f| f.entity == pull.figure)?)));
+        let pulled_flat = hand.pulls.and_then(|pull| {
+            let flat = lie.iter().find(|l| l.entity == pull.figure)?;
+            Some((pull, flat.middle()))
+        });
         let ahead = Vec3::from(at.forward());
         // The finger stays on what the hand has hold of, however that is drawn back.
-        let ahead = pulled.map_or(ahead, |(_, f)| strung_at(&f) - hand.now.at);
+        let ahead = (pulled.map(|(_, f)| strung_at(&f)))
+            .or(pulled_flat.map(|(_, to)| to))
+            .map_or(ahead, |to| to - hand.now.at);
         hand.pointing = Pointing {
             to: hand.now.turn.inverse() * ahead,
             so_far: if so_far < 1e-3 { 0.0 } else { so_far },
         };
         // Its fingers are the player's own, but about something it has.
-        let has = hand.holds.is_some() || hand.reaches.is_some() || hand.full;
+        let has = hand.holds.is_some() || hand.reaches.is_some() || full;
         let own = f32::from(u8::from(hand.fingers.is_some() && !has));
         let (last, share) = hand.follows.unzip();
         let share = share.unwrap_or(0.0);
@@ -1783,12 +1805,30 @@ fn feel(
                         && matches!(pointer.meets(), Meets::Nothing | Meets::Board)
                 }),
             };
-            if let Some(figure) = &far {
+            // Something flat, where the ray is on it before it is on anything else: the bead stays there as well,
+            // since a click on it may do something.
+            let flat = match pulled_flat {
+                Some((pull, to)) => Some((pull.figure, to)),
+                None if far.is_none() && points && !presses && !hand.full => {
+                    let ray = pointer.ray(&place);
+                    let ends = pointer.hit.map_or(f32::MAX, |hit| hit + LIES_ON);
+                    (lie.iter())
+                        .filter_map(|l| Some((l.entity, l.met(ray).filter(|far| *far < ends)?)))
+                        .min_by(|a, b| a.1.total_cmp(&b.1))
+                        .map(|(entity, far)| (entity, ray.get_point(far)))
+                }
+                None => None,
+            };
+            let pull = pulled
+                .map(|(pull, _)| pull)
+                .or(pulled_flat.map(|(pull, _)| pull));
+            let to = (far.as_ref().map(strung_at)).or(flat.map(|(_, to)| to));
+            if let Some(to) = to {
                 line = Some(strand::Line {
                     from: tip,
-                    to: strung_at(figure),
-                    holds: f32::from(u8::from(pulled.is_some())),
-                    taut: pulled.map_or(0.0, |(pull, _)| pull.yank.taut()),
+                    to,
+                    holds: f32::from(u8::from(pull.is_some())),
+                    taut: pull.map_or(0.0, |pull| pull.yank.taut()),
                     flies: false,
                     real,
                 });
@@ -1804,7 +1844,8 @@ fn feel(
                     real,
                 });
             }
-            let far = far.map(|f| f.entity);
+            let shown_otherwise = far.is_some();
+            let far = far.map(|f| f.entity).or(flat.map(|(entity, _)| entity));
             if hand.far != far {
                 if far.is_some() {
                     pulses.write(Pulse {
@@ -1815,8 +1856,8 @@ fn feel(
                 }
                 hand.far = far;
             }
-            if pointer.shown_otherwise != far.is_some() {
-                pointer.shown_otherwise = far.is_some();
+            if pointer.shown_otherwise != shown_otherwise {
+                pointer.shown_otherwise = shown_otherwise;
             }
         }
         if hand.line != line {
@@ -2327,7 +2368,7 @@ pub mod both_hands {
         let eyes = |eyes: Eyes| eyes.at().map(|e| e.translation);
         let eyes = app.world_mut().run_system_cached(eyes).unwrap();
         let of = get::<GraspHand>(app, hand);
-        let (grip, side, full) = (of.grip, of.side, of.full);
+        let (grip, side, full) = (of.grip, of.side, of.full || of.carries);
         let mut held = get::<Transform>(app, hand);
         let real = held.scale.x;
         let chest = eyes.map(|e| e - Vec3::Y * CHEST * real);

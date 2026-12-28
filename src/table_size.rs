@@ -7,6 +7,9 @@
 //!   middle of the table's top ([`measured`]), and the place with its seats with it (`environment::Stand::room`).
 //!   To the player the table has grown, the place and those who sit there are as large as they were, and the
 //!   seats have moved out with its edge.
+//! - **The place and those who sit there are as large as life in a headset** ([`TableSize::to_life`]). In a window
+//!   a board with more seats than there is room for beside it has the place drawn smaller about it; the player's own
+//!   room is not, so in a headset they were a giant in it. There the seats stand further out instead.
 //! - **So what is the player's own, and not the table's, is to be measured by their room**: `vr_hud::HudHead`
 //!   and `hand_slate::HandsAt` are scaled as that is, and so is whatever stands before the player.
 //! - **The slab is as thick as it was** (`table_size/slab.rs`): it is let down into the table by what is too much.
@@ -34,7 +37,7 @@ use bevy::prelude::*;
 use bevy::transform::TransformSystems;
 
 use crate::board::{BOARD_HEIGHT, BesideBoard, BoardOutline};
-use crate::environment::{BoardStand, Chosen, Environments, MOST_SIZE, NoTableYet};
+use crate::environment::{BoardStand, Chosen, Environments, MOST_SIZE, Measure, NoTableYet};
 use crate::grasp::{self, GraspHand, Handhold, Kind};
 use crate::net::{Net, Request};
 use crate::ray_pointer::Pulse;
@@ -80,6 +83,7 @@ fn add_systems(app: &mut App) {
         .add_systems(
             PostUpdate,
             slab::let_down
+                .before(crate::slates::in_hand::Carried)
                 .before(grasp::Felt)
                 .before(TransformSystems::Propagate),
         );
@@ -103,6 +107,9 @@ pub struct TableSize {
     largest: f32,
     /// How large it is.
     pub now: f32,
+    /// Whether the player is among those who sit at it, in a headset, so that they and the room are to be as large
+    /// as life however little room a board on a pedestal leaves for its seats (`environment::Stand`).
+    pub to_life: bool,
     /// How many times wider than it is made the place's own table is, for what lies on it.
     pub wide: f32,
     /// How far from the table's middle a seat is at the table's own size, where the place's is as wide as what lies on
@@ -118,6 +125,7 @@ impl Default for TableSize {
             asked: 1.0,
             largest: 1.0,
             now: 1.0,
+            to_life: false,
             wide: 1.0,
             seat: None,
             sunk: 0.0,
@@ -142,13 +150,22 @@ impl TableSize {
         self.now = self.asked.min(self.largest);
     }
 
-    /// A table so large, and no larger.
+    /// How large it is for what stands round it.
+    pub fn measure(&self) -> Measure {
+        Measure {
+            size: self.now,
+            to_life: self.to_life,
+        }
+    }
+
+    /// A table so large in a headset, and no larger.
     #[cfg(test)]
     pub fn for_test(size: f32) -> Self {
         TableSize {
             asked: size,
             largest: size,
             now: size,
+            to_life: true,
             ..default()
         }
     }
@@ -326,6 +343,13 @@ struct Place<'w> {
 }
 
 impl Place<'_> {
+    /// Whether it is another place, or another board on a pedestal, than it was.
+    fn is_changed(&self) -> bool {
+        self.all.as_ref().is_some_and(|a| a.is_changed())
+            || self.chosen.as_ref().is_some_and(|c| c.is_changed())
+            || self.stand.as_ref().is_some_and(|s| s.is_changed())
+    }
+
     /// How far what lies on the table reaches: the board, what it has beside it, and whatever says so itself.
     fn lies<'a>(&self, more: impl Iterator<Item = &'a Takes>) -> Vec<Vec2> {
         let mut lies = self.outline.0.clone();
@@ -342,6 +366,7 @@ impl Place<'_> {
 /// Says how large the table may be: more than it is made only in a headset (or to look at it), and with a board on
 /// it; how wide the place's own table is for that; and how far the slab is let down.
 fn fit(
+    mut on_pedestal: Local<Option<f32>>,
     place: Place,
     (more, slabs): (Query<&Takes>, Query<&Slab>),
     headset: Res<InHeadset>,
@@ -355,12 +380,20 @@ fn fit(
     let waits = place.yet.as_ref().is_some_and(|y| y.0);
     let board = there && !waits && !place.outline.0.is_empty();
     let mut fitted = *size;
+    fitted.to_life = there;
     (fitted.wide, fitted.seat, fitted.sunk) = (1.0, None, 0.0);
     let room = slabs.iter().next().map_or(0.0, Slab::room);
     let may =
         |fitted: &mut TableSize, largest: f32| fitted.allow(if board { largest } else { 1.0 });
+    if place.is_changed() {
+        *on_pedestal = None;
+    }
     match env.map(|env| (env, &env.pedestal, stand, &env.seating)) {
-        Some((_, Some(said), Some(stand), _)) => may(&mut fitted, stand.largest(said)),
+        Some((_, Some(said), Some(stand), _)) => {
+            // Its seats are tried at every size: not in every frame.
+            let mut largest = || *on_pedestal.get_or_insert_with(|| stand.largest(said));
+            may(&mut fitted, if board { largest() } else { 1.0 });
+        }
         Some((.., Some(seating))) => {
             let lies = place.lies(more.iter());
             may(&mut fitted, seating.largest(&lies));
