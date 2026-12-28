@@ -23,6 +23,9 @@
 //!   (`highlight.rs`), lights its positions on the board (`action_panel::PointedElsewhere`), and is felt in
 //!   the hand that points ([`Pulse`]). One chosen stays lit.
 //!
+//! - **One that brings a piece** (`Turn::brings`: a choice after which a click puts a new piece on the board, and
+//!   nothing else) has it taken out of it by a hand's grip (`grasp::Brings`, [`bring`]).
+//!
 //! What it does is told on a slate over the row (`slab_tooltip.rs`), and a choice shown as wheels is made on
 //! another in its place (`wheel_slate.rs`).
 //!
@@ -44,8 +47,10 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 
 use crate::action_panel::{self, Key, Now, Opened, Pictures, PointedElsewhere, Press, Slot, bar};
+use crate::appearance::Appearances;
 use crate::board::{BOARD_HEIGHT, BoardOutline, BoardRoot};
 use crate::emblems::Emblem;
+use crate::grasp::{Brings, Hands};
 use crate::hand::BoardEdge;
 use crate::highlight::{Lit, Outline};
 use crate::inscriptions::{Inscription, Inscriptions, WordsMaterial};
@@ -248,6 +253,7 @@ fn add_systems(app: &mut App) {
                 point,
                 make_way,
                 step,
+                bring.run_if(resource_exists::<Hands>),
             )
                 .chain()
                 .in_set(Lies)
@@ -1391,6 +1397,43 @@ fn point(
     }
 }
 
+/// Says of each button whether a hand's grip takes a piece out of it: that of a choice with a new piece to put on
+/// the board, and the one lit once that is chosen.
+fn bring(
+    mut commands: Commands,
+    (watch, appearances): (Option<Res<WatchStatus>>, Option<Res<Appearances>>),
+    buttons: Query<(Entity, Ref<SlabButton>, Option<&Brings>)>,
+) {
+    let Some(watch) = watch else { return };
+    let icons = (watch.table.as_ref().zip(appearances.as_ref()))
+        .and_then(|(table, looks)| looks.for_game(&table.info.id)?.action_panel.as_ref())
+        .map_or(&[][..], |panel| &panel.icons);
+    for (entity, button, was) in &buttons {
+        if !watch.is_changed() && !button.is_changed() {
+            continue;
+        }
+        let turn = watch.turn.as_ref();
+        let choice = turn.and_then(|turn| match &button.slot.press {
+            Press::Make(choice) => Some(choice),
+            Press::Nothing if button.slot.on => turn.in_hand_choice(),
+            _ => None,
+        });
+        let brings = turn.zip(choice).filter(|(turn, choice)| {
+            let named = icons.iter().find_map(|i| i.pieces.get(&choice.value));
+            turn.brings(choice, named.map(String::as_str)).is_some()
+        });
+        match brings.map(|(_, choice)| Brings(choice.clone())) {
+            Some(brings) if was != Some(&brings) => {
+                commands.entity(entity).insert(brings);
+            }
+            None if was.is_some() => {
+                commands.entity(entity).remove::<Brings>();
+            }
+            _ => {}
+        }
+    }
+}
+
 /// What the seats have on the margin the row lies on is put away while it does.
 fn make_way(laid: Query<&Laid>, mut emblems: Query<(&Transform, &mut Visibility), With<Emblem>>) {
     let begins = laid.iter().next().map(|l| l.room.begins);
@@ -1561,6 +1604,101 @@ mod tests {
             kind: "action".into(),
             value: value.into(),
         })
+    }
+
+    /// The button of a choice that puts a new piece on the board brings it to a hand, and so does the one lit once
+    /// it is chosen; none that moves a piece, builds what the look has no piece for, or opens a row of choices.
+    #[test]
+    fn a_button_brings_what_its_choice_puts_on_the_board() {
+        use crate::net::api::{LegalSelection, Selections};
+        use crate::play::Turn;
+        let option = |choice: &str, piece: Option<&str>, from: Option<&str>| LegalSelection {
+            notation: choice.into(),
+            action: choice.into(),
+            piece: piece.map(String::from),
+            from: from.map(String::from),
+            to: Some("a2".into()),
+            gestures: vec![
+                Gesture {
+                    kind: "action".into(),
+                    value: choice.into(),
+                },
+                Gesture::pos("a2"),
+            ],
+            ..Default::default()
+        };
+        let mut turn = Turn::new(1);
+        turn.answered(Selections {
+            seat: 1,
+            ply: 4,
+            made: vec![],
+            options: vec![
+                option("hail-imp", Some("imp"), None),
+                option("raise", None, None),
+                option("push", Some("imp"), Some("a1")),
+            ],
+            complete: false,
+            may_end: false,
+            state: None,
+        });
+        let mut app = App::new();
+        app.init_resource::<WatchStatus>();
+        app.world_mut().resource_mut::<WatchStatus>().turn = Some(turn);
+        app.add_systems(Update, bring);
+        let mut call = slot(Key::Icon(4), "Call", Press::Open(4));
+        call.on = true;
+        let spawned = [
+            slot(Key::Choice("hail-imp".into()), "Imp", act("hail-imp")),
+            slot(Key::Icon(1), "Raise", act("raise")),
+            slot(Key::Icon(2), "Push", act("push")),
+            call,
+        ]
+        .map(|slot| app.world_mut().spawn(SlabButton::for_test(slot)).id());
+        app.update();
+        let hail = Gesture {
+            kind: "action".into(),
+            value: "hail-imp".into(),
+        };
+        let brings = |app: &App| spawned.map(|e| app.world().get::<Brings>(e).map(|b| b.0.clone()));
+        assert_eq!(brings(&app), [Some(hail.clone()), None, None, None]);
+        // Chosen by a click, the choice is its lit icon's.
+        let turn = &mut app.world_mut().resource_mut::<WatchStatus>().turn;
+        turn.as_mut().unwrap().gesture(&hail);
+        for (entity, on) in [(spawned[0], false), (spawned[3], true)] {
+            let mut button = app.world_mut().get_mut::<SlabButton>(entity).unwrap();
+            (button.slot.press, button.slot.on) = (Press::Nothing, on);
+        }
+        app.update();
+        assert_eq!(brings(&app), [None, None, None, Some(hail)]);
+        // With no name for what a choice stands for but the look's.
+        let mut raises = Turn::new(1);
+        let raise = |to: &str| LegalSelection {
+            to: Some(to.into()),
+            gestures: vec![
+                option("raise", None, None).gestures[0].clone(),
+                Gesture::pos(to),
+            ],
+            ..option("raise", None, None)
+        };
+        raises.answered(Selections {
+            seat: 1,
+            ply: 4,
+            made: vec![],
+            options: vec![
+                raise("a2"),
+                raise("a3"),
+                option("hail-imp", Some("imp"), None),
+            ],
+            complete: false,
+            may_end: false,
+            state: None,
+        });
+        let choice = raise("a2").gestures[0].clone();
+        assert_eq!(raises.brings(&choice, None), None);
+        assert_eq!(
+            raises.brings(&choice, Some("tower")).as_deref(),
+            Some("tower")
+        );
     }
 
     fn showing(slots: Vec<Slot>, row: Vec<Slot>) -> Showing {

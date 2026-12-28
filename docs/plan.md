@@ -4393,6 +4393,15 @@ the block of a higher one, or in the air over a lower one, in the window as in a
 on the highest ground there is under any of it (`battle::ground`, `Raised::beneath`), and says so to the
 zoomed map (`map_zoom::RestsOn`), which took the ground under its middle.
 
+### A piece out of its button (2026-12-28)
+
+In a headset a new piece is put on the board by hand as one that is moved is. With a row of choices open that
+each bring one, the grip closed as the beam is on a button makes that choice, and the piece flies out of the
+button into the hand; the places it may go are lit, and it is put down on one. Let go of anywhere else, it goes
+back into the button and nothing is chosen. The trigger is a click on the button, as before. Which buttons do
+so is read off the turn (`Turn::brings`: every selection the choice goes on to puts one new piece at a
+position), so no game says anything for it. The slate over the row tells of it.
+
 ### After that
 
 - The rest of a game: clocks, undo and take-back requests, draw offers, replay by itself and analysis;

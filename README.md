@@ -500,7 +500,9 @@ right bumper (an Index's right trackpad, pressed) changes between the two at any
 waits for somebody else; on any controller, *Action buttons* in the menu does. Point at one
 and pull the trigger: it lights up, you feel it in the hand, and a slate over the row says what it
 does. One with several choices shows them
-in its place, with a button back. If that slate is in your way, have it told past the far edge of the board
+in its place, with a button back. A button that stands for a new figure to put on the board gives you the figure:
+point at it and close the grip, and the figure flies out of the button into your hand. The places it may go light
+up; open the grip over one to put it there, or anywhere else to have it go back. If that slate is in your way, have it told past the far edge of the board
 instead, or not at all: *Action tooltips* in the menu, or in *Settings* (`vr_action_tips` in `config.toml`:
 `near`, `across` or `off`). A choice shown as wheels in the window (which way round the seats play,
 which of them is first) is made on such a slate over the row, a stone button for each wheel, and nothing is

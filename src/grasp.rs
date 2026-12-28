@@ -49,6 +49,10 @@
 //!   does: before anything else runs it is back where it stands, as with a breach's trembling. A trigger does
 //!   what a grip does, for a controller whose grip does something else. The controller is felt once as it takes
 //!   hold.
+//! - **A button of a choice that puts a new piece on the board brings that piece** ([`Brings`], which
+//!   `slab_buttons.rs` says of its own): the grip closed as the beam is on it makes the choice, and the piece flies out
+//!   of the button into the hand, to be put down like any other. Over nothing it goes back into the button, and
+//!   the choice is not made. The trigger there is a click, as on any button.
 //! - **What is under the figure** is what the controller's pointer is over (`ray_pointer::Aims::Under`), so the
 //!   board shows what it would for the mouse there; and where it may be put down, the area itself lights up in
 //!   the player's paint (`grasp/ground.wesl`).
@@ -92,6 +96,7 @@ use bevy::ecs::system::SystemParam;
 use bevy::light::{NotShadowCaster, NotShadowReceiver};
 use bevy::math::Affine3A;
 use bevy::mesh::skinning::{SkinnedMesh, SkinnedMeshInverseBindposes};
+use bevy::picking::hover::HoverMap;
 use bevy::picking::pointer::PointerId;
 use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, ShaderType};
@@ -314,6 +319,39 @@ pub struct Graspable {
     pub lifts: Option<Lifts>,
     pub foot: Vec3,
     pub top: Vec3,
+}
+
+/// On a button that stands for a choice with a piece to put on the board (`Turn::brings`): a grip closed as the
+/// hand's beam is on it makes that choice, and has the piece come out of the button into the hand, to be put down
+/// as any other is.
+#[derive(Component, Debug, Clone, PartialEq, Eq)]
+pub struct Brings(pub Gesture);
+
+/// Something a hand may take hold of, as `grip` sees it: what that does, its parts and where it is.
+type ToTake = (
+    &'static Graspable,
+    Option<&'static Children>,
+    Option<&'static GlobalTransform>,
+);
+
+/// The button a beam is on that brings a piece, if it is on one.
+#[derive(SystemParam)]
+struct Bringing<'w, 's> {
+    under: Option<Res<'w, HoverMap>>,
+    parents: Query<'w, 's, &'static ChildOf>,
+    buttons: Query<'w, 's, (Entity, &'static Brings, &'static GlobalTransform)>,
+}
+
+impl Bringing<'_, '_> {
+    fn on(&self, pointer: &PointerId) -> Option<(Entity, &Gesture, Vec3)> {
+        let under = self.under.as_ref()?.get(pointer)?;
+        let (button, brings, at) = under.keys().find_map(|e| {
+            std::iter::once(*e)
+                .chain(self.parents.iter_ancestors(*e))
+                .find_map(|e| self.buttons.get(e).ok())
+        })?;
+        Some((button, &brings.0, at.translation()))
+    }
 }
 
 /// How high the ground is in its space, on what is laid that is no board (a cloth with cards): what a hand holds
@@ -616,6 +654,8 @@ pub struct GraspHand {
     holds: Option<Entity>,
     /// It has taken something from beside the board, and waits for the board to say which piece that is.
     awaits: Option<Awaits>,
+    /// Its beam is on a button that brings a piece ([`Brings`]).
+    brings: bool,
     /// The figure it points at from afar, the one it has hold of there, and the strand to either, to one on its way,
     /// or to what it may click on a panel.
     far: Option<Entity>,
@@ -660,6 +700,7 @@ impl GraspHand {
             on: None,
             holds: None,
             awaits: None,
+            brings: false,
             far: None,
             pulls: None,
             line: None,
@@ -675,14 +716,15 @@ impl GraspHand {
 
     /// Whether it is on a figure or a handhold or has one, and its grip is that one's and nobody else's.
     pub fn is_busy(&self) -> bool {
-        self.on.is_some() || self.holds.is_some() || self.reaches.is_some() || self.used
+        let has = self.on.is_some() || self.holds.is_some() || self.awaits.is_some();
+        has || self.reaches.is_some() || self.used
     }
 
-    /// Whether a grip closed by it now is spoken for: it is busy, has something in it to let go of, or is near an
-    /// edge that would be taken. Whoever goes by a grip before [`Gripped`] asks this.
+    /// Whether a grip closed by it now is spoken for: it is busy, has something in it to let go of, points at a
+    /// button that brings a piece, or is near an edge that would be taken. Whoever goes by a grip before [`Gripped`] asks this.
     #[cfg(any(feature = "vr", test))]
     pub fn has_use_for_grip(&self) -> bool {
-        self.is_busy() || self.full || self.by_grip.is_some()
+        self.is_busy() || self.full || self.brings || self.by_grip.is_some()
     }
 
     pub fn side(&self) -> Side {
@@ -1021,7 +1063,7 @@ fn grip(
     mut watch: ResMut<WatchStatus>,
     mut drag: ResMut<Drag>,
     mut all: Query<(Entity, &PointerId, &RayPointer, &Transform, &mut GraspHand)>,
-    figures: Query<(&Graspable, Option<&Children>, Option<&GlobalTransform>)>,
+    (figures, bringing): (Query<ToTake>, Bringing),
     (looked_at, handholds): (Query<&InHand>, Query<&Handhold>),
     pickables: Query<(), With<Pickable>>,
     graphics: Option<Res<Graphics>>,
@@ -1046,6 +1088,32 @@ fn grip(
         }
         if !squeezes && hand.used {
             (hand.used, hand.takes, hand.carries) = (false, None, false);
+        }
+        // On a button that brings a piece, it takes that out of it.
+        let button = bringing.on(id).filter(|_| pointer.tracked);
+        if hand.brings != button.is_some() {
+            hand.brings = button.is_some();
+        }
+        let free = !hand.full && !hand.is_busy() && !squeezed.iter().any(|e| *e != entity);
+        if let Some((button, choice, at)) = button.filter(|_| gripped && free && !drag.pressed()) {
+            let before = watch.turn.clone();
+            let takes = Takes::Choice(choice.clone());
+            if drag::take_beside(&net, &mut watch, &takes) {
+                let beside = Beside {
+                    entity: button,
+                    takes,
+                    button: Some(at),
+                };
+                drag.0 = Some(Press::grasped_beside(*id, beside, before));
+                hand.awaits = Some(Awaits {
+                    hold: hand.now,
+                    from: None,
+                });
+                (hand.on, hand.far, hand.closing) = (None, None, Some(f32::MAX));
+                pulses.write(feels(id, FELT_YANK));
+                continue;
+            }
+            drag::restore(&mut watch, before);
         }
         let reaches = hand.reaches.or(hand.by_grip);
         if gripped && (hand.full || reaches.is_some()) {
@@ -1159,6 +1227,7 @@ fn grip(
                 let beside = Beside {
                     entity: on,
                     takes: takes.clone(),
+                    button: None,
                 };
                 drag.0 = Some(Press::grasped_beside(*id, beside, before));
                 hand.awaits = Some(Awaits {
