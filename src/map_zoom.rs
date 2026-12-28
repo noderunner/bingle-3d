@@ -144,6 +144,11 @@ pub struct Ground;
 #[derive(Component, Debug, Clone, Copy, Default)]
 pub struct Aloft;
 
+/// How high the ground is where a thing on no position comes to rest (a die thrown): it is let down by that
+/// from the first, whatever it flies over and wherever its middle is.
+#[derive(Component, Debug, Clone, Copy, PartialEq)]
+pub struct RestsOn(pub f32);
+
 /// A mesh of the ground that is not only larger as the map is: what it is on a map drawn so many times its
 /// own size, in the map's metres; none where nothing of it is left. At the map's own size it is the mesh the
 /// thing was spawned with.
@@ -807,14 +812,15 @@ fn drawn(view: View, map: Rect, foot: Vec2, wide: f32) -> f32 {
         .max(LEAST)
 }
 
-/// What says how high the ground is under a figure: the position it is at, or the way it is carried; or
-/// that it is in the player's hand, over the plane the map lies in.
+/// What says how high the ground is under a figure: the position it is at, the way it is carried, or the
+/// height it comes to rest at; or that it is in the player's hand, over the plane the map lies in.
 type StandsAt = (
     Option<&'static PieceAt>,
     Option<&'static BadgeAt>,
     Option<&'static Rising>,
     Option<&'static Landmark>,
     Option<&'static Traveller>,
+    Option<&'static RestsOn>,
     Has<Held>,
 );
 
@@ -852,8 +858,14 @@ pub(crate) fn fit(
     // Of each figure: where its foot is, how high the ground is taken to be there, and how large it is drawn.
     let mut stand: HashMap<Entity, (Vec3, f32, f32)> = HashMap::new();
     for child in children {
-        let Ok((at, was, None, size, (piece, badge, scene, landmark, carried, held), (false, _))) =
-            all.get(*child)
+        let Ok((
+            at,
+            was,
+            None,
+            size,
+            (piece, badge, scene, landmark, carried, rests, held),
+            (false, _),
+        )) = all.get(*child)
         else {
             continue;
         };
@@ -870,7 +882,7 @@ pub(crate) fn fit(
                 map.raised.between(from, to, foot.xz())
             }
             (None, Some(position)) => map.raised.under(position, foot.xz()),
-            (None, None) => map.raised.at(foot.xz()),
+            (None, None) => rests.map_or_else(|| map.raised.at(foot.xz()), |r| r.0),
         };
         let from = was.and_then(|f| f.high).unwrap_or(to);
         let next = from.lerp(to, part);
@@ -1306,6 +1318,18 @@ mod tests {
         }
         let now = at(&app, laid.figure).translation().y;
         assert!((now - GROUND - 0.09).abs() < 1e-5, "over the plane: {now}");
+    }
+
+    #[test]
+    fn what_comes_to_rest_across_an_edge_lies_on_the_ground_it_was_laid_on() {
+        // Its middle is just past the hill, which it lies on by a side.
+        let foot = Vec3::new(-0.068, GROUND + HIGH + 0.005, 0.0);
+        let (mut app, laid) = app(foot);
+        let figure = laid.figure;
+        app.world_mut().entity_mut(figure).insert(RestsOn(HIGH));
+        zoom_to(&mut app, 2.0, Vec2::new(-0.068, 0.0));
+        let now = at(&app, figure).translation().y;
+        assert!((now - GROUND - HIGH - 0.01).abs() < 1e-5, "{now}");
     }
 
     #[test]
