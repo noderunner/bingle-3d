@@ -2747,6 +2747,9 @@ seat's own pieces.
   area and on its kind (`Turn::enter_picked`, the start of a selection); where it may go is lit,
   and the pointer there shows it there see-through. Where one of the kind there would leave a post
   of its own by a gesture of another name, a click moves one that does not.
+- **Another seat's, where a move names one** (2026-12-27): a gesture may say whose piece it is
+  (`kind@color`: one this seat has the say of for now). It is picked up, sent off or takes a hit by
+  a click on one of that color, beside the seat's own of the same kind.
 - **Moved, see-through until sent**: where pieces stand as a crowd, each a move has taken to
   another position is drawn there see-through (`crowd_moved`), as a carried piece is where it
   lands on any other board.
