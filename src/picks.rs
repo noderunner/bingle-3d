@@ -30,6 +30,10 @@
 //! paint. So is one that must then go somewhere, where the look says its choice is the board's
 //! (`[action_panel] named`: a unit that flees): the click chooses it, and the next, where to.
 //!
+//! A gesture may name a piece of another seat's that this one has the say of (`kind@color`: one
+//! it moves, sends off or has take a hit). It is picked among those of that color, and glows in
+//! the paint of the seat that has the say, as its own do.
+//!
 //! What is done with a piece where it stands (an entry of a menu's `stays`: it goes onto a post
 //! there, or steps off it) is done by a click on it, once that is chosen on the panel
 //! (`Turn::in_place`): only the pieces it may be done with glow then.
@@ -135,24 +139,27 @@ pub fn picks(turn: &Turn, look: &ActionPanelLook, mine: &str) -> Vec<Pick> {
     let own = |p: &Pick| {
         p.gestures
             .get(1)
-            .is_some_and(|g| p.kinds.contains(&g.value))
+            .is_some_and(|g| p.kinds.iter().any(|k| *k == named_piece(&g.value, mine).0))
     };
     let all = out.clone();
     out.retain(|p| {
         p.glow != Glow::Moves
             || own(p)
             || !all.iter().any(|q| {
-                q.glow == Glow::Moves && own(q) && (&q.cell, &q.kinds) == (&p.cell, &p.kinds)
+                q.glow == Glow::Moves
+                    && own(q)
+                    && (&q.cell, &q.color, &q.kinds) == (&p.cell, &p.color, &p.kinds)
             })
     });
     // One of a kind of which the badge's is another choice is one of the others.
-    let posted: Vec<(String, Vec<String>)> = out
+    let whose = |p: &Pick| (p.cell.clone(), p.color.clone(), p.kinds.clone());
+    let posted: Vec<(String, String, Vec<String>)> = out
         .iter()
         .filter(|p| p.post == Post::On)
-        .map(|p| (p.cell.clone(), p.kinds.clone()))
+        .map(whose)
         .collect();
     for p in &mut out {
-        if p.post == Post::Any && posted.contains(&(p.cell.clone(), p.kinds.clone())) {
+        if p.post == Post::Any && posted.contains(&whose(p)) {
             p.post = Post::Off;
         }
     }
@@ -214,8 +221,8 @@ pub fn given_on_board(
     next.into_iter().map(|(_, g)| g.clone()).collect()
 }
 
-/// The choices of one of the seat's own pieces that the panel leaves to the board
-/// (`[action_panel] named`): those of a selection that names it by its kind and where it stands,
+/// The choices of a piece of the seat's own, or that it has the say of, that the panel leaves to the
+/// board (`[action_panel] named`): those of a selection that names it by its kind and where it stands,
 /// where one of that kind stands there at `at`, the position with what is chosen already done.
 pub fn named_on_board(
     turn: &Turn,
@@ -279,11 +286,17 @@ fn falls_back(turn: &Turn, mine: &str) -> Option<Pick> {
     })
 }
 
-/// What a click on one of the seat's own pieces chooses towards `o`, a selection that names a
-/// kind of piece and where it stands (`from`) but has no click on a position of its own (a hit
-/// a battle's side takes, assigned to one of its units there): a click on one of that kind
-/// there makes the gestures still to make, whose choice of a piece is of that kind. It glows as
-/// one the seat moves does.
+/// The kind of a piece a gesture names, and its color: the one it says (`kind@color`: another
+/// seat's), else `mine`.
+fn named_piece<'a>(value: &'a str, mine: &'a str) -> (&'a str, &'a str) {
+    value.split_once('@').unwrap_or((value, mine))
+}
+
+/// What a click on a piece chooses towards `o`, a selection that names a kind of piece and where
+/// it stands (`from`) but has no click on a position of its own (a hit a battle's side takes,
+/// assigned to one of its units there): a click on one of that kind there makes the gestures
+/// still to make, whose choice of a piece is of that kind, or says whose it is (`named_piece`).
+/// It glows as one the seat moves does.
 fn named_from(o: &LegalSelection, n: usize, mine: &str) -> Option<Pick> {
     let rest = o.gestures.get(n..)?;
     let (from, kind) = (o.from.as_ref()?, o.piece.as_ref()?);
@@ -291,13 +304,15 @@ fn named_from(o: &LegalSelection, n: usize, mine: &str) -> Option<Pick> {
     let (Some(named), None) = (pieces.next(), pieces.next()) else {
         return None;
     };
-    if named.value != *kind || rest.iter().any(Gesture::is_pos) {
+    let theirs = named.value.contains('@');
+    if named.value != *kind && !theirs || rest.iter().any(Gesture::is_pos) {
         return None;
     }
+    let (kind, color) = named_piece(&named.value, mine);
     Some(Pick {
         cell: from.clone(),
-        color: mine.to_string(),
-        kinds: vec![kind.clone()],
+        color: color.to_string(),
+        kinds: vec![kind.to_string()],
         gestures: rest.to_vec(),
         glow: Glow::Moves,
         post: Post::Any,
@@ -318,7 +333,7 @@ fn sent(o: &LegalSelection, n: usize, look: &ActionPanelLook, mine: &str) -> Opt
     if named.kind != "piece" || !to.is_pos() {
         return None;
     }
-    let (kind, color) = named.value.split_once('@').unwrap_or((&named.value, mine));
+    let (kind, color) = named_piece(&named.value, mine);
     Some(Pick {
         cell: o.from.clone()?,
         color: color.to_string(),
@@ -490,10 +505,10 @@ fn pick_of(
     })
 }
 
-/// What a click on one of the seat's own pieces picks up towards `o`, a move's selection whose
-/// gestures still to make are `rest`: a click on where it stands, one on its kind, and one on
-/// where it goes, which is left to the player. Of the kind the selection names, else the one
-/// clicked.
+/// What a click on a piece picks up towards `o`, a move's selection whose gestures still to make
+/// are `rest`: a click on where it stands, one on its kind, and one on where it goes, which is
+/// left to the player. It is of the seat's own, of the kind the selection names, else the one
+/// clicked; or another seat's, where the kind clicked says whose (`named_piece`).
 fn moved(o: &LegalSelection, rest: &[Gesture], mine: &str) -> Option<Pick> {
     let [from, kind, to] = rest else {
         return None;
@@ -501,10 +516,13 @@ fn moved(o: &LegalSelection, rest: &[Gesture], mine: &str) -> Option<Pick> {
     if !from.is_pos() || kind.kind != "piece" || !to.is_pos() {
         return None;
     }
+    let theirs = kind.value.contains('@');
+    let (clicked, color) = named_piece(&kind.value, mine);
+    let named = o.piece.as_deref().filter(|_| !theirs);
     Some(Pick {
         cell: from.value.clone(),
-        color: mine.to_string(),
-        kinds: vec![o.piece.clone().unwrap_or_else(|| kind.value.clone())],
+        color: color.to_string(),
+        kinds: vec![named.unwrap_or(clicked).to_string()],
         gestures: rest[..2].to_vec(),
         glow: Glow::Moves,
         post: Post::Any,
@@ -971,6 +989,27 @@ mod tests {
             picks(&alone, &moves, "red")[0].gestures,
             [g("pos", "a1"), g("piece", "gate:acolyte")]
         );
+        // Another seat's, which this one moves: the gesture says whose, whatever the selection calls it.
+        // One of the seat's own beside it is another pick.
+        let mut theirs = turn(vec![
+            step("step", "acolyte", "acolyte", "a1", "b2"),
+            step("step", "tamed", "acolyte@blue", "a1", "b2"),
+            step("step", "tamed", "acolyte@blue", "a1", "c3"),
+        ]);
+        theirs.prefer = vec!["step".into()];
+        let both = picks(&theirs, &moves, "red");
+        assert_eq!(both.len(), 2, "{both:?}");
+        assert_eq!(
+            on_piece(&both, "a1", &piece("acolyte", "blue")),
+            Some(Some(&[g("pos", "a1"), g("piece", "acolyte@blue")][..]))
+        );
+        assert_eq!(
+            on_piece(&both, "a1", &piece("acolyte", "red")),
+            Some(Some(&[g("pos", "a1"), g("piece", "acolyte")][..]))
+        );
+        assert_eq!(on_piece(&both, "a1", &piece("acolyte", "white")), None);
+        assert_eq!(glow_of(&both, "a1", &piece("acolyte", "blue")), Glow::Moves);
+        assert!(both.iter().all(|p| lifts(&theirs, &p.gestures)));
         // After a move is made, while nothing is chosen towards the next: still moving.
         let mut on = turn(options);
         on.made = vec![step("step", "beast", "beast", "d4", "b2")];
@@ -1039,12 +1078,27 @@ mod tests {
         assert_eq!(named_on_board(&t, &named, "red", &there("imp")), []);
         // The click makes the choice.
         assert_eq!(t.enter_picked(&[g("piece", "imp")]), Outcome::Ask);
+        // Another seat's, on this one's side: the choice says whose.
+        let theirs = turn(vec![
+            hit("imp", "imp", Some("hill")),
+            hit("tamed", "imp@red", Some("hill")),
+        ]);
+        let all = picks(&theirs, &look, "teal");
+        assert_eq!(
+            on_piece(&all, "hill", &piece("imp", "red")),
+            Some(Some(&[g("piece", "imp@red")][..]))
+        );
+        assert_eq!(
+            on_piece(&all, "hill", &piece("imp", "teal")),
+            Some(Some(&[g("piece", "imp")][..]))
+        );
+        assert_eq!(on_piece(&all, "hill", &piece("imp", "white")), None);
         // Not where the selection does not say where they stand, nor where its choice names
-        // another piece than its kind (another seat's), nor where it has a click of its own.
+        // another piece than its kind, nor where it has a click of its own.
         let nowhere = turn(vec![hit("imp", "imp", None)]);
         assert_eq!(picks(&nowhere, &look, "teal"), []);
-        let theirs = turn(vec![hit("imp", "imp@red", Some("hill"))]);
-        assert_eq!(picks(&theirs, &look, "teal"), []);
+        let other = turn(vec![hit("imp", "post:imp", Some("hill"))]);
+        assert_eq!(picks(&other, &look, "teal"), []);
         let clicked = turn(vec![LegalSelection {
             gestures: vec![g("piece", "imp"), g("pos", "dale")],
             ..hit("imp", "imp", Some("hill"))
