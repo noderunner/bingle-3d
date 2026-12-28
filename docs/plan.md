@@ -3008,7 +3008,8 @@ phase the look gives no words for (a game's end) has none.
 Every seat's things were laid round the board from the first seat's place, on the player's side:
 whoever else played saw their own emblem, counters and pen off to one side or across the table.
 A look's `[board] front = "viewer"` (format 41) now puts the seat this client plays in front,
-below the board, and the others round the table from it in the order of play (`seating.rs`).
+below the board, and the others round the table from it in the order of play (`seating.rs`; since
+2026-12-27 the way the clock goes, *Seats sit as the wheels run* below).
 **The board itself does not turn**: a map stays the right way up for everybody, and only the
 seats' places turn round it. Everything laid for a seat goes by its place, not its index among
 the game's seats: emblems and what lies beside them (tallies, slates, pens), boards of words,
@@ -4363,6 +4364,27 @@ Asked for by the maintainer. Look format 103.
   move waits for it (5.25 s); one the table shows meanwhile cuts it short. Not while the pieces are kept still.
 - The test room has it, of any piece: *Its area scourged*.
 
+### Dice given out by hand, seats as the wheels run, and a track in two lanes (2026-12-27)
+
+Asked for by the maintainer, after a game. Look format 104.
+
+- **What was rolled is given out by its die.** Whom each result of a battle falls to was chosen by a click on
+  the unit, and still is. The enemy's dice that show what is being given out glow meanwhile, and each may be
+  picked up, with the mouse or a headset's hand, and put down on a unit: the one it would fall to has a line
+  round it, and that is the click on that unit. Let go of anywhere else, the die goes back to where it fell. The dice on the
+  table are those still to be given out, however they are given (`[battle.assign]`: the action, what each part
+  of the battle gives out, and the view's field of a side that says how many are left; `battle/assign.rs`).
+- **Seats sit as the wheels run.** The seats went round the table from the player against the clock, first to
+  the player's right, while the wheels that show a choice of the order of play run with it: the wheel that said
+  clockwise named the seats in the order they sat the other way round. They sit with the clock now, the next in
+  the order of play at the player's left (`Seating::clockwise`), and the status board lists them as before.
+- **A track's spaces in two lanes** (`[track] zigzag`): by turns either side of the margin's middle, as far apart
+  as the flat of the margin has room for, each the same gap from every other. In a margin of 70 mm a row is
+  about two thirds as long.
+- **A piece may be put down where others stand**, where a position's pieces stand side by side. A piece picked
+  up that no click had chosen could not be let go of over a position with anything on it, as on a board of one
+  piece a space: with a retreat to choose, only the empty areas took it.
+
 ### After that
 
 - The rest of a game: clocks, undo and take-back requests, draw offers, replay by itself and analysis;
@@ -4524,9 +4546,11 @@ Steps:
    under it lights up where it may be put down, and the grip opened puts it there or lets it go back. **To the
    rest of the client it is a drag like any other** (`drag.rs`), so the rules of what may go where are asked
    as they always were. A hand goes further than the arm that holds it out, as the board is wider than a
-   sitter's reach. What was moved, from where to where and what the moves have cost so far is told on a large
-   slate past the board's far edge (`src/moved_slate.rs`), where it hides nothing of the map: over the
-   buttons, where it was first, it did. `--vr-hand` has one hand in the window, for the mouse.
+   sitter's reach. What was moved, from where to where and what the moves have cost so far was told on a large
+   slate past the board's far edge, where it hid nothing of the map. **That slate is gone** (2026-12-27): it was
+   far from where the player looks, and in the way of what stands there. Each way a figure was put down has an
+   arc over the board instead, from where it was to where it is (`src/arcs.rs`), until the move is sent.
+   `--vr-hand` has one hand in the window, for the mouse.
    **After it was played in a headset** (the same day): a hand that lay flat and small, ahead of the controller
    and along its beam, was nobody's own. It is now where the player's is and as large: OpenXR says where the
    palm is about a controller (its grip pose), and how the hand lies there was fitted to a model of the Steam
@@ -4535,8 +4559,6 @@ Steps:
    size as it comes down. **Both go by where the hand is, not by time**: nothing changes size by itself. The
    bands about its wrist are gone, and the arm fades out instead. Its reach beyond the arm begins further out,
    so that over most of the board it is where the player's hand is. How that feels is again only reckoned.
-   The slate past the board told of the last figure alone, under a heading: it is a list now, a line for all of
-   one kind that went the same way, each short enough to be read in one look.
    **Any figure may be picked up to be looked at** while the board waits for nothing (2026-12-25): on another
    seat's turn, and on the player's until they choose an action. A controller is a beam then, which the buttons
    and the panels need, and a hand only near a figure. It is no drag: nothing is asked of the turn, no area is
@@ -4899,7 +4921,7 @@ Settled 2026-11-30, with the maintainer (issue #150, the third of the three):
 19. **Where a board is nobody's side's, a look may seat the player in front of it.** The
     first seat sits on the player's side unless the game's look says `[board] front = "viewer"`;
     then the seat this client plays does (of several, the first; a spectator's, the first seat),
-    and the others round the table from it in the order of play, while the board stays as it
+    and the others round the table from it in the order of play, the way the clock goes, while the board stays as it
     is. Not for every game: a board whose orientation is a seat's (a chessboard) would have its
     seats' things on one side and their pieces on the other. Which seat sits at which place is
     `seating.rs`'s alone; whatever lays something for a seat asks it for the seat's place.

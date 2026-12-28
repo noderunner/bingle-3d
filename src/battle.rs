@@ -40,6 +40,8 @@
 //!   there to be read ([`OVER_READ`]).
 //! - **One that begins is heard**, where the look has a sound for it (`[sounds] fight`,
 //!   `sounds::Cue::Fight`): as the card comes up, not for one a game was opened in the middle of.
+//! - **What was rolled may be given out by hand** (`[battle.assign]`, format 104, `battle/assign.rs`): the
+//!   enemy's dice that show it picked up and put down on the units it falls to.
 //! - **It is not hurried.** While the card steps through the parts, the dice tumble, and for a
 //!   moment once it is over, the next move waits (`net::Paced::hold`, `Follow::busy`): a bot's
 //!   battle is seen part by part, its dice landing and what each side took, before play goes on.
@@ -63,6 +65,8 @@ use crate::board::{Footing, Heights, Layout, PieceAt};
 use crate::browser::{self, colors};
 use crate::fonts::UiFonts;
 use crate::game_panel;
+use crate::grasp::InHand;
+use crate::hand::Held;
 use crate::look;
 use crate::net::api::Position;
 use crate::net::{MovePace, Paced, WatchStatus, confirms_at};
@@ -74,6 +78,8 @@ use crate::stages::Show;
 use crate::table::{Said, Table};
 use crate::textures;
 use crate::warm::{self, Warm};
+
+pub mod assign;
 
 pub struct BattlePlugin;
 
@@ -97,6 +103,7 @@ impl Plugin for BattlePlugin {
             .init_resource::<fight::Shown>()
             .add_systems(Update, fight::come.after(card))
             .add_systems(Update, keep_in_room);
+        assign::add(app);
     }
 }
 
@@ -151,6 +158,9 @@ pub struct Side {
     pub dice: Vec<u8>,
     /// What it takes, each as the look says it (`BattleLook::results`): only those not none.
     pub takes: Vec<String>,
+    /// How many results of the part under way are still to be given out to its units, where the view says
+    /// (`BattleLook::assign`).
+    pub left: Option<u32>,
 }
 
 /// An ability of the part under way that asks for a choice.
@@ -202,6 +212,9 @@ fn read_one(b: &serde_json::Value, look: &BattleLook) -> Option<Battle> {
                         Some(words.replace("{}", &n.to_string()))
                     })
                     .collect(),
+                left: (look.assign.as_ref())
+                    .and_then(|a| s[a.left.as_str()].as_u64())
+                    .and_then(|n| u32::try_from(n).ok()),
             })
         })
         .collect();
@@ -1534,6 +1547,13 @@ fn dice(
                 },
                 ChildOf(root),
             ));
+            if cast.battle {
+                commands.entity(whole).insert(assign::Rolled {
+                    side: s,
+                    nth: i,
+                    size: scale,
+                });
+            }
             for (at, material) in pictures {
                 commands.spawn((
                     Mesh3d(side_mesh.clone()),
@@ -1657,18 +1677,48 @@ fn lands(at: f64, before: f64, now: f64) -> bool {
     before < t && t <= now
 }
 
-fn tumble(
-    time: Res<Time>,
-    mut dice: Query<(&Thrown, &mut Transform)>,
-    mut cues: MessageWriter<Cue>,
-) {
+/// A die as it is thrown and lies, and whether what it shows is given out.
+type Tumbling = (
+    &'static Thrown,
+    &'static mut Transform,
+    Option<&'static assign::Rolled>,
+    Has<assign::Spent>,
+);
+
+/// One that no pointer and no hand has hold of.
+type LetBe = (Without<Held>, Without<InHand>);
+
+/// How fast a die that was picked up goes back to where it lies, and one that is given out goes off the table.
+const GOES_BACK: f32 = 14.0;
+
+fn tumble(time: Res<Time>, mut dice: Query<Tumbling, LetBe>, mut cues: MessageWriter<Cue>) {
     let now = time.elapsed_secs_f64();
     let before = now - time.delta_secs_f64();
-    for (thrown, mut transform) in &mut dice {
+    let part = 1.0 - (-GOES_BACK * time.delta_secs()).exp();
+    for (thrown, mut transform, rolled, spent) in &mut dice {
         if lands(thrown.at, before, now) {
             cues.write(Cue::Roll);
         }
-        let (at, lies) = flight(thrown, now - thrown.at);
+        if let Some(rolled) = rolled {
+            // Given out it shrinks away where it was put down, and is as large as ever once it is back.
+            let wanted = if spent { 0.0 } else { rolled.size };
+            let size = transform.scale.x + (wanted - transform.scale.x) * part;
+            let there = (size - wanted).abs() < rolled.size * 0.01;
+            let size = if there { wanted } else { size }.max(rolled.size * 1e-3);
+            if transform.scale.x != size {
+                transform.scale = Vec3::splat(size);
+            }
+            if spent {
+                continue;
+            }
+        }
+        let (mut at, mut lies) = flight(thrown, now - thrown.at);
+        let off = transform.translation.distance(at);
+        if now - thrown.at >= THROW && off > 1e-4 {
+            // Let go of somewhere else: it goes back.
+            at = transform.translation.lerp(at, part);
+            lies = transform.rotation.slerp(lies, part);
+        }
         if transform.translation != at || transform.rotation != lies {
             transform.translation = at;
             transform.rotation = lies;
@@ -1773,6 +1823,7 @@ mod tests {
             ],
             pictures: Default::default(),
             banner: None,
+            assign: None,
         }
     }
 

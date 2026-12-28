@@ -789,7 +789,7 @@ mod tests {
         assert!(places(&dealt, &outline, 0, Seating::first(2))[4].0.x > half);
         // With the second seat in front, its tiles are on the player's side and the first's
         // across, the side at the second's right when it is on impulse.
-        let second = places(&dealt, &outline, 1, Seating { front: 1, seats: 2 });
+        let second = places(&dealt, &outline, 1, Seating::round(1, 2));
         assert!((second[2].0.y - front).abs() < 1e-6 && second[2].1.abs() < 1e-6);
         assert!((second[0].0.y + front).abs() < 1e-6);
         assert!(second[4].0.x > half);

@@ -160,8 +160,8 @@ pub fn shows(appearances: &Appearances, game: &str) -> bool {
 // ---------------------------------------------------------------------------------------------
 // What the board shows: no Bevy systems.
 
-/// What the board shows: its heading, and a plaque for each seat in the order they sit round
-/// the table (`Seating`), which holds for the whole game.
+/// What the board shows: its heading, and a plaque for each seat in the order of play from the one in front
+/// (`Seating::in_turn`), which holds for the whole game.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Sheet {
     pub heading: Heading,
@@ -269,7 +269,7 @@ pub struct Holding {
     pub icon: Option<String>,
     pub words: Option<String>,
     pub of: usize,
-    /// Whoever holds most first, those that hold as many in the order they sit.
+    /// Whoever holds most first, those that hold as many in the order of play.
     pub held: Vec<Held>,
 }
 
@@ -518,7 +518,7 @@ pub fn sheet(
         .and_then(|key| first_seat(shown, key));
     let seating = Seating::of(table, Some(look));
     let plaques: Vec<Plaque> = seating
-        .sat(&table.info.seats)
+        .in_turn(&table.info.seats)
         .iter()
         .map(|def| {
             let seat = def.seat;

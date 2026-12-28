@@ -157,7 +157,8 @@
 //!   (`at`); each space `size` across, `gap` apart and `sunk` deep. What lies beside each seat's
 //!   emblem keeps it clear as far along its side as `[emblems] reach` says. With `corner`, the
 //!   row turns one of the margin's corners in an arc, where one is free (`true`: the one with
-//!   the most room; `"right"`, format 71: the one at the player's right hand). With `lit`, the
+//!   the most room; `"right"`, format 71: the one at the player's right hand). With `zigzag`
+//!   (format 104) the spaces lie in two lanes by turns, so the row is shorter. With `lit`, the
 //!   number of the space the marker stands in has its line in that paint, made bright.
 //! - `banner`: a banner over the table as the round's phase changes (`banners.rs`): the view's
 //!   key that says the phase (`phase`), and the one that counts the rounds (`round`), and the
@@ -280,7 +281,11 @@
 //!   view's battle (`view`), the card's heading (`title`), the battle's `parts` in order and
 //!   how each is said, the part the dice are rolled in (`roll`), what a die's `faces` mean,
 //!   how what each side takes is said (`results`), and the pictures on its dice's sides in
-//!   place of pips (`pictures`).
+//!   place of pips (`pictures`). `battle.assign` (format 104): what was rolled is given out by
+//!   hand too, the enemy's dice picked up and put down on the units they fall to
+//!   (`battle/assign.rs`): the `action` whose selections give one out, the view's field of a side
+//!   that says how many are `left` to give out to its units, and what each of the `parts` that
+//!   give something out does, as `faces` says it.
 //!
 //! - `format`: the format of appearance file it is written in ([`FORMAT`]), which a look a
 //!   server offers must say (`downloads.rs`): one written for a later format is left out.
@@ -466,7 +471,9 @@ use crate::net::api::SeatDef;
 ///   that reads only 100 would refuse the keys.
 /// - 102: a piece's `nova` (2026-12-27): a client that reads only 101 would refuse the key.
 /// - 103: `[scourge]` (2026-12-27): a client that reads only 102 would refuse the key.
-pub const FORMAT: u32 = 103;
+/// - 104: `[battle.assign]`, and `[track] zigzag` (2026-12-27): a client that reads only 103 would refuse
+///   the keys.
+pub const FORMAT: u32 = 104;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -1414,6 +1421,10 @@ pub struct TrackLook {
     /// along one side where none is, as without.
     #[serde(default)]
     pub corner: CornerLook,
+    /// (format 104) Whether the spaces lie in two lanes by turns, either side of the margin's middle
+    /// (`track::lanes`), so that the row is shorter.
+    #[serde(default)]
+    pub zigzag: bool,
     /// The paint the number of the space the marker stands in is lit in (format 43): its line
     /// (as `rim`'s, there with or without `rim`) in this paint, brighter than the others', so
     /// what the next step costs stands out. As the others without.
@@ -1939,6 +1950,22 @@ pub struct BattleLook {
     /// in the banners' art in place of a plain panel. A phase of that name has no banner of its
     /// own then: what the log says under its heading (`[banner] opens`) is on the card.
     pub banner: Option<String>,
+    /// (format 104) How what was rolled is given out to the units it falls to.
+    pub assign: Option<AssignLook>,
+}
+
+/// What of a battle's dice is given out by hand (`battle/assign.rs`): while the player's selection is one of
+/// `action`, the other side's dice that show what the part under way gives out are picked up and put down on
+/// the units a click on would choose.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AssignLook {
+    /// The action whose selections give one out, each to a unit.
+    pub action: String,
+    /// The field of a side, in the view, that says how many are still to be given out to its units.
+    pub left: String,
+    /// What each part of the battle that gives something out does: one of `faces`, as it is said there.
+    pub parts: BTreeMap<String, String>,
 }
 
 impl BattleLook {
@@ -1957,6 +1984,14 @@ impl BattleLook {
         for (field, words) in &self.results {
             if !words.contains("{}") {
                 out.push(format!("battle: {field}: no {{}} in \"{words}\""));
+            }
+        }
+        for (part, gives) in self.assign.iter().flat_map(|a| &a.parts) {
+            if !self.parts.iter().any(|(p, _)| p == part) {
+                out.push(format!("battle: assign: {part}, not a part"));
+            }
+            if !self.faces.iter().any(|(_, said)| said == gives) {
+                out.push(format!("battle: assign: {gives}, not what a face gives"));
             }
         }
         for (side, file) in &self.pictures {
@@ -8768,7 +8803,11 @@ mod tests {
             parts = [["before", "Before"], ["throw", "Throw"], ["after", "After"]]
             roll = "throw"
             faces = [[5, "Hit"], [3, "Graze"]]
-            results = [["hits", "Hits: {}"]]"#,
+            results = [["hits", "Hits: {}"]]
+            [battle.assign]
+            action = "give"
+            left = "left"
+            parts = { after = "Graze" }"#,
         )
         .unwrap();
         let battle = look.battle.as_ref().unwrap();
@@ -8788,7 +8827,11 @@ mod tests {
             title = "Fight"
             parts = [["before", "Before"]]
             roll = "throw"
-            results = [["hits", "Hits"]]"#,
+            results = [["hits", "Hits"]]
+            [battle.assign]
+            action = "give"
+            left = "left"
+            parts = { after = "Hit" }"#,
         )
         .unwrap();
         assert_eq!(
@@ -8796,7 +8839,9 @@ mod tests {
             [
                 "battle: no {} in \"Fight\"",
                 "battle: the dice are rolled in throw, not a part",
-                "battle: hits: no {} in \"Hits\""
+                "battle: hits: no {} in \"Hits\"",
+                "battle: assign: after, not a part",
+                "battle: assign: Hit, not what a face gives"
             ]
         );
         assert!(Appearance::parse("[battle]\nview = \"f\"\nsides = 2").is_err());
@@ -11261,6 +11306,7 @@ mod tests {
             rim = [0.8, 0.77, 0.68]
             marker = [0.0, 0.0, 0.0]
             corner = "right"
+            zigzag = true
             lit = [1.0, 0.7, 0.2]
             "#,
         )
@@ -11283,6 +11329,7 @@ mod tests {
         assert_eq!((track.size, track.gap, track.sunk), (0.033, 0.006, 0.005));
         assert_eq!(track.end.as_deref(), Some("end"));
         assert_eq!(track.lit, Some([1.0, 0.7, 0.2]));
+        assert!(track.zigzag);
         let wrong = Appearance::parse(
             r#"
             games = ["g"]

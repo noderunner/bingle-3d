@@ -536,6 +536,23 @@ impl Turn {
         out
     }
 
+    /// Where the selections made have moved pieces, from where to where, each way once and in the order it was
+    /// first gone: what `arcs.rs` draws of what a hand has put down. None once the move is sent.
+    pub fn ways(&self) -> Vec<(&str, &str)> {
+        let mut out = Vec::new();
+        if matches!(self.stage, Stage::Asking | Stage::Choosing | Stage::Ready) {
+            for made in &self.made {
+                if let (Some(from), Some(to)) = (made.from.as_deref(), made.to.as_deref())
+                    && from != to
+                    && !out.contains(&(from, to))
+                {
+                    out.push((from, to));
+                }
+            }
+        }
+        out
+    }
+
     /// Where the piece in hand on the board is, lifted over its space, while there is one: the
     /// piece every click moves, picked up (`lifted`); a piece picked up by a click on it and
     /// not yet put anywhere; or a piece part-way through a chain, over where it stands
@@ -1105,12 +1122,6 @@ impl Turn {
         self.after
             .as_ref()
             .filter(|_| building && !self.made.is_empty())
-    }
-
-    /// The position before the `n`th selection made, as the server previewed it then; none before the first,
-    /// which is made in the game's own.
-    pub fn preview_before(&self, n: usize) -> Option<&Position> {
-        self.before.get(n)?.2.as_ref()
     }
 
     /// The server's preview while the move is built (`preview`), and the selections it is the
