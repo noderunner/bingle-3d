@@ -1809,7 +1809,7 @@ from there before anything of a game is asked for, loaded or drawn. As decided o
   20 s to fill the gallery before, 0.17 to 0.18 s from disk, and 3 s in all with each definition
   checked and the two games dealt anew drawn. Most of the time before is not loading or compiling
   but the frames each picture counts, one game at a time. The first game opened is no slower in
-  a way seen over the noise (`warm_boards` and `warm_cards` compile what it draws with).
+  a way seen over the noise (`warm_boards`, since replaced by decision 51, and `warm_cards` compile what it draws with).
 - **The first fill** (nothing kept: the first start, and the first after an update; #202,
   2026-12-03): a picture counts 4 frames in place of 12 (`SETTLE`), still one game at a time:
   about 17 s to 9 s for 60 pictures, measured as above. Of 2, 4, 6, 8 and 12 frames, 8 could not
@@ -5315,6 +5315,9 @@ Proposed 2026-12-20, for the maintainer to settle (issue #132, and a build after
     everything a look may show is drawn once behind the picture. Each part of the client lays out its own, since
     only it knows of what; a line in the log names what was missed. What a table keeps hidden at first, and what
     the camera does not look at yet, is drawn there too.
+    **The warm board is gone** (`warm_boards`, which kept one of every look's pieces and boards in the scene
+    between games): it read every look there is as a player came back to the list, and the next game waited for
+    all of it, five seconds for one that was here already. A game's own rehearsal does what it was for.
     **It never waits for ever**: a file that cannot be read is done with, a table that never comes to rest is
     seen after twelve seconds in which nothing went on, and an error takes the picture away at once.
     **The picture is of no game**, for any is opened behind it.

@@ -1789,7 +1789,7 @@ A game's own rules and its players' words keep their terms.
   the rest pose is a clip the client makes per kind (`rest_clip`), so coming to hold still is playing
   it, and **once a piece has faded into it, it is stopped** (`at_rest`): a clip that plays has every joint
   written again each frame. **Any entity drawing a skinned model's part is skinned** (a loose part, as
-  a warm board or `props::spawn` lays them, gets a rest skeleton of its own, and a model with a
+  a rehearsal or `props::spawn` lays them, gets a rest skeleton of its own, and a model with a
   skin is registered even with no clips): Bevy draws a mesh with joints in its skinned pipeline,
   and one drawn without a `SkinnedMesh` fails the GPU's validation and quits the client. **An asset's
   id is only as good as a handle held to it**: a part nobody holds is let go and loaded again under

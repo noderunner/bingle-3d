@@ -168,7 +168,7 @@ impl Plugin for LoadingPlugin {
         .insert_resource(told)
         .add_systems(
             PreUpdate,
-            (follow, rehearse, draw_all)
+            (follow, keep, rehearse, draw_all)
                 .chain()
                 .in_set(Decided)
                 .after(Stocked)
@@ -331,6 +331,25 @@ impl Everything<'_, '_> {
     }
 }
 
+/// Keeps the pictures a table is drawn with once it is seen, until another one is: a board's own wood is let
+/// go of with the board, and would be read again for the next game on it. What a look names `stock.rs` keeps.
+fn keep(loading: Res<Loading>, everything: Everything, mut kept: Local<Vec<Handle<Image>>>) {
+    let Some(materials) = &everything.materials else {
+        return;
+    };
+    if !loading.is_changed() || loading.covers || loading.seen.is_none() {
+        return;
+    }
+    let mut asked = HashSet::new();
+    *kept = (everything.drawn.iter())
+        .filter_map(|(_, material)| materials.get(&material?.0))
+        .flat_map(pictures)
+        // One that was made here, and not read, is nobody else's to ask for again.
+        .filter(|picture| picture.path().is_some() && asked.insert(picture.id()))
+        .cloned()
+        .collect();
+}
+
 /// The pictures a material is drawn with.
 fn pictures(material: &StandardMaterial) -> impl Iterator<Item = &Handle<Image>> {
     [
@@ -467,6 +486,15 @@ fn rehearse(world: &mut World, mut frames: Local<u32>, mut done: Local<HashSet<S
     };
     // The frame after the table was laid, so that what stands on it is there.
     if !covers || *frames < 2 || done.contains(&game) {
+        return;
+    }
+    // Nor before the sky's light is here, which every pipeline is made again for.
+    let mut skies = world.query_filtered::<&EnvironmentMapLight, With<Camera3d>>();
+    let dark = world.get_resource::<AssetServer>().is_some_and(|server| {
+        let mut maps = (skies.iter(world)).flat_map(|s| [&s.diffuse_map, &s.specular_map]);
+        maps.any(|map| loads(server, map.id().untyped()))
+    });
+    if dark {
         return;
     }
     done.insert(game.clone());
@@ -1050,6 +1078,41 @@ mod tests {
             app.update();
         }
         assert_eq!(app.world().resource::<Laid>().0, 1);
+    }
+
+    #[test]
+    fn a_boards_own_pictures_stay_for_the_next_game() {
+        let mut app = app();
+        app.add_plugins(AssetPlugin::default())
+            .init_asset::<Image>()
+            .init_asset::<StandardMaterial>();
+        let here = |app: &App, file: &str| {
+            let server = app.world().resource::<AssetServer>();
+            server.get_handle::<Image>(file.to_string()).is_some()
+        };
+        let mut show = |file: &str| {
+            let wood = app.world().resource::<AssetServer>().load(file.to_string());
+            let mut materials = app.world_mut().resource_mut::<Assets<StandardMaterial>>();
+            let wood = materials.add(StandardMaterial {
+                base_color_texture: Some(wood),
+                ..default()
+            });
+            open(&mut app);
+            let board = (Mesh3d(default()), MeshMaterial3d(wood));
+            let board = app.world_mut().spawn(board).id();
+            *app.world_mut().resource_mut::<Loading>() = Loading::seen_for_test("made-up-1.0.0");
+            app.update();
+            // It is left, with all that stood on it.
+            app.world_mut().despawn(board);
+            app.world_mut().resource_mut::<WatchStatus>().target = None;
+            app.world_mut().resource_mut::<WatchStatus>().table = None;
+            for _ in 0..3 {
+                app.update();
+            }
+            ["oak.png", "ash.png"].map(|file| here(&app, file))
+        };
+        assert_eq!(show("oak.png"), [true, false]);
+        assert_eq!(show("ash.png"), [false, true]);
     }
 
     #[test]

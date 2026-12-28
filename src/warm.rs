@@ -8,10 +8,11 @@
 //!
 //! What a pipeline is made for is the mesh's vertex attributes (a wood's second set of texture
 //! coordinates and its tangents, say) as much as the material, so a warm thing is made of the
-//! very meshes and materials the real thing is: `card_table` warms its cards, `board` its boards
-//! and pieces, `battle` its dice with pictures on their sides. A node drawn by a shader of ours
-//! waits for its pipeline the same way, and is not there meanwhile: `banners` warms its art's, in
-//! a node of the window's that is wholly see-through.
+//! very meshes and materials the real thing is: `card_table` warms its cards, `battle` its dice
+//! with pictures on their sides. A node drawn by a shader of ours waits for its pipeline the same
+//! way, and is not there meanwhile: `banners` warms its art's, in a node of the window's that is
+//! wholly see-through. Boards and pieces are not kept warm: what a game's are drawn with is
+//! rehearsed as that game is opened, behind its loading screen (`loading.rs`).
 
 use bevy::prelude::*;
 
@@ -19,7 +20,6 @@ use bevy::prelude::*;
 #[derive(Component, Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Warm {
     Cards,
-    Boards,
     Dice,
     Banners,
 }

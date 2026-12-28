@@ -629,7 +629,7 @@ fn skeleton(commands: &mut Commands, rig: &Rig, owner: Entity, animated: bool) -
 }
 
 /// Binds each rigged kind's part newly drawn to a skeleton: a part of a dressed piece
-/// (`board::dress_parts`) to the piece's; **one drawn anywhere else** (a warm board's,
+/// (`board::dress_parts`) to the piece's; **one drawn anywhere else** (a rehearsal's,
 /// `warm.rs`, which lays a model's parts side by side; the showcase's passing piece) to one of
 /// its own, at rest, so it is never drawn unskinned.
 #[allow(clippy::type_complexity)]
@@ -1120,7 +1120,7 @@ mod tests {
             .spawn((Mesh3d(rigged.clone()), Stand(true)))
             .id();
         let bare = app.world_mut().spawn(Mesh3d(plain)).id();
-        // A part on the piece, and one drawn loose (as a warm board lays parts side by side).
+        // A part on the piece, and one drawn loose (as a rehearsal lays parts side by side).
         let on_piece = app
             .world_mut()
             .spawn((Mesh3d(part.clone()), ChildOf(piece)))

@@ -515,7 +515,7 @@ fn main() -> AppExit {
             bevy::input_focus::tab_navigation::TabNavigationPlugin,
             (
                 board::BoardPlugin,
-                (board::WarmBoardsPlugin, map_zoom::MapZoomPlugin),
+                (board::RehearsedBoardsPlugin, map_zoom::MapZoomPlugin),
                 card_table::CardTablePlugin,
                 card_pictures::CardPicturesPlugin {
                     scripted: opts.last_frame().is_some(),
