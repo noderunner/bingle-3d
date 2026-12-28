@@ -79,6 +79,7 @@ impl Plugin for PitPlugin {
                 include_bytes!("pit/pit.wesl").as_slice(),
             );
         app.add_plugins(MaterialPlugin::<PitMaterial>::default())
+            .add_systems(crate::loading::Rehearse, rehearse)
             .init_resource::<Burnt>()
             .add_systems(Update, (show, burn).chain());
     }
@@ -295,13 +296,7 @@ fn show(
         };
         let seed = seed(&spot.0, *which);
         let material = materials.add(PitMaterial {
-            base: StandardMaterial {
-                base_color: Color::WHITE,
-                alpha_mode: AlphaMode::Blend,
-                reflectance: 0.2,
-                depth_bias: SORTED_BACK,
-                ..default()
-            },
+            base: base(),
             extension: Pit {
                 size: Vec4::new(
                     field.deepest,
@@ -361,6 +356,52 @@ fn show(
         }
         keep
     });
+}
+
+/// What the sheet over an area is, apart from what is seen through it.
+fn base() -> StandardMaterial {
+    StandardMaterial {
+        base_color: Color::WHITE,
+        alpha_mode: AlphaMode::Blend,
+        reflectance: 0.2,
+        depth_bias: SORTED_BACK,
+        ..default()
+    }
+}
+
+/// Opens one too small to be seen behind the loading screen, for its shader (`loading.rs`).
+fn rehearse(
+    mut commands: Commands,
+    stage: crate::loading::Stage,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut images: ResMut<Assets<Image>>,
+    mut materials: ResMut<Assets<PitMaterial>>,
+) {
+    let burns = stage.look().and_then(|l| l.board.areas());
+    if burns.is_none_or(|areas| areas.pit.is_none()) {
+        return;
+    }
+    let corners = crate::portal::round(0.05);
+    let field = field(&corners);
+    let material = materials.add(PitMaterial {
+        base: base(),
+        extension: Pit {
+            size: Vec4::new(field.deepest, 0.05, 0.0, RIM),
+            now: Vec4::new(1.0, 0.0, 0.0, 0.0),
+            place: place(&field),
+            field: images.add(field_image(&field)),
+        },
+    });
+    let on = crate::loading::speck(&mut commands);
+    let sheet = crate::areas::flat(std::slice::from_ref(&corners), 0.0);
+    commands.spawn((
+        Mesh3d(meshes.add(sheet)),
+        MeshMaterial3d(material),
+        Transform::default(),
+        NotShadowCaster,
+        Pickable::IGNORE,
+        ChildOf(on),
+    ));
 }
 
 /// The point of an area furthest from its outline (x, z), where its pit opens: of several as far,

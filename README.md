@@ -286,6 +286,11 @@ silent. Each is a loop cut from CC0 recordings, crossfaded as the place changes.
 Ambience* goes round *Quiet* (the default), *On* and *Off* (`ambience` in `config.toml`: `off`,
 `quiet` or `on`).
 
+While a game is opened, a picture stands over the window, with a line that fills. Behind it all the game is
+drawn with is read, and what may be shown later in it is drawn once, so that nothing is missing or halts
+when it is first seen. The first game of a run takes from two seconds to about ten, for one of a hundred figures;
+the same again far less. `--loading-screen` keeps the picture there, to look at it.
+
 A place may have music too: the sanctum's is slow and dark, a choir, low strings, a piano and a far
 bell in a stone vault, four minutes that run on into their own start. *Settings, Music* turns it on
 or off (`music`), and the slider under it says how loud it is (`music_volume`, 0 to 100; 50 until you

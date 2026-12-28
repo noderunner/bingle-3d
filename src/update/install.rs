@@ -872,6 +872,7 @@ mod tests {
             "--showcase",
             "--test-deal",
             "--no-panels",
+            "--loading-screen",
             "--vr",
             "-h",
             "--help",

@@ -269,6 +269,10 @@ impl Waiting {
         self.0.load(Ordering::Relaxed) > 0
     }
 
+    pub fn count(&self) -> usize {
+        self.0.load(Ordering::Relaxed)
+    }
+
     pub fn set(&self, count: usize) {
         self.0.store(count, Ordering::Relaxed);
     }

@@ -2179,6 +2179,7 @@ type Looks<'w> = (
     Option<Res<'w, crate::appearance::Appearances>>,
     Option<ResMut<'w, crate::card_pictures::Samples>>,
     Option<ResMut<'w, crate::codex::Library>>,
+    Option<ResMut<'w, crate::stock::Stock>>,
 );
 
 /// How the moves of the game watched are shown: those that wait, the player's pace, and whether
@@ -2261,7 +2262,7 @@ pub fn poll_network(
     mut call: ResMut<DirectCalling>,
     mut voice: ResMut<VoiceChat>,
     (screen, mut login, mut link): Screens,
-    (mut downloads, appearances, mut samples, mut library): Looks,
+    (mut downloads, appearances, mut samples, mut library, mut stock): Looks,
     mut update: Option<ResMut<crate::update::panel::UpdateState>>,
     (mut paced, pace, confirm): Pacing,
     (mut again, mut chat, mut back, mut reactions, mut test_room): Beside,
@@ -2289,6 +2290,17 @@ pub fn poll_network(
                     downloads.hold(&net, id, opened);
                     continue;
                 }
+                // One whose table is not laid yet waits for what it is drawn with (`stock`).
+                if let (Some(stock), Some(appearances)) = (stock.as_mut(), &appearances)
+                    && watch.table.is_none()
+                    && stock.wants(&opened.info, appearances)
+                {
+                    new_game.form = None;
+                    now_in(&mut watch, &opened);
+                    watch.problem = None;
+                    stock.hold(crate::stock::Held::new(id, opened));
+                    continue;
+                }
                 // Opened again: the turn that waited under *Show again* goes on.
                 if let Some(again) = again.as_mut() {
                     again.end(&mut watch);
@@ -2303,6 +2315,9 @@ pub fn poll_network(
                     // A game held for its look reads what it missed once it is drawn.
                     if let Some(downloads) = downloads.as_mut().filter(|d| d.holds(id)) {
                         downloads.missed(id);
+                    }
+                    if let Some(stock) = stock.as_mut() {
+                        stock.missed(id);
                     }
                     continue;
                 }
@@ -3041,7 +3056,7 @@ pub fn ask(net: &Net, status: &WatchStatus) {
 
 /// Asks again for a turn that was waiting when its game's connection was lost: the answer is
 /// lost with it, or is for the watch before.
-fn ask_reopened(net: &Net, status: &WatchStatus) {
+pub fn ask_reopened(net: &Net, status: &WatchStatus) {
     let waits = |t: &crate::play::Turn, table: &Table| {
         t.stage == crate::play::Stage::Asking && t.asked_at == table.state.move_seq
     };

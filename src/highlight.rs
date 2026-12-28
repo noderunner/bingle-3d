@@ -65,6 +65,7 @@ impl Plugin for HighlightSystems {
         app.init_resource::<HighlightStyle>()
             .init_resource::<BloomOn>()
             .init_resource::<Effects>()
+            .add_systems(crate::loading::Rehearse, rehearse)
             .add_systems(
                 PostUpdate,
                 (tune, unlight, light, dim_beacons, light_beacons)
@@ -772,6 +773,27 @@ fn light(
                 }
             }
         }
+    }
+}
+
+/// Lights a speck behind the loading screen, for the glow's shaders (`loading.rs`).
+fn rehearse(mut commands: Commands, effects: Res<Effects>, mut meshes: ResMut<Assets<Mesh>>) {
+    let Some(glow) = &effects.glow else { return };
+    let outline = Outline {
+        corners: crate::portal::round(0.01),
+        top: 0.0,
+        trace: Trace::Space,
+    };
+    let on = crate::loading::speck(&mut commands);
+    let drawn = [ring(&outline), ribbon(&outline)];
+    for (mesh, material) in drawn.into_iter().zip(&glow[0][0]) {
+        commands.spawn((
+            Mesh3d(meshes.add(mesh)),
+            MeshMaterial3d(material.clone()),
+            Transform::default(),
+            NotShadowCaster,
+            ChildOf(on),
+        ));
     }
 }
 

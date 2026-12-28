@@ -41,6 +41,7 @@ STEPS = [
     "pointer",
     "slab_button",
     "grab_hand",
+    "loading",
     "garden",
     "garden_light",
     "sanctum_surfaces",

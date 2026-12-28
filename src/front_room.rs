@@ -8,9 +8,10 @@
 //!   camera that shows its picture to nobody (`Scout`) looks at the table as an eye would, so that everything
 //!   is loaded and every pipeline made by the time the player gets there. The screen says that the table is
 //!   being set meanwhile.
-//! - **The table is seen once it is still** ([`FrontRoom::covers`]): nothing on it is still loading, no
-//!   pipeline is waited for, and the frames have been quick for [`CALM`]; or after [`MOST`], however it is.
-//!   Whatever the game would say or ask waits until then (`moment.rs`), and no beam meets the table.
+//! - **The table is seen once it is still** ([`FrontRoom::covers`]), which `loading.rs` decides as it does for
+//!   the window: everything it is drawn with is read, what may be shown later has been rehearsed, and no
+//!   pipeline is waited for. Whatever the game would say or ask waits until then (`moment.rs`), and no beam
+//!   meets the table.
 //! - **What is to be seen in both** (the panels, the hands and their beams) is on both layers:
 //!   [`in_both`].
 //!
@@ -19,7 +20,7 @@
 
 use std::f32::consts::{FRAC_PI_2, TAU};
 
-use bevy::asset::{LoadState, RenderAssetUsages, UntypedAssetId};
+use bevy::asset::RenderAssetUsages;
 use bevy::camera::visibility::{NoFrustumCulling, RenderLayers};
 use bevy::camera::{CameraProjection, ImageRenderTarget, RenderTarget, SubCameraView};
 use bevy::light::{NotShadowCaster, NotShadowReceiver};
@@ -30,21 +31,14 @@ use bevy::render::render_resource::TextureFormat;
 use bevy::render::texture::ManualTextureViews;
 
 use crate::browser::colors;
-use crate::card_pictures::Waiting;
 use crate::fonts::UiFonts;
+use crate::loading::Loading;
 use crate::net::WatchStatus;
 use crate::scene::{Apart, Headset, unlight};
 use crate::table_size::AtTheEdge;
 
 /// The render layer of the room, which nothing of the table is on.
 pub const LAYER: usize = 10;
-
-/// How long the table has been still before it is shown, and the longest it is waited for once it is laid,
-/// in seconds. A frame longer than [`SLOW`] is one something was still being made in, at whatever pace the
-/// headset takes them.
-const CALM: f32 = 0.4;
-const MOST: f32 = 12.0;
-const SLOW: f32 = 0.12;
 
 /// How far off the room's walls are, in metres, and how far under the table's top its floor is: about where a
 /// seated player's own is.
@@ -66,7 +60,7 @@ impl Plugin for FrontRoomPlugin {
                 PreUpdate,
                 (follow, (dress_eyes, send_scout, show_words))
                     .chain()
-                    .after(crate::front::Followed),
+                    .after(crate::loading::Decided),
             );
     }
 }
@@ -80,124 +74,20 @@ pub fn in_both() -> RenderLayers {
 #[derive(Resource, Debug, Clone, Copy, PartialEq)]
 pub struct FrontRoom {
     pub covers: bool,
-    /// How long the table has been laid, and how long it has been still, in seconds.
-    laid: f32,
-    still: f32,
 }
 
 impl Default for FrontRoom {
     fn default() -> Self {
-        FrontRoom {
-            covers: true,
-            laid: 0.0,
-            still: 0.0,
-        }
+        FrontRoom { covers: true }
     }
 }
 
-/// How far a game is on its way.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Way {
-    /// None is open.
-    None,
-    /// It is being opened.
-    Coming,
-    /// Its table is laid, with something of it still being made, or not.
-    Laid { busy: bool },
-}
-
-impl FrontRoom {
-    /// After a frame of `secs`. A table that was shown stays shown for as long as a game is open.
-    fn after(self, secs: f32, way: Way) -> Self {
-        match way {
-            Way::None => Self::default(),
-            _ if !self.covers => self,
-            Way::Coming => Self::default(),
-            Way::Laid { busy } => {
-                let laid = self.laid + secs;
-                let still = if busy || secs > SLOW {
-                    0.0
-                } else {
-                    self.still + secs
-                };
-                FrontRoom {
-                    covers: still < CALM && laid < MOST,
-                    laid,
-                    still,
-                }
-            }
-        }
-    }
-}
-
-/// What is drawn of the table, by its mesh and its material.
-type Drawn = (
-    &'static Mesh3d,
-    Option<&'static MeshMaterial3d<StandardMaterial>>,
-);
-
-fn follow(
-    time: Res<Time<Real>>,
-    watch: Res<WatchStatus>,
-    waiting: Option<Res<Waiting>>,
-    (server, materials): (
-        Option<Res<AssetServer>>,
-        Option<Res<Assets<StandardMaterial>>>,
-    ),
-    drawn: Query<Drawn>,
-    skies: Query<&EnvironmentMapLight, With<Scout>>,
-    mut room: ResMut<FrontRoom>,
-) {
-    let loading = || {
-        let (Some(server), Some(materials)) = (&server, &materials) else {
-            return false;
-        };
-        let loads = |id: UntypedAssetId| {
-            matches!(
-                server.get_load_state(id),
-                Some(LoadState::Loading | LoadState::NotLoaded)
-            )
-        };
-        skies.iter().any(|sky| {
-            loads(sky.diffuse_map.id().untyped()) || loads(sky.specular_map.id().untyped())
-        }) || drawn.iter().any(|(mesh, material)| {
-            loads(mesh.id().untyped())
-                || material
-                    .and_then(|m| materials.get(&m.0))
-                    .is_some_and(|m| pictures(m).any(|p| loads(p.id().untyped())))
-        })
-    };
-    let way = if !watch.is_watching() {
-        Way::None
-    } else if watch.table.is_none() {
-        Way::Coming
-    } else {
-        // Only while it is asked: this looks at everything there is.
-        let busy = room.covers && (waiting.is_some_and(|w| w.any()) || loading());
-        Way::Laid { busy }
-    };
-    let next = room.after(time.delta_secs(), way);
-    if room.covers && !next.covers {
-        info!(
-            "headset: the table is set, {:.1} s after it was laid",
-            next.laid
-        );
-    }
-    room.set_if_neq(next);
-}
-
-/// The pictures a material is drawn with.
-fn pictures(material: &StandardMaterial) -> impl Iterator<Item = &Handle<Image>> {
-    [
-        &material.base_color_texture,
-        &material.normal_map_texture,
-        &material.metallic_roughness_texture,
-        &material.occlusion_texture,
-        &material.emissive_texture,
-        &material.depth_map,
-    ]
-    .into_iter()
-    .flatten()
+/// The eyes see it while no game is open, and until the table of the one that is can be seen (`loading.rs`).
+fn follow(watch: Res<WatchStatus>, loading: Option<Res<Loading>>, mut room: ResMut<FrontRoom>) {
+    let seen = loading.map_or(watch.table.is_some(), |l| l.has_seen());
+    room.set_if_neq(FrontRoom {
+        covers: !watch.is_watching() || !seen,
+    });
 }
 
 /// What an eye was last given to see: the front room or the table, and the HUD, which is not of the room but
@@ -522,48 +412,6 @@ mod tests {
     use crate::net::Target;
     use std::time::Duration;
 
-    fn over(mut room: FrontRoom, secs: f32, way: Way) -> FrontRoom {
-        const FRAME: f32 = 1.0 / 60.0;
-        for _ in 0..(secs / FRAME).round() as usize {
-            room = room.after(FRAME, way);
-        }
-        room
-    }
-
-    #[test]
-    fn the_table_is_seen_once_it_is_still_and_until_the_game_is_left() {
-        let room = over(FrontRoom::default(), 30.0, Way::Coming);
-        assert!(room.covers, "however long it takes to open");
-        let room = over(room, 2.0, Way::Laid { busy: true });
-        assert!(room.covers);
-        let room = over(room, CALM * 0.5, Way::Laid { busy: false });
-        assert!(room.covers, "still for a moment only");
-        // Something else came to be loaded: from the start.
-        let room = over(room, 0.1, Way::Laid { busy: true });
-        let room = over(room, CALM * 0.7, Way::Laid { busy: false });
-        assert!(room.covers);
-        let room = over(room, CALM, Way::Laid { busy: false });
-        assert!(!room.covers);
-        // What loads in the middle of a game does not take the player out of it, nor does another game.
-        let room = over(room, 5.0, Way::Laid { busy: true });
-        let room = over(room, 1.0, Way::Coming);
-        assert!(!room.covers);
-        assert!(over(room, 0.1, Way::None).covers);
-    }
-
-    #[test]
-    fn a_table_that_is_never_still_is_seen_all_the_same() {
-        let busy = Way::Laid { busy: true };
-        assert!(over(FrontRoom::default(), MOST - 0.5, busy).covers);
-        assert!(!over(FrontRoom::default(), MOST + 0.5, busy).covers);
-    }
-
-    #[test]
-    fn a_slow_frame_is_no_calm() {
-        let still = Way::Laid { busy: false };
-        assert!(FrontRoom::default().after(3.0, still).covers);
-    }
-
     fn app() -> App {
         let mut app = App::new();
         app.add_plugins(AssetPlugin::default())
@@ -604,7 +452,7 @@ mod tests {
         assert_eq!(scouts(&mut app), 1);
         assert!(app.world().resource::<FrontRoom>().covers);
 
-        app.world_mut().resource_mut::<FrontRoom>().covers = false;
+        app.insert_resource(Loading::seen_for_test("a"));
         after(&mut app, 0.01);
         assert_eq!(scouts(&mut app), 0);
         assert!(layers(&app).intersects(&RenderLayers::layer(0)));
