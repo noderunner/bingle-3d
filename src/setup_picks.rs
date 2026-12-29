@@ -23,7 +23,8 @@ pub struct Picks {
     seats: Vec<Option<String>>,
     /// More than the seats hold: the players choose among all of them in the lobby.
     spare: Vec<String>,
-    /// The other items picked, by id.
+    /// The other items picked, by id. One that who sits here now keeps off the table (`offers`) stays,
+    /// for when it may be had again, and is no part of the setup till then: read `added`.
     chosen: BTreeSet<String>,
     /// What the last shuffle dealt, which the next one replaces.
     dealt: BTreeSet<String>,
@@ -98,11 +99,28 @@ impl Picks {
         self.seats.iter().flatten().any(|s| s == id)
     }
 
+    /// Who may sit at this table: in a seat, or among those the players choose from.
+    fn may_sit(&self, id: &str) -> bool {
+        self.sits(id) || self.spare.iter().any(|s| s == id)
+    }
+
+    /// Whether this item can be had at this table: not beside one of the factions the catalogue
+    /// says it is played without.
+    pub fn offers(&self, item: &SetupItem) -> bool {
+        !item.without.iter().any(|id| self.may_sit(id))
+    }
+
+    /// The other items picked that can be had at this table.
+    fn added(&self) -> impl Iterator<Item = &SetupItem> {
+        self.items()
+            .filter(|i| self.chosen.contains(&i.id) && self.offers(i))
+    }
+
     pub fn picked(&self, item: &SetupItem) -> bool {
         if is_faction(item) {
-            self.sits(&item.id) || self.spare.contains(&item.id)
+            self.may_sit(&item.id)
         } else {
-            self.chosen.contains(&item.id)
+            self.chosen.contains(&item.id) && self.offers(item)
         }
     }
 
@@ -171,33 +189,37 @@ impl Picks {
     /// How many are picked of those the shuffle deals, and how many are recommended: one fewer
     /// than the seats.
     pub fn budget(&self) -> (usize, usize) {
-        let picked = self
-            .items()
-            .filter(|i| i.budget && self.chosen.contains(&i.id))
-            .count();
+        let picked = self.added().filter(|i| i.budget).count();
         (picked, self.seats.len().saturating_sub(1))
     }
 
     /// Fills the seats still open, and deals others up to the number recommended, in place of
-    /// what the last shuffle dealt. `below(n)` is a random number less than `n`.
+    /// what the last shuffle dealt. A faction that something picked is played without gets a seat
+    /// only when no other is left. `below(n)` is a random number less than `n`.
     pub fn shuffle(&mut self, mut below: impl FnMut(usize) -> usize) {
         for id in std::mem::take(&mut self.dealt) {
             self.chosen.remove(&id);
         }
-        let mut free: Vec<String> = self
+        let shunned: BTreeSet<&String> = self.added().flat_map(|i| &i.without).collect();
+        let (mut last, mut free): (Vec<String>, Vec<String>) = self
             .factions()
             .filter(|f| !self.picked(f))
             .map(|f| f.id.clone())
-            .collect();
+            .partition(|id| shunned.contains(id));
         for seat in self.seats.iter_mut().filter(|s| s.is_none()) {
-            if !free.is_empty() {
-                *seat = Some(free.swap_remove(below(free.len())));
+            let from = if free.is_empty() {
+                &mut last
+            } else {
+                &mut free
+            };
+            if !from.is_empty() {
+                *seat = Some(from.swap_remove(below(from.len())));
             }
         }
         let (picked, recommended) = self.budget();
         let mut pool: Vec<String> = self
             .items()
-            .filter(|i| i.budget && !self.chosen.contains(&i.id))
+            .filter(|i| i.budget && !self.chosen.contains(&i.id) && self.offers(i))
             .map(|i| i.id.clone())
             .collect();
         for _ in picked..recommended {
@@ -215,7 +237,7 @@ impl Picks {
     pub fn options(&self, pool: bool) -> Option<Value> {
         let as_it_comes = self.seats == self.own
             && !(pool && self.has_pool())
-            && self.chosen.is_empty()
+            && self.added().next().is_none()
             && self.swaps_here().is_empty();
         (!as_it_comes).then(|| self.all_options(pool))
     }
@@ -223,7 +245,7 @@ impl Picks {
     /// The options in full, as a saved setup keeps them.
     pub fn all_options(&self, pool: bool) -> Value {
         let mut out = Map::new();
-        for item in self.items().filter(|i| self.chosen.contains(&i.id)) {
+        for item in self.added() {
             if item.value.is_empty() {
                 out.insert(item.option.clone(), json!(true));
             } else if let Value::Array(list) =
@@ -320,7 +342,7 @@ impl Picks {
     pub fn all_picked(&self) -> Vec<&SetupItem> {
         let who = self.seats.iter().flatten().chain(&self.spare);
         who.filter_map(|id| self.item(id))
-            .chain(self.items().filter(|i| self.chosen.contains(&i.id)))
+            .chain(self.added())
             .collect()
     }
 
@@ -464,6 +486,80 @@ pub(crate) mod tests {
             None,
             "seats of another number are the layout's"
         );
+    }
+
+    /// The usual catalogue, its imp played without the bees, and without the cat.
+    fn shy() -> Picks {
+        let mut catalog = catalog();
+        let imp = catalog.tabs[1].items.iter_mut().find(|i| i.id == "imp");
+        imp.unwrap().without = vec!["bee".into(), "cat".into()];
+        Picks::new(catalog, &info("houses", &["Owl", "Elk", "Cat"]))
+    }
+
+    fn offered(p: &Picks, id: &str) -> bool {
+        p.offers(p.item(id).unwrap())
+    }
+
+    #[test]
+    fn what_is_played_without_a_faction_is_offered_only_while_that_is_not_chosen() {
+        let mut p = shy();
+        assert!(!offered(&p, "imp"), "the cat sits here");
+        assert!(offered(&p, "wyrm"));
+        p.toggle("cat");
+        assert!(offered(&p, "imp"));
+        p.toggle("imp");
+        assert_eq!((p.tally("beasts"), p.budget().0), (" 1".into(), 1));
+        assert_eq!(p.all_options(true)["beasts"], json!(["imp"]));
+        // The bees come to sit, and it is no part of the setup in any way.
+        p.toggle("bee");
+        assert!(!offered(&p, "imp") && !p.picked(p.item("imp").unwrap()));
+        assert_eq!((p.tally("beasts"), p.budget().0), (String::new(), 0));
+        assert!(p.all_picked().iter().all(|i| i.id != "imp"));
+        assert_eq!(
+            p.options(true).unwrap(),
+            json!({"factions": ["owl", "elk", "bee"]})
+        );
+        // They leave, and it is as it was picked.
+        p.toggle("bee");
+        assert!(p.picked(p.item("imp").unwrap()));
+    }
+
+    #[test]
+    fn a_faction_the_players_may_choose_in_the_lobby_keeps_it_away_too() {
+        let mut p = shy();
+        p.toggle("cat");
+        p.toggle("bee");
+        assert!(!offered(&p, "imp"));
+        p.toggle("bee");
+        p.fit(&info("houses-2", &["Owl", "Elk"]));
+        assert!(offered(&p, "imp"));
+        p.toggle("cat");
+        assert!(p.has_pool() && !offered(&p, "imp"));
+    }
+
+    #[test]
+    fn a_shuffle_deals_nothing_that_cannot_be_had_beside_who_sits() {
+        for last in [false, true] {
+            let below = |n: usize| if last { n - 1 } else { 0 };
+            let mut p = shy();
+            p.shuffle(below);
+            assert_eq!(p.budget(), (1, 2), "the wyrm alone, beside the cat");
+            // With the imp picked, neither the cat nor the bees are dealt while another is left.
+            let mut p = shy();
+            for id in ["cat", "elk", "imp"] {
+                p.toggle(id);
+            }
+            p.seats.pop();
+            p.shuffle(below);
+            assert_eq!(p.seated(1).unwrap().id, "elk");
+            assert!(p.picked(p.item("imp").unwrap()));
+            // With none other left, a seat is filled all the same.
+            let mut p = shy();
+            p.toggle("cat");
+            p.toggle("imp");
+            p.shuffle(below);
+            assert!(p.complete() && !p.picked(p.item("imp").unwrap()));
+        }
     }
 
     #[test]

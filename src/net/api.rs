@@ -1076,6 +1076,9 @@ pub struct SetupItem {
     /// What it takes to have it, in words.
     #[serde(default)]
     pub how: String,
+    /// The factions it cannot be had beside, by id.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub without: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
