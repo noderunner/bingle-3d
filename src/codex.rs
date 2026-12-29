@@ -35,7 +35,7 @@ use crate::net::{Net, Request, ServerStatus, WatchStatus};
 /// The version of the book's shape this client reads.
 pub const FORMAT: u32 = 1;
 /// The most bytes of a book.
-pub const MOST_BYTES: u64 = 512 << 10;
+pub const MOST_BYTES: u64 = 1 << 20;
 /// The most entries, those of every folio together.
 pub const MOST_ENTRIES: usize = 4000;
 /// The most sections of a folio, and the most of anything else one page lists: an entry's
