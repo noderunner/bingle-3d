@@ -55,6 +55,7 @@ use crate::net::api::{GameDef, GameInfo, GameState, Position};
 use crate::net::server_url::ServerUrl;
 use crate::net::session::Problem;
 use crate::net::{Connection, Net, Request, ServerStatus, WatchStatus};
+use crate::stock::Stock;
 use crate::table::Table;
 
 pub struct CardPicturesPlugin {
@@ -148,6 +149,8 @@ pub struct Samples {
     /// let go of is read again, and its mipmaps made again (`textures.rs`), for the next
     /// picture that has it, which holds up a frame.
     kept: HashSet<UntypedHandle>,
+    /// The game whose picture is next, once the models of it are asked for (`Stock::read_for_picture`).
+    reads_for: Option<String>,
 }
 
 impl Samples {
@@ -590,7 +593,12 @@ fn take_kept(
 }
 
 /// Asks for the next game's definition, while nothing else is being drawn or asked for.
-fn ask_next(net: Res<Net>, watch: Res<WatchStatus>, mut samples: ResMut<Samples>) {
+fn ask_next(
+    net: Res<Net>,
+    watch: Res<WatchStatus>,
+    mut samples: ResMut<Samples>,
+    stock: Option<ResMut<Stock>>,
+) {
     // The next game's definition is asked for while one is drawn, so it is here as that is
     // done.
     // Nor before the kept pictures are read, which need not be drawn.
@@ -606,6 +614,9 @@ fn ask_next(net: Res<Net>, watch: Res<WatchStatus>, mut samples: ResMut<Samples>
             && let Some(began) = samples.began.take()
         {
             samples.kept.clear();
+            if let Some(mut stock) = stock {
+                stock.pictures_are_drawn();
+            }
             info!(
                 "the games' pictures are drawn: {} games ({} drawn now) in {:.1?}",
                 samples.tried.len(),
@@ -631,7 +642,31 @@ type Laying<'w> = (
     ResMut<'w, crate::toon::Toons>,
     ResMut<'w, crate::rig::Rigs>,
     ResMut<'w, crate::outline::Outlines>,
+    Option<ResMut<'w, Stock>>,
 );
+
+/// Whether the models of the next game's picture are here, which are asked for the first time. A board
+/// asks for each part of each of its look's models by itself, and Bevy would read the file for every one.
+fn models_are_here(
+    samples: &mut Samples,
+    appearances: &Appearances,
+    server: &AssetServer,
+    stock: Option<&mut Stock>,
+) -> bool {
+    let (Some((game, Ok(info))), Some(stock)) = (samples.answers.front(), stock) else {
+        return true;
+    };
+    if samples.reads_for.as_ref() != Some(game) {
+        // Its kept picture is still what it would be drawn as.
+        let shown = samples.unchecked.get(game);
+        if shown.is_some_and(|shown| *shown == kept_pictures::sample_of(info)) {
+            return true;
+        }
+        stock.read_for_picture(appearances.for_game(&info.id), server);
+        samples.reads_for = Some(game.clone());
+    }
+    stock.has_for_pictures(server)
+}
 
 /// Lays the game whose definition has come, with its camera and its sun.
 #[allow(clippy::too_many_arguments)]
@@ -643,14 +678,22 @@ fn start_drawing(
     wood: Res<BoardWood>,
     (environments, chosen): (Res<Environments>, Res<Chosen>),
     (status, depends, mut pictures): (Res<ServerStatus>, Depends, ResMut<CardPictures>),
-    (server, mut meshes, mut materials, mut images, mut toons, mut rigs, mut outlines): Laying,
+    (server, mut meshes, mut materials, mut images, mut toons, mut rigs, mut outlines, mut stock): Laying,
 ) {
-    if !between_games(&watch) || samples.drawing.is_some() {
+    if !between_games(&watch) {
+        // What was read for it is let go of as a game is opened.
+        samples.reads_for = None;
+        return;
+    }
+    if samples.drawing.is_some()
+        || !models_are_here(&mut samples, &appearances, &server, stock.as_deref_mut())
+    {
         return;
     }
     let Some((game, result)) = samples.answers.pop_front() else {
         return;
     };
+    samples.reads_for = None;
     let info = match result {
         Ok(info) => info,
         Err(problem) => {
@@ -929,6 +972,41 @@ mod tests {
             .unwrap()
             .extend(json.as_object().unwrap().clone());
         serde_json::from_value(all).unwrap()
+    }
+
+    /// A picture is not laid before its look's models are here; one that is kept already, and would be drawn
+    /// the same, has nothing read for it.
+    #[test]
+    fn a_picture_waits_for_its_models_unless_the_kept_one_is_still_right() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Image>()
+            .init_asset::<bevy::gltf::Gltf>();
+        let server = app.world().resource::<AssetServer>().clone();
+        let look = "format = 1\ngames = [\"x-1\"]\n[pieces.man]\nmodel = \"models/no-such.glb\"\n";
+        let looks = Appearances(vec![Appearance::parse(look).unwrap()]);
+        app.init_resource::<Stock>();
+        let game = info(serde_json::json!({}));
+        let mut samples = Samples {
+            answers: VecDeque::from([("x-1".to_string(), Ok(game.clone()))]),
+            unchecked: HashMap::from([("x-1".into(), kept_pictures::sample_of(&game))]),
+            ..default()
+        };
+        let mut here = |samples: &mut Samples| {
+            let mut stock = app.world_mut().resource_mut::<Stock>();
+            models_are_here(samples, &looks, &server, Some(&mut *stock))
+        };
+        assert!(here(&mut samples));
+        assert_eq!(samples.reads_for, None);
+
+        samples.unchecked.clear();
+        assert!(!here(&mut samples), "they are asked for");
+        assert_eq!(samples.reads_for.as_deref(), Some("x-1"));
+        assert_eq!(samples.answers.len(), 1, "it is still to be drawn");
+
+        // With no definition there is nothing to wait for.
+        samples.answers = VecDeque::from([("x-2".to_string(), Err(Problem::NeedsAccount))]);
+        assert!(here(&mut samples));
     }
 
     #[test]

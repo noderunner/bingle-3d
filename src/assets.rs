@@ -12,10 +12,15 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 use bevy::app::{TaskPoolOptions, TaskPoolPlugin};
+use bevy::asset::LoadContext;
 use bevy::asset::io::embedded::EmbeddedAssetRegistry;
+use bevy::gltf::extensions::{
+    ErasedGltfExtensionHandler, GltfExtensionHandler, GltfExtensionHandlers,
+};
+use bevy::gltf::{GltfLoaderSettings, gltf};
 use bevy::prelude::*;
 
 macro_rules! files {
@@ -820,6 +825,41 @@ pub fn threads() -> TaskPoolPlugin {
     }
 }
 
+/// How many times each model was read, by its path. Bevy reads a whole file again for a part of it that
+/// is not here, and says nothing of it: `RUST_LOG=bingle_3d::assets=debug` names each reading.
+#[derive(Resource, Debug, Clone, Default)]
+pub struct ModelReads(Arc<Mutex<BTreeMap<String, usize>>>);
+
+impl ModelReads {
+    /// Has every model Bevy reads from now on counted. After its glTF plugin.
+    fn count(&self, app: &mut App) {
+        if let Some(handlers) = app.world().get_resource::<GltfExtensionHandlers>() {
+            handlers.0.write_blocking().push(Box::new(self.clone()));
+        }
+    }
+
+    /// How many times a model was read.
+    #[cfg(test)]
+    pub fn of(&self, file: &str) -> usize {
+        let reads = self.0.lock().expect("no reader of it panics");
+        reads.get(file).copied().unwrap_or_default()
+    }
+}
+
+impl GltfExtensionHandler for ModelReads {
+    fn dyn_clone(&self) -> Box<dyn ErasedGltfExtensionHandler> {
+        Box::new(self.clone())
+    }
+
+    fn on_root(&mut self, load: &mut LoadContext<'_>, _: &gltf::Gltf, _: &GltfLoaderSettings) {
+        let file = load.path().path().to_string_lossy().replace('\\', "/");
+        let mut reads = self.0.lock().expect("no reader of it panics");
+        let times = reads.entry(file.clone()).or_default();
+        *times += 1;
+        debug!("read {file}, time {times}");
+    }
+}
+
 pub struct AssetsPlugin {
     /// The private folder, if this run has one: its files are added to ours.
     pub private_dir: Option<PathBuf>,
@@ -843,6 +883,9 @@ impl Plugin for AssetsPlugin {
         for (file, bytes) in all() {
             registry.insert_asset(PathBuf::new(), Path::new(file), bytes);
         }
+        let reads = ModelReads::default();
+        reads.count(app);
+        app.insert_resource(reads);
     }
 }
 
