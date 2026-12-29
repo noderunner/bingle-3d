@@ -657,12 +657,15 @@ fn models_are_here(
         return true;
     };
     if samples.reads_for.as_ref() != Some(game) {
-        // Its kept picture is still what it would be drawn as.
+        // Its kept picture is still what it would be drawn as, or there is nothing to draw.
         let shown = samples.unchecked.get(game);
-        if shown.is_some_and(|shown| *shown == kept_pictures::sample_of(info)) {
+        let look = appearances.for_game(&info.id);
+        if shown.is_some_and(|shown| *shown == kept_pictures::sample_of(info))
+            || sample(info, look).is_none()
+        {
             return true;
         }
-        stock.read_for_picture(appearances.for_game(&info.id), server);
+        stock.read_for_picture(look, server);
         samples.reads_for = Some(game.clone());
     }
     stock.has_for_pictures(server)
@@ -975,7 +978,7 @@ mod tests {
     }
 
     /// A picture is not laid before its look's models are here; one that is kept already, and would be drawn
-    /// the same, has nothing read for it.
+    /// the same, has nothing read for it, nor has a game with nothing to draw.
     #[test]
     fn a_picture_waits_for_its_models_unless_the_kept_one_is_still_right() {
         let mut app = App::new();
@@ -986,7 +989,9 @@ mod tests {
         let look = "format = 1\ngames = [\"x-1\"]\n[pieces.man]\nmodel = \"models/no-such.glb\"\n";
         let looks = Appearances(vec![Appearance::parse(look).unwrap()]);
         app.init_resource::<Stock>();
-        let game = info(serde_json::json!({}));
+        let game = info(serde_json::json!({
+            "start": { "cells": { "a1": [{ "piece": "man", "color": "white" }] } }
+        }));
         let mut samples = Samples {
             answers: VecDeque::from([("x-1".to_string(), Ok(game.clone()))]),
             unchecked: HashMap::from([("x-1".into(), kept_pictures::sample_of(&game))]),
@@ -1004,9 +1009,14 @@ mod tests {
         assert_eq!(samples.reads_for.as_deref(), Some("x-1"));
         assert_eq!(samples.answers.len(), 1, "it is still to be drawn");
 
-        // With no definition there is nothing to wait for.
+        // With no definition there is nothing to wait for, nor with no position.
         samples.answers = VecDeque::from([("x-2".to_string(), Err(Problem::NeedsAccount))]);
         assert!(here(&mut samples));
+        samples.reads_for = None;
+        let empty = info(serde_json::json!({}));
+        samples.answers = VecDeque::from([("x-1".to_string(), Ok(empty))]);
+        assert!(here(&mut samples));
+        assert_eq!(samples.reads_for, None, "nothing is read for it");
     }
 
     #[test]
