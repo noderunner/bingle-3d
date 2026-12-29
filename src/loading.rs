@@ -1080,6 +1080,21 @@ mod tests {
         assert_eq!(app.world().resource::<Laid>().0, 1);
     }
 
+    /// Waits until nothing but `picture` has hold of it. The task that reads a file has too, until it is
+    /// done, and that may be long after it is asked for: every test's files are read on the same few threads.
+    fn until_read(picture: &Handle<Image>) {
+        let Handle::Strong(held) = picture else {
+            panic!("{picture:?} is of no file");
+        };
+        for _ in 0..2000 {
+            if Arc::strong_count(held) == 1 {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        panic!("{picture:?} was never read");
+    }
+
     #[test]
     fn a_boards_own_pictures_stay_for_the_next_game() {
         let mut app = app();
@@ -1092,6 +1107,8 @@ mod tests {
         };
         let mut show = |file: &str| {
             let wood = app.world().resource::<AssetServer>().load(file.to_string());
+            // From here on it is there only for as long as the client keeps it.
+            until_read(&wood);
             let mut materials = app.world_mut().resource_mut::<Assets<StandardMaterial>>();
             let wood = materials.add(StandardMaterial {
                 base_color_texture: Some(wood),
