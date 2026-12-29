@@ -5379,6 +5379,12 @@ Proposed 2026-12-20, for the maintainer to settle (issue #132, and a build after
     only what is on the table at first, and stays until another game's look is opened.
     **Each file is read once.** Bevy 0.20 reads a model again for every part of it that is asked for before it is
     here, a dozen times for a figure with clips; so it is read as a whole first.
+    **So are the models of the pictures on the games' cards** (2026-12-29, issue 391): a picture lays the whole
+    board of its game, and was let go of before the next was laid, so that the games of one look had its models
+    read again for each. What the pictures are drawn with is kept until the last of them is drawn, and a game
+    opened meanwhile takes it from there; and a card, the generic stone and the clock beside a board, which any
+    game may be drawn with, are kept for the whole run. How many times a model was read is counted
+    (`assets::ModelReads`), so a test can say that it was once.
     **What comes later is rehearsed**: a shader is compiled the first time something is drawn with it, so one of
     everything a look may show is drawn once behind the picture. Each part of the client lays out its own, since
     only it knows of what; a line in the log names what was missed. What a table keeps hidden at first, and what

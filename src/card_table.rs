@@ -70,6 +70,7 @@ use crate::patience::{self, Click};
 use crate::play::{self, Outcome, Stage, Turn};
 use crate::props::{self, CARD, CARD_SIZE};
 use crate::sounds::Cue;
+use crate::stock::Stock;
 use crate::table::Table;
 use crate::vr_panels::InHeadset;
 use crate::warm::{self, Warm};
@@ -104,10 +105,7 @@ impl Plugin for CardTablePlugin {
                 Update,
                 (sense.in_set(Sense), locate.in_set(Locate).run_if(asked)),
             )
-            .add_systems(
-                Update,
-                warm_cards.run_if(crate::front::changed_in_scene::<Appearances>),
-            )
+            .add_systems(Update, warm_cards.run_if(crate::front::scene_wanted))
             .add_systems(
                 Update,
                 (
@@ -920,7 +918,7 @@ fn deal_route(delay: f32) -> Route {
     }
 }
 
-/// Puts warm cards (`warm.rs`) in the scene from the first frame a game has cards, if none are
+/// Puts warm cards (`warm.rs`) in the scene once a game has cards and a card's model is here, if none are
 /// yet: one of each pipeline a card is drawn with (a face with a picture or plain paper, the back and the edge,
 /// and each see-through).
 fn warm_cards(
@@ -929,8 +927,13 @@ fn warm_cards(
     mut materials: ResMut<Assets<StandardMaterial>>,
     appearances: Res<Appearances>,
     warm: Query<&Warm>,
+    stock: Option<ResMut<Stock>>,
 ) {
     if warm::has(&warm, Warm::Cards) || !appearances.0.iter().any(|a| a.cards.is_some()) {
+        return;
+    }
+    // Its parts are asked for one by one, which would read it for each.
+    if stock.is_some_and(|mut stock| !stock.has_own(&server)) {
         return;
     }
     let mut looks = Looks::new(&server, &mut materials);

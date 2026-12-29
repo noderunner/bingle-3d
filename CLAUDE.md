@@ -278,7 +278,11 @@ A game's own rules and its players' words keep their terms.
   opened is held (`Stock`, `Held`) until every file its look names is read, each once
   (`Appearance::files`, and `textures` for which are read as a material's); then its table is laid, what may be
   shown later is rehearsed, and the table is seen once nothing loads, no pipeline is waited for and the
-  frames are calm (`Loading::covers`), or nothing has gone on for `STUCK`. **Whoever adds something that is
+  frames are calm (`Loading::covers`), or nothing has gone on for `STUCK`. `Stock` has the models of the
+  cards' pictures too, for all of them at once, and the few of the client's own that any game may be drawn
+  with (`OWN`). **A model is asked for in parts only once it is here whole**: Bevy reads the file again for each
+  part asked for before that. `RUST_LOG=bingle_3d::assets=debug` says how many times each was read, which is to
+  be once. **Whoever adds something that is
   first seen in the middle of a game** (a material of its own, a scene, a kind of mesh) **lays one out in the
   `Rehearse` schedule**, marked `Rehearsal` or under `loading::speck`, or it is not there for its first tenth of
   a second. `RUST_LOG=bingle_3d::loading=debug` names each pipeline that is made with the table in sight: play
@@ -309,7 +313,7 @@ A game's own rules and its players' words keep their terms.
   time while no game is open, from the server's sample (`sample`: a card game's `sample_view`,
   else `preview`, else `start`; none made up), laid as the table lays it
   (`board::lay_picture`, `card_table::lay_picture`: a root that is no `BoardRoot` or
-  `CardRoot`) on a render layer of its own, framed from the player's side (`frame`: the whole board, or only its
+  `CardRoot`), once `Stock` has the models its look names (`models_are_here`), on a render layer of its own, framed from the player's side (`frame`: the whole board, or only its
   pieces where the look says `[card] frame = "pieces"`) into an image; the camera, its sun and the board go once it has settled. A picture drawn is kept on
   disk and shown from there at the next start (`src/kept_pictures.rs`: its key, its file, its
   folder, no Bevy systems). **Whatever a picture comes to depend on goes into
@@ -867,7 +871,7 @@ A game's own rules and its players' words keep their terms.
   (`read_private`) are read at start-up and found by the same paths (`all`), never in place
   of ours. **No more than six threads run the systems** (`threads`): Bevy's transform workers never rest,
   and more of them filled every fast core (plan, decision 50). It also reads a model's
-  height and its parts' names from the file's own JSON. `src/textures.rs`: mipmaps for
+  height and its parts' names from the file's own JSON, and counts how many times each model is read (`ModelReads`). `src/textures.rs`: mipmaps for
   our JPEG textures when they load (Bevy 0.20 makes none), on the thread that reads each and never
   the main one (its `Loader` takes the place of Bevy's for PNG and JPEG). The files are made by the asset pipeline: **Blender 5.3 headless, run from scripts in
   `assets-src/`** (its README), on the host, never by hand; CC0 sources only, listed with their

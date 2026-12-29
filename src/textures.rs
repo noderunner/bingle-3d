@@ -66,6 +66,7 @@ impl AssetLoader for Loader {
         if is_ours(context.path()) {
             add_mipmaps(&mut image);
         }
+        debug!("read {}", context.path());
         Ok(image)
     }
 
