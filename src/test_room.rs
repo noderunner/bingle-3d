@@ -35,6 +35,7 @@ use crate::board::{BadgeAt, PieceAt, Places};
 use crate::browser::{Action, GamesView, MainScreen};
 use crate::cursor::{Locate, Located, Sense, Takes, Under};
 use crate::escape_menu::{self, EscapeMenu};
+use crate::globe;
 use crate::map_zoom::MapZoom;
 use crate::moment::Moment;
 use crate::net::api::{
@@ -862,9 +863,14 @@ fn let_go(
     mut inputs: MessageReader<PointerInput>,
     hovering: Res<Hovering>,
     watch: Res<WatchStatus>,
+    globe: Option<Res<globe::Hold>>,
     mut pressed: ResMut<Pressed>,
     mut room: ResMut<TestRoom>,
 ) {
+    // A globe that was turned was not clicked.
+    if (pressed.0.as_ref()).is_some_and(|p| globe.is_some_and(|g| g.turns_with(p.pointer))) {
+        pressed.0 = None;
+    }
     let Some(pointer) = pressed.0.as_ref().map(|p| p.pointer) else {
         inputs.clear();
         return;
@@ -1527,6 +1533,18 @@ pub(crate) mod tests {
         app.update();
         assert!(requests.try_recv().is_err());
         assert_eq!(room(&mut app).actor, Some(rider));
+
+        // A press that turned the globe that position is chooses nothing.
+        app.insert_resource(globe::Hold::turning_for_test(PointerId::Mouse));
+        app.world_mut().resource_mut::<Pressed>().0 = Some(Press {
+            at: "ford".into(),
+            ..press
+        });
+        app.world_mut().resource_mut::<Hovering>().0 = Some("ford".into());
+        app.update();
+        app.world_mut().write_message(release());
+        app.update();
+        assert_eq!(room(&mut app).at.as_deref(), Some("mill"));
     }
 
     #[test]

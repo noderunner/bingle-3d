@@ -230,7 +230,19 @@ pub const CONTROLLERS: Group = Group {
             "Pick it up to read it; let go, and it is back where it lay",
         ),
         line(
-            "Grip held, pointing at a figure or a slab from afar; then the hand yanked back or up",
+            "Grip held, a hand on a globe over the board",
+            "Carry it, and turn it; let go, and it hangs there",
+        ),
+        line(
+            "The same with both hands, pulled apart or together",
+            "Make the globe larger or smaller",
+        ),
+        line(
+            "Either grip tapped twice, pointing at a globe",
+            "Have it hang where it did at first",
+        ),
+        line(
+            "Grip held, pointing at a figure, a slab or a globe from afar; then the hand yanked back or up",
             "Have it fly into the hand",
         ),
         line(

@@ -103,6 +103,8 @@ pub fn ribbons(a: Vec3, b: Vec3, height: f32, width: f32) -> (Vec<Row>, Vec<u32>
 struct Drawn {
     root: Option<Entity>,
     hops: Vec<(String, String)>,
+    /// The top of the globe that one goes to or from (`globe.rs`), if one does.
+    top: Option<Vec3>,
     material: Option<Handle<GlowMaterial>>,
 }
 
@@ -156,7 +158,11 @@ fn show_arcs(
     roots: Query<(Entity, &Footing, &Heights, Option<&map_zoom::Zooms>)>,
     arcs: Query<Entity, With<JumpArc>>,
     mut meshes: ResMut<Assets<Mesh>>,
-    (appearances, by_hand): (Option<Res<Appearances>>, Res<ByHand>),
+    (appearances, by_hand, zoom): (
+        Option<Res<Appearances>>,
+        Res<ByHand>,
+        Option<Res<map_zoom::MapZoom>>,
+    ),
 ) {
     let board = roots.single().ok();
     let look =
@@ -176,7 +182,10 @@ fn show_arcs(
         .map(|(a, b)| (a.to_string(), b.to_string()))
         .collect();
     let root = board.map(|(e, ..)| e);
-    if drawn.root == root && drawn.hops == hops {
+    let globe = zoom.as_ref().and_then(|z| z.globe());
+    let globe = globe.filter(|g| hops.iter().any(|(a, b)| [a, b].contains(&&g.hung.cell)));
+    let top = globe.map(|g| g.top());
+    if drawn.root == root && drawn.hops == hops && drawn.top == top {
         return;
     }
     for arc in &arcs {
@@ -184,6 +193,7 @@ fn show_arcs(
     }
     drawn.root = root;
     drawn.hops = hops;
+    drawn.top = top;
     let (Some((root, footing, heights, map)), Some(table), Some(material)) =
         (board, &watch.table, drawn.material.clone())
     else {
@@ -194,11 +204,17 @@ fn show_arcs(
     }
     let layout = Layout::of(&table.info.board, look);
     let y = |cell: &str| Vec3::Y * (footing.surface + END_LIFT + heights.of(cell));
+    // On a globe over the board it is where that hangs, not where its pieces are laid.
+    let on_globe = |cell: &str| globe.filter(|g| g.hung.cell == cell).and(top);
     for (from, to) in &drawn.hops {
         let (Some(a), Some(b)) = (layout.centres.get(from), layout.centres.get(to)) else {
             continue;
         };
-        let (a, b) = (*a + y(from), *b + y(to));
+        let end = |cell: &str, at: Vec3| match on_globe(cell) {
+            Some(top) => top + Vec3::Y * END_LIFT,
+            None => at + y(cell),
+        };
+        let (a, b) = (end(from, *a), end(to, *b));
         // On a map drawn larger its ends stand no higher than their areas do (`map_zoom.rs`).
         let up = [from, to].map(|c| heights.of(c));
         let tallest = footing.tallest * if of_many { OF_MANY } else { 1.0 };

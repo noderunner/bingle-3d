@@ -1497,7 +1497,7 @@ A game's own rules and its players' words keep their terms.
   from two clicks** (`Clicks`, the mouse's alone, and only on a board with `Outlines`): the first click is
   made at once, as ever, and taken back by the second, unless it sent the move. In a headset `src/grip_taps.rs`
   asks for the same with a grip tapped twice (`Grip` on a controller's pointer, `Taps`): where the beam meets
-  the map, or under a hand that is out. **There the first tap is held back only where it does something of its
+  the map, or under a hand that is out; and pointed at a globe that sends it home (`globe::in_hand::SentBack`). **There the first tap is held back only where it does something of its
   own**: the left grip that shows the HUD (`vr::HudPress`).
 - `src/awakening.rs`: the stage set for a piece that awakens (*Game Options*' *Atmospheric Awakening*,
   `Atmospheric`, `atmospheric_awakening` in `config.toml`, on when nothing is kept; plan, decision 42).
@@ -1506,7 +1506,7 @@ A game's own rules and its players' words keep their terms.
   by a `Staged` how much later the scene begins (`LEAD`) and how the map lies by then. What there is to a
   stage is done by whoever has the thing: `scene::darken` the lights (`Awakening::light`), `map_zoom` the
   map (`Awakening::view`), `follow::attend` the camera, there and back; on a globe the map stays and the
-  camera goes to that (`Hung::seen_from`). It ends by itself or as another
+  camera goes to that (`Globe::seen_from`). It ends by itself or as another
   move is played. **The area is in the middle of the window though it lies at the map's edge**
   (`View::staged`; plan, decision 48). **A scene on a stage is made as large as the map is drawn** (`sea::Rising::on`: its
   reach, height, eyes and area), and its own entity is as much smaller, so in the world it is in the
@@ -1557,14 +1557,21 @@ A game's own rules and its players' words keep their terms.
   the printed one whatever the player chose. No game is named here: the label is the look's.
 - `src/globe.rs`: an area as a globe that hangs over the board (`[board.areas.globe]`, format 95; plan,
   decision 49), for a player who asks for it: a row of *Game Options* by the look's name for it, kept with the
-  other layouts' (`other_layout.rs`). A drag turns it, a click on it is a click on its position. **To whoever
-  lays, carries or lights a piece the area is flat** (`AreasLook::hang`): a round place in the air at the ball's
-  top (`Hung::top`), and only as it is drawn is what is there wrapped round the ball (`wrap` after
-  `map_zoom::fit`, `unwrap` before `unfit`). So **a place in the world near it is taken to the board, and back,
+  other layouts' (`other_layout.rs`). A drag turns it, from just beside it too (`GRABBED`), a click on it is a click
+  on its position (**who keeps a press of its own asks `Hold::turns_with`**). **To whoever
+  lays, carries or lights a piece the area is flat** (`AreasLook::hang`): a round place in the air (`Hung::flat`),
+  always as high (`GLOBE_LAID`) and not where the ball is, and only as it is drawn is what is there wrapped round
+  the ball (`wrap` after `map_zoom::fit`, `unwrap` before `unfit`). **Where the ball is, how it is turned and how
+  large it is, is `MapZoom::globe`'s to say** (`Globe`: `Hung`, how it is made, and `Hangs`, how it is now). So **a
+  place in the world near it is taken to the board, and back,
   by `MapZoom` alone** (`to_map`, `on_table`, `is_on_globe`), never by the root's transform. The ball is
   `Beside` the map: no zoom moves it. Neither it nor what stands on it casts a shadow on the board (`shade`).
   What is flat and wider than a piece does not go round it: a clearing opens a portal under each piece there
-  (`clearing::mouths`). `Hung`, `places` and `met` have no Bevy systems in them.
+  (`clearing::mouths`). `Hung`, `Globe`, `places` and `met` have no Bevy systems in them.
+  **In a headset it is taken in the hand** (`src/globe/in_hand.rs`): a `grasp::Handhold` (`Kind::Ball`), carried and
+  turned with one, made larger between two (`SIZES`), and it hangs where it is let go of (`Placed`, `vr_globe` in
+  `config.toml`; near its own place it goes home). For a scene or dice on it (`Shows`) it is nobody's to take, stands
+  upright and is as large as it is made. `Place`, `Rests` and `Between` have no Bevy systems in them.
 - `src/wormholes.rs`: wormholes between areas that touch though they lie apart (`[board.areas.links]`,
   format 88), as at the two edges of a map that goes round: a throat of light bent over from the one to
   the other (`Wormhole::mesh`), a mouth on each area's own top, light streaming both ways through it
@@ -1746,7 +1753,8 @@ A game's own rules and its players' words keep their terms.
   about the middle of the area by that name. **What stands there stays** (`plot.rs` keeps the tear clear over it) and
   trembles (`shiver`, put back by `breach::unshake`). **A stage is over in the middle of it** (`goes_on`, as
   `breach.rs`'s), so whom the game kills with nothing asked falls in the light (`TAKES`), and `follow.rs` leaves the
-  camera with it until it is over (`burns`). `Now::at` says how strong
+  camera with it until it is over (`burns`). Its dice are the stage's, thrown by `battle.rs` (`For::Scourge`), which has
+  them lie there as long. `Now::at` says how strong
   each part is, `path` where the beam goes and when: 32 places the shaders are told, evenly apart in time, and
   `motes.wesl` finds where it was by the time alone (`lands`, tested to agree). Three shaders told of one uniform
   (`Scourge`): `src/scourge/ground.wesl` what melts, burns, cracks and heals, `tear.wesl` the tear, one quad turned to
@@ -1895,7 +1903,7 @@ A game's own rules and its players' words keep their terms.
   seen, or its turn confirmed; not for a reaction asked in another's turn, nor once they have
   moved the camera). To a piece that awakens on a stage it goes whoever played it and whether it follows
   or not, and back to where it was (`attend`, `Attending::Stage`). A move between the board and what hangs
-  over it is seen from where the whole board is (`far_over`). Not for the player's own moves,
+  over it is seen from where the whole board is (`far_over`), and of a globe all is seen (`Globe::all`, `room`). Not for the player's own moves,
   while an earlier position is shown, or in a run a script frames (`--view`, `--center-on`).
 - `src/hud.rs`: text over the scene: the frame rate, in a debug build. Nothing else stands along
   the window's bottom: what the keys do is the menu's *Key Bindings*. Text that is only words is
@@ -2054,9 +2062,9 @@ A game's own rules and its players' words keep their terms.
   opens. A hand takes hold only near a figure then (`GraspHand::out`, `comes_near`; `full`
   where it has something else in it), while `Hands::out` is all of them out to move figures: the two are never
   at once. **What a hand takes hold of that is no figure is a `Handhold`** (`grasp/handhold.rs`: a corner of the
-  table or the slate, an edge of the slate, all of a seat's slab, `Kind::Flat`), an entity with nothing drawn at it whose owner says whether it is
+  table or the slate, an edge of the slate, all of a seat's slab, `Kind::Flat`, a globe, `Kind::Ball`), an entity with nothing drawn at it whose owner says whether it is
   `there`, and asks each hand what its grip is on (`takes`, after `grasp::Gripped`): a hand very near one is
-  drawn onto it, and near an edge the grip alone takes that. What is flat is a thing of its own, so it is had from afar
+  drawn onto it, and near an edge the grip alone takes that. A slab or a globe is a thing of its own (`Kind::is_whole`), so it is had from afar
   too, as a figure is, and comes to the hand (`GraspHand::carries`): its owner brings it. A grip closed so, or closed by a hand that is `full`
   (which lets go of what it has), is `uses_grip`: **whoever else goes by a grip lets that one be**, as the taps
   and the HUD's button do, and the map held with both (`has_use_for_grip`, known before it closes). One in the hand, to be moved or looked at, holds the moment `rig::HELD`. **What a hand has hold of is `InHand`'s to say, never `Graspable`'s**: the board takes that off every figure in the frame one is picked up to be moved. `palm`, `stretched`,

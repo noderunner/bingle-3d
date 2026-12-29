@@ -18,8 +18,11 @@
 //!
 //! [`Hung`], [`places`] and [`met`] have no Bevy systems in them.
 
+pub mod in_hand;
+
 use std::f32::consts::{PI, TAU};
 
+use bevy::ecs::system::SystemParam;
 use bevy::light::NotShadowCaster;
 use bevy::picking::backend::ray::RayMap;
 use bevy::picking::events::PointerPress;
@@ -27,7 +30,7 @@ use bevy::picking::pointer::{PointerAction, PointerButton, PointerId, PointerInp
 use bevy::prelude::*;
 
 use crate::battle::Thrown;
-use crate::board::{BadgeAt, BoardRoot, PieceAt};
+use crate::board::{BOARD_HEIGHT, BadgeAt, BoardRoot, PieceAt};
 use crate::camera::OrbitCamera;
 use crate::drag::{Drag, Dragging};
 use crate::escape_menu::{self, EscapeMenu};
@@ -36,6 +39,9 @@ use crate::net::WatchStatus;
 use crate::play::Spot;
 use crate::ray_pointer::RayPointer;
 use crate::sea::Rising;
+
+pub use in_hand::Kept;
+use in_hand::Placed;
 
 pub struct GlobePlugin;
 
@@ -51,8 +57,13 @@ impl Plugin for GlobePlugin {
             .add_systems(Update, turn.before(Dragging))
             .add_systems(
                 PostUpdate,
-                (wrap.in_set(MapDrawn).after(map_zoom::fit), shade).chain(),
-            );
+                (
+                    (hang, wrap).chain().in_set(MapDrawn).after(map_zoom::fit),
+                    shade,
+                )
+                    .chain(),
+            )
+            .add_plugins(in_hand::InHandPlugin);
     }
 }
 
@@ -87,6 +98,14 @@ const STANDS: f32 = 0.02;
 /// How quickly it comes to stand upright for what is to be looked at there.
 const RIGHTS: f32 = 5.0;
 
+/// How far beside the ball a press still takes hold of it where nothing else is, against its radius.
+const GRABBED: f32 = 1.45;
+
+/// How far over its middle, and how wide round there, it is looked at to see all of it, against its radius: what
+/// stands at its top is higher than what hangs from it.
+const SEEN_UP: f32 = 0.15;
+const SEEN_ROUND: f32 = 2.2;
+
 /// Where what awakens on it is seen from: how high over its foot is looked at and from how far off, against
 /// the ball's radius, and at most how steeply down.
 const SEEN_OVER: f32 = 0.5;
@@ -98,74 +117,126 @@ const SEEN_AT: f32 = 0.45;
 pub struct Hung {
     /// The position it is.
     pub cell: String,
-    /// Where its middle is, and how far from there its pieces stand.
+    /// The middle of the flat place its pieces are laid in: high over all that stands on the board, wherever the
+    /// ball is.
+    pub flat: Vec3,
+    /// Where its middle is, until it is put elsewhere, and how far from there its pieces stand.
     pub middle: Vec3,
     pub radius: f32,
+}
+
+/// How a globe hangs now: where its middle is, how it is turned, and how large it is against its own size.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Hangs {
+    pub middle: Vec3,
+    pub turned: Quat,
+    pub size: f32,
+}
+
+/// The globe of a board as it hangs now.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Globe<'a> {
+    pub hung: &'a Hung,
+    pub now: Hangs,
 }
 
 /// The ball itself, which is turned.
 #[derive(Component, Debug, Clone, Copy, Default)]
 pub struct Ball;
 
-impl Hung {
-    /// The middle of the flat place its pieces are laid in: the ball's highest point.
-    pub fn top(&self) -> Vec3 {
-        self.middle + Vec3::Y * self.radius
-    }
+/// What the ball hangs from, and the ring that lights it: at the ball's middle, as large as that is drawn.
+#[derive(Component, Debug, Clone, Copy, Default)]
+pub struct Hanger;
 
-    /// Where what awakens at `foot`, at the top of the ball, is seen from by a camera that was at `home`: from
-    /// near by, on the same side, and low enough that it stands against what is behind it.
-    pub fn seen_from(&self, foot: Vec3, home: OrbitCamera) -> OrbitCamera {
-        OrbitCamera {
-            focus: foot + Vec3::Y * self.radius * SEEN_OVER,
-            radius: (self.radius * SEEN_FROM).max(OrbitCamera::MIN_RADIUS),
-            pitch: home.pitch.min(SEEN_AT),
-            ..home
+impl Hung {
+    /// As the look hangs it.
+    pub fn hangs(&self) -> Hangs {
+        Hangs {
+            middle: self.middle,
+            turned: Quat::IDENTITY,
+            size: 1.0,
         }
     }
 
     /// How much something at this place of the board is on the ball: wholly over the flat place, not at all
     /// on the board.
     pub fn holds(&self, at: Vec3) -> f32 {
-        let off = at - self.top();
+        let off = at - self.flat;
         let beside = (off.xz().length() - PI * self.radius).max(0.0);
         let over = (off.y - HELD_OVER).max(-off.y - HELD_OVER).max(0.0);
         let near = 1.0 - (beside.hypot(over) / COMES_OVER).min(1.0);
         near * near * (3.0 - 2.0 * near)
     }
+}
 
-    /// Something laid flat so, as it is on the ball turned so.
-    pub fn wraps(&self, flat: Transform, turned: Quat) -> Transform {
-        let off = flat.translation - self.top();
-        let round = (off.xz().length() / self.radius).min(FARTHEST);
+impl Globe<'_> {
+    /// How far from its middle its pieces stand, as large as it is now.
+    pub fn radius(&self) -> f32 {
+        self.hung.radius * self.now.size
+    }
+
+    /// Its highest point.
+    pub fn top(&self) -> Vec3 {
+        self.now.middle + Vec3::Y * self.radius()
+    }
+
+    /// All of it, with what stands round it: the middle of that, and how wide.
+    pub fn all(&self) -> (Vec3, f32) {
+        let up = Vec3::Y * self.radius() * SEEN_UP;
+        (self.now.middle + up, self.radius() * SEEN_ROUND)
+    }
+
+    /// Where what awakens at its top is seen from by a camera that was at `home`: from near by, on the same side,
+    /// and low enough that it stands against what is behind it.
+    pub fn seen_from(&self, home: OrbitCamera) -> OrbitCamera {
+        OrbitCamera {
+            focus: self.top() + Vec3::Y * self.radius() * SEEN_OVER,
+            radius: (self.radius() * SEEN_FROM).max(OrbitCamera::MIN_RADIUS),
+            pitch: home.pitch.min(SEEN_AT),
+            ..home
+        }
+    }
+
+    /// Something laid flat so, as it is on the ball.
+    pub fn wraps(&self, flat: Transform) -> Transform {
+        let Hangs {
+            middle,
+            turned,
+            size,
+        } = self.now;
+        let off = flat.translation - self.hung.flat;
+        let round = (off.xz().length() / self.hung.radius).min(FARTHEST);
         let way = off.xz().normalize_or(Vec2::X);
         // The axis it is tilted about lies in the ground, a quarter turn from the way it goes.
         let tilt = Quat::from_axis_angle(Vec3::new(way.y, 0.0, -way.x), round);
         let turn = turned * tilt;
         Transform {
-            translation: self.middle + turn * Vec3::Y * (self.radius + off.y),
+            translation: middle + turn * Vec3::Y * (self.hung.radius + off.y) * size,
             rotation: turn * flat.rotation,
-            scale: flat.scale,
+            scale: flat.scale * size,
         }
     }
 
-    /// Where a place on the ball, or a little over it, is on the flat one; none for one farther off.
-    pub fn flat(&self, at: Vec3, turned: Quat) -> Option<Vec3> {
-        let off = turned.inverse() * (at - self.middle);
+    /// Where a place on the ball, or a little over it, is on the flat one; none for one farther off, nor for one
+    /// that is nearer the board under it.
+    pub fn flat(&self, at: Vec3) -> Option<Vec3> {
+        let radius = self.hung.radius;
+        self.over(at)?;
+        let off = self.now.turned.inverse() * (at - self.now.middle) / self.now.size;
         let high = off.length();
-        if high > self.radius + REACHES || high < 1e-5 {
+        if high < 1e-5 {
             return None;
         }
         let round = (off.y / high).clamp(-1.0, 1.0).acos().min(FARTHEST);
-        let way = off.xz().normalize_or(Vec2::X) * round * self.radius;
-        Some(self.top() + Vec3::new(way.x, high - self.radius, way.y))
+        let way = off.xz().normalize_or(Vec2::X) * round * radius;
+        Some(self.hung.flat + Vec3::new(way.x, high - radius, way.y))
     }
 
     /// How high over the ball's ground a place in the world is, if it is near enough to it to be put down
-    /// there.
+    /// there, and nearer than to the board under it.
     pub fn over(&self, at: Vec3) -> Option<f32> {
-        let high = at.distance(self.middle) - self.radius;
-        (high < REACHES).then_some(high)
+        let high = at.distance(self.now.middle) - self.radius();
+        (high < (REACHES * self.now.size).min(at.y - BOARD_HEIGHT)).then_some(high)
     }
 }
 
@@ -222,10 +293,12 @@ pub fn met(ray: Ray3d, middle: Vec3, radius: f32) -> Option<(Vec3, bool)> {
 
 /// Who has hold of the ball, and how it goes on turning.
 #[derive(Resource, Debug, Clone, Default)]
-struct Hold {
+pub(crate) struct Hold {
     /// About which axis, and how fast, in radians a second.
     pace: Vec3,
     held: Option<Held>,
+    /// A headset's hand has it (`in_hand.rs`).
+    in_hand: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -238,6 +311,25 @@ struct Held {
 }
 
 impl Hold {
+    /// One a pointer turns it by.
+    #[cfg(test)]
+    pub(crate) fn turning_for_test(by: PointerId) -> Hold {
+        let held = Held {
+            by,
+            on: Vec3::Z,
+            turns: true,
+        };
+        Hold {
+            held: Some(held),
+            ..default()
+        }
+    }
+
+    /// Whether it is being turned by this pointer, whose press is then nobody else's.
+    pub(crate) fn turns_with(&self, pointer: PointerId) -> bool {
+        self.held.is_some_and(|h| h.turns && h.by == pointer)
+    }
+
     /// The hold on it is on this side now, `secs` after it was last said, and whether it is on the ball still:
     /// how much the ball turns with it, once it has gone far enough to be more than a click.
     fn drags(&mut self, (to, on_ball): (Vec3, bool), secs: f32) -> Option<Quat> {
@@ -264,53 +356,111 @@ impl Hold {
     }
 }
 
-/// A press on the ball takes hold of it; and one on what stands there, unless it picks that up.
+/// A press on the ball takes hold of it, or one close beside it where there is nothing else; and one on what stands
+/// there, unless it picks that up.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a Bevy system takes what it reads as parameters"
+)]
 fn on_press(
     press: On<PointerPress>,
     balls: Query<(), With<Ball>>,
+    windows: Query<(), With<Window>>,
     spots: Query<&Spot>,
     zoom: Option<Res<MapZoom>>,
     watch: Option<Res<WatchStatus>>,
     menu: Option<Res<EscapeMenu>>,
+    pointers: Pointers,
     mut hold: ResMut<Hold>,
 ) {
-    let Some((globe, _)) = zoom.as_ref().and_then(|z| z.globe()) else {
+    let Some(globe) = zoom.as_ref().and_then(|z| z.globe()) else {
         return;
     };
     let picks_up = || {
         let turn = watch.as_ref().and_then(|w| w.turn.as_ref());
-        turn.is_some_and(|t| t.grabs(&globe.cell))
+        turn.is_some_and(|t| t.grabs(&globe.hung.cell))
     };
-    let stands_there = spots.get(press.entity).is_ok_and(|s| s.0 == globe.cell);
+    let stands_there = spots
+        .get(press.entity)
+        .is_ok_and(|s| s.0 == globe.hung.cell);
+    // Nothing at all under the pointer is the window's.
+    let beside = windows.contains(press.entity);
+    let takes = balls.contains(press.entity) || beside || stands_there && !picks_up();
     if press.button != PointerButton::Primary
         || hold.held.is_some()
+        || hold.in_hand
         || !escape_menu::closed(menu.as_deref())
-        || !(balls.contains(press.entity) || stands_there && !picks_up())
+        || !takes
     {
         return;
     }
-    let Some(on) = (press.hit.position).and_then(|at| (at - globe.middle).try_normalize()) else {
+    let by = press.pointer.id;
+    let hit = || (press.hit.position).and_then(|at| (at - globe.now.middle).try_normalize());
+    let past = || {
+        let ray = pointers.ray(by)?;
+        met(ray, globe.now.middle, globe.radius() * GRABBED).filter(|(_, meets)| *meets)?;
+        met(ray, globe.now.middle, globe.radius()).map(|(on, _)| on)
+    };
+    let Some(on) = (if beside { past() } else { hit() }) else {
         return;
     };
     hold.pace = Vec3::ZERO;
     hold.held = Some(Held {
-        by: press.pointer.id,
+        by,
         on,
         turns: false,
     });
 }
 
+/// Along what each pointer points: the mouse, or a headset's beam.
+#[derive(SystemParam)]
+struct Pointers<'w, 's> {
+    beams: Query<
+        'w,
+        's,
+        (
+            &'static PointerId,
+            &'static RayPointer,
+            &'static GlobalTransform,
+        ),
+    >,
+    rays: Option<Res<'w, RayMap>>,
+}
+
+impl Pointers<'_, '_> {
+    fn ray(&self, by: PointerId) -> Option<Ray3d> {
+        let beam = self.beams.iter().find(|(id, ..)| **id == by);
+        beam.map(|(_, beam, at)| beam.ray(at)).or_else(|| {
+            let mut rays = self.rays.as_ref()?.iter();
+            rays.find(|(id, _)| id.pointer == by).map(|(_, r)| *r)
+        })
+    }
+}
+
+/// What is to be looked at on the ball: a scene, or dice thrown there.
+#[derive(SystemParam)]
+pub(crate) struct Shows<'w, 's> {
+    scenes: Query<'w, 's, &'static Rising>,
+    dice: Query<'w, 's, &'static Transform, With<Thrown>>,
+}
+
+impl Shows<'_, '_> {
+    pub(crate) fn on(&self, hung: &Hung) -> bool {
+        self.scenes.iter().any(|s| s.cell == hung.cell)
+            || self.dice.iter().any(|d| hung.holds(d.translation) > 0.5)
+    }
+}
+
 /// Turns the ball with whoever has hold of it, and on once it is let go; a press that turned it is no click on
-/// its position. For a scene on it, or dice thrown there, it comes to stand upright.
-#[allow(clippy::too_many_arguments)]
+/// its position. It comes to where the player has it; and for a scene on it, or dice thrown there, to stand upright,
+/// as large as it is made.
 fn turn(
     time: Res<Time>,
     mut hold: ResMut<Hold>,
     zoom: Option<ResMut<MapZoom>>,
-    mut balls: Query<&mut Transform, (With<Ball>, Without<Thrown>)>,
-    (mut inputs, rays): (MessageReader<PointerInput>, Option<Res<RayMap>>),
-    beams: Query<(&PointerId, &RayPointer, &GlobalTransform)>,
-    (scenes, dice): (Query<&Rising>, Query<&Transform, With<Thrown>>),
+    placed: Res<Placed>,
+    mut inputs: MessageReader<PointerInput>,
+    (pointers, shows): (Pointers, Shows),
     mut drag: ResMut<Drag>,
 ) {
     let secs = time.delta_secs();
@@ -323,25 +473,28 @@ fn turn(
         return;
     };
     let zoom = zoom.bypass_change_detection();
-    let Some((globe, turned)) = zoom.globe() else {
+    let Some(globe) = zoom.globe() else {
         *hold = Hold::default();
         return;
     };
-    let to_look_at = scenes.iter().any(|s| s.cell == globe.cell)
-        || dice.iter().any(|d| globe.holds(d.translation) > 0.5);
+    if hold.in_hand {
+        // It goes with that (`in_hand.rs`).
+        (hold.held, hold.pace) = (None, Vec3::ZERO);
+        return;
+    }
+    let to_look_at = shows.on(globe.hung);
     let to = hold.held.filter(|h| !released.contains(&h.by)).map(|held| {
-        let beam = beams.iter().find(|(id, ..)| **id == held.by);
-        let ray = beam.map(|(_, beam, at)| beam.ray(at)).or_else(|| {
-            let mut rays = rays.as_ref()?.iter();
-            rays.find(|(id, _)| id.pointer == held.by).map(|(_, r)| *r)
-        });
         // The pointer out of the window, it stays as it is until that is back.
-        ray.and_then(|r| met(r, globe.middle, globe.radius))
+        (pointers.ray(held.by))
+            .and_then(|r| met(r, globe.now.middle, globe.radius()))
             .unwrap_or((held.on, true))
     });
-    let next = if to_look_at {
-        *hold = Hold::default();
-        turned.slerp(Quat::IDENTITY, 1.0 - (-RIGHTS * secs).exp())
+    let mut next = globe.now;
+    let rights = 1.0 - (-RIGHTS * secs).exp();
+    let turned = next.turned;
+    next.turned = if to_look_at {
+        (hold.held, hold.pace) = (None, Vec3::ZERO);
+        turned.slerp(Quat::IDENTITY, rights)
     } else if let Some(to) = to {
         let by = hold.drags(to, secs);
         let pointer = hold.held.map(|h| h.by);
@@ -352,13 +505,45 @@ fn turn(
     } else {
         hold.held = None;
         hold.coasts(secs) * turned
+    }
+    .normalize();
+    let place = placed.of(globe.hung);
+    let size = if to_look_at { 1.0 } else { place.size };
+    if zoom.is_globe_new() {
+        (next.middle, next.size) = (place.middle, size);
+    } else {
+        next.middle = near(next.middle, place.middle, rights, 1e-4);
+        next.size = near(Vec3::X * next.size, Vec3::X * size, rights, 1e-3).x;
+    }
+    zoom.hang_globe(next);
+}
+
+/// This much of the way from the one to the other, or there once it is as near as that.
+fn near(from: Vec3, to: Vec3, part: f32, there: f32) -> Vec3 {
+    let next = from.lerp(to, part);
+    if next.distance(to) < there { to } else { next }
+}
+
+/// Draws the ball, and what it hangs from, where it is now.
+fn hang(
+    zoom: Option<Res<MapZoom>>,
+    mut hangers: Query<&mut Transform, (With<Hanger>, Without<Ball>)>,
+    mut balls: Query<&mut Transform, With<Ball>>,
+) {
+    let Some(globe) = zoom.as_ref().and_then(|z| z.globe()) else {
+        return;
     };
-    let next = next.normalize();
-    zoom.turn_globe(next);
+    let Hangs {
+        middle,
+        turned,
+        size,
+    } = globe.now;
+    let at = Transform::from_translation(middle).with_scale(Vec3::splat(size));
+    for mut hanger in &mut hangers {
+        hanger.set_if_neq(at);
+    }
     for mut ball in &mut balls {
-        if ball.rotation != next {
-            ball.rotation = next;
-        }
+        ball.set_if_neq(Transform::from_rotation(turned));
     }
 }
 
@@ -396,7 +581,7 @@ fn wrap(
     let Ok((root, children)) = roots.single() else {
         return;
     };
-    let Some((globe, turned)) = zoom.as_ref().and_then(|z| z.globe()) else {
+    let Some(globe) = zoom.as_ref().and_then(|z| z.globe()) else {
         return;
     };
     let back = root.compute_affine().inverse();
@@ -408,14 +593,14 @@ fn wrap(
         let drawn = *at;
         // Where it stands on the board as it lies whole, however the map is drawn.
         let own = fitted.and_then(Fitted::own).unwrap_or(drawn);
-        let part = globe.holds(own.translation);
+        let part = globe.hung.holds(own.translation);
         if part <= 0.0 {
             continue;
         }
-        let mut round = globe.wraps(own, turned);
+        let mut round = globe.wraps(own);
         if piece || badge {
-            let up = (round.translation - globe.middle).normalize_or(Vec3::Y);
-            round.translation -= up * LET_IN;
+            let up = (round.translation - globe.now.middle).normalize_or(Vec3::Y);
+            round.translation -= up * LET_IN * globe.now.size;
         }
         if with {
             // A number, or what else goes with a figure, is turned to whoever looks.
@@ -477,12 +662,18 @@ fn shade(
 mod tests {
     use std::time::Duration;
 
+    use bevy::camera::NormalizedRenderTarget;
+    use bevy::picking::backend::HitData;
     use bevy::picking::backend::ray::RayId;
+    use bevy::picking::events::Pointer;
+    use bevy::picking::pointer::Location;
     use bevy::time::TimeUpdateStrategy;
 
+    use super::in_hand::Place;
     use super::*;
     use crate::drag::Press;
     use crate::map_zoom::{Raised, Zooms};
+    use crate::slates::ByHand;
 
     const MAP: Rect = Rect {
         min: Vec2::new(-0.4, -0.2),
@@ -492,9 +683,19 @@ mod tests {
     fn hung() -> Hung {
         Hung {
             cell: "hook".into(),
-            middle: Vec3::new(0.3, 0.46, 0.1),
+            flat: Vec3::new(0.3, 0.55, 0.1),
+            middle: Vec3::new(0.3, 0.2, 0.1),
             radius: 0.05,
         }
+    }
+
+    /// As it hangs by itself, but turned so.
+    fn turned(hung: &Hung, turned: Quat) -> Globe<'_> {
+        let now = Hangs {
+            turned,
+            ..hung.hangs()
+        };
+        Globe { hung, now }
     }
 
     fn near(a: Vec3, b: Vec3) -> bool {
@@ -503,35 +704,57 @@ mod tests {
 
     #[test]
     fn a_place_of_the_flat_round_is_one_on_the_ball_and_back() {
-        let globe = hung();
-        for turned in [
-            Quat::IDENTITY,
-            Quat::from_euler(EulerRot::XYZ, 0.7, -2.0, 1.3),
+        let hung = hung();
+        for (turned, middle, size) in [
+            (Quat::IDENTITY, hung.middle, 1.0),
+            (
+                Quat::from_euler(EulerRot::XYZ, 0.7, -2.0, 1.3),
+                hung.middle,
+                1.0,
+            ),
+            (Quat::from_rotation_z(2.0), Vec3::new(-0.2, 0.35, 0.0), 2.0),
         ] {
+            let now = Hangs {
+                middle,
+                turned,
+                size,
+            };
+            let globe = Globe { hung: &hung, now };
             for i in 0..40 {
                 let round = 0.05 * 2.9 * i as f32 / 40.0;
                 let off = Vec2::from_angle(i as f32) * round;
-                let at = globe.top() + Vec3::new(off.x, 0.01, off.y);
-                let on = globe.wraps(Transform::from_translation(at), turned);
-                // As high over the ground as it was, and upright on it.
-                let out = on.translation - globe.middle;
-                assert!((out.length() - 0.06).abs() < 1e-6);
+                let at = hung.flat + Vec3::new(off.x, 0.01, off.y);
+                let on = globe.wraps(Transform::from_translation(at));
+                // As high over the ground as it was, and upright on it; as much larger as the ball.
+                let out = on.translation - middle;
+                assert!((out.length() - 0.06 * size).abs() < 1e-6);
                 assert!(near(on.rotation * Vec3::Y, out.normalize()), "{i}");
-                let back = globe.flat(on.translation, turned).unwrap();
+                assert!(near(on.scale, Vec3::splat(size)));
+                let back = globe.flat(on.translation).unwrap();
                 assert!(near(back, at), "{i}: {back} {at}");
                 // As far from the top along the ground as from the flat round's middle.
                 let top = turned * Vec3::Y;
                 assert!((top.angle_between(out) * 0.05 - round).abs() < 1e-4);
             }
+            assert_eq!(globe.flat(middle), None);
+            assert_eq!(globe.flat(Vec3::ZERO), None, "the board");
         }
-        assert_eq!(globe.flat(globe.middle, Quat::IDENTITY), None);
-        assert_eq!(globe.flat(Vec3::ZERO, Quat::IDENTITY), None, "the board");
+    }
+
+    #[test]
+    fn low_over_the_board_what_is_nearer_that_is_on_it() {
+        let hung = hung();
+        let globe = turned(&hung, Quat::IDENTITY);
+        let under = |high: f32| hung.middle.with_y(BOARD_HEIGHT + high);
+        // A piece on the board right under it, and one on the ball's underside.
+        assert_eq!(globe.flat(under(0.02)), None);
+        assert!(globe.flat(hung.middle - Vec3::Y * 0.055).is_some());
     }
 
     #[test]
     fn it_holds_what_is_there_and_nothing_that_is_on_the_board() {
         let globe = hung();
-        let top = globe.top();
+        let top = globe.flat;
         for on in [Vec3::ZERO, Vec3::X * 0.15, Vec3::Y * 0.1] {
             assert_eq!(globe.holds(top + on), 1.0, "{on}");
         }
@@ -549,19 +772,20 @@ mod tests {
 
     #[test]
     fn what_awakens_on_it_is_seen_from_near_by_on_the_players_own_side() {
-        let globe = hung();
+        let hung = hung();
+        let globe = turned(&hung, Quat::IDENTITY);
         let home = OrbitCamera {
             yaw: 0.7,
             ..default()
         };
-        let near = globe.seen_from(globe.top(), home);
+        let near = globe.seen_from(home);
         assert_eq!(near.yaw, home.yaw);
         assert!(near.pitch < home.pitch && near.radius < home.radius);
         // The ball is wholly in the window from there, and what stands on it.
         let camera = near.transform();
         let half = (PerspectiveProjection::default().fov / 2.0).tan();
         for at in [Vec3::Y * 2.0, Vec3::NEG_Y, Vec3::X, Vec3::NEG_X] {
-            let at = globe.middle + at * globe.radius;
+            let at = hung.middle + at * hung.radius;
             let seen = camera.to_matrix().inverse().transform_point3(at);
             assert!(seen.z < 0.0 && seen.xy().abs().max_element() < -seen.z * half);
         }
@@ -578,12 +802,13 @@ mod tests {
                 .collect();
             let at = places(&reaches, radius);
             assert_eq!(at[0], Vec2::ZERO);
-            let globe = Hung { radius, ..hung() };
+            let hung = Hung { radius, ..hung() };
+            let globe = turned(&hung, Quat::IDENTITY);
             let on: Vec<Vec3> = at
                 .iter()
-                .map(|at| globe.top() + Vec3::new(at.x, 0.0, at.y))
+                .map(|at| hung.flat + Vec3::new(at.x, 0.0, at.y))
                 .map(Transform::from_translation)
-                .map(|at| globe.wraps(at, Quat::IDENTITY).translation - globe.middle)
+                .map(|at| globe.wraps(at).translation - hung.middle)
                 .collect();
             for (i, a) in on.iter().enumerate() {
                 for (j, b) in on.iter().enumerate().take(i) {
@@ -681,8 +906,11 @@ mod tests {
         let root = world
             .spawn((BoardRoot::default(), Transform::default()))
             .id();
-        let ball = world.spawn((Ball, Transform::default())).id();
-        let there = Transform::from_translation(hung().top() + Vec3::X * 0.05);
+        let hanger = world.spawn((Hanger, Transform::default())).id();
+        let ball = world
+            .spawn((Ball, Transform::default(), ChildOf(hanger)))
+            .id();
+        let there = Transform::from_translation(hung().flat + Vec3::X * 0.05);
         let there = world.spawn((there, ChildOf(root))).id();
         let here = Transform::from_xyz(0.1, 0.0, 0.1);
         let here = world.spawn((here, ChildOf(root))).id();
@@ -704,7 +932,7 @@ mod tests {
         assert_eq!(at(&app, here), Transform::from_xyz(0.1, 0.0, 0.1));
         // To whoever reads it, it lies flat; also a frame on, and a zoomed map changes nothing of it.
         app.world_mut().run_schedule(First);
-        let flat = hung().top() + Vec3::X * 0.05;
+        let flat = hung().flat + Vec3::X * 0.05;
         assert!(near(at(&app, there).translation, flat));
         let mut q = app
             .world_mut()
@@ -767,23 +995,89 @@ mod tests {
         let out = at(&app, there).translation - globe.middle;
         let was = Vec3::new(1f32.sin(), 1f32.cos(), 0.0) * 0.05;
         assert!(near(out, turned * was));
-        assert_eq!(app.world().resource::<MapZoom>().globe().unwrap().1, turned);
+        let zoom = app.world().resource::<MapZoom>();
+        assert_eq!(zoom.globe().unwrap().now.turned, turned);
+    }
+
+    /// The primary button pressed over `entity`.
+    fn press(app: &mut App, entity: Entity, camera: Entity) {
+        app.world_mut().trigger(PointerPress {
+            entity,
+            pointer: Pointer::new(PointerId::Mouse, nowhere()),
+            button: PointerButton::Primary,
+            hit: HitData::new(camera, 0.0, None, None),
+            count: 1,
+        });
+        app.update();
+    }
+
+    fn nowhere() -> Location {
+        Location {
+            target: NormalizedRenderTarget::None {
+                width: 1,
+                height: 1,
+            },
+            position: Vec2::ZERO,
+        }
+    }
+
+    /// Beside the ball where there is nothing else, a press is meant for it; farther off it is not.
+    #[test]
+    fn a_press_close_beside_it_takes_hold_of_it_too() {
+        let (mut app, ..) = app();
+        let window = app.world_mut().spawn(Window::default()).id();
+        let camera = app.world_mut().spawn_empty().id();
+        for (x, takes) in [(0.03, true), (0.065, true), (0.09, false)] {
+            let mut rays = RayMap::default();
+            let ray = Ray3d::new(hung().middle + Vec3::new(x, 0.0, 1.0), Dir3::NEG_Z);
+            rays.map.insert(RayId::new(camera, PointerId::Mouse), ray);
+            app.insert_resource(rays);
+            press(&mut app, window, camera);
+            let mut hold = app.world_mut().resource_mut::<Hold>();
+            assert_eq!(hold.held.take().is_some(), takes, "{x}");
+        }
+        // One on a thing of the table that lies behind it there is that thing's.
+        let other = app.world_mut().spawn_empty().id();
+        press(&mut app, other, camera);
+        assert!(app.world().resource::<Hold>().held.is_none());
     }
 
     #[test]
     fn it_stands_upright_for_what_is_to_be_looked_at_there() {
         let (mut app, ball, ..) = app();
-        app.world_mut()
-            .resource_mut::<MapZoom>()
-            .turn_globe(Quat::from_rotation_x(2.0));
+        let now = Hangs {
+            turned: Quat::from_rotation_x(2.0),
+            size: 1.8,
+            ..hung().hangs()
+        };
+        app.world_mut().resource_mut::<Placed>().place = Some(Place {
+            at: hung().middle - Vec3::Y * BOARD_HEIGHT,
+            size: 1.8,
+        });
+        app.world_mut().resource_mut::<ByHand>().0 = true;
+        app.world_mut().resource_mut::<MapZoom>().hang_globe(now);
         app.update();
         assert!(at(&app, ball).rotation.angle_between(Quat::IDENTITY) > 1.9);
-        let top = hung().top();
-        app.world_mut()
-            .spawn((Thrown::lying(top), Transform::from_translation(top)));
+        let size = |app: &App| {
+            let zoom = app.world().resource::<MapZoom>();
+            zoom.globe().unwrap().now.size
+        };
+        assert!((size(&app) - 1.8).abs() < 1e-4);
+        let top = hung().flat;
+        let die = app
+            .world_mut()
+            .spawn((Thrown::lying(top), Transform::from_translation(top)))
+            .id();
         for _ in 0..200 {
             app.update();
         }
         assert!(at(&app, ball).rotation.angle_between(Quat::IDENTITY) < 0.01);
+        assert_eq!(size(&app), 1.0, "as a scene and dice are made");
+        // Then it is as the player had it.
+        app.world_mut().despawn(die);
+        for _ in 0..200 {
+            app.update();
+        }
+        assert!((size(&app) - 1.8).abs() < 1e-4);
     }
 }

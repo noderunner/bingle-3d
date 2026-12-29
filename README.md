@@ -78,7 +78,8 @@ played on a map, Ctrl with the wheel zooms the map itself within the board, abou
 pointer, and Ctrl with a middle-drag moves it; the camera stays where it is. Mist along the board's edge
 says that the map goes on there. A double-click on an area of
 a map brings the camera to it, and with Ctrl zooms the map into it instead; the same again goes back. An area
-that hangs over the board as a globe is turned by dragging it, and clicked as any other. In a battle where you
+that hangs over the board as a globe is turned by dragging it, on it or from just beside it, and clicked as any
+other. In a battle where you
 say which of your units takes each hit, click the unit, or drag the glowing die onto it (in a headset, pick the die up
 and put it down there). Where a game's look has them, a flag with both sides' emblems stands where a battle is
 fought until it is over, and a marker on the board's rim lies beside whoever plays first and points to who is
@@ -545,6 +546,13 @@ anybody's: bring a hand to it and close the grip, or point at it and pull it to 
 in your hand. Take any edge or corner of it with the other hand's grip and move that hand out or in to make it larger
 or smaller. Open the grip that holds it, anywhere, and it goes back where it lay, as large as it was. A place on
 your own that is lit is still clicked with the trigger, on the table or in your hand.
+
+A globe that hangs over the board can be taken in the hand too: with the grip, a hand on it, or pointing at it from
+afar and yanking the hand back. Carry it wherever you like over the table, and turn it as you do; let go, and it
+hangs there. With both hands on it, pull them apart or together to make it larger, up to three times, or smaller.
+It is there, as large, the next time (`vr_globe` in `config.toml`). Let go of near where it hung at first, it goes
+back there, and so it does as you point at it and tap a grip twice. The trigger held, pointing at it, turns it where
+it hangs. For what is to be looked at on it, such as dice thrown there, it stands upright and as large as it was made.
 
 Point at a pile of your own tokens that lie face down and pull the trigger to see what they are worth: they fly
 to you, turning over as they come, and what they come to together stands over them. Any click sends them back.

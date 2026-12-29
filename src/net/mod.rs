@@ -193,6 +193,7 @@ impl Plugin for NetPlugin {
             })
             .insert_resource(crate::hand_slate::Kept(store.config.vr_slate_size))
             .insert_resource(crate::table_size::Kept(store.config.vr_table_size))
+            .insert_resource(crate::globe::Kept(store.config.vr_globe))
             .insert_resource(crate::slab_tooltip::ActionTips::from_word(
                 store.config.vr_action_tips.as_deref(),
             ))
@@ -441,6 +442,9 @@ pub enum Request {
     RememberSlateSize(f32),
     /// How large a headset player has made the table (`table_size.rs`), kept in the config.
     RememberTableSize(f32),
+    /// Where a headset player has put a globe over the board, and how large (`globe/in_hand.rs`), kept in the config;
+    /// none for where the look has it.
+    RememberGlobe(Option<[f32; 4]>),
     /// Where a headset tells what an action button does (`slab_tooltip.rs`), kept in the config.
     RememberActionTips(&'static str),
     /// Read the account's friends list.
@@ -1417,6 +1421,10 @@ fn handle(
         }
         Request::RememberTableSize(size) => {
             session.remember_table_size(size);
+            None
+        }
+        Request::RememberGlobe(place) => {
+            session.remember_globe(place);
             None
         }
         Request::RememberActionTips(tips) => {

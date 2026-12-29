@@ -68,6 +68,7 @@ use crate::board::{Footing, Heights, Layout, PieceAt};
 use crate::browser::{self, colors};
 use crate::fonts::UiFonts;
 use crate::game_panel;
+use crate::globe::Hung;
 use crate::grasp::InHand;
 use crate::hand::Held;
 use crate::look;
@@ -77,6 +78,7 @@ use crate::net::{MovePace, Paced, WatchStatus, confirms_at};
 use crate::pace::Pace;
 use crate::play::Turn;
 use crate::props;
+use crate::scourge;
 use crate::sounds::Cue;
 use crate::stages::Show;
 use crate::table::{Said, Table};
@@ -1171,13 +1173,40 @@ struct Drawn {
     things: Vec<Entity>,
 }
 
-/// Dice to be thrown on the table: where, those of each side of the middle, and whether they are a
-/// battle's, with its look's pictures.
+/// Dice to be thrown on the table: where, those of each side of the middle, and what for.
 #[derive(Debug, Clone, PartialEq)]
 struct Cast {
     at: Vec<String>,
     rows: Vec<Vec<Die>>,
-    battle: bool,
+    of: For,
+}
+
+/// What dice are thrown for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum For {
+    /// A battle: they are given out by hand (`assign.rs`).
+    Battle,
+    /// What an area is scourged with (`scourge.rs`), by the results a battle has: as large as a stage's, for the
+    /// area is all there is to see, and they lie there until that is over, though the table has gone on from the
+    /// stage they were thrown in.
+    Scourge,
+    /// Anything else a stage throws some for.
+    Stage,
+}
+
+impl For {
+    /// Whether their sides have the pictures a battle's look gives its dice.
+    fn is_pictured(self) -> bool {
+        self != For::Stage
+    }
+
+    /// How large one is, against the pitch.
+    fn wide(self) -> f32 {
+        match self {
+            For::Battle => DIE_WIDE,
+            For::Scourge | For::Stage => DIE_ALONE,
+        }
+    }
 }
 
 /// A die of a cast: its color, whose it is, what it shows, and when it is thrown. One still to be
@@ -1216,7 +1245,7 @@ impl Cast {
         Some(Cast {
             at: vec![battle.area.clone()],
             rows: dice.iter().enumerate().map(row).collect(),
-            battle: true,
+            of: For::Battle,
         })
     }
 
@@ -1238,10 +1267,12 @@ impl Cast {
             }));
         }
         let right = row.split_off(row.len().div_ceil(2));
+        let scourged = scourge::cast(&table.state.state)
+            .is_some_and(|c| last == 0 && thrown.at.contains(&c.at));
         Some(Cast {
             at: thrown.at.clone(),
             rows: vec![row, right],
-            battle: false,
+            of: if scourged { For::Scourge } else { For::Stage },
         })
     }
 }
@@ -1251,7 +1282,13 @@ impl Cast {
 /// those in the middle of several positions, against how far apart those are.
 const DIE_WIDE: f32 = 0.16;
 const DIE_ALONE: f32 = 0.24;
+/// The least one is, against a real one; and one an area is scourged with, which is drawn larger on its stage.
+const DIE_LEAST: f32 = 0.6;
+const DIE_SCOURGES: f32 = 0.9;
 const DIE_AMONG: f32 = 0.05;
+/// How far round a globe over the board (`globe.rs`) dice thrown on it may lie from its top, against its radius:
+/// where they are read from above it.
+const ON_GLOBE: f32 = 0.95;
 
 /// How the dice of a battle are laid, as a block round its own middle line (x 0, z 0 the middle
 /// of its first row): the first side's to the left, the second's to the right, the rows' dice
@@ -1373,7 +1410,8 @@ pub fn arrange(
 
 /// How high the ground is under a die that lies at `at` (x, z), a cube `side` along: on a map whose areas
 /// have heights of their own, the highest there is under any of it, for it may lie on another area than the
-/// one it was thrown for; on any other board, the highest of the places it was thrown for.
+/// one it was thrown for; on any other board, and over the map on one of its areas that is a globe
+/// (`globe.rs`), the highest of the places it was thrown for.
 fn ground(
     at: Vec2,
     side: f32,
@@ -1381,8 +1419,13 @@ fn ground(
     heights: &Heights,
     thrown_for: &[String],
 ) -> f32 {
+    let hangs = |map: &Zooms| {
+        map.globe
+            .as_ref()
+            .is_some_and(|g| *thrown_for == [&*g.cell])
+    };
     match map {
-        Some(map) if map.map.contains(at) => map.raised.beneath(at, side * 0.6),
+        Some(map) if map.map.contains(at) && !hangs(map) => map.raised.beneath(at, side * 0.6),
         _ => (thrown_for.iter().map(|id| heights.of(id))).fold(0.0, f32::max),
     }
 }
@@ -1396,32 +1439,39 @@ fn scatter(seed: u32) -> f32 {
     (x & 0xFFFF) as f32 / 65535.0
 }
 
-/// A piece on a board: where it stands, the box a click finds it on, and what it is on.
+/// A piece on a board: where it stands, by its position and by its place, the box a click finds it on, and what
+/// it is on.
 pub type Stander = (
+    &'static PieceAt,
     &'static Transform,
     &'static SimplifiedMesh,
     &'static ChildOf,
 );
 
 /// Where the pieces of the board at `root` stand (x, z), by the boxes a click finds them on: none until there
-/// are any and each has its box.
+/// are any and each has its box. Only those that something at `here` could stand in the way of, since what is on a
+/// globe over the board (`globe.rs`) is over it all.
 pub fn standing(
     root: Entity,
-    pieces: &Query<Stander, With<PieceAt>>,
+    pieces: &Query<Stander>,
     meshes: &Assets<Mesh>,
+    (here, globe): (&str, Option<&Hung>),
 ) -> Option<Vec<Rect>> {
-    let all: Option<Vec<Rect>> = pieces
+    let hangs = |cell: &str| globe.is_some_and(|g| g.cell == cell);
+    let all: Option<Vec<Option<Rect>>> = pieces
         .iter()
         .filter(|(.., parent)| parent.parent() == root)
-        .map(|(at, hit, _)| {
+        .map(|(piece, at, hit, _)| {
             let aabb = meshes.get(&hit.0)?.get_aabb()?;
             let half = Vec3::from(aabb.half_extents) * at.scale;
             let wide = half.x.max(half.z);
             let middle = at.translation + at.rotation * (Vec3::from(aabb.center) * at.scale);
-            Some(Rect::from_center_half_size(middle.xz(), Vec2::splat(wide)))
+            let covers = Rect::from_center_half_size(middle.xz(), Vec2::splat(wide));
+            Some((hangs(&piece.cell) == hangs(here)).then_some(covers))
         })
         .collect();
-    all.filter(|all| !all.is_empty())
+    let all = all.filter(|all| !all.is_empty())?;
+    Some(all.into_iter().flatten().collect())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1431,7 +1481,8 @@ fn dice(
     watching: Res<WatchStatus>,
     appearances: Res<Appearances>,
     roots: Query<(Entity, &Footing, &Heights, Option<&Zooms>)>,
-    pieces: Query<Stander, With<PieceAt>>,
+    pieces: Query<Stander>,
+    scenes: Query<&crate::sea::Rising>,
     (server, show): (Res<AssetServer>, Option<Res<Show>>),
     mut drawn: ResMut<Drawn>,
     (mut meshes, mut materials): (ResMut<Assets<Mesh>>, ResMut<Assets<StandardMaterial>>),
@@ -1450,9 +1501,19 @@ fn dice(
     if drawn.key == key {
         return;
     }
+    // Those an area is scourged with lie there until the scene is over, or the next move cuts it short.
+    let of = drawn.key.as_ref().map(|(_, cast)| cast.of);
+    let stay = of == Some(For::Scourge) && scenes.iter().any(scourge::burns);
+    if key.is_none() && board.is_some() && stay {
+        return;
+    }
     // Where the board's pieces stand, once they are laid: the dice keep clear of them, so they
     // wait for that.
-    let standing = (wanted.as_ref()).and_then(|(root, ..)| standing(*root, &pieces, &meshes));
+    let standing = (wanted.as_ref()).and_then(|(root, .., map, cast)| {
+        let here = cast.at.first().map_or("", String::as_str);
+        let globe = map.and_then(|m| m.globe.as_ref());
+        standing(*root, &pieces, &meshes, (here, globe))
+    });
     if wanted.is_some() && standing.is_none() {
         return;
     }
@@ -1478,9 +1539,13 @@ fn dice(
         .iter()
         .map(|p| p.distance(centre))
         .fold(0.0, f32::max);
-    let wide = if cast.battle { DIE_WIDE } else { DIE_ALONE };
-    let side_len = (footing.pitch * wide)
-        .clamp(props::DIE_SIDE * 0.6, props::DIE_SIDE * 2.5)
+    let globe = (map.and_then(|m| m.globe.as_ref())).filter(|g| cast.at == [&*g.cell]);
+    let least = match cast.of {
+        For::Scourge if globe.is_none() => DIE_SCOURGES,
+        _ => DIE_LEAST,
+    };
+    let side_len = (footing.pitch * cast.of.wide())
+        .clamp(props::DIE_SIDE * least, props::DIE_SIDE * 2.5)
         .max(far * 2.0 * DIE_AMONG);
     let scale = side_len / props::DIE_SIDE;
     let counts: Vec<usize> = cast.rows.iter().map(Vec::len).collect();
@@ -1496,11 +1561,17 @@ fn dice(
     let reach = room.map_or(footing.pitch * 0.8, |r| (r * 0.65).max(footing.pitch * 0.8));
     // Clear of what stands there (a crowd fills its room), and of anything else on the table
     // they would land on: just in front of it, and no further than twice that from the middle;
-    // within the picture, for one sunk in its slab has the slab round it.
-    let bounds = game_look
-        .and_then(|l| l.board.areas())
-        .map(|areas| Rect::from_center_size(Vec2::ZERO, Vec2::from(areas.size)))
-        .filter(|picture| picture.contains(centre.xz()));
+    // within the picture, for one sunk in its slab has the slab round it. On a globe over the board, about the
+    // top of that, and clear of what stands there alone.
+    let bounds = match globe {
+        Some(globe) => Some(Rect::from_center_half_size(
+            centre.xz(),
+            Vec2::splat(globe.radius * ON_GLOBE),
+        )),
+        None => (game_look.and_then(|l| l.board.areas()))
+            .map(|areas| Rect::from_center_size(Vec2::ZERO, Vec2::from(areas.size)))
+            .filter(|picture| picture.contains(centre.xz())),
+    };
     let rows = arrange(
         centre.xz(),
         &counts,
@@ -1513,7 +1584,7 @@ fn dice(
     let pips_light = materials.add(ink(&server, false));
     // A blank die where the look pictures the sides, each picture in either ink.
     let pictured: Vec<(u8, &str)> = (game_look.and_then(|l| l.battle.as_ref()))
-        .filter(|_| cast.battle)
+        .filter(|_| cast.of.is_pictured())
         .into_iter()
         .flat_map(BattleLook::picture_numbers)
         .collect();
@@ -1589,7 +1660,7 @@ fn dice(
                 RestsOn(under),
                 ChildOf(root),
             ));
-            if cast.battle {
+            if cast.of == For::Battle {
                 commands.entity(whole).insert(assign::Rolled {
                     side: s,
                     nth: i,
@@ -2047,6 +2118,106 @@ mod tests {
         })
     }
 
+    /// What an area is scourged with is thrown there: dice with the same sides as a battle's, that
+    /// nobody gives out by hand, and that lie there until the scene is over.
+    #[test]
+    fn the_dice_an_area_is_scourged_with_lie_there_until_that_is_over() {
+        use crate::appearance::ScourgeLook;
+        use crate::scourge::{HOLDS, TAKES, Wrath};
+        use crate::sea::{Element, Rising};
+
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Mesh>()
+            .init_asset::<Image>()
+            .init_asset::<StandardMaterial>()
+            .init_asset::<bevy::world_serialization::WorldAsset>()
+            .init_resource::<WatchStatus>()
+            .init_resource::<Follow>()
+            .init_resource::<Drawn>()
+            .init_resource::<Appearances>()
+            .insert_resource(Show::throwing(0, 0.0))
+            .add_systems(Update, dice);
+        let box_of = Mesh::from(Cuboid::from_length(0.02));
+        let box_of = app.world_mut().resource_mut::<Assets<Mesh>>().add(box_of);
+        let footing = Footing {
+            surface: 0.02,
+            tallest: 0.0,
+            pitch: 0.05,
+        };
+        let root = (footing, Heights::default(), Transform::default());
+        let root = app.world_mut().spawn(root).id();
+        let piece = PieceAt::for_test("hill", "imp", "blue");
+        let body = (piece, Transform::default(), SimplifiedMesh(box_of));
+        app.world_mut().spawn((body, ChildOf(root)));
+
+        // The dice there are, and whether any is to be given out by hand.
+        let there = |app: &mut App| {
+            app.update();
+            let mut q = (app.world_mut()).query::<(&Thrown, Option<&assign::Rolled>)>();
+            let all: Vec<bool> = (q.iter(app.world())).map(|(_, by)| by.is_some()).collect();
+            (all.len(), all.contains(&true))
+        };
+        let told = |app: &mut App, scourged: bool, staged: bool| {
+            let mut view = json!({});
+            if scourged {
+                view["scourge"] = json!({"color": "red", "at": "hill", "dice": 3});
+            }
+            if staged {
+                view["stages"] = json!([{"at": ["hill"], "dice": [6, 5, 2], "color": "red"}]);
+            }
+            let mut watch = app.world_mut().resource_mut::<WatchStatus>();
+            // What a table just opened shows was told before: only a move's stages are shown.
+            let mut then = table(json!({}));
+            let mut state = then.state.clone();
+            state.move_seq += 1;
+            state.state.ext = json!({ "view": view });
+            then.apply(&crate::net::api::Event::Move {
+                by: None,
+                impulse: 0,
+                made_for: false,
+                played: default(),
+                seq: 6,
+                state,
+            });
+            watch.table = Some(then);
+        };
+        told(&mut app, true, true);
+        assert_eq!(there(&mut app), (3, false));
+        let of = |app: &App| {
+            let drawn = app.world().resource::<Drawn>();
+            drawn.key.as_ref().map(|(_, cast)| cast.of)
+        };
+        assert_eq!(of(&app), Some(For::Scourge));
+        assert!(For::Scourge.is_pictured() && !For::Stage.is_pictured());
+
+        // The table goes on to what came of it in the middle of the scene: they still lie there.
+        let element = Element::Scourge(ScourgeLook::default(), Wrath::default());
+        let mut scene = Rising::new("hill".into(), 0.05, 0.1, element, 6);
+        scene.secs = TAKES + 0.05;
+        let scene = app.world_mut().spawn(scene).id();
+        told(&mut app, true, false);
+        assert_eq!(there(&mut app), (3, false));
+        app.world_mut().get_mut::<Rising>(scene).unwrap().secs = HOLDS + 0.01;
+        assert_eq!(there(&mut app), (0, false));
+
+        // Another move, which cuts the scene short, takes them off at once.
+        app.world_mut().get_mut::<Rising>(scene).unwrap().secs = 1.0;
+        told(&mut app, true, true);
+        assert_eq!(there(&mut app).0, 3);
+        app.world_mut().get_mut::<Rising>(scene).unwrap().cut = Some(1.0);
+        told(&mut app, false, false);
+        assert_eq!(there(&mut app).0, 0);
+
+        // Any other stage's dice are that stage's alone.
+        app.world_mut().get_mut::<Rising>(scene).unwrap().cut = None;
+        told(&mut app, false, true);
+        assert_eq!(there(&mut app), (3, false));
+        assert_eq!(of(&app), Some(For::Stage));
+        told(&mut app, false, false);
+        assert_eq!(there(&mut app).0, 0);
+    }
+
     /// A side of the board's own pieces is told by the view's name and painted in the view's color;
     /// a seat's side is the game's to name and paint, whatever the view says of it.
     #[test]
@@ -2476,6 +2647,25 @@ mod tests {
         // Off the map, or on a board that has none, the place it was thrown for says.
         assert_eq!(under(0.3, Some(&map), "low"), 0.004);
         assert_eq!(under(0.05, None, "low"), 0.004);
+        // And on an area that is a globe over the map, not what of that is under it.
+        let map = Zooms {
+            globe: Some(Hung {
+                cell: "round".into(),
+                flat: Vec3::new(0.05, 0.52, 0.0),
+                middle: Vec3::new(0.05, 0.15, 0.0),
+                radius: 0.05,
+            }),
+            ..map
+        };
+        let heights = Heights::from(HashMap::from([("round".to_string(), 0.52)]));
+        let on = ground(
+            Vec2::new(0.05, 0.0),
+            0.01,
+            Some(&map),
+            &heights,
+            &["round".to_string()],
+        );
+        assert_eq!(on, 0.52);
     }
 
     /// The most a die laid at any of `rows` reaches: a cube of 1, turned as it may lie.

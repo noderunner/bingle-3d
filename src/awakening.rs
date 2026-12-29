@@ -172,11 +172,13 @@ impl Awakening {
     }
 }
 
-/// How a scene begins that is staged: how long after its piece was laid, and how the map is then seen.
+/// How a scene begins that is staged: how long after its piece was laid, and how the map is then seen; and, staged or
+/// not, how far from where its foot lies on the board it is seen, on a globe that hangs over that (`globe.rs`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Staged {
     pub lead: f32,
     pub view: View,
+    pub off: Vec3,
 }
 
 impl Default for Staged {
@@ -185,6 +187,7 @@ impl Default for Staged {
         Staged {
             lead: 0.0,
             view: View::WHOLE,
+            off: Vec3::ZERO,
         }
     }
 }
@@ -230,25 +233,27 @@ impl Director<'_, '_> {
         (plays, ends): (f32, f32),
     ) -> Staged {
         let seq = table.state.move_seq;
+        let globe = (self.zoom.as_ref())
+            .and_then(|zoom| zoom.globe())
+            .filter(|globe| globe.hung.cell == cell);
+        let off = globe.map_or(Vec3::ZERO, |globe| globe.top() - globe.hung.flat);
         let (true, Some(awakening)) = (
             self.on.as_ref().is_some_and(|on| on.0),
             self.awakening.as_mut(),
         ) else {
-            return Staged::default();
+            return Staged { off, ..default() };
         };
         // Another piece of the same move stands on the stage that is set.
         if let Some(stage) = awakening.stage.filter(|s| s.seq == seq && s.secs == 0.0) {
             return Staged {
                 lead: LEAD,
                 view: stage.view.unwrap_or_default(),
+                off,
             };
         }
         let home = self.around.home();
-        let globe = (self.zoom.as_ref())
-            .and_then(|zoom| zoom.globe())
-            .filter(|(globe, _)| globe.cell == cell);
         // What hangs over the map is as large however that is drawn: the camera goes to it.
-        let from = home.map(|home| globe.map_or(home, |(globe, _)| globe.seen_from(foot, home)));
+        let from = home.map(|home| globe.map_or(home, |globe| globe.seen_from(home)));
         let view = self.zoom.as_ref().filter(|_| globe.is_none());
         let view = view.and_then(|zoom| {
             let (map, _) = zoom.window()?;
@@ -274,6 +279,7 @@ impl Director<'_, '_> {
         Staged {
             lead: LEAD,
             view: view.unwrap_or_default(),
+            off,
         }
     }
 }

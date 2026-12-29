@@ -72,7 +72,7 @@ use crate::awakening::Awakening;
 use crate::board::{BadgeAt, BoardRoot, PieceAt};
 use crate::camera::{OrbitCamera, Orbited, PIXELS_PER_LINE, PointerOverUi};
 use crate::free_camera::FreeCamera;
-use crate::globe::Hung;
+use crate::globe::{Globe, Hangs, Hung};
 use crate::hand::Held;
 use crate::landmarks::Landmark;
 use crate::rite::Rite;
@@ -208,8 +208,8 @@ pub struct MapZoom {
     /// The wheel and the middle button are the map's.
     mouse: bool,
     pace: f32,
-    /// How the globe that hangs over it is turned.
-    turned: Quat,
+    /// How the globe that hangs over it does so now; none until that is said.
+    hangs: Option<Hangs>,
 }
 
 impl MapZoom {
@@ -290,13 +290,20 @@ impl MapZoom {
         }
     }
 
-    /// The globe that hangs over it, and how it is turned.
-    pub fn globe(&self) -> Option<(&Hung, Quat)> {
-        Some((self.map.as_ref()?.globe.as_ref()?, self.turned))
+    /// The globe that hangs over it, as it does now.
+    pub fn globe(&self) -> Option<Globe<'_>> {
+        let hung = self.map.as_ref()?.globe.as_ref()?;
+        let now = self.hangs.unwrap_or_else(|| hung.hangs());
+        Some(Globe { hung, now })
     }
 
-    pub fn turn_globe(&mut self, to: Quat) {
-        self.turned = to;
+    /// Whether nobody has said yet how it hangs.
+    pub fn is_globe_new(&self) -> bool {
+        self.hangs.is_none()
+    }
+
+    pub fn hang_globe(&mut self, now: Hangs) {
+        self.hangs = Some(now);
     }
 
     /// Whether a place in the world is on that globe, or on what stands there.
@@ -306,8 +313,7 @@ impl MapZoom {
 
     /// Where on the board as it lies whole a place in the world is that is on the globe.
     fn off_globe(&self, at: Vec3) -> Option<Vec3> {
-        let (globe, turned) = self.globe()?;
-        globe.flat(at, turned)
+        self.globe()?.flat(at)
     }
 
     /// The window it is seen in, and how high it lies.
@@ -317,13 +323,14 @@ impl MapZoom {
 
     /// Has these places of the board as it lies whole (each with how wide round it is to be seen) in the
     /// window, moving the map for a while if they are not, and says where on the table they come to be,
-    /// and how wide; the player's hand on the map, or [`MapZoom::back`], ends that.
+    /// and how wide; the player's hand on the map, or [`MapZoom::back`], ends that. Of the globe over it, all is
+    /// to be seen.
     pub fn brings(&mut self, places: Vec<(Vec3, f32)>) -> Vec<(Vec3, f32)> {
         let Some(map) = self.map.as_ref().map(|m| m.map) else {
             return places;
         };
         // What is on the globe is seen however the map lies.
-        let hangs = |at: Vec3| self.globe().is_some_and(|(g, _)| g.holds(at) >= 1.0);
+        let hangs = |at: Vec3| self.globe().is_some_and(|g| g.hung.holds(at) >= 1.0);
         let on_map = places.iter().filter(|(p, _)| !hangs(*p));
         let round = on_map.clone().map(|(_, r)| *r).fold(0.0, f32::max);
         let at: Vec<Vec2> = on_map.map(|(p, _)| p.xz()).collect();
@@ -334,9 +341,9 @@ impl MapZoom {
         };
         let found = places
             .into_iter()
-            .map(|(at, wide)| match hangs(at) {
-                true => (self.stands(at, to), wide),
-                false => (self.stands(at, to), wide * to.scale),
+            .map(|(at, wide)| {
+                let globe = self.globe().filter(|_| hangs(at));
+                globe.map_or((self.stands(at, to), wide * to.scale), |g| g.all())
             })
             .collect();
         if to != was {
@@ -368,9 +375,9 @@ impl MapZoom {
         let high = self.map.as_ref().map_or(0.0, |m| m.raised.at(at.xz()));
         let down = Vec3::Y * raised::lower(high, view.scale);
         let on_map = self.placed(view).transform_point(at - down);
-        self.globe().map_or(on_map, |(globe, turned)| {
-            let round = globe.wraps(Transform::from_translation(at), turned);
-            on_map.lerp(round.translation, globe.holds(at))
+        self.globe().map_or(on_map, |globe| {
+            let round = globe.wraps(Transform::from_translation(at));
+            on_map.lerp(round.translation, globe.hung.holds(at))
         })
     }
 
@@ -547,8 +554,8 @@ fn settle(
         *room = board.room().to_string();
         *zoom = MapZoom::default();
     }
-    if map.globe.is_none() {
-        zoom.turned = Quat::IDENTITY;
+    if zoom.map.as_ref().map(|m| &m.globe) != Some(&map.globe) {
+        zoom.hangs = None;
     }
     zoom.map = Some(map.clone());
     let staged = awakening.and_then(|a| a.view());
@@ -1096,7 +1103,8 @@ mod tests {
     fn a_globe_over_the_map_is_taken_to_the_board_and_back() {
         let globe = Hung {
             cell: "pond".into(),
-            middle: Vec3::new(0.2, 0.46, 0.0),
+            flat: Vec3::new(0.2, 0.55, 0.0),
+            middle: Vec3::new(0.2, 0.2, 0.0),
             radius: 0.05,
         };
         let mut zoom = MapZoom::of(Zooms {
@@ -1106,10 +1114,17 @@ mod tests {
             raised: raised(),
             globe: Some(globe.clone()),
         });
-        zoom.turn_globe(Quat::from_rotation_z(0.8));
-        let (_, turned) = zoom.globe().unwrap();
-        let there = globe.top() + Vec3::new(0.03, 0.0, -0.05);
-        let drawn = globe.wraps(Transform::from_translation(there), turned);
+        assert!(zoom.is_globe_new());
+        assert_eq!(zoom.globe().unwrap().now, globe.hangs());
+        // Put elsewhere, turned and drawn larger.
+        zoom.hang_globe(Hangs {
+            middle: Vec3::new(-0.1, 0.3, 0.1),
+            turned: Quat::from_rotation_z(0.8),
+            size: 1.5,
+        });
+        let there = globe.flat + Vec3::new(0.03, 0.0, -0.05);
+        let drawn = (zoom.globe().unwrap()).wraps(Transform::from_translation(there));
+        assert!((drawn.translation.distance(Vec3::new(-0.1, 0.3, 0.1)) - 0.075).abs() < 1e-5);
         for zoomed in [false, true] {
             if zoomed {
                 zoom.zoom(3.0, MAP.min);
@@ -1124,8 +1139,10 @@ mod tests {
         let own = zoom.goal();
         let brought = zoom.brings(vec![(there, 0.02)]);
         assert_eq!(zoom.goal(), own);
-        assert!(brought[0].0.distance(drawn.translation) < 1e-5);
-        assert_eq!(brought[0].1, 0.02);
+        // All of the ball is, whatever of it is asked for.
+        let (at, wide) = brought[0];
+        let globe = zoom.globe().unwrap();
+        assert!(wide - at.distance(globe.now.middle) > globe.radius());
         // A place on the board is as it would be with no globe.
         let at = Vec3::new(0.0, GROUND, 0.05);
         assert!(!zoom.is_on_globe(at));
@@ -1148,7 +1165,11 @@ mod tests {
             crate::sea::Element::Sea(default()),
             1,
         );
-        let staged = crate::awakening::Staged { lead: 1.0, view };
+        let staged = crate::awakening::Staged {
+            lead: 1.0,
+            view,
+            ..default()
+        };
         let foot = Vec3::new(-0.1, GROUND + HIGH, 0.0);
         let scene = rising.on(staged);
         let on = (scene.lies(foot), scene, ChildOf(laid.root));

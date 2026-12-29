@@ -65,8 +65,8 @@ use crate::counts::Counted;
 use crate::crowd;
 use crate::drag::{Drag, Dragging, Source, Takes};
 use crate::environment::{BoardStand, Stand};
-use crate::globe::{self, Ball, Hung};
-use crate::grasp::{GoesAlong, Graspable, InHand, Lifts, PutBack, Released, Waits};
+use crate::globe::{self, Ball, Hanger, Hung};
+use crate::grasp::{GoesAlong, Graspable, Handhold, InHand, Kind, Lifts, PutBack, Released, Waits};
 use crate::hand::{BoardEdge, Carry, HandPlugin, Hands, Held, LIFT, PointerOnBoard, Rest, Route};
 use crate::highlight::{Lit, Outline, Tone};
 use crate::landmarks;
@@ -883,12 +883,14 @@ fn has_globe(look: &Appearance) -> bool {
 /// The globe that an area of a picture board is, if one of the game's is (`globe.rs`).
 fn globe_over(areas: &AreasLook, layout: &Layout) -> Option<Hung> {
     let globe = areas.hung()?;
+    let over = |high: f32| {
+        let at = Canvas::of(areas).at(globe.over);
+        at.extend(BOARD_HEIGHT + high).xzy()
+    };
     layout.centres.contains_key(&globe.at).then(|| Hung {
         cell: globe.at.clone(),
-        middle: Canvas::of(areas)
-            .at(globe.over)
-            .extend(BOARD_HEIGHT + globe.high)
-            .xzy(),
+        flat: over(appearance::GLOBE_LAID),
+        middle: over(globe.high),
         radius: globe.radius,
     })
 }
@@ -930,6 +932,7 @@ fn hang_globe(
     let middle = commands
         .spawn((
             Name::new(format!("Globe of {}", globe.cell)),
+            Hanger,
             Transform::from_translation(globe.middle),
             Visibility::default(),
             Cell {
@@ -950,6 +953,12 @@ fn hang_globe(
         NotShadowCaster,
         Spot(globe.cell.clone()),
         Pickable::default(),
+        ChildOf(middle),
+    ));
+    commands.spawn((
+        Name::new("The globe, to be taken in the hand"),
+        Handhold::new(Kind::Ball(globe.radius)),
+        Transform::default(),
         ChildOf(middle),
     ));
 }
@@ -4146,7 +4155,7 @@ fn plant_flag(
     followed: Option<Res<crate::battle::Follow>>,
     watch: Res<WatchStatus>,
     boards: Query<(Entity, &Kit), With<BoardRoot>>,
-    pieces: Query<crate::battle::Stander, With<PieceAt>>,
+    pieces: Query<crate::battle::Stander>,
     mut flags: Query<&mut Flag>,
     mut drawing: Drawing,
 ) {
@@ -4191,7 +4200,9 @@ fn plant_flag(
         return;
     };
     // It keeps clear of what stands there: a battle is of pieces, which are to be laid first.
-    let Some(standing) = crate::battle::standing(root, &pieces, meshes) else {
+    let Some(standing) =
+        crate::battle::standing(root, &pieces, meshes, (&of.0, kit.globe.as_ref()))
+    else {
         return;
     };
     let by = kit.drawn(kind);
@@ -20615,16 +20626,19 @@ tint = [0.7, 0.6, 0.4]
                     continue;
                 }
                 let globe = globe.unwrap();
-                let middle = on_map(6.0, 4.0).extend(BOARD_HEIGHT + 0.46).xzy();
-                assert!(globe.middle.distance(middle) < 1e-5, "{globe:?}");
+                let aloft = |high: f32| on_map(6.0, 4.0).extend(BOARD_HEIGHT + high).xzy();
+                assert!(globe.middle.distance(aloft(0.2)) < 1e-5, "{globe:?}");
                 assert_eq!((globe.cell.as_str(), globe.radius), ("nowhere", 0.05));
                 assert_eq!(over.unwrap().0, globe.middle);
                 assert_eq!(balls.len(), 1);
                 assert_eq!(balls[0].0, "nowhere");
                 assert_eq!(on_table(&app, balls[0].1).translation, globe.middle);
                 assert_eq!(flat, [], "nothing of it is left on the board");
-                // One stands at its top and the other beyond, both on its ground.
-                let top = globe.top().y;
+                // One is laid in the middle of its flat place and the other beyond, both on its ground: high over
+                // the ball, which hangs low.
+                let top = globe.flat.y;
+                assert!(globe.flat.distance(aloft(appearance::GLOBE_LAID)) < 1e-5);
+                assert_eq!(globe.hangs().middle, globe.middle);
                 // A stone's middle is half as high as it is.
                 let on_it = |at: &Vec3| (0.0..0.006).contains(&(at.y - top));
                 assert!(there.iter().all(on_it), "{there:?} {top}");

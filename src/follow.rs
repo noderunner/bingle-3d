@@ -378,6 +378,16 @@ const ONE_ROOM: f32 = 1.75;
 const UNDER_BANNER: f32 = 0.16;
 const BANNER_ROOM: f32 = 1.2;
 
+/// How much further than they are framed from so many places are seen: with a banner that tells what happens there,
+/// and where there is more to see `about` one than its pieces (dice, a globe it is).
+fn room(places: usize, told: bool, about: bool) -> f32 {
+    match places {
+        1 if told || about => ONE_ROOM,
+        _ if told => BANNER_ROOM,
+        _ => 1.0,
+    }
+}
+
 /// A camera that sees what `to` looks at so much lower in the window (a share of its height): it looks
 /// at a place beyond it.
 fn lower(to: OrbitCamera, share: f32) -> OrbitCamera {
@@ -509,7 +519,7 @@ fn framing(found: &[(Vec3, f32)], now: OrbitCamera, closest: f32, reach: f32) ->
 
 /// How much higher one place is than another for the two to be seen only from where the whole board is: one
 /// is on the board and the other hangs over it (`globe.rs`).
-const HANGS: f32 = 0.2;
+const HANGS: f32 = 0.08;
 
 /// Whether some of these places are on the board and others hang over it.
 fn far_over(found: &[(Vec3, f32)]) -> bool {
@@ -597,7 +607,10 @@ fn attend(
         };
         // The map is whole while it plays.
         let foot = foot.translation();
-        let foot = zoom.map_or(foot, |z| z.to_map(foot));
+        let foot = match &zoom {
+            Some(zoom) if !zoom.is_on_globe(foot) => zoom.to_map(foot),
+            _ => foot,
+        };
         (Attending::Scene(scene), rising.seen_from(foot, back.yaw))
     };
     glide.to(to);
@@ -835,13 +848,14 @@ fn follow(
                         let least = if aim == Aim::Track { TRACK_LEAST } else { 0.0 };
                         let closest = places.closest.0.max(least);
                         let mut to = framing(&found, now, closest, places.reach.0);
-                        if let Some(staged) = table.staged() {
+                        // Of a globe all is seen, whatever is shown there, and what stands on it.
+                        let hangs = (zoom.as_ref())
+                            .is_some_and(|z| found.iter().all(|(at, _)| z.is_on_globe(*at)));
+                        let staged = table.staged();
+                        if staged.is_some() || hangs {
                             let told = banners.as_ref().is_none_or(|on| on.0);
-                            to.radius *= match found.len() {
-                                1 if told || staged.throws() => ONE_ROOM,
-                                _ if told => BANNER_ROOM,
-                                _ => 1.0,
-                            };
+                            let throws = staged.is_some_and(|s| s.throws());
+                            to.radius *= room(found.len(), told, throws || hangs);
                             to.radius = to.radius.min(places.reach.0);
                             if told {
                                 to = lower(to, UNDER_BANNER);
@@ -891,6 +905,16 @@ mod tests {
         // Half as tall, half as far: as much of the window either way.
         assert!((closest(0.03) - 2.0 * closest(0.015)).abs() < 1e-6);
         assert_eq!(closest(0.001), CLOSE_LEAST);
+    }
+
+    #[test]
+    fn a_place_with_more_about_it_than_its_pieces_is_seen_from_further_off() {
+        assert_eq!(room(1, false, false), 1.0);
+        assert_eq!(room(1, true, false), ONE_ROOM);
+        assert_eq!(room(1, false, true), ONE_ROOM, "dice, or a globe");
+        // Of several the way between them is room enough, but for a banner's.
+        assert_eq!(room(3, false, true), 1.0);
+        assert_eq!(room(3, true, false), BANNER_ROOM);
     }
 
     #[test]

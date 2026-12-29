@@ -251,9 +251,12 @@ pub fn play(position: &Position, actor: &Actor, scene: &Scene) -> Vec<Beat> {
             ]
         }
         Scene::Scourge => {
-            let cast = json!({ "color": actor.piece.color, "at": actor.at, "dice": 5 });
+            let color = &actor.piece.color;
+            let cast = json!({ "color": color, "at": actor.at, "dice": 5 });
+            let thrown = json!([{ "at": [actor.at], "color": color, "dice": [6, 6, 5, 4, 1] }]);
+            let cast = with_view(position, "scourge", cast);
             vec![
-                tell(with_view(position, "scourge", cast), Played::default()),
+                tell(with_view(&cast, "stages", thrown), Played::default()),
                 real(),
             ]
         }

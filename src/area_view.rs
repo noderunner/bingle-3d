@@ -180,9 +180,11 @@ fn look_closer(
         None => hit.xz(),
     });
     // One that is a globe over the map is no part of it (`globe.rs`): the round of it under its top.
-    let globe = zoom.as_ref().and_then(|z| Some(z.globe()?.0.clone()));
-    let globe = globe.filter(|g| g.cell == click.at);
-    let round = globe.map(|g| Rect::from_center_half_size(g.top().xz(), Vec2::splat(g.radius)));
+    let globe = (zoom.as_ref().and_then(|z| z.globe())).filter(|g| g.hung.cell == click.at);
+    let round = globe.map(|g| {
+        let half = Vec2::splat(g.hung.radius);
+        Rect::from_center_half_size(g.hung.flat.xz(), half)
+    });
     let is_globe = round.is_some();
     let (Some(area), Some((middle, _))) = (
         round.or_else(|| outlines.0.get(&click.at).and_then(|o| part(o, hit))),

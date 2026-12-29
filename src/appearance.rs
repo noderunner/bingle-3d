@@ -478,7 +478,9 @@ use crate::net::api::SeatDef;
 ///   the keys.
 /// - 105: `[first]`, `[battle.flag]`, `[sounds] moves`, and a piece's `sounds` (2026-12-28): a client that
 ///   reads only 104 would refuse the keys.
-pub const FORMAT: u32 = 105;
+/// - 106: a globe over the board (95) may hang lower than 0.4 m (2026-12-28): a client that reads only 105 would
+///   refuse the height.
+pub const FORMAT: u32 = 106;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -5288,15 +5290,19 @@ pub struct GlobeLook {
     /// stands out of it.
     pub radius: f32,
     /// The place of the picture it hangs over, in the canvas's units, and how high over the board's top its
-    /// middle is, in metres ([`GLOBE_HIGH`]).
+    /// middle is, in metres ([`GLOBE_CLEAR`], [`GLOBE_HIGH`]).
     pub over: [f32; 2],
     pub high: f32,
 }
 
-/// The sizes a globe may have, and how high it may hang, in metres: clear of what stands on the board, and
-/// within reach of whoever sits at it.
+/// The sizes a globe may have, in metres; how much there is at the least between its ground and the board's top, for
+/// what stands on either; and how high its middle may hang at the most, within reach of whoever sits at it.
 pub const GLOBES: std::ops::RangeInclusive<f32> = 0.02..=0.15;
-pub const GLOBE_HIGH: std::ops::RangeInclusive<f32> = 0.4..=1.0;
+pub const GLOBE_CLEAR: f32 = 0.08;
+pub const GLOBE_HIGH: f32 = 1.0;
+/// How high over the board's top the area of a globe is laid flat, in metres, however high the ball hangs: so far
+/// over all that stands on the board that nothing is taken to be on both (`globe::Hung::holds`).
+pub const GLOBE_LAID: f32 = 0.52;
 /// How many corners the round area under a globe's top has, and how much of its radius its pieces have for
 /// room: more than an area as wide, since they stand all over it.
 const GLOBE_CORNERS: usize = 48;
@@ -5348,8 +5354,8 @@ impl AreasLook {
         self.globe.as_ref().filter(|_| self.flat.is_some())
     }
 
-    /// Hangs its globe over the board, or lays that area flat again. Hung, the area is the round place under
-    /// the ball's highest point: where its pieces stand is said there, as anywhere, and `globe.rs` draws
+    /// Hangs its globe over the board, or lays that area flat again. Hung, the area is a round place high over
+    /// the board, wherever the ball is: where its pieces stand is said there, as anywhere, and `globe.rs` draws
     /// them round the ball.
     pub fn hang(&mut self, on: bool) {
         let Some(globe) = self.globe.as_ref().filter(|_| on != self.flat.is_some()) else {
@@ -5379,8 +5385,8 @@ impl AreasLook {
 
     /// How much higher than the picture an area stands, in metres: nothing for one that lies in it.
     pub fn height(&self, id: &str) -> f32 {
-        if let Some(globe) = self.hung().filter(|g| g.at == id) {
-            return self.sunk + globe.high + globe.radius;
+        if self.hung().is_some_and(|g| g.at == id) {
+            return self.sunk + GLOBE_LAID;
         }
         self.relief
             .as_ref()
@@ -6447,13 +6453,14 @@ fn globe_problems(
     if !materials.contains_key(&globe.material) {
         out.push(format!("board: no material {} for a globe", globe.material));
     }
-    if !(GLOBES.contains(&globe.radius) && GLOBE_HIGH.contains(&globe.high)) {
+    if !(GLOBES.contains(&globe.radius)
+        && (globe.radius + GLOBE_CLEAR..=GLOBE_HIGH).contains(&globe.high))
+    {
         out.push(format!(
-            "board: a globe is {} to {} metres from its middle to its top, and hangs {} to {} high",
+            "board: a globe is {} to {} metres from its middle to its top, and hangs at least {GLOBE_CLEAR} clear of \
+             the board and at most {GLOBE_HIGH} high",
             GLOBES.start(),
             GLOBES.end(),
-            GLOBE_HIGH.start(),
-            GLOBE_HIGH.end()
         ));
     }
     let ([x, y], [across, down]) = (globe.over, areas.canvas);
@@ -8067,12 +8074,12 @@ mod tests {
         assert_ne!(look.digest(), digest, "drawn otherwise");
         let areas = look.board.areas().unwrap();
         assert_eq!(areas.hung().unwrap().label, "Round Nowhere");
-        // The picture lies 0.1 m to a unit: a round place as wide as the ball, at its highest point.
+        // The picture lies 0.1 m to a unit: a round place as wide as the ball, far over all that stands there.
         let at = &areas.at["nowhere"];
         assert_eq!((at.stand, at.plate.as_deref()), ([6.0, 4.0], None));
         let far = |p: &[f32; 2]| Vec2::from(*p).distance(Vec2::new(6.0, 4.0));
         assert!(at.outline[0].iter().all(|p| (far(p) - 0.5).abs() < 1e-5));
-        assert!((areas.height("nowhere") - 0.51).abs() < 1e-6);
+        assert!((areas.height("nowhere") - GLOBE_LAID).abs() < 1e-6);
         assert_eq!(areas.at["hook"], printed.at["hook"]);
         for on in [true, false, false] {
             look.board.areas.as_mut().unwrap().hang(on);
@@ -8102,14 +8109,16 @@ mod tests {
             ),
             ("[6, 4]", "[9, 4]", "board: a globe hangs over the picture"),
             (
-                "0.46",
-                "0.1",
-                "board: a globe is 0.02 to 0.15 metres from its middle to its top, and hangs 0.4 to 1 high",
+                "0.2",
+                "0.12",
+                "board: a globe is 0.02 to 0.15 metres from its middle to its top, and hangs at least 0.08 clear of \
+                 the board and at most 1 high",
             ),
             (
                 "0.05",
                 "0.5",
-                "board: a globe is 0.02 to 0.15 metres from its middle to its top, and hangs 0.4 to 1 high",
+                "board: a globe is 0.02 to 0.15 metres from its middle to its top, and hangs at least 0.08 clear of \
+                 the board and at most 1 high",
             ),
         ] {
             let globe = crate::areas::GLOBE.replace(from, to);
