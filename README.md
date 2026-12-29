@@ -276,8 +276,9 @@ server offers, or one in the private folder.
 
 Where the table stands is yours to choose, and nobody else's business: the server knows nothing
 of it, and each player at a table may be sitting somewhere else. *Place*, in the escape menu's
-*Game Options*, chooses between the plain *Table*, the *Garden*: a platform of tatami among raked gravel,
-rocks on moss, a pond and a maple in autumn, with a cushion for each seat of the game, and the
+*Game Options*, chooses between the plain *Table*, the *Garden*: a platform of tatami half
+out over a pond of carp and lilies, beside raked gravel and rocks, a maple in autumn, a pine and
+bamboo close round it and clouds adrift beyond the fence, with a cushion for each seat of the game, and the
 *Sanctum*: a vaulted stone room at night, the board under a ring of candles, mist on the floor,
 moonlight through a high window, and across the table a great hearth whose fire burns green.
 The choice is kept (`environment` in `config.toml`);

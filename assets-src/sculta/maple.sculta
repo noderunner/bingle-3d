@@ -1,0 +1,21 @@
+# The garden's maple: its roots, its trunk and the limbs it divides into, one skin over all of them.
+# Centimetres, the ground at z = 0. `foliage.py` reads each limb's line below for where its boughs
+# leave it, so a limb is one line: the points it runs through, its end, and its radius at both ends.
+
+units("cm")
+
+def ring(r) = [(r * cos(2 * pi * i / 14), r * sin(2 * pi * i / 14)) for i in range(14)]
+def limb(path, end, a, b) = union([sweep(ring(a), nurbs(path, degree=3, segs=22), scale_end=b / a), icosphere(b * 1.02, 2, at=end)])
+def root(a, r, long) = sweep(ring(r), nurbs([(0, 0, 44), (8 * cos(a), 8 * sin(a), 20), (27 * cos(a), 27 * sin(a), 4), (long * 0.7 * cos(a + 0.12), long * 0.7 * sin(a + 0.12), -1), (long * cos(a - 0.1), long * sin(a - 0.1), -9)], degree=3, segs=20), scale_end=0.3)
+
+_trunk = limb([(0, 0, -12), (5, -2, 26), (-11, -4, 62), (6, -12, 100), (-8, -16, 136)], (-8, -16, 136), 15.5, 10)
+_west = limb([(-5, -14, 122), (-62, -30, 180), (-150, -56, 216), (-262, -72, 232)], (-262, -72, 232), 7.6, 2.4)
+_east = limb([(2, -10, 98), (62, 8, 156), (142, 32, 200), (246, 52, 218)], (246, 52, 218), 7.2, 2.3)
+_near = limb([(-6, -16, 126), (-18, -88, 188), (-58, -172, 222), (-74, -262, 232)], (-74, -262, 232), 7.0, 2.2)
+_far = limb([(-4, -12, 118), (12, 62, 176), (-18, 152, 218), (-8, 262, 236)], (-8, 262, 236), 7.0, 2.2)
+_top = limb([(-8, -16, 132), (18, -12, 200), (-14, 14, 262), (16, 2, 322)], (16, 2, 322), 7.4, 2.0)
+_right = limb([(0, -12, 106), (80, -62, 164), (166, -124, 206), (236, -172, 222)], (236, -172, 222), 6.6, 2.1)
+_left = limb([(-7, -8, 124), (-70, 62, 186), (-148, 132, 222), (-212, 190, 238)], (-212, 190, 238), 6.6, 2.1)
+
+_roots = [root(0.3, 9.5, 74), root(1.45, 8.5, 62), root(2.5, 10, 80), root(3.7, 9, 66), root(4.6, 8, 58), root(5.5, 9.5, 70)]
+wood = union([_trunk, _west, _east, _near, _far, _top, _right, _left] + _roots) | remesh(1.45) | decimate(0.20) | smooth(70) | mat("bark", color=(0.30, 0.24, 0.20), roughness=0.9)

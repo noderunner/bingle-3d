@@ -1,4 +1,5 @@
-"""The garden's light (`environment/garden_{diffuse,specular,sky}.ktx2`), and pictures of it.
+"""The garden's light (`environment/garden_{diffuse,specular}.ktx2`), what its pond gives back
+(`textures/garden/pond_reflection_albedo.png`), and pictures of it.
 
 The client lights a scene with a sun and with what surrounds the table, as two cubemaps
 (`environment.py`). The room's are a photograph; the garden's are a picture of the garden itself:
@@ -27,6 +28,7 @@ import environment
 import garden
 import matlib
 import previews
+import water
 
 SKY = "kloofendal_28d_misty_puresky_2k.hdr"
 SCRATCH = os.path.join(common.REPO, "target", "garden")
@@ -36,7 +38,6 @@ SUN_CLIP = 5.0
 # polished board, a bowl or a pond gives back so much white that it is veiled; this is the
 # polarising filter a photographer would put on.
 SPECULAR_GAIN = 0.45
-SKY_SIZE = 512
 PANORAMA = (2048, 1024)
 
 
@@ -178,7 +179,7 @@ GROUND_TARGET = garden.GROUND
 
 
 def run():
-    env, (whole, clipped) = scene()
+    env, _ = scene()
     s = bpy.context.scene
     cam = camera((0.0, 0.0, 0.12), (0.0, 1.0, 0.12))
     cam.data.type = "PANO"
@@ -196,19 +197,52 @@ def run():
         common.linear_to_srgb(common.resize_to(pixels / (1.0 + pixels), 1024, 512)),
     )
     environment.build_from("garden", pixels, SPECULAR_GAIN)
+    pond(env)
 
-    # The sky alone, for behind everything: the photograph in the same turn as the panorama (its
-    # middle the far side), the sun left in but not at its full strength, and mist below.
-    h, w = whole.shape[:2]
-    lum = whole @ np.array([0.2126, 0.7152, 0.0722], np.float32)
-    cap = 4.0 * SUN_CLIP * float(np.median(lum[: h // 2]))
-    backdrop = whole * np.minimum(1.0, cap / np.maximum(lum, 1e-6))[..., None]
-    backdrop = np.roll(backdrop, w // 4, axis=1)
-    fog = np.array([common.srgb_to_linear(np.array(c)) for c in env["fog"]["color"]], np.float32)
-    horizon = backdrop[h // 2 - 8 : h // 2].mean((0, 1))
-    lat = (0.5 - (np.arange(h) + 0.5) / h) * 180.0
-    t = np.clip(-lat / 4.0 + 0.5, 0.0, 1.0)[:, None, None]
-    backdrop = backdrop * (1.0 - t) + (horizon * 0.5 + fog * float(horizon.mean()) * 0.5)[None, None, :] * t
-    pano = environment.Panorama(backdrop)
-    level = environment.specular_level(pano, SKY_SIZE, 0.0)
-    common.write_ktx2_cube_rgba16f(common.output("environment", "garden_sky.ktx2"), [level])
+
+def pond(env):
+    """What stands round the pond, seen from its middle, and how far off each thing is: what its water gives
+    back (`src/pond.rs`). The garden is lit as it was for the light; the water itself is taken out of it."""
+    s = bpy.context.scene
+    # Not the water, nor what is in it; nor the platform and what is on it, which the shader puts there itself:
+    # it is too near for one picture to be true of it from all over the pond.
+    out = ("pond_water", "lily", "carp", "deck", "tatami", "tatami_border", "table", "cushion")
+    for obj in list(bpy.data.objects):
+        if obj.name.startswith("Posts and beams") or obj.type == "MESH" and any(m and m.name in out for m in obj.data.materials):
+            bpy.data.objects.remove(obj)
+    at = to_blender(env["reflection"]["from"])
+    cam = camera(at, (at[0], at[1] + 1.0, at[2]))
+    cam.data.type = "PANO"
+    cam.data.panorama_type = "EQUIRECTANGULAR"
+    s.render.image_settings.file_format = "OPEN_EXR"
+    s.render.image_settings.color_depth = "32"
+    path = os.path.join(SCRATCH, "pond.exr")
+    previews.render(path, samples=128, size=PANORAMA)
+    color = common.read_image(path)[..., :3]
+    # How far: every surface shines as bright as it is far off, and nothing else does.
+    for mat in bpy.data.materials:
+        if mat.users and mat.use_nodes:
+            far_off(mat)
+    s.world.node_tree.nodes["Background"].inputs["Strength"].default_value = 0.0
+    path = os.path.join(SCRATCH, "pond-far.exr")
+    s.cycles.max_bounces = 0
+    previews.render(path, samples=4, size=PANORAMA, denoise=False)
+    far = common.read_image(path)[..., 0]
+    water.reflection(color, np.where(far <= 0.0, water.REACHES, far))
+
+
+def far_off(mat):
+    """Makes a material shine by its distance from the eye, cut out as it was."""
+    nodes, links = mat.node_tree.nodes, mat.node_tree.links
+    out = next(n for n in nodes if n.type == "OUTPUT_MATERIAL")
+    eye, glow = nodes.new("ShaderNodeCameraData"), nodes.new("ShaderNodeEmission")
+    links.new(eye.outputs["View Distance"], glow.inputs["Strength"])
+    cut = next((n for n in nodes if n.type == "MATH" and n.operation == "GREATER_THAN"), None)
+    if cut is None:
+        links.new(glow.outputs["Emission"], out.inputs["Surface"])
+        return
+    clear, both = nodes.new("ShaderNodeBsdfTransparent"), nodes.new("ShaderNodeMixShader")
+    links.new(cut.outputs["Value"], both.inputs["Fac"])
+    links.new(clear.outputs["BSDF"], both.inputs[1])
+    links.new(glow.outputs["Emission"], both.inputs[2])
+    links.new(both.outputs["Shader"], out.inputs["Surface"])

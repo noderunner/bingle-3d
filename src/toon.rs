@@ -18,8 +18,10 @@
 //! (a `FlameMaterial`), and is pointed at by the same system; and so is one whose water moves
 //! near its shore (`waves`, `waves.rs`: a `WavesMaterial`), one that is a window on outer
 //! space (`space`, `space.rs`: a `SpaceMaterial`), one that is an engine at work (`shading =
-//! "engine"`, `engine.rs`: an `EngineMaterial`), and one that is a hole torn in the air (`shading =
-//! "rift"`, `rift.rs`: a `RiftMaterial`).
+//! "engine"`, `engine.rs`: an `EngineMaterial`), one that is a hole torn in the air (`shading =
+//! "rift"`, `rift.rs`: a `RiftMaterial`), one that moves in the wind (an environment's `sway`,
+//! `leaves.rs`: a `LeavesMaterial`), and one that is a part of a pool (its `waters`, `pond.rs`: a
+//! `PondMaterial`).
 
 use std::collections::HashMap;
 
@@ -38,7 +40,9 @@ use bevy::shader::ShaderRef;
 
 use crate::engine::EngineMaterial;
 use crate::flame::FlameMaterial;
+use crate::leaves::{Leaves, LeavesMaterial};
 use crate::look::MaterialSpec;
+use crate::pond::{Pond, PondMaterial};
 use crate::rift::RiftMaterial;
 use crate::space::{Space, SpaceMaterial};
 use crate::waves::{Waves, WavesMaterial};
@@ -134,6 +138,8 @@ impl Plugin for ToonSystems {
             .init_asset::<RiftMaterial>()
             .init_asset::<WavesMaterial>()
             .init_asset::<SpaceMaterial>()
+            .init_asset::<LeavesMaterial>()
+            .init_asset::<PondMaterial>()
             .add_systems(PostUpdate, make_toons.after(AssetEventSystems));
     }
 }
@@ -151,7 +157,7 @@ struct Twin {
 }
 
 /// How a registered material is drawn: toon, in its bands, as a flame, as an engine, as a rift, with water
-/// that moves where its field says, or as a window on outer space.
+/// that moves where its field says, as a window on outer space, in the wind, or as a part of a pool.
 #[derive(Debug, Clone, PartialEq)]
 enum Kind {
     Toon(Toon),
@@ -161,6 +167,8 @@ enum Kind {
     Rift,
     Waves(Handle<Image>),
     Space(Box<Space>),
+    Leaves(Leaves),
+    Pond(Box<Pond>),
 }
 
 impl Toons {
@@ -192,6 +200,21 @@ impl Toons {
             *airy = true;
         }
         handle
+    }
+
+    /// Has a material move in the wind, its leaves' tips fluttering this far, in metres (`leaves.rs`). One
+    /// that is drawn by another shader of ours already stays as it is.
+    pub fn sway(&mut self, handle: &Handle<StandardMaterial>, flutters: f32) {
+        self.of.entry(handle.id()).or_insert_with(|| Twin {
+            kind: Kind::Leaves(Leaves::new(flutters)),
+            made: None,
+        });
+    }
+
+    /// Has a material be a part of a pool (`pond.rs`), in place of any other way it is drawn.
+    pub fn pool(&mut self, handle: &Handle<StandardMaterial>, pond: Pond) {
+        let kind = Kind::Pond(Box::new(pond));
+        self.of.insert(handle.id(), Twin { kind, made: None });
     }
 
     /// Registers a material made from a look to be drawn toon, as a flame, with water that
@@ -260,6 +283,18 @@ impl Toons {
         self.of.get(&of)?.made.clone()?.try_typed().ok()
     }
 
+    /// The twin in the wind a material is drawn in, once it has been made.
+    #[cfg(test)]
+    pub fn leaves(&self, of: AssetId<StandardMaterial>) -> Option<Handle<LeavesMaterial>> {
+        self.of.get(&of)?.made.clone()?.try_typed().ok()
+    }
+
+    /// The part of a pool a material is drawn as, once it has been made.
+    #[cfg(test)]
+    pub fn pond(&self, of: AssetId<StandardMaterial>) -> Option<Handle<PondMaterial>> {
+        self.of.get(&of)?.made.clone()?.try_typed().ok()
+    }
+
     /// Whether a material is drawn as a flame (`flame.rs`).
     pub fn burns(&self, of: AssetId<StandardMaterial>) -> bool {
         self.of
@@ -281,6 +316,14 @@ type Lights<'w> = (
     ResMut<'w, Assets<RiftMaterial>>,
 );
 
+/// The materials of what stands or lies about: water, outer space, leaves, a pool.
+type Places<'w> = (
+    ResMut<'w, Assets<WavesMaterial>>,
+    ResMut<'w, Assets<SpaceMaterial>>,
+    ResMut<'w, Assets<LeavesMaterial>>,
+    ResMut<'w, Assets<PondMaterial>>,
+);
+
 /// Makes the twin of each material newly registered, makes each again when its standard one has
 /// changed, and lets each go with its standard one.
 fn make_toons(
@@ -289,8 +332,7 @@ fn make_toons(
     materials: Res<Assets<StandardMaterial>>,
     mut twins: ResMut<Assets<ToonMaterial>>,
     (mut flames, mut engines, mut rifts): Lights,
-    mut waters: ResMut<Assets<WavesMaterial>>,
-    mut spaces: ResMut<Assets<SpaceMaterial>>,
+    (mut waters, mut spaces, mut swaying, mut pools): Places,
 ) {
     let mut changed: Vec<AssetId<StandardMaterial>> = Vec::new();
     for event in events.read() {
@@ -411,6 +453,38 @@ fn make_toons(
                     }
                     None => {
                         twin.made = Some(spaces.add(window).untyped());
+                        toons.set_changed();
+                    }
+                }
+            }
+            (Kind::Leaves(leaves), made) => {
+                let in_wind = LeavesMaterial {
+                    base: base.clone(),
+                    extension: leaves,
+                };
+                match made {
+                    Some(handle) => {
+                        if let Some(mut m) = swaying.get_mut(handle.id().typed::<LeavesMaterial>())
+                        {
+                            *m = in_wind;
+                        }
+                    }
+                    None => {
+                        twin.made = Some(swaying.add(in_wind).untyped());
+                        toons.set_changed();
+                    }
+                }
+            }
+            (Kind::Pond(pond), made) => {
+                let part = pond.over(base);
+                match made {
+                    Some(handle) => {
+                        if let Some(mut m) = pools.get_mut(handle.id().typed::<PondMaterial>()) {
+                            *m = part;
+                        }
+                    }
+                    None => {
+                        twin.made = Some(pools.add(part).untyped());
                         toons.set_changed();
                     }
                 }
@@ -633,6 +707,53 @@ mod tests {
             waters.get(&twin).unwrap().base.base_color,
             Color::srgb(0.1, 0.5, 0.2)
         );
+    }
+
+    #[test]
+    fn a_material_in_the_wind_has_a_twin_that_moves_and_follows_it() {
+        let mut app = app();
+        let leaves = add(&mut app, &MaterialSpec::default());
+        app.world_mut().resource_mut::<Toons>().sway(&leaves, 0.014);
+        app.update();
+        let twin = app.world().resource::<Toons>().leaves(leaves.id());
+        let twin = twin.expect("a twin in the wind");
+        app.world_mut()
+            .resource_mut::<Assets<StandardMaterial>>()
+            .get_mut(&leaves)
+            .unwrap()
+            .base_color = Color::srgb(0.1, 0.5, 0.2);
+        app.update();
+        let world = app.world();
+        assert_eq!(
+            world.resource::<Toons>().leaves(leaves.id()),
+            Some(twin.clone())
+        );
+        let made = world.resource::<Assets<LeavesMaterial>>().get(&twin);
+        let made = made.unwrap();
+        assert_eq!(made.extension, Leaves::new(0.014));
+        assert_eq!(made.base.base_color, Color::srgb(0.1, 0.5, 0.2));
+    }
+
+    /// A pool's bed is a stone like others until the pool says it lies under it.
+    #[test]
+    fn a_material_that_is_a_part_of_a_pool_is_drawn_as_that() {
+        let mut app = app();
+        let bed = add(&mut app, &MaterialSpec::default());
+        let water = crate::pond::Water {
+            level: -0.87,
+            ..default()
+        };
+        let part = crate::pond::Part::Below;
+        let pond = Pond::new(&water, &default(), part, default());
+        app.world_mut()
+            .resource_mut::<Toons>()
+            .pool(&bed, pond.clone());
+        app.update();
+        let toons = app.world().resource::<Toons>();
+        assert!(!toons.draws_toon(bed.id()));
+        let twin = toons.pond(bed.id()).expect("a twin under water");
+        let pools = app.world().resource::<Assets<PondMaterial>>();
+        assert_eq!(pools.get(&twin).unwrap().extension, pond);
     }
 
     #[test]

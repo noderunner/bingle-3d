@@ -1,0 +1,20 @@
+# The pine by the garden's pond, trained and clipped into clouds: its roots, its bent trunk and the
+# arms that carry them. Centimetres, the ground at z = 0. `foliage.py` reads each arm's line below for
+# where a cloud sits on it: the points it runs through, its end, and its radius at both ends.
+
+units("cm")
+
+def ring(r) = [(r * cos(2 * pi * i / 12), r * sin(2 * pi * i / 12)) for i in range(12)]
+def limb(path, end, a, b) = union([sweep(ring(a), nurbs(path, degree=3, segs=22), scale_end=b / a), icosphere(b * 1.02, 2, at=end)])
+def root(a, r, long) = sweep(ring(r), nurbs([(4, -1, 26), (9 * cos(a), 9 * sin(a), 13), (23 * cos(a), 23 * sin(a), 4), (long * cos(a - 0.1), long * sin(a - 0.1), -9)], degree=3, segs=18), scale_end=0.3)
+
+_trunk = limb([(0, 0, -12), (6, -2, 30), (48, -16, 74), (34, -34, 122), (-10, -22, 160), (6, -6, 214)], (6, -6, 214), 13, 4)
+_reach = limb([(34, -20, 82), (86, -48, 96), (140, -78, 92), (196, -104, 84)], (196, -104, 84), 6.0, 2.2)
+_back = limb([(30, -24, 100), (62, 30, 122), (92, 74, 130), (112, 112, 128)], (112, 112, 128), 4.8, 2.0)
+_low = limb([(18, -8, 58), (-30, -36, 84), (-74, -58, 88), (-116, -66, 84)], (-116, -66, 84), 5.0, 2.0)
+_side = limb([(14, -30, 136), (62, -62, 152), (98, -88, 156), (128, -98, 154)], (128, -98, 154), 4.4, 1.8)
+_left = limb([(0, -24, 148), (-42, 14, 162), (-78, 38, 166), (-106, 52, 162)], (-106, 52, 162), 4.2, 1.8)
+_high = limb([(-2, -16, 176), (-34, -52, 190), (-52, -84, 196), (-62, -104, 194)], (-62, -104, 194), 3.6, 1.6)
+
+_roots = [root(0.2, 8, 54), root(1.5, 7, 46), root(2.7, 8.5, 60), root(3.9, 7.5, 50), root(5.1, 8, 56)]
+wood = union([_trunk, _reach, _back, _low, _side, _left, _high] + _roots) | remesh(1.35) | decimate(0.20) | smooth(70) | mat("bark", color=(0.30, 0.20, 0.15), roughness=0.9)

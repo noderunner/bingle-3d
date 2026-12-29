@@ -4,16 +4,18 @@ The table top is at height 0 with the table's middle at the origin, as the clien
 and everything is in metres. In Blender's axes x is to the player's right, y away from the player
 and z up; the exporter turns them to the client's.
 
-What stands where (the player looks along +y, north):
+What stands where (the player looks along +y, north), the ground itself being `yard.py`'s:
 
 - under the table, a platform of planks with four and a half tatami mats, a cushion for each seat
-  (one in the file, `Cushion`, which the client lays out), on posts over the gravel;
-- north, a sea of raked gravel with rocks on islands of moss, the furrows going round them;
-- north-east, a maple in autumn, between the table and the low sun, so its shade falls across the
-  platform; a stone lantern beside it;
-- north-west, a pond among rocks, and by the platform a stone basin fed by a bamboo spout;
-- bamboo in the corners, clipped shrubs on a bank of moss along a bamboo fence, and beyond the
-  fence trees and hills, which are pictures on cards.
+  (one in the file, `Cushion`, which the client lays out), on posts;
+- west and north, nearly half of the yard, a pond that runs in under the platform, rocks all round its
+  edge, with lilies, lotus, irises and horsetail growing in it and carp under them (`water.py`);
+- east and south, a rock garden: raked gravel, fifteen rocks in five groups with the furrows going round
+  them, and nothing that grows; stepping stones cross a corner of it from the gate;
+- along the fence and in the north-east corner, moss, planted close: a maple in autumn between the
+  table and the low sun, so its shade falls across the platform, a trained pine leaning over the water,
+  bamboo, clipped shrubs, ferns; a stone lantern on the far bank, and a stone basin fed by a bamboo spout;
+- round it all a bamboo fence, on a terrace. Beyond is only the sky, which the client makes (`clouds.rs`).
 
 Each part's material slot is named for a material in `assets/environments/garden.toml`, which the
 client and the previews here both read. The file is exported with no materials of its own."""
@@ -25,36 +27,46 @@ import bpy
 from mathutils import Matrix, Vector, noise
 
 import common
+import foliage
 import matlib
 import meshkit
+import water
+import yard
 from meshkit import Shape
+from yard import DECK, FENCE, GROUND
 
-# Heights: the tatami's top (the floor one sits on), the planks' top, and the gravel.
+# Heights: the tatami's top (the floor one sits on) and the planks' top; the gravel's is `yard.GROUND`.
 FLOOR = -0.33
 PLANKS = FLOOR - 0.014
-GROUND = -0.80
-# The platform and its mats.
-DECK = 4.5
 MAT = 0.91
-# The fence's distance from the table, and its height.
-FENCE = 10.5
 FENCE_HEIGHT = 1.75
+# The gate: the middle of the panel it takes the place of, on the south side.
+GATE = 2 * FENCE / 7
 # One copy of the gravel's furrows covers this (`surfaces.py`), eight furrows.
 GRAVEL = 0.64
 
-POND = (-5.9, 4.4)
-MAPLE = (3.0, 4.3)
-# Islands of moss in the gravel, with their rocks: (x, y, radius, height, seed).
-ISLANDS = [
-    (0.3, 6.0, 1.25, 0.16, 11),
-    (4.2, 7.9, 0.85, 0.12, 12),
-    (-1.7, 3.5, 0.5, 0.09, 13),
+MAPLE = (3.55, 4.45)
+PINE = (-5.45, 5.35)
+LANTERN = (-0.75, 5.98)
+BASIN = (2.92, 2.86)
+# The rock garden's groups: where each is, how far its rocks reach, and the rocks: which of the set's, where
+# from the group's middle, how deep it is sunk, which way it is turned and how large it is (the set's are two or
+# three metres across). Fifteen in all, and from the platform one is always behind another.
+GROUPS = [
+    ((4.45, 0.25), 0.92, [(3, -0.05, 0.10, 0.10, 0.4, 0.50), (0, 0.62, -0.42, 0.08, 2.1, 0.25), (5, -0.62, -0.30, 0.05, 4.0, 0.20), (1, 0.45, 0.62, 0.06, 5.0, 0.17), (2, -0.50, 0.52, 0.04, 0.7, 0.13)]),
+    ((3.25, -1.95), 0.42, [(4, -0.05, 0.05, 0.06, 1.2, 0.22), (2, 0.30, -0.22, 0.04, 3.3, 0.12)]),
+    ((5.30, -2.75), 0.68, [(0, 0.05, 0.10, 0.10, 1.0, 0.42), (5, -0.52, -0.25, 0.05, 2.6, 0.18), (2, 0.45, -0.42, 0.05, 1.9, 0.15)]),
+    ((3.55, -4.35), 0.40, [(1, 0.0, 0.05, 0.05, 2.2, 0.21), (5, 0.32, -0.20, 0.04, 0.9, 0.12)]),
+    ((5.35, -5.25), 0.58, [(4, 0.05, 0.05, 0.08, 3.9, 0.30), (3, -0.42, -0.18, 0.05, 1.4, 0.15), (2, 0.38, 0.32, 0.04, 5.2, 0.12)]),
 ]
-RINGS = 6
-
-
-def ground_at(z):
-    return GROUND + z
+RINGS = 5
+# The largest rocks at the water's edge.
+ROUND_POND = [
+    (-4.45, 5.30), (-2.55, 5.66), (0.75, 5.72), (2.32, 4.55), (2.45, 3.35), (0.62, -3.10), (0.02, -4.75), (-2.35, -6.02), (-4.95, -5.72),
+    (-6.02, -3.1), (-6.10, -0.6), (-6.06, 1.7), (-5.85, 3.95),
+]
+# The stone one steps down onto, at the platform's south side.
+STEP = (1.35, -DECK / 2 - 0.40)
 
 
 def table():
@@ -182,15 +194,19 @@ def deck():
     for ix in (-1, 0, 1):
         for iy in (-1, 0, 1):
             x, y = ix * (half - 0.12), iy * (half - 0.12)
-            height = post_top - (GROUND + 0.09)
+            # In the pond, a post stands on a rough stone that comes up out of the water.
+            wet = yard.pond(x, y) > 0.05
+            foot = yard.LEVEL + 0.03 if wet else GROUND + 0.09
+            low = yard.bed(x, y) - 0.05 if wet else GROUND - 0.02
+            height = post_top - foot + 0.02
             beams.append(
                 meshkit.rounded_box("Post", (0.11, 0.11, height), (x, y, post_top - height / 2), "timber", 0.006, 1)
             )
-            stones.append(
-                meshkit.rounded_box("Footing", (0.26, 0.26, 0.12), (x, y, GROUND + 0.04), "stone", 0.03, 2, metres=1.0)
-            )
-    # Stepping down: a long flat stone before the south and the east sides.
-    for at, dims in (((0, -half - 0.42, GROUND + 0.11), (1.25, 0.62, 0.26)), ((half + 0.42, -0.3, GROUND + 0.11), (0.62, 1.1, 0.26))):
+            wide = 0.34 if wet else 0.26
+            footing = meshkit.rounded_box("Footing", (wide, wide, foot + 0.01 - low), (x, y, (foot + 0.01 + low) / 2), "stone", 0.05 if wet else 0.03, 2, metres=1.0)
+            stones.append(roughen(footing, 0.03, 5.0, seed=ix + 3 * iy) if wet else footing)
+    # Stepping down: a long flat stone before the south side, at the end of the path.
+    for at, dims in (((STEP[0], STEP[1], GROUND + 0.11), (1.15, 0.60, 0.26)),):
         step = meshkit.rounded_box("Step", dims, at, "stone", 0.06, 3, metres=1.0)
         roughen(step, 0.012, 2.5)
         stones.append(step)
@@ -206,153 +222,41 @@ def roughen(obj, amount, scale, seed=0.0):
     return obj
 
 
-def pond_outline():
-    rng = meshkit.rng(7)
-    return [(x * 1.25 + POND[0], y * 0.95 + POND[1]) for x, y in meshkit.blob_outline(rng, 2.0, 0.22, 56)]
-
-
-def scaled(outline, centre, factor):
-    return [(centre[0] + (x - centre[0]) * factor, centre[1] + (y - centre[1]) * factor) for x, y in outline]
-
-
-def gravel(pond):
-    """The gravel: flat, its furrows running east and west, with a hole where the pond is."""
-    cell, half = 0.5, FENCE + 0.5
-    n = int(round(2 * half / cell))
-    hole = scaled(pond, POND, 1.16)
-    shape = Shape()
-    for j in range(n):
-        for i in range(n):
-            x0, y0 = -half + i * cell, -half + j * cell
-            if meshkit.inside(hole, x0 + cell / 2, y0 + cell / 2):
-                continue
-            verts = [(x0, y0, GROUND), (x0 + cell, y0, GROUND), (x0 + cell, y0 + cell, GROUND), (x0, y0 + cell, GROUND)]
-            shape.add(verts, [(0, 1, 2, 3)], [[(x, y) for x, y, _ in verts]])
-    obj = shape.build("Gravel", "gravel", smooth=False)
-    meshkit.apply_modifier(obj, "WELD", merge_threshold=0.001)
-    return obj
-
-
-def island_outline(x, y, radius, seed):
-    rng = meshkit.rng(seed)
-    return meshkit.blob_outline(rng, radius, 0.16, 48)
-
-
-def islands():
-    """Each island of moss, and round it rings of furrows, as a rake drawn round the island leaves
-    them: laid a hair over the straight furrows, which stop at the outermost ring."""
-    moss, rings = Shape(), Shape()
-    for x, y, radius, height, seed in ISLANDS:
-        outline = island_outline(x, y, radius, seed)
-        rng = meshkit.rng(seed)
-        verts, faces, uvs = meshkit.mound(outline, height, 5, rng=rng, roughness=0.12, skirt=0.02)
-        moss.add(verts, faces, uvs, Matrix.Translation((x, y, GROUND)))
-        # The rings: each vertex of the outline pushed out along its own direction.
-        pitch = GRAVEL / 8.0
-        width = RINGS * pitch
+def gravel():
+    """The rock garden's gravel, its furrows running the length of it, north and south; and round each group of
+    rocks rings of them, as a rake drawn round it leaves: laid a hair over the straight ones."""
+    flat = yard.fill("Gravel", "gravel", 0.8, lambda x, y: yard.sand(x, y) > 0, lambda x, y: GROUND, uv=lambda x, y: (y, x), reach=FENCE + 0.12, smooth=False)
+    rings = Shape()
+    pitch = GRAVEL / 8.0
+    width = RINGS * pitch
+    for n, ((x, y), radius, _) in enumerate(GROUPS):
+        outline = meshkit.blob_outline(meshkit.rng(11 + n), radius, 0.13, 48)
         count = len(outline)
         around = max(1, round(2 * math.pi * (radius + width / 2) / GRAVEL))
-        steps = 3
-        ring_verts = []
-        for s in range(steps + 1):
-            d = -0.05 + (width + 0.05) * s / steps
+        # From well under the rocks out to the last furrow.
+        reaches = [-0.45 * radius, -0.05, width / 2, width]
+        verts, faces, uvs = [], [], []
+        for d in reaches:
             for px, py in outline:
                 r = math.hypot(px, py)
-                k = (r + d) / r
-                ring_verts.append((x + px * k, y + py * k, GROUND + 0.004))
-        faces, uvs = [], []
-        for s in range(steps):
+                verts.append((x + px * (r + d) / r, y + py * (r + d) / r, GROUND + 0.004))
+        for s in range(len(reaches) - 1):
             for i in range(count):
                 j = (i + 1) % count
                 f = (s * count + i, (s + 1) * count + i, (s + 1) * count + j, s * count + j)
+                if any(yard.sand(verts[k][0], verts[k][1]) < 0.02 or max(abs(verts[k][0]), abs(verts[k][1])) > FENCE for k in f):
+                    continue
                 # u goes round a whole number of times; v counts furrows outwards (in metres).
-                d0 = -0.05 + (width + 0.05) * s / steps
-                d1 = -0.05 + (width + 0.05) * (s + 1) / steps
                 u0, u1 = i / count * around * GRAVEL, (i + 1) / count * around * GRAVEL
                 faces.append(f)
-                uvs.append([(u0, d0), (u0, d1), (u1, d1), (u1, d0)])
-        rings.add(ring_verts, faces, uvs)
-    return [moss.build("Islands", "moss"), rings.build("Raked rings", "gravel", smooth=False)]
+                uvs.append([(u0, reaches[s]), (u0, reaches[s + 1]), (u1, reaches[s + 1]), (u1, reaches[s])])
+        rings.add(verts, faces, uvs)
+    return [flat, rings.build("Raked rings", "gravel", smooth=False)]
 
 
-def pond(outline):
-    """The pond: its bed sloping down from the bank, the water a little below the gravel, and a
-    bank of moss round it that hides where the gravel stops."""
-    cx, cy = POND
-    local = [(x - cx, y - cy) for x, y in outline]
-    bed = Shape()
-    verts, faces, uvs = meshkit.mound(scaled(local, (0, 0), 1.12), -0.55, 5)
-    # A bowl: the mound turned over, its rim at the gravel.
-    verts = [(x, y, -0.55 - z) for x, y, z in verts]
-    faces = [tuple(reversed(f)) for f in faces]
-    uvs = [list(reversed(u)) for u in uvs]
-    bed.add(verts, faces, uvs, Matrix.Translation((cx, cy, GROUND + 0.02)))
-
-    water = Shape()
-    level = GROUND - 0.07
-    rim = [(x, y, level) for x, y in outline]
-    water.add([(cx, cy, level)] + rim, [(0, 1 + i, 1 + (i + 1) % len(rim)) for i in range(len(rim))])
-    water.uvs = [[(water.verts[k][0], water.verts[k][1]) for k in f] for f in water.faces]
-
-    bank = Shape()
-    count = len(local)
-    profile = [(0.90, -0.10), (0.97, 0.03), (1.06, 0.075), (1.17, 0.05), (1.28, -0.02)]
-    verts = []
-    for k, z in profile:
-        for i, (x, y) in enumerate(local):
-            bump = 0.02 * noise.noise(Vector((x * 1.7, y * 1.7, k * 3.0)))
-            verts.append((cx + x * k, cy + y * k, GROUND + z + (bump if 0 < profile.index((k, z)) < 4 else 0.0)))
-    faces = []
-    for s in range(len(profile) - 1):
-        for i in range(count):
-            j = (i + 1) % count
-            faces.append((s * count + i, (s + 1) * count + i, (s + 1) * count + j, s * count + j))
-    bank.add(verts, faces, [[(verts[k][0], verts[k][1]) for k in f] for f in faces])
-    # On the water, lily pads: round leaves with a notch, in drifts. In it, carp, seen from above.
-    rng = meshkit.rng(53)
-    pads, fish = Shape(), Shape()
-    spots = []
-    while len(spots) < 16:
-        a, r = rng.uniform(0, 2 * math.pi), rng.uniform(0.2, 0.8)
-        k = rng.randrange(len(local))
-        x, y = local[k][0] * r, local[k][1] * r
-        if all(math.hypot(x - px, y - py) > 0.22 for px, py in spots):
-            spots.append((x, y))
-    for x, y in spots:
-        size, turn = rng.uniform(0.07, 0.13), rng.uniform(0, 2 * math.pi)
-        rim = [(0.0, 0.0)] + [
-            (size * math.cos(turn + 0.25 + (2 * math.pi - 0.5) * i / 12), size * math.sin(turn + 0.25 + (2 * math.pi - 0.5) * i / 12))
-            for i in range(13)
-        ]
-        verts = [(cx + x + px, cy + y + py, level + 0.004) for px, py in rim]
-        faces = [(0, i, i + 1) for i in range(1, 13)]
-        pads.add(verts, faces, [[(verts[v][0] * 3, verts[v][1] * 3) for v in f] for f in faces])
-    for x, y, turn, length in ((0.5, 0.2, 0.6, 0.34), (-0.7, -0.3, 2.4, 0.28), (0.1, -0.6, 4.4, 0.38), (-0.2, 0.7, 3.3, 0.25)):
-        # A body that thickens behind the head and tapers to the tail, which fans out.
-        spine = [(-0.5, 0.0), (-0.42, 0.045), (-0.2, 0.085), (0.1, 0.07), (0.33, 0.03), (0.42, 0.02), (0.5, 0.09)]
-        bend = rng.uniform(-0.35, 0.35)
-        top, left, right = [], [], []
-        for t, w in spine:
-            sway = bend * t * t * length
-            c, sn = math.cos(turn), math.sin(turn)
-            for side, row in ((0.0, top), (1.0, left), (-1.0, right)):
-                lx, ly = t * length, sway + side * w * length
-                row.append((cx + x + lx * c - ly * sn, cy + y + lx * sn + ly * c, level - 0.035 - (0.0 if side == 0.0 else 0.02)))
-        base = len(fish.verts)
-        n = len(spine)
-        verts = top + left + right
-        faces = []
-        for i in range(n - 1):
-            faces.append((i, n + i, n + i + 1, i + 1))
-            faces.append((i, i + 1, 2 * n + i + 1, 2 * n + i))
-        fish.add(verts, faces, [[(0.5, 0.5)] * 4 for _ in faces])
-    return [
-        bed.build("Pond bed", "pond_bed"),
-        water.build("Pond", "water", smooth=False),
-        bank.build("Pond bank", "moss"),
-        pads.build("Lily pads", "lily", smooth=False),
-        fish.build("Carp", "carp"),
-    ]
+def moss():
+    """The planted ground."""
+    return yard.fill("Moss", "moss", 0.24, lambda x, y: yard.moss(x, y) > 0, lambda x, y: GROUND + yard.moss_height(x, y))
 
 
 def rock_meshes():
@@ -393,41 +297,30 @@ def put(mesh, name, at, yaw=0.0, scale=1.0, tilt=(0.0, 0.0)):
     return obj
 
 
-def rocks(meshes, pond_edge):
-    """The rocks. On each island a tall one, a lower one leaning to it and a flat one, as such
-    groups are set; small ones round the pond; one by the basin."""
+def lighter(mesh, share):
+    """A copy of a mesh with this share of its triangles."""
+    obj = bpy.data.objects.new(mesh.name, mesh.copy())
+    bpy.context.scene.collection.objects.link(obj)
+    meshkit.apply_modifier(obj, "DECIMATE", ratio=share)
+    mesh = obj.data
+    bpy.data.objects.remove(obj)
+    return mesh
+
+
+def rocks(meshes):
+    """The rocks: the rock garden's fifteen; the largest of those round the pond, among the river stones
+    (`water.stones`); and three in the moss."""
     out = []
-    # (mesh, x, y, sink, yaw, scale): the set's rocks are two or three metres across.
-    groups = [
-        (3, 0.15, 6.15, 0.10, 0.4, 0.62),
-        (0, 0.95, 5.55, 0.08, 2.1, 0.30),
-        (5, -0.55, 5.75, 0.05, 4.0, 0.24),
-        (4, 4.25, 8.0, 0.08, 1.2, 0.42),
-        (2, 3.75, 7.55, 0.05, 3.3, 0.22),
-        (1, -1.7, 3.5, 0.06, 5.0, 0.20),
-        (2, 4.75, 3.35, 0.05, 0.7, 0.20),
-        (5, -3.25, 0.25, 0.04, 2.6, 0.17),
-        (0, -8.6, 6.6, 0.10, 1.0, 0.5),
-        (4, -7.9, 7.3, 0.06, 3.9, 0.26),
-    ]
-    for i, (m, x, y, sink, yaw, scale) in enumerate(groups):
-        out.append(put(meshes[m], f"Rock {i}", (x, y, GROUND - sink), yaw, scale))
+    # The small ones have no use for a large one's detail.
+    light = [lighter(mesh, 0.38) for mesh in meshes]
+    for (gx, gy), _, group in GROUPS:
+        for m, x, y, sink, yaw, scale in group:
+            out.append(put((meshes if scale > 0.24 else light)[m], "Rock", (gx + x, gy + y, GROUND - sink), yaw, scale))
+    for m, x, y, sink, yaw, scale in ((4, 4.95, 3.55, 0.03, 1.2, 0.24), (2, 2.55, 5.95, 0.0, 3.3, 0.17), (5, -6.0, -5.75, 0.0, 0.7, 0.17)):
+        out.append(put(light[m], "Rock", (x, y, yard.height(x, y) - sink), yaw, scale))
     rng = meshkit.rng(23)
-    count = len(pond_edge)
-    for i in range(15):
-        x, y = pond_edge[(i * count // 15 + rng.randrange(3)) % count]
-        k = rng.uniform(1.0, 1.12)
-        x, y = POND[0] + (x - POND[0]) * k, POND[1] + (y - POND[1]) * k
-        scale = rng.uniform(0.10, 0.26)
-        out.append(
-            put(
-                meshes[rng.randrange(len(meshes))],
-                f"Pond rock {i}",
-                (x, y, GROUND - 0.06 - rng.uniform(0, 0.05)),
-                rng.uniform(0, 2 * math.pi),
-                (scale, scale, scale * rng.uniform(0.7, 1.1)),
-            )
-        )
+    for (x, y), m, scale in zip(ROUND_POND, (3, 0, 4, 5, 1, 2, 0, 4, 3, 5, 1, 4, 0), (0.30, 0.24, 0.25, 0.19, 0.21, 0.20, 0.28, 0.20, 0.24, 0.21, 0.19, 0.24, 0.20)):
+        out.append(put(light[m], "Pond rock", (x, y, GROUND - 0.12 - rng.uniform(0, 0.05)), rng.uniform(0, 2 * math.pi), (scale, scale, scale * rng.uniform(0.8, 1.15))))
     return out
 
 
@@ -449,10 +342,8 @@ def stepping_stones():
         variants.append(obj.data)
         bpy.data.objects.remove(obj)
     paths = [
-        # South, from the step to the gate, wandering.
-        [(0.1, -3.55), (-0.25, -4.2), (0.2, -4.85), (-0.15, -5.5), (0.3, -6.15), (0.0, -6.8), (0.35, -7.45), (0.1, -8.1), (0.3, -8.75), (0.1, -9.4)],
-        # East, to the lantern and the maple.
-        [(3.5, -0.35), (4.15, -0.05), (4.8, 0.35), (5.35, 0.85)],
+        # From the gate to the step, wandering.
+        [(1.95, -6.1), (1.62, -5.52), (2.02, -4.95), (1.66, -4.38), (1.95, -3.80), (1.55, -3.26)],
     ]
     out = []
     for path in paths:
@@ -491,7 +382,7 @@ def lantern(at):
     roughen(obj, 0.004, 9.0)
     paper = glow.build("Lantern light", "lantern_glow", smooth=False)
     for o in (obj, paper):
-        o.location = Vector((at[0], at[1], GROUND - 0.02))
+        o.location = Vector((at[0], at[1], yard.height(*at) - 0.02))
         o.rotation_euler = (0, 0, 0.3)
     return [obj, paper]
 
@@ -509,284 +400,209 @@ def basin(at):
     bowl = stone.build("Basin", "stone", sharp=60)
     meshkit.box_uv(bowl, 1.0)
     roughen(bowl, 0.018, 4.0, seed=3.0)
-    bowl.location = Vector((x, y, GROUND))
-
-    water = Shape()
-    water.add(*meshkit.lathe([(0.0, 0.325), (0.215, 0.325)], 18))
-    water.uvs = [[(water.verts[k][0], water.verts[k][1]) for k in f] for f in water.faces]
-    surface = water.build("Basin water", "water", smooth=False)
-    surface.location = Vector((x, y, GROUND))
+    base = yard.height(x, y) - 0.02
+    bowl.location = Vector((x, y, base))
 
     cane = Shape()
     post = (-0.42, 0.18)
     top = 0.78
     cane.add(*meshkit.tube([(post[0], post[1], -0.1), (post[0], post[1], top)], [0.032, 0.03], 10, v_scale=0.96))
     # The spout: from the post out over the water, tipping down.
-    end = (-0.06, 0.03, top - 0.20)
+    end = water.SPOUT
     start = (post[0] - 0.05, post[1] + 0.02, top - 0.10)
     cane.add(*meshkit.tube([start, end], [0.019, 0.017], 8, v_scale=0.96))
     # The ladle: a cup on a long handle, across the rim.
     cane.add(*meshkit.tube([(0.30, -0.16, 0.375), (-0.10, 0.10, 0.385)], [0.006, 0.006], 6, v_scale=0.96))
     cane.add(*meshkit.lathe([(0.0, 0.0), (0.034, 0.0), (0.034, 0.055), (0.030, 0.055), (0.030, 0.006), (0.0, 0.006)], 10), Matrix.Translation((-0.13, 0.12, 0.36)))
     pipes = cane.build("Spout", "bamboo", sharp=50)
-    pipes.location = Vector((x, y, GROUND))
+    pipes.location = Vector((x, y, base))
 
-    trickle = Shape()
-    trickle.add(*meshkit.tube([end, (end[0] + 0.012, end[1] - 0.004, 0.33)], [0.004, 0.0035], 6, v_scale=0.2, cap_end=False))
-    thread = trickle.build("Trickle", "trickle")
-    thread.location = Vector((x, y, GROUND))
-    return [bowl, surface, pipes, thread]
-
-
-def maple(at):
-    """A maple: a leaning trunk dividing into limbs that spread wide and flat, and at the twigs'
-    ends cards with a spray of leaves on each, most lying flat in tiers as a maple's do."""
-    rng = meshkit.rng(5)
-    wood, leaves = Shape(), Shape()
-    tips = []
-    deepest = 5
-
-    def random_unit():
-        while True:
-            v = Vector((rng.uniform(-1, 1), rng.uniform(-1, 1), rng.uniform(-1, 1)))
-            if 0.1 < v.length < 1.0:
-                return v.normalized()
-
-    def branch(start, direction, length, radius, depth):
-        steps = 5 if depth < 3 else 4
-        points, radii = [Vector(start)], [radius]
-        d = Vector(direction).normalized()
-        end_radius = radius * (0.62 if depth < deepest else 0.3)
-        for i in range(steps):
-            d = d + random_unit() * (0.16 if depth > 0 else 0.07)
-            # Limbs level out as they go; twigs lift a little towards the light.
-            if depth >= 1:
-                d.z = d.z * 0.82 + 0.05
-            d.normalize()
-            points.append(points[-1] + d * (length / steps))
-            radii.append(radius + (end_radius - radius) * (i + 1) / steps)
-        sides = 9 if depth == 0 else 7 if depth == 1 else 5 if depth <= 3 else 3
-        wood.add(*meshkit.tube(points, radii, sides, v_scale=0.7, u_repeats=1 if depth < 2 else 0.5))
-        if depth >= 2:
-            for p in points[(2 if depth == 2 else 1):]:
-                tips.append((p, d.copy(), depth))
-        if depth == deepest:
-            return
-        kids = 4 if depth == 0 else 3 if depth == 1 else rng.choice((2, 2, 3))
-        for k in range(kids):
-            last = k == kids - 1
-            # The last carries on from the end; the others leave along the upper half.
-            i = steps if last else rng.randrange(steps // 2, steps + 1)
-            spread = math.radians(rng.uniform(12, 24) if last else rng.uniform(32, 58))
-            axis = d.cross(random_unit()).normalized()
-            child = Matrix.Rotation(spread, 3, axis) @ d
-            if depth == 0:
-                # The limbs go out all round.
-                turn = 2 * math.pi * k / kids + rng.uniform(-0.4, 0.4)
-                child = Vector((math.cos(turn), math.sin(turn), 0.62)).normalized()
-            branch(points[i], child, length * rng.uniform(0.62, 0.78), radii[i] * (0.9 if last else 0.72), depth + 1)
-
-    lean = Vector((-0.16, -0.10, 1.0))
-    branch((0, 0, -0.1), lean, 1.7, 0.13, 0)
-
-    for p, d, depth in tips:
-        for _ in range(1 if depth < deepest else 2):
-            size = rng.uniform(0.45, 0.68)
-            # Not all at the twig: a crown is full between its twigs too.
-            p = Vector(p) + Vector((rng.uniform(-0.22, 0.22), rng.uniform(-0.22, 0.22), rng.uniform(-0.08, 0.14)))
-            out = Vector((d.x, d.y, 0.0))
-            out = out.normalized() if out.length > 0.05 else Vector((1, 0, 0))
-            turn = Matrix.Rotation(rng.uniform(-1.2, 1.2), 3, "Z")
-            up = turn @ out
-            if rng.random() < 0.7:
-                # Flat, tipping a little: the spray's stem runs outwards.
-                up = (up + Vector((0, 0, rng.uniform(-0.35, 0.25)))).normalized()
-                right = up.cross(Vector((0, 0, 1))).normalized()
-            else:
-                # Hanging: seen from the side.
-                right = up.copy()
-                up = (Vector((0, 0, -1)) + up * rng.uniform(0.2, 0.7)).normalized()
-                right = (right - up * right.dot(up)).normalized()
-            centre = Vector(p) + up * size * 0.48
-            leaves.add(*meshkit.quad(centre, right, up, (size, size)))
-    trunk = wood.build("Maple", "bark", sharp=None)
-    crown = leaves.build("Maple leaves", "maple_leaves", smooth=False)
-    for o in (trunk, crown):
-        o.location = Vector((at[0], at[1], GROUND))
-    return [trunk, crown]
+    return [bowl, pipes, *water.basin(at, base)]
 
 
 def bamboo():
-    """Bamboo in clumps: three canes modelled, each with its leaves, and stood many times over."""
+    """Bamboo in groves along the fence: a few canes modelled, each with its leaves, and stood many times
+    over."""
     rng = meshkit.rng(29)
-    variants = []
-    for k in range(3):
-        height = 5.5 + 1.2 * k
-        cane, leaves = Shape(), Shape()
-        bend = Vector((rng.uniform(-1, 1), rng.uniform(-1, 1), 0)).normalized() * rng.uniform(0.5, 1.1)
-        points, radii = [], []
-        steps = 12
-        for i in range(steps + 1):
-            t = i / steps
-            # Upright below, bowing over at the top under its leaves.
-            points.append(Vector((0, 0, height * t)) + bend * (t**2.6))
-            radii.append(0.036 * (1.0 - 0.75 * t))
-        cane.add(*meshkit.tube(points, radii, 6, v_scale=0.96))
-        for i in range(4, steps + 1):
-            for _ in range(2 if i < steps else 3):
-                a = rng.uniform(0, 2 * math.pi)
-                out = Vector((math.cos(a), math.sin(a), 0))
-                up = (out + Vector((0, 0, rng.uniform(-0.5, 0.35)))).normalized()
-                right = up.cross(Vector((0, 0, 1))).normalized()
-                if rng.random() < 0.5:
-                    right = up.cross(right).normalized()
-                size = rng.uniform(0.7, 1.05)
-                leaves.add(*meshkit.quad(points[i] + up * size * 0.48, right, up, (size, size)))
-        variants.append((cane.build(f"Cane {k}", "bamboo_cane", sharp=None).data, leaves.build(f"Cane leaves {k}", "bamboo_leaves", smooth=False).data))
-    for o in [o for o in bpy.data.objects if o.name.startswith("Cane")]:
-        bpy.data.objects.remove(o)
-    # Clumps: (x, y, canes, spread).
-    clumps = [(-8.6, 8.4, 9, 1.3), (-9.2, 5.0, 6, 0.9), (-8.9, 1.2, 7, 1.0), (8.4, 8.9, 8, 1.2), (9.1, 5.6, 5, 0.8), (-9.0, -6.0, 6, 1.0), (8.8, -7.5, 7, 1.1), (6.2, 9.4, 5, 0.9)]
-    out = []
-    for x, y, count, spread in clumps:
-        for _ in range(count):
-            px, py = x + rng.gauss(0, spread * 0.5), y + rng.gauss(0, spread * 0.5)
-            px, py = max(-FENCE + 0.3, min(FENCE - 0.3, px)), max(-FENCE + 0.3, min(FENCE - 0.3, py))
-            yaw, scale = rng.uniform(0, 2 * math.pi), rng.uniform(0.8, 1.1)
-            cane, leaves = variants[rng.randrange(3)]
-            out.append(put(cane, "Bamboo", (px, py, GROUND), yaw, scale))
-            out.append(put(leaves, "Bamboo leaves", (px, py, GROUND), yaw, scale))
+    variants = foliage.bamboo_canes()
+    # Groves: (from, to, how many canes, how far they stray from that line).
+    groves = [
+        ((-3.9, 6.18), (-1.75, 6.20), 13, 0.10), ((0.3, 6.22), (2.3, 6.20), 11, 0.10), ((5.3, 6.15), (6.15, 4.9), 8, 0.22),
+        ((-6.27, 3.2), (-6.28, -0.4), 12, 0.05), ((-6.25, -4.6), (-5.4, -6.22), 9, 0.10),
+    ]
+    out, stood = [], []
+    for (x0, y0), (x1, y1), count, stray in groves:
+        for k in range(count):
+            for _ in range(30):
+                t = (k + rng.uniform(0.0, 1.0)) / count
+                x, y = x0 + (x1 - x0) * t + rng.gauss(0, stray), y0 + (y1 - y0) * t + rng.gauss(0, stray)
+                x, y = (max(-FENCE + 0.12, min(FENCE - 0.12, v)) for v in (x, y))
+                if yard.moss(x, y) > 0.08 and all(math.hypot(x - a, y - b) > 0.11 for a, b in stood):
+                    break
+            stood.append((x, y))
+            yaw, scale = rng.uniform(0, 2 * math.pi), rng.uniform(0.72, 1.05)
+            cane, leaves = variants[rng.randrange(len(variants))]
+            at = (x, y, yard.height(x, y) - 0.02)
+            out.append(foliage.stand(cane, "Bamboo", at, yaw, scale))
+            out.append(foliage.stand(leaves, "Bamboo leaves", at, yaw, scale))
     return out
 
 
-def shrubs():
-    """Clipped shrubs: rounded, close-leaved, three shapes of them along the bank and by the
-    rocks."""
+def planting():
+    """What grows in the moss, close together: clipped shrubs, azalea and red enkianthus and camellia in
+    flower, tallest by the fence; ferns between them and in the shade; sedge towards the water."""
     rng = meshkit.rng(37)
-    variants = []
-    for k in range(3):
-        bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=3, radius=1.0)
-        obj = bpy.context.object
-        for v in obj.data.vertices:
-            p = v.co.copy()
-            lump = 1.0 + 0.16 * noise.noise(p * 1.6 + Vector((k * 7.0, 0, 0))) + 0.05 * noise.noise(p * 5.0)
-            v.co = Vector((p.x * lump, p.y * lump, max(p.z * 0.62 * lump, -0.12)))
-        meshkit.finish(obj, "hedge", sharp=None)
-        meshkit.box_uv(obj, 1.0)
-        variants.append(obj.data)
-        bpy.data.objects.remove(obj)
+    kinds = {
+        "green": foliage.bushes("Azalea", foliage.AZALEA, 3, seed=37),
+        "red": foliage.bushes("Enkianthus", foliage.FLAME, 2, seed=38, height=0.74),
+        "flower": foliage.bushes("Camellia", foliage.CAMELLIA, 2, size=(0.44, 0.60), seed=39, height=0.92),
+    }
+    ferns = foliage.tufts("Fern", foliage.FERNS, 2, 9, (0.40, 0.62), (0.6, 1.5), 81)
+    sedge = foliage.tufts("Sedge", foliage.SEDGE, 2, 5, (0.36, 0.52), (0.05, 0.45), 82)
+    # What stands there already, and how much room it wants.
+    taken = [(*MAPLE, 0.62), (*PINE, 0.40), (*LANTERN, 0.42), (*BASIN, 0.52), (BASIN[0] - 0.42, BASIN[1] + 0.18, 0.15), (4.95, 3.55, 0.45), (2.55, 5.95, 0.30), (-6.0, -5.75, 0.3)]
+    taken += [(x, y, 0.34) for x, y in ROUND_POND]
     out = []
-    spots = []
-    # Along the fence, on the bank; fewer to the south, where the gate is.
-    for side in range(4):
-        for i in range(9):
-            t = -FENCE + 1.2 + i * (2 * FENCE - 2.4) / 8 + rng.uniform(-0.5, 0.5)
-            d = FENCE - rng.uniform(0.7, 1.3)
-            x, y = ((t, d), (d, t), (t, -d), (-d, t))[side]
-            if side == 2 and abs(x) < 1.6:
-                continue
-            spots.append((x, y, rng.uniform(0.45, 0.95)))
-    spots += [(1.5, 6.35, 0.42), (-0.9, 6.6, 0.3), (4.9, 7.6, 0.33), (5.3, 3.9, 0.45), (2.6, 4.9, 0.36), (-2.6, 7.2, 0.5), (-8.3, 2.3, 0.55), (-3.0, 5.6, 0.36), (-4.4, 7.0, 0.42)]
-    for x, y, size in spots:
-        out.append(
-            put(
-                variants[rng.randrange(3)],
-                "Shrub",
-                (x, y, GROUND + 0.02),
-                rng.uniform(0, 2 * math.pi),
-                (size * rng.uniform(0.9, 1.2), size * rng.uniform(0.9, 1.2), size * rng.uniform(0.85, 1.1)),
-            )
+    shrubs = []
+    for _ in range(9000):
+        x, y = rng.uniform(-FENCE, FENCE), rng.uniform(-FENCE, FENCE)
+        edge = yard.moss(x, y)
+        wall = FENCE - max(abs(x), abs(y))
+        if edge < 0.10 or len(shrubs) > 62:
+            continue
+        # Large where there is room, and by the fence; small at the edges.
+        size = min(rng.uniform(0.24, 0.62), edge + 0.16)
+        if wall < 0.7:
+            size = max(size, min(0.42, edge + 0.22))
+        # Between the lantern and the platform, nothing that hides it.
+        if math.hypot(x - LANTERN[0], y - LANTERN[1]) < 0.9 and y < LANTERN[1]:
+            size = min(size, 0.20)
+        if any(math.hypot(x - a, y - b) < size * 0.92 + r for a, b, r in taken) or any(math.hypot(x - a, y - b) < (size + r) * 0.80 for a, b, r in shrubs):
+            continue
+        shrubs.append((x, y, size))
+        kind = rng.choice(("green", "green", "green", "red", "flower") if size > 0.3 else ("green", "green", "red"))
+        scale = (size * rng.uniform(0.92, 1.12), size * rng.uniform(0.92, 1.12), size * rng.uniform(0.85, 1.15))
+        yaw = rng.uniform(0, 2 * math.pi)
+        for mesh in kinds[kind][rng.randrange(len(kinds[kind]))]:
+            out.append(foliage.stand(mesh, "Shrub", (x, y, yard.height(x, y) - 0.02), yaw, scale))
+
+    def room(x, y):
+        return (
+            yard.moss(x, y) > 0.06
+            and all(math.hypot(x - a, y - b) > r * 0.86 for a, b, r in shrubs)
+            and all(math.hypot(x - a, y - b) > r * 0.80 for a, b, r in taken)
         )
+
+    for x, y, gap in yard.scatter(rng, room, lambda x, y: rng.uniform(0.26, 0.46), 6000):
+        near = -yard.pond(x, y)
+        which = sedge if near < 0.35 or rng.random() < 0.22 else ferns
+        size = gap * rng.uniform(1.5, 2.0)
+        out.append(foliage.stand(which[rng.randrange(2)], "Low growth", (x, y, yard.height(x, y)), rng.uniform(0, 2 * math.pi), size))
+    print(f"  {len(shrubs)} shrubs, {len(out) - 2 * len(shrubs)} ferns and sedges")
     return out
 
 
-def bank():
-    """A bank of moss along the foot of the fence, its edge wandering into the gravel."""
-    shape = Shape()
-    rng = meshkit.rng(43)
-    phase = [rng.uniform(0, 6.28) for _ in range(4)]
-    steps = 60
-    for side in range(4):
-        rows = []
-        for i in range(steps + 1):
-            t = -FENCE + 2 * FENCE * i / steps
-            wide = 1.5 + 0.5 * math.sin(t * 0.9 + phase[side]) + 0.3 * math.sin(t * 2.3 + phase[side] * 2)
-            profile = [(0.0, 0.22), (wide * 0.5, 0.17), (wide * 0.85, 0.06), (wide, -0.02)]
-            row = []
-            for d, z in profile:
-                u, v = t, FENCE - d
-                x, y = ((u, v), (v, -u), (-u, -v), (-v, u))[side]
-                row.append((x, y, GROUND + z))
-            rows.append(row)
-        base = len(shape.verts)
-        verts = [p for row in rows for p in row]
-        faces = []
-        for i in range(steps):
-            for k in range(3):
-                a, b = i * 4 + k, i * 4 + k + 1
-                faces.append((a, b, b + 4, a + 4))
-        shape.add(verts, faces, [[(verts[v][0], verts[v][1]) for v in f] for f in faces])
-    return shape.build("Bank", "moss")
+def fallen_leaves():
+    """What the maple has let go: thickest on the moss under it, a few on the planks, and some on the pond. The
+    gravel has been raked: hardly any there."""
+    rng = meshkit.rng(47)
+    places = []
+    planks = DECK / 2
+    while len(places) < 300:
+        x, y = MAPLE[0] + rng.gauss(-0.2, 1.8), MAPLE[1] + rng.gauss(-0.1, 1.5)
+        if max(abs(x), abs(y)) > FENCE - 0.2:
+            continue
+        wet = yard.pond(x, y)
+        z = yard.height(x, y)
+        tip = rng.uniform(0.05, 0.40)
+        if yard.under(x, y, -0.12):
+            # On the planks, not on the mats; and none on the edge of them.
+            if not yard.under(x, y, 0.06) or max(abs(x), abs(y)) < 1.62 or rng.random() < 0.5:
+                continue
+            z = PLANKS
+        elif wet > 0.0:
+            if wet < 0.18:
+                continue
+            z, tip = yard.LEVEL, 0.0
+        elif yard.sand(x, y) > 0.0 and rng.random() < 0.85:
+            continue
+        places.append(((x, y, z), rng.uniform(0.060, 0.105), tip))
+    # And those that have drifted over the water.
+    count = 0
+    while count < 46:
+        x, y = rng.uniform(-5.6, 2.2), rng.uniform(-5.4, 5.4)
+        if yard.pond(x, y) > 0.2 and not yard.under(x, y, -0.05) and rng.random() < 0.25 + 0.75 * foliage.ramp(-3.0, 4.0, y):
+            places.append(((x, y, yard.LEVEL), rng.uniform(0.055, 0.090), 0.0))
+            count += 1
+    return foliage.fallen(places)
 
 
 def fence():
-    """A bamboo fence round the garden: panels of upright canes between posts, under a rail, with
-    a gate's opening to the south between two taller posts."""
+    """A bamboo fence round the garden: panels of upright canes between posts, under a rail. On the south side a
+    gate takes one panel's place: a door between two taller posts, under a little roof."""
     panels, frame = Shape(), Shape()
-    span = 1.75
-    count = int(round(2 * FENCE / span))
+    count = 7
     span = 2 * FENCE / count
     for side in range(4):
+
+        def at(t, z, d=0.0, side=side):
+            f = FENCE - d
+            return ((t, f, z), (f, -t, z), (-t, -f, z), (-f, t, z))[side]
+
         for i in range(count):
             a, b = -FENCE + i * span, -FENCE + (i + 1) * span
-            if side == 2 and abs((a + b) / 2) < 0.8:
-                continue
-
-            def at(t, z, side=side):
-                return ((t, FENCE, z), (FENCE, -t, z), (-t, -FENCE, z), (-FENCE, t, z))[side]
-
-            verts = [at(a, GROUND), at(b, GROUND), at(b, GROUND + FENCE_HEIGHT), at(a, GROUND + FENCE_HEIGHT)]
-            # Seen from inside: the scan's canes stand upright.
-            panels.add(verts, [(0, 1, 2, 3)], [[(0, 0), (1, 0), (1, 1), (0, 1)]])
             x, y, _ = at(a, 0)
-            frame.add(*meshkit.tube([(x, y, GROUND - 0.1), (x, y, GROUND + FENCE_HEIGHT + 0.12)], [0.045, 0.045], 8, v_scale=0.96))
-        # The rail along the top, and one low down.
-        for z, r in ((FENCE_HEIGHT - 0.06, 0.03), (0.35, 0.022)):
-            p0, p1 = at(-FENCE, GROUND + z), at(FENCE, GROUND + z)
-            inwards = Vector((-p0[0] - p1[0], -p0[1] - p1[1], 0)).normalized() * 0.035
-            frame.add(*meshkit.tube([Vector(p0) + inwards, Vector(p1) + inwards], [r, r], 6, v_scale=0.96))
-    return [panels.build("Fence", "bamboo_fence", smooth=False), frame.build("Fence frame", "bamboo", sharp=50)]
+            tall = 0.12
+            if side == 2 and abs((a + b) / 2 + GATE) < 0.5:
+                # The door, a hand's breadth nearer, and the taller posts and the bars across it.
+                verts = [at(a + 0.06, GROUND + 0.04, 0.07), at(b - 0.06, GROUND + 0.04, 0.07), at(b - 0.06, GROUND + 1.62, 0.07), at(a + 0.06, GROUND + 1.62, 0.07)]
+                panels.add(verts, [(0, 1, 2, 3)], [[(0, 0), (1, 0), (1, 1), (0, 1)]])
+                for z in (0.22, 0.85, 1.50):
+                    frame.add(*meshkit.tube([at(a, GROUND + z, 0.10), at(b, GROUND + z, 0.10)], [0.026, 0.026], 6, v_scale=0.96))
+                for t in (a + 0.05, b - 0.05, (a + b) / 2):
+                    top = GROUND + (1.62 if t == (a + b) / 2 else FENCE_HEIGHT + 0.46)
+                    r = 0.024 if t == (a + b) / 2 else 0.062
+                    frame.add(*meshkit.tube([at(t, GROUND - 0.1, 0.09), at(t, top, 0.09)], [r, r], 8, v_scale=0.96))
+            else:
+                verts = [at(a, GROUND), at(b, GROUND), at(b, GROUND + FENCE_HEIGHT), at(a, GROUND + FENCE_HEIGHT)]
+                # Seen from inside: the scan's canes stand upright.
+                panels.add(verts, [(0, 1, 2, 3)], [[(0, 0), (1, 0), (1, 1), (0, 1)]])
+                # The rail along the top, and one low down.
+                for z, r in ((FENCE_HEIGHT - 0.06, 0.03), (0.35, 0.022)):
+                    frame.add(*meshkit.tube([at(a, GROUND + z, 0.035), at(b, GROUND + z, 0.035)], [r, r], 6, v_scale=0.96))
+            frame.add(*meshkit.tube([(x, y, GROUND - 0.1), (x, y, GROUND + FENCE_HEIGHT + tall)], [0.045, 0.045], 8, v_scale=0.96))
+    roof = []
+    for lean in (-1, 1):
+        slope = meshkit.rounded_box("Gate roof", (span + 0.55, 0.52, 0.045), (0, 0, 0), "timber", 0.008, 1)
+        slope.rotation_euler = (-lean * 0.42, 0, 0)
+        slope.location = (GATE, -FENCE + 0.09 + lean * 0.225, GROUND + FENCE_HEIGHT + 0.52)
+        roof.append(slope)
+    ridge = meshkit.rounded_box("Gate ridge", (span + 0.62, 0.10, 0.09), (GATE, -FENCE + 0.09, GROUND + FENCE_HEIGHT + 0.635), "timber", 0.012, 1)
+    bpy.context.view_layer.update()
+    for slope in roof:
+        meshkit.apply_transform(slope)
+    return [panels.build("Fence", "bamboo_fence", smooth=False), frame.build("Fence frame", "bamboo", sharp=50), meshkit.join([*roof, ridge], "Gate roof")]
 
 
-def backdrop():
-    """Beyond the fence: rough ground as far as the trees, then the trees and far hills, each a
-    picture on a ring of cards."""
-    far, near, z = 130.0, FENCE + 0.4, GROUND - 0.03
-    land = Shape()
-    # A frame round the garden: four strips, from the gravel's edge outwards.
-    for x0, y0, x1, y1 in ((-far, near, far, far), (-far, -far, far, -near), (-far, -near, -near, near), (near, -near, far, near)):
-        verts = [(x0, y0, z), (x1, y0, z), (x1, y1, z), (x0, y1, z)]
-        land.add(verts, [(0, 1, 2, 3)], [[(x, y) for x, y, _ in verts]])
-    out = [land.build("Land", "moss", smooth=False)]
-    for name, material, radius, bottom, top, repeats in (
-        ("Treeline", "treeline", 17.0, GROUND + 0.6, GROUND + 12.6, 4),
-        ("Hills", "hills", 120.0, GROUND - 2.0, GROUND + 26.0, 3),
-    ):
-        shape = Shape()
-        segments = 48
-        for i in range(segments):
-            a0, a1 = 2 * math.pi * i / segments, 2 * math.pi * (i + 1) / segments
-            verts = [
-                (radius * math.cos(a0), radius * math.sin(a0), bottom),
-                (radius * math.cos(a1), radius * math.sin(a1), bottom),
-                (radius * math.cos(a1), radius * math.sin(a1), top),
-                (radius * math.cos(a0), radius * math.sin(a0), top),
-            ]
-            u0, u1 = i / segments * repeats, (i + 1) / segments * repeats
-            # Facing inwards.
-            shape.add(verts, [(1, 0, 3, 2)], [[(u1, 0), (u0, 0), (u0, 1), (u1, 1)]])
-        out.append(shape.build(name, material, smooth=False))
-    return out
+def terrace():
+    """What the garden stands on, seen only by who flies out over the fence: a kerb and a wall down into the
+    cloud."""
+    wall = Shape()
+    a, b = FENCE + 0.02, FENCE + 0.32
+    rows = [(a, GROUND + 0.01), (b, GROUND + 0.01), (b + 0.05, GROUND - 0.3), (b + 0.9, GROUND - 6.0)]
+    for side in range(4):
+        verts, faces, uvs = [], [], []
+        run = 0.0
+        for k, (d, z) in enumerate(rows):
+            run += math.hypot(d - rows[k - 1][0], z - rows[k - 1][1]) if k else 0.0
+            for t in (-d, d):
+                verts.append(((t, d, z), (d, -t, z), (-t, -d, z), (-d, t, z))[side])
+                uvs.append((t, run))
+        for k in range(len(rows) - 1):
+            faces.append((2 * k, 2 * k + 1, 2 * k + 3, 2 * k + 2))
+        wall.add(verts, faces, [[uvs[k] for k in f] for f in faces])
+    obj = wall.build("Terrace", "terrace", smooth=False)
+    return obj
 
 
 def build():
@@ -797,20 +613,25 @@ def build():
     seat = cushion()
     mats()
     deck()
-    edge = pond_outline()
-    gravel(edge)
-    islands()
-    pond(edge)
-    rocks(rock_meshes(), edge)
+    gravel()
+    moss()
+    water.pond()
+    water.stones(ROUND_POND)
+    water.edging()
+    water.lilies()
+    water.growing()
+    water.carp()
+    rocks(rock_meshes())
     stepping_stones()
-    lantern((5.6, 1.5))
-    basin((-3.0, 0.75))
-    maple(MAPLE)
+    lantern(LANTERN)
+    basin(BASIN)
+    foliage.maple((*MAPLE, yard.height(*MAPLE) - 0.03))
+    foliage.pine((*PINE, yard.height(*PINE) - 0.02), 0.0, 1.0)
     bamboo()
-    shrubs()
-    bank()
+    planting()
+    fallen_leaves()
     fence()
-    backdrop()
+    terrace()
     return seat
 
 
@@ -822,6 +643,8 @@ def export(path):
         export_yup=True,
         export_apply=True,
         export_tangents=True,
+        # What the leaves carry of their crown (`foliage.py`).
+        export_vertex_color="ACTIVE",
         export_materials="EXPORT",
         export_image_format="NONE",
         export_extras=False,

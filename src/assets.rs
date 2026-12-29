@@ -46,7 +46,6 @@ files![
     "appearance/tak.toml",
     "appearance/tumbleweed.toml",
     "environment/garden_diffuse.ktx2",
-    "environment/garden_sky.ktx2",
     "environment/garden_specular.ktx2",
     "environment/room_diffuse.ktx2",
     "environment/room_specular.ktx2",
@@ -183,9 +182,6 @@ files![
     "textures/garden/gravel_albedo.jpg",
     "textures/garden/gravel_arm.jpg",
     "textures/garden/gravel_normal.jpg",
-    "textures/garden/hedge_albedo.jpg",
-    "textures/garden/hedge_normal.jpg",
-    "textures/garden/hills_albedo.png",
     "textures/garden/hinoki_albedo.jpg",
     "textures/garden/hinoki_arm.jpg",
     "textures/garden/hinoki_normal.jpg",
@@ -196,17 +192,19 @@ files![
     "textures/garden/moss_albedo.jpg",
     "textures/garden/moss_arm.jpg",
     "textures/garden/moss_normal.jpg",
+    "textures/garden/pine_albedo.png",
+    "textures/garden/pond_reflection_albedo.png",
     "textures/garden/rock_albedo.jpg",
     "textures/garden/rock_arm.jpg",
     "textures/garden/rock_normal.jpg",
+    "textures/garden/shrub_albedo.png",
     "textures/garden/stone_albedo.jpg",
     "textures/garden/stone_arm.jpg",
     "textures/garden/stone_normal.jpg",
     "textures/garden/tatami_albedo.jpg",
     "textures/garden/tatami_arm.jpg",
     "textures/garden/tatami_normal.jpg",
-    "textures/garden/treeline_albedo.png",
-    "textures/garden/water_normal.jpg",
+    "textures/garden/water_ripples.png",
     "textures/icons/confirm_albedo.png",
     "textures/icons/follow_albedo.png",
     "textures/icons/layers_albedo.png",
@@ -927,6 +925,36 @@ mod tests {
         let mut listed: Vec<String> = FILES.iter().map(|(f, _)| f.to_string()).collect();
         listed.sort();
         assert_eq!(found, listed, "list each file of assets/ in FILES");
+    }
+
+    /// They are all kept in one folder by their names: of two called alike, one place would be drawn by the
+    /// other's.
+    #[test]
+    fn no_two_shaders_are_called_alike() {
+        fn read(dir: &Path, found: &mut Vec<String>) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    read(&path, found);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    let text = std::fs::read_to_string(&path).unwrap();
+                    found.extend(text.lines().filter_map(|line| {
+                        let (_, name) = line.split_once("SHADER: &str = \"shaders/")?;
+                        Some(name.split('"').next()?.to_string())
+                    }));
+                }
+            }
+        }
+        let mut found = Vec::new();
+        read(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+            &mut found,
+        );
+        assert!(found.len() > 50, "{found:?}");
+        found.sort();
+        let all = found.len();
+        found.dedup();
+        assert_eq!(found.len(), all, "two shaders of one name");
     }
 
     #[test]

@@ -9,13 +9,15 @@
 //! - `ground`: instead of a model or with one, a flat top at the table's height in a material;
 //! - `sun`: the light that casts the shadows; `sky`: the light from all round, as the two
 //!   cubemaps Bevy's `EnvironmentMapLight` reads, and what is seen behind everything (a cubemap,
-//!   or the plain `background`); `fog`; `exposure`;
+//!   a sky with clouds made as it is seen (`clouds.rs`), or the plain `background`); `fog`; `exposure`;
 //! - `camera`: how far back the orbit camera may go there, and how far about the free camera;
 //! - `seating`: the node of the model that is a cushion, laid out once for each seat of the game;
 //! - `pedestal`: the nodes that are a pedestal and a seat beside it, drawn in place of the table
 //!   and the cushions for a game whose look asks for them (`[environment] pedestal`);
 //! - `shadows.none`: materials whose parts cast no shadow; `drift`: materials whose texture
-//!   moves, as water's does;
+//!   moves; `sway`: materials that move in the wind (`leaves.rs`);
+//! - `waters`: pools, each by the materials of its surface, of what is under it and of what swims in it,
+//!   and `reflection`, the picture of the place they give back (`pond.rs`);
 //! - `lamps`: lights beside the sun, each where it stands: a flame's, or a spot's pool of light
 //!   (`aim`, `cone`), which may cast shadows and waver as a flame does (`flicker`); `flames`:
 //!   materials whose glow wavers with them;
@@ -37,8 +39,11 @@ use bevy::prelude::*;
 use serde::Deserialize;
 
 use crate::assets;
+use crate::clouds::CloudsLook;
+use crate::leaves::FLUTTER_MOST;
 use crate::limbs::Alive;
 use crate::look::MaterialSpec;
+use crate::pond::{Reflection, Water};
 
 /// The environment the client starts in, by id: the plain table.
 pub const DEFAULT: &str = "room";
@@ -73,6 +78,14 @@ pub struct Environment {
     /// How far a material's texture moves a second, in its texture coordinates.
     #[serde(default)]
     pub drift: BTreeMap<String, [f32; 2]>,
+    /// Materials whose parts move in the wind, as their meshes say (`leaves.rs`), and how far a leaf's tip
+    /// flutters, in metres.
+    #[serde(default)]
+    pub sway: BTreeMap<String, f32>,
+    /// Its pools of water, by the materials of their parts (`pond.rs`), and what still water gives back.
+    #[serde(default)]
+    pub waters: Vec<Water>,
+    pub reflection: Option<Reflection>,
     /// Lights beside the sun.
     #[serde(default)]
     pub lamps: Vec<Lamp>,
@@ -213,6 +226,8 @@ pub struct Sky {
     pub backdrop: Option<String>,
     #[serde(default)]
     pub backdrop_brightness: f32,
+    /// Instead of that cubemap, a sky that is made as it is seen, as bright (`clouds.rs`).
+    pub clouds: Option<CloudsLook>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
@@ -900,12 +915,16 @@ impl Environment {
             },
             sky: Sky {
                 backdrop: None,
+                clouds: None,
                 ..self.sky.clone()
             },
             seating: None,
             pedestal: None,
             shadows: Shadows::default(),
             drift: BTreeMap::new(),
+            sway: BTreeMap::new(),
+            waters: Vec::new(),
+            reflection: None,
             flames: Vec::new(),
             materials: BTreeMap::new(),
             ..self.clone()
@@ -952,10 +971,31 @@ impl Environment {
             .none
             .iter()
             .chain(self.drift.keys())
+            .chain(self.sway.keys())
             .chain(&self.flames)
         {
             if !self.materials.contains_key(name) {
                 out.push(format!("no material {name}"));
+            }
+        }
+        for (name, flutters) in &self.sway {
+            if !(0.0..=FLUTTER_MOST).contains(flutters) {
+                out.push(format!(
+                    "{name}: its leaves flutter {flutters} m, not 0 to {FLUTTER_MOST}"
+                ));
+            }
+        }
+        out.extend(self.sky.clouds.iter().flat_map(CloudsLook::problems));
+        out.extend(self.reflection.iter().flat_map(Reflection::problems));
+        if self.reflection.is_none() && !self.waters.is_empty() {
+            out.push("water, and nothing for it to give back".into());
+        }
+        for water in &self.waters {
+            out.extend(water.problems());
+            for (name, _) in water.parts() {
+                if !self.materials.contains_key(name) {
+                    out.push(format!("water: no material {name}"));
+                }
             }
         }
         if let Some(p) = &self.pedestal
@@ -1209,6 +1249,7 @@ mod tests {
             assert_eq!(bare.sky_rotation(), e.sky_rotation());
             assert!(bare.model.is_none() && bare.ground.is_none() && bare.seating.is_none());
             assert!(bare.sky.backdrop.is_none() && bare.materials.is_empty());
+            assert!(bare.sky.clouds.is_none() && bare.waters.is_empty());
             assert_eq!((bare.background, bare.fog.color), ([0.0; 3], [0.0; 3]));
             // Nothing of it names what it no longer has. (A file's must have a ground or a
             // model: this is no file's.)
@@ -1290,6 +1331,42 @@ mod tests {
             assert!(e.lamps.is_empty());
             assert_eq!(e.key_light(), e.sun);
         }
+    }
+
+    /// Its shader is told how high water stands, and does not read it from the mesh: the two must agree, or
+    /// what is under it is drawn over it.
+    #[test]
+    fn water_stands_as_high_as_its_file_says() {
+        let all = Environments::built_in();
+        let mut pools = 0;
+        for env in &all.0 {
+            for water in &env.waters {
+                let mut seen = false;
+                for (_, material, corners) in assets::model_faces(env.model.as_ref().unwrap()) {
+                    if material == water.surface {
+                        seen = true;
+                        for c in corners {
+                            assert!((c.y - water.level).abs() < 0.002, "{material} at {}", c.y);
+                        }
+                    }
+                }
+                assert!(seen, "{}: no {} in the model", env.id, water.surface);
+                pools += 1;
+            }
+        }
+        assert_eq!(pools, 2, "the garden's pond and its basin");
+    }
+
+    #[test]
+    fn water_of_no_material_or_with_nothing_to_give_back_is_told_so() {
+        let all = Environments::built_in();
+        let mut garden = all.get("garden").unwrap().clone();
+        assert!(garden.problems().is_empty());
+        garden.waters[0].fish = Some("trout".into());
+        assert_eq!(garden.problems(), ["water: no material trout"]);
+        garden.waters[0].fish = None;
+        garden.reflection = None;
+        assert_eq!(garden.problems().len(), 1);
     }
 
     /// The candles on the tomb light what lies among them: each group has its lamp at a wick, near the

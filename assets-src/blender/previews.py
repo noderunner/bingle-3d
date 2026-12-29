@@ -157,7 +157,7 @@ def scene():
     bpy.context.scene.camera = cam
 
 
-def render(path, samples=128, size=(1280, 800), jpeg=False):
+def render(path, samples=128, size=(1280, 800), jpeg=False, denoise=True):
     s = bpy.context.scene
     s.render.engine = "CYCLES"
     prefs = bpy.context.preferences.addons["cycles"].preferences
@@ -173,7 +173,7 @@ def render(path, samples=128, size=(1280, 800), jpeg=False):
         except TypeError:
             continue
     s.cycles.samples = samples
-    s.cycles.use_denoising = True
+    s.cycles.use_denoising = denoise
     s.render.resolution_x, s.render.resolution_y = size
     s.render.resolution_percentage = 100
     if jpeg:
