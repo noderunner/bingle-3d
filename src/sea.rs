@@ -361,7 +361,7 @@ impl Element {
         (plays, self.passes().2)
     }
 
-    /// Its look's sounds, each when it is played.
+    /// Its look's sounds, each when it is played, in that order: the next one is waited for (`Rising::due`).
     fn sounds(&self) -> Vec<(f32, Option<&String>)> {
         match self {
             Element::Sea(look) => {
@@ -471,13 +471,16 @@ impl Element {
             Element::Nova(look) => {
                 let (s, when) = (&look.sounds, look.act.times());
                 let opens = when.opens.map_or(when.wakes, |(first, _)| first);
-                vec![
+                let mut sounds = vec![
                     (0.0, s.gathers.as_ref()),
                     (when.meets, s.meets.as_ref()),
                     (when.bursts, s.bursts.as_ref()),
                     (opens, s.opens.as_ref()),
                     (when.closes, s.closes.as_ref()),
-                ]
+                ];
+                // Two meet in one act alone: in the others that never comes, and nothing is to wait for it.
+                sounds.sort_by(|a, b| a.0.total_cmp(&b.0));
+                sounds
             }
             Element::Scourge(look, _) => vec![
                 (0.0, look.sounds.tears.as_ref()),
@@ -624,6 +627,17 @@ impl Rising {
 
     fn levels(&self) -> Levels {
         Levels::at(self.secs, self.cut)
+    }
+
+    /// The sounds whose moments have come since this was last asked.
+    fn due(&mut self) -> Vec<String> {
+        let sounds = self.element.sounds();
+        let come: Vec<_> = (sounds.iter().skip(self.told))
+            .take_while(|(at, _)| *at <= self.secs)
+            .map(|(_, file)| file.cloned())
+            .collect();
+        self.told += come.len();
+        come.into_iter().flatten().collect()
     }
 
     /// How large it is drawn now, against its own size.
@@ -1457,22 +1471,8 @@ fn pass(
             commands.entity(entity).despawn();
             continue;
         }
-        let due: Vec<(f32, Option<String>)> = rising
-            .element
-            .sounds()
-            .into_iter()
-            .map(|(at, file)| (at, file.cloned()))
-            .collect();
-        while rising.cut.is_none()
-            && let Some((at, file)) = due.get(rising.told)
-            && *at <= rising.secs
-        {
-            if let Some(file) = file {
-                sounds.write(Own(file.clone()));
-            }
-            rising.told += 1;
-        }
         if rising.cut.is_none() {
+            sounds.write_batch(rising.due().into_iter().map(Own));
             left = left.max(rising.element.passes().1 - rising.secs);
         }
         let dark = match rising.element {
@@ -1912,6 +1912,52 @@ mod tests {
         assert!(beside.deck.0 > 0.3);
         // Water no deeper than an area takes, nor than the piece's ankles.
         assert!(stands(0.12, 0.03) <= 0.012 && stands(0.12, 0.006) < 0.003);
+    }
+
+    #[test]
+    fn each_sound_of_a_star_is_heard_in_its_turn_whichever_act_it_is() {
+        use crate::appearance::NovaSounds;
+        use nova::Act;
+        let named = |name: &str| Some(name.to_string());
+        let heard = |act, sounds| {
+            let look = crate::appearance::NovaLook {
+                act,
+                sounds,
+                ..default()
+            };
+            let mut rising = Rising::new("a".into(), 0.03, 0.08, Element::Nova(look), 0);
+            let mut heard = Vec::new();
+            for tenth in 0..=150 {
+                rising.secs = tenth as f32 / 10.0;
+                heard.extend(rising.due());
+            }
+            heard
+        };
+        let all = NovaSounds {
+            gathers: named("gathers"),
+            meets: named("meets"),
+            bursts: named("bursts"),
+            opens: named("opens"),
+            closes: named("closes"),
+        };
+        // There is no other for a star alone to meet.
+        for act in [Act::Burst, Act::Collapse] {
+            let two = NovaSounds {
+                gathers: named("gathers"),
+                bursts: named("bursts"),
+                ..default()
+            };
+            assert_eq!(heard(act, two), ["gathers", "bursts"], "{act:?}");
+            assert_eq!(
+                heard(act, all.clone()),
+                ["gathers", "bursts", "opens", "closes"],
+                "{act:?}"
+            );
+        }
+        assert_eq!(
+            heard(Act::Union, all),
+            ["gathers", "meets", "bursts", "opens", "closes"]
+        );
     }
 
     #[test]
