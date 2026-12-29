@@ -113,11 +113,9 @@ impl Prompt {
 /// What the client's own words for a turn (`game_panel::hint`) say of a mouse and a keyboard, and what is
 /// said for it to a player in a headset, who points with a beam and moves figures by hand. The first that is
 /// there goes first.
-const FOR_A_MOUSE: [(&str, &str); 6] = [
+const FOR_A_MOUSE: [(&str, &str); 4] = [
     (" (Enter)", ""),
     ("; a right-click puts it back", ""),
-    ("Click or drag a piece to move it", "Choose a piece to move"),
-    ("Click or drag it where", "Put it where"),
     ("Click where it goes", "Put it where it goes"),
     ("Click ", "Choose "),
 ];
@@ -344,9 +342,13 @@ mod tests {
     #[test]
     fn a_player_in_a_headset_is_told_of_no_mouse_and_no_keys() {
         for (window, headset) in [
-            (game_panel::MOVE_HINT, "Choose a piece to move."),
+            (game_panel::MOVE_HINT, "Select a piece to move."),
             (game_panel::PICK_HINT, "Choose a piece glowing red."),
-            ("Click or drag it where it goes.", "Put it where it goes."),
+            (game_panel::DESTINATION_HINT, "Select destination."),
+            (
+                "Select destination, or Submit (Enter) to end the move.",
+                "Select destination, or Submit to end the move.",
+            ),
             (
                 "Click where it goes; a right-click puts it back.",
                 "Put it where it goes.",

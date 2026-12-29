@@ -19,7 +19,8 @@
 //! - **A table that is not seen yet**, behind the loading screen or from a headset's front room
 //!   (`loading.rs`), holds back all of it.
 //! - **A move just shown** holds back what opens over the window for an instant ([`FRESH`]): what
-//!   it starts is only known once the board has read it, a frame or two later.
+//!   it starts is only known once the board has read it, a frame or two later. A banner in sight
+//!   already stays meanwhile ([`Moment::only_fresh`]).
 //!
 //! [`of`], which decides, has no Bevy in it.
 
@@ -96,6 +97,16 @@ impl Moment {
         } else {
             self.banners_wait()
         }
+    }
+
+    /// Whether the banners (`told` as in [`Moment::banner_waits`]) wait for nothing but a move
+    /// just shown: one that was in sight before it need not go away for that.
+    pub fn only_fresh(self, told: bool) -> bool {
+        let settled = Moment {
+            fresh: false,
+            ..self
+        };
+        self.fresh && !settled.banner_waits(told)
     }
 
     /// Whether a banner that waits holds the next move back until it has been read. Not over a
@@ -247,6 +258,16 @@ mod tests {
     fn a_move_just_shown_keeps_back_what_would_open_but_not_the_panel() {
         let fresh = of(0.0, None, false, false);
         assert!(fresh.spread_waits() && fresh.banners_wait() && !fresh.panel_waits());
+        // One in sight already stays, unless the move is of a battle or an awakening.
+        assert!(fresh.only_fresh(false) && fresh.only_fresh(true));
+        let fight = Some(Fight {
+            on: true,
+            ..default()
+        });
+        let fought = of(0.0, fight, false, false);
+        assert!(!fought.only_fresh(false) && fought.only_fresh(true));
+        assert!(!of(0.0, None, true, false).only_fresh(false));
+        assert!(!of(FRESH, None, false, false).only_fresh(false));
         assert_eq!(of(FRESH, None, false, false), Moment::default());
     }
 }

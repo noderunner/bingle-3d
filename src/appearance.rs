@@ -4811,7 +4811,8 @@ pub struct SoundLook {
     /// The game over, the player having won, or lost.
     pub win: Option<String>,
     pub lose: Option<String>,
-    /// A piece captured, set down in its captor's tray.
+    /// A piece captured, set down in its captor's tray, or kept as a light round its captor's emblem
+    /// (`[captives]`), where it is heard in place of `taken`.
     pub capture: Option<String>,
     /// A die thrown, landing (a battle's): several land together.
     pub roll: Option<String>,
@@ -4825,7 +4826,7 @@ pub struct SoundLook {
     /// given is silent.
     pub passes: Option<String>,
     pub fails: Option<String>,
-    /// (format 105) A piece that goes from one position to another: another seat's as it is set down
+    /// (format 105) A piece that goes from one position to another: another seat's as it sets out
     /// (`travel.rs`), and the player's own as their move puts it there, on a board where pieces gather as a
     /// crowd (on any other their own is set down with `put`). One not given is silent.
     pub moves: Option<String>,

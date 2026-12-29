@@ -37,12 +37,13 @@
 //! column stay closed ([`OnBoard`]). The chosen tab is what `chat.rs` and `history.rs` say is
 //! open (T and H open them, as their panels), so whatever opened a panel opens its tab. **The
 //! board keeps its size whichever tab shows**: the page is as tall as the seats' plaques, and
-//! never less than [`PAGE_LEAST`].
+//! never less than [`PAGE_LEAST`]; but the history's takes all the room the board has, down to
+//! the foot of the column, so that as much of a game as fits is read at once ([`page_tall`]).
 //!
 //! In a headset the column, and the board in it, goes to the screen across the table with the
 //! window's other roots (`vr_panels.rs`).
 //!
-//! [`sheet`], [`Watcher`], [`fit`], [`plaque_height`], [`page_height`], [`board_height`],
+//! [`sheet`], [`Watcher`], [`fit`], [`plaque_height`], [`page_height`], [`page_tall`], [`board_height`],
 //! [`pop`], [`rise`], [`rise_span`] and [`slide`] have no Bevy systems in them.
 
 use std::collections::{BTreeMap, HashMap};
@@ -112,6 +113,7 @@ impl Plugin for StatusBoardSystems {
                     tabs::follow,
                     read,
                     build,
+                    stretch,
                     update,
                     widen_column,
                     leave_room,
@@ -928,6 +930,16 @@ pub fn page_height(rows: &[Rows], compact: bool) -> f32 {
     (plaques + gaps).max(PAGE_LEAST)
 }
 
+/// How tall the page of the tab `chosen` is drawn, the pages being `tall`: the history's is taller by
+/// what the board leaves of its room (`spare`).
+pub fn page_tall(chosen: Tab, tall: f32, spare: f32) -> f32 {
+    if chosen == Tab::History {
+        tall + spare.max(0.0)
+    } else {
+        tall
+    }
+}
+
 /// How tall the whole board is at scale 1: its heading `head` tall (`Heading::height`), its
 /// tabs, its page and the frame round them.
 pub fn board_height(rows: &[Rows], head: f32, compact: bool) -> f32 {
@@ -980,14 +992,21 @@ pub fn fit(height: f32, room: f32, full: f32, compact: f32) -> Fit {
     }
 }
 
+/// What stands over the board and under it on a face of its own, at scale 1: its crest and the quick row.
+const ROUND_IT: f32 = CREST_OUT + crate::quick_row::TALL;
+
+/// The room a face of its own has for the board, its crest and the quick row.
+fn face_room(face: Vec2) -> f32 {
+    face.y - FACE_FOOT - 2.0 * FACE_SIDE
+}
+
 /// How the board fits a face of its own, `face` of its pixels large (`side::OnFace`), over a foot of
 /// `FACE_FOOT` for a few words: as large as it may be with the quick row under it, compact only where that
 /// makes it much larger.
 pub fn fit_face(face: Vec2, full: f32, compact: f32) -> Fit {
     let across = (face.x - 2.0 * FACE_SIDE) / WIDTH;
     let of = |tall: f32| {
-        let tall = tall + CREST_OUT + crate::quick_row::TALL;
-        let scale = ((face.y - FACE_FOOT - 2.0 * FACE_SIDE) / tall).min(across);
+        let scale = (face_room(face) / (tall + ROUND_IT)).min(across);
         ((scale * 40.0).floor() / 40.0).max(0.1)
     };
     let (full, compact) = (of(full), of(compact));
@@ -1127,6 +1146,8 @@ pub struct Board {
     game: Option<(String, u64)>,
     /// How it fits the window.
     fit: Fit,
+    /// How much taller it could be in the room it has.
+    spare: f32,
     /// What it was last built for: it is built again when this changes.
     built: Option<Shape>,
     /// What changed since the last look, to pop.
@@ -1413,9 +1434,15 @@ fn read(
         Some(face) => fit_face(face, full, compact),
         None => fit(height, room(height), full, compact),
     };
+    let tall = if fitted.compact { compact } else { full };
+    let spare = match face.0 {
+        Some(face) => face_room(face) - (tall + ROUND_IT) * fitted.scale,
+        None => room(height) - tall * fitted.scale,
+    };
     let changes = watcher.look(watch.id(), &sheet);
     board.changes.extend(changes);
     board.fit = fitted;
+    board.spare = spare;
     board.look = Some(look);
     board.game = Some((game, watch.id()));
     board.sheet = Some(sheet);
@@ -1621,10 +1648,11 @@ fn build(
         let seats = chat_page::seats(&mut making, sheet);
         tabs::row(b, &mut making, chosen, &seats);
         let rows: Vec<Rows> = sheet.plaques.iter().map(Rows::of).collect();
+        let tall = page_height(&rows, fit.compact) * s;
         b.spawn((
-            Pages,
+            Pages { tall },
             Node {
-                height: px(page_height(&rows, fit.compact) * s),
+                height: px(page_tall(chosen, tall, board.spare)),
                 flex_shrink: 0.0,
                 flex_direction: FlexDirection::Column,
                 margin: UiRect::top(px(UNDER_TABS * s)),
@@ -1710,9 +1738,21 @@ impl Making<'_> {
     }
 }
 
-/// The pages under the tabs, as tall as the seats' plaques whichever shows.
+/// The pages under the tabs, as tall as the seats' plaques (`tall`), but for the history's.
 #[derive(Component)]
-pub(crate) struct Pages;
+pub(crate) struct Pages {
+    tall: f32,
+}
+
+/// Makes the pages as tall as the one chosen is to be ([`page_tall`]).
+fn stretch(tabs: Res<Tabs>, board: Res<Board>, mut pages: Query<(&Pages, &mut Node)>) {
+    for (pages, mut node) in &mut pages {
+        let tall = px(page_tall(tabs.chosen, pages.tall, board.spare));
+        if node.height != tall {
+            node.height = tall;
+        }
+    }
+}
 
 /// A list of a page whose lines stand at its foot while they are fewer than it has room for,
 /// the latest last (the chat's, the moves'); once they fill it, it scrolls as any list.
@@ -4098,6 +4138,11 @@ mod tests {
             board_height(&rows, 0.0, false),
             board_height(&rows, HEADING + UNDER_HEADING, false) - HEADING - UNDER_HEADING
         );
+        // The history's page alone takes what room is left, and never less than the others.
+        assert_eq!(page_tall(Tab::History, 340.0, 250.0), 590.0);
+        assert_eq!(page_tall(Tab::History, 340.0, -20.0), 340.0);
+        assert_eq!(page_tall(Tab::Chat, 340.0, 250.0), 340.0);
+        assert_eq!(page_tall(Tab::Seats, 340.0, 250.0), 340.0);
     }
 
     /// The board follows the window's height, compacts where it does not fit, then grows
@@ -4834,11 +4879,21 @@ mod tests {
         assert_eq!(chosen(&app), Tab::History);
         assert_eq!(page_shown(&mut app), vec![Tab::History]);
         assert!(!app.world().resource::<crate::chat::GameChat>().open);
-        assert_eq!(board_node(&mut app), tall);
+        let spare = app.world().resource::<Board>().spare;
+        assert!(spare > 0.0, "the window has room for more");
+        let Val::Px(seats) = tall else {
+            panic!("{tall:?}");
+        };
+        assert_eq!(
+            board_node(&mut app),
+            px(seats + spare),
+            "all the room there is"
+        );
         // H again: the seats.
         press(&mut app, KeyCode::KeyH);
         assert_eq!(chosen(&app), Tab::Seats);
         assert_eq!(page_shown(&mut app), vec![Tab::Seats]);
+        assert_eq!(board_node(&mut app), tall);
     }
 
     /// The history's tab draws a row of the board's for each move, the one looked at lit, and

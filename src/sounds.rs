@@ -6,17 +6,18 @@
 //! one ([`Own`]: a badge's piece put on the board, or taken off it). Nothing here names a game.
 //!
 //! Most cues are read from the turn as it changes ([`cues`], with no Bevy in it), and a piece
-//! taken off from the position as a move is shown ([`taken`]); a piece carried to where it goes
-//! sounds when it touches the board (`hand.rs` says so), a die as it lands (`battle.rs`) and a
-//! piece as it starts up out of a portal (`board.rs`). With
-//! `--no-audio-devices` the plugin plays nothing, and Bevy's own audio is not added, so no
-//! speaker is opened.
+//! taken off from the position as a move is shown ([`taken`]), or one its captor keeps
+//! ([`captured`]); a piece carried to where it goes sounds when it touches the board (`hand.rs`
+//! says so), a die as it lands (`battle.rs`) and a piece as it starts up out of a portal
+//! (`board.rs`). With `--no-audio-devices` the plugin plays nothing, and Bevy's own audio is not
+//! added, so no speaker is opened; what would be heard is still said in the log
+//! (`RUST_LOG=bingle_3d::sounds=debug`), for a run that nobody listens to.
 
 use std::collections::{BTreeMap, HashMap};
 
 use bevy::prelude::*;
 
-use crate::appearance::{Appearances, Gather, SoundLook};
+use crate::appearance::{Appearances, CaptivesLook, Gather, SoundLook};
 use crate::assets;
 use crate::net::WatchStatus;
 use crate::play::{Stage, Turn};
@@ -36,7 +37,8 @@ pub enum Cue {
     /// The game over, this client's seat having lost.
     Lose,
     /// A piece captured, set down where its captor keeps what it took (a tray beside the
-    /// board): several may follow one another, so it is softer still.
+    /// board), or kept as a light round its captor's emblem ([`captured`]): several may follow
+    /// one another, so it is softer still.
     Capture,
     /// The pointer come onto something that may be chosen (an icon of the action panel): soft.
     Point,
@@ -50,8 +52,8 @@ pub enum Cue {
     Taken,
     /// A battle beginning (`battle.rs`), in a game whose look has a sound for it.
     Fight,
-    /// A piece gone from one position to another, in a game whose look has a sound for it: another seat's set
-    /// down (`travel.rs`), or the player's own, on a board where nothing else sounds as it is ([`Moment`]).
+    /// A piece gone from one position to another, in a game whose look has a sound for it: another seat's as
+    /// it sets out (`travel.rs`), or the player's own, on a board where nothing else sounds as it is ([`Moment`]).
     Move,
 }
 
@@ -240,13 +242,20 @@ pub struct Shown {
     /// Where pieces taken off are carried to a tray, which sounds as they land (`hand.rs`).
     trays: bool,
     /// How many of each kind and color stand at each position; and whether what the selection moved is heard
-    /// otherwise: as it lands (`travel.rs`), or as the player whose move it is made it.
+    /// otherwise: as it is carried (`travel.rs`), or as the player whose move it is made it.
     cells: BTreeMap<(String, String, String), usize>,
     heard: bool,
+    /// How many pieces the seats keep of what they captured, where the look says which (`captives.rs`).
+    kept: usize,
 }
 
 impl Shown {
-    pub fn of(table: Option<&Table>, flips: bool, trays: bool) -> Self {
+    pub fn of(
+        table: Option<&Table>,
+        flips: bool,
+        trays: bool,
+        captives: Option<&CaptivesLook>,
+    ) -> Self {
         let Some(t) = table else {
             return Shown::default();
         };
@@ -266,6 +275,10 @@ impl Shown {
             let own = !played.made_for && played.seat.is_some_and(|s| mine.contains(&s));
             own || crate::travel::carried(played, &mine).is_some()
         });
+        let kept = captives.map_or(0, |look| {
+            let of = |seat| crate::captives::held(look, &t.state.state, seat).len();
+            t.info.seats.iter().map(|s| of(s.seat)).sum()
+        });
         Shown {
             room: t.room_code.clone(),
             // Nothing is told while an earlier position is shown (*Show again*, the history).
@@ -275,6 +288,7 @@ impl Shown {
             trays,
             cells,
             heard,
+            kept,
         }
     }
 
@@ -311,6 +325,12 @@ pub fn taken(before: &Shown, now: &Shown) -> bool {
             .any(|(color, n)| now.pieces.get(color).copied().unwrap_or(0) < *n)
     };
     told && fewer && !now.trays
+}
+
+/// Whether a move shown took a piece captive: the seats keep more than they did. It is heard as that,
+/// and not as one taken off.
+pub fn captured(before: &Shown, now: &Shown) -> bool {
+    now.follows(before) && !now.trays && now.kept > before.kept
 }
 
 /// How a game ended for the seat `mine`, as a sound: won, lost (to another seat, or with every
@@ -367,7 +387,10 @@ impl Plugin for SoundsPlugin {
         app.add_message::<Cue>()
             .add_message::<Own>()
             .add_message::<Hush>()
-            .add_systems(Update, listen.run_if(resource_changed::<WatchStatus>));
+            .add_systems(
+                Update,
+                (listen.run_if(resource_changed::<WatchStatus>), say).chain(),
+            );
         if self.on {
             app.init_resource::<Loaded>()
                 .add_systems(Update, (load, play, hush).chain().after(listen));
@@ -402,12 +425,19 @@ fn listen(
     let now = (
         Moment::of(watch.turn.as_ref(), bowls, crowd),
         Standing::of(watch.table.as_ref()),
-        Shown::of(watch.table.as_ref(), flips, trays),
+        Shown::of(
+            watch.table.as_ref(),
+            flips,
+            trays,
+            look.and_then(|l| l.captives.as_ref()),
+        ),
     );
     for cue in cues(&before.0, &now.0) {
         cues_out.write(cue);
     }
-    if taken(&before.2, &now.2) {
+    if captured(&before.2, &now.2) {
+        cues_out.write(Cue::Capture);
+    } else if taken(&before.2, &now.2) {
         cues_out.write(Cue::Taken);
     }
     if went(&before.2, &now.2) {
@@ -417,6 +447,23 @@ fn listen(
         cues_out.write(cue);
     }
     *before = now;
+}
+
+/// Says each sound in the log as it is to be heard, with or without a speaker.
+fn say(
+    (mut cues, mut own): (MessageReader<Cue>, MessageReader<Own>),
+    watch: Res<WatchStatus>,
+    appearances: Res<Appearances>,
+) {
+    let sounds = sounds_of(&watch, &appearances);
+    for cue in cues.read() {
+        if !cue.only_own() || sounds.is_some_and(|s| cue.given(s).is_some()) {
+            debug!("{cue:?}: {}", cue.file(sounds));
+        }
+    }
+    for Own(file) in own.read() {
+        debug!("the look's own: {file}");
+    }
 }
 
 /// Every sound the game being watched may make: each cue's, and its look's own.
@@ -832,6 +879,16 @@ mod tests {
             ..at(8, 1, 2)
         };
         assert!(!went(&at(7, 3, 0), &carried), "heard as it lands");
+        // One a seat now keeps was captured, and is heard as that; one it lets go is not.
+        let kept = |told: u64, kept: usize| Shown {
+            kept,
+            ..shown("AB12", Some(told), &[("red", 5 - kept)])
+        };
+        assert!(captured(&kept(7, 0), &kept(8, 1)));
+        assert!(taken(&kept(7, 0), &kept(8, 1)), "and it left the board");
+        assert!(!captured(&kept(7, 0), &kept(7, 1)), "nothing told");
+        assert!(!captured(&kept(7, 1), &kept(8, 1)));
+        assert!(!captured(&kept(7, 2), &kept(8, 1)));
         // Silent in a game whose look has no sound for it.
         assert!(Cue::Move.only_own() && Cue::Move.given(&SoundLook::default()).is_none());
     }

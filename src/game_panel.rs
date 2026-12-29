@@ -1511,7 +1511,10 @@ fn opened_asks<'a>(info: &'a GameInfo, turn: &Turn) -> Option<&'a str> {
 const STAY_HINT: &str = "Click one of the pieces that glow.";
 
 /// What the player is told where a click picks up a piece to move.
-pub(crate) const MOVE_HINT: &str = "Click or drag a piece to move it.";
+pub(crate) const MOVE_HINT: &str = "Select a piece to move.";
+
+/// What the player is told with a piece in hand that goes somewhere on the board.
+pub(crate) const DESTINATION_HINT: &str = "Select destination.";
 
 /// What the action the player has just chosen asks next, where the definition says (its
 /// `impulse`): while the selection being made waits on more, the last gesture made towards it
@@ -1563,7 +1566,7 @@ fn hint(turn: &Turn, said: Option<&str>, drawn: &[&str], play: &str, told: &Told
             if turn.targets().is_empty() {
                 format!("{play} (Enter) ends the move.")
             } else if turn.held_at().is_some() {
-                format!("Click or drag it where it goes on, or {play} (Enter) to end the move.")
+                format!("Select destination, or {play} (Enter) to end the move.")
             } else {
                 format!("Click where to go on, or {play} (Enter) to end the move.")
             }
@@ -1585,7 +1588,7 @@ fn hint(turn: &Turn, said: Option<&str>, drawn: &[&str], play: &str, told: &Told
             if places_nothing {
                 "Click where to play.".into()
             } else {
-                "Click or drag it where it goes.".into()
+                DESTINATION_HINT.into()
             }
         }
         Stage::Choosing if turn.unclicked_from().is_some() || !turn.moves_only().is_empty() => {
@@ -2072,12 +2075,12 @@ mod tests {
         });
         assert_eq!(
             hint(&turn, None, &[], "Play", &Told::default()),
-            "Click or drag a piece to move it."
+            "Select a piece to move."
         );
         turn.gesture(&Gesture::pos("a1"));
         assert_eq!(
             hint(&turn, None, &[], "Play", &Told::default()),
-            "Click or drag it where it goes."
+            "Select destination."
         );
     }
 

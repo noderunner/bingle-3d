@@ -41,6 +41,13 @@
 //! another seat's turn (react to it, defend) and what they are asked is told on that seat's
 //! banner, each line by the seat it is of, and the banner does not pass to them. In the player's
 //! own turn, and in a game whose look names no such key, a seat asked something has its own.
+//! **It stays until that turn is over** ([`stays`]), as the server tells it, and then goes once it
+//! has been read: what others are asked in it, and decline, moves nothing on it. Only where the
+//! player is asked something it goes sooner, since it is over what they choose from.
+//!
+//! **A banner in sight stays as it is while a move is fresh** (`Moment::only_fresh`): a move
+//! holds back what would open until it is known what it starts, and one that starts nothing
+//! must not take the banner away for that moment and have its border come out again.
 //!
 //! **The player may confirm each turn** (`ConfirmTurns`, *Game Options*' *Confirm Opponents
 //! Actions*, `confirm_turns` in `config.toml`; off when nothing is kept): another seat's banner
@@ -872,6 +879,24 @@ impl<T> Fade<T> {
         now.chain(self.queue.iter_mut().map(|(b, hold)| (b, hold)))
     }
 
+    /// Those kept with no end that `are` over (each told whether it is the last) hold as long as
+    /// any other (`hold`): the one showing no longer than that from when it came, so one read
+    /// by now fades out from now.
+    fn rest(&mut self, are: impl Fn(&T, bool) -> bool, hold: impl Fn(&T) -> f32) {
+        let behind = self.queue.len();
+        if let Some((b, t, held)) = &mut self.now
+            && held.is_infinite()
+            && are(b, behind == 0)
+        {
+            *held = hold(b).max(*t - FADE_IN);
+        }
+        for (n, (b, held)) in self.queue.iter_mut().enumerate() {
+            if held.is_infinite() && are(b, n + 1 == behind) {
+                *held = hold(b);
+            }
+        }
+    }
+
     /// The banner showing is drawn again as it stands: what it says changed.
     fn redraw(&mut self) {
         self.begun += 1;
@@ -1122,6 +1147,12 @@ pub fn banner(
     }
 }
 
+/// Whether a banner stays until its turn is over: another seat's, where the view says whose turn
+/// it is.
+fn stays(banner: &Banner) -> bool {
+    !banner.large && banner.turn.is_some_and(|t| t.said)
+}
+
 /// How long a banner of this kind holds, at the player's pace (`scale`, `pace_scale`): longer
 /// for what another seat is asked, to be read.
 fn hold(banner: &Banner, scale: f32) -> f32 {
@@ -1181,13 +1212,13 @@ pub fn pace_scale(pace: Pace) -> f32 {
 /// that is the last to show; else on one of its own, in place of what shows. What another seat
 /// is asked on the last to show where that is the seat's, or the turn's it is asked in, else on
 /// one of its own after it; but nothing is said of it where the emblem says whose a banner is
-/// ([`by_emblem`]): what came of it is told once it is answered. A phase or a turn follows what shows. Where turns are confirmed
-/// (`Telling::confirm`), another seat's stays until its turn is over, and nothing takes the place
-/// of one that waits to be confirmed. Where the emblem says whose a banner is, one begins with
-/// something done.
+/// ([`by_emblem`]): what came of it is told once it is answered. A phase or a turn follows what
+/// shows. Another seat's stays until its turn is over ([`stays`], and wherever turns are
+/// confirmed, `Telling::confirm`), and nothing takes the place of one that waits to be confirmed.
+/// Where the emblem says whose a banner is, one begins with something done.
 fn tell(fade: &mut Fade<Banner>, says: &Says, table: &Table, how: Telling) {
     let holds = |banner: &Banner| {
-        if how.goes_on || how.confirm && (banner.turn.is_some() || banner.large) {
+        if how.goes_on || stays(banner) || how.confirm && (banner.turn.is_some() || banner.large) {
             f32::INFINITY
         } else {
             hold(banner, how.scale)
@@ -1352,17 +1383,21 @@ fn end_turn(fade: &mut Fade<Banner>, how: Telling) {
     }
 }
 
-/// Turns are confirmed no more (turned off, or the game over), or nothing more is to come on a
-/// banner kept for it: none waits, and those that stayed hold as any other.
-fn let_go(fade: &mut Fade<Banner>, scale: f32) {
-    let mut changed = false;
-    let confirmed = |b: &Banner, held: f32| held.is_infinite() && b.ended.is_none();
-    for (banner, held) in fade.all_mut().filter(|(b, held)| confirmed(b, **held)) {
+/// Where turns are not confirmed: none waits for it, and what was kept holds no longer than any
+/// other once what it was kept for is over, or another waits behind it. The last is kept while
+/// more is to come on it, and another seat's for as long as its turn is the one the table shows.
+fn let_go(fade: &mut Fade<Banner>, how: Telling) {
+    let mut waited = false;
+    for (banner, _) in fade.all_mut().filter(|(b, _)| b.ok && b.ended.is_none()) {
         banner.ok = false;
-        *held = hold(banner, scale);
-        changed = true;
+        waited = true;
     }
-    if changed {
+    let kept = |b: &Banner| how.goes_on || stays(b) && b.turn == how.turn;
+    fade.rest(
+        |b, last| b.ended.is_none() && !(last && kept(b)),
+        |b| hold(b, how.scale),
+    );
+    if waited {
         fade.redraw();
     }
 }
@@ -1548,7 +1583,8 @@ fn notice(
     let how = Telling {
         appearances,
         scale: pace_scale(pace.map_or(Pace::Normal, |p| p.0)),
-        turn: turn_of(table, look),
+        // Once the game is over, no turn goes on.
+        turn: turn_of(table, look).filter(|_| table.state.status == "active"),
         confirm: confirms.0 && crate::net::confirms_at(table),
         goes_on: false,
     };
@@ -1556,9 +1592,7 @@ fn notice(
     let goes_on = table.staged().is_some_and(crate::stages::Staged::goes_on);
     let Shown { fade, ended, .. } = &mut *shown;
     if !how.confirm {
-        if !goes_on {
-            let_go(fade, how.scale);
-        }
+        let_go(fade, Telling { goes_on, ..how });
     } else if told != before
         && let Some((_, played)) = &table.played
         && !played.made_for
@@ -1590,7 +1624,10 @@ fn notice(
         let goes_on = goes_on && n + 1 == rest.len();
         tell(fade, s, table, Telling { goes_on, ..how });
     }
-    if how.confirm && !goes_on {
+    if !how.confirm {
+        // What was told may have been the last of its turn, or have another behind it now.
+        let_go(fade, Telling { goes_on, ..how });
+    } else if !goes_on {
         close(fade);
     }
     if on.0 || how.confirm {
@@ -1603,13 +1640,11 @@ fn notice(
     });
     // The player is asked something in the turn: its banner goes once read, for it is over what
     // they choose from. To answer is to have read it; what is played after has a banner again.
-    if how.confirm
-        && table.to_play()
-        && let Some((last, held)) = fade.last_mut()
-        && !last.ok
-        && held.is_infinite()
-    {
-        *held = hold(last, how.scale);
+    if table.to_play() {
+        fade.rest(
+            |b, last| last && !b.ok && (how.confirm || stays(b)),
+            |b| hold(b, how.scale),
+        );
     }
     if let Some(paced) = &mut paced {
         // What waits to be told (`moment.rs`) is still to be read once it is.
@@ -1952,6 +1987,10 @@ fn draw(
     }
     // None is over a battle as it is fought, or a piece as it awakens: it waits where it is.
     let told = shown.fade.all_mut().any(|(b, _)| b.large);
+    if showing.0 && shown.fade.now.is_some() && waits.now().only_fresh(told) {
+        // What the move starts is known in a moment: until then what is in sight stays as it is.
+        return;
+    }
     let now = if waits.now().banner_waits(told) {
         None
     } else {
@@ -2276,6 +2315,7 @@ fn fade(mut shown: ResMut<Shown>, mut parts: Query<FadedParts>, mut drawn: Drawn
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::moment::Moment;
     use crate::net::api::{Event, GameState, Played, SeatDef};
     use crate::net::tests::opened;
 
@@ -3348,6 +3388,132 @@ mod tests {
         assert_eq!(the_button(&mut app), None, "turns are not confirmed");
     }
 
+    /// The tables of `turns_app` with an emblem for each seat, by which its banners say whose they
+    /// are, nothing shown yet.
+    fn by_emblem_app(confirm: bool) -> App {
+        let mut app = turns_app(confirm);
+        let look = Appearance::parse(
+            r#"
+            games = ["g"]
+            [banner]
+            phase = "step"
+            turn = "turn"
+            silent = ["yield"]
+            [banner.phases]
+            sow = "Sowing"
+            [banner.art]
+            [status]
+            [status.emblems]
+            c1 = "one.png"
+            c2 = "two.png"
+            c3 = "three.png"
+            "#,
+        )
+        .unwrap();
+        app.insert_resource(Appearances(vec![look]));
+        app.world_mut().resource_mut::<Shown>().fade.clear();
+        app.update();
+        app
+    }
+
+    /// Other seats asked in a seat's turn, and declining, move nothing on its banner: it is the
+    /// one first drawn until the table shows another turn, however long that takes, and then goes.
+    #[test]
+    fn a_turn_s_banner_stays_as_drawn_until_the_turn_is_over() {
+        let mut app = by_emblem_app(false);
+        let shows = |app: &App| app.world().resource::<BannerShowing>().0;
+        let drawn = |app: &App| {
+            let shown = app.world().resource::<Shown>();
+            (shown.drawn, shown.motion)
+        };
+        let step = |app: &mut App, dt: f32| {
+            app.world_mut().resource_mut::<Shown>().fade.step(dt);
+            app.world_mut().insert_resource(Moment::default());
+            app.update();
+        };
+        play(&mut app, 4, 1, (2, 2), 2, "");
+        play(&mut app, 5, 2, (2, 2), 3, "Marches north.");
+        assert!(shows(&app));
+        step(&mut app, 60.0);
+        assert!(shows(&app), "its turn goes on");
+        let (first, _) = drawn(&app);
+        // Each declines: a move of its own, fresh as it is shown.
+        for (seq, by, next) in [(6, 3, 4), (7, 4, 2)] {
+            let (_, motion) = drawn(&app);
+            app.insert_resource(Moment {
+                fresh: true,
+                ..default()
+            });
+            play(&mut app, seq, by, (2, 2), next, "");
+            assert!(shows(&app));
+            assert_eq!(drawn(&app), (first, motion), "nothing moves on it");
+            step(&mut app, 0.0);
+            assert_eq!(drawn(&app).0, first, "nor is it drawn again");
+            assert!(shows(&app));
+        }
+        step(&mut app, 60.0);
+        assert!(shows(&app));
+        // The seat's own end of its turn: the banner was read long ago, and fades out from now.
+        play(&mut app, 8, 2, (3, 3), 3, "");
+        assert!(shows(&app));
+        assert_eq!(drawn(&app).0, first);
+        step(&mut app, FADE_OUT / 2.0);
+        assert!(shows(&app), "it fades");
+        step(&mut app, FADE_OUT);
+        assert!(!shows(&app));
+        // One not read yet is read first.
+        play(&mut app, 9, 3, (3, 3), 3, "Digs south.");
+        play(&mut app, 10, 3, (2, 4), 2, "");
+        step(&mut app, FADE_IN + MOVE_HOLD);
+        assert!(shows(&app));
+        step(&mut app, LINE_HOLD + FADE_OUT + 0.1);
+        assert!(!shows(&app));
+    }
+
+    /// The player asked something in another seat's turn has its banner out of the way, once
+    /// read.
+    #[test]
+    fn a_turn_s_banner_is_not_kept_over_what_the_player_is_asked() {
+        let mut app = by_emblem_app(false);
+        play(&mut app, 4, 1, (2, 2), 2, "");
+        play(&mut app, 5, 2, (2, 2), 1, "Marches north.");
+        assert!(app.world().resource::<BannerShowing>().0);
+        app.world_mut().resource_mut::<Shown>().fade.step(60.0);
+        app.update();
+        assert!(!app.world().resource::<BannerShowing>().0);
+    }
+
+    /// A phase told in the middle of a turn comes once the turn's banner has been read.
+    #[test]
+    fn a_turn_s_banner_makes_way_for_one_behind_it() {
+        let turn = Some(Turn {
+            seat: 2,
+            n: 2,
+            said: true,
+        });
+        let banner = |large| Banner {
+            large,
+            turn: turn.filter(|_| !large),
+            impulse: Some(5),
+            ..default()
+        };
+        let how = Telling {
+            scale: 1.0,
+            turn,
+            ..default()
+        };
+        let mut fade = Fade::default();
+        fade.show(vec![(banner(false), f32::INFINITY)]);
+        let_go(&mut fade, how);
+        fade.step(60.0);
+        assert!(fade.now.as_ref().is_some_and(|(_, _, h)| h.is_infinite()));
+        fade.then(vec![(banner(true), PHASE_HOLD)]);
+        let_go(&mut fade, how);
+        assert!(fade.left(|_, held| held).is_finite());
+        fade.step(FADE_OUT + 0.1);
+        assert!(fade.now.as_ref().is_some_and(|(b, ..)| b.large));
+    }
+
     /// In the player's own turn a seat asked something has a banner of its own.
     #[test]
     fn a_seat_asked_in_the_player_s_turn_has_its_own_banner() {
@@ -3414,32 +3580,11 @@ mod tests {
     /// standing over the button.
     #[test]
     fn a_banner_whose_emblem_says_whose_it_is_has_no_name_and_no_banner_for_nothing() {
-        let mut app = turns_app(true);
-        let look = Appearance::parse(
-            r#"
-            games = ["g"]
-            [banner]
-            phase = "step"
-            turn = "turn"
-            silent = ["yield"]
-            [banner.phases]
-            sow = "Sowing"
-            [banner.art]
-            [status]
-            [status.emblems]
-            c1 = "one.png"
-            c2 = "two.png"
-            c3 = "three.png"
-            "#,
-        )
-        .unwrap();
-        app.insert_resource(Appearances(vec![look]));
+        let mut app = by_emblem_app(true);
         let gated = |app: &App| !app.world().resource::<Paced>().confirmed();
         // The art writes a line a word at a time.
         let says = |app: &mut App, word: &str| words(app).iter().any(|w| w == word);
         let shows = |app: &App| app.world().resource::<BannerShowing>().0;
-        app.world_mut().resource_mut::<Shown>().fade.clear();
-        app.update();
 
         play(&mut app, 4, 1, (2, 2), 2, "");
         assert!(!shows(&app), "the turn passed: nothing done yet");

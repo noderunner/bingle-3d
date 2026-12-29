@@ -360,7 +360,10 @@ A game's own rules and its players' words keep their terms.
   words, and there is no banner until something is done; the actions a look names `silent`
   (`[banner]`, format 67: a turn passed) have none at all. **A turn's banner is its seat's** (`Turn`, `turn_of`, `head`): where the look
   names the view's key for whose turn it is (`[banner] turn`, format 56), what others do and are
-  asked in another seat's turn is told on that seat's banner (`Line::by`, `Banner::asked_of`).
+  asked in another seat's turn is told on that seat's banner (`Line::by`, `Banner::asked_of`), and **that
+  banner stays as it was drawn until the turn is over** (`stays`, `let_go`): a reaction declined, or anything
+  else that says nothing, neither draws it again nor takes it away. It makes way for a banner behind it, and
+  for what the player is asked, once it has been read.
   **Each turn confirmed** (`ConfirmTurns`, *Game Options*' row, `confirm_turns` in `config.toml`,
   off when nothing is kept): another seat's banner holds until its turn is over, then has a button
   (`OkButton`, `end_turn`, `on_ok`), and `Paced::looked` keeps the next move back until it is
@@ -405,7 +408,8 @@ A game's own rules and its players' words keep their terms.
   `action_tray.rs`), the action panel and its plaque. What the log tells under a heading waits only
   while something moves (`banner_waits`). A battle that is over is something shown until its card
   and dice are off the table, which they are once read, without another move (`Follow::leave`). A new scene on the table, or a new thing
-  laid over it, is told of here. `of`, which decides, has no Bevy in it.
+  laid over it, is told of here. A move shown this instant keeps back what would open, and not what is open
+  already (`only_fresh`). `of`, which decides, has no Bevy in it.
 - `src/quick_row.rs`: a row of small buttons under the status board while it shows: the map's
   layers (`board::MapLayers`; the button brings out one for each label, with the look's `icon` for
   it, format 61, or its first letters; the pieces are one where the look calls them so,
@@ -445,7 +449,9 @@ A game's own rules and its players' words keep their terms.
   (`camera::Room`, which only it sets: `leave_room`). **Its tabs** (format 48, `[status.tabs]`, `[status.chat]`,
   `[status.history]`): a row under the heading, the seats' plaques, the game's chat and its
   history each a page of the board (`Tab`), one at a time; **the board keeps its size
-  whichever shows** (the page is as tall as the plaques, never less than `PAGE_LEAST`). The tab
+  as they change** (the page is as tall as the plaques, never less than `PAGE_LEAST`), but for the
+  history's, which takes all the room there is under it down to the quick row (`page_tall`, `stretch`;
+  on a slate, down to the slate's foot). The tab
   chosen is what `chat.rs` and `history.rs` say is open (`tabs::follow`; T and H open them),
   and for such a game they are those tabs only (`OnBoard`: no panels of their own in the
   column, no buttons on the game's panel). `status_board/tabs.rs` (the plates at rest, under
@@ -465,7 +471,7 @@ A game's own rules and its players' words keep their terms.
   tabs' words are one size, made smaller together where the widest would not fit
   (`tabs::word_fit`); the pages' lists stand at their foot until they fill it (`FromBottom`).
   A look with `[status]` and none of the new keys has plain tabs.
-  `sheet`, `Watcher`, `fit`, `plaque_height`, `page_height`, `board_height`, `player_shown`,
+  `sheet`, `Watcher`, `fit`, `plaque_height`, `page_height`, `page_tall`, `board_height`, `player_shown`,
   `shortened`, `figures_spacing`, `heading_type`, `pop`, `rise`, `slide`, `from_bottom`,
   `tabs::badge_words`, `tabs::word_fit`, `chat_page::press_look` and
   `history_page::steps_words` have no Bevy systems in them.
@@ -1293,15 +1299,17 @@ A game's own rules and its players' words keep their terms.
   captured, the move sent, the game won or lost) and the game's big moments (a piece taken off
   the board where no tray keeps it, a battle's die landing, a piece rising out of a portal), the
   same for every game (`Cue::default_file`) unless its
-  appearance gives others (`[sounds]`). `cues`, `taken` and `ended`
+  appearance gives others (`[sounds]`). `cues`, `taken`, `captured` and `ended`
   read them from the turn's and the table's changes, with no Bevy in them; a carried piece sounds as it lands (`hand.rs`), a die as it lands (`battle.rs`), a piece as it starts up out of a portal (`board::rise_pieces`). **A piece that
   went from one position to another** is heard where the look has `moves` (format 105), whoever moved it and however
-  it is shown, once for a move: the turn's own as it is put there, another seat's as it is set down (`travel.rs`),
-  and those nothing carries (several at once) as the position shows them there (`went`). A piece's own `sounds`
+  it is shown, once for a move: the turn's own as it is put there, another seat's as it sets out (`travel.rs`),
+  and those nothing carries (several at once) as the position shows them there (`went`). **A piece its captor keeps**
+  (`[captives]`) is heard as `capture`, not as `taken`. A piece's own `sounds`
   (format 105) are heard as it plays the clip of the same moment (`board::play_moments`, `Own`), once however many
   play it. The files are synthesised
   by `assets-src/sounds/sounds.py` (Python's standard library and ffmpeg, on the host), never
-  recorded. `--no-audio-devices` leaves Bevy's audio out, so no speaker is opened.
+  recorded. `--no-audio-devices` leaves Bevy's audio out, so no speaker is opened; **which sounds a run would
+  have made is in its log** (`RUST_LOG=bingle_3d::sounds=debug`), the way to check one without listening.
 - `src/ambience.rs`: a place's ambience, the environment's `ambience`: a quiet loop played
   for as long as the table stands there, crossfaded as the place changes (`step`, `FADE`), at
   the player's level (*Settings*' *Ambience*, `Level`: off, quiet, on; `ambience` in
