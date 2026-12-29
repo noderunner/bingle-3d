@@ -145,6 +145,9 @@ pub struct MaterialSpec {
     /// (format 88) A window on outer space, whatever else it says: clouds, stars and worlds behind
     /// what is drawn in it (`space.rs`). Not with `shading`, `waves` or `opacity`.
     pub space: Option<crate::space::SpaceLook>,
+    /// (format 107) A light wind that blows over it now and then (`wind.rs`). Not with `shading`, `waves`,
+    /// `space` or `opacity`.
+    pub wind: Option<crate::wind::WindLook>,
 }
 
 /// How light falls on a material (`MaterialSpec::shading`).
@@ -209,6 +212,15 @@ impl MaterialSpec {
             out.extend(space.problems());
             if self.shading.is_some() || self.waves.is_some() || self.opacity.is_some() {
                 out.push("space, and shading, waves or opacity: it is drawn in no light".into());
+            }
+        }
+        if let Some(wind) = &self.wind {
+            out.extend(wind.problems());
+            let otherwise = self.shading.is_some() || self.waves.is_some() || self.space.is_some();
+            if otherwise || self.opacity.is_some() {
+                out.push(
+                    "wind, and shading, waves, space or opacity: it blows over what is lit".into(),
+                );
             }
         }
         if self.shading.is_some() && self.opacity.is_some() {
@@ -770,6 +782,29 @@ mod tests {
                     .any(|p| p.starts_with("waves, and shading")),
                 "{:?}",
                 wrong.problems()
+            );
+        }
+    }
+
+    #[test]
+    fn a_wind_blows_over_what_is_lit() {
+        let blown = |of: MaterialSpec| MaterialSpec {
+            wind: Some(crate::wind::WindLook::default()),
+            ..of
+        };
+        assert!(blown(MaterialSpec::default()).problems().is_empty());
+        let shaded = MaterialSpec {
+            shading: Some(Shading::Toon),
+            ..default()
+        };
+        let seen_through = MaterialSpec {
+            opacity: Some(0.5),
+            ..default()
+        };
+        for wrong in [shaded, seen_through] {
+            assert_eq!(
+                blown(wrong).problems(),
+                ["wind, and shading, waves, space or opacity: it blows over what is lit"]
             );
         }
     }

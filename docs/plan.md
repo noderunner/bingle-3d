@@ -5407,3 +5407,17 @@ Proposed 2026-12-20, for the maintainer to settle (issue #132, and a build after
     heard them: they peaked at -13 and -17 dBFS, nearly all of it under 200 Hz, with music at -20 all the
     while. So such a sound is made to peak near -5 with most of it between 300 Hz and 3 kHz; and a piece that
     moves is heard as it sets out, all the way over, not as it lands.
+
+53. **Webs, wind and words between a map's areas** (look format 107, 2026-12-29; asked for by the maintainer).
+    **An area hung with webs** (`[board.areas.webs]`, `webs.rs`): what a seat did to an area for good was said by
+    a badge of the view's that nothing drew. Webs are spun over a part of the area only, about half of it, by its
+    edges: what stands there, its name and its marks go on being read, and it is still told from any other by its
+    own paint. They are not a piece: nothing takes them, and a piece would have had to share the area's room.
+    **The ground between the areas may be a surface as well as a window** (`[board.areas] under`): the sheet laid
+    there for outer space (format 88) takes any material, so a map's areas may stand on a plain. What moves on it
+    is a material's `wind` (`wind.rs`): a gust now and then in one place or another, and most of the ground still,
+    since something that moves all the time beside what a player looks at is a distraction.
+    **What a map says beside its areas is a layer that lies `between` them**: the sheet covers the picture and its
+    layers, so such a layer lies over it. It is hidden and shown by its label like any other.
+    **A doorway needed nothing new**: a model that is no piece (format 91) with a rift in it (format 97), seen
+    from before and behind.

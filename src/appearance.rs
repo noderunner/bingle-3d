@@ -49,7 +49,8 @@
 //!   and how far the picture lies `sunk` below the board's top, in a hollow cut as deep; and
 //!   how wide the `line` it draws between two areas is, which a mark round an area of the last
 //!   move is drawn over, as wide (`last_move.rs`); and which areas stand higher than the picture, how
-//!   much and with sides of what (`relief`: its `heights`, `sides` and `others`, `relief.rs`); and what
+//!   much and with sides of what (`relief`: its `heights`, `sides` and `others`, `relief.rs`); and where
+//!   webs are spun (`webs`: the view's badge for it, `webs.rs`); and what
 //!   stands on it that is no piece (`landmarks.<name>`: a building, `landmarks.rs`), and an area of it that
 //!   may be a globe hanging over it (`globe`, `globe.rs`);
 //! - `board.gather = "crowd"`: the pieces at one position stand side by side round its middle,
@@ -480,7 +481,9 @@ use crate::net::api::SeatDef;
 ///   reads only 104 would refuse the keys.
 /// - 106: a globe over the board (95) may hang lower than 0.4 m (2026-12-28): a client that reads only 105 would
 ///   refuse the height.
-pub const FORMAT: u32 = 106;
+/// - 107: `[board.areas.webs]`, a layer that lies `between` the areas, and a material's `wind` (2026-12-29): a
+///   client that reads only 106 would refuse the keys.
+pub const FORMAT: u32 = 107;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -5254,6 +5257,8 @@ pub struct AreasLook {
     /// Areas that burn away (`pit.rs`, format 75): each the view marks so is a pit eaten through
     /// the board, seen into, its edge charred.
     pub pit: Option<AreaPit>,
+    /// (format 107) Areas hung with spiders' webs (`webs.rs`): each the view marks so, over a part of it.
+    pub webs: Option<AreaWebs>,
     /// Areas that stand higher than the picture lies (`relief.rs`, format 86): each a block cut out
     /// of it, and what stands there on that; its ice or its pit in the block's top (format 87).
     pub relief: Option<AreaRelief>,
@@ -5530,6 +5535,16 @@ impl AreaPit {
     }
 }
 
+/// Where a picture board's areas are hung with spiders' webs (`AreasLook::webs`). Which are is the server's
+/// (a badge of the view's); how those look is this client's (Bingle's ADR 0124).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AreaWebs {
+    /// The view's badge of an area with webs in it: they are spun over a part of it as it comes, and hang
+    /// there while the view marks it.
+    pub badge: String,
+}
+
 /// How deep a pit is where the look does not say, and how deep it may be, in metres on the
 /// table (`AreaPit::deep`): enough to see into, and not so much that its walls hide the rest
 /// from wherever a player sits.
@@ -5556,6 +5571,10 @@ pub struct AreaLayer {
     pub sheet: Option<[f32; 2]>,
     /// What *Game Options* calls it: the layers of one label are shown and hidden together.
     pub label: String,
+    /// (format 107) It lies between the areas, on what is seen there (`AreasLook::under`), which covers every
+    /// other layer, and on none of the areas.
+    #[serde(default)]
+    pub between: bool,
     /// The picture on the button that shows and hides the layers of its label (`quick_row.rs`):
     /// the first of them that has one says. Without, the label's first letters.
     pub icon: Option<String>,
@@ -6200,6 +6219,12 @@ fn laid_problems(areas: &AreasLook, materials: &BTreeMap<String, MaterialSpec>) 
                 layer.material
             ));
         }
+        if layer.between && areas.under.is_none() {
+            out.push(format!(
+                "board: the layer {} lies between the areas, and there is nothing under them",
+                layer.material
+            ));
+        }
         if let Some(icon) = layer.icon.as_ref().filter(|i| !assets::exists(i)) {
             out.push(format!(
                 "board: no icon {icon} for the layer {}",
@@ -6212,6 +6237,13 @@ fn laid_problems(areas: &AreasLook, materials: &BTreeMap<String, MaterialSpec>) 
     }
     if let Some(pit) = &areas.pit {
         out.extend(pit_problems(pit, areas));
+    }
+    if areas
+        .webs
+        .as_ref()
+        .is_some_and(|w| w.badge.trim().is_empty())
+    {
+        out.push("board: webs with no badge".into());
     }
     if let Some(relief) = &areas.relief {
         out.extend(relief_problems(relief, areas, materials));
@@ -8057,6 +8089,48 @@ mod tests {
                 "[board.areas.ice]\nbadge = \"frozen\"\ncolor = \"blue\"\n\n[board.areas.at.hook]",
             ))
             .is_err()
+        );
+    }
+
+    #[test]
+    fn a_picture_boards_areas_may_be_hung_with_webs_by_a_badge_of_the_view() {
+        let hung = |said: &str| {
+            Appearance::parse(&crate::areas::MADE_UP.replace(
+                "[board.areas.at.hook]",
+                &format!("[board.areas.webs]\n{said}\n\n[board.areas.at.hook]"),
+            ))
+        };
+        let unsaid = Appearance::parse(crate::areas::MADE_UP).unwrap();
+        assert_eq!(unsaid.board.areas().unwrap().webs, None);
+        let look = hung("badge = \"spun\"").unwrap();
+        assert!(look.problems().is_empty(), "{:?}", look.problems());
+        let webs = look.board.areas().unwrap().webs.clone().unwrap();
+        assert_eq!(webs.badge, "spun");
+        assert_eq!(
+            hung("badge = \" \"").unwrap().problems(),
+            ["board: webs with no badge"]
+        );
+        assert!(hung("badge = \"spun\"\nthreads = 3").is_err());
+    }
+
+    #[test]
+    fn a_layer_between_the_areas_lies_on_what_is_under_them() {
+        let layered = |under: &str| {
+            let made_up = crate::areas::MADE_UP.replace(
+                "[board.areas.at.hook]",
+                &format!(
+                    "{under}\n[[board.areas.layers]]\nmaterial = \"map\"\nlabel = \"Words\"\n\
+                     between = true\n\n[board.areas.relief]\nsides = \"slate\"\n\
+                     heights = {{ hook = 0.01, isles = 0.01, nowhere = 0.01 }}\n\n\
+                     [board.areas.at.hook]"
+                ),
+            );
+            Appearance::parse(&made_up).unwrap().problems()
+        };
+        assert_eq!(layered("under = \"slate\"\n"), Vec::<String>::new());
+        assert_eq!(
+            layered(""),
+            ["board: the layer map lies between the areas, and there is nothing under them"]
         );
     }
 
