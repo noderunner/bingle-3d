@@ -4420,6 +4420,17 @@ Look format 105. Each is a look's to ask for, and none names a game.
 - **A piece may lie on a tablet** (the view's `on` of a tablet, a piece and its color): what one seat laid on
   another's to keep it from being used, which until now was a line of its words.
 
+### Dice on the area they are thrown for, and a globe within reach (2026-12-28)
+
+Asked for by the maintainer. Look format 106.
+
+- **What an area is scourged with is thrown on it.** The selection said how many dice, and only its scene was seen;
+  the stage it is told by may name them now, as a battle's phase does, and they are thrown in the area as the air
+  over it cracks, in the paint of whoever scourges it, half as large again as a battle's where there is room. They
+  lie where they fell, under the beam, until the scene is over, though the stage they came with is over before.
+- **On a globe they lie on the ball**, which is seen whole for it, and for all that is done there.
+- **A globe hangs low, turns easily, and in a headset is taken in the hand** (decision 49).
+
 ### After that
 
 - The rest of a game: clocks, undo and take-back requests, draw offers, replay by itself and analysis;
@@ -5314,6 +5325,15 @@ Proposed 2026-12-20, for the maintainer to settle (issue #132, and a build after
     **The board is framed with it**, looking a little beyond the board's middle, so that it is only as much
     farther off as it must be. A move between the two is seen from there. For what awakens on it the camera
     goes to the ball, since the map cannot be drawn larger to bring it nearer.
+    **It hangs low, and may be had in a headset's hand** (2026-12-28, look format 106): a look may hang the ball as
+    little as 0.08 m clear of the board, where its middle was at least 0.4 m over it. So the flat place no longer goes by the ball: it is
+    always 0.52 m over the board's top, higher than any figure, and what is drawn is taken from there to wherever
+    the ball is, however it is turned and as large as it is. What is nearer to the board than to the ball is the
+    board's. In the window it only turns, but a press just beside it takes hold of it as well.
+    **In a headset it is a thing to take hold of** (`globe/in_hand.rs`), as a seat's slab is, from beside it or from
+    afar; with two hands it is made larger, one to three times. Unlike a slab it stays where it is let go of, since
+    where it hangs is where one plays: that is kept in `config.toml`. It is a player's own, so nobody else sees it
+    moved, and what is to be watched on it, a scene or dice, has it upright and as large as it was made.
 
 50. **No more than six threads run the systems** (`assets::threads`, 2026-12-26). There was one for every core
     left over: 16 on a Core Ultra 9 275HX, which has 8 fast cores and 16 slow ones. Once a second or oftener a

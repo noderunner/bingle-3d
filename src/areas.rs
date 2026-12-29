@@ -435,7 +435,7 @@ model = "models/stone.glb"
 material = "slate"
 radius = 0.05
 over = [6, 4]
-high = 0.46
+high = 0.2
 "#;
 
 #[cfg(test)]

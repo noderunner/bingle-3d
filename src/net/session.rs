@@ -417,6 +417,12 @@ impl Session {
         }
     }
 
+    pub fn remember_globe(&mut self, place: Option<[f32; 4]>) {
+        if let Err(e) = self.store.remember_globe(place) {
+            bevy::log::warn!("could not save the config: {e}");
+        }
+    }
+
     pub fn remember_action_tips(&mut self, tips: &str) {
         if let Err(e) = self.store.remember_action_tips(tips) {
             bevy::log::warn!("could not save the config: {e}");

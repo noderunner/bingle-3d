@@ -271,6 +271,15 @@ pub struct Show {
 }
 
 impl Show {
+    /// The dice of one stage thrown then, for a test of what is done with them.
+    #[cfg(test)]
+    pub fn throwing(stage: usize, at: f64) -> Show {
+        Show {
+            thrown: [(stage, at)].into(),
+            ..default()
+        }
+    }
+
     /// When the dice of this stage were thrown, where they are on the table and it was seen.
     pub fn thrown(&self, stage: usize) -> Option<f64> {
         self.thrown.get(&stage).copied()

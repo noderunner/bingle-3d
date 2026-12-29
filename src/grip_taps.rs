@@ -7,6 +7,8 @@
 //!   `vr.rs`) does that once it is known that no second one follows. A grip held is none, nor one closed with the
 //!   other: that holds the map (`map_zoom.rs`). Nor is one that lets go of the slate, or takes hold of that or of a
 //!   corner (`GraspHand::uses_grip`).
+//! - **A globe that hangs over the map** (`globe.rs`), pointed at, goes back to where it hangs by itself and to its own
+//!   size (`globe/in_hand.rs`): it is no part of the map.
 //! - **What it points at** is where its beam meets the map; and of a controller that is a hand (`grasp.rs`), which
 //!   has no beam there, what lies under that. A tap on a figure picks it up and puts it back, and counts as well;
 //!   one that put it down somewhere else does not.
@@ -19,6 +21,8 @@ use bevy::prelude::*;
 use crate::area_view::{DoubleClicked, Outlines};
 use crate::areas;
 use crate::drag::LetGoOf;
+use crate::globe::Globe;
+use crate::globe::in_hand::SentBack;
 use crate::grasp::GraspHand;
 use crate::map_zoom::MapZoom;
 use crate::ray_pointer::{Pulse, RayPointer};
@@ -28,6 +32,9 @@ const TAP: f32 = 0.3;
 const BETWEEN: f32 = 0.35;
 /// What the controller does as the second is known.
 const FELT: (f32, f32) = (0.35, 0.03);
+/// How far from the middle of a globe over the map a beam may go by to point at it, against its radius: at it, or at
+/// what stands on it.
+const BESIDE_GLOBE: f32 = 1.4;
 
 /// The grip of a controller, on the entity of its `RayPointer`: closed or not, as whoever reads it says.
 #[derive(Component, Debug, Default)]
@@ -126,6 +133,7 @@ pub struct GripTapsPlugin;
 impl Plugin for GripTapsPlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<DoubleClicked>()
+            .add_message::<SentBack>()
             .add_message::<LetGoOf>()
             .add_message::<Pulse>()
             .add_systems(PreUpdate, (count, look).chain().in_set(Counted));
@@ -174,7 +182,7 @@ fn look(
     )>,
     maps: Query<&Outlines>,
     zoom: Option<Res<MapZoom>>,
-    mut closer: MessageWriter<DoubleClicked>,
+    (mut closer, mut back): (MessageWriter<DoubleClicked>, MessageWriter<SentBack>),
     mut pulses: MessageWriter<Pulse>,
 ) {
     let (Some(zoom), Ok(outlines)) = (zoom, maps.single()) else {
@@ -184,6 +192,19 @@ fn look(
         return;
     };
     for (id, _, pointer, at, hand) in grips.iter().filter(|(_, g, ..)| g.tapped == Tapped::Twice) {
+        // A globe over the map goes back to where it hangs by itself.
+        let ray = pointer.ray(at);
+        let on_globe = |g: Globe| crate::globe::met(ray, g.now.middle, g.radius() * BESIDE_GLOBE);
+        let meets = zoom.globe().and_then(on_globe);
+        if !pointer.on_panel() && meets.is_some_and(|(_, meets)| meets) {
+            back.write(SentBack);
+            pulses.write(Pulse {
+                pointer: *id,
+                strength: FELT.0,
+                seconds: FELT.1,
+            });
+            continue;
+        }
         let on_map = |at: &Vec3| window.contains(at.xz());
         let under = (hand.and_then(GraspHand::is_at))
             .map(|at| at.with_y(high))

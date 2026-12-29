@@ -1,15 +1,16 @@
 //! What a hand takes hold of that is no figure: a corner of the table (`table_size.rs`) or of the slate
 //! (`hand_slate/size.rs`), which is then drawn out or in, an edge of the slate where that floats
-//! (`hand_slate/held.rs`), and a seat's slab on the table (`slates/in_hand.rs`). Nothing is drawn there: a hand that comes very near one is drawn onto it, as a magnet
+//! (`hand_slate/held.rs`), a seat's slab on the table (`slates/in_hand.rs`), and a globe over the board
+//! (`globe/in_hand.rs`). Nothing is drawn there: a hand that comes very near one is drawn onto it, as a magnet
 //! draws, and is felt, and its grip closed then is that one's ([`GraspHand::takes`](super::GraspHand::takes)).
 //!
 //! - **It is reached by the hand, never by its beam**, with either hand, and only with the grip: a trigger is a
-//!   click. But for what is flat, which is a thing of its own and not a part of one: that may be had from afar as a
-//!   figure is, by a hand that points at it, holds its grip closed and yanks.
+//!   click. But for what is flat, or a ball, which is a thing of its own and not a part of one: that may be had from
+//!   afar as a figure is, by a hand that points at it, holds its grip closed and yanks.
 //! - **A corner is reached with the tip of the finger too** that a hand with nothing near it points with, since
 //!   that is what is brought to it; an edge only with the hand itself, or a finger that points at what is on the
 //!   slate from near by would be on its edge.
-//! - **A corner goes before an edge**, which ends in it, and an edge before what is flat, which ends in that.
+//! - **A corner goes before an edge**, which ends in it, and an edge before what is flat, which ends in that, or a ball.
 //! - **A grip closed near an edge takes it from further off** than a hand is drawn onto it ([`by_grip`]): one that
 //!   was drawn there from so far could not point at what is by the edge, but the grip says what is meant.
 //!
@@ -30,6 +31,10 @@ const EDGE_BY_GRIP: f32 = 0.1;
 const FLAT: [f32; 2] = [0.03, 0.045];
 const FLAT_BY_GRIP: f32 = 0.055;
 
+/// The same for a ball, from its ground: what stands all round it is between that and the hand.
+const BALL: [f32; 2] = [0.045, 0.065];
+const BALL_BY_GRIP: f32 = 0.085;
+
 /// A place a hand may take hold of: at its entity's origin, along its x, or anywhere on it.
 #[derive(Component, Debug, Clone, Copy, PartialEq)]
 pub struct Handhold {
@@ -45,6 +50,26 @@ pub enum Kind {
     Edge(f32),
     /// All of something flat: what of its entity's x and z it covers.
     Flat(Rect),
+    /// All of a ball about its origin, so far from there to its ground.
+    Ball(f32),
+}
+
+impl Kind {
+    /// Whether it is a thing of its own, which comes to the hand that takes it, and no part of one.
+    pub fn is_whole(self) -> bool {
+        matches!(self, Kind::Flat(_) | Kind::Ball(_))
+    }
+
+    /// From how near a hand is drawn onto it, how far it is let go before it leaves that, and from how near a grip
+    /// takes it that the hand is not drawn onto, if it does.
+    fn reaches(self) -> ([f32; 2], Option<f32>) {
+        match self {
+            Kind::Corner => (CORNER, None),
+            Kind::Edge(_) => (EDGE, Some(EDGE_BY_GRIP)),
+            Kind::Flat(_) => (FLAT, Some(FLAT_BY_GRIP)),
+            Kind::Ball(_) => (BALL, Some(BALL_BY_GRIP)),
+        }
+    }
 }
 
 impl Handhold {
@@ -56,7 +81,7 @@ impl Handhold {
     /// Where it is in the world, its entity being at `place`.
     pub(super) fn lies(&self, entity: Entity, place: &GlobalTransform) -> Lies {
         let (middle, half) = match self.kind {
-            Kind::Corner => (Vec2::ZERO, Vec2::ZERO),
+            Kind::Corner | Kind::Ball(_) => (Vec2::ZERO, Vec2::ZERO),
             Kind::Edge(half) => (Vec2::ZERO, Vec2::X * half),
             Kind::Flat(covers) => (covers.center(), covers.half_size()),
         };
@@ -65,17 +90,22 @@ impl Handhold {
             entity,
             ends: [-half.x, half.x].map(at),
             aside: place.affine().transform_vector3(Vec3::Z * half.y),
+            round: match self.kind {
+                Kind::Ball(radius) => place.affine().transform_vector3(Vec3::Y * radius).length(),
+                _ => 0.0,
+            },
             kind: self.kind,
         }
     }
 }
 
-/// A handhold in the world: from where to where it goes, and how far to either side of that.
+/// A handhold in the world: from where to where it goes, how far to either side of that, and how far all round.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct Lies {
     pub entity: Entity,
     pub ends: [Vec3; 2],
     pub aside: Vec3,
+    pub round: f32,
     pub kind: Kind,
 }
 
@@ -85,11 +115,10 @@ impl Lies {
         let [from, to] = self.ends;
         let share = |way: Vec3| (at - from).dot(way) / way.length_squared().max(1e-12);
         let way = to - from;
-        from + way * share(way).clamp(0.0, 1.0) + self.aside * share(self.aside).clamp(-1.0, 1.0)
-    }
-
-    pub fn is_flat(&self) -> bool {
-        matches!(self.kind, Kind::Flat(_))
+        let on = from
+            + way * share(way).clamp(0.0, 1.0)
+            + self.aside * share(self.aside).clamp(-1.0, 1.0);
+        on + (at - on).normalize_or_zero() * self.round
     }
 
     fn is_corner(&self) -> bool {
@@ -101,15 +130,22 @@ impl Lies {
         self.ends[0].midpoint(self.ends[1])
     }
 
-    /// How far along `ray` that meets it, if it is flat.
+    /// How far along `ray` that meets it, if it is flat or a ball.
     pub fn met(&self, ray: Ray3d) -> Option<f32> {
+        if let Kind::Ball(_) = self.kind {
+            let to = self.middle() - ray.origin;
+            let along = to.dot(*ray.direction);
+            let short = self.round * self.round - (to.length_squared() - along * along);
+            let far = along - short.max(0.0).sqrt();
+            return (short >= 0.0 && far > 0.0).then_some(far);
+        }
         let [from, to] = self.ends;
         let up = (to - from).cross(self.aside).try_normalize()?;
         let falls = up.dot(*ray.direction);
         let far = up.dot(from - ray.origin) / falls;
         let on = ray.get_point(far);
         let is_on = self.nearest(on).distance_squared(on) < 1e-8;
-        (self.is_flat() && falls.abs() > 1e-3 && far > 0.0 && is_on).then_some(far)
+        (self.kind.is_whole() && falls.abs() > 1e-3 && far > 0.0 && is_on).then_some(far)
     }
 }
 
@@ -122,7 +158,7 @@ pub(super) struct OnHandhold {
 }
 
 /// The handhold a hand is on whose thumb and fingers meet at `at`, and whose first finger, were it to point, has
-/// its tip at `tip`: the nearest corner, or else the nearest edge, or else the nearest that is flat; the one it is
+/// its tip at `tip`: the nearest corner, or else the nearest edge, or else the nearest thing of its own; the one it is
 /// `on` keeps it for a little longer.
 /// A metre of the player's own is `real` of the world's.
 pub(super) fn reached(
@@ -132,7 +168,7 @@ pub(super) fn reached(
     all: &[Lies],
     real: f32,
 ) -> Option<OnHandhold> {
-    let of = |kind: fn(&Lies) -> bool, [reach, keep]: [f32; 2]| {
+    let of = |kind: fn(&Lies) -> bool| {
         (all.iter())
             .filter(|lies| kind(lies))
             .filter_map(|lies| {
@@ -143,6 +179,7 @@ pub(super) fn reached(
                 } else {
                     off
                 };
+                let ([reach, keep], _) = lies.kind.reaches();
                 let most = if on == Some(lies.entity) { keep } else { reach };
                 (off <= most * real).then_some(OnHandhold {
                     entity: lies.entity,
@@ -152,21 +189,18 @@ pub(super) fn reached(
             })
             .min_by(|a, b| a.off.total_cmp(&b.off))
     };
-    of(Lies::is_corner, CORNER)
-        .or_else(|| of(|lies| !lies.is_corner() && !lies.is_flat(), EDGE))
-        .or_else(|| of(Lies::is_flat, FLAT))
+    of(Lies::is_corner)
+        .or_else(|| of(|lies| !lies.is_corner() && !lies.kind.is_whole()))
+        .or_else(|| of(|lies| lies.kind.is_whole()))
 }
 
-/// The edge, or what is flat, that a grip closed by a hand at `at`, which is on nothing, takes: the nearest.
+/// The edge, or thing of its own, that a grip closed by a hand at `at`, which is on nothing, takes: the nearest.
 pub(super) fn by_grip(at: Vec3, all: &[Lies], real: f32) -> Option<OnHandhold> {
-    (all.iter().filter(|lies| !lies.is_corner()))
+    (all.iter())
         .filter_map(|lies| {
             let place = lies.nearest(at);
-            let most = if lies.is_flat() {
-                FLAT_BY_GRIP
-            } else {
-                EDGE_BY_GRIP
-            };
+            let (_, most) = lies.kind.reaches();
+            let most = most?;
             let off = place.distance(at);
             (off <= most * real).then_some(OnHandhold {
                 entity: lies.entity,

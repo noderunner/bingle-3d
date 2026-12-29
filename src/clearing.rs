@@ -346,7 +346,7 @@ fn go_on(
             .collect();
         let globe = (zoom.as_ref())
             .and_then(|z| z.globe())
-            .is_some_and(|(globe, _)| globe.cell == clearing.cell);
+            .is_some_and(|globe| globe.hung.cell == clearing.cell);
         let mouths = mouths(&there, &clearing.area, globe);
         if !mouths.is_empty() {
             cues.write(Cue::Rise);

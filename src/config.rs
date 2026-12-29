@@ -143,6 +143,11 @@ pub struct Config {
     /// (`table_size.rs`); 1 when there is none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub vr_table_size: Option<f32>,
+    /// Where a headset player has put a globe that hangs over the board, and how large (`globe/in_hand.rs`): from the
+    /// middle of the board's top (to the right, up, towards the player's side, in metres), and against its own size;
+    /// where the game's look has it when there is none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vr_globe: Option<[f32; 4]>,
     /// Where a headset tells what an action button does: `near` (over the buttons), `across` (the board) or `off`
     /// (`slab_tooltip.rs`); `near` when there is none.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -429,6 +434,15 @@ impl Store {
             return Ok(());
         }
         self.config.vr_table_size = Some(size);
+        self.save_config()
+    }
+
+    /// Remembers where a headset player has put a globe over the board, and how large; none where the look has it.
+    pub fn remember_globe(&mut self, place: Option<[f32; 4]>) -> io::Result<()> {
+        if self.config.vr_globe == place {
+            return Ok(());
+        }
+        self.config.vr_globe = place;
         self.save_config()
     }
 
@@ -1004,6 +1018,19 @@ mod tests {
         assert!(text.contains("vr_table_size = 1.5"), "{text}");
         let again = Store::load(Some(tmp.0.clone())).config;
         assert_eq!(again.vr_table_size, Some(1.5));
+    }
+
+    #[test]
+    fn where_a_globe_is_put_is_kept_until_it_is_sent_back() {
+        let tmp = TempDir::new("globe");
+        let mut store = Store::load(Some(tmp.0.clone()));
+        assert_eq!(store.config.vr_globe, None);
+        let place = [-0.25, 0.3, 0.1, 1.5];
+        store.remember_globe(Some(place)).unwrap();
+        let again = |tmp: &TempDir| Store::load(Some(tmp.0.clone())).config;
+        assert_eq!(again(&tmp).vr_globe, Some(place));
+        store.remember_globe(None).unwrap();
+        assert_eq!(again(&tmp).vr_globe, None);
     }
 
     #[test]

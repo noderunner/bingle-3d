@@ -531,6 +531,8 @@ pub struct Rising {
     pub small: f32,
     /// How the map is seen while it plays (`Rising::on`).
     pub view: View,
+    /// How far from where its foot lies on the board it is seen, where that is a globe's flat place (`globe.rs`).
+    off: Vec3,
     /// How many of its sounds have been played (`Rising::sounds`).
     told: usize,
     /// One laid out behind the loading screen, for its shaders (`loading.rs`): it stays at its beginning, and
@@ -570,6 +572,7 @@ impl Rising {
             cut: None,
             small: 1.0,
             view: View::WHOLE,
+            off: Vec3::ZERO,
             told: 0,
             rehearsed: false,
         }
@@ -594,6 +597,7 @@ impl Rising {
             tall: self.tall * by,
             eyes: self.eyes.iter().map(|e| *e * by).collect(),
             view: staged.view,
+            off: staged.off,
             ..self
         }
     }
@@ -604,10 +608,10 @@ impl Rising {
     }
 
     /// Where on the table a place of a board that is a map is while it plays: how far along it, that is; as
-    /// high as it was.
+    /// high as it was, but for one on a globe over the board.
     pub fn on_table(&self, at: Vec3) -> Vec3 {
         let to = self.view.on_table(at.xz());
-        Vec3::new(to.x, at.y, to.y)
+        Vec3::new(to.x, at.y, to.y) + self.off
     }
 
     /// With its eyes there, from its foot.

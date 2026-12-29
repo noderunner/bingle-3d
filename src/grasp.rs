@@ -1079,7 +1079,7 @@ fn grip(
         strength,
         seconds,
     };
-    let is_flat = |e: Entity| (handholds.get(e)).is_ok_and(|h| matches!(h.kind, Kind::Flat(_)));
+    let is_whole = |e: Entity| handholds.get(e).is_ok_and(|h| h.kind.is_whole());
     for (entity, id, pointer, at, mut hand) in &mut all {
         let squeezes = hand.squeezed && pointer.tracked;
         let gripped = squeezes && !hand.was_squeezed;
@@ -1120,7 +1120,7 @@ fn grip(
             // With something in the hand, that is let go of.
             hand.reaches = reaches.filter(|_| !hand.full);
             hand.takes = hand.reaches.map(|r| r.entity);
-            hand.carries = hand.takes.is_some_and(is_flat);
+            hand.carries = hand.takes.is_some_and(is_whole);
             hand.used = true;
             pulses.write(feels(id, FELT_TAKEN));
         }
@@ -1176,9 +1176,9 @@ fn grip(
             });
             pulses.write(feels(id, FELT_TAUT));
         }
-        if let Some(flat) = yanked.map(|p| p.figure).filter(|e| is_flat(*e)) {
+        if let Some(whole) = yanked.map(|p| p.figure).filter(|e| is_whole(*e)) {
             // It is had as by a grip closed on it, and comes to the hand.
-            (hand.takes, hand.used, hand.carries) = (Some(flat), true, true);
+            (hand.takes, hand.used, hand.carries) = (Some(whole), true, true);
             (hand.far, hand.closing) = (None, Some(f32::MAX));
             pulses.write(feels(id, FELT_YANK));
             continue;
@@ -1527,7 +1527,7 @@ fn feel(
             || board.zoom.as_ref().is_none_or(|z| z.is_seen(f.foot))
     };
     let globe = board.zoom.as_ref().and_then(|z| z.globe());
-    let is_globe = |cell: &str| globe.is_some_and(|(g, _)| g.cell == cell);
+    let is_globe = |cell: &str| globe.is_some_and(|g| g.hung.cell == cell);
     let near: Vec<Figure> = (figures.iter())
         .filter(|(_, figure)| figure.lifts.is_some() == hands.out)
         .filter_map(|(entity, figure)| {
@@ -1696,7 +1696,7 @@ fn feel(
                 hold.affine()
                     .transform_point3(lies.transform_point3(held.foot) * grown)
             };
-            let over_globe = |foot: Vec3| Some((globe?.0, globe?.0.over(foot)?));
+            let over_globe = |foot: Vec3| Some((globe?, globe?.over(foot)?));
             let height = |foot: Vec3| match over_globe(foot) {
                 Some((_, high)) => high,
                 None => ground.map_or(0.0, |g| foot.y - g),
@@ -1714,7 +1714,7 @@ fn feel(
             // Nor into a globe over the board, which it is held over when it is near that.
             let over = over_globe(foot(holds, size));
             if let Some((globe, high)) = over {
-                let out = (foot(holds, size) - globe.middle).normalize_or(Vec3::Y);
+                let out = (foot(holds, size) - globe.now.middle).normalize_or(Vec3::Y);
                 holds.at += out * (CLEAR - high).max(0.0);
             }
             held.grown = size;
