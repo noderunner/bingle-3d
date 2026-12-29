@@ -969,7 +969,7 @@ fn draw_picks(
     area.commands_mut().entity(block).with_children(|block| {
         if let Some(tab) = picks.catalog.tabs.iter().find(|t| t.id == picks.tab) {
             let mut groups: Vec<(&str, Vec<&SetupItem>)> = Vec::new();
-            for item in &tab.items {
+            for item in tab.items.iter().filter(|i| picks.offers(i)) {
                 match groups.iter_mut().find(|(g, _)| *g == item.group) {
                     Some((_, items)) => items.push(item),
                     None => groups.push((&item.group, vec![item])),
