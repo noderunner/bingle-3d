@@ -551,8 +551,9 @@ albedo = "textures/no-such-jade.png"
         let mut app = reader();
         let server = app.world().resource::<AssetServer>().clone();
         let parts = parts(&server, PAWN);
-        until(&mut app, "read", |_| {
-            parts.iter().all(|part| server.is_loaded(part.id()))
+        // The first reading brings every part, and the others go on all the same.
+        until(&mut app, "read once for every part", |app| {
+            times(app, PAWN) >= parts.len()
         });
         assert_eq!(times(&app, PAWN), parts.len());
     }
