@@ -5139,7 +5139,7 @@ fn raise_areas(
     };
     let canvas = Canvas::of(areas);
     let mut sheets = vec![(None, areas.picture.clone(), areas::whole(&canvas))];
-    for layer in &areas.layers {
+    for layer in areas.layers.iter().filter(|l| !l.between) {
         let on = areas::patches(&canvas, layer);
         sheets.push((Some(layer.label.clone()), layer.material.clone(), on));
     }
@@ -5712,7 +5712,13 @@ fn build_board(
                     continue;
                 };
                 let material = tools.material(&spec.clone());
-                let lift = PICTURE_LIFT + LAYER_LIFT * (i + 1) as f32;
+                // One between the areas lies over what is seen there, which covers the others.
+                let over = if layer.between {
+                    areas.layers.len() + 1
+                } else {
+                    0
+                };
+                let lift = PICTURE_LIFT + LAYER_LIFT * (over + i + 1) as f32;
                 let (on, high) = (areas::patches(&canvas, layer), BOARD_HEIGHT - sunk + lift);
                 let mut sheet = commands.spawn((
                     Name::new(format!("Layer {}", layer.label)),
@@ -15746,6 +15752,82 @@ wood = "contrast"
         /// view's badge ices it over whole, creeping in from the rim once the board is built,
         /// and its going takes it back out to the rim. An area the look leaves out has ice only
         /// while the view marks it.
+        #[test]
+        fn webs_are_spun_in_an_area_by_the_views_badge_and_hang_there_on_a_board_just_built() {
+            use crate::webs::{SPINS, Spun, WebsMaterial};
+            let mut map = app();
+            crate::webs::draw_in_test(&mut map);
+            let hung = areas::MADE_UP.replace(
+                "[board.areas.at.hook]",
+                "[board.areas.webs]\nbadge = \"spun\"\n\n[board.areas.at.hook]",
+            );
+            let look = Appearance::parse(&hung).unwrap();
+            assert!(look.problems().is_empty(), "{:?}", look.problems());
+            map.insert_resource(Appearances(vec![look]));
+            let mark = |app: &mut App, spots: &[&str]| {
+                let badges: serde_json::Map<String, serde_json::Value> = (spots.iter())
+                    .map(|s| (s.to_string(), serde_json::json!(["spun"])))
+                    .collect();
+                let mut status = app.world_mut().resource_mut::<WatchStatus>();
+                let table = status.table.as_mut().unwrap();
+                table.state.state.ext = serde_json::json!({"view": {"badges": badges}});
+            };
+            map.world_mut().resource_mut::<WatchStatus>().table =
+                Some(map_table(&["hook", "isles"], &[]));
+            mark(&mut map, &["isles"]);
+            map.update();
+            map.update();
+            let webs = |app: &mut App| {
+                let mut q = app
+                    .world_mut()
+                    .query::<(&Name, &Spun, &MeshMaterial3d<WebsMaterial>, &Pickable)>();
+                let materials = app.world().resource::<Assets<WebsMaterial>>();
+                let mut out: Vec<(String, f32, f32)> = q
+                    .iter(app.world())
+                    .map(|(name, s, m, pick)| {
+                        assert_eq!(*pick, Pickable::IGNORE);
+                        let told = &materials.get(&m.0).unwrap().extension;
+                        assert!(told.size.w >= 1.0, "a hub to hang by");
+                        let spot = name.as_str().trim_start_matches("Webs ").to_string();
+                        (spot, s.to, told.size.z)
+                    })
+                    .collect();
+                out.sort_by(|a, b| a.0.cmp(&b.0));
+                out
+            };
+            let s = |spot: &str, to: f32, now: f32| (spot.to_string(), to, now);
+            let hurry = |app: &mut App| {
+                let mut q = app.world_mut().query::<&mut Spun>();
+                for mut spun in q.iter_mut(app.world_mut()) {
+                    spun.hurry(SPINS);
+                }
+                app.update();
+            };
+            // The isles' two polygons, spun already.
+            assert_eq!(webs(&mut map), [s("isles", 1.0, 1.0), s("isles", 1.0, 1.0)]);
+            // The hook's are spun as the badge comes to it.
+            mark(&mut map, &["isles", "hook"]);
+            map.update();
+            let now = webs(&mut map);
+            assert_eq!(now.len(), 3);
+            assert_eq!((now[0].0.as_str(), now[0].1), ("hook", 1.0));
+            assert!(now[0].2 < 0.5, "they have only begun: {now:?}");
+            hurry(&mut map);
+            assert_eq!(webs(&mut map)[0], s("hook", 1.0, 1.0));
+            // Taken back, they go, and then their sheets.
+            mark(&mut map, &["hook"]);
+            map.update();
+            assert_eq!(webs(&mut map)[1].1, 0.0);
+            hurry(&mut map);
+            map.update();
+            map.update();
+            assert_eq!(webs(&mut map), [s("hook", 1.0, 1.0)]);
+            // Another watch takes them all away.
+            map.world_mut().resource_mut::<WatchStatus>().table = None;
+            map.update();
+            assert!(webs(&mut map).is_empty());
+        }
+
         #[test]
         fn an_area_ices_over_by_the_views_badge_and_is_frost_along_its_rim_until_then() {
             use crate::ice::{CREEP, IceMaterial, Sheet};

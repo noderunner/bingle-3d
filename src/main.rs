@@ -210,8 +210,10 @@ mod vr_panels;
 mod vr_trades;
 mod warm;
 mod waves;
+mod webs;
 mod wheel_slate;
 mod wheels;
+mod wind;
 mod window_rests;
 mod wood_choice;
 mod words_card;
@@ -573,8 +575,8 @@ fn main() -> AppExit {
                     limbs::LimbsPlugin,
                     pools::PoolsPlugin,
                     ice::IcePlugin,
-                    (pit::PitPlugin, landmarks::LandmarksPlugin),
-                    space::SpacePlugin,
+                    (pit::PitPlugin, landmarks::LandmarksPlugin, webs::WebsPlugin),
+                    (space::SpacePlugin, wind::WindPlugin),
                     wormholes::WormholesPlugin,
                 ),
                 rig::RigPlugin,

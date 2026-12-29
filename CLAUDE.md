@@ -904,10 +904,12 @@ A game's own rules and its players' words keep their terms.
   its marks, each a material of the look's, see-through where its picture is, never picked,
   shown or hidden by label from *Game Options*, `board::LayerOf`), and areas that ice over
   (`[board.areas.ice]`, format 54, `ice.rs`: the view's badge that ices an area over, and the
-  areas frosted along their rims until it does), and areas that stand
+  areas frosted along their rims until it does), and areas hung with spiders' webs
+  (`[board.areas.webs]`, format 107, `webs.rs`: the view's badge for one that is), and areas that stand
   higher than the picture (`[board.areas.relief]`, format 86, `relief.rs`: by how much, and what their
   sides are made of), with a material seen between them in place of the picture where all of them do
-  (`[board.areas] under`, format 88), and wormholes between those that touch though they lie apart
+  (`[board.areas] under`, format 88) and layers that lie on that, `between` the areas and not on them
+  (format 107: a map's words beside its areas), and wormholes between those that touch though they lie apart
   (`[board.areas.links]`, format 88, `wormholes.rs`), and the same areas laid otherwise for a player who
   asks (`[board.other]`, format 89, `other_layout.rs`), and what stands on it that is no piece
   (`[board.areas.landmarks]`, format 91, `landmarks.rs`), and an area of it as a globe over it
@@ -1162,7 +1164,7 @@ A game's own rules and its players' words keep their terms.
   when it changes.
   `src/look.rs`: generic defaults for how things look (a seat's paint in the standard look, the woods, the stone),
   and `MaterialSpec`, a material as data (its `wood` may be `board`, the board's, or `contrast`,
-  one that stands out against it: an inlay; `metallic` makes it a metal; `shading` draws it toon, unlit, as a flame, as an engine at work, or as a rift, `toon.rs`, `flame.rs`, `engine.rs` and `rift.rs`; `waves` has its water swell, shine and break on its shores, `waves.rs`; `space` makes it a window on outer space, `space.rs`); a wooden mesh needs texture coordinates in metres
+  one that stands out against it: an inlay; `metallic` makes it a metal; `shading` draws it toon, unlit, as a flame, as an engine at work, or as a rift, `toon.rs`, `flame.rs`, `engine.rs` and `rift.rs`; `waves` has its water swell, shine and break on its shores, `waves.rs`; `space` makes it a window on outer space, `space.rs`; `wind` has a light wind blow over it now and then, `wind.rs`); a wooden mesh needs texture coordinates in metres
   (`world_uvs`). Do not read `shape`, `style` or other fields ADR 0124 moves to `web.yaml`: they
   are leaving the API. Each seat's `connect` goals are found along their regions' outer sides
   (`goal_strips`): the rim there is stained, and the cells shaded, in its color; a goal every
@@ -1550,6 +1552,13 @@ A game's own rules and its players' words keep their terms.
   headset. No light and no shadow falls on it. It is for a picture board's `under`: a sheet over the
   picture and its layers (`Under the areas`, never picked), so every area of such a board must have a
   height. The picture stays under it, for what is cut out of that (the blocks, a breach).
+- `src/wind.rs`: a light wind over a surface (a material's `wind`, format 107): a `StandardMaterial` lit as any
+  other, extended by a shader of our own (`src/wind/wind.wesl`). Gusts go over it now and then, each in a lane
+  of its own along lines that all bend alike: a soft haze with threads streaming in it and dust between them,
+  thin at its head and its tail. It is for a picture board's `under`, and its lengths are the board's own, so
+  the wind is as large whatever the picture's size and goes with the map as that is zoomed. The ground must
+  still be read through it, and nothing in it flashes. **A layer said to lie `between` the areas is laid over
+  the `under`**, which covers every other layer there, and is not printed on the areas (`board::raise_areas`).
 - `src/landmarks.rs`: what stands on a picture board and is nobody's piece (`[board.areas.landmarks.<name>]`,
   format 91): a building, by its model, the material of each of its parts, and where in which area. The game
   knows nothing of it and it is never picked. To the map's zoom it is a figure (`Landmark` is among what
@@ -1612,6 +1621,14 @@ A game's own rules and its players' words keep their terms.
   and is sorted a metre back among see-through things (`SORTED_BACK`), so the picture's layers
   (its names, its marks) are always over it; it leaves the picture's ink between areas clear, and
   is never picked. `field`, `reach` and `Sheet` have no Bevy systems in them.
+- `src/webs.rs`: a picture board's areas hung with spiders' webs (`[board.areas.webs]`, format 107): over a part
+  of each area the view marks with the look's badge, up to four wheels of silk (`MOST`) with threads from one
+  to the next, spun over three seconds as the badge comes (`SPINS`; on a board just built they hang there) and
+  gone in less than one. `hubs` says where the wheels are and how large: far from one another, by the area's
+  edges and away from where its pieces stand, so that it goes on being read, and always the same for an area.
+  `src/webs/webs.wesl` draws them on one sheet over the area's top (its `crown`, where it stands high), under
+  the names and marks as ice is, and round the ball where the area hangs as a globe (`cap`). A thread is never
+  thinner than a pixel, only fainter. `hubs`, `spun` and `cap` have no Bevy systems in them.
 - `src/relief.rs`: a picture board's areas at heights of their own (`[board.areas.relief]`, format 86):
   each is a block standing on the picture (`board::raise_areas`), its top (`skin`) dressed in what the
   picture and each layer over it have there (`dressed`), a lip round it for the picture's line to run

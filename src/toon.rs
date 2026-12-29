@@ -17,7 +17,8 @@
 //! "flame"`, `flame.rs`) is registered by the same `Toons::add`, has a twin of its own kind
 //! (a `FlameMaterial`), and is pointed at by the same system; and so is one whose water moves
 //! near its shore (`waves`, `waves.rs`: a `WavesMaterial`), one that is a window on outer
-//! space (`space`, `space.rs`: a `SpaceMaterial`), one that is an engine at work (`shading =
+//! space (`space`, `space.rs`: a `SpaceMaterial`), one a light wind blows over (`wind`, `wind.rs`:
+//! a `WindMaterial`), one that is an engine at work (`shading =
 //! "engine"`, `engine.rs`: an `EngineMaterial`), one that is a hole torn in the air (`shading =
 //! "rift"`, `rift.rs`: a `RiftMaterial`), one that moves in the wind (an environment's `sway`,
 //! `leaves.rs`: a `LeavesMaterial`), and one that is a part of a pool (its `waters`, `pond.rs`: a
@@ -46,6 +47,7 @@ use crate::pond::{Pond, PondMaterial};
 use crate::rift::RiftMaterial;
 use crate::space::{Space, SpaceMaterial};
 use crate::waves::{Waves, WavesMaterial};
+use crate::wind::{Wind, WindMaterial};
 
 /// Where the shader is loaded from: compiled in, as every file the scene uses is.
 const SHADER: &str = "shaders/toon.wesl";
@@ -138,6 +140,7 @@ impl Plugin for ToonSystems {
             .init_asset::<RiftMaterial>()
             .init_asset::<WavesMaterial>()
             .init_asset::<SpaceMaterial>()
+            .init_asset::<WindMaterial>()
             .init_asset::<LeavesMaterial>()
             .init_asset::<PondMaterial>()
             .add_systems(PostUpdate, make_toons.after(AssetEventSystems));
@@ -157,7 +160,8 @@ struct Twin {
 }
 
 /// How a registered material is drawn: toon, in its bands, as a flame, as an engine, as a rift, with water
-/// that moves where its field says, as a window on outer space, in the wind, or as a part of a pool.
+/// that moves where its field says, as a window on outer space, with a wind over it, in the wind, or as a part of
+/// a pool.
 #[derive(Debug, Clone, PartialEq)]
 enum Kind {
     Toon(Toon),
@@ -167,6 +171,7 @@ enum Kind {
     Rift,
     Waves(Handle<Image>),
     Space(Box<Space>),
+    Wind(Wind),
     Leaves(Leaves),
     Pond(Box<Pond>),
 }
@@ -218,7 +223,7 @@ impl Toons {
     }
 
     /// Registers a material made from a look to be drawn toon, as a flame, with water that
-    /// moves, or as outer space, if the look says so.
+    /// moves, as outer space, or with a wind over it, if the look says so.
     fn register(
         &mut self,
         handle: &Handle<StandardMaterial>,
@@ -230,10 +235,11 @@ impl Toons {
             None if spec.burns() => Kind::Flame(false),
             None if spec.runs() => Kind::Engine,
             None if spec.torn() => Kind::Rift,
-            None => match (&spec.space, &spec.waves) {
-                (Some(space), _) => Kind::Space(Box::new(Space::of(space))),
-                (None, Some(file)) => Kind::Waves(crate::textures::load(server, file)),
-                (None, None) => return,
+            None => match (&spec.space, &spec.waves, &spec.wind) {
+                (Some(space), ..) => Kind::Space(Box::new(Space::of(space))),
+                (None, Some(file), _) => Kind::Waves(crate::textures::load(server, file)),
+                (None, None, Some(wind)) => Kind::Wind(Wind::of(wind)),
+                (None, None, None) => return,
             },
         };
         self.of.insert(handle.id(), Twin { kind, made: None });
@@ -283,6 +289,12 @@ impl Toons {
         self.of.get(&of)?.made.clone()?.try_typed().ok()
     }
 
+    /// The twin with a wind over it a material is drawn in, once it has been made.
+    #[cfg(test)]
+    pub fn wind(&self, of: AssetId<StandardMaterial>) -> Option<Handle<WindMaterial>> {
+        self.of.get(&of)?.made.clone()?.try_typed().ok()
+    }
+
     /// The twin in the wind a material is drawn in, once it has been made.
     #[cfg(test)]
     pub fn leaves(&self, of: AssetId<StandardMaterial>) -> Option<Handle<LeavesMaterial>> {
@@ -316,10 +328,11 @@ type Lights<'w> = (
     ResMut<'w, Assets<RiftMaterial>>,
 );
 
-/// The materials of what stands or lies about: water, outer space, leaves, a pool.
+/// The materials of what stands or lies about: water, outer space, windswept ground, leaves, a pool.
 type Places<'w> = (
     ResMut<'w, Assets<WavesMaterial>>,
     ResMut<'w, Assets<SpaceMaterial>>,
+    ResMut<'w, Assets<WindMaterial>>,
     ResMut<'w, Assets<LeavesMaterial>>,
     ResMut<'w, Assets<PondMaterial>>,
 );
@@ -332,7 +345,7 @@ fn make_toons(
     materials: Res<Assets<StandardMaterial>>,
     mut twins: ResMut<Assets<ToonMaterial>>,
     (mut flames, mut engines, mut rifts): Lights,
-    (mut waters, mut spaces, mut swaying, mut pools): Places,
+    (mut waters, mut spaces, mut winds, mut swaying, mut pools): Places,
 ) {
     let mut changed: Vec<AssetId<StandardMaterial>> = Vec::new();
     for event in events.read() {
@@ -453,6 +466,23 @@ fn make_toons(
                     }
                     None => {
                         twin.made = Some(spaces.add(window).untyped());
+                        toons.set_changed();
+                    }
+                }
+            }
+            (Kind::Wind(wind), made) => {
+                let blown = WindMaterial {
+                    base: base.clone(),
+                    extension: wind,
+                };
+                match made {
+                    Some(handle) => {
+                        if let Some(mut m) = winds.get_mut(handle.id().typed::<WindMaterial>()) {
+                            *m = blown;
+                        }
+                    }
+                    None => {
+                        twin.made = Some(winds.add(blown).untyped());
                         toons.set_changed();
                     }
                 }
@@ -776,6 +806,30 @@ mod tests {
         let twin = toons.space(sky.id()).expect("a twin with the sky in it");
         let windows = app.world().resource::<Assets<SpaceMaterial>>();
         assert_eq!(windows.get(&twin).unwrap().extension, Space::of(&look));
+    }
+
+    #[test]
+    fn a_material_the_wind_blows_over_is_lit_as_it_was_with_the_wind_on_it() {
+        let mut app = app();
+        let wind = crate::wind::WindLook {
+            toward: 30.0,
+            ..default()
+        };
+        let ground = add(
+            &mut app,
+            &MaterialSpec {
+                tint: Some([0.8, 0.5, 0.6]),
+                wind: Some(wind.clone()),
+                ..default()
+            },
+        );
+        app.update();
+        let toons = app.world().resource::<Toons>();
+        let twin = toons.wind(ground.id()).expect("a twin with the wind on it");
+        let blown = app.world().resource::<Assets<WindMaterial>>();
+        let blown = blown.get(&twin).unwrap();
+        assert_eq!(blown.extension, Wind::of(&wind));
+        assert_eq!(blown.base.base_color, Color::srgb(0.8, 0.5, 0.6));
     }
 
     #[test]
