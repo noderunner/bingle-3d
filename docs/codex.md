@@ -28,7 +28,7 @@ moves is in the position, and the codex says where (*Sections*, *Facts*).
 A look without `codex`, or a server that does not have the file, leaves the card with the seat's
 details alone (`ext.view.seats.<n>.details`, Bingle's ADR 0172), as it was before there were codices.
 
-It is read as anything from a server is: at most 512 KiB and 4000 entries, a folio cut at 24
+It is read as anything from a server is: at most 1 MiB and 4000 entries, a folio cut at 24
 sections and whatever else one page lists at 200, every text one paragraph, cleaned of control
 characters and cut at 2000 characters. A key the client does not know is passed over and a section it
 cannot show is left out, so a codex may say more than an older client reads.
