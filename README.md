@@ -131,7 +131,7 @@ setting down and playing each make a sound, in every game, and a crowd cheers wh
 you win and groans when you lose (none with `--no-audio-devices`); so do a piece taken off the
 board, each of a battle's dice as it lands, and a piece rising out of a portal, softly, and a
 game's look may give any of them a sound of its own, and one to a piece that goes from place to place, whoever
-moves it. A choice that is not a cell, such as
+moves it, and to one that is captured and kept. A choice that is not a cell, such as
 swapping sides in Hex, is a button on the panel. The client only offers what the server lists as legal, and sends
 the move by its notation. *Watch* on a game of your own in the list (one you left) takes your seat
 again.

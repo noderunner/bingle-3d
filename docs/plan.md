@@ -5389,3 +5389,21 @@ Proposed 2026-12-20, for the maintainer to settle (issue #132, and a build after
     **It never waits for ever**: a file that cannot be read is done with, a table that never comes to rest is
     seen after twelve seconds in which nothing went on, and an error takes the picture away at once.
     **The picture is of no game**, for any is opened behind it.
+
+52. **A turn has one banner, which stays until the turn is over** (`banners.rs`, 2026-12-29; the maintainer's
+    choice). It went away once it had been read, and every move shown hid it for a moment, so that nothing
+    opened over a battle not yet known of. Where the other seats are offered reactions and bots decline them at
+    once, each of those was such a move: the banner went and unrolled again several times a second. So a move
+    just shown keeps back what would open, and leaves alone what is open; and the banner of the seat whose turn
+    it is goes when the server says that the turn is another's, or when there is another banner to show.
+    **It still makes way for the player**: asked something in another seat's turn, they have it out of the
+    way once it has been read, since it stands over what they choose from.
+    **What a player is to do is said in the fewest words**: "Select a piece to move." and "Select
+    destination.", with a mouse, a controller or a hand alike, in place of saying how each does it.
+    **The history's page is as tall as the window lets it be**, where the seats' and the chat's keep the
+    board's size: it is a list to look through, and nothing under it is waited for.
+    **A sound that says what was just done has to be heard over the place's music on a small speaker.** A
+    look's sounds for a piece that moves and for a battle that begins were there and were played, and nobody
+    heard them: they peaked at -13 and -17 dBFS, nearly all of it under 200 Hz, with music at -20 all the
+    while. So such a sound is made to peak near -5 with most of it between 300 Hz and 3 kHz; and a piece that
+    moves is heard as it sets out, all the way over, not as it lands.

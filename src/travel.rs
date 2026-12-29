@@ -6,8 +6,8 @@
 //! What a selection carried is what its `move` event says (`Played`: the kind of piece, whose,
 //! from and to); nothing is worked out by comparing positions. The board (`board::carry_moved`)
 //! finds the model the piece joined where it went, and lays a copy of it where it stood, which
-//! this carries there (`Traveller`); a model new there waits unseen until the copy lands, which is heard
-//! where the game's look has a sound for it (`sounds::Cue::Move`). While
+//! this carries there (`Traveller`); a model new there waits unseen until the copy lands. It is heard as it
+//! sets out, where the game's look has a sound for it (`sounds::Cue::Move`), and all the way over. While
 //! one is carried, the next move waits for it (`net::Paced::hold`). Never while an earlier
 //! position is shown.
 //!
@@ -86,7 +86,7 @@ impl Traveller {
                 delay: 0.0,
                 over: OVER * scale,
                 across: ACROSS,
-                lands: Some(Cue::Move),
+                lands: None,
             },
             secs: 0.0,
             arrives,
@@ -112,7 +112,11 @@ fn fly(
 ) {
     let mut longest: f32 = 0.0;
     for (entity, mut traveller, mut at) in &mut travellers {
+        let set_out = traveller.secs > traveller.route.delay;
         traveller.secs += time.delta_secs();
+        if !set_out && traveller.secs > traveller.route.delay {
+            cues.write(Cue::Move);
+        }
         let secs = traveller.secs - traveller.route.delay;
         match hand::travel_by(traveller.from, traveller.to, secs, &traveller.route) {
             Some(now) => {
@@ -210,6 +214,8 @@ mod tests {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins).add_plugins(TravelPlugin);
         app.init_resource::<Paced>();
+        let mut read = app.world().resource::<Messages<Cue>>().get_cursor();
+        let mut heard = |app: &App| read.read(app.world().resource::<Messages<Cue>>()).count();
         let arrives = app.world_mut().spawn(Visibility::Hidden).id();
         let from = Transform::from_xyz(0.0, 0.0, 0.0);
         let to = Transform::from_xyz(0.5, 0.0, 0.0);
@@ -219,9 +225,12 @@ mod tests {
             .id();
         app.update();
         let mut longest = 0.0;
-        for _ in 0..200 {
+        let mut sounded = heard(&app);
+        for n in 0..200 {
             std::thread::sleep(std::time::Duration::from_millis(5));
             app.update();
+            sounded += heard(&app);
+            assert!(n > 0 || sounded == 1, "heard as it sets out");
             let Some(t) = app.world().get::<Transform>(flying) else {
                 break;
             };
@@ -234,6 +243,7 @@ mod tests {
         }
         assert!(app.world().get_entity(flying).is_err(), "gone once landed");
         assert!(longest > OVER * 0.5, "lifted over the board: {longest}");
+        assert_eq!(sounded, 1, "and once");
         assert_eq!(
             app.world().get::<Visibility>(arrives),
             Some(&Visibility::Inherited)
