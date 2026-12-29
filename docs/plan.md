@@ -1046,11 +1046,14 @@ nothing of (decision 9). First draft, for the maintainer's eye.
   where *As the game suggests* leaves it to the game's look again) chooses; `environment` in
   `config.toml` keeps the choice, `--environment` chooses for a run, and `--view` puts the camera
   somewhere for a picture.
-- **The garden**: a low walnut table on four and a half tatami mats, on a platform of hinoki over
-  raked gravel; rocks on islands of moss with the furrows going round them; a maple in autumn
-  between the table and a low sun, so its shade falls across the board; a stone lantern; a pond
-  with lily pads and carp, and a stone basin fed by a bamboo spout; bamboo, clipped shrubs, a
-  bamboo fence, and trees and hills beyond it. Late on a misty afternoon.
+- **The garden** (made anew 2026-12-28): a low walnut table on four and a half tatami mats, on a
+  platform of hinoki in a yard 13 m across, on a terrace high among the clouds. Nearly half of the
+  yard is a pond that goes in under the platform: river stones all round it, lilies, lotus, iris and
+  horsetails in it, sixteen carp, and what stands behind it given back in its surface. Nearly a third
+  is a rock garden, raked gravel and rocks and nothing that grows. What is left is a bank of moss,
+  planted close: a maple in autumn between the table and a low sun, so its shade falls across the
+  board, a pine clipped into clouds, bamboo, clipped shrubs, azaleas, camellias, ferns and sedge; a
+  stone lantern; and a stone basin fed by a bamboo spout. A bamboo fence, and beyond it only sky.
 - A cushion lies on the floor for each seat of the game (two when there is none), the first on
   the player's side and the others evenly round the table.
 - Games of stones keep them in bowls (`bowls.rs`): an appearance file's `[bowls]` puts a turned
@@ -1059,9 +1062,19 @@ nothing of (decision 9). First draft, for the maintainer's eye.
 - How it is made (`assets-src/README.md`). The garden is modelled by a script (`garden.py`) and
   exported as one glTF file with no materials; a part's material is a name, which the
   environment's file gives a look, read by the client and by Cycles alike. Everything is made in
-  code but the rocks (a scanned CC0 set, made lighter): the maple is a branching trunk with
-  sprays of leaves on cards, the gravel's furrows are in its texture and the mesh's mapping bends
-  them round the islands, and what stands beyond the fence is two rings of pictures.
+  code but the rocks (a scanned CC0 set, made lighter). The trunks and limbs of the trees and the
+  stones round the pond are shapes in Sculta (`assets-src/sculta/`); the leaves are cards, each with a
+  spray of leaves modelled one by one and rendered from above (`leaves.py`), lit as the round of their
+  crown is and darker the deeper in it they lie; the gravel's furrows are in its texture and the
+  mesh's mapping bends them round the rocks.
+- **It moves.** Leaves tremble and boughs swing in a light air (`leaves.rs`, a place's `sway`). The
+  water is a shader (`pond.rs`, a place's `[[waters]]`): ripples, rings where the thread falls and
+  where a carp turns, the web of light on the bed, the stones dark where they are wet, less seen the
+  deeper it is; it gives back a picture of what stands round it, made with the garden's light, and the
+  sky as it is. The clouds have a body (`clouds.rs`, `[sky.clouds]`): marched by a compute shader into
+  a cubemap a little at a time, once for both eyes of a headset.
+- **A headset's sky was white** (found and fixed 2026-12-28): Bevy leaves a skybox to be toned with the
+  whole picture, which a camera with no high dynamic range target never is. `backdrop.rs` draws it toned.
 - Its light is made from the garden itself: Cycles renders all round from just above the table,
   under the same sun and sky as the client's, and that panorama is filtered into the cubemaps as
   the room's photograph is. So the board is lit by the maple's red and the moss's green as well
@@ -1071,15 +1084,15 @@ nothing of (decision 9). First draft, for the maintainer's eye.
 - Daylight needed an exposure of its own (EV 11.8, against a room's 9.7), four shadow cascades
   reaching 30 m where the room has two reaching 4 m, and a smaller aperture, so the garden is
   seen and not only the board. The camera goes back 2.2 m at most there, under the maple's
-  boughs.
-- Cost, on the maintainer's GPU: about 117,000 triangles in 77 meshes, 8 MB of textures, and the
-  same GPU load as the plain table within what could be measured (the post-processing is most of
-  both). The client grew by 17 MB.
-- Not built: anything that moves but the water's ripples (leaves
-  falling, the carp, a deer-scarer); a tea house to close the south side, where there is only
-  the fence and a gap for a gate; settings for the hardware (the shadows' distance), which wait
-  for more environments to measure (the effects are in *Settings, Graphics* now: decision 16);
-  a light in the lantern after dark.
+  boughs. (Since the yard is smaller, 2026-12-28, they reach 18 m.)
+- Cost: about 272,000 triangles in 165 meshes, where the garden before had 117,000 in 77. Measured
+  2026-12-28 on a laptop's RTX 5080 in a window of 2560 × 1440 with MSAA and no bloom, which is the
+  nearest a window comes to a headset's eye: 4.1 ms of the GPU's time a frame looking over the pond,
+  6.4 up at the trees (3.4 before) and 7.5 into the maple. The clouds are 0.4 to 0.5 ms of it, once for both eyes,
+  and the shadows about 1. **Not measured in a headset**, whose two eyes have more pixels than that.
+- Not built: leaves falling through the air, a deer-scarer; settings for the hardware (how far
+  shadows reach), which wait for more environments to measure (the effects are in *Settings,
+  Graphics* now: decision 16); a light in the lantern after dark.
 - **The sanctum** (2026-12-12), for games of horror, war and mystery: a vaulted stone room at
   night, a round table on a dais under a ring of candles hung from the vault, whose spot of light
   the board lies in, as bright as on the plain table; stools for the seats, old flagstones, two

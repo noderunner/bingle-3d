@@ -1440,7 +1440,19 @@ A game's own rules and its players' words keep their terms.
   (`@if(BINDLESS)`), for a graphics card that cannot.
   **Every material drawn by a shader of ours goes through that registry** (`Kind`): a look's
   material that burns has a `flame::FlameMaterial` for its twin instead, and one whose water
-  moves a `waves::WavesMaterial`.
+  moves a `waves::WavesMaterial`. The shaders' files are all kept in one folder by their names
+  (`shaders/<name>.wesl`), so no two may be called alike: the later one takes the other's place, and
+  nothing says so but a test (`assets.rs`).
+- `src/leaves.rs`: a place's leaves and wood in the wind (`sway` in its file), moved in the vertex shader alike
+  for the picture, its depths and its shadow. Its mesh says how each point moves (`assets-src/blender/foliage.py`).
+  Fewer than half of the sprays cast a shadow (`CASTS`): the rest cannot be told from it, and cost a millisecond.
+- `src/pond.rs`: a place's still water (`[[waters]]`, `[reflection]`): the surface, the stones and the bed under it,
+  the carp and a falling thread are four parts of one shader (`Part`), told apart by shader defs. **It is told how
+  high the water stands and does not read it from the mesh**: a test compares the two.
+- `src/clouds.rs`: a sky of clouds that have a body (`[sky.clouds]`), made by a compute shader into a cubemap a few
+  texels of each square a frame, before any camera draws, and once however many eyes there are.
+- `src/backdrop.rs`: a camera's `Skybox` drawn toned, for a camera with no high dynamic range target (a headset's
+  eyes, or bloom off). **Look at a sky with bloom off too**: Bevy's own is cut off at white there.
 - `src/flame.rs`: a material that burns (`shading = "flame"`, format 23), by a shader of our
   own (`src/flame/flame.wesl`): a flame's mesh in the look's two paints, its `tint` the dark
   body and its `glow` the light licking up it and along its outline, cut into flat paints as

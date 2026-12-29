@@ -1,5 +1,6 @@
-# A place to play in: a Japanese garden. The table stands on a platform of tatami among raked
-# gravel, rocks on moss, a pond and a maple in autumn, late on a misty afternoon.
+# A place to play in: a Japanese garden on a terrace among the clouds. The table stands on a platform of
+# tatami, half of it out over a pond; a rock garden of raked gravel lies to one side, and a maple in autumn,
+# a pine and bamboo stand close round, late in the afternoon.
 #
 # An environment is this client's own choice, as a board's wood is: the server knows nothing of
 # it, and each player may sit somewhere else. Data only. The model is made by the asset pipeline
@@ -27,7 +28,7 @@ from = [0.67, 0.47, -0.575]
 illuminance = 27000.0
 color = [1.0, 0.86, 0.70]
 # How far shadows are drawn, in metres.
-shadows_to = 30.0
+shadows_to = 18.0
 
 # The sky and the light it gives, as cubemaps made by the pipeline from the garden itself, seen
 # from the table (`garden_light.py`): `intensity` is cd/m² for a value of 1 in them.
@@ -35,9 +36,20 @@ shadows_to = 30.0
 diffuse = "environment/garden_diffuse.ktx2"
 specular = "environment/garden_specular.ktx2"
 intensity = 6800.0
-# What is seen behind everything: the sky alone, and how bright.
-backdrop = "environment/garden_sky.ktx2"
+# How bright the sky behind everything is.
 backdrop_brightness = 6800.0
+
+# That sky: made as it is seen, its clouds adrift (`clouds.rs`). They cover this much of it, their feet and
+# heads this high, in metres, and the wind takes them this way (x, z), in metres a second. The garden stands high:
+# a sea of cloud lies round it, this far below.
+[sky.clouds]
+cover = 0.45
+base = 900.0
+top = 2300.0
+wind = [-4.0, 2.2]
+sea = 95.0
+zenith = [0.27, 0.46, 0.73]
+horizon = [0.93, 0.92, 0.91]
 
 # Mist: its color, and where it starts and ends, in metres from the eye.
 [fog]
@@ -51,7 +63,7 @@ max_radius = 2.2
 # A small aperture: the garden is to be seen, not only the board.
 f_stops = 16.0
 # Where the free camera may fly: within the fence, over the gravel, up to the bamboo's tops.
-roam = { from = [-10.2, -0.76, -10.2], to = [10.2, 8.0, 10.2] }
+roam = { from = [-6.3, -0.76, -6.3], to = [6.3, 6.0, 6.3] }
 
 # A cushion for each seat of the game, on the floor round the table: the node of the model that
 # is one, how far from the table's middle it lies, and the floor's height (the table top is 0).
@@ -69,12 +81,58 @@ within = 1.9
 
 # Parts that cast no shadow, by material.
 [shadows]
-none = ["water", "treeline", "hills", "lantern_glow", "trickle", "lily", "carp"]
+none = ["pond_water", "basin_water", "lantern_glow", "trickle", "terrace"]
 
-# Water that moves: its ripples drift this far a second, in texture coordinates.
-[drift]
-water = [0.010, 0.004]
-trickle = [0.0, -0.9]
+# What still water here gives back: a picture of what stands round the pond, its alpha how far off each
+# thing is, seen from `from` (`assets-src/blender/water.py`).
+[reflection]
+picture = "textures/garden/pond_reflection_albedo.png"
+ripples = "textures/garden/water_ripples.png"
+from = [-3.7, -0.84, -1.6]
+reaches = 20.0
+bright = 2.5
+
+# The pond: `surface` is its water, `below` what is seen through it, `fish` what swims in it.
+[[waters]]
+surface = "pond_water"
+below = ["pond_bed", "river_stone", "rock", "stone"]
+fish = "carp"
+level = -0.87
+# Where the fish swim: round and round in these, each its middle and how far it reaches (x, z).
+swim = [[-3.55, 0.2, 1.75, 4.1], [-1.2, -3.85, 2.5, 0.95]]
+# The platform over it: no sky is seen in the water under that, and little light comes there. Its least and greatest
+# x and z, and the height of its underside.
+roof = [-2.25, -2.25, 2.25, 2.25]
+roof_height = -0.51
+# How steep its ripples are, and how large one copy of them is, in metres.
+ripples = 0.044
+metres = 1.1
+# How much of each color a metre of it takes, and the color of what floats in it.
+takes = [2.0, 1.05, 1.45]
+murk = [0.130, 0.190, 0.120]
+
+# The basin's: the thread of water comes down in it at `stirred`, and rings go out from there.
+[[waters]]
+surface = "basin_water"
+falls = "trickle"
+level = -0.396
+ripples = 0.035
+metres = 0.42
+takes = [6.0, 5.0, 5.4]
+murk = [0.16, 0.21, 0.18]
+stirred = [2.885, -2.88]
+
+# What the wind moves, as its mesh says: how far a leaf's tip flutters, in metres.
+[sway]
+maple_leaves = 0.014
+maple_bark = 0.0
+pine_needles = 0.008
+pine_bark = 0.0
+leaf_core = 0.0
+bamboo_leaves = 0.030
+bamboo_cane = 0.0
+shrub_leaves = 0.010
+lily = 0.0
 
 # The materials (`look::MaterialSpec`). `metres` is the size one copy of the textures covers, on
 # a mesh mapped in metres.
@@ -159,48 +217,77 @@ albedo = "textures/garden/stone_albedo.jpg"
 normal = "textures/garden/stone_normal.jpg"
 arm = "textures/garden/stone_arm.jpg"
 metres = 1.4
-tint = [0.20, 0.24, 0.20]
+tint = [0.52, 0.52, 0.42]
 
-[materials.water]
-normal = "textures/garden/water_normal.jpg"
-metres = 1.3
-tint = [0.02, 0.05, 0.04]
-opacity = 0.86
-roughness = 0.12
-reflectance = 0.35
-# It gives back the bank and the bamboo round it more than the open sky.
-reflects = [0.30, 0.40, 0.36]
+# The pond, and the water in the basin and falling into it: drawn by a shader of their own (`waters`, above).
+[materials.pond_water]
+roughness = 0.08
 
+[materials.basin_water]
+roughness = 0.08
+
+[materials.trickle]
+roughness = 0.08
+
+# Worn round by water, and wet.
+[materials.river_stone]
+albedo = "textures/garden/stone_albedo.jpg"
+normal = "textures/garden/stone_normal.jpg"
+arm = "textures/garden/stone_arm.jpg"
+metres = 0.55
+tint = [0.70, 0.70, 0.68]
+roughness = 0.8
+
+# Pads and flowers, in the mesh's own colors.
 [materials.lily]
-tint = [0.16, 0.36, 0.12]
+tint = [1.0, 1.0, 1.0]
 roughness = 0.35
 reflectance = 0.4
 
-# The carp in the pond: gold, seen through the water.
+# The carp in the pond, their markings the shader's.
 [materials.carp]
-tint = [0.95, 0.42, 0.10]
-roughness = 0.4
+tint = [1.0, 1.0, 1.0]
+roughness = 0.35
 
-# The thread of water from the spout.
-[materials.trickle]
-normal = "textures/garden/water_normal.jpg"
-tint = [0.75, 0.85, 0.88]
-opacity = 0.35
-roughness = 0.1
-
-[materials.bark]
+[materials.maple_bark]
 albedo = "textures/garden/bark_albedo.jpg"
 normal = "textures/garden/bark_normal.jpg"
 arm = "textures/garden/bark_arm.jpg"
-tint = [0.62, 0.58, 0.55]
+tint = [0.92, 0.86, 0.82]
 
-# Sprays of maple leaves, cut out of cards; the low sun comes through them.
+[materials.pine_bark]
+albedo = "textures/garden/bark_albedo.jpg"
+normal = "textures/garden/bark_normal.jpg"
+arm = "textures/garden/bark_arm.jpg"
+tint = [0.95, 0.74, 0.62]
+
+# Sprays of leaves, cut out of cards; the low sun comes through them. How dark each is within its crown,
+# and what the wind does with it, are the mesh's (`foliage.py`).
 [materials.maple_leaves]
 albedo = "textures/garden/maple_albedo.png"
 cutout = 0.4
 translucency = 0.55
 roughness = 0.55
-reflectance = 0.3
+reflectance = 0.15
+
+[materials.pine_needles]
+albedo = "textures/garden/pine_albedo.png"
+cutout = 0.4
+roughness = 0.5
+reflectance = 0.15
+
+# Azalea, enkianthus and camellia; ferns, sedge and iris.
+[materials.shrub_leaves]
+albedo = "textures/garden/shrub_albedo.png"
+cutout = 0.4
+roughness = 0.5
+reflectance = 0.15
+
+# What is seen between a clipped bush's leaves: its dark inside.
+[materials.leaf_core]
+tint = [0.17, 0.22, 0.11]
+roughness = 1.0
+reflectance = 0.0
 
 [materials.bamboo_fence]
 albedo = "textures/garden/fence_albedo.jpg"
@@ -229,30 +316,17 @@ albedo = "textures/garden/bamboo_albedo.png"
 cutout = 0.4
 translucency = 0.4
 roughness = 0.5
-reflectance = 0.3
-
-# Clipped shrubs.
-[materials.hedge]
-albedo = "textures/garden/hedge_albedo.jpg"
-normal = "textures/garden/hedge_normal.jpg"
-metres = 0.7
-roughness = 0.75
-reflectance = 0.3
+reflectance = 0.15
 
 # The lantern's paper, lit from within.
 [materials.lantern_glow]
 tint = [1.0, 0.78, 0.45]
 glow = [2.6, 1.5, 0.55]
 
-# The trees beyond the fence, and the hills beyond them: pictures on cards.
-[materials.treeline]
-albedo = "textures/garden/treeline_albedo.png"
-cutout = 0.5
-roughness = 1.0
-reflectance = 0.0
-
-[materials.hills]
-albedo = "textures/garden/hills_albedo.png"
-cutout = 0.5
-roughness = 1.0
-reflectance = 0.0
+# The terrace's wall, outside.
+[materials.terrace]
+albedo = "textures/garden/stone_albedo.jpg"
+normal = "textures/garden/stone_normal.jpg"
+arm = "textures/garden/stone_arm.jpg"
+metres = 1.6
+tint = [0.66, 0.68, 0.66]

@@ -51,15 +51,17 @@ use bevy::prelude::*;
 use bevy::render::camera::{MipBias, TemporalJitter};
 
 use crate::camera::{OrbitCamera, Reach};
+use crate::clouds::Clouds;
 use crate::environment::{
-    self, BoardStand, Chosen, DrawnAt, Environments, Measure, NoTableYet, Own, Stand,
+    self, BoardStand, Chosen, DrawnAt, Environment, Environments, Measure, NoTableYet, Own, Stand,
 };
 use crate::front::{changed_in_scene, scene_wanted};
 use crate::graphics::{AmbientOcclusion, AntiAliasing, Graphics, HeadsetRun};
 use crate::net::WatchStatus;
+use crate::pond::{Pond, Reflection};
 use crate::table_size::{Fitted, TableSize};
 use crate::toon::Toons;
-use crate::{assets, limbs, look, sitters};
+use crate::{assets, limbs, look, sitters, textures};
 
 pub struct ScenePlugin;
 
@@ -541,6 +543,7 @@ fn light_cameras(
     all: Res<Environments>,
     server: Res<AssetServer>,
     graphics: Res<Graphics>,
+    (mut images, mut clouds): (ResMut<Assets<Image>>, Option<ResMut<Clouds>>),
     cameras: Query<CameraToLight, (With<Camera3d>, Without<Apart>)>,
 ) {
     let Some(env) = all.chosen(&chosen) else {
@@ -584,18 +587,23 @@ fn light_cameras(
             let focal = orbit.map_or(0.75, |o| o.radius);
             set_effects(&mut commands, camera, &graphics, focal, f_stops(env));
         }
-        match &env.sky.backdrop {
-            Some(file) => {
-                commands.entity(camera).insert(Skybox {
-                    image: Some(server.load(assets::path(file))),
-                    brightness: env.sky.backdrop_brightness,
-                    rotation,
-                });
+        // A sky made as it is seen has its sun where the environment's is already.
+        let (image, rotation) = match (&env.sky.clouds, &env.sky.backdrop) {
+            (Some(_), _) => {
+                let map = clouds.as_mut().map(|c| c.map(&mut images));
+                (map, Quat::IDENTITY)
             }
-            None => {
+            (None, Some(file)) => (Some(server.load(assets::path(file))), rotation),
+            (None, None) => {
                 commands.entity(camera).remove::<Skybox>();
+                continue;
             }
-        }
+        };
+        commands.entity(camera).insert(Skybox {
+            image,
+            brightness: env.sky.backdrop_brightness,
+            rotation,
+        });
     }
 }
 
@@ -879,6 +887,29 @@ struct Models<'w> {
     /// The materials a shader of ours draws: a fire's (`flame.rs`).
     toons: ResMut<'w, Toons>,
     server: Res<'w, AssetServer>,
+    images: ResMut<'w, Assets<Image>>,
+    clouds: Option<ResMut<'w, Clouds>>,
+}
+
+/// The pictures a place's pools are drawn from: their ripples, what stands round them, and the sky over them,
+/// with its clouds where it has any.
+fn pictures_of_water(
+    env: &Environment,
+    given: &Reflection,
+    server: &AssetServer,
+    images: &mut Assets<Image>,
+    clouds: Option<&mut Clouds>,
+) -> [Handle<Image>; 3] {
+    let sky = match (&env.sky.clouds, clouds) {
+        (Some(_), Some(clouds)) => clouds.map(images),
+        _ => {
+            let file = env.sky.backdrop.as_ref().unwrap_or(&env.sky.specular);
+            server.load(assets::path(file))
+        }
+    };
+    let [ripples, picture] =
+        [&given.ripples, &given.picture].map(|file| textures::load(server, file));
+    [ripples, picture, sky]
 }
 
 /// Draws the model once its file has loaded: every node where it stands, but the cushion, the
@@ -905,6 +936,18 @@ fn spawn_model(
         .collect();
     let mut made: HashMap<String, Handle<StandardMaterial>> = HashMap::new();
     let mut unknown: HashSet<String> = HashSet::new();
+    // Which materials are parts of a pool, and of which.
+    let given = env.reflection.as_ref();
+    let mut pools: HashMap<&str, Pond> = HashMap::new();
+    if let Some(given) = given.filter(|_| !env.waters.is_empty()) {
+        let clouds = models.clouds.as_deref_mut();
+        let pictures = pictures_of_water(env, given, &models.server, &mut models.images, clouds);
+        for water in &env.waters {
+            for (name, part) in water.parts() {
+                pools.insert(name, Pond::new(water, given, part, pictures.clone()));
+            }
+        }
+    }
     let mut pieces_of = |node: &GltfNode, materials: &mut Assets<StandardMaterial>| -> Vec<Piece> {
         let Some(mesh) = node.mesh.as_ref().and_then(|m| models.meshes.get(m)) else {
             return Vec::new();
@@ -920,7 +963,16 @@ fn spawn_model(
                 let material = made
                     .entry(name.to_string())
                     .or_insert_with(|| match env.materials.get(name) {
-                        Some(spec) => models.toons.add_to_place(materials, &models.server, spec),
+                        Some(spec) => {
+                            let handle = models.toons.add_to_place(materials, &models.server, spec);
+                            if let Some(flutters) = env.sway.get(name) {
+                                models.toons.sway(&handle, *flutters);
+                            }
+                            if let Some(pond) = pools.get(name) {
+                                models.toons.pool(&handle, pond.clone());
+                            }
+                            handle
+                        }
                         None => {
                             unknown.insert(name.to_string());
                             materials.add(StandardMaterial::default())

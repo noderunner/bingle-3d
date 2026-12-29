@@ -17,6 +17,7 @@ mod areas;
 mod assets;
 mod aura;
 mod awakening;
+mod backdrop;
 mod badges;
 mod bag_tray;
 mod banners;
@@ -38,6 +39,7 @@ mod choice_grid;
 mod clearing;
 mod cli;
 mod clock;
+mod clouds;
 mod codex;
 mod config;
 mod coordinates;
@@ -125,6 +127,7 @@ mod piece_words;
 mod pit;
 mod play;
 mod plot;
+mod pond;
 mod pools;
 mod portal;
 mod props;
@@ -146,6 +149,7 @@ mod flame;
 mod follow;
 mod landmarks;
 mod last_move;
+mod leaves;
 #[allow(dead_code)]
 mod release_signature;
 mod run_limit;
@@ -564,6 +568,8 @@ fn main() -> AppExit {
                     toon::ToonPlugin,
                     (flame::FlamePlugin, engine::EnginePlugin, rift::RiftPlugin),
                     waves::WavesPlugin,
+                    (leaves::LeavesPlugin, pond::PondPlugin, clouds::CloudsPlugin),
+                    backdrop::BackdropPlugin,
                     limbs::LimbsPlugin,
                     pools::PoolsPlugin,
                     ice::IcePlugin,

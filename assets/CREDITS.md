@@ -21,7 +21,7 @@ And the garden's:
 - **Rough Linen** (the cushions): colormass, Rico Cilliers
 - **Mossy Rock** (the lantern, the basin, the stepping stones): Rob Tuytel
 - **Rock Moss Set 01** (the rocks, scanned): Kless Gyzen
-- **Kloofendal 28d Misty (Pure Sky)** (the sky): Greg Zaal, Jenelle van Heerden
+- **Kloofendal 28d Misty (Pure Sky)** (the sky the garden is lit by): Greg Zaal, Jenelle van Heerden
 
 And the sanctum's:
 
@@ -32,8 +32,8 @@ The stone's model and the stones' colors are made by the pipeline's own scripts,
 bowls, the chessmen, the checkers, Tak's pieces, the playing card, its back and the faces of the
 usual deck (their ranks lettered in Fira Sans), the die, the bag pieces are drawn from, the mouse pointer, and
 everything in the garden but its rocks: the table, the cushions, the platform, the
-maple, the bamboo, the shrubs, the lantern, the basin, the pond, the fence, the leaves, the trees
-beyond the fence and the hills; and all of the sanctum but its floor's and its walls' stone.
+maple, the pine, the bamboo, the shrubs, the lantern, the basin, the pond with its stones, its
+lilies and its carp, the fence, the leaves and the clouds; and all of the sanctum but its floor's and its walls' stone.
 
 The places' music (`sounds/music/`) is composed and synthesised by the pipeline's own script
 (`assets-src/sounds/music.py`), with nothing recorded or sampled in it.

@@ -38,6 +38,11 @@ def image(path, color):
     return img
 
 
+def tinted(name):
+    """Whether a mesh in this material has colors of its own, to be multiplied in (`foliage.py`)."""
+    return any("Tint" in m.color_attributes and any(s and s.name == name for s in m.materials) for m in bpy.data.meshes)
+
+
 def build(name, spec):
     """Gives the material of this name the look the data describes. The mesh's own texture
     coordinates are used (a wood's are in metres, with its relief on a second set)."""
@@ -99,6 +104,19 @@ def build(name, spec):
             links.new(cut.outputs["Value"], bsdf.inputs["Alpha"])
     else:
         bsdf.inputs["Base Color"].default_value = linear_tint
+    if tinted(name):
+        own = nodes.new("ShaderNodeVertexColor")
+        own.layer_name = "Tint"
+        shaded = nodes.new("ShaderNodeMix")
+        shaded.data_type, shaded.blend_type = "RGBA", "MULTIPLY"
+        shaded.inputs["Factor"].default_value = 1.0
+        base = bsdf.inputs["Base Color"]
+        if base.links:
+            links.new(base.links[0].from_socket, shaded.inputs["A"])
+        else:
+            shaded.inputs["A"].default_value = linear_tint
+        links.new(own.outputs["Color"], shaded.inputs["B"])
+        links.new(shaded.outputs["Result"], base)
     if normal_file:
         normal = texture(normal_file, False, "Detail" if detail else None)
         normal_map = nodes.new("ShaderNodeNormalMap")

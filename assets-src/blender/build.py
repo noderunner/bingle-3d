@@ -24,6 +24,8 @@ STEPS = [
     "stones",
     "engraving",
     "surfaces",
+    "leaves",
+    "water",
     "tableware",
     "chessmen",
     "rigged",

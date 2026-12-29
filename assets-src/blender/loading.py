@@ -15,9 +15,6 @@ and its colors, a little darker towards its edges."""
 import math
 import os
 import random
-import shutil
-import subprocess
-import tempfile
 
 import bpy
 import numpy as np
@@ -29,8 +26,8 @@ import common
 import dice
 import previews
 import stones
+from meshkit import sculpt
 
-SHAPES = os.path.join(common.REPO, "assets-src", "sculta")
 OUT = ("textures", "loading", "table_albedo.jpg")
 SIZE = (2560, 1440)
 QUALITY = 90
@@ -54,30 +51,6 @@ ACROSS = 51.6 * MM
 
 
 # --- Shapes ------------------------------------------------------------------------------------
-
-
-def sculpt(name):
-    """The parts of one of Sculta's files, by their names, each at the origin and kept out of the
-    picture: `lay` puts copies of them in it."""
-    program = os.environ.get("SCULTA") or shutil.which("sculta")
-    if not program:
-        raise SystemExit("no Sculta: set SCULTA to the program (assets-src/README.md)")
-    before = set(bpy.data.objects)
-    with tempfile.TemporaryDirectory() as folder:
-        path = os.path.join(folder, f"{name}.glb")
-        shape = os.path.join(SHAPES, f"{name}.sculta")
-        subprocess.run([program, "eval", "--strict", "--scene", "--out", path, shape], check=True, stdout=subprocess.DEVNULL)
-        bpy.ops.import_scene.gltf(filepath=path)
-    parts = {}
-    for obj in set(bpy.data.objects) - before:
-        if obj.type == "MESH":
-            obj.data.transform(obj.matrix_world)
-            obj.data.materials.clear()
-            obj.data.name = obj.name.split(".")[0]
-            parts[obj.data.name] = obj.data
-    for obj in set(bpy.data.objects) - before:
-        bpy.data.objects.remove(obj, do_unlink=True)
-    return parts
 
 
 def smooth(mesh, degrees):
