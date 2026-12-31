@@ -78,6 +78,18 @@ R=noderunner/bingle-3d
 - Label `blocked` when it waits on another issue, a PR, or work in Bingle.
 - Work the client needs from the server belongs in Bingle, as an issue there, not as a workaround
   here (bingle#212, the API version and schema, is the first).
+- **When you come across what looks like a bug outside your task, open an issue for it, without asking,
+  and carry on.** A suspicion is enough: do not fix it on your branch, and do not leave it as a line in
+  your summary.
+  - Search the issues first, closed ones too. If one covers it, comment there if you have something to add.
+  - Open it in the repository whose code is at fault: this one, Bingle for the server, or Bingle's private
+    overlay for anything about one of its games. Set `BINGLE_GH_REMOTE` to that repository's URL for the
+    call (`ghapp api POST "/repos/$R/issues"`): with another's, the labels are silently dropped.
+  - Say what happens and what should, where (`file:line`), how to reproduce it, and what you have not
+    confirmed. Label it `bug`, and never `agent`: the maintainer decides which issues are taken up.
+  - An issue here is public, so the rules on secrets and host paths hold for it. **A suspected
+    vulnerability never goes in one**: tell the maintainer instead.
+  - List the issues you opened when you report on your task.
 
 ## Before pushing
 
