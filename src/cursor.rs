@@ -114,7 +114,7 @@ pub struct NoPointer;
 
 fn find_under(
     hovers: Res<HoverMap>,
-    nodes: Query<(), With<Node>>,
+    nodes: Query<(), crate::camera::InUi>,
     parents: Query<&ChildOf>,
     mut under: ResMut<Under>,
     mut takes: ResMut<Takes>,
