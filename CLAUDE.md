@@ -515,6 +515,8 @@ A game's own rules and its players' words keep their terms.
   `bar::wrapped`, by the tiles' own widths as laid out). **An icon may be a menu** (its `menu`,
   format 59, with `choices` where the `action` does not tell its choices apart): it has words of
   its own, is there only while one of its choices is open, and always opens a row, even of one.
+  One that `folds` (format 108) is a menu only while its choices are of several pieces; while they
+  are of one, they stand on the panel themselves.
   **What is done with a piece where it stands** (an icon's `stays`, format 70) is a choice of that
   row: the pieces it may be done with glow (`picks::kept`), and a click on one is the whole of it
   (`Turn::in_place`); faint where nothing allows it.

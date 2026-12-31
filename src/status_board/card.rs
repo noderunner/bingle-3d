@@ -3348,27 +3348,30 @@ fn draw_line(c: &mut ChildSpawnerCommands, pen: &Pen, line: &str) {
     ))
     .with_children(|row| {
         dot(row, pen);
-        row.spawn((
-            Text::new(""),
-            pen.sans(READ_TYPE),
-            TextColor(BODY),
-            LineHeight::RelativeToFont(1.28),
-            grows(),
-            Pickable::IGNORE,
-        ))
-        .with_children(|text| {
-            if !lead.is_empty() {
-                text.spawn((
-                    TextSpan::new(format!("{lead}: ")),
-                    pen.bold(READ_TYPE),
-                    TextColor(BONE),
-                ));
-            }
-            text.spawn((
-                TextSpan::new(rest.to_string()),
+        // In a box that takes the room: words that took it themselves would be measured with none, a
+        // line to each, and the page would scroll as far as that.
+        row.spawn((grows(), Pickable::IGNORE)).with_children(|r| {
+            r.spawn((
+                Text::new(""),
                 pen.sans(READ_TYPE),
                 TextColor(BODY),
-            ));
+                LineHeight::RelativeToFont(1.28),
+                Pickable::IGNORE,
+            ))
+            .with_children(|text| {
+                if !lead.is_empty() {
+                    text.spawn((
+                        TextSpan::new(format!("{lead}: ")),
+                        pen.bold(READ_TYPE),
+                        TextColor(BONE),
+                    ));
+                }
+                text.spawn((
+                    TextSpan::new(rest.to_string()),
+                    pen.sans(READ_TYPE),
+                    TextColor(BODY),
+                ));
+            });
         });
     });
 }

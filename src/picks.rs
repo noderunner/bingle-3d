@@ -1171,7 +1171,7 @@ mod tests {
         };
         assert_eq!(given(&t), ["pawn"]);
         assert_eq!(t.placements().count(), 0, "nothing is put there");
-        assert!(t.arriving("hill").is_none() && t.landing_at("hill").next().is_none());
+        assert_eq!(t.shown_placed().count(), 0);
 
         // A click where it stands sends nothing; one on the tower's keeper chooses that instead.
         assert_eq!(t.gesture(&g("pos", "hill")), Outcome::Ignored);

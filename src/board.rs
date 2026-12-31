@@ -4776,7 +4776,8 @@ fn crowd_cells_marked(
             let given = turn.given();
             let theirs = given_color(table, kit).unwrap_or(mover);
             take_offered(&mut known, &named(&given, kit), theirs);
-            take_previewed(&mut cells, &unmarked(known), &preview.cells);
+            let put = put_down(made);
+            take_previewed(&mut cells, &unmarked(known), &preview.cells, &put);
         }
     }
     if crowded {
@@ -4896,15 +4897,19 @@ fn take_offered(
 /// as `crowd_after` makes them) has there more than `preview`; one not moved there before one
 /// that was, the last first. Never more at a position than it has fewer pieces in all, so a
 /// piece the client moved where the server moved another of the position's is not taken too.
+/// `put` is how many the selections put down at a position (`put_down`), which `known` lacks:
+/// one that takes the place of another there leaves as many as there were.
 fn take_previewed(
     cells: &mut BTreeMap<String, Vec<(PieceOnBoard, bool)>>,
     known: &BTreeMap<String, Vec<PieceOnBoard>>,
     preview: &BTreeMap<String, Vec<PieceOnBoard>>,
+    put: &BTreeMap<&str, usize>,
 ) {
     let none: &[PieceOnBoard] = &[];
     for (cell, was) in known {
         let after = preview.get(cell).map_or(none, Vec::as_slice);
-        let mut fewer = was.len().saturating_sub(after.len());
+        let put = put.get(cell.as_str()).copied().unwrap_or(0);
+        let mut fewer = (was.len() + put).saturating_sub(after.len());
         let Some(stack) = cells.get_mut(cell) else {
             continue;
         };
@@ -4929,6 +4934,17 @@ fn take_previewed(
             }
         }
     }
+}
+
+/// How many pieces the selections `made` put down at each position: those that say where, and not
+/// where from.
+fn put_down(made: &[LegalSelection]) -> BTreeMap<&str, usize> {
+    let mut out = BTreeMap::new();
+    let placed = made.iter().filter(|s| s.from.is_none());
+    for to in placed.filter_map(|s| s.to.as_deref()) {
+        *out.entry(to).or_default() += 1;
+    }
+    out
 }
 
 /// Which of the pieces drawn the move being built offers up (`Turn::offered`), each of those it
@@ -9891,12 +9907,11 @@ fn coming<'a>(
     // only where it aims; without the look, nothing is put there (Fist's pin captures the piece
     // aimed at where it stands).
     let aimed = kit.aimed.as_deref();
+    // A selection made that names no piece puts down what its own choice stands for, never what
+    // one that could follow it would.
     let mut shown: Vec<(&str, crate::play::Arriving, Vec<&LegalSelection>)> = turn
         .shown_placed()
-        .map(|cell| {
-            let by = turn.landing_at(cell).collect();
-            (cell, turn.arriving(cell).unwrap_or_default(), by)
-        })
+        .map(|(cell, arriving, by)| (cell, arriving, vec![by]))
         .collect();
     // Under the pointer too, where a click would put something (not where it would pick one up).
     // Not before anything is in hand, where what would go there comes from a bowl or the
@@ -24949,7 +24964,7 @@ tint = [0.7, 0.6, 0.4]
             let known = BTreeMap::from([("a".to_string(), vec![p("king", "white")])]);
             let preview = BTreeMap::from([("a".to_string(), vec![p("pawn", "white")])]);
             let mut cells = BTreeMap::from([("a".to_string(), marked(&known["a"]))]);
-            take_previewed(&mut cells, &known, &preview);
+            take_previewed(&mut cells, &known, &preview, &BTreeMap::new());
             assert_eq!(cells["a"].len(), 1);
             // One gone of two alike: the one not moved there, the last first.
             let known = BTreeMap::from([(
@@ -24968,7 +24983,7 @@ tint = [0.7, 0.6, 0.4]
                     (p("pawn", "white"), true),
                 ],
             )]);
-            take_previewed(&mut cells, &known, &preview);
+            take_previewed(&mut cells, &known, &preview, &BTreeMap::new());
             assert_eq!(
                 cells["a"],
                 [(p("king", "white"), false), (p("pawn", "white"), true)]
@@ -25103,6 +25118,79 @@ tint = [0.7, 0.6, 0.4]
             assert_eq!(shown, [pawn]);
             // Nothing names it: nothing, not the client's own stone among the look's pieces.
             assert!(ghost(false).0.is_empty());
+        }
+
+        #[test]
+        fn one_of_a_crowd_another_takes_the_place_of_is_gone_and_nothing_stands_in_for_it() {
+            use crate::net::api::{Gesture, LegalSelection, Position, Selections};
+            use crate::play::Turn;
+
+            // The look says a hire, which names no piece, is a pawn.
+            let mut app = with_crowd_look(
+                "[[action_panel.icons]]\nactions = [\"hire\"]\npieces = { hire = \"pawn\" }",
+            );
+            let cells: &[(&str, &[(&str, &str)])] =
+                &[("c3", &[("pawn", "white"), ("pawn", "white")])];
+            let mut table = grid_table("t-crowd", cells);
+            white_is_yours(&mut table);
+            let seq = table.state.move_seq;
+            let mut after = table.state.state.cells.clone();
+            app.world_mut().resource_mut::<WatchStatus>().table = Some(table);
+            app.update();
+            let act = |value: &str| Gesture {
+                kind: "action".into(),
+                value: value.into(),
+            };
+            let by = |value: &str| LegalSelection {
+                notation: format!("{value} c3"),
+                action: value.into(),
+                to: Some("c3".into()),
+                gestures: vec![act(value), Gesture::pos("c3")],
+                ..Default::default()
+            };
+            let answer = |made: &[&str], options, state| Selections {
+                seat: 1,
+                ply: 3,
+                made: made.iter().map(|m| m.to_string()).collect(),
+                options,
+                complete: false,
+                may_end: false,
+                state,
+            };
+            let shown = |app: &mut App, turn: &Turn| {
+                app.world_mut().resource_mut::<WatchStatus>().turn = Some(turn.clone());
+                app.update();
+                app.update();
+                let stood = stood_at(app, "c3").into_iter().map(|s| s.piece.1);
+                let stood: Vec<String> = stood.collect();
+                let mut ghosts = app.world_mut().query_filtered::<(), With<Ghost>>();
+                (stood, ghosts.iter(app.world()).count())
+            };
+            // A pawn grows into a rook, and names neither. Until the server says what that does,
+            // the board is as it was.
+            let mut turn = Turn::new(seq);
+            turn.answered(answer(&[], vec![by("grow")], None));
+            turn.gesture(&act("grow"));
+            turn.gesture(&Gesture::pos("c3"));
+            assert_eq!(turn.made_notations(), ["grow c3"]);
+            let pawns = |n: usize| vec!["pawn".to_string(); n];
+            assert_eq!(shown(&mut app, &turn), (pawns(2), 0));
+            // A pawn could be hired there next. The one that grew is gone, and no pawn arrives.
+            let stack = after.get_mut("c3").unwrap();
+            stack[1].piece = "rook".into();
+            let position = Position {
+                cells: after,
+                ..Position::default()
+            };
+            turn.answered(answer(
+                &["grow c3"],
+                vec![by("grow"), by("hire")],
+                Some(position),
+            ));
+            assert_eq!(shown(&mut app, &turn), (pawns(1), 0));
+            // Taken back: as the position has it again.
+            assert!(turn.back());
+            assert_eq!(shown(&mut app, &turn), (pawns(2), 0));
         }
 
         #[test]
