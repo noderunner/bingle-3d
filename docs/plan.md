@@ -3432,6 +3432,10 @@ what the rulebook has settled about it, and so on. It had listed the seat's deta
   client has no rules text and knows no game's words (Bingle's ADR 0124), and any game may have
   one. *Not taken*: the words in the view (some 200 KB sent with every position, mostly the same)
   and in the look (the look says how things look, and a rule belongs beside the code that plays it).
+  **A ruling says whose it is** (2026-12-30): its page of the rulebook, or, where the rulebook leaves
+  something open and the game settles it, a `source`, a few words of the codex's own, shown where the
+  page would be. *Not taken*: marking it in the answer's words, or a kind the client words itself. No
+  new format: a client that does not know the key shows the ruling without that line.
 - **The card stays, its pages open beside it.** The card is the seat's whole faction at once: its
   ability, a tile for each piece (cost, strength, a pip for each there is), its books, bound shut
   until it has them, its tasks, its captives, and ways on to the rest. A click on any of them slides

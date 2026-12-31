@@ -239,14 +239,16 @@ pub struct Links {
     pub entries: Vec<String>,
 }
 
-/// A question the rulebook settles, its answer and its page, and how this game plays it where
-/// that is worth saying.
+/// A question the rulebook settles, its answer and its page, or one it leaves open, its answer
+/// and whose that is (`source`, in the book's own words); and how this game plays it where that
+/// is worth saying.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct Ruling {
     pub ask: String,
     pub say: String,
     pub page: u32,
+    pub source: String,
     pub here: String,
 }
 
@@ -377,6 +379,13 @@ impl Codex {
         (page > 0 && !self.page.is_empty()).then(|| self.page.replace("{page}", &page.to_string()))
     }
 
+    /// Where a ruling is from: its page of the rulebook, or who else made it; nothing where it
+    /// does not say.
+    pub fn source(&self, ruling: &Ruling) -> Option<String> {
+        self.cite(ruling.page)
+            .or_else(|| (!ruling.source.is_empty()).then(|| ruling.source.clone()))
+    }
+
     /// The folio of seat `seat`, by what the position says it is.
     pub fn folio_of<'a>(&'a self, position: &Position, seat: u32) -> Option<(&'a str, &'a Folio)> {
         let key = position.view_seat_word(seat, &self.seat)?;
@@ -464,6 +473,7 @@ impl Entry {
         for ruling in &mut self.rulings {
             tidy(&mut ruling.ask);
             tidy(&mut ruling.say);
+            tidy(&mut ruling.source);
             tidy(&mut ruling.here);
         }
         for tip in &mut self.tips {
@@ -730,7 +740,8 @@ pub(crate) mod tests {
                             "words": ["Glow on."], "links": [{"title": "Pieces", "entries": ["knight"]}],
                             "rulings": [
                                 {"ask": "In the rain?", "say": "No.", "page": 12, "here": "It never rains here."},
-                                {"ask": "At night?", "say": "Yes."}
+                                {"ask": "At night?", "say": "Yes."},
+                                {"ask": "Under water?", "say": "Until it is wet.", "source": "House rule"}
                             ],
                             "tips": [{"say": "Keep some dry.", "page": 3}]},
                         "flame": {"name": "Flame", "is": "book", "kind": "House book", "timing": "Action", "words": ["Burns."]},
@@ -869,7 +880,7 @@ pub(crate) mod tests {
             json!({"format": 1, "entries": {"a": {
                 "name": "A\u{202e}\u{0007}b\nc",
                 "words": ["x".repeat(MOST_WORDS + 50)],
-                "rulings": [{"ask": " \u{0000}Why? ", "say": "Because."}]
+                "rulings": [{"ask": " \u{0000}Why? ", "say": "Because.", "source": "Us\n\u{202e}"}]
             }}})
             .to_string()
             .as_bytes(),
@@ -878,6 +889,7 @@ pub(crate) mod tests {
         let a = &c.entries["a"];
         assert_eq!(a.name, "Abc");
         assert_eq!(a.rulings[0].ask, "Why?");
+        assert_eq!(a.rulings[0].source, "Us");
         assert!(a.words[0].chars().count() <= MOST_WORDS);
     }
 
@@ -915,6 +927,23 @@ pub(crate) mod tests {
         assert_eq!(c.cite(0), None);
     }
 
+    /// A ruling says where it is from in the one place: its page, else whose it is.
+    #[test]
+    fn a_ruling_says_its_page_or_whose_it_is() {
+        let c = codex();
+        let of = |page, source: &str| {
+            c.source(&Ruling {
+                page,
+                source: source.into(),
+                ..Default::default()
+            })
+        };
+        assert_eq!(of(12, "").as_deref(), Some("Book p. 12"));
+        assert_eq!(of(0, "House rule").as_deref(), Some("House rule"));
+        assert_eq!(of(12, "House rule").as_deref(), Some("Book p. 12"));
+        assert_eq!(of(0, ""), None);
+    }
+
     #[test]
     fn a_name_is_short_and_a_kind_is_several_where_the_book_says_how() {
         let c = codex();
@@ -936,7 +965,7 @@ pub(crate) mod tests {
             .into_iter()
             .map(|(id, e)| (id.name(), e.rulings.len()))
             .collect();
-        assert_eq!(all, [("page-boy".into(), 1), ("red/embers".into(), 2)]);
+        assert_eq!(all, [("page-boy".into(), 1), ("red/embers".into(), 3)]);
         assert!(c.rulings("nobody").is_empty());
     }
 

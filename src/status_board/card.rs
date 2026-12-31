@@ -3508,7 +3508,7 @@ fn fold(
     clicked(&mut bar, Some(Go::Fold(key.to_string())), 1.0);
 }
 
-/// A ruling: what is asked, the answer with its page, and how this game plays it.
+/// A ruling: what is asked, the answer with its page or whose it is, and how this game plays it.
 fn draw_ruling(c: &mut ChildSpawnerCommands, pen: &mut Pen, ruling: &Ruled) {
     c.spawn((
         Node {
@@ -3543,9 +3543,9 @@ fn draw_ruling(c: &mut ChildSpawnerCommands, pen: &mut Pen, ruling: &Ruled) {
                 pen.sans(READ_TYPE),
                 TextColor(BODY),
             ));
-            if let Some(page) = &ruling.page {
+            if let Some(source) = &ruling.source {
                 t.spawn((
-                    TextSpan::new(format!("  {page}")),
+                    TextSpan::new(format!("  {source}")),
                     pen.sans(FINE_TYPE - 0.5),
                     TextColor(GOLD.with_alpha(0.75)),
                 ));

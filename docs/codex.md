@@ -67,7 +67,10 @@ A made-up game, whose seats are houses:
           "printed": {"price": "2", "might": "3"},
           "rules": [{"name": "Charge", "timing": "Battle", "words": "It strikes first."}],
           "links": [{"title": "Books that change it", "entries": ["embers"]}],
-          "rulings": [{"ask": "Does it strike first when it defends?", "say": "Yes.", "page": 12}],
+          "rulings": [
+            {"ask": "Does it strike first when it defends?", "say": "Yes.", "page": 12},
+            {"ask": "And against another Knight?", "say": "Both strike at once.", "source": "Unofficial Ruling"}
+          ],
           "tips": [{"say": "Keep two together.", "page": 14}]
         }
       }
@@ -161,7 +164,7 @@ or a question mark.
 | `short` | a few letters for a fact that is a rule and no number |
 | `lists` | the lines its card prints for the book's `lists`, by their keys (`{"how": ["Pay for one."]}`), shown while the position gives none: what the view says better has its place there and not among the `words` too |
 | `links` | groups of other entries to read on to, each with a `title` |
-| `rulings` | what the rulebook settles: what is asked (`ask`), the answer (`say`), its `page`, and `here`, how this game plays it where that is worth saying. They fold under *Rulings & errata* on the entry's page, and all of a folio's are together on a page the card leads to |
+| `rulings` | what the rulebook settles, and what is settled where it does not: what is asked (`ask`), the answer (`say`), and where that is from: its `page`, or for a ruling that is not the rulebook's a `source`, a few words shown where the page would be ("Unofficial Ruling"). A ruling has the one or the other; with both, the page is shown. `here` is how this game plays what a rulebook's answer leaves open, under a heading that says so; a ruling of its own with a `source` says it better, so that nobody's words stand under a page they are not on. They are shown in the order they are listed, and fold under *Rulings & errata* on the entry's page, and all of a folio's are together on a page the card leads to |
 | `tips` | advice: `say`, and its `page` where it is the rulebook's |
 
 **An entry is named** `riders` or `red/knight`: with a folio in front it is that folio's own; alone, it
