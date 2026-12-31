@@ -49,7 +49,10 @@ R=noderunner/bingle-3d
 
 ## Branches, pushes and merges
 
-- Work on a branch and open a pull request. **Never merge.** The maintainer merges.
+- Work on a branch and open a pull request. **Never merge unless the maintainer tells you to.**
+- **Told to merge when CI passes, merge as soon as the pull request's checks are green.** Every merge
+  into `main` starts a GitHub release (`release.yml`), which takes much longer: do not wait for an
+  earlier merge's to finish first, nor for this one's after.
 - **Commit locally as usual, then push with `ghapp push <branch>`.** It recreates each local commit
   since `main` through GitHub's API, which signs it as the app, and prints the two commands that
   fetch the branch and move the local one onto GitHub's commits. Run them (the fetch needs the app's
@@ -78,9 +81,20 @@ R=noderunner/bingle-3d
 
 ## Before pushing
 
-- `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test` pass. CI runs
-  them on Linux and Windows with the `ci` profile, and on Linux also opens the window under Xvfb,
-  each in a job of its own so that it compiles no more than it needs.
+- `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings` pass, and so do the tests you
+  chose for the change. CI runs these and the whole suite on Linux and Windows with the `ci` profile,
+  and on Linux also opens the window under Xvfb, each in a job of its own so that it compiles no more
+  than it needs.
+- **Do not run the whole suite** (`cargo test` with no filter; it has over 2,400 tests): CI does. Run
+  the tests most likely to meet the code paths you changed, **fewer than 500 for a pull request**:
+  those of the modules you changed, of the modules that call them, and of what reads the files you
+  changed (`assets::`, `appearance::`, `spelling::`). Count a choice before running it; a filter
+  matches anywhere in a test's name, so `play::` takes `display::` too:
+
+  ```sh
+  cargo test -- --list play:: drag:: | tail -1     # how many
+  cargo test -- play:: drag::
+  ```
 - A test covers the change. For a bug, one that fails before the fix. Keep logic that can be tested
   without a window (layout, camera maths, parsing, protocol handling) in plain functions, and test
   systems with a headless `App` (`MinimalPlugins`), as `src/run_limit.rs` does. **Every test is in
