@@ -5431,3 +5431,17 @@ Proposed 2026-12-20, for the maintainer to settle (issue #132, and a build after
     layers, so such a layer lies over it. It is hidden and shown by its label like any other.
     **A doorway needed nothing new**: a model that is no piece (format 91) with a rift in it (format 97), seen
     from before and behind.
+
+54. **A menu of one is no menu, and what is not chosen is not shown** (look format 108, 2026-12-31; asked for by
+    the maintainer).
+    **Several pieces an action may bring take one place on the action panel** (an icon's `folds`): each of them
+    stood there itself, and with four of them the panel was half portraits. Of one there is nothing to choose, so
+    it stands there as before, however many prices it may be had at.
+    **What a menu puts on the board is chosen there first, whichever way the look names it** (`Turn::in_a_menu`):
+    a menu that names its `actions` and no `choices` was not asked, so the one thing that could go to an area was
+    seen there under the pointer before the menu was opened, and after it was shut.
+    **A piece another takes the place of is gone** (`take_previewed`): an area with one fewer and one more has as
+    many as it had, which was taken for no change. What comes in its place is seen once the move is played, unless
+    the selection names it.
+    **What a selection made puts down is told by that selection alone** (`Turn::shown_placed`): one that names no
+    piece was drawn as the piece of whatever could be chosen next there.

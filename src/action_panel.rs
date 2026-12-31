@@ -16,6 +16,7 @@
 //!   its row shows all it has, what is not open faint.
 //! - **An icon with no picture** is the choices themselves, side by side on the panel, each the
 //!   picture of the piece it stands for (`ActionIcon::pieces` where its selections name none).
+//!   So is a menu that folds (`folds`, format 108) while all its choices are of one piece.
 //! - **Any other choice open** that no icon stands for (an ability of a card, Pass) is a tile with
 //!   the action's label, even where a click on the board would make it for the player.
 //! - **Submit**, last, is the one way a move is sent, as Enter is: a tile there whenever the
@@ -27,7 +28,8 @@
 //!   the board, the positions its selections go to next ([`PanelAim`], which `board.rs` lights);
 //!   the card of words beside the pointer says the action's label and what it does (its
 //!   `hint`). An icon chosen (its row open, its positions lit, or its choice made) stays rimmed,
-//!   and its positions lit, until the move goes on.
+//!   and its positions lit, until the move goes on; it has no card where that would say its
+//!   label alone.
 //! - **What a choice costs now**, where the look names the view's map of it
 //!   (`[action_panel.costs]`), is a number on a disc over its icon's corner: on one that stands
 //!   for a piece whatever it is, on any other where it costs something. Its card says it too,
@@ -366,7 +368,7 @@ pub fn shown(
             });
             let portrait = piece.as_deref().and_then(picture);
             // What a menu's selections call a piece may be no piece at all.
-            let piece = piece.filter(|_| icon.menu.is_none() || portrait.is_some());
+            let piece = piece.filter(|_| icon.menu.is_none() || icon.folds || portrait.is_some());
             Slot {
                 key: Key::Choice(g.value.clone()),
                 portrait: portrait.is_some(),
@@ -388,7 +390,8 @@ pub fn shown(
                 order: Vec::new(),
             }
         };
-        let Some(file) = &icon.picture else {
+        let folded = !icon.folds || choices.len() > 1 && several_pieces(icon, mine);
+        let Some(file) = icon.picture.as_ref().filter(|_| folded) else {
             // Its choices themselves, side by side; the one made stays, chosen.
             for g in &choices {
                 out.slots.push(member(g, false));
@@ -550,6 +553,17 @@ pub fn shown(
         out.slots.push(sealed(Key::End, Press::End, words));
     }
     out
+}
+
+/// Whether the choices `mine` of an icon are of more than one piece: the one a choice's selections
+/// name, else the one the look says it stands for; a choice of neither is one by itself.
+fn several_pieces(icon: &ActionIcon, mine: &[(&LegalSelection, &Gesture)]) -> bool {
+    let choices = mine.iter().filter(|(_, g)| g.kind == "action");
+    let pieces = choices.map(|(o, g)| {
+        let piece = o.piece.as_ref().or_else(|| icon.pieces.get(&g.value));
+        piece.unwrap_or(&g.value)
+    });
+    distinct(pieces).len() > 1
 }
 
 /// The actions of a menu that shows all it has, of which none is among the `open` choices: each
@@ -1392,6 +1406,7 @@ type PanelPart = Or<(
 
 /// The card of words for the icon under the pointer: the action's label and what it does. It
 /// stands over the whole panel, over the middle of the icon, so it covers none of the choices.
+/// None for one that is chosen and has only its label to say: the plaque asks for what is next.
 fn explain(
     slots: Query<(&SlotOf, &Hovered, &ComputedNode, &UiGlobalTransform)>,
     parts: Query<(&ComputedNode, &UiGlobalTransform), PanelPart>,
@@ -1401,6 +1416,9 @@ fn explain(
     let Some((of, _, node, at)) = slots.iter().find(|(_, h, ..)| h.get()) else {
         return;
     };
+    if of.on && of.hint.is_empty() && of.note.is_empty() && of.order.is_empty() {
+        return;
+    }
     let scale = node.inverse_scale_factor();
     // What is not shown has no size.
     let top = parts
@@ -1823,6 +1841,70 @@ mod tests {
         assert_eq!((captain.badge(), captain.note.as_str()), (None, ""));
         // An icon that opens a row is no one choice: its choices cost, not it.
         assert_eq!(slot(&shown.slots, Key::Icon(2)).cost, None);
+    }
+
+    /// A menu that folds is one icon while there are several pieces to choose between, and the
+    /// choices themselves on the panel while there is one.
+    #[test]
+    fn a_menu_that_folds_is_one_only_while_its_choices_are_of_several_pieces() {
+        let mut look = look();
+        look.icons[2].menu = Some(crate::appearance::MenuWords {
+            label: "Call".into(),
+            hint: String::new(),
+        });
+        look.icons[2].folds = true;
+        let picture = |piece: &str| Some(format!("{piece}.png"));
+        let show = |turn: &Turn, open: Option<usize>| {
+            shown(&look, &info(), Some(turn), (open, None), &picture, &|_| {
+                None
+            })
+        };
+        let choice = |v: &str| Key::Choice(v.into());
+        let keys = |slots: &[Slot]| -> Vec<Key> { slots.iter().map(|s| s.key.clone()).collect() };
+        // An imp or an ogre: one icon, which a click opens.
+        let mut turn = turn();
+        let now = show(&turn, None);
+        let slot = now.slots.iter().find(|s| s.key == Key::Icon(2)).unwrap();
+        assert_eq!(
+            (slot.label.as_str(), slot.picture.as_deref(), &slot.press),
+            ("Call", Some("call.png"), &Press::Open(2))
+        );
+        assert!(now.row.is_empty() && !keys(&now.slots).contains(&choice("call-imp")));
+        let row = show(&turn, Some(2)).row;
+        assert_eq!(keys(&row), [choice("call-imp"), choice("call-ogre")]);
+        assert_eq!(row[0].picture.as_deref(), Some("imp.png"));
+        // Once one is chosen it stands on the panel itself, chosen, in the menu's place.
+        turn.gesture(&act("call-imp"));
+        let now = show(&turn, None);
+        let imp = now.slots.iter().find(|s| s.key == choice("call-imp"));
+        assert!(imp.is_some_and(|s| s.on) && !keys(&now.slots).contains(&Key::Icon(2)));
+        // An imp alone, though at two prices: each on the panel, and no menu.
+        let call = |value: &str| sel("call", Some("imp"), vec![act(value), Gesture::pos("g")]);
+        let mut turn = Turn::new(1);
+        turn.answered(Selections {
+            seat: 1,
+            ply: 4,
+            made: vec![],
+            options: vec![call("call-imp"), call("call-imp-cheap")],
+            complete: false,
+            may_end: false,
+            state: None,
+        });
+        let now = keys(&show(&turn, None).slots);
+        assert!(now.contains(&choice("call-imp")) && now.contains(&choice("call-imp-cheap")));
+        assert!(!now.contains(&Key::Icon(2)));
+        // Nothing of it open: nothing on the panel, as of any menu.
+        let mut turn = Turn::new(1);
+        turn.answered(Selections {
+            seat: 1,
+            ply: 4,
+            made: vec![],
+            options: vec![sel("pass", None, vec![act("pass")])],
+            complete: false,
+            may_end: false,
+            state: None,
+        });
+        assert!(!keys(&show(&turn, None).slots).contains(&Key::Icon(2)));
     }
 
     #[test]
@@ -2403,6 +2485,25 @@ mod tests {
             "{:?}",
             said.order
         );
+    }
+
+    /// An icon without a hint says what it is called, and once it is chosen nothing more: the
+    /// plaque asks what is next.
+    #[test]
+    fn an_icon_chosen_with_only_its_label_to_say_has_no_card() {
+        let mut app = panel_app(&format!("{PANEL}{BAR}"));
+        app.update();
+        let tile = bar_tiles(&mut app, false)[0].0;
+        app.world_mut().entity_mut(tile).insert(Hovered(true));
+        let mut said = |on: bool, hint: &str| {
+            let mut slot = app.world_mut().get_mut::<SlotOf>(tile).unwrap();
+            (slot.on, slot.hint, slot.note) = (on, hint.into(), String::new());
+            app.world_mut().resource_mut::<Saying>().0 = None;
+            bevy::ecs::system::RunSystemOnce::run_system_once(app.world_mut(), explain).unwrap();
+            app.world().resource::<Saying>().0.is_some()
+        };
+        assert!(said(false, "") && said(false, "More.") && said(true, "More."));
+        assert!(!said(true, ""));
     }
 
     /// What is chosen on the slate of the wheels in the air is not offered here as well, and the rest of the

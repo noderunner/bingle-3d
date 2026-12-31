@@ -345,9 +345,13 @@ impl Turn {
         self.made.iter().flat_map(new_at)
     }
 
-    /// Those of [`Turn::placed`] that the board shows there before the move is sent (`puts`).
-    pub fn shown_placed(&self) -> impl Iterator<Item = &str> {
-        self.made.iter().filter(|s| self.puts(s)).flat_map(new_at)
+    /// Those of [`Turn::placed`] that the board shows there before the move is sent (`puts`), what
+    /// lands there, and the selection that puts it there.
+    pub fn shown_placed(&self) -> impl Iterator<Item = (&str, Arriving<'_>, &LegalSelection)> {
+        self.made
+            .iter()
+            .filter(|s| self.puts(s))
+            .flat_map(|s| new_at(s).filter_map(move |at| Some((at, lands(s, at, true)?, s))))
     }
 
     /// The pieces the move being built picks up, so the board can show them in the player's
@@ -1055,17 +1059,6 @@ impl Turn {
             .filter_map(|s| Some((s.to.as_deref()?, s.piece.as_deref())))
     }
 
-    /// What the move being built would stand on `cell`: by the last selection made that puts
-    /// something there, else by the selections a click there could still become, as far as they
-    /// agree. `None` when it would put nothing there (a click that picks a piece up, say).
-    pub fn arriving(&self, cell: &str) -> Option<Arriving<'_>> {
-        let mut made = self.made.iter().rev().filter(|s| self.puts(s));
-        if let Some(made) = made.find_map(|s| lands(s, cell, true)) {
-            return Some(made);
-        }
-        self.arriving_by(self.matching(), cell)
-    }
-
     /// What a click on `cell` would put there: by the selections that click goes on to, and not
     /// by those that begin with another (a piece elsewhere that could move there, not picked
     /// up). `None` when it would put nothing there.
@@ -1120,16 +1113,6 @@ impl Turn {
     /// (`unseen`).
     fn puts(&self, s: &LegalSelection) -> bool {
         !self.gives_up(s) && !s.stays() && !self.unseen.contains(&s.action)
-    }
-
-    /// The selections that put something at `cell`: those made, the latest first, then those
-    /// the gestures could still become.
-    pub fn landing_at<'a>(&'a self, cell: &'a str) -> impl Iterator<Item = &'a LegalSelection> {
-        self.made
-            .iter()
-            .rev()
-            .chain(self.matching())
-            .filter(move |s| s.to.as_deref() == Some(cell) && !self.gives_up(s))
     }
 
     /// The position after the selections made, as the server previews it, while any are and
@@ -1919,7 +1902,11 @@ impl Turn {
             && o.gestures[self.gestures.len()..]
                 .iter()
                 .take_while(|g| !g.is_pos())
-                .any(|g| self.menus.iter().any(|m| m.stands_for(&g.value)))
+                .any(|g| {
+                    self.menus
+                        .iter()
+                        .any(|m| m.stands_for(&g.value) || m.actions.contains(&o.action))
+                })
     }
 
     /// The gestures `gesture` stands for, from here: itself, after any choices that are not
@@ -2324,7 +2311,7 @@ pub(crate) fn start_turn(
                 .zip(watch.table.as_ref())
                 .and_then(|(end, t)| Ending::of(end, &t.state.state));
             turn.menus = panel
-                .map(|p| p.icons.iter().filter(|i| i.menu.is_some()))
+                .map(|p| p.icons.iter().filter(|i| i.menu.is_some() && !i.folds))
                 .into_iter()
                 .flatten()
                 .cloned()
@@ -3012,6 +2999,19 @@ mod tests {
             path: landings.iter().map(|l| l.to_string()).collect(),
             gestures,
             ..Default::default()
+        }
+    }
+
+    impl Turn {
+        /// What the move being built would stand on `cell`: by the last selection made that puts
+        /// something there, else by the selections a click there could still become, as far as they
+        /// agree. `None` when it would put nothing there (a click that picks a piece up, say).
+        fn arriving(&self, cell: &str) -> Option<Arriving<'_>> {
+            let mut made = self.made.iter().rev().filter(|s| self.puts(s));
+            if let Some(made) = made.find_map(|s| lands(s, cell, true)) {
+                return Some(made);
+            }
+            self.arriving_by(self.matching(), cell)
         }
     }
 
@@ -4756,6 +4756,27 @@ mod tests {
         assert_eq!(t.targets().len(), 2);
         assert_eq!(t.gesture(&g("pos", "a1")), Outcome::Ask);
         assert_eq!(t.made_notations(), ["call/a1"]);
+        // So it is in a menu that names its selections by their action.
+        let mut t = Turn::new(1);
+        t.menus = vec![crate::appearance::ActionIcon {
+            actions: vec!["call".into()],
+            ..Default::default()
+        }];
+        let named = |mut s: LegalSelection| {
+            s.action = "call".into();
+            s
+        };
+        let mut all = options();
+        all[..2].iter_mut().for_each(|s| *s = named(s.clone()));
+        t.answered(answer(1, all));
+        assert!(t.arriving_by_click("a1").is_none() && t.targets().is_empty());
+        assert_eq!(t.gesture(&g("pos", "a1")), Outcome::Ignored);
+        assert_eq!(t.gesture(&g("action", "call-guard")), Outcome::Changed);
+        let there = t.arriving_by_click("a1");
+        assert_eq!(there.and_then(|a| a.piece), Some("guard"));
+        // Taken back, nothing is in hand, and nothing arrives.
+        assert!(t.back());
+        assert!(t.arriving_by_click("a1").is_none() && t.targets().is_empty());
     }
 
     /// A position whose view says what the choice that ends a part of the turn does.

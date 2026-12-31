@@ -229,7 +229,9 @@
 //!   (`pieces`); the rest of what may be chosen is a tile with its label. An icon may stand
 //!   for choices too (`choices`: a choice's value, or the start of several's, ending in `*`),
 //!   and be a `menu` (its `label` and `hint`): it is on the panel only while it has a choice
-//!   open, and always shows its choices beside it, even one. One with `stays` offers, among
+//!   open, and always shows its choices beside it, even one. A menu that `folds` (format 108) is
+//!   one only while its choices are of several pieces: while they are of one, they stand on the
+//!   panel themselves. One with `stays` offers, among
 //!   them, what a click on one of the seat's own pieces does where it stands (`action`, by a
 //!   selection's, one that ends where it began; its `label`, `hint` and `picture`): chosen,
 //!   the pieces it may be done with glow, and a click on one does it. Such an icon is on the
@@ -483,7 +485,8 @@ use crate::net::api::SeatDef;
 ///   refuse the height.
 /// - 107: `[board.areas.webs]`, a layer that lies `between` the areas, and a material's `wind` (2026-12-29): a
 ///   client that reads only 106 would refuse the keys.
-pub const FORMAT: u32 = 107;
+/// - 108: an action panel icon's `folds` (2026-12-31): a client that reads only 107 would refuse the key.
+pub const FORMAT: u32 = 108;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -2136,6 +2139,11 @@ pub struct ActionIcon {
     /// the panel only while one of its choices is open, and always shows them beside it, even
     /// where there is one.
     pub menu: Option<MenuWords>,
+    /// (format 108) For one with a `menu`: it is one only while its choices are of several pieces.
+    /// While they are all of one, they stand side by side on the panel, as those of an icon with
+    /// no picture do.
+    #[serde(default)]
+    pub folds: bool,
     /// Its picture (PNG, JPEG or KTX2). Without one, each choice its selections start with is
     /// an icon of its own on the panel, showing the piece it stands for; with one, a click shows
     /// those choices beside it, when there are several.
@@ -2206,6 +2214,12 @@ impl ActionPanelLook {
             }
             if !icon.stays.is_empty() && icon.menu.is_none() {
                 out.push(format!("action_panel: icon {} stays but is no menu", n + 1));
+            }
+            if icon.folds && (icon.menu.is_none() || !icon.stays.is_empty()) {
+                out.push(format!(
+                    "action_panel: icon {} folds but is no menu, or has `stays`",
+                    n + 1
+                ));
             }
             for file in icon.stays.iter().filter_map(|s| s.picture.as_ref()) {
                 if !assets::exists(file) {
@@ -9240,6 +9254,15 @@ mod tests {
         assert!(icon.stands_for("hex") && icon.stands_for("curse-red"));
         assert!(!icon.stands_for("hexes") && !icon.stands_for("curse"));
         assert_eq!(panel.problems(), ["action_panel: Spells has no picture"]);
+        // Only a menu folds.
+        let folds = |more: &str| {
+            let icon = "[[action_panel.icons]]\nactions = [\"call\"]\nfolds = true\n";
+            let look = Appearance::parse(&format!("{icon}{more}")).unwrap();
+            look.action_panel.as_ref().unwrap().problems()
+        };
+        let no_menu = "action_panel: icon 1 folds but is no menu, or has `stays`";
+        assert_eq!(folds(""), [no_menu]);
+        assert!(!folds("menu = { label = \"Call\" }").contains(&no_menu.to_string()));
     }
 
     #[test]
