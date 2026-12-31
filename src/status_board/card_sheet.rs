@@ -325,8 +325,8 @@ pub enum Block {
 pub struct Ruled {
     pub ask: String,
     pub say: String,
-    /// The page of the rulebook, as the book cites it.
-    pub page: Option<String>,
+    /// Where it is from: the page of the rulebook, as the book cites it, or whose ruling it is.
+    pub source: Option<String>,
     /// How this game plays it, where that is worth saying.
     pub here: String,
 }
@@ -1265,7 +1265,7 @@ fn counted(lines: Vec<String>) -> Vec<String> {
         .collect()
 }
 
-/// An entry's rulings as they are shown, each with its page.
+/// An entry's rulings as they are shown, each with where it is from.
 fn ruled(book: &Codex, entry: &Entry) -> Vec<Ruled> {
     entry
         .rulings
@@ -1273,7 +1273,7 @@ fn ruled(book: &Codex, entry: &Entry) -> Vec<Ruled> {
         .map(|r| Ruled {
             ask: r.ask.clone(),
             say: r.say.clone(),
-            page: book.cite(r.page),
+            source: book.source(r),
             here: r.here.clone(),
         })
         .collect()
@@ -1629,7 +1629,7 @@ pub(super) mod tests {
             ("The board", "Two squares flooded.")
         );
         assert_eq!(
-            links[3].note, "4",
+            links[3].note, "5",
             "how many there are, the board's among them"
         );
     }
@@ -1928,11 +1928,12 @@ pub(super) mod tests {
             Ruled {
                 ask: "In the rain?".into(),
                 say: "No.".into(),
-                page: Some("Book p. 12".into()),
+                source: Some("Book p. 12".into()),
                 here: "It never rains here.".into()
             }
         );
-        assert_eq!(rulings[1].page, None);
+        assert_eq!(rulings[1].source, None);
+        assert_eq!(rulings[2].source.as_deref(), Some("House rule"));
         let unfolded = made
             .reader(true)
             .page(1, &at, &BTreeSet::from([key]))
@@ -2078,7 +2079,7 @@ pub(super) mod tests {
             folds,
             [
                 ("Page boy", false, 1),
-                ("Embers", true, 2),
+                ("Embers", true, 3),
                 ("The flooded board", false, 1)
             ],
             "in the card's order, what only the position lists among them"
