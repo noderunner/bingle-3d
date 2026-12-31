@@ -237,6 +237,18 @@ fn load_card_pictures(
 #[derive(Resource, Debug, Default)]
 pub(crate) struct ChosenMembers(HashMap<String, String>);
 
+impl ChosenMembers {
+    /// The member chosen of the family with this id, if one was.
+    pub(crate) fn of(&self, family: &str) -> Option<&str> {
+        self.0.get(family).map(String::as_str)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn choose(&mut self, family: &str, member: &str) {
+        self.0.insert(family.into(), member.into());
+    }
+}
+
 /// The panel itself, hidden while a game is watched.
 #[derive(Component)]
 struct BrowserPanel;

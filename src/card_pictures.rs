@@ -15,9 +15,14 @@
 //!   frames more let the temporal effects settle; then the camera, the sun and the board go,
 //!   and the image is the card's (`CardPictures::drawn`). So the gallery costs nothing once
 //!   its pictures are made.
-//! - **Which first**: each family's member shown by default, then the others, so the
-//!   gallery fills first; each member has its own, so the picture changes with the size chip.
+//! - **Which**: of each family the member its card shows, the default one until the player
+//!   chooses another; each member has its own picture, drawn when it is first chosen, and the
+//!   family's stands in for it until then. A family can have fifty members with a large look
+//!   each, which at the first start would be read and drawn for nobody to see.
 //!   The pictures are of one server's games: another server's are drawn anew.
+//! - **The window stays quick meanwhile**: a frame hands the graphics card only so much of what
+//!   was read (`UPLOADS`) while no game is open. All of a large look in one frame holds up the
+//!   next for a quarter of a second, and the pointer, which the client draws, with it.
 //! - **Kept between starts** (`kept_pictures.rs`): a picture drawn is read back from the graphics
 //!   card and kept on disk. At the next start, of this version or a later one, the kept ones are
 //!   shown at once, off the main thread until they are here. One whose definition the server's
@@ -40,13 +45,16 @@ use bevy::ecs::system::SystemParam;
 use bevy::light::EnvironmentMapLight;
 use bevy::prelude::*;
 use bevy::render::gpu_readback::{ReadbackComplete, ReadbackOnce};
+use bevy::render::render_asset::{
+    RenderAssetBytesPerFrame, RenderAssetBytesPerFrameLimiter, reset_render_asset_bytes_per_frame,
+};
 use bevy::render::render_resource::{PipelineCache, TextureFormat, TextureUsages};
 use bevy::render::renderer::RenderAdapterInfo;
 use bevy::render::{Render, RenderApp, RenderSystems};
 
 use crate::appearance::{Appearance, Appearances};
 use crate::board::BoardWood;
-use crate::browser::CardPictures;
+use crate::browser::{CardPictures, ChosenMembers};
 use crate::camera::OrbitCamera;
 use crate::environment::{Chosen, Environments};
 use crate::families::families;
@@ -67,9 +75,17 @@ impl Plugin for CardPicturesPlugin {
     fn build(&self, app: &mut App) {
         let waiting = Waiting::default();
         if let Some(render) = app.get_sub_app_mut(RenderApp) {
-            render
-                .insert_resource(waiting.clone())
-                .add_systems(Render, count_waiting.in_set(RenderSystems::Cleanup));
+            render.insert_resource(waiting.clone()).add_systems(
+                Render,
+                count_waiting
+                    .in_set(RenderSystems::Cleanup)
+                    .before(reset_render_asset_bytes_per_frame),
+            );
+        }
+        // A run a script limits counts its frames, so nothing in it is put off to a later one.
+        if !self.scripted {
+            app.init_resource::<RenderAssetBytesPerFrame>()
+                .add_systems(Update, pace_uploads);
         }
         app.init_resource::<crate::toon::Toons>()
             .init_resource::<crate::rig::Rigs>()
@@ -84,12 +100,15 @@ impl Plugin for CardPicturesPlugin {
         }
         app.insert_resource(waiting)
             .init_resource::<Samples>()
+            .init_resource::<ChosenMembers>()
             .add_plugins(HierarchyPropagatePlugin::<RenderLayers>::new(PostUpdate))
             .add_systems(
                 Update,
                 (
                     queue_games.run_if(
-                        resource_changed::<ServerStatus>.or_eager(resource_changed::<Appearances>),
+                        resource_changed::<ServerStatus>
+                            .or_eager(resource_changed::<Appearances>)
+                            .or_eager(resource_changed::<ChosenMembers>),
                     ),
                     take_kept,
                     ask_next,
@@ -118,6 +137,10 @@ const MARGIN: f32 = 0.06;
 /// everything before it is taken as it is.
 const SETTLE: u32 = 4;
 const GIVE_UP: u32 = 900;
+/// How many bytes of textures and meshes a frame hands to the graphics card while no game is
+/// open, at most, but for the last of them, which is handed over whole: about one texture of
+/// 2,048 pixels a side with its mipmaps.
+const UPLOADS: usize = 16 << 20;
 /// Where a picture is drawn from while nothing is drawn round it: the panel's blank.
 const BACKGROUND: Color = Color::srgb(0.15, 0.16, 0.18);
 
@@ -263,7 +286,8 @@ struct Drawing {
     began: Instant,
 }
 
-/// How many pipelines the renderer is still compiling, as its last frame left them.
+/// How many pipelines the renderer is still compiling, as its last frame left them, and one more
+/// while it may have something left to hand to the graphics card (`UPLOADS`).
 #[derive(Resource, Clone, Default)]
 pub struct Waiting(Arc<AtomicUsize>);
 
@@ -281,8 +305,25 @@ impl Waiting {
     }
 }
 
-fn count_waiting(cache: Res<PipelineCache>, waiting: Res<Waiting>) {
-    waiting.set(cache.waiting_pipelines().count());
+fn count_waiting(
+    cache: Res<PipelineCache>,
+    uploads: Option<Res<RenderAssetBytesPerFrameLimiter>>,
+    waiting: Res<Waiting>,
+) {
+    let put_off = uploads.is_some_and(|u| {
+        u.max_bytes
+            .is_some_and(|most| u.bytes_written.load(Ordering::Relaxed) >= most)
+    });
+    waiting.set(cache.waiting_pipelines().count() + usize::from(put_off));
+}
+
+/// Holds what a frame hands to the graphics card to `UPLOADS` while no game is open. One that is
+/// opened has its loading screen, and everything at once.
+fn pace_uploads(watch: Res<WatchStatus>, mut frame: ResMut<RenderAssetBytesPerFrame>) {
+    let most = between_games(&watch).then_some(UPLOADS);
+    if frame.max_bytes != most {
+        frame.max_bytes = most;
+    }
 }
 
 /// What a game's picture is drawn from: the position its table would show. A card game's
@@ -309,19 +350,15 @@ pub fn sample(info: &GameInfo, look: Option<&Appearance>) -> Option<Position> {
     })
 }
 
-/// The order the games are drawn in: each family's member shown by default first, then the
-/// others; leaving out a game whose look the server offers and the client does not have yet,
-/// which would be drawn in the standard look the table does not show it in.
-pub fn order(defs: &[GameDef], appearances: &Appearances) -> Vec<String> {
+/// The games to draw, in the gallery's order: the member of each family that its card shows,
+/// leaving out a game whose look the server offers and the client does not have yet, which
+/// would be drawn in the standard look the table does not show it in.
+fn order(defs: &[GameDef], appearances: &Appearances, chosen: &ChosenMembers) -> Vec<String> {
     let waits = |d: &GameDef| d.offers_look() && appearances.for_game(&d.id).is_none();
-    let all = families(defs);
-    let first = all.iter().map(|f| f.member(None).def);
-    let rest = all.iter().flat_map(|f| f.members.iter().map(|m| m.def));
-    let mut seen = HashSet::new();
-    first
-        .chain(rest)
+    families(defs)
+        .iter()
+        .map(|f| f.member(chosen.of(&f.id)).def)
         .filter(|d| !waits(d))
-        .filter(|d| seen.insert(d.id.clone()))
         .map(|d| d.id.clone())
         .collect()
 }
@@ -438,11 +475,12 @@ fn between_games(watch: &WatchStatus) -> bool {
 }
 
 /// The games to draw, once the server's list is read: anew for another server, and those not
-/// drawn yet for the same one (a look the server offered has come).
+/// drawn yet for the same one (a look the server offered has come, or the player chose another
+/// member of a family).
 fn queue_games(
     mut commands: Commands,
     status: Res<ServerStatus>,
-    appearances: Res<Appearances>,
+    (appearances, chosen): (Res<Appearances>, Res<ChosenMembers>),
     depends: Depends,
     mut samples: ResMut<Samples>,
     mut pictures: ResMut<CardPictures>,
@@ -479,7 +517,7 @@ fn queue_games(
         .chain(answers.iter().map(|(game, _)| game.as_str()))
         .chain(drawing.iter().map(|d| d.game.as_str()))
         .collect();
-    let wanted: Vec<String> = order(&snap.defs, &appearances)
+    let wanted: Vec<String> = order(&snap.defs, &appearances, &chosen)
         .into_iter()
         .filter(|id| !tried.contains(id) && !busy.contains(&id.as_str()))
         .collect();
@@ -1085,7 +1123,7 @@ mod tests {
     }
 
     #[test]
-    fn each_familys_card_is_drawn_first_then_its_other_members() {
+    fn of_a_family_only_the_member_its_card_shows_is_drawn() {
         let defs = [
             def("sq-7", Some("sq"), &[]),
             def("sq", Some("sq"), &[]),
@@ -1094,9 +1132,12 @@ mod tests {
             // Its look comes from the server, and is not here yet.
             def("offered", None, &[crate::net::api::CLIENT]),
         ];
-        let order = order(&defs, &Appearances::default());
-        // The gallery's order (by title), then the others.
-        assert_eq!(order, ["hx", "sq", "sq-7", "sq-9"]);
+        let mut chosen = ChosenMembers::default();
+        let looks = Appearances::default();
+        // The gallery's order (by title).
+        assert_eq!(order(&defs, &looks, &chosen), ["hx", "sq"]);
+        chosen.choose("sq", "sq-9");
+        assert_eq!(order(&defs, &looks, &chosen), ["hx", "sq-9"]);
     }
 
     fn asking(server: &str, defs: Vec<GameDef>) -> (App, std::sync::mpsc::Receiver<Request>) {
@@ -1106,6 +1147,7 @@ mod tests {
             .init_resource::<WatchStatus>()
             .init_resource::<Samples>()
             .init_resource::<CardPictures>()
+            .init_resource::<ChosenMembers>()
             .init_resource::<Appearances>()
             .insert_resource(ready(server, defs))
             .add_systems(Update, (queue_games, ask_next).chain());
@@ -1171,6 +1213,44 @@ mod tests {
         assert_eq!(asked(&requests), ["a"]);
     }
 
+    #[test]
+    fn another_member_is_asked_for_once_the_player_chooses_it() {
+        let defs = vec![def("sq", Some("sq"), &[]), def("sq-9", Some("sq"), &[])];
+        let (mut app, requests) = asking("http://127.0.0.1:1", defs);
+        app.update();
+        assert_eq!(asked(&requests), ["sq"]);
+        {
+            // As `start_drawing` takes an answer with nothing to draw.
+            let mut samples = app.world_mut().resource_mut::<Samples>();
+            samples.asked = None;
+            samples.tried.insert("sq".into());
+        }
+        app.update();
+        assert!(asked(&requests).is_empty());
+        assert!(app.world().resource::<Samples>().is_done());
+        let mut chosen = app.world_mut().resource_mut::<ChosenMembers>();
+        chosen.choose("sq", "sq-9");
+        app.update();
+        assert_eq!(asked(&requests), ["sq-9"]);
+    }
+
+    #[test]
+    fn what_a_frame_uploads_is_held_down_only_while_no_game_is_open() {
+        let mut app = App::new();
+        app.init_resource::<WatchStatus>()
+            .init_resource::<RenderAssetBytesPerFrame>()
+            .add_systems(Update, pace_uploads);
+        let mut most = |game: Option<crate::net::Target>| {
+            app.world_mut().resource_mut::<WatchStatus>().target = game;
+            app.update();
+            app.world().resource::<RenderAssetBytesPerFrame>().max_bytes
+        };
+        assert_eq!(most(None), Some(UPLOADS));
+        let room = crate::net::Target::Room("ABC".into());
+        assert_eq!(most(Some(room)), None);
+        assert_eq!(most(None), Some(UPLOADS));
+    }
+
     /// An app that keeps pictures in this folder and shows a server's games: nothing is rendered,
     /// so a picture begun is never done.
     fn keeping(
@@ -1188,6 +1268,7 @@ mod tests {
             .init_resource::<WatchStatus>()
             .init_resource::<Samples>()
             .init_resource::<CardPictures>()
+            .init_resource::<ChosenMembers>()
             .init_resource::<Appearances>()
             .init_resource::<BoardWood>()
             .init_resource::<Environments>()

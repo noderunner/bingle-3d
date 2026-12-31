@@ -1750,8 +1750,8 @@ setup) show each game in play, drawn by the client with its own models and mater
   board go, and the image is the card's. A game opened meanwhile takes the unfinished one down,
   to be drawn again after. The pictures' meshes and materials are kept until all are drawn, so a
   texture is read and given its mipmaps once, not again for each picture that has it.
-- **Each member its own**, so the picture changes with the size chip; each family's default
-  member is drawn first, in the gallery's order, then the others. An *Active* game shows no
+- **Each member its own**, so the picture changes with the size chip. Only the member a family's
+  card shows is drawn (below, 2026-12-31), in the gallery's order. An *Active* game shows no
   picture of its own position. Another server's pictures are drawn anew.
 - **Measured** (the debug build, on the maintainer's GPU under gamescope's headless backend at
   1280 × 720, a scratch server with 54 games): with the gallery on screen the frame rate is 60
@@ -1788,6 +1788,28 @@ setup) show each game in play, drawn by the client with its own models and mater
   draws them, in 10 s. The first frame comes after 0.32 to 0.35 s, as before; the fourth no
   longer takes 0.48 s, and the longest of the start is one of about 0.1 s, as the scene is built
   behind the background.
+
+#### Only what the cards show is drawn (2026-12-31)
+
+The first start with a large folder of private looks (half a gigabyte, 1,700 files) held the
+pointer up for half a minute. Shaders were not the cause: without the folder, a first start with
+every cache empty ran at 60 frames a second from its first second on. The pictures were: every
+member of every family was drawn, about fifty of one family for a gallery that shows one card of
+it, each with its whole board and figures.
+
+- **One picture a family**: the member its card shows, the default one until the player chooses
+  another (`browser::ChosenMembers`). A member's own picture is drawn when it is first chosen, and
+  kept as the others are; until it is there the card shows the one the family has.
+- **A frame uploads 16 MB at most while no game is open** (`card_pictures::UPLOADS`, by Bevy's
+  `RenderAssetBytesPerFrame`), so a large look is handed to the graphics card over several frames.
+  A picture is not taken while anything may still wait for that. A game being opened has its loading
+  screen and no such limit, and neither has a scripted run, which counts its frames.
+- **Measured** (release builds before and after, on the maintainer's GPU, gamescope's headless
+  backend at 1920 × 1080, a loopback server, the client's, the driver's and the disk's caches
+  empty). Before: 113 pictures to draw, 2 to 40 frames a second from the fifth second on with
+  frames of up to 0.47 s, and 52 drawn after half a minute, when the client passed the 8 GB it was
+  given. After: 25 pictures in 10.6 s, with 1.5 s of late frames in all, the longest 0.2 s, and 60
+  frames a second otherwise. So no notice asks the player to wait.
 
 #### Kept between starts (2026-12-03, #198)
 
