@@ -857,12 +857,16 @@ fn keep_within_reach(reach: Res<Reach>, mut cameras: Query<&mut OrbitCamera>) {
     }
 }
 
+/// What of the interface the pointer can be found over: a node, or a part of a text of several,
+/// which has no node of its own (Bevy's picking names the part, not the text).
+pub(crate) type InUi = Or<(With<Node>, With<TextSpan>)>;
+
 /// Whether the pointer is over a panel (any UI node that takes the pointer), where the wheel
 /// scrolls the panel instead.
 #[derive(SystemParam)]
 pub(crate) struct PointerOverUi<'w, 's> {
     hovered: Res<'w, HoverMap>,
-    nodes: Query<'w, 's, (), With<Node>>,
+    nodes: Query<'w, 's, (), InUi>,
 }
 
 impl PointerOverUi<'_, '_> {
@@ -886,6 +890,41 @@ mod tests {
     use super::*;
 
     const EPS: f32 = 1e-4;
+
+    /// A text of several parts is found by the part under the pointer, which is no node: a page of the
+    /// codex scrolled with the wheel brought the camera nearer too.
+    #[test]
+    fn the_pointer_over_a_part_of_a_panels_text_is_over_the_panel() {
+        use bevy::picking::backend::HitData;
+        use bevy::picking::pointer::PointerId;
+
+        #[derive(Resource, Default)]
+        struct Over(bool);
+        let mut app = App::new();
+        app.init_resource::<HoverMap>()
+            .init_resource::<Over>()
+            .add_systems(Update, |pointer: PointerOverUi, mut over: ResMut<Over>| {
+                over.0 = pointer.is_over_ui()
+            });
+        let camera = app.world_mut().spawn_empty().id();
+        let part = app.world_mut().spawn(TextSpan::new("of a page")).id();
+        let panel = app.world_mut().spawn(Node::default()).id();
+        app.world_mut()
+            .spawn((Text::new("The rest "), ChildOf(panel)))
+            .add_child(part);
+        let table = app.world_mut().spawn(Transform::default()).id();
+        let mut over = |on: Option<Entity>| {
+            let hits = on.map(|e| (e, HitData::new(camera, 0.0, None, None)));
+            let mut map = app.world_mut().resource_mut::<HoverMap>();
+            map.insert(PointerId::Mouse, hits.into_iter().collect());
+            app.update();
+            app.world().resource::<Over>().0
+        };
+        assert!(over(Some(panel)));
+        assert!(over(Some(part)));
+        assert!(!over(Some(table)));
+        assert!(!over(None));
+    }
 
     #[test]
     fn the_camera_sits_on_its_sphere_and_looks_at_the_focus() {
