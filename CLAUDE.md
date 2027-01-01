@@ -472,7 +472,8 @@ A game's own rules and its players' words keep their terms.
   board (below). **Its sizes are at a window 1080
   pixels tall** and follow the window's height (`fit`: compact where the seats do not fit, then
   smaller: `Lines`, `FULL` and `COMPACT`; values closer and their icons smaller where many
-  share a line, `figures_spacing`; the heading's type smaller where its words would reach its
+  share a line, by the digits they have, and where that is not enough all of the line smaller, so that
+  none runs out of its plaque, `figures_spacing`; the heading's type smaller where its words would reach its
   plate's ends, `heading_type`); its pictures are made at twice that. While it shows, the
   camera frames the game's board in the room between the game's panel and the column, and a
   battle's card, the banners and what is spread over the window keep to that room

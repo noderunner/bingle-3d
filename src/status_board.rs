@@ -407,6 +407,18 @@ pub struct Plaque {
     pub timed: bool,
 }
 
+impl Plaque {
+    /// Its values in the line of figures beside its medallion.
+    fn numbers(&self) -> impl Iterator<Item = &Value> {
+        self.values.iter().filter(|v| v.shows == Shows::Number)
+    }
+
+    /// How many digits each of them has (a sign counted as one): what the line is spaced by.
+    fn digits(&self) -> Vec<usize> {
+        self.numbers().map(|v| v.value.to_string().len()).collect()
+    }
+}
+
 /// One of a seat's counters on its plaque, as the view counts it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Value {
@@ -739,8 +751,8 @@ impl Watcher {
 // ---------------------------------------------------------------------------------------------
 // Sizes, at a window 1080 pixels tall: no Bevy systems.
 
-/// How wide the board is.
-pub const WIDTH: f32 = 356.0;
+/// How wide the board is: six figures have room in a line beside a medallion, one of them of two digits.
+pub const WIDTH: f32 = 400.0;
 /// How far in from the frame's edge everything lies.
 pub const PAD: f32 = 18.0;
 /// The heading's line, and the space under it (with the divider, where the look has one).
@@ -1155,11 +1167,12 @@ pub struct Board {
 }
 
 /// What a seat's plaque's nodes depend on: its seat, its color, its values (counter, how each
-/// shows, its most), its portraits' pieces and how many details it has.
+/// shows, its most), how its figures are spaced, its portraits' pieces and how many details it has.
 type SeatShape = (
     u32,
     String,
     Vec<(String, Shows, Option<u32>)>,
+    Spacing,
     Vec<String>,
     usize,
 );
@@ -1204,6 +1217,7 @@ impl Shape {
                             .iter()
                             .map(|v| (v.counter.clone(), v.shows, v.most))
                             .collect(),
+                        figures_spacing(&p.digits(), fit.compact),
                         p.portraits.iter().map(|p| p.piece.clone()).collect(),
                         p.details.len(),
                     )
@@ -2524,16 +2538,11 @@ fn plaque_node(
                         player_words(line, p, fit, sans);
                         portraits(line, p, fit, icon, parts.ring.as_ref());
                     });
-                let numbers: Vec<&Value> = p
-                    .values
-                    .iter()
-                    .filter(|v| v.shows == Shows::Number)
-                    .collect();
-                if !numbers.is_empty() {
-                    let (size, gap) = figures_spacing(numbers.len(), fit.compact);
+                if p.numbers().next().is_some() {
+                    let spacing = figures_spacing(&p.digits(), fit.compact);
                     // Where they are close, what room their figures leave goes between them.
                     // Nothing clips the line: what a figure gained or lost rises beside it.
-                    let spread = if gap < VALUES_GAP {
+                    let spread = if spacing.gap < VALUES_GAP {
                         JustifyContent::SpaceBetween
                     } else {
                         JustifyContent::Start
@@ -2543,12 +2552,12 @@ fn plaque_node(
                             height: px(l.figures * s),
                             align_items: AlignItems::Center,
                             justify_content: spread,
-                            column_gap: px(gap * s),
+                            column_gap: px(spacing.gap * s),
                             ..default()
                         })
                         .with_children(|line| {
-                            for v in numbers {
-                                number(line, seat, v, (s, size), face, icon, shadow);
+                            for v in p.numbers() {
+                                number(line, seat, v, (s, spacing), face, icon, shadow);
                             }
                         });
                 }
@@ -2663,21 +2672,46 @@ pub fn beside_room(compact: bool) -> f32 {
         - MEDALLION_GAP
 }
 
-/// How large the icons of a line of `n` values are and how far apart the values, at scale 1:
-/// as large as the line and well apart while they fit beside the medallion (each figure
-/// counted two wide), closer and then smaller where they would not, the icons never less than
-/// seven tenths of the line.
-pub fn figures_spacing(n: usize, compact: bool) -> (f32, f32) {
+/// How a line of figures is drawn to fit beside the medallion, at scale 1: how large each icon is,
+/// how far it is from its figure and one value from the next, and the figures' type.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Spacing {
+    pub icon: f32,
+    pub icon_gap: f32,
+    pub gap: f32,
+    pub figure: f32,
+}
+
+/// How a line of figures is spaced, each of so many digits (`digits`): the icons as tall as the line
+/// and the values well apart while they fit beside the medallion; closer, and then the icons smaller,
+/// down to seven tenths of the line, where they would not; and where that is not enough, all of it
+/// smaller, the figures too, so that the line never runs out of its plaque.
+pub fn figures_spacing(digits: &[usize], compact: bool) -> Spacing {
     let line = Lines::of(compact).figures;
     let room = beside_room(compact);
-    let figure = 2.0 * FIGURE_TYPE * FIGURE_WIDTH;
-    let gaps = n.saturating_sub(1) as f32;
-    let wide = |icon: f32, gap: f32| n as f32 * (icon + ICON_GAP + figure) + gaps * gap;
-    if n == 0 || wide(line, VALUES_GAP) <= room {
-        return (line, VALUES_GAP);
+    let n = digits.len() as f32;
+    let gaps = (n - 1.0).max(0.0);
+    let figures = digits.iter().sum::<usize>() as f32 * FIGURE_TYPE * FIGURE_WIDTH;
+    let wide = |icon: f32, gap: f32| n * (icon + ICON_GAP) + figures + gaps * gap;
+    let spacing = |icon: f32, gap: f32, by: f32| Spacing {
+        icon: icon * by,
+        icon_gap: ICON_GAP * by,
+        gap: gap * by,
+        figure: FIGURE_TYPE * by,
+    };
+    if wide(line, VALUES_GAP) <= room {
+        return spacing(line, VALUES_GAP, 1.0);
     }
-    let icon = (room - gaps * VALUES_GAP_LEAST) / n as f32 - ICON_GAP - figure;
-    (icon.clamp(0.7 * line, line), VALUES_GAP_LEAST)
+    let least = 0.7 * line;
+    let icon = (room - wide(0.0, VALUES_GAP_LEAST)) / n;
+    if icon >= least {
+        return spacing(icon.min(line), VALUES_GAP_LEAST, 1.0);
+    }
+    spacing(
+        least,
+        VALUES_GAP_LEAST,
+        room / wide(least, VALUES_GAP_LEAST),
+    )
 }
 
 /// How large the heading's words are at scale 1, followed by `globals` figures with their
@@ -2849,13 +2883,13 @@ fn number(
     line: &mut ChildSpawnerCommands,
     seat: u32,
     v: &Value,
-    (s, size): (f32, f32),
+    (s, spacing): (f32, Spacing),
     face: &dyn Fn(f32) -> TextFont,
     icon: &dyn Fn(&Option<String>) -> Option<Handle<Image>>,
     shadow: TextShadow,
 ) {
     line.spawn((Node {
-        column_gap: px(ICON_GAP * s),
+        column_gap: px(spacing.icon_gap * s),
         align_items: AlignItems::Center,
         // As tall as its line, so that what the figure gained or lost rises within it.
         align_self: AlignSelf::Stretch,
@@ -2863,14 +2897,14 @@ fn number(
         ..default()
     },))
         .with_children(|spot| {
-            icon_or_label(spot, v, s, size, icon);
+            icon_or_label(spot, v, s, spacing.icon, icon);
             spot.spawn((
                 Figure {
                     seat,
                     counter: v.counter.clone(),
                 },
                 Text::new(v.value.to_string()),
-                face(FIGURE_TYPE),
+                face(spacing.figure),
                 TextColor(FIGURE),
                 shadow,
                 UiTransform::IDENTITY,
@@ -4678,24 +4712,80 @@ mod tests {
     }
 
     /// Values beside the medallion are spaced to fit it: as large as the line while they fit,
-    /// closer and smaller where four would not, and never smaller than seven tenths.
+    /// closer and then smaller where they would not, by the digits they have; the figures keep
+    /// their size for six with one digit each but one, and are smaller only past that.
     #[test]
     fn values_close_up_to_fit_beside_the_medallion() {
-        let figure = 2.0 * FIGURE_TYPE * FIGURE_WIDTH;
-        let wide = |n: usize, (icon, gap): (f32, f32)| {
-            n as f32 * (icon + ICON_GAP + figure) + n.saturating_sub(1) as f32 * gap
+        let wide = |digits: &[usize], s: Spacing| {
+            let figures = digits.iter().sum::<usize>() as f32 * s.figure * FIGURE_WIDTH;
+            digits.len() as f32 * (s.icon + s.icon_gap)
+                + figures
+                + digits.len().saturating_sub(1) as f32 * s.gap
         };
-        assert_eq!(figures_spacing(3, false), (FULL.figures, VALUES_GAP));
-        let four = figures_spacing(4, false);
-        assert!(
-            four.0 < FULL.figures && four.1 == VALUES_GAP_LEAST,
-            "{four:?}"
-        );
-        assert!(wide(4, four) <= beside_room(false) + 0.01);
-        let many = figures_spacing(9, false);
-        assert_eq!(many.0, 0.7 * FULL.figures, "no smaller");
-        assert_eq!(figures_spacing(0, true), (COMPACT.figures, VALUES_GAP));
-        assert!(wide(4, figures_spacing(4, true)) <= beside_room(true) + 0.01);
+        for compact in [false, true] {
+            let line = Lines::of(compact).figures;
+            let as_large = Spacing {
+                icon: line,
+                icon_gap: ICON_GAP,
+                gap: VALUES_GAP,
+                figure: FIGURE_TYPE,
+            };
+            for few in [&[][..], &[2], &[2, 2, 2], &[1, 1, 1, 1]] {
+                assert_eq!(figures_spacing(few, compact), as_large, "{few:?}");
+            }
+            for many in [
+                &[2, 2, 2, 2][..],
+                &[2, 2, 1, 1, 1],
+                &[2, 1, 1, 1, 1, 1],
+                &[2, 2, 2, 2, 2, 2],
+                &[3, 2, 2, 2, 2, 2, 2, 2, 2],
+            ] {
+                let s = figures_spacing(many, compact);
+                assert!(s.icon <= line && s.figure <= FIGURE_TYPE, "{many:?}: {s:?}");
+                assert!(
+                    wide(many, s) <= beside_room(compact) + 0.01,
+                    "{many:?}: {s:?}"
+                );
+            }
+            let six = figures_spacing(&[2, 1, 1, 1, 1, 1], compact);
+            assert_eq!((six.figure, six.gap), (FIGURE_TYPE, VALUES_GAP_LEAST));
+            assert!(six.icon >= 0.7 * line, "{six:?}");
+            let more = figures_spacing(&[2; 6], compact);
+            assert!(more.figure >= 0.8 * FIGURE_TYPE, "{more:?}");
+        }
+    }
+
+    /// A line of many figures is spaced again as one of them has a digit more, and that one still
+    /// pops; a board whose lines have room is not built again for it.
+    #[test]
+    fn a_crowded_line_is_spaced_again_as_its_digits_change() {
+        let more: Vec<String> = (1..6).map(|n| format!("more{n}")).collect();
+        let named: String = more
+            .iter()
+            .map(|id| format!("[[status.values]]\ncounter = \"{id}\"\n"))
+            .collect();
+        let look = LOOK.replace("[status.portraits]", &format!("{named}[status.portraits]"));
+        for crowded in [false, true] {
+            let at = |score: i64| {
+                let mut table = table(score);
+                let counters = &mut table.state.state.ext["view"]["seats"]["1"]["counters"];
+                for id in more.iter().filter(|_| crowded) {
+                    let counter = serde_json::json!({"id": id, "label": id, "value": 1});
+                    counters.as_array_mut().unwrap().push(counter);
+                }
+                table
+            };
+            let mut app = board_app(&look);
+            app.world_mut().resource_mut::<WatchStatus>().table = Some(at(9));
+            app.update();
+            let (before, _) = figure(&mut app, 1, "score");
+            app.world_mut().resource_mut::<WatchStatus>().table = Some(at(10));
+            app.update();
+            let (after, words) = figure(&mut app, 1, "score");
+            assert_eq!(words, "10");
+            assert!(app.world().get::<Popping>(after).is_some(), "{crowded}");
+            assert_eq!(before != after, crowded);
+        }
     }
 
     /// The heading's words keep inside its plate: full size while they fit with the globals
@@ -4703,13 +4793,13 @@ mod tests {
     #[test]
     fn the_headings_words_keep_clear_of_its_plates_ends() {
         assert_eq!(heading_type("ROUND 2", 1), HEADING_TYPE);
-        let long = heading_type("ROUND 4 \u{b7} ACTION PHASE", 1);
+        let long = heading_type("ROUND 14 \u{b7} GATHERING OF CROPS", 1);
         assert!(
             (0.75 * HEADING_TYPE..HEADING_TYPE).contains(&long),
             "{long}"
         );
         assert!(
-            heading_type("ROUND 4 \u{b7} ACTION PHASE", 0) > long,
+            heading_type("ROUND 14 \u{b7} GATHERING OF CROPS", 0) > long,
             "more room alone"
         );
         assert_eq!(
@@ -5190,7 +5280,8 @@ mod tests {
             assert!(f.scale >= 0.9, "{f:?}");
         }
         // As wide as the face where it is low, and compact only where that is worth it.
-        assert!(fit_face(face, 500.0, 420.0).scale >= 1.6);
+        let low = WIDTH * (fit_face(face, 500.0, 420.0).scale + 1.0 / 40.0);
+        assert!(low > face.x - 2.0 * FACE_SIDE, "{low}");
         assert!(!fit_face(face, 500.0, 420.0).compact);
         assert!(fit_face(face, 1300.0, 900.0).compact);
     }
