@@ -2402,7 +2402,8 @@ appearance format 17):
   shown (`Turn::asked_at`), so a move played is not made twice for a frame.
 - **What a move puts down is never the client's own stone** in a game whose look gives its
   pieces models: a selection that names no piece (a unit recruited) is shown as the piece the
-  look's action panel says its choice stands for (`ActionIcon::pieces`), or not at all.
+  look's action panel says its choice stands for (`ActionIcon::pieces`), or not at all. So is one
+  that names what is no kind of piece (decision 57).
 - **`[supply] off_table`**: a seat's pieces left to place are not laid beside the board, for a
   game whose own choices (its action panel's) bring them on and whose panel counts them.
 - **`[action_panel.costs]`**: the view's map of what each choice costs now, by its value. Its
@@ -5493,3 +5494,14 @@ Proposed 2026-12-20, for the maintainer to settle (issue #132, and a build after
     that by marching rays in one sheet, which has no room for stones that turn or for the piece itself. What was turned
     down: cutting a hole in the board's own mesh (every kind of board would need it, its picture's layers too); and the
     piece seen only once it is over the edge (that it stands in the fire as it comes is what the scene is for).
+57. **One place says what a selection puts down, and a name that is no piece puts down nothing** (2027-01-01, #440).
+    A selection's `piece` may be the name of a card or an ability used on a position, and the API does not say which.
+    The check of it stood in one of the places that showed a piece and not in the others, so an ability that was all
+    there was to click had the client's stone under the pointer, and out of its button for a headset's hand. Now
+    `kinds.rs` says it for all of them (`Kinds::put_down`): the kind it names if the client can draw that; else the
+    kind the look has its choice stand for (`ActionIcon::pieces`), which the unchecked name had hidden; else nothing.
+    **The stone is for a game whose look has no models**: every kind of such a game is one, as before. Where a look has
+    models, a name without one is logged once a run as a warning, with the game. **A piece that is on the board is
+    drawn all the same**, as the stone, with that warning: it is there, and not to see it is worse than to see it as
+    something plain. What was turned down: each look listing the names that are no pieces (one forgotten is a stone
+    again). To come, with Bingle: the API saying what a selection puts down, so that none of this is guessed.

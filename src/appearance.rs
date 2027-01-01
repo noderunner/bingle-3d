@@ -4,9 +4,10 @@
 //!
 //! The files are `assets/appearance/*.toml`. Each names the games it is for by the server's
 //! game id, and may give:
-//! - `pieces.<piece id>`: the glTF `model` a piece is drawn as (one the game does not name is
-//!   the generic stone), how it `stands` (`Stands`), and a `material` of its own, when it is not
-//!   its seat's; `parts` of its model drawn in materials of their own, whoever's it is (a
+//! - `pieces.<piece id>`: the glTF `model` a piece is drawn as (with no `pieces`, all of them are
+//!   the generic stone; a look with any names every kind the game has, since what it does not name
+//!   is never shown as what a move would put down, `kinds.rs`), how it `stands` (`Stands`), and a
+//!   `material` of its own, when it is not its seat's; `parts` of its model drawn in materials of their own, whoever's it is (a
 //!   picture inlaid in a tile); or, for a piece of two sides (`sides.rs`), the material of each of its
 //!   model's two parts (`sides`) and which side each seat's are up (`up`); and the piece a move
 //!   of it `leaves` where it started (a disc dropped in a ring that then moves), shown while

@@ -95,6 +95,7 @@ mod icebound;
 mod inscriptions;
 mod kept_pictures;
 mod key_bindings;
+mod kinds;
 mod limbs;
 mod link;
 mod link_channel;
