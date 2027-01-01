@@ -278,6 +278,21 @@ impl Looker<'_, '_> {
         eye.map_or(0.0, |eye| steeply(eye, foot))
     }
 
+    /// How a scene that lies on the ground there is turned, for it to be the right way up as it is seen: as
+    /// [`Looker::faces`] has it, but from overhead.
+    pub fn lies(&self, foot: Vec3, scene: &Rising) -> Faces {
+        let faces = self.faces(foot);
+        if self.head.as_ref().is_some_and(|head| head.0.is_some()) {
+            return faces;
+        }
+        let staged = self.awakening.as_ref().and_then(|a| a.stage());
+        let yaw = (staged.and_then(|stage| stage.from).map(|from| from.yaw))
+            .or_else(|| self.cameras.iter().next().map(|(orbit, _)| orbit.yaw));
+        yaw.map_or(faces, |yaw| {
+            Faces(down(faces.0, self.above(foot, scene), yaw))
+        })
+    }
+
     /// How one with its foot there is turned.
     pub fn faces(&self, foot: Vec3) -> Faces {
         let carried = self.carried();
@@ -291,6 +306,20 @@ impl Looker<'_, '_> {
             return Faces(toward(Some(from.transform().translation), foot));
         }
         Faces(front(self.cameras.iter().next(), carried, foot))
+    }
+}
+
+/// From how steeply (radians) a place is seen from overhead: the way from it to whoever looks is then hardly
+/// any way at all.
+const OVERHEAD: f32 = 1.05;
+
+/// Which way is down the picture at a place that `faces` whoever looks, seen so steeply (radians) by a camera
+/// turned that far round the table: that way, or the camera's own from overhead.
+fn down(faces: Vec2, above: f32, yaw: f32) -> Vec2 {
+    if above > OVERHEAD {
+        Vec2::new(yaw.sin(), yaw.cos())
+    } else {
+        faces
     }
 }
 
@@ -550,7 +579,7 @@ impl Plugin for CastPlugin {
 
 #[cfg(test)]
 mod tests {
-    use std::f32::consts::FRAC_PI_4;
+    use std::f32::consts::{FRAC_PI_2, FRAC_PI_4};
 
     use super::*;
     use crate::sea::Element;
@@ -561,6 +590,15 @@ mod tests {
         assert!(steeply(foot + Vec3::X, foot).abs() < 1e-6);
         assert!((steeply(foot + Vec3::X + Vec3::Y, foot) - FRAC_PI_4).abs() < 1e-6);
         assert!(steeply(foot + Vec3::Y, foot) > 1.56);
+    }
+
+    #[test]
+    fn what_lies_on_the_ground_is_the_right_way_up_from_overhead_too() {
+        // The eye is nearly over it, and a little to its side: down the picture is the camera's own way.
+        let aside = Vec2::X;
+        assert_eq!(down(aside, 0.6, 0.0), aside);
+        assert!((down(aside, 1.5, 0.0) - Vec2::Y).length() < 1e-6);
+        assert!((down(aside, 1.5, FRAC_PI_2) - Vec2::X).length() < 1e-6);
     }
 
     #[test]

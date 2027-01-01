@@ -488,7 +488,8 @@ use crate::net::api::SeatDef;
 /// - 108: an action panel icon's `folds` (2026-12-31): a client that reads only 107 would refuse the key.
 /// - 109: a piece's `depths`, and the moments `sinks` and `surges` of its `clips` (2026-12-31): a client that
 ///   reads only 108 would refuse the key.
-pub const FORMAT: u32 = 109;
+/// - 110: a piece's `hellmouth` (2026-12-31): a client that reads only 109 would refuse the key.
+pub const FORMAT: u32 = 110;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -3064,7 +3065,7 @@ pub struct StatusHistory {
     pub stop: Option<String>,
     /// (format 71) The button on a row whose move put a piece on the board in a scene of its own
     /// (a sea, a blizzard, the ice, the dark, a mire, a masque, an abyss, a pyramid, a gateway, a heap it slept
-    /// under, the first slime, the moon), which plays it again; and the one on a row whose words are
+    /// under, the first slime, the moon, a star, a burning shaft), which plays it again; and the one on a row whose words are
     /// longer than it shows, which shows all of them.
     pub replay: Option<String>,
     pub whole: Option<String>,
@@ -4731,8 +4732,51 @@ impl NovaSounds {
     }
 }
 
-/// What is wrong with the masque, the abyss, the pyramid, the gateway, the heap of stone, the first slime, the moon
-/// or the star a piece awakens in, if its look gives it one.
+/// The burning shaft a piece is raised out of as it awakens (`PieceLook::hellmouth`, `hellmouth.rs`).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HellmouthLook {
+    /// Where the piece's torch burns on its model, in its own metres, as it stands there: it is lit as the piece
+    /// wakes, and goes where that place of it does. Without, none is.
+    pub torch: Option<[f32; 3]>,
+    /// The paint of the fire, and of the glow in the depth, sRGB as a material's `tint`; the client's own (an
+    /// orange and a red) without.
+    pub light: Option<[f32; 3]>,
+    pub deep: Option<[f32; 3]>,
+    #[serde(default)]
+    pub sounds: HellmouthSounds,
+}
+
+/// The sounds of a piece awakening out of a burning shaft, each a file of the client's: as the fires catch and the
+/// star is drawn, as its stones give way, as the piece is raised, as it wakes, and as the stones come up again. One not
+/// given is silent.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HellmouthSounds {
+    pub kindles: Option<String>,
+    pub falls: Option<String>,
+    pub rises: Option<String>,
+    pub wakes: Option<String>,
+    pub closes: Option<String>,
+}
+
+impl HellmouthSounds {
+    /// The files it names.
+    pub fn files(&self) -> impl Iterator<Item = &String> {
+        [
+            &self.kindles,
+            &self.falls,
+            &self.rises,
+            &self.wakes,
+            &self.closes,
+        ]
+        .into_iter()
+        .flatten()
+    }
+}
+
+/// What is wrong with the masque, the abyss, the pyramid, the gateway, the heap of stone, the first slime, the moon,
+/// the star or the burning shaft a piece awakens in, if its look gives it one.
 fn masque_or_abyss_problems(
     piece: &PieceLook,
     materials: &BTreeMap<String, MaterialSpec>,
@@ -4752,6 +4796,7 @@ fn masque_or_abyss_problems(
         (piece.genesis.is_some(), "a genesis"),
         (piece.moonlit.is_some(), "a moon"),
         (piece.nova.is_some(), "a star"),
+        (piece.hellmouth.is_some(), "a hellmouth"),
     ];
     for (i, (there, what)) in scenes.into_iter().enumerate() {
         let more = scenes[i + 1..].iter().any(|(there, _)| *there);
@@ -4864,6 +4909,20 @@ fn masque_or_abyss_problems(
         let heart = look.heart.iter().flatten();
         if heart.into_iter().any(|v| !v.is_finite() || v.abs() > 0.5) {
             out.push("nova: its heart is not on the model".to_string());
+        }
+    }
+    if let Some(look) = &piece.hellmouth {
+        out.extend(scene_problems(
+            "hellmouth",
+            (&[], 0),
+            &[("light", look.light), ("deep", look.deep)],
+            None,
+            look.sounds.files().cloned(),
+            materials,
+        ));
+        let torch = look.torch.iter().flatten();
+        if torch.into_iter().any(|v| !v.is_finite() || v.abs() > 0.5) {
+            out.push("hellmouth: its torch is not on the model".to_string());
         }
     }
     out
@@ -6074,6 +6133,15 @@ pub struct PieceLook {
     /// folded until what hides it goes (`bursts`), and wake at `wakes`, both less `rise_at`. As with a sea, not for a
     /// player whose pieces are still.
     pub nova: Option<NovaLook>,
+    /// (format 110) It is raised out of a burning shaft as it awakens (`hellmouth.rs`), in place of the portal and
+    /// of the others: a star of five points burns itself into its area in lines of fire, what it has cut falls in,
+    /// stone by stone, and the piece comes up out of the fire below on the middle one, its torch is lit, a ring of
+    /// fire rolls out, and the stones come up into their places: `{ torch = [x, y, z], light = [r, g, b], deep =
+    /// [r, g, b], sounds = { kindles = <file>, falls = <file>, rises = <file>, wakes = <file>, closes = <file> }
+    /// }`, all of it to be left out. Its `rises` clip begins `hellmouth::STIRS` after it is first raised, when it
+    /// is all but up: it is to stay bowed for the first of it, and have risen to its height by `hellmouth::WAKES`,
+    /// less `hellmouth::RISE_AT` and that. As with a sea, not for a player whose pieces are still.
+    pub hellmouth: Option<HellmouthLook>,
     /// (format 82) It breaks up through the ground where it goes and destroys what stands there
     /// (`breach.rs`): where a selection is shown in stages (`stages.rs`) and one moves it to a position
     /// that has something fewer standing there in the next, it goes down into the ground where it was,
@@ -6138,8 +6206,8 @@ impl PieceLook {
     /// Where its eyes are on its model, in its own metres, for the scene it awakens in: a
     /// blizzard they burn in, the dark whose great eye sinks into one, a masque, an abyss or a pyramid they
     /// light in; its maw, for a mire it bellows out of; its eyes and then its mouth, for a heap it slept
-    /// under; its eyes and then the moon it bears, for one it comes down with; and its eyes and then its heart, for a
-    /// star.
+    /// under; its eyes and then the moon it bears, for one it comes down with; its eyes and then its heart, for a
+    /// star; and its torch, for a burning shaft.
     pub fn eyes(&self) -> Vec<Vec3> {
         let snow = self.blizzard.iter().flat_map(|b| b.eyes.iter());
         let dark = self.umbra.iter().flat_map(|u| u.eye.iter());
@@ -6157,6 +6225,7 @@ impl PieceLook {
             .copied()
             .chain(self.moonlit.iter().flat_map(MoonlitLook::features))
             .chain(self.nova.iter().flat_map(NovaLook::features).copied())
+            .chain(self.hellmouth.iter().filter_map(|h| h.torch))
             .map(Vec3::from_array)
             .collect()
     }
@@ -6956,6 +7025,20 @@ impl Appearance {
                         &mut s.meets,
                         &mut s.bursts,
                         &mut s.opens,
+                        &mut s.closes,
+                    ]
+                    .into_iter()
+                    .flatten(),
+                );
+            }
+            if let Some(hellmouth) = &mut piece.hellmouth {
+                let s = &mut hellmouth.sounds;
+                out.extend(
+                    [
+                        &mut s.kindles,
+                        &mut s.falls,
+                        &mut s.rises,
+                        &mut s.wakes,
                         &mut s.closes,
                     ]
                     .into_iter()
@@ -10721,6 +10804,47 @@ mod tests {
                 "piece beast: nova: hot is three numbers from 0 to 1",
                 "piece beast: nova: no sound sounds/none.ogg",
                 "piece beast: nova: its heart is not on the model",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_piece_may_be_raised_out_of_a_burning_shaft() {
+        let with = |rest: &str| {
+            Appearance::parse(&format!(
+                "games = [\"g\"]\n[pieces.beast]\nmodel = \"models/chess/rook.glb\"\n{rest}"
+            ))
+        };
+        let mut whole = with(
+            "rises = [\"call\"]\nhellmouth = { torch = [0.0, 0.05, 0.01], light = [1.0, 0.5, 0.2], \
+             deep = [1.0, 0.2, 0.1], sounds = { kindles = \"sounds/cheer.ogg\", \
+             falls = \"sounds/thump.ogg\", rises = \"sounds/cheer.ogg\", wakes = \"sounds/thump.ogg\", \
+             closes = \"sounds/cheer.ogg\" } }",
+        )
+        .unwrap();
+        assert!(whole.problems().is_empty(), "{:?}", whole.problems());
+        let files = whole.files_mut();
+        assert_eq!(files.iter().filter(|f| f.starts_with("sounds/")).count(), 5);
+        assert_eq!(whole.pieces["beast"].eyes(), [Vec3::new(0.0, 0.05, 0.01)]);
+        // All of it may be left out, and no torch is lit then.
+        let plain = with("rises = [\"call\"]\nhellmouth = {}").unwrap();
+        assert!(plain.problems().is_empty(), "{:?}", plain.problems());
+        assert!(plain.pieces["beast"].eyes().is_empty());
+        assert!(with("rises = [\"call\"]\nhellmouth = { horns = 2 }").is_err());
+        assert_eq!(
+            with(
+                "nova = {}\nhellmouth = { deep = [2.0, 0.0, 0.0], torch = [0.0, 3.0, 0.0], \
+                 sounds = { falls = \"sounds/none.ogg\" } }"
+            )
+            .unwrap()
+            .problems(),
+            [
+                "piece beast: a star, but no action it rises by",
+                "piece beast: a star, and another scene: it awakens in one of them",
+                "piece beast: a hellmouth, but no action it rises by",
+                "piece beast: hellmouth: deep is three numbers from 0 to 1",
+                "piece beast: hellmouth: no sound sounds/none.ogg",
+                "piece beast: hellmouth: its torch is not on the model",
             ]
         );
     }

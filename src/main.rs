@@ -86,6 +86,7 @@ mod grip_taps;
 mod hand;
 mod hand_slate;
 mod hand_strip;
+mod hellmouth;
 mod highlight;
 mod history;
 mod hud;
@@ -557,6 +558,7 @@ fn main() -> AppExit {
                         genesis::GenesisPlugin,
                         moonlit::MoonlitPlugin,
                         nova::NovaPlugin,
+                        hellmouth::HellmouthPlugin,
                     ),
                     (breach::BreachPlugin, breach::BreachSystems),
                     (depths::DepthsPlugin, depths::DepthsSystems),

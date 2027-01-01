@@ -5482,3 +5482,14 @@ Proposed 2026-12-20, for the maintainer to settle (issue #132, and a build after
     an awakening does, since who stays there is what the move decided. It works on land as on water, for the area is
     flooded and drained; it is told apart from an awakening by being the move's and no piece's first coming; and its
     stage is set or not by the same option.
+56. **A piece is raised out of a burning shaft** (look format 110, 2026-12-31; asked for by the maintainer). A piece's
+    `hellmouth` is another scene it awakens in, of 13 s: the light fails, five fires catch round the area and a star of
+    five points is drawn between them, one toward whoever looks; the ground it has cut is stone and gives way, the
+    points first and then the middle, down a shaft with a fire far below; the middle comes up with the piece on it, dark
+    against that; it locks, a torch is lit on the piece where the look says (`torch`), a ring of fire runs out over the
+    ground once, and its shadow stands in the smoke behind it; and the stones come up into their places. The look gives
+    the paint of the fire and of the depth, and five sounds. **The ground opens to a real depth though the board is
+    whole**: what is under it is drawn where it is and told to the depth buffer as just over the board. An abyss does
+    that by marching rays in one sheet, which has no room for stones that turn or for the piece itself. What was turned
+    down: cutting a hole in the board's own mesh (every kind of board would need it, its picture's layers too); and the
+    piece seen only once it is over the edge (that it stands in the fire as it comes is what the scene is for).

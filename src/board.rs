@@ -3571,6 +3571,7 @@ fn place_pieces(
             if clears {
                 piece.insert(clearing::OnStage(seq));
             }
+            let raised = piece.id();
             let mut place = rest.translation + by;
             place.y = ground + portal::LIFT;
             if let Some(element) = awakens {
@@ -3584,6 +3585,7 @@ fn place_pieces(
                     name,
                     scene.lies(place),
                     scene,
+                    crate::sea::Raises(raised),
                     Visibility::default(),
                     ChildOf(root),
                 ));
@@ -13265,11 +13267,13 @@ fn rise_pieces(
         } else {
             portal::Stage::Done
         };
-        // As large as its scene has it now, about its foot: it may grow only once it is up.
-        let sized = scenes
+        // As large as its scene has it now, about its foot: it may grow only once it is up. From as far down.
+        let scene = scenes
             .iter()
-            .find(|s| rising.awakens && s.seq == rising.seq && s.cell == at.cell)
-            .map_or(1.0, crate::sea::Rising::sized);
+            .find(|s| rising.awakens && s.seq == rising.seq && s.cell == at.cell);
+        let sized = scene.map_or(1.0, crate::sea::Rising::sized);
+        let deep = scene.map_or(1.0, crate::sea::Rising::deep);
+        let stirs = rising.emergence.rise_at() + scene.map_or(0.0, crate::sea::Rising::stirs);
         let rest = rising.rest.with_scale(rising.rest.scale * sized);
         if stage == portal::Stage::Done {
             *t = rising.rest;
@@ -13284,7 +13288,7 @@ fn rise_pieces(
                 .insert(Rest(rising.rest));
             continue;
         }
-        if matches!(stage, portal::Stage::Rising(_)) && !rising.started {
+        if matches!(stage, portal::Stage::Rising(_)) && !rising.started && rising.secs >= stirs {
             rising.started = true;
             if !rising.awakens {
                 cues.write(crate::sounds::Cue::Rise);
@@ -13293,7 +13297,7 @@ fn rise_pieces(
                 commands.entity(entity).insert(rig::Play(rig::RISES.into()));
             }
         }
-        let (at, seen) = portal::pose(stage, rest, rest, rising.depth * sized, 0.0);
+        let (at, seen) = portal::pose(stage, rest, rest, rising.depth * sized * deep, 0.0);
         *t = at;
         visibility.set_if_neq(if seen {
             Visibility::Inherited

@@ -1808,6 +1808,23 @@ A game's own rules and its players' words keep their terms.
   the area; `motes.wesl` all that is in the air, the galaxy among it: sheets of gas laid over one another, not
   puffs, which looked like wool, thinned where they would hide the piece from whoever looks (`aside`). It has the
   numbers of `wheel`, for the trails (tested). The haze is `air.rs`'s. Nothing in it flashes (tested).
+- `src/hellmouth.rs`: a piece that is raised out of a burning shaft (a piece's `hellmouth`, format 110), another of
+  `Rising`'s elements: a star of five points is cut in the ground with fire, what it has cut falls in as six stones,
+  and the middle one brings the piece up. **Nothing is cut out of the board**, which hides all that is under it: what is
+  in the shaft is where it is, as deep as it looks from everywhere and to each eye, but its depth is squeezed to just
+  over the board (`over_board` in all three shaders, `LIES` and `SQUEEZED` in each, tested to agree) and it is drawn
+  only where the line of sight to it goes in at the mouth (`goes_in`). **So the piece is drawn a second time while any
+  of it is under the ground** (`Shade`: its own meshes and skeleton, `Raises` says which piece), and a third, larger,
+  as its shadow in the smoke. It is raised from farther down than the others (`Rising::deep`), and its `rises` clip
+  starts only once it is where that is seen (`Rising::stirs`). `torch` is a place on the model at rest, and goes with
+  the joint that carries the model there (`carries`). The stones have the board's picture on them (`breach::Printed`).
+  `Burning::at` says how strong each part is, `tip`, `corner` and `slab` where the star and its stones are, `moves` and
+  `placed` how a stone falls and comes up, and `Size::of` how large it all is in an area; none has Bevy systems in it.
+  The star lies the right way up for whoever looks, from straight overhead too (`cast::Looker::lies`).
+  Three shaders told of one uniform (`Mouth`): `src/hellmouth/stone.wesl` the ground, the stones and the shaft, one
+  solid mesh, drawn after the mist over a map's edge, which would lie over the shaft; it lies no higher over the board
+  than `breach.rs`'s, or it hides the foot a piece stands on. `shade.wesl` is the piece under the ground and its shadow,
+  `fire.wesl` all that burns. The haze is `air.rs`'s. Nothing in it flashes (tested).
 - `src/rite.rs`: a rite a seat performs, shown over the whole map (`[rite]`, the view's `rite`, format 93). **It
   is no element of `Rising`**, since no piece comes of it: a component of its own (`Rite`), a child of the
   board's root, which `sea.rs`'s weather, `map_zoom.rs`, `moment.rs` and `follow.rs` ask beside `Rising`.
