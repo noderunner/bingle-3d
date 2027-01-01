@@ -1,8 +1,9 @@
 //! A piece that rises out of a sea, under a storm (or awakens in a blizzard, out of the ice, out of
 //! the dark, out of a mire, in a masque, out of an abyss, within a pyramid, through a gateway, from under
-//! a heap of stone, out of the first slime, down with the moon or out of a star, which `blizzard.rs`, `icebound.rs`,
+//! a heap of stone, out of the first slime, down with the moon, out of a star or up a burning shaft, which
+//! `blizzard.rs`, `icebound.rs`,
 //! `umbra.rs`, `mire.rs`, `masque.rs`, `abyss.rs`, `pyramid.rs`, `gateway.rs`, `slumber.rs`, `genesis.rs`,
-//! `moonlit.rs` and `nova.rs` draw and this module
+//! `moonlit.rs`, `nova.rs` and `hellmouth.rs` draw and this module
 //! tells the time of:
 //! [`Element`]), for a piece whose look says `sea` (format 58),
 //! in place of the portal the others its look says it `rises` by come out of (`portal.rs`):
@@ -59,9 +60,9 @@ use bevy::shader::ShaderRef;
 
 use crate::air::{AirMaterial, Airs};
 use crate::appearance::{
-    AbyssLook, BlizzardLook, BreachLook, DepthsLook, GatewayLook, GenesisLook, IceboundLook,
-    MasqueLook, MireLook, MoonlitLook, NovaLook, PyramidLook, ScourgeLook, SeaLook, SlumberLook,
-    UmbraLook,
+    AbyssLook, BlizzardLook, BreachLook, DepthsLook, GatewayLook, GenesisLook, HellmouthLook,
+    IceboundLook, MasqueLook, MireLook, MoonlitLook, NovaLook, PyramidLook, ScourgeLook, SeaLook,
+    SlumberLook, UmbraLook,
 };
 use crate::awakening::{Awakening, Staged};
 use crate::board::{BoardFloor, PieceAt};
@@ -77,8 +78,8 @@ use crate::rite::Rite;
 use crate::scene::Weather;
 use crate::sounds::{Hush, Own};
 use crate::{
-    abyss, blizzard, breach, depths, gateway, genesis, icebound, masque, mire, moonlit, nova,
-    pyramid, rig, scourge, slumber, umbra,
+    abyss, blizzard, breach, depths, gateway, genesis, hellmouth, icebound, masque, mire, moonlit,
+    nova, pyramid, rig, scourge, slumber, umbra,
 };
 
 /// Where the shaders are loaded from: compiled in, as every file the scene uses is.
@@ -266,8 +267,8 @@ fn strikes(secs: f32) -> Option<(usize, f32)> {
 /// (`blizzard.rs`), a glacier it breaks out of (`icebound.rs`), the dark (`umbra.rs`), a mire
 /// (`mire.rs`), a masque (`masque.rs`), an abyss (`abyss.rs`), a pyramid of light (`pyramid.rs`), a
 /// gateway (`gateway.rs`), the heap of stone it slept under (`slumber.rs`), the first slime (`genesis.rs`), the
-/// light of the moon it comes down with (`moonlit.rs`) or a star (`nova.rs`); or, of a piece that was there before, the ground it
-/// breaks up through where it goes (`breach.rs`), or the water it takes others down into and comes up out of
+/// light of the moon it comes down with (`moonlit.rs`), a star (`nova.rs`) or a burning shaft (`hellmouth.rs`); or, of
+/// a piece that was there before, the ground it breaks up through where it goes (`breach.rs`), or the water it takes others down into and comes up out of
 /// (`depths.rs`), which `Element::of` gives none; or of no piece at all, an area that a seat scourges
 /// (`scourge.rs`).
 #[derive(Debug, Clone)]
@@ -285,6 +286,7 @@ pub enum Element {
     Genesis(GenesisLook),
     Moonlit(MoonlitLook),
     Nova(NovaLook),
+    Hellmouth(HellmouthLook),
     Breach(BreachLook, breach::Act),
     Depths(DepthsLook, depths::Act),
     Scourge(ScourgeLook, scourge::Wrath),
@@ -307,6 +309,7 @@ impl Element {
             Element::Genesis(_) => (genesis::RISE_AT, genesis::RISE),
             Element::Moonlit(_) => (moonlit::RISE_AT, moonlit::RISE),
             Element::Nova(look) => (look.act.times().rise_at, look.act.times().rise),
+            Element::Hellmouth(_) => (hellmouth::RISE_AT, hellmouth::RISE),
             Element::Breach(_, act) => (act.times().bursts, act.times().raise),
             Element::Depths(_, act) => (act.times().starts, act.times().takes),
             // Nothing is raised by it: this is when the tear is ripped open.
@@ -334,6 +337,7 @@ impl Element {
                 let when = look.act.times();
                 (when.closes, when.holds, when.length)
             }
+            Element::Hellmouth(_) => (hellmouth::CLOSES, hellmouth::HOLDS, hellmouth::LENGTH),
             Element::Breach(_, act) => {
                 let when = act.times();
                 (when.mends, when.holds, when.length)
@@ -363,6 +367,7 @@ impl Element {
             Element::Genesis(_) => genesis::PLAYS,
             Element::Moonlit(_) => moonlit::PLAYS,
             Element::Nova(look) => look.act.times().plays,
+            Element::Hellmouth(_) => hellmouth::PLAYS,
             Element::Breach(_, act) => act.times().plays,
             Element::Depths(_, act) => act.times().plays,
             Element::Scourge(..) => scourge::PLAYS,
@@ -491,6 +496,16 @@ impl Element {
                 sounds.sort_by(|a, b| a.0.total_cmp(&b.0));
                 sounds
             }
+            Element::Hellmouth(look) => {
+                let s = &look.sounds;
+                vec![
+                    (0.0, s.kindles.as_ref()),
+                    (hellmouth::FALLS, s.falls.as_ref()),
+                    (hellmouth::RISE_AT, s.rises.as_ref()),
+                    (hellmouth::WAKES, s.wakes.as_ref()),
+                    (hellmouth::CLOSES, s.closes.as_ref()),
+                ]
+            }
             Element::Scourge(look, _) => vec![
                 (0.0, look.sounds.tears.as_ref()),
                 (scourge::STRIKES, look.sounds.burns.as_ref()),
@@ -520,6 +535,10 @@ impl Element {
     }
 }
 
+/// Beside a scene's [`Rising`]: the piece it raises.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Raises(pub Entity);
+
 /// A piece awakening, in any [`Element`]: spawned on the board's root where the piece is to stand
 /// (its `Transform`, on the surface), and gone once the storm has passed.
 #[derive(Component, Debug, Clone)]
@@ -533,7 +552,7 @@ pub struct Rising {
     pub element: Element,
     /// Where its eyes are, from its foot, for a blizzard that shows them first, and the dark's great
     /// eye that sinks into one, for a masque and for an abyss; or its maw, for a mire; or its eyes and
-    /// then its mouth, for a heap it slept under.
+    /// then its mouth, for a heap it slept under; or its torch, for a burning shaft.
     pub eyes: Vec<Vec3>,
     /// The moves played when it began: another cuts it short.
     pub seq: u64,
@@ -569,6 +588,7 @@ impl Element {
             .or_else(|| look.genesis.clone().map(Element::Genesis))
             .or_else(|| look.moonlit.clone().map(Element::Moonlit))
             .or_else(|| look.nova.clone().map(Element::Nova))
+            .or_else(|| look.hellmouth.clone().map(Element::Hellmouth))
     }
 }
 
@@ -658,6 +678,24 @@ impl Rising {
         }
     }
 
+    /// How far down the piece is raised from, against how tall it is: from just under the ground, or out of a
+    /// shaft.
+    pub fn deep(&self) -> f32 {
+        match self.element {
+            Element::Hellmouth(_) => hellmouth::DEEP,
+            _ => 1.0,
+        }
+    }
+
+    /// How long after the piece starts to be raised its own `rises` clip starts: with it, or once it is where
+    /// that is seen.
+    pub fn stirs(&self) -> f32 {
+        match self.element {
+            Element::Hellmouth(_) => hellmouth::STIRS,
+            _ => 0.0,
+        }
+    }
+
     /// Whether the scene is still to be waited for.
     pub fn sleeps(&self) -> bool {
         self.cut.is_none() && self.secs < self.element.passes().1
@@ -698,6 +736,8 @@ impl Rising {
                 nova::Act::Collapse => (0.50, 3.2, 5.0, 0.06, 0.30),
                 nova::Act::Union => (0.52, 3.5, 5.4, 0.06, 0.30),
             },
+            // From above enough to look down the shaft it comes up.
+            Element::Hellmouth(_) => (0.36, 3.3, 4.8, 0.06, 0.58),
             // From farther off for small ones, of which several may come at once.
             Element::Breach(_, breach::Act::Springs) => (0.55, 5.6, 9.5, 0.10, 0.42),
             Element::Breach(..) => (0.52, 2.9, 5.2, 0.06, 0.40),
@@ -1505,6 +1545,7 @@ fn pass(
             Element::Genesis(_) => Some(genesis::Dawn::at(rising.secs, rising.cut).dark),
             Element::Moonlit(_) => Some(moonlit::Night::at(rising.secs, rising.cut).dark),
             Element::Nova(ref look) => Some(nova::Now::at(look.act, rising.secs, rising.cut).dark),
+            Element::Hellmouth(_) => Some(hellmouth::Burning::at(rising.secs, rising.cut).dark),
             // The stage's light alone, if one is set for it.
             Element::Breach(..) | Element::Depths(..) => Some(0.0),
             Element::Scourge(..) => Some(1.15 * scourge::Now::at(rising.secs, rising.cut).dark),

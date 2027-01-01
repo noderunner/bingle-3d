@@ -27,8 +27,10 @@
 //! A piece of the seat's own that a selection names by its kind and where it stands (`from`),
 //! with no click on a position of its own (a hit a battle's side takes, assigned to a unit),
 //! is chosen by a click on one of that kind there ([`named_from`]), and glows in the seat's
-//! paint. So is one that must then go somewhere, where the look says its choice is the board's
-//! (`[action_panel] named`: a unit that flees): the click chooses it, and the next, where to.
+//! paint. So is one whose selection has a click on a position too, where the look says its choice is
+//! the board's (`[action_panel] named`): if that is where the piece stands, one click on it is all
+//! there is to choose; if it must go somewhere (a unit that flees), the click chooses it, and the
+//! next, where to.
 //!
 //! A gesture may name a piece of another seat's that this one has the say of (`kind@color`: one
 //! it moves, sends off or has take a hit). It is picked among those of that color, and glows in
@@ -320,9 +322,10 @@ fn named_from(o: &LegalSelection, n: usize, mine: &str) -> Option<Pick> {
 }
 
 /// What a click on a piece chooses towards `o`, a selection whose piece the look says is chosen
-/// on the board (`look.named`) and which then goes somewhere: a kind of piece and a position are
-/// still to choose, and it says where the piece stands. Its own color where the kind says one
-/// (`kind@color`: another seat's, whom this one moves), else `mine`.
+/// on the board (`look.named`): a kind of piece and a position are still to choose, and it says
+/// where the piece stands. Where the position is that one, the click is both; where it is another,
+/// the piece then goes there, and the click is on the piece alone. Its own color where the kind says
+/// one (`kind@color`: another seat's, whom this one moves), else `mine`.
 fn sent(o: &LegalSelection, n: usize, look: &ActionPanelLook, mine: &str) -> Option<Pick> {
     if !look.named.contains(&o.action) {
         return None;
@@ -334,11 +337,16 @@ fn sent(o: &LegalSelection, n: usize, look: &ActionPanelLook, mine: &str) -> Opt
         return None;
     }
     let (kind, color) = named_piece(&named.value, mine);
+    let from = o.from.clone()?;
+    let gestures = match to.value == from {
+        true => vec![named.clone(), to.clone()],
+        false => vec![named.clone()],
+    };
     Some(Pick {
-        cell: o.from.clone()?,
+        cell: from,
         color: color.to_string(),
         kinds: vec![kind.to_string()],
-        gestures: vec![named.clone()],
+        gestures,
         glow: Glow::Moves,
         post: Post::Any,
     })
@@ -1273,5 +1281,68 @@ mod tests {
         let pick = &picks(&one, &look, "teal")[0];
         assert_eq!((pick.cell.as_str(), pick.glow), ("middle", Glow::Moves));
         assert_eq!(one.targets(), ["north".to_string(), "south".into()].into());
+    }
+
+    #[test]
+    fn a_piece_named_and_clicked_where_it_stands_is_chosen_by_one_click_on_it() {
+        let bring = |kind: &str, at: &str| LegalSelection {
+            from: Some(at.into()),
+            ..sel(
+                "bring",
+                at,
+                Some(kind),
+                vec![g("piece", kind), g("pos", at)],
+            )
+        };
+        let look = ActionPanelLook {
+            named: vec!["bring".into(), "flee".into()],
+            ..Default::default()
+        };
+        let t = turn(vec![
+            bring("imp", "north"),
+            bring("imp", "south"),
+            bring("ogre", "south"),
+        ]);
+        let all = picks(&t, &look, "teal");
+        assert_eq!(all.len(), 3);
+        for (pick, (kind, at)) in
+            all.iter()
+                .zip([("imp", "north"), ("imp", "south"), ("ogre", "south")])
+        {
+            assert_eq!((pick.cell.as_str(), pick.glow), (at, Glow::Moves));
+            assert_eq!(pick.kinds, [kind]);
+            // Chosen whole, and not picked up to be put somewhere.
+            assert!(!lifts(&t, &pick.gestures), "{kind} in {at}");
+            let mut one = t.clone();
+            assert_eq!(one.enter_picked(&pick.gestures), Outcome::Ask);
+            assert_eq!(one.made[0].from.as_deref(), Some(at));
+            assert_eq!(one.made[0].piece.as_deref(), Some(kind));
+        }
+        // The panel has no tile for one that stands there to be clicked.
+        let at = Position {
+            cells: [("south".to_string(), vec![piece("imp", "teal")])].into(),
+            ..Default::default()
+        };
+        assert_eq!(named_on_board(&t, &look, "teal", &at), [g("piece", "imp")]);
+        // Of one kind alone the kind is chosen for the player, and a click where one stands is all there is.
+        let mut kind = turn(vec![bring("imp", "north"), bring("imp", "south")]);
+        assert_eq!(kind.targets(), ["north".to_string(), "south".into()].into());
+        assert_eq!(kind.gesture(&g("pos", "south")), Outcome::Ask);
+        // One that goes somewhere else from where it stands is still asked where to.
+        let flee = |to: &str| LegalSelection {
+            from: Some("middle".into()),
+            ..sel(
+                "flee",
+                to,
+                Some("imp"),
+                vec![g("piece", "imp"), g("pos", to)],
+            )
+        };
+        let mut away = turn(vec![flee("north"), flee("south"), bring("ogre", "south")]);
+        let pick = picks(&away, &look, "teal")[0].clone();
+        assert_eq!(pick.gestures, [g("piece", "imp")]);
+        assert!(lifts(&away, &pick.gestures));
+        assert_eq!(away.enter_picked(&pick.gestures), Outcome::Changed);
+        assert_eq!(away.targets(), ["north".to_string(), "south".into()].into());
     }
 }
