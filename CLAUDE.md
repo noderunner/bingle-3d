@@ -2273,6 +2273,9 @@ A game's own rules and its players' words keep their terms.
   times slower and the client draws 10 frames a second (plan, decision 15). **When the client
   is slow, run it with `--frame-times` on the maintainer's desktop before changing the
   scene**: under gamescope the same build may be fast.
+- `src/frame_times.rs`: what `--frame-times` logs: how long the frame took by the wall clock
+  (`frame_wall_time`; Bevy's `frame_time` in a debug build is the game's clock's, a fixed step in a run a
+  script limits), and each drawing pass on the processor and on the graphics card.
 - `src/frame_pace.rs`: the most frames a second the window draws (60 by default; `max_fps` in
   `config.toml`, `--max-fps`; stepped by *Settings, Graphics*, `next_limit`; a run a script limits
   ignores the config's): each frame ends waiting for the next to be due. Not in a headset,
