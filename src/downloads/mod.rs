@@ -31,7 +31,7 @@ pub use fetch::{News, Scope};
 use crate::appearance::{Appearance, Appearances};
 use crate::assets;
 use crate::browser::CardPictures;
-use crate::net::api::{GameDef, GameInfo};
+use crate::net::api::{Event, GameDef, GameInfo};
 use crate::net::session::Opened;
 use crate::net::{self, Connection, Net, Request, ServerStatus, WatchStatus};
 use crate::stock::{Held, Stock};
@@ -120,10 +120,10 @@ impl Downloads {
         Some(&held.opened.info)
     }
 
-    /// Something happened in the held game: it is read again once it is drawn.
-    pub fn missed(&mut self, watch: u64) {
+    /// An event of the held game.
+    pub fn missed(&mut self, watch: u64, event: &Event) {
         if let Some(held) = self.held.as_mut().filter(|h| h.watch == watch) {
-            held.missed = true;
+            held.missed(event);
         }
     }
 
@@ -447,7 +447,9 @@ albedo = "textures/jade.png"
     fn a_held_game_is_drawn_with_its_look_once_it_is_here() {
         let (mut app, inbox) = app();
         let watch = hold(&mut app);
-        app.world_mut().resource_mut::<Downloads>().missed(watch);
+        let told = Event::Other("voice".into());
+        let mut downloads = app.world_mut().resource_mut::<Downloads>();
+        downloads.missed(watch, &told);
         assert!(app.world().resource::<WatchStatus>().table.is_none());
         assert_eq!(
             app.world().resource::<Downloads>().waiting(watch),
@@ -500,7 +502,9 @@ albedo = "textures/jade.png"
         let (mut app, _inbox) = app();
         app.init_resource::<Stock>();
         let watch = hold(&mut app);
-        app.world_mut().resource_mut::<Downloads>().missed(watch);
+        let told = Event::Other("voice".into());
+        let mut downloads = app.world_mut().resource_mut::<Downloads>();
+        downloads.missed(watch, &told);
         let files = vec![
             file("appearance/made-up.toml", LOOK.as_bytes()),
             file("models/man.glb", &model()),
