@@ -1904,6 +1904,12 @@ impl Paced {
         }
     }
 
+    /// The table shows all the selections of this impulse as one scene (`depths.rs`): the rest of them come
+    /// at once.
+    pub fn together(&mut self, impulse: u64) {
+        self.pacer.together(impulse);
+    }
+
     /// Whether what the table shows of the move shown last still holds the next back.
     pub fn held(&self) -> bool {
         self.pacer.held(Instant::now())

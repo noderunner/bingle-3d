@@ -486,7 +486,9 @@ use crate::net::api::SeatDef;
 /// - 107: `[board.areas.webs]`, a layer that lies `between` the areas, and a material's `wind` (2026-12-29): a
 ///   client that reads only 106 would refuse the keys.
 /// - 108: an action panel icon's `folds` (2026-12-31): a client that reads only 107 would refuse the key.
-pub const FORMAT: u32 = 108;
+/// - 109: a piece's `depths`, and the moments `sinks` and `surges` of its `clips` (2026-12-31): a client that
+///   reads only 108 would refuse the key.
+pub const FORMAT: u32 = 109;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -4263,6 +4265,99 @@ impl BreachSounds {
     }
 }
 
+/// The water a piece takes others down into, and comes up out of with them (`PieceLook::depths`,
+/// `depths.rs`).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DepthsLook {
+    /// The actions that take it off the board and under; and those of the selections after one, in the same
+    /// move, that send others of its color down with it from where it stood. An action may be named with one
+    /// choice of it, as in `PieceLook::rises`.
+    #[serde(default)]
+    pub sinks: Vec<String>,
+    #[serde(default)]
+    pub with: Vec<String>,
+    /// The actions that put it on the board again, and with it whatever of its color comes onto the board
+    /// where it does.
+    #[serde(default)]
+    pub surges: Vec<String>,
+    /// The paint of the water, and the light from under it, sRGB as a material's `tint`; the client's own (all
+    /// but black, and a green) without.
+    pub water: Option<[f32; 3]>,
+    pub glow: Option<[f32; 3]>,
+    #[serde(default)]
+    pub sounds: DepthsSounds,
+}
+
+/// The sounds of a piece going under and coming up, each a file of the client's: as the water darkens and
+/// turns, as each of the others is dragged under, as the piece itself sinks, and as the water closes over it;
+/// and as something passes under the area, as the piece breaks out of the water, and as that falls back and
+/// drains. One not given is silent.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DepthsSounds {
+    pub turns: Option<String>,
+    pub drags: Option<String>,
+    pub sinks: Option<String>,
+    pub closes: Option<String>,
+    pub passes: Option<String>,
+    pub bursts: Option<String>,
+    pub falls: Option<String>,
+}
+
+impl DepthsSounds {
+    /// The files it names.
+    pub fn files(&self) -> impl Iterator<Item = &String> {
+        [
+            &self.turns,
+            &self.drags,
+            &self.sinks,
+            &self.closes,
+            &self.passes,
+            &self.bursts,
+            &self.falls,
+        ]
+        .into_iter()
+        .flatten()
+    }
+
+    fn files_mut(&mut self) -> impl Iterator<Item = &mut String> {
+        [
+            &mut self.turns,
+            &mut self.drags,
+            &mut self.sinks,
+            &mut self.closes,
+            &mut self.passes,
+            &mut self.bursts,
+            &mut self.falls,
+        ]
+        .into_iter()
+        .flatten()
+    }
+}
+
+/// What is wrong with the water a piece goes under, if its look has it do so.
+fn depths_problems(piece: &PieceLook) -> Vec<String> {
+    let Some(look) = &piece.depths else {
+        return Vec::new();
+    };
+    let mut out = scene_problems(
+        "depths",
+        (&[], 0),
+        &[("water", look.water), ("glow", look.glow)],
+        None,
+        look.sounds.files().cloned(),
+        &BTreeMap::new(),
+    );
+    if look.sinks.is_empty() && look.surges.is_empty() {
+        out.push("depths: no action takes it under or brings it up".into());
+    }
+    if look.sinks.is_empty() && !look.with.is_empty() {
+        out.push("depths: others go with it, and no action takes it under".into());
+    }
+    out
+}
+
 /// The ground a small piece springs up out of as it comes onto the board (`PieceLook::spring`,
 /// `breach.rs`).
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
@@ -5841,7 +5936,8 @@ pub struct PieceLook {
     /// `calls` (once, when a piece of its color rises out of a portal where it stands),
     /// `fights` (once, where a battle's dice are thrown, `[battle]`), `dives`, `breaches` and
     /// `surfaces` (once each, as it goes into the ground and bursts out of it: `breach` below), and
-    /// `springs` (once, as it springs up out of it: `spring` below); any other is an action of
+    /// `springs` (once, as it springs up out of it: `spring` below), `sinks` and `surges` (once each, as it
+    /// goes under and comes up again: `depths` below); any other is an action of
     /// the game, by its id, played once when a move does it (a "devour").
     #[serde(default)]
     pub clips: BTreeMap<String, String>,
@@ -5997,6 +6093,19 @@ pub struct PieceLook {
     /// Of several, one after another. Its `springs` clip begins `breach::LEAD` before it is out. As with a
     /// sea, not for a player whose pieces are still.
     pub spring: Option<SpringLook>,
+    /// (format 109) It goes under with others of its color, and comes up with them again (`depths.rs`): where a
+    /// move takes it off the board by one of the actions `sinks`, and its next selections others that stood
+    /// there by one of `with`, the area floods with black water that turns, they are dragged round and under
+    /// one after another, and it goes last; and where one of `surges` puts it on the board, something passes
+    /// under the area, and it breaks up out of the water with whatever else of its color comes there: `{ sinks
+    /// = [<action>…], with = [<action>…], surges = [<action>…], water = [r, g, b], glow = [r, g, b], sounds =
+    /// { turns = <file>, drags = <file>, sinks = <file>, closes = <file>, passes = <file>, bursts = <file>,
+    /// falls = <file> } }`, all but `sinks` or `surges` to be left out. Its `sinks` clip begins as it goes
+    /// down (`depths::SINKS` seconds of it, and `depths::LEAD` before), and it stays as that leaves it; its
+    /// `surges` clip begins `depths::LEAD` before it breaks out, and it is all out of the water
+    /// `depths::RAISE` after. Beside any scene it awakens in. As with a sea, not for a player whose pieces are
+    /// still.
+    pub depths: Option<DepthsLook>,
     /// A dark line round it, as a comic or a cel inks one, drawn by the client (`outline.rs`):
     /// `{ width = <metres>, color = [r, g, b] }`, the width at the model's own size (so a piece
     /// drawn larger has a line in proportion), above 0 and at most 5 mm, the color sRGB as a
@@ -6870,6 +6979,9 @@ impl Appearance {
             if let Some(spring) = &mut piece.spring {
                 out.extend(spring.sound.iter_mut());
             }
+            if let Some(depths) = &mut piece.depths {
+                out.extend(depths.sounds.files_mut());
+            }
             if let Some(sea) = &mut piece.sea {
                 let s = &mut sea.sounds;
                 out.extend(
@@ -7100,6 +7212,7 @@ impl Appearance {
                     .chain(masque_or_abyss_problems(piece, &self.materials))
                     .chain(breach_problems(piece, &self.materials))
                     .chain(spring_problems(piece))
+                    .chain(depths_problems(piece))
                     .chain(heard_problems(piece))
                     .map(|p| format!("piece {id}: {p}")),
             );

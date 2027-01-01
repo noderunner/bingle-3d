@@ -124,6 +124,8 @@ pub struct Pacer<T> {
     start: Option<Instant>,
     /// Until when what the table shows of the last move holds the next back.
     held: Option<Instant>,
+    /// The impulse whose selections are shown as one (`together`).
+    together: Option<u64>,
 }
 
 impl<T> Default for Pacer<T> {
@@ -133,6 +135,7 @@ impl<T> Default for Pacer<T> {
             last: None,
             start: None,
             held: None,
+            together: None,
         }
     }
 }
@@ -171,6 +174,10 @@ impl<T> Pacer<T> {
                 out.push(self.show(at));
                 continue;
             };
+            if self.together == Some(*impulse) {
+                out.push(self.show(at));
+                continue;
+            }
             let same = *impulse == shown_impulse;
             let mut gap = if same { selection_gap } else { impulse_gap };
             if let Some(held) = self.held {
@@ -229,6 +236,11 @@ impl<T> Pacer<T> {
         }
     }
 
+    /// The table shows all the selections of this impulse as one thing: the rest of them wait for nothing.
+    pub fn together(&mut self, impulse: u64) {
+        self.together = Some(impulse);
+    }
+
     /// Whether what the table shows of the move shown last still holds the next back at `at`.
     pub fn held(&self, at: Instant) -> bool {
         self.held.is_some_and(|until| at < until)
@@ -250,6 +262,9 @@ impl<T> Pacer<T> {
     /// a round takes.
     pub fn one(&mut self, at: Instant, gaps: Option<(Duration, Duration)>) -> Option<T> {
         let (_, impulse) = self.waiting.front()?;
+        if self.together == Some(*impulse) {
+            return Some(self.show(at));
+        }
         if let (Some((impulse_gap, selection_gap)), Some((shown_at, shown))) = (gaps, self.last) {
             let gap = if *impulse == shown {
                 selection_gap
@@ -316,6 +331,33 @@ mod tests {
 
     fn ms(n: u64) -> Duration {
         Duration::from_millis(n)
+    }
+
+    /// What is shown of an impulse as one scene holds back the next impulse, and none of its own selections.
+    #[test]
+    fn selections_shown_together_wait_for_nothing() {
+        let t0 = Instant::now();
+        let mut p = Pacer::default();
+        assert_eq!(p.push(1, 4, t0, false, NORMAL, EACH), [1]);
+        for (item, impulse) in [(2, 4), (3, 4), (4, 5)] {
+            assert!(p.push(item, impulse, t0, false, NORMAL, EACH).is_empty());
+        }
+        p.together(4);
+        p.hold(t0 + ms(5000));
+        assert_eq!(p.due(t0 + ms(16), NORMAL, EACH), [2, 3]);
+        assert!(p.due(t0 + ms(4900), NORMAL, EACH).is_empty());
+        assert_eq!(p.due(t0 + ms(5100), NORMAL, EACH), [4]);
+
+        // And where each turn is confirmed.
+        let mut p = Pacer::default();
+        for (item, impulse) in [(1, 4), (2, 4), (3, 5)] {
+            p.wait(item, impulse);
+        }
+        assert_eq!(p.one(t0, NORMAL), Some(1));
+        p.together(4);
+        p.hold(t0 + ms(5000));
+        assert_eq!(p.one(t0 + ms(16), NORMAL), Some(2));
+        assert_eq!(p.one(t0 + ms(32), NORMAL), None);
     }
 
     #[test]

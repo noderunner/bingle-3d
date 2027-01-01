@@ -73,7 +73,10 @@ impl Plots<'_, '_> {
         let polygons = self.ground(rising, foot.xz(), on);
         // In the board's own metres: its map may be drawn larger just now (`map_zoom.rs`).
         // Nothing else is in its own area while a piece awakens there (`clearing.rs`).
-        let clears = !matches!(rising.element, Element::Breach(..) | Element::Scourge(..));
+        let clears = !matches!(
+            rising.element,
+            Element::Breach(..) | Element::Scourge(..) | Element::Depths(..)
+        );
         let tops = self
             .standing
             .iter()

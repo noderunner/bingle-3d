@@ -780,12 +780,13 @@ fn follow(
                 homeward.visit();
             }
         } else if scourged
-            || scenes
-                .iter()
-                .any(|s| s.plays() && matches!(s.element, crate::sea::Element::Breach(..)))
+            || scenes.iter().any(|s| {
+                use crate::sea::Element;
+                s.plays() && matches!(s.element, Element::Breach(..) | Element::Depths(..))
+            })
         {
-            // What a piece bursting out of the ground destroys is seen in that scene, which goes on:
-            // the camera is `attend`'s until it is over.
+            // What a piece bursting out of the ground destroys is seen in that scene, which goes on, and so
+            // are those that go under with one: the camera is `attend`'s until it is over.
         } else if on.0 && !scripted {
             homeward.called_on();
             let looks = Looks {

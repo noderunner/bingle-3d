@@ -75,9 +75,12 @@ pub const SPRINGS: &str = "springs";
 /// A piece in a player's hand, in a headset, to be moved or looked at (`grasp.rs`): round and round, for as long as
 /// it is held.
 pub const HELD: &str = "held";
-pub const OWN_MOMENTS: [&str; 15] = [
+/// A piece taking others down under the water with it, and breaking up out of it again (`depths.rs`).
+pub const SINKS: &str = "sinks";
+pub const SURGES: &str = "surges";
+pub const OWN_MOMENTS: [&str; 17] = [
     STANDS, ARRIVES, MOVES, TAKEN, TURNS, RISES, CALLS, OFFERS, OFFERED, FIGHTS, DIVES, BREACHES,
-    SURFACES, SPRINGS, HELD,
+    SURFACES, SPRINGS, HELD, SINKS, SURGES,
 ];
 
 /// How long a piece takes to go from one clip to the next (#176): into a moment, from one into
