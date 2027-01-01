@@ -1419,6 +1419,11 @@ A game's own rules and its players' words keep their terms.
   where it says none. The generic stone stands for a piece only in a game whose look has no models; where it has some,
   a name without one is logged once a run (`Kinds::unknown`), and only a piece that is on the board is drawn as a
   stone. No Bevy systems in it.
+- `src/played.rs` (tests only): whether all that Bingle's games offer to put down is drawn with their looks.
+  Bingle's `scripts/selections` plays them at random; what they offered is kept in
+  `tests/fixtures/played/selections.json`, which `scripts/played.sh` makes again when a game with a look is added or
+  its selections change, and `names.toml` there has the names that show nothing (a card, a tile). The overlay runs
+  the same test on its own games (`BINGLE3D_PLAYED_DIR`, with `BINGLE3D_PRIVATE_DIR`).
 - `src/alike.rs`: like pieces of a store, one another's stand-ins (`stand_ins`, no Bevy in it): a
   region whose pieces are all alike and that no selection offered goes into, of which the
   server names one position (a pool of marbles); a click or a press on another of them is the

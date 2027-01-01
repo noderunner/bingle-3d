@@ -1,0 +1,5 @@
+# The names a game's selections have in place of a kind of piece, and that show nothing before they are
+# played (src/played.rs), by the game's id. An id or a name that ends in * stands for all that begin so.
+
+# A tile of this color turned over in the room.
+"courtfall-1.0.0" = ["blue", "green", "red"]
